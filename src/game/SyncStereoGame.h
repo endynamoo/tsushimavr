@@ -25,4 +25,14 @@ Mode CurrentMode();
 bool OnePerTick();
 bool PairsPerTick();
 
+// `on` with the eyes, but the second render cannot run (its calls not all found), or stopped
+// (a fault, an anomaly, or the crash guard): the camera alternates eyes (AER), as
+// stereo_on.txt does, so the headset keeps its depth.
+bool FallbackPairs();
+
+// True while the second render's calls run (game thread). The camera hook leaves the main
+// view's pose as the first render had it then, and counts the call (NoteSecondRenderPose).
+bool InSecondRender();
+void NoteSecondRenderPose();
+
 }  // namespace tsv::syncstereo

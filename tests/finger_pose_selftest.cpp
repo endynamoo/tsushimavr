@@ -634,9 +634,9 @@ void TestGripPoses() {
         // Not measured: the arrow pinched, and the string hooked (ArrowHand.h).
         {{35, 65, 30}, {45, 70, 35}, {55, 75, 35}, {65, 75, 35}, {25, 20, 15}},
         {{15, 85, 55}, {15, 90, 55}, {45, 85, 45}, {60, 85, 45}, {10, 10, 10}},
-        // Not measured: round the tanto's sheath, either hand (bout 230).
-        {{32, 62, 60}, {40, 78, 40}, {44, 68, 40}, {52, 42, 30}, {12, 30, 40}},
-        {{32, 62, 60}, {40, 78, 40}, {44, 68, 40}, {52, 42, 30}, {12, 30, 40}}};
+        // Round the tanto's sheath, held where each hand holds the hilt (bout 240): the hilt's.
+        {{61, 61, 50}, {74, 51, 51}, {82, 40, 51}, {79, 17, 59}, {16, 52, 60}},
+        {{41, 46, 86}, {63, 81, 40}, {70, 71, 35}, {80, 57, 33}, {18, 34, 37}}};
     // The base of the left thumb, in the hand's space. The scabbard's is wrapped.
     const float along[2][3] = {{0.789f, 0.570f, -0.230f}, {0.731f, 0.564f, -0.385f}};
     const float hinge[2][3] = {{0.614f, -0.721f, 0.322f}, {0.628f, -0.776f, 0.055f}};
@@ -672,13 +672,14 @@ void TestGripPoses() {
                         y[k] = first[4 + k];
                     }
                     tsv::nativearms::Normalize(a);
-                    std::memcpy(expect, along[g - 1], sizeof(expect));
+                    const int base = g == kLeftScabbard ? 1 : 0;  // the sheath's is the hilt's
+                    std::memcpy(expect, along[base], sizeof(expect));
                     tsv::nativearms::Normalize(expect);
                     Check("grip pose: the base of the thumb points as measured",
                           std::acos(std::fmin(1.0f, tsv::nativearms::Dot(a, expect))) <
                               0.5f * kDegree * 2.0f);
                     Check("grip pose: and so does its hinge",
-                          tsv::nativearms::Dot(y, hinge[g - 1]) > 0.999f);
+                          tsv::nativearms::Dot(y, hinge[base]) > 0.999f);
                 }
                 for (int f = 0; f < kFingers; ++f) {
                     for (int i = 1; i < 3; ++i) {

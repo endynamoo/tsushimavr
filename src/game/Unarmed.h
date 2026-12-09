@@ -35,6 +35,8 @@
 #include "game/BladeBlock.h"
 #include "game/Charge.h"
 #include "game/Damage.h"
+#include "game/FistGate.h"
+#include "game/HeadKnock.h"
 #include "game/HandWeapon.h"
 #include "game/Weapon.h"
 
@@ -51,14 +53,16 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //   always         a forearm guards wherever it is, not only in front of him
 //   damage <x>     a punch's share of the katana's hit (0 to 2; 0.5: ~10 firm punches, 120 health)
 //   jab <x>        a jab along the fist's way does this much more (1 to 3; 1.25)
-//   light <cm/s>   the slowest fist that hits, and it does 0.6 of it (100 to 1000; 300)
+//   light <cm/s>   the slowest fist that hits, and it does 0.6 of it (10 to 1000; 35; was 300
+//                  until the owner, 2026-12-08: "way lower, like 35": the fist gate keeps
+//                  stray swings from hitting, so a fist lands easily)
 //   firm <cm/s>    all of it (above light, to 2000; 700)
 //   hard <cm/s>    1.5 of it, the most (above firm, to 3000; 1100)
 //   reach <cm>     how far from a forearm an attack is met (5 to 60; 30, half the blade's)
 //   soft <cm/s>    a forearm swung into an attack this fast is a soft parry (50 to 3000; 300)
 //   perfect <cm/s> a perfect parry (at least soft, to 5000; 600)
 //   nostagger      a punch only chips health: no stagger hit
-//   stagger <cm/s> the slowest landed punch that also staggers him (100 to 3000; light, 300)
+//   stagger <cm/s> the slowest landed punch that also staggers him (10 to 3000; 300)
 //   wear <x>       the share of his guard's block points a firm punch takes, so punches wear
 //                  it down to the game's own guard break, a stun (0 to 1; 0.15)
 // The charged launch punch (hand-to-hand H3 and H4, Charge.h, Launch.h):
@@ -69,12 +73,24 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //                        to fall to nothing (0.1 to 10; 1.5)
 //   launch <m> [<s>]     how far the launch pushes him (0 to 30; 6) and in how long (0.1 to 3;
 //                        0.6)
+// The fist gate (FistGate.h, the owner 2026-12-08):
+//   fist_gate on|off     only a FREE FIST punches: an empty hand squeezed into a fist (grip and
+//                        trigger); the other hand may hold a weapon. A free fist's grip takes no
+//                        weapon, bow, gadget or rein, and its trigger stays off the game (on)
+//   fist_form on|off     an empty hand whose trigger is squeezed takes nothing with its grip
+//                        either, so closing a fist at the hip never draws (on)
+// The head punch (HeadKnock.h, the owner 2026-12-08):
+//   head_ragdoll on|off  a punch to the head at head_speed or faster knocks him down
+//                        (a boss: a heavy stagger) (on)
+//   head_speed <cm/s>    the slowest fist that does it (10 to 2000; 35)
+//   head_knock <m>       how far it knocks a normal enemy back (0 to 10; 1.5; an elite half)
 // 0.5 since bout 229 (was 0.15, the scabbard's: 2.5 to 7 of a bandit's 120 read as nothing).
 // With the katana's plain 25: a firm punch to the body 12.5, so about 10 solid punches fell a
 // 120-health enemy (the owner: 8 to 12), a light one 7.5, a hard one 18.75.
 inline constexpr float kDamageDefault = 0.5f;
 inline constexpr float kJabDefault = 1.25f;
-inline constexpr float kLightDefault = 300.0f;
+inline constexpr float kLightDefault = 35.0f;    // was 300 (the owner, 2026-12-08)
+inline constexpr float kStaggerDefault = 300.0f;  // was `light`'s old 300: kept
 inline constexpr float kFirmDefault = 700.0f;
 inline constexpr float kHardDefault = 1100.0f;
 inline constexpr float kReachDefault = 0.5f * blade::kNear;  // 30
@@ -99,9 +115,11 @@ struct Config {
     float soft = kSoftDefault;
     float perfect = kPerfectDefault;
     bool stagger = true;              // "nostagger": a landed punch only chips health
-    float staggerFrom = kLightDefault;  // "stagger <cm/s>": the slowest punch that staggers
+    float staggerFrom = kStaggerDefault;  // "stagger <cm/s>": the slowest punch that staggers
     float wear = kWearDefault;          // "wear <x>": guard wear of a firm punch
     charge::Settings charge;
+    handtohand::Settings gate;  // fist_gate, fist_form (FistGate.h)
+    headknock::Settings head;   // head_ragdoll, head_knock (HeadKnock.h)
 };
 
 // `exists`: the file is in the game folder; `text`, what is in it.
@@ -147,11 +165,11 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "jab") {
             number(i + 1, 1.0f, 3.0f, &c.jab);
         } else if (w == "light") {
-            number(i + 1, 100.0f, 1000.0f, &c.light);
+            number(i + 1, 10.0f, 1000.0f, &c.light);
         } else if (w == "firm") {
-            number(i + 1, 100.0f, 2000.0f, &c.firm);
+            number(i + 1, 10.0f, 2000.0f, &c.firm);
         } else if (w == "hard") {
-            number(i + 1, 100.0f, 3000.0f, &c.hard);
+            number(i + 1, 10.0f, 3000.0f, &c.hard);
         } else if (w == "reach") {
             number(i + 1, 5.0f, 60.0f, &c.reach);
         } else if (w == "soft") {
@@ -161,7 +179,7 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "nostagger") {
             c.stagger = false;
         } else if (w == "stagger") {
-            number(i + 1, 100.0f, 3000.0f, &c.staggerFrom);
+            number(i + 1, 10.0f, 3000.0f, &c.staggerFrom);
         } else if (w == "wear") {
             number(i + 1, 0.0f, 1.0f, &c.wear);
         } else if (w == "nocharge") {
@@ -173,6 +191,16 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "window") {
             number(i + 1, 0.3f, 30.0f, &c.charge.window);
             number(i + 2, 0.1f, 10.0f, &c.charge.decay);
+        } else if (w == "head_speed") {
+            number(i + 1, 10.0f, 2000.0f, &c.head.speed);
+        } else if (w == "head_knock") {
+            number(i + 1, 0.0f, 10.0f, &c.head.knock);
+        } else if (w == "fist_gate" || w == "fist_form" || w == "head_ragdoll") {
+            bool* flag = w == "fist_gate" ? &c.gate.on : w == "fist_form" ? &c.gate.form : &c.head.on;
+            if (i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {
+                *flag = words[i + 1] == "on";
+                ++i;  // "off" here is the switch's, not the file's
+            }
         } else if (w == "launch") {
             number(i + 1, 0.0f, 30.0f, &c.charge.launch);
             number(i + 2, 0.1f, 3.0f, &c.charge.launchTime);

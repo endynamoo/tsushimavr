@@ -202,6 +202,33 @@ void TestGameMove() {
                   started.Update(1600, 12.5f, 0x10, -1) == Event::Nothing &&
                   started.Update(1760, 12.5f, 0x10, -1) == Event::Missed &&
                   started.missedByJinsMove());
+        // A dive asked in a counter window (2026-12-08): the dodge's own end (Jin's action
+        // changes) is not its start, and "nothing started" waits for the asks' end.
+        GameMove windowed;
+        windowed.Start(Kind::MushinDive, 1000, 12.5f, 0x20BA, false, 1.0f, -1);
+        windowed.WaitForNoteStart();
+        Check("window: not NotStarted at 300 ms while it asks",
+              windowed.waitsForNote() && windowed.Update(1300, 12.5f, 0x20BA, -1) == Event::Nothing);
+        Check("window: the dodge's end (his action changes) is not the dive's start",
+              windowed.Update(1450, 12.5f, 0x20C0, -1) == Event::Nothing &&
+                  windowed.actionAfter() < 0);
+        windowed.GiveUpStart();
+        Check("window: the asks over with nothing started: NotStarted (X)",
+              windowed.Update(1560, 12.5f, 0x20C0, -1) == Event::NotStarted &&
+                  windowed.actionAfter() < 0);
+        GameMove windowedYes;
+        windowedYes.Start(Kind::MushinDive, 1000, 12.5f, 0x20BA, false, 1.0f, -1);
+        windowedYes.WaitForNoteStart();
+        windowedYes.Update(1200, 12.5f, 0x20BA, -1);
+        windowedYes.NoteStarted(1480);
+        Check("window: started at +480 ms (the dodge let go): landed at +800",
+              windowedYes.Update(1500, 12.5f, 0x20C4, 1) == Event::Nothing &&
+                  windowedYes.Update(1800, 0.0f, 0x20C4, 2) == Event::Landed &&
+                  windowedYes.actionAfter() == 480);
+        windowed.Start(Kind::MushinDive, 1000, 12.5f, 0x10, false, 1.0f, -1);
+        Check("window: a new Start forgets it (the plain 300 ms check again)",
+              !windowed.waitsForNote() &&
+                  windowed.Update(1300, 12.5f, 0x10, -1) == Event::NotStarted);
         GameMove slow;
         slow.Start(Kind::MushinDive, 1000, 12.5f, 0x10, false, 10.0f, -1);
         Check("dive: slowed ten times (jin 0): its times are ten times longer",

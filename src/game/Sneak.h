@@ -34,10 +34,20 @@ namespace tsv::sneak {
 
 // --- The game's crouch, from his hips -------------------------------------------------------
 
-inline constexpr float kCrouchIn = 80.0f;   // cm over his root: at or under this, crouched
+// Bout 237, 2026-12-08 ("crouch is still broken"). Two things that are not the crouch were read
+// as the crouch at 80 cm and 0.15 s:
+//   - the game's drawn katana: his stance holds his hips at 76 to 80 with no B at all
+//     (12:55:06, the katana drawn, "crouch ON (hips 79)"; 16:29:42 and 16:33:28 "hips 78");
+//   - the B's quick dip, 75 -> 68 -> 83 in 0.25 to 0.4 s (16:34:11.6-11.9 with no fight; the
+//     same as the dodge in a fight, 16:38:39.3-39.6), which the keeper then "stood up" with one
+//     more B (16:34:12.49), which dipped him again.
+// The game's crouch holds his hips at 66 to 72 (bouts 174 and 218), so the line is 75 and a crouch
+// must last kSettleIn; standing up is still read at kSettle.
+inline constexpr float kCrouchIn = 75.0f;   // cm over his root: at or under this, crouched
 inline constexpr float kCrouchOut = 86.0f;  // over this, standing
 inline constexpr float kRollUnder = 40.0f;  // under this: a roll or a landing, the state stays
-inline constexpr float kSettle = 0.15f;     // s a new state must last
+inline constexpr float kSettle = 0.15f;     // s standing must last
+inline constexpr float kSettleIn = 0.45f;   // s the crouch must last (a dip is 0.25 to 0.4)
 
 class CrouchSense {
 public:
@@ -52,8 +62,10 @@ public:
         }
         if (hips < kRollUnder) {
             pending_ = 0.0f;
+            last_ = hips;
             return crouched_;
         }
+        last_ = hips;
         const bool low = hips <= kCrouchIn;
         const bool high = hips > kCrouchOut;
         if (!known_) {
@@ -69,7 +81,7 @@ public:
             return crouched_;
         }
         pending_ += dt > 0.0f && std::isfinite(dt) ? dt : 0.0f;
-        if (pending_ >= kSettle) {
+        if (pending_ >= (crouched_ ? kSettle : kSettleIn)) {
             crouched_ = !crouched_;
             pending_ = 0.0f;
         }
@@ -77,11 +89,21 @@ public:
     }
     bool crouched() const { return crouched_; }
     bool known() const { return known_; }
+    // The last height says the state plainly: crouched and at or under kCrouchIn, or standing
+    // and over kCrouchOut. Between the two (a run's 82 to 85, the katana's stance) the state is
+    // only what it was: no B is pressed on it (bout 237: the keeper's "stand up" B at hips 85,
+    // 16:34:12.49, crouched him again).
+    bool firm() const {
+        return known_ && std::isfinite(last_) &&
+               (crouched_ ? last_ <= kCrouchIn : last_ > kCrouchOut);
+    }
+    float last() const { return last_; }
 
 private:
     bool crouched_ = false;
     bool known_ = false;
     float pending_ = 0.0f;
+    float last_ = NAN;
 };
 
 // --- sneak.txt --------------------------------------------------------------------------------
@@ -155,6 +177,7 @@ inline bool CrouchFresh(bool crouched, uint64_t publishedMs, uint64_t nowMs) {
 struct Input {
     bool known = false;      // on foot and the crouch read (CrouchSense::known)
     bool crouched = false;   // the game's crouch (CrouchSense)
+    bool firm = true;        // CrouchSense::firm: the hips say it plainly
     float drop = 0.0f;       // cm the player's head is down (the legs' drop)
     bool fight = false;      // the game's fight flag
     float sinceButton = 1e9f;  // s since the last button that may stand him up (B, A, X, Y,
@@ -176,7 +199,8 @@ inline const char* WhyName(Why why) {
 }
 
 inline constexpr float kButtonQuiet = 0.8f;  // s after a button before the keeper acts
-inline constexpr float kBodyHold = 0.3f;     // s the player stays down (or up) before a B
+inline constexpr float kBodyHold = 0.3f;     // s the player stays down before a B
+inline constexpr float kBodyUpHold = 0.6f;   // s the player stays up before the stand-up B
 inline constexpr float kRestoreWait = 0.25f; // s standing before a crouch is put back
 inline constexpr float kCooldown = 1.0f;     // s between the keeper's B presses
 inline constexpr int kMostTries = 3;         // B presses that did not take, then it stops
@@ -246,14 +270,16 @@ public:
         }
         standingFor_ = in.crouched ? 0.0f : standingFor_ + dt;
         was_ = in.crouched;
-        if (cooldown_ > 0.0f || !quiet || tries_ >= kMostTries) {
+        // A toggle pressed on a reading that is not plain would do the opposite of what it is
+        // for (bout 237): wait until the hips say it.
+        if (cooldown_ > 0.0f || !quiet || tries_ >= kMostTries || !in.firm) {
             return Why::None;
         }
         Why why = Why::None;
         if (!in.crouched && s.body && !veto_ && downFor_ >= kBodyHold) {
             why = Why::Body;
             bodyHeld_ = true;
-        } else if (in.crouched && bodyHeld_ && upFor_ >= kBodyHold) {
+        } else if (in.crouched && bodyHeld_ && upFor_ >= kBodyUpHold) {
             why = Why::BodyUp;
             bodyHeld_ = false;
         } else if (!in.crouched && restoreArmed_ && standingFor_ >= kRestoreWait) {
@@ -304,6 +330,12 @@ private:
 // the crouch; the stick comes back and the game crouch-walks him. It then watches the crouch
 // for kWatch s: held, popped (the game stood him up while he was still fast: one more try with a
 // longer stop), or never read. A tap while it waits cancels it (nothing pressed).
+//
+// Bout 237 (16:34:24.5-27.6): five taps standing still, each taken by the game (Jin's abilities
+// asked with reason 117 10 ms later, as for the keeper's B) and none crouched him: "no crouch
+// read". A press that left his hips standing the whole watch (over kCrouchOut, so not a crouch
+// the hips could not read) is pressed once more, as the keeper's longer B (Retry). Never after a
+// read between the lines: that may be a crouch, and a second toggle would stand him up.
 
 inline constexpr float kRunSpeed = 330.0f;   // cm/s: at or over this he runs (walk tops ~280)
 inline constexpr float kWalkSpeed = 240.0f;  // cm/s: the run has ended at or under this
@@ -322,6 +354,7 @@ enum class RunCrouchEvent {
     Ended,        // the crouch ended within kWatch s while he was slow (a button, or the game)
     NotSeen,      // no crouch read within kWatch s
     Cancelled,    // a tap while it waited: nothing pressed
+    Retry,        // no crouch, his hips stayed standing: pressed once more, the longer B press
 };
 
 inline const char* RunCrouchName(RunCrouchEvent e) {
@@ -337,6 +370,8 @@ inline const char* RunCrouchName(RunCrouchEvent e) {
         case RunCrouchEvent::Ended: return "the crouch ended at a walk (a button, or the game)";
         case RunCrouchEvent::NotSeen: return "no crouch read after the press";
         case RunCrouchEvent::Cancelled: return "a second tap while it waited: nothing pressed";
+        case RunCrouchEvent::Retry:
+            return "no crouch and his hips stayed standing: once more, as the keeper's B";
         default: return "nothing";
     }
 }
@@ -350,6 +385,7 @@ public:
             return RunCrouchEvent::Cancelled;
         }
         step_ = Step::Idle;
+        again_ = false;
         const bool fast = std::isfinite(speed) && speed >= kRunSpeed;
         if (on && fast && crouched != 1) {
             Begin(kStopMost, false);
@@ -360,7 +396,9 @@ public:
     }
 
     // Each input update. `blockMove`: the mod's move stick sent as zero now.
-    RunCrouchEvent Update(float dt, float speed, int crouched, bool* blockMove) {
+    // `hips`: cm over his root (NAN not known), for Retry.
+    RunCrouchEvent Update(float dt, float speed, int crouched, bool* blockMove,
+                          float hips = NAN) {
         if (blockMove) *blockMove = false;
         dt = dt > 0.0f && std::isfinite(dt) ? dt : 0.0f;
         const bool fast = std::isfinite(speed) && speed >= kRunSpeed;
@@ -378,6 +416,7 @@ public:
         if (step_ != Step::Watching) return RunCrouchEvent::None;
         time_ += dt;
         at_ = time_;
+        standing_ = standing_ && std::isfinite(hips) && hips > kCrouchOut;
         if (crouched == 1) {
             seen_ = true;
             if (time_ >= kWatch) {
@@ -396,6 +435,12 @@ public:
             return fast ? RunCrouchEvent::PoppedAgain : RunCrouchEvent::Ended;
         }
         if (time_ >= kWatch) {
+            if (!seen_ && standing_ && !again_) {
+                const bool retried = retried_;
+                Watch(retried);
+                again_ = true;
+                return RunCrouchEvent::Retry;
+            }
             step_ = Step::Idle;
             return RunCrouchEvent::NotSeen;
         }
@@ -407,6 +452,7 @@ public:
     float stopped() const { return stopped_; }  // s the stick was let go before the last press
     float at() const { return at_; }  // s from the press to the last watched event
     bool retried() const { return retried_; }
+    bool again() const { return again_; }  // this ask was pressed once more (Retry)
 
 private:
     enum class Step { Idle, Stopping, Watching };
@@ -416,12 +462,14 @@ private:
         most_ = most;
         retried_ = retry;
         seen_ = false;
+        if (!retry) again_ = false;
     }
     void Watch(bool retried) {
         step_ = Step::Watching;
         time_ = 0.0f;
         seen_ = false;
         retried_ = retried;
+        standing_ = true;
     }
     Step step_ = Step::Idle;
     float time_ = 0.0f;
@@ -430,6 +478,8 @@ private:
     float at_ = 0.0f;
     bool retried_ = false;
     bool seen_ = false;
+    bool standing_ = true;  // his hips over kCrouchOut all this watch
+    bool again_ = false;    // Retry used for this ask
 };
 
 }  // namespace tsv::sneak

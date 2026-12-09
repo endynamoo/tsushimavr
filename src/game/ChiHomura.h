@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 
+#include "game/EffectCatalogue.h"
 #include "game/Mushin.h"
 
 // Chi-Homura (血焔, "blood blaze"), a life-stealing fire on Jin's katana (docs/CHI-HOMURA.md, the
@@ -23,9 +24,12 @@
 // sheathed or drawn), then a tap of the right stick click (R3), which the game then never sees
 // (it comes before the crouch and Kage-Kubi's tanto tap). While it burns (`time`, or until the
 // sword goes back into its scabbard after it was drawn), each hit Jin lands gives him back a
-// share (`steal`) of the health it took. The game's effects: on the blade (`effect <hex>`,
-// attached to the katana at points along it), round Jin (`aura <hex>`, attached to him) and on
-// each drained enemy (`drain <hex>`). An ID the game has not loaded is never spawned.
+// share (`steal`) of the health it took. The game's effects (2026-12-08): its particle systems
+// ("psys", by name: EffectCatalogue.h) on the katana (`blade <word>`, default the fire blade) and
+// on Jin (`aura <word>`, default a body burn), found in the katana's or Jin's prefab table and
+// instanced the way the game's TRIGGER_PSYS does (no joint: the psys carries its own attach).
+// A name no table holds is never spawned. The first spawn (+0x5B4600) turned out to be the
+// game's audio events: it stays for `sound <hex>` and the drain's blood-shot sound.
 namespace tsv::chihomura {
 
 // The skill's one name, for the log, the settings and the docs.
@@ -76,16 +80,50 @@ struct Ids {
     }
 };
 
+// The catalogue's defaults (EffectCatalogue.h, checked by the selftest): the blade's fire
+// ("fireblade", entry 0), the aura's body burn ("burn", entry 7).
+inline constexpr int kBladeFxDefault = 0;
+inline constexpr int kAuraFxDefault = 7;
+
+// How it is lit (2026-12-08). Bouts 236-237: the right stick click (R3) also crouches and is
+// Kage-Kubi's, and every tap there was refused; the owner: move it off R3. The default is now a
+// HOLD: the pose (the left grip on or near the scabbard, the right on or near the hilt, or drawn
+// with the left grip on the scabbard) and the right TRIGGER held together for `hold` (0.5 s).
+// `gesture click` brings back the old R3 tap, `gesture both` takes either.
+enum class Gesture : uint8_t { Hold, Click, Both };
+
+inline const char* GestureName(Gesture g) {
+    switch (g) {
+        case Gesture::Hold: return "hold (the pose and the right trigger held)";
+        case Gesture::Click: return "click (the pose and a right stick click tap)";
+        case Gesture::Both: return "hold or click";
+    }
+    return "?";
+}
+
+inline constexpr uint64_t kHoldDefaultMs = 500;
+inline constexpr uint64_t kHoldLeastMs = 100;
+inline constexpr uint64_t kHoldMostMs = 3000;
+
 struct Settings {
     bool on = true;  // on with no file; "off" in it turns it off
+    // "test" / "always": it lights by itself whenever the katana is drawn in the hand (free, no
+    // cooldown, burning while it stays drawn, out at the sheathe): the fire seen with no gesture.
+    bool test = false;
+    Gesture gesture = Gesture::Hold;  // "gesture hold|click|both"
+    uint64_t holdMs = kHoldDefaultMs;  // "hold <s>": how long the trigger is held with the pose
     uint64_t timeMs = kTimeDefaultMs;
     float steal = kStealDefault;
     uint64_t cooldownMs = kCooldownDefaultMs;
     float cost = kCostDefault;
     bool sheatheEnds = true;  // "sheathe 0": it burns its whole time
-    Ids blade;                // "effect <hex>" (up to 4)
-    Ids aura;                 // "aura <hex>" (up to 4)
-    uint64_t drain = kBloodShot;  // "drain <hex>", "drain 0" none
+    Ids blade;                // "effect <hex|name>": psys names (hashes) for the blade (up to 4)
+    Ids aura;                 // "aura <hex|name>": psys names (hashes) round Jin (up to 4)
+    int bladeFx = kBladeFxDefault;  // "blade <word>": a catalogue entry (-1: "blade off")
+    int auraFx = kAuraFxDefault;    // "aura <word>": a catalogue entry (-1: "aura off")
+    int drainFx = -1;         // "drain <word>": a catalogue entry on each drained enemy
+    Ids sounds;               // "sound <hex>": the game's audio events on the katana (up to 4)
+    uint64_t drain = kBloodShot;  // "drain <hex>": the drain's sound, "drain 0" none
     int bladePoints = kBladePointsDefault;
     float bladeFrom = kBladeFromDefault;
     float bladeTo = kBladeToDefault;
@@ -96,11 +134,12 @@ struct Settings {
     float fade = kFadeDefault;
     bool probe = false;   // "probe": log the effects the game spawns near Jin (read only)
     float probeRadius = kProbeRadiusDefault;
-    bool list = false;    // "list": log every effect in the library once (also done by itself
-                          // once when no blade or aura effect is named)
-    bool cycle = false;   // "cycle": each R3 tap while it burns puts the library's next effect
-                          // on the blade, its ID logged (no cooldown, the clock restarts)
-    int cycleFrom = -1;   // "cycle <n>": start at the library's n-th effect (from 0)
+    bool list = false;    // "list": log the particle systems the katana's and Jin's prefab
+                          // tables hold, once (also done by itself when a name is not found)
+    bool listSounds = false;  // "list sounds": the audio bank's 328 events, once
+    bool cycle = false;   // "cycle": each R3 tap while it burns puts the next particle system of
+                          // that list on the blade, its hash logged (no cooldown, the clock restarts)
+    int cycleFrom = -1;   // "cycle <n>": start at the list's n-th (from 0)
 };
 
 namespace detail {
@@ -115,6 +154,31 @@ inline bool Joint(const std::string& w, int* out) {
     *out = static_cast<int>(v);
     return true;
 }
+// A catalogue word, "off"/"none" (-1), or neither (false).
+inline bool FxWord(const std::string& w, int* out) {
+    if (w == "off" || w == "none") {
+        *out = -1;
+        return true;
+    }
+    const fxcat::Entry* e = fxcat::Find(w);
+    if (!e) return false;
+    *out = fxcat::IndexOf(e);
+    return true;
+}
+// A psys by its hash (hex) or its name (hashed as the game does): a name has a letter past
+// 'f' or an '_' (so "fire_blade" is a name, "0xD455F559C25A223A" and "beef" are hex).
+inline bool PsysId(const std::string& w, uint64_t* out) {
+    bool name = false;
+    for (size_t i = 0; i < w.size(); ++i) {
+        const char c = w[i];
+        if (c == '_' || (c >= 'g' && c <= 'z' && !(i == 1 && c == 'x' && w[0] == '0'))) name = true;
+    }
+    if (name) {
+        *out = fxcat::NameHash(w);
+        return *out != 0;
+    }
+    return mushin::Hex(w, out);
+}
 inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_t* out) {
     double v = 0.0;
     if (!mushin::Number(w, &v)) return false;
@@ -126,11 +190,15 @@ inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_
 }  // namespace detail
 
 // Words on any line: "off", "on", "time 12" (s), "steal 0.25" (of the damage), "cooldown 30" (s),
-// "cost 1" (Resolve), "sheathe 0|1", "effect <hex>" (the blade's, up to 4), "aura <hex>" (up to
-// 4), "drain <hex>" ("drain 0": none), "blade points 3", "blade from 20" / "blade to 80" (cm),
-// "blade joint <n>", "aura up 90" (cm), "aura joint <n>", "every 0.4" (s), "fade 0.4" (s),
-// "probe", "probe radius 5" (m), "list", "cycle", "cycle <n>". A number out of range leaves the
-// default.
+// "cost 1" (Resolve), "sheathe 0|1", "blade <word>" / "aura <word>" / "drain <word>" (a catalogue
+// entry: "blade fireblade", "blade ashes", "aura glow"; "blade off", "aura off"), "effect
+// <hex|name>" (a psys for the blade, up to 4), "aura <hex|name>" (up to 4), "sound <hex>" (an
+// audio event on the katana, up to 4), "drain <hex>" (the drain's sound, "drain 0": none),
+// "blade points 3", "blade from 20" / "blade to 80" (cm), "blade joint <n>", "aura up 90" (cm),
+// "aura joint <n>", "every 0.4" (s), "fade 0.4" (s), "probe", "probe radius 5" (m), "list",
+// "list sounds", "cycle", "cycle <n>", "test" / "always" (lit whenever the katana is drawn),
+// "gesture hold|click|both" (hold: the pose and the right trigger; click: the old R3 tap), "hold
+// 0.5" (s). A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
@@ -160,6 +228,20 @@ inline Settings Parse(bool exists, const std::string& text) {
             s.on = false;
         } else if (w == "on") {
             s.on = true;
+        } else if (w == "test" || w == "always") {
+            s.test = true;
+        } else if (w == "gesture" && next) {
+            if (n1 == "hold" || n1 == "trigger") {
+                s.gesture = Gesture::Hold;
+            } else if (n1 == "click" || n1 == "r3") {
+                s.gesture = Gesture::Click;
+            } else if (n1 == "both") {
+                s.gesture = Gesture::Both;
+            }
+            ++i;
+        } else if (w == "hold" && next) {
+            detail::Seconds(n1, kHoldLeastMs, kHoldMostMs, &s.holdMs);
+            ++i;
         } else if (w == "probe" && next && n1 == "radius" && next2) {
             if (mushin::Number(words[i + 2], &v) && v * 100.0 <= kProbeRadiusMost && v > 0.0) {
                 s.probeRadius = static_cast<float>(v * 100.0);
@@ -167,6 +249,9 @@ inline Settings Parse(bool exists, const std::string& text) {
             i += 2;
         } else if (w == "probe") {
             s.probe = true;
+        } else if (w == "list" && next && n1 == "sounds") {
+            s.listSounds = true;
+            ++i;
         } else if (w == "list") {
             s.list = true;
         } else if (w == "cycle") {
@@ -197,7 +282,10 @@ inline Settings Parse(bool exists, const std::string& text) {
             s.sheatheEnds = n1 == "1";
             ++i;
         } else if (w == "effect" && next) {
-            if (mushin::Hex(n1, &id)) s.blade.Add(id);
+            if (detail::PsysId(n1, &id)) s.blade.Add(id);
+            ++i;
+        } else if (w == "sound" && next) {
+            if (mushin::Hex(n1, &id)) s.sounds.Add(id);
             ++i;
         } else if (w == "aura" && next && n1 == "up" && next2) {
             if (mushin::Number(words[i + 2], &v) && v <= kAuraUpMost) {
@@ -208,14 +296,28 @@ inline Settings Parse(bool exists, const std::string& text) {
             detail::Joint(words[i + 2], &s.auraJoint);
             i += 2;
         } else if (w == "aura" && next) {
-            if (mushin::Hex(n1, &id)) s.aura.Add(id);
+            int fx = -1;
+            if (detail::FxWord(n1, &fx)) {
+                s.auraFx = fx;
+            } else if (detail::PsysId(n1, &id)) {
+                s.aura.Add(id);
+            }
             ++i;
         } else if (w == "drain" && next) {
+            int fx = -1;
             if (n1 == "0" || n1 == "off") {
                 s.drain = 0;
+                s.drainFx = -1;
+            } else if (n1 != "none" && detail::FxWord(n1, &fx)) {
+                s.drainFx = fx;
             } else if (mushin::Hex(n1, &id) && id != ~0ull) {
                 s.drain = id;
             }
+            ++i;
+        } else if (w == "blade" && next &&
+                   !(n1 == "points" || n1 == "from" || n1 == "to" || n1 == "joint")) {
+            int fx = -1;
+            if (detail::FxWord(n1, &fx)) s.bladeFx = fx;
             ++i;
         } else if (w == "blade" && next && next2) {
             const std::string& n2 = words[i + 2];
@@ -323,6 +425,55 @@ inline Pose PoseOf(const Grips& g) {
 // With `cycle`, every tap while it burns is its (the next effect), whatever the hands do.
 inline bool TakesClick(bool on, bool pose, bool cycleBurning = false) {
     return on && (pose || cycleBurning);
+}
+
+// Whether the right stick click's tap is looked at at all (`gesture click` or `both`).
+inline bool ClickGesture(const Settings& s) { return s.gesture != Gesture::Hold; }
+// Whether the trigger hold is looked at (`gesture hold`, the default, or `both`).
+inline bool HoldGesture(const Settings& s) { return s.gesture != Gesture::Click; }
+
+// The hold: the pose and the right trigger together for `holdMs` light it, once; letting go of
+// either (or losing the pose) arms it again. A trigger already held when the pose comes counts
+// from then. The pose job's thread.
+class TriggerHold {
+public:
+    // True on the image the hold completes.
+    bool Update(uint64_t now, bool pose, bool trigger, uint64_t holdMs) {
+        if (!(pose && trigger)) {
+            since_ = 0;
+            fired_ = false;
+            return false;
+        }
+        if (fired_) return false;
+        if (since_ == 0) since_ = now ? now : 1;
+        if (now >= since_ && now - since_ >= holdMs) {
+            fired_ = true;
+            return true;
+        }
+        return false;
+    }
+    bool holding() const { return since_ != 0 && !fired_; }
+
+private:
+    uint64_t since_ = 0;
+    bool fired_ = false;
+};
+
+// `test`: whether it lights by itself now: the switch on, `test`, the katana known to be drawn in
+// the hand, and not burning already. The gate then runs as for a click, but free, with no
+// cooldown and no pose (TestGate).
+inline bool TestLights(const Settings& s, bool known, bool held, bool active) {
+    return s.on && s.test && known && held && !active;
+}
+// `test`: while it burns and the katana stays drawn its clock starts again (no time limit).
+inline bool TestKeeps(const Settings& s, bool known, bool held, bool active) {
+    return s.on && s.test && active && known && held;
+}
+// `test`'s settings for the gate: no cost, no cooldown.
+inline Settings TestGate(Settings s) {
+    s.cost = 0.0f;
+    s.cooldownMs = 0;
+    return s;
 }
 
 // --- Refusals ---------------------------------------------------------------------------------

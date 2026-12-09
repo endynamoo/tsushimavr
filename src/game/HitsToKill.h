@@ -1,0 +1,212 @@
+#pragma once
+
+// Hits to kill (damage.txt, 2026-12-08): a weapon strike that lands does at least a set share of
+// the enemy's most health, so that every enemy dies in a known number of strikes. The owner,
+// after bout 240: "It takes too many weapon strikes to kill enemies. It should take 4 max, no
+// matter what the mode is ... maybe 5 for the brutes and 6 or 7 for the Oni", and "even bosses
+// should be like 5 hits because they're going to be so difficult to actually hit (they guard)".
+// No game code here, so it is tested on its own (tests/hits_to_kill_selftest.cpp); the game's
+// side is HitsToKillGame.cpp, and RealHit and the damage hook use it.
+//
+// Before (the logs of 2026-12-08, every real hit's "went from X to Y health" over the enemy's
+// most): a plain 138-health enemy lost 0.044 of it a hit (about 23 strikes), a 75 or 84 one in
+// the intro's big battle (its 1/3) 0.08 (about 12); an OniBerserker 0.043 (23), an OniShieldman
+// 0.020 (50), an OniBrute 0.021 (47). The divisors stack: the big battle's 1/3, the tanto's 0.5,
+// the swapped Oni's `hits` 2.5 and the game's own share of a hit on him (1/3, legends).
+//
+// The rule: a strike's amount is at least `floor` = most health / N, N by the enemy's class:
+//   normal 4; brute 5 (the game's heavy body: Brute, HeavyShieldman(2), HeavyAxeman,
+//   FireLancer); oni 6 (the Oni tribe: OniBerserker, OniShieldman, OniArcher, UnaThrall);
+//   oni_brute 7 (Oni and heavy: OniBrute); elite 6, or the class's own if more (OniBruteElite
+//   7); boss 5 (the duelists, warlords and Legends bosses: they guard, so a strike is hard won).
+// Shieldmen without the heavy body count as normal. Swapped Oni are judged by their new
+// archetype. Stronger strikes do more: the floor times the strike's power and part (DamagePower
+// factor: a heavy swing, the neck, the head), up to `bonus` (2: never fewer than half of N); a
+// weak strike that passed the gates is still one strike (the floor). Whatever the divisors made
+// of it, never less than the floor. The game's damage step then lands at least the floor too
+// (its own share on an Oni and its armour are made up there).
+//
+// Difficulty (the game's index, +0x51F3A0: 0 easy, 1 normal, 2 hard, 3 lethal): easy one strike
+// fewer. Harder ones would be one more, but the owner asked for "4 max for now", so that is only
+// with `difficulty on`; `difficulty off` ignores it.
+//
+// damage.txt: on without it. Its words, on any line: "hits off" (or "off"), "hits normal 4",
+// "hits brute 5", "hits oni 6", "hits oni_brute 7", "hits elite 6", "hits boss 5" (1 to 20),
+// "bonus 2" (1 to 4; 1: every strike the floor), "difficulty on|easier|off" (easier by default).
+
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+#include "game/EliteBoss.h"
+
+namespace tsv::hitskill {
+
+enum class Kind : uint8_t { Normal, Brute, Oni, OniBrute, Elite, Boss, Count };
+inline constexpr int kKinds = static_cast<int>(Kind::Count);
+
+inline const char* Name(Kind k) {
+    switch (k) {
+        case Kind::Brute: return "brute";
+        case Kind::Oni: return "oni";
+        case Kind::OniBrute: return "oni_brute";
+        case Kind::Elite: return "elite";
+        case Kind::Boss: return "boss";
+        default: return "normal";
+    }
+}
+
+// The game's flags (AnimalKind.h's table, LegendsEnemies.h's names).
+inline constexpr uint32_t kBodyHeavy = 0x10;
+inline constexpr uint32_t kTribeOni = 0x8000;
+
+inline constexpr int kDefaultHits[kKinds] = {4, 5, 6, 7, 6, 5};
+inline constexpr int kLeastHits = 1, kMostHits = 20;
+inline constexpr float kDefaultBonus = 2.0f;
+
+enum class Difficulty : uint8_t { Easier, On, Off };
+
+struct Config {
+    bool on = true;
+    int hits[kKinds] = {kDefaultHits[0], kDefaultHits[1], kDefaultHits[2],
+                        kDefaultHits[3], kDefaultHits[4], kDefaultHits[5]};
+    float bonus = kDefaultBonus;
+    Difficulty difficulty = Difficulty::Easier;
+};
+
+inline bool operator==(const Config& a, const Config& b) {
+    for (int i = 0; i < kKinds; ++i) {
+        if (a.hits[i] != b.hits[i]) return false;
+    }
+    return a.on == b.on && a.bonus == b.bonus && a.difficulty == b.difficulty;
+}
+
+inline Config Parse(const std::string& text) {
+    Config c;
+    std::string words[96];
+    int count = 0;
+    std::string word;
+    for (size_t i = 0; i <= text.size() && count < 96; ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (std::isspace(static_cast<unsigned char>(ch)) || ch == ',') {
+            if (!word.empty()) {
+                words[count++] = word;
+                word.clear();
+            }
+        } else {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+    }
+    const auto number = [&](int at, float low, float high, float* out) {
+        if (at >= count) return false;
+        char* end = nullptr;
+        const float v = std::strtof(words[at].c_str(), &end);
+        if (!end || *end != '\0' || !std::isfinite(v) || v < low || v > high) return false;
+        *out = v;
+        return true;
+    };
+    for (int i = 0; i < count; ++i) {
+        const std::string& w = words[i];
+        if (w == "off") {
+            c.on = false;
+        } else if (w == "hits" && i + 1 < count) {
+            const std::string& k = words[i + 1];
+            if (k == "off") {
+                c.on = false;
+                continue;
+            }
+            int kind = -1;
+            for (int j = 0; j < kKinds; ++j) {
+                if (k == Name(static_cast<Kind>(j))) kind = j;
+            }
+            if (k == "onibrute" || k == "oni-brute") kind = static_cast<int>(Kind::OniBrute);
+            float v = 0.0f;
+            if (kind >= 0 && number(i + 2, static_cast<float>(kLeastHits),
+                                    static_cast<float>(kMostHits), &v)) {
+                c.hits[kind] = static_cast<int>(std::lround(v));
+            }
+        } else if (w == "bonus") {
+            number(i + 1, 1.0f, 4.0f, &c.bonus);
+        } else if (w == "difficulty" && i + 1 < count) {
+            const std::string& k = words[i + 1];
+            if (k == "on") c.difficulty = Difficulty::On;
+            else if (k == "off") c.difficulty = Difficulty::Off;
+            else if (k == "easier") c.difficulty = Difficulty::Easier;
+        }
+    }
+    return c;
+}
+
+// The class by the body and tribe alone (no rank).
+inline Kind BodyKind(uint32_t flags) {
+    const bool heavy = (flags & kBodyHeavy) != 0, oni = (flags & kTribeOni) != 0;
+    return oni ? (heavy ? Kind::OniBrute : Kind::Oni) : heavy ? Kind::Brute : Kind::Normal;
+}
+
+// The class: a boss or an elite by EliteBoss.h's rank, else by the body. `flags`: the game's
+// flags of `archetype` now (a swapped enemy by his new one).
+inline Kind KindOf(uint32_t flags, int32_t archetype) {
+    const eliteboss::Rank rank = eliteboss::RankOf(flags, archetype);
+    if (rank == eliteboss::Rank::Boss) return Kind::Boss;
+    if (rank == eliteboss::Rank::Elite) return Kind::Elite;
+    return BodyKind(flags);
+}
+
+// What the game's difficulty index (0 easy, 1 normal, 2 hard, 3 lethal; -1 not known) adds.
+inline int DifficultyStep(Difficulty mode, int difficulty) {
+    if (mode == Difficulty::Off || difficulty < 0 || difficulty > 3) return 0;
+    const int step = difficulty == 0 ? -1 : difficulty >= 2 ? 1 : 0;
+    return mode == Difficulty::Easier && step > 0 ? 0 : step;
+}
+
+// N: how many average strikes kill him. An elite takes the more of `elite` and his body's.
+inline int HitsFor(const Config& c, uint32_t flags, int32_t archetype, int difficulty,
+                   Kind* kind = nullptr) {
+    const Kind k = KindOf(flags, archetype);
+    if (kind) *kind = k;
+    int n = c.hits[static_cast<int>(k)];
+    if (k == Kind::Elite) {
+        const int body = c.hits[static_cast<int>(BodyKind(flags))];
+        n = body > n ? body : n;
+    }
+    n += DifficultyStep(c.difficulty, difficulty);
+    return n < kLeastHits ? kLeastHits : n > kMostHits ? kMostHits : n;
+}
+
+// The least a strike does on an enemy of `most` health: N of them kill him (a hair over most / N,
+// so that float sums do not leave him a crumb). 0 when his most health is not known.
+inline float Floor(float most, int n) {
+    if (!std::isfinite(most) || !(most > 0.0f) || n < 1) return 0.0f;
+    return most / static_cast<float>(n) * 1.0005f;
+}
+
+// A strike's amount: what the chain made of it (`amount`, after every divisor), raised to the
+// floor times its power and part (`factor`, DamagePower's power times part; 1 when not known),
+// that times at most `bonus` and never under 1.
+inline float Least(float floor, float factor, float bonus) {
+    if (!(floor > 0.0f)) return 0.0f;
+    float f = std::isfinite(factor) ? factor : 1.0f;
+    const float most = std::isfinite(bonus) && bonus >= 1.0f ? bonus : 1.0f;
+    f = f < 1.0f ? 1.0f : f > most ? most : f;
+    return floor * f;
+}
+inline float Strike(float amount, float floor, float factor, float bonus) {
+    const float least = Least(floor, factor, bonus);
+    if (!(least > 0.0f)) return amount;
+    return std::isfinite(amount) && amount > least ? amount : least;
+}
+
+// At the game's damage function: `amount` (below 0 is damage) raised so that at least `floor`
+// (the strike's Least) lands. A heal, no damage, the game's killing blow and nonsense stay as they are.
+inline constexpr float kKillAmount = -1.0e6f;
+inline float AtLeast(float amount, float floor) {
+    if (!std::isfinite(amount) || !(amount < 0.0f) || amount <= kKillAmount || !(floor > 0.0f)) {
+        return amount;
+    }
+    return -amount < floor ? -floor : amount;
+}
+
+}  // namespace tsv::hitskill

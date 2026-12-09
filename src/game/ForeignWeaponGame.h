@@ -6,8 +6,9 @@
 #include "game/ForeignWeapon.h"
 
 // enemy_weapons.txt `take` (ForeignWeapon.h, E3): the game's side. The pose's thread asks for a
-// take, writes the weapon's place each image and lets it go; the camera update (the game's
-// thread) makes it Keyframed at the take and Dynamic at the release, and sees it despawn.
+// take, gives the weapon's place each image and lets it go; the camera update (the game's
+// thread) makes it Keyframed at the take and Dynamic at the release, writes the place each image
+// through the game's TransformChanged (bout 240) and sees it despawn.
 namespace tsv::foreignweapon {
 
 void Install(uintptr_t base);
@@ -37,8 +38,8 @@ struct Now {
 bool NowTaken(Now* out);
 // The glide is over: it is in the hand.
 void Arrived(uint32_t take);
-// Its place this image (the world's, unit rows): written to the game's object at once, and
-// again by the camera update.
+// Its place this image (the world's, unit rows): kept, and written to the game's object by the
+// camera update (the game's thread; the game's own calls are not made from the pose's).
 void Place(uint32_t take, const float world[16]);
 // The hand is not known this image (the game has the arm, tracking lost): the last place is
 // kept and written again, so the hold does not time out while the pose runs.

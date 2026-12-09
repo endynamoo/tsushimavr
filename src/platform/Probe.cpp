@@ -49,6 +49,7 @@
 #include "game/BowPhysics.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
+#include "platform/ExitGuard.h"
 #include "platform/MemoryScan.h"
 #include "platform/PageGuard.h"
 #include "platform/DrawTrace.h"
@@ -1692,6 +1693,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         return;
     }
     drawtrace::OnPresent();
+    exitguard::NoteGameRan();
     ++g_presents;
     ++g_frame;
     if (g_cfg.statsEveryPresents > 0 &&
@@ -1699,7 +1701,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         LogStats();
     }
     const probe::PresentCallback callback = g_presentCallback.load(std::memory_order_relaxed);
-    if (!callback) {
+    if (!callback || exitguard::Exiting()) {
         return;
     }
     // Flip-model swapchains rotate their buffers in D3D12: buffer 0 is the frame

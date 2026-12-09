@@ -32,7 +32,8 @@ effects are data in the archives: no effect ID for them is in the code.
    the left hand (dual wield) is not it. Every tap it does not take is logged with its reason
    (`Chi-Homura: the click refused: the right grip is not on or near the hilt (the tap goes on
    to Kage-Kubi or the crouch)`).
-2. **The click**: a tap of the right stick click (R3, read through OpenXR's right stick click
+2. **The gesture** (since 2026-12-08 the right trigger held 0.5 s with the pose; the R3 tap below
+   is `gesture click`): a tap of the right stick click (R3, read through OpenXR's right stick click
    action and StickShift's tap). With the pose held the tap is Chi-Homura's: neither the game's
    crouch nor Kage-Kubi gets it (`input: the right stick click's tap is Chi-Homura's`).
 3. **The gate**, in order: off, no Jin, the pose let go, dead, downed, a cutscene, a menu, on the
@@ -53,75 +54,133 @@ effects are data in the archives: no effect ID for them is in the code.
    death or downed, a cutscene, a menu, `off`, or the pose job stalling for a second. The kept
    effects fade out (`fade`), the cooldown starts.
 
-## The effects
+## Where the fire is, and why nothing was ever found (2026-12-08, evening)
 
-All are the game's own particle effects, spawned on the game's thread (the steady blend hook) by
-the game's spawn `+0x5B4600(out, owner, tag, effect, entity, joint, offset)`; each ID is first
-looked up in the loaded library (`[+0x20B6818]`, read only): an ID that is not loaded is never
-spawned (`NOT in the library`). A looping effect is kept and stopped at the end (`+0x5B9530`,
-then released as the game does); a one-shot is spawned again every `every` (0.4 s).
+Static research on the pinned exe (v1053.9.1110.1020) and the extracted `core_common.sprig`,
+`hero.xpps` (read only, clean room). Tags as in the catalogue: [static], [data], [log].
 
-- **The blade** (`effect <hex>`, up to 4): attached to Jin's katana (his thing of kind 7) at
-  `blade points` (3) points from `blade from` (20 cm) to `blade to` (80 cm) along its local Z
-  (`blade joint`, its root by default).
-- **The aura** (`aura <hex>`, up to 4): attached to Jin, `aura up` (90 cm) above his root.
-- **The drain** (`drain <hex>`): at each drained enemy, 1.2 m above his feet. Default: the
-  game's blood shot `0xBEC8C1DA3C341B99` (its own code spawns it), so a drain shows something
-  before the vampire sword's effects are found. `drain 0` turns it off.
+1. **The bug: a table row's second word is a holder, not the resource.** [static, data; sure]
+   The game's search `+0x9D4D70` ends `mov rax, [rows + i*16 + 8]; test rax, rax; je;
+   mov rbx, [rax]` (`+0x9D4DED`): the resource is the holder's first word. Chi-Homura and grass
+   touch read the kind at holder+0x10, so **every name failed the kind check whatever the table
+   held**: grass touch's `not found in Jin's or his parents' tables` for all four names (bouts
+   of 2026-12-08) is this. The packages agree: core_common's table holding `fire_blade` has
+   8-byte-apart slots (`0xE78A20..0xE78C58`) as its second words.
+2. **How TRIGGER_PSYS resolves a name** [static; sure]. `+0xCEFC60`: the table is the SCRIPT
+   OWNER's (`[ctx+0x10]`, then `[[[owner+0x28]+0x30]]`), the hash `[ctx+8]`, the entity the
+   native's first argument; `+0x58DA70` searches that one table, checks the kind (0x3C8) and calls
+   `+0x747E30`. Its sibling native `+0xCFD3F0` uses its first argument's table. `+0x747E30` has
+   that one caller: **every psys the scripts start comes from the prefab table of the object
+   that runs the script.**
+3. **No global name-to-psys map.** [static] All 47 callers of `+0x9D4D70` pass one object's
+   table (an object's `+0x28` data, a sound/action table, an animation db); some try a second
+   object's after the first (`+0x876EBA`, `+0x6A13C5`), none a global registry. The resource
+   maker (`+0x59F740`) registers nothing by name. So the "global" lookup is the walk the objects
+   allow (below).
+4. **The fire blade's psys name is `fire_blade`, not `fireblade`.** [data] In core_common
+   `fire_blade` (`0x1C1967A7C7053839`) is **a row of a 72-row prefab table** (file `+0x1CBDA858`)
+   beside `arrow_fire` (`0xD18FED74256417E8`), the fire arrow; core_common is always loaded.
+   `fireblade` is only in the scripts' generic by-name op (`0x1ADC`, the same op as `vox_alert`;
+   20 copies in core_common, one in hero.xpps): most likely the skill's or the buff's name
+   (`FireBlade` is a skill, a buff and a gadget kind in the exe). Which object owns that table
+   (Jin's hero prefab, the katana's, a fire gadget's) is only known in the game: `list` now logs
+   every table of the search with its source.
+5. **Fire arrows as the fallback**: `arrow_fire` sits in the same table as `fire_blade`, so
+   whatever object holds one holds the other; it is now the `firearrow` entry's first name and
+   in the `fireblade` entry's list.
 
-**The fallback until the IDs are found:** no blade or aura effect (logged once a burn:
-`no blade effect named (FALLBACK: effect <hex> ...)`), the blood shot at each drain, the buzzes
-and the focus sound. The heal works without any effect.
+**The lookup now** (`src/game/PsysLookupGame.cpp`, the order in `EffectCatalogue.h`
+`SearchOrder`, tested): the katana's table, its parents' (up to six), Jin's table, his parents'
+(for the aura and the drain Jin's chain comes first), then the tables of Jin's things (his
+children: the scabbard, the bow, his gear, up to 32), then a live psys under the katana or Jin
+whose own name hash (resource `+0x18`) it is. A table met twice is read once. Each find logs its
+source: `Chi-Homura: effect: blade `fireblade`: psys 1C1967A7C7053839 (fire_blade) found in
+Jin's table (owner ..., table ...; 9 table(s) in the search)`, or `NOT in any of the 9 table(s)
+searched ...`. Grass touch uses the same search (`displacement psys ...: found in ...`).
 
-### The library's list, the picks by name, and `cycle` (2026-12-07)
+## How it is lit (2026-12-08): the hold, `test`
 
-Bout 227 lit it with nothing named: nothing showed. Now, when no blade or aura effect is named
-(or with `list` in `chi_homura.txt`), the first burn reads the loaded library (`[+0x20B6818]`,
-the entries Lookup `+0x5B54E0` searches, and each entry's runtime record `[[lib+0xF0]+i*8]`) and
-logs every effect once: `Chi-Homura: list 17/328: <hex> (<name>) [+8 <hex>, record <addr>]`.
-A name is looked for in the entry's other 8 bytes and the record's first 0x100 bytes (text in
-place, a pointer to text, or to the game's counted string); whether the shipped game keeps any
-is what the first list shows.
+Bouts 236 and 237: every R3 tap was refused (`the sword is neither sheathed nor in the hand`),
+and R3 is also the crouch. So:
 
-- **Names found**: the blade, the aura and the drain are picked by name when none is named
-  (`NameScore`: a fire on a blade or sword, `FireBladeLegends` first; a fire, ember or aura on
-  a body; the vampire sword's leech or drain), logged as `Chi-Homura: effect: blade <hex>
-  (<name>) picked by its name`. A named `effect`/`aura`/`drain` always wins.
-- **No names** (`list: NO names in the library`): put `cycle` in `chi_homura.txt`. Light it,
-  draw the sword, and each R3 tap while it burns puts the library's next effect on the blade
-  (`Chi-Homura: cycle 17/328: blade <hex> (...)`), with a light buzz; the tap restarts its clock
-  and there is no cooldown. `cycle <n>` starts at the n-th. Then name the ones that look right
-  with `effect <hex>` and `aura <hex>` and take `cycle` out.
+- **The hold (default)**: the same pose (the left grip on or near the scabbard, the right on or
+  near the hilt; or drawn with the left grip on the scabbard), and **the right trigger held
+  0.5 s**: `Chi-Homura: the right trigger held 0.5 s with the scabbard and the hilt gripped: lit`.
+  Letting go of the trigger arms it again. R3 is then left to the crouch and Kage-Kubi.
+- `gesture click`: the old R3 tap back (alone); `gesture both`: either. `hold <s>`: 0.1 to 3.
+- **`test`** (or `always`): no gesture: it lights by itself whenever the katana is drawn in the
+  hand (free, no cooldown), burns while it stays drawn, goes out at the sheathe, and lights again
+  at the next draw: `Chi-Homura: TEST: BEGINS (the katana drawn in the hand)`. A refusal (a
+  cutscene, the horse) is logged once: `TEST: the katana is drawn but it does not light: ...`.
 
-Each spawn is logged once: `Chi-Homura: effect: blade <hex> (<name>) spawned on ...`.
+## The effects (2026-12-08: the game's particle systems)
 
-### Finding the IDs: `probe`
+The research of 2026-12-08 (`build/housekeeping/captures/EFFECT-CATALOGUE-2026-12-08.md`) found
+that the first spawn (`+0x5B4600`, its "library" of 328) is the game's **audio events**: the
+library is common_sound.sprig's sound bank. That is why nothing ever showed. The particle
+systems are resources of kind 0x3C8, named by the game's string hash (`h*101 + c`, lower case)
+and kept in an object's prefab table; the script native TRIGGER_PSYS finds one by its name and
+instances it on an entity (`+0x747E30`). The psys carries its own placement: no joint is passed.
 
-`chi_homura.txt` with `probe` hooks the game's spawn (read only, its bytes checked) and logs
-each new effect once per place: on Jin, on one of his things (the katana, the scabbard), spawned
-by him, or within `probe radius` (5 m) of him:
+All on the game's thread (the steady blend hook), every piece byte-checked at start
+(`Chi-Homura: the game's particle systems found (trigger +0x747E30, kind 0x3C8 check +0x58DA86,
+stop +0x74DC30)`):
 
-`Chi-Homura: probe: effect 1234ABCD... ON JIN: entity ..., joint 12, offset (0, 0, 90), owner ... (Jin), tag "...", from +0x...`
+- **The blade** (`blade <word>`, default `fireblade`): the catalogue entry's names
+  (`src/game/EffectCatalogue.h`) are looked up in the search above (the katana's chain, Jin's, his things'); the first
+  particle system found is instanced on the katana, kept, stopped at the end (`+0x74DC30`) and
+  given back. It is started once a burn (again only on another katana); whether it is a loop or
+  a one-shot is logged a second in (`a second in: still running` / `over`).
+  `Chi-Homura: effect: blade `fireblade`: psys <hash> (<name>) found in the katana's table`, then
+  `... STARTED on <katana>`; or `none of its 6 name(s) is a particle system in the katana's or
+  Jin's prefab table: NOT spawned`, and the `list` follows.
+- **The aura** (`aura <word>`, default `burn`): the same, on Jin.
+- **The drain** (`drain <word>`, none by default): on each drained person (his own table, then
+  Jin's), stopped 1.5 s after it began (a loop would run on). The blood shot `0xBEC8C1DA3C341B99` is a **sound**: it stays as
+  the drain's sound (`drain <hex>` another, `drain 0` none).
+- `effect <hex|name>` / `aura <hex|name>` name a particle system directly (a name is hashed).
+- `sound <hex>`: one of the game's audio events on the katana's origin (joint -1). The katana has
+  no joints: a joint on it crashed the game (bout 230), `blade joint` is refused there.
 
-At most 400 lines. Then light the katana with **Way of the Flame** (story mode's burning
-sword, Mythic Tale "The Undying Flame", if learned), stand by a fire, throw a fire bomb, use
-the healing and the Ghost weapons; the lines `on one of Jin's things` with a joint are blade
-candidates, `ON JIN` ones aura candidates. Try each with `effect <hex>` / `aura <hex>`.
-The Legends effects may not be loaded in the story at all: then the library check says so.
+The catalogue's words: on the blade `fireblade` (`flame`), `firearrow`, `vampsword` (`legends`),
+`explode`, `glow`, `ashes` (`embers`), `torch`; round Jin `burn` (`onfire`), `drainaura`,
+`charm`, `smokeheal`; on the drained `leech` (`spiritpull`), `poison`, `hunter`. Which of them
+Jin's and the katana's tables hold is only known in the game.
+
+### `list`, `cycle`, `probe`
+
+- `list`: every particle system in the katana's and Jin's prefab tables, with the catalogue's
+  name when it knows the hash: `Chi-Homura: list 3/41: psys <hash> (<name>) on Jin's table`.
+  Also logged by itself when the blade's entry is not found. `list sounds`: the audio bank.
+- `cycle` (`cycle <n>` from the n-th): light it, draw, and each R3 tap while it burns puts the
+  next particle system of that list on the blade (`Chi-Homura: cycle 4/41: blade psys <hash>`);
+  no cooldown, the clock restarts. Name the one that looks right with `effect <hash>`.
+- `probe` (read only): the audio events on Jin, his things or near him (`probe: sound ...`), and
+  now each particle system the game instances under Jin or one of his things (`+0x8488A0`,
+  byte-checked): `Chi-Homura: probe: PSYS <res> on one of Jin's things (the katana?): parent ...,
+  name hash <hash> (...) in Jin's table`. Use Way of the Flame with it: that line is the fire
+  blade's own particle system.
 
 ## chi_homura.txt (a development switch: on without the file)
 
 | Word | Default | Range |
 |---|---|---|
 | `off` / `on` | on | |
+| `test` / `always` (lit whenever the katana is drawn) | off | |
+| `gesture hold` / `click` / `both` | hold | |
+| `hold <s>` (the trigger with the pose) | 0.5 | 0.1 to 3 |
 | `time <s>` | 12 | 1 to 120 |
 | `steal <share>` (of each hit's damage) | 0.25 | 0 to 2 |
 | `cooldown <s>` (from the end) | 30 | 0 to 600 |
 | `cost <Resolve>` | 1 | 0 to 10 |
 | `sheathe 0` (sheathing does not end it) | 1 | |
-| `effect <hex>` (the blade's, up to 4) | none | |
-| `aura <hex>` (up to 4) | none | |
-| `drain <hex>`, `drain 0` | the blood shot | |
+| `blade <word>` (a catalogue entry), `blade off` | `fireblade` | |
+| `aura <word>`, `aura off` | `burn` | |
+| `drain <word>` (a psys on each drained enemy) | none | |
+| `effect <hex|name>` (a psys for the blade, up to 4) | none | |
+| `aura <hex|name>` (a psys round Jin, up to 4) | none | |
+| `sound <hex>` (an audio event on the katana, up to 4) | none | |
+| `drain <hex>` (the drain's sound), `drain 0` (no sound, no psys) | the blood shot | |
 | `blade points <n>` | 3 | 1 to 8 |
 | `blade from <cm>`, `blade to <cm>` | 20, 80 | 0 to 150 |
 | `blade joint <n>`, `aura joint <n>` | -1 (the root) | -1 to 4095 |
@@ -129,6 +188,7 @@ The Legends effects may not be loaded in the story at all: then the library chec
 | `every <s>` (a one-shot spawned again) | 0.4 | 0.05 to 10 |
 | `fade <s>` (a kept effect's fade at the end) | 0.4 | 0 to 5 |
 | `probe`, `probe radius <m>` | off, 5 | up to 50 |
+| `list`, `list sounds`, `cycle`, `cycle <n>` | off | |
 
 ## Not built yet
 
@@ -139,6 +199,16 @@ The Legends effects may not be loaded in the story at all: then the library chec
   game gives a hero a buff was not traced.
 - **A heal through the game** (`HEAL_HIT_POINTS`, `SET_HEAL_HIT_POINTS` natives): not traced; the
   plain write of `+0x1974` is used.
+
+## Test plan (2026-12-08 evening: see the fire first)
+
+1. `chi_homura.txt` with the one word `test`. Draw the katana: the log says `TEST: BEGINS`, then
+   `effect: blade `fireblade`: psys ... found in <source>` and `... STARTED on <katana>`. Look
+   at the blade. Sheathe: `ENDS (the sword went back into its scabbard)`; draw again: lit again.
+2. If `NOT in any of the N table(s)`: add `list` (every psys of every table, with its source),
+   then `cycle` with `test` and tap R3 while drawn to step through them.
+3. Without `test`: grip the scabbard and the hilt, hold the right trigger 0.5 s: `lit`. R3 alone
+   still crouches. `gesture click` for the old tap.
 
 ## Test plan (the first bout)
 
@@ -153,3 +223,5 @@ The Legends effects may not be loaded in the story at all: then the library chec
    `refused: still cooling down`.
 5. With `probe` in `chi_homura.txt`: use Way of the Flame if Jin has it, a fire bomb, a fire;
    send the log.
+6. (2026-12-08) The fire: the log after BEGINS says which particle system the blade and the aura
+   got, or that none was found and what the tables hold (`list`). With `cycle`, tap through them.

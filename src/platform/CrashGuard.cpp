@@ -14,6 +14,7 @@
 
 #include "common/Log.h"
 #include "platform/CrashFormat.h"
+#include "platform/ExitGuard.h"
 
 namespace tsv::crash {
 namespace {
@@ -224,16 +225,54 @@ void ReportOnce(EXCEPTION_POINTERS* pointers, const char* how) {
     }
 }
 
+// The filter we replaced (the game's, +0x4401B0), under SEH: when it faults itself, the
+// original exception goes on to Windows instead of the filter's own fault.
+LONG CallNext(LPTOP_LEVEL_EXCEPTION_FILTER next, EXCEPTION_POINTERS* pointers) {
+    __try {
+        return next(pointers);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+}
+
+// The game is closing (ExitGuard.h): one line, on this thread (no thread can start now), the
+// progress says it closed, and the process ends as it was about to. The game's filter is not
+// called: its systems are gone (it faulted at +0x409227 on every close, 2026-12-08).
+[[noreturn]] void EndQuietly(EXCEPTION_POINTERS* pointers) {
+    char line[MAX_PATH + 256] = "exit: an exception while the game was closing";
+    if (pointers && pointers->ExceptionRecord) {
+        const EXCEPTION_RECORD& record = *pointers->ExceptionRecord;
+        char where[MAX_PATH + 32];
+        Locate(reinterpret_cast<uint64_t>(record.ExceptionAddress), where, sizeof(where));
+        std::snprintf(line, sizeof(line),
+                      "exit: exception %08lX at %s while the game was closing (%s): the process "
+                      "ends quietly\n",
+                      record.ExceptionCode, where,
+                      exitguard::ReasonName(exitguard::Global().Why()));
+    }
+    LogRaw(line, std::strlen(line));
+    g_progress.exited = true;
+    WriteProgressUnlocked();
+    TerminateProcess(GetCurrentProcess(), 0);
+    for (;;) {
+        Sleep(INFINITE);
+    }
+}
+
 LONG WINAPI Filter(EXCEPTION_POINTERS* pointers) {
     // The filter that we replaced may call back into ours (it took us as its previous).
     if (g_inFilter.exchange(true)) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
+    if (exitguard::Decide(exitguard::Exiting()) == exitguard::FilterStep::EndQuietly) {
+        EndQuietly(pointers);
+    }
     if (pointers && pointers->ExceptionRecord) {
         ReportOnce(pointers, "unhandled");
     }
     const LPTOP_LEVEL_EXCEPTION_FILTER next = g_previousFilter;
-    const LONG result = next && next != &Filter ? next(pointers) : EXCEPTION_CONTINUE_SEARCH;
+    const LONG result =
+        next && next != &Filter ? CallNext(next, pointers) : EXCEPTION_CONTINUE_SEARCH;
     g_inFilter.store(false);
     return result;
 }

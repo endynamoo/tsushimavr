@@ -218,7 +218,7 @@ void TestBareHandsDef() {
           d.strikeCount == 1 && d.blockCount == 1 && d.bladeCount == 0 && !d.strikes[0].edged &&
               d.strikes[0].blade == -1 && std::strcmp(d.strikes[0].name, "the knuckles") == 0);
     Check("bare hands: hand_to_hand.txt's numbers as data",
-          Near(d.strikes[0].damage, 0.5f) && Near(d.strikes[0].jab, 1.25f) && Near(d.speed.light, 300.0f) &&
+          Near(d.strikes[0].damage, 0.5f) && Near(d.strikes[0].jab, 1.25f) && Near(d.speed.light, 35.0f) &&
               Near(d.speed.firm, 700.0f) && Near(d.speed.hard, 1100.0f) && Near(d.blocks[0].reach, 30.0f) &&
               Near(d.blocks[0].soft, 300.0f) && Near(d.blocks[0].perfect, 600.0f) && d.stagger.on &&
               Near(d.stagger.from, 300.0f) && d.stagger.quietMs == 800 && Near(d.wear, 0.15f) &&

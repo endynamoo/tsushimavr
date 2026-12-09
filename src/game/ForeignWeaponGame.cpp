@@ -30,6 +30,7 @@ constexpr uint64_t kFollowSayMs = 5000;  // the write's follow line at most this
 
 using SetKindFn = void(__fastcall*)(uintptr_t body, int kind);
 using SetVectorFn = void(__fastcall*)(uintptr_t thing, const float* v);
+using TransformChangedFn = void(__fastcall*)(uintptr_t thing);
 
 uintptr_t g_base = 0;
 std::atomic<uint32_t> g_setKind{0};  // its offset, 0 when not found
@@ -40,19 +41,21 @@ Holder g_holder;           // g_lock
 Foreign g_foreign;         // g_lock: the taken one's def
 uint32_t g_take = 0;       // g_lock
 float g_from[16] = {};     // g_lock: where it was taken (unit rows)
-float g_was[16] = {};      // g_lock: its +0x150 as read at the take (its last column, its scale)
-float g_lengths[3] = {1.0f, 1.0f, 1.0f};
 int g_quatWay = 0;         // g_lock: QuaternionWay of its +0x110 at the take
 int g_kindWas = -1;        // g_lock
 float g_place[16] = {};    // g_lock: the last place the pose gave
 bool g_placeKnown = false;
+float g_written[3] = {};   // g_lock: the last place the game's thread wrote (its origin)
+bool g_writtenKnown = false;
+Follow g_follow;           // g_lock: the whole hold
+Follow g_followWindow;     // g_lock: since the last follow line
+bool g_followFirstSaid = false;
 uint64_t g_placeTick = 0;
 float g_letVelocity[3] = {};  // g_lock: the launch at the let-go
 float g_letSpin[3] = {};
 const char* g_letWhy = "";
 uint64_t g_takenAt = 0;
 uint64_t g_followSaid = 0;
-float g_followMost = 0.0f;
 unsigned g_writes = 0;
 
 // No C++ objects in the functions with __try: they must not need unwinding.
@@ -81,6 +84,14 @@ bool Write(uintptr_t address, const void* in, size_t size) {
 bool CallSetKind(uintptr_t fn, uintptr_t body, int kind) {
     __try {
         reinterpret_cast<SetKindFn>(fn)(body, kind);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool CallTransformChanged(uintptr_t fn, uintptr_t thing) {
+    __try {
+        reinterpret_cast<TransformChangedFn>(fn)(thing);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -127,23 +138,49 @@ bool Setters(uintptr_t w, uintptr_t* velocity, uintptr_t* spin) {
            *spin == g_base + kSetSpin;
 }
 
+// The weapon's TransformChanged (vtable +0x160), if it is the one expected.
+bool TransformSetter(uintptr_t w, uintptr_t* fn) {
+    uintptr_t vtable = 0;
+    return ReadValue(w, &vtable) && ReadValue(vtable + kTransformChangedSlot, fn) &&
+           *fn == g_base + kTransformChanged;
+}
+
 const char* SideName(int side) { return side == 0 ? "left" : "right"; }
 const char* HoldName(weapon::Grip g) { return g == weapon::Grip::Reverse ? "reverse" : "forward"; }
 
-// Its place written: +0x150 at its kept scale, its local place (+0x120) and turn (+0x110; it
-// has no parent, so local is the world's). g_lock held.
-bool WritePlaceLocked(uintptr_t w, const float place[16]) {
-    float m[16];
-    Scaled(place, g_lengths, g_was, m);
-    bool ok = Write(w + kMatrix, m, sizeof(m));
-    ok = Write(w + kLocalPlace, place + 12, 3 * sizeof(float)) && ok;
-    if (g_quatWay != 0) {
-        float q[4];
-        QuaternionFor(g_quatWay, place, q);
-        ok = Write(w + kLocalTurn, q, sizeof(q)) && ok;
+// The game's thread only (bout 240): its place written as the game moves a thing, its local
+// place (+0x120) and turn (+0x110; it has no parent, so local is the world's), then the game's
+// TransformChanged, which rebuilds +0x150, its joints (what the mesh is drawn from), its
+// physics body and its render proxy. Writing +0x150 alone, from the pose's thread, moved none
+// of them. Not under g_lock: the game's call may wait on what the pose's thread holds.
+struct Written {
+    bool ok = false;
+    float after = 1.0e9f;  // cm from the place written, +0x150 just after
+    bool stamped = false;  // its transform number moved
+};
+Written WriteToGame(uintptr_t w, const float place[16], int quatWay) {
+    Written r;
+    uintptr_t changed = 0;
+    uint8_t flags = 0;
+    uint32_t stampWas = 0, stampNow = 0;
+    if (quatWay == 0 || !TransformSetter(w, &changed) || !ReadValue(w + kWorldFlags, &flags) ||
+        !(flags & kInWorld) || !ReadValue(w + kTransformStamp, &stampWas)) {
+        return r;
     }
-    ++g_writes;
-    return ok;
+    float q[4];
+    QuaternionFor(quatWay, place, q);
+    if (!Write(w + kLocalPlace, place + 12, 3 * sizeof(float)) || !Write(w + kLocalTurn, q, sizeof(q)) ||
+        !CallTransformChanged(changed, w)) {
+        return r;
+    }
+    float seen[16];
+    r.ok = true;
+    r.stamped = ReadValue(w + kTransformStamp, &stampNow) && stampNow != stampWas;
+    if (Read(w + kMatrix, seen, sizeof(seen))) {
+        const float d = Distance3(seen + 12, place + 12);
+        r.after = std::isfinite(d) ? d : 1.0e9f;
+    }
+    return r;
 }
 
 // The game's thread: the take (Keyframed, no velocity or spin). g_lock held.
@@ -166,9 +203,14 @@ void DoTake(uint64_t now) {
     }
     uintptr_t setVelocity = 0, setSpin = 0;
     if (!Setters(w, &setVelocity, &setSpin)) return refuse("its velocity setters are not the ones expected");
+    uintptr_t changed = 0;
+    if (!TransformSetter(w, &changed)) return refuse("its TransformChanged (vtable +0x160) is not the one expected");
+    uint8_t flags = 0;
+    if (!ReadValue(w + kWorldFlags, &flags) || !(flags & kInWorld)) return refuse("it is not in the world (+0xE2)");
     int32_t kindWas = -1;
     ReadValue(w + kMotionKind, &kindWas);
     g_quatWay = Read(w + kLocalTurn, turn, sizeof(turn)) ? QuaternionWay(turn, from) : 0;
+    if (g_quatWay == 0) return refuse("its local turn +0x110 does not match its rows (the game would keep it)");
     if (!CallSetKind(g_base + setKind, w + kBody, kKeyframed)) return refuse("SetMotionKind faulted");
     int32_t kind = -1;
     if (!ReadValue(w + kMotionKind, &kind) || kind != kKeyframed) {
@@ -180,24 +222,25 @@ void DoTake(uint64_t now) {
     alignas(16) const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     const bool still = CallSetVector(setVelocity, w, zero) && CallSetVector(setSpin, w, zero);
     std::memcpy(g_from, from, sizeof(from));
-    std::memcpy(g_was, was, sizeof(was));
-    std::memcpy(g_lengths, lengths, sizeof(lengths));
     g_kindWas = kindWas;
     g_takenAt = now;
     g_followSaid = now;
-    g_followMost = 0.0f;
     g_writes = 0;
     g_placeKnown = false;
+    g_writtenKnown = false;
+    g_follow.Clear();
+    g_followWindow.Clear();
+    g_followFirstSaid = false;
     g_placeTick = now;  // the pose has kStaleMs to give its first place
     const bool letFirst = g_holder.phase() == Phase::Letting;
     g_holder.Taken();
     Log("%s: TOOK %llX (%s, type %d, box %.0f..%.0f, %.0f cm) into the %s hand, %s grip, from %.0f cm: "
-        "Keyframed (motion kind was %d)%s; its place is written each image (scale %.2f %.2f %.2f, "
-        "local turn %s); damage x%.2f%s",
+        "Keyframed (motion kind was %d)%s; its place is written each image as the game moves a thing "
+        "(+0x120/+0x110, then TransformChanged; scale %.2f %.2f %.2f, local turn %s); damage x%.2f%s",
         kName, static_cast<unsigned long long>(w), g_foreign.def.name, g_foreign.type, g_foreign.low,
         g_foreign.high, g_foreign.high - g_foreign.low, SideName(g_holder.side()), HoldName(g_holder.grip()),
         g_holder.distance(), kindWas, still ? ", stopped" : ", its velocity NOT zeroed", lengths[0], lengths[1],
-        lengths[2], g_quatWay > 0 ? "as read" : g_quatWay < 0 ? "conjugate" : "NOT written (does not match)",
+        lengths[2], g_quatWay > 0 ? "as read" : "conjugate",
         g_foreign.damage, letFirst ? "; already let go: it is let go at once" : "");
 }
 
@@ -211,7 +254,6 @@ void DoRelease() {
     }
     const uint32_t setKind = g_setKind.load(std::memory_order_acquire);
     bool ok = IsWeaponObject(w);
-    if (ok && g_placeKnown) WritePlaceLocked(w, g_place);
     ok = ok && setKind && CallSetKind(g_base + setKind, w + kBody, kDynamic);  // the game's drop
     uintptr_t setVelocity = 0, setSpin = 0;
     alignas(16) float v[4] = {g_letVelocity[0], g_letVelocity[1], g_letVelocity[2], 0.0f};
@@ -220,12 +262,14 @@ void DoRelease() {
                           CallSetVector(setSpin, w, s);
     int32_t now = -1;
     ReadValue(w + kMotionKind, &now);
-    Log("%s: LET GO %llX (%s, %s): %s, motion kind %d, at %.0f cm/s, spin %.1f rad/s%s; held %.1f s, %u writes",
+    Log("%s: LET GO %llX (%s, %s): %s, motion kind %d, at %.0f cm/s, spin %.1f rad/s%s; held %.1f s, %u writes "
+        "(%u taken by the game, %u landed; +0x150 at most %.1f cm off after a write, %.1f cm between): %s",
         kName, static_cast<unsigned long long>(w), g_foreign.def.name, g_letWhy,
         ok ? "the game's physics has it again" : "it could NOT be handed back", now,
         std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]),
         launched ? "" : " (the launch NOT set)", static_cast<double>(GetTickCount64() - g_takenAt) / 1000.0,
-        g_writes);
+        g_writes, g_follow.stamped, g_follow.landed, g_follow.worstAfter, g_follow.worstBetween,
+        g_follow.Verdict());
     g_holder.Released();
     enemyweapons::SetTaken(w, false);
 }
@@ -334,15 +378,13 @@ void Place(uint32_t take, const float world[16]) {
     if (take != g_take || !g_holder.Holding() || !nativesword::Rigid(world)) return;
     std::memcpy(g_place, world, sizeof(g_place));
     g_placeKnown = true;
-    g_placeTick = GetTickCount64();
-    WritePlaceLocked(g_holder.weapon(), g_place);
+    g_placeTick = GetTickCount64();  // the game's thread writes it (Step)
 }
 
 void Keep(uint32_t take) {
     std::lock_guard guard(g_lock);
     if (take != g_take || !g_holder.Holding() || !g_placeKnown) return;
-    g_placeTick = GetTickCount64();
-    WritePlaceLocked(g_holder.weapon(), g_place);
+    g_placeTick = GetTickCount64();  // the game's thread writes the last place again
 }
 
 void Let(uint32_t take, const float velocity[3], const float spin[3], const char* why) {
@@ -363,7 +405,7 @@ void Step(uintptr_t jin) {
     static uint64_t lastStep = 0;
     const bool resumed = lastStep != 0 && now - lastStep > kStaleMs;  // after a menu or a load
     lastStep = now;
-    std::lock_guard guard(g_lock);
+    std::unique_lock guard(g_lock);
     if (resumed) {
         g_placeTick = now;  // the pose stopped with the camera update: it has kStaleMs again
     }
@@ -415,24 +457,40 @@ void Step(uintptr_t jin) {
         return;
     }
     if (!g_placeKnown) return;
-    // The write test (research P4), on every hold: how far the game's +0x150 is from the last
-    // place written when the camera update comes. 0 cm: the game keeps what is written.
+    // The follow test (bout 240), on every hold: how far the game's +0x150 is from the last place
+    // written when the camera update comes again (something else moved it between: the physics,
+    // an attachment), and just after each write (the game took it: its transform number moved).
     float seen[16];
-    if (Read(w + kMatrix, seen, sizeof(seen))) {
-        const float d = std::sqrt((seen[12] - g_place[12]) * (seen[12] - g_place[12]) +
-                                  (seen[13] - g_place[13]) * (seen[13] - g_place[13]) +
-                                  (seen[14] - g_place[14]) * (seen[14] - g_place[14]));
-        if (std::isfinite(d) && d > g_followMost) g_followMost = d;
+    if (g_writtenKnown && Read(w + kMatrix, seen, sizeof(seen))) {
+        const float d = Distance3(seen + 12, g_written);
+        g_follow.Kept(d);
+        g_followWindow.Kept(d);
     }
-    if (now - g_followSaid >= kFollowSayMs) {
-        Log("%s: %llX held in the %s hand: the game's +0x150 was at most %.1f cm from the place written (in "
-            "%.0f s, %u writes)",
-            kName, static_cast<unsigned long long>(w), SideName(g_holder.side()), g_followMost,
-            static_cast<double>(now - g_followSaid) / 1000.0, g_writes);
+    float place[16];
+    std::memcpy(place, g_place, sizeof(place));
+    const int quatWay = g_quatWay;
+    const uint32_t take = g_take;
+    guard.unlock();
+    const Written r = WriteToGame(w, place, quatWay);  // the game's call: not under g_lock
+    guard.lock();
+    if (take != g_take || g_holder.weapon() != w) return;  // let go or taken again meanwhile
+    ++g_writes;
+    g_follow.Wrote(r.ok ? r.after : 1.0e9f, r.ok && r.stamped);
+    g_followWindow.Wrote(r.ok ? r.after : 1.0e9f, r.ok && r.stamped);
+    std::memcpy(g_written, place + 12, sizeof(g_written));
+    g_writtenKnown = r.ok;
+    const bool first = !g_followFirstSaid && now - g_takenAt >= 1000;
+    if (first || now - g_followSaid >= kFollowSayMs) {
+        Log("%s: %llX held in the %s hand: %u writes in %.1f s, %u taken by the game (its transform number "
+            "moved), %u landed; +0x150 at most %.1f cm from the place just after a write, %.1f cm before the "
+            "next: %s",
+            kName, static_cast<unsigned long long>(w), SideName(g_holder.side()), g_followWindow.writes,
+            static_cast<double>(now - g_followSaid) / 1000.0, g_followWindow.stamped, g_followWindow.landed,
+            g_followWindow.worstAfter, g_followWindow.worstBetween, g_followWindow.Verdict());
+        g_followFirstSaid = true;
         g_followSaid = now;
-        g_followMost = 0.0f;
+        g_followWindow.Clear();
     }
-    WritePlaceLocked(w, g_place);
 }
 
 }  // namespace tsv::foreignweapon

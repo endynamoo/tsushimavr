@@ -25,7 +25,11 @@ struct Blow {
     float blade[3] = {};  // hilt to tip, or all 0 when not known
     float hilt[3] = {};   // the blade's hilt end (with `blade`, the blade in the world)
     uintptr_t weapon = 0;  // Jin's katana (RealHit Hit::weapon): its model takes the blade's blood
-    bool otherBlade = false;  // the tanto's or the second hand's blade made it, not the katana
+    // The blade that made it (weapon::BladeId, WeaponBlood.h: 0 the katana, 1 the tanto, 2 an
+    // enemy's weapon) and whether the second hand's track did (dual_wield.txt): its blood goes on
+    // that blade (gash.txt, GashGame.cpp BloodyBlade).
+    uint8_t bladeId = 0;
+    bool secondHand = false;
     float height = NAN;   // above his feet
     float power = 0.0f;   // DamagePower.h Power
     float health = 0.0f;  // before the hit
@@ -51,5 +55,9 @@ void NoteHit(const Blow& blow);
 // the log. Changes nothing. The camera update only.
 bool Qualifies(const Blow& blow, char* text, size_t size);
 void Step(uint64_t now);
+// The backstab (Backstab.h): his neck in the world, the joint of his rig that has the name of Jin's
+// neck joint (13, else 12 or 14; any rig that shares the name, not only Jin's own). False if his
+// rig has none or it cannot be read (`joint` -1). The camera update only.
+bool NeckPoint(uintptr_t jin, uintptr_t person, float out[3], int* joint);
 
 }  // namespace tsv::dismember

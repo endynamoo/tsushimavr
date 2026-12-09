@@ -79,7 +79,9 @@ Logic in `src/game/IntroHorde.h` (no game code; `tests/intro_horde_selftest.cpp`
   fight going; the script's next beat starts when it wants to.
 - **Extras are roster members,** so ON_ROSTERS_DEFEATED / enemies-remaining triggers wait for
   them too: at most `<cap>` alive and `<most>` per fight. A member whose person does not appear
-  in 12 s is taken out of its roster again; after 3 such failures the fight gets no more.
+  in 12 s is defeated in its roster by the game's own code (+0x9455A0) and left in its list,
+  never taken out: freeing it crashed the game's AI, which still held it (bout 241,
+  +0x945830 reading 0x28); after 3 such failures the fight gets no more.
 - **Story characters:** only archetype Samurai with at most 150 most health is harmed. Lord
   Shimura, if he is a Samurai with 150 or less, would also take harder hits; whether a scripted
   ally can die at all is still the game's (it may keep him alive by itself). UNVERIFIED.
@@ -118,6 +120,49 @@ allies, 0 enemies). Three causes, and their fixes:
   1,000 most health are left alone. The line says `N ally bleeds`.
 - **Numbers:** `<enemies>` 20 (was 16), `<ally harm>` 5 (was 3): the owner's "too many allies
   on the beach; bring their numbers down and the enemies up".
+
+## Whose side (2026-12-08, fix/horde-sides)
+
+- **The bug.** The horde took a person whose team byte (`person+0xB8`, byte `+4`) equals the
+  byte at `+0x3496774` for an ally. That byte is not Jin's side: the game's side test
+  `+0x847D80` compares the same two bytes and returns 2 when they are equal, 1 when not
+  [static, disassembled], and the enemies are side 2 (RealHit's "the enemies are side 2"
+  in every log of 2026-12-04..08) [live]. So every open-world enemy was an "ally": every
+  open-world `horde: fight` line read "N allies, N enemies ... the world's list N enemies and
+  0 allies near (N and 0 not in a roster)" (the same N people, allies by the byte, enemies by
+  the world's list); with 3 or more near, the fight became "a big battle", which cuts Jin's
+  damage by the story battle's divisor (`legends::StoryBattleDivisor`, RealHit) and caps the
+  shadow and grass distances (32 such lines in the logs of 2026-12-07..08). With no roster
+  holding an "enemy", no wave was ever added, and `legends: spawn` found "no roster with an enemy near Jin"
+  for the same reason.
+- **The fix.** Sides come from the game's test, as `AllFoes.h` has them (`horde::SideOf`):
+  side 1 or 2, the hostile one RealHit's learned side, else 2; 0, 3, 4 or not read is neither.
+  A big battle also needs an enemy near when it starts (`horde::Big`), and a fight goes on only
+  while an enemy is near (`horde::Fighting`): a town's samurai are no battle. The allies' bleed
+  and harder hits use the same sides. The fight line ends with `sides near (game's test,
+  hostile side H, 0 not learned: 2): A allies, E enemies, U unknown (the old team byte: B
+  allies)`.
+- **The beach.** Its logs (bouts 160, 161) were rotated out; by the same test its samurai are
+  side 1 and its Mongols side 2 (bout 133: RealHit's learned sides kept Jin's blade off the
+  samurai). Bout 161's "16 to 22 allies, 0 enemies" were very likely Mongols counted as allies.
+  UNVERIFIED until the next beach run: check the `sides near` counts there.
+- **The other users (fix/sides-everywhere).** The same byte test was in three more places;
+  all now use the game's side test (`horde::SideOf`, `horde::SideCount`, `horde::IsEnemy`):
+  - *Fortress* (`FortressGame.cpp`): a roster was a hostile garrison when a member's byte
+    DIFFERED from `+0x3496774`, i.e. when it held Jin's side. INVERTED: the Mongols' camps had
+    no garrison, so the counter-attack fed allied rosters or was "NOT sent". Now a roster with
+    an enemy is hostile; the Ctrl+F11 list logs the members' sides (and the old byte's count).
+  - *Chi-Homura* (`ChiHomuraGame.cpp`): drained when Jin's byte differed from the target's.
+    INVERTED (Jin's byte is the enemies'): 0 drains in all 11 casts of the logs at hand; allies
+    would have been drained. Now only an enemy is drained; the first 8 refusals are logged with
+    the side.
+  - *Ghost Host clones* (`GhostClones.cpp`): the clones' targets come from `AllFoesNear` (the
+    side test already) and their donors from `enemies::CloneDonors` (fixed in fix/horde-sides:
+    before it, "the hero's team" donors were Mongols, so a clone could share the enemies'
+    team). Only its log label still read the byte; it now names the side. The "no clone" line
+    counts the donors of Jin's side.
+  UNVERIFIED in game: a fortress counter-attack, a Chi-Homura drain on an enemy, a clone
+  turning on its enemy.
 
 ## UNTESTED IN GAME (everything; the headset decides)
 

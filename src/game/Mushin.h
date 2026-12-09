@@ -7,6 +7,7 @@
 
 #include "game/MushinGrip.h"
 #include "game/MushinLoco.h"
+#include "game/MushinSpeed.h"
 #include "game/OwnDash.h"
 
 // Mushin (無心, "no-mind": the samurai's calm, clear focus in combat), Jin's first ability
@@ -22,9 +23,11 @@
 // left stick (KickEdge, the same as the standoff's kick: one code path). The hilt comes up
 // (NativeDraw's thumb push), and the world slows to `slow` for `time` real seconds, through the
 // game's clock: one slot, the focus slot, that the standoff's kick shares (SlotOwner). The
-// player's hands and view stay real time. Outside a standoff it spends `resolve` of the game's
-// Resolve (Jin +0x43A4) when that can be read, none while infinite_resolve.txt is on, and waits
-// `cooldown` before the next.
+// player's hands and view stay real time. Outside a standoff it needs `resolve` of the game's
+// Resolve (Jin +0x43A4) to begin and then drains it while it runs (ResolveDrain: `drain` s per
+// Resolve in real time, `swing` more per draw-cut; ends with End::Resolve at 0) when that can
+// be read, none while infinite_resolve.txt is on, and waits `cooldown` before the next. Jin runs
+// at `speed` times the game's sprint in it (MushinSpeed.h).
 //
 // The strike: the first draw-cut in the focus (the drawn blade, the right hand fast) is the
 // Mushin strike: the mod pulls Jin to the nearest enemy in front (PickDashTarget) and makes its
@@ -54,6 +57,30 @@ inline constexpr float kDamageMost = 100.0f;
 inline constexpr uint64_t kToggleDebounceMs = 400;  // a toggle's kick, then not again so soon
 inline constexpr float kResolveDefault = 1.0f;  // the game's unit
 inline constexpr float kResolveMost = 10.0f;
+// The drain (the owner, 2026-12-08: "When it turns on, it ticks at a rate where one full Resolve
+// drains in about 3 seconds, and each swing takes a small percentage more, maybe 2 to 3% more per
+// swing. So you can use it, but it drains. Five swings should take about 5 Resolve, maybe 4 if
+// you're fast enough."). `drain <s>`: real seconds per Resolve while it runs (0: the old cost,
+// `resolve` once at the start). `swing <Resolve>`: each draw-cut (a strike handed on) costs this
+// much more. `swing_rate <pct>`: each draw-cut also makes the drain this much faster, compounding.
+//
+// The defaults, from bout 240's chain (2026-12-08 18:58:18.955 on: 5 draw-cut strikes at +1.7,
+// +4.0, +6.0, +7.6 and +9.0 s, about 9.5 s for the five kills): by time 9.5 / 3 = 3.17 Resolve;
+// the owner's 5 leaves 1.83 for five swings, 0.37 each: `swing 0.35` (4.9 in all). A fast chain
+// is bounded by the settle (1 s) and the strike's own time: about 1.4 s a kill (bout 240's
+// quickest gap, 1.36 s), so five in about 6.5 s: 2.17 + 1.75 = 3.9, the owner's "maybe 4".
+// Read as a rate, "2 to 3% more per swing" (swing_rate 2.5) would make the chain only 3.3: the
+// rate needs about 22% a swing to reach 5, so the per-swing cost is the default reading and
+// swing_rate (default 0) is there to try the other.
+inline constexpr float kDrainDefault = 3.0f;    // s per Resolve, real time
+inline constexpr float kDrainLeast = 0.5f;
+inline constexpr float kDrainMost = 60.0f;
+inline constexpr float kSwingDefault = 0.35f;   // Resolve per draw-cut
+inline constexpr float kSwingMost = 5.0f;
+inline constexpr float kSwingRateMost = 100.0f; // % per draw-cut
+inline constexpr float kSpendStep = 0.1f;       // Resolve is taken in steps of this
+inline constexpr float kResolveEmpty = 0.05f;   // at or under this, it ran out
+inline constexpr uint64_t kDrainGapMostMs = 500;  // one image's gap counts at most this
 // Jin + this is his Resolve, a float in the game's units (InfiniteResolve.h kResolveAt,
 // docs/RE-NOTES.md "Jin's Resolve"; static, build v1053.9.1110.1020). Used only when the
 // game's code there matched at the start (infiniteresolve::PlaceKnown), unless mushin.txt
@@ -110,6 +137,14 @@ inline const char* StrikeMoveName(StrikeMove m) {
 }
 inline constexpr uint64_t kDiveAsk = 0xC35806AF2D079700ull;   // the ability asked
 inline constexpr uint64_t kDiveMove = 0x9D0BD26E2ABECFEFull;  // the move it starts
+// The ability is a name for four rows of the katana's (its +0x360 list, read live 2026-12-08:
+// DIVE-RESEARCH-2026-12-08.md), of which the game starts the one whose own conditions pass: the
+// dash strike 9D0BD26E2ABECFEF, and E67A4894AAAB7606 (the X after a perfect dodge started it in
+// the 2026-12-08 log, a paired kill both times), 2F29C02A0D2562AB and A9200AE201B3E152.
+inline bool DiveRow(uint64_t move) {
+    return move == kDiveMove || move == 0xE67A4894AAAB7606ull || move == 0x2F29C02A0D2562ABull ||
+           move == 0xA9200AE201B3E152ull;
+}
 //
 // Why the game said no to every one of the mod's asks (66 of 66 in the logs of bouts 213 to
 // 219, so every strike was X, and X on an unaware enemy was the game's assassination: the owner
@@ -136,6 +171,28 @@ inline bool AskDiveAgain(uint64_t sinceFirst, int asked, bool started) {
     return !started && asked > 0 && asked < kDiveMostAsks && sinceFirst < kDiveAskMs;
 }
 
+// The dive asked in the game's counter window (the slow motion of a perfect dodge or parry:
+// RealHit.cpp DodgeCounter, TantoImpale). Why the dodge's were refused (the log of 2026-12-08,
+// build/housekeeping/captures/DIVE-RESEARCH-2026-12-08.md): asked at the first image of the
+// slow motion (157 to 235 ms after B) and for only 200 ms (8 asks) of real time, which at the
+// time scale 0.10 is 20 ms of the game's: Jin was still in the dodge (his action unchanged),
+// and the game said no to both reasons each time. The game's own X, pressed by the fallback at
+// +300 ms, started the same ability's counter (E67A4894AAAB7606, a row of C35806AF2D079700) at
+// +500 ms, 140 to 200 ms after the slow motion ended; the tanto parry's ask, made 740 ms into
+// its window as the parry's pair let go, started the dive at once. So in a window the ask is
+// made on every image until the dive starts: while the slow motion lasts and
+// kDiveWindowGraceMs after it ends, up to kDiveWindowMostMs after the first ask; X only then.
+inline constexpr uint64_t kDiveWindowGraceMs = 200;
+inline constexpr uint64_t kDiveWindowMostMs = 900;  // under the dive's 1.2 s to land
+inline constexpr int kDiveWindowMostAsks = 150;      // a safety net (about 110 images in 900 ms)
+// `slowNow`: the game's slow motion still on; `sinceSlowEnded`: how long ago it ended (when
+// not on). `started`: Jin's move began since the first ask.
+inline bool AskDiveInWindow(uint64_t sinceFirst, int asked, bool started, bool slowNow,
+                            uint64_t sinceSlowEnded) {
+    return !started && asked > 0 && asked < kDiveWindowMostAsks &&
+           sinceFirst < kDiveWindowMostMs && (slowNow || sinceSlowEnded < kDiveWindowGraceMs);
+}
+
 struct Settings {
     bool on = false;          // mushin.txt is there
     // A toggle (the owner, 2026-12-06): the kick turns it on, the next kick turns it off; no
@@ -145,7 +202,11 @@ struct Settings {
     uint64_t timeMs = kTimeDefaultMs;
     uint64_t cooldownMs = kCooldownDefaultMs;
     float damage = kDamageDefault;
-    float resolve = kResolveDefault;  // spent outside standoffs, when Resolve can be read
+    float resolve = kResolveDefault;  // needed to begin (spent at the start with "drain 0")
+    float drain = kDrainDefault;      // "drain <s>": s per Resolve while it runs (0: off)
+    float swing = kSwingDefault;      // "swing <Resolve>": more per draw-cut
+    float swingRate = 0.0f;           // "swing_rate <pct>": the drain this much faster per draw-cut
+    float speed = mushinspeed::kSpeedDefault;  // "speed <x>": his run x the sprint (1: off)
     uint32_t resolveAt = kResolveAtDefault;  // Jin + this is Resolve (a float)
     bool resolveAtGiven = false;      // "resolve at <hex>" in the file (not the game's checked place)
     bool resolveInt = false;          // "resolve int": it is an int32 there
@@ -216,7 +277,8 @@ inline bool Hex(const std::string& w, uint64_t* out) {
 // Words on any line: "slow 0.3", "time 3", "cooldown 8", "damage 6", "resolve 1",
 // "resolve at 1A2C" (hex), "resolve int", "resolve probe", "reach 8" (m), "nodash",
 // "tag 7024FE720265" (hex), "strike own|dive|x", "dive key C35806AF2D079700" (hex), "grip 3",
-// "turn 2", "stop 0.08", "top 900", "hilt escape", "locomotion native|layered". A number out of
+// "turn 2", "stop 0.08", "top 900", "hilt escape", "locomotion native|layered", "drain 3",
+// "swing 0.35", "swing_rate 0", "speed 2". A number out of
 // range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
@@ -284,6 +346,20 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "resolve" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v >= 0.0 && v <= kResolveMost) s.resolve = static_cast<float>(v);
+        } else if (w == "drain" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v == 0.0 || (v >= kDrainLeast && v <= kDrainMost)) s.drain = static_cast<float>(v);
+        } else if (w == "swing" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v <= kSwingMost) s.swing = static_cast<float>(v);
+        } else if (w == "swing_rate" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v <= kSwingRateMost) s.swingRate = static_cast<float>(v);
+        } else if (w == "speed" && next && Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= mushinspeed::kSpeedLeast && v <= mushinspeed::kSpeedMost) {
+                s.speed = static_cast<float>(v);
+            }
         } else if (w == "jin" && next && Number(words[i + 1], &v)) {
             ++i;
             if (v <= 1.0) s.jin = static_cast<float>(v);
@@ -405,7 +481,7 @@ inline constexpr uint64_t kCapMs = 65000;
 // standoff's draw-cut (StandoffInput.h Hold).
 inline constexpr float kStrikeHand = 300.0f;
 
-enum class End : uint8_t { None, Timer, StrikeOver, Sheathed, Cutscene, Menu, Death, Off, Standoff, Cap, Kicked };
+enum class End : uint8_t { None, Timer, StrikeOver, Sheathed, Cutscene, Menu, Death, Off, Standoff, Cap, Kicked, Resolve };
 
 inline const char* EndName(End e) {
     switch (e) {
@@ -420,6 +496,7 @@ inline const char* EndName(End e) {
         case End::Standoff: return "a challenge (its slow beats own the focus slot)";
         case End::Cap: return "the cap";
         case End::Kicked: return "kicked off (the toggle)";
+        case End::Resolve: return "Resolve ran out";
     }
     return "?";
 }
@@ -435,6 +512,73 @@ inline const char* RefuseName(Refuse r) {
     }
     return "?";
 }
+
+// The drain of one focus (kDrainDefault): its time in real ms and its draw-cuts, owed in Resolve
+// and taken in kSpendStep steps. Only spent while Resolve is known (none in a standoff or with
+// infinite_resolve.txt); its tally (what it cost or would have) is kept either way, for the log.
+class ResolveDrain {
+public:
+    void Begin(uint64_t now) {
+        *this = ResolveDrain{};
+        last_ = now;
+    }
+    // Each image of the focus: `struck` a draw-cut was handed on now, `known` Resolve can be
+    // read, `have` what Jin has (before this image's spend). Returns the Resolve to take now;
+    // `*empty` when it ran out (all he has left is taken).
+    float Update(uint64_t now, bool struck, bool known, float have, const Settings& s,
+                 bool* empty) {
+        *empty = false;
+        uint64_t gap = now > last_ ? now - last_ : 0;
+        if (gap > kDrainGapMostMs) gap = kDrainGapMostMs;
+        last_ = now;
+        timeMs_ += gap;
+        if (s.drain > 0.0f) {
+            const double t = gap / 1000.0 / s.drain * rate_;
+            byTime_ += t;
+            owed_ += t;
+        }
+        if (struck) {
+            ++swings_;
+            if (s.swing > 0.0f) {
+                bySwings_ += s.swing;
+                owed_ += s.swing;
+            }
+            if (s.swingRate > 0.0f) rate_ *= 1.0 + s.swingRate / 100.0;
+        }
+        if (!known) {
+            owed_ = 0.0;  // nothing to take: free
+            return 0.0f;
+        }
+        float spend = 0.0f;
+        if (owed_ >= kSpendStep) {
+            const double steps = std::floor(owed_ / kSpendStep + 1e-6);
+            spend = static_cast<float>(steps * kSpendStep);
+            owed_ -= steps * kSpendStep;
+            if (owed_ < 0.0) owed_ = 0.0;
+        }
+        const bool draining = s.drain > 0.0f || spend > 0.0f;
+        if (draining && have - spend <= kResolveEmpty) {
+            *empty = true;
+            spend = have > 0.0f ? have : 0.0f;
+            owed_ = 0.0;
+        }
+        return spend;
+    }
+    uint64_t timeMs() const { return timeMs_; }
+    int swings() const { return swings_; }
+    double byTime() const { return byTime_; }      // Resolve the time cost (or would have)
+    double bySwings() const { return bySwings_; }  // ... and the draw-cuts
+    double rate() const { return rate_; }          // the drain's factor now (swing_rate)
+
+private:
+    uint64_t last_ = 0;
+    uint64_t timeMs_ = 0;
+    int swings_ = 0;
+    double byTime_ = 0.0;
+    double bySwings_ = 0.0;
+    double owed_ = 0.0;
+    double rate_ = 1.0;
+};
 
 struct FocusInput {
     uint64_t now = 0;          // real ms
@@ -499,6 +643,10 @@ public:
             else if (!s.toggle && struckAt_ && !in.strikeBusy && in.now - struckAt_ >= kAfterStrikeMs) end = End::StrikeOver;
             else if (!s.toggle && !struckAt_ && in.now - startAt_ >= s.timeMs) end = End::Timer;
             else if (!s.toggle && in.now - startAt_ >= kCapMs) end = End::Cap;
+            // The drain (ResolveDrain): spent each image, and the focus ends when it runs out.
+            bool empty = false;
+            out.spend = drain_.Update(in.now, in.struck, in.resolveKnown, in.resolve, s, &empty);
+            if (end == End::None && empty) end = End::Resolve;
             // The chain (the owner, bout 210): toggled on, the strike re-arms once it is over, so
             // the next draw-cut dashes to the next enemy. Over: the game's move and its late hit
             // are done (bout 210: the late hit came 2.4 s after the strike, so a re-arm at 1.5 s
@@ -550,7 +698,9 @@ public:
                 startAt_ = in.now;
                 out.started = true;
                 out.byStick = kick.byStick;
-                out.spend = in.resolveKnown ? s.resolve : 0.0f;
+                // "drain 0": the old cost, once; else the drain takes it as it runs.
+                out.spend = in.resolveKnown && !(s.drain > 0.0f) ? s.resolve : 0.0f;
+                drain_.Begin(in.now);
             }
         }
         out.scale = active_ ? s.slow : 1.0f;
@@ -561,6 +711,7 @@ public:
     // The strike may still come: the focus runs and nothing was handed to the game yet.
     bool strikeArmed() const { return active_ && !struckAt_; }
     uint64_t startedAt() const { return startAt_; }
+    const ResolveDrain& drain() const { return drain_; }
     // A kick now would be Mushin's (the left stick click is not the test marker then).
     bool kickWouldCount(const FocusInput& in) const {
         // The sword in the scabbard or drawn (the owner, bout 160: Mushin in a fight).
@@ -571,6 +722,7 @@ public:
 
 private:
     KickEdge edge_;
+    ResolveDrain drain_;
     bool active_ = false;
     // ms of the settle left: all of it while the strike is still on.
     uint64_t SettleLeft(uint64_t now, uint64_t settleMs) const {

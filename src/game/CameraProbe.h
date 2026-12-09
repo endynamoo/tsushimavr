@@ -62,6 +62,9 @@ int RenderedEye();
 // the image it is about to draw, from the left eye the camera hook posed this tick. False when
 // this tick's view was not a pair's left eye (the second render then draws the same camera).
 bool RecordSecondEye();
+// True when this tick's view was a pair's left eye and its right eye is not recorded yet
+// (RecordSecondEye would record it). Changes nothing.
+bool SecondEyeWaiting();
 
 
 // Latest camera palette basis/position written by the game. Safe to call from

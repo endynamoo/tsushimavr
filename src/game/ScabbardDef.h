@@ -14,11 +14,9 @@
 // The grip is the hand's joint in the scabbard's space (as the left hand's joint 513 in joint
 // 592's, the game's own grip on the katana's scabbard, measured 2026-12-01 and verified in the
 // headset): its wrist, the way of its fingers (X) and its Z, and how much deeper in the palm.
-// The katana's is that measurement, unchanged. The tanto's sheath is held the same way, scaled
-// to its size: the middle of the fingers as far down its length as on the katana's (and never
-// so near the mouth that the fist would sit on the tanto's guard), the wrist as much nearer its
-// axis as the sheath is thinner. Weapon.h ScabbardInHand gives the right hand the same grip,
-// mirrored (MirrorHold, below).
+// The katana's is that measurement, unchanged. The tanto's sheath is held as each hand holds the
+// katana's HILT, end for end, the fist up under its guard (GripKind::LikeHilt, TantoSheathDef:
+// bout 240); Weapon.h ScabbardInHand places either kind in either hand.
 
 #include <cmath>
 #include <cstdint>
@@ -48,8 +46,22 @@ inline constexpr float kTantoGrabPrefer = 0.2f;
 inline constexpr float kTantoSheathGrabPenalty = 0.1f;
 inline constexpr float kTantoSheathGrabFrom = 1.5f;
 
+// How a hand holds it. Measured: by `grip`, the hand's joint in its space (the left hand's,
+// the game's own grip on the katana's scabbard; the right gets it mirrored, MirrorHold).
+// LikeHilt: where that hand holds the katana's hilt (Weapon.h Calibration, the game's grip of
+// each hand on it, the one the katana in either hand is verified with), turned end for end so
+// its mouth is on the thumb's side, the fingers' middle `gripAt` below the mouth, its axis out
+// from the palm by how much thicker it is than the hilt (Weapon.h ScabbardInHand). No mirror.
+enum class GripKind : uint8_t { Measured, LikeHilt };
+
+// The katana's hilt as the hands hold it (HiltAnchor.h): the right's fingers hold it from Z
+// -1.8 to 5.3 round hilt::Middle, and it is about 1.5 cm round (Grab.h's hilt handle).
+inline constexpr float kHiltFingerHalf = 0.5f * (5.3f - -1.8f);
+inline constexpr float kHiltRadius = 1.5f;
+
 struct ScabbardDef {
     const char* name = "";
+    GripKind gripKind = GripKind::Measured;
     float length = 0.0f;   // cm from its mouth to its end
     float radius = 0.0f;   // cm
     ScabbardGrip grip;
@@ -122,76 +134,28 @@ inline ScabbardDef ScaledFrom(const ScabbardDef& from, const char* name, float l
     return d;
 }
 
-// The tanto sheath's OWN grip (the owner, bout 230: the scaled katana grip held it 7.2 cm down
-// its length, the hand tilted with its fingers leaning back to the mouth, as on the long
-// scabbard, so the fist never wrapped up under the tanto's grip). From the same measured hand,
-// moved as one rigid thing:
-//   - turned about the middle of its fingers until they wrap square round the sheath (its X,
-//     along the fingers, across the sheath: no part along it), which leaves the hand's Z, away
-//     from the thumb, along the sheath: the thumb points up it to the mouth and the handle;
-//   - the fist right up under the guard (the middle of the fingers kFingerHalf + kGuardRoom
-//     from the mouth: its top finger kGuardRoom below the guard);
-//   - the wrist nearer the axis by how much thinner the sheath is.
-// Its fingers close tighter round it than round the katana's (FingerPose.h kLeftSheath).
-inline void SquareGrip(const ScabbardGrip& from, float middle, ScabbardGrip* to,
-                       float* wristRel) {
-    float x[3] = {from.x[0], from.x[1], from.x[2]};
-    float size = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
-    for (float& v : x) {
-        v /= size;
-    }
-    float flat[3] = {x[0], x[1], 0.0f};
-    size = std::sqrt(flat[0] * flat[0] + flat[1] * flat[1]);
-    for (float& v : flat) {
-        v /= size;
-    }
-    // The turn from x to flat (Rodrigues), about their cross.
-    float axis[3] = {x[1] * flat[2] - x[2] * flat[1], x[2] * flat[0] - x[0] * flat[2],
-                     x[0] * flat[1] - x[1] * flat[0]};
-    const float s = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
-    const float c = x[0] * flat[0] + x[1] * flat[1] + x[2] * flat[2];
-    const auto turn = [&](const float v[3], float out[3]) {
-        if (!(s > 1.0e-6f)) {
-            out[0] = v[0], out[1] = v[1], out[2] = v[2];
-            return;
-        }
-        const float a[3] = {axis[0] / s, axis[1] / s, axis[2] / s};
-        const float d = a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
-        const float cr[3] = {a[1] * v[2] - a[2] * v[1], a[2] * v[0] - a[0] * v[2],
-                             a[0] * v[1] - a[1] * v[0]};
-        for (int k = 0; k < 3; ++k) {
-            out[k] = v[k] * c + cr[k] * s + a[k] * d * (1.0f - c);
-        }
-    };
-    // The wrist with `deeper` in, from the middle of the fingers on the axis.
-    const float rel[3] = {from.wrist[0] + from.x[0] * from.deeper,
-                          from.wrist[1] + from.x[1] * from.deeper,
-                          from.wrist[2] + from.x[2] * from.deeper - middle};
-    turn(rel, wristRel);
-    turn(from.x, to->x);
-    turn(from.z, to->z);
-    to->deeper = 0.0f;
-}
-
+// The tanto sheath's grip (bout 240, 18:51:07-18:51:13, the owner: "the grip around the
+// scabbard is not happening, and the grip around the hilt is kind of weird"). Before this it was
+// the katana scabbard's measured left grip turned "square" (its fingers across the sheath, 37
+// degrees off the measured hold, and 48 off the line the left fist closes on: Calibration), and
+// the right hand had that mirrored: 52 degrees off the line its own fist closes on. The fist's
+// fingers (FingerPose.h) close on that line, so they never wrapped the sheath, and in the
+// recording the sheath swung, over its glide into the grip, from the fist round it under the
+// guard (as taken) to its handle lying across the palm. Now each hand holds it LikeHilt: where
+// it holds the katana's hilt, end for end (the mouth and the tanto's handle on the thumb's
+// side, as the game's own grip on the katana's scabbard has its mouth), the fist right up under
+// the guard: its top finger kGuardRoom below the mouth. The fingers close as on the hilt.
 inline ScabbardDef TantoSheathDef(float tantoLength) {
     const float l = std::isfinite(tantoLength) && tantoLength > 8.0f && tantoLength < 60.0f
                         ? tantoLength
                         : 26.0f;
-    const ScabbardDef katana = KatanaScabbardDef();
-    ScabbardDef d = katana;
+    ScabbardDef d = KatanaScabbardDef();  // `grip` unused (LikeHilt)
     d.name = "the tanto's sheath";
+    d.gripKind = GripKind::LikeHilt;
     d.length = l + kTantoSheathMore;
     d.radius = kTantoSheathRadius;
     d.curved = false;
-    d.gripAt = kFingerHalf + kGuardRoom;
-    float rel[3];
-    SquareGrip(katana.grip, katana.gripAt, &d.grip, rel);
-    const float out = std::hypot(rel[0], rel[1]);
-    const float nearer =
-        out > 1.0e-3f ? std::fmax(0.0f, out - (katana.radius - d.radius)) / out : 1.0f;
-    d.grip.wrist[0] = rel[0] * nearer;
-    d.grip.wrist[1] = rel[1] * nearer;
-    d.grip.wrist[2] = rel[2] + d.gripAt;
+    d.gripAt = kHiltFingerHalf + kGuardRoom;
     d.holster = kTantoHolster;
     d.grab.weapon = kTantoGrabPrefer;
     d.grab.holder = kTantoSheathGrabPenalty;

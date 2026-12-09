@@ -304,8 +304,8 @@ inline constexpr int32_t kEnemyRelationship = 2;
 struct Donor {
     bool alive = false;
     bool fighter = false;   // not a villager or an animal
-    bool ally = false;      // of Jin's side now (the hero's team byte, or faction Japanese and
-                            // hero relationship Buddy)
+    bool ally = false;      // of Jin's side now (the game's side test, horde::SideOf; or
+                            // faction Japanese and hero relationship Buddy)
     bool japanese = false;  // faction 0: looks like Jin's people (a samurai, a ronin)
     bool sameAsFoe = false; // the roster of the enemy the ghost stands for
     bool maySpawn = false;  // the game's spawn manager takes its kind now

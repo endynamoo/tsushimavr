@@ -90,6 +90,12 @@ int AlliesNear(NearFoe* out, int most, float radius, FoeCount* count);
 // swapped enemy only while the game still has him. Any thread.
 bool InWorld(uintptr_t who);
 
+// Jin's own horse in the game's world (a CHorse whose IS_HERO_HORSE byte is set, AnimalKind.h),
+// the nearest to `around` (world cm) within `radius` on the flat; 0 when none, or without the
+// world's hooks. For the auto mount (AutoMount.h) before his first ride, or after the horse he
+// rode last left the world. Any thread; a guarded read of each character.
+uintptr_t HeroHorseInWorld(const float around[3], float radius);
+
 // Whether `who` is in a fight with Jin as the same roster finds it: a wave director's member,
 // in Jin's ring of incoming attacks, his attack target or his pair partner. For the tanto's
 // assassination (Tanto.h), which is never on an enemy aware of Jin. Any thread.

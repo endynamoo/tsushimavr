@@ -1294,6 +1294,59 @@ bool RefuseAssassination(uintptr_t comp, uintptr_t gadget, int reason, const uin
     return refuse;
 }
 
+// --- The backstab: the stealth check without its awareness test, for one target (Backstab.h) ---
+// [static, build v1053.9.1110.1020] +0x8E8E90(hero, target, u8 skipAware) -> bool: whether `hero`
+// may stealth-kill `target`. No for a dead target (+0x3DFC 3), a status tag on either, or a
+// target the game will not take (+0x6919B0, +0x5892D0 kind 7, a holder at +0x1668). Unless
+// `skipAware`, also no for a target aware of him (+0x957930 on target+0x39B0 at the threshold)
+// who passes the perception test (+0x94FCB0), unless the hero has status 18, Vanish
+// (+0x690C40). Called with 0 by the assassination's own checks (+0xCA9048, and the condition
+// +0xCEB080). The hook passes 1 only for the backstab's target until its window ends, so only the
+// awareness test is skipped, and only for that ask; every other answer is the game's.
+constexpr uintptr_t kStealthCheck = 0x8E8E90;
+constexpr uint8_t kStealthCheckBytes[20] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10,
+                                            0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x40};
+safetyhook::InlineHook g_stealthHook;
+std::atomic<uintptr_t> g_stealthTarget{0};
+std::atomic<uint64_t> g_stealthUntil{0};
+std::atomic<uint32_t> g_stealthAsked{0};  // checks seen in the window
+std::atomic<uint32_t> g_stealthYes{0};    // of them, answered yes
+
+uint8_t OnStealthCheck(uintptr_t hero, uintptr_t target, uint8_t skipAware) {
+    const uintptr_t mine = g_stealthTarget.load(std::memory_order_relaxed);
+    const bool window = mine != 0 && target == mine &&
+                        GetTickCount64() <= g_stealthUntil.load(std::memory_order_relaxed);
+    const uint8_t answer =
+        g_stealthHook.call<uint8_t>(hero, target, static_cast<uint8_t>(window ? 1 : skipAware));
+    if (window) {
+        g_stealthAsked.fetch_add(1, std::memory_order_relaxed);
+        if (answer) {
+            g_stealthYes.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    return answer;
+}
+
+bool StealthCheckMatches() {
+    return std::memcmp(reinterpret_cast<const void*>(g_base + kStealthCheck), kStealthCheckBytes,
+                       sizeof(kStealthCheckBytes)) == 0;
+}
+
+void InstallStealthHook(uintptr_t base) {
+    if (g_stealthHook) {
+        return;
+    }
+    if (StealthCheckMatches()) {
+        g_stealthHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kStealthCheck),
+                                                  reinterpret_cast<void*>(&OnStealthCheck));
+    }
+    Log("backstab: the stealth check +0x%X %s", static_cast<unsigned>(kStealthCheck),
+        g_stealthHook ? "found and hooked (its awareness test is skipped only for a backstab's "
+                        "target, in its ask)"
+                      : "NOT hooked (its bytes differ): a backstab on an aware enemy is the game's "
+                        "to refuse");
+}
+
 bool EvaluateLogged(uintptr_t comp, uintptr_t gadget, int reason, const void* keys,
                     uint8_t flag, uint8_t* spec, int64_t extra, uint8_t* plan);
 
@@ -1655,6 +1708,7 @@ void End() {
 // The evaluate hook alone when fake attack did not install it (no fake_attack.txt, or its other
 // functions differ): the game's assassinations are the tanto's alone whatever the files say.
 void InstallAssassinationGate(uintptr_t base) {
+    InstallStealthHook(base);
     if (!g_evaluateHook && Matches(kEvaluate)) {
         g_evaluateHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kEvaluate.offset),
                                                    reinterpret_cast<void*>(&OnEvaluate));
@@ -1760,6 +1814,18 @@ void SetOn(bool on) {
 
 void AllowAssassination(uint64_t untilTick) {
     g_assassinUntil.store(untilTick, std::memory_order_relaxed);
+}
+
+void AllowStealthKill(uintptr_t target, uint64_t untilTick) {
+    g_stealthAsked.store(0, std::memory_order_relaxed);
+    g_stealthYes.store(0, std::memory_order_relaxed);
+    g_stealthUntil.store(untilTick, std::memory_order_relaxed);
+    g_stealthTarget.store(target, std::memory_order_relaxed);
+}
+
+StealthChecks StealthCheckCounts() {
+    return {g_stealthHook ? true : false, g_stealthAsked.load(std::memory_order_relaxed),
+            g_stealthYes.load(std::memory_order_relaxed)};
 }
 
 void SetProbe(bool on) {

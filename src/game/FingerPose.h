@@ -467,13 +467,13 @@ inline constexpr GripPose kGripPoses[kGripCount] = {
      false, {0, 0, 0}, {0, 0, 0}},
     {1, {{15, 85, 55}, {15, 90, 55}, {45, 85, 45}, {60, 85, 45}, {10, 10, 10}},
      false, {0, 0, 0}, {0, 0, 0}},
-    // kLeftSheath and kRightSheath: either hand round the tanto's sheath, up under its guard
-    // (ScabbardDef.h TantoSheathDef, bout 230: the hand on it never closed). Not measured: the
-    // katana scabbard's fingers closed further round a sheath 4 cm thick (that one is 5.2), the
-    // thumb wrapped over them, its tip up toward the mouth.
-    {0, {{32, 62, 60}, {40, 78, 40}, {44, 68, 40}, {52, 42, 30}, {12, 30, 40}},
-     false, {0, 0, 0}, {0, 0, 0}},
-    {1, {{32, 62, 60}, {40, 78, 40}, {44, 68, 40}, {52, 42, 30}, {12, 30, 40}},
+    // kLeftSheath and kRightSheath: either hand round the tanto's sheath, up under its guard.
+    // It is held where that hand holds the katana's hilt (ScabbardDef.h GripKind::LikeHilt,
+    // bout 240), so its fingers close as on the hilt: kLeftHilt's and kRightHilt's, measured.
+    // (Bout 230's guess, a scabbard grip closed further, wrapped nothing on the squared grip.)
+    {0, {{61, 61, 50}, {74, 51, 51}, {82, 40, 51}, {79, 17, 59}, {16, 52, 60}},
+     true, {0.789f, 0.570f, -0.230f}, {0.614f, -0.721f, 0.322f}},
+    {1, {{41, 46, 86}, {63, 81, 40}, {70, 71, 35}, {80, 57, 33}, {18, 34, 37}},
      false, {0, 0, 0}, {0, 0, 0}}};
 
 // The thumb on the scabbard: wrapped round it (73 degrees), ready to push, and flat with

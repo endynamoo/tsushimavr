@@ -33,8 +33,10 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/Backstab.h"
 #include "game/DrawSheathe.h"
 #include "game/ForcePull.h"
+#include "game/WeaponObjects.h"
 #include "game/GrabChoice.h"
 #include "game/SheatheGuard.h"
 
@@ -60,6 +62,8 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   reach <cm>    how far from its handle the right hand takes it (4 to 40; 12)
 //   neck <cm>     how near its tip must be to an unaware enemy's neck (5 to 60; 20)
 //   damage <x>    its real hits' damage, of the katana's (0 to 2; 0.5). 0: no hits at all
+//   stab <x>      a thrust's damage instead, of the katana's (0 to 2; 1.0): a stab is what a
+//                 tanto is for (bout 237: stabs did 1 to 3 of an Oni brute's 200 health)
 //   crouch <cm>   how far the player's head is down for "crouched" (5 to 80; 20)
 //   grip <cm>     moves the hand along its handle, toward the guard (-20 to 20; 2.5; below 0
 //                 toward the pommel). Bout 156 (the owner): "a little closer up against the
@@ -72,7 +76,9 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   spare <joint> the joint it hangs on instead while the katana is out of its scabbard (drawn,
 //                 or dropped: the katana is on 637 then); 1 to 1023, 639 (the left hand's: the
 //                 bow's when it is out; a GUESS that nothing else is on it otherwise)
-//   noassassinate no assassinations, only the blade
+//   noassassinate no assassinations, only the blade (the neck touch; the backstab has its own)
+//   backstab on|off, backstab cone <deg>, backstab reach <cm>, backstab cut <cm/s>,
+//   backstab heavy <x>: a stab at the neck from behind, aware or not (Backstab.h)
 // The force pull and its sheath (the owner, 2026-12-06: "Tanto needs force pull and tanto
 // scabbard should also be grippable and droppable"; ChoosePull, Scabbard.h SheathHold):
 //   pull <x>      how fast it (and its sheath) comes to the hand, of the katana's force pull's
@@ -86,6 +92,7 @@ enum class Button { Y, X, RightTrigger };
 inline constexpr float kReachDefault = 12.0f;
 inline constexpr float kNeckDefault = 20.0f;
 inline constexpr float kDamageDefault = 0.5f;
+inline constexpr float kStabDefault = 1.0f;  // a thrust: a katana cut's share (bout 237)
 inline constexpr float kCrouchDefault = 20.0f;
 inline constexpr float kGripDefault = 2.5f;    // cm toward the guard (bout 156)
 inline constexpr float kWeightDefault = 0.35f;  // of the katana's: a short, light blade
@@ -98,6 +105,7 @@ struct Config {
     float reach = kReachDefault;
     float neck = kNeckDefault;
     float damage = kDamageDefault;
+    float stab = kStabDefault;
     float crouch = kCrouchDefault;
     float grip = kGripDefault;
     float weight = kWeightDefault;
@@ -110,6 +118,7 @@ struct Config {
     float pullSpeed = kPullDefault;
     float aim = kAimDefault;
     float sheathDrop = kSheathDropDefault;
+    backstab::Config backstab;
 };
 
 inline const char* ButtonName(Button b) {
@@ -151,6 +160,8 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 5.0f, 60.0f, &c.neck);
         } else if (w == "damage") {
             number(i + 1, 0.0f, 2.0f, &c.damage);
+        } else if (w == "stab") {
+            number(i + 1, 0.0f, 2.0f, &c.stab);
         } else if (w == "crouch") {
             number(i + 1, 5.0f, 80.0f, &c.crouch);
         } else if (w == "grip") {
@@ -174,6 +185,21 @@ inline Config Parse(bool exists, const std::string& text) {
                                                        : c.button;
         } else if (w == "noassassinate") {
             c.assassinate = false;
+        } else if (w == "backstab" && i + 1 < count) {
+            const std::string& b = words[i + 1];
+            if (b == "on") {
+                c.backstab.on = true;
+            } else if (b == "off") {
+                c.backstab.on = false;
+            } else if (b == "cone") {
+                number(i + 2, 10.0f, 180.0f, &c.backstab.cone);
+            } else if (b == "reach") {
+                number(i + 2, 5.0f, 60.0f, &c.backstab.reach);
+            } else if (b == "cut") {
+                number(i + 2, 150.0f, 3000.0f, &c.backstab.cut);
+            } else if (b == "heavy") {
+                number(i + 2, 0.05f, 1.0f, &c.backstab.heavy);
+            }
         } else if (w == "nopull") {
             c.pull = false;
         } else if (w == "pull") {
@@ -445,14 +471,10 @@ inline constexpr float kPullNear = 45.0f;   // cm: nativedrop::kReach
 inline constexpr float kPullFar = 250.0f;   // cm: nativedrop::kPullReach
 inline constexpr float kAimTie = 0.02f;     // of the cosine: a tie
 
+// Its name is its entry's in the weapon system's table (WeaponObjects.h).
 inline const char* LooseName(Loose l) {
-    switch (l) {
-        case Loose::Katana: return "the katana";
-        case Loose::Scabbard: return "the katana's scabbard";
-        case Loose::Tanto: return "the tanto";
-        case Loose::Sheath: return "the tanto's sheath";
-        default: return "nothing";
-    }
+    const weapon::ObjectDef* d = weapon::Objects().At(static_cast<int>(l));
+    return d ? d->name : "nothing";
 }
 
 struct LooseThing {
@@ -652,6 +674,9 @@ public:
         // In a block or a parry, or just after (SheatheGuard.h): its tip at the mouth neither
         // starts it in nor escapes it in. The gesture works again once that time is over.
         bool guard = false;
+        // The other hand pinches it to wipe it (BladeWipe.h): never in by the mouth or the
+        // escape, as the katana (NativeDraw.h SwordDraw::Input::wiping).
+        bool wiping = false;
     };
     struct Output {
         State state = State::Stored;
@@ -751,7 +776,7 @@ public:
                                         std::hypot(in.tip[0], in.tip[1], in.tip[2]) <=
                                             def_.escapeReach &&
                                         (!in.sheathHeld || (pointsIn && armed_));
-                escape_ = tipAtMouth ? escape_ + dt : 0.0f;
+                escape_ = tipAtMouth && !in.wiping ? escape_ + dt : 0.0f;
                 if (in.guard && weapon::EscapeDue(def_, escape_)) {
                     out.refused = weapon::Sheathe::Escape;
                     escape_ = 0.0f;  // held there again after the guard: a full second
@@ -769,7 +794,7 @@ public:
                     Drop(&out);  // let go away from its sheath: it falls where it is
                 } else if (!in.grip) {
                     Back(&out);
-                } else if (enters && !in.guard) {
+                } else if (enters && !in.guard && !in.wiping) {
                     state_ = State::Inserting;
                     escape_ = 0.0f;
                     start_ = in.hand[2];
@@ -904,6 +929,12 @@ inline float HitAmount(float amount, float scale) {
         return 0.0f;
     }
     return amount * std::fmin(scale, 2.0f);
+}
+// A thrust does `stab` of the katana's hit, a cut `damage` (tanto.txt). Bout 237: every stab
+// was halved like a cut, then a third for the story battle and 1/2.5 for an Oni, so a solid
+// stab took 1 to 3 of a brute's 200 health.
+inline float HitAmount(float amount, float damage, float stab, bool thrust) {
+    return HitAmount(amount, thrust ? stab : damage);
 }
 inline bool AllowsGameMove(bool tantoInHand) { return !tantoInHand; }
 

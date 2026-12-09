@@ -14,15 +14,51 @@
 //
 // The blood goes GRADUALLY (the owner): each stroke, from back near the guard to
 // Config::done of the blade's length, takes some of it, more the faster it is (Removed:
-// Config::rate for a fast one). No blood level of the katana is known in the game, so the
-// blood left is the mod's own (blood()), and when it reaches 0 the wipe is DONE and the
-// game's all-or-nothing clean is asked for (Config::trigger: the sheathe gesture, whose
-// put-away starts with the blood flick after a fight; the mod draws the sword again). Jin's
-// arms (the sword arm by Config::right, the left by left; never his legs) then follow the
-// game's move for Config::followMs, and glide back in kHandBack.
+// Config::rate for a fast one), and when the mod's count of it (blood()) reaches 0 the wipe is
+// DONE. Bout 234 (2026-12-08, the owner: "the gesture works, but it doesn't clean the blade"):
+// the katana's real blood is now taken where the hand passes. Every kStripStep cm the hand
+// slides, a strip (stripZ(), stripStrength(): faster takes more) goes to the game as a spot of
+// a negative amount there (Gash.h WipeStrip, the way the game's own drying and mud take blood
+// off), and DONE asks for the game's own clean, SET_BLOOD_LEVEL 0 on the katana's model
+// (Trigger::Clean, the default; GashGame.h QueueClean). The older triggers (the sheathe gesture,
+// whose put-away starts with the blood flick: the mod draws the sword again; a tap of D-pad
+// right) ask for the clean too, and Jin's arms (the sword arm by Config::right, the left by
+// left; never his legs) then follow the game's move for Config::followMs, and glide back in
+// kHandBack.
+//
+// Bout 240 (2026-12-08, the owner: "The katana cleaning gesture cleans the hilt, but it doesn't
+// clean the actual blade. It's about 50% done"). The log of that bout and the ones before: every
+// take ended CANCELLED ("the hand drifted off the blade", at 46% to 71% of the stroke, 41 to 57 cm
+// along, the palm 10 to 15 cm off) or ENDED (the sword left the hand); no stroke ever reached
+// DoneAt (62 cm), so there was no STROKE, no DONE and no clean (SET_BLOOD_LEVEL 0) in any log.
+// What the hand passed was all that was wiped: the strips ran from Z 18 to 47 cm (12% to 50% of
+// the blade: "from Z 21 to 44", "from Z 18 to 47"), each 7 cm wide, at the palm only; the
+// katana's blood sits from Z 34 to 80 (33% to 92%), gathered at about 76% (Z 67). So the guard's
+// half was wiped and the blood beyond Z 54 never was. And a finished wipe needed several strokes
+// all the way to DoneAt: `rate` 0.6 over blood.txt's blade amount 2.5 is 0.24 a stroke, five fast
+// ones or up to twenty slow ones.
+// Now (all tested in blade_wipe_selftest):
+// - A strip covers the hand, not only the palm: one at the palm and one at the fingers
+//   (kFingerReach on, toward the tip), so a slide wipes the palm's and the fingers' width.
+// - A hand that leaves the blade going toward the tip, past kSweepShare of the stroke, has swept
+//   it off the end (the real wipe's motion): the stroke counts as if it reached DoneAt, and the
+//   rest of the blade from the hand to the tip is wiped (sweepFrom(), SweepStrips).
+// - `full` (the default): one stroke from the guard's half (low at most kFullFrom) to DoneAt, or
+//   swept off past kSweepShare, is the whole wipe: DONE and the game's clean of the whole blade.
+//   `gradual` keeps the strokes by `rate` (each also sweeping from DoneAt to the tip).
+// - A strip takes at least kStripSlow of a fast one's blood, however slow.
 //
 // The sword's own space (joint 637): +Z goes from the hilt to the tip, its 0 is not the guard
 // (HiltAnchor.h). The blade runs from Z 9 (the guard) to 85.6 (the tip: SwordBody.h).
+//
+// Any blade, either hand (the owner, 2026-12-08: the systems decoupled per weapon). The wipe
+// is no longer the katana's in the right hand only: a Blade (its guard and tip along its own
+// +Z, from its blood profile, WeaponBlood.h BloodProfile guardZ/tipZ: the katana and the tanto)
+// sets every length of it, the katana's numbers below scaled by the blade's length (Scale);
+// the hand's own sizes (the palm, the fingers' reach, the strips' spacing, the drift) stay as
+// they are. The wiping hand is the OTHER hand, pinching with its trigger (Choose: whichever
+// hand holds the blade, the other one free); Grip poses the left or the right hand (its thumb
+// the mirror). The Wiper is the same for all.
 
 #include <cmath>
 #include <cstdint>
@@ -61,20 +97,85 @@ inline constexpr float kStrokeTickHigh = 0.45f;  // and for a whole stroke's wor
 inline constexpr float kStrokeTickTime = 0.04f;  // s
 inline constexpr float kFastSpeed = 120.0f;      // cm/s along the blade: a stroke takes `rate`
 inline constexpr float kSlowShare = 0.2f;        // and a slow one at least this share of it
+inline constexpr float kStripStep = 3.0f;        // cm the hand slides between the wipe's strips
+inline constexpr float kStripSlow = 0.5f;        // a slow strip's strength (bout 240; 0.2 before)
+inline constexpr float kFingerReach = 8.0f;      // cm from the palm to the fingers' strip, tipward
+inline constexpr float kSweepStep = 6.0f;        // cm between the strips of a sweep to the tip
+inline constexpr float kSweepShare = 0.5f;       // of a stroke: leaving tipward past it sweeps it off
+inline constexpr float kFullFrom = kGuard + 0.4f * (kTip - kGuard);  // a full stroke starts below
+inline constexpr int kMostStrips = 2;            // strips in one update (the palm, the fingers)
+
+// A blade the wipe runs on: its guard and its tip along its own +Z (cm), the frame it is read in
+// (the katana's joint 637, the tanto's held frame: both have Z along the blade). The default is
+// the katana as the wipe was built for it (bouts 162 to 240).
+struct Blade {
+    float guard = kGuard;
+    float tip = kTip;
+};
+
+inline constexpr float kKatanaLength = kTip - kGuard;
+
+// The katana's blade from guard to tip (76 cm), or a blade of at least 8 cm.
+inline bool Valid(const Blade& b) {
+    return std::isfinite(b.guard) && std::isfinite(b.tip) && b.tip - b.guard >= 8.0f;
+}
+inline float Length(const Blade& b) { return b.tip - b.guard; }
+// How long it is against the katana (1 the katana, about 0.34 the tanto): the blade's lengths
+// (where the hilt ends for the palm, where the grip stops short of the tip, the least slide of
+// a stroke) go by it; the hand's sizes do not.
+inline float Scale(const Blade& b) {
+    return Valid(b) ? std::fmax(0.1f, std::fmin(1.5f, Length(b) / kKatanaLength)) : 1.0f;
+}
+inline float FirstOf(const Blade& b) { return b.guard + (kFirst - kGuard) * Scale(b); }
+inline float LastOf(const Blade& b) { return b.tip - (kTip - kLast) * Scale(b); }
+inline float MinTravelOf(const Blade& b) { return kMinTravel * Scale(b); }
+inline float FullFromOf(const Blade& b) { return b.guard + 0.4f * Length(b); }
+
+// Which blade the free hand wipes, and which hand: a blade (0 the katana, 1 the tanto: the
+// order of WeaponBlood.h BladeId) held in one hand (`side` 0 left, 1 right, -1 none), the
+// other hand free (no blade, nothing else in it). The katana first when both could be.
+struct Choice {
+    int blade = -1;   // BladeId's number, -1 none
+    int holder = -1;  // the hand that holds it
+    int wiper = -1;   // the other hand, whose trigger pinches it
+};
+
+inline Choice Choose(int katanaSide, int tantoSide, const bool handFree[2]) {
+    Choice c;
+    const auto take = [&](int blade, int side) {
+        if (c.blade >= 0 || side < 0 || side > 1) return;
+        const int other = 1 - side;
+        if (!handFree[other] || other == katanaSide || other == tantoSide) return;
+        c.blade = blade;
+        c.holder = side;
+        c.wiper = other;
+    };
+    take(0, katanaSide);
+    take(1, tantoSide);
+    return c;
+}
 
 // How the game's clean is asked for, when the wipe is done.
 enum class Trigger {
-    None,     // nothing: the latch and the slide only (for testing the hand)
+    None,     // no clean at the end: the latch, the slide and its strips only
+    Clean,    // the game's SET_BLOOD_LEVEL 0 on the katana (bout 234), no game move: the default
     Stow,     // a tap of D-pad right (the first build: on the Xbox pad that only opens the
               // gesture menu, so the game never put the sword away in bout 162)
     Gesture,  // the sheathe gesture: D-pad right held, the right stick pushed right (the
               // game's sheathe on the Xbox pad; after a fight its put-away starts with the flick)
+              // and the clean
 };
+
+// Whether DONE asks for the game's clean (all but None), and whether a game move follows.
+inline bool Cleans(Trigger t) { return t != Trigger::None; }
+inline bool Moves(Trigger t) { return t == Trigger::Gesture || t == Trigger::Stow; }
 
 struct Config {
     bool on = false;
-    Trigger trigger = Trigger::Gesture;
-    float drift = 10.0f;       // cm the palm may drift off the blade before it lets go
+    Trigger trigger = Trigger::Clean;  // the sheathe gesture until bout 234
+    // Bout 234: every take let go at 10.3 to 10.9 cm off ("the hand drifted off the blade")
+    // before a stroke ended, so the wipe never finished: 14 (10 before).
+    float drift = 14.0f;       // cm the palm may drift off the blade before it lets go
     float done = 0.7f;         // of the blade's length from the guard: a stroke ends there
     float rate = 0.6f;         // of the blood a fast stroke takes (a slow one kSlowShare of it)
     uint32_t holdMs = 450;     // Gesture: D-pad right held this long
@@ -86,17 +187,20 @@ struct Config {
     // How much blood a bloody blade carries (blood.txt's `blade`, by default its factor: 2.5):
     // a stroke takes rate / amount of it, so more blood takes more strokes. Not in this file.
     float amount = 1.0f;
+    // Bout 240: one full stroke (from the guard's half to DoneAt, or swept off past
+    // kSweepShare) cleans the whole blade. `gradual`: by `rate`, stroke by stroke (bout 234).
+    bool full = true;
 };
 
 inline float Clamp01(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }  // NAN: 0
 
 // Where along the sword's Z the wipe is done.
-inline float DoneAt(const Config& c) {
-    return std::fmin(kLast, kGuard + (kTip - kGuard) * c.done);
+inline float DoneAt(const Config& c, const Blade& b = Blade()) {
+    return std::fmin(LastOf(b), b.guard + Length(b) * c.done);
 }
 
-// blade_wipe.txt: words on any line, each optional: "none", "stow" or "gesture" (the
-// trigger), "drift <cm>" (4 to 25), "done <0-1>" (0.4 to 0.9), "rate <x>" (0.05 to 1),
+// blade_wipe.txt: words on any line, each optional: "clean" (the default), "none", "stow" or
+// "gesture" (the trigger), "drift <cm>" (4 to 25, default 14), "done <0-1>" (0.4 to 0.9), "rate <x>" (0.05 to 1),
 // "hold <ms>" (150 to 2000),
 // "stick <ms>" (0 to hold - 50), "follow <ms>" (200 to 5000), "right <0-1>", "left <0-1>",
 // "probe". An empty file is the defaults.
@@ -134,12 +238,18 @@ inline Config Parse(bool exists, const std::string& text) {
         float v = 0.0f;
         if (w == "none") {
             c.trigger = Trigger::None;
+        } else if (w == "clean") {
+            c.trigger = Trigger::Clean;
         } else if (w == "stow") {
             c.trigger = Trigger::Stow;
         } else if (w == "gesture") {
             c.trigger = Trigger::Gesture;
         } else if (w == "probe") {
             c.probe = true;
+        } else if (w == "gradual") {
+            c.full = false;
+        } else if (w == "full") {
+            c.full = true;
         } else if (w == "drift" && number(&v)) {
             c.drift = limit(v, 4.0f, 25.0f);
         } else if (w == "done" && number(&v)) {
@@ -165,9 +275,29 @@ inline Config Parse(bool exists, const std::string& text) {
 }
 
 inline const char* TriggerName(Trigger t) {
-    return t == Trigger::Gesture ? "the sheathe gesture (D-pad right held, right stick right)"
-           : t == Trigger::Stow  ? "a tap of D-pad right"
-                                 : "none";
+    return t == Trigger::Gesture ? "the sheathe gesture (D-pad right held, right stick right) and "
+                                   "SET_BLOOD_LEVEL 0 on the katana"
+           : t == Trigger::Stow  ? "a tap of D-pad right and SET_BLOOD_LEVEL 0 on the katana"
+           : t == Trigger::Clean ? "SET_BLOOD_LEVEL 0 on the katana (no game move)"
+                                 : "none (the strips only)";
+}
+
+// A strip's strength (0 to 1) by the hand's speed along the blade (cm/s): 1 at kFastSpeed or
+// faster, down to kStripSlow for a slow slide (bout 240: where the hand passes, it wipes).
+inline float StripStrength(float speed) {
+    if (!std::isfinite(speed) || speed <= 0.0f) return kStripSlow;
+    return std::fmax(kStripSlow, std::fmin(1.0f, speed / kFastSpeed));
+}
+
+// The strips of a sweep from `from` along the sword's Z to the tip, every kSweepStep cm, the
+// last at the tip (bout 240): `out` gets at most `most`. None for a NAN `from` or one past it.
+inline int SweepStrips(float from, float* out, int most, const Blade& b = Blade()) {
+    if (!std::isfinite(from) || from > b.tip || most <= 0) return 0;
+    int n = 0;
+    float z = std::fmax(from, b.guard);
+    for (; z < b.tip && n < most; z += kSweepStep) out[n++] = z;
+    if (n < most && (n == 0 || out[n - 1] < b.tip - 1.0e-3f)) out[n++] = b.tip;
+    return n;
 }
 
 // The middle of a palm, from its hand (model space): kPalmAlong along the fingers.
@@ -185,10 +315,12 @@ inline void PalmPlace(float slide, float side, float out[3]) {
     out[2] = slide;
 }
 
-// The left hand pinching the blade, in the same space as `sword`: its palm on the blade's
+// The free hand pinching the blade, in the same space as `sword`: its palm on the blade's
 // back (on `side`), its fingers along the blade toward the tip and curled a little over it,
-// the thumb on the far flat. False for a sword that is not rigid.
-inline bool Grip(const float sword[16], float slide, float side, nativearms::HandTarget* out) {
+// the thumb on the far flat. `right`: the right hand (its thumb is +Z where the left's is -Z,
+// BONE-MAP.md: the mirror). False for a sword that is not rigid.
+inline bool Grip(const float sword[16], float slide, float side, nativearms::HandTarget* out,
+                 bool right = false) {
     if (!nativesword::Rigid(sword) || !std::isfinite(slide) || !std::isfinite(side)) {
         return false;
     }
@@ -206,10 +338,11 @@ inline bool Grip(const float sword[16], float slide, float side, nativearms::Han
         return false;
     }
     // The left hand's joint: X the fingers, Y the palm, and its thumb is -Z (BONE-MAP.md).
+    // The right's: -X the fingers, -Y the palm, its thumb +Z: the same Z, the other way.
     float z[3], thumb[3];
     nativearms::Cross(fingers, palm, z);
     for (int k = 0; k < 3; ++k) {
-        thumb[k] = -z[k];
+        thumb[k] = right ? z[k] : -z[k];
     }
     float place[3], wrist[3];
     PalmPlace(slide, s, place);
@@ -233,17 +366,17 @@ inline float ArmControl(float control, float share) {
 
 // The palm projected onto the blade: how far it is off the blade (cm), its distance from the
 // blade's line and how far it is past either end of the blade together. NAN palm: huge.
-inline float OffBlade(const float palm[3]) {
+inline float OffBlade(const float palm[3], const Blade& b = Blade()) {
     if (!std::isfinite(palm[0]) || !std::isfinite(palm[1]) || !std::isfinite(palm[2])) {
         return 1.0e9f;
     }
-    const float past = std::fmax(0.0f, std::fmax(kGuard - palm[2], palm[2] - kTip));
+    const float past = std::fmax(0.0f, std::fmax(b.guard - palm[2], palm[2] - b.tip));
     return std::hypot(palm[0], palm[1], past);
 }
 
 // Where the palm's projection lands on the part of the blade the hand may hold.
-inline float Project(const float palm[3]) {
-    return std::fmax(kFirst, std::fmin(kLast, palm[2]));
+inline float Project(const float palm[3], const Blade& b = Blade()) {
+    return std::fmax(FirstOf(b), std::fmin(LastOf(b), palm[2]));
 }
 
 // How much blood one stroke takes (0 to rate), by its speed along the blade (cm/s): `rate`
@@ -272,10 +405,11 @@ inline const char* StateName(State s) {
 }
 
 struct Input {
-    bool allowed = false;  // drawn in the right hand, the left hand free, no game move, no standoff
-    bool pinch = false;    // the free hand's trigger (the left: the sword is in the right)
-    float palm[3] = {NAN, NAN, NAN};  // the player's free palm, in the sword's space
+    bool allowed = false;  // a blade drawn in one hand, the other free, no game move, no standoff
+    bool pinch = false;    // the free hand's trigger
+    float palm[3] = {NAN, NAN, NAN};  // the player's free palm, in the blade's space
     float dt = 0.0f;
+    Blade blade;           // the blade's guard and tip (the katana by default)
 };
 
 class Wiper {
@@ -284,10 +418,15 @@ public:
         const bool pressed = in.pinch && !was_;
         was_ = in.pinch;
         const float dt = in.dt > 0.0f && in.dt < 0.5f ? in.dt : 0.0f;  // not NAN
-        const float off = OffBlade(in.palm);
-        const float doneAt = DoneAt(config);
+        if (Valid(in.blade)) blade_ = in.blade;
+        const Blade& b = blade_;
+        const float off = OffBlade(in.palm, b);
+        const float doneAt = DoneAt(config, b);
         Event event = Event::None;
         why_ = nullptr;
+        stripZ_ = NAN;
+        stripCount_ = 0;
+        sweepFrom_ = NAN;
         tick_ = std::fmax(0.0f, tick_ - dt);
         if (!in.allowed || !config.on) {
             if (state_ == State::Latched) {
@@ -296,16 +435,19 @@ public:
             }
             Leave();
         } else if (state_ == State::Idle) {
-            if (pressed && off <= kReach && in.palm[2] >= kFirst &&
-                in.palm[2] <= doneAt - kMinTravel) {
+            if (pressed && off <= kReach && in.palm[2] >= FirstOf(b) &&
+                in.palm[2] <= doneAt - MinTravelOf(b)) {
                 state_ = State::Latched;
                 side_ = in.palm[1] < 0.0f ? -1.0f : 1.0f;
                 slide_ = low_ = in.palm[2];
+                stripFrom_ = slide_;
                 armed_ = true;
                 strokeTime_ = 0.0f;
                 speed_ = 0.0f;
                 elapsed_ = 0.0f;
                 away_ = off;
+                lastMove_ = 0.0f;
+                fullStroke_ = false;
                 event = Event::Took;
             }
         } else {
@@ -313,7 +455,16 @@ public:
             const float limit =
                 state_ == State::Done ? std::fmax(config.drift, kLetGoDone) : config.drift;
             if (!in.pinch || away_ > limit) {
-                if (state_ == State::Latched) {
+                // Bout 240: off the blade toward the tip, past kSweepShare of the stroke: it
+                // swept the blood off the end (the stroke counts), else a cancel.
+                const bool tracked = std::isfinite(in.palm[0] + in.palm[1] + in.palm[2]);
+                if (state_ == State::Latched && tracked && armed_ && lastMove_ > 0.0f &&
+                    slide_ - low_ >= MinTravelOf(b) && progress(config) >= kSweepShare) {
+                    sweepFrom_ = slide_;
+                    event = EndStroke(config, slide_);
+                    why_ = !in.pinch ? "let go sweeping off the tip"
+                                     : "swept off the blade toward the tip";
+                } else if (state_ == State::Latched) {
                     event = Event::Cancelled;
                     why_ = !in.pinch ? "let go" : "the hand drifted off the blade";
                 }
@@ -321,15 +472,28 @@ public:
             } else if (state_ == State::Latched) {
                 // Magnetic: the hand sits where the palm projects onto the blade, whatever
                 // its drift (up to the limit), both ways along it.
-                const float to = Project(in.palm);
+                const float to = Project(in.palm, b);
                 if (dt > 0.0f) {
                     const float speed = std::fabs(to - slide_) / dt;
                     speed_ += (speed - speed_) * (1.0f - std::exp(-dt / kSpeedSmooth));
                 }
+                if (std::fabs(to - slide_) > 1.0e-3f) lastMove_ = to - slide_;
                 slide_ = to;
                 elapsed_ += dt;
+                // Bout 234: a strip of the real blood every kStripStep cm the hand slides,
+                // either way along the blade.
+                // Bout 240: one at the palm and one at the fingers (tipward).
+                if (std::fabs(to - stripFrom_) >= kStripStep) {
+                    stripZ_ = to;
+                    stripZs_[0] = to;
+                    stripZs_[1] = std::fmin(b.tip, to + kFingerReach);
+                    stripCount_ = kMostStrips;
+                    stripStrength_ = StripStrength(speed_);
+                    stripFrom_ = to;
+                    ++strips_;
+                }
                 // A stroke: from its lowest point, back near the guard, to doneAt.
-                if (!armed_ && to <= doneAt - kMinTravel) {
+                if (!armed_ && to <= doneAt - MinTravelOf(b)) {
                     armed_ = true;
                     low_ = to;
                     strokeTime_ = 0.0f;
@@ -342,35 +506,18 @@ public:
                         strokeTime_ += dt;
                     }
                     if (to >= doneAt) {
-                        armed_ = false;
-                        strokeSpeed_ = (to - low_) / std::fmax(strokeTime_, 1.0f / 90.0f);
-                        stroke_ = std::fmin(blood_,
-                                            Removed(strokeSpeed_, config.rate, config.amount));
-                        blood_ = std::fmax(0.0f, blood_ - stroke_);
-                        ++strokes_;
-                        if (blood_ <= 1.0e-4f) {
-                            blood_ = 0.0f;
-                            state_ = State::Done;
-                            elapsed_ = 0.0f;
-                            speed_ = 0.0f;
-                            tick_ = kTickTime;
-                            tickStrength_ = kTickStrength;
-                            following_ = true;
-                            event = Event::Finished;
-                            why_ = "the last of the blood";
-                        } else {
-                            tick_ = kStrokeTickTime;
-                            tickStrength_ =
-                                kStrokeTickLow + (kStrokeTickHigh - kStrokeTickLow) *
-                                                     Clamp01(stroke_ / std::fmax(0.05f, config.rate));
-                            event = Event::Stroke;
+                        sweepFrom_ = to;  // the fingers carry it on to the tip
+                        event = EndStroke(config, to);
+                        if (event == Event::Finished) {
+                            why_ = config.full && fullStroke_ ? "a full stroke"
+                                                              : "the last of the blood";
                         }
                     }
                 }
             } else {
                 // Done: the hand stays on the blade (where the palm projects) until it lets
                 // go, and takes nothing again before that.
-                slide_ = Project(in.palm);
+                slide_ = Project(in.palm, b);
                 elapsed_ += dt;
             }
         }
@@ -397,6 +544,8 @@ public:
 
     State state() const { return state_; }
     bool holds() const { return state_ != State::Idle; }
+    // The blade it last ran on (the katana until an Update with another).
+    const Blade& blade() const { return blade_; }
     float slide() const { return slide_; }
     float side() const { return side_; }
     // The blood left on the blade (mod-side, 1 to 0: no blood level of the katana is known).
@@ -405,6 +554,18 @@ public:
     float stroke() const { return stroke_; }
     float strokeSpeed() const { return strokeSpeed_; }
     int strokes() const { return strokes_; }
+    // This update's strip (bout 234): where along the sword (NAN: none) and how strong (0 to 1),
+    // and how many since the take.
+    float stripZ() const { return stripZ_; }
+    // Bout 240: this update's strips (the palm's and the fingers'), and a sweep from here to the
+    // tip (NAN: none; SweepStrips) when a stroke reached DoneAt or swept off the end.
+    int stripCount() const { return stripCount_; }
+    float stripAt(int i) const { return i >= 0 && i < stripCount_ ? stripZs_[i] : NAN; }
+    float sweepFrom() const { return sweepFrom_; }
+    // Whether the last stroke was a full one (from the guard's half).
+    bool fullStroke() const { return fullStroke_; }
+    float stripStrength() const { return stripStrength_; }
+    int strips() const { return strips_; }
     // How far this stroke is from its start toward doneAt (0 to 1; 1 once done).
     float progress(const Config& c) const {
         if (state_ == State::Done) {
@@ -413,7 +574,7 @@ public:
         if (!armed_) {
             return 0.0f;
         }
-        const float span = std::fmax(1.0f, DoneAt(c) - low_);
+        const float span = std::fmax(1.0f, DoneAt(c, blade_) - low_);
         return Clamp01((slide_ - low_) / span);
     }
     float elapsed() const { return elapsed_; }
@@ -434,23 +595,52 @@ public:
     float share() const { return nativedraw::SmoothStep(0.0f, 1.0f, share_); }
     // With no game move (Trigger::None) the arms stay the player's.
     float rightShare(const Config& c) const {
-        return c.trigger == Trigger::None ? 0.0f : share() * Clamp01(c.right);
+        return Moves(c.trigger) ? share() * Clamp01(c.right) : 0.0f;
     }
     float leftShare(const Config& c) const {
-        return c.trigger == Trigger::None ? 0.0f : share() * Clamp01(c.left);
+        return Moves(c.trigger) ? share() * Clamp01(c.left) : 0.0f;
     }
     const char* why() const { return why_ ? why_ : ""; }
 
 private:
+    // A stroke ends at `to` (DoneAt, or swept off the end): what it took, and DONE when that was
+    // the last of the blood, or (`full`) when it was a full one.
+    Event EndStroke(const Config& config, float to) {
+        armed_ = false;
+        strokeSpeed_ = (to - low_) / std::fmax(strokeTime_, 1.0f / 90.0f);
+        fullStroke_ = low_ <= FullFromOf(blade_);
+        stroke_ = config.full && fullStroke_
+                      ? blood_
+                      : std::fmin(blood_, Removed(strokeSpeed_, config.rate, config.amount));
+        blood_ = std::fmax(0.0f, blood_ - stroke_);
+        ++strokes_;
+        if (blood_ <= 1.0e-4f) {
+            blood_ = 0.0f;
+            state_ = State::Done;
+            elapsed_ = 0.0f;
+            speed_ = 0.0f;
+            tick_ = kTickTime;
+            tickStrength_ = kTickStrength;
+            following_ = true;
+            return Event::Finished;
+        }
+        tick_ = kStrokeTickTime;
+        tickStrength_ = kStrokeTickLow + (kStrokeTickHigh - kStrokeTickLow) *
+                                             Clamp01(stroke_ / std::fmax(0.05f, config.rate));
+        return Event::Stroke;
+    }
+
     void Leave() {
         if (state_ == State::Done) {
             blood_ = 1.0f;  // cleaned: the next fight's blood is a whole one again
             strokes_ = 0;
         }
         state_ = State::Idle;
+        strips_ = 0;
     }
 
     State state_ = State::Idle;
+    Blade blade_;
     bool was_ = true;  // a trigger already held takes nothing
     bool armed_ = false;
     bool following_ = false;
@@ -460,6 +650,15 @@ private:
     float strokeTime_ = 0.0f;
     float strokeSpeed_ = 0.0f;
     float stroke_ = 0.0f;
+    float stripFrom_ = 0.0f;
+    float stripZ_ = NAN;
+    float stripZs_[kMostStrips] = {NAN, NAN};
+    int stripCount_ = 0;
+    float sweepFrom_ = NAN;
+    float lastMove_ = 0.0f;
+    bool fullStroke_ = false;
+    float stripStrength_ = 0.0f;
+    int strips_ = 0;
     float blood_ = 1.0f;
     int strokes_ = 0;
     float speed_ = 0.0f;

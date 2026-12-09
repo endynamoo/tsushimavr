@@ -50,8 +50,8 @@ bool Near(float a, float b, float eps = 1.0e-3f) {
 
 void TestParse() {
     const Config d;
-    Check("defaults (bout 231): on, 5 spots of 4 cm, 8 to 26 cm, limit 0.4, no angles, bent",
-          d.on && !d.probe && d.spots == 5 && d.radius == 4.0f && d.shortest == 8.0f &&
+    Check("defaults (bout 240): on, 5 spots of 6 cm, 8 to 26 cm, limit 0.4, mark 1, no angles, bent",
+          d.on && !d.probe && d.spots == 5 && d.radius == 6.0f && Near(d.mark, 1.0f) && d.shortest == 8.0f &&
               d.longest == 26.0f && Near(d.limit, 0.4f) && d.angle == kNoAngle &&
               d.angle2 == kNoAngle && d.wrap);
     Check("an empty file is the defaults", Parse("") == Config{});
@@ -63,26 +63,61 @@ void TestParse() {
     Check("radius 4.5", c.radius == 4.5f);
     Check("amount 2", c.amount == 2.0f);
     Check("limit 0.9", c.limit == 0.9f);
+    Check("mark 0.7", Near(Parse("mark 0.7").mark, 0.7f));
+    Check("mark out of range: the default", Near(Parse("mark 0").mark, 1.0f) &&
+                                                Near(Parse("mark 2").mark, 1.0f));
     Check("angle 45, angle2 90", c.angle == 45.0f && c.angle2 == 90.0f);
     Check("length 8 24", c.shortest == 8.0f && c.longest == 24.0f);
     Check("kill 2", c.kill == 2.0f);
     Check("power 0.5", c.power == 0.5f);
     Check("no_wrap", !c.wrap);
     Check("spots out of range: the default", Parse("spots 12").spots == 5 && Parse("spots 0").spots == 5);
-    Check("radius out of range: the default", Parse("radius 100").radius == 4.0f);
+    Check("radius out of range: the default", Parse("radius 100").radius == 6.0f);
     Check("limit above 1: the default", Near(Parse("limit 2").limit, 0.4f));
     Check("a negative angle", Parse("angle -270").angle == -270.0f);
     Check("length with one number: the shortest only", Parse("length 10").shortest == 10.0f &&
                                                           Parse("length 10").longest == 26.0f);
     Check("length 30 10: the longest at least the shortest",
           Parse("length 30 10").shortest == 30.0f && Parse("length 30 10").longest == 30.0f);
-    Check("a word without its number leaves the default", Parse("radius probe").radius == 4.0f &&
+    Check("a word without its number leaves the default", Parse("radius probe").radius == 6.0f &&
                                                              Parse("radius probe").probe);
     char text[1200];
     Check("describes the defaults", Describe(Config{}, text, sizeof(text)) > 0 &&
                                         std::strstr(text, "5 spot(s)") != nullptr);
     Check("describes off", Describe(Parse("off"), text, sizeof(text)) > 0 &&
                                std::strstr(text, "OFF") != nullptr);
+}
+
+// --- Bout 240: the wound's own limit, his level held (GashMark) -----------------------------------
+
+Cut Chest();
+
+void TestMark() {
+    // The log: "limit 0.40; ... his body's level 0.480 -> 0.480" on all 13 gashes: a spot capped
+    // at 0.4 adds nothing where the game's own blood already is at 0.48.
+    Check("bout 240: a 0.4 spot on a body at 0.48 draws nothing", !MarkShows(0.4f, 0.48f));
+    Check("bout 240: a 0.4 spot on a body at 0.5 draws nothing", !MarkShows(0.4f, 0.5f));
+    Check("a 0.4 spot on a clean body shows", MarkShows(0.4f, NAN) && MarkShows(0.4f, 0.0f));
+    Check("the default mark (1) shows on a bloodied body", MarkShows(Config{}.mark, 0.5f));
+    Check("the default mark shows even at 0.9", MarkShows(Config{}.mark, 0.9f));
+    // A gash's spots now go at the wound's limit (mark 1): its level, raised by the request, is
+    // held to where `limit` would have let it go.
+    Cut cut = Chest();
+    Spot s[kMostSpots];
+    const Plan p = PlanSpots(Config{}, cut, s);
+    Check("the defaults: every spot at mark 1", p.count == 5 && Near(s[0].limit, 1.0f) &&
+                                                    Near(s[4].limit, 1.0f));
+    Check("the defaults: the level cap is limit (0.4)", Near(p.levelCap, 0.4f));
+    Check("held: 0.48 raised to 0.9 goes back to 0.48", Near(HeldLevel(0.48f, 0.9f, 0.4f), 0.48f));
+    Check("held: no record before, raised to 0.9: to the cap 0.4", Near(HeldLevel(NAN, 0.9f, 0.4f), 0.4f));
+    Check("held: 0.2 raised to 0.35, under the cap: left", std::isnan(HeldLevel(0.2f, 0.35f, 0.4f)));
+    Check("held: 0.2 raised to 0.7: to the cap", Near(HeldLevel(0.2f, 0.7f, 0.4f), 0.4f));
+    Check("held: not raised: left", std::isnan(HeldLevel(0.5f, 0.5f, 0.4f)));
+    Check("held: the level not read: left", std::isnan(HeldLevel(0.5f, NAN, 0.4f)));
+    Check("held: never below what it was", HeldLevel(0.6f, 0.9f, 0.4f) >= 0.6f);
+    char text[1200];
+    Check("described: the wound's limit", Describe(Config{}, text, sizeof(text)) > 0 &&
+                                              std::strstr(text, "the wound's own limit 1.00") != nullptr);
 }
 
 // --- 2. The spots ---------------------------------------------------------------------------------
@@ -158,51 +193,90 @@ void TestFace() {
                                  std::strstr(text, "katana") != nullptr);
 }
 
-// Bout 229: the katana's own blood from each real hit.
+// Bout 229: the katana's own blood from each real hit. Bout 234: spread along the blade, in
+// the katana's own frame.
 void TestBlade() {
-    Check("katana: on by default, 0.4", Config{}.katana && Near(Config{}.katanaAmount, 0.4f));
+    Check("katana: on by default, 0.6", Config{}.katana && Near(Config{}.katanaAmount, 0.6f));
     Check("katana: the words", !Parse("no_katana").katana &&
                                    Near(Parse("katana_amount 1.5").katanaAmount, 1.5f) &&
-                                   Near(Parse("katana_amount 9").katanaAmount, 0.4f));
+                                   Near(Parse("katana_amount 9").katanaAmount, 0.6f));
+    // realhit's blade points: Z 5 at the world's 0, Z 85 at 80 cm up (1 cm a Z).
     BladeCut cut;
-    cut.hilt[0] = 0.0f;
-    cut.blade[2] = 100.0f;  // a blade straight up, 100 cm
+    cut.blade[2] = kSwordToZ - kSwordFromZ;
     cut.at[0] = 10.0f;
-    cut.at[2] = 60.0f;      // met 60 cm up, 10 cm off its line
+    cut.at[2] = 76.0f;  // met at Z 81: 94% of the blade from the guard (as bout 234's 97%)
     cut.move[0] = 500.0f;
     cut.power = 1.0f;
     Spot s[kMostBladeSpots];
     BladePlan p = PlanBlade(Config{}, cut, s);
-    // Bout 231: 4 spots on a hit that does not kill (3 before), 6 cm apart around where it met.
-    Check("katana: a cut, 4 spots around where it met", p.count == kBladeSpots && kBladeSpots == 4 &&
-                                                            Near(p.share, 0.6f) &&
-                                                            Near(s[0].at[2], 51.0f) &&
-                                                            Near(s[1].at[2], 57.0f) &&
-                                                            Near(s[2].at[2], 63.0f) &&
-                                                            Near(s[3].at[2], 69.0f));
+    const auto zOf = [](const Spot& o) { return o.at[2] + kSwordFromZ; };
+    Check("katana: a cut, 6 spots", p.count == kBladeSpots && kBladeSpots == 6);
+    Check("katana: met near the tip", p.share > 0.9f && p.share < 0.97f);
+    // Spread: from 20% to 100% of the blade from the guard, never gathered at one place.
+    const float lo = BladeZ(0.2f), hi = BladeZ(1.0f);
+    bool inside = true, rising = true, apart = true;
+    for (int i = 0; i < p.count; ++i) {
+        inside = inside && zOf(s[i]) >= lo - 1e-3f && zOf(s[i]) <= hi + 1e-3f &&
+                 Near(zOf(s[i]), p.z[i]);
+        if (i > 0) {
+            rising = rising && p.z[i] > p.z[i - 1];
+            apart = apart && p.z[i] - p.z[i - 1] >= 8.0f;  // not a patch: 8 cm or more apart
+        }
+    }
+    Check("katana: spread from 20% to 100% of the blade", inside);
+    Check("katana: from the guard toward the tip, 8 cm or more apart", rising && apart);
+    const float span = p.z[p.count - 1] - p.z[0];
+    Check("katana: over most of the blade (40 cm or more)", span >= 40.0f);
+    Check("katana: none at the hilt (all past 30% of the blade)", p.z[0] >= BladeZ(0.3f));
+    Check("katana: none gathered at the tip (at most one past 90%)",
+          p.z[p.count - 2] < BladeZ(0.9f));
+    // Weighted toward the cutting part: the middle of the spots there, more of them past half.
+    int past = 0;
+    for (int i = 0; i < p.count; ++i) past += p.z[i] >= BladeZ(0.5f);
+    Check("katana: weighted toward the cutting part", past >= 4 && p.focus > 0.6f &&
+                                                          p.focus < 0.85f);
     Check("katana: on the blade's line", Near(s[0].at[0], 0.0f) && Near(s[2].at[1], 0.0f) &&
                                              s[0].at[3] == 1.0f && s[0].dir[3] == 0.0f);
     Check("katana: its direction the motion", Near(s[1].dir[0], 1.0f));
-    Check("katana: amount and limit", s[0].amount > 0.3f && s[0].amount < 0.5f &&
-                                          Near(s[0].limit, kBladeLimit) &&
-                                          Near(s[0].radius, kBladeRadius));
+    float most = 0.0f;
+    int bloodiest = -1;
+    for (int i = 0; i < p.count; ++i) {
+        if (s[i].amount > most) {
+            most = s[i].amount;
+            bloodiest = i;
+        }
+    }
+    Check("katana: more amount, limit and radius (bout 234)",
+          most > 0.6f && most < 0.85f && s[0].amount > 0.4f && Near(s[0].limit, kBladeLimit) &&
+              kBladeLimit > 0.3f && Near(s[0].radius, kBladeRadius) && kBladeRadius > 3.0f);
+    Check("katana: the bloodiest spot at the cutting part, the least near the guard",
+          bloodiest >= 3 && s[0].amount < most && s[0].amount <= s[1].amount);
+    // Where it met moves the spots a little, never off the blade.
+    BladeCut low = cut;
+    low.at[2] = 2.0f;  // at the hilt
+    BladePlan pl = PlanBlade(Config{}, low, s);
+    Check("katana: met at the hilt: share 0, spots still from 20%",
+          Near(pl.share, 0.0f) && pl.z[0] >= lo - 1e-3f && pl.focus < p.focus);
+    BladeCut far = cut;
+    far.at[2] = 140.0f;
+    BladePlan pf = PlanBlade(Config{}, far, s);
+    Check("katana: met past the tip: share 1, never past the tip",
+          Near(pf.share, 1.0f) && pf.z[pf.count - 1] <= hi + 1e-3f);
     cut.killed = true;
     p = PlanBlade(Config{}, cut, s);
-    Check("katana: a kill, more and more blood", p.count == kMostBladeSpots &&
-                                                     s[0].amount > 0.5f &&
-                                                     Near(s[0].limit, kBladeLimit * 1.5f));
+    float killMost = 0.0f;
+    for (int i = 0; i < p.count; ++i) killMost = std::fmax(killMost, s[i].amount);
+    Check("katana: a kill, more spots and more blood", p.count == kMostBladeSpots &&
+                                                           killMost > most * 1.4f &&
+                                                           Near(s[0].limit, std::fmin(1.0f, kBladeLimit * 1.5f)));
+    Check("katana: a kill, its spots spread too",
+          p.z[0] >= lo - 1e-3f && p.z[p.count - 1] <= hi + 1e-3f && p.z[p.count - 1] - p.z[0] >= 40.0f);
     cut.killed = false;
     cut.thrust = true;
-    p = PlanBlade(Config{}, cut, s);
-    Check("katana: a thrust, toward the tip", p.count == kBladeSpots && Near(s[0].at[2], 60.0f) &&
-                                                  Near(s[3].at[2], 78.0f));
+    BladePlan pt = PlanBlade(Config{}, cut, s);
+    Check("katana: a thrust, a little more toward the tip", pt.count == kBladeSpots &&
+                                                               pt.focus > p.focus - 1e-4f);
     cut.thrust = false;
-    cut.at[2] = 2.0f;
-    p = PlanBlade(Config{}, cut, s);
-    Check("katana: never on the hilt", Near(p.share, kBladeFrom) && s[0].at[2] >= kBladeFrom * 100.0f - 1e-3f);
-    cut.at[2] = 140.0f;
-    p = PlanBlade(Config{}, cut, s);
-    Check("katana: never past the tip", Near(p.share, kBladeTo) && s[3].at[2] <= kBladeTo * 100.0f + 1e-3f);
     cut.move[0] = 0.0f;
     cut.at[2] = 50.0f;
     p = PlanBlade(Config{}, cut, s);
@@ -211,9 +285,76 @@ void TestBlade() {
     Check("katana: none with amount 0", PlanBlade(Parse("katana_amount 0"), cut, s).count == 0);
     BladeCut none;
     Check("katana: none without the blade", PlanBlade(Config{}, none, s).count == 0);
-    none.blade[2] = 100.0f;
+    none.blade[2] = 80.0f;
     none.at[0] = NAN;
-    Check("katana: none without the place", PlanBlade(Config{}, none, s).count == 0);
+    p = PlanBlade(Config{}, none, s);
+    Check("katana: the place not known: spread all the same",
+          p.count == kBladeSpots && std::isnan(p.share) && Near(p.focus, kBladeFocus));
+    Check("katana: Spread's ends", [] {
+        float z[2];
+        Spread(1, 0.7f, z);
+        return z[0] > 0.6f && z[0] < 0.7f;
+    }());
+}
+
+// Bout 234: the katana's own frame (a spot on the entity's root, joint -1).
+void TestFrame() {
+    // The entity's root: the sword's frame turned (X -> Y, Y -> -X), at (100, 200, 300).
+    float root[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 100, 200, 300, 1};
+    float w[3], l[3];
+    const float local[3] = {2.0f, 3.0f, 40.0f};
+    ToWorld(root, local, w);
+    Check("frame: to the world", Near(w[0], 97.0f) && Near(w[1], 202.0f) && Near(w[2], 340.0f));
+    Check("frame: and back", ToLocal(root, w, l) && Near(l[0], 2.0f) && Near(l[1], 3.0f) &&
+                                 Near(l[2], 40.0f));
+    // Realhit's blade points where the sword's frame puts them: the sword's own frame.
+    float first[3], last[3];
+    const float f0[3] = {0.0f, 0.5f, kSwordFromZ}, f1[3] = {0.0f, -1.0f, kSwordToZ};
+    ToWorld(root, f0, first);
+    ToWorld(root, f1, last);
+    BladeLocal b = LocateBlade(root, first, last);
+    float at[3];
+    Check("frame: the sword's own", b.kind == FrameKind::Sword && b.off < 2.0f &&
+                                        LocalAt(b, 50.0f, at) && Near(at[2], 50.0f) &&
+                                        Near(at[0], 0.0f) && Near(at[1], 0.0f));
+    // A frame whose blade runs along its X from 10 cm: measured.
+    float other[16] = {0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1};
+    const float g0[3] = {kSwordFromZ + 10.0f, 0.0f, 0.0f}, g1[3] = {kSwordToZ + 10.0f, 0.0f, 0.0f};
+    // A point at local (x, 0, 0) of `other` is world x * (0, 0, 1): the blade up its Z.
+    ToWorld(other, g0, first);
+    ToWorld(other, g1, last);
+    b = LocateBlade(other, first, last);
+    float axis[3];
+    LocalAxis(b, axis);
+    Check("frame: another frame, measured", b.kind == FrameKind::Measured &&
+                                                LocalAt(b, 45.0f, at) && Near(at[0], 55.0f) &&
+                                                Near(axis[0], 1.0f));
+    // The blade's points too far apart for a katana (a stale or wrong root): world places.
+    const float h0[3] = {0.0f, 0.0f, 0.0f}, h1[3] = {0.0f, 0.0f, 300.0f};
+    b = LocateBlade(root, h0, h1);
+    Check("frame: not a katana's length: none", b.kind == FrameKind::None && !LocalAt(b, 30.0f, at));
+    const float flat[16] = {};
+    Check("frame: a root that cannot be inverted: none",
+          LocateBlade(flat, first, last).kind == FrameKind::None);
+}
+
+// Bout 234: the wipe's strips take blood off, the level never below 0.
+void TestWipeStrip() {
+    Strip st = WipeStrip(1.0f, 0.9f);
+    Check("strip: a fast strip, a negative amount", Near(st.amount, -kStripAmount) &&
+                                                        st.amount < 0.0f);
+    Check("strip: lowers the level by its share", Near(st.floor, -kStripLevel));
+    st = WipeStrip(0.25f, 0.9f);
+    Check("strip: a slow one less", Near(st.amount, -0.25f * kStripAmount) &&
+                                        Near(st.floor, -0.25f * kStripLevel));
+    st = WipeStrip(1.0f, 0.05f);
+    Check("strip: never below 0", Near(st.floor, -0.05f));
+    st = WipeStrip(1.0f, NAN);
+    Check("strip: the level not known: the spot only", st.floor == 0.0f && st.amount < 0.0f);
+    st = WipeStrip(5.0f, -0.3f);
+    Check("strip: strength at most 1, a level below 0 kept", Near(st.amount, -kStripAmount) &&
+                                                                st.floor == 0.0f);
+    Check("strip: about a palm wide", kStripRadius >= 5.0f && kStripRadius <= 10.0f);
 }
 
 void TestSpots() {
@@ -230,7 +371,7 @@ void TestSpots() {
                                                            Near(p.along[2], 0.0f));
     const float reach = (1.0f - kPowerShort) / (kPowerLong - kPowerShort);
     const float length = 8.0f + 18.0f * reach;
-    const float width = 4.0f * (0.8f + 0.5f * reach);  // bout 231: the radius by power
+    const float width = c.radius * (0.8f + 0.5f * reach);  // bout 231: the radius by power
     Check("power 1: the length between the shortest and the longest", Near(p.length, length));
     Check("first to last is the length", Near(Distance(s[0].at, s[4].at), length));
     Check("evenly spaced", Near(Distance(s[0].at, s[1].at), length / 4.0f) &&
@@ -267,29 +408,33 @@ void TestSpots() {
     cut.power = 0.4f;
     p = PlanSpots(c, cut, s);
     Check("a soft cut: the shortest", Near(p.length, 8.0f));
-    Check("a soft cut: the narrowest (x0.8)", Near(s[0].drawn, 3.2f));
+    Check("a soft cut: the narrowest (x0.8)", Near(s[0].drawn, c.radius * 0.8f));
     const float softAmount = s[0].amount;
     const float softWidth = s[0].drawn;
     cut.power = 1.5f;
     p = PlanSpots(c, cut, s);
     Check("a hard cut: the longest", Near(p.length, 26.0f));
     Check("a harder cut is bloodier", s[0].amount > softAmount);
-    Check("a harder cut is wider (x1.3)", s[0].drawn > softWidth && Near(s[0].drawn, 5.2f));
+    Check("a harder cut is wider (x1.3)", s[0].drawn > softWidth && Near(s[0].drawn, c.radius * 1.3f));
     cut.power = 2.0f;
     Check("a heavy swing: no longer than the longest", Near(PlanSpots(c, cut, s).length, 26.0f));
     const float hardAmount = s[0].amount;
     cut.killed = true;
     p = PlanSpots(c, cut, s);
     Check("a killing cut: x1.25 longer (kill 1.5)", Near(p.length, 32.5f));
-    Check("a killing cut: wider (x1.2)", Near(s[0].drawn, 5.2f * kKillRadius));
+    Check("a killing cut: wider (x1.2)", Near(s[0].drawn, c.radius * 1.3f * kKillRadius));
     Check("a killing cut: x1.5 the amount", Near(s[0].amount, hardAmount * 1.5f));
-    Check("a killing cut: limit x1.5 (0.6)", Near(s[0].limit, 0.6f));
+    // Bout 240: the spot's limit is `mark` (1), the body's level cap `limit` x kill (0.6).
+    Check("a killing cut: the wound's limit is mark (1)", Near(s[0].limit, 1.0f));
+    Check("a killing cut: his level held at limit x1.5 (0.6)", Near(p.levelCap, 0.6f));
     // Bout 231: not only a killing cut: every cut that lands gets a gash, a soft one too.
     cut.killed = false;
     cut.power = 0.4f;
     Check("a soft cut that does not kill: a gash of 5 spots", PlanSpots(c, cut, s).count == 5);
     cut.killed = true;
-    Check("the limit never above 1", Near(PlanSpots(Parse("limit 0.9"), cut, s).count ? s[0].limit : 0.0f, 1.0f));
+    Check("the level cap never above 1", Near(PlanSpots(Parse("limit 0.9"), cut, s).levelCap, 1.0f));
+    Check("mark 0.6: the wound's limit 0.6", PlanSpots(Parse("mark 0.6"), cut, s).count == 5 &&
+                                                 Near(s[0].limit, 0.6f));
     cut = Chest();
     // Bent around him: every spot at the point's distance from his axis.
     c.wrap = true;
@@ -529,6 +674,11 @@ void TestLocate() {
     m.bytes[kR + kRequestSpotAt + 12] = 0x08;  // the spots at +0x800
     f = LocateIn(m);
     Check("the record's layout changed: gashes, no probe reads", f.ok() && !f.record);
+    Check("the clean (SET_BLOOD_LEVEL's worker) not in the made-up image: 0", f.setLevel == 0);
+    m = Made();
+    m.Put(0x3800, kSetLevel.pattern);
+    f = LocateIn(m);
+    Check("moved: the clean by its signature, the rest as before", f.setLevel == 0x3800 && f.ok());
     m = Made();
     m.Put(0x3000, kWorker.pattern);  // two workers: not sure which
     Check("two matches: nothing", !LocateIn(m).ok());
@@ -628,6 +778,33 @@ void TestGame(const std::string& path) {
     Check("pinned: the hub's pattern once", count(kHub.pattern, nullptr) == 1);
     Check("pinned: the request's pattern once", count(kRequest.pattern, nullptr) == 1);
     Check("pinned: the lookup's pattern once", count(kLookup, nullptr) == 1);
+    // Bout 234: the clean, SET_BLOOD_LEVEL's worker, and what the strips and the joint spots
+    // rely on.
+    Check("pinned: the clean +0x9DABF0", f.setLevel == kSetLevel.rva);
+    Check("pinned: the clean's pattern once", count(kSetLevel.pattern, nullptr) == 1);
+    const auto at = [&](uint32_t rva, const char* pattern) {
+        const size_t n = tsv::dismember::PatternSize(pattern);
+        return n && tsv::dismember::Matches(exe.At(rva, n), pattern);
+    };
+    Check("pinned: the clean stores the set level, drops the waiting spots, then the level",
+          at(0x9DAC86, "F3 0F 11 B0 10 07 00 00 C7 80 00 07 00 00 00 00 00 00 F3 0F 5D 35 ?? ?? ?? "
+                       "?? F3 0F 11 B0 14 07 00 00"));
+    // Bout 240: the level is clamped to max(limits), never lowered; the spot keeps them
+    // (limit1 - limit2 at +0x60, limit2 at +0x64) for the renderer: a spot's limit caps it.
+    Check("pinned: the level at most max(limits)", at(0x9D6DC2, "41 0F 28 D0 F3 41 0F 5F D1"));
+    Check("pinned: then max(level + floor), min(limits), max(the old level)",
+          at(0x9D6E0C, "F3 0F 5F C3 F3 0F 5D C2 F3 0F 5F C1"));
+    Check("pinned: the spot keeps its limits at +0x60 and +0x64",
+          at(0x9D6EB5, "F3 47 0F 11 4C 11 60 F3 47 0F 11 44 11 64"));
+    Check("pinned: a negative amount lowers the level by its floor",
+          at(0x9D6E22, "F3 0F 10 43 68 F3 41 0F 5D C2 F3 0F 58 80 14 07 00 00"));
+    Check("pinned: a spot on a joint: the entity [model +0x68] with no actor, [+0xE2] & 8 leaves it out",
+          at(0x9D96B2, "48 8B 4B E8 48 85 C9 75 04 49 8B 4F 68 F6 81 E2 00 00 00 08"));
+    Check("pinned: and its joint's matrix from [entity +0x278]",
+          at(0x9D96EB, "48 C1 E0 06 48 03 81 78 02 00 00"));
+    Check("pinned: the renderer sends the set level and clears it (-1)",
+          at(0x9D99D9, "41 8B 8E 10 07 00 00 89 4B 10 48 8D 4C 24 30 41 C7 86 00 07 00 00 00 00 00 "
+                       "00 41 C7 86 10 07 00 00 00 00 80 BF"));
     // ADD_BLOOD_AT_FIXED_POS's thunk calls the worker, with its defaults: the limit 1.0 (when
     // not given) and the floor -1/255.
     const uint8_t* call = exe.At(kNativeThunk + kNativeCallAt, 5);
@@ -647,7 +824,10 @@ void TestGame(const std::string& path) {
 
 int main(int argc, char** argv) {
     TestFace();
+    TestMark();
     TestBlade();
+    TestFrame();
+    TestWipeStrip();
     TestParse();
     TestSpots();
     TestJudge();

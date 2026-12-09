@@ -33,9 +33,16 @@ void TestConfig() {
     const u::Config none = u::Parse(false, "");
     Check("config: off without the file (until the owner's test)", !none.on && !u::Punches(none) && !u::Guards(none));
     const u::Config plain = u::Parse(true, "");
+    {
+        u::PunchSwing easy;
+        easy.Update(40.0f, plain);
+        Check("config: a 40 cm/s fist lands by default (light 35), the stagger stays at 300",
+              easy.fast() && easy.May(7) && Near(plain.staggerFrom, 300.0f) &&
+                  !u::PunchStaggers(200.0f, plain));
+    }
     Check("config: an empty file turns both on", plain.on && u::Punches(plain) && u::Guards(plain) && !plain.always);
     Check("config: the defaults", Near(plain.damage, 0.5f) && Near(plain.jab, 1.25f) &&
-                                      Near(plain.light, 300.0f) && Near(plain.firm, 700.0f) &&
+                                      Near(plain.light, 35.0f) && Near(plain.firm, 700.0f) &&
                                       Near(plain.hard, 1100.0f) && Near(plain.reach, 30.0f) &&
                                       Near(plain.soft, 300.0f) && Near(plain.perfect, 600.0f));
     Check("config: off", !u::Parse(true, "off").on);
@@ -47,12 +54,12 @@ void TestConfig() {
                                    Near(words.hard, 900.0f) && Near(words.reach, 25.0f) &&
                                    Near(words.soft, 250.0f) && Near(words.perfect, 800.0f));
     Check("config: noguard", !u::Guards(u::Parse(true, "noguard")) && u::Punches(u::Parse(true, "noguard")));
-    const u::Config bad = u::Parse(true, "damage 9 reach 500 light 50 jab 0.5 soft x");
+    const u::Config bad = u::Parse(true, "damage 9 reach 500 light 5 jab 0.5 soft x");
     Check("config: out of range keeps the default", Near(bad.damage, 0.5f) && Near(bad.reach, 30.0f) &&
-                                                        Near(bad.light, 300.0f) && Near(bad.jab, 1.25f) &&
+                                                        Near(bad.light, 35.0f) && Near(bad.jab, 1.25f) &&
                                                         Near(bad.soft, 300.0f));
     const u::Config falling = u::Parse(true, "light 900 firm 600");
-    Check("config: a scale that does not rise is the default", Near(falling.light, 300.0f) &&
+    Check("config: a scale that does not rise is the default", Near(falling.light, 35.0f) &&
                                                                    Near(falling.firm, 700.0f) &&
                                                                    Near(falling.hard, 1100.0f));
     Check("config: perfect is at least soft", Near(u::Parse(true, "soft 900 perfect 400").perfect, 900.0f));
@@ -124,7 +131,7 @@ void TestInFront() {
 }
 
 void TestPunch() {
-    const u::Config c = u::Parse(true, "");
+    const u::Config c = u::Parse(true, "light 300");  // the old band
     Check("scale: 0.6 at light and slower", Near(u::SpeedScale(100.0f, c), 0.6f) &&
                                                 Near(u::SpeedScale(300.0f, c), 0.6f));
     Check("scale: 1 at firm", Near(u::SpeedScale(700.0f, c), 1.0f));
@@ -163,7 +170,7 @@ void TestPunch() {
 
 // What a landed punch does besides health (bout 229): wear, stagger, the hand's buzz.
 void TestPunchEffects() {
-    const u::Config c = u::Parse(true, "");
+    const u::Config c = u::Parse(true, "light 300");  // the old band
     Check("effects: stagger on by default from light", c.stagger && Near(c.staggerFrom, 300.0f) &&
                                                           Near(c.wear, 0.15f));
     Check("effects: a light punch staggers", u::PunchStaggers(300.0f, c) && !u::PunchStaggers(250.0f, c) &&
@@ -198,7 +205,7 @@ void TestPunchEffects() {
 }
 
 void TestSwing() {
-    const u::Config c = u::Parse(true, "");
+    const u::Config c = u::Parse(true, "light 300");  // the old band
     u::PunchSwing s;
     s.Update(250.0f, c);
     Check("swing: no hit below light", !s.fast() && !s.May(7));
@@ -248,7 +255,7 @@ void TestTrack() {
 }
 
 void TestArmGrade() {
-    const u::Config c = u::Parse(true, "");
+    const u::Config c = u::Parse(true, "light 300");  // the old band
     blade::Crossing at;
     at.distance = 12.0f;
     at.move[0] = -500.0f;  // the enemy's blade comes along -X

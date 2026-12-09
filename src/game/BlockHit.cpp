@@ -113,6 +113,40 @@ std::atomic<uintptr_t> g_blocked[kBlocked];  // attackers whose hit on Jin the g
 std::atomic<uint32_t> g_blockedNext{0};
 std::atomic<ULONGLONG> g_perfectTick{0};  // a perfect parry was pressed
 constexpr ULONGLONG kCounterMs = 2000;
+// The weapons in the hands (SetHandWeapons, DefenseEvents.h): their rows grade their parries.
+std::atomic<int> g_handWeapon[2] = {static_cast<int>(defense::Weapon::Katana),
+                                    static_cast<int>(defense::Weapon::Katana)};
+defense::Weapon HandWeapon(bool second) {
+    return static_cast<defense::Weapon>(g_handWeapon[second ? 1 : 0].load(std::memory_order_relaxed));
+}
+const defense::Rules& RulesOfHand(bool second) { return defense::RulesFor(HandWeapon(second)); }
+defense::Kind KindOf(blade::Guard guard) {
+    return guard == blade::Guard::Perfect ? defense::Kind::PerfectParry
+           : guard == blade::Guard::Soft  ? defense::Kind::Parry
+                                          : defense::Kind::Block;
+}
+// One defense event of the mod's own grade on the bus (DefenseEvents.h): a guard of the blade
+// (`weapon` its hand's) or of an arm (Hands).
+void PublishGuard(blade::Guard guard, defense::Weapon weapon, int hand, uintptr_t attacker,
+                  float apart, float off, float swing) {
+    if (guard == blade::Guard::None) {
+        return;
+    }
+    defense::Event e;
+    e.kind = KindOf(guard);
+    e.source = defense::Source::Mod;
+    e.weapon = weapon;
+    e.time = GetTickCount64();
+    e.attacker = attacker;
+    e.hand = hand;
+    e.quality = defense::QualityOf(e.kind);
+    e.apart = apart;
+    e.off = off;
+    e.swing = swing;
+    e.gameWindow = CounterWindow();
+    e.timeScale = GameTimeScale();
+    defense::Global().Publish(e);
+}
 // Whom the mod pressed LB for (Swing.h GuardFoes), and whom Jin guarded against for the
 // next kGuardingMs, in which his blade does not hit them (GuardingFoes): RealHit asks.
 std::mutex g_guardFoesLock;
@@ -805,15 +839,20 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     blade::Guard guard = blade::Guard::None;
     float mine[3] = {};
     float turned = 0.0f;
+    // The hand's weapon grades it by its own row (DefenseEvents.h: the katana's is 1, as before).
+    const defense::Rules& rules = RulesOfHand(second);
     {
         const UseTips tips(second);
         swing = Swing(now);
         turned = Turned(now);
-        guard = blade::ClassifySwing(at.off, swing, g_twoHands && !second,
+        const float gOff = defense::GradeAngle(rules, at.off);
+        const float gSwing = defense::GradeSwing(rules, swing);
+        const float gTurned = defense::GradeTurn(rules, turned);
+        guard = blade::ClassifySwing(gOff, gSwing, g_twoHands && !second,
                                      g_swing[0].load(std::memory_order_relaxed),
-                                     g_swing[1].load(std::memory_order_relaxed), turned);
+                                     g_swing[1].load(std::memory_order_relaxed), gTurned);
         MineAt(reverse, at.mine, mine);
-        guard = pole ? blade::ClassifyPoleThrust(at.off, swing, turned, mine, at.move, poleParry)
+        guard = pole ? blade::ClassifyPoleThrust(gOff, gSwing, gTurned, mine, at.move, poleParry)
                      : blade::Against(guard, mine, at.move);
     }
     if (guard == blade::Guard::None || (weapon->pressed && guard == blade::Guard::Block)) {
@@ -838,7 +877,8 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     const float reach = ReachOf(*weapon);
     const bool coming =
         at.distance <= kComing * reach * (lead > 0.4f ? lead / 0.4f : 1.0f) && eta <= lead;
-    if (!(coming || (weapon->open && at.distance <= blade::kNear * reach))) {
+    if (!(coming ||
+          (weapon->open && at.distance <= blade::kNear * defense::GradeReach(rules, reach)))) {
         return;
     }
     const bool upgrade = weapon->pressed;
@@ -894,6 +934,7 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         : guard == blade::Guard::Perfect ? " (pole: a flick into the shaft)"
         : guard == blade::Guard::Soft    ? " (pole: the blade across its line)"
                                          : " (pole: not across its line)");
+    PublishGuard(guard, HandWeapon(second), second ? 1 : 0, owner, at.distance, at.off, swing);
 }
 
 bool ArmsOn() { return g_arms.on && (g_arms.guards[0] || g_arms.guards[1]); }
@@ -972,6 +1013,7 @@ void LogArm(int side, blade::Guard guard, uintptr_t owner, const blade::Crossing
         unarmed::AlongForearm(g_arms.from[side], g_arms.to[side], at.mine), blade::Name(guard),
         at.distance, swing,
         how);
+    PublishGuard(guard, defense::Weapon::Hands, side, owner, at.distance, at.off, swing);
 }
 
 // game_parry.txt with the katana in a hand (Unarmed.h ArmMayPressLB): a forearm set to meet
@@ -1206,30 +1248,41 @@ bool Meets(uintptr_t request) {
     blade::Crossing at;
     blade::Guard guard = blade::Guard::None;
     bool reverse = false;
+    float metSwing = -1.0f;
     if (!held && arms) {
         Look(weapon, now);  // the forearms alone
     }
     if (held) {
         Look(weapon, now);
-        guard = blade::Meet(weapon->recent, now, g_twoHands, &at, ReachOf(*weapon));
         const bool second = weapon->bySecond && g_secondBlade;  // dual_wield.txt
+        // The hand's weapon by its own row (DefenseEvents.h: the katana's is 1, as before).
+        const defense::Rules& rules = RulesOfHand(second);
+        guard = blade::Meet(weapon->recent, now, g_twoHands, &at,
+                            defense::GradeReach(rules, ReachOf(*weapon)));
         reverse = g_reverse[second ? 1 : 0].load(std::memory_order_relaxed);
+        metSwing = -1.0f;
         // With the game's parry, the grade is by the swing there too, not the angle alone:
         // a blade held still is a block.
         if (guard != blade::Guard::None && g_gameParry.load(std::memory_order_relaxed)) {
             const UseTips tips(second);
             const float swing = Swing(now);
             const float turned = Turned(now);
-            guard = blade::ClassifySwing(at.off, swing, g_twoHands && !second,
+            const float gOff = defense::GradeAngle(rules, at.off);
+            const float gSwing = defense::GradeSwing(rules, swing);
+            const float gTurned = defense::GradeTurn(rules, turned);
+            guard = blade::ClassifySwing(gOff, gSwing, g_twoHands && !second,
                                          g_swing[0].load(std::memory_order_relaxed),
-                                         g_swing[1].load(std::memory_order_relaxed), turned);
+                                         g_swing[1].load(std::memory_order_relaxed), gTurned);
             float mine[3];
             MineAt(reverse, at.mine, mine);
             guard = weapon->length > kPoleLength
-                        ? blade::ClassifyPoleThrust(at.off, swing, turned, mine, at.move, Pole())
+                        ? blade::ClassifyPoleThrust(gOff, gSwing, gTurned, mine, at.move, Pole())
                         : blade::Against(guard, mine, at.move);
+            metSwing = swing;
             Log("block: no LB in time, so the mod meets it: swing %.0f cm/s", swing);
         }
+        PublishGuard(guard, HandWeapon(second), second ? 1 : 0, owner, at.distance, at.off,
+                     metSwing);
     }
     g_before = Health();
     g_checkTick = GetTickCount64();
@@ -1381,11 +1434,44 @@ void UpdateSlowMotion() {
         loggedTick = now;
     }
     g_scaleKnown = known;
+    // A press of B (the player's dodge, or the mod's), once each: a dodge on the bus.
+    static ULONGLONG dodgePress = 0;
+    const ULONGLONG press = input::LastGuardPress();
+    defense::Event e;
+    bool publish = false;
+    if (press && press != dodgePress && input::LastGuardWasDodge()) {
+        dodgePress = press;
+        e.kind = defense::Kind::Dodge;
+        e.time = press;
+        publish = true;
+    }
     if (g_slow.Update(known ? scale : NAN, now, input::LastGuardPress())) {
         g_slowFromDodge = input::LastGuardWasDodge();
         Log("slow motion: the game's own, %llu ms after LB or B (a perfect parry or dodge): "
             "a swing is its counter",
             static_cast<unsigned long long>(g_slow.fromPress()));
+        // The game's own perfect parry or dodge: the event its counters wait for. (A dodge
+        // pressed in this same image is published first, below.)
+        if (publish) {
+            e.source = defense::Source::Game;
+            e.weapon = HandWeapon(false);
+            e.quality = defense::QualityOf(e.kind);
+            e.timeScale = scale;
+            defense::Global().Publish(e);
+            publish = false;
+        }
+        e = defense::Event{};
+        e.kind = g_slowFromDodge ? defense::Kind::PerfectDodge : defense::Kind::PerfectParry;
+        e.time = now;
+        e.gameWindow = true;
+        publish = true;
+    }
+    if (publish) {
+        e.source = defense::Source::Game;
+        e.weapon = HandWeapon(false);
+        e.quality = defense::QualityOf(e.kind);
+        e.timeScale = known ? scale : NAN;
+        defense::Global().Publish(e);
     } else if (g_slow.slow() && !was) {
         Log("slow motion: the game's own, at %.2f, not after a press", g_slow.scale());
     }
@@ -1404,6 +1490,25 @@ bool CounterWindow() {
     const ULONGLONG tick = g_perfectTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick < kCounterMs;
 }
+
+void SetHandWeapon(bool second, defense::Weapon weapon) {
+    const int was = g_handWeapon[second ? 1 : 0].exchange(static_cast<int>(weapon),
+                                                           std::memory_order_relaxed);
+    if (was != static_cast<int>(weapon) && weapon == defense::Weapon::Tanto) {
+        static bool said = false;
+        if (!said) {
+            said = true;
+            const defense::Rules& r = defense::kTanto;
+            Log("parry: the tanto grades its parries by its own row (DefenseEvents.h): %.0f%% of "
+                "the katana's swing, %.0f%% of its turn, angles %.0f%% wider, %.0f%% more "
+                "distance between the blades",
+                r.swingScale * 100.0f, r.turnScale * 100.0f, (r.angleScale - 1.0f) * 100.0f,
+                (r.nearScale - 1.0f) * 100.0f);
+        }
+    }
+}
+
+defense::Weapon MainWeapon() { return HandWeapon(false); }
 
 bool CounterIsDodge() {
     std::lock_guard guard(g_slowLock);

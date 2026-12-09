@@ -847,8 +847,12 @@ inline Item Scabbard(const float frame[16], State state, const Reaches& r) {
 // near 0; `handle` the handle's middle, negative). Reverse by default: the owner's "tanto
 // reverse", as DATA on the handle (the logs have no left-hand tanto take to show it falls out).
 // The crouch bias (Tanto.h `crouch`, the owner's 2026-12-04 wish) is data too: `crouched`.
+// `holderHeld`: its sheath is in a hand. Then the other hand draws it as the right draws the
+// katana from the scabbard in the left: within the katana's hilt reach (bout 240, 18:51:09 to
+// 18:51:13: the left hand at the tanto held up in the right pointed and opened for four
+// seconds and never hovered it within the belt's 9 cm).
 inline Item Tanto(const float frame[16], State state, float handle, bool crouched,
-                  const Reaches& r) {
+                  const Reaches& r, bool holderHeld = false) {
     Item it;
     it.id = kTanto;
     it.name = "tanto";
@@ -866,7 +870,7 @@ inline Item Tanto(const float frame[16], State state, float handle, bool crouche
     h.roll = Roll::Fixed;
     h.slideLow = 0.0f;
     h.slideHigh = -2.0f * middle;
-    h.reach = r.tanto;
+    h.reach = holderHeld ? std::fmax(r.tanto, r.hilt) : r.tanto;
     h.priority = 0.0f;
     h.bias = 0.3f;  // grab_prefer.txt's crouch
     h.biasOn = crouched;

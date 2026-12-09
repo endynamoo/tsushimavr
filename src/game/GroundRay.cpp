@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <intrin.h>
+
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -39,6 +41,19 @@ constexpr uint8_t kTerrainBytes[16] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x56, 0x48,
 constexpr uintptr_t kInside = 0x595505;
 constexpr uint8_t kInsideBytes[5] = {0x48, 0x8B, 0x44, 0x24, 0x70};  // mov rax, [rsp+70h]
 
+// Inside Ray, where it finds its thread's TLS (RayWatch.h MayCast): `mov rax, gs:[58h]; xorps
+// xmm0, xmm0; mov ecx, [rip + _tls_index]`. The scratch stack is at [TLS + 0x18], set up once
+// the byte at [TLS + 0x160] is (`mov eax, 160h` at +0x5951C9, `mov eax, 18h` at +0x5951E6).
+constexpr uintptr_t kTlsRead = 0x5951A0;
+constexpr uint8_t kTlsReadBytes[14] = {0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00,
+                                       0x00, 0x00, 0x0F, 0x57, 0xC0, 0x8B, 0x0D};
+constexpr uintptr_t kTlsReadyAt = 0x5951C9;
+constexpr uint8_t kTlsReadyBytes[5] = {0xB8, 0x60, 0x01, 0x00, 0x00};
+constexpr uintptr_t kScratchAt = 0x5951E6;
+constexpr uint8_t kScratchBytes[5] = {0xB8, 0x18, 0x00, 0x00, 0x00};
+constexpr uintptr_t kTlsReady = 0x160;
+constexpr uintptr_t kScratch = 0x18;
+
 struct Filter {
     uintptr_t function;
     uintptr_t data;
@@ -58,6 +73,43 @@ uintptr_t g_base = 0;
 thread_local bool t_ours = false;  // inside one of the mod's own rays
 thread_local bool t_game = false;  // the game has cast a ray on this thread
 thread_local bool t_inStart = false;  // in the start hook (OnRayStart): its answers are counted
+thread_local bool t_camera = false;  // the camera update's thread (Heartbeat)
+const uint32_t* g_tlsIndex = nullptr;  // the game's _tls_index, read from Ray's own code
+std::atomic<bool> g_ownLogged{false};
+
+// RayWatch.h MayCast: this thread's TLS as Ray would find it.
+raywatch::Scratch ReadScratch() {
+    raywatch::Scratch s;
+    if (!g_tlsIndex) {
+        return s;
+    }
+    s.known = true;
+    const auto* slots = reinterpret_cast<const uintptr_t*>(__readgsqword(0x58));
+    const uintptr_t tls = slots ? slots[*g_tlsIndex] : 0;
+    if (tls < 0x10000) {
+        return s;
+    }
+    s.tlsReady = *reinterpret_cast<const uint8_t*>(tls + kTlsReady) != 0;
+    s.stack = *reinterpret_cast<const uintptr_t*>(tls + kScratch);
+    return s;
+}
+
+raywatch::Route CurrentRoute() {
+    if (t_game) {
+        return raywatch::Route::GameCast;
+    }
+    if (!t_camera) {
+        return raywatch::Route::None;
+    }
+    const raywatch::Route route = raywatch::MayCast(false, true, ReadScratch());
+    if (route == raywatch::Route::OwnScratch && !g_ownLogged.exchange(true)) {
+        Log("ground: the camera's thread %lu casts on its own scratch stack (the game has not "
+            "cast a ray there yet; bout 239)", GetCurrentThreadId());
+    }
+    return route;
+}
+
+bool ThreadMayCast() { return CurrentRoute() != raywatch::Route::None; }
 
 // RayWatch.h: the counts that tell why the rays found nothing (bout 234).
 std::atomic<uint64_t> g_gameRays{0};
@@ -366,6 +418,16 @@ void Install(uintptr_t base) {
                      same(kTerrain, kTerrainBytes, sizeof(kTerrainBytes)));
     Log("ground: surface types %s",
         g_surfaces.load() ? "ready" : "NOT ready; the katana can stick in anything");
+    if (g_hook && same(kTlsRead, kTlsReadBytes, sizeof(kTlsReadBytes)) &&
+        same(kTlsReadyAt, kTlsReadyBytes, sizeof(kTlsReadyBytes)) &&
+        same(kScratchAt, kScratchBytes, sizeof(kScratchBytes))) {
+        int32_t offset = 0;
+        std::memcpy(&offset, reinterpret_cast<const void*>(base + kTlsRead + 14), sizeof(offset));
+        g_tlsIndex = reinterpret_cast<const uint32_t*>(base + kTlsRead + 18 + offset);
+    }
+    Log("ground: the camera's thread %s",
+        g_tlsIndex ? "may cast once its scratch stack is there (not only after a game ray)"
+                   : "casts only after a game ray there (Ray's TLS code is not as expected)");
     g_ready.store(static_cast<bool>(g_hook));
     Log("ground: rays %s", g_hook ? "ready" : "NOT ready; dropped items land at foot height");
 }
@@ -423,12 +485,13 @@ void AnswerAll(uintptr_t ignore) {
     if (!Waiting() || !ignore) {
         return;
     }
-    if (!t_game) {
+    if (!ThreadMayCast()) {
         g_refused.fetch_add(1, std::memory_order_relaxed);
         static std::atomic<uint32_t> refused{0};
         const uint32_t count = refused.fetch_add(1) + 1;
         if (count <= 3 || count % 500 == 0) {
-            Log("ground: not cast on thread %lu: the game has not cast a ray on it (%u times)",
+            Log("ground: not cast on thread %lu: the game has not cast a ray on it, and it is not "
+                "the camera's with a scratch stack (%u times)",
                 GetCurrentThreadId(), count);
         }
         return;
@@ -477,7 +540,7 @@ void AnswerAll(uintptr_t ignore) {
 }
 
 bool CanCast() {
-    return g_ready.load(std::memory_order_relaxed) && t_game;
+    return g_ready.load(std::memory_order_relaxed) && ThreadMayCast();
 }
 
 namespace {
@@ -896,6 +959,7 @@ unsigned DeferredCast() { return g_deferredCast.load(std::memory_order_relaxed);
 unsigned DeferredDropped() { return g_box.dropped(); }
 
 void Heartbeat() {
+    t_camera = true;
     if (!g_ready.load(std::memory_order_relaxed)) {
         return;
     }
@@ -913,7 +977,9 @@ void Heartbeat() {
     counts.cameraAnswers = g_cameraAnswers.load(std::memory_order_relaxed);
     counts.hookAnswers = g_hookAnswers.load(std::memory_order_relaxed);
     counts.refused = g_refused.load(std::memory_order_relaxed);
-    counts.cameraCasts = t_game;
+    const raywatch::Route route = CurrentRoute();
+    counts.cameraCasts = route != raywatch::Route::None;
+    counts.cameraOwn = route == raywatch::Route::OwnScratch;
     counts.cameraThread = GetCurrentThreadId();
     if (now - last < raywatch::Interval(raywatch::Judge(counts, before))) {
         return;

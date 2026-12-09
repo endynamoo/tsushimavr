@@ -69,8 +69,8 @@ inline bool CounterMove(uint64_t key) { return key == kCounterMove || key == kCo
 // kStrikeHand); 51 logged Mushin draw-cuts were 302 to 1221 at their first image over 300 (median
 // 329, 90th percentile 597, bouts 105 to 225). 800 is a deliberate, snapping draw, not a casual one.
 // Bout 230 (rework 2): casual draws 30 to 252 cm/s, meant ones 411 to 794: 300 between them.
-inline constexpr float kSpeedDefault = 300.0f;
-inline constexpr float kSpeedLeast = 200.0f;
+inline constexpr float kSpeedDefault = 35.0f;  // owner 2026-12-08: "bring that all the way down" (was 300)
+inline constexpr float kSpeedLeast = 10.0f;
 inline constexpr float kSpeedMost = 4000.0f;
 // Degrees off the draw line (the scabbard's axis) the hand must move: a pull straight along it
 // is about 0, a sweeping cut 40 to 90.

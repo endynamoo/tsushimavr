@@ -277,12 +277,18 @@ void TestGrab() {
     h.took = h.f.Update(h.c, h.in);
     Check("grab: the left hand took the left rein only",
           h.took.took[0] && h.f.hand(0).rein[0].on && !h.f.hand(0).rein[1].on);
-    const rope::Spot nearest = rope::Closest(h.f.shape(0), h.f.shapeCount(0), palmAt);
-    const float* arcs = h.f.shapeArc(0);
-    const float nearestS = arcs[nearest.seg] + nearest.t * (arcs[nearest.seg + 1] - arcs[nearest.seg]);
-    Check("grab: at the spot of the rope nearest the palm",
-          Near(h.f.hand(0).rein[0].s, nearestS, 0.5f) &&
-              Near(h.f.hand(0).rein[0].cm, nearest.cm, 0.3f) && nearest.cm <= 6.0f);
+    // The nearest spot of the rein: on the rope or on the rein as drawn (its joints, bout 239),
+    // whichever is nearer, as a place along the rope.
+    reinfree::CurveSpot nearest =
+        reinfree::NearestOnCurve(h.f.shape(0), h.f.shapeArc(0), h.f.shapeCount(0), palmAt);
+    const reinfree::CurveSpot drawn =
+        reinfree::NearestOnCurve(h.before.pts[0], h.f.jointArcs(0), 3, palmAt);
+    if (drawn.seg >= 0 && drawn.cm < nearest.cm) {
+        nearest = drawn;
+    }
+    Check("grab: at the spot of the rein nearest the palm (rope or drawn), along the rope",
+          Near(h.f.hand(0).rein[0].s, nearest.arc, 0.5f) &&
+              Near(h.f.hand(0).rein[0].found, nearest.cm, 0.3f) && nearest.cm <= 6.0f);
     Check("grab: no pop at the press (under 0.5 cm)", MostMove(h.before, h.took) < 0.5f);
     float most = 0.0f;
     Output last;
@@ -747,8 +753,14 @@ void TestFist() {
           OffRope(h.f, 0, fist) < 0.5f && last.fistOff[0] >= 0.0f && last.fistOff[0] < 0.5f);
     Check("fist: the spot eases into the fist (under 1.5 cm an image), nothing past the cap",
           spotMost < 1.5f && most <= reinfree::kMostSpeed * kDt);
-    Check("fist: the rein's middle joint is drawn in the fist (within 1 cm)",
-          last.atGrab[0][1] == 0 && rope::Apart(last.pts[0][1], fist) < 1.0f);
+    float between[3];
+    rope::Lerp3(last.pts[0][1], last.pts[0][2], 0.5f, between);
+    Check("fist: the rope through the fist is drawn between two joints (its entry and exit), "
+          "the fist between them (within 1 cm), throughCm apart",
+          last.atGrab[0][1] == 0 && last.atGrab[0][2] == 0 && last.role[0][1] == 1 &&
+              last.role[0][2] == 2 && rope::Apart(between, fist) < 1.0f &&
+              Near(rope::Apart(last.pts[0][1], last.pts[0][2]), h.c.throughCm, 0.5f) &&
+              Near(last.nearHand[0], h.c.throughCm, 0.5f));
     const float aimLen = rope::Len(last.aim[0][1]);
     Check("fist: that joint aims along the fist's axis (a unit axis, a share 0 to 1)",
           Near(aimLen, 1.0f, 1e-3f) && last.aimShare[0][1] >= 0.0f &&
@@ -810,8 +822,10 @@ void TestFistGive() {
     h.in.held[0] = true;
     h.f.Update(h.c, h.in);
     Run(h.f, h.c, h.in, 0.5f);
-    // The hand pulled back toward the chest: the fist 1.08 rope lengths from the bit, behind it.
+    // The hand pulled back toward the chest: the fist 1.08 rope lengths from the bit, behind it
+    // (the rope up to the fist's entry: rope through ends the rein at the fist's exit).
     const float* bit = h.in.pts[0][0];
+    const float usable = (L - h.c.throughCm) / L;
     // The fist from the spot to `share` rope lengths behind the bit, `k` of the way.
     const auto PlaceFist = [&](float share, float k = 1.0f) {
         const float far[3] = {bit[0] - share * L, bit[1], bit[2] + 10.0f};
@@ -827,7 +841,7 @@ void TestFistGive() {
     bool kept = true;
     float worstTotal = 0.0f;
     for (int i = 1; i <= 90; ++i) {
-        PlaceFist(1.08f, static_cast<float>(i) / 90.0f);
+        PlaceFist(1.08f * usable, static_cast<float>(i) / 90.0f);
         const Output o = h.f.Update(h.c, h.in);
         worstOff = std::fmax(worstOff, o.fistOff[0]);
         float w = 0.0f, total = 0.0f;
@@ -842,7 +856,7 @@ void TestFistGive() {
     Check("fist give: the rope never longer than its give (112%, 2%)", kept);
     // Further than the give: the rope leaves the fist, as before.
     for (int i = 1; i <= 45; ++i) {
-        PlaceFist(1.08f + 0.3f * static_cast<float>(i) / 45.0f);
+        PlaceFist(1.08f * usable + 0.3f * static_cast<float>(i) / 45.0f);
         h.f.Update(h.c, h.in);
     }
     Run(h.f, h.c, h.in, 0.3f, &last);
@@ -860,7 +874,10 @@ void TestFistOneHandBoth() {
     h.f.At(0, 0.85f * h.f.length(0), l);
     h.f.At(1, 0.85f * h.f.length(1), r);
     rope::Lerp3(l, r, 0.5f, mid);
-    Palm(0.0f, mid, h.in.palm[1]);
+    // The fist (what the player sees and reaches with) in the middle.
+    const float fistAt[3] = {mid[0] - h.c.fistAt[0], mid[1] - h.c.fistAt[1],
+                             mid[2] - h.c.fistAt[2]};
+    Palm(0.0f, fistAt, h.in.palm[1]);
     h.in.palmOk[1] = true;
     h.f.Update(h.c, h.in);
     h.in.held[1] = true;

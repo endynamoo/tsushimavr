@@ -66,15 +66,19 @@ inline bool JinDead(bool lifeRead, int32_t life, float health) {
 // key, at the enemy in reach, outside any parry; no pull, at the world's own speed.
 // TantoImpale: the tanto's perfect parry -> the dive (TantoImpale.h): asked by key as MushinDive,
 // but not Mushin's (no late hit, no Mushin stretch); the tanto stays in the hand through it.
+// Backstab: the tanto's stab at a neck from behind (Backstab.h): the game's assassination asked by
+// key at him (no button), aware or not; its start checked as the dive's, and the mod's killing or
+// heavy hit if it never starts.
 enum class Kind { Finisher, Counter, DodgeDash, Standoff, Execution, EndSuffering, Assassination,
-                  Mushin, KageKubi, MushinDive, IaiCounter, TantoImpale };
+                  Mushin, KageKubi, MushinDive, IaiCounter, TantoImpale, Backstab };
 
 // The kinds that are Mushin's strike (the late hit makes them always land).
 inline bool IsMushin(Kind kind) { return kind == Kind::Mushin || kind == Kind::MushinDive; }
 
 // The kinds the mod asks of Jin's katana by key (RealHit.cpp AskDive), with no X.
 inline bool AskedByKey(Kind kind) {
-    return kind == Kind::MushinDive || kind == Kind::IaiCounter || kind == Kind::TantoImpale;
+    return kind == Kind::MushinDive || kind == Kind::IaiCounter || kind == Kind::TantoImpale ||
+           kind == Kind::Backstab;
 }
 
 // The kinds asked as the dive (RealHit.cpp StartDive): asked again while nothing started.
@@ -161,6 +165,9 @@ inline Profile ProfileOf(Kind kind) {
         case Kind::IaiCounter: return {"Iai counter", 800, 1200, false, 300, 800, 1800};
         // The tanto's impale (TantoImpale.h): the dive's own timing, asked from 1 to 5 m.
         case Kind::TantoImpale: return {"tanto impale", 1200, 1000, false, 300, 600, 1600};
+        // The backstab (Backstab.h): the assassination's own length (not measured yet), its ask
+        // checked as the dive's (the game starts it in the ask, or not at all).
+        case Kind::Backstab: return {"backstab", 1800, 1600, false, 300, 1200, 2400};
     }
     return {"move", 450, 700, true, 0, 0, 0};
 }
@@ -286,6 +293,8 @@ public:
         lastState_ = moveStateBefore;
         idleSince_ = 0;
         overByMove_ = false;
+        noteOnly_ = false;
+        gaveUp_ = false;
     }
 
     // The game says Jin started the move (the dive's own move began after its ask): as his
@@ -295,6 +304,14 @@ public:
             actionAt_ = now > started_ ? now : started_ + 1;
         }
     }
+
+    // The dive asked in a counter window (RealHit.cpp StartDive, Mushin.h AskDiveInWindow):
+    // only the dive's own start (NoteStarted) is its start, not a change of Jin's action (the
+    // dodge's own end changes it while the asks go on), and "nothing started" waits for
+    // GiveUpStart (the asks are over), not for startMs. Until the next Start.
+    void WaitForNoteStart() { noteOnly_ = true; }
+    void GiveUpStart() { gaveUp_ = true; }
+    bool waitsForNote() const { return noteOnly_; }
 
     // finishers.txt without finisher_old_feel.txt: after it lands the move ends by Jin's
     // action (Profile endMinMs, endMaxMs), not at a fixed afterMs. Kept across moves.
@@ -331,7 +348,8 @@ public:
             return Event::Done;
         }
         if (phase_ == Phase::Waiting) {
-            if (!actionAt_ && action_ != kUnknown && action != kUnknown && action != action_) {
+            if (!noteOnly_ && !actionAt_ && action_ != kUnknown && action != kUnknown &&
+                action != action_) {
                 actionAt_ = now > started_ ? now : started_ + 1;  // he started something
             }
             if (health < health_ || gameHit) {
@@ -347,9 +365,15 @@ public:
                 }
                 return Event::Landed;
             }
-            // An action that cannot be read now is not taken for "nothing started".
-            if (profile_.startMs && action_ != kUnknown && action != kUnknown && !actionAt_ &&
-                now - started_ >= profile_.startMs) {
+            // An action that cannot be read now is not taken for "nothing started". In a
+            // counter window's dive, the asks' end is (WaitForNoteStart).
+            if (noteOnly_) {
+                if (gaveUp_ && !actionAt_) {
+                    phase_ = Phase::None;
+                    return Event::NotStarted;
+                }
+            } else if (profile_.startMs && action_ != kUnknown && action != kUnknown &&
+                       !actionAt_ && now - started_ >= profile_.startMs) {
                 phase_ = Phase::None;
                 return Event::NotStarted;
             }
@@ -475,6 +499,8 @@ private:
     int32_t lastState_ = kMoveStateUnknown;  // its phase at the last read
     uint64_t idleSince_ = 0;   // and since when it has been over (0: running)
     bool overByMove_ = false;
+    bool noteOnly_ = false;  // WaitForNoteStart
+    bool gaveUp_ = false;    // GiveUpStart
     bool byHit_ = false;
     bool byMoveEnd_ = false;
     float stretch_ = 1.0f;

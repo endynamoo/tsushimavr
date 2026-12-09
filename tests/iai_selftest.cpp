@@ -36,7 +36,7 @@ void TestSettings() {
     Settings s = Parse(false, "");
     Check("settings: on with no file", s.on);
     Check("settings: the defaults",
-          Near(s.speed, 300.0f) && Near(s.across, 30.0f) && Near(s.reach, 250.0f) &&
+          Near(s.speed, 35.0f) && Near(s.across, 30.0f) && Near(s.reach, 250.0f) &&
               s.cooldownMs == 6000 && Near(s.cost, 0.0f) && s.key == 0xC35806AF769BB7FFull &&
               s.strike == StrikeKind::Own && !s.keySet && AskKey(s) == 0 &&
               !s.kill && s.fallback == Fallback::Own && Near(s.damage, 4.0f) && !s.probe &&
@@ -56,9 +56,9 @@ void TestSettings() {
     s = Parse(true, "fallback own key C35806AF769BB7FF");
     Check("settings: fallback own, a key without 0x",
           s.fallback == Fallback::Own && s.key == kCounterAsk && !s.badKey);
-    s = Parse(true, "speed 50 across 120 reach 0.5 damage 0.5 cost 50 cooldown 500");
+    s = Parse(true, "speed 5 across 120 reach 0.5 damage 0.5 cost 50 cooldown 500");
     Check("settings: out of range keeps the defaults",
-          Near(s.speed, 300.0f) && Near(s.across, 30.0f) && Near(s.reach, 250.0f) &&
+          Near(s.speed, 35.0f) && Near(s.across, 30.0f) && Near(s.reach, 250.0f) &&
               Near(s.damage, 4.0f) && Near(s.cost, 0.0f) && s.cooldownMs == 6000);
     s = Parse(true, "reach 3.5");
     Check("settings: reach at most 3 m", Near(s.reach, 250.0f));
@@ -408,11 +408,12 @@ void TestWords() {
 // the owner's draws; the own cut's reach after an ask that started nothing.
 void TestRework2() {
     Settings s = Parse(false, "");
-    const float casual[] = {30.0f, 46.0f, 70.0f, 132.0f, 218.0f, 246.0f, 252.0f};
-    const float meant[] = {411.0f, 479.0f, 794.0f};
+    // Owner 2026-12-08: the speed comes all the way down (35): only a near-still draw is no flash.
+    const float casual[] = {5.0f, 20.0f, 30.0f};
+    const float meant[] = {46.0f, 70.0f, 132.0f, 411.0f, 479.0f, 794.0f};
     bool ok = true;
     for (float v : casual) ok = ok && !ExitWatch::Qualifies(v, 60.0f, s);
-    Check("rework 2: no casual draw of bout 230 is a flash", ok);
+    Check("rework 2: a near-still draw is no flash", ok);
     ok = true;
     for (float v : meant) ok = ok && ExitWatch::Qualifies(v, 60.0f, s);
     Check("rework 2: every meant draw of bout 230 is one", ok);

@@ -2008,6 +2008,40 @@ groups' characters (states 4 and 5) and `+0x9FA780`'s own place search.
 
 Not known: what `pool+0x30` (150 m by default) is, and which masks `pool+0x38` holds.
 
+### Group members (2026-12-08, static and from the logs)
+
+Used by `more_enemies.txt` `size` / `garrison` (`MoreEnemies.h` `groups`, `GroupTick` in
+`MoreEnemies.cpp`).
+
+- **Where a group's member count is decided.** A pool spawns a prefab (a live slot, `pool+0x1048`,
+  0x50 each, the live ones listed by index at `pool+0x1060`, count `+0x1068`; the slot's place
+  `+0x20`; `systemic_dump_*.log` shows them 120 to 150 m from Jin). Its people are the members of
+  its rosters (`CRoster`, docs/INTRO-HORDE.md): the roster's start (`+0xB4A890`) makes one member
+  for each entry of its data (`[roster+0x28]`, entries `+0x50`, count `+0x58`, 0x30 each), each
+  only if the spawn manager may spawn the entry's kind. No count min/max was found: the entry list
+  is the group [static]. Camps and story fights are rosters of their encounters
+  (`encounter+0x2A0`, FortressGame.cpp) built the same way.
+- **The rosters do hold the open world's enemies** [live, read from the logs]. Every
+  `horde: fight` line of 2026-12-04..08 in the open world reads "N allies, N enemies ... the
+  world's list N enemies and 0 allies near (N and 0 not in a roster)": the tracked rosters had
+  exactly as many people near Jin as the world's list had enemies, and the world's list had no
+  allies. So the enemies are roster members, and the horde's team test (`person+0xB8` byte `+4`
+  against `[+0x3496774]`) reads them all as allies; that is also why `legends: spawn` always said
+  "no roster with an enemy near Jin", and why open-world fights were logged as big battles. The
+  side test of `AllFoes.h` (`+0x847D80`) is used for groups instead. [inferred, high]
+- **How the mod adds members:** as the horde does: a copy of one of the group's own hostile
+  members' entries (`MaySpawn` `+0xB93120`, `MakeMember` `+0xB93BC0`, `AddToList` `+0x5F5970`);
+  the person appears where the game spawns that entry. A member with no person after 12 s is taken
+  out again; after 2 of those the group gets no more.
+- **Systemic or garrison:** a group whose first hostile member is within 60 m of a live slot, or
+  whose roster started within 8 s of a pool's live count rising, is systemic (`size`); any other is
+  a garrison (`garrison`). Unchecked in the game; each group's line logs which test it passed, and
+  the roster's task word (`+0xD8`, CRUNCH-OCCUPATION-RESEARCH.md) for a better test later.
+- Log lines: `groups: a systemic group (roster ..., task word ..., near a live systemic slot): 4
+  of the game's members, 132 m from Jin; x3.00: 8 to add`, then `groups: systemic group, roster
+  ...: +2 (2 of 8 added to the game's 4, x3.00); ours 0 alive and 2 waiting to appear (cap 48);
+  ...`, and every 10 s a summary with the waits (frame rate, in view, cap).
+
 ## Animals (2026-12-02)
 
 All [static], from the pinned exe; nothing here has been seen in the game yet, and the logs
@@ -2341,6 +2375,11 @@ Details and the mod's use: [MUSHIN.md](MUSHIN.md) "The wind".
   TriggerOn(owner, tag, effect, entity), `+0x5B9530` (stop or fade a handle). Effect IDs are
   64-bit, looked up in the library `[+0x20B6818]`. The game's update thread only (unlocked
   pools) [static, high]. No breath, wind-leaves or Ghost-stance ID is known yet.
+- **Correction (2026-12-08): that "particle spawn" is the game's AUDIO events.** Its library is
+  common_sound.sprig's bank; IDs outside it resolve through the sound registry `[+0x20B6810]`
+  (`+0x5BE4D0`). The particle systems are psys resources (kind 0x3C8) found by name hash in an
+  object's prefab table and instanced with `+0x747E30(psys, entity)`; stop `+0x74DC30`. See
+  `build/housekeeping/captures/EFFECT-CATALOGUE-2026-12-08.md` [static, data, high].
 
 ## An enemy plays one of his own reactions (2026-12-06, static, build v1053.9.1110.1020)
 

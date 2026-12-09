@@ -51,6 +51,8 @@ struct Strike {
     float apart = 0.0f;      // cm on the ground, at the flash
     Settings settings;       // iai.txt at the flash (the key, kill, fallback, damage, probe)
     bool challenge = false;  // the challenge's flash (ChallengeGame.h): no cooldown of Iai's
+    bool sure = false;       // challenge.txt's cuts kill (Challenge.h CutTimes), the default
+    bool first = false;      // the challenge's first flash (no cut landed yet): never refused
 };
 
 // RealHit's camera update: the flash's strike, once.

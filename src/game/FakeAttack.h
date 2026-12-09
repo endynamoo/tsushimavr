@@ -83,6 +83,18 @@ void ExpectEndSuffering(uint64_t untilTick);
 // installed for this even without fake_attack.txt (Install). Any thread.
 void AllowAssassination(uint64_t untilTick);
 
+// The backstab (Backstab.h): until `untilTick`, the game's stealth check (+0x8E8E90) skips its
+// awareness test for `target` alone, so the game's assassination asked at him may take an aware
+// enemy (its other tests stand). 0 closes it. StealthCheckCounts: whether the hook is in, and
+// how often the check ran for him in the window, and said yes. Any thread.
+void AllowStealthKill(uintptr_t target, uint64_t untilTick);
+struct StealthChecks {
+    bool hooked = false;
+    uint32_t asked = 0;
+    uint32_t yes = 0;
+};
+StealthChecks StealthCheckCounts();
+
 // Any thread: a paired reaction the mod started (fake_guard.txt) holds Jin now: the foe's pair
 // state (+0x10B0) is not -1 and his partner (+0x10B8) is Jin. The game then moves Jin's body in
 // the pair (bout 91: a shield block pulled him in, and the player's arms fought it). Who has

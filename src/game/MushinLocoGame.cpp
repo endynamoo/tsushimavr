@@ -33,6 +33,10 @@ std::atomic<bool> g_on{false};          // the machine's state is On
 std::atomic<bool> g_fault{false};       // a hook caught an exception
 std::atomic<float> g_clock{1.0f};       // his clock for the scope's dt reads
 std::atomic<bool> g_installed{false};
+// His walk/run skill's run and sprint speeds (cm/s; 0: not read), for Mushin's speed
+// (MushinSpeed.h), read twice a second in the focus.
+std::atomic<float> g_runSpeed{0.0f};
+std::atomic<float> g_sprintSpeed{0.0f};
 
 SafetyHookInline g_thinkHook;
 SafetyHookInline g_moveHook;
@@ -238,6 +242,12 @@ void SetWanted(bool native) { g_wanted.store(native, std::memory_order_relaxed);
 
 bool Native() { return g_on.load(std::memory_order_relaxed); }
 
+bool GaitSpeeds(float* run, float* sprint) {
+    *run = g_runSpeed.load(std::memory_order_relaxed);
+    *sprint = g_sprintSpeed.load(std::memory_order_relaxed);
+    return *run > 0.0f && *sprint > 0.0f;
+}
+
 bool InJinsScope() { return t_scope > 0 && g_on.load(std::memory_order_relaxed); }
 
 void Frame(bool focus, float real) {
@@ -250,6 +260,19 @@ void Frame(bool focus, float real) {
     if (!g_installed.load(std::memory_order_acquire) || !base) return;
     const uintptr_t jin = ReadPtr(base + kLocalHero);
     g_jin.store(jin, std::memory_order_relaxed);
+    {
+        static uint64_t gaitAt = 0;
+        const uint64_t at = GetTickCount64();
+        if (!focus || !jin) {
+            gaitAt = 0;
+        } else if (gaitAt == 0 || at - gaitAt >= 500) {
+            gaitAt = at;
+            const Snapshot g = Read(base, jin);
+            const bool ok = g.valid && std::isfinite(g.speed[0]) && std::isfinite(g.speed[2]);
+            g_runSpeed.store(ok ? g.speed[0] : 0.0f, std::memory_order_relaxed);
+            g_sprintSpeed.store(ok ? g.speed[2] : 0.0f, std::memory_order_relaxed);
+        }
+    }
     g_clock.store(std::isfinite(real) && real > 1.0f ? real : 1.0f, std::memory_order_relaxed);
     Inputs in;
     in.focus = focus && real > 1.0f;

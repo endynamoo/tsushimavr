@@ -20,7 +20,7 @@
 namespace tsv::challenge {
 namespace {
 
-constexpr int kMostFoes = 48;
+constexpr int kMostFoes = 96;  // the survey reaches 60 m (the horde lists 96 as well)
 // The foes near are counted this often (the roster is not free).
 constexpr uint64_t kCountEveryMs = 100;
 // Flags older than this are not believed: the pose job stopped calling Drive (a load, a menu).
@@ -69,41 +69,57 @@ void LogSettings(const Settings& s, bool exists) {
         return;
     }
     Log("%s: challenge.txt%s: ON: the left thumb on the thumb rest for a beat (the scabbard held, "
-        "the katana in it)%s alerts the enemies within %.0f m in front (their encounters' alarm, "
-        "the game's own), who come at Jin and fight; until the fight is over (nobody within %.0f "
-        "m for %.0f s) or %.0f s with no flash, ANY draw or pull (the katana, the tanto, an "
-        "enemy's weapon, a force pull) is an Iai Flash: the own cut on the enemy in front within "
-        "%.1f m; a cut that lands slows the time x%.2f for %.1f s, and the next draw or pull "
-        "flashes the next enemy, up to %d. No game standoff, no cameras, no kick (standoffs.txt "
-        "is retired)",
+        "the katana in it)%s alerts the enemies within %.0f m, those in front first (their "
+        "encounters' alarm, the game's own), who come at Jin and fight; until the fight is over "
+        "(nobody within %.0f m for %.0f s) or %.0f s with no flash, ANY draw or pull (the "
+        "katana, the tanto, an enemy's weapon, a force pull) is an Iai Flash: the own cut on the enemy in front within "
+        "%.1f m (the FIRST one, until a cut lands: the nearest within %.1f m, in front first, "
+        "else any way); the cuts %s; a cut that lands slows the time x%.2f for %.1f s, and the "
+        "next draw or pull flashes the next enemy, up to %d. It starts with %s. No game "
+        "standoff, no cameras, no kick (standoffs.txt is retired)",
         kName, exists ? "" : " (none: the defaults)",
         s.stick ? " (or the left stick touched: `stick`)" : "", s.radius / 100.0f,
-        s.radius / 100.0f, kQuietMs / 1000.0, s.timeMs / 1000.0, s.reach / 100.0f, s.slow,
-        s.windowMs / 1000.0, s.chain);
+        s.radius / 100.0f, kQuietMs / 1000.0, s.timeMs / 1000.0, s.reach / 100.0f,
+        s.first / 100.0f, s.sure ? "kill (up to 40x the weapon's)" : "do Iai's damage (`nokill`)",
+        s.slow, s.windowMs / 1000.0, s.chain,
+        s.front ? "an enemy in front (`front`)" : "any enemy near");
 }
 
-// Every living hostile person within `radius` (AllFoes.h): the count, the count in front of the
-// gaze, and those in front (for the alert).
+// Every living hostile person within `radius` (AllFoes.h: the census's, aware of Jin, and the
+// world's list's, unaware too): the count, the count in front of the gaze, and those in front
+// (for the alert). For the log: the counts by source, and the nearest within kSurveyCm.
 struct Near {
     int all = 0;
     int front = 0;
     uintptr_t fronts[kMostFoes] = {};
+    uintptr_t alls[kMostFoes] = {};
     int listed = 0;
+    int aware = 0;      // of `all`: in the census
+    int unaware = 0;    // of `all`: the world's list only
+    int surveyed = 0;   // living foes within kSurveyCm
+    float nearest = -1.0f;  // cm, the nearest of them (-1: none)
+    debugtools::FoeCount counted;  // the sources, over kSurveyCm
 };
 
 void CountNear(float radius, Near* out) {
     static debugtools::NearFoe listed[kMostFoes];
+    const float survey = radius > kSurveyCm ? radius : kSurveyCm;
     debugtools::FoeCount counted;
-    const int n = debugtools::AllFoesNear(listed, kMostFoes, radius, &counted);
+    const int n = debugtools::AllFoesNear(listed, kMostFoes, survey, &counted);
     float gaze = 0.0f;
     const bool gazeKnown = realhit::Gaze(&gaze);
     const float fx = std::cos(gaze), fy = std::sin(gaze);
     *out = Near();
-    out->listed = n;
+    out->counted = counted;
+    out->surveyed = n;
     for (int i = 0; i < n; ++i) {
         if (!listed[i].who) continue;
-        ++out->all;
         const float cm = std::sqrt(listed[i].dx * listed[i].dx + listed[i].dy * listed[i].dy);
+        if (out->nearest < 0.0f || cm < out->nearest) out->nearest = cm;
+        if (!(cm <= radius)) continue;
+        ++out->listed;
+        ++(listed[i].aware ? out->aware : out->unaware);
+        out->alls[out->all++] = listed[i].who;
         const bool front = !gazeKnown || cm < 1.0f ||
                            (listed[i].dx * fx + listed[i].dy * fy) / cm >= kFrontCos;
         if (front) {
@@ -112,14 +128,33 @@ void CountNear(float radius, Near* out) {
     }
 }
 
-// The flash's target: in reach and in front, one not struck yet first (Challenge.h PickTarget),
-// alive and up, on the flat.
-uintptr_t PickFlash(const Settings& s, const Run& run, float* apart, float* aim, bool* attacking) {
+// The sources of a count, for the start's and the no-challenge's lines.
+void SourcesText(const Near& n, char* out, size_t size) {
+    char nearest[48] = "nobody";
+    if (n.nearest >= 0.0f) {
+        std::snprintf(nearest, sizeof(nearest), "%.1f m", n.nearest / 100.0f);
+    }
+    std::snprintf(out, size,
+                  "%d in the census, %d unaware from the world's list; the census had %d, the "
+                  "world's list %d characters (%s); within %.0f m: %d living foe(s), the nearest "
+                  "%s",
+                  n.aware, n.unaware, n.counted.roster, n.counted.world,
+                  n.counted.hooked ? "its hooks ready" : "its hooks NOT ready: the census only",
+                  kSurveyCm / 100.0f, n.surveyed, nearest);
+}
+
+// The flash's target, alive and up, on the flat (Challenge.h PickFlashTarget): the FIRST flash
+// (no cut landed yet) the nearest within `first`, in front first, else any way; later ones in
+// reach and in front, one not struck yet first. `listedOut`/`usable`: for the log.
+uintptr_t PickFlash(const Settings& s, const Run& run, float* apart, float* aim, bool* attacking,
+                    Pick* how, int* listedOut, int* usable) {
     static debugtools::NearFoe listed[kMostFoes];
     static Foe foes[kMostFoes];
     static bool attack[kMostFoes];
     debugtools::FoeCount counted;
-    const int listedCount = debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
+    const float listRadius = s.first > allfoes::kDefaultRadius ? s.first : allfoes::kDefaultRadius;
+    const int listedCount = debugtools::AllFoesNear(listed, kMostFoes, listRadius, &counted);
+    *listedOut = listedCount;
     int n = 0;
     for (int i = 0; i < listedCount; ++i) {
         if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: not on the flat
@@ -130,9 +165,11 @@ uintptr_t PickFlash(const Settings& s, const Run& run, float* apart, float* aim,
         attack[n] = listed[i].attacking;
         ++n;
     }
+    *usable = n;
     float gaze = 0.0f;
     const bool gazeKnown = realhit::Gaze(&gaze);
-    const int pick = PickTarget(foes, n, gazeKnown, gaze, s.reach, run.struck(), run.struckCount(), apart);
+    const int pick = PickFlashTarget(run.First(), foes, n, gazeKnown, gaze, s, run.struck(),
+                                     run.struckCount(), apart, how);
     if (pick < 0) return 0;
     *aim = iai::AimDeg(foes[pick].dx, foes[pick].dy, gazeKnown, gaze);
     *attacking = attack[pick];
@@ -217,15 +254,18 @@ void Drive(uintptr_t base) {
         countedAt = now;
         CountNear(s.radius, &nearby);
     }
-    // The start needs an enemy in front; the fight's end counts everyone near.
-    in.foesNear = trigger && !run.active() ? nearby.front : nearby.all;
+    // The start needs an enemy near (in front with `front`); the fight's end counts everyone near.
+    in.foesNear = trigger && !run.active() && s.front ? nearby.front : nearby.all;
     in.abort = clockslot::CutsceneNow(now) || clockslot::MenuNow(now) || realhit::JinIsDead() ||
                realhit::JinIsDowned();
     in.draw = run.active() ? draw : Source::None;
     float apart = 0.0f, aim = 0.0f;
     bool attacking = false;
+    Pick how = Pick::None;
+    int listedCount = 0, usable = 0;
+    const bool first = run.First();
     if (in.draw != Source::None && run.step() == Step::Live && run.chain() < s.chain) {
-        in.targetWho = PickFlash(s, run, &apart, &aim, &attacking);
+        in.targetWho = PickFlash(s, run, &apart, &aim, &attacking, &how, &listedCount, &usable);
         in.target = in.targetWho != 0;
     }
     if (g_answered.exchange(false, std::memory_order_relaxed)) {
@@ -238,25 +278,40 @@ void Drive(uintptr_t base) {
         switch (e) {
             case Event::Started: {
                 g_everStarted.store(true, std::memory_order_relaxed);
+                // Those in front are alerted; with none in front (no `front`), everyone near.
+                const bool fronts = nearby.front > 0;
+                const int alerted = fronts ? nearby.front : nearby.all;
                 {
                     std::lock_guard lock(g_alertLock);
-                    g_alertCount = nearby.front < kMostFoes ? nearby.front : kMostFoes;
-                    for (int i = 0; i < g_alertCount; ++i) g_alert[i] = nearby.fronts[i];
+                    g_alertCount = alerted < kMostFoes ? alerted : kMostFoes;
+                    for (int i = 0; i < g_alertCount; ++i) {
+                        g_alert[i] = fronts ? nearby.fronts[i] : nearby.alls[i];
+                    }
                     g_alertWaiting = true;
                 }
                 xr::CuePulse(0.6f, 120);
-                Log("%s: START: %d enemies within %.0f m in front (%d near in all) are alerted and "
-                    "come at Jin; any draw or pull is a flash now (up to %d cuts, %.0f s with no "
-                    "flash ends it)",
-                    kName, nearby.front, s.radius / 100.0f, nearby.all, s.chain, s.timeMs / 1000.0);
+                char sources[256];
+                SourcesText(nearby, sources, sizeof(sources));
+                Log("%s: START (%s)", kName, sources);
+                Log("%s: START: %d enemies within %.0f m %s (%d in front, %d near in all) are "
+                    "alerted and come at Jin; the FIRST draw or pull is a sure flash on the "
+                    "nearest within %.0f m (any speed, any way, any weapon%s), later ones within "
+                    "%.1f m in front (up to %d cuts, %.0f s with no flash ends it)",
+                    kName, alerted, s.radius / 100.0f, fronts ? "in front" : "around Jin",
+                    nearby.front, nearby.all, s.first / 100.0f, s.sure ? ", a kill" : "",
+                    s.reach / 100.0f, s.chain, s.timeMs / 1000.0);
                 break;
             }
-            case Event::NoFoes:
+            case Event::NoFoes: {
                 xr::CuePulse(0.25f, 400);  // a long, weak buzz: no challenge
-                Log("%s: the gesture, but no enemy within %.0f m in front (%d near in all): no "
-                    "challenge",
-                    kName, s.radius / 100.0f, nearby.all);
+                char sources[256];
+                SourcesText(nearby, sources, sizeof(sources));
+                Log("%s: the gesture, but no enemy within %.0f m%s (%d near in all, %d in "
+                    "front: %s): no challenge",
+                    kName, s.radius / 100.0f, s.front ? " in front (`front`)" : "", nearby.all,
+                    nearby.front, sources);
                 break;
+            }
             case Event::Again:
                 Log("%s: the gesture while a challenge runs (%d cut(s) so far): nothing", kName,
                     run.chain());
@@ -273,7 +328,9 @@ void Drive(uintptr_t base) {
                 strike.settings = iai::Current();
                 strike.settings.on = true;
                 strike.settings.strike = iai::StrikeKind::Own;
-                strike.settings.reach = s.reach;
+                strike.settings.reach = first ? s.first : s.reach;
+                strike.sure = s.sure;
+                strike.first = first;
                 {
                     // The answer of an older flash must not count for this one.
                     g_answered.store(false, std::memory_order_relaxed);
@@ -282,16 +339,24 @@ void Drive(uintptr_t base) {
                 iai::SendChallengeStrike(strike);
                 xr::CuePulse(1.0f, 70u);  // sharp, both hands: the flash
                 Log("%s: FLASH %d of %d by %s (the %s hand) on %llX %.1f m (%.0f deg off the "
-                    "gaze%s): Iai's own cut",
+                    "gaze%s), picked by %s (%d of %d listed usable): Iai's own cut%s, no speed or "
+                    "angle asked",
                     kName, run.chain() + 1, s.chain, SourceName(draw), side == 0 ? "left" : "right",
                     static_cast<unsigned long long>(out.target), apart / 100.0f, aim,
-                    attacking ? ", his attack coming" : "");
+                    attacking ? ", his attack coming" : "", PickName(how), usable, listedCount,
+                    s.sure ? " to kill" : "");
                 break;
             }
             case Event::NoTarget:
-                Log("%s: %s, but %s: a plain draw", kName, SourceName(draw),
+                Log("%s: %s, but %s: a plain draw (%s flash's gates: %d listed within %.0f m, %d "
+                    "alive, up and on the flat)",
+                    kName, SourceName(draw),
                     run.chain() >= s.chain ? "the chain is full"
-                                           : "no enemy in reach in front");
+                    : first                ? "nobody to cut within the first flash's range"
+                                           : "no enemy in reach in front",
+                    first ? "the first" : "a chained", listedCount,
+                    (s.first > allfoes::kDefaultRadius ? s.first : allfoes::kDefaultRadius) / 100.0f,
+                    usable);
                 break;
             case Event::Busy:
                 Log("%s: %s while the last flash's cut is still out: nothing", kName,
@@ -305,8 +370,8 @@ void Drive(uintptr_t base) {
                     s.chain, s.slow, s.windowMs / 1000.0);
                 break;
             case Event::Missed:
-                Log("%s: the cut did not land (no answer, or the hit was not made): no slow beat",
-                    kName);
+                Log("%s: the cut did not land (no answer, or the hit was not made): no slow beat%s",
+                    kName, run.First() ? "; the next draw or pull is still a sure first flash" : "");
                 break;
             case Event::BeatOver:
                 gamesound::PlayFocusEnd();

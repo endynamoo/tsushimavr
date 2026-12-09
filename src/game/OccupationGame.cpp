@@ -124,6 +124,15 @@ constexpr uint8_t kRequestQueueCode[] = {0x49, 0x8D, 0x8E, 0x38, 0x02, 0x00,
 constexpr uint8_t kProcessCode[] = {0x40, 0x57, 0x48, 0x83, 0xEC, 0x50, 0x8B, 0x81,
                                     0x40, 0x02, 0x00, 0x00, 0x48, 0x8B, 0xF9, 0x85};
 
+// +0x971795 (the tester loadout, ENSURE_TASK_AVAILABLE): movsx rcx, word [rax+0x32]; cmp cx, -1;
+// and +0x9717A5: mov rax, [+0x33C9D18]; mov rbx, [rax+rcx*8]: a task node's runtime task.
+constexpr uint8_t kNodeIndexCode[] = {0x48, 0x0F, 0xBF, 0x48, 0x32, 0x66, 0x83, 0xF9, 0xFF};
+constexpr uint8_t kTaskArrayCode[] = {0x48, 0x8B, 0x05, 0x6C, 0x85, 0xA5, 0x02, 0x48, 0x8B, 0x1C, 0xC8};
+// +0x6BF943, the state setter: lea rbx, [r8+8]; movsx r8, word [r8+8] (the queued task's index).
+constexpr uint8_t kSetterIndexCode[] = {0x49, 0x8D, 0x58, 0x08, 0x4D, 0x0F, 0xBF, 0x40, 0x08};
+// +0x6D1C73, the queue's case 1: mov r8, [rsi+8] (the queued task); lea rdx, [rbp+7]; mov rcx, r13.
+constexpr uint8_t kQueueTaskCode[] = {0x4C, 0x8B, 0x46, 0x08, 0x48, 0x8D, 0x55, 0x07, 0x49, 0x8B, 0xCD};
+
 const Spot kSpots[] = {
     {0x85F2A0, kSlotCode, sizeof(kSlotCode), "the registry's slot", false},
     {0x962238, kWalkCode, sizeof(kWalkCode), "the locations' walk", false},
@@ -144,6 +153,10 @@ const Spot kSpots[] = {
     {0x6C255F, kRequestReadyCode, sizeof(kRequestReadyCode), "the request's readiness", true},
     {0x6C2584, kRequestQueueCode, sizeof(kRequestQueueCode), "the request's queue", true},
     {kProcessFn, kProcessCode, sizeof(kProcessCode), "the queue's runner", true},
+    {0x971795, kNodeIndexCode, sizeof(kNodeIndexCode), "a task node's runtime index (+0x32)", true},
+    {0x9717A5, kTaskArrayCode, sizeof(kTaskArrayCode), "the graph's task array", true},
+    {0x6BF943, kSetterIndexCode, sizeof(kSetterIndexCode), "the setter's task index (+8)", true},
+    {0x6D1C73, kQueueTaskCode, sizeof(kQueueTaskCode), "the queue's task", true},
 };
 
 uintptr_t Base() { return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)); }
@@ -278,6 +291,29 @@ bool LocationsUp() {
 uintptr_t Jin() {
     uintptr_t jin = 0;
     return Read(Base() + kLocalHero, &jin) && HeapLike(jin) ? jin : 0;
+}
+
+// The graph's runtime task for a location's task node: tasks[node+0x32], checked: the node is a
+// task node (+8 == 0), the runtime task names the same index (+8) and the same state slot
+// (+0xA). 0 when any of it does not hold. (Passing the node itself, as crunch_occupy did
+// before 2026-12-08, would make the setter index the transaction with the node's +8 word, 0.)
+uintptr_t GraphTaskOf(uintptr_t node) {
+    if (!HeapLike(node)) return 0;
+    uint8_t type = 0xFF;
+    int16_t index = -1, slot = -1;
+    uintptr_t tasks = 0, task = 0;
+    if (!Read(node + kNodeType, &type) || type != 0 || !Read(node + kNodeIndex, &index) || index < 0 ||
+        !Read(node + kTaskSlot, &slot) || !Read(Base() + kGraph + kTaskArray, &tasks) || !HeapLike(tasks) ||
+        !Read(tasks + static_cast<uintptr_t>(index) * 8, &task) || !HeapLike(task)) {
+        return 0;
+    }
+    uint16_t taskIndex = 0xFFFF;
+    int16_t taskSlot = -2;
+    if (!Read(task + kTaskWord8, &taskIndex) || taskIndex != static_cast<uint16_t>(index) ||
+        !Read(task + kTaskSlot, &taskSlot) || taskSlot != slot) {
+        return 0;
+    }
+    return task;
 }
 
 int32_t RawState(int16_t slot) {
@@ -485,10 +521,14 @@ void Occupy(const Settings& s, uint64_t now) {
                            " task " + Hex64(c.id) + " " + StateName(c.from) +
                            " -> Available (1)" +
                            (c.why == Why::Reoccupy ? " [re-occupy, all]" : "") + ": " + Where(l);
-        if (t.lock) line += " (its lock byte is set: the game may refuse)";
+        const uintptr_t graphTask = GraphTaskOf(c.task);
+        if (!graphTask) {
+            Say(line + ": NOT requested (its graph task was not found as expected)");
+            continue;
+        }
         if (!s.dry) {
-            if (!CallRequest(c.task, kRequestAvailable)) line += " FAILED (an exception)";
-            g_requested.push_back({c.task, c.id, t.slot, c.from});
+            if (!CallRequest(graphTask, kRequestAvailable)) line += " FAILED (an exception)";
+            g_requested.push_back({graphTask, c.id, t.slot, c.from});
         }
         Say(line);
     }
@@ -633,6 +673,31 @@ bool PlaceOf(uintptr_t object, float out[3]) {
 uintptr_t JinNow() {
     CheckCode();
     return g_readOk.load(std::memory_order_relaxed) == 1 ? Jin() : 0;
+}
+
+bool CanRequest() {
+    CheckCode();
+    return g_writeOk.load(std::memory_order_relaxed) == 1;
+}
+
+uintptr_t GraphTask(const Task& node) {
+    if (!CanRequest() || !node.set || !node.read) return 0;
+    return GraphTaskOf(node.ptr);
+}
+
+bool RequestState(uintptr_t graphTask, int state) {
+    if (!CanRequest() || !GraphReady() || !HeapLike(graphTask) || state < 0 || state > 2) return false;
+    return CallRequest(graphTask, state);
+}
+
+bool RunRequests() {
+    if (!CanRequest() || !GraphReady()) return false;
+    return CallProcess();
+}
+
+int32_t StateNow(int16_t slot) {
+    CheckCode();
+    return g_readOk.load(std::memory_order_relaxed) == 1 ? RawState(slot) : kUnread;
 }
 
 namespace {

@@ -56,6 +56,11 @@ std::atomic<uint32_t> g_commits{0};
 std::atomic<uint32_t> g_skipped{0};
 std::atomic<uint32_t> g_lastSolves{0};
 std::atomic<uint32_t> g_lastCovered{0};
+// Mushin's speed (MushinSpeed.h): his walk/run skill's solves, and TakeWalkGround's own marks.
+std::atomic<uint32_t> g_walkAll{0};
+std::atomic<uint32_t> g_groundSolves{0};
+std::atomic<uint32_t> g_groundWalk{0};
+std::atomic<uint32_t> g_groundAir{0};
 // mushin.txt's "grip" and "turn" (MushinGrip.h): the walk/run's acceleration limit as asked and as
 // made, the last seen, and how many solves and turns were given them.
 std::atomic<float> g_accelGame{0.0f};
@@ -307,6 +312,7 @@ void OnSolveStart(SafetyHookContext& ctx) {
     if (!focusClock && !probe) {
         g_solvesAll.fetch_add(1, std::memory_order_relaxed);
         g_solves[static_cast<int>(caller)].fetch_add(1, std::memory_order_relaxed);
+        if (caller == Caller::WalkRun) g_walkAll.fetch_add(1, std::memory_order_relaxed);
         p.active = true;
         p.scaled = false;
         p.probe = false;
@@ -347,6 +353,7 @@ void OnSolveStart(SafetyHookContext& ctx) {
     }
     g_solvesAll.fetch_add(1, std::memory_order_relaxed);
     g_solves[static_cast<int>(caller)].fetch_add(1, std::memory_order_relaxed);
+    if (caller == Caller::WalkRun) g_walkAll.fetch_add(1, std::memory_order_relaxed);
     if (plan.covered) g_coveredAll.fetch_add(1, std::memory_order_relaxed);
     p.active = true;
     p.scaled = plan.scale;
@@ -757,6 +764,16 @@ bool TakeCovered() {
     g_commits.fetch_add(1, std::memory_order_relaxed);
     if (all) g_skipped.fetch_add(1, std::memory_order_relaxed);
     return all;
+}
+
+bool TakeWalkGround() {
+    const uint32_t s = g_solvesAll.load(std::memory_order_relaxed);
+    const uint32_t w = g_walkAll.load(std::memory_order_relaxed);
+    const uint32_t a = g_air.load(std::memory_order_relaxed);
+    const uint32_t ds = s - g_groundSolves.exchange(s, std::memory_order_relaxed);
+    const uint32_t dw = w - g_groundWalk.exchange(w, std::memory_order_relaxed);
+    const uint32_t da = a - g_groundAir.exchange(a, std::memory_order_relaxed);
+    return ds > 0 && dw == ds && da == 0;
 }
 
 bool Ready() { return OffReason() == nullptr; }

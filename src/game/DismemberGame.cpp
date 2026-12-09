@@ -853,6 +853,72 @@ void NoteHit(const Blow& blow) {
     g_pending[0] = p;  // the oldest goes
 }
 
+bool NeckPoint(uintptr_t jin, uintptr_t person, float out[3], int* joint) {
+    // Jin's neck joints' names (kBones' neck, 12 to 17), once per Jin; then each rig's own
+    // joint of that name, once per definition (a few kept).
+    constexpr int kNeckJoints[] = {13, 12, 14};
+    static uintptr_t jinSeen = 0;
+    static uint64_t names[3] = {};
+    struct Known {
+        uintptr_t def = 0;
+        int joint = -1;
+        int32_t count = 0;
+    };
+    static Known known[8];
+    static int next = 0;
+    *joint = -1;
+    if (!jin || !person) {
+        return false;
+    }
+    if (jin != jinSeen) {
+        uintptr_t jinDef = 0, hashes = 0;
+        int32_t count = 0;
+        jinSeen = 0;
+        for (uint64_t& n : names) n = 0;
+        for (Known& k : known) k = Known{};
+        if (!ReadValue(jin + kDefAt, &jinDef) || !Rig(jinDef, &count, &hashes)) {
+            return false;
+        }
+        for (int i = 0; i < 3; ++i) names[i] = JointHash(hashes, count, kNeckJoints[i]);
+        jinSeen = jin;
+    }
+    uintptr_t def = 0;
+    if (!ReadValue(person + kDefAt, &def) || def < 0x10000) {
+        return false;
+    }
+    const Known* found = nullptr;
+    for (const Known& k : known) {
+        if (k.def == def) {
+            found = &k;
+            break;
+        }
+    }
+    if (!found) {
+        Known k;
+        k.def = def;
+        uintptr_t hashes = 0;
+        if (Rig(def, &k.count, &hashes)) {
+            for (int i = 0; i < 3 && k.joint < 0; ++i) {
+                if (!names[i]) continue;
+                for (int j = 0; j < k.count; ++j) {
+                    if (JointHash(hashes, k.count, j) == names[i]) {
+                        k.joint = j;
+                        break;
+                    }
+                }
+            }
+        }
+        known[next] = k;
+        found = &known[next];
+        next = (next + 1) % 8;
+    }
+    if (found->joint < 0 || !JointPlace(person, found->count, found->joint, out)) {
+        return false;
+    }
+    *joint = found->joint;
+    return true;
+}
+
 bool Qualifies(const Blow& blow, char* text, size_t size) {
     const auto say = [&](const char* line) {
         if (text && size) std::snprintf(text, size, "%s", line);

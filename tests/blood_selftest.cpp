@@ -106,6 +106,22 @@ void TestFaceAndKatana() {
     Check("describe: the katana and the face",
           Describe(Parse(""), text, sizeof(text)) > 0 && std::strstr(text, "x5.00") &&
               std::strstr(text, "140 cm"));
+    // Bout 234: a body's blood passed on to the katana (the hilt) x0.25 by default.
+    Check("katana_hand: x0.25 by default", d.katanaHand == kKatanaHand && kKatanaHand == 0.25f);
+    Check("katana_hand: set", Resolve(Parse("katana_hand 1")).katanaHand == 1.0f &&
+                                  Resolve(Parse("katana_hand 0")).katanaHand == 0.0f &&
+                                  Resolve(Parse("katana_hand 99")).katanaHand == kMost);
+    Check("katana_hand: not with blood off", Resolve(Parse("off")).katanaHand == 1.0f);
+    Check("katana_hand: in equality", !(Parse("katana_hand 0.5") == Parse("")));
+    Check("describe: the hilt", std::strstr(text, "the katana (its hilt) x0.25") != nullptr);
+    float amount = 0.8f, limit = 0.6f, read = 1.0f;
+    Check("katana_hand: the amount and the limits x0.25",
+          ScaleRequest(0.25f, 0.25f, &amount, &limit, &read) && Near(amount, 0.2f) &&
+              Near(read, 0.25f) && Near(limit, 0.6f * (0.5f * 0.25f + 0.5f)));
+    amount = -0.5f;
+    Check("katana_hand: a request that takes blood off is left alone (the wipe's strips)",
+          !ScaleRequest(0.25f, 0.25f, &amount, &limit, &read) && amount == -0.5f);
+    Check("strips: their radius left alone", ScaleRadius(7.0f, 1, -1.0f, 2.5f) == 7.0f);
 }
 
 // Bout 231: a level is the whole body's (his face's too): raised only on Jin by default.
