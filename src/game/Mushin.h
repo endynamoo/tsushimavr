@@ -586,6 +586,9 @@ struct FocusInput {
     bool scabbard = false;     // the left grip holds the scabbard
     bool stored = false;       // the sword is in the scabbard
     bool held = false;         // the sword is drawn, in the right hand
+    // A blade in a hand, any of the weapon table's (JinArms.h StrikeReady): the draw-cut's blade
+    // (docs/NO-KATANA.md). `held` alone still decides the sheathe that ends the focus.
+    bool bladeInHand = false;
     float handSpeed = 0.0f;    // the right wrist, cm/s (large when it is not tracked)
     bool click = false;        // L3 down
     float stickUp = 0.0f;      // the left stick's push up
@@ -668,7 +671,8 @@ public:
                 cooldownUntil_ = in.now + (s.toggle ? kToggleDebounceMs : s.cooldownMs);
             } else {
                 if (needRest_ && in.handSpeed < kRestHand) needRest_ = false;
-                const bool fast = in.held && in.handSpeed >= kStrikeHand && in.handSpeed < 1.0e8f;
+                const bool fast = (in.held || in.bladeInHand) && in.handSpeed >= kStrikeHand &&
+                                  in.handSpeed < 1.0e8f;
                 if (fast && !struckAt_ && !needRest_) {
                     out.drawCut = true;
                 } else if (fast && s.toggle) {

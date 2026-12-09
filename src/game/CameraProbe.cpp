@@ -16,6 +16,7 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "game/JinArms.h"
 #include "game/AnchorBubble.h"
 #include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
@@ -3403,6 +3404,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         mh.handle = out.hold[1];
         mh.drawing = out.state == State::Drawing || out.state == State::Sliding ||
                      out.state == State::Held;
+        // Any blade in a hand is the draw-cut's (JinArms.h StrikeReady, docs/NO-KATANA.md).
+        mh.bladeInHand = arms::Global().Fed() && arms::StrikeReady(arms::Global().Get());
         mushin::Drive(g_mainImageBase, mh);
         // Kage-Kubi (KageKubiGame.h): a right stick click with the tanto in the hand.
         kagekubi::Drive(g_mainImageBase, HeroRiding() != 0);
@@ -12500,6 +12503,27 @@ void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw:
     g_glowTick = GetTickCount64();
 }
 
+// Jin's arms (JinArms.h): the hands as PoseFingers saw them; each event logged (at most 8 an
+// image: the bus keeps the rest for its subscribers).
+void FeedArms(const arms::Hand& right, const arms::Hand& left) {
+    static std::mutex mutex;
+    static bool subscribed = false;
+    static arms::Cursor cursor;
+    std::lock_guard lock(mutex);
+    arms::Arms& state = arms::Global();
+    if (!subscribed) {
+        subscribed = true;
+        cursor = state.Subscribe(arms::kAllKinds);
+    }
+    state.SetHands(right, left, GetTickCount64());
+    arms::Event e;
+    for (int i = 0; i < 8 && state.Next(cursor, &e); ++i) {
+        char line[160];
+        arms::Describe(e, line, sizeof(line));
+        Log("arms: %s", line);
+    }
+}
+
 // Opens his empty hands (open_hand.txt), and closes them on the hilt and the scabbard, but
 // only through their anchors (anchors.txt). Both follow the blend of his arms, so that
 // after a climb they come back together: the fingers used to wait until the arms were
@@ -12545,9 +12569,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     // (the fingers close round it, the fist gate sees a hand that holds something), or on its way
     // as a pull (bout 239: the hand that held one was EMPTY here, its fingers POINTED).
     foreignweapon::InHand lent[2];
+    int32_t lentType = 0;  // its game type, for Jin's arms (JinArms.h Hand::tag)
     {
         foreignweapon::Now lentNow;
         if (foreignweapon::NowTaken(&lentNow)) {
+            lentType = lentNow.foreign.type;
             for (int side = 0; side < 2; ++side) {
                 lent[side] = foreignweapon::InHandOf(lentNow.phase, lentNow.side, side);
             }
@@ -12655,6 +12681,23 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         // hand is merely in a gadget's reach (a fist passing the belt stays a fist).
         h.gadget = gadgetTaken(side);
         gateEmpty[side] = known && unarmed::Empty(h);
+    }
+    // Jin's arms (JinArms.h, docs/NO-KATANA.md): what each hand holds, whatever the weapon, for
+    // the systems that read "a blade in hand" instead of "the katana". Here side 0 is the left.
+    if (known) {
+        arms::Hand hand[2];
+        for (int side = 0; side < 2; ++side) {
+            if (katanaHolds && katanaSide == side) {
+                hand[side].item = arms::Item::Katana;
+            } else if (tantoHolds && tantoSide == side) {
+                hand[side].item = arms::Item::Tanto;
+            } else if (lent[side].held) {
+                hand[side] = arms::Hand{arms::Item::Foreign, lentType};
+            } else if (gadgetTaken(side)) {
+                hand[side] = arms::Hand{arms::Item::Gear, static_cast<int32_t>(xr::GadgetHeld(side))};
+            }
+        }
+        FeedArms(hand[1], hand[0]);
     }
     {
         handtohand::Settings gateSettings;

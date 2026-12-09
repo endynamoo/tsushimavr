@@ -1,4 +1,5 @@
 #include "game/BlockHit.h"
+#include "game/JinArms.h"
 #include "game/SlowMotion.h"
 
 #include <windows.h>
@@ -116,7 +117,13 @@ constexpr ULONGLONG kCounterMs = 2000;
 // The weapons in the hands (SetHandWeapons, DefenseEvents.h): their rows grade their parries.
 std::atomic<int> g_handWeapon[2] = {static_cast<int>(defense::Weapon::Katana),
                                     static_cast<int>(defense::Weapon::Katana)};
+// The last blade fed for that track (RealHit SetBlade), or the bare hands when Jin's arms say no
+// blade is in either hand (JinArms.h; docs/NO-KATANA.md: a fist-only Jin's events said "katana").
 defense::Weapon HandWeapon(bool second) {
+    const arms::Arms& state = arms::Global();
+    if (state.Fed() && !arms::BladeInHand(state.Get())) {
+        return defense::Weapon::Hands;
+    }
     return static_cast<defense::Weapon>(g_handWeapon[second ? 1 : 0].load(std::memory_order_relaxed));
 }
 const defense::Rules& RulesOfHand(bool second) { return defense::RulesFor(HandWeapon(second)); }

@@ -839,6 +839,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.scabbard = hands.scabbard && hands.known;
     in.stored = hands.known && hands.stored;
     in.held = hands.known && hands.held;
+    in.bladeInHand = hands.bladeInHand;
     // The draw-cut's speed: the wrist against his body, not in the world, where his running
     // counted (bout 226: "a draw-cut at 594 cm/s" with the hand still, Jin at 618 cm/s).
     in.handSpeed = hands.known ? hands.bodySpeed : 0.0f;
