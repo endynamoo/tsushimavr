@@ -18,7 +18,11 @@
 //            (HitsToKill.h) rolls a drop (Gear.h RollDrop); a pickup lies at his feet, drawn
 //            with the mod's own gadget meshes, tinted by its rarity, and lit and marked by the
 //            weapon finder; the force pull takes it as any weapon (WeaponObjects.h dynamic
-//            entries)
+//            entries). A katana rides on a GAME blade when there is one (GearLook.h): his own
+//            sword, else a loose sword near; the game draws it, it is taken as an enemy weapon
+//            (ForeignWeapon.h), and its highlight and marker take the rarity's colour. Without
+//            one, the mod's marker (a kunai blade at 2.2x). The choice is logged per drop
+//            ("gear: look of ...")
 //   pickup   a grip pressed within 20 cm of one, or a force pull that claims it
 //   equip    let go at its body slot: a kunai pouch at the kunai's place on the left forearm, a
 //            smoke-bomb pouch at the smoke bomb's over the right shoulder (either at the gadget
@@ -76,8 +80,13 @@ struct Loose {
     float low = 0.0f, high = 0.0f;
     const char* name = "";  // the pull line's ("a kunai pouch")
     const char* lit = "";   // the highlight's
+    float hue = 0.0f;       // the highlight's colour: its rarity (GearLook.h RarityHue)
 };
 int LooseNear(const float jin[3], Loose* out, int most);
+
+// The highlight's colour for a loose game weapon a gear katana rides on (GearLook.h RarityHue),
+// 0 when none does. Any thread.
+float HueOfBlade(uintptr_t weapon);
 
 // A press of hand `side` whose force pull claims pickup `id`: it flies to that hand.
 void TakeByPull(int side, uint32_t id);
