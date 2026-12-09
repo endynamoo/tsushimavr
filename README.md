@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.451** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.452** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -541,6 +541,22 @@ is better for every report.
 |---|---|
 | notagameaddict ([YouTube](https://www.youtube.com/@NotAGameAddict)) | Tester, QA, Designer, Marketing |
 | phoenx | Tester, QA, Designer, Software Engineer |
+
+### Translations
+
+| Language | By |
+|---|---|
+| Russian | DenailS ([YouTube](https://www.youtube.com/watch?v=80mMZkIUpGo), [Telegram](https://t.me/DenailSGamers)): the guide and the translation are on his Telegram |
+
+Made a translation? **Feel free to send a PR if you would like**, and we'll add it here.
+
+### Reviews and listings
+
+- [UnflatVR: TsushimaVR](https://unflatvr.com/game/pcvr/tsushimavr-endynamoo/)
+
+We proudly support those who support us. If you've reviewed, listed, covered or made a video about
+TsushimaVR, [let us know](https://github.com/endynamoo/tsushimavr/issues/new) and we'll add you here. Other
+sites that want to list the mod are welcome too.
 
 
 <!-- CHANGELOG:BEGIN -->
