@@ -127,7 +127,8 @@ inline const std::vector<Default>& All() {
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").
         {L"legends_world.txt", "red\nstrength 0.7\n"},
         {L"sound_block.txt", ""},
-        {L"main_menu.txt", "\n"},
+        // `vr on`: the VR main menu in the boot's realm (VrMainMenu.h; on with no line too).
+        {L"main_menu.txt", "vr on\n"},
         {L"auto_continue.txt", ""},
         {L"seamless_boot.txt", "arrival probe\n"},
         // The debug panel in the headset, lower left (the owner, bout 245; on "for now").

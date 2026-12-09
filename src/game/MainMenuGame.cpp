@@ -25,6 +25,7 @@
 #include "game/ModSaveGame.h"
 #include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
+#include "game/VrMainMenuGame.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::mainmenu {
@@ -2161,6 +2162,7 @@ void NoteImage(bool gameplay, bool menu) {
         AutoTick(now, title);
         SeamlessLoad();
     }
+    vrmainmenu::GameTick();  // the VR main menu's picks, on the game's thread
     if (menu) {
         const uint64_t last = g_lastMenu.exchange(now, std::memory_order_relaxed);
         if (last && now - last >= kMenuGapMs) {
@@ -2173,6 +2175,105 @@ void NoteImage(bool gameplay, bool menu) {
     }
     // boot_menu.txt: the pause menu opened once after auto-continue's load, cut down.
     if (g_ready.load(std::memory_order_relaxed)) BootTick(now, gameplay);
+}
+
+// --- The VR main menu's picks (game/VrMainMenuGame.cpp), on the game's thread ----------------
+
+bool MenuPickReady() {
+    if (g_gameplaySeen.load(std::memory_order_relaxed)) return true;  // a world is up (B held over the load)
+    bool known = false;
+    const bool title = TitleWorld(&known);
+    if (known) return title;
+    const uint64_t last = g_lastMenu.load(std::memory_order_relaxed);
+    return last && GetTickCount64() - last < kMenuGapMs;  // the title's menu camera
+}
+
+bool MenuQueueLoad(int slot, std::string* how, bool* lasting) {
+    *lasting = false;
+    bool known = false;
+    const bool queued = LoadQueued(&known);
+    std::lock_guard lock(g_mutex);
+    if (!g_queueLoad) {
+        *how = "the game's load: its checks failed at the start";
+        *lasting = true;
+        return false;
+    }
+    if (!known) {
+        *how = "the game's queue cannot be read";
+        *lasting = true;
+        return false;
+    }
+    if (queued) {
+        *how = "a load is queued already: try again in a moment";
+        return false;
+    }
+    g_nativeTried = true;  // no auto-continue after this
+    bool after = false;
+    if (CallQueueLoad(slot) && LoadQueued(&after)) {
+        g_autoLoadTaken.store(true, std::memory_order_relaxed);
+        *how = "the game's own load of slot " + std::to_string(slot) + " (" + SaveNameOfSlot(slot) + ".sav)";
+        return true;
+    }
+    *how = "the game's load did not show in its queue";
+    return false;
+}
+
+// NewGame's path [static, docs/MAIN-MENU.md]: the native +0xD09060 -> +0x9933C0 ("lea rcx, [the
+// flow]; jmp +0x525C40", which queues a request of kind 2, slot -1). The thunk is checked here
+// (its lea names the flow the load uses, its jmp +0x525C40) and called with the flow it loads.
+constexpr uintptr_t kNewGameQueue = 0x525C40;
+
+bool CallNewGame() {
+    using NewGameFn = void(__fastcall*)(void*, void*);
+    g_ourLoad.store(true, std::memory_order_relaxed);
+    bool ok = true;
+    __try {
+        reinterpret_cast<NewGameFn>(Base() + kNewGameThunk)(nullptr, nullptr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
+    g_ourLoad.store(false, std::memory_order_relaxed);
+    return ok;
+}
+
+bool MenuQueueNewGame(std::string* how, bool* lasting) {
+    *lasting = false;
+    bool known = false;
+    const bool queued = LoadQueued(&known);
+    uint8_t thunk[12] = {};
+    uintptr_t flow = 0, target = 0;
+    const bool thunkOk = Copy(Base() + kNewGameThunk, thunk, sizeof(thunk)) && thunk[0] == 0x48 &&
+                         thunk[1] == 0x8D && thunk[2] == 0x0D && thunk[7] == 0xE9 &&
+                         Rel32Target(kNewGameThunk, 3, 7, &flow) && Rel32Target(kNewGameThunk, 8, 12, &target) &&
+                         target == kNewGameQueue;
+    std::lock_guard lock(g_mutex);
+    const uintptr_t flowAt = g_flow.load(std::memory_order_relaxed);
+    if (!g_queueLoad || !flowAt || !thunkOk || Base() + flow != flowAt) {
+        *how = thunkOk ? "the game's load: its checks failed at the start"
+                       : "NewGame's thunk +0x9933C0 is not as expected";
+        *lasting = true;
+        return false;
+    }
+    if (!known) {
+        *how = "the game's queue cannot be read";
+        *lasting = true;
+        return false;
+    }
+    if (queued) {
+        *how = "a load is queued already: try again in a moment";
+        return false;
+    }
+    g_nativeTried = true;
+    const bool called = CallNewGame();
+    bool after = false;
+    if (called && LoadQueued(&after)) {
+        g_autoLoadTaken.store(true, std::memory_order_relaxed);
+        *how = "the game's own NewGame (+0x9933C0 -> +0x525C40, a request of kind 2)";
+        return true;
+    }
+    *how = called ? "NewGame's request did not show in the game's queue" : "NewGame's call faulted";
+    *lasting = !called;
+    return false;
 }
 
 void ReadSwitch(const std::wstring& dir) {
