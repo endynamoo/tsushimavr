@@ -9,6 +9,12 @@
 // it), and no call is changed. It logs which upscaler the context really is (FSR 3.1 or the
 // driver's FSR 4, "fsr: the game's upscaler is ..."), and every 5 s how many dispatches, how
 // big, the jitter and the game's own sharpening.
+//
+// With `fsr per_eye` and native stereo `on` at start (docs/UPSCALE.md "FSR 4 per eye"), the
+// watch also makes a second upscale context (the twin) right after the game's, with the game's
+// own create description and through the same DLL, sends the game's settings (ffxConfigure) to
+// both, routes the right eye's dispatches to the twin (Upscale.h EyeRouter), and ends the twin
+// with the game's. Each eye keeps its own history.
 
 #include <cstdint>
 #include <string>
@@ -36,6 +42,8 @@ struct GameView {
     bool frameGen = false, dlssg = false;
     char provider[64] = "";  // e.g. "4.0.0" from the driver, "" without the watch
     uint32_t renderWidth = 0, renderHeight = 0, upscaleWidth = 0, upscaleHeight = 0;
+    bool perEye = false;          // upscale.txt `fsr per_eye`: the right eye's context exists
+    char twinProvider[64] = "";   // its provider (FSR 4 from the driver, like the game's)
 };
 GameView Game();
 

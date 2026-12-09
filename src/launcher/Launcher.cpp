@@ -671,7 +671,8 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
              : ChooseVrAa(NativeStereoOn(ReadText(s->game + L"native_stereo.txt")),
                           Exists(s->game + L"stereo_on.txt"), g_system.Kind(),
                           HighPixels(ReadText(s->game + L"resolution.txt"), profile.height),
-                          ParseVrAa(ReadText(s->game + L"vr_aa.txt")))
+                          ParseVrAa(ReadText(s->game + L"vr_aa.txt")),
+                          UpscalePerEye(ReadText(s->game + L"upscale.txt")))
                    .aa;
     Values values;
     if (profile.own) {
@@ -2482,10 +2483,11 @@ void ShowHeadset() {
     ShowResolutionList(known, std::max(0, pick));
     const bool native = NativeStereoOn(SettingText(L"native_stereo.txt"));
     const bool pairs = !SettingText(L"stereo_on.txt").empty();
+    const bool perEyeFsr = UpscalePerEye(SettingText(L"upscale.txt"));
     const VrAaPick vrAa = ChooseVrAa(native, pairs, g_system.Kind(),
                                      HighPixels(SettingText(L"resolution.txt"), vr.height),
-                                     ParseVrAa(SettingText(L"vr_aa.txt")));
-    SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind()), color::kNote);
+                                     ParseVrAa(SettingText(L"vr_aa.txt")), perEyeFsr);
+    SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind(), perEyeFsr), color::kNote);
 }
 
 void ReadProfile() {

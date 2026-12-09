@@ -75,6 +75,9 @@ std::atomic<bool> g_particles{false};    // particles=1
 std::atomic<bool> g_eyeHistory{false};   // eye_history=1
 std::atomic<bool> g_aaTemporal{false};   // the game's AA or upscaler is temporal (SetGameAa)
 std::atomic<bool> g_aaKnown{false};
+std::atomic<bool> g_perEyeUpscale{false};  // the right eye's own FSR context exists (UpscaleGame)
+std::atomic<uint64_t> g_rightRenders{0};   // right-eye second renders started
+std::atomic<bool> g_ownPrev[2] = {false, false};  // each eye's last temporal update: its own bank
 char g_aaName[96] = "?";                 // its name (written once, before g_aaKnown)
 NoPairWatch g_noPair;                    // game thread
 uint64_t g_lastPoses = 0;                // camera::MainPoses() at the last frame end
@@ -417,10 +420,14 @@ void OnTemporal(SafetyHookContext& ctx) {
     // With a temporal AA the game's one history texture holds the other eye's image: banked
     // cameras would reproject it as this eye's last one (6 cm of doubling), so it is not used
     // then (SetGameAa warns).
-    if (g_eyeHistory.load(std::memory_order_relaxed) &&
-        !g_aaTemporal.load(std::memory_order_relaxed) && g_bank[phase].valid) {
-        WriteBankAsPrevious(camera, g_bank[phase]);
-    }
+    // FSR per eye: each eye's FSR context holds that eye's own last image, so the banks are
+    // what its motion vectors must measure against (docs/UPSCALE.md "FSR 4 per eye").
+    const bool perEye = g_perEyeUpscale.load(std::memory_order_relaxed);
+    const bool bank = (perEye || (g_eyeHistory.load(std::memory_order_relaxed) &&
+                                  !g_aaTemporal.load(std::memory_order_relaxed))) &&
+                      g_bank[phase].valid;
+    if (bank) WriteBankAsPrevious(camera, g_bank[phase]);
+    g_ownPrev[phase ? 1 : 0].store(bank, std::memory_order_release);
 }
 
 // SetViewProjFrustum's first instruction: in the second render, from slot 43 on the main
@@ -863,6 +870,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     WriteGuard();
     LARGE_INTEGER t0{}, t1{};
     QueryPerformanceCounter(&t0);
+    if (fold) g_rightRenders.fetch_add(1, std::memory_order_release);  // upscale::EyeRouter
     g_phase.store(1, std::memory_order_relaxed);
     int at = -1;
     const char* where = "";
@@ -943,6 +951,7 @@ void WatchNoPair(NoPair why, uint64_t now) {
 }
 
 void WarnEyeHistory() {
+    if (g_perEyeUpscale.load(std::memory_order_relaxed)) return;  // per eye: the banks are right
     if (!g_aaKnown.load(std::memory_order_acquire) || !g_aaTemporal.load(std::memory_order_relaxed) ||
         !g_eyeHistory.load(std::memory_order_relaxed) || g_mode.load() != Mode::On) {
         return;
@@ -1339,6 +1348,21 @@ bool InSecondRender() {
 
 void NoteSecondRenderPose() {
     g_posesInSecond.fetch_add(1, std::memory_order_relaxed);
+}
+
+void SetPerEyeUpscale(bool on) {
+    if (g_perEyeUpscale.exchange(on, std::memory_order_relaxed) == on) return;
+    Log("sync stereo: FSR per eye %s: each eye's previous camera is %s", on ? "on" : "off",
+        on ? "banked (its own last camera), as each eye's FSR keeps its own history"
+           : "as eye_history= and the game's AA say");
+}
+
+UpscaleMarks Marks() {
+    UpscaleMarks m;
+    m.rightRenders = g_rightRenders.load(std::memory_order_acquire);
+    m.ownPrev[0] = g_ownPrev[0].load(std::memory_order_acquire);
+    m.ownPrev[1] = g_ownPrev[1].load(std::memory_order_acquire);
+    return m;
 }
 
 }  // namespace tsv::syncstereo

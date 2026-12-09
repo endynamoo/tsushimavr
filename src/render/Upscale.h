@@ -12,6 +12,11 @@
 //                        upscaler really runs ("fsr: the game's upscaler is ..."), how big,
 //                        and how often; it changes nothing in them. The sharpening is the
 //                        same as above, after the game's FSR.
+//   fsr per_eye [sharpen <0..1>]
+//                        and under native stereo (native_stereo.txt `on`, both eyes each tick)
+//                        a second FSR context for the right eye, made by the game's own SDK
+//                        DLL with the game's create description, so each eye keeps its own
+//                        history (EyeRouter below; render/UpscaleGame.cpp). Read at start.
 //
 // The sharpening is AMD's RCAS (robust contrast-adaptive sharpening, FidelityFX FSR 1,
 // MIT licence: see the notice in shaders/xr_blit_sharp.hlsl), written again from its
@@ -21,6 +26,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <sstream>
 #include <string>
@@ -43,6 +49,7 @@ struct Settings {
     Mode mode = Mode::Off;
     float sharpen = 0.0f;  // 0..1; 0 draws the plain blit
     bool understood = true;  // false: the text was not understood, so it is off
+    bool perEye = false;     // `fsr per_eye`: a second FSR context for the right eye
 };
 
 // The file's text. Words in any case; `#` starts a comment; numbers are clamped to 0..1.
@@ -81,6 +88,10 @@ inline Settings Parse(const std::string& text) {
         s.mode = Mode::Fsr;
         std::string next;
         if (!(in >> next)) return s;
+        if (next == "per_eye" || next == "per-eye") {
+            s.perEye = true;
+            if (!(in >> next)) return s;
+        }
         if (next != "sharpen" || !readSharpen(&s)) return Settings{Mode::Off, 0.0f, false};
         return s;
     }
@@ -152,9 +163,19 @@ inline bool GameTemporal(unsigned aa, unsigned method) {
 
 // What the log says about the game's settings with alternating eyes (`pairs`: stereo_on.txt)
 // and native stereo (`native`: both eyes from one middle image). Empty when all is well.
-inline const char* Advice(unsigned aa, unsigned method, bool pairs, bool native, Mode mode) {
+// `perEye`: upscale.txt `fsr per_eye` (each eye its own FSR context under native stereo).
+inline const char* Advice(unsigned aa, unsigned method, bool pairs, bool native, Mode mode,
+                          bool perEye = false) {
     const bool temporal = GameTemporal(aa, method);
     const bool fsr = method == 2 || (method == 0 && aa == 5);
+    if (perEye && mode == Mode::Fsr && fsr && !native) {
+        return "upscale.txt says fsr per_eye, but native stereo is not on: one FSR context, as "
+               "the game made it (per_eye works only with native_stereo.txt `on`)";
+    }
+    if (perEye && mode == Mode::Fsr && fsr && native) {
+        return "FSR per eye: the right eye gets a second FSR context with its own history (look "
+               "for `fsr per eye: the right eye's context made`); not headset-tested yet";
+    }
     if (mode == Mode::Fsr && !fsr) {
         return "upscale.txt says fsr, but the game does not use FSR: set FSR native AA, or "
                "the upscaler FSR, in the game's graphics (the launcher's Graphics page)";
@@ -221,5 +242,111 @@ inline const char* FallbackWarning(unsigned aa, unsigned method) {
                  "take native stereo off and the launcher writes SMAA"
                : "";
 }
+
+// --- FSR per eye under native stereo (upscale.txt `fsr per_eye`, docs/UPSCALE.md) ----------
+//
+// The game makes one FSR context; the mod makes a second (the twin) with the same create
+// description through the same SDK DLL, so AMD's driver makes both FSR 4. Each tick of native
+// stereo renders the left eye (the first render) and then the right (the second render); each
+// render dispatches FSR once. The left eye's dispatches go to the game's context, the right
+// eye's to the twin, so each context's history is one eye's.
+//
+// Which eye a dispatch is: the dispatch may run on a job thread after the render that made it,
+// so the mod does not ask "is the second render running now". The second render waits for all
+// of the first render's jobs before it starts (docs/NATIVE-STEREO.md B5, step 1), so every left
+// dispatch of a tick comes before the right eye's second render starts. Native stereo counts the
+// right-eye renders it starts (`rightRenders`); the first dispatch after that count moved is the
+// right eye's (it takes that count), and every other one is a left eye's.
+//
+// Reset (a fresh history for that eye): the game's own reset (a camera cut), the eye's first
+// dispatch after routing (re)starts, more than kStaleMs since the eye's last dispatch, or the
+// eye's last temporal update without its own previous camera (native stereo's bank, so its
+// motion vectors pointed at the other eye's last image).
+//
+// Frame time: the second render runs with the game's clock frozen (1e-4 s), so the right eye's
+// dispatch says ~0.1 ms. Under 1 ms (or not a number) the mod gives the time since that eye's
+// last dispatch (1..100 ms; 11.1 ms for its first).
+
+inline constexpr uint64_t kStaleMs = 250;
+inline constexpr float kFirstFrameMs = 11.1f;
+
+struct RouteIn {
+    bool twin = false;         // the twin context was made
+    bool pairs = false;        // native stereo renders both eyes each tick (not paused, not AER)
+    uint64_t rightRenders = 0; // right-eye second renders started so far
+    bool ownPrev[2] = {true, true};  // each eye's last temporal update had its own previous camera
+    bool gameReset = false;
+    float gameFrameMs = 0.0f;
+    uint64_t nowMs = 0;
+};
+
+struct Route {
+    int eye = 0;            // 0: the left eye, the game's context; 1: the right eye, the twin
+    bool routed = false;    // per eye at all (else the game's call as it was)
+    bool reset = false;     // the dispatch's reset as sent
+    bool resetByMod = false;  // the mod set reset (the game's was false)
+    float frameMs = 0.0f;   // the dispatch's frame time as sent
+    bool frameByMod = false;
+    bool sameEyeTwice = false;  // the last routed dispatch was the same eye (out of step for 1)
+};
+
+struct EyeRouter {
+    uint64_t rightTaken = 0;
+    uint64_t lastMs[2] = {0, 0};
+    bool fresh[2] = {true, true};
+    bool routing = false;
+    int lastEye = -1;
+    bool resetGameNext = false;  // the first unrouted dispatch after routing: the game's context
+                                 // holds only the left eye's history
+
+    Route Next(const RouteIn& in) {
+        Route r;
+        r.frameMs = in.gameFrameMs;
+        r.reset = in.gameReset;
+        if (!in.twin || !in.pairs) {
+            if (routing) {
+                routing = false;
+                resetGameNext = in.twin;
+                fresh[0] = fresh[1] = true;
+                lastEye = -1;
+            }
+            rightTaken = in.rightRenders;  // a right render that started before the pause is not claimed later
+            if (resetGameNext) {
+                resetGameNext = false;
+                r.resetByMod = !r.reset;
+                r.reset = true;
+            }
+            return r;
+        }
+        if (!routing) {
+            routing = true;
+            resetGameNext = false;
+            fresh[0] = fresh[1] = true;
+            lastEye = -1;
+        }
+        r.routed = true;
+        if (in.rightRenders > rightTaken) {
+            r.eye = 1;
+            rightTaken = in.rightRenders;
+        }
+        const int e = r.eye;
+        r.sameEyeTwice = lastEye == e;
+        lastEye = e;
+        const bool stale = lastMs[e] != 0 && in.nowMs - lastMs[e] > kStaleMs;
+        const bool reset = in.gameReset || fresh[e] || stale || !in.ownPrev[e];
+        r.resetByMod = reset && !in.gameReset;
+        r.reset = reset;
+        const bool frameOk = std::isfinite(in.gameFrameMs) && in.gameFrameMs >= 1.0f && in.gameFrameMs <= 1000.0f;
+        if (!frameOk) {
+            r.frameByMod = true;
+            r.frameMs = lastMs[e] != 0 && !stale
+                            ? std::clamp(static_cast<float>(in.nowMs - lastMs[e]), 1.0f, 100.0f)
+                            : kFirstFrameMs;
+        }
+        fresh[e] = false;
+        lastMs[e] = in.nowMs;
+        return r;
+    }
+};
 
 }  // namespace tsv::upscale

@@ -109,7 +109,7 @@ void LogGame(Mode mode) {
         width, height, GameAaName(aa), GameUpscalerName(method), quality, pairs ? "there" : "not there",
         native ? "on" : "not on", Exists(L"vr_aa.txt") ? "; vr_aa.txt chose it" : "");
     Log("upscale: %s", ModeLine(aa, method, native, pairs).c_str());
-    const char* advice = Advice(aa, method, pairs, native, mode);
+    const char* advice = Advice(aa, method, pairs, native, mode, Current().perEye);
     if (advice[0]) Log("upscale: %s", advice);
 }
 
@@ -119,6 +119,8 @@ ffx::PfnCreateContext g_create = nullptr;
 ffx::PfnDestroyContext g_destroy = nullptr;
 ffx::PfnQuery g_query = nullptr;
 ffx::PfnDispatch g_dispatch = nullptr;
+ffx::PfnConfigure g_configure = nullptr;
+bool g_perEye = false;  // upscale.txt `fsr per_eye` at start, with native stereo `on`
 
 struct Watch {
     std::mutex lock;
@@ -132,7 +134,36 @@ struct Watch {
 };
 Watch g_watch;
 
-void LogProvider(ffx::Context* context, const char* when) {
+// FSR per eye (Upscale.h EyeRouter, docs/UPSCALE.md "FSR 4 per eye"): the game's upscale
+// context, the right eye's twin made with the same description, and the routing.
+struct PerEye {
+    std::mutex lock;
+    ffx::Context game = nullptr;  // the game's upscale context (its handle)
+    ffx::Context twin = nullptr;  // the right eye's, made by the mod
+    EyeRouter router;
+    bool firstSeen[2] = {false, false};
+    bool configureWarned = false;
+    DWORD thread = 0;  // the first dispatch's thread
+    ffx::FloatCoords2D jitter[2]{};
+    float frameMs[2] = {0.0f, 0.0f};
+    uint64_t since = 0;
+    // For the 5 s line (cleared after each).
+    struct Counts {
+        int dispatches[2] = {0, 0};
+        int resets[2] = {0, 0};
+        int modResets[2] = {0, 0};
+        int notOwnPrev[2] = {0, 0};
+        int modFrames[2] = {0, 0};
+        int twice[2] = {0, 0};
+        int unrouted = 0;
+        int unroutedResets = 0;
+        int failed[2] = {0, 0};
+        int otherThread = 0;
+    } n;
+};
+PerEye g_eye;
+
+void LogProvider(ffx::Context* context, const char* when, bool twin = false) {
     if (!g_query || !context) return;
     ffx::QueryGetProviderVersion query{};
     query.header.type = ffx::kQueryGetProviderVersion;
@@ -146,12 +177,55 @@ void LogProvider(ffx::Context* context, const char* when) {
     strncpy_s(name, query.versionName, _TRUNCATE);
     {
         std::lock_guard lock(g_viewLock);
-        strncpy_s(g_view.provider, name, _TRUNCATE);
+        strncpy_s(twin ? g_view.twinProvider : g_view.provider, name, _TRUNCATE);
     }
-    Log("upscale: fsr: the game's upscaler is %s (provider 0x%llX, %s)%s", name,
+    Log("upscale: fsr: %s is %s (provider 0x%llX, %s)%s",
+        twin ? "fsr per eye: the right eye's context" : "the game's upscaler", name,
         static_cast<unsigned long long>(query.versionId), when,
         name[0] == '4' ? ": FSR 4 from the driver" : ": not FSR 4 (the driver's switch is off, or "
                                                       "the card is not a Radeon RX 9000)");
+}
+
+// FSR per eye: the right eye's context, made through the same SDK DLL with the game's own
+// create description (its chain too: the DX12 backend's device), right after the game's. Both
+// are the driver's FSR 4 when the driver upgrades the game's.
+void MakeTwin(ffx::Context game, ffx::Header* desc, const void* memCb) {
+    ffx::Context old = nullptr;
+    {
+        std::lock_guard lock(g_eye.lock);
+        old = g_eye.twin;
+        g_eye.twin = nullptr;
+        g_eye.game = nullptr;
+    }
+    if (old) {
+        // The game made a new context without ending the last (it should not): end ours too.
+        g_destroy(&old, nullptr);
+        syncstereo::SetPerEyeUpscale(false);
+        Log("upscale: fsr per eye: the game made a new context; the right eye's last one ended");
+    }
+    ffx::Context twin = nullptr;
+    const ffx::ReturnCode made = g_create(&twin, desc, memCb);
+    if (made != ffx::kOk || !twin) {
+        Log("upscale: fsr per eye: the right eye's context was NOT made (%u): one context for both "
+            "eyes, as the game made it (the picture doubles under native stereo)",
+            static_cast<unsigned>(made));
+        return;
+    }
+    {
+        std::lock_guard lock(g_eye.lock);
+        g_eye.game = game;
+        g_eye.twin = twin;
+        g_eye.router = EyeRouter{};
+        g_eye.firstSeen[0] = g_eye.firstSeen[1] = false;
+    }
+    {
+        std::lock_guard lock(g_viewLock);
+        g_view.perEye = true;
+    }
+    Log("upscale: fsr per eye: the right eye's context made (the same description as the game's; "
+        "the left eye keeps the game's context): each eye its own history");
+    LogProvider(&twin, "at its creation", true);
+    syncstereo::SetPerEyeUpscale(true);
 }
 
 ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void* memCb) {
@@ -164,14 +238,38 @@ ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void*
             up->maxUpscaleSize.width, up->maxUpscaleSize.height, up->flags);
         if (result == ffx::kOk) {
             LogProvider(context, "at its creation");
-            std::lock_guard lock(g_watch.lock);
-            g_watch.named = context ? *context : nullptr;
+            {
+                std::lock_guard lock(g_watch.lock);
+                g_watch.named = context ? *context : nullptr;
+            }
+            if (g_perEye && context) MakeTwin(*context, desc, memCb);
         }
     }
     return result;
 }
 
 ffx::ReturnCode HookDestroy(ffx::Context* context, const void* memCb) {
+    ffx::Context twin = nullptr;
+    {
+        std::lock_guard lock(g_eye.lock);
+        if (context && *context && *context == g_eye.game) {
+            twin = g_eye.twin;
+            g_eye.twin = nullptr;
+            g_eye.game = nullptr;
+        }
+    }
+    if (twin) {
+        // The game ends its context when its GPU work is done; the twin's ran in the same lists.
+        const ffx::ReturnCode ended = g_destroy(&twin, memCb);
+        syncstereo::SetPerEyeUpscale(false);
+        {
+            std::lock_guard lock(g_viewLock);
+            g_view.perEye = false;
+            g_view.twinProvider[0] = 0;
+        }
+        Log("upscale: fsr per eye: the game ended its context; the right eye's ended too (%u)",
+            static_cast<unsigned>(ended));
+    }
     {
         std::lock_guard lock(g_watch.lock);
         if (context && *context == g_watch.named) {
@@ -180,6 +278,121 @@ ffx::ReturnCode HookDestroy(ffx::Context* context, const void* memCb) {
         }
     }
     return g_destroy(context, memCb);
+}
+
+// The game's settings of its context (ffxConfigure) go to the twin too, so both eyes' FSR
+// is configured alike.
+ffx::ReturnCode HookConfigure(ffx::Context* context, const ffx::Header* desc) {
+    const ffx::ReturnCode result = g_configure(context, desc);
+    ffx::Context twin = nullptr;
+    {
+        std::lock_guard lock(g_eye.lock);
+        if (context && *context && *context == g_eye.game) twin = g_eye.twin;
+    }
+    if (twin && desc) {
+        const ffx::ReturnCode mirrored = g_configure(&twin, desc);
+        if (mirrored != result) {
+            bool warn = false;
+            {
+                std::lock_guard lock(g_eye.lock);
+                warn = !g_eye.configureWarned;
+                g_eye.configureWarned = true;
+            }
+            if (warn) {
+                Log("upscale: fsr per eye: a setting (type 0x%llX) gave %u on the game's context and %u "
+                    "on the right eye's (logged once)",
+                    static_cast<unsigned long long>(desc->type), static_cast<unsigned>(result),
+                    static_cast<unsigned>(mirrored));
+            }
+        }
+    }
+    return result;
+}
+
+// FSR per eye: the game's upscale dispatch on its context, routed by EyeRouter. Returns true
+// with *out set when it was handled (the routed call's result).
+bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ffx::ReturnCode* out) {
+    const uint64_t now = GetTickCount64();
+    const syncstereo::UpscaleMarks marks = syncstereo::Marks();
+    RouteIn in;
+    in.pairs = syncstereo::PairsPerTick();
+    in.rightRenders = marks.rightRenders;
+    in.ownPrev[0] = marks.ownPrev[0];
+    in.ownPrev[1] = marks.ownPrev[1];
+    in.gameReset = up.reset;
+    in.gameFrameMs = up.frameTimeDelta;
+    in.nowMs = now;
+    ffx::Context twin = nullptr;
+    Route route;
+    bool first = false;
+    char line[640] = "";
+    {
+        std::lock_guard lock(g_eye.lock);
+        if (!context || !*context || *context != g_eye.game || !g_eye.twin) return false;
+        twin = g_eye.twin;
+        in.twin = true;
+        route = g_eye.router.Next(in);
+        PerEye& e = g_eye;
+        const DWORD thread = GetCurrentThreadId();
+        if (!e.thread) e.thread = thread;
+        else if (thread != e.thread) ++e.n.otherThread;
+        if (!e.since) e.since = now;
+        if (route.routed) {
+            const int i = route.eye;
+            ++e.n.dispatches[i];
+            if (route.reset) ++e.n.resets[i];
+            if (route.resetByMod) ++e.n.modResets[i];
+            if (!in.ownPrev[i]) ++e.n.notOwnPrev[i];
+            if (route.frameByMod) ++e.n.modFrames[i];
+            if (route.sameEyeTwice) ++e.n.twice[i];
+            e.jitter[i] = up.jitterOffset;
+            e.frameMs[i] = route.frameMs;
+            first = !e.firstSeen[i];
+            e.firstSeen[i] = true;
+        } else {
+            ++e.n.unrouted;
+            if (route.resetByMod) ++e.n.unroutedResets;
+        }
+        if (now - e.since >= 5000) {
+            snprintf(line, sizeof(line),
+                     "upscale: fsr per eye: 5 s: left %d dispatches (game's context), right %d (its own); "
+                     "resets left %d right %d (by the mod %d/%d; no own previous camera %d/%d); frame "
+                     "time from the mod %d/%d (last %.1f/%.1f ms); jitter left (%.3f, %.3f) right "
+                     "(%.3f, %.3f); out of step: left twice %d, right twice %d; not routed %d (not "
+                     "native pairs; %d reset); failed %d/%d; %s",
+                     e.n.dispatches[0], e.n.dispatches[1], e.n.resets[0], e.n.resets[1], e.n.modResets[0],
+                     e.n.modResets[1], e.n.notOwnPrev[0], e.n.notOwnPrev[1], e.n.modFrames[0], e.n.modFrames[1],
+                     e.frameMs[0], e.frameMs[1], e.jitter[0].x, e.jitter[0].y, e.jitter[1].x,
+                     e.jitter[1].y, e.n.twice[0], e.n.twice[1], e.n.unrouted, e.n.unroutedResets, e.n.failed[0],
+                     e.n.failed[1],
+                     e.n.otherThread ? "dispatches on more than one thread" : "dispatches on one thread");
+            e.n = PerEye::Counts{};
+            e.since = now;
+        }
+    }
+    // The game's description as it was, unless the mod changes the reset or the frame time
+    // (a copy: the game's own is not written).
+    const ffx::Header* send = &up.header;
+    ffx::DispatchDescUpscale copy;
+    if (route.reset != up.reset || route.frameMs != up.frameTimeDelta) {
+        copy = up;
+        copy.reset = route.reset;
+        copy.frameTimeDelta = route.frameMs;
+        send = &copy.header;
+    }
+    *out = g_dispatch(route.eye == 1 ? &twin : context, send);
+    if (*out != ffx::kOk) {
+        std::lock_guard lock(g_eye.lock);
+        ++g_eye.n.failed[route.eye];
+    }
+    if (first) {
+        Log("upscale: fsr per eye: the first %s dispatch went to %s (%u)%s",
+            route.eye == 1 ? "right-eye" : "left-eye",
+            route.eye == 1 ? "the right eye's own context" : "the game's context",
+            static_cast<unsigned>(*out), route.reset ? ", a fresh history" : "");
+    }
+    if (line[0]) Log("%s", line);
+    return true;
 }
 
 ffx::ReturnCode HookDispatch(ffx::Context* context, const ffx::Header* desc) {
@@ -237,6 +450,11 @@ ffx::ReturnCode HookDispatch(ffx::Context* context, const ffx::Header* desc) {
             }
         }
     }
+    if (g_perEye && desc && desc->type == ffx::kDispatchUpscale) {
+        const auto* up = reinterpret_cast<const ffx::DispatchDescUpscale*>(desc);
+        ffx::ReturnCode routed = ffx::kOk;
+        if (ffx::Plausible(*up) && RouteDispatch(context, *up, &routed)) return routed;
+    }
     return g_dispatch(context, desc);
 }
 
@@ -282,6 +500,7 @@ void InstallWatch(uintptr_t base) {
     void** destroy = ImportSlot(base, kDll, "ffxDestroyContext");
     void** query = ImportSlot(base, kDll, "ffxQuery");
     void** dispatch = ImportSlot(base, kDll, "ffxDispatch");
+    void** configure = ImportSlot(base, kDll, "ffxConfigure");
     if (!create || !destroy || !query || !dispatch) {
         Log("upscale: fsr: the game's imports of %s were not all found: no watch", kDll);
         return;
@@ -294,6 +513,15 @@ void InstallWatch(uintptr_t base) {
     g_destroy = reinterpret_cast<ffx::PfnDestroyContext>(original);
     ok = ok && Patch(dispatch, reinterpret_cast<void*>(&HookDispatch), &original);
     g_dispatch = reinterpret_cast<ffx::PfnDispatch>(original);
+    if (ok && g_perEye) {
+        if (configure && Patch(configure, reinterpret_cast<void*>(&HookConfigure), &original)) {
+            g_configure = reinterpret_cast<ffx::PfnConfigure>(original);
+        } else {
+            Log("upscale: fsr per eye: the game's ffxConfigure was not found: its settings are not "
+                "copied to the right eye's context");
+        }
+    }
+    if (!ok) g_perEye = false;
     Log(ok ? "upscale: fsr: watching the game's FidelityFX calls (import table; AMD's DLL untouched)"
            : "upscale: fsr: the import table could not be changed: no watch");
 }
@@ -305,6 +533,14 @@ void Install(uintptr_t base, const std::wstring& dir) {
     Read(true);
     const Settings s = Current();
     LogGame(s.mode);
+    if (s.mode == Mode::Fsr && s.perEye) {
+        // Native stereo's own state: syncstereo::Install ran first (CameraProbe.cpp).
+        const bool native = syncstereo::CurrentMode() == syncstereo::Mode::On;
+        g_perEye = native && base;
+        Log("upscale: fsr per eye: %s", g_perEye
+            ? "on: the game's FSR context gets a twin for the right eye when it is made (read at start)"
+            : "asked, but native stereo is not on: one context, as the game makes it");
+    }
     if (s.mode == Mode::Fsr && base) {
         InstallWatch(base);
     }

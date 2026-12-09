@@ -1316,6 +1316,24 @@ void TestGuardAndHeadset() {
                                           ParseVrAa("dlaa") == VrAa::Dlaa && ParseVrAa("xess") == VrAa::Xess &&
                                           ParseVrAa("smaa") == VrAa::Smaa && ParseVrAa("auto") == VrAa::Keep &&
                                           ParseVrAa("") == VrAa::Keep && ParseVrAa("fsr1") == VrAa::Keep);
+    // FSR per eye (upscale.txt `fsr per_eye`): native stereo gets the game's FSR on any GPU.
+    Check("vr aa: upscale.txt per eye", UpscalePerEye("fsr per_eye sharpen 0.3\n") && UpscalePerEye("fsr per_eye") &&
+                                            !UpscalePerEye("fsr sharpen 0.3\n") && !UpscalePerEye("") &&
+                                            !UpscalePerEye("sharpen 0.6\n") && !UpscalePerEye("per_eye"));
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
+        Check("vr aa: native stereo with FSR per eye is FSR",
+              ChooseVrAa(true, false, gpu, false, VrAa::Keep, true).aa == VrAa::Fsr &&
+                  ChooseVrAa(true, true, gpu, true, VrAa::Keep, true).aa == VrAa::Fsr);
+        Check("vr aa: FSR per eye needs native stereo", ChooseVrAa(false, true, gpu, false, VrAa::Keep, true).aa == VrAa::Smaa &&
+                                                            ChooseVrAa(false, false, gpu, false, VrAa::Keep, true).aa == VrAa::Keep);
+    }
+    Check("vr aa: vr_aa.txt is over FSR per eye", ChooseVrAa(true, false, GpuKind::Amd, false, VrAa::Smaa, true).aa == VrAa::Smaa);
+    {
+        const std::wstring note = VrAaNote(ChooseVrAa(true, false, GpuKind::Amd, false, VrAa::Keep, true), true, false,
+                                           GpuKind::Amd, true);
+        Check("vr aa: the note for FSR per eye", note.find(L"FSR per eye") != std::wstring::npos &&
+                                                     note.find(L"FSR 4") != std::wstring::npos);
+    }
     Check("vr aa: high pixels", HighPixels("eye\n", 1440) && HighPixels("", 2160) && !HighPixels("match\n", 1440) &&
                                     !HighPixels("", 1440));
 
