@@ -70,6 +70,10 @@ struct Spec {
     dualwield::Grip way = dualwield::Grip::Forward;
     // Pinched beside the katana in the same fist (DualWield.h, the pinch): PinchOffset.
     bool pinch = false;
+    // Degrees the blade is turned round its own Z (its handle) in the hand (DualWield.h
+    // RollAboutZ): 0, except after the main hand changed with both hands on it, where it keeps
+    // lying round the handle as it did (Regrip.h, bout 243).
+    float roll = 0.0f;
 };
 
 // The grip a hand takes a blade in when its way along the handle says nothing (DualWield.h
@@ -213,9 +217,10 @@ inline bool FromHand(const Spec& s, const float hand[16], float out[16]) {
     InGrip(s, in);
     if (s.kind == Kind::Katana && s.way == dualwield::Grip::Forward) {
         std::memcpy(out, katana, sizeof(katana));
-        return true;
+    } else {
+        nativedraw::Compose(in, katana, out);
     }
-    nativedraw::Compose(in, katana, out);
+    dualwield::RollAboutZ(out, s.roll);
     return nativesword::Rigid(out);
 }
 
@@ -223,9 +228,11 @@ inline bool FromHand(const Spec& s, const float hand[16], float out[16]) {
 // FromHand, for the drawn hand kept on a handle while it slides out or in.
 inline bool HandFor(const Spec& s, const float frame[16], nativearms::HandTarget* hand) {
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    float in[16], grip[16];
+    float in[16], grip[16], unrolled[16];
     InGrip(s, in);
-    return nativesword::Carry(kIdentity, in, frame, grip) &&  // inverse(in) * frame
+    std::memcpy(unrolled, frame, sizeof(unrolled));
+    dualwield::RollAboutZ(unrolled, -s.roll);  // FromHand's turn round the handle, undone
+    return nativesword::Carry(kIdentity, in, unrolled, grip) &&  // inverse(in) * frame
            dualwield::HandOnFrame(s.side, grip, s.kind == Kind::Katana ? s.slide : 0.0f, hand);
 }
 

@@ -2595,6 +2595,17 @@ set_target_properties(two_hand_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: a change of main hand with both hands on a weapon keeps it where it is (Regrip.h, bout 243). Run:
+#   build/bin/regrip_selftest.exe
+add_executable(regrip_selftest tests/regrip_selftest.cpp)
+target_include_directories(regrip_selftest PRIVATE src)
+target_compile_options(regrip_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(regrip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Weapon system: the core, WeaponDef and WeaponState, the shared hand-attach core (Weapon.h, HandAttach.h; docs/WEAPON-SYSTEM.md). Run:
 #   build/bin/weapon_selftest.exe
 add_executable(weapon_selftest tests/weapon_selftest.cpp)
