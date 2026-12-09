@@ -41,6 +41,7 @@ using std::min;
 #include "core/LaunchProgress.h"
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
+#include "game/VrMainMenu.h"
 #include "launcher/Installer.h"
 #include "launcher/ControlArt.h"
 #include "launcher/ControlClips.h"
@@ -134,6 +135,7 @@ enum : int {
     kIdGotIt,         // Controls, the first view only: home
     kIdDontShow,      // Controls, the first view only: Don't show again (controls_seen)
     kIdSystemDetails, // System: show or hide the three cards (the summary by default)
+    kIdAutoLoad,      // home: the VR main menu's Auto load (menu_auto_load= in tsushimavr_state.txt)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdPresetBase = 360,  // the Debug page's presets
@@ -758,6 +760,7 @@ Fix g_homeAction = Fix::None;
 HWND g_playButton = nullptr;
 int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_autoUpdate = nullptr;  // home: Auto update (Installer.h DecideAuto)
+HWND g_autoLoad = nullptr;    // home: the VR main menu's Auto load (game/VrMainMenu.h)
 HWND g_skipHome = nullptr, g_skipSettings = nullptr, g_cancelSkip = nullptr, g_safeStart = nullptr, g_playFlat = nullptr;
 int g_countdown = -1;     // Skip launcher: seconds left, or -1 when not counting down
 int g_countdownWaits = 0; // seconds waited for the checks after the countdown
@@ -1177,6 +1180,11 @@ void ShowStatus() {
     for (HWND b : {g_safeStart, g_playFlat}) ShowWindow(b, g_startMode.safe && !counting ? SW_SHOW : SW_HIDE);
     Check(g_skipHome, g_state.skipLauncher);
     Check(g_autoUpdate, g_state.autoUpdate);
+    // The VR main menu's Auto load: the same key the headset's box writes.
+    Check(g_autoLoad, !g_state.game.empty() &&
+                          tsv::vrmainmenu::AutoLoadFromText(ReadText(g_state.game + tsv::vrmainmenu::kStateFile)) ==
+                              tsv::vrmainmenu::AutoLoad::On);
+    EnableWindow(g_autoLoad, !g_state.game.empty());
     Check(g_skipSettings, g_state.skipLauncher);
 
     // The banner: only when there is something to install, or an install is running.
@@ -2233,20 +2241,24 @@ void BuildHomePage(HWND page) {
     // As wide as Play, under it (the owner, bout 135).
     const int footerWidth = 232;
     HWND footer = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-                                  S((kWidth - footerWidth) / 2), S(kHeight - 160), S(footerWidth), S(150), page, nullptr,
+                                  S((kWidth - footerWidth) / 2), S(kHeight - 160), S(footerWidth), S(158), page, nullptr,
                                   g_instance, nullptr);
     Tip(Text(footer, L"Headset", 16, 12, footerWidth - 32, 22, nullptr, color::kDim),
         L"The PC software your headset connects through: Virtual Desktop, SteamVR or Meta Quest Link. Quest Touch controllers.");
     g_headset = Make(footer, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 16, 38, footerWidth - 32, 300,
                      kIdHeadset);
     g_skipHome = Make(footer, L"BUTTON", L"Skip launcher",
-                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 80, footerWidth - 24, 26, kIdSkipHome);
+                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 76, footerWidth - 24, 24, kIdSkipHome);
     g_autoUpdate = Make(footer, L"BUTTON", L"Auto update (recommended)",
-                        BS_AUTOCHECKBOX | WS_TABSTOP, 16, 108, footerWidth - 24, 26, kIdAutoUpdate);
+                        BS_AUTOCHECKBOX | WS_TABSTOP, 16, 102, footerWidth - 24, 24, kIdAutoUpdate);
+    g_autoLoad = Make(footer, L"BUTTON", L"Auto load newest save",
+                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 128, footerWidth - 24, 24, kIdAutoLoad);
     SetWindowTheme(g_headset, L"DarkMode_CFD", nullptr);
     Tip(g_skipHome, L"Next time, start the game right away after a 3 s countdown. Hold Shift while opening to see the launcher.");
     Tip(g_autoUpdate, L"Join the rolling alpha: get the newest bug fixes and features as they ship. A newer release is "
                       L"downloaded, checked and installed by itself, and the launcher starts again.");
+    Tip(g_autoLoad, L"Skip the VR main menu: the game loads your newest save straight away in the headset. "
+                    L"Hold B while it loads to see the menu. The same box as the menu's own.");
     Tip(g_safeStart, L"Play once with the mod's extras off.");
     Tip(g_cancelSkip, L"Stop the countdown and stay in the launcher.");
 }
@@ -3822,6 +3834,17 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     if (code == BN_CLICKED) {
                         g_state.skipLauncher = Checked(reinterpret_cast<HWND>(l));
                         if (!g_state.game.empty()) SaveState(g_state);
+                        ShowStatus();
+                    }
+                    break;
+                case kIdAutoLoad:
+                    if (code == BN_CLICKED && !g_state.game.empty()) {
+                        const bool on = Checked(reinterpret_cast<HWND>(l));
+                        const std::wstring path = g_state.game + tsv::vrmainmenu::kStateFile;
+                        const bool written = WriteText(path, tsv::vrmainmenu::WithAutoLoad(ReadText(path), on));
+                        g_log->Line(std::string("vr main menu: Auto load ") + (on ? "ticked" : "unticked") +
+                                    " (menu_auto_load=" + (on ? "1" : "0") + " in tsushimavr_state.txt" +
+                                    (written ? ")" : "; NOT written)"));
                         ShowStatus();
                     }
                     break;
