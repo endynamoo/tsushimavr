@@ -25,6 +25,10 @@ bool OnInput(bool a, bool* tapA, bool cancel = false);
 // Whether a skip runs now (POV cutscenes then leave Jin's eyes for the screen).
 bool Skipping();
 
+// The story stamp (StoryStampGame.cpp): while on, every cutscene is fast-forwarded as if A had
+// been held (the same run, ring and mute). Any thread.
+void ForceSkip(bool on);
+
 // The ring as it is to be drawn now: false if nothing is to be shown. `fill` 0 to 1, `alpha`
 // 0 to 1, `skipping` once the skip runs (the ring full, the screen dimmed).
 bool Ring(float* fill, float* alpha, bool* skipping);

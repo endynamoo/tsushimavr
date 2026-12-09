@@ -35,6 +35,10 @@ FirstRun FirstRunDone();
 // "start fresh" (a queued task) reads this.
 bool StartedFresh();
 
+// What save.txt said at this launch (the choice in effect now; the story stamp acts only on
+// Fresh).
+Choice LaunchChoice();
+
 // save.txt now (the next start's choice), and a new one written (the player's own setting:
 // the launcher's Home and the VR menu). False when it could not be written.
 Choice CurrentChoice();

@@ -615,6 +615,96 @@ stamp B, the cutscene skip (fast-forward) covers the occupation's cutscenes that
 can complete the long scripted pieces that are not cutscenes: the ridge, the crawlspaces and
 rooftops, and the walk to the bridge.
 
+## Built: stamp A (`story.txt` word `stamp`, 2026-12-09, `feat/story-stamp`)
+
+**Off by default** until the owner's headset test. Code: `src/game/StoryStamp.h` (the lists, the
+guard, the plan, the read-back, the backup's name; `story_stamp_selftest`) and
+`src/game/StoryStampGame.cpp` (the game's thread through the camera hook, the control thread for
+the backup and the log). It reads the graph with the probe's pieces (`StoryProbeGame.h`) and
+writes through the graph's own request (`OccupationGame.h RequestState` / `RunRequests`, the
+same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
+
+### The words (`story.txt`, with the probe's)
+
+| Word | What |
+|---|---|
+| `stamp` | Turn the stamp on |
+| `dry` | Log the guard and the plan, write nothing (no backup, no request) |
+| `nogifts` / `gifts` | Leave out / keep the give list (on with `stamp`) |
+| `off` | Everything in the file off |
+
+### The guard (all must hold; each refusal is one log line)
+
+1. **The save:** the mod's folder is in use and `save.txt` said **`fresh` at this launch**
+   (`modsave::LaunchChoice`). Never `carry` (the owner's carried save) or `original`. Not in safe
+   mode, not flat (the stamp runs only from the VR camera hook).
+2. **A new game, just started** (`Guard`): not the title world (its graph is the last save's);
+   `m_gp_invasion` **Active** with at most 4 of its rows complete; the other 7 prologue missions,
+   `m_am_suppress_systemics` and `m_am_ariake_temple` **Unavailable**; the loose
+   `t_open_world_start` not done; `huptask_stone_stance` complete (the new game's starting rows,
+   set 1 s after the graph). Every listed mission must have this build's row count (63, 11, 85,
+   18, 35, 38, 15, 21, 6), else "another game build?" and no stamp.
+3. Held for **3 s**, then read again after the backup.
+
+### What it does, in order
+
+1. **Backup:** the player's folder (`TsushimaVR Save\<steam id>\`) is copied to
+   **`TsushimaVR Save\backup-<yyyymmdd-hhmmss>\<steam id>\`** (one level down, so the menu's
+   save list never takes it for a player). The log names the path. A failed backup means no
+   stamp. **Rollback:** quit the game, empty `TsushimaVR Save\<steam id>\`, copy the backup's
+   files back.
+2. **Cutscenes fast-forwarded** (`cutsceneskip::ForceSkip`: the held-A skip's run, without A)
+   from the backup until 45 s after the read-back.
+3. **The requests**, one queue run per group: each prologue mission's rows complete (the save's
+   pattern: 254 rows, the 32 that save left none stay none), then the mission complete; then
+   `m_am_suppress_systemics` (4 rows + the mission); then the 7 loose tasks (`t_title_menu_mark`,
+   `t_train_geo_political_conflict`, `t_game_story_yuna`, `huptask_heal_unlock`,
+   `huptask_standoff`, `t_retrain_standoff`, `t_open_world_start`); then the 17 gifts (water,
+   wind, moon stances; reversal, roll, dodge, dash and sprint attacks, arrow parry, wounded heal;
+   assassination, focus; `t_unlock_ninja_tools` and the kunai, smoke, sticky and fire bombs). **273
+   requests without the gifts, 290 with.** The gear rows stay in (the beta starts armed):
+   `t_collect_armor`, `t_fade_out_and_equip_armor`, `t_inside_armory_collect_katana`; the tanto
+   is the new game's own (`guptask_tanto_upgrade_base` complete at the start). The horse is the
+   save's black one. Later story missions, the act tasks and the tales are never asked.
+4. **2 s later:** if a rule made `m_am_ariake_temple` Available or Active, it is asked back to
+   Unavailable.
+5. **3 s later, the read-back** (`Verify`): `read back: N of M requests took`, then one line per
+   request that did not (`did NOT take: ...` with the state read), then **the rules line**: the
+   rows and missions that changed with no request naming them (`unasked: ...`). Many unasked
+   changes mean a queued change runs the missions' rules (unknown 1); none means it only sets
+   the state, and the rewards would have to be given by the mod.
+6. **Jin's place:** logged with its distance from the shore spawn. **Placing him there is not
+   built:** the mod has no position-set path for Jin yet (only for weapons: `TransformChanged`
+   `+0x5930B0` on a weapon). He stays where the game puts him. The candidates stay those of
+   section 3 ("Spawn").
+
+### Test it in one run (VR, a fresh save, the original saves untouched)
+
+1. `save.txt` = `fresh` (the launcher's "Start fresh"). If `TsushimaVR Save\<id>\` already has
+   saves, the folder is used as it is; a New Game there is still a fresh-folder new game.
+2. `story.txt` = `probe stamp` (the probe logs every change too). For a first look without
+   writing: `probe stamp dry`.
+3. Start from TsushimaVR.exe, **New Game**. Within ~5 s of the beach's first frame
+   `tsushimavr.log` shows `story stamp: the graph: a new game, just started`, the backup path,
+   `the plan: ...`, 11 queue runs, and the cutscene fast-forwarding.
+4. ~6 s later: `read back: ...`, the misses, the rules line and Jin's place. Note where Jin
+   stands and what plays.
+5. Open the menu: the map, the gear (katana, tanto, armour), the techniques. Save, quit, load the
+   save, and check the probe's new `story_tasks_N.csv` keeps the prologue Complete.
+6. Send `tsushimavr.log`, `story_probe_*.log`, `story_tasks_*.csv`.
+
+### Risks
+
+- **The rules may not run** on a queued change (unknown 1): then no katana or armour item, no
+  horse, no map, and pushed locks stay. The read-back shows it.
+- **The running intro** is under a mission that becomes Complete: what the game does with its
+  script and its cutscene is unknown. The fast-forward hides it; the probe log shows the tasks.
+- **Jin stays on the beach** (no position-set yet).
+- **A partial stamp leaves the new game half-stamped.** If the beach mission took, the guard
+  fails on later loads (nothing is asked twice); if nothing took, the next load of it from the
+  title is stamped again (with a new backup). Either way, roll back from the backup to start
+  clean.
+
 ## Unknowns
 
 1. Whether a queued state change runs the mission's rules (rewards, objects, locks). The write
@@ -624,6 +714,8 @@ rooftops, and the walk to the bridge.
 3. ~~Which task gives the katana and the first armour~~: **answered**, `t_inside_armory_collect_katana`
    and `t_fade_out_and_equip_armor`. Which game call moves the items is still unread.
 4. Whether Jin with no katana has the weapon object the punch's damage uses.
+8. How to place Jin (a position-set path for the hero): not built; the stamp logs his distance
+   from the shore spawn instead.
 5. Whether a camp's garrison returns when its task goes back to available.
 6. Whether hub shops' people are rosters a mission counts on.
 7. Missions' `PREV_TASKS` links (not in the dump; the order above is from the data's word order

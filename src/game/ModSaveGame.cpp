@@ -232,6 +232,11 @@ bool StartedFresh() {
     return g_active == Where::Mod && (g_firstRun == FirstRun::Fresh || g_firstRun == FirstRun::Nothing);
 }
 
+Choice LaunchChoice() {
+    std::lock_guard lock(g_mutex);
+    return ChoiceOf(g_settings);
+}
+
 Choice CurrentChoice() {
     std::wstring dir;
     {
