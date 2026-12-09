@@ -72,7 +72,9 @@ void TestRolls() {
             const Range r = PerkRange(item.stat, item.rarity);
             inRange = inRange && item.value >= r.low - 1e-6f && item.value <= r.high + 1e-6f;
             levelOk = levelOk && item.level >= kLeastLevel && item.level <= kMostLevel;
-            perkOk = perkOk && PerkFits(item.kind, item.stat) && !item.augment.empty();
+            perkOk = perkOk && !item.augment.empty() &&
+                     (item.kind == Kind::Armour ? item.stat == Stat::None && GameSlotOf(item.gearKind) >= 0
+                                                : PerkFits(item.kind, item.stat));
         }
         const float rate = static_cast<float>(drops) / static_cast<float>(n);
         Check("rolls: the drop rate is the class's chance", std::fabs(rate - DropChance(k)) < 0.02f);
@@ -123,6 +125,237 @@ void TestRolls() {
         }
     }
     Check("rolls: a Legendary katana is Masamune's Edge (20% double damage)", masamune);
+}
+
+Item Piece(uint32_t id, int gearKind, int dye = -1, int tier = 1) {
+    Item item;
+    item.id = id;
+    item.kind = Kind::Armour;
+    item.gearKind = gearKind;
+    item.augment = "ChestSakai";
+    item.name = "Sakai Clan Armor";
+    item.dye = dye;
+    item.tier = tier;
+    item.rarity = ArmourRarity(Theme::Base, dye, tier);
+    return item;
+}
+
+void TestArmourRolls() {
+    // The rarity rule (docs/ARMOUR.md 4).
+    Check("armour rarity: a plain outfit is Common", ArmourRarity(Theme::Base, -1, 1) == Rarity::Common);
+    Check("armour rarity: a better tier is Uncommon", ArmourRarity(Theme::Base, -1, 2) == Rarity::Uncommon);
+    Check("armour rarity: a first dye is Uncommon", ArmourRarity(Theme::Base, 0, 1) == Rarity::Uncommon &&
+                                                       ArmourRarity(Theme::Base, 3, 3) == Rarity::Uncommon);
+    Check("armour rarity: a later dye is Rare", ArmourRarity(Theme::Base, 4, 1) == Rarity::Rare);
+    Check("armour rarity: a merchant's is Rare", ArmourRarity(Theme::Merchant, -1, 1) == Rarity::Rare);
+    Check("armour rarity: a Legends theme is Epic", ArmourRarity(Theme::Legends, -1, 1) == Rarity::Epic);
+    Check("armour rarity: the Ash is Legendary", ArmourRarity(Theme::Crossover, -1, 1) == Rarity::Legendary);
+
+    // The table: every row a piece Jin wears; the Ash is in it, Legendary, from the Oni.
+    bool rowsOk = true, ash = false;
+    for (const ArmourEntry& e : kArmourTable) {
+        rowsOk = rowsOk && GameSlotOf(e.gearKind) >= 0 && e.from != 0 && e.gearName && *e.gearName && e.name;
+        if (std::string(e.skin) == kAshSkin) {
+            ash = e.gearKind == kChestSamurai && e.theme == Theme::Crossover && (e.from & kFromOni);
+        }
+    }
+    Check("armour table: every row a worn piece", rowsOk);
+    Check("armour table: the Ash Samurai", ash);
+
+    // Sources by the game's flags.
+    Check("armour source: a Mongol", SourceOf(0x04000225, hk::Kind::Normal) == kFromMongol);
+    Check("armour source: an Oni", SourceOf(0x04008031, hk::Kind::OniBrute) == kFromOni);
+    Check("armour source: a ronin", SourceOf(0x05080025, hk::Kind::Elite) == kFromRonin);
+    Check("armour source: a bandit", SourceOf(0x04100025, hk::Kind::Normal) == kFromRonin);
+    Check("armour source: a boss: everyone's", SourceOf(0x04000225, hk::Kind::Boss) == kFromAll);
+
+    // Rolls: always the rule's rarity, from the source's rows, the fields in range.
+    const uint8_t sources[] = {kFromMongol, kFromRonin, kFromOni, kFromAll};
+    for (const uint8_t from : sources) {
+        Rng rng(77u + from);
+        bool ruled = true, fromOk = true, fields = true;
+        int rarity[kRarities] = {};
+        for (int i = 0; i < 5000; ++i) {
+            Item item;
+            const Rarity wanted = static_cast<Rarity>(rng.Below(kRarities));
+            RollArmour(rng, from, wanted, &item);
+            ruled = ruled && item.rarity == ArmourRarity(item.theme, item.dye, item.tier) && item.rarity <= wanted;
+            bool listed = false;
+            for (const ArmourEntry& e : kArmourTable) {
+                listed = listed || (e.gearKind == item.gearKind && item.name == e.name && (e.from & from));
+            }
+            fromOk = fromOk && listed;
+            fields = fields && item.kind == Kind::Armour && item.tier >= kLeastTier && item.tier <= kMostTier &&
+                     item.dye >= -1 && item.dye <= 7 && item.cosmetic == kDefaultCosmetic && !item.own;
+            ++rarity[static_cast<int>(item.rarity)];
+        }
+        Check("armour rolls: the rarity is the rule's, never above the roll", ruled);
+        Check("armour rolls: only the source's rows", fromOk);
+        Check("armour rolls: fields in their ranges", fields);
+        if (from == kFromMongol) {
+            Check("armour rolls: a Mongol never drops a Legends look", rarity[3] == 0 && rarity[4] == 0);
+            Check("armour rolls: a Mongol drops Commons and Rares", rarity[0] > 0 && rarity[2] > 0);
+        }
+        if (from == kFromOni) {
+            Check("armour rolls: the Oni drop the Legends looks", rarity[3] > 0 && rarity[4] > 0);
+        }
+    }
+    // Through RollDrop: a boss's Legendary armour is the Ash Samurai.
+    Rng lucky(5u);
+    bool sawAsh = false, sawMongolArmour = false;
+    for (int i = 0; i < 20000; ++i) {
+        const Item item = RollDrop(lucky, hk::Kind::Boss, 9, 1u << static_cast<int>(Kind::Armour), kFromAll);
+        if (item.rarity == Rarity::Legendary) sawAsh = sawAsh || item.skin == kAshSkin;
+        sawMongolArmour = sawMongolArmour || item.gearKind == 280;
+    }
+    Check("armour drops: a boss can drop the Ash Samurai", sawAsh);
+    Check("armour drops: and the Mongol Commander's armour", sawMongolArmour);
+    Check("armour drops: the descriptions", Describe(Piece(3, 276, 5, 2)).find("Sakai Clan Armor") != std::string::npos &&
+                                                Describe(Piece(3, 276, 5, 2)).find("dye 5") != std::string::npos);
+}
+
+void TestArmourSlots() {
+    Check("armour slots: the game's slots", GameSlotOf(0) == 0 && GameSlotOf(105) == 0 && GameSlotOf(106) == 1 &&
+                                               GameSlotOf(145) == 1 && GameSlotOf(146) == 2 && GameSlotOf(160) == 2 &&
+                                               GameSlotOf(270) == 3 && GameSlotOf(291) == 3);
+    Check("armour slots: charms and swords are not worn", GameSlotOf(161) == -1 && GameSlotOf(292) == -1 &&
+                                                             GameSlotOf(-1) == -1 && GameSlotOf(400) == -1);
+    Inventory inv;
+    Item old;
+    Equip(inv, Piece(1, 276), &old);
+    Check("armour slots: a chest piece in the chest, nothing back", !old.Valid() && inv.In(Slot::Chest).id == 1);
+    Equip(inv, Piece(2, 279, 4), &old);
+    Check("armour slots: a chest swap gives back the old one", old.id == 1 && inv.In(Slot::Chest).id == 2);
+    Equip(inv, Piece(3, 2), &old);
+    Check("armour slots: a helmet to the head, the chest stays", !old.Valid() && inv.In(Slot::Head).id == 3 &&
+                                                                     inv.In(Slot::Chest).id == 2);
+    Equip(inv, Piece(4, 107), &old);
+    Equip(inv, Piece(5, 148), &old);
+    Check("armour slots: half and full masks apart", inv.In(Slot::MaskHalf).id == 4 && inv.In(Slot::MaskFull).id == 5);
+    Equip(inv, Piece(6, 150), &old);
+    Check("armour slots: a mask swaps a mask", old.id == 5 && inv.In(Slot::MaskFull).id == 6);
+    Item charm = Piece(7, 170);
+    Check("armour slots: a charm is refused", Refusal(charm, -1) != nullptr && SlotOfItem(charm) == Slot::Count);
+    Equip(inv, charm, &old);
+    Check("armour slots: and given back as it came", old.id == 7);
+    Check("armour slots: the katana's untouched", !inv.In(Slot::Katana).Valid());
+
+    // Pressed to the chest, or the head.
+    Places p;
+    const float torso[3] = {16, 0, 129}, head[3] = {6, 0, 165}, chest[3] = {20, -17, 135}, satchel[3] = {-20, -17, 95};
+    std::memcpy(p.at[static_cast<int>(Spot::Torso)], torso, sizeof(torso));
+    std::memcpy(p.at[static_cast<int>(Spot::Head)], head, sizeof(head));
+    std::memcpy(p.at[static_cast<int>(Spot::Chest)], chest, sizeof(chest));
+    std::memcpy(p.at[static_cast<int>(Spot::Satchel)], satchel, sizeof(satchel));
+    for (const Spot s : {Spot::Torso, Spot::Head, Spot::Chest, Spot::Satchel}) p.known[static_cast<int>(s)] = true;
+    Spot spot = Spot::Count;
+    const float atTorso[3] = {20, 3, 125};
+    Check("armour press: a chest piece at the chest is worn", Decide(Piece(1, 276), atTorso, p, &spot) == Release::Equip &&
+                                                                  spot == Spot::Torso);
+    Check("armour press: a helmet there is not", Decide(Piece(2, 2), atTorso, p, &spot) == Release::Drop);
+    const float atHead[3] = {12, 4, 170};
+    Check("armour press: a helmet at the head is worn", Decide(Piece(2, 2), atHead, p, &spot) == Release::Equip &&
+                                                            spot == Spot::Head);
+    Check("armour press: a mask at the head is worn", Decide(Piece(3, 147), atHead, p, &spot) == Release::Equip);
+    Check("armour press: a chest piece at the head is not", Decide(Piece(1, 276), atHead, p, &spot) == Release::Drop);
+    Check("armour press: a pouch at the head is not", Decide(Kind::KunaiPouch, atHead, p, &spot) == Release::Drop);
+    const float atSatchel[3] = {-18, -15, 97};
+    Check("armour press: the satchel keeps a piece", Decide(Piece(1, 276), atSatchel, p, &spot) == Release::Stash);
+}
+
+void TestArmourLook() {
+    const uint64_t ids[3] = {0x11, 0x22, 0x33};
+    WornLook look;
+    Item plain = Piece(1, 276);
+    Check("look: a plain piece is ready", ResolveLook(plain, true, 3, ids, 3, kDefaultCosmetic, &look) == LookState::Ready &&
+                                              look.slot == 3 && look.kind == 276 && look.cosmetic == kDefaultCosmetic &&
+                                              look.tier == 1);
+    Item dyed = Piece(2, 276, 1, 3);
+    Check("look: a dye by its place", ResolveLook(dyed, true, 3, ids, 3, kDefaultCosmetic, &look) == LookState::Ready &&
+                                          look.cosmetic == 0x22 && look.tier == 3);
+    dyed.dye = 7;
+    ResolveLook(dyed, true, 2, ids, 3, kDefaultCosmetic, &look);
+    Check("look: a dye past the list wraps, a tier past the look's is its last", look.cosmetic == 0x22 && look.tier == 2);
+    Check("look: not loaded: pending", ResolveLook(dyed, false, -1, nullptr, 0, kDefaultCosmetic, &look) ==
+                                           LookState::PendingLook && look.slot == 3);
+    Item ash = Piece(3, kChestSamurai);
+    ash.skin = kAshSkin;
+    Check("look: the Ash without its id: pending probe",
+          ResolveLook(ash, true, 3, ids, 3, kDefaultCosmetic, &look) == LookState::PendingSkin);
+    Check("look: the Ash with its id", ResolveLook(ash, true, 3, ids, 3, 0xA5A5, &look) == LookState::Ready &&
+                                           look.cosmetic == 0xA5A5 && look.kind == kChestSamurai);
+    Item own = Piece(4, 279);
+    own.cosmetic = 0xBEEF;
+    own.tier = 2;
+    Check("look: Jin's own, his cosmetic", ResolveLook(own, true, 3, ids, 3, kDefaultCosmetic, &look) == LookState::Ready &&
+                                               look.cosmetic == 0xBEEF && look.tier == 2);
+    Check("look: a pouch is not worn", ResolveLook(Make(5, Kind::KunaiPouch, Rarity::Rare, Stat::KunaiClipSize, 1), true, 3,
+                                                   ids, 3, kDefaultCosmetic, &look) == LookState::NotWorn);
+    Check("look: the same record", SameLook(look, look.kind, look.cosmetic, look.tier) &&
+                                       !SameLook(WornLook{3, 276, 0x22, 3}, 276, 0x22, 2));
+    // gear.txt's skin ids.
+    const Config c = Parse("armour_probe cosmetic:WarriorDamage01=0x1A2B3C cosmetic:warriordamage02=FF00 "
+                           "cosmetic:bad=xyz cosmetic:=12",
+                           true);
+    Check("switch: a skin's cosmetic", SkinCosmeticOf(c, kAshSkin) == 0x1A2B3C);
+    Check("switch: any case, no 0x", SkinCosmeticOf(c, "WarriorDamage02") == 0xFF00);
+    Check("switch: a bad one is not kept", c.skins.size() == 2 && SkinCosmeticOf(c, "bad") == kDefaultCosmetic);
+    Check("switch: the words still read", c.on && c.armourProbe);
+    Check("switch: a skin set again", SkinCosmeticOf(Parse("cosmetic:a=1 cosmetic:a=2", true), "a") == 2);
+}
+
+void TestArmourSave() {
+    Inventory inv;
+    inv.nextId = 50;
+    Item old;
+    Item sakai = Piece(11, 276, 5, 2);
+    sakai.level = 44;
+    Equip(inv, sakai, &old);
+    Item ash = Piece(12, kChestSamurai);
+    ash.augment = "ChestSamurai";
+    ash.name = "Legends Samurai, Ash";
+    ash.skin = kAshSkin;
+    ash.theme = Theme::Crossover;
+    ash.rarity = Rarity::Legendary;
+    Stash(inv, ash);
+    Item own = Piece(13, 146);
+    own.own = true;
+    own.cosmetic = 0x8000000000000001ull;
+    own.name = "Jin's own HeadOniMask01";
+    Equip(inv, own, &old);
+    Equip(inv, Make(14, Kind::Katana, Rarity::Rare, Stat::MeleeDamageScale, 0.1f), &old);
+    const std::string text = ToJson(inv);
+    Inventory back;
+    std::string error;
+    int skipped = -1;
+    Check("armour save: reads back", FromJson(text, &back, &error, &skipped) && skipped == 0);
+    const Item& c = back.In(Slot::Chest);
+    Check("armour save: the chest", c.id == 11 && c.kind == Kind::Armour && c.gearKind == 276 && c.dye == 5 &&
+                                        c.tier == 2 && c.rarity == Rarity::Rare && c.level == 44 &&
+                                        c.name == "Sakai Clan Armor" && c.augment == "ChestSakai" && !c.own);
+    const Item& m = back.In(Slot::MaskFull);
+    Check("armour save: Jin's own mask, its 64-bit cosmetic", m.id == 13 && m.own && m.cosmetic == 0x8000000000000001ull);
+    Check("armour save: the Ash in the satchel", back.satchel.size() == 1 && back.satchel[0].skin == kAshSkin &&
+                                                     back.satchel[0].theme == Theme::Crossover &&
+                                                     back.satchel[0].rarity == Rarity::Legendary);
+    Check("armour save: the katana beside them", back.In(Slot::Katana).id == 14);
+    Check("armour save: the same text again", ToJson(back) == text);
+    // A broken piece is left out; a piece in the wrong slot is refused.
+    const std::string bad =
+        "{ \"version\": 1, \"equipped\": { \"chest\": 2, \"head\": 3 }, \"items\": ["
+        " { \"id\": 1, \"kind\": \"armour\", \"rarity\": \"Rare\", \"gear_kind\": 170, \"perks\": [] },"
+        " { \"id\": 2, \"kind\": \"armour\", \"rarity\": \"Common\", \"gear_kind\": 2, \"tier\": 9, \"dye\": 99 },"
+        " { \"id\": 3, \"kind\": \"armour\", \"rarity\": \"Common\", \"gear_kind\": 3, \"tier\": 0,"
+        "   \"cosmetic\": \"nothex\", \"skin\": \"War<rior\" } ] }";
+    int count = 0;
+    Check("armour corrupt: the file reads", FromJson(bad, &back, &error, &count));
+    Check("armour corrupt: a charm is left out, a helmet in the chest refused", !back.In(Slot::Chest).Valid() && count == 2);
+    const Item& h = back.In(Slot::Head);
+    Check("armour corrupt: values put back in range", h.id == 3 && h.tier == 1 && h.cosmetic == kDefaultCosmetic &&
+                                                          h.skin == "Warrior");
+    Check("armour corrupt: an old save (no armour slots) still reads",
+          FromJson("{ \"version\": 1, \"equipped\": { \"katana\": 0 }, \"items\": [] }", &back, &error) &&
+              !back.In(Slot::Chest).Valid());
 }
 
 void TestPerkRanges() {
@@ -358,6 +591,10 @@ void TestRelease() {
 
 int main() {
     TestSwitch();
+    TestArmourRolls();
+    TestArmourSlots();
+    TestArmourLook();
+    TestArmourSave();
     TestRolls();
     TestPerkRanges();
     TestSave();

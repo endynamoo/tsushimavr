@@ -53,6 +53,7 @@ std::atomic<int> g_capacity[2] = {-1, -1};
 CountAccess g_counts;
 
 std::mutex g_mutex;
+Config g_config;     // gear.txt as last read (g_mutex)
 std::wstring g_dir;  // the game folder, with its separator
 bool g_loaded = false;
 bool g_dirty = false;
@@ -123,16 +124,30 @@ bool Finite3(const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1
 // A pickup's look: the mod's gadget meshes (render/GadgetMeshData.h): a kunai pouch the kunai
 // pair in its strap, a smoke-bomb pouch the smoke bomb, a katana a kunai blade at twice its size
 // (no katana mesh of the mod's own: a marker, the perk is what is picked up).
+// An armour piece: a bundle, the smoke bomb's ball at three times its size (a marker of its
+// rarity's colour; the piece's own look on the ground is for later).
 int ShapeOf(Kind k) {
-    return k == Kind::KunaiPouch ? gadgetmesh::kKunaiWorn : k == Kind::SmokePouch ? gadgetmesh::kSmoke : gadgetmesh::kKunai;
+    return k == Kind::KunaiPouch ? gadgetmesh::kKunaiWorn
+           : k == Kind::Katana   ? gadgetmesh::kKunai
+                                 : gadgetmesh::kSmoke;
 }
-float SizeOf(Kind k) { return k == Kind::KunaiPouch ? 0.8f : k == Kind::SmokePouch ? 1.2f : 2.2f; }
-float LengthOf(Kind k) { return k == Kind::KunaiPouch ? 18.0f : k == Kind::SmokePouch ? 10.0f : 40.0f; }
+float SizeOf(Kind k) {
+    return k == Kind::KunaiPouch ? 0.8f : k == Kind::SmokePouch ? 1.2f : k == Kind::Armour ? 3.2f : 2.2f;
+}
+float LengthOf(Kind k) {
+    return k == Kind::KunaiPouch ? 18.0f : k == Kind::SmokePouch ? 10.0f : k == Kind::Armour ? 24.0f : 40.0f;
+}
 const char* PullName(Kind k) {
-    return k == Kind::KunaiPouch ? "a kunai pouch" : k == Kind::SmokePouch ? "a smoke-bomb pouch" : "a katana (gear)";
+    return k == Kind::KunaiPouch   ? "a kunai pouch"
+           : k == Kind::SmokePouch ? "a smoke-bomb pouch"
+           : k == Kind::Armour     ? "a piece of armour (gear)"
+                                   : "a katana (gear)";
 }
 const char* LitName(Kind k) {
-    return k == Kind::KunaiPouch ? "kunai pouch" : k == Kind::SmokePouch ? "smoke-bomb pouch" : "katana (gear)";
+    return k == Kind::KunaiPouch   ? "kunai pouch"
+           : k == Kind::SmokePouch ? "smoke-bomb pouch"
+           : k == Kind::Armour     ? "armour (gear)"
+                                   : "katana (gear)";
 }
 
 // A pickup lying on the ground: its +Z along the ground at `yaw`, its +Y up, 3 cm above it.
@@ -183,15 +198,16 @@ void AtFeet(const float world[16], float out[3]) {
 }
 
 // --- Deaths and drops --------------------------------------------------------------------
-hitskill::Kind ClassOf(int32_t archetype) {
+uint32_t FlagsOf(int32_t archetype) {
     uint32_t flags = 0;
     if (animal::Known(archetype)) {
         if (!g_base || !ReadValue(g_base + animal::kFlagsTable + static_cast<uintptr_t>(archetype) * 4, &flags)) {
             flags = animal::kTable[archetype].flags;
         }
     }
-    return hitskill::KindOf(flags, archetype);
+    return flags;
 }
+hitskill::Kind ClassOf(int32_t archetype) { return hitskill::KindOf(FlagsOf(archetype), archetype); }
 
 bool Done(uintptr_t who) {
     for (const uintptr_t d : g_done) {
@@ -204,7 +220,7 @@ void OnDeath(const Foe& foe) {  // g_mutex held
     g_done[g_doneNext] = foe.who;
     g_doneNext = (g_doneNext + 1) % 64;
     const hitskill::Kind kind = ClassOf(foe.archetype);
-    Item item = RollDrop(g_rng, kind, g_inv.nextId ? g_inv.nextId : 1);
+    Item item = RollDrop(g_rng, kind, g_inv.nextId ? g_inv.nextId : 1, 0, SourceOf(FlagsOf(foe.archetype), kind));
     if (!item.Valid()) {
         Log("gear: %llX died (%s, %s): no drop (a %.0f%% chance)", static_cast<unsigned long long>(foe.who),
             hitskill::Name(kind), animal::Name(foe.archetype), DropChance(kind) * 100.0f);
@@ -339,7 +355,6 @@ void Probe(uintptr_t jin, uint64_t now) {
 // equipped cosmetic per kind at inventory +0xE70 + 0x710 + 8 * kind (the other bank: +0x3160;
 // +0x52CD90). The kinds' names are the exe's own (+0x17C07F0).
 constexpr uintptr_t kGearMgr = 0x34D9050;
-constexpr int kGearKinds = 336;
 constexpr uintptr_t kGearKindNames = 0x17C07F0;
 constexpr uintptr_t kCosmeticBank0 = 0xE70 + 0x710;
 constexpr uintptr_t kCosmeticBank1 = 0x3160 + 0x710;
@@ -438,7 +453,10 @@ std::string CosmeticIds(const LookInfo& l, int most) {
     return out;
 }
 
+void ArmourNeeds(uintptr_t jin);
+
 void ArmourProbe(uintptr_t jin, uint64_t now) {
+    bool needs = false;
     static uint64_t last = 0;
     static uintptr_t lastJin = 0;
     static std::string lastWorn;
@@ -490,6 +508,7 @@ void ArmourProbe(uintptr_t jin, uint64_t now) {
             "table, %d of our %zu hashed catalogue rows in it (csv lines: %s)",
             defs, kGearKinds, looks, static_cast<unsigned long long>(data), rows, found, std::size(armour::kKeys),
             lines.empty() ? "none" : lines.c_str());
+        needs = true;
     }
 
     // Every 10 s, logged when it changes: what Jin wears.
@@ -536,6 +555,272 @@ void ArmourProbe(uintptr_t jin, uint64_t now) {
         Log("armour probe: Jin %llX wears (the mode byte %u):%s", static_cast<unsigned long long>(jin), mode,
             worn.empty() ? " nothing found" : worn.c_str());
     }
+    if (needs) ArmourNeeds(jin);
+}
+
+// --- Armour: the display-only look (docs/ARMOUR.md 2 and 4) ----------------------------------
+// [static, build v1053.9.1110.1020, read in the pinned exe 2026-12-09] SetDisplayedGearInSlot's
+// wrapper +0x590520(actor, slot, kind, cosmetic, tier): sub rsp,0x38; the tier from the stack;
+// lea rcx,[gear manager +0x34D9050]; call +0x8DD9F0. The setter finds the actor's displayed
+// records in the manager's map (count +0x2BA4, buckets +0x2BB0; a node {actor, records*, hash
+// u32 +0x10, next +0x18}, the hash the actor's two halves xored), one record of 0x18 bytes a
+// slot {int kind, u64 cosmetic +8, int tier +0x10}, writes the three and redraws (+0x8DD2A0).
+// It never touches the inventory (the cosmetic and tier setters +0x8DE560 / +0x8DD7E0 do, and
+// are never called here). The game rewrites the records at its own refreshes (an equip, a
+// cosmetic or tier change, a load, a model swap): the mod looks every half second and puts its
+// look back when the record is not it.
+constexpr uintptr_t kDisplayGear = 0x590520;
+constexpr uint8_t kDisplayGearCode[] = {0x48, 0x83, 0xEC, 0x38, 0x8B, 0x44, 0x24, 0x60, 0x89, 0x44, 0x24,
+                                        0x28, 0x4C, 0x89, 0x4C, 0x24, 0x20, 0x45, 0x8B, 0xC8, 0x44, 0x8B,
+                                        0xC2, 0x48, 0x8B, 0xD1, 0x48, 0x8D, 0x0D, 0x0F, 0x8B, 0xF4, 0x02,
+                                        0xE8, 0xAA, 0xD4, 0x34, 0x00, 0x48, 0x83, 0xC4, 0x38, 0xC3};
+constexpr uintptr_t kDisplaySetter = 0x8DD9F0;
+constexpr uint8_t kDisplaySetterCode[] = {0x48, 0x85, 0xD2, 0x0F, 0x84, 0x7A, 0x01, 0x00,
+                                          0x00, 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x50, 0x10};
+constexpr uint8_t kDisplayCountCode[] = {0x8B, 0x89, 0xA4, 0x2B, 0x00, 0x00};        // +0x8DDA20
+constexpr uint8_t kDisplayBucketsCode[] = {0x48, 0x8B, 0x85, 0xB0, 0x2B, 0x00, 0x00};  // +0x8DDA41
+constexpr uintptr_t kDisplayCount = 0x2BA4, kDisplayBuckets = 0x2BB0, kDisplayRecord = 0x18;
+constexpr uint64_t kWearMs = 500;
+constexpr int kGameSlots = 4;
+
+using DisplayFn = void(__fastcall*)(uintptr_t actor, int slot, int kind, uint64_t cosmetic, int tier);
+std::atomic<bool> g_displayReady{false};
+
+bool CodeMatches(uintptr_t at, const uint8_t* code, size_t size) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(at), code, size) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallDisplay(uintptr_t actor, int slot, int kind, uint64_t cosmetic, int tier) {
+    if (!g_base || !actor || !g_displayReady.load(std::memory_order_relaxed)) return false;
+    const auto fn = reinterpret_cast<DisplayFn>(g_base + kDisplayGear);
+    __try {
+        fn(actor, slot, kind, cosmetic, tier);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_displayReady.store(false);
+        return false;
+    }
+}
+
+// The game's displayed record of `actor` in `slot` (false: none yet, or not read).
+bool DisplayRecord(uintptr_t actor, int slot, int32_t* kind, uint64_t* cosmetic, int32_t* tier) {
+    const uintptr_t mgr = g_base + kGearMgr;
+    uint32_t count = 0;
+    uintptr_t buckets = 0;
+    if (!g_base || !actor || slot < 0 || slot > 0x18 || !ReadValue(mgr + kDisplayCount, &count) || count == 0 ||
+        count > 1000000 || !ReadValue(mgr + kDisplayBuckets, &buckets) || !buckets) {
+        return false;
+    }
+    const uint32_t hash = static_cast<uint32_t>(actor >> 32) ^ static_cast<uint32_t>(actor);
+    uintptr_t node = 0;
+    if (!ReadValue(buckets + 8 * static_cast<uintptr_t>(hash % count), &node)) return false;
+    for (int hop = 0; node && hop < 256; ++hop) {
+        uint32_t h = 0;
+        uintptr_t key = 0, next = 0;
+        if (!ReadValue(node + 0x10, &h) || !ReadValue(node, &key)) return false;
+        if (h == hash && key == actor) {
+            uintptr_t records = 0;
+            if (!ReadValue(node + 8, &records) || !records) return false;
+            const uintptr_t r = records + kDisplayRecord * static_cast<uintptr_t>(slot);
+            return ReadValue(r, kind) && ReadValue(r + 8, cosmetic) && ReadValue(r + 0x10, tier);
+        }
+        if (!ReadValue(node + 0x18, &next)) return false;
+        node = next;
+    }
+    return false;
+}
+
+// What the game's look of `gearKind` offers now: whether found, its tiers, up to `most` ids.
+int LookCosmetics(int gearKind, bool* found, int* tiers, uint64_t* ids, int most) {
+    *found = false;
+    *tiers = -1;
+    if (!g_base || gearKind < 0 || gearKind >= kGearKinds) return 0;
+    uintptr_t def = 0;
+    if (!ReadValue(g_base + kGearMgr + 0x20 * static_cast<uintptr_t>(gearKind), &def) || !def) return 0;
+    const LookInfo l = Look(def);
+    if (!l.asset) return 0;
+    *found = true;
+    *tiers = l.tiers;
+    int n = 0;
+    for (int i = 0; l.list && i < l.cosmetics && n < most; ++i) {
+        uint64_t id = 0;
+        if (!ReadValue(l.list + 0x50 * static_cast<uintptr_t>(i), &id)) break;
+        ids[n++] = id;
+    }
+    return n;
+}
+
+LookState ResolveItem(const Item& item, const Config& config, WornLook* look) {
+    bool found = false;
+    int tiers = -1;
+    uint64_t ids[64];
+    const int n = item.kind == Kind::Armour ? LookCosmetics(item.gearKind, &found, &tiers, ids, 64) : 0;
+    return ResolveLook(item, found, tiers, ids, n, SkinCosmeticOf(config, item.skin), look);
+}
+
+// What Jin wears of the game's own in display slot `gameSlot` (his instance there): as a piece
+// to give back. False if none is found.
+bool OwnInSlot(uintptr_t jin, int gameSlot, Item* own) {
+    const uintptr_t mgr = g_base + kGearMgr;
+    for (int k = 0; g_base && jin && k < kGearKinds; ++k) {
+        if (GameSlotOf(k) != gameSlot) continue;
+        uintptr_t list = 0;
+        int32_t count = 0;
+        const uintptr_t e = mgr + 0x20 * static_cast<uintptr_t>(k);
+        if (!ReadValue(e + 8, &list) || !ReadValue(e + 0x10, &count) || !list || count <= 0) continue;
+        for (int i = 0; i < std::min(count, 64); ++i) {
+            uintptr_t g = 0, actor = 0;
+            int32_t slot = -2, tier = 1;
+            uint64_t cosmetic = kDefaultCosmetic;
+            if (!ReadValue(list + 8 * static_cast<uintptr_t>(i), &g) || !g) continue;
+            if (!ReadValue(g + 0x108, &actor) || actor != jin) continue;
+            if (!ReadValue(g + 0x110, &slot) || slot != gameSlot) continue;
+            ReadValue(g + 0x130, &tier);
+            ReadValue(g + 0x138, &cosmetic);
+            own->kind = Kind::Armour;
+            own->gearKind = k;
+            own->augment = KindName(k);
+            own->name = "Jin's own " + own->augment;
+            own->cosmetic = cosmetic;
+            own->dye = -1;
+            own->tier = tier >= kLeastTier && tier <= 16 ? tier : kLeastTier;
+            own->theme = Theme::Base;
+            own->own = true;
+            own->rarity = Rarity::Common;
+            own->level = kLeastLevel;
+            own->stat = Stat::None;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The worn pieces' looks, by display slot (g_mutex).
+struct Wear {
+    uint32_t id = 0;  // the item's; 0 none
+    LookState state = LookState::NotWorn;
+    WornLook look;
+    int applied = 0;
+    bool said = false;
+};
+Wear g_wear[kGameSlots];
+
+// The looks of the armour worn, worked out again (an equip, a load, gear.txt). g_mutex held.
+void RefreshWear() {
+    for (int gs = 0; gs < kGameSlots; ++gs) {
+        const Item& item = g_inv.equipped[static_cast<int>(SlotOfGameSlot(gs))];
+        Wear& w = g_wear[gs];
+        if (!item.Valid() || item.kind != Kind::Armour) {
+            w = Wear{};
+            continue;
+        }
+        WornLook look;
+        const LookState state = ResolveItem(item, g_config, &look);
+        if (w.id != item.id || w.state != state || !SameLook(w.look, look.kind, look.cosmetic, look.tier)) {
+            w = Wear{};
+            w.id = item.id;
+            w.state = state;
+            w.look = look;
+        }
+        if (w.state != LookState::Ready && !w.said) {
+            w.said = true;
+            Log("gear: %s: %s; it stays worn in the mod's inventory (armour_probe in gear.txt says what is "
+                "needed)%s",
+                Describe(item).c_str(), LookStateName(w.state),
+                g_displayReady.load() ? "" : "; and the display setter is NOT ready (code differs)");
+        }
+    }
+}
+
+// The game's thread: each worn look put (back) on Jin when his displayed record is not it.
+void ApplyWear(uintptr_t jin, uint64_t now) {
+    static uint64_t last = 0;
+    if (!jin || now - last < kWearMs) return;
+    last = now;
+    struct Call {
+        int slot, kind, tier, applied;
+        uint64_t cosmetic;
+        uint32_t id;
+        bool first;
+    };
+    Call calls[kGameSlots];
+    int n = 0;
+    {
+        std::lock_guard lock(g_mutex);
+        if (g_wear[0].id == 0 && g_wear[1].id == 0 && g_wear[2].id == 0 && g_wear[3].id == 0) return;
+        RefreshWear();  // a look loaded since (a dye list that was not there yet)
+        for (int gs = 0; gs < kGameSlots; ++gs) {
+            Wear& w = g_wear[gs];
+            if (!w.id || w.state != LookState::Ready) continue;
+            int32_t kind = -2, tier = -1;
+            uint64_t cosmetic = 0;
+            const bool read = DisplayRecord(jin, gs, &kind, &cosmetic, &tier);
+            if (read && SameLook(w.look, kind, cosmetic, tier)) continue;
+            calls[n++] = {gs, w.look.kind, w.look.tier, ++w.applied, w.look.cosmetic, w.id, w.applied == 1};
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        const Call& c = calls[i];
+        const bool ok = CallDisplay(jin, c.slot, c.kind, c.cosmetic, c.tier);
+        if (c.first || c.applied % 20 == 0 || !ok) {
+            Log("gear: armour #%u %s on Jin (display only, slot %d: kind %d %s, cosmetic %016llX, tier %d)%s", c.id,
+                ok ? (c.first ? "PUT" : "put BACK after the game's refresh") : "NOT put", c.slot, c.kind,
+                KindName(c.kind).c_str(), static_cast<unsigned long long>(c.cosmetic), c.tier,
+                c.first ? "" : (" (" + std::to_string(c.applied) + " times)").c_str());
+        }
+    }
+}
+
+// The armour probe's "what is needed" (once a hero): the setter, Jin's displayed records, the
+// Ash Samurai's candidates on ChestSamurai's look, and every piece whose look is pending.
+void ArmourNeeds(uintptr_t jin) {
+    Log("armour probe: the display setter +0x590520 (SetDisplayedGearInSlot) %s",
+        g_displayReady.load() ? "READY (its code, the call and the record map as read in the pinned exe)"
+                              : "NOT ready: its code differs in this build (needed: the wrapper's and +0x8DD9F0's bytes)");
+    for (int gs = 0; gs < kGameSlots; ++gs) {
+        int32_t kind = -2, tier = -1;
+        uint64_t cosmetic = 0;
+        if (DisplayRecord(jin, gs, &kind, &cosmetic, &tier)) {
+            Log("armour probe: Jin's displayed record, slot %d: kind %d %s, cosmetic %016llX, tier %d", gs, kind,
+                kind >= 0 ? KindName(kind).c_str() : "(none)", static_cast<unsigned long long>(cosmetic), tier);
+        } else {
+            Log("armour probe: Jin's displayed record, slot %d: NOT found (none yet, or the map is not as read)", gs);
+        }
+    }
+    bool found = false;
+    int tiers = -1;
+    uint64_t ids[64];
+    const int n = LookCosmetics(kChestSamurai, &found, &tiers, ids, 64);
+    std::string list;
+    for (int i = 0; i < n; ++i) {
+        char one[24];
+        std::snprintf(one, sizeof(one), "%s%d:%016llX", i ? " " : "", i, static_cast<unsigned long long>(ids[i]));
+        list += one;
+    }
+    Config config;
+    {
+        std::lock_guard lock(g_mutex);
+        config = g_config;
+    }
+    const uint64_t ash = SkinCosmeticOf(config, kAshSkin);
+    Log("armour probe: NEEDED for the Ash Samurai (WarriorDamage01, the menu's and the Legendary drop): "
+        "ChestSamurai's look %s, %d tiers, %d cosmetics [%s]. The story's Samurai Clan dyes are 7 (5 + Iki's 2): "
+        "ids past those are the Legends candidates; try each with gear.txt cosmetic:WarriorDamage01=<id> (and "
+        "WarriorDamage02 Blood, 03 Ink) and look in the headset. Now: %s",
+        found ? "found" : "NOT found (not loaded)", tiers, n, list.empty() ? "none" : list.c_str(),
+        ash == kDefaultCosmetic ? "not set" : "set");
+    std::lock_guard lock(g_mutex);
+    for (int gs = 0; gs < kGameSlots; ++gs) {
+        const Wear& w = g_wear[gs];
+        if (w.id && w.state != LookState::Ready) {
+            Log("armour probe: worn piece #%u (slot %d, kind %d %s): %s", w.id, gs, w.look.kind,
+                KindName(w.look.kind).c_str(), LookStateName(w.state));
+        }
+    }
 }
 
 // --- The hands ---------------------------------------------------------------------------
@@ -552,7 +837,7 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
     h = Held{};
     float ground[3] = {handWorld[0], handWorld[1], f.world[14]};  // on the ground below the hand
     Spot spot = Spot::Count;
-    const Release r = Decide(item.kind, hand, f.places, &spot);
+    const Release r = Decide(item, hand, f.places, &spot);
     if (r == Release::Equip) {
         const int craft = CraftOf(item.kind);
         const int most = craft == kCraftKunai ? g_gameMost[0].load() : craft == kCraftSmoke ? g_gameMost[1].load() : -1;
@@ -564,11 +849,16 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
         }
         Item old;
         Equip(g_inv, item, &old);
+        // Armour into a slot of the game's own: Jin's own piece there drops, to wear again.
+        if (item.kind == Kind::Armour && !old.Valid() && OwnInSlot(f.jin, GameSlotOf(item.gearKind), &old)) {
+            old.id = g_inv.NewId();
+        }
         g_dirty = true;
         UpdateCapacities();
+        if (item.kind == Kind::Armour) RefreshWear();
         Pulse(side, 0.5f);
         Log("gear: EQUIPPED %s at %s (slot %s)%s%s", Describe(item).c_str(), SpotName(spot),
-            SlotName(SlotOf(item.kind)), old.Valid() ? "; the old one drops: " : "",
+            SlotName(SlotOfItem(item)), old.Valid() ? "; the old one drops: " : "",
             old.Valid() ? Describe(old).c_str() : "");
         if (old.Valid()) {
             float feet[3];
@@ -585,6 +875,10 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
         } else if (item.kind == Kind::Katana) {
             Log("gear: the katana's perk is on: %s on the hits-to-kill floor (the blade stays Jin's)",
                 StatName(item.stat));
+        } else if (item.kind == Kind::Armour) {
+            const Wear& w = g_wear[GameSlotOf(item.gearKind)];
+            Log("gear: the armour's look: %s (display only: the game's save is never written)",
+                LookStateName(w.state));
         }
         return;
     }
@@ -609,6 +903,13 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
 void Install(uintptr_t base) {
     g_base = base;
     g_rng = Rng(static_cast<uint32_t>(GetTickCount64() ^ (base >> 12)));
+    const bool display = CodeMatches(base + kDisplayGear, kDisplayGearCode, sizeof(kDisplayGearCode)) &&
+                         CodeMatches(base + kDisplaySetter, kDisplaySetterCode, sizeof(kDisplaySetterCode)) &&
+                         CodeMatches(base + 0x8DDA20, kDisplayCountCode, sizeof(kDisplayCountCode)) &&
+                         CodeMatches(base + 0x8DDA41, kDisplayBucketsCode, sizeof(kDisplayBucketsCode));
+    g_displayReady.store(display);
+    Log("gear: armour's display-only look (SetDisplayedGearInSlot +0x590520): %s",
+        display ? "ready" : "NOT ready (its code differs): worn armour is kept, its look pending");
 }
 
 bool On() { return g_on.load(std::memory_order_relaxed); }
@@ -628,6 +929,16 @@ void ReadSwitch(const std::wstring& dir) {
         g_probe.store(c.on && c.probe, std::memory_order_relaxed);
         g_armourProbe.store(c.armourProbe, std::memory_order_relaxed);
         if (c.armourProbe) Log("gear: armour_probe on: Jin's worn gear and the game's armour catalogue, read only");
+        for (const SkinCosmetic& sc : c.skins) {
+            Log("gear: the Legends skin %s's cosmetic is %016llX (gear.txt)", sc.skin.c_str(),
+                static_cast<unsigned long long>(sc.cosmetic));
+        }
+        {
+            std::lock_guard lock(g_mutex);
+            g_config = c;
+            for (Wear& w : g_wear) w.said = false;
+            RefreshWear();
+        }
         lastText = text;
         lastPresent = present;
     }
@@ -664,10 +975,16 @@ void ReadSwitch(const std::wstring& dir) {
                 static_cast<int>(inv.satchel.size()), kSatchelSize,
                 skipped ? " (some entries made no sense and were left out)" : "");
         }
+        for (int s = static_cast<int>(Slot::Head); s <= static_cast<int>(Slot::Chest); ++s) {
+            if (inv.equipped[s].Valid()) {
+                Log("gear: worn %s: %s", SlotName(static_cast<Slot>(s)), Describe(inv.equipped[s]).c_str());
+            }
+        }
         std::lock_guard lock(g_mutex);
         g_inv = std::move(inv);
         g_loaded = true;
         UpdateCapacities();
+        RefreshWear();
         return;
     }
     std::string json;
@@ -698,6 +1015,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
         if (!g_loaded) return 0;
     }
     if (g_probe.load(std::memory_order_relaxed)) Probe(f.jin, now);
+    if (!f.dead) ApplyWear(f.jin, now);  // the worn armour's look, display only
     // Jin's most of each pouch's gadget (0: not his yet).
     if (f.jin) {
         int32_t kunai = -1, smoke = -1;
@@ -748,7 +1066,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
                     std::memcpy(h.at, handWorld, sizeof(h.at));
                 }
                 Spot spot = Spot::Count;
-                if (Decide(h.item.kind, f.grips[side], f.places, &spot) != Release::Drop) {
+                if (Decide(h.item, f.grips[side], f.places, &spot) != Release::Drop) {
                     xr::TouchBuzz(side, 0.2f);  // at a place that takes it
                 }
                 continue;

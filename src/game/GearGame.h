@@ -29,6 +29,14 @@
 //            pressed there with an empty hand takes the last one out
 //   effects  the katana's perk times the hits-to-kill floor (RealHit StrikeFloor); a pouch's clip
 //            perk on Jin's count (equip fills it; the setter keeps it, ClampCount)
+//   armour   a piece (docs/ARMOUR.md 4) is worn by letting go of it at the middle of the chest
+//            (or the gadget place on the right chest), a helmet or a mask at the head. Its look
+//            goes on DISPLAY ONLY (the game's SetDisplayedGearInSlot +0x590520; never the
+//            cosmetic or tier setters, so the game's inventory and save are not written) and is
+//            put back after the game's own refreshes. The first piece in a slot gives back Jin's
+//            own (a pickup at his feet, to wear again). A look the game cannot show yet (a Legends
+//            skin whose cosmetic id gear.txt does not have, a look not loaded) stays worn in the
+//            mod's inventory and is logged "look pending probe"
 // Every drop, pickup, equip, stash, refusal and save is logged ("gear: ...").
 namespace tsv::gear {
 
