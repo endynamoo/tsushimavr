@@ -261,6 +261,9 @@ int ReinforceRoster(uintptr_t roster, int n, int firstEntry, const char** why);
 // Made through the spawn system (caller legends, faction Oni): members that have no person after
 // its kAppearMs are defeated in their roster by the game's code and left in its list.
 uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why);
+// The same, for the Spirit Dog (SpiritDog.h): caller Spirit, Faction::Ally (turned when it
+// appears; its notes are the Spirit caller's).
+uintptr_t MakeAllyOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why);
 // The members MakeOfKind made that appeared since the last call (their person is written to
 // `appeared`, at most `most`, each once; the spawn system's notes). Returns how many; `alive`
 // (optional) how many of them are up.

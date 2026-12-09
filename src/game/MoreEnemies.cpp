@@ -1221,7 +1221,7 @@ uintptr_t MakeClone(uintptr_t roster, uintptr_t member, const char** why) {
     }
     spawnsys::Request r;
     r.caller = spawnsys::Caller::Clones;
-    r.faction = spawnsys::Faction::Mongol;  // a copy of a Mongol, turned to Jin's side later
+    r.faction = spawnsys::Faction::Ally;  // Jin's side (turned when it appears): no census, no feed
     r.roster = roster;
     r.entry = EntryOf(roster, member);
     return spawnsys::Spawn(r, reason);
@@ -1239,7 +1239,24 @@ const char* ReleaseClone(uintptr_t roster, uintptr_t member) {
     return spawnsys::Release(member, "clones");
 }
 
+namespace {
+uintptr_t MakeOfKindAs(uint64_t kind, const float jinAt[3], float nearCm, const char** why,
+                       spawnsys::Caller caller, spawnsys::Faction faction);
+}  // namespace
+
 uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why) {
+    return MakeOfKindAs(kind, jinAt, nearCm, why, spawnsys::Caller::Legends,
+                        spawnsys::Faction::Oni);
+}
+
+uintptr_t MakeAllyOfKind(uint64_t kind, const float jinAt[3], float nearCm, const char** why) {
+    return MakeOfKindAs(kind, jinAt, nearCm, why, spawnsys::Caller::Spirit,
+                        spawnsys::Faction::Ally);
+}
+
+namespace {
+uintptr_t MakeOfKindAs(uint64_t kind, const float jinAt[3], float nearCm, const char** why,
+                       spawnsys::Caller caller, spawnsys::Faction faction) {
     const char* dummy = nullptr;
     const char*& reason = why ? *why : dummy;
     reason = "";
@@ -1273,8 +1290,8 @@ uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const ch
                 continue;
             }
             spawnsys::Request q;
-            q.caller = spawnsys::Caller::Legends;
-            q.faction = spawnsys::Faction::Oni;
+            q.caller = caller;
+            q.faction = faction;
             q.roster = roster;
             q.entry = EntryOf(roster, member);
             q.kind = kind;  // a copy of the fighter's entry with the Oni kind
@@ -1285,6 +1302,7 @@ uintptr_t MakeOfKind(uint64_t kind, const float jinAt[3], float nearCm, const ch
     reason = "no roster with an enemy near Jin";
     return 0;
 }
+}  // namespace
 
 int CheckKindMade(uintptr_t* appeared, int most, int* alive) {
     spawnsys::Note notes[spawnsys::Inbox::kSize];

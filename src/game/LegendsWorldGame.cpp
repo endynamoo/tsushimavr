@@ -238,6 +238,7 @@ void NoteImage(bool gameplay, bool menu) {
         const int n = debugtools::AllFoesNear(foes, kMostOni, census, nullptr);
         for (int i = 0; i < n && oniCount < kMostOni; ++i) {
             if (!spawnsys::OniArchetype(foes[i].archetype)) continue;
+            if (spawnsys::IsAllyPerson(foes[i].who)) continue;  // a clone of an Oni: Jin's side
             oni[oniCount][0] = jinFlat[0] + foes[i].dx / 100.0f;
             oni[oniCount][1] = jinFlat[1] + foes[i].dy / 100.0f;
             oniKind[oniCount] = foes[i].archetype;

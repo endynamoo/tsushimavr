@@ -52,6 +52,8 @@
 //   step <deg>                       15, 30, 45 (the default) or 90: the angles' steps
 //   noautocast                       only cast on the triggers' release
 //   probe                            log both hands' angles while in the stance (P1)
+//   menutap <s>                      the clap let go within <s> s (0.2..3) with no sign made
+//                                    opens the VR menu (the clap's old meaning; off without it)
 //   off                              the same as no file
 // With no valid spell line the built-in table is used: ghost_host = R+90.
 //
@@ -65,6 +67,10 @@
 // each axis binned on its own; a hand is clear only when all three are within `tolerance` of a
 // step, and `purity` is not used.
 //
+// A stance that ends with no sign made says so (Output::noSign) with the biggest turn each hand
+// reached about each axis (Output::peak), so the log shows how far from a sign the hands were
+// (2026-12-09, docs/JUTSU.md: in the owner's eight stances of 2026-12-08 no hand passed 35 deg).
+//
 // Pure: tested in tests/hand_signs_selftest.cpp; xr/HeadTracking.cpp runs it on the XR thread.
 namespace tsv::handsigns {
 
@@ -77,6 +83,62 @@ inline constexpr float kDegrees = 57.2957795f;
 
 // The built-in table, when hand_signs.txt names no spell.
 inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
+
+// The beta's table (2026-12-09, docs/JUTSU.md 2.3), shipped as hand_signs.txt
+// (core/ShippedDefaults.h has the same text): x-axis signs only (the simple recognizer, so a
+// sloppy tip still counts), steps of 90 with the widest tolerance, a 0.2 s hold, the quick clap
+// opens the VR menu, and the spells: Ghost Host the right hand tipped forward, Chi-Homura
+// the left forward, Kemuri the right back, the guide the left back, Hachiman's Fury both
+// hands back, then both forward (two signs), and the Spirit Dog the left back with the right
+// forward.
+inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\n";
+// The five-spell table shipped by this branch before the Spirit Dog: read as kBetaTable too.
+inline constexpr const char* kBetaFive =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\n";
+// The beta's first table (2026-12-09, four spells), shipped by this branch before the
+// ultimate: read as kBetaTable too.
+inline constexpr const char* kBetaFour =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n";
+// The table shipped before it (2026-12-09 morning: any 90-degree turn of the right hand about any
+// axis casts Ghost Host). A hand_signs.txt with exactly this text was written by the mod, not the
+// player, so it is read as kBetaTable (Migrated).
+inline constexpr const char* kShippedBefore =
+    "probe\nstep 90\ntolerance 22\nspell gh_x as ghost_host R+90\nspell gh_xn as ghost_host R-90\n"
+    "spell gh_y as ghost_host Ry+90\nspell gh_yn as ghost_host Ry-90\nspell gh_z as ghost_host Rz+90\n"
+    "spell gh_zn as ghost_host Rz-90\n";
+
+// The text's lines with no \r, no spaces at either end and no empty lines.
+inline std::string Lines(const std::string& text) {
+    std::string out, line;
+    auto flush = [&]() {
+        size_t a = 0, b = line.size();
+        while (a < b && (line[a] == ' ' || line[a] == '\t' || line[a] == '\r')) ++a;
+        while (b > a && (line[b - 1] == ' ' || line[b - 1] == '\t' || line[b - 1] == '\r')) --b;
+        if (b > a) out += line.substr(a, b - a) + "\n";
+        line.clear();
+    };
+    for (char c : text) {
+        if (c == '\n') flush();
+        else line += c;
+    }
+    flush();
+    return out;
+}
+
+// hand_signs.txt's text as it is read: a table the mod shipped before is read as the beta's.
+inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
+    const std::string lines = Lines(text);
+    const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
+                     lines == Lines(kBetaFive);
+    if (migrated) *migrated = old;
+    return old ? std::string(kBetaTable) : text;
+}
 
 // --- A sign -------------------------------------------------------------------------------
 
@@ -210,6 +272,7 @@ struct Config {
     float idle = 8.0f;        // s in the stance with no sign
     bool autocast = true;
     bool probe = false;
+    float menuTap = 0.0f;     // s: a clap let go this soon with no sign opens the menu (0 off)
     float step = kStep;       // degrees between bins (15, 30, 45, 90)
     bool axes = false;        // some spell names y or z: the rotation-vector recognizer
     int badLines = 0;         // lines not understood (the log says the first)
@@ -299,6 +362,7 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     if (key == "timeout") return Number(w[1], 0.5f, 10.0f, &config->timeout);
     if (key == "purity") return Number(w[1], 5.0f, 90.0f, &config->purity);
     if (key == "idle") return Number(w[1], 1.0f, 60.0f, &config->idle);
+    if (key == "menutap") return Number(w[1], 0.2f, 3.0f, &config->menuTap);
     if (key == "step") {
         float step = 0.0f;
         if (!Number(w[1], 15.0f, 90.0f, &step) || !StepOk(step)) return false;
@@ -552,6 +616,12 @@ struct Output {
     HandState hand[2];
     float relative = 0.0f;    // right angle minus left
     int chain = 0;            // signs in the chain now
+    // The stance ended now (a cancel, never a cast) with no sign accepted in it.
+    bool noSign = false;
+    float peak[2][3] = {};    // then: each hand's biggest turn about x, y, z (degrees; without
+                              // axes, y is the swing off x and z is 0)
+    float stanceS = 0.0f;     // then: how long the stance lasted
+    bool menuTap = false;     // then: `menutap`: a grip let go soon enough: open the VR menu
 };
 
 // The hands' shape as the clap's, but without the buttons: together, side by side, at the
@@ -585,7 +655,15 @@ public:
         const bool busy = AnyBusy(in.busy);
 
         if (state_ == State::Stance) {
+            stanceS_ += dt;
             Stance(in, dt, allowed, busy, &out);
+            if (state_ != State::Stance && out.cast < 0 && !signMade_) {
+                out.noSign = true;
+                std::memcpy(out.peak, peak_, sizeof(peak_));
+                out.stanceS = stanceS_;
+                out.menuTap = config_.menuTap > 0.0f && out.cancelled == Cancel::Grip &&
+                              stanceS_ <= config_.menuTap;
+            }
         } else if (state_ == State::After) {
             if (!any) {
                 state_ = State::Idle;
@@ -638,6 +716,9 @@ private:
             hand_[side].clear = true;
         }
         chain_.clear();
+        stanceS_ = 0.0f;
+        signMade_ = false;
+        std::memset(peak_, 0, sizeof(peak_));
         stable_ = Sign();
         stableFor_ = 0.0f;
         armed_ = false;  // neutral is never accepted anyway
@@ -707,6 +788,7 @@ private:
                 h.angle = v[0];
                 h.angleY = v[1];
                 h.angleZ = v[2];
+                for (int i = 0; i < 3; ++i) Peak(side, i, v[i]);
                 h.swing = std::sqrt(v[1] * v[1] + v[2] * v[2]);
                 h.clear = OnStep(v[0], tol, step) && OnStep(v[1], tol, step) &&
                           OnStep(v[2], tol, step);
@@ -725,6 +807,8 @@ private:
             }
             h.angle = angle;
             h.swing = swing;
+            Peak(side, 0, angle);
+            Peak(side, 1, swing);
             h.clear = swing <= config_.purity;
             if (h.clear) h.bin = Quantize(angle, h.bin, config_.tolerance, config_.step);
             clear = clear && h.clear;
@@ -783,7 +867,13 @@ private:
         else if (released) triggersWere_ = false;
     }
 
+    void Peak(int side, int axis, float degrees) {
+        const float a = std::fabs(degrees);
+        if (std::isfinite(a) && a > peak_[side][axis]) peak_[side][axis] = a;
+    }
+
     void Accept(const Sign& sign, Output* out) {
+        signMade_ = true;
         armed_ = false;
         sinceSign_ = 0.0f;
         sinceAccept_ = 0.0f;
@@ -853,6 +943,9 @@ private:
     float apartFor_ = 0.0f;
     bool triggersWere_ = false;
     float muteLeft_ = 0.0f;
+    float stanceS_ = 0.0f;
+    bool signMade_ = false;
+    float peak_[2][3] = {};
 };
 
 }  // namespace tsv::handsigns

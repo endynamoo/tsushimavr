@@ -18,6 +18,7 @@
 #include "game/EnemyWeaponProbeGame.h"
 #include "game/ForeignWeaponGame.h"
 #include "game/GearLook.h"
+#include "game/SpawnSystem.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::gear {
@@ -331,7 +332,8 @@ void PollDeaths(const float jin[3], uint64_t now) {  // g_mutex NOT held (the wo
         f.at[1] = jin[1] + list[i].dy;
         f.at[2] = jin[2] + list[i].dz;
         f.seen = now;
-        if (f.who) living.push_back(f);
+        // Ghost Host's clones (spawnsys Faction::Ally) are Jin's side: no drops from them.
+        if (f.who && !spawnsys::IsAllyPerson(f.who)) living.push_back(f);
     }
     std::vector<Foe> died;
     {

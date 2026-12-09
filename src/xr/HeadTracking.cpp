@@ -84,6 +84,7 @@
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
 #include "game/HandSigns.h"
+#include "game/JutsuGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
 #include "render/GadgetMesh.h"
@@ -3926,18 +3927,50 @@ void PlaySignTicks(uint64_t now) {
     }
 }
 
-// A spell's effect, by its id (a small registry: a new spell is one more line here).
-void CastSpell(const std::string& id) {
+// A refused spell (docs/JUTSU.md 2.1): three short weak pulses on both hands, 90 ms apart.
+void RefuseBuzz(uint64_t now) {
+    for (int side = 0; side < 2; ++side) {
+        PulseHand(side, 0.2f, 15000000, haptics::Category::Interaction);
+        QueueSignTick(now + 90, side, 0.2f, 15000000);
+        QueueSignTick(now + 180, side, 0.2f, 15000000);
+    }
+}
+
+// A spell's effect, by its id: the jutsu rules (game/Jutsu.h: cost, cooldown, refusals) decide
+// and start it (JutsuGame.cpp); the guide is the VR menu's, opened here.
+void CastSpell(const std::string& id, uint64_t now) {
+    if (!jutsu::Ask(id)) {
+        RefuseBuzz(now);
+        return;
+    }
     if (id == "guide") {
         g_guideAsk = true;  // UpdateVrMenu opens it next frame
-        return;
     }
-    if (id == "ghost_host") {
-        realhit::CastGhostHost();  // the camera update starts it (GhostHost.h, ghost_host.txt)
-        return;
-    }
-    Log("hand signs: %s is no spell the mod knows: nothing happens", id.c_str());
 }
+
+// jutsu.txt (game/Jutsu.h): the spells' costs and cooldowns, read again when it changes.
+void ReadJutsu() {
+    static uint64_t last = 0;
+    static bool first = true;
+    static std::string seen;
+    const uint64_t now = GetTickCount64();
+    if (!first && now - last < 1000) {
+        return;
+    }
+    last = now;
+    bool exists = false;
+    const std::string text = ReadSmallFile(g_exeDir + L"jutsu.txt", &exists);
+    const std::string key = (exists ? "1" : "0") + text;
+    if (!first && key == seen) {
+        return;
+    }
+    first = false;
+    seen = key;
+    jutsu::SetSettings(exists, text);
+}
+
+// The stance's feel (game/Jutsu.h Feel): a hum while it is held, a tick half way to a sign.
+jutsu::Feel g_signFeel;
 
 void ReadHandSigns() {
     static uint64_t last = 0;
@@ -3956,7 +3989,13 @@ void ReadHandSigns() {
     }
     first = false;
     seen = key;
-    const handsigns::Config config = handsigns::Parse(exists, text);
+    bool migrated = false;
+    const handsigns::Config config = handsigns::Parse(exists, handsigns::Migrated(text, &migrated));
+    if (migrated) {
+        Log("hand signs: hand_signs.txt is the table shipped before the beta (any right-hand turn "
+            "casts Ghost Host): read as the beta's (R+90 Ghost Host, L+90 Chi-Homura, R-90 Kemuri, "
+            "L-90 the guide; hold 0.2, menutap 1)");
+    }
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
     if (!config.on) {
@@ -3982,6 +4021,10 @@ void ReadHandSigns() {
         config.probe ? ", PROBE: angles logged in the stance" : "",
         config.axes ? ", AXES: each hand's x, y and z angles (some spell names y or z)" : "",
         config.builtIn ? "the built-in" : "the file's", spells.c_str());
+    if (config.menuTap > 0.0f) {
+        Log("hand signs: menutap %.1f: the clap let go within it with no sign opens the VR menu",
+            config.menuTap);
+    }
     if (config.badLines > 0) {
         Log("hand signs: %d line(s) of hand_signs.txt not understood, the first: \"%s\"",
             config.badLines, config.firstBad.c_str());
@@ -4013,6 +4056,7 @@ handsigns::Busy HandSignsBusy(bool any) {
 // Once an input frame, after the VR menu, with the player's own grips and triggers.
 handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadHandSigns();
+    ReadJutsu();
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -4072,9 +4116,35 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         PulseHand(0, 0.5f, 40000000, haptics::Category::Interaction);
         PulseHand(1, 0.5f, 40000000, haptics::Category::Interaction);
         Log("hand signs: SEAL STANCE (baselines taken; left q=(%.3f,%.3f,%.3f,%.3f), right "
-            "q=(%.3f,%.3f,%.3f,%.3f))",
+            "q=(%.3f,%.3f,%.3f,%.3f)); now tip a hand %.0f deg (fingers forward or back) and hold "
+            "%.2f s: a hum while held, a tick half way",
             in.turn[0][0], in.turn[0][1], in.turn[0][2], in.turn[0][3], in.turn[1][0],
-            in.turn[1][1], in.turn[1][2], in.turn[1][3]);
+            in.turn[1][1], in.turn[1][2], in.turn[1][3], config.step, config.hold);
+    }
+    // The feel (docs/JUTSU.md 2.1): a soft hum on both hands every 0.5 s in the stance, and a
+    // faint tick on a hand as it passes half a step (half way to a sign).
+    {
+        jutsu::FeelIn feel;
+        feel.stance = out.stance;
+        feel.dt = dt;
+        feel.step = config.step;
+        for (int side = 0; side < 2; ++side) {
+            const handsigns::HandState& h = out.hand[side];
+            float t = std::fabs(h.angle);
+            if (config.axes) t = std::fmax(t, std::fmax(std::fabs(h.angleY), std::fabs(h.angleZ)));
+            feel.turn[side] = t;
+        }
+        const jutsu::FeelOut felt = g_signFeel.Update(feel);
+        if (felt.hum) {
+            PulseHand(0, 0.12f, 15000000, haptics::Category::Interaction);
+            PulseHand(1, 0.12f, 15000000, haptics::Category::Interaction);
+        }
+        for (int side = 0; side < 2; ++side) {
+            if (!felt.half[side]) continue;
+            PulseHand(side, 0.18f, 8000000, haptics::Category::Interaction);
+            Log("hand signs: the %s hand is half way to a sign (%.0f of %.0f deg)",
+                side == 0 ? "left" : "right", feel.turn[side], config.step);
+        }
     }
     if (out.fizzled != handsigns::Fizzle::None) {
         PulseHand(0, 0.15f, 10000000, haptics::Category::Interaction);
@@ -4108,11 +4178,26 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "");
-        CastSpell(spell.effect);
+        CastSpell(spell.effect, now);
     }
     if (out.cancelled != handsigns::Cancel::None) {
         Log("hand signs: the stance ends: %s%s%s", handsigns::CancelName(out.cancelled),
             out.cancelled == handsigns::Cancel::Busy ? ", " : "", out.busyWhy);
+    }
+    if (out.noSign) {
+        // How far from a sign the hands were (docs/JUTSU.md): a sign needs a turn within the
+        // tolerance of a step.
+        Log("hand signs: no sign was made in %.1f s; the biggest turns: left x %.0f y %.0f z %.0f, "
+            "right x %.0f y %.0f z %.0f deg%s (a sign: a hand turned %.0f deg, +-%.0f, and held "
+            "%.2f s)",
+            out.stanceS, out.peak[0][0], out.peak[0][1], out.peak[0][2], out.peak[1][0],
+            out.peak[1][1], out.peak[1][2], config.axes ? "" : " (y: off the x axis)", config.step,
+            config.tolerance, config.hold);
+    }
+    if (out.menuTap) {
+        g_guideAsk = true;  // UpdateVrMenu opens it next frame
+        Log("hand signs: the clap let go after %.1f s with no sign (menutap %.1f): the VR menu "
+            "opens", out.stanceS, config.menuTap);
     }
 
     // P1: both hands' angles 10 times a second in the stance, the raw turns once a second.

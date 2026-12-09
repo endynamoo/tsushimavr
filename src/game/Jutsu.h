@@ -1,0 +1,354 @@
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+// Jutsu: the hand-sign spells' shared rules (docs/JUTSU.md 2.4, 2026-12-09). The signs are
+// HandSigns.h's; this says whether a spell cast by them may go now, what it costs, how long
+// until it may be cast again, and why it was refused. It also says when the seal stance's
+// feedback buzzes (the hum while held, the tick half way to a sign).
+//
+// The spells (their effect ids in hand_signs.txt's `as`):
+//   ghost_host  Ghost Host's clones (GhostHost.h). Needs 1 Resolve; ghost_host.txt's own cost
+//               is spent by the spell itself. Cooldown 30 s.
+//   chi_homura  Chi-Homura's fire blade from a sign (ChiHomura.h), no pose. Its own cost and
+//               gate (chi_homura.txt). Cooldown 30 s.
+//   kemuri      The game's smoke bomb set off at Jin's feet (SmokeAtPoint.h, the Kage-Kubi way).
+//               One of Jin's smoke bombs, or 1 Resolve when he has none. Cooldown 15 s.
+//   guide       The VR menu. Free, no cooldown.
+//   hachiman    Hachiman's Fury (Hachiman.h): a chain of Mushin's dash-cuts through up to 3
+//               enemies, or the game's own flurry by its key. 3 Resolve, spent when the chain
+//               begins (refunded with no enemy in reach). Cooldown 60 s.
+//   spirit_dog  The Spirit Dog (SpiritDog.h): one dog made on Jin's side for 20 s. 2 Resolve,
+//               spent when it is made. Cooldown 45 s.
+//
+// jutsu.txt (the game folder; the defaults above without it):
+//   cost <spell> <Resolve>       0 to 10
+//   cooldown <spell> <s>         0 to 600
+//   key hachiman <hex>           the game's flurry's ability key, asked first when Jin's katana
+//                                has it (Hachiman.h; not known yet: 0, the dash-cut chain)
+//   off                          no costs and no cooldowns here (each effect's own still apply)
+// infinite_resolve.txt makes every Resolve cost free.
+//
+// Pure: tests/jutsu_selftest.cpp; JutsuGame.cpp asks it.
+namespace tsv::jutsu {
+
+enum class Spell : uint8_t { GhostHost, ChiHomura, Kemuri, Guide, Hachiman, SpiritDog, Count };
+inline constexpr int kSpells = static_cast<int>(Spell::Count);
+
+inline const char* SpellId(Spell s) {
+    switch (s) {
+        case Spell::GhostHost: return "ghost_host";
+        case Spell::ChiHomura: return "chi_homura";
+        case Spell::Kemuri: return "kemuri";
+        case Spell::Guide: return "guide";
+        case Spell::Hachiman: return "hachiman";
+        case Spell::SpiritDog: return "spirit_dog";
+        default: return "?";
+    }
+}
+
+inline const char* SpellName(Spell s) {
+    switch (s) {
+        case Spell::GhostHost: return "Ghost Host";
+        case Spell::ChiHomura: return "Chi-Homura";
+        case Spell::Kemuri: return "Kemuri";
+        case Spell::Guide: return "Guide";
+        case Spell::Hachiman: return "Hachiman's Fury";
+        case Spell::SpiritDog: return "Spirit Dog";
+        default: return "?";
+    }
+}
+
+// The spell of an effect id; false for one the mod does not know.
+inline bool SpellOfId(const std::string& id, Spell* out) {
+    for (int i = 0; i < kSpells; ++i) {
+        if (id == SpellId(static_cast<Spell>(i))) {
+            if (out) *out = static_cast<Spell>(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+// --- The rules ------------------------------------------------------------------------------
+
+struct Rule {
+    float cost = 0.0f;        // Resolve needed (refused under it when Resolve is known)
+    float cooldownS = 0.0f;   // after a cast, before the next
+    bool smokeFirst = false;  // one of Jin's smoke bombs pays instead, when he has one
+    bool selfPays = false;    // the effect spends its own Resolve (only checked here)
+};
+
+inline Rule DefaultRule(Spell s) {
+    switch (s) {
+        case Spell::GhostHost: return Rule{1.0f, 30.0f, false, true};
+        case Spell::ChiHomura: return Rule{0.0f, 30.0f, false, true};
+        case Spell::Kemuri: return Rule{1.0f, 15.0f, true, false};
+        case Spell::Hachiman: return Rule{3.0f, 60.0f, false, false};
+        case Spell::SpiritDog: return Rule{2.0f, 45.0f, false, false};
+        default: return Rule{};
+    }
+}
+
+inline constexpr float kMostCost = 10.0f;
+inline constexpr float kMostCooldownS = 600.0f;
+
+struct Config {
+    bool on = true;  // "off": no costs, no cooldowns
+    Rule rules[kSpells];
+    uint64_t flurryKey = 0;  // "key hachiman <hex>": the game's flurry's ability key (0: none)
+    int badLines = 0;
+    std::string firstBad;
+    Config() {
+        for (int i = 0; i < kSpells; ++i) rules[i] = DefaultRule(static_cast<Spell>(i));
+    }
+    const Rule& rule(Spell s) const { return rules[static_cast<int>(s)]; }
+};
+
+inline std::vector<std::string> Words(const std::string& line) {
+    std::vector<std::string> w;
+    size_t i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r')) ++i;
+        const size_t start = i;
+        while (i < line.size() && line[i] != ' ' && line[i] != '\t' && line[i] != '\r') ++i;
+        if (i > start) w.push_back(line.substr(start, i - start));
+    }
+    return w;
+}
+
+inline bool Number(const std::string& word, float lo, float hi, float* out) {
+    char* end = nullptr;
+    const float v = std::strtof(word.c_str(), &end);
+    if (end == word.c_str() || *end != '\0' || !(v >= lo) || !(v <= hi)) return false;
+    *out = v;
+    return true;
+}
+
+// A 64-bit ability key in hex (with or without 0x), not 0.
+inline bool Hex(const std::string& word, uint64_t* out) {
+    size_t i = word.size() > 2 && word[0] == '0' && (word[1] == 'x' || word[1] == 'X') ? 2 : 0;
+    if (word.size() - i == 0 || word.size() - i > 16) return false;
+    uint64_t v = 0;
+    for (; i < word.size(); ++i) {
+        const char ch = word[i];
+        int d = -1;
+        if (ch >= '0' && ch <= '9') d = ch - '0';
+        if (ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F') d = ch - 'A' + 10;
+        if (d < 0) return false;
+        v = (v << 4) | static_cast<uint64_t>(d);
+    }
+    if (v == 0) return false;
+    *out = v;
+    return true;
+}
+
+// jutsu.txt's text (an empty text: the defaults).
+inline Config Parse(const std::string& text) {
+    Config c;
+    size_t at = 0;
+    while (at <= text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        const std::vector<std::string> w = Words(line);
+        if (w.empty()) continue;
+        bool ok = false;
+        Spell s = Spell::Count;
+        if (w.size() == 1 && w[0] == "off") {
+            c.on = false;
+            ok = true;
+        } else if (w.size() == 3 && SpellOfId(w[1], &s)) {
+            Rule& r = c.rules[static_cast<int>(s)];
+            if (w[0] == "cost") ok = Number(w[2], 0.0f, kMostCost, &r.cost);
+            if (w[0] == "cooldown") ok = Number(w[2], 0.0f, kMostCooldownS, &r.cooldownS);
+            if (w[0] == "key" && s == Spell::Hachiman) ok = Hex(w[2], &c.flurryKey);
+        }
+        if (!ok && c.badLines++ == 0) c.firstBad = line;
+    }
+    return c;
+}
+
+// --- A cast's decision ----------------------------------------------------------------------
+
+struct Situation {
+    uint64_t now = 0;           // ms
+    bool resolveKnown = false;  // Jin's Resolve was read
+    float resolve = 0.0f;
+    bool free = false;          // infinite_resolve.txt
+    int smokeBombs = -1;        // Jin's smoke bombs, -1 not known
+};
+
+enum class Refusal : uint8_t { None, Cooldown, Resolve, EffectOff, Failed, Count };
+
+inline const char* RefusalName(Refusal r) {
+    switch (r) {
+        case Refusal::None: return "cast";
+        case Refusal::Cooldown: return "still cooling down";
+        case Refusal::Resolve: return "not enough Resolve";
+        case Refusal::EffectOff: return "the spell's own switch is off";
+        case Refusal::Failed: return "the game did not take it";
+        default: return "?";
+    }
+}
+
+// What the cast costs.
+enum class Pay : uint8_t {
+    Nothing,    // no cost (or the rules are off)
+    Free,       // infinite_resolve.txt
+    NotKnown,   // Resolve not read: free, as the other Resolve spells do
+    Effect,     // the effect spends its own Resolve
+    SmokeBomb,  // one of Jin's smoke bombs
+    Resolve,    // `resolve` Resolve, spent here
+};
+
+inline const char* PayName(Pay p) {
+    switch (p) {
+        case Pay::Nothing: return "free";
+        case Pay::Free: return "free (infinite_resolve.txt)";
+        case Pay::NotKnown: return "free (Jin's Resolve not known)";
+        case Pay::Effect: return "the spell's own Resolve";
+        case Pay::SmokeBomb: return "one smoke bomb";
+        case Pay::Resolve: return "Resolve";
+        default: return "?";
+    }
+}
+
+struct Decision {
+    Refusal refusal = Refusal::None;
+    Pay pay = Pay::Nothing;
+    float resolve = 0.0f;  // Pay::Resolve: how much
+    float leftS = 0.0f;    // Refusal::Cooldown: how long still
+    float need = 0.0f;     // Refusal::Resolve: the cost
+};
+
+// The spells' cooldowns.
+class Book {
+public:
+    Decision Decide(Spell s, const Config& c, const Situation& in) const {
+        Decision d;
+        if (s == Spell::Count || !c.on) return d;
+        const Rule& r = c.rule(s);
+        const float left = LeftS(s, in.now);
+        if (left > 0.0f) {
+            d.refusal = Refusal::Cooldown;
+            d.leftS = left;
+            return d;
+        }
+        if (r.smokeFirst && in.smokeBombs >= 1) {
+            d.pay = Pay::SmokeBomb;
+            return d;
+        }
+        if (!(r.cost > 0.0f)) return d;
+        if (in.free) {
+            d.pay = Pay::Free;
+            return d;
+        }
+        if (!in.resolveKnown) {
+            d.pay = Pay::NotKnown;
+            return d;
+        }
+        if (in.resolve + 0.001f < r.cost) {
+            d.refusal = Refusal::Resolve;
+            d.need = r.cost;
+            return d;
+        }
+        if (r.selfPays) {
+            d.pay = Pay::Effect;
+        } else {
+            d.pay = Pay::Resolve;
+            d.resolve = r.cost;
+        }
+        return d;
+    }
+
+    // A cast went: its cooldown starts.
+    void Commit(Spell s, const Config& c, uint64_t now) {
+        if (s == Spell::Count) return;
+        const float cd = c.on ? c.rule(s).cooldownS : 0.0f;
+        readyAt_[static_cast<int>(s)] = cd > 0.0f ? now + static_cast<uint64_t>(cd * 1000.0f + 0.5f) : 0;
+    }
+    // The effect could not go after all: no cooldown.
+    void Refund(Spell s) {
+        if (s != Spell::Count) readyAt_[static_cast<int>(s)] = 0;
+    }
+    float LeftS(Spell s, uint64_t now) const {
+        if (s == Spell::Count) return 0.0f;
+        const uint64_t at = readyAt_[static_cast<int>(s)];
+        return at > now ? static_cast<float>(at - now) / 1000.0f : 0.0f;
+    }
+    void Clear() {
+        for (uint64_t& at : readyAt_) at = 0;
+    }
+
+private:
+    uint64_t readyAt_[kSpells] = {};
+};
+
+// --- The seal stance's feel -----------------------------------------------------------------
+//
+// So the player knows what to do after the clap (docs/JUTSU.md 1.3: the owner held the stance
+// and waited): a soft hum on both hands every kHumEveryS while in the stance, and a faint tick
+// on a hand when its turn passes half a step from upright (45 deg with step 90), once each way
+// out (it re-arms kHalfBackDeg under it).
+
+inline constexpr float kHumEveryS = 0.5f;
+inline constexpr float kHalfBackDeg = 8.0f;
+
+struct FeelIn {
+    bool stance = false;
+    float dt = 0.0f;
+    float turn[2] = {};   // each hand's turn from its baseline, degrees (its biggest axis), 0..180
+    float step = 90.0f;   // hand_signs.txt's step
+};
+
+struct FeelOut {
+    bool hum = false;
+    bool half[2] = {false, false};
+};
+
+class Feel {
+public:
+    FeelOut Update(const FeelIn& in) {
+        FeelOut out;
+        if (!in.stance) {
+            *this = Feel();
+            return out;
+        }
+        float dt = in.dt;
+        if (!(dt > 0.0f)) dt = 0.0f;
+        if (dt > 0.1f) dt = 0.1f;
+        sinceHum_ += dt;
+        if (sinceHum_ >= kHumEveryS) {
+            sinceHum_ -= kHumEveryS;
+            if (sinceHum_ >= kHumEveryS) sinceHum_ = 0.0f;
+            out.hum = true;
+        }
+        const float half = 0.5f * in.step;
+        for (int side = 0; side < 2; ++side) {
+            const float t = std::fabs(in.turn[side]);
+            if (!std::isfinite(t)) continue;
+            if (armed_[side] && t >= half) {
+                armed_[side] = false;
+                out.half[side] = true;
+            } else if (!armed_[side] && t < half - kHalfBackDeg) {
+                armed_[side] = true;
+            }
+        }
+        return out;
+    }
+
+private:
+    float sinceHum_ = 0.0f;
+    bool armed_[2] = {true, true};
+};
+
+}  // namespace tsv::jutsu

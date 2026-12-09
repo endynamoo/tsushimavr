@@ -14,6 +14,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
 #include "game/IntroHorde.h"
+#include "game/JutsuGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KageKubiGame.h"
 #include "game/MushinGame.h"
@@ -167,6 +168,7 @@ std::atomic<bool> g_pose{false};
 std::atomic<uint8_t> g_poseWhy{static_cast<uint8_t>(Pose::Unknown)};  // PoseOf, for the log
 std::atomic<uint64_t> g_poseTick{0};
 std::atomic<uint64_t> g_click{0};
+std::atomic<uint64_t> g_signClick{0};  // CastFromSign: when, 0 none
 std::atomic<bool> g_active{false};
 std::atomic<uint64_t> g_activeTick{0};  // the pose job's last look while it burns
 constexpr uint64_t kPoseFreshMs = 250;
@@ -1047,6 +1049,16 @@ bool TakeClick() {
     return true;
 }
 
+bool CastFromSign() {
+    if (!g_on.load(std::memory_order_relaxed)) {
+        Log("%s: a sign asked for it: %s", kName, RefuseName(Refuse::Off));
+        return false;
+    }
+    g_signClick.store(GetTickCount64(), std::memory_order_relaxed);
+    Log("%s: a sign asked for it (no pose needed): the pose job lights it", kName);
+    return true;
+}
+
 void Drive(uintptr_t base, const Hands& hands, bool riding) {
     const uint64_t now = GetTickCount64();
     Grips g;
@@ -1146,13 +1158,19 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
                 g_psysReady.load() == 1 ? "" : "; NO particle systems (the psys code not found)");
         }
     }
-    const uint64_t click = g_click.exchange(0, std::memory_order_relaxed);
+    // A sign's ask (CastFromSign) is a click with the pose taken as held.
+    const uint64_t signClick = g_signClick.exchange(0, std::memory_order_relaxed);
+    uint64_t click = g_click.exchange(0, std::memory_order_relaxed);
+    const bool fromSign = signClick != 0 && signClick >= click;
+    if (fromSign) click = signClick;
     if (!click) return;
     if (now - click > kClickFreshMs) {
-        Log("%s: a click %llu ms old: not taken", kName, static_cast<unsigned long long>(now - click));
+        Log("%s: a %s %llu ms old: not taken", kName, fromSign ? "sign's ask" : "click",
+            static_cast<unsigned long long>(now - click));
+        if (fromSign) jutsu::Refund(jutsu::Spell::ChiHomura, "the sign's ask went stale");
         return;
     }
-    if (s.cycle && g_active.load(std::memory_order_relaxed)) {
+    if (!fromSign && s.cycle && g_active.load(std::memory_order_relaxed)) {
         {
             std::lock_guard lock(g_lock);
             g_burn.Extend(now);
@@ -1166,7 +1184,7 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     Situation in;
     in.now = now;
     in.ready = jin != 0;
-    in.pose = pose;
+    in.pose = pose || fromSign;
     in.dead = dead;
     in.downed = downed;
     in.cutscene = cutscene;
@@ -1186,6 +1204,7 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     }
     if (refused != Refuse::None) {
         xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        if (fromSign) jutsu::Refund(jutsu::Spell::ChiHomura, RefuseName(refused));
         if (refused == Refuse::Cooldown) {
             Log("%s: the click refused: %s (%.1f s left)", kName, RefuseName(refused), left / 1000.0);
         } else if (refused == Refuse::Resolve) {
@@ -1215,8 +1234,8 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     g_ask.store(1, std::memory_order_relaxed);
     xr::CuePulse(0.8f, 160);  // both hands: it lights
     gamesound::PlayFocusStart();
-    Log("%s: BEGINS (the sword %s): %s; %.1f s, %.0f%% of each hit's damage back to Jin%s", kName,
-        !hands.known  ? "not known"
+    Log("%s: BEGINS%s (the sword %s): %s; %.1f s, %.0f%% of each hit's damage back to Jin%s", kName,
+        fromSign ? " from a sign" : "", !hands.known  ? "not known"
         : hands.held  ? "drawn"
         : hands.inScabbard ? "sheathed"
                            : "on the ground",
