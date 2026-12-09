@@ -6,6 +6,58 @@ has releases.
 
 ## [Unreleased]
 
+### Built on 2026-12-09, not yet released or tested in the headset
+
+Today is a "snowball build": features are built one after another and tested all together at the end. **Nothing
+here has been confirmed in the headset yet.** 🟡 is built and on; 🧪 is experimental.
+
+#### VR and the view
+- 🧪 **Native stereo draws both eyes for real**, with SMAA. Upscalers such as FSR 4 keep one history between frames,
+  which two eyes can't share, so native stereo uses SMAA.
+- 🧪 **Headset-shaped resolution (experimental):** the game renders at your eye's own size and shape (2880p on the
+  owner's Quest), with a resolution picker per headset in the launcher.
+- 🟡 **Smoother fights in the headset:** the headset gets its own GPU queue, so its frame rate no longer falls behind
+  a busy game in big fights.
+- 🟡 **A debug panel** in the headset that shows the frame rate; both stick clicks (L3+R3) hide and show it.
+- 🟡 **No fight-start blur:** the game's blur is held off, and only the short dark-red edge pulse remains.
+
+#### Saves and menus
+- 🟡 **A separate mod save, "TsushimaVR Save"**, in the game's folder. On the launcher's Home page, choose to carry
+  your save over, start fresh, or use the original. It stays on your PC only (no cloud sync); back up your saves
+  first.
+- 🧪 **The VR main menu:** a red, Legends-style realm on start instead of black, a panel with a laser from either
+  hand (Continue, Load, New game, Settings, Quit), and an Auto load box in the launcher. Still being wired up.
+
+#### Enemies and the world
+- 🟡 **Mongols and Oni as separate sides:** Oni groups appear beside the game's Mongol groups.
+- 🟡 **The red tone follows the live Oni,** and fades when they're dead.
+- 🟡 **One spawn system** behind every enemy and ally the mod adds.
+- 🔜 In progress: **enemy costumes** (Mongols dressed by tribe, picked per spawn).
+
+#### Loot
+- 🟡 **Enemies drop loot** by enemy type (tougher enemies drop more often), with rarities shown by colour.
+- 🟡 **Real enemy swords as katana loot,** and gadget pouches.
+- 🟡 **Equip by body spot:** pick it up and let go at its place on Jin's body; a **hip satchel** holds more.
+- 🔜 In progress: **armour as loot.**
+
+#### Jutsu
+- 🟡 **The seal stance:** both grips together at the chest, then tip one hand about 90° and hold it a moment. A hum
+  in the controllers tells you the stance is ready. Spells cost Resolve and have cooldowns.
+- 🟡 **Six spells:** **Ghost Host** (echoes of Jin as allies), **Chi-Homura**, **Kemuri** (a smoke vanish),
+  **Guide** (opens the VR menu), **Hachiman's Fury** (a chain of dash-cuts) and the **Spirit Dog** (a dog on Jin's
+  side for 20 s).
+
+#### Combat and movement
+- 🟡 **A hard head punch knocks a normal enemy down,** with the game's own fall and get-up; elites stumble.
+- 🟡 **The horse call, healing and assassinations** ask the game directly, with no pretend button press.
+- 🟡 **Force pull at any angle of the wrist.**
+- 🟡 **Two-handing without snaps** when the leading hand changes.
+- 🟡 **Run by swinging your arms:** walk, run and sprint.
+
+#### Plans (not built yet)
+- **The overrun world:** camps and villages to clear and hold, being built.
+- **The beta's opening:** Jin died on the bridge, and the beta starts with the katana, the tanto and armour.
+
 ### v0.1.445: experimental end-of-day build (2026-12-08)
 
 The last build of a long day of testing. **It's experimental: much of what's new here hasn't been tested in the
