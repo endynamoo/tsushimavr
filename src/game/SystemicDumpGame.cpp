@@ -787,6 +787,13 @@ void Start(const std::wstring& dir, bool safeMode) {
 
 void Remove() { g_spawnHook = {}; }
 
+bool FindPieces() { return FindCode(); }
+
+uintptr_t ManagerNow() {
+    if (g_ready.load(std::memory_order_relaxed) != 1) return 0;
+    return TitleWorld() ? 0 : Manager();
+}
+
 void NoteImage(bool gameplay, bool menu) {
     if (!g_on.load(std::memory_order_relaxed)) return;
     if (g_ready.load(std::memory_order_relaxed) != 1) return;

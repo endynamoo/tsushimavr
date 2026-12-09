@@ -68,7 +68,7 @@ inline Faction FactionOfArchetype(int32_t archetype) {
 
 // --- Callers ----------------------------------------------------------------------------------
 
-enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Count };
+enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Overrun, Count };
 inline constexpr int kCallers = static_cast<int>(Caller::Count);
 
 inline const char* CallerName(Caller c) {
@@ -79,6 +79,7 @@ inline const char* CallerName(Caller c) {
         case Caller::Oni: return "oni";
         case Caller::Fortress: return "fortress";
         case Caller::Clones: return "clones";
+        case Caller::Overrun: return "overrun";  // overrun.txt towns: the garrisons (Overrun.h)
         default: return "?";
     }
 }
