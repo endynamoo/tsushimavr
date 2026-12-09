@@ -477,6 +477,44 @@ void TestHealth() {
     }
     Check("judge: every verdict has a name", named);
     Check("rate: per second", PerSecond(450, 10000) == 45.0 && PerSecond(7, 0) == 0.0);
+
+    // The jobs after frame end: the flip set jobs made to 0 and jobs done is the frame's count,
+    // which the old `made == done` test never saw as finished (the bug: ran 0 in every run).
+    Check("jobs: after the flip, all closed: done", JobsAfterFlip(true, 42, 0, 42) == Jobs::Done);
+    Check("jobs: a frame without jobs: done", JobsAfterFlip(true, 0, 0, 0) == Jobs::Done);
+    Check("jobs: closed past the flip's count: done", JobsAfterFlip(true, 40, 0, 42) == Jobs::Done);
+    Check("jobs: still closing: running", JobsAfterFlip(true, 42, 0, 41) == Jobs::Running);
+    Check("jobs: one opened after the flip: open", JobsAfterFlip(true, 42, 1, 42) == Jobs::Open);
+    Check("jobs: no flip: not this frame's", JobsAfterFlip(false, 42, 0, 42) == Jobs::NoFlip);
+    bool jobsNamed = true;
+    for (int v = 0; v <= static_cast<int>(Jobs::NoFlip); ++v) {
+        jobsNamed = jobsNamed && std::strcmp(JobsName(static_cast<Jobs>(v)), "?") != 0;
+    }
+    Check("jobs: every reason has a name", jobsNamed);
+
+    // The backoff: a fall pauses and then retries, each pause twice as long, up to 160 s.
+    Backoff b;
+    Check("backoff: running at first", !b.Paused(0));
+    Check("backoff: first fall pauses 10 s", b.Fall(Verdict::Busy, 1000) == 10000);
+    Check("backoff: paused inside the pause", b.Paused(5000) && !b.Resume(10999));
+    Check("backoff: resumes once when it runs out", b.Resume(11000) && !b.Resume(11001) &&
+                                                        !b.Paused(11000));
+    Check("backoff: second fall pauses 20 s", b.Fall(Verdict::Busy, 20000) == 20000);
+    Check("backoff: third 40 s", b.Fall(Verdict::Busy, 50000) == 40000);
+    Check("backoff: fourth 80 s", b.Fall(Verdict::Busy, 100000) == 80000);
+    Check("backoff: fifth 160 s", b.Fall(Verdict::Busy, 200000) == 160000);
+    Check("backoff: capped at 160 s, busy never gives up",
+          b.Fall(Verdict::Busy, 400000) == 160000 && b.Fall(Verdict::Busy, 600000) == 160000);
+    b.Good();
+    Check("backoff: a good window starts over at 10 s", b.Fall(Verdict::Busy, 800000) == 10000);
+    Backoff wrong;
+    Check("backoff: a wrong render pauses too", wrong.Fall(Verdict::NoPresent, 0) == 10000);
+    wrong.Fall(Verdict::NoPairs, 20000);
+    wrong.Fall(Verdict::ExtraPresents, 50000);
+    Check("backoff: a wrong render gives up after the last pause",
+          wrong.Fall(Verdict::NoPresent, 100000) == 0 && !wrong.Paused(100000));
+    Check("backoff: busy still retries after wrong renders' pauses",
+          wrong.Fall(Verdict::Busy, 100000) > 0);
 }
 
 // --- The exe file's .text (FileText) -----------------------------------------------------------
