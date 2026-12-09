@@ -433,7 +433,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"cutscene_skip.txt", L"cutscene_skip_muted.txt",
         L"skip_seek.txt",  // the cutscene timeline probe (SkipSeekProbe.h)
         L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
-        L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
+        // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md); and `vr on|off`,
+        // the VR main menu in the boot's realm (on with no line; docs/VR-MAIN-MENU.md)
+        L"main_menu.txt",
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
         // The seamless boot: black from the calibration to Jin, then a fade (off with no file in S1;
         // "off", fade, settle, limit, delay, early, start; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md

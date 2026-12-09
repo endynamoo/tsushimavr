@@ -14,6 +14,7 @@
 #include "xr/DebugPanelLayer.h"
 #include "xr/HudLayer.h"
 #include "xr/HudLayout.h"
+#include "xr/MainMenuXr.h"
 #include "xr/RideSteer.h"
 #include "xr/StickChord.h"
 #include "xr/StickShift.h"
@@ -83,6 +84,7 @@
 #include "game/SeamlessBootGame.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
+#include "game/VrMainMenuGame.h"
 #include "game/HandSigns.h"
 #include "game/JutsuGame.h"
 #include "game/PrayerPose.h"
@@ -4517,6 +4519,39 @@ void PollActions(XrTime time) {
         if (menu.blockPad) {
             pad.a = pad.x = pad.y = pad.leftThumb = false;
         }
+        // The VR main menu (game/VrMainMenuGame.h): while its panel is up in the boot's realm,
+        // the lasers, sticks and buttons are its, and nothing reaches the game.
+        vrmainmenu::XrIn boot;
+        boot.realm = mainmenuxr::BootShown();
+        if (boot.realm) {
+            boot.ray[0] = PointerRay(0, time);
+            boot.ray[1] = PointerRay(1, time);
+            boot.trigger[0] = pad.leftTrigger;
+            boot.trigger[1] = pad.rightTrigger;
+            const XrVector2f leftStick = VectorState(g_stickAction, g_handPaths[0]);
+            const XrVector2f rightStick = VectorState(g_stickAction, g_handPaths[1]);
+            boot.stickY = std::fabs(leftStick.y) > std::fabs(rightStick.y) ? leftStick.y : rightStick.y;
+            boot.a = pad.a || pad.x;
+            boot.b = pad.b || pad.y;
+            boot.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+            for (int i = 0; i < 3; ++i) boot.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+            for (int i = 0; i < 4; ++i) boot.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+            static uint64_t lastBootUs = 0;
+            const uint64_t nowUs = GetTickCount64() * 1000;
+            boot.dt = lastBootUs && nowUs > lastBootUs ? static_cast<float>(nowUs - lastBootUs) * 1.0e-6f : 0.0f;
+            lastBootUs = nowUs;
+            boot.bgra = mainmenuxr::Bgra();
+        }
+        const vrmainmenu::XrOut bootMenu = vrmainmenu::XrUpdate(boot);
+        for (int side = 0; side < 2; ++side) {
+            if (bootMenu.pulse[side] > 0.0f) {
+                PulseHand(side, bootMenu.pulse[side], bootMenu.pulseNs[side], haptics::Category::Menu);
+            }
+        }
+        if (bootMenu.shown) {
+            pad = input::GamepadState{};
+            menu.blockPad = true;  // the sticks too, below
+        }
     }
     // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate): a free fist's grip takes
     // nothing and its trigger stays off the game's pad; an empty hand closing trigger-first takes
@@ -5709,6 +5744,16 @@ void MakePipelines() {
         }
         return;
     }
+    // The VR main menu's realm (xr/MainMenuXr.h), right after the blit: the boot's black until
+    // it is made; no_menu_realm_pipeline.txt and safe mode keep the black.
+    static bool realmTried = false;
+    if (!realmTried && mainmenuxr::RealmWanted() && !g_maker.named) {
+        realmTried = true;
+        if (crash::PipelineAllowed("menu_realm")) {
+            MakeNamed("menu_realm", mainmenuxr::MakeRealm);
+        }
+        return;
+    }
     // The seamless boot (seamless_boot.txt): the vignette's pass right after the blit, while the
     // headset is still black, so that it is there for the fade-in and its compile never shows.
     if (!g_maker.vignetteTried && seamless::FadeWanted() && !g_maker.named) {
@@ -6848,6 +6893,8 @@ bool CreateSwapchain() {
         }
     }
     // The HUD in VR has a pipeline too: it is made with the overlays (MakePipelines).
+    // The VR main menu's realm and panel (xr/MainMenuXr.h): made when first needed.
+    mainmenuxr::Init(g_device, g_queue, g_session, g_swapchainFormat, g_swapchainWidth, g_swapchainHeight, g_exeDir);
     return true;
 }
 
@@ -8030,7 +8077,19 @@ void ThreadMain() {
         endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : screenLayers) : nullptr;
         XrCompositionLayerQuad coverQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* coverLayer = nullptr;
-        if (cover) {
+        // The VR main menu's realm (or the black) and its panel where the black went
+        // (xr/MainMenuXr.h).
+        const XrCompositionLayerBaseHeader* menuLayers[mainmenuxr::kMostLayers] = {};
+        const uint32_t menuCount =
+            boot.cover && XR_SUCCEEDED(locate) && viewCount >= 2
+                ? mainmenuxr::Layers(views, g_space, FloorHeightMetres(),
+                                     cover ? BlackCoverLayer(&coverQuad) : nullptr, menuLayers,
+                                     std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))
+                : 0u;
+        if (menuCount) {
+            endInfo.layerCount = menuCount;
+            endInfo.layers = menuLayers;
+        } else if (cover) {
             // Only the black: no title, no menu, no loading screen, no HUD.
             coverLayer = BlackCoverLayer(&coverQuad);
             endInfo.layerCount = 1u;
@@ -8074,7 +8133,8 @@ void ThreadMain() {
             lastEndLayerCount = endInfo.layerCount;
             lastEndProjection = firstPerson;
             lastEndCover = cover;
-            Log("xr: layer %s", cover         ? "black quad (the seamless boot)"
+            Log("xr: layer %s", menuCount     ? "the menu realm or black, with the menu (the seamless boot)"
+                                : cover       ? "black quad (the seamless boot)"
                                 : firstPerson ? "projection (gameplay)"
                                               : "screen");
             Log("xr: endFrame result=%d layers=%u projection=%d", static_cast<int>(endResult),
@@ -8104,6 +8164,7 @@ void ThreadMain() {
     g_active.store(false, std::memory_order_relaxed);
     DestroyFloor();
     DestroyBlackCover();
+    mainmenuxr::Destroy();
     debugpanellayer::Destroy();
     if (g_space != XR_NULL_HANDLE) {
         xrDestroySpace(g_space);

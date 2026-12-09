@@ -57,6 +57,15 @@ void GameTick(uintptr_t jin, bool onFoot);
 // The arrival's move is playing on Jin (any thread): the game has his body.
 bool ArrivalPlaying();
 
+// The VR main menu's picks (game/VrMainMenuGame.cpp, the game's thread). MenuLoad: the game's
+// load was queued (Continue, Load, New game); the realm holds until Jin. MenuResume: the boot's
+// own load goes on (Continue over the auto load). MenuLift: the realm lifts onto what the game
+// shows (Settings; a static `why`). BootLoadQueued: the boot (or a pick) queued a load already.
+void MenuLoad(const char* how);
+void MenuResume(const char* why);
+void MenuLift(const char* why);
+bool BootLoadQueued();
+
 // The vignette pass's whole-view fade (0 clear, 1 black), and whether the pass is needed (made
 // during the black, not at the fade).
 float FadeNow();

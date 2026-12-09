@@ -75,6 +75,7 @@ inline constexpr uint64_t kArrivalWaitMs = 1000;  // ready: the arrival's start 
 inline constexpr uint64_t kArrivalSettleMs = 300; // the arrival started: the black holds this much more
 inline constexpr uint64_t kArrivalCapMs = 15000;  // the arrival still playing after this: it is stopped
 inline constexpr float kArrivalViewTime = 0.3f;   // s: the view's spring through the arrival (EyeAnchor)
+inline constexpr uint64_t kMenuLoadBlindMs = 5000; // a menu's load: old player images not counted this long
 
 namespace detail {
 
@@ -297,8 +298,9 @@ public:
     }
 
     // Whether the load is due now (once): Continue laid out `delay` ago, and the black still on.
+    // Never while the VR main menu is up (the player picks).
     bool TakeLoad(uint64_t now) {
-        if (loadTaken_ || !continueAt_ || now < continueAt_ + settings_.delayMs) return false;
+        if (menu_ || loadTaken_ || !continueAt_ || now < continueAt_ + settings_.delayMs) return false;
         if (stage_ != Stage::Hold && stage_ != Stage::Title) return false;
         loadTaken_ = true;
         return true;
@@ -307,7 +309,39 @@ public:
     // The early load is wanted now: a save, the hold on, the switch's "early" on, nothing queued
     // and not tried yet this launch.
     bool WantEarly() const {
-        return stage_ == Stage::Hold && settings_.early && !queuedAt_ && !earlyTried_;
+        return !menu_ && stage_ == Stage::Hold && settings_.early && !queuedAt_ && !earlyTried_;
+    }
+
+    // --- The VR main menu (game/VrMainMenu.h) ---------------------------------------------
+    // While it is up the stages wait for the player's pick: no load is taken, nothing lifts
+    // the realm but Escape, and the limits do not count.
+    void SetMenu(bool up) { menu_ = up; }
+    bool menu() const { return menu_; }
+
+    // A pick queued the game's own load (Continue, Load, New game): the stages go on from
+    // Loading. The player images of a world already up (the hold-B menu over a load that had
+    // finished) are not counted until the new load's warp shows (the world-mode byte not 2)
+    // or kMenuLoadBlindMs passed.
+    void NoteMenuLoad(uint64_t now) {
+        menu_ = false;
+        if (!Holding()) return;
+        queuedAt_ = now;
+        loadTaken_ = true;
+        queueFailed_ = false;
+        early_ = false;
+        playerAt_ = 0;
+        scriptedSince_ = 0;
+        busyAt_ = 0;
+        readyAt_ = 0;
+        menuLoad_ = true;
+        menuLoadBusy_ = false;
+        To(Stage::Loading, "the menu's pick queued the game's load");
+    }
+
+    // The menu's pick shows the game as it is (Settings, or no load to wait for): the realm lifts.
+    void MenuLift(uint64_t now, const char* why, bool canFade) {
+        menu_ = false;
+        if (Holding()) Lift(now, why, canFade);
     }
 
     // The boot's title warp was replaced by the game's own load of the newest save.
@@ -351,6 +385,7 @@ public:
     // menu's (cutscene), or neither. Counted only after the load was queued.
     void NoteImage(uint64_t now, bool player, bool cutscene) {
         if (!queuedAt_) return;
+        if (menuLoad_ && !menuLoadBusy_ && Since(now, queuedAt_) < kMenuLoadBlindMs) return;
         if (player && !playerAt_) playerAt_ = now;
         if (cutscene) {
             if (!scriptedSince_) scriptedSince_ = now;
@@ -361,7 +396,10 @@ public:
 
     // The game's world-mode byte (0 no world, 1 loading, 2 a 3D world; below 0: not known), each
     // headset frame. 0 or 1 after the load was queued: the game's warp is running.
-    void NoteWorld(int mode) { worldMode_ = mode; }
+    void NoteWorld(int mode) {
+        worldMode_ = mode;
+        if (menuLoad_ && mode >= 0 && mode != 2) menuLoadBusy_ = true;
+    }
 
     // The game's load is running: the world is gone or loading, or (the byte not known) no
     // player image yet. The black stays and the file's limit waits; only the cap, B and Escape
@@ -381,6 +419,14 @@ public:
         const Stage was = stage_;
         if (stage_ == Stage::Off || stage_ == Stage::Done) {
             out.stage = stage_;
+            return out;
+        }
+        if (menu_ && Holding()) {
+            // The VR main menu is up: only Escape lifts the realm (onto what the game shows).
+            if (escape) Lift(now, "the player pressed Escape (the menu was up)", canFade);
+            out.changed = stage_ != was;
+            out.stage = stage_;
+            out.why = stage_ == Stage::Done ? outcome_ : why_;
             return out;
         }
         if (Holding()) {
@@ -562,6 +608,9 @@ private:
     bool arrivalTried_ = false;
     bool arrivalLaunched_ = false;
     uint64_t arrivalAt_ = 0;
+    bool menu_ = false;          // the VR main menu is up
+    bool menuLoad_ = false;      // the load was queued by the menu's pick
+    bool menuLoadBusy_ = false;  // its warp has shown (the world-mode byte not 2)
 };
 
 // The arrival while it plays (the game's thread, SeamlessArrivalGame.cpp): it ends when the game

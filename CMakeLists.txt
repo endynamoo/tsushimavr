@@ -103,6 +103,10 @@ add_library(tsushimavr SHARED
     src/xr/HeadTracking.cpp
     src/xr/HudLayer.cpp
     src/xr/DebugPanelLayer.cpp
+    src/xr/MenuRealmLayer.cpp
+    src/xr/MenuPanelLayer.cpp
+    src/game/VrMainMenuGame.cpp
+    src/xr/MainMenuXr.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
     src/debug/DebugTools.cpp
@@ -148,7 +152,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -534,6 +538,19 @@ add_executable(seamless_boot_selftest tests/seamless_boot_selftest.cpp)
 target_include_directories(seamless_boot_selftest PRIVATE src)
 target_compile_options(seamless_boot_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(seamless_boot_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the VR main menu (src/game/VrMainMenu.h, VrMainMenuPanel.h,
+# src/render/MenuRealm.h, header only): the realm, the switch, Auto load, the boot's decision,
+# the laser's hit and the menu's states. Run:
+#   build\bin\vr_main_menu_selftest.exe
+add_executable(vr_main_menu_selftest tests/vr_main_menu_selftest.cpp)
+target_include_directories(vr_main_menu_selftest PRIVATE src)
+target_compile_options(vr_main_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(vr_main_menu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
