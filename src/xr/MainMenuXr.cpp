@@ -4,7 +4,10 @@
 
 #include "common/Log.h"
 #include "game/SeamlessBootGame.h"
+#include "game/VrMainMenu.h"
+#include "game/VrMainMenuGame.h"
 #include "render/MenuRealm.h"
+#include "xr/MenuPanelLayer.h"
 #include "xr/MenuRealmLayer.h"
 
 namespace tsv::xr::mainmenuxr {
@@ -17,6 +20,9 @@ double g_time = 0.0;  // the realm's clock, s
 XrCompositionLayerProjection g_realm{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
 XrCompositionLayerProjectionView g_realmViews[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                     {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+XrCompositionLayerQuad g_panelQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+XrCompositionLayerQuad g_laserQuads[2] = {{XR_TYPE_COMPOSITION_LAYER_QUAD}, {XR_TYPE_COMPOSITION_LAYER_QUAD}};
+uint64_t g_realmShownAt = 0;  // GetTickCount64 of the last frame with the realm
 
 uint64_t NowUs() {
     static LARGE_INTEGER frequency{};
@@ -47,15 +53,17 @@ void Init(ID3D12Device* device, ID3D12CommandQueue* queue, XrSession session, DX
           uint32_t eyeWidth, uint32_t eyeHeight, const std::wstring& dir) {
     (void)dir;
     menurealmlayer::Init(device, queue, session, format, eyeWidth, eyeHeight);
+    menupanellayer::Init(device, queue, session, format);
 }
 
 bool RealmWanted() { return seamless::FadeWanted(); }
 
 bool MakeRealm() { return menurealmlayer::MakePipeline(); }
 
-uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const XrCompositionLayerBaseHeader** out,
-                uint32_t room) {
-    if (!views || !out || room < 1 || !menurealmlayer::Ready()) return 0;
+uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const XrCompositionLayerBaseHeader* black,
+                const XrCompositionLayerBaseHeader** out, uint32_t room) {
+    if (!views || !out || room < 1) return 0;
+    g_realmShownAt = GetTickCount64();
     float head[3], forward[2];
     Head(views, head, forward);
     if (!g_anchored) {
@@ -72,16 +80,49 @@ uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const X
     g_time += dt;
     // The real floor; not known: 1.65 m under the eyes.
     const float floorY = std::isfinite(floorHeight) ? -floorHeight : head[1] - 1.65f;
-    if (!menurealmlayer::Draw(views, space, floorY, g_anchor, static_cast<float>(std::fmod(g_time, 3600.0)), 1.0f,
-                              &g_realm, g_realmViews)) {
-        return 0;
+    uint32_t count = 0;
+    if (menurealmlayer::Ready() &&
+        menurealmlayer::Draw(views, space, floorY, g_anchor, static_cast<float>(std::fmod(g_time, 3600.0)), 1.0f,
+                             &g_realm, g_realmViews)) {
+        out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_realm);
+    } else if (black) {
+        out[count++] = black;  // the realm is not made (yet, or at all): the menu over the black
     }
-    out[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_realm);
-    return 1;
+    // The menu's panel and lasers over it, while the menu is up.
+    bool changed = false;
+    const uint32_t* pixels = vrmainmenu::Pixels(&changed);
+    if (pixels && room > count) {
+        if (!menupanellayer::Make()) {
+            vrmainmenu::PanelFailed();
+            return count;
+        }
+        if (changed && menupanellayer::Upload(pixels, vrmainmenu::kWidth, vrmainmenu::kHeight)) {
+            vrmainmenu::PixelsSent();
+        }
+        float position[3], orientation[4], size[2];
+        if (vrmainmenu::PanelPose(position, orientation, size) &&
+            menupanellayer::PanelQuad(space, position, orientation, size, &g_panelQuad)) {
+            out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_panelQuad);
+        }
+        float lp[2][3], lq[2][4], ls[2][2];
+        const int lasers = vrmainmenu::Lasers(lp, lq, ls);
+        for (int i = 0; i < lasers && room > count; ++i) {
+            if (menupanellayer::LaserQuad(space, lp[i], lq[i], ls[i], &g_laserQuads[i])) {
+                out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_laserQuads[i]);
+            }
+        }
+    }
+    return count;
 }
+
+bool BootShown() { return g_realmShownAt && GetTickCount64() - g_realmShownAt < 500; }
+
+bool Bgra() { return menupanellayer::Bgra(); }
 
 void Destroy() {
     menurealmlayer::Destroy();
+    menupanellayer::Destroy();
+    g_realmShownAt = 0;
     g_anchored = false;
     g_lastUs = 0;
 }

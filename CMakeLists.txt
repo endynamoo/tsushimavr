@@ -98,6 +98,8 @@ add_library(tsushimavr SHARED
     src/xr/HudLayer.cpp
     src/xr/DebugPanelLayer.cpp
     src/xr/MenuRealmLayer.cpp
+    src/xr/MenuPanelLayer.cpp
+    src/game/VrMainMenuGame.cpp
     src/xr/MainMenuXr.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp

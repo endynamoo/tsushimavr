@@ -16,7 +16,8 @@
 
 // The VR main menu's headset side (docs/VR-MAIN-MENU.md): what HeadTracking.cpp sends instead
 // of the seamless boot's black quad. The realm (xr/MenuRealmLayer.h) is a projection layer of
-// its own. XR thread only.
+// its own; the menu's panel and lasers are quads over it (xr/MenuPanelLayer.h), with what
+// game/VrMainMenuGame.h says. XR thread only.
 namespace tsv::xr::mainmenuxr {
 
 inline constexpr uint32_t kMostLayers = 4;  // the realm, the panel, two lasers
@@ -31,10 +32,18 @@ bool RealmWanted();
 bool MakeRealm();
 
 // Each frame while the seamless boot holds (where the black quad went): the layers to send
-// instead, in `out` (`room` at most). 0: none, the caller sends the black quad. `floorHeight`:
-// the LOCAL space's origin above the real floor (NaN when not known).
-uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const XrCompositionLayerBaseHeader** out,
-                uint32_t room);
+// instead, in `out` (`room` at most): the realm, or `black` (the caller's black quad, or null)
+// when the realm is not drawn, and the menu's panel and lasers over it while the menu is up.
+// 0: nothing of its own, the caller sends the black quad. `floorHeight`: the LOCAL space's
+// origin above the real floor (NaN when not known).
+uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const XrCompositionLayerBaseHeader* black,
+                const XrCompositionLayerBaseHeader** out, uint32_t room);
+
+// The boot's cover (the realm or the black) was in the headset at the last frame: the menu may
+// show and take the hands.
+bool BootShown();
+// The panel swapchain's byte order (the canvas is drawn in it).
+bool Bgra();
 
 void Destroy();
 
