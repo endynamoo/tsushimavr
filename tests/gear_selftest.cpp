@@ -14,6 +14,7 @@
 #include <string>
 
 #include "game/Gear.h"
+#include "game/GearLook.h"
 
 using namespace tsv::gear;
 namespace hk = tsv::hitskill;
@@ -352,6 +353,74 @@ void TestRelease() {
     Check("release: places not known: it drops", Decide(Kind::KunaiPouch, atKunai, none, &spot) == Release::Drop);
 }
 
+// The drop's look (GearLook.h): a katana on the game's blade when there is one, else the marker.
+BladeSeen Blade(uintptr_t weapon, uintptr_t owner, float x, bool loose, bool takeable = true) {
+    BladeSeen b;
+    b.weapon = weapon;
+    b.owner = owner;
+    b.takeable = takeable;
+    b.loose = loose;
+    b.at[0] = x;
+    return b;
+}
+
+void TestLook() {
+    const float at[3] = {0, 0, 0};
+    BladeSeen blades[4] = {Blade(0x100, 0xA, 120, false), Blade(0x200, 0xB, 50, true),
+                           Blade(0x300, 0xC, 20, true, false), Blade(0x400, 0xD, 900, true)};
+    LookChoice c = ChooseLook(Kind::KunaiPouch, 0xA, at, blades, 4, true, 0);
+    Check("look: a pouch is the marker", c.look == Look::Marker);
+    c = ChooseLook(Kind::SmokePouch, 0xA, at, blades, 4, true, 5000);
+    Check("look: a smoke pouch is the marker", c.look == Look::Marker);
+    c = ChooseLook(Kind::Katana, 0xA, at, blades, 4, true, 0);
+    Check("look: his own sword first, even still in his hand", c.look == Look::GameBlade && c.index == 0);
+    c = ChooseLook(Kind::Katana, 0xA, at, blades, 4, false, 0);
+    Check("look: no take: the marker", c.look == Look::Marker);
+    c = ChooseLook(Kind::Katana, 0xE, at, blades, 4, true, 0);
+    Check("look: no sword of his: the nearest loose takeable one", c.look == Look::GameBlade && c.index == 1);
+    blades[1].claimed = true;
+    c = ChooseLook(Kind::Katana, 0xE, at, blades, 4, true, 0);
+    Check("look: a claimed blade is not reused; his may come: wait", c.look == Look::Wait);
+    c = ChooseLook(Kind::Katana, 0xE, at, blades, 4, true, kWaitForBladeMs);
+    Check("look: waited long enough: the marker", c.look == Look::Marker);
+    Check("look: a spear (not takeable) never shows it", ChooseLook(Kind::Katana, 0xC, at, blades + 2, 1, true,
+                                                                    kWaitForBladeMs).look == Look::Marker);
+    blades[1].claimed = false;
+    blades[1].taken = true;
+    c = ChooseLook(Kind::Katana, 0, at, blades, 4, true, 0);
+    Check("look: a blade in Jin's hand is not reused; a give-back never waits", c.look == Look::Marker);
+    blades[1].taken = false;
+    blades[1].at[0] = 200;  // within a death's reach, past a give-back's
+    Check("look: a death reuses a loose sword within 3 m",
+          ChooseLook(Kind::Katana, 0xE, at, blades, 4, true, kWaitForBladeMs).index == 1);
+    Check("look: a give-back only within 1.5 m",
+          ChooseLook(Kind::Katana, 0, at, blades, 4, true, 0).look == Look::Marker);
+    Check("look: his own sword far off (flown) still his",
+          ChooseLook(Kind::Katana, 0xD, at, blades, 4, true, 0).index == 3);
+    BladeSeen far = Blade(0x500, 0xF, kOwnBladeCm + 10, true);
+    Check("look: his sword past its reach: wait, then the marker",
+          ChooseLook(Kind::Katana, 0xF, at, &far, 1, true, 0).look == Look::Wait &&
+              ChooseLook(Kind::Katana, 0xF, at, &far, 1, true, kWaitForBladeMs).look == Look::Marker);
+    BladeSeen bad = Blade(0x600, 0xA, NAN, true);
+    Check("look: a blade whose place is not known is not used",
+          ChooseLook(Kind::Katana, 0xA, at, &bad, 1, true, kWaitForBladeMs).look == Look::Marker);
+    Check("look: none at all: the marker", ChooseLook(Kind::Katana, 0, at, nullptr, 0, true, 0).look == Look::Marker);
+    // Riding.
+    Check("ride: not followed any more: gone", RideOf(nullptr) == Ride::Gone);
+    BladeSeen held = blades[0];
+    held.taken = true;
+    Check("ride: taken: in the hand", RideOf(&held) == Ride::InHand);
+    Check("ride: lying: lies", RideOf(&blades[1]) == Ride::Lies);
+    Check("ride: a sword kept in a dead hand gives up", !StillHeldTooLong(kStillHeldMs - 1) &&
+                                                         StillHeldTooLong(kStillHeldMs));
+    // The highlight's hue: 0 the orange, 1 + the rarity.
+    Check("hue: Common 1, Legendary 5", RarityHue(Rarity::Common) == 1.0f && RarityHue(Rarity::Legendary) == 5.0f);
+    for (int i = 0; i < kRarities; ++i) {
+        Check("hue: never the orange", RarityHue(static_cast<Rarity>(i)) >= 1.0f);
+    }
+    Check("look: names", std::strcmp(LookName(Look::GameBlade), "the game's blade") == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -365,6 +434,7 @@ int main() {
     TestCounts();
     TestFloor();
     TestRelease();
+    TestLook();
     std::printf("gear_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

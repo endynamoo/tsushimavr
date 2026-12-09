@@ -7115,6 +7115,7 @@ struct LentLit {
     float place[16] = {};
     float low = 0.0f, high = 0.0f;
     bool gear = false;  // a gear pickup (gear.txt): lit along all of it, low to high
+    float hue = 0.0f;   // its highlight's colour: a gear item's rarity (GearLook.h), 0 orange
 };
 LentLit g_lentLit[weapon::kMostDynamic];  // under g_bladeMutex
 int g_lentLitCount = 0;
@@ -8747,6 +8748,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     lit.low = lent.loose[i].low;
                     lit.high = lent.loose[i].high;
                     lit.gear = false;
+                    // A gear katana riding on this blade (GearLook.h): its rarity's colour.
+                    lit.hue = gear::HueOfBlade(lit.weapon);
                     ++g_lentLitCount;
                 }
                 for (int i = 0; i < gearKept && g_lentLitCount < weapon::kMostDynamic; ++i) {
@@ -8757,6 +8760,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     lit.low = gearLoose[i].low;
                     lit.high = gearLoose[i].high;
                     lit.gear = true;
+                    lit.hue = gearLoose[i].hue;
                 }
             }
         } else {
@@ -16713,6 +16717,7 @@ std::mutex g_droppedGlowMutex;
 glow::Line g_droppedGlow[finder::kMost];
 float g_finderAt[finder::kMost][3] = {};  // each marker's thing, its middle in the world
 float g_finderStrength[finder::kMost] = {};
+float g_finderHue[finder::kMost] = {};  // each marker's colour (glow::Glow::hue)
 float g_finderSize = 1.0f;
 uint64_t g_droppedGlowTick = 0;
 std::mutex g_finderMutex;
@@ -16754,6 +16759,7 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     float zRange[kThings][2] = {{-15.0f, 12.0f}, {0.0f, nativedraw::kClear}, {}, {}};
     const char* names[kThings] = {};
     const char* lits[kThings] = {};
+    float hues[kThings] = {};  // a gear item's rarity colour (GearLook.h), 0 the orange
     static uintptr_t lentIn[kThings] = {};  // the enemy weapon each lent slot shows
     {
         std::lock_guard blade(g_bladeMutex);
@@ -16787,6 +16793,7 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
                                                 : std::fmax(g_lentLit[i].low, foreignweapon::kPommelMost);
             zRange[item][1] = g_lentLit[i].gear ? g_lentLit[i].high : foreignweapon::kGuardAbove + 4.0f;
             lits[item] = g_lentLit[i].lit;
+            hues[item] = g_lentLit[i].hue;
         }
     }
     for (int item = 0; item < kOwn; ++item) {
@@ -16803,6 +16810,7 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     static float strength[kThings] = {};
     static float markAt[kThings][3] = {};
     static float markStrength[kThings] = {};
+    static float keepHue[kThings] = {};
     glow::Line lines[finder::kMost];
     float marks[finder::kMost] = {};
     for (int item = 0; item < kThings; ++item) {
@@ -16864,8 +16872,12 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
             keepZ[item][1] = zRange[item][1];
             strength[item] = lit;
         }
+        if (fallen[item]) {
+            keepHue[item] = hues[item];  // kept while it fades out
+        }
         glow::Line& line = lines[item];
         line.strength = fade[item].Update(lit > 0.0f, dt) * strength[item];
+        line.hue = keepHue[item];
         if (line.strength > 0.0f) {
             // Along it, as the scabbard's highlight (its joint's Z, the blade's length).
             for (int i = 0; i < glow::kPoints; ++i) {
@@ -16890,6 +16902,7 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     for (int i = 0; i < finder::kMost; ++i) {
         g_droppedGlow[i] = lines[i];
         g_finderStrength[i] = marks[i];
+        g_finderHue[i] = lines[i].hue;
         if (i < kThings) {
             std::memcpy(g_finderAt[i], markAt[i], sizeof(g_finderAt[i]));
         }
@@ -19900,6 +19913,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 glow::Line dropped[finder::kMost];
                 float markAt[finder::kMost][3] = {};
                 float markStrength[finder::kMost] = {};
+                float markHue[finder::kMost] = {};
                 float markSize = 1.0f;
                 {
                     std::lock_guard lock(g_droppedGlowMutex);
@@ -19907,6 +19921,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                         for (int i = 0; i < finder::kMost; ++i) {
                             dropped[i] = g_droppedGlow[i];
                             markStrength[i] = g_finderStrength[i];
+                            markHue[i] = g_finderHue[i];
                             std::memcpy(markAt[i], g_finderAt[i], sizeof(markAt[i]));
                         }
                         markSize = g_finderSize;
@@ -19917,6 +19932,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                                   &rendered.dropped[i]);
                     finder::ProjectMarker(markAt[i], markStrength[i], markSize, t_pose,
                                           tangents[0], tangents[1], &rendered.markers[i]);
+                    rendered.markers[i].hue = markHue[i];  // a gear item's rarity (GearLook.h)
                 }
             }
             glow::Line mount;

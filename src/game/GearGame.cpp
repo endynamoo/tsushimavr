@@ -15,6 +15,9 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
+#include "game/EnemyWeaponProbeGame.h"
+#include "game/ForeignWeaponGame.h"
+#include "game/GearLook.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::gear {
@@ -62,8 +65,31 @@ struct Ground {
     float at[3] = {};
     float yaw = 0.0f;
     uint64_t born = 0;
+    // A katana riding on a game blade (GearLook.h): the game draws it; the mod draws nothing.
+    uintptr_t blade = 0;
+    uint64_t boundAt = 0;
+    float dropAt[3] = {};  // where it was dropped (the marker's place if the blade fails it)
+    // A death's katana waiting a moment for his sword to be followed (GearLook.h Wait).
+    bool waiting = false;
+    uintptr_t owner = 0;
+    // The mod's marker only (never drawn by a game blade).
+    bool Drawn() const { return !blade && !waiting; }
 };
 std::vector<Ground> g_ground;
+
+// The game's blades the mod follows (EnemyWeaponProbeGame.h AllFollowed), as of this image.
+std::vector<BladeSeen> g_blades;  // g_mutex
+
+// A katana riding on a game blade in a hand (enemy_weapons.txt take): the blade is the game's,
+// held by ForeignWeapon; at its release the item equips, stashes or lies on the blade.
+struct Carried {
+    bool on = false;
+    Item item;
+    uintptr_t blade = 0;
+    float hand[3] = {};  // the hand, his model space: the last known
+    bool handKnown = false;
+};
+Carried g_carried[2];  // g_mutex
 
 struct Held {
     bool on = false;
@@ -159,7 +185,48 @@ void UpdateCapacities() {  // g_mutex held
     }
 }
 
-void AddGround(const Item& item, const float at[3], const char* why) {  // g_mutex held
+// The blades with those other pickups ride on marked as claimed.
+void MarkClaimed(const Ground* except) {  // g_mutex held
+    for (BladeSeen& b : g_blades) {
+        b.claimed = false;
+        for (const Ground& g : g_ground) b.claimed = b.claimed || (&g != except && g.blade && g.blade == b.weapon);
+        for (const Carried& c : g_carried) b.claimed = b.claimed || (c.on && c.blade == b.weapon);
+    }
+}
+
+const BladeSeen* FindBlade(uintptr_t weapon) {  // g_mutex held
+    for (const BladeSeen& b : g_blades) {
+        if (b.weapon == weapon) return &b;
+    }
+    return nullptr;
+}
+
+// Chooses the look of `g` (GearLook.h) and logs it unless it waits. True when decided.
+bool ChooseFor(Ground& g, uint64_t now) {  // g_mutex held
+    MarkClaimed(&g);
+    const LookChoice c = ChooseLook(g.item.kind, g.owner, g.at, g_blades.data(), static_cast<int>(g_blades.size()),
+                                    enemyweapons::Current().take, now - g.born);
+    g.waiting = c.look == Look::Wait;
+    if (g.waiting) return false;
+    if (c.look == Look::GameBlade) {
+        const BladeSeen& b = g_blades[static_cast<size_t>(c.index)];
+        const float off = Distance(b.at, g.at);
+        g.blade = b.weapon;
+        g.boundAt = now;
+        std::memcpy(g.at, b.at, sizeof(g.at));
+        Log("gear: look of %s: %s %llX (%s, %.0f cm off, %s; drawn by the game, held as an enemy weapon)",
+            Describe(g.item).c_str(), LookName(c.look), static_cast<unsigned long long>(b.weapon), c.why, off,
+            b.loose ? "loose" : "still in his hand");
+    } else {
+        Log("gear: look of %s: %s (%s)", Describe(g.item).c_str(), LookName(c.look), c.why);
+    }
+    return true;
+}
+
+// `owner`: the enemy whose death dropped it (0: given back or let go). `blade`: a game blade it
+// rides on already (the one let go from a hand), 0 to choose.
+void AddGround(const Item& item, const float at[3], const char* why, uintptr_t owner = 0,
+               uintptr_t blade = 0) {  // g_mutex held
     if (g_ground.size() >= static_cast<size_t>(kMostGround)) {
         Log("gear: the oldest pickup (%s) is gone: %d kept in the world", Describe(g_ground.front().item).c_str(),
             kMostGround);
@@ -170,8 +237,39 @@ void AddGround(const Item& item, const float at[3], const char* why) {  // g_mut
     std::memcpy(g.at, at, sizeof(g.at));
     g.yaw = g_rng.Unit() * 6.2831853f;
     g.born = GetTickCount64();
-    g_ground.push_back(g);
+    g.owner = owner;
+    std::memcpy(g.dropAt, at, sizeof(g.dropAt));
     Log("gear: %s lies at (%.0f, %.0f, %.0f): %s", Describe(item).c_str(), at[0], at[1], at[2], why);
+    const BladeSeen* on = blade ? FindBlade(blade) : nullptr;
+    if (on && item.kind == Kind::Katana) {
+        g.blade = blade;
+        g.boundAt = g.born;
+        std::memcpy(g.at, on->at, sizeof(g.at));
+        Log("gear: look of %s: %s %llX (the blade it was held as)", Describe(item).c_str(),
+            LookName(Look::GameBlade), static_cast<unsigned long long>(blade));
+    } else {
+        ChooseFor(g, g.born);
+    }
+    g_ground.push_back(g);
+}
+
+// The game's blades, read each image (outside g_mutex: the enemy weapons' own lock).
+std::vector<BladeSeen> ReadBlades() {
+    enemyweapons::FollowedBlade all[enemyweapons::kMostFollowed];
+    const int n = enemyweapons::AllFollowed(all, enemyweapons::kMostFollowed);
+    std::vector<BladeSeen> out;
+    out.reserve(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        BladeSeen b;
+        b.weapon = all[i].weapon;
+        b.owner = all[i].owner;
+        b.takeable = foreignweapon::Takeable(all[i].type);
+        b.loose = all[i].loose;
+        b.taken = all[i].taken;
+        std::memcpy(b.at, all[i].place, sizeof(b.at));
+        out.push_back(b);
+    }
+    return out;
 }
 
 // Jin's feet, a little in front of him: where an item he gives back lies.
@@ -213,7 +311,7 @@ void OnDeath(const Foe& foe) {  // g_mutex held
     std::snprintf(why, sizeof(why), "dropped by %llX (%s, %s; a %.0f%% chance)",
                   static_cast<unsigned long long>(foe.who), hitskill::Name(kind), animal::Name(foe.archetype),
                   DropChance(kind) * 100.0f);
-    AddGround(item, foe.at, why);
+    AddGround(item, foe.at, why, foe.who);
 }
 
 void PollDeaths(const float jin[3], uint64_t now) {  // g_mutex NOT held (the world's reads)
@@ -331,11 +429,11 @@ struct CountSet {
     std::string what;
 };
 
-// The hand of `side` let go of what it held at `hand` (model) / `handWorld`.
-void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[3], std::vector<CountSet>* sets) {
-    Held& h = g_held[side];
-    const Item item = h.item;
-    h = Held{};
+// The hand of `side` let go of `item` at `hand` (model) / `handWorld`. `blade`: the game blade it
+// was held as (0: the mod's marker), which falls where the hand let it go and keeps the item when
+// it is not equipped or stashed.
+void ReleaseItem(int side, const Item& item, uintptr_t blade, const Frame& f, const float hand[3],
+             const float handWorld[3], std::vector<CountSet>* sets) {
     float ground[3] = {handWorld[0], handWorld[1], f.world[14]};  // on the ground below the hand
     Spot spot = Spot::Count;
     const Release r = Decide(item.kind, hand, f.places, &spot);
@@ -345,7 +443,7 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
         if (const char* why = Refusal(item, most)) {
             Pulse(side, 1.0f);
             Log("gear: equip REFUSED at %s: %s: %s (it drops)", SpotName(spot), Describe(item).c_str(), why);
-            AddGround(item, ground, "refused, let go");
+            AddGround(item, ground, "refused, let go", 0, blade);
             return;
         }
         Item old;
@@ -369,8 +467,8 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
                 Log("gear: Jin's most of %s is not known: the count is the game's", item.augment.c_str());
             }
         } else if (item.kind == Kind::Katana) {
-            Log("gear: the katana's perk is on: %s on the hits-to-kill floor (the blade stays Jin's)",
-                StatName(item.stat));
+            Log("gear: the katana's perk is on: %s on the hits-to-kill floor (the blade stays Jin's%s)",
+                StatName(item.stat), blade ? "; the enemy's blade falls, an enemy weapon again" : "");
         }
         return;
     }
@@ -383,11 +481,103 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
         } else {
             Pulse(side, 1.0f);
             Log("gear: the satchel is FULL (%d): %s refused (it drops)", kSatchelSize, Describe(item).c_str());
-            AddGround(item, ground, "the satchel was full");
+            AddGround(item, ground, "the satchel was full", 0, blade);
         }
         return;
     }
-    AddGround(item, ground, "let go");
+    AddGround(item, ground, "let go", 0, blade);
+}
+
+void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[3], std::vector<CountSet>* sets) {
+    const Item item = g_held[side].item;
+    g_held[side] = Held{};
+    ReleaseItem(side, item, 0, f, hand, handWorld, sets);
+}
+
+// The pickups riding on game blades, each image (g_mutex held): a waiting one decides, one whose
+// blade a hand took is carried, a carried one whose blade was let go is released, one whose blade
+// is gone shows the marker where it was.
+void FollowBlades(const Frame& f, uint64_t now, std::vector<CountSet>* sets) {
+    foreignweapon::Now taken;
+    const bool anyTaken = foreignweapon::NowTaken(&taken);
+    const bool inHand = anyTaken && (taken.phase == foreignweapon::Phase::Asked ||
+                                     taken.phase == foreignweapon::Phase::Coming ||
+                                     taken.phase == foreignweapon::Phase::Held);
+    for (int side = 0; side < 2; ++side) {
+        Carried& c = g_carried[side];
+        if (!c.on) continue;
+        if (inHand && taken.weapon == c.blade && taken.side == side) {
+            if (f.valid[side]) {
+                std::memcpy(c.hand, f.grips[side], sizeof(c.hand));
+                c.handKnown = true;
+            }
+            Spot spot = Spot::Count;
+            if (c.handKnown && Decide(c.item.kind, c.hand, f.places, &spot) != Release::Drop) {
+                xr::TouchBuzz(side, 0.2f);  // at a place that takes it
+            }
+            continue;
+        }
+        const Carried was = c;
+        c = Carried{};
+        float handWorld[3];
+        if (was.handKnown) {
+            ToWorld(f.world, was.hand, handWorld);
+        } else {
+            std::memcpy(handWorld, f.world + 12, sizeof(handWorld));
+        }
+        const float none[3] = {1e6f, 1e6f, 1e6f};  // not known: never at a body slot
+        Log("gear: the %s hand let go of %s (the game's blade %llX)", side ? "right" : "left",
+            Describe(was.item).c_str(), static_cast<unsigned long long>(was.blade));
+        ReleaseItem(side, was.item, was.blade, f, was.handKnown ? was.hand : none, handWorld, sets);
+    }
+    for (size_t i = 0; i < g_ground.size();) {
+        Ground& g = g_ground[i];
+        if (g.waiting) {
+            ChooseFor(g, now);
+            ++i;
+            continue;
+        }
+        if (!g.blade) {
+            ++i;
+            continue;
+        }
+        const BladeSeen* b = FindBlade(g.blade);
+        const Ride ride = RideOf(b);
+        if (ride == Ride::Gone) {
+            Log("gear: the game's blade %llX under %s is gone: the mod's marker where it lay",
+                static_cast<unsigned long long>(g.blade), Describe(g.item).c_str());
+            g.blade = 0;
+            ++i;
+            continue;
+        }
+        if (!b->loose && StillHeldTooLong(now - g.boundAt)) {
+            Log("gear: the game's blade %llX under %s stayed in its dead owner's hand %.0f s: the mod's marker "
+                "where it dropped",
+                static_cast<unsigned long long>(g.blade), Describe(g.item).c_str(), kStillHeldMs / 1000.0f);
+            g.blade = 0;
+            std::memcpy(g.at, g.dropAt, sizeof(g.at));
+            ++i;
+            continue;
+        }
+        if (b->loose) g.boundAt = now;
+        std::memcpy(g.at, b->at, sizeof(g.at));
+        const int side = inHand && taken.weapon == g.blade ? taken.side : -1;
+        if (ride == Ride::InHand && side >= 0 && side <= 1 && !g_carried[side].on) {
+            Carried& c = g_carried[side];
+            c.on = true;
+            c.item = g.item;
+            c.blade = g.blade;
+            c.handKnown = f.valid[side];
+            if (c.handKnown) std::memcpy(c.hand, f.grips[side], sizeof(c.hand));
+            Pulse(side, 0.4f);
+            Log("gear: PICKED UP %s with the %s hand: the game's blade %llX (let go at the katana's hilt or "
+                "the left hip to equip its perk, at the satchel to stash it)",
+                Describe(g.item).c_str(), side ? "right" : "left", static_cast<unsigned long long>(g.blade));
+            g_ground.erase(g_ground.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        ++i;
+    }
 }
 
 }  // namespace
@@ -487,6 +677,11 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
         g_gameMost[0].store(ReadValue(f.jin + kHeroMost + 4 * kCraftKunai, &kunai) && kunai >= 0 && kunai < 1000 ? kunai : -1);
         g_gameMost[1].store(ReadValue(f.jin + kHeroMost + 4 * kCraftSmoke, &smoke) && smoke >= 0 && smoke < 1000 ? smoke : -1);
     }
+    std::vector<BladeSeen> blades = ReadBlades();
+    {
+        std::lock_guard lock(g_mutex);
+        g_blades = std::move(blades);
+    }
     const float* jin = f.world + 12;
     if (!f.dead && Finite3(jin)) PollDeaths(jin, now);
     std::vector<CountSet> sets;
@@ -494,6 +689,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
     {
         std::lock_guard lock(g_mutex);
         UpdateCapacities();
+        FollowBlades(f, now, &sets);
         // Old pickups go.
         for (size_t i = 0; i < g_ground.size();) {
             if (now - g_ground[i].born > kGroundMs) {
@@ -541,6 +737,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
             int best = -1;
             float bestCm = kTakeReach;
             for (size_t i = 0; i < g_ground.size(); ++i) {
+                if (!g_ground[i].Drawn()) continue;  // a game blade's: taken as an enemy weapon
                 float x[3], y[3], z[3], o[3];
                 GroundFrame(g_ground[i], x, y, z, o);
                 const float d = Distance(handWorld, o);
@@ -590,7 +787,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
         }
         std::vector<std::pair<float, size_t>> order;
         for (size_t i = 0; i < g_ground.size(); ++i) {
-            order.push_back({Distance(jin, g_ground[i].at), i});
+            if (g_ground[i].Drawn()) order.push_back({Distance(jin, g_ground[i].at), i});
         }
         std::sort(order.begin(), order.end());
         for (const auto& [d, i] : order) {
@@ -626,7 +823,8 @@ int LooseNear(const float jin[3], Loose* out, int most) {
     std::lock_guard lock(g_mutex);
     std::vector<std::pair<float, size_t>> order;
     for (size_t i = 0; i < g_ground.size(); ++i) {
-        order.push_back({Distance(jin, g_ground[i].at), i});
+        // A game blade's is the enemy weapons' entry (the pull takes the blade, the item rides on it).
+        if (g_ground[i].Drawn()) order.push_back({Distance(jin, g_ground[i].at), i});
     }
     std::sort(order.begin(), order.end());
     int n = 0;
@@ -652,8 +850,18 @@ int LooseNear(const float jin[3], Loose* out, int most) {
         l.high = half;
         l.name = PullName(g.item.kind);
         l.lit = LitName(g.item.kind);
+        l.hue = RarityHue(g.item.rarity);
     }
     return n;
+}
+
+float HueOfBlade(uintptr_t weapon) {
+    if (!weapon || !g_on.load(std::memory_order_relaxed)) return 0.0f;
+    std::lock_guard lock(g_mutex);
+    for (const Ground& g : g_ground) {
+        if (g.blade == weapon) return RarityHue(g.item.rarity);
+    }
+    return 0.0f;
 }
 
 void TakeByPull(int side, uint32_t id) {
@@ -662,7 +870,7 @@ void TakeByPull(int side, uint32_t id) {
     Held& h = g_held[side];
     if (h.on) return;
     for (size_t i = 0; i < g_ground.size(); ++i) {
-        if (g_ground[i].item.id != id) continue;
+        if (g_ground[i].item.id != id || !g_ground[i].Drawn()) continue;
         float x[3], y[3], z[3], o[3];
         GroundFrame(g_ground[i], x, y, z, o);
         h.on = true;

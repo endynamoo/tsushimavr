@@ -463,8 +463,20 @@ hook) and `RealHit.cpp` (`StrikeFloor`).
   by his hits-to-kill class (normal 15 %, brute / elite 35 %, Oni 60 %, boss 100 %; Oni and
   bosses one rarity better). Kunai pouch, smoke-bomb pouch or katana, one perk (section 5).
 - **Looks**: the mod's own gadget meshes tinted by rarity (grey, green, blue, purple, gold):
-  the kunai pair, the smoke bomb, and for a katana a kunai blade at 2.2x (a marker; no katana
-  mesh of our own). The weapon finder lights and marks them; the force pull takes them.
+  the kunai pair, the smoke bomb. They are hidden behind the game's surfaces with
+  `game_depth.txt` (shipped), as the torso gadgets are; the highlight and the marker stay over
+  everything, by design. The weapon finder lights and marks them; the force pull takes them.
+- **A katana is the game's own blade** (`src/game/GearLook.h`, feat/gear-katana-visual): the
+  dead enemy's own sword when he had one (`enemy_weapons.txt take`, shipped, follows it), else
+  a loose sword within 3 m; the item rides on it. The game draws it (mesh, light, shadow,
+  depth), and a grip or the force pull takes it as any enemy weapon (ForeignWeapon.h); its
+  highlight and finder marker take the rarity's colour (`shaders/highlight.hlsl` hue). Let it go
+  at the katana's hilt or the left hip: the perk is equipped (the enemy's blade falls, an
+  enemy weapon again); at the satchel: stashed; elsewhere it lies on the blade. Fallbacks, to
+  the old marker (a kunai blade at 2.2x): no `take`, no sword of his and none near (1.5 s
+  wait for his to be followed), his sword kept in his dead hand 5 s, or the blade despawned.
+  A give-back (a swap, a refusal) rides a loose sword within 1.5 m, else the marker. Every
+  choice is logged: `gear: look of ...`.
 - **Equip**: let go at the body slot (kunai: the left forearm's kunai place; smoke: over the
   right shoulder; either pouch: the sticky bomb's place on the right chest; katana: its hilt
   or the left hip). The old item drops at Jin's feet. A pouch fills his count to the game's

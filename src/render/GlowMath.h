@@ -23,6 +23,7 @@ inline constexpr float kFadeSeconds = 0.15f;
 struct Line {
     float strength = 0.0f;  // 0 is off
     float point[kPoints][3] = {};
+    float hue = 0.0f;       // as Glow's
 };
 
 // In one image. X and Y are 0 in the middle and up is +1 at the top, with X in the same
@@ -32,6 +33,9 @@ struct Glow {
     float aspect = 1.0f;
     // 0 the highlight's light on something round; 1 a filled glowing dot (game/WeaponFinder.h).
     float fill = 0.0f;
+    // Its colour (shaders/highlight.hlsl): 0 the highlight's own orange; 1 to 5 a gear pickup's
+    // rarity, Common to Legendary (game/GearLook.h RarityHue).
+    float hue = 0.0f;
     // X, Y, radius and brightness: 1 at the mouth, and 0 for a point that is behind
     // the eye or cannot be read.
     float point[kPoints][4] = {};
@@ -67,6 +71,7 @@ inline bool Project(const Line& line, const float camera[16], float tanH, float 
         ++seen;
     }
     out->aspect = tanH / tanV;
+    out->hue = line.hue;
     out->strength = seen >= 2 ? std::fmin(line.strength, 1.0f) : 0.0f;
     return out->strength > 0.0f;
 }

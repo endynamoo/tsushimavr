@@ -61,5 +61,17 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float filled = 0.95 - 0.45 * side * side;
     float core = info.z * (1.0 - side) * (1.0 - side);
     float alpha = lerp(round, filled, info.z) * soft * bright * info.x;
-    return float4(1.0, 0.42 + 0.43 * core, 0.04 + 0.3 * core, PICK(alpha > 0.002, alpha, 0.0));
+    // info.w, the hue: 0 the orange exactly as before; 1 to 5 a gear pickup's rarity (Common grey,
+    // Uncommon green, Rare blue, Epic purple, Legendary gold; game/GearLook.h RarityHue), hotter
+    // toward white in a marker's middle. Steps and lerps: no branch, no select of vectors.
+    float3 orange = float3(1.0, 0.42 + 0.43 * core, 0.04 + 0.3 * core);
+    float h = info.w;
+    float3 rare = float3(0.80, 0.80, 0.80);
+    rare = lerp(rare, float3(0.35, 1.00, 0.35), step(1.5, h));
+    rare = lerp(rare, float3(0.30, 0.60, 1.00), step(2.5, h));
+    rare = lerp(rare, float3(0.80, 0.35, 1.00), step(3.5, h));
+    rare = lerp(rare, float3(1.00, 0.78, 0.20), step(4.5, h));
+    rare = lerp(rare, float3(1.0, 1.0, 1.0), 0.5 * core);
+    float3 colour = lerp(orange, rare, step(0.5, h));
+    return float4(colour, PICK(alpha > 0.002, alpha, 0.0));
 }
