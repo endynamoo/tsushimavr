@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.449** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.450** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -510,3 +510,9 @@ is better for every report.
 ## Available for contracting
 
 I'm available for independent, AI-assisted contracting: game modding, reverse engineering, VR, and tools. Reach me through my GitHub profile, [@endynamoo](https://github.com/endynamoo), or by opening an issue here.
+
+## A note to Flat2VR
+
+To the Flat2VR team: I have a lot of respect for what you've built for flat-to-VR modding. If you're
+ever open to revisiting my ban, I'd be glad to rejoin the community and contribute in a positive way.
+Whenever you feel it's right, thank you for considering it.
