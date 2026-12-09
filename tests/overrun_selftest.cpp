@@ -4,6 +4,7 @@
 //
 //   build\bin\overrun_selftest.exe
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -72,6 +73,24 @@ void TestParse() {
     Check("parse: a UTF-8 mark", s.Towns() && !s.Camps() && bad == 0);
     Check("describe", Describe(Parse("", true)).find("camps ON") != std::string::npos &&
                           Describe(Parse("", false)) == "off");
+    s = Parse("", true);
+    Check("parse: refill on by default, map off", s.Refill() && !s.Map() && s.refillMs == 20000 &&
+                                                       s.refillNearM == 60.0f && s.refillCap == 12);
+    s = Parse("camps towns no_friendlies\n", true);
+    Check("parse: the shipped text refills, no map", s.Refill() && !s.Map());
+    s = Parse("towns map refill 2 refill_near 2000 refill_cap 500", true, &bad);
+    Check("parse: map and refill numbers clamped", s.Map() && s.refillMs == 5000 && s.refillNearM == 1000.0f &&
+                                                       s.refillCap == 100 && bad == 0);
+    s = Parse("towns no_refill map", true);
+    Check("parse: no_refill", !s.Refill() && s.Map());
+    s = Parse("towns refill_cap 0", true);
+    Check("parse: a cap of 0 is no refill", !s.Refill());
+    s = Parse("camps map", true);
+    Check("parse: map needs towns", !s.Map());
+    s = Parse("refill", true, &bad);
+    Check("parse: refill without a number counted", bad == 1 && s.refillMs == 20000);
+    Check("describe: refill and map", Describe(Parse("towns map", true)).find("map ON") != std::string::npos &&
+                                          Describe(Parse("towns no_refill", true)).find("refill off") != std::string::npos);
 }
 
 void TestGate() {
@@ -219,6 +238,63 @@ void TestGarrison() {
     Check("host: none", ChooseHost(hosts, 0, place, 300.0f) == -1);
     Check("kinds: towns, hubs and castles", s.GarrisonKind(0) && s.GarrisonKind(2) && s.GarrisonKind(25) &&
                                                 !s.GarrisonKind(5) && !s.GarrisonKind(7));
+
+    // The view: yaw 0 looks along +X; 60 degrees each side.
+    const float eye[3] = {0, 0, 0};
+    const float ahead[3] = {10000, 0, 0}, side[3] = {0, 10000, 0}, behind[3] = {-10000, 0, 0};
+    const float edge[3] = {10000, 15000, 0};  // about 56 degrees: in view
+    Check("view: ahead", InView(ahead, eye, 0.0f));
+    Check("view: to the side is not", !InView(side, eye, 0.0f));
+    Check("view: behind is not", !InView(behind, eye, 0.0f));
+    Check("view: near the edge", InView(edge, eye, 0.0f));
+    Check("view: turned round", InView(behind, eye, 3.14159f) && !InView(ahead, eye, 3.14159f));
+    Check("view: wraps", InView(ahead, eye, 6.2831853f));
+    const float nan3[3] = {NAN, 0, 0};
+    Check("view: unknown counts as seen", InView(nan3, eye, 0.0f));
+    // Refill.
+    Garrison r;
+    r.active = r.done = true;
+    r.roster = 0x100;
+    r.wanted = 6;
+    r.refillAtMs = 100000;
+    const uint64_t t = 100000 + 20000;
+    Check("refill: due", RefillCheck(r, 4, 120.0f, true, false, t, s) == RefillWhy::Due);
+    Check("refill: full", RefillCheck(r, 6, 120.0f, true, false, t, s) == RefillWhy::Full);
+    Check("refill: too near", RefillCheck(r, 4, 59.0f, true, false, t, s) == RefillWhy::TooNear);
+    Check("refill: at 60 m", RefillCheck(r, 4, 60.0f, true, false, t, s) == RefillWhy::Due);
+    Check("refill: at 200 m", RefillCheck(r, 4, 200.0f, true, false, t, s) == RefillWhy::Due);
+    Check("refill: too far", RefillCheck(r, 4, 201.0f, true, false, t, s) == RefillWhy::TooFar);
+    Check("refill: in view", RefillCheck(r, 4, 120.0f, true, true, t, s) == RefillWhy::InView);
+    Check("refill: no view", RefillCheck(r, 4, 120.0f, false, false, t, s) == RefillWhy::NoView);
+    Check("refill: the wait", RefillCheck(r, 4, 120.0f, true, false, t - 1, s) == RefillWhy::Wait);
+    r.refills = 12;
+    Check("refill: capped", RefillCheck(r, 0, 120.0f, true, false, t, s) == RefillWhy::Capped);
+    r.refills = 0;
+    r.refillFailures = kRefillFailures;
+    Check("refill: gives up after failures", RefillCheck(r, 0, 120.0f, true, false, t, s) == RefillWhy::Capped);
+    r.refillFailures = 0;
+    r.hostGone = true;
+    Check("refill: host gone", RefillCheck(r, 0, 120.0f, true, false, t, s) == RefillWhy::HostGone);
+    r.hostGone = false;
+    r.done = false;
+    Check("refill: not while still being made", RefillCheck(r, 0, 120.0f, true, false, t, s) == RefillWhy::NotStanding);
+    r.done = true;
+    Check("refill: off", RefillCheck(r, 0, 120.0f, true, false, t, Parse("towns no_refill", true)) == RefillWhy::Off);
+    Settings wide = Parse("range 300 refill 5", true);
+    Check("refill: follows range and refill", RefillCheck(r, 0, 280.0f, true, false, 100000 + 5000, wide) == RefillWhy::Due);
+    Check("refill oni: short of the share", RefillOni(1, 2) && !RefillOni(2, 2) && !RefillOni(0, 0));
+    // A rearm forgets the refills.
+    Garrison q;
+    q.active = q.done = true;
+    q.refills = 5;
+    q.refillFailures = 2;
+    q.hostGone = true;
+    NextGarrison(q, 300.0f, 1000, s);
+    NextGarrison(q, 300.0f, 1000 + 600000, s);
+    Check("refill: a rearm forgets", q.refills == 0 && q.refillFailures == 0 && !q.hostGone);
+    for (int w = 0; w < static_cast<int>(RefillWhy::Count); ++w) {
+        Check("refill: every reason has words", std::string(RefillWhyText(static_cast<RefillWhy>(w))) != "?");
+    }
 }
 
 void TestSummary() {
@@ -227,6 +303,11 @@ void TestSummary() {
     b.oniMade = 1;
     Check("tally: changed", !Same(a, b));
     Check("summary", SummaryLine(b).find("1 Oni made") != std::string::npos);
+    b.refilled = 2;
+    b.mapMarkers = 3;
+    Check("tally: refill changes it", !Same(a, b));
+    Check("summary: refill and map", SummaryLine(b).find("2 put back") != std::string::npos &&
+                                         SummaryLine(b).find("map 3 markers") != std::string::npos);
 }
 
 }  // namespace

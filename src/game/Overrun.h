@@ -21,9 +21,16 @@
 //   towns          towns, the major hubs and castles get a hostile garrison when Jin comes within
 //                  `range`: Mongols and Oni made through the spawn system (caller overrun) in a
 //                  hostile roster of the game's near the place (the only safe way the mod knows
-//                  to start members; OniGroups.h). Nothing is written to the save. The map's
-//                  OCCUPIED_STATE hook is not built (the research is static only, and the
-//                  function is read by the story's scripts and fast travel): "garrison only".
+//                  to start members; OniGroups.h). Nothing is written to the save. A standing
+//                  garrison is refilled as its members die (`refill`, below): one member at a
+//                  time, while Jin is between `refill_near` and `range` of the place and neither
+//                  the place nor its host's spot is in his view, at most `refill_cap` a garrison.
+//   map            (with towns; OFF unless named, not yet tested in a headset) the map shows the
+//                  garrisoned towns and castles occupied, for drawing only: the marker refresh
+//                  (+0x963930) is told 1 where it reads OCCUPIED_STATE for the marker's occupied
+//                  flags and label. OCCUPIED_STATE itself (+0x962080), which the story's scripts,
+//                  the danger icon and fast travel read, is not hooked: they see the game's own
+//                  value. The research is docs/OVERRUN-MAP.md.
 //   no_friendlies  both of the next two:
 //   pools          the game's systemic pools whose encounters are all friendly (Japanese,
 //                  JapaneseTertiary, JapaneseDead, HutBuilder; RoninX with `ronin`) get cap 0, so
@@ -43,6 +50,7 @@
 //   camps towns no_friendlies pools peds
 //                          the parts; if the file names any, only those run (an empty file runs
 //                          them all)
+//   map                    towns: the map's town and castle markers drawn occupied (off by default)
 //   dry                    log only: nothing is requested, spawned, capped or refused
 //   allow_original_save    camps may write the game's own save (no mod save in use)
 //   redo                   camps: freed camps are put back again on this save (once per launch)
@@ -53,6 +61,10 @@
 //   oni <n>                towns: of them, Oni (2; 0..size)
 //   again <s>              towns: a place garrisoned again after Jin left it this long (600; 60..7200)
 //   kinds <k>...           towns: the location kinds garrisoned (0 2 25: Town, MajorHub, Castle)
+//   refill <s>             towns: one fallen member put back this often at most (20; 5..600)
+//   refill_near <m>        towns: not while Jin is nearer the place than this (60; 0..1000)
+//   refill_cap <n>         towns: members put back in one garrison at most (12; 0..100)
+//   no_refill              towns: fallen members stay fallen
 
 #include <cmath>
 #include <cstdint>
@@ -85,11 +97,18 @@ struct Settings {
     int oni = 2;
     uint32_t againMs = 600000;
     std::set<int32_t> kinds;  // empty: kTown, kMajorHub, kCastle
+    bool refill = true;
+    uint32_t refillMs = 20000;
+    float refillNearM = 60.0f;
+    int refillCap = 12;
+    bool map = false;
 
     bool Camps() const { return on && camps; }
     bool Towns() const { return on && towns; }
     bool Pools() const { return on && pools; }
     bool Peds() const { return on && peds; }
+    bool Refill() const { return Towns() && refill && refillCap > 0; }
+    bool Map() const { return Towns() && map; }
     bool GarrisonKind(int32_t kind) const {
         if (!kinds.empty()) return kinds.count(kind) > 0;
         return kind == fortress::kTown || kind == kMajorHub || kind == fortress::kCastle;
@@ -154,6 +173,9 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                     if (key == "size") s.size = static_cast<int>(detail::Clamp(v, 1, 12));
                     if (key == "oni") s.oni = static_cast<int>(detail::Clamp(v, 0, 12));
                     if (key == "again") s.againMs = static_cast<uint32_t>(detail::Clamp(v, 60, 7200) * 1000.0);
+                    if (key == "refill") s.refillMs = static_cast<uint32_t>(detail::Clamp(v, 5, 600) * 1000.0);
+                    if (key == "refill_near") s.refillNearM = static_cast<float>(detail::Clamp(v, 0, 1000));
+                    if (key == "refill_cap") s.refillCap = static_cast<int>(detail::Clamp(v, 0, 100));
                     continue;
                 }
             }
@@ -182,8 +204,12 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                 s.redo = true;
             } else if (word == "ronin") {
                 s.ronin = true;
+            } else if (word == "map") {
+                s.map = true;
+            } else if (word == "no_refill") {
+                s.refill = false;
             } else if (word == "range" || word == "host" || word == "size" || word == "oni" ||
-                       word == "again") {
+                       word == "again" || word == "refill" || word == "refill_near" || word == "refill_cap") {
                 pending = word;
             } else if (word == "kinds" || word == "kind") {
                 inKinds = true;
@@ -215,6 +241,17 @@ inline std::string Describe(const Settings& s) {
                   s.towns ? "ON" : "off", s.size, s.oni, s.rangeM, s.hostM, s.againMs / 1000.0,
                   s.pools ? "ON" : "off", s.pools && s.ronin ? " (Ronin too)" : "", s.peds ? "ON" : "off");
     std::string out = b;
+    if (s.towns) {
+        char r[160];
+        if (s.Refill()) {
+            std::snprintf(r, sizeof(r), "; refill ON (one every %.0f s, Jin %.0f to %.0f m away and not looking, %d a garrison)",
+                          s.refillMs / 1000.0, s.refillNearM, s.rangeM, s.refillCap);
+        } else {
+            std::snprintf(r, sizeof(r), "; refill off");
+        }
+        out += r;
+        out += s.map ? "; map ON (town and castle markers drawn occupied, display only)" : "; map off";
+    }
     if (s.redo) out += "; redo: freed camps put back again on this save";
     if (!s.kinds.empty()) {
         out += "; kinds";
@@ -447,6 +484,12 @@ struct Garrison {
     uintptr_t donor = 0;     // the host member whose entry is copied
     int wanted = 0, made = 0, failures = 0;
     uint64_t lastMakeMs = 0;
+    uintptr_t dest = 0;      // the location (CHeroDestination), for the map
+    float hostAt[3] = {};    // where the host's members appear
+    int refills = 0;         // fallen members put back (this garrison)
+    int refillFailures = 0;
+    uint64_t refillAtMs = 0; // the last put back, or when the garrison stood
+    bool hostGone = false;   // the host roster ended: nothing more is put back
 };
 
 enum class GStep { Idle, Start, Fill, Left, Rearm };
@@ -466,6 +509,9 @@ inline GStep NextGarrison(Garrison& g, float distM, uint64_t now, const Settings
                 g.leftMs = 0;
                 g.roster = g.donor = 0;
                 g.made = g.failures = 0;
+                g.refills = g.refillFailures = 0;
+                g.refillAtMs = 0;
+                g.hostGone = false;
                 return GStep::Rearm;
             }
         } else {
@@ -494,6 +540,69 @@ inline bool OniMember(int i, int size, int oni) {
     // members i where floor((i+1)*oni/size) > floor(i*oni/size)
     return ((i + 1) * oni) / size > (i * oni) / size;
 }
+
+// --- towns: refilling a standing garrison ------------------------------------------------------------
+//
+// A garrison stands (made in full) and members die. One is put back at a time when all of these
+// hold: Jin is between `refill_near` and `range` of the place (near enough that it matters, not
+// in the middle of it), neither the place nor its host's spot is within 60 degrees of where his
+// head looks (they appear unseen), `refill` seconds passed since the last one (or since the
+// garrison stood), and the garrison has had fewer than `refill_cap` put back. `standing` counts
+// the members alive or still to appear (the spawn system forgets the dead).
+
+inline constexpr float kViewHalfRad = 1.05f;   // 60 degrees each side (IntroHorde.h kViewHalf)
+inline constexpr uint64_t kViewStaleMs = 3000; // a view older than this is not trusted
+inline constexpr int kRefillFailures = 3;
+
+// Whether `spot` (world cm, Z up) is in the view of an eye at `eye` looking at `yaw` (radians,
+// 0 is +X).
+inline bool InView(const float spot[3], const float eye[3], float yaw) {
+    const float dx = spot[0] - eye[0], dy = spot[1] - eye[1];
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(yaw)) return true;  // not known: seen
+    if (dx * dx + dy * dy < 1.0f) return true;
+    float off = std::atan2(dy, dx) - yaw;
+    while (off > 3.14159265f) off -= 6.2831853f;
+    while (off < -3.14159265f) off += 6.2831853f;
+    return std::fabs(off) <= kViewHalfRad;
+}
+
+enum class RefillWhy { Due, Off, NotStanding, Full, TooNear, TooFar, InView, NoView, Wait, Capped, HostGone, Count };
+
+inline const char* RefillWhyText(RefillWhy w) {
+    switch (w) {
+        case RefillWhy::Due: return "one is put back";
+        case RefillWhy::Off: return "refill off";
+        case RefillWhy::NotStanding: return "the garrison is not standing";
+        case RefillWhy::Full: return "full";
+        case RefillWhy::TooNear: return "Jin too near";
+        case RefillWhy::TooFar: return "Jin too far";
+        case RefillWhy::InView: return "in Jin's view";
+        case RefillWhy::NoView: return "where Jin looks is not known";
+        case RefillWhy::Wait: return "the wait between two";
+        case RefillWhy::Capped: return "as many put back as allowed";
+        case RefillWhy::HostGone: return "its host roster ended";
+        default: return "?";
+    }
+}
+
+// `viewKnown`: the eye and yaw are fresh; `seen`: the place or its host's spot is in view.
+inline RefillWhy RefillCheck(const Garrison& g, int standing, float distM, bool viewKnown, bool seen,
+                             uint64_t now, const Settings& s) {
+    if (!s.Refill()) return RefillWhy::Off;
+    if (!g.done || !g.active || !g.roster) return RefillWhy::NotStanding;
+    if (g.hostGone) return RefillWhy::HostGone;
+    if (standing >= g.wanted) return RefillWhy::Full;
+    if (g.refills >= s.refillCap || g.refillFailures >= kRefillFailures) return RefillWhy::Capped;
+    if (distM < s.refillNearM) return RefillWhy::TooNear;
+    if (distM > s.rangeM) return RefillWhy::TooFar;
+    if (!viewKnown) return RefillWhy::NoView;
+    if (seen) return RefillWhy::InView;
+    if (now - g.refillAtMs < s.refillMs) return RefillWhy::Wait;
+    return RefillWhy::Due;
+}
+
+// The member put back is an Oni while fewer Oni stand than the garrison's share.
+inline bool RefillOni(int standingOni, int oni) { return standingOni < oni; }
 
 struct Host {
     uintptr_t roster = 0;
@@ -527,6 +636,9 @@ struct Tally {
     int pedKinds = 0;
     int garrisonsStarted = 0, garrisonsNoHost = 0;
     int mongolsMade = 0, oniMade = 0, membersRefused = 0;
+    int refilled = 0;
+    int mapMarkers = 0;
+    uint64_t mapOverrides = 0;
 };
 
 inline bool Same(const Tally& a, const Tally& b) {
@@ -534,19 +646,21 @@ inline bool Same(const Tally& a, const Tally& b) {
            a.campsRefused == b.campsRefused && a.poolsZeroed == b.poolsZeroed && a.poolsMixed == b.poolsMixed &&
            a.poolsRestored == b.poolsRestored && a.pedsRefused == b.pedsRefused && a.pedKinds == b.pedKinds &&
            a.garrisonsStarted == b.garrisonsStarted && a.garrisonsNoHost == b.garrisonsNoHost &&
-           a.mongolsMade == b.mongolsMade && a.oniMade == b.oniMade && a.membersRefused == b.membersRefused;
+           a.mongolsMade == b.mongolsMade && a.oniMade == b.oniMade && a.membersRefused == b.membersRefused &&
+           a.refilled == b.refilled && a.mapMarkers == b.mapMarkers && a.mapOverrides == b.mapOverrides;
 }
 
 inline std::string SummaryLine(const Tally& t) {
-    char b[512];
+    char b[640];
     std::snprintf(b, sizeof(b),
                   "%s: camps %d fresh requested, %d freed put back, %d left, %d refused (save); "
                   "pools %d friendly capped, %d mixed left, %d restored; peds %llu refused (%d kinds); "
-                  "garrisons %d started, %d with no host; %d Mongols and %d Oni made, %d refused",
+                  "garrisons %d started, %d with no host; %d Mongols and %d Oni made, %d refused, %d put back; "
+                  "map %d markers, %llu refreshes drawn occupied",
                   kTag, t.campsFresh, t.campsRetaken, t.campsLeft, t.campsRefused, t.poolsZeroed,
                   t.poolsMixed, t.poolsRestored, static_cast<unsigned long long>(t.pedsRefused),
                   t.pedKinds, t.garrisonsStarted, t.garrisonsNoHost, t.mongolsMade, t.oniMade,
-                  t.membersRefused);
+                  t.membersRefused, t.refilled, t.mapMarkers, static_cast<unsigned long long>(t.mapOverrides));
     return b;
 }
 

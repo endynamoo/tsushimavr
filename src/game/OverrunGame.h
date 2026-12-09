@@ -17,6 +17,10 @@ void ReadSwitch(const std::wstring& dir);
 // the pools, the villager kinds learned and the garrisons, on the game's thread.
 void NoteImage(bool gameplay, bool menu);
 
+// The game's thread, each camera update (enemies::HordeTick): the player's eye (world, cm) and
+// where the head looks (radians, 0 is +X), for the garrison refill's "not in his view".
+void NoteView(const float eye[3], float yaw);
+
 // The roster start's spawn answer hook (MoreEnemies.cpp, any thread the game starts rosters on):
 // true when a member of `kind` is to be refused (peds on, the kind learned as a villager's).
 bool RefuseStart(uint64_t kind);

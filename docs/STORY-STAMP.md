@@ -329,8 +329,10 @@ What the game can flip [static + live, `Occupation.h`, `FORTRESS.md`, `CRUNCH-OC
    - Try one camp in a throwaway slot first.
 3. **Towns, villages and castles held:** the spawn system (`SpawnSystem.h`, factions Mongol and
    Oni) places garrisons at the town's place (`CHeroDestination` place, kind 0 / 25), plus the
-   systemic pools (below). The mod's own "held" state lives in its save. The map shows it by
-   hooking `OCCUPIED_STATE` `+0x962080` to return 1 (CRUNCH-OCCUPATION 0.2c).
+   systemic pools (below). The mod's own "held" state lives in its save. Fallen members are put
+   back out of Jin's view (overrun.txt `refill`). The map shows them held for drawing only: the
+   marker refresh is told 1, `OCCUPIED_STATE` `+0x962080` itself is not hooked, so the scripts
+   and fast travel see the game's value (overrun.txt `map`, [OVERRUN-MAP.md](OVERRUN-MAP.md)).
 4. **Liberation is ours:**
    - A camp freed and held (FORTRESS "Hold") counts toward its zone.
    - A zone's town is freed when the mod's zone table says so.
