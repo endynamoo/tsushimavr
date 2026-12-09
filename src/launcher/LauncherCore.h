@@ -511,6 +511,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // game in the fresh mod save to the shore after the bridge, backing the save folder up
         // first (TsushimaVR Save\backup-<time>, kept by the uninstaller). Off with no file.
         L"story.txt",
+        // Placing Jin (docs/PLACE-JIN.md): "x y z" or "x y z yaw" (cm, degrees) moves him there
+        // once each time the file's text changes in the game, as the game's own warp places him,
+        // held until the ground there is found. Off with no file.
+        L"place.txt",
         // Battlefield dead (docs/BATTLEFIELD-DEAD.md): the game's pool of roadside dead opened up
         // (dead_spacing, dead_cap; nodead keeps the game's; VR only; the mod ships it on), and
         // `probe` logs the dead pools and the objects near Jin, read only, in VR and flat

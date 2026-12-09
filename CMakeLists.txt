@@ -38,6 +38,7 @@ add_library(tsushimavr SHARED
     src/game/SystemicDumpGame.cpp
     src/game/StoryProbeGame.cpp
     src/game/StoryStampGame.cpp
+    src/game/PlaceJinGame.cpp
     src/game/BattlefieldDeadGame.cpp
     src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
@@ -671,9 +672,10 @@ set_target_properties(title_scene_selftest PROPERTIES
 #   build\bin\jin_buffs_selftest.exe
 #   build\bin\story_probe_selftest.exe (story.txt's probe, src/game/StoryProbe.h)
 #   build\bin\story_stamp_selftest.exe (story.txt's stamp, src/game/StoryStamp.h)
+#   build\bin\place_jin_selftest.exe (place.txt and the stamp's shore, src/game/PlaceJin.h)
 #   build\bin\battlefield_selftest.exe (battlefield.txt's probe, src/game/BattlefieldDead.h)
 foreach(crunch_test systemic_dump_selftest jin_buffs_selftest story_probe_selftest story_stamp_selftest
-                    battlefield_selftest)
+                    battlefield_selftest place_jin_selftest)
     add_executable(${crunch_test} tests/${crunch_test}.cpp)
     target_include_directories(${crunch_test} PRIVATE src)
     target_compile_options(${crunch_test} PRIVATE /permissive- /utf-8 /W3)

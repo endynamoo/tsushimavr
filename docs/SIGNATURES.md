@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**319 of 340** offsets have a unique pattern.
+**324 of 345** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -364,6 +364,11 @@ globals, tables and vtables).
 | Instance | `+0x8488A0` | Direct | `48 89 5C 24 18 55 56 57 48 81 EC C0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 B0 00 00 00 48 8B F9` | 0 | Instance(resource, scene, parent, flag): every prefab child, the psys probe's hook | `src/game/ChiHomuraGame.cpp` |
 | ParticleTriggerAt | `+0x5B5C70` | Direct | `48 89 5C 24 08 57 48 83 EC 50 4C 89 4C 24 30` | 0 | TriggerAt(owner, tag, effect, worldPos): a one-shot at a place (Mushin's breath) | `src/game/MushinWind.h` |
 | DamageFunction | `+0x694180` | Direct | `40 55 53 56 57 41 55 41 56 48 8D 6C 24 A8` | 0 | the damage function of people and Jin (target, hit): Chi-Homura's drain reads it | `src/game/HitLog.cpp` |
+| WarpSetTransforms | `+0x916BC0` | Direct | `4C 8B DC 55 56 57 48 8D 6C 24 80 48 81 EC 80 01 00 00` | 0 | the warp's SetTransforms state (31): places the hero, horse and camera | `docs/PLACE-JIN.md` |
+| SetWorldMatrix | `+0x93F2E0` | Direct | `40 53 48 81 EC C0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 B0 00 00 00 48 8B D9 48 8B 49 38 48 85 C9 74 ?? 80 BB F4 00 00 00 00 74 ?? 48 63 83 F0 00 00 00 48 FF C0 48 C1 E0 06 48 03 81 78 02 00 00 0F 10 00 0F 10 48 10 0F 29 44 24 20 0F 10 40 20 0F 29 4C 24 30 0F 10 48 30 EB ?? 0F 28 05 ?? ?? ?? ?? 0F 28 0D ?? ?? ?? ?? 0F 29 44 24 20 0F 28 05 ?? ?? ?? ?? 0F 29 4C 24 30 0F 28 0D ?? ?? ?? ?? 4C 8B CA 0F 29 4C 24 50 33 D2 0F 29 44 24 40 4C 8D 44 24 20 48 8D 4C 24 60 E8 ?? ?? ?? ?? 48 8D 93 20 01 00 00 45 33 C9 4C 8D 44 24 60 48 8D 4C 24 60 E8 ?? ?? ?? ??` | 0 | SetWorldMatrix(entity, matrix4x4): local turn/place from a world matrix, then vtable +0x160 (pattern by hand: the generator's wildcards match its twin +0x93D060) | `src/game/PlaceJinGame.cpp` |
+| EntityTransformChanged | `+0x5930B0` | Direct | `40 57 48 83 EC 20 F6 81 E2 00 00 00 04` | 0 | the entity vtable +0x160: rebuilds +0x150, the joints, the body and the render proxy | `src/game/PlaceJinGame.cpp` |
+| EntitySetSpin | `+0x591F80` | Direct | `40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 28 03 00 00 48 85 C9 74 ?? 48 39 59 40 75 ?? 48 83 C4 20 5B E9 ?? ?? ?? ?? 48 83 C4 20 5B C3 49 8B C0` | 0 | the entity vtable +0x180: sets the spin (+0x1F0), as the warp zeroes it | `src/game/PlaceJinGame.cpp` |
+| HeroTeleportReset | `+0x8F05E0` | Direct | `41 55 41 56 48 83 EC 28 48 89 5C 24 40` | 0 | CHero vtable +0x168: resets locomotion after a warp (the warp calls it last) | `src/game/PlaceJinGame.cpp` |
 
 ## The GoTFix patterns on this build
 
