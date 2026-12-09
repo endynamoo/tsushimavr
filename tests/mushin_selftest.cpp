@@ -370,7 +370,21 @@ void TestResolve() {
         in.now = 1010;
         in.click = true;
         const FocusOutput out = f.Update(in, s);
-        Check("resolve: enough: started, one spent", out.started && Near(out.spend, 1.0f));
+        Check("resolve: enough: started, nothing spent at the start (the drain takes it)",
+              out.started && Near(out.spend, 0.0f));
+    }
+    {
+        const Settings old = Parse(true, "resolve 1 resolve at 1990 drain 0");
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.resolveKnown = true;
+        in.resolve = 3.0f;
+        f.Update(in, old);
+        in.now = 1010;
+        in.click = true;
+        const FocusOutput out = f.Update(in, old);
+        Check("resolve: drain 0: started, one spent (the old cost)",
+              out.started && Near(out.spend, 1.0f));
     }
     {
         Focus f;
