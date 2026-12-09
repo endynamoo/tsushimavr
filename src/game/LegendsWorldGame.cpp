@@ -20,6 +20,7 @@
 #include "game/OccupationGame.h"
 #include "game/SpawnSystem.h"
 #include "game/SteadyRender.h"
+#include "game/WorldLookGame.h"
 
 // legends_world.txt's probe and red (LegendsWorld.h has the rules and the static notes).
 namespace tsv::legendsworld {
@@ -131,6 +132,7 @@ void SetSettings(bool exists, const std::string& text) {
     g_known = true;
     g_settings = s;
     g_wantCamps.store(s.on && s.red && !s.everywhere, std::memory_order_relaxed);
+    worldlook::NoteUser(1, s.on && s.red);
     g_version.fetch_add(1, std::memory_order_release);
     if (!s.on) {
         if (exists) Log("%s: off", kName);
@@ -372,9 +374,17 @@ void OnBlend(uint8_t* set, bool cutscene) {
         why = "Mushin's storm";
     }
     if (cutscene) why = "a cutscene";
+    // The world look's gate (WorldLook.h): closed in the prologue, the title, a cutscene or a
+    // load, the red drops at once, as in a cutscene (the blend writes the set afresh each time,
+    // so the game's own look is back with the next blend).
+    const bool gated = !worldlook::Allowed();
+    if (gated) {
+        target = 0.0f;
+        why = worldlook::WhyNow();
+    }
     const float w = g_ease.Step(target, now,
                                 EaseMsFor(target, g_ease.w, pick.why, g_now.easeMs, g_now.fallMs),
-                                cutscene) *
+                                cutscene || gated) *
                     g_now.strength;
     if (!(w > 0.0f)) {
         if (g_redWriting) {

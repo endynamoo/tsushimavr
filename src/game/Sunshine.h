@@ -289,6 +289,60 @@ inline bool ClockWrite(const Settings& s, float clockHour, float* out) {
     }
 }
 
+// --- The game's own clock, kept while ours holds (given back when the switch goes off, or the
+// world look's gate closes: WorldLook.h) ------------------------------------------------------
+//
+// Bout 255: sunshine.txt off live left the clock at 12:00 (it "stays where it is and runs on"),
+// so a cutscene lit for dusk stayed white. Now the game's hour is followed while ours holds: the
+// first read is the game's; each read after is either the game's run since the last (a small
+// step, added) or the game setting the clock itself (a jump of more than kGameSetHours: a load,
+// a cutscene's own hour, taken as the game's); our writes are not the game's. Given back, the
+// clock is written to the game's hour (unless the game set its own since, already the read).
+inline constexpr float kGameSetHours = 0.25f;
+
+// The signed difference a - b on the clock's face (-12..12).
+inline float Signed(float a, float b) {
+    float d = Wrap(a - b);
+    if (d > 12.0f) d -= 24.0f;
+    return d;
+}
+
+class GameClock {
+public:
+    // Each tick while ours may hold, with the clock as read (before any write this tick).
+    void Note(float read) {
+        read = Wrap(read);
+        if (!kept_) {
+            kept_ = true;
+            hour_ = read;
+        } else if (Apart(read, last_) > kGameSetHours) {
+            hour_ = read;  // the game set it itself
+        } else {
+            hour_ = Wrap(hour_ + Signed(read, last_));  // the game's run
+        }
+        last_ = read;
+    }
+    // After our write of `to` (not the game's).
+    void Wrote(float to) { last_ = Wrap(to); }
+    // Giving it back, with the clock as read now: true and the hour to write when it differs
+    // from the read; false with nothing kept or nothing to write. Forgets either way.
+    bool Release(float read, float* out) {
+        if (!kept_) return false;
+        Note(read);
+        kept_ = false;
+        if (Apart(hour_, Wrap(read)) <= kHoldSlack) return false;
+        *out = hour_;
+        return true;
+    }
+    bool kept() const { return kept_; }
+    float hour() const { return hour_; }
+
+private:
+    bool kept_ = false;
+    float hour_ = 0.0f;  // the game's hour, as it would be without ours
+    float last_ = 0.0f;  // the clock after the last read or our write
+};
+
 // "HH:MM" of an hour.
 inline void Clock(float hour, char (&out)[8]) {
     const int minutes = static_cast<int>(Wrap(hour) * 60.0f + 0.5f) % (24 * 60);

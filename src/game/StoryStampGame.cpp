@@ -54,6 +54,8 @@ std::atomic<int> g_backupResult{0};  // 0 waiting, 1 done, -1 failed
 // The spirit start armed and not over, or a stamp under way: other parts' graph requests wait
 // (HoldsWorldRequests).
 std::atomic<bool> g_hold{false};
+// The spirit start's summary logged in this world (SpiritStartDone); cleared at the title.
+std::atomic<bool> g_spiritDone{false};
 
 std::mutex g_mutex;
 std::vector<std::string> g_lines;  // for the log (g_mutex), written by the control thread
@@ -288,6 +290,7 @@ void Reset() {
     g_stampEnded = false;
     g_stampTook = 0;
     g_restampEnded = false;
+    g_spiritDone.store(false, std::memory_order_relaxed);
 }
 
 // The backup asked for and the stamp under way (both triggers; the spirit start's with its fade,
@@ -387,6 +390,7 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
         float jin[3] = {};
         const bool read = storyprobe::JinPlace(jin);
         Say(g_seq.Summary(now, read ? jin : nullptr));
+        g_spiritDone.store(true, std::memory_order_relaxed);
     }
 }
 
@@ -688,5 +692,7 @@ void ReadSwitch(const std::wstring& dir) {
 }
 
 bool HoldsWorldRequests() { return g_hold.load(std::memory_order_relaxed); }
+
+bool SpiritStartDone() { return g_spiritDone.load(std::memory_order_relaxed); }
 
 }  // namespace tsv::storystamp

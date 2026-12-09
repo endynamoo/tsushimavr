@@ -184,6 +184,7 @@
 #include "game/MushinStormGame.h"
 #include "game/SunshineGame.h"
 #include "game/LegendsWorldGame.h"
+#include "game/WorldLookGame.h"
 #include "game/FightBlurGame.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
@@ -19778,6 +19779,10 @@ void OnSetPose(SafetyHookContext& ctx) {
                        kind == CameraKind::Scripted && site == kMenuReturn);
     // battlefield.txt step A (BattlefieldDead.h): the dead pools' spacing and cap, on the game's thread.
     battlefield::NoteImage(kind == CameraKind::Player, kind == CameraKind::Scripted && site == kMenuReturn);
+    // The world look's gate (WorldLook.h): play, a cutscene, the menu, and the prologue's
+    // missions once a second, for sunshine.txt and legends_world.txt.
+    worldlook::NoteImage(kind == CameraKind::Player, kind == CameraKind::Scripted && site != kMenuReturn,
+                         kind == CameraKind::Scripted && site == kMenuReturn);
     // legends_world.txt's red (dev): in play or not, and the nearest occupied camp, once a second.
     legendsworld::NoteImage(kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
@@ -20688,6 +20693,9 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     // the grass's far end ("scaled by LODAdjust so that it can match the distance at which
     // grass is drawn"). The blend writes the set afresh each time, so once per blend.
     FoliageBlend(set);
+    // The world look's gate (WorldLook.h): closed in the prologue (until the spirit start is
+    // done), the title, any cutscene and a load; sunshine and legends_world act only while open.
+    worldlook::Update(cutscene);
     // sunshine.txt (Sunshine.h): the world's clock held in daytime and the weather asked Clear,
     // before Mushin's storm and night (they still win while the focus lasts).
     sunshine::Tick();

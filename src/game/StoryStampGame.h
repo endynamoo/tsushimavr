@@ -23,4 +23,8 @@ void NoteImage();
 // complete the whole prologue at once mid-ride (bout 253: the early trigger). Any thread.
 bool HoldsWorldRequests();
 
+// The spirit start's summary ("spirit start: done ...") was logged in this world (until the
+// title): the prologue is over for the world look's gate (WorldLookGame.h). Any thread.
+bool SpiritStartDone();
+
 }  // namespace tsv::storystamp

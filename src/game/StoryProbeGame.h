@@ -26,6 +26,8 @@ void NoteImage();
 // thread only. Each finds the game's code first (logged once); false / 0 when it is missing,
 // the graph is not up, or a pointer does not look right.
 bool GraphFound();
+// Not in safe mode (the reads below may be used; the world look's gate, WorldLookGame.cpp).
+bool ReadsAllowed();
 // Every word's task: its id, slot and both states (TaskState), indexed by word.
 bool ReadGraph(std::vector<TaskState>* out);
 // A slot's mission id (up the nodes to the first of type 0); 0 for none.

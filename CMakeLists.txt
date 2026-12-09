@@ -74,6 +74,7 @@ add_library(tsushimavr SHARED
     src/game/MushinStormGame.cpp
     src/game/SunshineGame.cpp
     src/game/LegendsWorldGame.cpp
+    src/game/WorldLookGame.cpp
     src/game/FightBlurGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/NoGlintsGame.cpp
@@ -1196,6 +1197,18 @@ add_executable(spawn_system_selftest tests/spawn_system_selftest.cpp)
 target_include_directories(spawn_system_selftest PRIVATE src)
 target_compile_options(spawn_system_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(spawn_system_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the world look's gate (WorldLook.h: closed in the prologue, the title, a
+# cutscene and a load, for sunshine.txt and legends_world.txt) (header only). Run:
+#   build/bin/world_look_selftest.exe
+add_executable(world_look_selftest tests/world_look_selftest.cpp)
+target_include_directories(world_look_selftest PRIVATE src)
+target_compile_options(world_look_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(world_look_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

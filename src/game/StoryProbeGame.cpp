@@ -396,6 +396,8 @@ void Start(bool safeMode) { g_safe.store(safeMode, std::memory_order_relaxed); }
 
 bool GraphFound() { return FindCode(); }
 
+bool ReadsAllowed() { return !g_safe.load(std::memory_order_relaxed); }
+
 bool ReadGraph(std::vector<TaskState>* out) { return out && FindCode() && ReadAll(out); }
 
 uint64_t MissionOfSlot(int16_t slot) { return FindCode() ? MissionOf(slot) : 0; }
