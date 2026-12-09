@@ -189,6 +189,104 @@ The selftest (`live_ragdoll_selftest`, 56 checks) runs a living man punched side
 standing: a levitation. So the live ragdoll is the head and trunk thrown by the punch over his
 Stun, and the full knock-down is the next step.
 
+## 4. The game's own knock-down, asked for by the head punch (`feat/knockdown`, 2026-12-09)
+
+Static, `GhostOfTsushima.exe` v1053.9.1110.1020. Section 2's lead, followed to the end.
+
+### How the game picks a stun
+
+- **The stun kind is chosen in the damage step**, per hit, from its tags and the target
+  (`+0x8524E9`.., inside `+0x8510EF`; `esi` = -1 none or a stun kind). A jump table at
+  `+0x8572C4` then writes it into the **hit record's** flags (`+0x90`):
+
+  | Kind | Hit flag | With it |
+  |---|---|---|
+  | 0 Flinch | `0x800` | where at `+0xB0`, `+0xC0` |
+  | 1 Stumble | `0x1000` | the way at `+0xD0` (`+0x85A6D0(hit, way)`) |
+  | 2 **Throw**, 3 Drown, 5 Wounded, 6 Recover | `0x2000` | a launch velocity (cm/s) at `+0xE0`, `+0xF0` |
+  | 4 Immobilize | `0x8000` | |
+  | 7 Dismount | `0x10000` | |
+
+- The Throw's velocity comes from `+0x84C740`: a speed range, the hit's way and a lift. The
+  tagged throws use 300 with a 200 lift, 800 with none, 1000 with 300 and 1500 with 300 cm/s.
+- The victim's stun skill plays the clip with its get-up: `CNewStunSkill`, class id `0x232`
+  (names at `+0x17BD4A0` / `+0x17B8100`), vtable `+0x1271258`, its code at `+0xB81000`..`+0xB87000`.
+- **The game's own knock-down call:** `+0x6A37A0(person, velocity)`.
+  - It takes a hit from the pool (head `+0x34D8208`), sets it on him (`+0x84B800`), and sets
+    only the Throw (`+0x85A8D0(hit, velocity, 0)`). It applies it at once (`+0x85A960`).
+  - Its callers (`+0x8E4221`, `+0x8FC156`, `+0xB57B5F`) push a man 200 cm/s straight back:
+    his local -X, through `+0x93FFD0`. The script has it as a native (`+0xCF1880`), and the
+    Throw setter too (`+0xCE8F10`).
+  - RE-NOTES called it "the blocked-hit maker" and `0x2000` "Blocked". That was wrong:
+    `0x2000` on the hit record is the Throw.
+- **Statuses ("affects")** are separate from the fall.
+  - They live at person `+0x1DE0` (0x28 each), and type i is bit `1 << i`: 0 Staggered,
+    1 KnockedDown, 2 Bleeding, 3 Poisoned, 4 Burning ...
+  - A hit carries the statuses its tags give (`+0x1C8`, 0x18 each, count `+0x1D0`). The rows
+    are in tables from `+0x1205470`.
+  - These tags give KnockedDown:
+
+    | Tag | How long | When |
+    |---|---|---|
+    | `0x103EB2580AC6116E` | 4.5 s | a guard break by a heavy (`0x7D220899E6B0BF89`), or a request with `0x1023BFA0A034D95D` |
+    | `0xACD0FAFB23E5C4CE` | 4 s | |
+    | `0xA48EFA4AA6A3FA70` | 2.5 s | |
+    | `0x1441DF03BEA0B39C` | 3.5 s | |
+    | `0x1196A903B845BD70` | 5 s | a blocked-tag hit |
+
+  - The status is what the AI reads (who is down, who may be finished). The fall itself is
+    the Throw flag.
+
+### What the head punch asks now (`HeadKnock.h AskFor`, `KnockDownGame.cpp`)
+
+- **A normal enemy: a Throw**, through the game's own `+0x6A37A0`.
+  - It goes along the punch: the fist's way on the ground, or from Jin to him if the fist had
+    none, as for an uppercut.
+  - At head_speed it throws at 300 cm/s; a faster fist adds half its extra speed, up to 800.
+    The lift is 200.
+- **An elite: a Stumble** along the punch. These are `+0x6A37A0`'s own steps with the
+  Stumble setter `+0x85A6D0`.
+- **A boss:** the heavy stagger, as before.
+- **The fallback is unchanged:** his Stun or guard break and the 1.5 m knock-back. It plays
+  when the request is refused, and the `head punch:` line says why. The reasons can be:
+  - an address that is not as expected;
+  - he is not a person on foot, or he is down or dead;
+  - the pool is empty;
+  - a fault (then the call is off until a restart).
+- `hand_to_hand.txt`: `head_knock down` (the default) or `head_knock stun` (the old Stun and
+  knock-back only). `head_knock <m>` is still the fallback's distance.
+
+### The probe (`stun:` lines, always on, read only)
+
+- At the start of the game's damage function (HitLog's hook), every hit on a person is
+  checked. It gets a line for a Throw, Immobilize or Dismount, a Staggered/KnockedDown
+  status, or a Stumble not from the mod's own hits. A Flinch is not logged (every game combo hit
+  has one), and neither is the mod's own hits' Stumble (they all carry `0x1000`: `11C01041`).
+- The line has:
+  - the kind;
+  - the flags;
+  - the launch velocity, for a Throw;
+  - the statuses and their seconds;
+  - who hit him: the mod's hit, Jin's (the game's), another person, or no one (a knock-down
+    call, a bomb or a script);
+  - up to 4 of the hit's reaction tags.
+- At most 8 lines a second and 300 a session.
+
+### Headset steps (knock-down)
+
+1. Throw one **sticky bomb** at a group, and do one **Wind kick** if it is unlocked. The
+   `stun:` lines show which kind and launch speed the game uses.
+2. Punch a normal enemy hard in the head. The log should say:
+
+   `head punch: ... KNOCKED DOWN; the game's knock-down asked, 300 cm/s along (...)`
+
+   followed by `stun: ... gets Throw (knocked down) ... by no one`.
+
+   Watch for a fall to the ground along the punch, then his own get-up.
+3. Punch an elite in the head: `the game's stumble asked`, and `stun: ... gets Stumble`.
+4. If no fall is seen, `head_knock stun` brings back the Stun and knock-back. Bring back
+   `tsushimavr.log` (`head punch:`, `stun:`, `knockdown:`).
+
 ## Headset steps
 
 1. **Probe again first:**

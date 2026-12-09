@@ -386,3 +386,12 @@ PsysStop              0x74DC30  code  src/game/ChiHomuraGame.cpp StopPsys(psys, 
 Instance              0x8488A0  code  src/game/ChiHomuraGame.cpp Instance(resource, scene, parent, flag): every prefab child, the psys probe's hook
 ParticleTriggerAt     0x5B5C70  code  src/game/MushinWind.h      TriggerAt(owner, tag, effect, worldPos): a one-shot at a place (Mushin's breath)
 DamageFunction        0x694180  code  src/game/HitLog.cpp        the damage function of people and Jin (target, hit): Chi-Homura's drain reads it
+# The head punch's knock-down (src/game/KnockDownGame.cpp, docs/LIVE-RAGDOLL.md section 4)
+KnockDownCall         0x6A37A0  code  src/game/KnockDownGame.cpp KnockDown(person, velocity): a pooled hit with the Throw flag 0x2000, applied (was "blocked-hit maker")
+HitOnPerson           0x84B800  code  src/game/KnockDownGame.cpp HitOn(hit, person): sets a pooled hit up on him
+HitStumble            0x85A6D0  code  src/game/KnockDownGame.cpp Stumble(hit, way): flag 0x1000, way at +0xD0
+HitThrow              0x85A8D0  code  docs/LIVE-RAGDOLL.md      Throw(hit, velocity, second): flag 0x2000, +0xE0/+0xF0 (script +0xCE8F10)
+HitApply              0x85A960  code  src/game/KnockDownGame.cpp Apply(hit): applies a hit at once
+DropRef               0x7E0560  code  src/game/KnockDownGame.cpp drops an object's last reference
+StunKindTable         0x8572C4  data  docs/LIVE-RAGDOLL.md      the damage step's jump table: stun kind -> hit flags
+HitPoolHead           0x34D8208 data  src/game/KnockDownGame.cpp the free hits' head (read through +0x6A37BF)

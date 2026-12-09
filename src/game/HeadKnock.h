@@ -17,8 +17,15 @@
 //     knocked back `head_knock` m; an elite his guard break and half of it; a boss only a heavy
 //     stagger (a blocked-tag hit), no knock-back.
 //
+//   - 2026-12-09 (the owner: "knock an enemy DOWN, a fall to the ground and get up"): the game's
+//     own knock-down is asked for (KnockDown.h, KnockDownGame.cpp): a normal enemy a Throw
+//     along the punch, an elite a Stumble, a boss the heavy stagger as before. If the game's
+//     call cannot be made, the Stun and knock-back above stay the fallback.
+//
 // hand_to_hand.txt (Unarmed.h Parse): `head_ragdoll on|off` (on), `head_speed <cm/s>` (10 to
-// 2000; 35), `head_knock <m>` (0 to 10; 1.5). No game or Windows code here (fist_gate_selftest).
+// 2000; 35), `head_knock down|stun` (down: the game's knock-down; stun: the Stun and
+// knock-back only), `head_knock <m>` (0 to 10; 1.5, the fallback's distance). No game or
+// Windows code here (fist_gate_selftest, knockdown_selftest).
 
 #include <cmath>
 
@@ -31,11 +38,36 @@ inline constexpr float kKnockDefault = 1.5f;    // m knocked back (a normal enem
 inline constexpr float kKnockSeconds = 0.4f;
 inline constexpr float kSpeedDefault = 35.0f;  // cm/s, the slowest head punch that knocks down
 
+enum class Mode { Down, Stun };
+
 struct Settings {
     bool on = true;               // head_ragdoll
     float knock = kKnockDefault;  // head_knock <m>
     float speed = kSpeedDefault;  // head_speed <cm/s>
+    Mode mode = Mode::Down;       // head_knock down|stun
 };
+
+// What a Knock asks the game for (KnockDown.h): a Throw (a fall and get-up), a Stumble, or
+// nothing of the game's (the Stun and knock-back fallback).
+enum class Ask { Throw, Stumble, Fallback };
+
+inline Ask AskFor(const Settings& s, eliteboss::Rank rank) {
+    if (s.mode != Mode::Down) {
+        return Ask::Fallback;
+    }
+    return rank == eliteboss::Rank::Normal ? Ask::Throw
+           : rank == eliteboss::Rank::Elite ? Ask::Stumble
+                                             : Ask::Fallback;
+}
+
+inline const char* AskName(Ask a) {
+    switch (a) {
+        case Ask::Throw: return "a Throw (knocked down)";
+        case Ask::Stumble: return "a Stumble";
+        case Ask::Fallback: return "the Stun and knock-back";
+    }
+    return "?";
+}
 
 enum class Result {
     Off,       // head_ragdoll off
