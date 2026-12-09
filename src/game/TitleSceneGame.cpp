@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/CameraProbe.h"
 #include "game/GamePiecesGame.h"
 #include "game/TitleScene.h"
 
@@ -119,6 +121,23 @@ const pieces::Piece kFacts[kFactCount] = {
     {"the skippable-scene slot", 0x9D3470, "48 83 EC 38 48 89 0D ?? ?? ?? ?? 48 8B 0D", 4, 3, 7,
      0x34EE7E0},
 };
+// The lobby report's globals (docs/INGAME-LOBBY.md), each read through an instruction that
+// uses it, so another build finds it or leaves it "?": the local hero (Signatures.h LocalHero),
+// the inventory bank byte (+0x59A960: cmp byte [+0x1D865F8], 1; sete al; ret), the session state
+// the warp's WaitForNetConnection tests (+0x91BD3A: mov edx, [+0x3496740]) and the state the
+// Legends entry gate wants at 6 (+0x54509F: mov esi, [+0x34CBB70]; else "Legends mode
+// unavailable ... boot to title"). Read only.
+enum LobbyId : int { kLobbyHero, kLobbyBank, kLobbySession, kLobbyGate, kLobbyCount };
+const pieces::Piece kLobbyPieces[kLobbyCount] = {
+    {"the local hero", 0x4E470F, "48 8B 15 ?? ?? ?? ?? 48 3B F2 74", 0, 3, 7, 0x34DBC30},
+    {"the inventory bank byte", 0x59A960, "80 3D ?? ?? ?? ?? 01 0F 94 C0 C3", 0, 2, 7, 0x1D865F8},
+    {"the session state", 0x91BD3A, "8B 15 ?? ?? ?? ?? 33 ED 89 6C 24 78", 0, 2, 6, 0x3496740},
+    {"the Legends entry gate's state", 0x54509F, "8B 35 ?? ?? ?? ?? 48 8B FA 48 8B D9 83 FE 06", 0, 2, 6,
+     0x34CBB70},
+};
+pieces::Found g_lobby[kLobbyCount];
+constexpr uintptr_t kHeroPos = 0x120;  // the hero's place (MoveSolve.h kPos)
+
 constexpr uintptr_t kWorldModeAt = 0x80F09;
 constexpr uintptr_t kFadeAlphaAt = 0xC;
 pieces::Found g_facts[kFactCount];
@@ -230,6 +249,7 @@ std::atomic<bool> g_islandIsTitle{false};  // the island is up, stored as the ti
 std::atomic<bool> g_leftTitle{false};      // a warp that is not the title's was asked since
 uint64_t g_islandLoadedAt = 0;             // GetTickCount64 when it loaded (0: not since)
 std::atomic<int> g_lines{0};
+std::atomic<uint64_t> g_worldAt{0};        // GetTickCount64 when the last world loaded (lobby report)
 
 struct Tracked {
     uintptr_t warp = 0;
@@ -386,6 +406,7 @@ void OnRequestWarp(safetyhook::Context& ctx) {
 
 void OnWorldHash(safetyhook::Context& ctx) {
     const uint64_t computed = ctx.rax;
+    g_worldAt.store(GetTickCount64(), std::memory_order_relaxed);
     const bool pending = g_swapPending.exchange(false, std::memory_order_relaxed);
     const uint64_t stored = StoredHash(computed, pending);
     const std::string name = Text(Read<uintptr_t>(ctx.rdi));
@@ -463,6 +484,80 @@ void OnSetState(safetyhook::Context& ctx) {
                 (GetTickCount64() - slot->since) / 1000.0, Facts().c_str());
         }
         *slot = Tracked{};
+    }
+}
+
+// --- The lobby report (read only; docs/INGAME-LOBBY.md) ----------------------------------------
+
+int Global32(LobbyId id, bool byte) {
+    if (!g_lobby[id].ok(kLobbyPieces[id])) return -1;
+    const uintptr_t at = Base() + g_lobby[id].data;
+    if (byte) {
+        uint8_t v = 0;
+        return Copy(at, &v, sizeof(v)) ? v : -1;
+    }
+    int32_t v = 0;
+    return Copy(at, &v, sizeof(v)) ? v : -1;
+}
+
+LobbyReading ReadLobby(uint64_t now, uint64_t worldAt, uint64_t* lastPoses) {
+    LobbyReading r;
+    r.sinceWorldS = (now - worldAt) / 1000.0;
+    const uintptr_t game = g_game.load(std::memory_order_relaxed);
+    if (game) {
+        r.world = Text(Read<uintptr_t>(game + kGameWorldName));
+        r.title = Read<uint64_t>(game + kGameWorldHash) == kTitleWorldHash;
+    }
+    r.islandAsTitle = g_islandIsTitle.load(std::memory_order_relaxed);
+
+    camera::Snapshot snap{};
+    if (camera::GetSnapshot(&snap) && snap.valid) {
+        r.camOk = true;
+        std::memcpy(r.camPos, snap.position, sizeof(r.camPos));
+        std::memcpy(r.camFwd, snap.forward, sizeof(r.camFwd));
+        r.camAgeMs = now >= snap.tickMs ? now - snap.tickMs : 0;
+    }
+    const uint64_t poses = camera::MainPoses();
+    if (*lastPoses != ~0ull) r.poses = static_cast<long long>(poses - *lastPoses);
+    *lastPoses = poses;
+
+    if (g_lobby[kLobbyHero].ok(kLobbyPieces[kLobbyHero])) {
+        uintptr_t jin = 0;
+        r.jinRead = Copy(Base() + g_lobby[kLobbyHero].data, &jin, sizeof(jin));
+        r.jin = r.jinRead && jin >= 0x10000 ? jin : 0;
+        float at[3] = {};
+        if (r.jin && Copy(r.jin + kHeroPos, at, sizeof(at)) && std::isfinite(at[0]) &&
+            std::isfinite(at[1]) && std::isfinite(at[2])) {
+            r.jinPosOk = true;
+            std::memcpy(r.jinPos, at, sizeof(at));
+        }
+    }
+    r.bank = Global32(kLobbyBank, true);
+    r.session = Global32(kLobbySession, false);
+    r.gate = Global32(kLobbyGate, false);
+    return r;
+}
+
+DWORD WINAPI LobbyWorker(void*) {
+    uint64_t seenWorld = 0, lastAt = 0, lastPoses = ~0ull;
+    int lines = 0, total = 0;
+    for (;;) {
+        Sleep(250);
+        const uint64_t worldAt = g_worldAt.load(std::memory_order_relaxed);
+        if (worldAt != seenWorld) {
+            seenWorld = worldAt;
+            lastAt = 0;
+            lines = 0;
+        }
+        const uint64_t now = GetTickCount64();
+        if (!LobbyDue(now, worldAt, lastAt, lines, total)) {
+            if (total >= kLobbyLineBudget) return 0;
+            continue;
+        }
+        lastAt = now;
+        ++lines;
+        ++total;
+        Log("%s", LobbyLine(ReadLobby(now, worldAt, &lastPoses)).c_str());
     }
 }
 
@@ -552,6 +647,16 @@ void Start(const std::wstring& dir, bool safeMode) {
         return;
     }
     g_checked.store(true, std::memory_order_relaxed);
+    // The lobby report: read only, whatever the mode (docs/INGAME-LOBBY.md).
+    if (pieces::FindAll("title scene lobby", kLobbyPieces, kLobbyCount, g_lobby)) {
+        Log("title scene: lobby report on: after each world loads, a line every %llu s for %llu s "
+            "(the camera, the main view's poses, Jin, the bank, session and Legends gate states)",
+            static_cast<unsigned long long>(kLobbyEveryMs / 1000),
+            static_cast<unsigned long long>(kLobbyWindowMs / 1000));
+    } else {
+        Log("title scene: lobby report on, with \"?\" for what was NOT found above");
+    }
+    if (HANDLE worker = CreateThread(nullptr, 0, LobbyWorker, nullptr, 0, nullptr)) CloseHandle(worker);
     if (s.mode == Mode::Probe) {
         Log("title scene: PROBE (title_scene.txt, %d lines not understood): every warp request, "
             "every world loaded and every warp's states are logged; nothing is changed (game "
