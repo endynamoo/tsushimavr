@@ -1199,8 +1199,6 @@ void TestShipped() {
     Check("run: the launcher never writes a run-only switch's file", !offered);
 }
 
-int main(int argc, char** argv) {
-    TestShipped();
 // The VR anti-aliasing's automatic choice and the headset's preview (docs/UPSCALE.md,
 // docs/HEADSET-RESOLUTION.md).
 void TestGuardAndHeadset() {
@@ -1340,6 +1338,7 @@ void TestGuardAndHeadset() {
 }
 
 int main(int argc, char** argv) {
+    TestShipped();
     TestGuardAndHeadset();
     TestTable();
     TestDebug();
