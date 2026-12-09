@@ -6,6 +6,10 @@ has releases.
 
 ## [Unreleased]
 
+### The new name: Genkō: Fallen Tsushima (2026-12-09)
+
+The project is now **Genkō: Fallen Tsushima** (元寇, the Mongol invasions of Japan). Only the name players see changes: the repo, `TsushimaVR.exe`, the mod's files, the saves and updates keep their names.
+
 ### Built on 2026-12-09, not yet released or tested in the headset
 
 Today is a "snowball build": features are built one after another and tested all together at the end. **Nothing
