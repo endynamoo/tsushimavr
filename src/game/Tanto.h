@@ -866,6 +866,18 @@ public:
 
     State state() const { return state_; }
 
+    // equipment.txt (docs/EQUIPMENT-PERSISTENCE.md): a tanto that lay in the world when the game
+    // saved, put back there after the load: from its sheath straight to Dropped, as if it had
+    // fallen (its Fallen is set where it lay by the caller). Only from Stored; false otherwise.
+    bool PlaceDropped() {
+        if (state_ != State::Stored) return false;
+        state_ = State::Dropped;
+        turn_ = 0.0f;
+        turnTime_ = def_.turnTime;
+        fromGround_ = false;
+        return true;
+    }
+
 private:
     // Back to its sheath's rest, with its numbers kept.
     void Reset() { *this = Draw{def_}; }

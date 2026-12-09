@@ -77,6 +77,7 @@
 #include "game/BattlefieldDeadGame.h"
 #include "game/OverrunGame.h"
 #include "game/GearGame.h"
+#include "game/EquipmentGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/SkipProbeGame.h"
@@ -856,6 +857,16 @@ std::atomic<bool> g_handWeapon[2] = {};
 // no_katana.txt (JinArms.h Mode, docs/NO-KATANA.md): Jin owns no katana (the game's object stays
 // in his things, hidden: it lends the hits). Read with the other switches.
 std::atomic<bool> g_noKatana{false};
+// no_katana.txt's part of the kit (JinArms.h KitFor), read with the other switches; the kit is
+// it AND equipment.txt's (EquipmentGame.h OwnedNow: what the loaded save's record says he has).
+std::atomic<bool> g_fileKatana{true};
+std::atomic<bool> g_fileTanto{true};
+// Puts the kit together and into JinArms (both threads: the switches' and, on a record's change,
+// the pose's). `why` names who changed it, for the log.
+void ApplyKit(const char* why);
+// equipment.txt: what the game shows of Jin's things this image, fed to EquipmentGame (after
+// DriveDraw and DriveTanto).
+void FeedEquipment(const float world[16], const nativedraw::SwordDraw::Output& draw);
 // What Jin owns (JinArms.h Kit): the katana, the tanto.
 bool KatanaOwnedNow() { return arms::Global().Get().kit.katana; }
 bool TantoOwnedNow() { return arms::Global().Get().kit.tanto; }
@@ -2520,6 +2531,10 @@ float g_fallenScabbardPlace[16] = {};
 nativedrop::ForcePull g_scabbardPull;
 // Stuck in the ground or a tree (the pull's log: a stuck thing is pulled out all the same).
 bool g_fallenStuck = false, g_fallenScabbardStuck = false;
+// Resting where it fell (not in the air), and the surface under it: equipment.txt's record.
+bool g_fallenResting = false, g_fallenScabbardResting = false;
+int g_fallenSurface = -1;
+float g_fallenDepth = 0.0f;
 // The tanto (0) and its sheath (1) lying on the ground, in the world, to be lit (LightDropped),
 // and the Z on each along which the glow goes (DriveTanto).
 bool g_tantoLoose[2] = {};
@@ -3711,6 +3726,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                     sizeof(g_fallenScabbardPlace));
         g_fallenStuck = fallen.active() && fallen.stuck();
         g_fallenScabbardStuck = fallenScabbard.active() && fallenScabbard.stuck();
+        g_fallenResting = fallen.resting();
+        g_fallenScabbardResting = fallenScabbard.resting();
+        g_fallenSurface = fallen.active() ? fallen.surface() : -1;
+        g_fallenDepth = fallen.active() && fallen.stuck() ? fallen.depth() : 0.0f;
     }
     if (out.hold[1] && out.state != State::Held && katanaSide == 0) {
         // The left hand on the hilt (dual_wield.txt): its place was found from its fist as it
@@ -6952,6 +6971,23 @@ struct TantoPose {
 std::mutex g_tantoPoseMutex;
 TantoPose g_tantoPose;
 float g_tantoHeld[16] = {};  // the tanto as it was shown in the hand last (g_tantoPoseMutex)
+// What DriveTanto saw of the tanto and its sheath, for equipment.txt's record (g_tantoPoseMutex).
+struct TantoEquip {
+    uint64_t tick = 0;       // 0: never
+    bool stored = true;      // in its sheath
+    bool lying = false;      // Dropped: where it fell (or falls)
+    bool resting = false;
+    int side = 1;            // in that hand otherwise
+    int grip = 0;
+    float place[16] = {};    // lying: the world's
+    bool stuck = false;
+    float depth = 0.0f;
+    int surface = -1;
+    int sheathSide = -1;     // its sheath in that hand, -1 not held
+    bool sheathLying = false;
+    float sheathPlace[16] = {};
+};
+TantoEquip g_tantoEquip;
 bool g_tantoHeldKnown = false;
 
 // The tanto as HeldBlade.h has it, from what DriveTanto decided for this image.
@@ -8165,6 +8201,28 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         in.grip = dualwield::PinchHolds(side == 0 ? leftGrip : grip, trigger[side]);
         in.handValid = known && tracked[side] && nativedraw::ToLocal(wrists[side], sheath, in.hand);
     }
+    // equipment.txt (docs/EQUIPMENT-PERSISTENCE.md): the tanto lay in the world when the game
+    // saved, and Jin is near where it lay now: put back there, as the tanto dropped (from its
+    // sheath straight to Dropped, its fall at rest where it was, stuck as it was; one saved in
+    // the air falls from there). The kit gives the sheath back to the belt.
+    if (known && blade.state() == State::Stored && !in.giveBack && !in.dead) {
+        equipment::PutBack put;
+        if (equipment::TakePutBack("tanto", &put)) {
+            const nativedrop::Body body = heldblade::DropBody(spec, g_bladeStick.load(std::memory_order_relaxed));
+            const float still[3] = {};
+            const bool placed = put.flying ? fallen.Drop(put.m, still, root[14], body)
+                                           : fallen.Rest(put.m, body, put.stuck, put.depth, put.surface);
+            if (placed && blade.PlaceDropped()) {
+                ++drops;
+                equipment::NoteRestored("tanto", true, put.flying ? " (saved in the air: it falls from there)"
+                                                   : put.stuck ? " (stuck, as it was)" : "");
+            } else {
+                fallen.Clear();
+                equipment::NoteRestored("tanto", false, placed ? "the tanto was not in its sheath"
+                                                               : "its place is not a frame");
+            }
+        }
+    }
     const State before = blade.state();
     const tanto::Draw::Output out = blade.Update(in);
     if (g_tantoPinch.load(std::memory_order_relaxed) && out.state != State::Held &&
@@ -8294,6 +8352,28 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     } else if (fallen.active() && blade.state() != State::Dropped) {
         Log("tanto: where it fell: %s", in.giveBack ? "given back, in its sheath" : "back in its sheath");
         fallen.Clear();
+    }
+    {
+        // equipment.txt's record: where the tanto and its sheath are now.
+        std::lock_guard pose(g_tantoPoseMutex);
+        TantoEquip& e = g_tantoEquip;
+        e.tick = GetTickCount64();
+        e.stored = blade.state() == State::Stored || blade.state() == State::Returning;
+        e.lying = blade.state() == State::Dropped && fallen.active();
+        e.resting = e.lying && fallen.resting();
+        e.side = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
+        e.grip = g_weapons[kTantoSlot].grip.load(std::memory_order_relaxed);
+        if (e.lying) {
+            std::memcpy(e.place, fallen.place(), sizeof(e.place));
+        }
+        e.stuck = e.lying && fallen.stuck();
+        e.depth = e.stuck ? fallen.depth() : 0.0f;
+        e.surface = e.lying ? fallen.surface() : -1;
+        e.sheathSide = held.held ? held.side : -1;
+        e.sheathLying = sheathFallen.active();
+        if (e.sheathLying) {
+            std::memcpy(e.sheathPlace, sheathFallen.place(), sizeof(e.sheathPlace));
+        }
     }
 
     // tanto.txt `attach` (637 by default): while it is out of its sheath, the thing hangs on
@@ -10405,6 +10485,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         holdWas = draw.hold[1];
     }
     DriveTanto(joints, count, world, wrists, tracked, draw, leftHand);  // tanto.txt (Tanto.h)
+    FeedEquipment(world, draw);  // equipment.txt: what Jin has and where, for the save's record
     FeedScabbard(world, scabbard, draw);  // scabbard.txt: a held one blocks and hits
     FeedFists(world, chest, torso, draw);  // hand_to_hand.txt: the fists punch, the arms guard
     {
@@ -13525,6 +13606,26 @@ bool CollapseJointSafely(uintptr_t joints, uint32_t joint) {
     }
 }
 
+void ApplyKit(const char* why) {
+    static std::mutex kitMutex;
+    std::lock_guard lock(kitMutex);
+    const equipment::Owned own = equipment::OwnedNow();
+    arms::Kit kit;
+    kit.katana = g_fileKatana.load(std::memory_order_relaxed) && own.katana;
+    kit.tanto = g_fileTanto.load(std::memory_order_relaxed) && own.tanto;
+    input::SetNoGameBlock(!arms::MayPassBlockToGame(kit));
+    if (!(arms::Global().Get().kit == kit)) {
+        arms::Global().SetKit(kit, GetTickCount64());
+        Log("arms: (%s) the katana %s, the tanto %s (no_katana.txt: katana %s, tanto %s; the save's record: katana "
+            "%s, tanto %s)",
+            why, kit.katana ? "his" : "NOT his", kit.tanto ? "his" : "NOT his",
+            g_fileKatana.load(std::memory_order_relaxed) ? "yes" : "no",
+            g_fileTanto.load(std::memory_order_relaxed) ? "yes" : "no", own.katana ? "yes" : "no",
+            own.tanto ? "yes" : "no");
+    }
+    g_noKatana.store(!kit.katana, std::memory_order_relaxed);
+}
+
 void HideUnownedOnBelt(uintptr_t joints, uint32_t count) {
     const arms::Kit kit = arms::Global().Get().kit;
     const uint32_t belt[2] = {nativedraw::kScabbard, tanto::kJoint};
@@ -13539,7 +13640,7 @@ void HideUnownedOnBelt(uintptr_t joints, uint32_t count) {
         const bool done = CollapseJointSafely(joints, belt[i]);
         if (!said[i]) {
             said[i] = true;
-            Log("arms: %s is not his (no_katana.txt): joint %u on the belt hidden%s",
+            Log("arms: %s is not his (no_katana.txt or equipment.txt): joint %u on the belt hidden%s",
                 i == 0 ? "the katana" : "the tanto", belt[i], done ? "" : " (FAILED)");
         }
     }
@@ -17084,6 +17185,109 @@ bool GearSetCount(uintptr_t jin, int kind, int value) {
     }
     const uintptr_t at = JinCraftCountAt(kind);
     return at && WriteInt32(at, value) && JinCraftCount(kind) == value;
+}
+
+void FeedEquipment(const float world[16], const nativedraw::SwordDraw::Output& draw) {
+    using nativedraw::State;
+    equipment::Frame f;
+    f.jin = g_heroPawn.load(std::memory_order_acquire);
+    f.dead = realhit::JinIsDead();
+    f.now = GetTickCount64();
+    f.loads = g_giveBacks.load(std::memory_order_relaxed);
+    equipment::Snapshot& s = f.seen;
+    s.jinKnown = std::isfinite(world[12]) && std::isfinite(world[13]) && std::isfinite(world[14]);
+    for (int i = 0; i < 3; ++i) {
+        s.jin[i] = world[12 + i];
+    }
+    s.noKatanaMode = !g_fileKatana.load(std::memory_order_relaxed);
+    // The katana and its scabbard (the draw machine, its fall: DriveDraw).
+    {
+        std::lock_guard blade(g_bladeMutex);
+        equipment::Seen& k = s.katana;
+        k.known = draw.state != State::Unknown;
+        if (draw.state == State::Held) {
+            k.place = equipment::Place::Hand;
+            k.side = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
+            k.grip = g_weapons[kKatanaSlot].grip.load(std::memory_order_relaxed);
+        } else if (draw.state == State::Dropped && g_fallen) {
+            k.place = g_fallenResting ? equipment::Place::World : equipment::Place::Flying;
+            std::memcpy(k.m, g_fallenPlace, sizeof(k.m));
+            k.stuck = g_fallenStuck;
+            k.depth = g_fallenDepth;
+            k.surface = g_fallenSurface;
+        } else {
+            k.place = equipment::Place::Mounted;  // stored, sheathed, being drawn or put away
+            k.mount = equipment::kHip;
+        }
+        equipment::Seen& c = s.scabbard;
+        c.known = k.known;
+        if (g_fallenScabbard) {
+            c.place = g_fallenScabbardResting ? equipment::Place::World : equipment::Place::Flying;
+            std::memcpy(c.m, g_fallenScabbardPlace, sizeof(c.m));
+            c.stuck = g_fallenScabbardStuck;
+        } else if (draw.hold[0]) {
+            c.place = equipment::Place::Hand;
+            c.side = 0;
+        } else {
+            c.place = equipment::Place::Mounted;
+            c.mount = equipment::kHip;
+        }
+    }
+    // The tanto and its sheath (DriveTanto's last image; kept as it was when DriveTanto does not
+    // run: a tanto lying where it fell does not move).
+    {
+        std::lock_guard pose(g_tantoPoseMutex);
+        const TantoEquip& e = g_tantoEquip;
+        equipment::Seen& t = s.tanto;
+        t.known = e.tick != 0;
+        if (e.lying) {
+            t.place = e.resting ? equipment::Place::World : equipment::Place::Flying;
+            std::memcpy(t.m, e.place, sizeof(t.m));
+            t.stuck = e.stuck;
+            t.depth = e.depth;
+            t.surface = e.surface;
+        } else if (!e.stored) {
+            t.place = equipment::Place::Hand;
+            t.side = e.side;
+            t.grip = e.grip;
+        } else {
+            t.place = equipment::Place::Mounted;
+            t.mount = equipment::kHip;
+        }
+        equipment::Seen& h = s.sheath;
+        h.known = t.known;
+        if (e.sheathLying) {
+            h.place = equipment::Place::World;
+            std::memcpy(h.m, e.sheathPlace, sizeof(h.m));
+        } else if (e.sheathSide >= 0) {
+            h.place = equipment::Place::Hand;
+            h.side = e.sheathSide;
+        } else {
+            h.place = equipment::Place::Mounted;
+            h.mount = equipment::kHip;
+        }
+    }
+    // An enemy's weapon in a hand (ForeignWeapon.h).
+    foreignweapon::Now taken;
+    if (foreignweapon::NowTaken(&taken) && taken.side >= 0 && taken.side < 2 &&
+        (taken.phase == foreignweapon::Phase::Held || taken.phase == foreignweapon::Phase::Coming)) {
+        s.foreign[taken.side] = taken.foreign.type > 0 ? taken.foreign.type : 1;
+        s.foreignGrip[taken.side] = taken.grip == weapon::Grip::Reverse ? 1 : 0;
+    }
+    // Jin's gadget counts (the game's save keeps them; the record notes them), once a second.
+    static int counts[3] = {-1, -1, -1};
+    static uint64_t countsAt = 0;
+    if (f.jin && f.now - countsAt >= 1000) {
+        countsAt = f.now;
+        for (int i = 0; i < 3; ++i) {
+            counts[i] = JinCraftCount(gadgetcounts::kWatchedKinds[i]);
+        }
+    }
+    std::memcpy(s.counts, counts, sizeof(s.counts));
+    equipment::Update(f);
+    if (equipment::TakeOwnedChanged()) {
+        ApplyKit("equipment.txt: the save's record");
+    }
 }
 
 // The satchel on the right hip, behind the quiver's arrow spot and the gourd (the left hip is the
@@ -24113,19 +24317,14 @@ void ControlThread() {
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             const arms::Mode mode = arms::ParseMode(static_cast<bool>(file), text);
-            const arms::Kit kit = arms::KitFor(mode);
-            const bool noKatana = !kit.katana;
-            input::SetNoGameBlock(!arms::MayPassBlockToGame(kit));
-            if (!(arms::Global().Get().kit == kit)) {
-                arms::Global().SetKit(kit, GetTickCount64());
-            }
-            if (g_noKatana.exchange(noKatana) != noKatana) {
-                Log("arms: no_katana.txt: %s",
-                    noKatana ? (kit.tanto ? "Jin owns no katana (the tanto kept)"
-                                          : "Jin owns no katana (and no tanto)")
-                             : "off: Jin owns his katana and tanto");
-            }
+            const arms::Kit fileKit = arms::KitFor(mode);
+            g_fileKatana.store(fileKit.katana, std::memory_order_relaxed);
+            g_fileTanto.store(fileKit.tanto, std::memory_order_relaxed);
         }
+        // equipment.txt (EquipmentGame.h, docs/EQUIPMENT-PERSISTENCE.md): the records beside the
+        // saves, and live.equip on its timer. Then the kit: no_katana.txt AND the loaded record.
+        equipment::ReadSwitch(g_dir);
+        ApplyKit("no_katana.txt / equipment.txt");
         // no_two_hand.txt: only the katana's left hand as its second, as before (TwoHand.h).
         const bool twoHand = !switches::SwitchOn(g_dir, L"no_two_hand.txt");
         if (g_twoHand.exchange(twoHand) != twoHand) {
@@ -25046,6 +25245,8 @@ void Start(const std::wstring& moduleDir) {
     // damage.txt: the game's difficulty for hits to kill (HitsToKillGame.h).
     hitskill::Install(reinterpret_cast<uintptr_t>(base));
     gear::Install(reinterpret_cast<uintptr_t>(base));
+    // equipment.txt: NxSave's slot write and read, for the records (EquipmentGame.h).
+    equipment::Install(reinterpret_cast<uintptr_t>(base), g_dir);
     // dismember.txt: the game's dismemberment and the piece's hook (DismemberGame.h).
     dismember::Install(reinterpret_cast<uintptr_t>(base));
     // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook (DeathProbeGame.h).

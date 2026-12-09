@@ -537,6 +537,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
         // to tsushimavr_gear.json: on with no file, "off", "probe" (the game's augments, read only).
         L"gear.txt",
+        // Equipment persistence (EquipmentGame.h, docs/EQUIPMENT-PERSISTENCE.md): a record of what
+        // Jin had and where beside each game save, applied when that save loads (the tanto put back
+        // where it lay): on with no file, "off", "probe" (logged, nothing applied), radius/pickup/timer.
+        L"equipment.txt",
         // The title's background in the Legends red in the headset: legends with no file,
         // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
         L"title_background.txt",
