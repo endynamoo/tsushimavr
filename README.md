@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.1.456** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.457** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -549,6 +549,7 @@ is better for every report.
 ### Reviews and listings
 
 - [UnflatVR: TsushimaVR](https://unflatvr.com/game/pcvr/tsushimavr-endynamoo/)
+- [Full Dive: "TsushimaVR: A Physical Katana, an Open Alpha, and One Modder"](https://www.youtube.com/watch?v=OHwaacyrmtE), video by [Full Dive](https://www.youtube.com/@FullDiveVRNews)
 
 We proudly support those who support us. If you've reviewed, listed, covered or made a video about
 TsushimaVR, [let us know](https://github.com/endynamoo/tsushimavr/issues/new) and we'll add you here. Other
