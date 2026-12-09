@@ -551,6 +551,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // encounters, roads and every task (systemic_dump_N.log, systemic_tasks_N.csv), and
         // Jin's buffs (damage_taken, guard_taken, resolve_gain, stat lines). Both off with no file.
         L"systemic_dump.txt",
+        // The game's own menus, read only (docs/GAME-MENU.md): `probe` logs its screens, menus,
+        // pause counts, focus and lit rows and tabs as they change; Ctrl+F10 writes
+        // game_menu_dump_N.log. Off with no file.
+        L"game_menu.txt",
         L"jin_buffs.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
         // second, read only (story_probe_N.log, story_tasks_N.csv); `voices` logs each voice line

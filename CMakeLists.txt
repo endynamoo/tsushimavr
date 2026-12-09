@@ -21,6 +21,7 @@ add_library(tsushimavr SHARED
     src/game/CameraProbe.cpp
     src/game/CutsceneSkipGame.cpp
     src/game/PromptStopGame.cpp
+    src/game/GameMenuGame.cpp
     src/game/FlatFastForwardGame.cpp
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
@@ -411,6 +412,18 @@ target_include_directories(floating_ui_selftest PRIVATE src)
 target_compile_options(floating_ui_selftest PRIVATE /permissive- /utf-8 /W3)
 target_compile_definitions(floating_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(floating_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game menu probe's parsing and its lit-row rule (src/game/GameMenu.h,
+# header only; game_menu.txt, docs/GAME-MENU.md). Run:
+#   build\bin\game_menu_selftest.exe
+add_executable(game_menu_selftest tests/game_menu_selftest.cpp)
+target_include_directories(game_menu_selftest PRIVATE src)
+target_compile_options(game_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(game_menu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

@@ -19,6 +19,7 @@
 #include "game/CutsceneSkip.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
+#include "game/GameMenuGame.h"
 #include "game/PromptStopGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
@@ -342,6 +343,7 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     if (menu) g_seenMenu.store(now, std::memory_order_relaxed);
     const bool flat = g_flatOnly.load(std::memory_order_relaxed);
     if (!flat) skipprobe::NoteImage(scripted, gameplay, menu);  // skip_probe.txt (dev): its windows
+    gamemenu::OnGameThread(now);  // game_menu.txt `probe` (dev, read only): the game's menus
     // The slot, on the game's thread. Also put back if the game reset it (an area load).
     const float want = g_wantScale.load(std::memory_order_relaxed);
     g_lastGameApply.store(now, std::memory_order_relaxed);
@@ -518,6 +520,7 @@ void ReadSettings(const std::wstring& dir) {
     g_keepTutorialFreeze.store(switches::SwitchOn(dir, L"keep_tutorial_freeze.txt"),
                                std::memory_order_relaxed);
     promptstop::ReadSettings(dir);
+    gamemenu::ReadSettings(dir);
     static std::string lastText = "?";
     const bool candidate =
         switches::SwitchOn(dir, L"skip_candidate.txt");
