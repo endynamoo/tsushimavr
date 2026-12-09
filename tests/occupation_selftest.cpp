@@ -5,6 +5,7 @@
 //   build\bin\occupation_selftest.exe
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -277,6 +278,28 @@ void TestLayout() {
 
 }  // namespace
 
+void TestNode() {
+    // A warcamp's liberation node as the owner's dump 40 has its head: type 0 at +8, slot 0x442
+    // at +0xA, runtime index 0x3493 at +0x32, mission kind 20 (Warcamp) at +0x40.
+    Task t;
+    t.set = t.read = t.headRead = true;
+    const uint8_t head[0x48] = {0x45, 0x46, 0x01, 0x02, 0xC2, 0x72, 0xD9, 0x84, 0x00, 0x00, 0x42, 0x04, 0xFF, 0xFF,
+                                0x00, 0x00, 0xC7, 0xDB, 0xC7, 0xC3, 0x00, 0x11, 0xD5, 0x48, 0xC3, 0x1D, 0x8B, 0x45,
+                                0x00, 0x00, 0x00, 0x00, 0,    0,    0,    0,    0,    0,    0,    0,    0,    0,
+                                0,    0,    0,    0,    0,    0,    0x01, 0x00, 0x93, 0x34, 0xA8, 0x34, 0x93, 0x34,
+                                0xA9, 0x34, 0,    0,    0,    0,    0,    0,    0x14, 0x00, 0x00, 0x00, 0x04, 0x00,
+                                0x00, 0x00};
+    std::memcpy(t.head, head, sizeof(head));
+    Check("node: the mission kind at +0x40", NodeMissionKind(t) == 20);
+    Check("node: the runtime index at +0x32", NodeIndex(t) == 0x3493);
+    t.head[kNodeType] = 1;
+    Check("node: not a task node", NodeIndex(t) == -1);
+    t.headRead = false;
+    Check("node: not read", NodeMissionKind(t) == -1 && NodeIndex(t) == -1);
+    Task none;
+    Check("node: none", NodeMissionKind(none) == -1 && NodeIndex(none) == -1);
+}
+
 int main() {
     TestParse();
     TestPlan();
@@ -286,6 +309,7 @@ int main() {
     TestLoadWatch();
     TestHold();
     TestLayout();
+    TestNode();
     std::printf("occupation_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

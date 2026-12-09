@@ -451,6 +451,13 @@ public:
         // In a block or a parry, or just after (SheatheGuard.h, the weapon system): neither the
         // mouth nor the escape puts it away (Output guardRefused says so).
         bool guard = false;
+        // The other hand pinches this blade to wipe it (BladeWipe.h): it stays in the hand.
+        // Bout 240: in two wipes the sword left the right hand 0.1 to 0.4 s after the pinch.
+        // Held still, slowly, across the body for the wipe, its tip within the mouth's reach
+        // and lined up, Enters took it in ("draw: SLIDING (in)" at 88 cm out, the image of
+        // "wipe: ENDED, the sword left the right hand"): neither the mouth nor the escape
+        // puts it away while it is pinched (the holding hand's own let-go still drops it).
+        bool wiping = false;
     };
     struct Output {
         State state = State::Unknown;
@@ -1387,14 +1394,16 @@ private:
             // still there, and holding still must not put it back.
             away_ = away_ || (known_[1] && !HandAtHome());
             guardRefused_ = false;
-            if (Enters(in) && !in.guard) {
+            // Pinched to wipe (in.wiping): neither the mouth nor the escape puts it away.
+            if (Enters(in) && !in.guard && !in.wiping) {
                 Insert();
                 // Held by the hand's hold, the grip not pressed: it goes in on that (bout 227).
                 stickyInsert_ = !in.grip[1];
             } else if (in.guard && miss_ == 0 && nearMouth_) {
                 guardRefused_ = true;  // a block or a parry: never put away (SheatheGuard.h)
                 sheatheSince_ = 0;
-            } else if (Waited(!in.guard && HiltAtMouth(in) && away_, in.now, &sheatheSince_)) {
+            } else if (Waited(!in.guard && !in.wiping && HiltAtMouth(in) && away_, in.now,
+                              &sheatheSince_)) {
                 state_ = State::Sheathed;  // the escape: put away whatever the gates say
                 Let();
                 escape_ = Escape::Sheathe;

@@ -4,7 +4,8 @@
 //
 // The function uses temporary memory that belongs to its thread, and Jin can be posed on
 // any of the game's worker threads. So the pose code only posts questions here. The camera
-// update answers them, and only on a thread where the game has cast a ray itself.
+// update answers them: on its own thread once that thread's scratch stack is there, or on any
+// thread where the game has cast a ray itself (RayWatch.h MayCast, bout 239).
 
 #include <cstdint>
 
@@ -33,11 +34,13 @@ bool Waiting();
 // ignore: what the game's own ground check for Jin gives its filter, which leaves him out.
 void AnswerAll(uintptr_t ignore);
 
-// The camera update only: once every 10 s while the camera's thread cannot cast (else once a
-// minute), why the rays find nothing (RayWatch.h, bout 234).
+// The camera update only, first in it: marks its thread as the camera's (RayWatch.h MayCast),
+// and once every 10 s while that thread cannot cast (else once a minute) says why the rays
+// find nothing (RayWatch.h, bout 234).
 void Heartbeat();
 
-// The camera update only, and only on a thread where the game has cast a ray itself.
+// The camera update only: its thread with a scratch stack, or a thread where the game has cast
+// a ray itself.
 bool CanCast();
 // The first thing between two points that a hand can touch, and the way it faces: walls,
 // rocks, trees, people and horses, but not grass or water. Not Jin, or what he carries.

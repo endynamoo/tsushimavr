@@ -503,6 +503,33 @@ void TestStickyInsert() {
         Check("guard: over, it goes in", p.out.state == State::Sliding && p.out.inserting);
     }
     {
+        // Bout 240: pinched by the other hand to wipe it, held still in line at the mouth: it
+        // stays in the hand (in two wipes it went in 0.1 to 0.4 s after the pinch), then goes
+        // in once the pinch lets go.
+        Player p;
+        StickyHeld(&p);
+        p.in.wiping = true;
+        Blade(&p, 80.0f, 0.0f, 0.0f);
+        p.Run(3000);  // and longer than the escape's wait
+        Check("wipe: at the mouth while pinched, it stays in the hand", p.out.state == State::Held);
+        p.in.wiping = false;
+        for (int i = 0; i < 20 && p.out.state != State::Sliding; ++i) {
+            p.Once();
+        }
+        Check("wipe: let go, it goes in", p.out.state == State::Sliding && p.out.inserting);
+    }
+    {
+        // Gripped and pinched, the same.
+        Player p;
+        DrawIt(&p);
+        Blade(&p, 130.0f, 0.0f, 0.0f);
+        p.Run(200);
+        p.in.wiping = true;
+        Blade(&p, 80.0f, 0.0f, 0.0f);
+        p.Run(1000);
+        Check("wipe: gripped and pinched, it stays in the hand", p.out.state == State::Held);
+    }
+    {
         // With the grip held, as before: not put away while it is gripped.
         Player p;
         DrawIt(&p);

@@ -174,6 +174,8 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     // the title's background in the Legends red (title_background.txt); without it, the
     // title is the game's
     {"title_grade", L"no_title_grade_pipeline.txt"},
+    // the sharpened blit (upscale.txt); without it, the plain blit
+    {"sharpen", L"no_sharpen_pipeline.txt"},
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

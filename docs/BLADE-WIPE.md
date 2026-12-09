@@ -26,7 +26,58 @@ inferred, not seen live, **[web]** from player guides, not checked in the game.
   first build let go at 16 cm once finished. The palm swings off the blade's line during a
   fast stroke.
 
-## How the game cleans the blade, and what the mod uses
+## Bout 234 (2026-12-08): the real blood, taken off
+
+The owner: "It's bloodier on the katana HILT. [...] Right now the gesture works, but it doesn't
+clean the blade." In the log every take was CANCELLED at 10.3 to 10.9 cm off the blade before a
+stroke ended, so no wipe ever finished, and even a finished one only sent the sheathe gesture.
+
+**The game's own ways to take blood off a model [static, build v1053.9.1110.1020]:**
+
+- **SET_BLOOD_LEVEL's model worker `+0x9DABF0(model, mode, level)`**: stores the level in the
+  blood record's set level `+0x710`, drops its waiting spots (`+0x700` = 0), sets its level
+  `+0x714` (at most 1) and queues the model; the renderer (`+0x9D99D9`) sends the set level with
+  the frame's spots and clears it (-1). With level 0 it is the game's clean of a whole model (the
+  scripts' SET_BLOOD_LEVEL 0). With no record and level 0 it does nothing (already clean).
+- **A request of a negative amount** through `+0x9D6B30`: with a record it is stored as a spot
+  all the same and lowers the level by the request's floor (`+0x9D6E22`: level += min(floor,
+  0)). The game's drying does this to every bloody model, a little every frame (`+0x637960`: a
+  whole-model request, radius 400, of -0.02 a step, floor -1/255), and when the level is down to
+  -0.2 frees the record (`+0x9D8420(model, 1)`). Mud sends x -0.8 of its amount as blood.
+- The weapons' list (`+0x782580`) is the same drying for mud (mode 0) on weapons.
+- So the flick (the sheathe after a fight) is not needed: the mod calls the clean itself.
+
+**What the wipe does now:**
+
+1. **Strips.** While the blade is pinched, every 3 cm the hand slides (either way) the wipe sends
+   a spot of a negative amount where the palm is on the blade (`gash: the wipe took blood off the
+   katana: N strip(s) from Z a to b ...; its level x -> y`): radius 7 cm, amount -1 for a fast
+   slide (120 cm/s) down to -0.2 for a slow one, the level lowered by 0.12 x that (never below
+   0). It is placed in the katana's own frame (below), so it stays where the hand is.
+2. **The clean.** The stroke that takes the mod's last blood (DONE) calls SET_BLOOD_LEVEL 0 on
+   the katana's model (`gash: the wipe's clean: the game's SET_BLOOD_LEVEL 0 on the katana's
+   model ...: its level x -> 0.000, n -> 0 spot(s) waiting, its set level 0.000`).
+3. `clean` is the new default trigger: no game move, the arms stay the player's. `gesture` and
+   `stow` still press the game's buttons (and clean too); `none`: the strips only.
+4. `drift` is 14 cm by default (10 before).
+
+**Why the hilt got the blood, and the blade little** (Gash.h, the katana's blood):
+
+- The mod's spots were sent as world places at the hit; the renderer takes them a frame later
+  against the blade where it is then. In a swing the tip has moved on by tens of cm, the hand
+  hardly at all, so the tip's spots fell beside the blade. Now each spot is "on a joint" (joint
+  -1: the katana entity's root, `[[model +0x68] +0x278] [0]`), which the renderer places
+  through the entity's matrix when it draws: it stays on the blade.
+- All of a hit's spots gathered where it met, clamped at 97% (almost every hit in bout 234): one
+  small patch at the tip. Now 6 (8 on a kill) spread from 20% to 100% of the blade from the
+  guard, drawn toward the cutting part (the most blood there), radius 4 cm (3) before blood.txt's
+  x2.5, amount 0.6 (0.4), limit 0.5 (0.3).
+- The game passes a request on Jin's body to the things attached to him (`+0x5874D0`), the
+  katana in his hand too, with Jin as its actor: his hand's and arm's blood lands on the hilt.
+  blood.txt's `katana_hand` (default 0.25) scales those, and `blood: in the last 5 s: N
+  request(s) on a body passed on to the katana` counts them.
+
+## How the game cleans the blade, and what the mod uses (2026-12-04)
 
 - **No blood level of the katana is known** (no float, wetness or decal value on the sword,
   its material or its decal has been found in RE-NOTES.md or the plan probe). **[static]**
@@ -92,6 +143,13 @@ inferred, not seen live, **[web]** from player guides, not checked in the game.
    - `drift <cm>` (4 to 25, default 10): how far off the blade before it lets go
    - `done <0-1>` (0.4 to 0.9, default 0.7): where a stroke ends, of the blade's length
    - `rate <x>` (0.05 to 1, default 0.6): the blood a fast stroke takes (1: one fast stroke)
+     (only with `gradual`, below)
+   - `full` (the default since bout 240) or `gradual`: with `full`, one stroke that starts in
+     the guard's half of the blade and reaches `done`, or leaves the blade toward the tip past
+     half of the stroke (a sweep off the end), is DONE and the game's clean of the whole blade.
+     `gradual` keeps the strokes by `rate` (bout 234). Either way every strip covers the palm
+     and the fingers (8 cm tipward), and a stroke that reaches `done` or sweeps off the end
+     wipes on to the tip (`wipe: the stroke went on to the tip ...`).
    - `hold <ms>` (150 to 2000, 450), `stick <ms>` (150; at most hold - 50): the gesture
    - `follow <ms>` (200 to 5000, 1200), `right <0-1>` (0.85), `left <0-1>` (0)
    - `probe`: the state lines 10 times a second instead of twice
@@ -112,7 +170,22 @@ inferred, not seen live, **[web]** from player guides, not checked in the game.
   play. If that is bad, `none` keeps the strokes without the clean.
 - The blade's back is taken as 1.5 cm from its line (not measured).
 
-## The headset test
+## The headset test (bout 234)
+
+1. Fight with the katana. Each hit: `gash: the katana's blood: 6 spot(s) ... spread from 34% to
+   91% of it ... placed in the sword's own frame (Z along the blade) (entity ..., the ends
+   0.x cm from the sword's frame ...)`. If it says `the katana's frame as measured` or `world
+   places`, note the ends it gives. **Is the blade red along its length, more at the cutting
+   part, and the hilt cleaner?**
+2. Every 5 s with blood on Jin: `blood: in the last 5 s: N request(s) on a body passed on to the
+   katana (its hilt)`. Note N (0 means the hilt's blood came from elsewhere).
+3. Pinch the blade with the left trigger and slide slowly: `gash: the wipe took blood off the
+   katana: N strip(s) ...; its level a -> b`. **Does the blood fade where the hand passed?**
+4. Wipe fast to DONE: `wipe: DONE`, then `gash: the wipe's clean: ... its level x -> 0.000`.
+   **Is the whole blade clean?** Jin does not sheathe (`clean`).
+5. Hit again: the line says `its level was ... FELL since (a wipe or the game's clean)`.
+
+## The headset test (2026-12-04)
 
 1. Empty `blade_wipe.txt` (or "Wipe the blade" ticked on the launcher's Sword tab). Expect
    `wipe: blade_wipe.txt ON: the free hand's trigger pinches; lets go 10 cm off the blade, a

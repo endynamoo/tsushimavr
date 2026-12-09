@@ -26,9 +26,37 @@ struct Counts {
     uint64_t cameraAnswers = 0;  // dropped items' questions answered on the camera's thread
     uint64_t hookAnswers = 0;    // and at the start hook, on the game's threads
     uint64_t refused = 0;        // questions the camera's thread could not cast
-    bool cameraCasts = false;    // the game has cast on the camera's thread
+    bool cameraCasts = false;    // the camera's thread may cast (MayCast)
+    bool cameraOwn = false;      // by its own scratch memory: the game has not cast there yet
     unsigned cameraThread = 0;
 };
+
+// Whether a thread may call the game's ray function (bout 239, 2026-12-08). The function keeps
+// its temporary memory in a per-thread scratch stack ([TLS + 0x18], made on demand by
+// +0x4BE630) once the thread's TLS is set up (the byte [TLS + 0x160]). The mod used to wait for
+// the game to cast a ray on the thread first, as proof. But Jin's own ground check casts through
+// other functions (+0x596E80, +0x593E50), and the callers of +0x5950E0 are the AI's and the
+// spawns': where nobody else is about, the game cast none for minutes (0 rays in 176 s, then
+// the first 50 ms after a systemic spawn), and every ray of the mod's was refused. So the
+// camera's thread (the game's own, where the game does cast later) may also cast once its
+// scratch stack and TLS are there; any other thread still waits for a game ray.
+struct Scratch {
+    bool known = false;      // the TLS slot could be read (the code's bytes were as expected)
+    bool tlsReady = false;   // [TLS + 0x160] set
+    uintptr_t stack = 0;     // [TLS + 0x18]
+};
+
+enum class Route : uint8_t { None, GameCast, OwnScratch };
+
+inline Route MayCast(bool gameCast, bool cameraThread, const Scratch& s) {
+    if (gameCast) {
+        return Route::GameCast;
+    }
+    if (cameraThread && s.known && s.tlsReady && s.stack >= 0x10000) {
+        return Route::OwnScratch;
+    }
+    return Route::None;
+}
 
 enum class Verdict {
     Fine,           // the camera's thread casts: the hands, the blade and the drops have rays
@@ -96,7 +124,10 @@ inline void Text(const Counts& now, const Counts& before, double seconds, char* 
                   now.gameThreads,
                   static_cast<unsigned long long>(now.startOnGame - before.startOnGame),
                   static_cast<unsigned long long>(now.cameraAnswers - before.cameraAnswers),
-                  now.cameraThread, now.cameraCasts ? "casts" : "has NOT cast",
+                  now.cameraThread,
+                  !now.cameraCasts ? "has NOT cast"
+                  : now.cameraOwn  ? "casts on its own scratch: the game has not cast there"
+                                   : "casts",
                   static_cast<unsigned long long>(now.hookAnswers - before.hookAnswers),
                   static_cast<unsigned long long>(now.refused - before.refused));
 }

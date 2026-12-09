@@ -8,6 +8,7 @@
 #include <string>
 
 #include "game/BladeWipe.h"
+#include "game/WeaponBlood.h"
 
 using namespace tsv;
 using namespace tsv::bladewipe;
@@ -30,6 +31,8 @@ bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolera
 constexpr float kDt = 1.0f / 72.0f;
 
 Config On() { return Parse(true, ""); }
+// Bout 234's strokes by `rate` (bout 240 made one full stroke the whole wipe by default).
+Config Gradual() { return Parse(true, "gradual"); }
 
 Input At(float x, float y, float z, bool pinch = true, bool allowed = true) {
     Input in;
@@ -50,8 +53,14 @@ void TestParse() {
     Check("parse: no file is off", !off.on);
     const Config d = Parse(true, "");
     Check("parse: an empty file is on", d.on);
-    Check("parse: the sheathe gesture by default", d.trigger == Trigger::Gesture);
-    Check("parse: default drift 10 cm", Near(d.drift, 10.0f, 1e-6f));
+    // Bout 234: the game's clean (SET_BLOOD_LEVEL 0) by default, no game move; drift 14 cm.
+    Check("parse: the game's clean by default", d.trigger == Trigger::Clean &&
+                                                     Cleans(d.trigger) && !Moves(d.trigger));
+    Check("parse: clean", Parse(true, "gesture clean").trigger == Trigger::Clean);
+    Check("parse: every trigger but none cleans, only gesture and stow move",
+          Cleans(Trigger::Gesture) && Cleans(Trigger::Stow) && !Cleans(Trigger::None) &&
+              Moves(Trigger::Gesture) && Moves(Trigger::Stow) && !Moves(Trigger::None));
+    Check("parse: default drift 14 cm", Near(d.drift, 14.0f, 1e-6f));
     Check("parse: default done at 70%", Near(d.done, 0.7f, 1e-6f));
     Check("parse: default rate", Near(d.rate, 0.6f, 1e-6f));
     Check("parse: rate", Near(Parse(true, "rate 0.3").rate, 0.3f, 1e-6f));
@@ -83,7 +92,7 @@ void TestParse() {
     Check("parse: gesture", Parse(true, "stow gesture").trigger == Trigger::Gesture);
     const Config junk = Parse(true, "right abc left nan follow 50 drift x done");
     Check("parse: junk keeps the defaults", Near(junk.right, 0.85f, 1e-6f) && junk.left == 0.0f &&
-                                                Near(junk.drift, 10.0f, 1e-6f) &&
+                                                Near(junk.drift, 14.0f, 1e-6f) &&
                                                 Near(junk.done, 0.7f, 1e-6f));
     Check("parse: follow has a floor", junk.followMs == 200);
     Check("parse: low drift has a floor", Near(Parse(true, "drift 1").drift, 4.0f, 1e-6f));
@@ -189,7 +198,8 @@ void TestProject() {
 void TestTake() {
     const Config c = On();
     Check("names", std::string(StateName(State::Latched)) == "latched" &&
-                       std::string(TriggerName(Trigger::None)) == "none");
+                       std::string(TriggerName(Trigger::None)).rfind("none", 0) == 0 &&
+                       std::strstr(TriggerName(Trigger::Clean), "SET_BLOOD_LEVEL") != nullptr);
     {
         Wiper w;
         Open(w, c);
@@ -389,7 +399,7 @@ void TestRemoved() {
 }
 
 void TestComplete() {
-    const Config c = On();
+    const Config c = Gradual();
     {
         // Two fast strokes (46 cm in 0.25 s: 184 cm/s).
         Wiper w;
@@ -494,6 +504,7 @@ void TestComplete() {
 
 void TestShares() {
     Config c = On();
+    c.trigger = Trigger::Gesture;  // a game move follows (the default clean has none)
     c.right = 0.5f;
     c.left = 0.2f;
     Wiper w;
@@ -507,6 +518,10 @@ void TestShares() {
     Config none = c;
     none.trigger = Trigger::None;
     Check("shares: none keeps the arms", w.rightShare(none) == 0.0f && w.leftShare(none) == 0.0f);
+    Config clean = c;
+    clean.trigger = Trigger::Clean;
+    Check("shares: the clean keeps the arms", w.rightShare(clean) == 0.0f &&
+                                                  w.leftShare(clean) == 0.0f);
     Check("shares: arm control", Near(ArmControl(1.0f, 0.25f), 0.75f, 1e-6f) &&
                                      ArmControl(0.5f, 2.0f) == 0.0f &&
                                      Near(ArmControl(2.0f, NAN), 1.0f, 1e-6f));
@@ -518,6 +533,317 @@ void TestShares() {
     gap.dt = 2.0f;
     g.Update(gap, c);
     Check("shares: a gap snaps the hand on", g.weight() == 1.0f);
+}
+
+// Bout 234: a strip of the katana's real blood every kStripStep cm the hand slides.
+void TestStrips() {
+    const Config c = On();
+    Check("strips: strength by speed", Near(StripStrength(kFastSpeed * 2.0f), 1.0f, 1e-6f) &&
+                                           Near(StripStrength(kFastSpeed * 0.5f), 0.5f, 1e-6f) &&
+                                           Near(StripStrength(1.0f), kStripSlow, 1e-6f) &&
+                                           Near(StripStrength(NAN), kStripSlow, 1e-6f));
+    Wiper w;
+    Open(w, c);
+    Check("strips: none at the take", w.Update(At(0.0f, 3.0f, 20.0f), c) == Event::Took &&
+                                          std::isnan(w.stripZ()) && w.strips() == 0);
+    // Slide 20 -> 50 cm in 0.5 s (60 cm/s): a strip every 3 cm, each where the hand is.
+    int count = 0;
+    float first = NAN, lastZ = NAN, strength = 0.0f;
+    bool apart = true;
+    const int steps = static_cast<int>(0.5f / kDt);
+    for (int i = 1; i <= steps; ++i) {
+        const float z = 20.0f + 30.0f * static_cast<float>(i) / static_cast<float>(steps);
+        w.Update(At(0.0f, 3.0f, z), c);
+        if (std::isfinite(w.stripZ())) {
+            if (std::isfinite(lastZ)) apart = apart && w.stripZ() - lastZ >= kStripStep - 1e-4f;
+            if (!std::isfinite(first)) first = w.stripZ();
+            lastZ = w.stripZ();
+            strength = w.stripStrength();
+            apart = apart && Near(w.stripZ(), z, 1e-4f);
+            ++count;
+        }
+    }
+    Check("strips: about one every 3 cm along the slide", count >= 8 && count <= 10 &&
+                                                              w.strips() == count);
+    Check("strips: at the hand, 3 cm or more apart", apart && first >= 20.0f + kStripStep - 1e-3f &&
+                                                         lastZ <= 50.0f + 1e-3f);
+    Check("strips: a 60 cm/s slide, about half strength", strength > 0.3f && strength < 0.6f);
+    // Back toward the guard: strips too (the hand wipes both ways).
+    const int before = w.strips();
+    Slide(w, c, 50.0f, 35.0f, 0.2f);
+    Check("strips: back down the blade too", w.strips() >= before + 4);
+    // Holding still: none.
+    const int still = w.strips();
+    Slide(w, c, 35.0f, 35.0f, 0.5f);
+    Check("strips: none while still", w.strips() == still && std::isnan(w.stripZ()));
+    // Let go: none, and the count starts again at the next take.
+    w.Update(At(0.0f, 3.0f, 35.0f, false), c);
+    Check("strips: none once let go", w.strips() == 0 && std::isnan(w.stripZ()) && !w.holds());
+    // Not allowed (a game move): none.
+    Wiper n;
+    Open(n, c);
+    n.Update(At(0.0f, 3.0f, 20.0f), c);
+    n.Update(At(0.0f, 3.0f, 40.0f, true, false), c);
+    Check("strips: none when not allowed", std::isnan(n.stripZ()) && n.strips() == 0);
+    // A finished wipe: DONE asks for the clean, the strips stop.
+    Wiper d;
+    Open(d, c);
+    d.Update(At(0.0f, 3.0f, 20.0f), c);
+    Event e = Event::None;
+    for (int k = 0; k < 20 && e != Event::Finished; ++k) e = Stroke(d, c, 0.2f);
+    Check("strips: the wipe finishes (then the clean)", e == Event::Finished &&
+                                                           d.state() == State::Done);
+    const int done = d.strips();
+    Slide(d, c, 60.0f, 30.0f, 0.3f);
+    Check("strips: none once done", d.strips() == done);
+}
+
+// Bout 240 (the owner: "cleans the hilt, but it doesn't clean the actual blade"): the log's
+// strokes all left the blade by drift at 46% to 71% (41 to 57 cm), the strips ran Z 18 to 47 at
+// the palm only, and the blood sits at Z 34 to 80.
+void TestBout240() {
+    const Config c = On();
+    Check("bout 240: full by default, `gradual` turns it off, `full` back on",
+          c.full && !Gradual().full && Parse(true, "gradual full").full);
+    // The bout's take: pinched at 16 cm, slid to 43.5 cm, the palm drifting off to 14.6 cm.
+    {
+        Wiper w;
+        Open(w, c);
+        Check("bout 240: the take at 16 cm", w.Update(At(0.0f, 3.0f, 16.1f), c) == Event::Took);
+        Slide(w, c, 16.1f, 43.5f, 0.5f, 8.0f);
+        Check("bout 240: half way and more", w.progress(c) >= kSweepShare);
+        const Event e = w.Update(At(0.0f, 14.6f, 44.0f), c);
+        Check("bout 240: swept off toward the tip: a full stroke, DONE (the clean)",
+              e == Event::Finished && w.fullStroke() && !w.holds());
+        Check("bout 240: says it was swept off",
+              std::string(w.why()) == "swept off the blade toward the tip");
+        Check("bout 240: wipes on from the hand to the tip", Near(w.sweepFrom(), 43.5f, 1e-3f));
+        float z[16];
+        const int n = SweepStrips(w.sweepFrom(), z, 16);
+        Check("bout 240: the sweep reaches the tip, a strip every 6 cm",
+              n >= 7 && Near(z[0], 43.5f, 1e-3f) && Near(z[n - 1], kTip, 1e-3f) &&
+                  z[1] - z[0] <= kSweepStep + 1e-3f);
+        Check("bout 240: the next take has the whole blood again", w.blood() == 1.0f);
+    }
+    // Leaving early (under kSweepShare) or going back toward the guard: a cancel, no sweep.
+    {
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 22.1f), c);
+        Slide(w, c, 22.1f, 35.0f, 0.3f);
+        const Event e = w.Update(At(0.0f, 15.0f, 36.0f), c);
+        Check("bout 240: off at 32% of the stroke: a cancel", e == Event::Cancelled &&
+                                                                  std::isnan(w.sweepFrom()));
+    }
+    {
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        Slide(w, c, 20.0f, 50.0f, 0.3f);
+        Slide(w, c, 50.0f, 45.0f, 0.1f);  // back toward the guard
+        const Event e = w.Update(At(0.0f, 15.0f, 45.0f), c);
+        Check("bout 240: off while going back: a cancel", e == Event::Cancelled);
+    }
+    {
+        // Tracking lost is not a sweep.
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        Slide(w, c, 20.0f, 50.0f, 0.3f);
+        Check("bout 240: tracking lost: a cancel", w.Update(At(NAN, NAN, NAN), c) == Event::Cancelled);
+    }
+    {
+        // Let go while sliding tipward past half the stroke: swept off too.
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        Slide(w, c, 20.0f, 50.0f, 0.3f);
+        const Event e = w.Update(At(0.0f, 3.0f, 51.0f, false), c);
+        Check("bout 240: let go sweeping off the tip: DONE", e == Event::Finished &&
+                                                                 std::isfinite(w.sweepFrom()));
+    }
+    // One full stroke to DoneAt, at any speed: DONE, the whole blade cleaned.
+    {
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        Slide(w, c, 20.0f, DoneAt(c) - 0.3f, 2.0f);  // slow: 21 cm/s
+        const Event e = w.Update(At(0.0f, 3.0f, DoneAt(c) + 0.1f), c);
+        Check("bout 240: one slow full stroke is DONE", e == Event::Finished &&
+                                                            w.state() == State::Done &&
+                                                            w.blood() == 0.0f &&
+                                                            std::string(w.why()) == "a full stroke");
+    }
+    {
+        // Even with blood.txt's blade amount (2.5), which made it five strokes or more.
+        Config heavy = c;
+        heavy.amount = 2.5f;
+        Wiper w;
+        Open(w, heavy);
+        w.Update(At(0.0f, 3.0f, 20.0f), heavy);
+        Check("bout 240: blood.txt's 2.5: still one full stroke",
+              Slide(w, heavy, 20.0f, DoneAt(heavy) + 0.5f, 0.3f) == Event::Finished);
+    }
+    {
+        // A stroke from high up (the top half) is not a full one: it takes by `rate`.
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, kFullFrom + 4.0f), c);
+        const Event e = Slide(w, c, kFullFrom + 4.0f, DoneAt(c) + 0.5f, 0.1f);
+        Check("bout 240: a short stroke from the top half takes some", e == Event::Stroke &&
+                                                                           !w.fullStroke() &&
+                                                                           w.blood() < 1.0f &&
+                                                                           w.blood() > 0.0f);
+        Check("bout 240: and wipes on to the tip", Near(w.sweepFrom(), DoneAt(c) + 0.5f, 0.6f));
+    }
+    {
+        // Gradual: a stroke to DoneAt takes by `rate` and still wipes on to the tip.
+        const Config g = Gradual();
+        Wiper w;
+        Open(w, g);
+        w.Update(At(0.0f, 3.0f, 20.0f), g);
+        const Event e = Slide(w, g, 20.0f, DoneAt(g) + 0.5f, 0.2f);
+        Check("bout 240: gradual: a stroke, not DONE", e == Event::Stroke && w.blood() > 0.0f);
+        Check("bout 240: gradual: it wipes on to the tip too", std::isfinite(w.sweepFrom()));
+    }
+    // The strips cover the hand: the palm and the fingers (tipward), every kStripStep.
+    {
+        Wiper w;
+        Open(w, c);
+        w.Update(At(0.0f, 3.0f, 20.0f), c);
+        bool both = false, ahead = true;
+        float most = 0.0f;
+        const int steps = static_cast<int>(0.5f / kDt);
+        for (int i = 1; i <= steps; ++i) {
+            const float z = 20.0f + 27.0f * static_cast<float>(i) / static_cast<float>(steps);
+            w.Update(At(0.0f, 3.0f, z), c);
+            if (w.stripCount() == 2) {
+                both = true;
+                ahead = ahead && Near(w.stripAt(1) - w.stripAt(0), kFingerReach, 1e-3f) &&
+                        Near(w.stripAt(0), w.stripZ(), 1e-6f);
+                most = std::fmax(most, w.stripAt(1));
+            }
+        }
+        Check("bout 240: a strip at the palm and one at the fingers", both && ahead);
+        // The bout's slide (to 47 cm) now reaches 55 cm, where the blood gathers from 34.
+        Check("bout 240: the fingers reach past the palm", most >= 47.0f + kFingerReach - kStripStep);
+        Check("bout 240: a strip at the tip clamps", SweepStrips(kTip, nullptr, 0) == 0);
+        float z[4];
+        Check("bout 240: a sweep from the tip is one strip at it",
+              SweepStrips(kTip, z, 4) == 1 && Near(z[0], kTip, 1e-6f));
+        Check("bout 240: no sweep from NAN", SweepStrips(NAN, z, 4) == 0);
+        Check("bout 240: a slow strip takes half", Near(StripStrength(10.0f), kStripSlow, 1e-6f) &&
+                                                       kStripSlow >= 0.5f);
+    }
+}
+
+
+// Any blade, either hand (the owner, 2026-12-08): the blood profiles' blades (WeaponBlood.h),
+// the wiping hand the other one.
+Input AtBlade(const Blade& b, float y, float z, bool pinch = true) {
+    Input in = At(0.0f, y, z, pinch);
+    in.blade = b;
+    return in;
+}
+
+Blade FromProfile(const weapon::BloodProfile& p) {
+    Blade b;
+    b.guard = p.guardZ;
+    b.tip = p.tipZ;
+    return b;
+}
+
+void TestAnyBlade() {
+    const Blade katana = FromProfile(weapon::KatanaBlood());
+    const Blade tanto = FromProfile(weapon::TantoBlood());
+    const Config c = On();
+    {
+        // Which blade, which hand.
+        const bool both[2] = {true, true};
+        Choice k = Choose(1, -1, both);
+        Check("choose: the katana in the right, the left wipes", k.blade == 0 && k.holder == 1 && k.wiper == 0);
+        k = Choose(0, -1, both);
+        Check("choose: the katana in the left, the right wipes", k.blade == 0 && k.holder == 0 && k.wiper == 1);
+        k = Choose(-1, 1, both);
+        Check("choose: the tanto in the right, the left wipes", k.blade == 1 && k.holder == 1 && k.wiper == 0);
+        k = Choose(-1, 0, both);
+        Check("choose: the tanto in the left, the right wipes", k.blade == 1 && k.holder == 0 && k.wiper == 1);
+        Check("choose: a blade in each hand, no hand free", Choose(1, 0, both).blade < 0);
+        const bool leftBusy[2] = {false, true};
+        Check("choose: the other hand not free", Choose(1, -1, leftBusy).blade < 0);
+        Check("choose: no blade", Choose(-1, -1, both).blade < 0 && Choose(-1, -1, both).wiper < 0);
+        Check("choose: a bad side", Choose(2, -1, both).blade < 0);
+    }
+    {
+        // The lengths go by the blade.
+        Check("blade: the katana's default is the katana", Near(Scale(Blade()), 1.0f, 1e-6f) &&
+                                                               Near(FirstOf(Blade()), kFirst, 1e-5f) &&
+                                                               Near(LastOf(Blade()), kLast, 1e-5f));
+        Check("blade: the katana's profile is nearly it", Near(Scale(katana), 1.0f, 0.01f));
+        Check("blade: the tanto a third", Near(Scale(tanto), 26.0f / 76.0f, 1e-4f));
+        Check("blade: the tanto's ends", FirstOf(tanto) > tanto.guard && FirstOf(tanto) < 2.0f &&
+                                             LastOf(tanto) < tanto.tip && LastOf(tanto) > 23.0f);
+        Check("blade: the tanto's DoneAt on it", Near(DoneAt(c, tanto), 0.7f * 26.0f, 1e-3f));
+        Check("blade: the default DoneAt is the katana's", Near(DoneAt(c), DoneAt(c, Blade()), 1e-6f));
+        Check("blade: a short blade is not one", !Valid(Blade{0.0f, 5.0f}) &&
+                                                     Near(Scale(Blade{0.0f, NAN}), 1.0f, 1e-6f));
+        const float past[3] = {0.0f, 0.0f, 30.0f};
+        Check("blade: past the tanto's tip is off it", Near(OffBlade(past, tanto), 4.0f, 1e-4f));
+        const float on[3] = {0.0f, 2.0f, 12.0f};
+        Check("blade: on the tanto", Near(OffBlade(on, tanto), 2.0f, 1e-4f) &&
+                                         Near(Project(on, tanto), 12.0f, 1e-4f));
+    }
+    {
+        // A whole wipe of the tanto: one stroke from near its guard to its DoneAt.
+        Wiper w;
+        w.Update(AtBlade(tanto, 2.0f, 3.0f, false), c);
+        Check("tanto: the pinch takes it near its guard",
+              w.Update(AtBlade(tanto, 2.0f, 3.0f), c) == Event::Took && w.holds());
+        Check("tanto: the wiper keeps the blade", Near(w.blade().tip, 26.0f, 1e-6f));
+        Event last = Event::None;
+        float stripMost = 0.0f;
+        const float to = DoneAt(c, tanto) + 0.5f;
+        for (int i = 1; i <= 20 && last != Event::Finished; ++i) {
+            const Event e = w.Update(AtBlade(tanto, 2.0f, 3.0f + (to - 3.0f) * i / 20.0f), c);
+            for (int s = 0; s < w.stripCount(); ++s) stripMost = std::fmax(stripMost, w.stripAt(s));
+            if (e != Event::None) last = e;
+        }
+        Check("tanto: a full stroke is DONE", last == Event::Finished && w.blood() == 0.0f);
+        Check("tanto: the fingers' strips stay on it", stripMost > 0.0f && stripMost <= 26.0f);
+        float z[16];
+        const int n = SweepStrips(w.sweepFrom(), z, 16, w.blade());
+        Check("tanto: the sweep goes to its tip", n >= 1 && Near(z[n - 1], 26.0f, 1e-4f) &&
+                                                       z[0] >= DoneAt(c, tanto));
+    }
+    {
+        // Not taken past its stroke's start, nor off the end where the katana would be.
+        Wiper w;
+        w.Update(AtBlade(tanto, 2.0f, 20.0f, false), c);
+        Check("tanto: no take too near its tip", w.Update(AtBlade(tanto, 2.0f, 20.0f), c) == Event::None);
+        Wiper v;
+        v.Update(AtBlade(tanto, 2.0f, 40.0f, false), c);
+        Check("tanto: no take where only a katana would be",
+              v.Update(AtBlade(tanto, 2.0f, 40.0f), c) == Event::None);
+        Wiper k;
+        k.Update(AtBlade(katana, 2.0f, 40.0f, false), c);
+        Check("katana profile: taken there", k.Update(AtBlade(katana, 2.0f, 40.0f), c) == Event::Took);
+    }
+    {
+        // The right hand: the same place, its thumb the mirror of the left's.
+        float sword[16];
+        Pose(0.7f, 0.4f, 10.0f, -20.0f, 130.0f, sword);
+        nativearms::HandTarget left{}, right{};
+        Check("right hand: made", Grip(sword, 12.0f, 1.0f, &left) &&
+                                      Grip(sword, 12.0f, 1.0f, &right, true));
+        bool same = true;
+        for (int k = 0; k < 3; ++k) {
+            same = same && Near(left.wrist[k], right.wrist[k], 1e-4f) &&
+                   Near(left.fingers[k], right.fingers[k], 1e-5f);
+        }
+        Check("right hand: the same wrist and fingers", same);
+        Check("right hand: the thumb the other way",
+              Near(nativearms::Dot(left.thumb, right.thumb), -1.0f, 1e-4f));
+    }
 }
 
 }  // namespace
@@ -532,6 +858,9 @@ int main() {
     TestRemoved();
     TestComplete();
     TestShares();
+    TestStrips();
+    TestBout240();
+    TestAnyBlade();
     std::printf("blade_wipe_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

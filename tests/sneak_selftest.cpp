@@ -51,6 +51,33 @@ void TestSense() {
     Check("sense: off his feet is no crouch", !s.Update(70.0f, false, kDt));
     CrouchSense fresh;
     Check("sense: not known until a clear height", !Run(fresh, 83.0f, 1.0f) && !fresh.known());
+
+    // Bout 237: the drawn katana's stance (hips 76 to 80, no B) and the B's quick dip
+    // (75 -> 68 -> 83 in 0.25 to 0.4 s) are not the crouch.
+    CrouchSense k;
+    Run(k, 96.0f, 0.5f);
+    bool stance = false;
+    for (int i = 0; i < 300; ++i) stance = stance || k.Update(76.0f + static_cast<float>(i % 5), true, kDt);
+    Check("sense: bout 237, the katana's stance at 76 to 80 is no crouch", !stance);
+    CrouchSense dip;
+    Run(dip, 96.0f, 0.5f);
+    bool dipped = Run(dip, 75.0f, 0.05f);
+    dipped = Run(dip, 68.0f, 0.25f) || dipped;
+    dipped = Run(dip, 83.0f, 0.6f) || dipped;
+    Check("sense: bout 237, the B's 0.3 s dip is no crouch", !dipped);
+    CrouchSense real;
+    Run(real, 96.0f, 0.5f);
+    Check("sense: a crouch is not read before kSettleIn", !Run(real, 70.0f, kSettleIn - 0.05f));
+    Check("sense: the crouch read once it lasts", Run(real, 70.0f, 0.2f));
+    Check("firm: crouched at 70", real.firm());
+    Run(real, 83.0f, 1.0f);
+    Check("firm: crouched, then 83 (between) is not firm", real.crouched() && !real.firm());
+    Run(real, 95.0f, 0.3f);
+    Check("firm: standing at 95", !real.crouched() && real.firm());
+    Run(real, 83.0f, 0.3f);
+    Check("firm: standing, 83 is not firm", !real.crouched() && !real.firm());
+    CrouchSense none;
+    Check("firm: nothing read is not firm", !none.firm());
 }
 
 void TestSettings() {
@@ -181,6 +208,7 @@ struct Run218 {
     Settings settings;
     float sinceButton = 9.0f;  // L3, B, ...
     float sinceB = 1e9f;
+    float drop = 0.0f;  // cm the player's head is down
     int presses = 0;
     bool sawCrouch = false;
 
@@ -191,6 +219,8 @@ struct Run218 {
             Input in;
             in.known = sense.known();
             in.crouched = crouched;
+            in.firm = sense.firm();
+            in.drop = drop;
             in.sinceButton = sinceButton;
             in.sinceCrouchButton = sinceB;
             in.dt = kDt;
@@ -238,6 +268,52 @@ void TestBout218() {
     r.Hips(95.0f, 1.0f);
     Check("bout 218: a crouch of B's that ends with no button is still put back",
           r.presses == 1, static_cast<float>(r.presses));
+}
+
+// Bout 237, 2026-12-08, 16:34:11-13: the player crouches, the keeper's B dips Jin (75 -> 68 ->
+// 83 in 0.4 s) and he walks on at 83 to 85; the player stands up 1 s later. Before: the dip read
+// as the crouch, 85 kept it, and the keeper's "stand up" B (12.49) dipped him once more.
+void TestBout237() {
+    Run218 r;
+    r.Hips(98.0f, 1.0f);
+    r.drop = 28.0f;
+    r.Hips(98.0f, 0.4f);
+    Check("bout 237: the player's crouch presses B", r.presses == 1, static_cast<float>(r.presses));
+    r.Hips(75.0f, 0.05f);
+    r.Hips(68.0f, 0.25f);
+    r.Hips(83.0f, 0.4f);
+    r.drop = 0.0f;
+    r.Hips(84.0f, 2.0f);
+    Check("bout 237: the dip is no crouch", !r.sawCrouch);
+    Check("bout 237: no stand-up B for a dip", r.presses == 1, static_cast<float>(r.presses));
+
+    // A real crouch the keeper began, then his hips between the lines (a run, the stance): the
+    // player stands, but the reading is not plain, so no toggle; once it is, the B.
+    Run218 g;
+    g.Hips(98.0f, 1.0f);
+    g.drop = 30.0f;
+    g.Hips(98.0f, 0.4f);
+    g.Hips(70.0f, 1.5f);
+    Check("bout 237: a real crouch is read", g.sense.crouched() && g.presses == 1);
+    g.drop = 0.0f;
+    g.Hips(83.0f, 2.0f);
+    Check("bout 237: not firm, no stand-up B", g.presses == 1, static_cast<float>(g.presses));
+    g.Hips(70.0f, 0.5f);
+    Check("bout 237: firm and the player up: the stand-up B", g.presses == 2,
+          static_cast<float>(g.presses));
+
+    // The stand-up waits kBodyUpHold (a momentary head reading is not standing up).
+    Run218 h;
+    h.Hips(98.0f, 1.0f);
+    h.drop = 30.0f;
+    h.Hips(98.0f, 0.4f);
+    h.Hips(70.0f, 1.5f);
+    h.drop = 0.0f;
+    h.Hips(70.0f, kBodyUpHold - 0.1f);
+    h.drop = 30.0f;
+    h.Hips(70.0f, 1.0f);
+    Check("bout 237: a head up for under kBodyUpHold stands nothing", h.presses == 1,
+          static_cast<float>(h.presses));
 }
 
 void TestGiveUp() {
@@ -369,6 +445,48 @@ void TestRunCrouch() {
         e = r.Update(kDt, 100.0f, 0, &block);
         Check("run crouch: an end at a walk is said, no retry", e == RunCrouchEvent::Ended && !block);
     }
+    {
+        // Bout 237 (16:34:24.5-27.6): standing still, the tap taken but no crouch, his hips at 98
+        // the whole watch: one more press (the keeper's B), then said.
+        RunCrouch r;
+        Check("retry: a tap standing presses at once", r.Tap(true, 0.0f, 0) == RunCrouchEvent::PressNow);
+        bool block = false;
+        RunCrouchEvent e = RunCrouchEvent::None;
+        for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = r.Update(kDt, 0.0f, 0, &block, 98.0f);
+        Check("retry: no crouch, hips standing: pressed once more", e == RunCrouchEvent::Retry &&
+              r.watching() && r.again() && !block);
+        e = RunCrouchEvent::None;
+        for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = r.Update(kDt, 0.0f, 0, &block, 98.0f);
+        Check("retry: only once, then said", e == RunCrouchEvent::NotSeen && !r.watching());
+        // The retry's crouch holds.
+        RunCrouch h;
+        h.Tap(true, 0.0f, 0);
+        e = RunCrouchEvent::None;
+        for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = h.Update(kDt, 0.0f, 0, &block, 98.0f);
+        e = RunCrouchEvent::None;
+        for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = h.Update(kDt, 0.0f, 1, &block, 70.0f);
+        Check("retry: its crouch holds", e == RunCrouchEvent::Held);
+        // Hips between the lines (a crouch the hips cannot read?): never a second toggle.
+        RunCrouch g;
+        g.Tap(true, 0.0f, 0);
+        e = RunCrouchEvent::None;
+        for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = g.Update(kDt, 0.0f, -1, &block, 83.0f);
+        Check("retry: hips between the lines: no second press", e == RunCrouchEvent::NotSeen);
+        RunCrouch n;
+        n.Tap(true, 0.0f, 0);
+        e = RunCrouchEvent::None;
+        for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = n.Update(kDt, 0.0f, 0, &block);
+        Check("retry: hips not known: no second press", e == RunCrouchEvent::NotSeen);
+        RunCrouch m;
+        m.Tap(true, 0.0f, 0);
+        e = RunCrouchEvent::None;
+        for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i)
+            e = m.Update(kDt, 0.0f, 0, &block, i < 30 ? 98.0f : 78.0f);
+        Check("retry: hips went down once: no second press", e == RunCrouchEvent::NotSeen);
+        // A toggle off is never watched, so never pressed twice.
+        RunCrouch o;
+        Check("retry: off presses once", o.Tap(false, 0.0f, 1) == RunCrouchEvent::PressNow && !o.watching());
+    }
     Check("settings: run_crouch on by default", Parse("").runCrouch);
     Check("settings: run_crouch 0", !Parse("run_crouch 0").runCrouch);
 }
@@ -379,6 +497,7 @@ int main() {
     TestBody();
     TestRestore();
     TestBout218();
+    TestBout237();
     TestGiveUp();
     TestNotice();
     TestRunCrouch();

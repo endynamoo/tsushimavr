@@ -67,7 +67,19 @@ void TestSwitch() {
                       s.particles);
     const Settings d = ParseSwitch(true, "probe\nprobe_frames=0\nprobe_every=-3\n");
     Check("out of range keeps the defaults", d.probeFrames == 300 && d.probeEvery == 1 &&
-                                                 !d.eyes && !d.particles);
+                                                 d.eyes && !d.particles && !d.eyeHistory &&
+                                                 d.waitMs == 3);
+    // 2026-12-08: `on` is both eyes unless eyes=0 (the first gate).
+    Check("on: both eyes by default", ParseSwitch(true, "on\n").eyes);
+    Check("eyes=0: the first gate", !ParseSwitch(true, "on\neyes=0\n").eyes &&
+                                        !ParseSwitch(true, "on\neyes off\n").eyes &&
+                                        !ParseSwitch(true, "on\neyes=no\n").eyes);
+    Check("eyes=1 still both", ParseSwitch(true, "on\neyes=1\n").eyes);
+    const Settings h = ParseSwitch(true, "on\neye_history=1\nwait_ms=6\n");
+    Check("eye_history and wait_ms", h.eyeHistory && h.waitMs == 6);
+    Check("wait_ms out of range keeps 3", ParseSwitch(true, "on\nwait_ms=9\n").waitMs == 3 &&
+                                              ParseSwitch(true, "on\nwait_ms=-1\n").waitMs == 3);
+    Check("wait_ms=0: no wait", ParseSwitch(true, "on\nwait_ms=0\n").waitMs == 0);
     Check("sync only: a word alone", SyncOnly("probe\n"));
     Check("sync only: not with depth_state", !SyncOnly("probe\ndepth_state=0x20\n"));
     Check("sync only: not without a word", !SyncOnly("depth_state=0x20\n"));
@@ -182,6 +194,18 @@ void TestPlaces() {
     Pinned(none);
     none[kTStorePrev] = 0;
     Check("no place: refused", !Follow(none, fetch).ok[kTStorePrev]);
+    // Another hook's jump over a function's first bytes (the camera's RebuildProjection hook,
+    // in memory): that place is refused there, so the second render's plan is checked in the
+    // exe file's own bytes (FileText) instead.
+    Image hooked = Made(places, 0);
+    hooked.Put(places[kTRebuild], "E9 00 00 00 00 90 90 90 90 90 90");
+    const auto fetchHooked = [&](uint32_t rva, size_t size) { return hooked.Fetch(rva, size); };
+    const Found fh = Follow(places, fetchHooked);
+    Check("a hooked first instruction: refused in memory", !fh.ok[kTRebuild] && !fh.AllOk() &&
+                                                               fh.ProbeOk());
+    Check("a hooked first instruction: the plan refused in memory",
+          !CheckPlan(fh, fetchHooked).ok &&
+              std::strcmp(CheckPlan(fh, fetchHooked).failed, "the places") == 0);
 }
 
 // --- 3. The math --------------------------------------------------------------------------------
@@ -390,6 +414,115 @@ void TestSecondRender() {
     Check("steps: in the tick's order", ordered && kPrepSteps[9].call < kRenderSteps[0].call);
 }
 
+// --- `on`'s health, its fall-back and the frame rate ----------------------------------------
+
+void TestHealth() {
+    HealthWindow w;
+    w.ticks = 100;
+    w.ran = 100;
+    w.presents = 200;
+    Check("health: too few ticks waits", Judge(w, true) == Verdict::Wait);
+    w.ticks = 300;
+    w.ran = 300;
+    w.presents = 600;
+    w.headsetFrames = 280;
+    w.headsetPairs = 270;
+    Check("health: two presents a tick, pairs shown: good", Judge(w, true) == Verdict::Good);
+    HealthWindow edge = w;
+    edge.presents = 300 + 150;
+    Check("health: half the second renders presented: still good",
+          Judge(edge, true) == Verdict::Good);
+    edge.presents = 300 + 149;
+    Check("health: fewer: no present of its own", Judge(edge, true) == Verdict::NoPresent);
+    HealthWindow none = w;
+    none.presents = 300;
+    Check("health: one present a tick: no present of its own",
+          Judge(none, true) == Verdict::NoPresent);
+    HealthWindow extra = w;
+    extra.presents = 751;
+    Check("health: over 1.25x the renders: extra presents",
+          Judge(extra, true) == Verdict::ExtraPresents);
+    extra.presents = 750;
+    Check("health: 1.25x: still good", Judge(extra, true) == Verdict::Good);
+    HealthWindow busy = w;
+    busy.ran = 149;
+    busy.busy = 151;
+    busy.presents = 449;
+    Check("health: under half ran: busy", Judge(busy, true) == Verdict::Busy);
+    busy.ran = 150;
+    busy.presents = 450;
+    Check("health: half ran: not busy", Judge(busy, true) == Verdict::Good);
+    HealthWindow nopairs = w;
+    nopairs.headsetPairs = 139;
+    Check("health: under half the headset's frames pairs: no pairs",
+          Judge(nopairs, true) == Verdict::NoPairs);
+    Check("health: the first gate (no eyes) does not ask for pairs",
+          Judge(nopairs, false) == Verdict::Good);
+    HealthWindow fewHeadset = nopairs;
+    fewHeadset.headsetFrames = 100;
+    fewHeadset.headsetPairs = 0;
+    Check("health: too few headset frames: not judged on pairs",
+          Judge(fewHeadset, true) == Verdict::Good);
+    // Twice in a row falls back; a good window in between forgives.
+    HealthJudge j;
+    Check("judge: one bad window: not yet", !j.Add(Verdict::Busy));
+    Check("judge: a wait changes nothing", !j.Add(Verdict::Wait) && j.bad == 1);
+    Check("judge: a good one forgives", !j.Add(Verdict::Good) && j.bad == 0);
+    Check("judge: bad again: not yet", !j.Add(Verdict::NoPresent));
+    Check("judge: twice in a row: falls back", j.Add(Verdict::NoPairs) &&
+                                                   j.last == Verdict::NoPairs);
+    bool named = true;
+    for (int v = 0; v <= static_cast<int>(Verdict::NoPairs); ++v) {
+        named = named && std::strcmp(VerdictName(static_cast<Verdict>(v)), "?") != 0;
+    }
+    Check("judge: every verdict has a name", named);
+    Check("rate: per second", PerSecond(450, 10000) == 45.0 && PerSecond(7, 0) == 0.0);
+}
+
+// --- The exe file's .text (FileText) -----------------------------------------------------------
+
+void TestFileText() {
+    // A made PE: one section before .text, .text's raw size smaller than its virtual size.
+    std::vector<uint8_t> pe(0x2000, 0);
+    pe[0] = 'M';
+    pe[1] = 'Z';
+    const uint32_t at = 0x80;
+    std::memcpy(&pe[0x3C], &at, 4);
+    const uint32_t sig = 0x00004550;
+    std::memcpy(&pe[at], &sig, 4);
+    const uint16_t sections = 2, optional = 0xF0;
+    std::memcpy(&pe[at + 6], &sections, 2);
+    std::memcpy(&pe[at + 20], &optional, 2);
+    const size_t first = at + 24 + optional;
+    const auto section = [&](size_t s, const char* name, uint32_t virt, uint32_t rva, uint32_t raw,
+                             uint32_t ptr) {
+        std::memcpy(&pe[s], name, std::strlen(name));
+        std::memcpy(&pe[s + 8], &virt, 4);
+        std::memcpy(&pe[s + 12], &rva, 4);
+        std::memcpy(&pe[s + 16], &raw, 4);
+        std::memcpy(&pe[s + 20], &ptr, 4);
+    };
+    section(first, ".rdata", 0x100, 0x1000, 0x200, 0x400);
+    section(first + 40, ".text", 0x900, 0x3000, 0x800, 0x600);
+    pe[0x600 + 0x10] = 0xAB;
+    FileText t;
+    Check("file text: found", TextOfFile(pe.data(), pe.size(), &t) && t.rva == 0x3000 &&
+                                  t.size == 0x800 && t.virtualSize == 0x900 &&
+                                  t.data == pe.data() + 0x600);
+    const uint8_t* b = FetchText(t, 0x3010, 1);
+    Check("file text: an RVA's byte", b && *b == 0xAB);
+    Check("file text: before it refused", FetchText(t, 0x2FFF, 2) == nullptr);
+    Check("file text: past its raw end refused", FetchText(t, 0x37FF, 2) == nullptr &&
+                                                     FetchText(t, 0x37FF, 1) != nullptr);
+    Check("file text: none refused", FetchText(FileText{}, 0x3010, 1) == nullptr);
+    std::vector<uint8_t> bad = pe;
+    bad[0] = 'X';
+    Check("file text: not a PE refused", !TextOfFile(bad.data(), bad.size(), &t));
+    std::vector<uint8_t> cut(pe.begin(), pe.begin() + 0x700);
+    Check("file text: a cut file refused", !TextOfFile(cut.data(), cut.size(), &t));
+    Check("file text: too small refused", !TextOfFile(pe.data(), 0x100, &t));
+}
+
 // --- 4. The game's exe --------------------------------------------------------------------------
 
 struct Text {
@@ -431,6 +564,11 @@ void TestGame(const std::string& path) {
     Text text;
     Check("the exe has a .text section", FindText(exe, text));
     if (!text.data) return;
+    FileText ft;
+    Check("the exe: TextOfFile finds the same .text", TextOfFile(exe.data(), exe.size(), &ft) &&
+                                                          ft.data == text.data &&
+                                                          ft.size == text.size &&
+                                                          ft.rva == text.rva);
     const bool pinned = exe.size() == tsv::modswitch::kPinnedSize;
     const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
         if (rva < text.rva || rva + size > text.rva + text.size) return nullptr;
@@ -503,6 +641,8 @@ int main(int argc, char** argv) {
     TestPlaces();
     TestMath();
     TestSecondRender();
+    TestHealth();
+    TestFileText();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
         const char* env = std::getenv("TSUSHIMAVR_GAME_EXE");

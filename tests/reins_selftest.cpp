@@ -149,8 +149,8 @@ void TestTake() {
     out.pose.hand[1][0] += c.guard + kShield + 2.0f;
     out.grip[1] = true;
     o = further.Update(c, out);
-    Check("a press far from the reins: nothing", !o.any() && o.event[1] == Event::None &&
-                                                     !o.shield[1]);
+    Check("a press far from the reins: nothing taken, logged as too far (bout 239)",
+          !o.any() && o.event[1] == Event::Far && !o.shield[1]);
 
     // Busy hands (the sword, a gadget, the bow) keep what they hold.
     Reins busy;
@@ -418,7 +418,8 @@ void TestPriority() {
     const Config c = ParseOld(true, nullptr, 0);
     {
         const float n[12] = {30, 10, 10, 18, 15, 20, 8, 20, 1, 0, 0, 40};
-        Check("the guard read", c.guard == 26.0f && ParseOld(true, n, 12).guard == 40.0f);
+        Check("the guard read (bout 239: 30 by default)",
+              c.guard == 30.0f && ParseOld(true, n, 12).guard == 40.0f);
     }
     {
         const float n[12] = {36, 24, 12, 20, 25, 30, 10, 22, 1, 3, 0.2f, 10};
@@ -471,8 +472,8 @@ void TestPriority() {
         Reins s;
         in.pose.other[1] = 8.0f;  // right at the hilt
         o = s.Update(c, in);
-        Check("past the guard, right at the hilt: the hilt's", !o.shield[1] &&
-                                                                  o.event[1] == Event::None);
+        Check("past the guard, right at the hilt: the hilt's (logged as nearer)",
+              !o.shield[1] && o.event[1] == Event::Nearer);
         Reins t;  // in the guard, the hilt nearer but 15 cm away: the reins (bout 137)
         Input gi = OnReins(c);
         gi.pose.hand[1][2] += 22.0f;

@@ -456,6 +456,25 @@ public:
 
     void Clear() { *this = Fallen(); }
 
+    // Puts a thing that rests at `to` (its origin), turned as it lies (LooseRescue.h: out of
+    // the ground). It still rests and stays loose. False, and nothing changes, unless it rests.
+    bool MoveTo(const float to[3]) {
+        if (!active_ || !resting_ || !std::isfinite(to[0]) || !std::isfinite(to[1]) ||
+            !std::isfinite(to[2])) {
+            return false;
+        }
+        const float rise = std::isfinite(place_[14]) ? to[2] - place_[14] : 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            place_[12 + i] = to[i];
+            landed_[12 + i] = flat_[12 + i] = to[i];
+            velocity_[i] = 0.0f;
+        }
+        floor_ = to[2];
+        line_.height = std::isfinite(line_.height) ? line_.height + rise : to[2];
+        seen_ = to[2];
+        return true;
+    }
+
     void Update(float dt) {
         if (!active_ || resting_ || !(dt > 0.0f)) {
             return;

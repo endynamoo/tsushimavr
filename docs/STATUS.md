@@ -1,9 +1,9 @@
 # Current status
 
-> **Released 2026-12-05 as v0.1.263, the open alpha.** The intro mission is cut from the alpha:
-> play it **flat** (the launcher's Flat preset) until you are in the open world, then switch to VR
-> and play the open world. Report which missions work and which break on GitHub issues. The
-> developer is back Monday to patch the intro mission and the reported issues.
+> **Now: v0.1.444 (2026-12-08), an experimental rolling build; much of it is untested.** The
+> README's "Where it stands" and [CHANGELOG.md](../CHANGELOG.md) are the newest summary. The intro
+> mission still has to be played **flat** (the launcher's Flat preset); switch to VR in the open
+> world. Report what breaks on GitHub issues. (The open alpha was v0.1.263, released 2026-12-05.)
 
 
 Moved from the README on 2026-12-01, when the README became the clips and a timeline.
@@ -363,6 +363,17 @@ second, with no restart. Delete a file to return to the default.
 | `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
 | `no_cutscene_pov.txt` | Never show a cutscene from Jin's eyes ([CUTSCENE-POV.md](CUTSCENE-POV.md)) |
 | `cutscene_skip.txt` | Hold A 2 s to skip a cutscene: on with no file; `off`, or its numbers ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)) |
+| `challenge.txt` | The challenge that replaces the standoffs: `radius` (m, default 40), `first` (how far the first flash reaches), `front`, `nokill` ([CHALLENGE.md](CHALLENGE.md)) |
+| `mushin.txt` | Mushin: `drain <s>` (seconds per Resolve, default 3; 0 the old one-time cost), `swing <x>` (Resolve per draw-cut, 0.35), `speed <x>` (the run in the focus, times the sprint, default 2), `locomotion native` ([MUSHIN.md](MUSHIN.md)) |
+| `damage.txt` | Hits to kill each kind of enemy (normal 4, brute 5, Oni 6, Oni brute 7, elite 6, boss 5); easy: one fewer. Experimental (2026-12-08) |
+| `tanto.txt` | The tanto: `stab <x>` (its stabs' damage against the katana's, default 1), `backstab cone <deg>` (180: from any side) |
+| `hand_to_hand.txt` | Fists and forearms: `fist_gate`, `fist_form`, `head_knock <m>` (the head punch's knock-back) |
+| `chi_homura.txt` | Chi-Homura: `test` lights the fire blade on every draw; `gesture click` brings back the right stick click; `hold <s>` ([CHI-HOMURA.md](CHI-HOMURA.md)) |
+| `reins.txt` | The free reins: `auto_grab on` (the hands on the reins at mounting, the old way), `rope through on/off/<cm>` |
+| `legends_enemies.txt` | Legends Oni in single player: Oni rules, and their masks at spawn ([LEGENDS-ENEMIES.md](LEGENDS-ENEMIES.md)) |
+| `legends_world.txt` | `red`: a red tone near Oni-held camps (a prototype); `probe` logs only |
+| `native_stereo.txt` | `on`: both eyes rendered in the same game frame, with a fall-back by itself ([NATIVE-STEREO.md](NATIVE-STEREO.md)) |
+| `upscale.txt` | `sharpen <x>`: each eye sharpened on its own (the launcher's Picture page: Sharpness) |
 
 Other trigger files in the source are diagnostics: the launcher's Debug page (with `launcher_dev.txt`) lists them, and
 [docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md) says how to run a debug bout and read its log, crash

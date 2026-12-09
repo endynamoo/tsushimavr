@@ -32,6 +32,11 @@ void SetClock(float focusScale, float real, float clock);
 // made for (the walk/run skill's, the default's).
 bool TakeCovered();
 
+// The move's commit hook, each of Jin's updates (Mushin's speed, MushinSpeed.h): true when every
+// solve of his since the last call was the walk/run skill's and none ran the gravity branch (his
+// ground run: no jump, vault, fall, landing, dodge or roll, pair or other skill).
+bool TakeWalkGround();
+
 // Any thread: the solve path is on and in (the "solve" word and every check).
 bool Ready();
 

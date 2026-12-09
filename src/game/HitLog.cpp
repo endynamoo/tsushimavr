@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "game/BlockHit.h"
 #include "game/ChiHomuraGame.h"
+#include "game/HitsToKillGame.h"
 #include "game/Broken.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
@@ -239,6 +240,9 @@ void OnDamage(safetyhook::Context& ctx) {
     // legends_enemies.txt: a killing blow on a swapped enemy gives him his own archetype back
     // first, so the game counts the story's kill (LegendsEnemiesGame.h).
     legends::OnDamage(target, hit);
+    // damage.txt: the mod's strike lands at least its least (HitsToKillGame.h); a swapped Oni's
+    // was already made good in legends' OnDamage.
+    hitskill::OnDamage(target, hit);
     // intro_horde.txt: in a big story battle the Mongols' hits on samurai allies do more
     // damage, so the allies fall over the fight (MoreEnemies.cpp HordeHit).
     enemies::HordeHit(target, hit);

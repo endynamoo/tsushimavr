@@ -8,12 +8,17 @@
 // 5. The rules while it is held: hands exclusive, death, riding, the grip; its blade's role.
 // 6. Writing its place: the game's scale kept, its quaternion's way.
 // 7. The glide's time.
+// 8. Bout 239: a taken one is held for every gate of its hand (the fingers, the fist gate, the
+//    pull's busy), and let go only as the katana is (GripHold): never while the grip is held.
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
+#include "game/FistGate.h"
+#include "game/ForcePull.h"
 #include "game/ForeignWeapon.h"
+#include "game/Unarmed.h"
 
 using namespace tsv::foreignweapon;
 using tsv::weapon::Grip;
@@ -262,6 +267,42 @@ void TestWrites() {
     Check("writes: written in its way", Near(out[0], -q[0], 1e-5f) && Near(out[3], q[3], 1e-5f));
 }
 
+// Bout 240: the follow test. A write the game took (its transform number moved, +0x150 there
+// after) and nothing moving it between: it follows. The first build's raw +0x150 write moved
+// no number: that is "not taken", whatever +0x150 read.
+void TestFollow() {
+    Follow f;
+    Check("follow: nothing yet", !f.Follows() && std::strcmp(f.Verdict(), "nothing written yet") == 0);
+    for (int i = 0; i < 120; ++i) {
+        f.Wrote(0.01f, true);
+        f.Kept(0.0f);
+    }
+    Check("follow: every write taken, it follows", f.Follows() && f.writes == 120 && f.stamped == 120 &&
+                                                     f.landed == 120);
+    Follow raw;
+    for (int i = 0; i < 10; ++i) raw.Wrote(0.0f, false);
+    Check("follow: +0x150 written but the number never moved: not taken", !raw.Follows() &&
+              std::strstr(raw.Verdict(), "transform number") != nullptr);
+    Follow off = f;
+    off.Wrote(12.0f, true);
+    Check("follow: +0x150 elsewhere after the write", !off.Follows() &&
+              std::strstr(off.Verdict(), "did NOT come") != nullptr && Near(off.worstAfter, 12.0f, 1e-6f));
+    Follow moved = f;
+    moved.Kept(30.0f);
+    Check("follow: moved between the writes (the physics)", !moved.Follows() &&
+              std::strstr(moved.Verdict(), "between") != nullptr);
+    Follow nan;
+    nan.Wrote(NAN, true);
+    Check("follow: an unreadable place is not a landing", !nan.Follows() && nan.landed == 0);
+    Follow cleared = moved;
+    cleared.Clear();
+    Check("follow: cleared at a new take", cleared.writes == 0 && cleared.worstBetween == 0.0f);
+    const float a[3] = {1.0f, 2.0f, 3.0f}, b[3] = {4.0f, 6.0f, 3.0f};
+    Check("follow: distance", Near(Distance3(a, b), 5.0f, 1e-6f));
+    Check("follow: the game's TransformChanged slot and stamp", kTransformChangedSlot == 0x160 &&
+              kTransformChanged == 0x5930B0 && kTransformStamp == 0x1D4 && kWorldFlags == 0xE2 && kInWorld == 4);
+}
+
 void TestCome() {
     Check("come: a snap at the hand", Near(ComeSeconds(0.0f, 290.0f), tsv::weapon::kSnapLeast, 1e-6f));
     Check("come: a snap at 45 cm", Near(ComeSeconds(45.0f, 290.0f), tsv::weapon::kSnapMost, 1e-6f));
@@ -272,6 +313,66 @@ void TestCome() {
 
 }  // namespace
 
+void TestHeldForEveryGate() {
+    namespace hh = tsv::handtohand;
+    for (int side = 0; side < 2; ++side) {
+        for (const Phase p : {Phase::Asked, Phase::Coming, Phase::Held}) {
+            const InHand mine = InHandOf(p, side, side);
+            const InHand other = InHandOf(p, side, 1 - side);
+            Check("gates: the taking hand has it", mine.any() && !other.any());
+            // The fingers / the fist gate (CameraProbe.cpp: holds[] and HandHolds as the katana).
+            tsv::unarmed::HandHolds u;
+            u.weapon = mine.held;
+            u.pulled = mine.coming;
+            Check("gates: the fist gate sees a hand that holds something", !tsv::unarmed::Empty(u));
+            const hh::Settings settings;
+            Check("gates: its grip and trigger never make a free fist",
+                  !hh::SuppressGrab(settings, tsv::unarmed::Empty(u), true, 1.0f) &&
+                      !hh::MayPunch(settings, tsv::unarmed::Empty(u), true));
+            hh::Gate gate;
+            const float grip[2] = {1.0f, 1.0f}, trigger[2] = {1.0f, 1.0f};
+            bool empty[2] = {true, true};
+            empty[side] = tsv::unarmed::Empty(u);
+            const hh::Output out = gate.Update(grip, trigger, empty, true, 1000, settings);
+            Check("gates: the gate never suppresses its grip", !out.suppress[side] && !out.punch[side]);
+            Check("gates: the other, empty hand is still a free fist", out.punch[1 - side]);
+            // The pull: the hand is busy (ForcePull.h HandHolds.weapon).
+            tsv::weapon::HandHolds w;
+            w.weapon = mine.any();
+            Check("gates: the pull's hand is busy", tsv::weapon::Busy(w));
+        }
+        Check("gates: nothing taken: nothing in either hand",
+              !InHandOf(Phase::Idle, side, side).any() && !InHandOf(Phase::Letting, side, side).any());
+    }
+    Check("gates: no hand", !InHandOf(Phase::Held, -1, -1).any() && !InHandOf(Phase::Held, 2, 2).any());
+}
+
+void TestGripHold() {
+    GripHold g;
+    // Held for 300 images with the grip down: never let go, known or not.
+    bool ever = false;
+    for (int i = 0; i < 300; ++i) {
+        ever = ever || g.Update(1, true, i % 7 != 0);
+    }
+    Check("grip hold: no release while the grip is held", !ever);
+    // The grip up while the hand is lost: kept (the katana's "never a hand that was lost").
+    Check("grip hold: up with the hand lost: kept", !g.Update(1, false, false));
+    Check("grip hold: still up, the hand back: kept (no release seen)", !g.Update(1, false, true));
+    Check("grip hold: pressed again", !g.Update(1, true, true));
+    Check("grip hold: released with the hand known: let go", g.Update(1, false, true));
+    Check("grip hold: stays let go while up", g.Update(1, false, false));
+    Check("grip hold: pressed again: held", !g.Update(1, true, true));
+    // A new take starts held (its press had the grip down), whatever the last take did.
+    Check("grip hold: a new take, the grip down", !g.Update(2, true, true));
+    GripHold tap;
+    Check("grip hold: a tap's press", !tap.Update(5, true, true));
+    Check("grip hold: the tap's release lets go, as the katana's", tap.Update(5, false, true));
+    // MustLetGo reads it as the grip.
+    HandsNow h;
+    h.gripHeld[0] = h.gripHeld[1] = true;
+    Check("grip hold: held for MustLetGo", MustLetGo(h, 0) == nullptr && MustLetGo(h, 1) == nullptr);
+}
+
 int main() {
     TestWords();
     TestDef();
@@ -279,7 +380,10 @@ int main() {
     TestHolder();
     TestRules();
     TestWrites();
+    TestFollow();
     TestCome();
+    TestHeldForEveryGate();
+    TestGripHold();
     std::printf("foreign_weapon_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

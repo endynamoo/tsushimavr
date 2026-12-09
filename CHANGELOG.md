@@ -6,6 +6,109 @@ has releases.
 
 ## [Unreleased]
 
+### v0.1.444: experimental end-of-day build (2026-12-08)
+
+The last build of a long day of testing. **It's experimental: much of what's new here hasn't been tested in the
+headset yet.** If a feature messes with your game, switch it off in the launcher's settings. Testing picks back up
+tomorrow (2026-12-09), and fixes ship as rolling updates.
+
+**A black screen after calibration is still normal for now:** the seamless boot loads straight into your save, and
+that can take a few seconds.
+
+#### ✅ Confirmed in the headset today
+- **Two-handing** the katana and the tanto: the first hand leads, the second holds on, and the fingers interlock on
+  the tanto.
+- **The tanto's perfect parry, then a stab:** the game's slow motion, and its impale with the tanto kept in your hand.
+- **Tossing between hands:** smooth catches in either hand, and a spun toss flips the grip (now a little easier to
+  spin).
+- **The left hand's katana** sits like the right hand's.
+- **Grass parting:** grass moves away from Jin's body and hands.
+- From earlier today: the seamless boot, auto-mount, Eternal Sunshine, and the katana's perfect dodge counter.
+
+#### 🧪 New in this build (not yet confirmed in the headset)
+
+**Combat**
+- **A set number of hits to kill** each kind of enemy: 4 for most, 5 for brutes, 6 for Oni, 7 for Oni brutes, 6 for
+  elites and 5 for bosses. Head hits count double. `damage.txt` sets it (easy: one fewer).
+- **Open-world fights no longer cut your damage to a third.** The mod mistook open-world enemies for allies and
+  treated every fight as a big battle. This was behind the "infinite health" Oni.
+- **The tanto:** stabs hit as hard as the katana, and a stab at the neck kills from **any side**, aware or not,
+  **bosses and elites included**. Hits land again 0.3 s after a parry (was 0.6 s).
+- **Parries and dodges** share one set of rules for every weapon. With the tanto, a perfect dodge goes to the tanto's
+  impale; if the game refuses, the mod's own counter strikes. A perfect parry the game ignored still gives you one
+  quick strike.
+- **The challenge** reaches enemies up to 40 m away (it used to be 15 m, so it often didn't start), and its first
+  draw always kills the nearest.
+- **Iai Flash** now needs only a calm draw (35 cm/s).
+- **Fists:** grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand.
+  Open hands never hit, and a fist grabs nothing. Punches land from 35 cm/s. A hard punch to the head stuns him and
+  knocks him back 1.5 m (elites lose their guard, bosses stagger).
+- **Gashes** show where each cut lands, over the game's own blood.
+- **The blade wipe:** one full stroke from the guard to the tip cleans the whole blade (it used to clean the hilt).
+- **The tanto gets bloody** too.
+
+**Weapons**
+- **One weapon table** drives the force pull, the grabs and the highlight for every weapon: the katana, the tanto,
+  their sheaths, and enemies' swords. A dropped sheath can be pulled back too.
+- **Enemies' swords** use the katana's force pull (aim anywhere along the blade, either hand), stay in your hand
+  until you let go, and now follow your hand.
+- **The tanto's sheath** is held exactly the way you hold the katana's hilt, and the other hand can reach the tanto
+  to draw it.
+- **The spun toss** is easier to trigger.
+- **Rocks stop things again.** The world's collision rays were only cast when other people were near, so alone in the
+  field hands and dropped weapons went through rocks. The mod now casts its own. A weapon that sinks into the ground
+  is lifted back out, still free to pull.
+
+**Mushin**
+- **Resolve drains while it runs:** 1 every 3 s, plus 0.35 per draw-cut; it ends when Resolve runs out. Sheathe
+  quickly after the last kill.
+- **Jin runs at twice his sprint** in Mushin, back to normal when it ends. Jumps, dodges and dashes are untouched.
+
+**The world and enemies**
+- **Bigger groups:** `more_enemies.txt` takes `size` and `garrison` (try `48 24 12 size 3 garrison 3` for three
+  times the enemies). Extras join from out of view. Use a spare save slot: a camp may keep its extras in your save.
+- **Oni masks:** the Legends enemies now wear their real Oni masks (the earlier masks used the wrong names). Looks
+  apply when enemies spawn, so try a camp you haven't met since loading.
+- **The open-world side fix** reaches the fortresses, Chi-Homura's drain and Ghost Host too.
+- **A Legends red tone** in the world near Oni-held camps (`legends_world.txt red`): a first prototype.
+- **Auto-interact**, one system for walking into things: getting on your horse (it now finds your horse anywhere,
+  from the side or behind, even standing still facing it), squeeze gaps and crawlspaces. Loot, doors and shrines are
+  left alone.
+
+**Riding**
+- **The rein grab:** either hand takes either rein where you see it, and the rope runs through your fist and slides,
+  like a real rein.
+
+**Visuals**
+- **Chi-Homura's fire found:** the game's own fire blade. The gesture is now the scabbard and the hilt gripped, and
+  the right trigger held for half a second (the right stick click is left to the crouch). `chi_homura.txt test` lights
+  it on every draw.
+- **Grass parting** (✅ confirmed above).
+- **Native stereo** (`native_stereo.txt on`): both eyes rendered in the same game frame, falling back to the old way by
+  itself.
+- **Sharpness:** each eye sharpened on its own (the launcher's Picture page), and a log of which upscaler the game
+  runs.
+
+**Stability**
+- **Closing the game** no longer calls into the game once it starts shutting down (a second fix for the crash on
+  close; untested).
+- **A crash when extra enemies were taken out of a group** is fixed.
+
+**Research**
+- **Controls straight from OpenXR:** a plan to replace every emulated gamepad press with direct calls, starting with
+  the crouch.
+- **Ragdolls:** the game has no ragdoll physics; knock-downs are animations. The mod's own ragdoll had two bugs, both
+  found; a head punch can whip the head and body for a moment (`ragdoll.txt probe live`).
+- **The Legends look:** how Oni looks are applied to overworld enemies, and how places can be tinted red.
+
+#### 🛠️ Known issues
+- Crouching with the right stick click can turn into a dodge while the katana is drawn; try it sheathed.
+- The dive strike after a perfect dodge is refused by the game (a counter plays instead).
+- The seamless boot's black screen can last a few seconds.
+- Flower fields can still pop in places, especially on AMD's RX 9000 series.
+
+Total working hours: 116.
+
 ### v0.1.436: the testing build (2026-12-08)
 
 A full day of headset testing and building. **The newest features are experimental.** If one messes with your game,

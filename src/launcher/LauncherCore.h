@@ -103,6 +103,20 @@ inline const std::vector<Choice>& FoliageChoices() {
     return all;
 }
 
+// upscale.txt (render/Upscale.h, docs/UPSCALE.md): a sharper picture. Off by default; not
+// headset-tested yet. "The game's FSR" needs FSR (native AA or the upscaler) in the game's
+// graphics; on a Radeon RX 9000 with AMD Software's FSR switch on, that FSR is FSR 4.
+inline const std::vector<Choice>& UpscaleChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off", nullptr},
+        {L"Sharpen, light", "sharpen 0.3\n"},
+        {L"Sharpen, medium", "sharpen 0.6\n"},
+        {L"Sharpen, strong", "sharpen 1\n"},
+        {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& VignetteChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -128,7 +142,8 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
     return all;
 }
 
-// Getting on the horse by walking or jumping to it (AutoMount.h, the owner 2026-12-08).
+// Getting on the horse by walking or jumping to it (auto_mount.txt: AutoInteract.h's horse kind,
+// the owner 2026-12-08).
 inline const std::vector<Choice>& AutoMountChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -272,6 +287,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray (HandInteract.h); probe logs them
         L"auto_traverse.txt",  // walking into a squeeze-through (or a crawl) takes it, on without it; off, probe (logs only), setstate, hide (AutoTraverse.h)
+        L"auto_interact.txt",  // the auto interactions' rules per kind: horse, squeeze, crawl, door (AutoInteract.h, docs/AUTO-INTERACT.md)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
         L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)
@@ -286,6 +302,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
         L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3), visible, visible probe, attack <key>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
+        L"damage.txt",  // hits to kill: a strike does at least most health / N by class, on without it; hits off, hits <class> <n>, bonus, difficulty (HitsToKill.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
         L"ragdoll.txt",  // the ragdoll on enemies' deaths: probe (logs) or on (writes); off without it (RagdollGame.h)
@@ -300,6 +317,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"enemy_block_anim.txt",  // a guarded swing plays his own block, on without it (EnemyReaction.h)
         L"kage_kill_anim.txt",  // Kage-Kubi's cut plays his own Kill reaction, off without it
         L"no_driver_stack_fix.txt",
+        L"no_fast_exit.txt",  // the process ends at ExitProcess, on without it (ExitGuard.h)
         L"no_steady_render.txt",  // steady render off, over steady_render.txt (SteadyRender.h)
         L"keep_tutorial_freeze.txt",  // the tutorials' time stops kept (CutsceneSkipGame.cpp)
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
@@ -347,6 +365,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Chi-Homura, the blade's life-stealing fire: on with no file, "off", its numbers, the
         // effects' IDs, `probe`, `list` and `cycle` in it (docs/CHI-HOMURA.md).
         L"chi_homura.txt",
+        // Grass touch: Jin's body, forearms and hands push the grass, flowers and bushes aside
+        // through the game's displacement map: on with no file, "off", `probe`, `body <cm>`,
+        // `hands <cm>`, `strength <x>`, `effect <hex|name>` (the psys) in it (docs/GRASS-TOUCH.md).
+        L"grass_touch.txt",
         // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
         // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
         // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md).
@@ -379,6 +401,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)
         L"sunshine.txt",  // the Eternal Sunshine switch: the world's clock held in daytime, Clear weather (Sunshine.h)
+        L"legends_world.txt",  // Legends' world look: `red` near Oni-held camps, `probe` (LegendsWorld.h)
         L"sound_block.txt",  // the game's events the mod mutes: the attack warnings (docs/GAME-SOUND.md)
         L"skip_candidate.txt",  // hold A opens the pause menu for the game's own skip (CUTSCENE-SKIP.md)
         L"floating_screen.txt",  // the floating UI's screen: its numbers (docs/FLOATING-UI.md)
@@ -387,6 +410,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
         L"native_stereo.txt",  // both eyes from the middle view and its depth, or (probe, on) both rendered in one tick (docs/NATIVE-STEREO.md)
+        L"native_stereo_try.txt",  // written by the mod: native_stereo.txt `on`'s crash guard in its first minute (docs/NATIVE-STEREO.md B5)
         L"game_depth.txt",     // the gadget meshes behind the game's surfaces (docs/GADGET-RENDER-PLAN.md)
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)
@@ -421,7 +445,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"weapon_physics.txt", Kind::Choice, L"Weapon physics: a thrown or dropped katana, tanto or scabbard spins, bounces off walls and the ground by what they are, slides and settles, and sticks point first in earth and wood", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &WeaponPhysicsChoices()},
         {Tab::Sword, L"physical_sword.txt", Kind::On, L"The drawn katana stops at solid things", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet (docs/BLADE-WIPE.md).
-        {Tab::Sword, L"blade_wipe.txt", Kind::On, L"Wipe the blade: the left trigger pinches the drawn blade; each stroke toward the tip takes some blood, then the game's sheathe flicks it clean", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Sword, L"blade_wipe.txt", Kind::On, L"Wipe the blade: the left trigger pinches the drawn blade; the blood comes off where the hand slides, and the last stroke cleans the whole blade", 0, {}, {}, {}, Rule::None, false, true},
         // The tanto (docs/TANTO.md): on by default (the owner's rule); not headset-tested yet.
         // Its words ("reach 12", "neck 20", "damage 0.5", ...) are in Tanto.h.
         {Tab::Sword, L"tanto.txt", Kind::On, L"The tanto by hand: crouch and grip it at the waist, hold it to an unaware enemy's neck to assassinate", 0, {}, {}, {}, Rule::None, false, true},
@@ -572,6 +596,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
+        {Tab::Picture, L"upscale.txt", Kind::Choice, L"Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &UpscaleChoices()},
         {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
         // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.

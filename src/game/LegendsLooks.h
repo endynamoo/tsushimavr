@@ -66,7 +66,35 @@ inline constexpr const char* kKnownNames[] = {
     "mongols_heavy_oni_mask", "mongols_heavy_oni_hair", "mongols_melee_oni_mask_01",
     "mongols_melee_oni_mask_02", "mongols_ranged_oni_mask_01", "mongols_ranged_oni_mask_02",
     "legends_male", "legends_female", "melee_legends", "ronin_male", "samurai", "ronin",
-    "disciple", "ishikawa", "guard_dog", "crow", "ped_male", "hero", "heroine", "horse"};
+    "disciple", "ishikawa", "guard_dog", "crow", "ped_male", "hero", "heroine", "horse",
+    // The Mongol models' own flavor ids (docs/LEGENDS-LOOKS.md 1.3): the option lists in
+    // core_common next to the Oni masks, named by their textures' names.
+    "mongols_facial_hair_v1", "mongols_facial_hair_v2", "mongols_facial_hair_v3",
+    "mongols_facial_hair_v4", "mongols_facial_hair_v5", "mongols_head_hair_long",
+    "mongols_heavy_facial_hair_v6", "mongols_heavy_hair_02", "mongols_heavy_hair_03",
+    "mongols_heavy_tribe_02_costume"};
+
+// --- The Oni looks of the story's Mongol models (`looks_probe`, docs/LEGENDS-LOOKS.md) ----------
+//
+// [data] The flavor ids of the Oni masks are the Mongol models' own option ids, found in
+// core_common's option lists beside the facial hair and hair options (13 copies of the melee and
+// ranged list, 8 of the heavy one): mongols_melee_oni_mask_01/02, mongols_ranged_oni_mask_01/02,
+// mongols_heavy_oni_mask and mongols_heavy_oni_hair. `oni_mask`, `oni_shieldman_mask` and
+// `oni_archer_mask` are not flavor ids: they are names in 0x20-byte records typed like script
+// properties (the Legends scripts' names for which mask to apply), so no prefab table carries
+// them (the owner's test of 2026-12-08: "carries none of the `looks` (1332 flavors)").
+// The rest are the names of the Oni mask textures (gapack_bitmaps_m), tried as flavor ids and
+// as model group names.
+inline constexpr const char* kOniLookNames[] = {
+    "mongols_melee_oni_mask_01", "mongols_melee_oni_mask_02", "mongols_ranged_oni_mask_01",
+    "mongols_ranged_oni_mask_02", "mongols_heavy_oni_mask", "mongols_heavy_oni_hair",
+    "mongols_heavy_oni_mask_01", "mongols_heavy_oni_mask_hair", "mongols_melee_oni_mask_01_hair",
+    "mongols_melee_oni_mask_02_hair", "mongols_melee_oni_mask_02_mask",
+    "mongols_melee_oni_mask_02_01_mask", "mongols_ranged_oni_mask_01_hair",
+    "mongols_ranged_oni_mask_02_hair", "mongols_ranged_oni_mask_02_mask_hat",
+    "mongols_oni_mask_melee_01", "mongols_oni_mask_melee_01_01", "mongols_mask_01",
+    "oni_mask", "oni_shieldman_mask", "oni_archer_mask"};
+inline constexpr int kOniLookCount = static_cast<int>(sizeof(kOniLookNames) / sizeof(kOniLookNames[0]));
 
 inline const std::vector<std::pair<uint64_t, std::string>>& Dictionary() {
     static const std::vector<std::pair<uint64_t, std::string>> table = [] {
@@ -112,6 +140,7 @@ inline const std::vector<std::pair<uint64_t, std::string>>& Dictionary() {
         // Names found in the packages offline (captures/LEGENDS-ENEMIES-PHASE2-2026-12-08.md):
         // core_common's spawnables and the Mongol prefabs' Oni entries.
         for (const char* known : kKnownNames) out.emplace_back(NameHash(known), known);
+        for (const char* oni : kOniLookNames) out.emplace_back(NameHash(oni), oni);
         std::sort(out.begin(), out.end());
         out.erase(std::unique(out.begin(), out.end(),
                               [](const auto& x, const auto& y) { return x.first == y.first; }),
@@ -164,6 +193,16 @@ inline uint64_t FirstLook(const uint64_t* ids, int n, const uint64_t* wanted, in
         if (wanted[i] && HasFlavor(ids, n, wanted[i])) return wanted[i];
     }
     return 0;
+}
+
+// Which of the Oni looks (kOniLookNames, by index) the `n` ids of a prefab's table carry: a bit
+// each. Pure, for the probe's line.
+inline uint32_t OniLooksCarried(const uint64_t* ids, int n) {
+    uint32_t bits = 0;
+    for (int i = 0; i < kOniLookCount && i < 32; ++i) {
+        if (HasFlavor(ids, n, NameHash(kOniLookNames[i]))) bits |= 1u << i;
+    }
+    return bits;
 }
 
 // Whether a `looks` line for `forArchetype` (-1: anyone) applies to a person of `archetype`

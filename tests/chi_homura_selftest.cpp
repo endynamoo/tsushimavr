@@ -92,6 +92,57 @@ void TestSettings() {
     Check("settings: cycle with no whole number", s.cycle && s.cycleFrom == -1);
 }
 
+// The catalogue's words (2026-12-08): blade, aura and drain by name, psys by name or hash, sounds.
+void TestFxWords() {
+    using tsv::fxcat::At;
+    using tsv::fxcat::NameHash;
+    Settings s = Parse(false, "");
+    Check("fx: the default blade is the fire blade", At(s.bladeFx) &&
+                                                         std::strcmp(At(s.bladeFx)->word, "fireblade") == 0);
+    Check("fx: the default aura is the body burn", At(s.auraFx) &&
+                                                       std::strcmp(At(s.auraFx)->word, "burn") == 0);
+    Check("fx: no drain psys, no sounds, no list sounds by default",
+          s.drainFx == -1 && s.sounds.count == 0 && !s.listSounds);
+    s = Parse(true, "blade ashes aura glow drain leech");
+    Check("fx: blade ashes", At(s.bladeFx) && std::strcmp(At(s.bladeFx)->word, "ashes") == 0);
+    Check("fx: aura glow", At(s.auraFx) && std::strcmp(At(s.auraFx)->word, "glow") == 0);
+    Check("fx: drain leech, the drain's sound kept",
+          At(s.drainFx) && std::strcmp(At(s.drainFx)->word, "leech") == 0 && s.drain == kBloodShot);
+    s = Parse(true, "Blade FIREBLADE aura Onfire");
+    Check("fx: any case, and the aliases", At(s.bladeFx) &&
+                                               std::strcmp(At(s.bladeFx)->word, "fireblade") == 0 &&
+                                               At(s.auraFx) && std::strcmp(At(s.auraFx)->word, "burn") == 0);
+    s = Parse(true, "blade off aura none");
+    Check("fx: blade off, aura none", s.bladeFx == -1 && s.auraFx == -1);
+    s = Parse(true, "blade nosuchthing blade points 4");
+    Check("fx: an unknown blade word keeps the default and the next words",
+          s.bladeFx == kBladeFxDefault && s.bladePoints == 4);
+    s = Parse(true, "blade vampsword blade from 15 blade joint 3");
+    Check("fx: blade words beside the blade's numbers",
+          At(s.bladeFx) && std::strcmp(At(s.bladeFx)->word, "vampsword") == 0 &&
+              Near(s.bladeFrom, 15.0f) && s.bladeJoint == 3);
+    s = Parse(true, "effect fx_legends_vampsword_loop effect 0xD455F559C25A223A aura fx_cursed_charm_loop");
+    Check("fx: a psys by its name is hashed as the game does",
+          s.blade.count == 2 && s.blade.id[0] == NameHash("fx_legends_vampsword_loop") &&
+              s.blade.id[0] == 0xD455F559C25A223Aull && s.blade.id[1] == 0xD455F559C25A223Aull);
+    Check("fx: an aura psys by its name", s.aura.count == 1 &&
+                                              s.aura.id[0] == NameHash("fx_cursed_charm_loop"));
+    s = Parse(true, "aura beef aura up 50");
+    Check("fx: a word of hex letters only is hex", s.aura.count == 1 && s.aura.id[0] == 0xBEEF &&
+                                                       Near(s.auraUp, 50.0f));
+    s = Parse(true, "sound 0xBEC8C1DA3C341B99 sound 12 sound zz");
+    Check("fx: sounds by hex only", s.sounds.count == 2 && s.sounds.id[0] == kBloodShot &&
+                                        s.sounds.id[1] == 0x12);
+    s = Parse(true, "drain 0");
+    Check("fx: drain 0 turns both off", s.drain == 0 && s.drainFx == -1);
+    s = Parse(true, "drain leech drain none");
+    Check("fx: drain none is not a word for the sound", At(s.drainFx) && s.drain == kBloodShot);
+    s = Parse(true, "list sounds list");
+    Check("fx: list sounds and list", s.listSounds && s.list);
+    s = Parse(true, "list sounds");
+    Check("fx: list sounds alone is not list", s.listSounds && !s.list);
+}
+
 // The owner's gesture: the katana sheathed, both grips pressed on or near it.
 Grips Sheathed() {
     Grips g;
@@ -432,11 +483,87 @@ void TestLibrary() {
     Check("library: empty", !InLibrary(rows, 0, 5));
 }
 
+
+void TestActivation() {
+    // The words (2026-12-08): the hold is the default, the old click behind a switch, `test`.
+    Settings s = Parse(false, "");
+    Check("activation: the hold by default, no test, 0.5 s",
+          s.gesture == Gesture::Hold && !s.test && s.holdMs == 500 && HoldGesture(s) && !ClickGesture(s));
+    s = Parse(true, "gesture click");
+    Check("activation: gesture click is the old R3 tap alone", ClickGesture(s) && !HoldGesture(s));
+    s = Parse(true, "gesture r3");
+    Check("activation: gesture r3 the same", s.gesture == Gesture::Click);
+    s = Parse(true, "gesture both hold 1.5");
+    Check("activation: both, and the hold's time", ClickGesture(s) && HoldGesture(s) && s.holdMs == 1500);
+    s = Parse(true, "hold 9 hold 0.01");
+    Check("activation: a hold out of range keeps 0.5 s", s.holdMs == 500);
+    s = Parse(true, "gesture banana time 20");
+    Check("activation: an unknown gesture keeps the hold, the next word read",
+          s.gesture == Gesture::Hold && s.timeMs == 20000);
+    Check("activation: test", Parse(true, "test").test && Parse(true, "ALWAYS").test);
+    Check("activation: names", std::strcmp(GestureName(Gesture::Hold), "?") != 0 &&
+                                   std::strcmp(GestureName(Gesture::Both), "?") != 0);
+
+    // The trigger hold: 0.5 s of the pose and the trigger together, once, armed again on letting go.
+    TriggerHold h;
+    Check("hold: not before its time", !h.Update(1000, true, true, 500) && !h.Update(1499, true, true, 500));
+    Check("hold: holding", h.holding());
+    Check("hold: lit at 0.5 s", h.Update(1500, true, true, 500));
+    Check("hold: once, while still held", !h.Update(1600, true, true, 500) && !h.Update(3000, true, true, 500));
+    Check("hold: armed again after the trigger is let go",
+          !h.Update(3100, true, false, 500) && !h.Update(3200, true, true, 500) && h.Update(3700, true, true, 500));
+    TriggerHold g;
+    Check("hold: the trigger without the pose never lights",
+          !g.Update(0, false, true, 500) && !g.Update(2000, false, true, 500) && !g.holding());
+    Check("hold: the pose lost midway starts over", !g.Update(2100, true, true, 500) &&
+                                                        !g.Update(2400, false, true, 500) &&
+                                                        !g.Update(2500, true, true, 500) &&
+                                                        !g.Update(2900, true, true, 500) &&
+                                                        g.Update(3000, true, true, 500));
+    TriggerHold z;
+    Check("hold: at time 0 too", !z.Update(0, true, true, 500) && z.Update(501, true, true, 500));
+
+    // `test`: lit whenever the katana is drawn in the hand.
+    Settings t = Parse(true, "test");
+    Check("test: drawn and not burning lights", TestLights(t, true, true, false));
+    Check("test: not drawn, burning, not known, off, or no test: not",
+          !TestLights(t, true, false, false) && !TestLights(t, true, true, true) &&
+              !TestLights(t, false, true, false) && !TestLights(Parse(true, "test off"), true, true, false) &&
+              !TestLights(Parse(false, ""), true, true, false));
+    Check("test: kept burning while drawn", TestKeeps(t, true, true, true) && !TestKeeps(t, true, false, true) &&
+                                                !TestKeeps(t, true, true, false));
+    // Its gate: free and no cooldown, the rest as a click's.
+    Burn burn;
+    Situation in = Ready(1000);
+    burn.Start(1000, true);
+    Watch w;
+    w.now = 2000;
+    w.known = true;
+    w.sheathed = true;
+    Check("test: the sheathe puts it out", burn.Update(w, t) == End::Sheathed);
+    in.now = 2100;
+    in.resolveKnown = true;
+    in.resolve = 0.0f;
+    Check("test: a click would wait for the cooldown", burn.Check(in, t) == Refuse::Cooldown);
+    Check("test: drawn again it lights at once, with no Resolve", burn.Check(in, TestGate(t)) == Refuse::None);
+    in.cutscene = true;
+    Check("test: never in a cutscene", burn.Check(in, TestGate(t)) == Refuse::Cutscene);
+    in.cutscene = false;
+    burn.Start(2100, true);
+    w.sheathed = false;
+    w.drawn = true;
+    w.now = 2100 + t.timeMs - 1;
+    burn.Extend(w.now);  // TestKeeps each image
+    w.now += t.timeMs - 1;
+    Check("test: no time limit while drawn (the clock started again)", burn.Update(w, t) == End::None);
+}
+
 }  // namespace
 
 int main() {
     TestName();
     TestSettings();
+    TestFxWords();
     TestPose();
     TestGate();
     TestBurn();
@@ -445,6 +572,7 @@ int main() {
     TestProbe();
     TestNames();
     TestLibrary();
+    TestActivation();
     std::printf("chi_homura_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

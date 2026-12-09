@@ -14,6 +14,7 @@
 #include "game/BlockHit.h"  // GameTimeScale
 #include "game/DeathProbe.h"
 #include "game/GroundRay.h"
+#include "game/LiveRagdoll.h"
 #include "game/RealHit.h"   // Finishing, FinishTarget
 
 namespace tsv::ragdoll {
@@ -29,6 +30,9 @@ constexpr uintptr_t kDef = 0x28;
 constexpr uintptr_t kSkeleton = 0x190;    // [def+0x190] -> [+0x18]: count +0x18, hashes +0x20
 constexpr uintptr_t kJobParents = 0xB0;   // int32 (or int16) parent table (bonehier, rein rope)
 constexpr uintptr_t kJobParentCount = 0xF4;
+// The rig's header (`[[def+0x190]+0x18]`), looked through for its parent table when the job's is
+// not the rig's (docs/LIVE-RAGDOLL.md: every 653-joint enemy's job table had 4 entries).
+constexpr uintptr_t kRigHeaderBytes = 0x100;
 constexpr float kGroundSpacing = 120.0f;  // cm: the 3x3 grid (RAGDOLL.md "What B3 needs" 5)
 constexpr float kGroundAbove = 150.0f, kGroundBelow = 400.0f;
 constexpr float kMostModelCm = 600.0f;    // a written joint this far from his root: a bad pose
@@ -82,12 +86,14 @@ float Apart(const float a[3], const float b[3]) {
 
 // --- Rigs -----------------------------------------------------------------------------------------
 
-bool RigOf(uintptr_t person, int32_t* count, uintptr_t* hashes) {
+bool RigOf(uintptr_t person, int32_t* count, uintptr_t* hashes, uintptr_t* base = nullptr) {
     uintptr_t def = 0, skeleton = 0, rig = 0;
-    return ReadValue(person + kDef, &def) && ReadValue(def + kSkeleton, &skeleton) &&
-           ReadValue(skeleton + 0x18, &rig) && ReadValue(rig + 0x18, count) && *count > 0 &&
-           *count <= static_cast<int32_t>(kMostRigJoints) && ReadValue(rig + 0x20, hashes) &&
-           *hashes >= 0x10000;
+    const bool ok = ReadValue(person + kDef, &def) && ReadValue(def + kSkeleton, &skeleton) &&
+                    ReadValue(skeleton + 0x18, &rig) && ReadValue(rig + 0x18, count) && *count > 0 &&
+                    *count <= static_cast<int32_t>(kMostRigJoints) && ReadValue(rig + 0x20, hashes) &&
+                    *hashes >= 0x10000;
+    if (ok && base) *base = rig;
+    return ok;
 }
 
 // Jin's role hashes (his rig's joints at kJinRig's roles), once per Jin.
@@ -173,7 +179,14 @@ struct alignas(64) Slot {
     // Set when armed (the camera).
     State state = State::Free;
     uintptr_t person = 0;
+    uintptr_t rigBase = 0;  // the rig's header (a parent table may be found there)
     RigMap rig{};
+    // A living man's moment of ragdoll (LiveRagdoll.h), not a corpse's.
+    bool live = false;
+    liveragdoll::Settings liveSet{};
+    Vec3 liveAt, liveImpulse;  // world m, N s
+    // The solver's local frame (RagdollDrive.h AnchorOf): world = local + anchor.
+    Vec3 anchor;
     Switch sw{};
     Blow blow{};
     Ground ground{};
@@ -223,6 +236,54 @@ HitSeen g_hits[16];
 int g_hitNext = 0;
 std::mutex g_hitLock;
 
+// Head punches waiting for the camera update (its ground filter for the rays): StartLive.
+struct Pending {
+    uintptr_t person = 0;
+    Vec3 at, impulse;  // m, N s
+    uint64_t tick = 0;
+};
+Pending g_pending[4];
+std::mutex g_pendingLock;
+constexpr uint64_t kPendingMs = 300;
+
+bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const Blow& blow, const float place[3],
+          bool placed, uintptr_t ignore, uintptr_t palette, bool live, Vec3 liveAt, Vec3 liveImpulse);
+
+// A waiting head punch's live ragdoll, from the camera update.
+void TakeLive(const Pending& p, const Switch& sw, uintptr_t jin, uintptr_t ignore) {
+    const uintptr_t person = p.person;
+    const char* why = nullptr;
+    for (const Slot& s : g_slots) {
+        if (s.output.load(std::memory_order_acquire) && s.person == person) why = "he has a ragdoll already";
+    }
+    int32_t life = -1;
+    if (!why && (!ReadValue(person + kLifeState, &life) || life != 0)) why = "he is not alive";
+    LearnJin(jin);
+    const RigEntry* rig = why ? nullptr : MapRig(person);
+    if (!why && !g_roleHashKnown) why = SkipName(Skip::NoJin);
+    if (!why && (!rig || !rig->ok)) why = SkipName(Skip::NoRig);
+    uintptr_t palette = 0;
+    if (!why && (!ReadValue(person + kPalette, &palette) || palette < 0x10000)) why = SkipName(Skip::NoRig);
+    int si = -1;
+    for (int i = 0; i < kMostLive && si < 0 && !why; ++i) {
+        if (!g_slots[i].output.load(std::memory_order_acquire)) si = i;
+    }
+    if (!why && (si < 0 || g_live.load(std::memory_order_relaxed) >= sw.most)) why = SkipName(Skip::Full);
+    if (why) {
+        Log("%s: %llX LIVE (a head punch): NOT taken, %s; his reaction plays alone", kSwitchName,
+            static_cast<unsigned long long>(person), why);
+        return;
+    }
+    float place[3] = {};
+    const bool placed = Read(person + kPlace, place, sizeof(place));
+    const bool cast = Take(si, person, *rig, sw, Blow{}, place, placed, ignore, palette, true, p.at, p.impulse);
+    Log("%s: %llX LIVE (a head punch): TAKEN (%s) on the %u-joint rig for %.2f s; ground %s; the punch %.1f N s "
+        "(%.1f %.1f %.1f)",
+        kSwitchName, static_cast<unsigned long long>(person), ModeName(sw.mode), rig->map.joints,
+        liveragdoll::Length(g_slots[si].liveSet), cast ? "from a 3x3 grid of rays" : "flat at his feet (no rays)",
+        Length(p.impulse), p.impulse.x, p.impulse.y, p.impulse.z);
+}
+
 struct Watched {
     uintptr_t person = 0;
     int life = -1;
@@ -269,8 +330,17 @@ bool CastGround(float cx, float cy, float z, uintptr_t ignore, Ground* out) {
 
 void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, uintptr_t ignore,
          uint64_t tick) {
-    for (const Slot& s : g_slots) {
-        if (s.output.load(std::memory_order_acquire) && s.person == person) return;
+    for (int i = 0; i < kMostLive; ++i) {
+        Slot& s = g_slots[i];
+        if (!s.output.load(std::memory_order_acquire) || s.person != person) continue;
+        bool live = false;
+        {
+            std::lock_guard guard(s.lock);
+            live = s.live;
+        }
+        if (!live) return;
+        s.giveBack.store(true, std::memory_order_relaxed);
+        Release(i, "he died: the live ragdoll ends, his death is judged as any");
     }
     Death d;
     d.from = from;
@@ -330,16 +400,40 @@ void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, ui
         }
         return;
     }
+    const Blow blow = hit.tick ? BlowFrom(hit.blow.at, hit.blow.move, hit.blow.power, sw.hit) : Blow{};
+    const bool cast = Take(si, person, *rig, sw, blow, place, placed, ignore, palette, false, Vec3{}, Vec3{});
+    Slot& s = g_slots[si];
+    Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: TAKEN (%s) on the %u-joint rig; ground %s; "
+        "the blow %s",
+        kSwitchName, static_cast<unsigned long long>(person), from, to, d.distance, ModeName(sw.mode),
+        rig->map.joints, cast ? "from a 3x3 grid of rays" : "flat at his feet (no rays)",
+        s.blow.known ? (hit.blow.killed ? "the mod's killing hit" : "the mod's last hit") : "none (the game's kill)");
+}
+
+// Hands slot `si` to `person` (a corpse's, or with `live` a living man's moment). True if the
+// ground came from rays.
+bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const Blow& blow, const float place[3],
+          bool placed, uintptr_t ignore, uintptr_t palette, bool live, Vec3 liveAt, Vec3 liveImpulse) {
     Slot& s = g_slots[si];
     Ground ground = Ground::Flat(place[2] * 0.01f);
     const bool cast = placed && CastGround(place[0], place[1], place[2], ignore, &ground);
+    int32_t count = 0;
+    uintptr_t hashes = 0, rigBase = 0;
+    RigOf(person, &count, &hashes, &rigBase);
     {
         std::lock_guard guard(s.lock);
         s.state = State::Armed;
         s.person = person;
-        s.rig = rig->map;
+        s.rigBase = rigBase;
+        s.rig = rig.map;
         s.sw = sw;
-        s.blow = hit.tick ? BlowFrom(hit.blow.at, hit.blow.move, hit.blow.power, sw.hit) : Blow{};
+        s.blow = blow;
+        s.live = live;
+        s.liveSet = liveragdoll::Settings{};
+        s.liveSet.hold = sw.liveHold;
+        s.liveAt = liveAt;
+        s.liveImpulse = liveImpulse;
+        s.anchor = Vec3{};
         s.ground = ground;
         s.groundNew = false;
         s.rd = Ragdoll{};
@@ -349,7 +443,7 @@ void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, ui
         s.jobs = s.steps = s.writes = s.owned = 0;
         s.simSeconds = s.simMost = 0.0;
         s.wrote = false;
-        s.pelvisJoint = static_cast<uint32_t>(rig->map.role[kPelvis]);
+        s.pelvisJoint = static_cast<uint32_t>(rig.map.role[kPelvis]);
         s.time = s.weight = 0.0f;
         s.asleep = false;
         s.why[0] = s.tree[0] = '\0';
@@ -365,25 +459,59 @@ void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, ui
     std::memcpy(t.groundAt, place, sizeof(place));
     s.output.store(palette + kPaletteFirst, std::memory_order_release);
     g_live.fetch_add(1, std::memory_order_relaxed);
-    Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: TAKEN (%s) on the %u-joint rig; ground %s; "
-        "the blow %s",
-        kSwitchName, static_cast<unsigned long long>(person), from, to, d.distance, ModeName(sw.mode),
-        rig->map.joints, cast ? "from a 3x3 grid of rays" : "flat at his feet (no rays)",
-        s.blow.known ? (hit.blow.killed ? "the mod's killing hit" : "the mod's last hit") : "none (the game's kill)");
+    return cast;
 }
 
 // --- The hook's side -----------------------------------------------------------------------------
+
+// The rig's own parent table: each pointer in its header that holds a tree in order of `count`
+// joints that fits the roles. Read only. The offset in the header, or -1.
+int RigParents(const Slot& s, uint32_t count, int32_t* parents, int* width, uintptr_t* table) {
+    if (!s.rigBase) return -1;
+    static thread_local uint8_t raw[kMostRigJoints * 4];
+    static thread_local int8_t owner[kMostRigJoints];
+    for (uintptr_t off = 0; off < kRigHeaderBytes; off += 8) {
+        uintptr_t p = 0;
+        if (!ReadValue(s.rigBase + off, &p) || p < 0x10000 || (p & 1)) continue;
+        size_t bytes = static_cast<size_t>(count) * 4;
+        if (!Read(p, raw, bytes)) {
+            bytes = static_cast<size_t>(count) * 2;
+            if (!Read(p, raw, bytes)) continue;
+        }
+        const int w = ParentsFrom(raw, bytes, count, parents);
+        if (w && Owners(parents, count, s.rig, owner)) {
+            *width = w;
+            *table = p;
+            return static_cast<int>(off);
+        }
+    }
+    return -1;
+}
 
 bool ReadTree(Slot& s, uintptr_t job, uint32_t count) {
     uintptr_t table = 0;
     uint32_t n = 0;
     static thread_local int32_t parents[kMostRigJoints];
-    if (!ReadValue(job + kJobParents, &table) || !ReadValue(job + kJobParentCount, &n)) {
-        std::snprintf(s.tree, sizeof(s.tree), "the job's parent table not read");
-        return false;
-    }
-    if (n != count) {
-        std::snprintf(s.tree, sizeof(s.tree), "the job's parent table has %u entries, not %u", n, count);
+    const bool jobRead = ReadValue(job + kJobParents, &table) && ReadValue(job + kJobParentCount, &n);
+    if (!jobRead || n != count) {
+        int width = 0;
+        uintptr_t found = 0;
+        const int off = RigParents(s, count, parents, &width, &found);
+        if (off >= 0 && Owners(parents, count, s.rig, s.owner)) {
+            s.owned = 0;
+            for (uint32_t j = 0; j < count; ++j) s.owned += s.owner[j] >= 0 ? 1u : 0u;
+            std::snprintf(s.tree, sizeof(s.tree),
+                          "the tree read from the rig's header +0x%X (int%d at %llX; the job's table has %u "
+                          "entries), %u of %u joints owned by a role",
+                          off, width, static_cast<unsigned long long>(found), jobRead ? n : 0u, s.owned, count);
+            return true;
+        }
+        if (!jobRead) {
+            std::snprintf(s.tree, sizeof(s.tree), "the job's parent table not read, none in the rig's header");
+        } else {
+            std::snprintf(s.tree, sizeof(s.tree),
+                          "the job's parent table has %u entries, not %u; none in the rig's header", n, count);
+        }
         return false;
     }
     bool ok = Read(table, parents, static_cast<size_t>(count) * 4) && ParentsValid(parents, count);
@@ -447,29 +575,44 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     }
     const double wall = Seconds();
     const float scale = blockhit::GameTimeScale();
+    // The solver's input in its local frame (RagdollDrive.h AnchorOf: floats far from the world's
+    // origin made the probe's bodies drift and never sleep).
+    if (!s.havePrev) s.anchor = AnchorOf(anim);
+    Pose local = anim;
+    ShiftPose(&local, s.anchor * -1.0f);
+    const auto localGround = [&s] {
+        Ground g = s.ground;
+        ShiftGround(&g, s.anchor * -1.0f);
+        return g;
+    };
     if (s.state == State::Armed) {
         if (!s.havePrev) {
-            s.prev = anim;
+            s.prev = local;
             s.havePrev = true;
             s.prevWall = wall;
             s.clock.Next(wall, scale, s.sw.stall);
             return;
         }
         const float dt = s.clock.Next(wall, scale, s.sw.stall);
-        const bool ok = s.rd.Init(anim, dt > 0.0f ? &s.prev : nullptr, dt, ConfigOf(s.sw), s.ground);
+        const Config cfg = s.live ? liveragdoll::ConfigFor(ConfigOf(s.sw), s.liveSet) : ConfigOf(s.sw);
+        const bool ok = s.rd.Init(local, dt > 0.0f ? &s.prev : nullptr, dt, cfg, localGround());
         if (!ok) {
             GiveBack(s, "Init refused the pose");
             return;
         }
-        if (s.blow.known) s.rd.ApplyHit(s.blow.at, s.blow.velocity, s.blow.power);
+        if (s.live) {
+            s.rd.ApplyImpulse(s.liveAt - s.anchor, s.liveImpulse, -1, 0.2f);
+        } else if (s.blow.known) {
+            s.rd.ApplyHit(s.blow.at - s.anchor, s.blow.velocity, s.blow.power);
+        }
         s.state = State::Running;
     } else {
         if (s.groundNew) {
-            s.rd.SetGround(s.ground);
+            s.rd.SetGround(localGround());
             s.groundNew = false;
         }
         const float dt = s.clock.Next(wall, scale, s.sw.stall);
-        if (s.rd.Time() < s.rd.config().limp) s.rd.SetTargets(anim);
+        if (s.live || s.rd.Time() < s.rd.config().limp) s.rd.SetTargets(local);
         const double t0 = Seconds();
         const bool ok = s.rd.Step(dt);
         const double took = Seconds() - t0;
@@ -485,8 +628,13 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     }
     Pose rag, out;
     s.rd.GetPose(&rag);
+    ShiftPose(&rag, s.anchor);
     s.time = s.rd.Time();
-    s.weight = BlendWeight(s.time, s.sw.blendMs);
+    s.weight = s.live ? liveragdoll::Weight(s.liveSet, s.time) : BlendWeight(s.time, s.sw.blendMs);
+    if (s.live && liveragdoll::Over(s.liveSet, s.time)) {
+        GiveBack(s, "the live ragdoll is over: his own clip again (it was back at weight 0)");
+        return;
+    }
     s.asleep = s.rd.asleep();
     BlendPose(anim, rag, s.weight, &out);
     const Vec3 c = anim.bone[kPelvis].p * 100.0f, r = out.bone[kPelvis].p * 100.0f;
@@ -532,8 +680,10 @@ void Follow(int i, const Switch& sw, uintptr_t ignore, double now) {
     uint32_t jobs = 0, steps = 0, writes = 0, pelvisJoint = 0;
     float time = 0.0f, weight = 0.0f;
     double simAvg = 0.0;
+    bool live = false;
     {
         std::lock_guard guard(s.lock);
+        live = s.live;
         released = s.state == State::Released;
         if (released && !s.whySaid) {
             s.whySaid = true;
@@ -580,8 +730,14 @@ void Follow(int i, const Switch& sw, uintptr_t ignore, double now) {
         Release(i, "his palette is gone or moved");
         return;
     }
-    if (life < 2) {
+    if (!live && life < 2) {
         Release(i, "he is alive again (life state below 2)");
+        return;
+    }
+    if (live && life >= 2) {
+        // The death watch (Step, before this) takes him as a corpse; this is only the slot left.
+        s.giveBack.store(true, std::memory_order_relaxed);
+        Release(i, "he died during the live ragdoll");
         return;
     }
     // Does the write stick? The palette's pelvis (world) against what the hook wrote last.
@@ -615,9 +771,10 @@ void Follow(int i, const Switch& sw, uintptr_t ignore, double now) {
     }
     if (!sw.quiet && now - t.lastLog >= 1.0) {
         t.lastLog = now;
-        Log("%s: %llX at %.2f s (world clock): %u jobs, %u steps (+%u), %u writes; the clip's weight %.2f; "
+        Log("%s: %llX%s at %.2f s (world clock): %u jobs, %u steps (+%u), %u writes; the clip's weight %.2f; "
             "his pelvis %.0f cm from the clip's (ragdoll %.0f %.0f %.0f), %s; %.0f us a step",
-            kSwitchName, static_cast<unsigned long long>(person), time, jobs, steps, steps - t.stepsAtLog,
+            kSwitchName, static_cast<unsigned long long>(person), live ? " (LIVE)" : "", time, jobs, steps,
+            steps - t.stepsAtLog,
             writes, 1.0f - weight, Apart(rag, clip), rag[0], rag[1], rag[2], asleep ? "ASLEEP" : "moving",
             simAvg * 1e6);
         t.stepsAtLog = steps;
@@ -734,7 +891,45 @@ void Step(uintptr_t jin, uintptr_t ignore) {
         }
         if (life >= 2 || tick - w.seen > 5000) w = Watched{};
     }
+    Pending waiting[4];
+    {
+        std::lock_guard guard(g_pendingLock);
+        for (int i = 0; i < 4; ++i) {
+            waiting[i] = g_pending[i];
+            g_pending[i] = Pending{};
+        }
+    }
+    for (const Pending& p : waiting) {
+        if (p.person && tick - p.tick <= kPendingMs && sw.live) TakeLive(p, sw, jin, ignore);
+    }
     for (int i = 0; i < kMostLive; ++i) Follow(i, sw, ignore, now);
+}
+
+const char* StartLive(uintptr_t person, uintptr_t jin, const float atCm[3], const float fistCmS[3]) {
+    if (!g_installed.load(std::memory_order_acquire)) return "the ragdoll is not installed";
+    const Switch sw = Current();
+    if (sw.mode == Mode::Off || !sw.live) return "ragdoll.txt has no `live`";
+    if (!person) return "no person";
+    float place[3] = {}, jinPlace[3] = {};
+    Vec3 away{};
+    if (Read(person + kPlace, place, sizeof(place)) && jin && Read(jin + kPlace, jinPlace, sizeof(jinPlace))) {
+        away = V3(place[0] - jinPlace[0], place[1] - jinPlace[1], 0.0f);
+    }
+    const Vec3 fist = V3(fistCmS[0], fistCmS[1], fistCmS[2]) * 0.01f;
+    const Vec3 impulse = liveragdoll::PunchImpulse(fist, away, sw.hit, liveragdoll::Settings{});
+    const Vec3 at = V3(atCm[0], atCm[1], atCm[2]) * 0.01f;
+    if (!Finite(at) || !(Length(impulse) > 0.0f)) return "the punch's point or way is not known";
+    std::lock_guard guard(g_pendingLock);
+    for (Pending& p : g_pending) {
+        if (!p.person || p.person == person) {
+            p.person = person;
+            p.at = at;
+            p.impulse = impulse;
+            p.tick = GetTickCount64();
+            return nullptr;
+        }
+    }
+    return "four live ragdolls are waiting already";
 }
 
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output) {

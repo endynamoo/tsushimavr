@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.442** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.444** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -25,9 +25,9 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project will get a new name for its stable release.**
 
-> **⚠️ v0.1.436 is a testing build: the newest features are experimental.** A day of headset testing went into it,
-> and much of it is brand new. If something messes with your game, switch that feature off in the launcher's settings.
-> **One more update is coming today.**
+> **⚠️ v0.1.444 is an experimental end-of-day build.** It closes a long day of headset testing, and **much of what's
+> new in it hasn't been tested yet.** If something messes with your game, switch that feature off in the launcher's
+> settings. Testing picks back up tomorrow (2026-12-09), and the fixes ship as rolling updates.
 >
 > **A black screen after calibration is normal for now.** The seamless boot loads straight into your save with no title
 > screen, and that can take a few seconds. Don't worry: it's normal, and a fix is on the way.
@@ -85,25 +85,27 @@ version you're on is shown under the launcher's name.
   follows how hard and where you swing.
 - **Weapon physics is complete.** Thrown and dropped weapons bounce off stone, thud into dirt, stick in trees and
   roll down slopes. A throw carries your hand's force and spin.
-- **Dual-wielding:** the katana and the tanto collide with each other, with a clash, sparks and a buzz.
-- **Two-handing the katana** in a reverse grip, the first hand driving and the second holding on.
-- **The seamless boot:** calibration, then straight into Jin, with no title screen.
-- **Getting on your horse:** walk or jump into the saddle, no button.
-- **Eternal Sunshine:** a switch that keeps the world at clear noon.
-- **The perfect dodge** with the katana, then a cut: the counter strike.
-- **Parry**, **defence**, **crouch**, the **kunai**, and the katana's sheathe and L3 hilt slide-up.
+- **Two-handing** the katana and the tanto: the first hand leads, the second holds on, and the fingers interlock on
+  the tanto's short handle.
+- **The tanto's perfect parry, then a stab:** the game's own impale, with the tanto kept in your hand.
+- **Tossing a weapon between hands**, caught in the air; a hard spin flips the grip.
+- **Grass that bends away** from Jin's body and hands.
+- **Dual-wielding** with a clash, the **seamless boot**, **getting on your horse** by walking or jumping into the
+  saddle, **Eternal Sunshine**, and the **perfect dodge counter** with the katana.
+- **Parry**, **defence**, the **kunai**, and the katana's sheathe and L3 hilt slide-up.
 
-**New and experimental in this build** (details in [the changelog](CHANGELOG.md)):
-- **The challenge replaces standoffs:** a thumb on the thumb rest with the scabbard held calls the enemies in front;
-  any draw or pull is an Iai Flash, and each cut that lands slows time so you can chain the next.
-- **Free reins** that you grab anywhere, and new riding by the reins: push to go, pull to stop, move to turn, whip to
-  speed up a step at a time.
-- **Mushin moves at normal speed** in the slowed world, and the scripted standoff is gone.
-- **One force pull for every weapon**, aimed where your controller points (palm up or down), with either hand.
-- **The tanto and its sheath** held and pulled apart like the katana; interlocking fingers on the tanto; two blades in
-  one hand with a trigger pinch; the left hand as the main hand.
-- **No red or blue glints**, with a buzz before an attack instead; **hand-to-hand** hits animals too; blood on every
-  katana hit; Legends Oni rules for enemies; auto squeeze-through gaps; the tanto's perfect-parry impale.
+**New and untested in this build** (details in [the changelog](CHANGELOG.md)):
+
+- **Enemies die in a set number of hits:** 4 for most enemies, 5 for brutes and bosses, 6 to 7 for Oni.
+  Open-world fights no longer cut your damage to a third.
+- **The tanto hits harder,** and a stab at the neck kills from any side, bosses included.
+- **The challenge** reaches enemies up to 40 m away, and its first draw kills.
+- **Mushin** drains Resolve while it runs, and Jin runs at twice his sprint in it.
+- **Force pull for every weapon**, enemies' swords too, and they follow your hand.
+- **Free-fist punches,** a head punch that knocks him back, gashes where cuts land, and a blade wipe that cleans the
+  whole blade.
+- **Reins** that run through your fist, **Oni masks** on Legends enemies, and the **Chi-Homura** fire blade.
+- **Fixes:** hands and dropped weapons stop at rocks again, and two crashes: one when closing the game, and one when extra enemies joined a fight.
 
 ## Features
 
@@ -119,11 +121,15 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Jin's head and helmet hidden from your view
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
 - ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, and detailed grass further away
+- ✅ Grass that bends away from Jin's body and hands as you walk through it
 - 🟡 Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
   (tune it on the launcher's Picture page)
+- 🧪 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness)
+- 🧪 Native stereo (`native_stereo.txt`): both eyes rendered in the same game frame, falling back to the old way by
+  itself if it can't
 - 🟡 The HUD stays clean when Jin is hit: the red flash stays in the world
 - 🟡 A quick dark-red edge pulse when a fight starts, instead of the game's blur
-- 🧪 Seamless boot (`seamless_boot.txt`): with a save, from calibration to black, then a fade straight into Jin, with
+- ✅ Seamless boot (`seamless_boot.txt`): with a save, from calibration to black, then a fade straight into Jin, with
   no title, menu or loading screen
 
 ### Jin's body
@@ -131,6 +137,7 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Jin's arms and body follow yours, with a spine that leans and a body that turns to your view
 - ✅ Fingers that bend round what you hold, and hands that stop at solid things and buzz when they touch
 - ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half speed
+- 🟡 Squeeze gaps and crawlspaces taken by walking into them, with no button (loot, doors and shrines are left alone)
 - 🟡 Downed is not dead: the game has his body until he gets up, and the sword flies from his hand when he dies
 
 ### The weapon system
@@ -141,16 +148,19 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Drop it, throw it, and stick it in the ground, with weight and real physics
 - ✅ Dual-wield the katana and the tanto; they collide with each other
 - ✅ The tanto in a reverse grip: sneak stabs and assassinations
-- 🟡 Force pull for every weapon and either hand, aimed where your fingers point; it comes back in the grip you last
-  used
-- 🟡 Clean forward and reverse grips for either hand
-- 🟡 Two-handing for any weapon your hands fit on, the tanto included
-- 🟡 Tosses between hands at your hand's real speed and spin
-- 🟡 Every weapon stops at Jin's body, walls, rocks and trees
-- 🟡 The tanto's sheath held up close, like the katana's scabbard, and the tanto never sheathes itself on a block
+- ✅ Two-handing for any weapon your hands fit on: the first hand leads, and the fingers interlock on the tanto
+- ✅ Tosses between hands at your hand's real speed and spin; a hard spin flips the grip
+- 🟡 Force pull for every weapon, enemies' swords included, with either hand, aimed where your controller points
+  (palm up, down or sideways); a weapon stuck in the ground always comes out
+- 🟡 Enemies' swords: pull one in, and it follows your hand until you let go
+- 🟡 Clean forward and reverse grips for either hand, and the left hand as the main hand
+- 🟡 Two blades in one fist: hold the katana and pinch the tanto with the trigger
+- 🟡 Every weapon stops at Jin's body, walls, rocks and trees; a weapon that sinks into the ground is lifted back out
+- 🟡 The tanto's sheath held the way you hold the katana's hilt, with the other hand drawing the tanto, and the tanto
+  never sheathes itself on a block
 - 🟡 Dropped-weapon finder: a small orange marker over every dropped weapon or scabbard, even in tall grass, that
   pulses within force-pull reach
-- 🟡 Wipe the blood off the blade with a pinch of the left trigger
+- 🟡 Wipe the blood off with a pinch of the left trigger: one full stroke from the guard to the tip cleans the blade
 
 ### Combat
 
@@ -160,18 +170,27 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Enemies block, sidestep and parry you, and several attack at once
 - ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the controllers
 - ✅ Finishers and executions
+- ✅ The tanto's perfect parry, then a stab: the game's own impale, with the tanto kept in your hand
+- 🟡 A set number of hits to kill: 4 for most enemies, 5 for brutes and bosses, 6 to 7 for Oni (a head hit counts
+  double); open-world fights no longer cut your damage to a third
+- 🟡 Backstabs: a tanto stab at the neck kills from any side, aware or not, bosses included; tanto stabs hit as hard as
+  the katana
+- 🟡 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
 - 🟡 Spears: a still blade across the shaft parries, a small flick into it is a perfect parry, and a met block
   never leaks damage
 - 🟡 Dismemberment: a killing cut across the neck or a limb takes it off, instead of the game's finisher
-- 🟡 Blood and gashes: enemies bleed more, and the katana gets bloodier with every hit
-- 🟡 Perfect dodge, then a fast swing at an enemy within about 5 m: the game's dive strike
+- 🟡 Blood and gashes: a wound where each cut lands, and both blades get bloodier with every hit
+- ✅ Perfect dodge with the katana, then a swing: the counter strike (the game still refuses its dive strike)
 - 🟡 Swatting arrows away with the blade
 - ✅ Animals can be fought with real cuts and stabs (never your own horse)
 
 ### Hand-to-hand (🧪 `hand_to_hand.txt`)
 
 - 🟡 Punch with your fists, and block and parry with your forearms; an empty-hand parry never draws the katana
-- 🔜 In the next build: punches do light damage, wear down a guard and stagger enemies
+- 🟡 Grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand; open hands
+  never hit, and a fist grabs nothing
+- 🟡 Punches do light damage, wear down a guard and stagger; a hard punch to the head stuns and knocks him back
+  (elites lose their guard, bosses stagger)
 - 🔜 Coming: the charged punch, Jin's launching kick after a perfect forearm parry, and hand-to-hand weapons such as
   iron claws and gauntlets with retractable blades
 
@@ -180,24 +199,27 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ **Mushin**, the focus: with the left grip on the scabbard, click the left stick. The world slows to a tenth while
   Jin keeps his speed. Hard swings dash him into the nearest enemy, and each strike chains to the enemy you look at.
   A storm rolls in with lightning, and clears when you sheathe. Click again, or sheathe, to end it.
-- 🟡 **Iai Flash:** draw the katana fast with the blade already sweeping across, and an enemy within 2 m gets the
-  game's own perfect-parry counter slash (`iai.txt`)
-- 🟡 **Chi-Homura**, the blood blaze: with the katana sheathed, grip the scabbard and the hilt, then click the right
-  stick. For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve. Its fire effect is still
-  being picked.
+  - 🟡 New: Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it runs
+    (1 every 3 s, and a little more per cut), and Mushin ends when it runs out
+- 🟡 **Iai Flash:** draw the katana at an enemy within about 2.5 m in front, and your own cut lands (`iai.txt`)
+- 🟡 **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
+  For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
+  game's own fire (the fire is new and untested)
 - 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front, kill him and drop smoke for a chain of assassinations
-- 🧪 **The challenge** (it replaces the standoffs): the left grip on the scabbard and the left thumb on the thumb rest
-  call the enemies in front. Any draw or pull is an Iai Flash, and a cut that lands slows time to chain the next.
-- ~~Standoffs~~ (retired, replaced by the challenge). Before: a thumb on the thumb rest with the hilt held. Rest your right hand on the hilt,
-  and draw fast at the buzz when he moves.
+- 🧪 **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
+  and the left thumb on the thumb rest call the enemies within 40 m. Your first draw kills the nearest; after that,
+  any draw or pull is an Iai Flash, and a cut that lands slows time so you can chain the next.
 
 ### Enemies
 
 - ✅ Bigger fights and more groups in the open world, and invasions overrun
 - ✅ Several melee enemies attack at once, and archers shoot in turns
 - 🧪 Legends Oni in single player (`legends_enemies.txt`): some normal enemies become their Oni versions, with Oni
-  rules (the looks come later)
+  rules and, new in this build, their Oni masks
+- 🧪 Bigger groups (`more_enemies.txt`, `size` and `garrison`): every hostile group nearby gets extra members, up to
+  three times as many. Use a spare save slot: a camp may keep its extras in your save
+- 🧪 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype
 
 ### Weapons and gadgets
 
@@ -211,10 +233,12 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 ### Riding
 
 - ✅ The left stick steers, and the view turns with your head
-- ✅ RT mounts, and the horse comes to a thumb at your mouth or D-pad left
+- ✅ Walk or jump into the saddle to mount (RT works too), and the horse comes to a thumb at your mouth or D-pad left
 - ✅ The sword drawn from the saddle, and leaping from it onto an enemy
 - 🟡 Room scale in the saddle, with no sliding after you get off
-- 🔜 The reins in your hands
+- 🟡 Free reins: grab either rein anywhere, with either hand; the rope runs through your fist and slides
+- 🟡 Riding by the reins: push to go, pull to slow and stop, move them to turn, and whip them to speed up a step at a
+  time
 
 ### Cutscenes and the story
 
@@ -238,38 +262,41 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
 - **The intro mission** gets stuck in VR: play it flat.
+- **Much of this build is untested.** Today's new features were built at the end of a day of testing; if one
+  misbehaves, switch it off in the launcher's settings and tell us.
 - **Flower-field pop-in on AMD (Radeon RX 9000 series).** From the owner's own testing on an RX 9070 XT, the pop-in
   in flower fields looks like an AMD issue on the 9000 series. In the footage other YouTubers have posted, the flower
   fields look fixed. If the pop-in is still really bad for you, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new)
   with your graphics card while we work on a fix for AMD.
-- **Hands and dropped weapons can pass through rocks in this build.** The world's collision rays stopped being cast
-  in the newest builds; the cause is being tracked down for the next update.
 - **The seamless boot** can hold a black screen for a few seconds after calibration (see the note at the top).
+- **Crouching with the right stick click** can turn into a dodge while the katana is drawn; try it with the katana
+  sheathed. A proper fix comes with moving the controls off the emulated gamepad.
+- **Closing the game** could crash it (the AMD crash popup). This build has a second fix, still untested.
 - **The dive strike after a perfect dodge** is refused by the game for now; a counter plays instead.
 - **Animation locks and crashes** can still happen on enemy moves we haven't found yet.
 - **Cutscenes:** the game moves its actors for each shot, so the view can jump between cuts. The skip fast-forwards;
   it isn't the game's own skip.
-- **The reins** don't follow your hands yet, and the riding controls need work.
-- **Chi-Homura** has no visible fire yet.
 - **The two eyes are one game frame apart**, so fast things can look slightly different in each eye. A smooth 72
-  pairs a second needs about 144 fps. Native stereo is being built, off by default.
-- **Hands and surfaces:** big rocks stop your hands in empty air, metal ornaments don't, and hands sink a little into
-  flat things.
+  pairs a second needs about 144 fps. Native stereo, the fix, is in this build to try, off by default.
+- **Hands and surfaces:** big rocks can stop your hands in empty air, metal ornaments don't, and hands sink a little
+  into flat things.
 - **Jin's head is missing from his shadow**, because it's hidden from your view.
-- **No hand interactions yet:** doors, loot and prayers still use the game's buttons.
+- **Few hand interactions yet:** squeeze gaps and the horse work by walking in, but doors, loot and prayers still use
+  the game's buttons.
 - **Young Jin in the flashback has no body.**
 
 If you can see Jin's head or helmet in the headset, something is wrong: please report it.
 
 ## Coming next
 
+- **Testing this build** from 2026-12-09, and fixing what it finds.
 - **Hand-sign spells:** a seal stance with both hands together and no weapon, read as signs by your controllers'
   angles. The first spell is **Ghost Host**: echoes of Jin in front of every enemy copy your swings, paid for in
   Resolve.
-- **The tanto's perfect parry:** dash in and impale, with the tanto in hand.
 - **Hand-to-hand:** the launching kick after a perfect forearm parry, the charged punch, and claws and gauntlets in
   the weapon system.
-- **The reins** in your hands, **ragdoll deaths**, and **picking up enemies' weapons**.
+- **Ragdoll deaths**, doors, loot and prayers by hand, and **fortresses** to take and hold.
+- **Controls straight from OpenXR**, with no emulated gamepad underneath (this fixes the crouch for good).
 - **0.2, the Big Crunch:** the story out, an overrun Tsushima to clear and free, and villages to defend.
 
 ## Controls
@@ -281,18 +308,19 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 | Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes) |
 | Hold the right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the left grip on the scabbard: Mushin on and off |
-| Right stick click, katana sheathed, left grip on the scabbard and right on the hilt | Chi-Homura |
+| Right trigger held 0.5 s, left grip on the scabbard and right on the hilt | Chi-Homura |
 | Right stick click with the tanto in hand | Kage-Kubi (with `kage_kubi.txt`) |
 | Left menu button | START |
 | A / B (right), X / Y (left) | A / B, X / Y |
 | Triggers | LT, RT |
 | Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
-| Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist |
-| The left grip on the scabbard, the left thumb on the thumb rest | Start a challenge: the enemies in front come at you |
+| Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
+| The left grip on the scabbard, the left thumb on the thumb rest | Start a challenge: the enemies within 40 m come at you |
 | Both grips and triggers, hands together at your chest | Open the controls guide in VR |
 | Hold A for 2 s in a cutscene | Fast-forward it (B stops) |
-| RT near your horse | Mount |
+| Walk or jump into the saddle, or RT near your horse | Mount |
+| Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
 | D-pad left, or a thumb on a thumb rest with the hand at your mouth | Call the horse |
 | Left grip behind the left shoulder, right grip behind the right hip | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot |
 | Right grip at the left forearm / right hip / chest / over the right shoulder | Take a kunai / the healing gourd / a sticky bomb / a smoke bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
@@ -389,7 +417,7 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 ![In a standoff at sunset, the enemy charges, time slows after the kick, and Jin's draw-cut from the scabbard cuts him down](assets/standoff-draw-cut.gif)
 
-*A standoff, ended with a draw-cut from the scabbard (2026-12-04).*
+*A standoff, ended with a draw-cut from the scabbard (2026-12-04). Standoffs are retired since; the challenge replaces them.*
 
 ![Drawing the katana by hand, sticking it in the ground, dropping and pulling back both the katana and scabbard, and sliding the blade back in](assets/sword.gif)
 

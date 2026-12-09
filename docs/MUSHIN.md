@@ -52,8 +52,9 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
    `mushin.txt` removed; never later than 12 s. A light tick on the right controller.
 6. **The cooldown.** `cooldown` (8 s) after the end: a kick before that gets a light buzz and the
    log line `Mushin: the kick refused: still cooling down`.
-7. **Resolve.** Outside a standoff it spends `resolve` (1) of the game's Resolve; with too little,
-   a light buzz and no focus. Resolve is Jin `+0x43A4` (found statically on 2026-12-06, below;
+7. **Resolve.** Outside a standoff it needs `resolve` (1) of the game's Resolve to begin; with too
+   little, a light buzz and no focus. Then it drains (below, "The drain and the speed"); with
+   `drain 0` it spends `resolve` once at the start instead. Resolve is Jin `+0x43A4` (found statically on 2026-12-06, below;
    not seen in the game yet), used when the game's code matched at the start. In a standoff, and
    while `infinite_resolve.txt` keeps Resolve full, it is free; `resolve 0` makes it free too.
 
@@ -1154,7 +1155,35 @@ on any line:
 | `stop <s>` (the quick stop once the stick is let go; 0: the game's slide) | 0.08 | 0 to 1 |
 | `top <cm/s>` (his fastest step in the focus) | 900 | 300 to 3000 |
 | `hilt escape` (both hands resting on the hilt a second draw it, as before 2026-12-07) | off | |
+| `drain <s>` (real s per Resolve while it runs; 0: the old one-time cost) | 3 | 0, 0.5 to 60 |
+| `swing <n>` (Resolve more per draw-cut) | 0.35 | 0 to 5 |
+| `swing_rate <pct>` (each draw-cut makes the drain this much faster, compounding) | 0 | 0 to 100 |
+| `speed <x>` (his ground run in the focus, times the game's sprint; 1: off) | 2 | 1 to 4 |
 | `locomotion native` (Jin's whole walk/run on his own clock in the focus, no layers; above, "Native locomotion") / `locomotion layered` | layered | |
+
+## The drain and the speed (2026-12-08, UNTESTED IN GAME)
+
+The owner: "When it turns on, it ticks at a rate where one full Resolve drains in about 3 seconds,
+and each swing takes a small percentage more, maybe 2 to 3% more per swing. So you can use it, but
+it drains. Five swings should take about 5 Resolve, maybe 4 if you're fast enough." And: "In
+Mushin, give Jin twice the sprint speed he would have had if he was sprinting, then back to normal
+once it ends. Account for jumping, dodging, anything like that, so it doesn't break the Mushin
+flow."
+
+- **The drain** (Mushin.h `ResolveDrain`): 1 Resolve per `drain` (3) real seconds plus `swing`
+  (0.35) per draw-cut handed on, taken from Jin `+0x43A4` in 0.1 steps; at 0 the focus ends ("Resolve
+  ran out"). Bout 240's chain (five kills in about 9.5 s) costs 9.5 / 3 + 5 x 0.35 = 4.9; a fast one
+  (a kill every 1.4 s, about 6.5 s) 2.2 + 1.75 = 3.9. "2 to 3% per swing" read as a faster drain
+  (`swing_rate 2.5`) would give only 3.3; `swing_rate 22` alone gives 5 too. Free in a standoff and
+  with `infinite_resolve.txt` (its tally is still logged). The log at each end: `Mushin: Resolve: <s>
+  and <n> draw-cut(s): <by time> + <by draw-cuts> = <total>; <spent>`.
+- **The speed** (`MushinSpeed.h`, RoomMove.cpp's move hook): his ground step in the focus is made
+  `speed` x the lift to the sprint (the walk/run skill's sprint / max(his speed, its run), at most
+  sprint / run) longer, eased in over 0.15 s. Only when every move solve of his since the last
+  update was the walk/run skill's and none fell (`movesolve::TakeWalkGround`): jumps, vaults, falls,
+  landings, dodges and rolls, climbs, the horse, pairs and finishers, the strike dash and any single
+  step over 1.3 x the sprint are left alone. Nothing of the game's is written; it is 1 from the
+  first update after the focus ends, whatever ended it. `Mushin: speed ...` once a second.
 
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 

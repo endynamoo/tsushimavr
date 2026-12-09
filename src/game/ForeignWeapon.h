@@ -55,6 +55,20 @@ inline constexpr uintptr_t kSetVelocitySlot = 0x178;
 inline constexpr uintptr_t kSetSpinSlot = 0x180;
 inline constexpr int kKeyframed = 1;
 inline constexpr int kDynamic = 2;
+// The weapon's vtable +0x160: TransformChanged (+0x5930B0), the game's own "my local place
+// moved" (bout 240). With the world flag (+0xE2 bit 4) it calls +0x158, which rebuilds +0x150
+// from the local scale/turn/place (+0x100/+0x110/+0x120) through +0x93B370, rebuilds the
+// joints at [w+0x278] and stamps +0x1D4 with a new transform number; then it updates the
+// physics body at +0x300 (+0x9E4A50 and +0x9E5220 copy [w+0x278] and the stamp into it), the
+// render proxy at [w+0x2E8] (+0x9DBF80) and wakes the body ([w+0x328], +0x9DF140). The game's
+// own mover (+0x9DF160: a body's step adds to +0x110/+0x120) calls it after each move.
+// Writing +0x150 alone (E3's first build) moved none of these: the mesh is drawn from the
+// joints and the body still had the old place, so the sword stayed where it was taken.
+inline constexpr uint32_t kTransformChanged = 0x5930B0;
+inline constexpr uintptr_t kTransformChangedSlot = 0x160;
+inline constexpr uintptr_t kWorldFlags = 0xE2;  // byte: bit 4 is "in the world"
+inline constexpr uint8_t kInWorld = 4;
+inline constexpr uintptr_t kTransformStamp = 0x1D4;  // uint32: the game's transform number
 
 // --- What E3 takes ---------------------------------------------------------------------------
 inline bool Takeable(int32_t type) { return type == 7 || type == 8 || type == 9 || type == 49; }
@@ -77,6 +91,16 @@ inline const char* NameOf(int32_t type) {
         case 8: case 9: return "an enemy's saber";
         case 49: return "an enemy's elite sword";
         default: return "an enemy's weapon";
+    }
+}
+
+// As the highlight names it ("the dropped enemy's saber lit").
+inline const char* LitOf(int32_t type) {
+    switch (type) {
+        case 7: return "enemy's katana";
+        case 8: case 9: return "enemy's saber";
+        case 49: return "enemy's elite sword";
+        default: return "enemy's weapon";
     }
 }
 
@@ -317,6 +341,56 @@ inline const char* MustLetGo(const HandsNow& h, int side) {
     return nullptr;
 }
 
+// What the hand of `side` has of a take in `phase` by the hand `holderSide`, for every gate of
+// that hand as the katana's: `held` closes the fingers round it and makes the hand hold
+// something (the fist gate's "holds nothing" is false: its grip and trigger never make a free
+// fist that drops it; Unarmed.h HandHolds.weapon), `coming` is a pull on its way (HandHolds.
+// pulled). Either makes the hand busy for the force pull (ForcePull.h HandHolds.weapon).
+struct InHand {
+    bool held = false;
+    bool coming = false;
+    bool any() const { return held || coming; }
+};
+inline InHand InHandOf(Phase phase, int holderSide, int side) {
+    InHand h;
+    if (side < 0 || side > 1 || side != holderSide) {
+        return h;
+    }
+    h.held = phase == Phase::Held;
+    h.coming = phase == Phase::Asked || phase == Phase::Coming;
+    return h;
+}
+
+// The katana's release rule (NativeDraw.h State::Held: "Only letting go drops it, and never a
+// hand that was lost"), for a taken weapon's hand: it is let go only by a release of the grip
+// seen while the hand is known, and stays let go until the grip is pressed again. A grip that
+// reads up while the hand is lost does not drop it. One per take (`take`): the press that took
+// it had the grip down. (Bout 239, 17:41:49.533: the take's own press was a 0.17 s tap among
+// refused presses, so it was let go mid-glide, as the katana would be; the hand also counted as
+// EMPTY to the fist gate and the fingers, fixed with Busy in CameraProbe.cpp's `holds`.)
+class GripHold {
+public:
+    // True while the hand has let go (MustLetGo's "the grip let go").
+    bool Update(uint32_t take, bool grip, bool handKnown) {
+        if (!started_ || take != take_) {
+            started_ = true;
+            take_ = take;
+            was_ = true;
+            letGo_ = false;
+        }
+        const bool released = was_ && !grip;
+        letGo_ = (letGo_ || (released && handKnown)) && !grip;
+        was_ = grip;
+        return letGo_;
+    }
+
+private:
+    bool started_ = false;
+    uint32_t take_ = 0;
+    bool was_ = false;
+    bool letGo_ = false;
+};
+
 // Its blade for real hits and blocks (RealHit.h): the FIRST blade with no other blade in a
 // hand, the SECOND with the katana or the tanto in the other one (dual_wield.txt's tracks).
 enum class Role : uint8_t { First, Second };
@@ -409,6 +483,48 @@ inline void QuaternionFor(int way, const float rows[16], float out[4]) {
         out[1] = -out[1];
         out[2] = -out[2];
     }
+}
+
+// Whether the game's object follows what is written (bout 240): each image the game's thread
+// writes the place and calls TransformChanged. `Wrote` gets, just after that, how far the
+// game's own +0x150 is from the place written and whether its transform number moved; `Kept`
+// gets, before the next write, how far +0x150 is from the last place written (something else
+// moved it between: the physics, an attachment). It follows when every write was taken (the
+// number moved, +0x150 within kFollowCm) and nothing moved it between.
+inline constexpr float kFollowCm = 1.0f;
+struct Follow {
+    unsigned writes = 0;
+    unsigned stamped = 0;    // the transform number moved
+    unsigned landed = 0;     // +0x150 within kFollowCm just after
+    float worstAfter = 0.0f;  // cm, just after a write
+    float worstBetween = 0.0f;  // cm, before the next write
+    void Clear() { *this = Follow(); }
+    void Wrote(float distance, bool stampMoved) {
+        ++writes;
+        stamped += stampMoved ? 1u : 0u;
+        const bool ok = std::isfinite(distance) && distance <= kFollowCm;
+        landed += ok ? 1u : 0u;
+        worstAfter = std::isfinite(distance) ? std::fmax(worstAfter, distance) : 1.0e9f;
+    }
+    void Kept(float distance) {
+        worstBetween = std::isfinite(distance) ? std::fmax(worstBetween, distance) : 1.0e9f;
+    }
+    bool Follows() const {
+        return writes > 0 && stamped == writes && landed == writes && worstBetween <= kFollowCm;
+    }
+    // A word for the log.
+    const char* Verdict() const {
+        if (writes == 0) return "nothing written yet";
+        if (stamped < writes) return "the game did NOT take every write (its transform number stayed)";
+        if (landed < writes) return "its +0x150 did NOT come to the place written";
+        if (worstBetween > kFollowCm) return "something moved it between the writes";
+        return "it follows the hand";
+    }
+};
+
+inline float Distance3(const float a[3], const float b[3]) {
+    const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 // The hand's pull: how long it takes from `distance` cm (the snap within ForcePull.h kNear,

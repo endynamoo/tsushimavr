@@ -370,7 +370,21 @@ void TestResolve() {
         in.now = 1010;
         in.click = true;
         const FocusOutput out = f.Update(in, s);
-        Check("resolve: enough: started, one spent", out.started && Near(out.spend, 1.0f));
+        Check("resolve: enough: started, nothing spent at the start (the drain takes it)",
+              out.started && Near(out.spend, 0.0f));
+    }
+    {
+        const Settings old = Parse(true, "resolve 1 resolve at 1990 drain 0");
+        Focus f;
+        FocusInput in = Ready(1000);
+        in.resolveKnown = true;
+        in.resolve = 3.0f;
+        f.Update(in, old);
+        in.now = 1010;
+        in.click = true;
+        const FocusOutput out = f.Update(in, old);
+        Check("resolve: drain 0: started, one spent (the old cost)",
+              out.started && Near(out.spend, 1.0f));
     }
     {
         Focus f;
@@ -660,6 +674,38 @@ void TestDive() {
     Check("dive: not after kDiveAskMs", !AskDiveAgain(kDiveAskMs, 2, false));
     Check("dive: not past kDiveMostAsks", !AskDiveAgain(50, kDiveMostAsks, false));
     Check("dive: not before the first", !AskDiveAgain(0, 0, false));
+    // In a counter window (2026-12-08): asked on every image while the slow motion lasts and
+    // kDiveWindowGraceMs after, up to kDiveWindowMostMs; past the 200 ms of the plain ask.
+    Check("window: asked on past 200 ms in the slow motion", AskDiveInWindow(300, 30, false, true, 0));
+    Check("window: and just after it ends", AskDiveInWindow(450, 40, false, false, 150));
+    Check("window: not past the grace", !AskDiveInWindow(450, 40, false, false, kDiveWindowGraceMs));
+    Check("window: not past kDiveWindowMostMs", !AskDiveInWindow(kDiveWindowMostMs, 50, false, true, 0));
+    Check("window: not once it started", !AskDiveInWindow(100, 5, true, true, 0));
+    Check("window: not before the first", !AskDiveInWindow(0, 0, false, true, 0));
+    Check("window: not past kDiveWindowMostAsks", !AskDiveInWindow(100, kDiveWindowMostAsks, false, true, 0));
+    Check("window: longer than the plain ask, within the dive's 1.2 s to land",
+          kDiveWindowMostMs > kDiveAskMs && kDiveWindowMostMs < 1200 &&
+              kDiveWindowMostAsks > kDiveMostAsks);
+    // The logged case: slow motion from the first ask to +360 ms; the game's own counter started
+    // at +500 ms. Asked on every 11 ms image: still asked at +500, not after +560.
+    {
+        int asks = 1;
+        uint64_t last = 0;
+        for (uint64_t t = 11; t < 2000; t += 11) {
+            const bool slow = t < 360;
+            if (!AskDiveInWindow(t, asks, false, slow, slow ? 0 : t - 360)) break;
+            ++asks;
+            last = t;
+        }
+        Check("window: the logged dodge: asked until about +560 ms", last >= 500 && last < 560 &&
+                                                                       asks > 40);
+    }
+    Check("dive rows: the four of C35806AF2D079700", DiveRow(kDiveMove) &&
+                                                         DiveRow(0xE67A4894AAAB7606ull) &&
+                                                         DiveRow(0x2F29C02A0D2562ABull) &&
+                                                         DiveRow(0xA9200AE201B3E152ull) &&
+                                                         !DiveRow(0x598BA50B2450B1ACull) &&
+                                                         !DiveRow(0));
 
     // Jin's moves' stretch: 1 at his real speed, 1/scale slowed with the world.
     Check("stretch: at his real speed: 1", Near(MoveStretch(0.1f, 1.0f), 1.0f));

@@ -33,6 +33,9 @@ public:
     OwnRequests(const OwnRequests&) = delete;
     OwnRequests& operator=(const OwnRequests&) = delete;
 };
+// Another blade's model (the tanto's: gash.txt's blade blood, WeaponBlood.h), or 0: requests on
+// it with no actor are a blade's, scaled by blood.txt's katana factors as the katana's.
+void NoteBladeModel(uintptr_t model);
 // The mod's own katana blood (BladeWipe.h Config::amount): how much a bloody blade carries.
 float BladeAmount();
 // blood.txt's factor on the game's own blood on a body that is hit (1 without the file's word).

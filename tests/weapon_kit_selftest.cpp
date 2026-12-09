@@ -260,62 +260,76 @@ void TestMirror() {
           place < 2.0f && Degrees(mirrored + 8, right + 8) < 12.0f);
     Check("mirror: a proper turn", nativesword::Rigid(mirrored));
 
+    // The tanto's sheath (bout 240, 18:51:07-18:51:13): it was the katana scabbard's measured
+    // left grip turned "square" and, in the right hand, mirrored; in the recording its handle
+    // lay across the right palm and the fingers never wrapped it. The game's own grip on the
+    // katana's scabbard lies along the line the left fist closes on (the hilt's), end for end:
+    // so the sheath is now held on that line in each hand (ScabbardDef.h GripKind::LikeHilt).
+    {
+        float scab[16], hiltLeft[16];
+        w::ScabbardInHand(w::KatanaScabbardDef(), 0, 0.0f, scab);
+        dualwield::HandGripFrame(0, attach::kIdentity, 0.0f, hiltLeft);
+        const float minus[3] = {-hiltLeft[8], -hiltLeft[9], -hiltLeft[10]};
+        const float off = Degrees(scab + 8, minus);
+        std::printf("  the game's katana scabbard grip: %.0f deg off the left hilt's line, end for end\n", off);
+        Check("sheath: the game's own scabbard grip lies along the fist's hilt line, end for end (within 25 deg)",
+              off < 25.0f);
+    }
     for (const float length : {26.0f, 36.1f}) {
         const w::ScabbardDef sheath = w::TantoSheathDef(length);
-        float l[16], r[3][16];
-        Check("sheath: the left hand's grip unchanged by the mirror",
-              w::ScabbardInHand(sheath, 0, 0.0f, l) && nativesword::Rigid(l));
+        float in[2][3][16];
         int k = 0;
         for (const float roll : {-90.0f, 0.0f, 90.0f}) {
             dualwield::g_leftRoll.store(roll);
-            w::ScabbardInHand(sheath, 1, 0.0f, r[k++]);
+            for (int side = 0; side < 2; ++side) {
+                w::ScabbardInHand(sheath, side, 0.0f, in[side][k]);
+            }
+            ++k;
         }
         dualwield::g_leftRoll.store(-90.0f);
         bool rollFree = true;
-        for (int i = 0; i < 16; ++i) {
-            rollFree = rollFree && r[0][i] == r[1][i] && r[1][i] == r[2][i];
+        for (int side = 0; side < 2; ++side) {
+            for (int i = 0; i < 16; ++i) {
+                rollFree = rollFree && in[side][0][i] == in[side][1][i] && in[side][1][i] == in[side][2][i];
+            }
         }
-        Check("sheath: the right hand's grip does not turn with dual_wield.txt's left_roll", rollFree);
-        const float* m = r[0];
-        Check("sheath: in the right hand, a proper turn", nativesword::Rigid(m));
-        // Square round it (no part along the fingers, the right's X), its mouth toward the thumb
-        // (the right's +Z, the left's -Z), the same distance from the wrist as in the left.
-        Check("sheath: square in the right fist, as in the left", std::fabs(m[8]) < 1.0e-4f && std::fabs(l[8]) < 1.0e-4f);
-        Check("sheath: its mouth toward the right thumb, as toward the left's", m[10] < -0.9f && l[10] > 0.9f);
-        float fl[3], fr[3];
-        for (int i = 0; i < 3; ++i) {
-            fl[i] = l[12 + i] + l[8 + i] * sheath.gripAt;
-            fr[i] = m[12 + i] + m[8 + i] * sheath.gripAt;
+        Check("sheath: neither hand's grip turns with dual_wield.txt's left_roll", rollFree);
+        for (int side = 0; side < 2; ++side) {
+            const float* m = in[side][0];
+            char name[160];
+            std::snprintf(name, sizeof(name), "sheath %.0f, %s hand: a proper turn", length, side ? "right" : "left");
+            Check(name, nativesword::Rigid(m));
+            // On the hilt's line of that hand's own grip (the katana's, in that hand), its mouth
+            // toward the hilt's tip (the thumb's side), the fingers' middle in the fist.
+            float cal[16];
+            dualwield::HandGripFrame(side, attach::kIdentity, 0.0f, cal);
+            const float minus[3] = {-cal[8], -cal[9], -cal[10]};
+            const float off = Degrees(m + 8, minus);
+            std::snprintf(name, sizeof(name), "sheath %.0f, %s hand: along its fist's hilt line, end for end (%.2f deg)",
+                          length, side ? "right" : "left", off);
+            Check(name, off < 0.1f);
+            float fr[3];
+            for (int i = 0; i < 3; ++i) {
+                fr[i] = m[12 + i] + m[8 + i] * sheath.gripAt;
+            }
+            const float rel[3] = {fr[0] - cal[12], fr[1] - cal[13], fr[2] - cal[14]};
+            const float along = rel[0] * cal[8] + rel[1] * cal[9] + rel[2] * cal[10];
+            const float fromLine = std::sqrt(std::fmax(0.0f, rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2] - along * along));
+            std::snprintf(name, sizeof(name), "sheath %.0f, %s hand: its grip spot in the fist (%.1f cm off the line, %.1f along)",
+                          length, side ? "right" : "left", fromLine, along);
+            Check(name, fromLine < 1.0f && std::fabs(along - hilt::Middle(0.0f)) < 1.0e-3f);
+            // ScabbardFromHand: the hand on it is the grip.
+            const float joint[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 100, 1};
+            float frame[16], want[16];
+            nativedraw::Compose(m, joint, want);
+            bool at = w::ScabbardFromHand(sheath, side, 0.0f, joint, frame);
+            for (int i = 0; i < 16; ++i) {
+                at = at && std::fabs(frame[i] - want[i]) < 1.0e-4f;
+            }
+            std::snprintf(name, sizeof(name), "sheath %.0f, %s hand: from the hand, it is at the grip", length,
+                          side ? "right" : "left");
+            Check(name, at);
         }
-        Check("sheath: the fingers' middle as far from the right wrist as from the left",
-              std::fabs(std::hypot(fl[0], fl[1], fl[2]) - std::hypot(fr[0], fr[1], fr[2])) < 1.0e-4f);
-        // The bout-234 grip (through the two hands' blade frames, left_roll -90) was 43 degrees
-        // off this one; and the fingers' middle on the right hand's fist line (its hilt's axis).
-        float cal[16], oldGrip[16], off[16], calLeft[16];
-        w::Calibration(1, cal);
-        w::Calibration(0, calLeft);
-        attach::OffsetOf(l, calLeft, off);
-        attach::Attach(off, cal, oldGrip);
-        const float was = Degrees(oldGrip + 8, m + 8);
-        char name[128];
-        std::snprintf(name, sizeof(name), "sheath %.0f: bout 234's right-hand grip was %.0f deg off the mirror",
-                      length, was);
-        Check(name, was > 30.0f);
-        const float rel[3] = {fr[0] - cal[12], fr[1] - cal[13], fr[2] - cal[14]};
-        const float along = rel[0] * cal[8] + rel[1] * cal[9] + rel[2] * cal[10];
-        const float fromLine = std::sqrt(std::fmax(0.0f, rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2] - along * along));
-        std::snprintf(name, sizeof(name), "sheath %.0f: its fingers' middle in the right fist (%.1f cm off its line)",
-                      length, fromLine);
-        Check(name, fromLine < 2.5f);
-        // ScabbardFromHand: the right hand on it is the grip.
-        const float joint[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 100, 1};
-        float frame[16], want[16];
-        nativedraw::Compose(m, joint, want);
-        bool at = w::ScabbardFromHand(sheath, 1, 0.0f, joint, frame);
-        for (int i = 0; i < 16; ++i) {
-            at = at && std::fabs(frame[i] - want[i]) < 1.0e-4f;
-        }
-        Check("sheath: from the right hand, it is at the grip", at);
     }
     // The katana's scabbard in the left hand: the game's grip, unchanged (NativeDraw.h HoldHand).
     for (const float turn : {0.0f, 3.1415927f}) {
@@ -375,6 +389,26 @@ void TestTogether() {
     items[1].heldBy = -1;
     Check("grab: the sheath on the belt is the left's to take, as before",
           gs::MayHover(left, items[1], items[1].handles[0], &secondary));
+    // Bout 240 (18:51:09-18:51:13): the left hand at the tanto held up in the right never
+    // hovered it within the belt's 9 cm. Held in a hand, its sheath is drawn from as the katana's
+    // scabbard in the left hand is: within the katana's hilt reach.
+    {
+        const float far[3] = {20.0f, -10.0f + 13.0f, 99.0f};  // 13 cm off the handle's axis
+        const float farWrist[3] = {20.0f, -10.0f + 20.0f, 99.0f};
+        gs::Hand reach;
+        gs::MakeHand(0, far, axis, farWrist, &reach);
+        gs::Item held[2] = {gs::Tanto(frame, gs::State::InSlot, -4.7f, false, reaches, true),
+                            gs::Sheath(frame, gs::State::Held, 36.1f, reaches)};
+        held[1].heldBy = 1;
+        const gs::Ranking near = gs::Rank(reach, held, 2, weights);
+        gs::Item belt[2] = {gs::Tanto(frame, gs::State::InSlot, -4.7f, false, reaches),
+                            gs::Sheath(frame, gs::State::InSlot, 36.1f, reaches)};
+        const gs::Ranking onBelt = gs::Rank(reach, belt, 2, weights);
+        Check("grab: its sheath in the other hand, the tanto within the katana's hilt reach (13 cm)",
+              near.best.valid() && near.best.item == 0 && held[0].handles[0].reach == reaches.hilt);
+        Check("grab: on the belt its reach is the tanto's own, as before",
+              belt[0].handles[0].reach == reaches.tanto && !(onBelt.best.valid() && onBelt.best.item == 0));
+    }
     // The katana's scabbard is not marked (its behaviour unchanged).
     Check("grab: the katana's scabbard unchanged (not a holder in the core yet)",
           !gs::Scabbard(frame, gs::State::Held, reaches).holder && gs::Sheath(frame, gs::State::Held, 30.0f, reaches).holder);

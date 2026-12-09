@@ -15,6 +15,12 @@
 // game's X if it says no) at the nearest living enemy within `reach` cm and `cone` degrees of
 // the view, once per swing. A thrust asks `thrust_key` (0: the same dash strike: no stab of the
 // game's after a dodge is known yet), a cut `slash_key` (0: Mushin's dive key).
+//
+// 2026-12-08: the game refused all three asks of the day: asked at the slow motion's first
+// image and for only 200 ms, while Jin was still in his dodge. The game's own X, later, started
+// a row of the same ability. Now the ask is made on every image through the slow motion and a
+// little after (Mushin.h AskDiveInWindow), X only then
+// (build/housekeeping/captures/DIVE-RESEARCH-2026-12-08.md).
 
 #include <cctype>
 #include <cmath>
@@ -89,7 +95,7 @@ inline Config Parse(const std::string& text) {
     return c;
 }
 
-enum class Why : uint8_t { Ask, Off, NoWindow, NotDodge, Asked, Moving, Slow };
+enum class Why : uint8_t { Ask, Off, NoWindow, NotDodge, Asked, Moving, Slow, Tanto };
 
 inline const char* WhyText(Why w) {
     switch (w) {
@@ -100,20 +106,25 @@ inline const char* WhyText(Why w) {
         case Why::Asked: return "asked already for this swing";
         case Why::Moving: return "a game move has Jin's body";
         case Why::Slow: return "the swing is too slow";
+        case Why::Tanto:
+            return "the tanto's: the tanto impale takes a perfect dodge's window (tanto_impale.txt)";
     }
     return "?";
 }
 
 // Whether this swing asks the dash strike now: in a dodge's counter window, the first time
-// the swing's tip is fast enough, with no game move playing.
+// the swing's tip is fast enough, with no game move playing. `tantoTakes`: the tanto is the
+// main blade and the tanto impale takes dodge windows (DefenseEvents.h kTanto.takesDodge): the
+// window is its, not the katana's dash (bout 237). False for the katana: as before.
 inline Why Gate(const Config& c, bool window, bool dodge, bool askedThisSwing, bool moving,
-                float speed) {
+                float speed, bool tantoTakes = false) {
     if (!c.on) return Why::Off;
     if (!window) return Why::NoWindow;
     // Asked before NotDodge: a refused swing in a parry's window is said once, not each image
     // (272 lines in one window, TANTO-PARRY-IMPALE-RESEARCH 2).
     if (askedThisSwing) return Why::Asked;
     if (!dodge) return Why::NotDodge;
+    if (tantoTakes) return Why::Tanto;
     if (moving) return Why::Moving;
     if (!(speed >= c.speed)) return Why::Slow;
     return Why::Ask;

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <mutex>
@@ -21,6 +22,7 @@
 #include "core/SigScan.h"
 #include "core/Signatures.h"
 #include "game/CameraProbe.h"
+#include "platform/Probe.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::syncstereo {
@@ -63,10 +65,15 @@ Call g_tail[4];
 int g_tailCount = 0;
 Plan g_plan;
 std::atomic<bool> g_planOk{false};
-std::atomic<bool> g_broken{false};       // a call faulted once: never again this run
+std::atomic<bool> g_broken{false};       // a fault or an anomaly: never again this run, and
+                                         // the camera goes back to alternating eyes
+char g_brokenWhy[160] = "";              // why (game thread writes it once, before g_broken)
 std::atomic<int> g_phase{0};             // 1 while the second render runs
 std::atomic<bool> g_eyes{false};         // eyes=1
 std::atomic<bool> g_particles{false};    // particles=1
+std::atomic<bool> g_eyeHistory{false};   // eye_history=1
+std::atomic<int> g_waitMs{3};            // wait_ms=
+std::atomic<uint32_t> g_posesInSecond{0};  // the camera hook's SetPose calls in second renders
 std::atomic<bool> g_foldOn{false};       // the second render folds the eye offset in
 float g_foldOffset[3] = {};              // right - left, cm (game thread)
 std::atomic<int32_t> g_leftCut{0};       // the first render's cut word
@@ -95,6 +102,28 @@ struct SecondStats {
     bool first = true;
 };
 SecondStats g_second;  // game thread
+
+// The frame rate and the health of `on` (game thread).
+struct RateStats {
+    uint64_t since = 0;            // GetTickCount64 at the window's start
+    uint64_t frameEnds = 0;        // all ticks
+    uint64_t notVr = 0;            // with the eyes: 3D ticks whose first render was no left eye
+    uint64_t presents0 = 0;        // probe::FrameIndex() at the start
+    uint64_t headsetFrames0 = 0, headsetPairs0 = 0;
+};
+RateStats g_rate;
+HealthWindow g_health;
+HealthJudge g_judge;
+uint64_t g_healthPresents = 0;   // probe::FrameIndex() at the last frame end
+uint64_t g_healthFrames0 = 0, g_healthPairs0 = 0;
+bool g_lastWanted = false;       // the last tick wanted a second render (its presents count)
+
+// The crash guard: native_stereo_try.txt is there while the second render is in its first
+// minute of a start. Found at the next start, `on` only probes for that start (the camera
+// alternates eyes) and the file is removed, so the start after tries again.
+uint64_t g_guardSince = 0;  // game thread: when the file was written, 0 = not written
+bool g_guardCleared = false;
+void ClearGuard(const char* why);
 
 // The probe's window and its summary (game thread only).
 struct ProbeState {
@@ -185,15 +214,26 @@ void Apply(const Settings& s) {
     g_mode.store(s.mode, std::memory_order_release);
     g_probe.left = s.mode == Mode::Probe ? s.probeFrames : 0;
     Log("sync stereo: native_stereo.txt %s: %s (probe_frames=%d probe_every=%d eyes=%d "
-        "particles=%d)%s",
+        "particles=%d eye_history=%d wait_ms=%d)%s%s",
         s.there ? "is there" : "is gone", ModeName(s.mode), s.probeFrames, s.probeEvery,
-        s.eyes ? 1 : 0, s.particles ? 1 : 0,
+        s.eyes ? 1 : 0, s.particles ? 1 : 0, s.eyeHistory ? 1 : 0, s.waitMs,
         s.mode == Mode::On && !g_planOk.load()
             ? ": the second render's calls were not all found, so `on` only probes"
-            : "");
+            : "",
+        s.mode == Mode::On && g_planOk.load() && !g_broken.load()
+            ? (s.eyes ? ": BOTH EYES rendered in each tick (the left by the first render, the "
+                        "right by the second)"
+                      : ": the first gate, the same camera rendered twice a tick")
+            : (s.mode == Mode::On && g_broken.load() ? ": off for this run, the eyes alternate"
+                                                     : ""));
     if (s.mode == Mode::On) g_probe.left = s.probeFrames;
     g_eyes.store(s.eyes, std::memory_order_relaxed);
     g_particles.store(s.particles, std::memory_order_relaxed);
+    g_eyeHistory.store(s.eyeHistory, std::memory_order_relaxed);
+    g_waitMs.store(s.waitMs, std::memory_order_relaxed);
+    g_health = HealthWindow{};
+    g_judge = HealthJudge{};
+    if (before.mode == Mode::On && s.mode != Mode::On) ClearGuard("`on` was turned off");
     // A change of mode or eyes: no history crosses it (the banks, and a camera cut, as the
     // game's set cut +0x806D80 makes one: the word at least 1, the byte 1).
     g_bank[0].valid = false;
@@ -240,6 +280,47 @@ bool SecondWanted() {
            g_planOk.load(std::memory_order_acquire) && !g_broken.load(std::memory_order_relaxed);
 }
 
+std::wstring GuardPath() {
+    return g_dir + L"native_stereo_try.txt";
+}
+
+void ClearGuard(const char* why) {
+    if (g_guardSince == 0 || g_guardCleared) return;
+    g_guardCleared = true;
+    DeleteFileW(GuardPath().c_str());
+    Log("sync stereo: the crash guard (native_stereo_try.txt) removed: %s", why);
+}
+
+void WriteGuard() {
+    if (g_guardSince != 0) return;
+    g_guardSince = GetTickCount64();
+    const HANDLE file = CreateFileW(GuardPath().c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        Log("sync stereo: the crash guard (native_stereo_try.txt) could NOT be written");
+        return;
+    }
+    const char text[] =
+        "native_stereo.txt `on`: the second render is in its first minute. If the game stops "
+        "now, the next start only probes (the eyes alternate) and removes this file.\r\n";
+    DWORD written = 0;
+    WriteFile(file, text, static_cast<DWORD>(sizeof(text) - 1), &written, nullptr);
+    CloseHandle(file);
+}
+
+// Turns the second render off for the rest of the run; the camera goes back to alternating eyes.
+void FallBack(const char* why) {
+    if (g_broken.load()) return;
+    snprintf(g_brokenWhy, sizeof(g_brokenWhy), "%s", why);
+    g_broken.store(true);
+    g_bank[0].valid = g_bank[1].valid = false;
+    g_cutNext.store(true, std::memory_order_relaxed);
+    Log("sync stereo: FALLING BACK to alternating eyes (AER) for this run: %s. The game renders "
+        "once a tick again and the probe's summaries go on; restart the game to try `on` again",
+        why);
+    ClearGuard("the second render stopped on its own");
+}
+
 bool WriteBytes(uintptr_t address, const void* in, size_t size) {
     if (address < 0x10000) return false;
     __try {
@@ -282,7 +363,12 @@ void OnTemporal(SafetyHookContext& ctx) {
         ReadValue(camera + kCut, &cut);
         g_leftCut.store(cut, std::memory_order_relaxed);
     }
-    if (g_bank[phase].valid) WriteBankAsPrevious(camera, g_bank[phase]);
+    // eye_history=1: each eye measured against its own last camera. Off (the default), the
+    // previous camera is the last render's, the other eye's, which is what the game's one TAA
+    // history texture holds: its reprojection stays consistent (as with alternating eyes).
+    if (g_eyeHistory.load(std::memory_order_relaxed) && g_bank[phase].valid) {
+        WriteBankAsPrevious(camera, g_bank[phase]);
+    }
 }
 
 // SetViewProjFrustum's first instruction: in the second render, from slot 43 on the main
@@ -501,51 +587,152 @@ double Ms(const LARGE_INTEGER& a, const LARGE_INTEGER& b) {
     return f.QuadPart ? 1000.0 * static_cast<double>(b.QuadPart - a.QuadPart) / f.QuadPart : 0.0;
 }
 
+enum class Second : uint8_t { Ran, Busy, NotVr, NoClock, Fault };
+
+// Every 10 s while `on`: the frame rate, the second render's cost and the headset's share of
+// pairs.
 void SecondSummary(uint64_t now) {
     SecondStats& st = g_second;
-    if (st.lastLog == 0) st.lastLog = now;
-    if (now - st.lastLog < 10000) return;
-    st.lastLog = now;
-    Log("sync stereo: second render 10 s: ran %llu (avg %.2f ms, worst %.2f ms on the game's "
-        "thread), skipped %llu (jobs still running)%s",
-        static_cast<unsigned long long>(st.ran), st.ran ? st.ms / st.ran : 0.0, st.worstMs,
-        static_cast<unsigned long long>(st.busy),
-        g_broken.load() ? "; OFF for this run after a fault" : "");
+    RateStats& r = g_rate;
+    const uint64_t presents = probe::FrameIndex();
+    uint64_t frames = 0, pairs = 0;
+    xr::ShownCounts(&frames, &pairs);
+    if (r.since == 0) {
+        r = RateStats{};
+        r.since = now;
+        r.presents0 = presents;
+        r.headsetFrames0 = frames;
+        r.headsetPairs0 = pairs;
+        return;
+    }
+    const uint64_t span = now - r.since;
+    if (span < 10000) return;
+    const uint64_t hf = frames - r.headsetFrames0, hp = pairs - r.headsetPairs0;
+    const bool eyes = g_eyes.load(std::memory_order_relaxed);
+    Log("sync stereo: second render 10 s: %.1f ticks/s, %.1f second renders/s = %.1f %s/s "
+        "(each eye %.1f fps), %.1f presents/s; ran %llu (avg %.2f ms, worst %.2f ms on the game's "
+        "thread), skipped %llu (jobs still running after %d ms), %llu not a pair's left eye; "
+        "headset %.1f fps, %.0f%% of them pairs; SetPose in the second render %u%s%s",
+        PerSecond(r.frameEnds, span), PerSecond(st.ran, span), PerSecond(st.ran, span),
+        eyes ? "pairs" : "repeats", eyes ? PerSecond(st.ran, span) : PerSecond(r.frameEnds, span),
+        PerSecond(presents - r.presents0, span), static_cast<unsigned long long>(st.ran),
+        st.ran ? st.ms / st.ran : 0.0, st.worstMs, static_cast<unsigned long long>(st.busy),
+        g_waitMs.load(), static_cast<unsigned long long>(r.notVr), PerSecond(hf, span),
+        hf ? 100.0 * static_cast<double>(hp) / static_cast<double>(hf) : 0.0,
+        g_posesInSecond.exchange(0, std::memory_order_relaxed),
+        g_broken.load() ? "; OFF for this run: " : "", g_broken.load() ? g_brokenWhy : "");
     st.ran = st.busy = 0;
     st.ms = st.worstMs = 0.0;
+    r = RateStats{};
+    r.since = now;
+    r.presents0 = presents;
+    r.headsetFrames0 = frames;
+    r.headsetPairs0 = pairs;
+}
+
+// The health window (Judge, SyncStereo.h): counted per tick; the presents since the last frame
+// end belong to the last tick's renders.
+void Health(uint64_t now, bool wanted, Second result) {
+    const uint64_t presents = probe::FrameIndex();
+    if (g_lastWanted) {
+        g_health.presents += presents - g_healthPresents;
+    }
+    g_healthPresents = presents;
+    g_lastWanted = wanted;
+    if (!wanted) return;
+    if (g_health.ticks == 0) xr::ShownCounts(&g_healthFrames0, &g_healthPairs0);
+    ++g_health.ticks;
+    if (result == Second::Ran) ++g_health.ran;
+    if (result == Second::Busy) ++g_health.busy;
+    if (g_health.ticks < 300) return;  // a window of 300 wanted ticks (5 s at 60)
+    uint64_t frames = 0, pairs = 0;
+    xr::ShownCounts(&frames, &pairs);
+    g_health.headsetFrames = frames - g_healthFrames0;
+    g_health.headsetPairs = pairs - g_healthPairs0;
+    const bool eyes = g_eyes.load(std::memory_order_relaxed);
+    const Verdict v = Judge(g_health, eyes);
+    const bool fall = g_judge.Add(v);
+    if (v != Verdict::Good && v != Verdict::Wait) {
+        Log("sync stereo: health: %s (ticks %llu, ran %llu, skipped %llu, presents %llu, headset "
+            "%llu frames, %llu pairs)%s",
+            VerdictName(v), static_cast<unsigned long long>(g_health.ticks),
+            static_cast<unsigned long long>(g_health.ran),
+            static_cast<unsigned long long>(g_health.busy),
+            static_cast<unsigned long long>(g_health.presents),
+            static_cast<unsigned long long>(g_health.headsetFrames),
+            static_cast<unsigned long long>(g_health.headsetPairs),
+            fall ? "; the second time in a row" : "; once more and it falls back");
+    }
+    if (fall) FallBack(VerdictName(v));
+    g_health = HealthWindow{};
+    (void)now;
+}
+
+// The job scheduler's jobs all finished (step 46 waits on exactly this), waiting up to
+// wait_ms for it; the second render starts only then.
+bool JobsDone() {
+    const uintptr_t scheduler = g_base + kScheduler;
+    const int waitMs = g_waitMs.load(std::memory_order_relaxed);
+    LARGE_INTEGER f{}, t0{}, t{};
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t0);
+    for (;;) {
+        uint32_t made = 0, done = 0;
+        if (!ReadValue(scheduler + kJobsMade, &made) || !ReadValue(scheduler + kJobsDone, &done)) {
+            return false;
+        }
+        if (made == done) return true;
+        QueryPerformanceCounter(&t);
+        if (waitMs <= 0 || !f.QuadPart || (t.QuadPart - t0.QuadPart) * 1000 >= f.QuadPart * waitMs) {
+            return false;
+        }
+        SwitchToThread();
+    }
 }
 
 // Right after the first render's frame end: the second render, with the clock frozen. Game
 // thread, inside the tick.
-void RunSecond(uintptr_t camera, uint64_t now) {
+Second RunSecond(uintptr_t camera, uint64_t now) {
     SecondStats& st = g_second;
     // The left eye's camera as this render left it, for its next temporal update.
     ReadBank(camera, &g_bank[0]);
-    uint32_t made = 0, done = 0;
-    const uintptr_t scheduler = g_base + kScheduler;
-    if (!ReadValue(scheduler + kJobsMade, &made) || !ReadValue(scheduler + kJobsDone, &done) ||
-        made != done) {
+    const bool eyes = g_eyes.load(std::memory_order_relaxed);
+    const float half = xr::HalfIpdMetres() * 100.0f;
+    // With the eyes, only a tick whose first render was a pair's left eye gets a second render
+    // (menus, cutscenes and the panel render once, as before).
+    if (eyes && (half <= 0.0f || !camera::SecondEyeWaiting())) {
+        g_bank[1].valid = false;
+        ReleaseDeferredGrass();
+        return Second::NotVr;
+    }
+    if (!JobsDone()) {
         ++st.busy;
         g_bank[1].valid = false;
         ReleaseDeferredGrass();
-        return;
+        return Second::Busy;
     }
     float clock[kClockFloats];
     if (!ReadBytes(g_base + kGameClock, clock, sizeof(clock))) {
         ReleaseDeferredGrass();
-        return;
+        return Second::NoClock;
     }
     uint32_t counter = 0;
     ReadValue(g_base + g_found.frameCounter, &counter);
 
-    // The right eye (eyes=1): the left eye's origin kept, its offset folded in at slot 43.
+    // The right eye: the left eye's origin kept, its offset folded in at slot 43, and its view
+    // recorded for the image this render presents (the headset's matched pairs).
     bool fold = false;
-    if (g_eyes.load(std::memory_order_relaxed)) {
-        const float half = xr::HalfIpdMetres() * 100.0f;
+    if (eyes) {
         float world[16];
-        if (half > 0.0f && ReadBytes(camera + kWorld, world, sizeof(world))) {
-            for (int i = 0; i < 3; ++i) g_foldOffset[i] = -2.0f * half * world[4 + i];
-            fold = camera::RecordSecondEye();
+        if (!ReadBytes(camera + kWorld, world, sizeof(world))) {
+            ReleaseDeferredGrass();
+            return Second::NoClock;
+        }
+        for (int i = 0; i < 3; ++i) g_foldOffset[i] = -2.0f * half * world[4 + i];
+        fold = camera::RecordSecondEye();
+        if (!fold) {
+            ReleaseDeferredGrass();
+            return Second::NotVr;
         }
     }
     g_foldOn.store(fold, std::memory_order_relaxed);
@@ -573,6 +760,7 @@ void RunSecond(uintptr_t camera, uint64_t now) {
         WriteBytes(camera + kCut, &leftCut, sizeof(leftCut));
     }
 
+    WriteGuard();
     LARGE_INTEGER t0{}, t1{};
     QueryPerformanceCounter(&t0);
     g_phase.store(1, std::memory_order_relaxed);
@@ -594,12 +782,11 @@ void RunSecond(uintptr_t camera, uint64_t now) {
     QueryPerformanceCounter(&t1);
     g_grassDeferred.store(false, std::memory_order_relaxed);  // the second frame end took them
     if (!ok) {
-        g_broken.store(true);
-        g_bank[0].valid = g_bank[1].valid = false;
-        Log("sync stereo: the second render FAULTED in call %s; it is off for this run (the "
-            "first render goes on)",
-            where ? where : "?");
-        return;
+        char why[160];
+        snprintf(why, sizeof(why), "the second render FAULTED in call %s", where ? where : "?");
+        ++st.faults;
+        FallBack(why);
+        return Second::Fault;
     }
     ReadBank(camera, &g_bank[1]);
     const double ms = Ms(t0, t1);
@@ -611,9 +798,12 @@ void RunSecond(uintptr_t camera, uint64_t now) {
         Log("sync stereo: the second render ran for the first time (frame %u, %d calls, %.2f ms, "
             "%s)",
             counter, g_callCount + g_tailCount, ms,
-            fold ? "the right eye folded in" : "the same camera as the first");
+            fold ? "the right eye folded in: both eyes in this tick" : "the same camera as the first");
     }
-    (void)now;
+    if (g_guardSince != 0 && !g_guardCleared && now - g_guardSince >= 60000) {
+        ClearGuard("the second render held for a minute");
+    }
+    return Second::Ran;
 }
 
 // A camera cut after a change of mode, read by the next tick's temporal update (and TAA).
@@ -632,6 +822,7 @@ void CutIfAsked(uintptr_t camera) {
 // holds what it drew with. Game thread.
 void OnFrameEnd(SafetyHookContext&) {
     const uint64_t now = GetTickCount64();
+    bool healthDone = false;
     Poll(now);
     const uint32_t frustum = g_frustumCalls.exchange(0, std::memory_order_relaxed);
     const uint32_t temporal = g_temporalCalls.exchange(0, std::memory_order_relaxed);
@@ -676,13 +867,50 @@ void OnFrameEnd(SafetyHookContext&) {
             }
         }
         if (mode == Mode::On && SecondWanted()) {
-            RunSecond(camera, now);
+            const Second result = RunSecond(camera, now);
+            if (result == Second::NotVr) ++g_rate.notVr;
+            ++g_rate.frameEnds;
+            Health(now, result != Second::NotVr && result != Second::NoClock, result);
+            healthDone = true;
             SecondSummary(now);
         }
     }
+    if (!healthDone) Health(now, false, Second::NotVr);
     ReleaseDeferredGrass();
     CutIfAsked(camera);
     Summary(now);
+}
+
+// --- The exe file ---------------------------------------------------------------------------------
+
+struct ExeFile {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    HANDLE mapping = nullptr;
+    const uint8_t* view = nullptr;
+    FileText text;
+};
+
+bool MapExe(ExeFile* e) {
+    wchar_t path[MAX_PATH * 2] = {};
+    const DWORD n = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+    if (n == 0 || n >= std::size(path)) return false;
+    e->file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (e->file == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(e->file, &size) || size.QuadPart <= 0) return false;
+    e->mapping = CreateFileMappingW(e->file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    if (!e->mapping) return false;
+    e->view = static_cast<const uint8_t*>(MapViewOfFile(e->mapping, FILE_MAP_READ, 0, 0, 0));
+    if (!e->view) return false;
+    return TextOfFile(e->view, static_cast<size_t>(size.QuadPart), &e->text);
+}
+
+void UnmapExe(ExeFile* e) {
+    if (e->view) UnmapViewOfFile(e->view);
+    if (e->mapping) CloseHandle(e->mapping);
+    if (e->file != INVALID_HANDLE_VALUE) CloseHandle(e->file);
+    *e = ExeFile{};
 }
 
 // --- Finding the places -----------------------------------------------------------------------
@@ -750,13 +978,24 @@ void Install(uintptr_t base, const std::wstring& dir) {
         Log("sync stereo: NOT installed (the game's .text not read)");
         return;
     }
-    const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+    const auto fetchMemory = [&](uint32_t rva, size_t size) -> const uint8_t* {
         if (rva < textBegin ||
             static_cast<uint64_t>(rva) + size > static_cast<uint64_t>(textBegin) + textSize) {
             return nullptr;
         }
         return reinterpret_cast<const uint8_t*>(base + rva);
     };
+    // The places are checked in the exe file's own bytes (FileText, SyncStereo.h): the mod's
+    // other hooks change the first bytes of some of them in memory.
+    ExeFile exe;
+    const bool fromFile = MapExe(&exe) && exe.text.rva == textBegin &&
+                          exe.text.virtualSize == textSize;
+    const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+        return fromFile ? FetchText(exe.text, rva, size) : fetchMemory(rva, size);
+    };
+    Log("sync stereo: the places are checked in %s",
+        fromFile ? "the exe file's bytes (the mod's own hooks change some of them in memory)"
+                 : "memory (the exe file could not be read as the running image)");
     uint32_t places[kTargets];
     bool moved[kTargets] = {};
     for (int i = 0; i < kTargets; ++i) places[i] = kTargetInfo[i].rva;
@@ -774,6 +1013,25 @@ void Install(uintptr_t base, const std::wstring& dir) {
     if (retry) f = Follow(places, fetch);
     for (int i = 0; i < kTargets; ++i) moved[i] = moved[i] && f.ok[i];
     LogFound(f, moved);
+    if (fromFile) {
+        // Which of them another hook (the mod's own) changed in memory: their callers still go
+        // through that hook, as the game's own calls do.
+        std::string changed;
+        for (int i = 0; i < kTargets; ++i) {
+            if (!f.ok[i]) continue;
+            const uint8_t* file = fetch(f.at[i], 16);
+            const uint8_t* memory = fetchMemory(f.at[i], 16);
+            if (file && memory && std::memcmp(file, memory, 16) != 0) {
+                char one[96];
+                snprintf(one, sizeof(one), "%s%s +0x%X", changed.empty() ? "" : ", ",
+                         kTargetInfo[i].name, f.at[i]);
+                changed += one;
+            }
+        }
+        Log("sync stereo: in memory, %s", changed.empty()
+                                              ? "every place is as in the file"
+                                              : ("hooked first by the mod: " + changed).c_str());
+    }
     // Both camera classes take slot 43 from the same place.
     uintptr_t slot1 = 0, slot2 = 0;
     ReadValue(base + kCameraVtable + kFrustumSlot * 8, &slot1);
@@ -784,11 +1042,13 @@ void Install(uintptr_t base, const std::wstring& dir) {
         kFrustumSlot, slots ? "are slot 43 (found)" : "are NOT slot 43 as found");
     g_found = f;
     if (!f.ProbeOk() || !slots) {
+        UnmapExe(&exe);
         Log("sync stereo: NOT installed: a place above was not found; the game renders as before");
         return;
     }
     // Phase 2: every call of the second render, checked in the tick's bytes.
     g_plan = CheckPlan(f, fetch);
+    UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
             Call c;
@@ -818,6 +1078,18 @@ void Install(uintptr_t base, const std::wstring& dir) {
     } else {
         Log("sync stereo: the second render NOT available: %s (%s); `on` only probes",
             g_plan.failed, g_plan.why);
+    }
+    // The crash guard: the last start's second render did not reach its first minute.
+    if (GetFileAttributesW(GuardPath().c_str()) != INVALID_FILE_ATTRIBUTES) {
+        DeleteFileW(GuardPath().c_str());
+        if (s.mode == Mode::On && g_planOk.load()) {
+            snprintf(g_brokenWhy, sizeof(g_brokenWhy),
+                     "the last start's second render stopped within its first minute (a crash, a "
+                     "hang, or the game closed): this start only probes, the next tries again");
+            g_broken.store(true);
+            Log("sync stereo: native_stereo_try.txt was there: %s; the eyes alternate (AER)",
+                g_brokenWhy);
+        }
     }
     // The settings first: the frame end's hook may run as soon as it is made.
     g_lastPoll = GetTickCount64();
@@ -857,6 +1129,20 @@ bool OnePerTick() {
 
 bool PairsPerTick() {
     return SecondWanted() && g_eyes.load(std::memory_order_relaxed);
+}
+
+bool FallbackPairs() {
+    return g_mode.load(std::memory_order_acquire) == Mode::On &&
+           g_eyes.load(std::memory_order_relaxed) &&
+           (g_broken.load(std::memory_order_relaxed) || !g_planOk.load(std::memory_order_acquire));
+}
+
+bool InSecondRender() {
+    return g_phase.load(std::memory_order_relaxed) == 1;
+}
+
+void NoteSecondRenderPose() {
+    g_posesInSecond.fetch_add(1, std::memory_order_relaxed);
 }
 
 }  // namespace tsv::syncstereo

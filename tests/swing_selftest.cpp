@@ -10,6 +10,7 @@
 #include "game/BladeReach.h"
 #include "game/CombatPace.h"
 #include "game/Damage.h"
+#include "game/HitRefusals.h"
 #include "game/Swing.h"
 
 using namespace tsv::swing;
@@ -1195,19 +1196,31 @@ void TestGuarding() {
               same.on() && same.guardFor == GuardFor::This &&
                   !MayHitWhileGuarding(4430.0f, false, same) &&
                   !MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 149)));
-        // A parry keeps him off all through; a guard with the blade only kPhysicalNoHitMs,
-        // then a clearly meant counter-cut lands (bout 160, 19:55:02).
+        // A guard with the blade keeps him off kPhysicalNoHitMs, a parry kParryNoHitMs (all
+        // of kGuardingMs until bout 237); then a clearly meant counter-cut lands (bout 160,
+        // 19:55:02).
         const bool parry = why == GuardingWhy::Parry;
         const Guarding later = foes.For(a, t + 200);
-        Check((std::string(name) + " the same enemy later: a parry keeps him off, the blade's "
-                                   "guard lets a clear cut through").c_str(),
+        Check((std::string(name) + " the same enemy at 200 ms: a parry keeps him off, the "
+                                   "blade's guard lets a clear cut through").c_str(),
               MayHitWhileGuarding(1029.0f, false, later) == !parry &&
-                  MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 599)) == !parry &&
                   tsv::swing::GuardKeepsOff(later, 1029.0f) == parry);
+        Check((std::string(name) + " the same enemy past 300 ms: a clear cut lands").c_str(),
+              MayHitWhileGuarding(4430.0f, false, foes.For(a, t + 599)) &&
+                  MayHitWhileGuarding(1029.0f, false, foes.For(a, t + 300)) &&
+                  (MayHitWhileGuarding(1029.0f, false, foes.For(a, t + 299)) == !parry));
         Check((std::string(name) + " the same enemy later: never a slow one").c_str(),
               !MayHitWhileGuarding(999.0f, false, later) &&
                   tsv::swing::GuardKeepsOff(later, 999.0f) &&
                   tsv::swing::GuardKeepsOff(later, kNan));
+        // The tanto (bout 237): a short blade's clear cut is half as fast.
+        const Guarding past = foes.For(a, t + 400);
+        const float tanto = tsv::swing::BladeScale(26.0f);
+        Check((std::string(name) + " the tanto's counter: 500 cm/s is clear, 499 is not").c_str(),
+              MayHitWhileGuarding(500.0f, true, past, tanto) &&
+                  !MayHitWhileGuarding(499.0f, true, past, tanto) &&
+                  !MayHitWhileGuarding(500.0f, true, past) &&
+                  tsv::swing::GuardKeepsOff(foes.For(a, t + 100), 5000.0f, tanto));
         GuardingFoes nobody;
         nobody.Start(why, 0, t);
         const Guarding unknown = nobody.For(b, t + 141);
@@ -1254,11 +1267,72 @@ void TestGuarding() {
               !MayHitWhileGuarding(4430.0f, false, parry.For(a, now)));
 }
 
+void TestBladeScale() {
+    using tsv::swing::BladeScale;
+    using tsv::swing::GuardedTouch;
+    Check("blade scale: a katana (75 cm) and longer keep the gates",
+          BladeScale(75.0f) == 1.0f && BladeScale(60.0f) == 1.0f && BladeScale(200.0f) == 1.0f);
+    Check("blade scale: the tanto (26 cm) at the floor, half",
+          BladeScale(26.0f) == tsv::swing::kLeastBladeScale && BladeScale(26.0f) == 0.5f);
+    Check("blade scale: 45 cm is 0.75", std::fabs(BladeScale(45.0f) - 0.75f) < 1e-5f);
+    Check("blade scale: unknown keeps the gates",
+          BladeScale(kNan) == 1.0f && BladeScale(0.0f) == 1.0f && BladeScale(-5.0f) == 1.0f);
+    Check("guarded touch: 1000 for a katana, 500 for the tanto",
+          GuardedTouch(1.0f) == 1000.0f && GuardedTouch(0.5f) == 500.0f &&
+              GuardedTouch(kNan) == 1000.0f && GuardedTouch(3.0f) == 1000.0f);
+    Check("meant: just after LB the tanto's 600 cm/s stab is clear, the katana's is not",
+          tsv::swing::Meant(600.0f, true, 400, false, tsv::swing::GuardFor::Unknown, 0.5f) &&
+              !tsv::swing::Meant(600.0f, true, 400, false, tsv::swing::GuardFor::Unknown));
+    // A cut that sweeps 44 cm with 29 by the hand (bout 237, 16:39:08, 71 needed): a flick for
+    // the katana, a cut for the tanto (35.5 needed).
+    const float none[3] = {}, side[3] = {0.0f, 440.0f, 0.0f};
+    Straightly b;
+    b.Move(none, 4);
+    b.Move(side, 12);
+    const float swept = b.swing.swept();
+    Check("cut: the test sweep is between the tanto's and the katana's need",
+          swept > 42.5f && swept < 85.0f && b.swing.hand() >= tsv::swing::kHand);
+    Check("cut: a flick for the katana", !b.swing.MayHit(0.0f, 0.0f));
+    Check("cut: a cut for the tanto",
+          b.swing.Judge(0.0f, 0.0f, BladeScale(26.0f)).stroke == tsv::swing::Stroke::Cut);
+    Check("cut: running lowers the tanto's need too (to 30 cm at most speed)",
+          tsv::swing::CutNeeded(10000.0f) * BladeScale(26.0f) == 30.0f);
+}
+
+void TestRefusals() {
+    tsv::hitrefusals::Tally t;
+    Check("refusals: the first call starts the clock", !t.Due(1000));
+    t.Add("only a flick");
+    t.Add("Jin guarded just now, against him");
+    t.Add("only a flick");
+    Check("refusals: counted", t.total() == 3 && t.count("only a flick") == 2 &&
+                                   t.count("Jin guarded just now, against him") == 1);
+    Check("refusals: not due before 10 s", !t.Due(10999));
+    Check("refusals: due at 10 s", t.Due(11000));
+    char text[256];
+    t.Format(text, sizeof(text));
+    Check("refusals: the most first",
+          std::strcmp(text, "only a flick 2, Jin guarded just now, against him 1") == 0);
+    t.Clear(11000);
+    Check("refusals: nothing to say after the summary", t.total() == 0 && !t.Due(30000));
+    static const char* names[20] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j",
+                                    "k", "l", "m", "n", "o", "p", "q", "r", "s", "t"};
+    for (const char* n : names) t.Add(n);
+    t.Format(text, sizeof(text));
+    Check("refusals: more reasons than kept go to other",
+          t.total() == 20 && std::strstr(text, "other 4") != nullptr);
+    char small[8];
+    t.Format(small, sizeof(small));
+    Check("refusals: a small buffer stays a string", std::strlen(small) < sizeof(small));
+}
+
 int main() {
     TestDamage();
     TestMeant();
     TestGuardFor();
     TestGuarding();
+    TestBladeScale();
+    TestRefusals();
     Check("run: standing still needs the whole sweep", tsv::swing::CutNeeded(0.0f) == tsv::swing::kCut);
     Check("run: a sprint at 550 cm/s lets 111 cm through", tsv::swing::CutNeeded(550.0f) <= 111.0f);
     Check("run: never less than 80 cm", tsv::swing::CutNeeded(5000.0f) == tsv::swing::kCutRunning &&

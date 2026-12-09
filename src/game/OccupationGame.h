@@ -39,4 +39,20 @@ bool PlaceOf(uintptr_t object, float out[3]);
 // Jin now (the local hero, a new one each load), 0 for none.
 uintptr_t JinNow();
 
+// For fortress.txt's reoccupy and restore (FortressGame.cpp), the game's thread only. These
+// change the game's task graph, which the game saves.
+// The request's code (and the runtime task's) was found as expected.
+bool CanRequest();
+// The runtime task the state request takes for a location's task node (Occupation.h,
+// NodeIndex), checked; 0 if not found as expected.
+uintptr_t GraphTask(const Task& node);
+// Queue one state request (0 unavailable, 1 available, 2 complete) through the graph's own
+// +0x6C2520, as the tester loadout does; false when not queued (code, graph not ready, an
+// exception). The game may still refuse it (RunRequests, then StateNow, tells).
+bool RequestState(uintptr_t graphTask, int state);
+// Run the queue now (+0x6C5B80).
+bool RunRequests();
+// A task's raw state now (0..4; kUnread when it did not read).
+int32_t StateNow(int16_t slot);
+
 }  // namespace tsv::occupation

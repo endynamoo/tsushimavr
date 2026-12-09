@@ -466,6 +466,8 @@ float ApplyNight(uint8_t* set, uint64_t now) {
 
 bool NightHoldsSun() { return g_nightHeldShared.load(std::memory_order_relaxed); }
 
+bool StormWrites() { return g_writing; }
+
 void InstallStorm(uintptr_t base) {
     uint32_t found = 0;
     int count = 0;

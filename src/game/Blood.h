@@ -62,6 +62,7 @@ inline constexpr float kDefault = 2.5f;  // "increase by 150%"
 inline constexpr float kMost = 10.0f;
 inline constexpr float kWholeBody = 1.0e30f;  // a radius this big is the whole body (FLT_MAX)
 inline constexpr float kFaceAbove = 140.0f;   // cm above his feet: his head and face
+inline constexpr float kKatanaHand = 0.25f;   // a body's blood passed on to the katana (the hilt)
 
 // --- The game's code, at its place on build v1053.9.1110.1020 --------------------------------
 
@@ -147,6 +148,11 @@ struct Config {
     float katana = -1.0f;
     float katanaSize = -1.0f;
     float katanaNear = 10.0f;
+    // Bout 234 (2026-12-08, the owner: "It's bloodier on the katana HILT"): the game passes a
+    // request on a body to the things attached to it (+0x5874D0), the katana in Jin's hand too,
+    // with his body as its actor: his hand's and arm's blood lands on the hilt. Those on the
+    // katana's model are x`katana_hand` (-1: kKatanaHand), the amount and the limits.
+    float katanaHand = -1.0f;
     // Bout 231 (2026-12-08, the owner: "their face still gets a little too bloody"): the head
     // and face requests kept the game's amount, but a character's blood LEVEL is one number for
     // his whole model (the record's +0x710 from SET_BLOOD_LEVEL, +0x714 raised by each request
@@ -163,6 +169,7 @@ struct Config {
                size == o.size && particles == o.particles && shader == o.shader &&
                blade == o.blade && face == o.face && katana == o.katana &&
                katanaSize == o.katanaSize && katanaNear == o.katanaNear &&
+               katanaHand == o.katanaHand &&
                levelOthers == o.levelOthers && limits == o.limits && probe == o.probe;
     }
 };
@@ -171,6 +178,7 @@ struct Factors {
     float body = 1.0f, level = 1.0f, size = 1.0f, particles = 1.0f, shader = 1.0f, blade = 1.0f;
     float face = 0.0f;  // cm above his feet; 0: no face test
     float katana = 1.0f, katanaSize = 1.0f, katanaNear = 0.0f;
+    float katanaHand = 1.0f;   // a body's request passed on to the katana (bout 234)
     float levelOthers = 1.0f;  // SET_BLOOD_LEVEL on anyone but Jin
     float limits = 1.0f;       // a request's limits on anyone but Jin
 };
@@ -191,6 +199,7 @@ inline Factors Resolve(const Config& c) {
     f.katana = pick(c.katana, 2.0f * c.factor);
     f.katanaSize = pick(c.katanaSize, c.factor);
     f.katanaNear = c.katanaNear;
+    f.katanaHand = pick(c.katanaHand, kKatanaHand);
     f.levelOthers = pick(c.levelOthers, 1.0f);
     f.limits = pick(c.limits, 1.0f);
     return f;
@@ -246,6 +255,7 @@ inline Config Parse(const std::string& text) {
                       : w == "blade"     ? &c.blade
                       : w == "katana"    ? &c.katana
                       : w == "katana_size" ? &c.katanaSize
+                      : w == "katana_hand" ? &c.katanaHand
                       : w == "level_others" ? &c.levelOthers
                       : w == "limits"    ? &c.limits
                                          : nullptr;
@@ -295,13 +305,14 @@ inline int Describe(const Config& c, char* out, size_t size) {
                          "(a level is the whole body's, his face's too), a spot's radius x%.2f, the "
                          "particles x%.2f, the materials' constant x%.2f, the mod's katana blood "
                          "(the wipe's strokes) x%.2f; the game's blood on the katana (within %.0f "
-                         "cm of the player's blade) x%.2f, its spots' radius x%.2f; a request at his "
+                         "cm of the player's blade) x%.2f, its spots' radius x%.2f; a body's "
+                         "blood passed on to the katana (its hilt) x%.2f; a request at his "
                          "head or face (%.0f cm or more above his feet; 0 none) and its spot at "
                          "the game's own amount%s; only "
                          "while the game's Blood option is on",
                          c.factor, f.body, f.limits, f.level, f.levelOthers, f.size, f.particles,
                          f.shader, f.blade,
-                         f.katanaNear, f.katana, f.katanaSize,
+                         f.katanaNear, f.katana, f.katanaSize, f.katanaHand,
                          f.face,
                          c.probe ? "; the probe ON" : "");
 }

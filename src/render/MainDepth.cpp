@@ -360,6 +360,8 @@ void Poll() {
     if (now - last < 500 || !g_lastPoll.compare_exchange_strong(last, now)) return;
     bool there = false;
     const std::string text = ReadSwitch(&there);
+    // Only native stereo's second-render word (`probe`, `on`): not this, as at start.
+    if (there && syncstereo::SyncOnly(text)) there = false;
     const nativestereo::Settings s = nativestereo::Parse(there, text);
     bool changed = false;
     {

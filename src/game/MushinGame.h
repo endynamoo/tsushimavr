@@ -103,6 +103,9 @@ mushingrip::Tuning MoveTuningNow();
 // "hilt escape"; off by default since 2026-12-07: a hand may rest on the hilt as long as the
 // player likes, and only a pull draws).
 bool HiltEscapeDraw();
+// Any thread: mushin.txt's "speed" while the focus runs (MushinSpeed.h; RoomMove.cpp's move
+// hook makes his ground run this times the sprint), else 1.
+float SpeedNow();
 // The move's hook (RoomMove.cpp), each of Jin's updates, after the stretch: `step` (cm, X and Y)
 // is shortened in place by the quick stop and held to the top speed while `on` (Mushin's travel
 // in the focus: on foot, out of pairs and the strike's dash). `stick` the left stick, 0 to 1

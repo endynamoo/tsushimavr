@@ -5,6 +5,7 @@
 #include "common/Log.h"
 #include "platform/CrashGuard.h"
 #include "platform/DriverStack.h"
+#include "platform/ExitGuard.h"
 #include "platform/Probe.h"
 
 namespace tsv::probe {
@@ -32,6 +33,8 @@ DWORD WINAPI MainThread(LPVOID) {
     // First: a crash in anything after this is written to the log.
     tsv::crash::Install(ModuleDir(tsv::probe::g_selfModule));
     g_installed = true;
+    // Then: the moment the game starts to close, the mod stops calling it (ExitGuard.h).
+    tsv::exitguard::Install(ModuleDir(tsv::probe::g_selfModule));
     // Before the game makes its D3D12 device: the driver starts its compiler threads then.
     tsv::driverstack::Install(ModuleDir(tsv::probe::g_selfModule));
     tsv::probe::Start();
@@ -40,7 +43,7 @@ DWORD WINAPI MainThread(LPVOID) {
 
 }  // namespace
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     switch (reason) {
         case DLL_PROCESS_ATTACH:
             tsv::probe::g_selfModule = module;
@@ -50,6 +53,10 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
             }
             break;
         case DLL_PROCESS_DETACH:
+            // Normally ExitProcess ended the process before this (ExitGuard.h).
+            if (reserved) {
+                tsv::exitguard::Begin(tsv::exitguard::Reason::ProcessDetach);
+            }
             tsv::probe::Shutdown();
             tsv::driverstack::Remove();
             if (g_installed) {

@@ -17,6 +17,7 @@
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
 #include "game/MushinLocoGame.h"
+#include "game/MushinSpeed.h"
 #include "game/MoveSolveGame.h"
 #include "game/RoomFollow.h"
 #include "game/OwnDash.h"
@@ -130,6 +131,66 @@ combatpace::PairPause g_pause;  // under g_lock
 // distance.
 mushinlayers::TravelBlend g_blend;    // under g_lock
 mushinlayers::TravelBudget g_budget;  // under g_lock
+mushinspeed::Stretch g_mushinSpeed;   // under g_lock (MushinSpeed.h)
+
+// Mushin's speed (MushinSpeed.h): his ground run in the focus, `speed` x the sprint. Each of
+// Jin's updates, after the focus's travel and footing (his real-time step). Logs once a second in
+// the focus, and once as it ends (the scale back to 1 at once). Under g_lock.
+void MushinSpeedStep(float step[2], float dt, bool walkGround, bool pair, bool dash,
+                     ULONGLONG tick) {
+    static ULONGLONG lastLog = 0;
+    static uint32_t gates[mushinspeed::kGateCount] = {};
+    static float most = 1.0f, before = 0.0f, after = 0.0f, time = 0.0f;
+    static bool was = false;
+    mushinspeed::In in;
+    in.speed = mushin::SpeedNow();
+    in.focus = mushin::Active();
+    in.onFoot = g_onFoot.load(std::memory_order_relaxed);
+    in.pair = pair;
+    in.dash = dash;
+    in.walkGround = walkGround;
+    mushinloco::GaitSpeeds(&in.run, &in.sprint);
+    in.dt = dt;
+    const float length = std::sqrt(step[0] * step[0] + step[1] * step[1]);
+    const float scale = g_mushinSpeed.Update(step, in);
+    const bool on = in.focus && in.speed > mushinspeed::kSpeedLeast;
+    if (on) {
+        ++gates[static_cast<int>(g_mushinSpeed.gate())];
+        most = std::fmax(most, scale);
+        if (dt > 0.0f && dt <= 0.25f && std::isfinite(length)) {
+            before += length;
+            after += length * scale;
+            time += dt;
+        }
+        if (!was) lastLog = tick;
+    }
+    const auto log = [&](const char* when) {
+        Log("Mushin: speed x%.2f%s: %u updates scaled (up to x%.2f; %u standing), left as the "
+            "game's: %u not his walk/run (jump, fall, dodge, roll, ...), %u a game move's step, "
+            "%u a pair, %u the dash, %u not on foot; %.0f -> %.0f cm/s (run %.0f, sprint %.0f "
+            "cm/s%s)",
+            in.speed > 1.0f ? in.speed : 1.0f, when,
+            gates[static_cast<int>(mushinspeed::Gate::Scaled)], most,
+            gates[static_cast<int>(mushinspeed::Gate::Standing)],
+            gates[static_cast<int>(mushinspeed::Gate::NotWalk)],
+            gates[static_cast<int>(mushinspeed::Gate::GameMove)],
+            gates[static_cast<int>(mushinspeed::Gate::Pair)],
+            gates[static_cast<int>(mushinspeed::Gate::Dash)],
+            gates[static_cast<int>(mushinspeed::Gate::NotFoot)],
+            time > 0.0f ? before / time : 0.0f, time > 0.0f ? after / time : 0.0f, in.run,
+            in.sprint, in.run > 0.0f ? "" : ": not read, no lift to the sprint");
+        for (uint32_t& g : gates) g = 0;
+        most = 1.0f;
+        before = after = time = 0.0f;
+        lastLog = tick;
+    };
+    if (on && tick - lastLog >= 1000) {
+        log("");
+    } else if (!on && was) {
+        log(": the focus ended, his steps are the game's again (x1 from this update)");
+    }
+    was = on;
+}
 constexpr uintptr_t kStepRate = 0x240;  // the step over the game's dt (+0x93DA40, +0x93DAA0)
 
 // The strike dash's clearance (MushinLayers.h DashZ): the ground the camera update's ray found
@@ -531,6 +592,7 @@ void OnCopy(SafetyHookContext& ctx) {
     // times the momentum, and the game's own capsule sweep and ground answered it: no stretch
     // after the collision. Any other move (a jump, a vault, ...) keeps the old stretch.
     const bool solved = movesolve::TakeCovered();
+    const bool walkGround = movesolve::TakeWalkGround();  // Mushin's speed (MushinSpeed.h)
     // Native locomotion (MushinLoco.h): his walk/run step is the game's own at his real speed, so
     // the combat pace judges it as outside the focus, and no momentum is built.
     const bool native = mushinloco::Native();
@@ -633,6 +695,8 @@ void OnCopy(SafetyHookContext& ctx) {
     mushin::NoteJinMove(moved, game, dt, mushinTravel && !native, used, velocityNow,
                         g_blend.target(),
                         g_blend.factor(), budgetHeld);
+    // Mushin's speed (MushinSpeed.h): after the momentum judged his travel, so it never feeds it.
+    MushinSpeedStep(step, dt, walkGround, gameMoves || foe != 0, dash != 0, tick);
     add[0] += step[0] - game[0];
     add[1] += step[1] - game[1];
     // In a finisher: toward the enemy, and he toward Jin (CombatPace.h).
