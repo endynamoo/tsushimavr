@@ -131,6 +131,112 @@ int main() {
                   box.Take(Action::HorseCall, b) == Answer::Unavailable);
     }
 
+    // --- Step 4: the mod's own X and Y, asked with a target ---
+    using tsv::gamemove::Kind;
+    {
+        Config d = Parse("");
+        bool all = true;
+        for (int i = 0; i < kSwitches; ++i) all = all && d.on[i];
+        Check("step 4: no file, every move on", all);
+        const std::string shipped =
+            "horse_call_direct on\nheal_direct on\nassassinate_direct on\nfinisher_direct on\n"
+            "counter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
+            "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\n";
+        Check("step 4: the shipped text, all on", Parse(shipped) == Config{});
+        const tsv::padinject::Settings pad = tsv::padinject::ParseSettings(true, shipped);
+        Check("step 4: the new words do not turn the pad's direct way on",
+              !pad.direct && !pad.vigem);
+        d = Parse("finisher_direct off\ncounter_direct 0\nheavy_direct false\n");
+        Check("step 4: each word its own switch",
+              !d.on[SwitchOf(XMove::Finisher)] && !d.on[SwitchOf(XMove::Counter)] &&
+                  !d.on[SwitchOf(XMove::Heavy)] && d.on[SwitchOf(XMove::DodgeDash)] &&
+                  d.on[SwitchOf(XMove::MushinX)] && d.on[SwitchOf(Action::HorseCall)]);
+        SetConfig(d);
+        Check("step 4: On() reads them", !On(XMove::Finisher) && !On(XMove::Counter) &&
+                                             On(XMove::EndSuffering) && On(Action::Heal));
+        SetConfig(Config{});
+        Check("step 4: all on again", On(XMove::Finisher) && On(XMove::Heavy));
+        bool unique = true;
+        for (int i = 0; i < kSwitches; ++i)
+            for (int j = i + 1; j < kSwitches; ++j)
+                unique = unique && std::string(SwitchWord(i)) != SwitchWord(j);
+        Check("step 4: every switch has its own word", unique);
+    }
+    // Which presses are asked.
+    {
+        XMove m = XMove::Heavy;
+        Check("finisher -> the finisher", XMoveOf(Kind::Finisher, false, &m) && m == XMove::Finisher);
+        Check("parry counter -> the counter", XMoveOf(Kind::Counter, false, &m) && m == XMove::Counter);
+        Check("dodge dash -> the dash strike",
+              XMoveOf(Kind::DodgeDash, false, &m) && m == XMove::DodgeDash);
+        Check("execution", XMoveOf(Kind::Execution, false, &m) && m == XMove::Execution);
+        Check("end of suffering", XMoveOf(Kind::EndSuffering, false, &m) && m == XMove::EndSuffering);
+        Check("Mushin's X (and the refused dive's X)",
+              XMoveOf(Kind::Mushin, false, &m) && m == XMove::MushinX);
+        Check("Kage-Kubi pair finisher: the finisher",
+              XMoveOf(Kind::KageKubi, false, &m) && m == XMove::Finisher);
+        Check("Kage-Kubi pair heavy: the heavy", XMoveOf(Kind::KageKubi, true, &m) && m == XMove::Heavy);
+        Check("the assassination stays step 3's", !XMoveOf(Kind::Assassination, false, &m));
+        Check("the kinds already asked press nothing",
+              !XMoveOf(Kind::MushinDive, false, &m) && !XMoveOf(Kind::IaiCounter, false, &m) &&
+                  !XMoveOf(Kind::TantoImpale, false, &m) && !XMoveOf(Kind::Backstab, false, &m));
+        Check("the standoff is its own", !XMoveOf(Kind::Standoff, false, &m));
+    }
+    // The keys, things and order.
+    {
+        Check("counter: C35806AF769BB7FF on the katana",
+              SpecOf(XMove::Counter).keys[0] == 0xC35806AF769BB7FFull &&
+                  SpecOf(XMove::Counter).thing == kKatana);
+        Check("dash strike: the dive's ask C35806AF2D079700 on the katana",
+              SpecOf(XMove::DodgeDash).keys[0] == 0xC35806AF2D079700ull &&
+                  SpecOf(XMove::DodgeDash).thing == kKatana);
+        Check("end of suffering: 7C81438F87D68CB5 on the hidden tanto",
+              SpecOf(XMove::EndSuffering).keys[0] == 0x7C81438F87D68CB5ull &&
+                  SpecOf(XMove::EndSuffering).thing == kHiddenTanto);
+        Check("Mushin's X: the light combo 83 then 84",
+              SpecOf(XMove::MushinX).keys[0] == 0x74BF08798839B183ull &&
+                  SpecOf(XMove::MushinX).keys[1] == 0x74BF08798839B184ull);
+        Check("heavy: 522BABA1B8C7943C, D, E", SpecOf(XMove::Heavy).keys[2] == 0x522BABA1B8C7943Eull);
+        uint64_t k[4] = {};
+        Check("finisher: nothing to ask before a key is learned", KeysToAsk(XMove::Finisher, 0, k) == 0);
+        Check("an unlearned finisher is the X at once", !AsksFirst(true, 0));
+        Check("off: the button at once", !AsksFirst(false, 2));
+        Check("on with a key: asked first", AsksFirst(true, 1));
+        Check("finisher: the learned key",
+              KeysToAsk(XMove::Finisher, 0x816916C8CE2857B1ull, k) == 1 && k[0] == 0x816916C8CE2857B1ull);
+        Check("counter: its key only (a learned key is not taken for it)",
+              KeysToAsk(XMove::Counter, 0x1234ull, k) == 1 && k[0] == 0xC35806AF769BB7FFull);
+        Check("heavy: three keys in order", KeysToAsk(XMove::Heavy, 0, k) == 3 &&
+                                                k[0] == 0x522BABA1B8C7943Cull &&
+                                                k[2] == 0x522BABA1B8C7943Eull);
+    }
+    // Learning the finisher's key from the plan the game took for the mod's X.
+    {
+        Check("the light combo is never learned", !Learnable(XMove::Finisher, 0x74BF08798839B183ull));
+        Check("0 is never learned", !Learnable(XMove::Finisher, 0));
+        Check("only the learning moves learn", !Learnable(XMove::Counter, 0x816916C8CE2857B1ull));
+        Check("no window: nothing learned", !NoteXPlan(1000, 0x816916C8CE2857B1ull, 7, false));
+        ExpectX(XMove::Counter, 2000);
+        Check("a non-learning move opens no window",
+              !NoteXPlan(1000, 0x816916C8CE2857B1ull, 7, false) && LearnedKey(XMove::Counter) == 0);
+        ExpectX(XMove::Finisher, 2000);
+        Check("the mod's own ask is not the X", !NoteXPlan(1000, 0x816916C8CE2857B1ull, 7, true));
+        Check("the light combo plan: not learned, the window stays",
+              !NoteXPlan(1000, 0x74BF08798839B184ull, 7, false));
+        Check("past the window: not learned", !NoteXPlan(2001, 0x816916C8CE2857B1ull, 7, false));
+        Check("in the window: learned", NoteXPlan(1500, 0x816916C8CE2857B1ull, 7, false));
+        int type = 0;
+        Check("the key and its thing kept",
+              LearnedKey(XMove::Finisher, &type) == 0x816916C8CE2857B1ull && type == 7);
+        Check("the window closes once learned", !NoteXPlan(1600, 0x27432D28FAF7FCE4ull, 7, false));
+        Check("the execution's own key apart", LearnedKey(XMove::Execution) == 0);
+        ExpectX(XMove::Finisher, 3000);
+        Check("the same key again: not news", !NoteXPlan(2500, 0x816916C8CE2857B1ull, 7, false));
+        ExpectX(XMove::Finisher, 4000);
+        Check("a new key replaces it", NoteXPlan(3500, 0x27432D28FAF7FCE4ull, 7, false) &&
+                                           LearnedKey(XMove::Finisher) == 0x27432D28FAF7FCE4ull);
+    }
+
     std::printf("%s (%d failed)\n", g_failed ? "FAILED" : "all passed", g_failed);
     return g_failed ? 1 : 0;
 }

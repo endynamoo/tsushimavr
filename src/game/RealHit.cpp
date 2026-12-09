@@ -2478,6 +2478,93 @@ void ServeDirectAsks(uintptr_t jin) {
     }
 }
 
+// --- Direct asks, step 4 (DirectAsk.h XMove): the mod's X and Y asked at the target ---------
+// The camera update (StartMove): `move` asked of Jin's thing by key at `target` (the dive's spec,
+// AskDive's), each key with reason 123 then 117, until a yes. True if the game took it: no button.
+// `started`: a move of Jin's began in the same call.
+bool AskXMove(uintptr_t target, directask::XMove move, bool* started) {
+    namespace da = directask;
+    *started = false;
+    const da::XSpec& spec = da::SpecOf(move);
+    const bool on = da::On(move);
+    int learnedThing = 0;
+    const uint64_t learned = da::LearnedKey(move, &learnedThing);
+    uint64_t keys[4] = {};
+    const int n = da::KeysToAsk(move, learned, keys);
+    if (!da::AsksFirst(on, n)) {
+        if (on) {
+            static int logged = 0;
+            if (logged++ < 20) {
+                Log("direct: %s at %llX: no key known yet (it is learned from the game's own plan "
+                    "for this %s): %s",
+                    spec.name, static_cast<unsigned long long>(target), spec.button, spec.button);
+            }
+        }
+        return false;
+    }
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    const char* why = nullptr;
+    if (!jin) {
+        why = "Jin is not known";
+    } else if (!DiveCode()) {
+        why = "the game's ability ask is not as expected";
+    } else if (!PointDiveSpec(target)) {
+        why = "the target spec could not be made";
+        g_diveCode = 0;
+    }
+    const uint64_t movesBefore = g_jinMoves.load(std::memory_order_relaxed);
+    uint64_t yesKey = 0;
+    int yesReason = 0, yesType = 0;
+    uintptr_t yesThing = 0;
+    bool asked = false;
+    for (int i = 0; i < n && !why && !yesKey; ++i) {
+        // A learned key on the thing it was learned from; the rest on the table's.
+        const int type = keys[i] == learned && learnedThing > 0 ? learnedThing : spec.thing;
+        // The katana as everywhere else (FindKatana: his own; none without one, feat/no-katana).
+        const uintptr_t thing = type == da::kKatana ? FindKatana(jin) : GadgetOfType(jin, type);
+        if (!thing) {
+            continue;
+        }
+        for (const int reason : da::kReasons) {
+            da::g_ownAsk.store(true, std::memory_order_relaxed);
+            const int got = CallDiveAsk(thing, keys[i], reason);
+            da::g_ownAsk.store(false, std::memory_order_relaxed);
+            asked = true;
+            if (got < 0) {
+                why = "the ask threw (the game's asks are off until it restarts)";
+                g_diveCode = 0;
+                break;
+            }
+            if (got > 0) {
+                yesKey = keys[i];
+                yesReason = reason;
+                yesThing = thing;
+                yesType = type;
+                break;
+            }
+        }
+    }
+    if (!why && !asked) {
+        why = spec.thing == da::kKatana ? "Jin's katana is not found"
+                                        : "Jin's thing for it is not found";
+    }
+    *started = g_jinMoves.load(std::memory_order_relaxed) != movesBefore;
+    if (yesKey) {
+        Log("direct: %s asked by key %016llX%s on Jin's type-%d thing %llX at %llX, reason %d: the "
+            "game TOOK it (no %s)%s",
+            spec.name, static_cast<unsigned long long>(yesKey),
+            yesKey == learned ? " (learned)" : "", yesType,
+            static_cast<unsigned long long>(yesThing), static_cast<unsigned long long>(target),
+            yesReason, spec.button, *started ? "; it started at once" : "");
+        return true;
+    }
+    Log("direct: %s at %llX NOT taken (%s%s%s): %s instead", spec.name,
+        static_cast<unsigned long long>(target),
+        why ? da::AnswerName(da::Answer::Unavailable) : da::AnswerName(da::Answer::No),
+        why ? ": " : "", why ? why : "", spec.button);
+    return false;
+}
+
 enum class BackstabResult { None, GameMove, OwnHit };
 
 // The hit path, a real hit of the tanto in the hand: a backstab (Backstab.h Judge)? None: not one,
@@ -5051,6 +5138,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     // The end of suffering wants X held (GameMove.h); the rest a tap.
     const unsigned pressMs =
         kind == gamemove::Kind::EndSuffering ? gamemove::kEndSufferingPressMs : kFinisherPressMs;
+    bool took = false;  // the move asked by key and taken: no button (DirectAsk.h XMove)
     if (kind == gamemove::Kind::Assassination) {
         // vr_input.txt `assassinate_direct` (on by default, DirectAsk.h): the game's stealth
         // kill asked straight at him by key (the backstab's ask, AskBackstab); its button only
@@ -5086,23 +5174,71 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
                 case tanto::Button::Y: input::HoldY(kFinisherPressMs); break;
             }
         }
-    } else if (kind == gamemove::Kind::KageKubi && g_kageY.load(std::memory_order_relaxed)) {
-        input::HoldY(kFinisherPressMs);  // kage_kubi.txt `pair heavy`: the heavy attack
-    } else if (letGoOfLb) {
-        input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, pressMs, gamemove::kLetGoHoldMs);
     } else {
-        input::PressAttack(pressMs);
+        // vr_input.txt `finisher_direct`, `counter_direct`, ... (on by default, DirectAsk.h XMove):
+        // the move asked straight at him by key; the old X (or Y) only if the game says no, it
+        // cannot be asked, or no key is known yet (the finisher's is learned).
+        namespace da = directask;
+        const bool heavy =
+            kind == gamemove::Kind::KageKubi && g_kageY.load(std::memory_order_relaxed);
+        da::XMove xmove = da::XMove::Finisher;
+        const bool mapped = da::XMoveOf(kind, heavy, &xmove);
+        const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+        uintptr_t holder = 0;
+        int32_t stateBefore = gamemove::kMoveStateUnknown;
+        if (jin && ReadValue(jin + kHolder, &holder) && holder >= 0x10000 &&
+            !ReadValue(holder + gamemove::kMoveStateOffset, &stateBefore)) {
+            stateBefore = gamemove::kMoveStateUnknown;
+        }
+        const int64_t actionBefore = JinAction(jin);
+        bool startedNow = false;
+        took = mapped && AskXMove(target, xmove, &startedNow);
+        if (took) {
+            if (letGoOfLb) {
+                // No X; LB still let go for the move, as the X's way does (no X: 0 ms of it).
+                input::LetGoOfLbThenPressAttack(0, 0, gamemove::kLetGoHoldMs);
+            }
+            std::lock_guard guard(g_moveLock);
+            g_dive = DiveAsk{};
+            g_pendingHit = fallback ? *fallback : Hit{};
+            g_pendingKnown = fallback != nullptr;
+            g_finishTarget.store(target, std::memory_order_relaxed);
+            const uint64_t now = GetTickCount64();
+            g_moveXAt.store(now, std::memory_order_relaxed);
+            g_move.Start(kind, now, MoveValue(kind, target), actionBefore, false,
+                         gamemove::IsMushin(kind) ? mushin::MoveStretchNow() : 1.0f, stateBefore);
+            if (startedNow) {
+                g_move.NoteStarted(now);  // in the same call, as the dive's
+            }
+        } else {
+            if (heavy) {
+                input::HoldY(kFinisherPressMs);  // kage_kubi.txt `pair heavy`: the heavy attack
+            } else if (letGoOfLb) {
+                input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, pressMs,
+                                                gamemove::kLetGoHoldMs);
+            } else {
+                input::PressAttack(pressMs);
+            }
+            // The finisher's and the execution's keys are learned from the plan the game takes
+            // for this X (FakeAttack.cpp's evaluate hook).
+            if (mapped && !heavy && da::On(xmove)) {
+                da::ExpectX(xmove, GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0) +
+                                       pressMs + 300);
+            }
+        }
     }
     std::lock_guard guard(g_moveLock);
-    g_dive = DiveAsk{};  // X: no dive runs
-    g_pendingHit = fallback ? *fallback : Hit{};
-    g_pendingKnown = fallback != nullptr;
-    g_finishTarget.store(target, std::memory_order_relaxed);
-    g_moveXAt.store(GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
-                    std::memory_order_relaxed);
-    g_move.Start(kind, GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
-                 MoveValue(kind, target), JinAction(g_jin.load(std::memory_order_relaxed)),
-                 letGoOfLb, gamemove::IsMushin(kind) ? mushin::MoveStretchNow() : 1.0f);
+    if (!took) {
+        g_dive = DiveAsk{};  // X: no dive runs
+        g_pendingHit = fallback ? *fallback : Hit{};
+        g_pendingKnown = fallback != nullptr;
+        g_finishTarget.store(target, std::memory_order_relaxed);
+        g_moveXAt.store(GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
+                        std::memory_order_relaxed);
+        g_move.Start(kind, GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
+                     MoveValue(kind, target), JinAction(g_jin.load(std::memory_order_relaxed)),
+                     letGoOfLb, gamemove::IsMushin(kind) ? mushin::MoveStretchNow() : 1.0f);
+    }
     g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
     g_moveLanded.store(false, std::memory_order_relaxed);
     g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
@@ -5111,8 +5247,9 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     g_moveIsMushin.store(gamemove::IsMushin(kind), std::memory_order_relaxed);
     g_moveTanto.store(false, std::memory_order_relaxed);  // the tanto impale's X sets it after
     if (kind == gamemove::Kind::EndSuffering) {
-        fakeattack::ExpectEndSuffering(GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0) +
-                                       pressMs + 300);
+        // Its X's gate; asked by key and taken, no X: the gate shut and its answer cleared.
+        fakeattack::ExpectEndSuffering(
+            took ? 0 : GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0) + pressMs + 300);
     }
     g_moving.store(true, std::memory_order_relaxed);
     return true;

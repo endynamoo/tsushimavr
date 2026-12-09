@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "game/CombatArbiter.h"
+#include "game/DirectAsk.h"
 #include "game/HeavySwing.h"
 #include "game/RealHit.h"
 #include "game/Tanto.h"
@@ -1356,7 +1357,24 @@ bool EvaluateLogged(uintptr_t comp, uintptr_t gadget, int reason, const void* ke
 bool OnEvaluate(uintptr_t comp, uintptr_t gadget, int reason, const void* keys, uint8_t flag,
                 uint8_t* spec, int64_t extra, uint8_t* plan) {
     const bool ok = EvaluateLogged(comp, gadget, reason, keys, flag, spec, extra, plan);
-    return ok && !RefuseAssassination(comp, gadget, reason, plan);
+    const bool yes = ok && !RefuseAssassination(comp, gadget, reason, plan);
+    // DirectAsk.h step 4: the plan the game took for the mod's X of a finisher or an execution
+    // (its key is not in the logs: the X goes through here, never through the ability ask). Its
+    // ability is asked by key from then on (RealHit.cpp AskXMove).
+    if (yes && !t_ours && directask::Learn().xUntil.load(std::memory_order_relaxed) != 0 &&
+        IsJinsComp(comp)) {
+        const uint64_t ability = OwnAbility(plan, gadget);
+        const int type = ThingType(gadget);
+        const int move = directask::Learn().xMove.load(std::memory_order_relaxed);
+        if (directask::NoteXPlan(GetTickCount64(), ability, type,
+                                 directask::g_ownAsk.load(std::memory_order_relaxed))) {
+            Log("direct: %s LEARNED: the game took the mod's X as ability %016llX on Jin's type-%d "
+                "thing %llX (reason %d); asked by key from now on (vr_input.txt %s)",
+                directask::kXSpecs[move].name, static_cast<unsigned long long>(ability), type,
+                static_cast<unsigned long long>(gadget), reason, directask::kXSpecs[move].word);
+        }
+    }
+    return yes;
 }
 
 bool EvaluateLogged(uintptr_t comp, uintptr_t gadget, int reason, const void* keys,

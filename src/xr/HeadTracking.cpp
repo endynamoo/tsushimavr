@@ -1552,11 +1552,11 @@ void ReadDirectAsks(uint64_t now) {
     if (!logged || next != was) {
         logged = true;
         was = next;
-        for (int i = 0; i < da::kActions; ++i) {
-            Log("direct: %s %s (vr_input.txt %s %s)", da::kSpecs[i].name,
+        for (int i = 0; i < da::kSwitches; ++i) {
+            Log("direct: %s %s (vr_input.txt %s %s)", da::SwitchName(i),
                 next.on[i] ? "is ASKED of the game by key, its button only if it says no"
                            : "is its button only",
-                da::kSpecs[i].word, next.on[i] ? "on" : "off");
+                da::SwitchWord(i), next.on[i] ? "on" : "off");
         }
     }
 }
