@@ -28,7 +28,9 @@
 //     the game's save is touched, so a broken file costs the gear, never the story.
 //
 // gear.txt: on with no file (the owner, 2026-12-09: "ship everything on"); "off" turns it
-// off; "probe" adds the read-only probe of the game's own augment system (GearGame.cpp).
+// off; "probe" adds the read-only probe of the game's own augment system (GearGame.cpp);
+// "armour_probe" (or "armor_probe") the read-only probe of Jin's worn gear and the game's
+// armour catalogue (docs/ARMOUR.md), which runs even with the gear off.
 
 #include <cctype>
 #include <cmath>
@@ -52,6 +54,7 @@ namespace tsv::gear {
 struct Config {
     bool on = true;
     bool probe = false;
+    bool armourProbe = false;  // docs/ARMOUR.md: read only, on or off
 };
 
 inline Config Parse(const std::string& text, bool present) {
@@ -64,6 +67,7 @@ inline Config Parse(const std::string& text, bool present) {
             if (word == "off") c.on = false;
             else if (word == "on") c.on = true;
             else if (word == "probe") c.probe = true;
+            else if (word == "armour_probe" || word == "armor_probe") c.armourProbe = true;
             word.clear();
         } else {
             word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
