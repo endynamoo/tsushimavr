@@ -498,8 +498,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
         // second, read only (story_probe_N.log, story_tasks_N.csv). Off with no file.
         L"story.txt",
-        // Battlefield dead (docs/BATTLEFIELD-DEAD.md): `probe` logs the dead pools and the objects
-        // near Jin with their prefabs, read only, in VR and flat (battlefield_probe_N.log).
+        // Battlefield dead (docs/BATTLEFIELD-DEAD.md): the game's pool of roadside dead opened up
+        // (dead_spacing, dead_cap; nodead keeps the game's; VR only; the mod ships it on), and
+        // `probe` logs the dead pools and the objects near Jin, read only, in VR and flat
+        // (battlefield_probe_N.log).
         L"battlefield.txt",
         // Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes
         // (off with no file; chance, only, probe; docs/LEGENDS-ENEMIES.md).

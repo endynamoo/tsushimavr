@@ -1,9 +1,19 @@
 #pragma once
 
-// Battlefield dead (battlefield.txt; off with no file): the overworld littered with the dead, so
-// Tsushima looks already lost (docs/BATTLEFIELD-DEAD.md). The first step is a read-only probe
-// (the word `probe`): what the game's dead are made of, near Jin, on a thread of its own, so it
-// runs in the flat run too (flat_mode.txt, as story.txt's probe does) and in VR.
+// Battlefield dead (battlefield.txt; off with no file, the mod ships it on): the overworld
+// littered with the dead, so Tsushima looks already lost (docs/BATTLEFIELD-DEAD.md).
+//
+// Step A (VR only, on with the file unless `nodead`): the game's own systemic pool of the dead
+// (JapaneseDead, pool 0: two roadside dead at most, 120..150 m out, held there by its spacing of
+// 150 m) opened up. Each pool whose encounters are all dead (JapaneseDead, MongolDead, BanditDead,
+// RoninDead) gets `dead_spacing` between its encounters (pool+0x2C) and `dead_cap` of them alive
+// (pool+0x28, never more than the slots its constructor made; the constructor hook in
+// MoreEnemies.cpp makes that many slots for the JapaneseDead pool). Written on the game's thread
+// every 2 s, put back when the file or the word goes. overrun.txt `pools` leaves the dead pools
+// alone (Overrun.h). Every 10 s the log has each dead pool's live count and their distances.
+//
+// The probe (the word `probe`): what the game's dead are made of, near Jin, on a thread of its
+// own, so it runs in the flat run too (flat_mode.txt, as story.txt's probe does) and in VR.
 //
 // Each pass (when the world first stands, every `every` seconds, and on Ctrl+F9) writes to
 // battlefield_probe_N.log in the game folder:
@@ -22,8 +32,11 @@
 // (battlefield_selftest). The game side is BattlefieldDeadGame.cpp.
 //
 // The words (one or more a line, # starts a comment, case-blind):
-//   probe          the probe on (nothing else is built yet)
+//   probe          the probe on
 //   off            as if there were no file
+//   nodead         the dead pools stay the game's (step A off; the probe still runs)
+//   dead_spacing <m>  between two encounters of a dead pool (30; 10..150, the game's is 150)
+//   dead_cap <n>   a dead pool's encounters alive at once (16; 1..32, the game's is 2)
 //   radius <m>     the "near Jin" distance (40; 5..300)
 //   every <s>      a pass this often (15; 0 = only the first and Ctrl+F9; 0 or 2..600)
 //   lines <n>      object lines at most per pass, nearest first (150; 10..2000)
@@ -44,14 +57,24 @@ inline constexpr const char* kFile = "battlefield.txt";
 
 // --- battlefield.txt --------------------------------------------------------------------------
 
+inline constexpr float kDefaultDeadSpacingM = 30.0f, kMinDeadSpacingM = 10.0f, kMaxDeadSpacingM = 150.0f;
+inline constexpr int kDefaultDeadCap = 16, kMinDeadCap = 1, kMaxDeadCap = 32;
+
 struct Settings {
     bool on = false;
     bool probe = false;
+    bool dead = true;  // step A, unless `nodead`
     float radiusM = 40.0f;
     int everyS = 15;
     int lines = 150;
+    float deadSpacingM = kDefaultDeadSpacingM;
+    int deadCap = kDefaultDeadCap;
     bool Probe() const { return on && probe; }
+    bool Dead() const { return on && dead; }
 };
+
+// What the mod ships (core/ShippedDefaults.h): step A at its defaults, no probe.
+inline constexpr const char* kShippedText = "dead_spacing 30\ndead_cap 16\n";
 
 inline constexpr float kMinRadiusM = 5.0f, kMaxRadiusM = 300.0f;
 inline constexpr int kMinEveryS = 2, kMaxEveryS = 600;
@@ -81,7 +104,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
     Settings s;
     s.on = present;
     int notUnderstood = 0;
-    enum class Want { None, Radius, Every, Lines } want = Want::None;
+    enum class Want { None, Radius, Every, Lines, DeadSpacing, DeadCap } want = Want::None;
     auto take = [&](const std::string& w) {
         if (want != Want::None) {
             const Want was = want;
@@ -94,6 +117,12 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
             if (was == Want::Radius) {
                 if (v >= kMinRadiusM && v <= kMaxRadiusM) s.radiusM = static_cast<float>(v);
                 else ++notUnderstood;
+            } else if (was == Want::DeadSpacing) {
+                if (v >= kMinDeadSpacingM && v <= kMaxDeadSpacingM) s.deadSpacingM = static_cast<float>(v);
+                else ++notUnderstood;
+            } else if (was == Want::DeadCap) {
+                if (v >= kMinDeadCap && v <= kMaxDeadCap && v == std::floor(v)) s.deadCap = static_cast<int>(v);
+                else ++notUnderstood;
             } else if (was == Want::Every) {
                 if (v == 0 || (v >= kMinEveryS && v <= kMaxEveryS)) s.everyS = static_cast<int>(v);
                 else ++notUnderstood;
@@ -105,6 +134,9 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
         }
         if (w == "off") s.on = false;
         else if (w == "probe") s.probe = true;
+        else if (w == "nodead") s.dead = false;
+        else if (w == "dead_spacing") want = Want::DeadSpacing;
+        else if (w == "dead_cap") want = Want::DeadCap;
         else if (w == "radius") want = Want::Radius;
         else if (w == "every") want = Want::Every;
         else if (w == "lines") want = Want::Lines;
@@ -136,6 +168,72 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
 // 2 JapaneseDead, 6 MongolDead, 10 BanditDead, 14 RoninDead.
 inline constexpr uint32_t kDeadEncounters = (1u << 2) | (1u << 6) | (1u << 10) | (1u << 14);
 inline bool DeadPool(uint32_t encounterMask) { return (encounterMask & kDeadEncounters) != 0; }
+// A pool step A opens up: it has encounters, and all are the dead.
+inline bool AllDead(uint32_t encounterMask) {
+    return encounterMask != 0 && (encounterMask & ~kDeadEncounters) == 0;
+}
+
+// --- Step A: the dead pools opened up -----------------------------------------------------------
+
+// The JapaneseDead pool's name (pool 0 in all 28 systemic dumps of 2026-12-08/09). Its
+// constructor runs before the pool's encounter kinds are written (+0x9F2107 zeroes them), so the
+// constructor hook knows it by its name (rdx there, kept at pool+0x8).
+inline constexpr uint64_t kJapaneseDeadPoolName = 0x357716F7A827ED1Dull;
+
+// The constructor hook (MoreEnemies.cpp OnPoolMade): how many encounters of the pool may live at
+// once, the slots it makes. -1: not ours (another pool, step A off, or the game's "no limit" or
+// nonsense), the rest of the hook decides. Never fewer than the game's own.
+inline int32_t ConstructorCount(uint64_t poolName, int32_t game, int deadCap) {
+    if (poolName != kJapaneseDeadPoolName || deadCap <= 0 || game <= 0 || game == INT32_MAX) return -1;
+    const int32_t cap = deadCap > kMaxDeadCap ? kMaxDeadCap : deadCap;
+    return game > cap ? game : cap;
+}
+
+// What step A writes to a pool now (the game's thread, every 2 s).
+struct DeadPlan {
+    bool spacing = false;    // write spacingCm to pool+0x2C
+    float spacingCm = 0.0f;
+    bool cap = false;        // write cap to pool+0x28
+    int32_t capValue = 0;
+};
+
+// `mask` the pool's encounter kinds, `spacingCm` and `cap` its values now, `slots` how many its
+// constructor made (pool+0x105C). Only a pool of the dead; the spacing is set to what is asked
+// (the word may raise it back, up to the game's 150 m); the cap to what is asked but never past
+// its slots. Nonsense reads change nothing.
+inline DeadPlan PlanDeadPool(uint32_t mask, float spacingCm, int32_t cap, int32_t slots, float wantSpacingM,
+                             int wantCap) {
+    DeadPlan p;
+    if (!AllDead(mask)) return p;
+    const float want = wantSpacingM * 100.0f;
+    if (std::isfinite(spacingCm) && spacingCm > 0.0f && spacingCm < 100000.0f && want > 0.0f &&
+        std::fabs(spacingCm - want) > 0.5f) {
+        p.spacing = true;
+        p.spacingCm = want;
+    }
+    if (cap >= 0 && cap <= 1000 && slots > 0 && slots <= 4096 && wantCap > 0) {
+        const int32_t target = wantCap < slots ? wantCap : slots;
+        if (target != cap) {
+            p.cap = true;
+            p.capValue = target;
+        }
+    }
+    return p;
+}
+
+// The 10 s line: "dead pool 0: live 3 of 16, spacing 30 m: 128 m, 135 m, 141 m".
+inline std::string DeadStatusLine(int index, int live, int32_t cap, float spacingCm, const std::vector<float>& distM) {
+    char b[160];
+    std::snprintf(b, sizeof(b), "dead pool %d: live %d of %d, spacing %.0f m", index, live, cap, spacingCm / 100.0f);
+    std::string out = b;
+    std::vector<float> d = distM;
+    std::sort(d.begin(), d.end());
+    for (size_t i = 0; i < d.size(); ++i) {
+        std::snprintf(b, sizeof(b), "%s%.0f m", i ? ", " : ": ", d[i]);
+        out += b;
+    }
+    return out;
+}
 
 // --- The catalogue: the game's names of the dead, by the game's string hash ---------------------
 //

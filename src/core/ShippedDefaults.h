@@ -100,6 +100,9 @@ inline const std::vector<Default>& All() {
         // Everything overrun (Overrun.h, 2026-12-09, the owner: "make every single location enemy
         // territory; take all the friendly NPCs out"): each part a word; camps write only the mod's save.
         {L"overrun.txt", "camps towns no_friendlies\n"},
+        // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
+        // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
+        {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
         // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
         {L"gear.txt", "on\n"},
         // The game's saves in <game>\TsushimaVR Save\, the original ones carried over the first

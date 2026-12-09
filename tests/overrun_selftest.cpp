@@ -154,6 +154,19 @@ void TestPools() {
     Check("pools: a bad cap", JudgePool(japanese, -1, false) == PoolWhy::BadCap &&
                                   JudgePool(japanese, 5000, false) == PoolWhy::BadCap);
     Check("pools: none", JudgePool(0, 2, false) == PoolWhy::NoEncounters);
+    // The dead are never capped (battlefield.txt opens their pool up): JapaneseDead alone, any
+    // *Dead kind, with `ronin` too, and the dead don't make a friendly pool mixed.
+    const uint32_t jdead = 1u << 2, mdead = 1u << 6, bdead = 1u << 10, rdead = 1u << 14;
+    Check("pools: JapaneseDead left", JudgePool(jdead, 8, false) == PoolWhy::Dead);
+    Check("pools: every dead kind left", JudgePool(jdead | mdead | bdead | rdead, 2, false) == PoolWhy::Dead &&
+                                             JudgePool(rdead, 2, true) == PoolWhy::Dead);
+    Check("pools: no dead kind is friendly", (FriendlyMask(false) & (jdead | mdead | bdead | rdead)) == 0 &&
+                                                 (FriendlyMask(true) & (jdead | mdead | bdead | rdead)) == 0);
+    Check("pools: villagers and their dead still capped", JudgePool(japanese | jdead, 3, false) == PoolWhy::Friendly);
+    Check("pools: Mongols and their dead left", JudgePool(mongol | mdead, 3, false) == PoolWhy::Hostile);
+    Check("pools: ronin with the word, not their dead",
+          JudgePool(ronin, 2, true) == PoolWhy::Friendly && JudgePool(ronin | rdead, 2, true) == PoolWhy::Friendly);
+    Check("pools: the dead's reason has a text", std::string(PoolWhyText(PoolWhy::Dead)).find("dead") != std::string::npos);
 }
 
 void TestPeds() {

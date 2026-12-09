@@ -72,6 +72,7 @@
 #include "game/StoryProbeGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/FortressGame.h"
+#include "game/BattlefieldDeadGame.h"
 #include "game/OverrunGame.h"
 #include "game/GearGame.h"
 #include "game/CombatFxProbeGame.h"
@@ -19530,6 +19531,8 @@ void OnSetPose(SafetyHookContext& ctx) {
     // overrun.txt (Overrun.h): camps occupied, towns garrisoned, friendlies out, on the game's thread.
     overrun::NoteImage(kind == CameraKind::Player,
                        kind == CameraKind::Scripted && site == kMenuReturn);
+    // battlefield.txt step A (BattlefieldDead.h): the dead pools' spacing and cap, on the game's thread.
+    battlefield::NoteImage(kind == CameraKind::Player, kind == CameraKind::Scripted && site == kMenuReturn);
     // legends_world.txt's red (dev): in play or not, and the nearest occupied camp, once a second.
     legendsworld::NoteImage(kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);

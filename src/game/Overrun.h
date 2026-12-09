@@ -26,9 +26,11 @@
 //                  function is read by the story's scripts and fast travel): "garrison only".
 //   no_friendlies  both of the next two:
 //   pools          the game's systemic pools whose encounters are all friendly (Japanese,
-//                  JapaneseTertiary, JapaneseDead, HutBuilder; RoninX with `ronin`) get cap 0, so
+//                  JapaneseTertiary, HutBuilder; RoninX with `ronin`) get cap 0, so
 //                  they start no new encounter. Nothing alive is touched; a mixed pool (friendly
-//                  and Mongol) is left. The caps are put back when the word goes.
+//                  and Mongol) is left. The caps are put back when the word goes. The dead
+//                  (JapaneseDead, MongolDead, BanditDead, RoninDead) are never friendly or other:
+//                  a pool of the dead is left (battlefield.txt opens it up, BattlefieldDead.h).
 //   peds           a roster's start is refused a member whose kind was seen to make a villager
 //                  (PedMale or PedFemale: the archetype's civilian flag 0x20000), at the roster's
 //                  own MaySpawn answer: the game's own "the spawn manager said no" path, so no
@@ -385,13 +387,18 @@ inline std::string StateText(const State& s) {
 // 2 JapaneseDead, 3..6 Mongol, 7..10 Bandit, 11..14 Ronin, 15 Predator, 16 Prey, 17 GuideAnimal,
 // 18 Hallucination, 19 HutBuilder.
 
+// The dead encounters (2 JapaneseDead, 6 MongolDead, 10 BanditDead, 14 RoninDead): corpses, not
+// people. Skipped by the friendly list (2026-12-09, battlefield dead: the overrun world wants
+// more of them, not none), and not counted as "other" either.
+inline constexpr uint32_t kDeadKinds = (1u << 2) | (1u << 6) | (1u << 10) | (1u << 14);
+
 inline uint32_t FriendlyMask(bool ronin) {
-    uint32_t m = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 19);
-    if (ronin) m |= (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14);
-    return m;
+    uint32_t m = (1u << 0) | (1u << 1) | (1u << 19);
+    if (ronin) m |= (1u << 11) | (1u << 12) | (1u << 13);
+    return m & ~kDeadKinds;
 }
 
-enum class PoolWhy { Friendly, Hostile, Mixed, NoEncounters, Capped, BadCap, Count };
+enum class PoolWhy { Friendly, Hostile, Mixed, NoEncounters, Capped, BadCap, Dead, Count };
 
 inline const char* PoolWhyText(PoolWhy w) {
     switch (w) {
@@ -401,6 +408,7 @@ inline const char* PoolWhyText(PoolWhy w) {
         case PoolWhy::NoEncounters: return "no encounter kinds: left";
         case PoolWhy::Capped: return "friendly, cap 0 already";
         case PoolWhy::BadCap: return "its cap did not read as one: left";
+        case PoolWhy::Dead: return "the dead (battlefield.txt's): left";
         default: return "?";
     }
 }
@@ -408,6 +416,8 @@ inline const char* PoolWhyText(PoolWhy w) {
 inline PoolWhy JudgePool(uint32_t encounterMask, int32_t cap, bool ronin) {
     if (cap < 0 || cap > 1000) return PoolWhy::BadCap;
     if (!encounterMask) return PoolWhy::NoEncounters;
+    encounterMask &= ~kDeadKinds;  // the dead are neither friendly nor other
+    if (!encounterMask) return PoolWhy::Dead;
     const uint32_t friendly = FriendlyMask(ronin);
     if (!(encounterMask & friendly)) return PoolWhy::Hostile;
     if (encounterMask & ~friendly) return PoolWhy::Mixed;

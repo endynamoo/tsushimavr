@@ -98,8 +98,8 @@ So **a corpse prop never has to be streamed in**: what is needed is a way to pla
 ### 1.3 What is in the way already
 
 - **`overrun.txt` `pools` caps `JapaneseDead` to 0** (`Overrun.h` `FriendlyMask` has bit 2): the
-  overrun world currently has *fewer* dead than the game. The first prototype must take bit 2 out
-  of that mask while battlefield is on.
+  overrun world currently has *fewer* dead than the game. Done (step A): the dead kinds are out
+  of that mask for good.
 - `more_enemies.txt` multiplies every pool's cap at its constructor (x12, at most 32), the dead
   pool's too, but its spacing still keeps it at two.
 
@@ -128,17 +128,24 @@ Removal: past a far radius (200 m), and at a load.
 
 **A first (lowest risk), then B for the beach look.**
 
-### Step 1 (A): the game's own dead, opened up (`battlefield.txt`, planned words)
+### Step 1 (A): the game's own dead, opened up (BUILT, `battlefield.txt`, shipped on)
 
-- `dead_spacing <m>` (default 30; 10..150): pool(s) whose encounters are all dead get this
-  spacing instead of 150 m. Written once per world, put back when the word goes (as overrun puts
-  caps back).
-- `dead_cap <n>` (default 16; 1..32): the dead pool's cap, raised in the pool's constructor (the
-  more_enemies hook at `+0x9F2086`, only for a pool whose masks are dead; the masks are in r15 at
-  `+0x9F2104`'s `mov [rdi+0x34], r15` [static, to check]).
-- overrun: `pools` leaves `JapaneseDead` alone while battlefield is on.
-- Expected: 8..16 roadside dead within 150 m instead of 2. Measured by the probe (the dead pool's
-  `live` and the slots' distances).
+- `dead_spacing <m>` (default 30; 10..150): each pool whose encounters are all dead gets this
+  spacing (pool+0x2C, cm) instead of 150 m. Written on the game's thread every 2 s (a new world's
+  pools too), put back when the file or the word goes (`nodead`, `off`).
+- `dead_cap <n>` (default 16; 1..32): the dead pool's cap (pool+0x28), never past the slots its
+  constructor made (pool+0x105C). The constructor runs before the pool's kinds are written
+  (`+0x9F2107 mov [rdi+0x34], r15` with r15 = 0 zeroes the site and encounter masks: the doc's
+  first guess was wrong) [static], so the constructor hook (`+0x9F2086`, MoreEnemies.cpp) knows
+  the JapaneseDead pool by its name (rdx there, kept at pool+0x8: `0x357716F7A827ED1D` in all 28
+  dumps) and gives it `dead_cap` slots, with more_enemies.txt on or off (its x12 is for the
+  fighting pools). The game's own count is 2 (the log's "8 groups may live at once, not 2 (kind
+  0)" under more_enemies "16 8 4"): the dumps' "cap 8" was more_enemies'.
+- overrun: `pools` never caps a dead encounter (`Overrun.h` `kDeadKinds`: JapaneseDead,
+  MongolDead, BanditDead, RoninDead are neither friendly nor other; a pool of them is "the dead:
+  left").
+- Log, every 10 s in play: `battlefield: dead pool 0: live 3 of 16, spacing 30 m: 128 m, 135 m,
+  141 m`. Expected: 8..16 roadside dead within 150 m instead of 2 [to test].
 
 ### Step 2 (B): the beach, everywhere
 
@@ -175,7 +182,8 @@ thread). Each pass appends to `battlefield_probe_N.log` (game folder):
 Passes: once the world stands (5 s after Jin is there), every `every` seconds, and **Ctrl+F9**.
 
 Words: `probe`, `off`, `radius <m>` (40; 5..300), `every <s>` (15; 0 = only the first and
-Ctrl+F9; 2..600), `lines <n>` (150; 10..2000).
+Ctrl+F9; 2..600), `lines <n>` (150; 10..2000); step A's `nodead`, `dead_spacing <m>`,
+`dead_cap <n>` (section 3). The mod ships `dead_spacing 30` / `dead_cap 16` (no probe).
 
 ### What the owner runs
 
@@ -218,3 +226,43 @@ What the answers decide:
 - **Open**: the prefab lookup by hash outside an object's own table (for B without a live
   example); whether `+0x5A3760` entities need a world/streaming owner to be freed; whether a
   Mongol corpse prop triggers `InvestigateCorpse`.
+
+---
+
+## 6. Step B's groundwork (research notes, nothing built) [static, 2026-12-09]
+
+**What `+0x5A3760(prefab, 0x102, 0)` is.** It does not take a name hash: `rcx` is an object with
+a vtable, and the first thing it does is `call [vtable+0x1C0](prefab, r8)` (instance it). The
+result goes through `+0x9D4D00` (the instance's first entity: `[[x+0x50]]`, its class's range from
+`[[e+0x38]+0x18]+0x10`), and the entity's class (`vtable+0x20`) is checked against the range row
+of the wanted kind (`0x102`, rows of 0xA0 bytes at `.data +0x17CC3C0` [the rip target]). A wrong
+class: `+0x9D5FD0(instance)` and 0. So the bomb hands it a *proxy site* object it already holds
+(`+0x6C0` etc., set by its script), not a resource name. For B, the "prefab" must be such an
+object: the corpse prop's prefab resource itself (if its vtable `+0x1C0` instances) or a proxy
+site that names it.
+
+**Looking a resource up by hash.** `+0x9D4D70(table, hash)` is a binary search over a sorted
+table (`[table+0x30]` rows of 16 bytes `{hash, holder}`, `[table+0x38]` count; the resource is
+`[holder]`); `+0x58DA70` wraps it for psys (kind `+0x10` == 0x3C8). Any resource table works the
+same way; what is missing is a table that holds the corpse prefabs. Candidates, in order:
+1. The table of the package that names them (`core_common.sprig`, always loaded: 70 corpse
+   prefabs by their own name). Its loaded form would be one big sorted table; the global psys scan
+   (`PsysIndex.h`) already walks memory for "a word equal to a wanted hash, the next a holder
+   whose first word is a resource": the same scan with the 70 prefab hashes and no kind filter
+   finds the rows, then the table around them (rows are 16 bytes, sorted: walk back to the start).
+2. A live corpse prop (the probe's `IS corpse_...` lines at the beach or near a JapaneseDead
+   slot): its `[object+0x28]` is its prefab data; its vtable `+0x1C0` is the instance call to try.
+3. The JapaneseDead proxies (`0xA2438357551AF3AA`, `...1BBE7E`): what a pool spawns is a proxy
+   site, the exact kind of object `+0x5A3760` takes. The probe's dead-slot lines give the
+   instance; its data's hash says whether a corpse proxy can be re-instanced by us (the lowest-
+   risk B: the game's own corpse proxy, placed where we want).
+
+**Who frees objects.** `+0x9D5FD0` is the release `+0x5A3760` uses on a wrong class (it bumps a
+count at `[rcx]` first, then takes the world's lock `+0x9D4530`, an allocator `+0x4BE630` /
+`+0x4BEBD0`, and per-thread state at `gs:[0x58]` (+0x160): a queued release, not an immediate
+free [guess]). The bomb's smoke is never released by the bomb: the effect entity ends itself.
+A corpse prop has no end of its own, so B must keep what it made and call the release (or the
+game's unspawn) when far; doing that off the game's thread or after a load is the risk to test
+first (bout 241: the AI keeps weak pointers; props are not AI targets, but `CCorpseMarker` may
+be). Next step for B: a read-only probe line for a live corpse prop's vtable `+0x1C0` target and
+its proxy site, then one prop made at Ctrl+F9 and released at Ctrl+F9 again, in a test build.
