@@ -1,6 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <vector>
+
+#include "game/StoryProbe.h"
 
 // The story stamp's read-only probe (story.txt with `probe`; off with no file; the pure part is
 // StoryProbe.h, docs/STORY-STAMP.md). Every task's state once a second in every world, its
@@ -17,5 +21,22 @@ void ReadSwitch(const std::wstring& dir);
 
 // Every image of the main view: the pass, once a second, on the game's thread.
 void NoteImage();
+
+// The probe's reads of the task graph, for the story stamp (StoryStampGame.cpp). The game's
+// thread only. Each finds the game's code first (logged once); false / 0 when it is missing,
+// the graph is not up, or a pointer does not look right.
+bool GraphFound();
+// Every word's task: its id, slot and both states (TaskState), indexed by word.
+bool ReadGraph(std::vector<TaskState>* out);
+// A slot's mission id (up the nodes to the first of type 0); 0 for none.
+uint64_t MissionOfSlot(int16_t slot);
+// The title world is loaded (the graph is then the last save's).
+bool InTitleWorld();
+// Jin's place now (world cm); false with no Jin.
+bool JinPlace(float out[3]);
+// The runtime task at `word`, checked: its id is `id` and its own word (+8) is `word`.
+uintptr_t RuntimeTask(uint32_t word, uint64_t id);
+// The node at `slot`, checked: a mission node (type 0) with id `id`.
+uintptr_t MissionNode(int16_t slot, uint64_t id);
 
 }  // namespace tsv::storyprobe

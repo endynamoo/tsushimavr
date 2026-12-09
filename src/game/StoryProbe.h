@@ -13,8 +13,8 @@
 // story put him somewhere (the wake-up on the shore). Ctrl+F8 writes a whole snapshot. Nothing is
 // ever written to the game.
 //
-// The words (one or more a line, # starts a comment): probe, voices, off. Other words are counted
-// as not understood (the stamp's own words come later).
+// The words (one or more a line, # starts a comment): probe, voices, off, and the stamp's own
+// (StoryStamp.h): stamp, gifts, nogifts, dry. Other words are counted as not understood.
 //
 // `voices` (docs/OWN-STORY.md 3, read only): every spoken line the game loads (its voice file's
 // name, "<line>~<speaker>+<take>", as lang_<language>_audio names the files) is written once to
@@ -35,6 +35,12 @@ namespace tsv::storyprobe {
 struct Settings {
     bool probe = false;
     bool voices = false;
+    // The story stamp (StoryStamp.h, StoryStampGame.cpp): a new game in the mod's fresh save
+    // stamped to the shore after the bridge. `gifts` (on unless `nogifts`) adds the give list;
+    // `dry` logs the plan and changes nothing.
+    bool stamp = false;
+    bool gifts = true;
+    bool dry = false;
 };
 
 namespace detail {
@@ -47,8 +53,9 @@ inline std::string Lower(std::string s) {
 }
 }  // namespace detail
 
-// No file: off. `probe` turns the task probe on, `voices` the voice-line log; `off` turns both
-// off again (the last word wins). `bad` counts the words not understood.
+// No file: off. `probe` turns the task probe on, `voices` the voice-line log, `stamp` the story
+// stamp (`dry`: plan only; `nogifts`/`gifts`: the give list); `off` turns all of them off again
+// (the last word wins). `bad` counts the words not understood.
 inline Settings Parse(const std::string& text, bool present, int* bad) {
     Settings s;
     int notUnderstood = 0;
@@ -68,7 +75,11 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
         const std::string w = detail::Lower(text.substr(at, end - at));
         if (w == "probe") s.probe = true;
         else if (w == "voices") s.voices = true;
-        else if (w == "off") s.probe = s.voices = false;
+        else if (w == "stamp") s.stamp = true;
+        else if (w == "gifts") s.gifts = true;
+        else if (w == "nogifts") s.gifts = false;
+        else if (w == "dry") s.dry = true;
+        else if (w == "off") s.probe = s.voices = s.stamp = s.dry = false;
         else ++notUnderstood;
         at = end;
     }

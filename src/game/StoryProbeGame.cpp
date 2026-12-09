@@ -394,6 +394,52 @@ void NoteImage() {
 
 void Start(bool safeMode) { g_safe.store(safeMode, std::memory_order_relaxed); }
 
+bool GraphFound() { return FindCode(); }
+
+bool ReadGraph(std::vector<TaskState>* out) { return out && FindCode() && ReadAll(out); }
+
+uint64_t MissionOfSlot(int16_t slot) { return FindCode() ? MissionOf(slot) : 0; }
+
+bool InTitleWorld() {
+    return FindCode() && Get<uint64_t>(g_base + g_found[kGameObject].data + sd::kWorldHash) ==
+                             sd::kTitleWorldHash;
+}
+
+bool JinPlace(float out[3]) {
+    if (!FindCode()) return false;
+    const Where w = Now(GetTickCount64());
+    if (!w.haveJin) return false;
+    std::memcpy(out, w.jin, sizeof(w.jin));
+    return true;
+}
+
+uintptr_t RuntimeTask(uint32_t word, uint64_t id) {
+    if (!FindCode()) return 0;
+    const uintptr_t graph = g_graph;
+    const uint16_t words = Get<uint16_t>(graph + sd::kGraphWordCount);
+    const uintptr_t tasks = Get<uintptr_t>(graph + sd::kGraphTasks);
+    if (word >= words || !HeapLike(tasks)) return 0;
+    const uintptr_t task = Get<uintptr_t>(tasks + word * 8ull);
+    if (!HeapLike(task) || Get<uint64_t>(task + sd::kTaskId) != id ||
+        Get<uint16_t>(task + sd::kTaskWord, 0xFFFF) != word) {
+        return 0;
+    }
+    return task;
+}
+
+uintptr_t MissionNode(int16_t slot, uint64_t id) {
+    if (!FindCode()) return 0;
+    const uintptr_t graph = g_graph;
+    const uint16_t slots = Get<uint16_t>(graph + sd::kGraphSlotCount);
+    const uintptr_t nodes = Get<uintptr_t>(graph + sd::kGraphNodes);
+    if (slot < 0 || slot >= slots || !HeapLike(nodes)) return 0;
+    const uintptr_t node = Get<uintptr_t>(nodes + static_cast<uintptr_t>(slot) * 8);
+    if (!HeapLike(node) || Get<uint8_t>(node + sd::kNodeType, 1) != 0 || Get<uint64_t>(node) != id) {
+        return 0;
+    }
+    return node;
+}
+
 void ReadSwitch(const std::wstring& dir) {
     const bool safeMode = g_safe.load(std::memory_order_relaxed);
     bool present = false;

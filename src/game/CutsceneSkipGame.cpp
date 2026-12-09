@@ -322,6 +322,7 @@ void Mute(bool mute) {
 
 Hold g_hold;
 Run g_run;
+std::atomic<bool> g_forceSkip{false};  // the story stamp's (ForceSkip)
 LARGE_INTEGER g_lastInput{};
 std::atomic<bool> g_keepTutorialFreeze{false};  // keep_tutorial_freeze.txt
 bool g_mutedBySkip = false;
@@ -437,7 +438,11 @@ bool OnInput(bool a, bool* tapA, bool cancel) {
     }
 
     const bool viaMenu = hold.fire && TrySkipCandidate(now);
-    const RunOutput run = g_run.Update(hold.fire && !viaMenu, seen, now, settings, cancel);
+    // The story stamp's: every cutscene while it runs, without A.
+    const bool forced = g_forceSkip.load(std::memory_order_relaxed) && cutscene && !cancel &&
+                        !g_run.active() && !hold.fire;
+    if (forced && settings.on) Log("skip: the story stamp runs: fast-forwarding this cutscene");
+    const RunOutput run = g_run.Update((hold.fire && !viaMenu) || forced, seen, now, settings, cancel);
     if (run.resumed) {
         Log("skip: the next scene began within %.1f s: skipping it too", settings.chainSeconds);
     }
@@ -489,6 +494,8 @@ bool OnInput(bool a, bool* tapA, bool cancel) {
 }
 
 bool Skipping() { return g_skipping.load(std::memory_order_relaxed); }
+
+void ForceSkip(bool on) { g_forceSkip.store(on, std::memory_order_relaxed); }
 
 bool Ring(float* fill, float* alpha, bool* skipping) {
     *fill = g_ringFill.load(std::memory_order_relaxed);

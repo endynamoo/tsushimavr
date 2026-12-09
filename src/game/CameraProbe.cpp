@@ -70,6 +70,7 @@
 #include "game/SeamlessBootGame.h"
 #include "game/OccupationGame.h"
 #include "game/StoryProbeGame.h"
+#include "game/StoryStampGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/FortressGame.h"
 #include "game/BattlefieldDeadGame.h"
@@ -19546,6 +19547,8 @@ void OnSetPose(SafetyHookContext& ctx) {
                             kind == CameraKind::Scripted && site == kMenuReturn);
     // story.txt probe (dev, docs/STORY-STAMP.md): every task's state once a second, read only.
     storyprobe::NoteImage();
+    // story.txt stamp (docs/STORY-STAMP.md "Built"): a fresh new game stamped to the shore.
+    storystamp::NoteImage();
     // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
     gamesound::Tick();
     // combat_fx_probe.txt (dev, read only): the picture around a fight's start (CombatFxProbe.h).
@@ -24686,6 +24689,8 @@ void ControlThread() {
         jinbuffs::ReadSwitch(g_dir);
         // story.txt: the story stamp's read-only task probe (dev, docs/STORY-STAMP.md)
         storyprobe::ReadSwitch(g_dir);
+        // story.txt stamp: the gate, the save folder's backup, the stamp's log lines
+        storystamp::ReadSwitch(g_dir);
         // combat_fx_probe.txt: the picture around a fight's start (dev, read only, CombatFxProbe.h)
         combatfxprobe::ReadSwitch(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's

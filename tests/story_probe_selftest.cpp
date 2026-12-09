@@ -36,7 +36,7 @@ void TestFile() {
     Check("file: off after probe", !Parse("probe off", true, &bad).probe && bad == 0);
     Check("file: a comment", !Parse("# probe\n", true, &bad).probe && bad == 0);
     Check("file: probe# comment", Parse("probe# the task log", true, &bad).probe && bad == 0);
-    Parse("probe stamp 12", true, &bad);
+    Parse("probe stomp 12", true, &bad);
     Check("file: other words are not understood", bad == 2);
     Check("file: voices alone", Parse("voices", true, &bad).voices && !Parse("voices", true, &bad).probe &&
                                     bad == 0);
