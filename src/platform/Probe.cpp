@@ -4,6 +4,7 @@
 // It never forces a resource state, never re-records a command list, and never
 // touches game memory. Everything it learns is written next to the DLL.
 
+#include <thread>
 #include "platform/Probe.h"
 #include "core/SwitchFiles.h"
 
@@ -2107,6 +2108,21 @@ bool Start() {
         Log("probe: %ls is there: the mod stays off, and the game is played flat",
             modswitch::kFlatFile);
         crash::Mark(progress::Stage::Flat);
+        // story.txt probe (docs/STORY-STAMP.md): the owner's flat run. Read only: the task
+        // graph once a second on a thread of its own, written out as in VR. Nothing else of
+        // the mod runs.
+        if (switches::SwitchOn(g_dir, L"story.txt") && !crash::SafeMode()) {
+            storyprobe::Start(false);
+            const std::wstring dir = g_dir;
+            std::thread([dir] {
+                Log("probe: flat: the story probe runs on its own thread");
+                for (;;) {
+                    storyprobe::ReadSwitch(dir);
+                    storyprobe::NoteImage();
+                    Sleep(250);
+                }
+            }).detach();
+        }
         return true;
     }
 
