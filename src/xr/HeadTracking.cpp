@@ -3908,6 +3908,10 @@ void ReadHandSigns() {
         config.probe ? ", PROBE: angles logged in the stance" : "",
         config.axes ? ", AXES: each hand's x, y and z angles (some spell names y or z)" : "",
         config.builtIn ? "the built-in" : "the file's", spells.c_str());
+    if (config.menuTap > 0.0f) {
+        Log("hand signs: menutap %.1f: the clap let go within it with no sign opens the VR menu",
+            config.menuTap);
+    }
     if (config.badLines > 0) {
         Log("hand signs: %d line(s) of hand_signs.txt not understood, the first: \"%s\"",
             config.badLines, config.firstBad.c_str());
@@ -4039,6 +4043,21 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     if (out.cancelled != handsigns::Cancel::None) {
         Log("hand signs: the stance ends: %s%s%s", handsigns::CancelName(out.cancelled),
             out.cancelled == handsigns::Cancel::Busy ? ", " : "", out.busyWhy);
+    }
+    if (out.noSign) {
+        // How far from a sign the hands were (docs/JUTSU.md): a sign needs a turn within the
+        // tolerance of a step.
+        Log("hand signs: no sign was made in %.1f s; the biggest turns: left x %.0f y %.0f z %.0f, "
+            "right x %.0f y %.0f z %.0f deg%s (a sign: a hand turned %.0f deg, +-%.0f, and held "
+            "%.2f s)",
+            out.stanceS, out.peak[0][0], out.peak[0][1], out.peak[0][2], out.peak[1][0],
+            out.peak[1][1], out.peak[1][2], config.axes ? "" : " (y: off the x axis)", config.step,
+            config.tolerance, config.hold);
+    }
+    if (out.menuTap) {
+        g_guideAsk = true;  // UpdateVrMenu opens it next frame
+        Log("hand signs: the clap let go after %.1f s with no sign (menutap %.1f): the VR menu "
+            "opens", out.stanceS, config.menuTap);
     }
 
     // P1: both hands' angles 10 times a second in the stance, the raw turns once a second.
