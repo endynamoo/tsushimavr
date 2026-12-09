@@ -347,6 +347,8 @@ public:
 
     int count() const { return count_; }
     uintptr_t at(int i) const { return i >= 0 && i < count_ ? at_[i] : 0; }
+    // When it was added (its start), as given to Add.
+    uint64_t seen(int i) const { return i >= 0 && i < count_ ? seen_[i] : 0; }
 
 private:
     uintptr_t at_[kSize] = {};

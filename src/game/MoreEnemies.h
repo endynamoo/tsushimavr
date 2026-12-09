@@ -33,20 +33,38 @@ inline constexpr uintptr_t kClock = 0x149EDF4;
 // that many, so it is raised there, before they are made, and never later.
 inline constexpr uintptr_t kPoolMadeAt = 0x9F2086;
 
-// "<how often> <how many> <groups>", all optional.
+// "<how often> <how many> <groups>", all optional, then words (each optional, any order):
+// `size <x>` (the members of each systemic group and ambush, multiplied), `garrison <x>`
+// (camps, occupied places, roadblocks, story rosters), `cap <n>` (the most members the mod
+// added that live at once), `fps <n>` (no new member while the game makes fewer frames a
+// second). The owner's "triple everything" (2026-12-08): "48 24 12 size 3 garrison 3".
 inline constexpr float kDefaultOften = 8.0f;   // cooldowns are an eighth as long
 inline constexpr float kDefaultMany = 4.0f;    // four times the pawns before spawning stops
 inline constexpr float kDefaultGroups = 2.0f;  // each pool keeps twice the groups alive
-inline constexpr float kMostOften = 20.0f;
-inline constexpr float kMostMany = 10.0f;
-inline constexpr float kMostGroups = 4.0f;
-inline constexpr int32_t kMostLive = 32;      // groups of one pool, after raising
+// Raised 2026-12-08 ("triple the zones"): the tested 16 8 4 may go to 48 24 12. Cooldowns
+// stop at half a second anyway (kLeastWait: 4..5 s pools are there from 8 on); the pool's
+// count only sizes the slots its constructor makes (0x50 bytes each), so 96 is 7.5 KB a pool.
+inline constexpr float kMostOften = 50.0f;
+inline constexpr float kMostMany = 30.0f;
+inline constexpr float kMostGroups = 12.0f;
+inline constexpr int32_t kMostLive = 96;      // groups of one pool, after raising
 inline constexpr int64_t kLeastWait = 720;    // half a second: no cooldown is made shorter
+
+// The members of a group (GroupWanted and below): 1 is the game's own.
+inline constexpr float kMostSize = 4.0f;
+inline constexpr int kDefaultGroupCap = 48;   // ours alive (and waiting to appear) at once
+inline constexpr int kMostGroupCap = 120;
+inline constexpr float kDefaultGroupFps = 60.0f;
+inline constexpr float kMostGroupFps = 144.0f;
 
 struct Settings {
     float often = kDefaultOften;
     float many = kDefaultMany;
     float groups = kDefaultGroups;
+    float size = 1.0f;       // systemic groups and ambushes
+    float garrison = 1.0f;   // camps, occupied places, roadblocks, story rosters
+    int cap = kDefaultGroupCap;
+    float fps = kDefaultGroupFps;
 };
 
 // 1 is the game's own; less than 1 is 1, more than the most is the most.
@@ -57,6 +75,18 @@ inline float Valid(float value, float fallback, float most) {
     return value < 1.0f ? 1.0f : (value > most ? most : value);
 }
 
+inline bool WordIs(const char* at, const char* end, const char* word) {
+    size_t n = 0;
+    while (word[n]) ++n;
+    if (static_cast<size_t>(end - at) != n) return false;
+    for (size_t i = 0; i < n; ++i) {
+        char c = at[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c != word[i]) return false;
+    }
+    return true;
+}
+
 inline Settings Parse(const char* text) {
     Settings s;
     if (!text) {
@@ -65,14 +95,61 @@ inline Settings Parse(const char* text) {
     const char* at = text;
     float read[3] = {};
     int n = 0;
-    while (n < 3 && *at) {
+    auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    while (*at) {
+        if (*at == '#') {  // a note, to the line's end
+            while (*at && *at != '\n') ++at;
+            continue;
+        }
+        if (letter(*at)) {
+            const char* word = at;
+            while (letter(*at)) ++at;
+            const char* wordEnd = at;
+            const bool size = WordIs(word, wordEnd, "size");
+            const bool garrison = WordIs(word, wordEnd, "garrison");
+            const bool cap = WordIs(word, wordEnd, "cap");
+            const bool fps = WordIs(word, wordEnd, "fps");
+            if (!size && !garrison && !cap && !fps) {
+                // "inf" and "nan" are numbers (as before); other words are passed over.
+                char* end = nullptr;
+                const float value = std::strtof(word, &end);
+                if (end > word && n < 3) {
+                    read[n++] = value;
+                    at = end;
+                }
+                continue;
+            }
+            while (*at == ' ' || *at == '\t' || *at == '=' || *at == ':') ++at;
+            char* end = nullptr;
+            const float value = std::strtof(at, &end);
+            if (end == at) {
+                continue;  // a word with no number: nothing
+            }
+            at = end;
+            if (size) s.size = Valid(value, 1.0f, kMostSize);
+            if (garrison) s.garrison = Valid(value, 1.0f, kMostSize);
+            if (cap) {
+                s.cap = !std::isfinite(value) ? kDefaultGroupCap
+                        : value < 1.0f       ? 1
+                        : value > static_cast<float>(kMostGroupCap)
+                            ? kMostGroupCap
+                            : static_cast<int>(value);
+            }
+            if (fps) {
+                s.fps = !std::isfinite(value) ? kDefaultGroupFps
+                        : value < 0.0f       ? 0.0f
+                        : value > kMostGroupFps ? kMostGroupFps
+                                                : value;
+            }
+            continue;
+        }
         char* end = nullptr;
         const float value = std::strtof(at, &end);
         if (end == at) {
             ++at;
             continue;
         }
-        read[n++] = value;
+        if (n < 3) read[n++] = value;
         at = end;
     }
     if (n > 0) s.often = Valid(read[0], kDefaultOften, kMostOften);
@@ -213,4 +290,76 @@ uintptr_t ClonePerson(uintptr_t member);
 // game takes it away: the research's live check).
 bool ReleaseClone(uintptr_t roster, uintptr_t member);
 
+// --- Bigger groups (more_enemies.txt `size` and `garrison`, 2026-12-08) -----------------------
+//
+// The owner: "whatever number they spawn in a group, triple it". A group's members are the
+// members of its rosters (CRoster, IntroHorde.h): the roster's start makes one member for each
+// entry of its data, and that is the only place a group's count is decided [static: +0xB4A890's
+// loop over [roster+0x28]+0x50 / +0x58]. The systemic manager spawns a prefab (a pool's live
+// slot) whose rosters start then; camps and story fights start their encounters' rosters.
+// The census of bouts 2026-12-04..08 had every enemy near Jin in a tracked roster ("N allies,
+// N enemies ... (N and 0 not in a roster)": the horde's team byte reads them all as allies,
+// see docs/RE-NOTES.md "Group members"). So each group gets more members the way the horde
+// adds them: copies of its own hostile members' entries (MaySpawn, MakeMember, AddToList),
+// appearing where the game spawns that entry. A group is "systemic" if it first appears near a
+// live slot of a systemic pool (pool+0x1048, its place +0x20), or started within
+// kSystemicWindowMs of a pool's live count rising; else it is a garrison. Pure part here
+// (tested in more_attackers_selftest); the rest in MoreEnemies.cpp (GroupTick).
+namespace groups {
+
+enum class Kind : uint8_t { Systemic, Garrison };
+inline const char* KindName(Kind k) { return k == Kind::Systemic ? "systemic" : "garrison"; }
+
+inline constexpr int kMostAddedPerGroup = 36;   // ours in one roster, whatever the size
+inline constexpr int kBatch = 2;                 // the most made in one look
+inline constexpr uint64_t kGapMs = 750;          // from one batch to the next
+inline constexpr float kNearCm = 20000.0f;       // groups within 200 m of Jin (slots spawn at 120-150 m)
+inline constexpr float kSlotNearCm = 6000.0f;    // a group within 60 m of a live slot is systemic
+inline constexpr uint64_t kSystemicWindowMs = 8000;
+inline constexpr int kMostFailures = 2;          // ours that never appeared: the group gets no more
+
+// How many members to add to a group of `base` (the game's own hostile members seen at once):
+// base x (mult - 1), rounded, at most kMostAddedPerGroup. 0 for mult 1 or no members.
+inline int Wanted(int base, float mult) {
+    if (base <= 0 || !std::isfinite(mult) || !(mult > 1.0f)) {
+        return 0;
+    }
+    const float m = mult > kMostSize ? kMostSize : mult;
+    const int want = static_cast<int>(std::floor(static_cast<float>(base) * (m - 1.0f) + 0.5f));
+    return want > kMostAddedPerGroup ? kMostAddedPerGroup : (want < 0 ? 0 : want);
+}
+
+// How many to make now: what the group still wants, the room under the cap (ours alive and
+// waiting to appear), and the batch left. Never negative.
+inline int Batch(int wanted, int added, int ours, int cap, int batchLeft) {
+    int n = wanted - added;
+    if (cap - ours < n) n = cap - ours;
+    if (batchLeft < n) n = batchLeft;
+    return n > 0 ? n : 0;
+}
+
+// A batch is due: the frame rate has room (horde::FrameRate::Room, `fps` 0 is no guard) and
+// kGapMs passed since the last.
+inline bool Due(bool fpsRoom, uint64_t nowMs, uint64_t lastMs) {
+    return fpsRoom && (lastMs == 0 || nowMs >= lastMs + kGapMs);
+}
+
+// Whether a roster that started at `startMs` came with a systemic spawn: a pool's live count
+// rose within kSystemicWindowMs of it (`rises`, the times seen, 0 unused).
+inline bool NearRise(uint64_t startMs, const uint64_t* rises, int n) {
+    for (int i = 0; i < n; ++i) {
+        const uint64_t r = rises[i];
+        if (!r) continue;
+        const uint64_t d = r > startMs ? r - startMs : startMs - r;
+        if (d <= kSystemicWindowMs) return true;
+    }
+    return false;
+}
+
+// The multiplier of a group of that kind.
+inline float Mult(Kind k, float size, float garrison) {
+    return k == Kind::Systemic ? size : garrison;
+}
+
+}  // namespace groups
 }  // namespace tsv::enemies

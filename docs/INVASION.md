@@ -84,6 +84,19 @@ come back sooner and in greater numbers. Its numbers are
 | how many | Multiplies how many enemies the world may hold before spawning stops |
 | groups | Multiplies how many groups of each pool can be alive at once |
 
+After the numbers, words (any order, each optional; built 2026-12-08, not tested in the game yet):
+
+| Word | What it does |
+|---|---|
+| `size <x>` | Multiplies the members of each wandering group and ambush (1 to 4; 1, the default, is the game's own) |
+| `garrison <x>` | The same for camps, occupied places, roadblocks and story fights (1 to 4) |
+| `cap <n>` | The most added members alive at once (1 to 120, default 48) |
+| `fps <n>` | No new members while the game makes fewer frames a second (0 to 144, default 60; 0 is no guard) |
+
+The added members are copies of the group's own, made the way the game makes them, two at a
+time where the player is not looking where possible. "Triple everything" is
+**`48 24 12 size 3 garrison 3`** (the numbers go up to 50, 30 and 12).
+
 The release default is **`16 8 4`**.
 
 Both files are switched on by the launcher's Combat tab. Delete a file to get the game's
