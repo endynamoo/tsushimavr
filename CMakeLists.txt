@@ -20,6 +20,7 @@ add_library(tsushimavr SHARED
     src/game/GameSound.cpp
     src/game/CameraProbe.cpp
     src/game/CutsceneSkipGame.cpp
+    src/game/PromptStopGame.cpp
     src/game/FlatFastForwardGame.cpp
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
@@ -409,6 +410,19 @@ target_include_directories(floating_ui_selftest PRIVATE src)
 target_compile_options(floating_ui_selftest PRIVATE /permissive- /utf-8 /W3)
 target_compile_definitions(floating_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(floating_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's time stops for a prompt in play: the new-item cards confirmed with
+# A, else taken off the game's list (src/game/PromptStop.h, header only; prompt_stop.txt,
+# docs/ITEMS-AND-INVENTORY.md). Run:
+#   build\bin\prompt_stop_selftest.exe
+add_executable(prompt_stop_selftest tests/prompt_stop_selftest.cpp)
+target_include_directories(prompt_stop_selftest PRIVATE src)
+target_compile_options(prompt_stop_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(prompt_stop_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

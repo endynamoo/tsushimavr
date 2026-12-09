@@ -415,6 +415,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"xr_game_queue.txt",  // the headset draws on the game's queue, its own without it
         L"no_steady_render.txt",  // steady render off, over steady_render.txt (SteadyRender.h)
         L"keep_tutorial_freeze.txt",  // the tutorials' time stops kept (CutsceneSkipGame.cpp)
+        // A prompt's time stop in play (a new item's card): A pressed for its confirm, then taken
+        // off the game's list if it stands; on with no file: confirm, release, probe, off
+        // (PromptStop.h, docs/ITEMS-AND-INVENTORY.md).
+        L"prompt_stop.txt",
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
         L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",
