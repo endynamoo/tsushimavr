@@ -9,9 +9,13 @@
 
 #include "common/Log.h"
 #include "game/CameraProbe.h"
+#include "game/ChiHomuraGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
+#include "game/SmokeAtPoint.h"
+#include "game/SmokeAtPointGame.h"
+#include "xr/HeadTracking.h"
 
 namespace tsv::jutsu {
 namespace {
@@ -22,6 +26,24 @@ std::atomic<uintptr_t> g_base{0};
 std::mutex g_lock;  // g_config, g_book
 Config g_config;
 Book g_book;
+
+// Kemuri's smoke, asked by a cast (the XR thread) and made on the game's thread (GameStep).
+std::atomic<uint64_t> g_kemuriAsk{0};  // when, 0 none
+std::atomic<uint8_t> g_kemuriPay{0};    // Pay
+std::atomic<float> g_kemuriResolve{0.0f};
+constexpr uint64_t kKemuriFreshMs = 1000;
+constexpr uintptr_t kPlace = 0x180;  // a person's feet, the world (cm)
+
+template <typename T>
+bool ReadValue(uintptr_t address, T* out) {
+    if (address < 0x10000) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), sizeof(T));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 
 // What a cast may cost, read now (the XR thread; plain reads of Jin, as the other spells do).
 Situation Read(uint64_t now) {
@@ -38,10 +60,16 @@ Situation Read(uint64_t now) {
 
 // The effect itself. False: it could not start (its own switch off).
 bool Start(Spell spell, const Decision& d) {
-    (void)d;
     switch (spell) {
         case Spell::GhostHost:
             realhit::CastGhostHost();  // the camera update starts it (GhostHost.h, ghost_host.txt)
+            return true;
+        case Spell::ChiHomura:
+            return chihomura::CastFromSign();  // the pose job lights it, its own gate decides
+        case Spell::Kemuri:
+            g_kemuriPay.store(static_cast<uint8_t>(d.pay), std::memory_order_relaxed);
+            g_kemuriResolve.store(d.resolve, std::memory_order_relaxed);
+            g_kemuriAsk.store(GetTickCount64(), std::memory_order_relaxed);
             return true;
         case Spell::Guide:
             return true;  // the caller opens the VR menu
@@ -129,9 +157,54 @@ void Refund(Spell spell, const char* why) {
 }
 
 void GameStep(uintptr_t jin, bool dead, uint64_t now) {
-    (void)jin;
-    (void)dead;
-    (void)now;
+    const uint64_t ask = g_kemuriAsk.exchange(0, std::memory_order_relaxed);
+    if (!ask) return;
+    const Pay pay = static_cast<Pay>(g_kemuriPay.load(std::memory_order_relaxed));
+    const float resolve = g_kemuriResolve.load(std::memory_order_relaxed);
+    if (now > ask && now - ask > kKemuriFreshMs) {
+        Refund(Spell::Kemuri, "its ask went stale (the camera update did not run)");
+        return;
+    }
+    float feet[3] = {};
+    if (!jin || dead || !ReadValue(jin + kPlace, &feet)) {
+        Refund(Spell::Kemuri, !jin ? "Jin is not found" : dead ? "Jin is dead" : "Jin's place not read");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    bool fused = false;
+    if (!smokeatpoint::Ready(&fused) || !fused) {
+        Refund(Spell::Kemuri, "the game's smoke bomb code was not found (SmokeAtPoint)");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    // The game's own smoke bomb made at his feet and set off at once (Kage-Kubi's way).
+    if (!smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, feet, smokeatpoint::kLiftDefault, 0.0f,
+                             "kemuri at Jin's feet")) {
+        Refund(Spell::Kemuri, "the game made no smoke bomb");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    char paid[128] = "";
+    if (pay == Pay::SmokeBomb) {
+        int left = -1;
+        const int had = camera::SmokeBombCount();
+        const bool spent = camera::SpendSmokeBomb(&left);
+        std::snprintf(paid, sizeof(paid), "one smoke bomb: %d -> %d%s", had, left,
+                      spent ? "" : " (the spend FAILED: free)");
+    } else if (pay == Pay::Resolve) {
+        const uintptr_t base = g_base.load(std::memory_order_relaxed);
+        float before = 0.0f;
+        const bool known = base && mushin::ReadJinResolve(base, &before);
+        const bool spent = base && mushin::SpendJinResolve(base, resolve);
+        std::snprintf(paid, sizeof(paid), "no smoke bomb: %.1f Resolve%s (%.2f before)", resolve,
+                      spent ? " spent" : " NOT spent (the spend failed)", known ? before : -1.0f);
+    } else {
+        std::snprintf(paid, sizeof(paid), "%s", PayName(pay));
+    }
+    xr::CuePulse(0.45f, 350);  // a low long pulse on both hands
+    Log("%s: KEMURI: the game's smoke bomb set off at Jin's feet (%.0f, %.0f, %.0f) %.2f s after "
+        "the sign; the cost: %s",
+        kName, feet[0], feet[1], feet[2], (now > ask ? now - ask : 0) / 1000.0, paid);
 }
 
 }  // namespace tsv::jutsu

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 
+#include "core/ShippedDefaults.h"
 #include "game/HandSigns.h"
 
 using namespace tsv;
@@ -696,6 +697,49 @@ void TestNoSignAndMenuTap() {
     Check("table: menutap out of range", hs::Parse(true, "menutap 9\n").badLines == 1);
 }
 
+// 2026-12-09 (docs/JUTSU.md): the beta's shipped table, and the one shipped before read as it.
+void TestBetaTable() {
+    std::string shipped;
+    for (const tsv::shipped::Default& d : tsv::shipped::All()) {
+        if (std::wstring(d.file) == L"hand_signs.txt") shipped = d.text;
+    }
+    Check("beta: shipped is kBetaTable", shipped == hs::kBetaTable);
+    const hs::Config c = hs::Parse(true, hs::kBetaTable);
+    Check("beta: four spells, none bad", c.on && !c.builtIn && c.spells.size() == 4 && c.badLines == 0);
+    Check("beta: x only (the simple recognizer)", !c.axes);
+    Check("beta: hold 0.2, menutap 1, step 90, tolerance 22",
+          Near(c.hold, 0.2f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 22.0f));
+    const char* ids[] = {"ghost_host", "chi_homura", "kemuri", "guide"};
+    const hs::Sign signs[] = {hs::Sign{0, 1}, hs::Sign{1, 0}, hs::Sign{0, -1}, hs::Sign{-1, 0}};
+    for (int i = 0; i < 4; ++i) {
+        Check("beta: the spell's sign", c.spells[i].id == ids[i] && c.spells[i].effect == ids[i] &&
+                                            c.spells[i].signs.size() == 1 && c.spells[i].signs[0] == signs[i]);
+    }
+    // Each casts from its tip: 72 degrees is enough (90 - 22 = 68).
+    const float tips[4][2] = {{0.0f, 72.0f}, {72.0f, 0.0f}, {0.0f, -72.0f}, {-72.0f, 0.0f}};
+    for (int i = 0; i < 4; ++i) {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.17f);
+        const bool early = s.cast < 0;
+        s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.06f);
+        Check("beta: a 72-degree tip held 0.2 s casts its spell", early && s.cast == i);
+    }
+    bool migrated = false;
+    Check("migrate: the old shipped text is read as the beta's",
+          hs::Migrated(hs::kShippedBefore, &migrated) == hs::kBetaTable && migrated);
+    std::string crlf;
+    for (const char* p = hs::kShippedBefore; *p; ++p) {
+        if (*p == '\n') crlf += "  \r";
+        crlf += *p;
+    }
+    Check("migrate: with CRLF and spaces too", hs::Migrated(crlf + "\n\n", &migrated) == hs::kBetaTable && migrated);
+    const std::string own = std::string(hs::kShippedBefore) + "hold 0.3\n";
+    Check("migrate: the player's own text is kept", hs::Migrated(own, &migrated) == own && !migrated);
+    Check("migrate: the beta's is kept", hs::Migrated(hs::kBetaTable, &migrated) == hs::kBetaTable && !migrated);
+    Check("migrate: empty is kept", hs::Migrated("", &migrated).empty() && !migrated);
+}
+
 }  // namespace
 
 int main() {
@@ -711,6 +755,7 @@ int main() {
     TestAxesTable();
     TestAxesRecognizer();
     TestNoSignAndMenuTap();
+    TestBetaTable();
     std::printf("hand_signs_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

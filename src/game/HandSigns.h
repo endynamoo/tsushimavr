@@ -84,6 +84,47 @@ inline constexpr float kDegrees = 57.2957795f;
 // The built-in table, when hand_signs.txt names no spell.
 inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 
+// The beta's table (2026-12-09, docs/JUTSU.md 2.3), shipped as hand_signs.txt
+// (core/ShippedDefaults.h has the same text): x-axis signs only (the simple recognizer, so a
+// sloppy tip still counts), steps of 90 with the widest tolerance, a 0.2 s hold, the quick clap
+// opens the VR menu, and the four spells: Ghost Host the right hand tipped forward, Chi-Homura
+// the left forward, Kemuri the right back, the guide the left back.
+inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n";
+// The table shipped before it (2026-12-09 morning: any 90-degree turn of the right hand about any
+// axis casts Ghost Host). A hand_signs.txt with exactly this text was written by the mod, not the
+// player, so it is read as kBetaTable (Migrated).
+inline constexpr const char* kShippedBefore =
+    "probe\nstep 90\ntolerance 22\nspell gh_x as ghost_host R+90\nspell gh_xn as ghost_host R-90\n"
+    "spell gh_y as ghost_host Ry+90\nspell gh_yn as ghost_host Ry-90\nspell gh_z as ghost_host Rz+90\n"
+    "spell gh_zn as ghost_host Rz-90\n";
+
+// The text's lines with no \r, no spaces at either end and no empty lines.
+inline std::string Lines(const std::string& text) {
+    std::string out, line;
+    auto flush = [&]() {
+        size_t a = 0, b = line.size();
+        while (a < b && (line[a] == ' ' || line[a] == '\t' || line[a] == '\r')) ++a;
+        while (b > a && (line[b - 1] == ' ' || line[b - 1] == '\t' || line[b - 1] == '\r')) --b;
+        if (b > a) out += line.substr(a, b - a) + "\n";
+        line.clear();
+    };
+    for (char c : text) {
+        if (c == '\n') flush();
+        else line += c;
+    }
+    flush();
+    return out;
+}
+
+// hand_signs.txt's text as it is read: the table shipped before is read as the beta's.
+inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
+    const bool old = Lines(text) == Lines(kShippedBefore);
+    if (migrated) *migrated = old;
+    return old ? std::string(kBetaTable) : text;
+}
+
 // --- A sign -------------------------------------------------------------------------------
 
 // Each hand's bin about x (l, r), and about y and z (ly, lz, ry, rz): steps of `step` degrees,

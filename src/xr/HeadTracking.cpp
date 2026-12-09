@@ -3915,7 +3915,13 @@ void ReadHandSigns() {
     }
     first = false;
     seen = key;
-    const handsigns::Config config = handsigns::Parse(exists, text);
+    bool migrated = false;
+    const handsigns::Config config = handsigns::Parse(exists, handsigns::Migrated(text, &migrated));
+    if (migrated) {
+        Log("hand signs: hand_signs.txt is the table shipped before the beta (any right-hand turn "
+            "casts Ghost Host): read as the beta's (R+90 Ghost Host, L+90 Chi-Homura, R-90 Kemuri, "
+            "L-90 the guide; hold 0.2, menutap 1)");
+    }
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
     if (!config.on) {

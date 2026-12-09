@@ -41,6 +41,7 @@
 #include "game/GhostClones.h"
 #include "game/GhostHost.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/JutsuGame.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
@@ -7309,10 +7310,12 @@ void GhostSpend(const ghosthost::Config& c, GhostRun& r, float amount, const cha
 void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool dead) {
     if (!c.on) {
         Log("%s: cast, but ghost_host.txt says \"off\": nothing happens", ghosthost::kName);
+        jutsu::Refund(jutsu::Spell::GhostHost, "ghost_host.txt says off");
         return;
     }
     if (!jin || dead) {
         Log("%s: cast, but Jin is not known or down: nothing happens", ghosthost::kName);
+        jutsu::Refund(jutsu::Spell::GhostHost, "Jin is not known or down");
         return;
     }
     if (g_ghost.live) {
@@ -7337,6 +7340,7 @@ void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool de
     if (!ghosthost::MayCast(c, known, resolve, free)) {
         Log("%s: refused: %.2f Resolve, it costs %.2f", ghosthost::kName, resolve, c.cost);
         xr::TickPulse(0.2f);
+        jutsu::Refund(jutsu::Spell::GhostHost, "Ghost Host refused it (Resolve)");
         return;
     }
     g_ghost = GhostRun{};
@@ -7432,6 +7436,7 @@ void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
         if (!may) {
             Log("%s: cast, but the real hits are not ready (or failed): nothing happens",
                 ghosthost::kName);
+            jutsu::Refund(jutsu::Spell::GhostHost, "the real hits are not ready");
         } else {
             GhostStart(jin, c, now, dead);
         }
@@ -7991,6 +7996,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
              g_ready.load(std::memory_order_relaxed) && !g_failed.load());
     // Ghost Host (GhostHost.h): the cast, the echo of each swing, the drain and the end.
     GhostHostStep(jin, ignore, dead, now);
+    // Kemuri (JutsuGame.h): the smoke a hand sign asked for, at Jin's feet.
+    jutsu::GameStep(jin, dead, now);
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;
     {

@@ -45,6 +45,11 @@ void Drive(uintptr_t base, const Hands& hands, bool riding);
 // switch on, the pose held). Then neither the crouch nor Kage-Kubi gets it.
 bool TakeClick();
 
+// The XR thread: the hand signs cast it (hand_signs.txt `chi_homura`, Jutsu.h): lit as the R3
+// click lights it, but with no pose (the hands are empty in the seal stance; the blade burns once
+// drawn). Its own gate still decides (cost, cooldown, a cutscene...). False: chi_homura.txt off.
+bool CastFromSign();
+
 // The game's thread, each tick (the steady blend hook): the effects started, kept, stopped.
 void GameTick();
 
