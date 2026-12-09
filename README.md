@@ -4,7 +4,7 @@
 
 # Tsushima VR
 
-**Rolling alpha: v0.1.441** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.442** · Total working hours: **112** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -326,6 +326,14 @@ gadgets, and in menus.
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![In a sunny meadow, an Oni archer rolls and sidesteps away from the katana again and again, keeping his distance](assets/oni-archer-rolls.gif)
+
+*An Oni archer that won't stand still: every time the blade comes in, he rolls back and aside and opens the distance again (2026-12-08, bout 240).*
+
+![In a wooded clearing, an Oni berserker takes the katana's cuts on his guard and answers them, again and again](assets/oni-blocks.gif)
+
+*The Oni fight back. Cuts land where the blade really meets them, and this berserker guards and answers each one; there's no animation lock on either side (2026-12-08, bout 240).*
 
 ![Under a stormy sky with lightning flashing, time slows and Jin dashes from one Mongol to the next, cutting down five of them in a row](assets/mushin-chain-5.gif)
 
