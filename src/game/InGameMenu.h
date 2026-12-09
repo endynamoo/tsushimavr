@@ -83,7 +83,7 @@ struct RouteIn {
     bool open = false;         // our panel is up
     bool bootMenu = false;     // the VR main menu (the boot's realm) has the hands
     bool guideOpen = false;    // the controls guide (VrMenu.h) is open
-    bool gameMenu = false;     // the game's own menu camera is up (its pause menu, the map, the title)
+    bool gameMenu = false;     // a game menu screen is up (its pause menu, the map, the title: GameMenu.h)
 };
 
 struct RouteOut {

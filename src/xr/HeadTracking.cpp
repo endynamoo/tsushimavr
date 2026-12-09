@@ -4604,7 +4604,7 @@ void PollActions(XrTime time) {
         ig.button = menuButton;
         ig.bootMenu = bootMenu.shown || boot.realm;
         ig.guideOpen = g_vrMenu.open();
-        ig.gameMenu = mainmenu::GameMenuUp(&ig.gameMenuCount);
+        ig.gameMenu = mainmenu::GameMenuUp(&ig.gameMenuCount, &ig.gameMenuScreen);
         ig.timeScale = blockhit::GameTimeScale();
         ig.cutscene = CutsceneDetected() || clockslot::CutsceneNow(GetTickCount64());
         ig.ray[0] = PointerRay(0, time);

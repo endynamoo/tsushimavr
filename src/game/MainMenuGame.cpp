@@ -21,6 +21,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/GameMenuGame.h"
 #include "game/MainMenu.h"
 #include "game/ModSaveGame.h"
 #include "game/SeamlessBoot.h"
@@ -2400,11 +2401,13 @@ void ReadSwitch(const std::wstring& dir) {
     }
 }
 
-bool GameMenuUp(int* count) {
+bool GameMenuUp(int* count, int* screen) {
     const int n = OptionsPauses();
     if (count) *count = n;
-    const uint64_t last = g_lastMenu.load(std::memory_order_relaxed);
-    return n > 0 || (last && GetTickCount64() - last < kMenuCameraMs);
+    int up = 0, first = -1;
+    const bool read = gamemenu::MenuScreens(&up, &first);
+    if (screen) *screen = read ? first : -1;
+    return gamemenu::GameMenuDecision(read, up, n);
 }
 
 }  // namespace tsv::mainmenu

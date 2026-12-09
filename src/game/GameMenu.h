@@ -199,6 +199,54 @@ inline std::string Describe(const Screen& s) {
     return out;
 }
 
+// The screens that are the game's menus (bout 254): the pause menu and its pages, the map, the
+// journal, gear, skills, the shops, photo mode, the confirmation popup, meditation, the title.
+// Not the HUD, not the cards, not the cutscene's own screens (letterbox, skip prompt, black
+// screen, movie text) and not the in-world choices (haiku, player choice).
+inline bool IsMenuScreen(int id) {
+    switch (id) {
+        case 31:  // GameMenu
+        case 32:  // ItemsPage
+        case 33:  // GearUpgrades
+        case 34:  // Journal
+        case 35:  // Settings
+        case 36:  // WorldMap
+        case 37:  // LegendsMenu
+        case 49:  // LegendsOptionsMenu
+        case 55:  // MeditationMenu
+        case 56:  // HeroUpgrades
+        case 57:  // PauseMenu
+        case 58:  // SimplePauseMenu
+        case 59:  // PurchaseItemMenu
+        case 60:  // PurchaseItemPage
+        case 61:  // DonationItemMenu
+        case 62:  // DonationItemPage
+        case 63:  // StartupMenu
+        case 64:  // TitleMenu
+        case 79:  // PhotoMode
+        case 82:  // ConfirmationPopup
+            return true;
+        default:
+            return false;
+    }
+}
+
+// One screen counts as a game menu up: a menu screen shown and active, or its menu active (the
+// pause menu is "hidden, active, menu ACTIVE" while it is up: bout 254, 16:11:59).
+inline bool MenuScreenUp(int id, const Screen& s) {
+    return s.present && IsMenuScreen(id) && ((s.shown && s.active) || (s.menu && s.menuActive));
+}
+
+// Whether a game menu is up (mainmenu::GameMenuUp, bout 254). The screens decide when they can
+// be read: the options pause count stays 1 through the New game's opening with no menu at all
+// (bout 254), and the menu camera's site is the opening cutscene's too, so neither counts
+// then. Only when the screens cannot be read (not this build) is the options pause count the
+// sign. Never the camera, never the time scale.
+inline bool GameMenuDecision(bool screensRead, int menuScreensUp, int optionsPauses) {
+    if (screensRead) return menuScreensUp > 0;
+    return optionsPauses > 0;
+}
+
 // The order the menus became active in, newest first: the newest active menu is the one with
 // the focus [guess, medium: the game keeps no stack of its own that was found; each active menu
 // holds an input context, and a newer one's actions come first]. Fed every read.

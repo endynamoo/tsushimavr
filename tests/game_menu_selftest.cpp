@@ -131,6 +131,57 @@ void Focusing() {
     Check("all gone", f.Update(active, kScreenCount) && f.Focus() == -1);
 }
 
+// mainmenu::GameMenuUp's decision (bout 254): the menu screens, never the camera or the time
+// scale; the options pause count only when the screens cannot be read.
+void Deciding() {
+    Screen hidden;
+    hidden.present = true;
+    hidden.menu = true;
+    hidden.options = true;
+    hidden.pauseKind = 9;
+    // The New game's opening: every menu hidden and inactive while the options pause count is 1.
+    Check("intro: pause menu hidden", !MenuScreenUp(57, hidden));
+    Check("intro: decision off with options count 1", !GameMenuDecision(true, 0, 1));
+    // The pause menu up: "hidden, active, menu ACTIVE" (bout 254, 16:11:59).
+    Screen pause = hidden;
+    pause.active = true;
+    pause.menuActive = true;
+    pause.input = true;
+    Check("pause menu up", MenuScreenUp(57, pause));
+    Check("game menu up", MenuScreenUp(31, pause));
+    // A page shown and active (Settings: no menu of its own).
+    Screen page;
+    page.present = true;
+    page.shown = true;
+    page.active = true;
+    Check("settings page up", MenuScreenUp(35, page));
+    Check("map up", MenuScreenUp(36, page));
+    Check("photo mode up", MenuScreenUp(79, page));
+    Check("confirmation up", MenuScreenUp(82, page));
+    Check("title up", MenuScreenUp(64, page));
+    // Shown but not active: not up.
+    Screen notActive = page;
+    notActive.active = false;
+    Check("shown, not active", !MenuScreenUp(35, notActive));
+    // Not menus: the HUD, the cards, the cutscene's screens, the in-world choices.
+    Check("hud reticle", !MenuScreenUp(16, page));
+    Check("letterbox", !MenuScreenUp(14, page));
+    Check("save card", !MenuScreenUp(29, page));
+    Check("skip cutscene", !MenuScreenUp(81, page));
+    Check("black screen", !MenuScreenUp(84, page));
+    Check("movie text", !MenuScreenUp(80, page));
+    Check("haiku", !MenuScreenUp(73, page));
+    Check("player choice", !MenuScreenUp(74, page));
+    Check("not registered", !MenuScreenUp(57, Screen{}));
+    Check("out of range", !IsMenuScreen(-1) && !IsMenuScreen(88));
+    // The decision.
+    Check("screens: one up", GameMenuDecision(true, 1, 0));
+    Check("screens: none, pauses 2", !GameMenuDecision(true, 0, 2));
+    Check("not read: pause count 1", GameMenuDecision(false, 0, 1));
+    Check("not read: pause count 0", !GameMenuDecision(false, 0, 0));
+    Check("not read: pause count unknown", !GameMenuDecision(false, 0, -1));
+}
+
 void Describing() {
     Screen s;
     Check("not registered", Describe(s) == "not registered");
@@ -162,6 +213,7 @@ int main() {
     Lighting();
     Focusing();
     Describing();
+    Deciding();
     std::printf("game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

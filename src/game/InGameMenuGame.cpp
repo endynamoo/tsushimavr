@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/GameMenu.h"
 #include "game/Gear.h"
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuPanel.h"
@@ -28,6 +29,9 @@ std::mutex g_mutex;  // everything below but the atomics
 std::wstring g_dir;
 Settings g_settings;
 bool g_setUp = false;
+std::string g_settingsText;   // menu_button.txt as last read ("\x01" when not there)
+uint64_t g_settingsRead = 0;  // when it was last read (live: every kSettingsEveryMs)
+constexpr uint64_t kSettingsEveryMs = 1000;
 
 struct Added {
     std::string name;
@@ -157,6 +161,23 @@ void CloseLocked(const char* why) {
     Log("vr menu (in game): closed (%s); the game's controls come back once everything is let go", why);
 }
 
+// menu_button.txt again, live (bout 254: `screen off` changed nothing until a restart). Under
+// g_mutex; read at most every kSettingsEveryMs.
+void ReloadLocked(uint64_t now) {
+    if (!g_setUp || now - g_settingsRead < kSettingsEveryMs) return;
+    g_settingsRead = now;
+    bool there = false;
+    const std::string read = ReadAll(g_dir + kSwitchFile, &there);
+    const std::string text = there ? read : std::string("\x01");
+    if (text == g_settingsText) return;
+    g_settingsText = text;
+    g_settings = SettingsFromText(there ? read : std::string());
+    Log("vr menu (in game): menu_button.txt %s again: the menu button %s; pause %s; game menu screen %s",
+        there ? "read" : "gone (the defaults)",
+        g_settings.mode == ButtonMode::Game ? "is the game's START (game)" : "opens the mod's VR menu, never START (vr)",
+        g_settings.pause ? "on" : "off", g_settings.screen ? "on (its menus on the floating screen)" : "off");
+}
+
 }  // namespace
 
 void Setup(const std::wstring& dir) {
@@ -165,7 +186,10 @@ void Setup(const std::wstring& dir) {
     g_setUp = true;
     g_dir = dir;
     bool there = false;
-    g_settings = SettingsFromText(ReadAll(dir + kSwitchFile, &there));
+    const std::string text = ReadAll(dir + kSwitchFile, &there);
+    g_settings = SettingsFromText(text);
+    g_settingsText = there ? text : std::string("\x01");
+    g_settingsRead = GetTickCount64();
     AddLocked("Equipment", EquipmentContent, nullptr);
     Log("vr menu (in game): menu_button.txt %s: the menu button %s; pause %s; game menu screen %s",
         there ? "read" : "not there", g_settings.mode == ButtonMode::Game ? "is the game's START (game)"
@@ -208,10 +232,12 @@ XrOut XrUpdate(const XrIn& in) {
         // A game menu screen (bout 251): logged, and (screen on) its image on the floating
         // screen and the player's buttons straight to the game.
         const uint64_t now = GetTickCount64();
+        ReloadLocked(now);
         const MenuEvent event = g_gameMenu.Update(in.gameMenu, now);
         if (event == MenuEvent::Opened) {
-            Log("game menu: OPEN (the game's options pause count %d, its time scale %.2f)%s", in.gameMenuCount,
-                in.timeScale,
+            Log("game menu: OPEN (screen %s; the game's options pause count %d, its time scale %.2f)%s",
+                in.gameMenuScreen >= 0 ? gamemenu::ScreenName(in.gameMenuScreen) : "not read: the pause count's sign",
+                in.gameMenuCount, in.timeScale,
                 g_settings.screen ? ": on the floating screen; the player's buttons and sticks straight to the game"
                                   : " (menu_button.txt screen off: the view as it was)");
         } else if (event == MenuEvent::Closed) {

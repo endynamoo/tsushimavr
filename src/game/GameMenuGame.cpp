@@ -131,6 +131,9 @@ std::mutex g_settingsMutex;
 Settings g_settings;
 std::wstring g_dir;
 std::atomic<bool> g_on{false};
+std::atomic<bool> g_menuRead{false};  // the menu screens were read (this build's table)
+std::atomic<int> g_menuUp{0};         // how many menu screens are up
+std::atomic<int> g_menuFirst{-1};     // the first of them, for the log
 
 int g_code = -1;      // -1 not checked, 0 not this build's, 1 ready (the game's thread)
 bool g_textOk = false;
@@ -501,6 +504,20 @@ void Dump(const Settings& settings, uint64_t now, const std::wstring& dir) {
 }  // namespace
 
 void OnGameThread(uint64_t now) {
+    // The menu screens, always (not only with `probe`): mainmenu::GameMenuUp's sign (bout 254).
+    if (CodeReady()) {
+        int up = 0, first = -1;
+        for (int id = 0; id < kScreenCount; ++id) {
+            if (!IsMenuScreen(id)) continue;
+            if (MenuScreenUp(id, ReadScreen(id))) {
+                ++up;
+                if (first < 0) first = id;
+            }
+        }
+        g_menuUp.store(up, std::memory_order_relaxed);
+        g_menuFirst.store(first, std::memory_order_relaxed);
+        g_menuRead.store(true, std::memory_order_relaxed);
+    }
     if (!g_on.load(std::memory_order_relaxed)) return;
     Settings settings;
     std::wstring dir;
@@ -561,6 +578,12 @@ void OnGameThread(uint64_t now) {
         ++g_dumps;
         Dump(settings, now, dir);
     }
+}
+
+bool MenuScreens(int* up, int* first) {
+    if (up) *up = g_menuUp.load(std::memory_order_relaxed);
+    if (first) *first = g_menuFirst.load(std::memory_order_relaxed);
+    return g_menuRead.load(std::memory_order_relaxed);
 }
 
 void ReadSettings(const std::wstring& dir) {

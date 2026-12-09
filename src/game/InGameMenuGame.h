@@ -41,8 +41,9 @@ struct XrIn {
     bool button = false;     // the left controller's menu button
     bool bootMenu = false;   // the VR main menu has the hands (the boot's realm is up)
     bool guideOpen = false;  // the controls guide is open
-    bool gameMenu = false;   // a game menu screen's signs (mainmenu::GameMenuUp): its pause count, its menu camera
+    bool gameMenu = false;   // a game menu screen is up (mainmenu::GameMenuUp): the game's menu screens
     int gameMenuCount = -1;  // the game's options pause count (-1: not read), for the log
+    int gameMenuScreen = -1; // the first menu screen up (GameMenu.h ids; -1 none), for the log
     float timeScale = -1.0f; // the game's time scale (for the log)
     bool cutscene = false;   // a scripted camera (no pause: a movie would run on)
     bool anyDown = false;    // a trigger, a grip, A, B, X or Y down (the let-go after closing)
