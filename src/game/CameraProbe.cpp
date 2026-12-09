@@ -11845,8 +11845,24 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         LogWipe(wiper, wipeEvent, wipeConfig, wipeIn);
         // Bout 234: the katana's real blood, taken where the hand passes (a strip every few cm),
         // and the game's clean at the end (GashGame.h, on the camera update).
-        if (std::isfinite(wiper.stripZ())) {
-            gash::QueueWipe(weapon::BladeId::Katana, wiper.stripZ(), wiper.stripStrength());
+        // Bout 240: the palm's and the fingers' strips, and a stroke that reached DoneAt or swept
+        // off the end wipes on to the tip (BladeWipe.h SweepStrips).
+        for (int i = 0; i < wiper.stripCount(); ++i) {
+            gash::QueueWipe(weapon::BladeId::Katana, wiper.stripAt(i), wiper.stripStrength());
+        }
+        if (std::isfinite(wiper.sweepFrom())) {
+            float sweep[16];
+            const int n = bladewipe::SweepStrips(wiper.sweepFrom(), sweep, 16);
+            for (int i = 0; i < n; ++i) {
+                gash::QueueWipe(weapon::BladeId::Katana, sweep[i], 1.0f);
+            }
+            Log("wipe: the stroke went on to the tip (%s): %d strip(s) from %.1f cm to the tip "
+                "(%.0f cm)%s",
+                wipeEvent == bladewipe::Event::Finished ? "DONE" : "a stroke", n,
+                wiper.sweepFrom(), bladewipe::kTip,
+                wipeEvent == bladewipe::Event::Finished && bladewipe::Cleans(wipeConfig.trigger)
+                    ? ", then the game's clean of the whole blade"
+                    : "");
         }
         if (wipeEvent == bladewipe::Event::Finished) {
             g_wipeDoneTick.store(GetTickCount64(), std::memory_order_relaxed);
@@ -22331,16 +22347,20 @@ void ControlThread() {
                 wipe.right != was.right || wipe.left != was.left || wipe.probe != was.probe ||
                 wipe.drift != was.drift || wipe.done != was.done || wipe.rate != was.rate ||
                 wipe.holdMs != was.holdMs ||
-                wipe.stickMs != was.stickMs) {
+                wipe.stickMs != was.stickMs || wipe.full != was.full) {
                 if (wipe.on) {
                     Log("wipe: blade_wipe.txt ON: the free hand's trigger pinches; lets go %.0f "
                         "cm off the blade; a strip of the katana's blood taken every %.0f cm the "
-                        "hand slides; a stroke ends at %.0f%% of the blade (%.1f cm along) "
-                        "and takes up to %.0f%% of the blood; at the end %s (held %u ms, the stick "
+                        "hand slides (the palm's and the fingers'); a stroke ends at %.0f%% of "
+                        "the blade (%.1f cm along) or swept off past %.0f%% of it, and wipes on "
+                        "to the tip; %s; at the end %s (held %u ms, the stick "
                         "from %u ms), followed for at most %u ms, the sword arm up to %.0f%% and "
                         "the left arm up to %.0f%% the game's%s",
                         wipe.drift, bladewipe::kStripStep, wipe.done * 100.0f,
-                        bladewipe::DoneAt(wipe), wipe.rate * 100.0f,
+                        bladewipe::DoneAt(wipe), bladewipe::kSweepShare * 100.0f,
+                        wipe.full ? "one full stroke (from the guard's half) cleans the whole "
+                                    "blade"
+                                  : "each stroke takes some of the blood (`gradual`)",
                         bladewipe::TriggerName(wipe.trigger), wipe.holdMs, wipe.stickMs,
                         wipe.followMs, wipe.right * 100.0f, wipe.left * 100.0f,
                         wipe.probe ? "; probe lines 10 a second" : "");

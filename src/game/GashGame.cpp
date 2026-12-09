@@ -83,6 +83,17 @@ bool ReadValue(uintptr_t address, T* out) {
     return Read(address, out, sizeof(T));
 }
 
+// One float into the game's memory, under SEH. False if it faulted.
+bool WriteFloat(uintptr_t address, float value) {
+    if (address < 0x10000) return false;
+    __try {
+        *reinterpret_cast<volatile float*>(address) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // The image's .text, from its own headers.
 bool ImageText(uintptr_t base, uint32_t* begin, uint32_t* size, uint32_t* image) {
     IMAGE_DOS_HEADER dos{};
@@ -600,7 +611,28 @@ int NoteHit(const dismember::Blow& blow) {
         }
     }
     if (placed == 0) return 0;
-    const Record after = ReadRecord(model);
+    Record after = ReadRecord(model);
+    // Bout 240 (Gash.h GashMark): the spots go at the wound's own limit (`mark`), so they show
+    // over the game's own blood on him; his level, which the request raised by the same limit,
+    // is held where `limit` would have let it go.
+    const float raised = after.level;
+    const float held = HeldLevel(before.level, after.level, plan.levelCap);
+    const bool heldOk = std::isfinite(held) && after.at &&
+                        WriteFloat(after.at + kRecordLevelAt, held);
+    if (heldOk) after.level = held;
+    char levelNote[200];
+    if (heldOk) {
+        std::snprintf(levelNote, sizeof(levelNote),
+                      " (raised to %.3f by the wound's limit, held at %.3f: `limit` %.2f)", raised,
+                      held, plan.levelCap);
+    } else if (std::isfinite(held)) {
+        std::snprintf(levelNote, sizeof(levelNote),
+                      " (raised to %.3f; NOT held at %.3f: the record not written)", raised, held);
+    } else {
+        levelNote[0] = '\0';
+    }
+    // Would the old cap (`limit`) have drawn anything here? (Bout 240: no, on all 13.)
+    const bool oldShows = MarkShows(plan.levelCap, before.level);
     char shape[160];
     if (plan.single) {
         std::snprintf(shape, sizeof(shape), "one deep spot (%s)", plan.why);
@@ -611,14 +643,17 @@ int NoteHit(const dismember::Blow& blow) {
     }
     Log("%s: GASH: %d spot(s) on %llX by swing %u (%s; %s; power %.2f%s%s) at %.0f %.0f %.0f, "
         "%.0f cm above his feet: %s; radius %.1f cm by power (sent %.2f: blood.txt's x%.2f), "
-        "amount %.2f each, limit %.2f; his record: %d -> %d spot(s) waiting, his body's level "
-        "%.3f -> %.3f",
+        "amount %.2f each, the wound's limit %.2f in his mask (%s over his level: a limit of "
+        "%.2f %s); his record: %d -> %d spot(s) waiting (the renderer takes them each frame), "
+        "his body's level %.3f -> %.3f%s",
         kName, placed, static_cast<unsigned long long>(blow.target), blow.swing, blow.via,
         blow.animal ? "an animal" : "a person", blow.power, blow.killed ? ", KILLING" : "",
         blow.thrust ? ", a thrust" : "", blow.at[0], blow.at[1], blow.at[2],
         cut.axisKnown ? blow.at[2] - feet[2] : NAN, shape, spots[0].drawn, spots[0].radius,
-        cut.radiusFactor, spots[0].amount, spots[0].limit, before.spots, after.spots, before.level,
-        after.level);
+        cut.radiusFactor, spots[0].amount, spots[0].limit,
+        MarkShows(spots[0].limit, before.level) ? "SHOWS" : "does NOT show", plan.levelCap,
+        oldShows ? "would have shown too" : "would have drawn nothing (bout 240)", before.spots,
+        after.spots, before.level, after.level, levelNote);
     return placed;
 }
 
