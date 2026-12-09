@@ -325,6 +325,8 @@ globals, tables and vtables).
 | SkinnedDrawEmptyA | `+0x647341` | Direct | `0F 84 ?? ?? ?? ?? 4C 3B E2 74 ?? 4D 8B C4` | 0 | a skinned draw list's je past an empty mesh (mesh +0x18 & 0xFFFFFF); context rbx, binding rcx, part r15, mesh r13 | `src/game/Headwear.h` |
 | SkinnedDrawEmptyB | `+0xAAFC74` | Direct | `0F 84 ?? ?? ?? ?? 48 3B D9 74 ?? 4C 8B C3` | 0 | the non-instanced draw's je past an empty mesh; context rsi, binding r13, part rdi, mesh rax | `src/game/Headwear.h` |
 | NonInstancedDraw | `+0xAAE0C0` | Direct | `48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 60 04 00 00` | 0 | the non-instanced skinned draw (record +0x10 binding, +0x18 part) | `src/game/Headwear.h` |
+| SkinnedDrawEmptyD | `+0xAFC2F2` | Direct | `0F 84 ?? ?? ?? ?? 49 8B 5C 24 08 48 3B D9` | 0 | a third draw list's je past an empty mesh (head_view.txt); record rdi, part r12, mesh rax, the list at [rsp+0x60] | `src/game/Headwear.h` |
+| SkinnedDrawEmptyE | `+0xAFCDE3` | Direct | `0F 84 ?? ?? ?? ?? 48 8B 5D A8 48 3B 5D 90` | 0 | a fourth draw list's je past an empty mesh (head_view.txt); record r13, mesh rdi, the list at [rsp+0x70] | `src/game/Headwear.h` |
 | RenderMainView | `+0x1EF0D40` | RIP (7 uses) | `72 ?? 48 8B 05 ?? ?? ?? ?? 0F 57 D2` | 2 | the main view's camera: a render context's +0x2A60 in the main view | `src/game/Headwear.h` |
 | RequestWarp | `+0x918350` | Direct | `48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 83 B9 A0 00 00 00 00` | 0 | RequestWarp(game, request, params): every warp (title_scene.txt's hook) | `src/game/TitleSceneGame.cpp` |
 | WarpForTitleWorld | `+0x50FB20` | Direct | `4C 8B DC 55 53 49 8D AB A8 FE FF FF` | 0 | the Ghost title's warp: world ghost_title (+0x1CF5280), no missions, flags 0x200303 | `src/game/TitleSceneGame.cpp` |

@@ -656,7 +656,10 @@ std::atomic<float> g_gazeMinusCamera{0.0f};
 std::atomic<float> g_eyeForward{0.0f};  // head joint to eyes, cm (eye_offset.txt)
 std::atomic<float> g_eyeUp{8.0f};
 std::atomic<bool> g_fillView{true};
-std::atomic<bool> g_hideHead{true};
+std::atomic<bool> g_hideHead{true};  // his head out of the view (no show_head.txt)
+// This pose's head joints were collapsed: the old way, only while head_view.txt's view hide is
+// not working (HeadwearGame.h CollapseHead; docs/HEAD-SHADOW-PLAN.md 6).
+std::atomic<bool> g_headCollapsing{true};
 std::atomic<bool> g_pairStereo{false};  // stereo_on.txt
 std::atomic<bool> g_jinArms{true};      // no_jin_arms.txt turns them off
 std::atomic<bool> g_bodyFollow{true};   // no_body_follow.txt turns it off
@@ -13237,6 +13240,34 @@ void PoseCutsceneArms(uintptr_t job, uintptr_t joints, uint32_t count) {
     }
 }
 
+// head_view.txt's radius (HeadwearGame.h NoteEyeToHead): the main camera to his skull joint, in
+// the world, from this pose (his model-space skull through the job's world matrix).
+void NoteEyeToSkull(uintptr_t job, uintptr_t joints) {
+    float world[16]{};
+    float skull[3]{};
+    float eye[3]{};
+    uintptr_t view = 0;
+    if (!ReadFloats(job, world, 16) || !ReadFloats(joints + kSkullJoint * 0x40 + 0x30, skull, 3) ||
+        !ReadPointer(g_mainImageBase + kMainView, &view) || !view ||
+        !ReadFloats(view + 0x170, eye, 3)) {
+        headwear::NoteEyeToHead(-1.0f);
+        return;
+    }
+    float at[3];
+    ModelToWorld(world, skull, at);
+    const float cm = Apart3(at, eye) * 100.0f;
+    // Over 10 m is not a body the player walked away from but a misread: unknown (hidden).
+    headwear::NoteEyeToHead(std::isfinite(cm) && cm <= 1000.0f ? cm : -1.0f);
+}
+
+// The old head collapse for this pose: only without show_head.txt and while the view-only hide
+// (head_view.txt) is not working.
+bool CollapseHeadNow() {
+    const bool collapse = headwear::CollapseHead(!g_hideHead.load(std::memory_order_relaxed));
+    g_headCollapsing.store(collapse, std::memory_order_relaxed);
+    return collapse;
+}
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
@@ -13288,10 +13319,11 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         // A cutscene seen from his eyes: the game keeps his body; the head goes, and the
         // player has a share of his arms while the scene leaves them calm.
         headwear::NoteFirstPerson();  // his hidden parts stay out of the view
+        NoteEyeToSkull(job, joints);
         PoseCutsceneArms(job, joints, count);
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
-        if (g_headJointsReady.load(std::memory_order_acquire) &&
-            g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count)) {
+        if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadNow() &&
+            CollapseHead(joints, count)) {
             g_headHidden.fetch_add(1, std::memory_order_relaxed);
         }
         return;
@@ -13300,7 +13332,8 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
         return;
     }
-    headwear::NoteFirstPerson();  // hide_hair.txt and the rest: only through his eyes
+    headwear::NoteFirstPerson();  // head_view.txt, hide_hair.txt and the rest: through his eyes
+    NoteEyeToSkull(job, joints);
     if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
         return;  // already has every edit, including the hidden head
     }
@@ -13454,8 +13487,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     // eye_sphere_hide.txt (the eye anchor's): only what of the head reaches into its sphere.
     const bool sphereHide = !g_cameraLegacy.load(std::memory_order_relaxed) &&
                             g_sphereHide.load(std::memory_order_relaxed);
-    if (g_headJointsReady.load(std::memory_order_acquire) &&
-        g_hideHead.load(std::memory_order_relaxed) &&
+    // head_view.txt working: his head is left out of the view draw by draw and his pose keeps it
+    // (his shadow too); else the old ways below (CollapseHeadNow).
+    if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadNow() &&
         (ConeCull(job, joints, count, frame) ||  // body_cull.txt: the cone, or else
          (sphereHide ? HideInSphere(job, joints, count, frame) : CollapseHead(joints, count))) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -13768,7 +13802,7 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
                 *crouch = g_headOffset.crouch;
             }
         } else if (g_headHidden.load(std::memory_order_relaxed) != 0 &&
-                   g_hideHead.load(std::memory_order_relaxed)) {
+                   g_headCollapsing.load(std::memory_order_relaxed)) {
             return false;  // the published head joint may be an edited one
         }
     }

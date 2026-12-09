@@ -405,6 +405,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"attack_tell.txt",  // a buzz for an attack at Jin (two: red, one: blue), on without it; off, red/blue <effect> (NoGlints.h)
         L"gash.txt",  // blood spots along a blade's cut, on without it (Gash.h)
         L"headwear.txt",  // parts of his head out of the view only, by hand (Headwear.h)
+        // His whole head out of the main view only, his shadow keeping it; on without it (on,
+        // off, probe, radius <cm>; Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6).
+        L"head_view.txt",
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)

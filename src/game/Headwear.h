@@ -27,19 +27,35 @@
 //      (+0xAAFD32) passes rsi as the context.
 //   Both skip targets reload every register the loop needs, as for a mesh with no indices: the
 //   game's own path. The mid hooks set ZF on the je (the hook's popfq restores it).
-//   The render context's +0x2A60 is the view being drawn (a camera: +0x70D read through it at
-//     +0x60E606); +0x1EF0D40 holds the main view's camera (its +0x550 read at +0x661BB7);
-//     a camera's +0x660 is 1 for the orthographic shadow camera (written at +0x63FB55 and
-//     +0x64855A) and 2 for main-like ones (+0x62C8FF).
 //   Jin's draws (the note): binding +0x68 is the owner, binding +0x20 is hero +0x500 or
 //     +0x518. Jin is [+0x34DBC30] (LocalHero). The part's 64-bit key is at mesh +0x50.
+//
+// [static, 2026-12-09, head_view.txt] Which pass a draw is in. Every draw-list function above
+//   (A's +0x647050, B's +0xAAFA30, and two more with the same empty-mesh je, D +0xAFC160 and E
+//   +0xAFC9A0) is called as (pass, job) with job = {context, list, first, end}; the list's first
+//   word is the camera (a View: its +0x550 origin, +0x430/+0x240 view-projection and +0x850
+//   culling matrix are read straight after, at +0x6470AB.. and +0xAAFA90..). Each function
+//   keeps the list in a stack slot that its next-record path reloads (A [rsp+0x78] at
+//   +0x6478DB, B [rbp-0x80] at +0xAB1312, D [rsp+0x60] at +0xAFC906, E [rsp+0x70] at +0xAFD722),
+//   so at the je the draw's camera is [[slot]]. The main view's camera is [+0x1EF09D0]
+//   (MainView, the camera the mod poses; both functions read it at +0x647251 and +0xAAFAE0).
+//   A shadow pass drawn by A or B has its own camera (its own View: an orthographic light
+//   camera), so it is never taken for the main view [guess on which passes go through A and B;
+//   the probe's "his cameras" line shows it]. The record is rdi at A and D, r15 at B, r13 at E;
+//   its +0x10 is the binding and +0x18 the part, [part] the mesh.
+//   (Until 2026-12-09 the main view was taken from the context's +0x2A60 compared with
+//   [+0x1EF0D40]: the 2026-12-08 probe found +0x2A60 holds the address +0x1EF0D40 itself for
+//   ~99% of his draws, so no draw was ever "main" and nothing was hidden.)
+//   A camera's +0x660 is 1 for the orthographic shadow camera (written at +0x63FB55 and
+//   +0x64855A) and 2 for main-like ones (+0x62C8FF) [the probe logs it].
 //
 // [asset] The keys: every submesh of hero_*.xmesh has a 64-bit key in the file's header
 //   (tools/headwear_keys.py, HeadwearKeys.h): hero_head 30 (face), hair 153, masks 526,
 //   helmets, hats, headbands and crests 770.
 //
-// Not known yet (headwear_probe.txt answers it): whether mesh +0x50 is that key; whether
-//   binding +0x68 / +0x20 match Jin as the note says; how many of his draws each pass makes.
+// [live, headwear probe 2026-12-08, tsushimavr.9/.10.log] mesh +0x50 is that key (his face
+//   0xB08ACD5E2807DA27, hair and helmet keys all "built-in"); binding +0x68 and +0x20 match
+//   Jin (owner link500 link518 on every key of his).
 
 #include <algorithm>
 #include <cctype>
@@ -101,12 +117,48 @@ inline constexpr char kSiteBCall[] =
     "4D 8B C5 88 44 24 30 49 8B D6 48 89 5C 24 28 48 8B CE 48 89 7C 24 20 88 44 24 60 E8";
 inline constexpr uint32_t kSiteBCallE8 = 0x1B;
 
-inline constexpr uint32_t kMainViewRva = 0x1EF0D40;  // by the signature RenderMainView
+// D: a third draw list (+0xAFC160): the record rdi, the part r12, the mesh rax, then the test
+// and the je at +0xAFC2F2 to its next record (+0xAFC906). No binder call. D and E read
+// matrices from the list itself (+0x600, +0x580), not from its camera as A and B do: they may
+// be shadow lists whose camera word is the main camera, so they are never skipped, only watched
+// by the probe (head_view.txt `probe`).
+inline constexpr Piece kSiteD = {
+    "the third draw list's empty-mesh skip (D)", 0xAFC2F2,
+    "49 8B 84 24 B8 13 00 00 42 0F B7 3C E8 48 C1 E7 07 49 03 BC 24 B0 13 00 00 4C 8B 67 18 49 "
+    "8B 04 24 48 89 44 24 70 F7 40 18 FF FF FF 00 0F 84",
+    0x2D, "SkinnedDrawEmptyD"};
+// E: a fourth draw list (+0xAFC9A0): the record r13, the mesh rdi, the test and the je at
+// +0xAFCDE3 to its next record (+0xAFD722).
+inline constexpr Piece kSiteE = {
+    "the fourth draw list's empty-mesh skip (E)", 0xAFCDE3,
+    "F7 47 18 FF FF FF 00 0F 84", 0x7, "SkinnedDrawEmptyE"};
+
+// Where each site's draw list is kept: the next-record path at the je's target reloads it from
+// that slot (its bytes are checked, so the slot is the one the game itself trusts).
+struct ListSlot {
+    const char* next;   // the bytes at the je's target
+    bool fromRbp;       // the slot is [rbp + offset], else [rsp + offset]
+    int32_t offset;
+};
+inline constexpr ListSlot kListA = {"44 8B 6C 24 68 4C 8B 64 24 78", false, 0x78};
+inline constexpr ListSlot kListB = {"48 8B 7D 80", true, -0x80};
+inline constexpr ListSlot kListD = {"4C 8B 64 24 60 48 8B 4C 24 68", false, 0x60};
+inline constexpr ListSlot kListE = {"4C 8B 6C 24 70 44 8B 64 24 68", false, 0x70};
+
+// The je rel32's target.
+inline uint32_t JeTarget(uint32_t rva, const uint8_t* je) {
+    int32_t rel = 0;
+    std::memcpy(&rel, je + 2, 4);
+    return static_cast<uint32_t>(static_cast<int64_t>(rva) + 6 + rel);
+}
+
+inline constexpr uint32_t kMainViewRva = 0x1EF09D0;  // by the signature MainView: the main camera
 inline constexpr uint32_t kHeroRva = 0x34DBC30;      // by the signature LocalHero
 
 // Fields (the note; the probe logs what it finds).
-inline constexpr uint32_t kContextView = 0x2A60;
 inline constexpr uint32_t kCameraKind = 0x660;  // 1 shadow, 2 main-like
+inline constexpr uint32_t kRecordBinding = 0x10;
+inline constexpr uint32_t kRecordPart = 0x18;
 inline constexpr uint32_t kBindingOwner = 0x68;
 inline constexpr uint32_t kBindingLink = 0x20;
 inline constexpr uint32_t kHeroLinkA = 0x500;
@@ -140,13 +192,21 @@ inline uint32_t CallTarget(uint32_t rva, const uint8_t* e8) {
 }
 
 struct Found {
-    uint32_t binder = 0, siteA = 0, siteB = 0;
+    uint32_t binder = 0, siteA = 0, siteB = 0, siteD = 0, siteE = 0;
     uint32_t mainView = 0, hero = 0;  // globals
-    bool byBinderSig = false, byASig = false, byBSig = false;
+    bool byBinderSig = false, byASig = false, byBSig = false, byDSig = false, byESig = false;
     bool aCallsBinder = false, bCallsBinder = false;
+    // Each site's draw list slot, by the bytes of its next-record path.
+    bool aList = false, bList = false, dList = false, eList = false;
     // The skips can be hooked: both sites, each calling the binder with the context in the
-    // register the hook reads, and the two globals.
-    bool skips() const { return siteA && siteB && aCallsBinder && bCallsBinder && mainView && hero; }
+    // register the hook reads and keeping its draw list where the hook reads it, and the two
+    // globals. D and E are only watched by the probe (each with its list), never skipped.
+    bool skips() const {
+        return siteA && siteB && aCallsBinder && bCallsBinder && aList && bList && mainView &&
+               hero;
+    }
+    bool observeD() const { return skips() && siteD && dList; }
+    bool observeE() const { return skips() && siteE && eList; }
     bool probe() const { return binder != 0; }
 };
 
@@ -172,6 +232,17 @@ Found Locate(Fetch&& fetch, FindSig&& findSig) {
     f.binder = locate(kBinder, &f.byBinderSig);
     f.siteA = locate(kSiteA, &f.byASig);
     f.siteB = locate(kSiteB, &f.byBSig);
+    f.siteD = locate(kSiteD, &f.byDSig);
+    f.siteE = locate(kSiteE, &f.byESig);
+    // The je's target: the next-record path, reloading the list from its slot.
+    const auto listAt = [&](uint32_t site, const ListSlot& slot) {
+        const uint8_t* je = site ? fetch(site, 6) : nullptr;
+        return je && je[0] == 0x0F && je[1] == 0x84 && check(JeTarget(site, je), slot.next);
+    };
+    f.aList = listAt(f.siteA, kListA);
+    f.bList = listAt(f.siteB, kListB);
+    f.dList = listAt(f.siteD, kListD);
+    f.eList = listAt(f.siteE, kListE);
     const auto callsBinder = [&](uint32_t site, uint32_t callAt, const char* call, uint32_t e8) {
         if (!site || !f.binder || !check(site + callAt, call)) return false;
         const uint8_t* b = fetch(site + callAt + e8, 5);
@@ -179,7 +250,7 @@ Found Locate(Fetch&& fetch, FindSig&& findSig) {
     };
     f.aCallsBinder = callsBinder(f.siteA, kSiteACallAt, kSiteACall, kSiteACallE8);
     f.bCallsBinder = callsBinder(f.siteB, kSiteBCallAt, kSiteBCall, kSiteBCallE8);
-    f.mainView = findSig("RenderMainView");
+    f.mainView = findSig("MainView");
     f.hero = findSig("LocalHero");
     return f;
 }
@@ -222,17 +293,18 @@ struct OwnKey {
 
 struct Config {
     bool hair = false, mask = false, helmet = false, face = false, all = false;
+    bool head = false;   // head_view.txt (or the word "head"): face, hair, mask and helmet
     bool kind = false;   // the main view by the camera's kind
     bool off = false;    // nothing hidden
     bool probe = false;  // headwear_probe.txt
     int ownKeys = 0;
     OwnKey own[kMostOwnKeys] = {};
 
-    bool hidesAny() const { return !off && (hair || mask || helmet || face || all); }
+    bool hidesAny() const { return !off && (hair || mask || helmet || face || all || head); }
     bool active() const { return hidesAny() || probe; }
     bool operator==(const Config& o) const {
         if (hair != o.hair || mask != o.mask || helmet != o.helmet || face != o.face ||
-            all != o.all || kind != o.kind || off != o.off || probe != o.probe ||
+            all != o.all || head != o.head || kind != o.kind || off != o.off || probe != o.probe ||
             ownKeys != o.ownKeys) {
             return false;
         }
@@ -296,6 +368,8 @@ inline Config Parse(const std::string& text, bool* understood = nullptr) {
             c.helmet = true;
         } else if (w == "face") {
             c.face = true;
+        } else if (w == "head") {
+            c.head = true;
         } else if (w == "all") {
             c.all = true;
         } else if (w == "kind") {
@@ -322,6 +396,7 @@ inline Part PartOf(const Config& c, uint64_t key) {
 
 inline bool Hides(const Config& c, Part p) {
     if (c.off) return false;
+    if (c.head && p != Part::None) return true;
     switch (p) {
         case Part::Face: return c.face;
         case Part::Hair: return c.hair;
@@ -358,11 +433,11 @@ inline const char* PassName(Pass p) {
     return p == Pass::Main ? "main" : p == Pass::Shadow ? "shadow" : "other";
 }
 
-// The pass a draw is in: the main view's camera (or, with `kind`, any camera of kind 2), the
-// shadow camera (kind 1), or another.
-inline Pass PassOf(uint64_t view, uint64_t mainView, int32_t cameraKind, bool byKind) {
-    if (!view) return Pass::Other;
-    if (byKind ? cameraKind == 2 : (mainView && view == mainView)) return Pass::Main;
+// The pass a draw is in, by its draw list's camera: the main view's camera (or, with `kind`,
+// any camera of kind 2), the shadow camera (kind 1), or another.
+inline Pass PassOf(uint64_t camera, uint64_t mainCamera, int32_t cameraKind, bool byKind) {
+    if (!camera) return Pass::Other;
+    if (byKind ? cameraKind == 2 : (mainCamera && camera == mainCamera)) return Pass::Main;
     if (cameraKind == 1) return Pass::Shadow;
     return Pass::Other;
 }
@@ -372,12 +447,138 @@ struct Draw {
     Pass pass = Pass::Other;
     bool firstPerson = false;  // the player sees through his eyes now
     Part part = Part::None;
+    bool nearHead = true;         // the eye is near his head (head_view.txt's radius)
 };
 
-// Skipped: his, in the main view, in first person, and a part the player hides (or "all").
+// Skipped: his, in the main view, in first person, and a part the player hides (or "all"),
+// while the eye is near his head.
 inline bool Skip(const Config& c, const Draw& d) {
     if (c.off || !d.jin || d.pass != Pass::Main || !d.firstPerson) return false;
-    return c.all || Hides(c, d.part);
+    return c.all || (d.nearHead && Hides(c, d.part));
+}
+
+// --- head_view.txt: his whole head out of the view only (2026-12-09) ------------------------
+// The owner (2026-12-09): with show_head.txt his face, eyes and hair were in his own view again;
+// the view-only hide is the system, the old joint collapse (CameraProbe CollapseHead, which
+// takes the head out of his shadow too) only the fail-safe. On without the file. Words, any
+// order, '#' to the end of a line:
+//   on            (the default) his face, eyes, hair, mask and helmet left out of the main view
+//   off           not hidden by the view (show_head.txt then decides, as before)
+//   probe         the headwear probe's lines (headwear_probe.txt's): which draws are his, by
+//                 camera and site, and what was skipped
+//   radius <cm>   only while the eye is within this of his skull (10 to 300; 0: always;
+//                 default 45): a view that has left his body (room scale) sees his head again
+inline constexpr float kDefaultRadiusCm = 45.0f;
+inline constexpr float kMinRadiusCm = 10.0f;
+inline constexpr float kMaxRadiusCm = 300.0f;
+// The view hide counts as working while a main-view draw of his head was seen this recently.
+inline constexpr uint64_t kHeadSeenMs = 1000;
+
+struct HeadView {
+    bool on = true;
+    bool probe = false;
+    float radiusCm = kDefaultRadiusCm;  // 0: no distance limit
+    int unknown = 0;                    // words not understood, for the log
+    bool operator==(const HeadView& o) const {
+        return on == o.on && probe == o.probe && radiusCm == o.radiusCm && unknown == o.unknown;
+    }
+    bool operator!=(const HeadView& o) const { return !(*this == o); }
+};
+
+inline HeadView ParseHeadView(const std::string& text) {
+    HeadView h;
+    std::vector<std::string> words;
+    std::string word;
+    bool comment = false;
+    const auto flush = [&] {
+        if (!word.empty()) words.push_back(word);
+        word.clear();
+    };
+    for (char ch : text.substr(0, 4096)) {
+        if (ch == '\n' || ch == '\r') {
+            comment = false;
+            flush();
+        } else if (comment) {
+        } else if (ch == '#') {
+            comment = true;
+            flush();
+        } else if (std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '.' ||
+                   ch == '-') {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        } else {
+            flush();
+        }
+    }
+    flush();
+    for (size_t i = 0; i < words.size(); ++i) {
+        const std::string& w = words[i];
+        if (w == "on") {
+            h.on = true;
+        } else if (w == "off") {
+            h.on = false;
+        } else if (w == "probe") {
+            h.probe = true;
+        } else if (w == "radius" && i + 1 < words.size()) {
+            char* end = nullptr;
+            const float cm = std::strtof(words[i + 1].c_str(), &end);
+            if (end && *end == '\0' && (cm == 0.0f || (cm >= kMinRadiusCm && cm <= kMaxRadiusCm))) {
+                h.radiusCm = cm;
+            } else {
+                ++h.unknown;
+            }
+            ++i;
+        } else {
+            ++h.unknown;
+        }
+    }
+    return h;
+}
+
+// Near enough for the hide: no limit, or the distance unknown (never shows his head by
+// mistake), or within the radius.
+inline bool NearHead(const HeadView& h, float eyeToHeadCm) {
+    return h.radiusCm <= 0.0f || !(eyeToHeadCm >= 0.0f) || eyeToHeadCm <= h.radiusCm;
+}
+
+enum class HeadViewState : uint8_t {
+    Off,        // head_view.txt off: show_head.txt decides, as before
+    NotHooked,  // the game's places not all found or not hooked: the old collapse (fail-safe)
+    Waiting,    // on, hooked, no main-view draw of his head yet: the old collapse until one
+    Working,    // his head's main-view draws are found and left out: no collapse
+    Lost,       // through his eyes for a while with none found: the old collapse (fail-safe)
+};
+
+inline const char* HeadViewStateName(HeadViewState s) {
+    switch (s) {
+        case HeadViewState::Off: return "off";
+        case HeadViewState::NotHooked: return "NOT hooked";
+        case HeadViewState::Waiting: return "waiting";
+        case HeadViewState::Working: return "working";
+        default: return "LOST";
+    }
+}
+
+// `lastSeen`: the tick of the last main-view draw of his head seen in first person (0: none);
+// `firstPersonSince`: the tick the player last started seeing through his eyes (0: not now).
+inline HeadViewState HeadViewStateOf(const HeadView& h, bool hooked, uint64_t now,
+                                     uint64_t lastSeen, uint64_t firstPersonSince) {
+    if (!h.on) return HeadViewState::Off;
+    if (!hooked) return HeadViewState::NotHooked;
+    if (lastSeen && now >= lastSeen && now - lastSeen <= kHeadSeenMs) return HeadViewState::Working;
+    if (firstPersonSince && now >= firstPersonSince && now - firstPersonSince > kHeadSeenMs) {
+        return HeadViewState::Lost;
+    }
+    return HeadViewState::Waiting;
+}
+
+// The old head-joint collapse (scaled onto the neck in the one pose every pass reads: his shadow
+// loses the head) runs only when show_head.txt is not there and the view hide is not working.
+// Waiting (the first moments through his eyes) keeps the collapse only until the view hide has
+// worked once this run (`seenBefore`): the collapsed head's draws are still drawn and found, so
+// the first one turns it off, and after that a new look through his eyes starts without it.
+inline bool CollapseHead(bool showHead, HeadViewState s, bool seenBefore) {
+    if (showHead || s == HeadViewState::Working) return false;
+    return !(s == HeadViewState::Waiting && seenBefore);
 }
 
 // --- The probe's table -------------------------------------------------------------------------
@@ -438,9 +639,10 @@ inline void Describe(const Config& c, char* out, size_t size) {
                       c.off ? " (off)" : "", c.probe ? "; the probe on" : "");
         return;
     }
-    std::snprintf(out, size, "hidden from the view only (his shadow keeps them):%s%s%s%s%s; the "
-                  "main view %s; %d own keys%s",
-                  c.all ? " all of him" : "", c.face ? " face" : "", c.hair ? " hair" : "",
+    std::snprintf(out, size, "hidden from the view only (his shadow keeps them):%s%s%s%s%s%s; "
+                  "the main view %s; %d own keys%s",
+                  c.all ? " all of him" : "", c.head ? " his head (head_view.txt)" : "",
+                  c.face ? " face" : "", c.hair ? " hair" : "",
                   c.mask ? " mask" : "", c.helmet ? " helmet" : "",
                   c.kind ? "by the camera's kind" : "by its camera", c.ownKeys,
                   c.probe ? "; the probe on" : "");

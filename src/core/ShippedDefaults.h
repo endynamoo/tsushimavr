@@ -41,6 +41,9 @@ inline const std::vector<Default>& All() {
     static const std::vector<Default> all = {
         // Sword, hands and body
         {L"anchors.txt", ""},
+        // His head out of the view only, his shadow keeping it (the same with no file;
+        // Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6; the owner, 2026-12-09: the system now).
+        {L"head_view.txt", "on\n"},
         {L"blade_wipe.txt", ""},
         {L"physical_sword.txt", ""},
         {L"tanto.txt", ""},

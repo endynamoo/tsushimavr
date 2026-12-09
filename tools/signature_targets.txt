@@ -343,6 +343,8 @@ SkinPaletteBinder     0xAAD940  code  src/game/Headwear.h       a skinned draw's
 SkinnedDrawEmptyA     0x647341  code  src/game/Headwear.h       a skinned draw list's je past an empty mesh (mesh +0x18 & 0xFFFFFF); context rbx, binding rcx, part r15, mesh r13
 SkinnedDrawEmptyB     0xAAFC74  code  src/game/Headwear.h       the non-instanced draw's je past an empty mesh; context rsi, binding r13, part rdi, mesh rax
 NonInstancedDraw      0xAAE0C0  code  src/game/Headwear.h       the non-instanced skinned draw (record +0x10 binding, +0x18 part)
+SkinnedDrawEmptyD     0xAFC2F2  code  src/game/Headwear.h       a third draw list's je past an empty mesh (head_view.txt); record rdi, part r12, mesh rax, the list at [rsp+0x60]
+SkinnedDrawEmptyE     0xAFCDE3  code  src/game/Headwear.h       a fourth draw list's je past an empty mesh (head_view.txt); record r13, mesh rdi, the list at [rsp+0x70]
 RenderMainView        0x1EF0D40 data  src/game/Headwear.h       the main view's camera: a render context's +0x2A60 in the main view
 # Legends' real menu scene behind the Ghost title (title_scene.txt, TitleScene.h, docs/MAIN-MENU.md)
 RequestWarp           0x918350  code  src/game/TitleSceneGame.cpp  RequestWarp(game, request, params): every warp (title_scene.txt's hook)
