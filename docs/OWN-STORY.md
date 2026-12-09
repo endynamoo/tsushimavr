@@ -452,13 +452,223 @@ lets the cutscene skip fast-forward it (the task still completes the game's way)
 - **Friendly people:** the occupation's end makes `m_am_ariake_temple` Available (temple life,
   criers). For an enemy-held world, request it back to 0.
 
+## Voice run 2026-12-09
+
+**[live]**: the owner's voice probe, bout 248, flat, `story.txt` = `probe voices`. It ran from
+Yuna's bed through the village, the armoury and the armoury fight, to the farmhouse.
+`story_probe_2.log` has 224 first loads (each name once) and the task changes.
+
+- **Times** are seconds since the probe started (about 14:11:34). The log's last line is at
+  **1000.9 s** (about 14:28): `t_follow_goto_stables` (6760) had just gone active. **The stables
+  fight and the horse are not in the log.** The next start (14:31:35) reported that the last start
+  "did NOT close normally". That start overwrote `tsushimavr.log`, so it holds nothing of the run.
+- **Two passes of the wake-up.** At 71.2 s the game went to the title, and at 103.3 s a save
+  from before the wake-up loaded (all of `m_gp_occupation` went back to Unavailable). The
+  wake-up then ran again from 151.5 s. This was a reload, not a failure.
+- **A load is not proof of a play.** At 39 to 42 s and 415 to 419 s, a dozen villager and Mongol
+  lines from other missions load within 2 s. That looks like a crowd being given its lines when it
+  spawns. Yuna's lines load one at a time, each within a second of the task that calls for it, so
+  for her a load is very likely the moment she speaks [guess, strong].
+- **Every line has the same caller.** All 212 `line~speaker` loads come from **`+0xB636CB`**,
+  the return from the loader inside the line player `+0xB63450`. That includes barks, calls,
+  story lines, Yuna, Jin and the Mongols. The other callers (`+0x724C71/+0x724C8A`,
+  `+0xABD8DE/+0xABD94B`) load only the polycut and movie audio (`s_gp_*`, `v_gp_*`, `splash_pc`).
+  **So the caller cannot tell a story line from a bark. The filter has to go by name and speaker.**
+
+### 1. Every Yuna line heard (38 different lines)
+
+- **Systemic or companion barks: none.** Yuna did not say a single `b_buddy_*`, `b_combat_*`,
+  `b_exert_*` or `c_nag_*` line. That held in the armoury fight too, with the owner fighting next
+  to her. **In the prologue the game does not run her buddy barks.** If our companion is to have
+  them, we must play them ourselves (the director's Play step).
+- **Story lines: all 38.** Each one is `m_gp_*`, which the probe labels as kind `story`, take -1,
+  from `+0xB636CB`. Thirty belong to `m_gp_occupation` and eight to `m_gp_escape`. The task in the
+  table is the newest active task of the mission when the line loaded (word in brackets).
+
+| s | Line (`~yuna`) | Task active | Class |
+|---|---|---|---|
+| 315.2 | `m_gp_occupation_yuna_house-05` | `t_yuna_house_goto_window` (6646) | plot |
+| 329.4 | `m_gp_occupation_no_talk-02` | `t_yuna_house_goto_woodpile` (6648) | plot |
+| 346.4 | `m_gp_occupation_yuna_down-01`, `-02` | `t_yuna_house_goto_woodpile` (6648) | plot |
+| 385.7, 387.1 | `m_gp_occupation_yuna_down_outro-01`, `-03` | `t_check_position` (6651), `t_goto_yuna_house_to_front_fence` (6655) | plot |
+| 392.3 | `m_gp_occupation_bush-01` | `t_goto_nearWall` (6657) | stealth hint |
+| 395.9 | `m_gp_occupation_killped_alt-02` | `t_pause_guard_moves_from_kill` (6659) | plot |
+| 408.0 | `m_gp_occupation_save_jito-02` | `t_goto_crawl_shed_tutorial` (6662) | plot |
+| 430.7 | `m_gp_occupation_nextcrawl-01` | `t_wait_MongolEvents` (6668) | stealth hint |
+| 438.3 | `m_gp_occupation_murderped-02` | `t_events_while_undercrawlspace` (6670) | plot |
+| 442.2 | `m_gp_occupation_no_help-01` | `t_timer_unlock_crawlspace_exit` (6671) | plot |
+| 450.5 | `m_gp_occupation_raidparty_intro-01` | `t_goto_middle_vista` (6673) | plot |
+| 457.3 | `m_gp_occupation_squeezethrough-01` | `t_goto_beginning_pigpen` (6677) | stealth hint |
+| 488.4, 493.9 | `m_gp_occupation_road_blocked-01`, `road_blocked_alt-01` | `t_player_near_reiko_cover` (6684), `t_wait_forBlockingCart` (6686) | plot |
+| 499.2 | `m_gp_occupation_road_yunago_alt-01` | `t_wait_forBlockingCart` (6686) | stealth hint |
+| 505.0 | `m_gp_occupation_mainroad_delay-01` | `t_sneak_across_square` (6688) | stealth hint |
+| 512.7 | `m_gp_occupation_roof_guards-02` | `t_event_surrounded` (6689) | stealth hint |
+| 522.0 | `m_gp_occupation_wat_roof-03` | `t_cross_rooftop_house1` (6692) | stealth hint |
+| 525.1, 528.0 | `m_gp_occupation_wat_roof_alt_b-01`, `-03` | `t_goto_between_house1and2` (6693) | stealth hint |
+| 539.1 .. 542.2 | `m_gp_occupation_loot_intro-01`, `-02`, `-04` | `t_goto_jumpInto_house3` (6695), `t_goto_house3_bottomStairs` (6697) | loot hint |
+| 555.4 | `m_gp_occupation_loot_exit_house-01` | `t_pause_unlock_house3_crawlspace` (6699) | loot hint |
+| 560.6 | `m_gp_occupation_wat_sword-01` | `t_house3_usecrawlspace_to_exterior` (6700) | plot (the sword) |
+| 567.8, 568.4 | `m_gp_occupation_buyer_callout-01`, `buyer_dead-01`, `-02` | `t_goto_armory_window` (6702), `t_armory_window_enter` (6705) | plot |
+| 892.9, 901.2 | `m_gp_escape_findstables-01`, `-06` | `t_wait_at_crawlspace_exit` (6743), after the armoury fight | escape |
+| 956.3 .. 959.8 | `m_gp_escape_stagingcamp-04`, `-06`, `-07` | `t_goto_ridge_with_Yuna` (6748), `t_warparty_past_player` (6749), `t_follow_yuna_across_road` (6752) | escape |
+| 982.2, 986.0 | `m_gp_escape_trouble-04`, `trouble_wat-03` | `t_lead_goto_burning_farmhouse` (6757) | escape |
+| 1000.9 | `m_gp_escape_littlefurther-01` | `t_follow_goto_stables` (6760) | escape |
+
+Jin (`hero`) has 31 lines in the same scenes (`m_gp_occupation_on_wakeup`, `_komoda_fallen`,
+`_post_squeeze`, `_search_armor`, `_armor_on`, `_search_whetstone`, `_sword_search_e`, and the
+other half of each conversation above). Their caller is the same.
+
+### 2. Keep or block, for our companion in our story
+
+Stamp list B stamps rows 2 to 5, which is the whole occupation, and keeps the escape's fights.
+
+- **Keep: 8, all of `m_gp_escape_*`.** They play in the scene we keep (the armoury fight, the ridge,
+  the road, the farmhouse, the way to the stables), and they fit it: find the stables, the war
+  party, trouble at the farmhouse, "a little further". `stagingcamp-*` belongs to tasks we stamp
+  (6749, 6752), so it will probably not fire at all. If it does, it fits.
+- **Block: 30, all of `m_gp_occupation_*`.** They belong to the stealth chain and its story (the
+  house, the hiding, Jito, the murdered villager, the buyer, the sword). In list B their tasks are
+  stamped, so they should not fire. The filter is the safety net for when a stage runs anyway: a
+  task we leave active, the fallback, or a stage the stamp missed.
+  - **17 are plot lines and should never play:** `yuna_house-05`, `no_talk-02`, `yuna_down-01/02`,
+    `yuna_down_outro-01/03`, `killped_alt-02`, `save_jito-02`, `murderped-02`, `no_help-01`,
+    `raidparty_intro-01`, `road_blocked-01`, `road_blocked_alt-01`, `wat_sword-01`,
+    `buyer_callout-01`, `buyer_dead-01/02`.
+  - **13 are stealth or loot hints, candidates for the director's Play step** (a listen
+    decides). The village is the same, so some could still fit: `bush-01`, `nextcrawl-01`,
+    `squeezethrough-01`, `road_yunago_alt-01`, `mainroad_delay-01`, `roof_guards-02`,
+    `wat_roof-03`, `wat_roof_alt_b-01/03`, `loot_intro-01/02/04`, `loot_exit_house-01`.
+    The filter only stops the game from playing them by itself.
+- **Do the callers separate them?** No: every line comes from `+0xB636CB`. The probe's kind is
+  `story` for all 38 as well. What does separate them, cleanly, is the **name prefix plus the
+  speaker**. In this run, `m_gp_occupation_*` with speaker `yuna` or `hero` is exactly the set to
+  block. The village's crowd and Mongols use other missions' line names (`m_gp_clear_komatsu_*`,
+  `m_sp_masako_*`, ...) and would not be touched. Only two Mongol lines and one villager line carry
+  the `m_gp_occupation_` prefix: `mongol_shout_a`, `murderped-01/03/04`.
+
+### 3. Did being spotted fail the mission?
+
+**It does not fail the mission: it restarts the stealth stage at its checkpoint.**
+
+- **The fail.** At 352.4 to 355.4 s, Mongols noticed Jin (`b_awareness_react_start_allies_relaxed`,
+  `b_awareness_combat_start_jobmates`, `c_investigate_identify_hero`). This was in the stealth
+  tutorial, with `t_check_position` (6651) and `t_tutorial_stealth_complete` (6652) active.
+  At **365.6 s**, about 10 s after "identify hero", Jin was gone (a load screen), and the stage
+  rolled back:
+  - `t_yuna_house_goto_woodpile` (6648): complete -> active.
+  - `t_tutorial_timer_convo`, `t_tutorial_stealth`, `t_check_position` and
+    `t_tutorial_stealth_complete` (6649..6652) -> none.
+  At 376.8 s the woodpile completed again, and the tutorial ran a second time. **Being seen
+  means a reload to the stage's checkpoint, the woodpile, and nothing worse.** No `t_synch_*`
+  task and no fail task is involved, and the mission stayed Active.
+- **Seen without a fail.** At 326.5 to 329.4 s, during `t_yuna_house_outside_house` (6647) and
+  before the tutorial began, the same three kinds of bark were heard. Yuna's `no_talk-02` came at
+  the same moment, and nothing rolled back. At 428.8 s a lone `react_start` (a suspicion only)
+  came during `t_goto_near_shedFront`, again with no rollback. **The fail rule is part of the
+  tutorial's stages, not something the game does everywhere** [guess, from these two cases].
+- **The escape.** In the armoury fight, `t_armory_defeat_mongols` (6741) went complete -> active
+  twice, at 902.4 and 924.5 s. Each time it followed new Mongols spotting Jin (893.9 s and
+  916.8 s), and each time Jin was at exactly `(-126959, -326228, 4101)`. That is either a new
+  wave or a death retry to a fixed spot [guess]. Either way, no `t_synch_*` rollback happened,
+  and the road fight's `t_synch_pre_first_encounter` (6754) ran straight through (968.6 ->
+  973.6 s). The run 247 death rollback described above did not come back.
+- **For our village:** stamp list B stamps the tutorial, so its fail rule is gone with it. Getting
+  seen in our village then means an ordinary fight [guess, strong].
+
+### 4. Other speakers worth reusing (our overrun garrisons)
+
+- **The Mongols' systemic barks** come from `gv_mongol01..06` by themselves, for any Mongol in
+  any group, and we need to do nothing for them:
+  - `b_awareness_react_start_allies_relaxed_01`, `_react_start_allies_vigilant_01`: a suspicion;
+  - `c_investigate_identify_hero-01`: "it's him";
+  - `b_awareness_combat_start_jobmates_01`, `b_awareness_combat_allies_vigilant_01`: the fight starts;
+  - `b_awareness_react_explosion_allies_01`, `b_combat_taunt`, `b_combat_issue_command`,
+    `b_combat_ally_killed`: in the fight;
+  - `c_chatter_route_allies_relaxed_01`: patrol chatter.
+  
+  An overrun garrison made from the game's own groups gets all of these for free.
+- **The crowd's scene lines.** The occupied village's ambient Mongols (`mongol01/02/04`,
+  `moncap01`) and villagers (`ped_male*`, `ped_female*`) use lines named after other missions:
+  - Mongols: `m_sp_masako_e3_mongol_execution-01..04`, `m_sp_masako_e3_monk_intimidation-04/06`,
+    `m_sp_family_bridge_archer_banter-01/03/04`, `m_gp_storm_mongol_chatter-05`,
+    `m_gp_storm_mongol_shout-01`, `m_gp_assault_on_kaneda_mongol_threat-01`,
+    `m_gp_clear_komatsu_warlord_fight-02`, `m_tr_focus_dfa_rough_up_b/e`;
+  - villagers: `m_gp_clear_komatsu_panic_*`, `m_gp_yarikawa_defend_fallen_cries_*`,
+    `_fleeing_*`, `m_gp_occupation_peasant_flee_*`, `_ped_beg-*`, `_fire_scream_a`.
+  
+  **This is the pool for an overrun village's life:** executions, intimidation, archers' banter,
+  panic, begging. We get it by placing the game's ambient scenes, not by playing lines. The
+  filter must not touch these speakers.
+- The escape adds `kiheiji` (`m_gp_escape_trouble-02`, the farmhouse). It is a named character,
+  so we don't reuse it.
+
+### 5. The filter, ready to build
+
+- **Switch:** the `story.txt` word **`hush`**. It is off by default; the beta's default stays
+  the game's own voice. Two ways to turn it on: `hush` blocks `yuna` and `hero`, and
+  `hush all` blocks every speaker of a blocked line. `off` and safe mode turn it off as they do
+  for the other words.
+- **Rule (pure, `StoryProbe.h` or a new `VoiceFilter.h`, tested in `story_probe_selftest`):**
+  `ShouldBlockVoice(name)`:
+  - parse `line~speaker+take` with the existing `ParseVoiceLine`;
+  - block if the line starts with **`m_gp_occupation_`** and the speaker is `yuna` or `hero`
+    (with `hush all`, any speaker);
+  - never block names without a `~`, and never block `m_gp_escape_*`;
+  - a keep list of exact line names, which starts empty, lets a hint through once the owner
+    has listened.
+  
+  Self-tests: the 30 Yuna occupation lines block; the 8 escape lines pass; `b_combat_taunt~gv_mongol06+03`,
+  `m_gp_clear_komatsu_panic_male_a-01~ped_male` and `m_gp_occupation_murderped-03~mongol01` pass
+  (the last one blocks only with `all`).
+- **Hook: after the resolve, not at the loader.** It is a mid hook at **`+0xB6368A`**, the
+  instruction after `call +0xAC8290`. That instruction is `mov rcx, [rsp+0x38]` (bytes
+  `48 8B 4C 24 38`; check them first, else off with one log line). No branch lands in
+  `+0xB6368A..+0xB6368F`.
+  - **How to read the name:** `p = *(char**)(ctx.rsp+0x38)` points to a counted string, and the
+    name `line~speaker+take` is at `p+4`. That is the same string the loader gets as `rdx`.
+  - **If it is blocked:**
+    1. set `ctx.rcx = p`;
+    2. write `*(uint64_t*)(ctx.rbp+0x50) = 0`;
+    3. set `ctx.rip = base + 0xB636E8`.
+    
+    That is exactly the path the game takes when the resolve gives back an empty name: at
+    `+0xB63697`, `cmp byte [rcx+4], 0` / `je +0xB636E8`. The loader is skipped, the handle at
+    `[rbp+0x50]` stays 0, and the line player carries on with its own "no audio" case. Nothing
+    is invented: the mod chooses an existing branch.
+  - Log each blocked name once in `story_probe_N.log` (`hush m_gp_occupation_bush-01~yuna`).
+- **Gate:** only while our story owns the village, meaning `stamp` is active or `hush` is
+  given explicitly. Our own future Play calls bypass the hook, for example with a thread-local
+  "ours" flag around the call.
+- **Risk: does a blocked line stall a conversation?**
+  - **For the mainline, the run says no.** It moves on the player's triggers, not on a line's
+    end. The conversation tasks are side branches that the next trigger cancels:
+    - `t_armory_window_convo` (6706): active at 568.4 s, **none** at 569.4 s when Jin went in;
+    - `t_convo_up_help_lines` (6690): active at 515.3 s, none at 518.3 s when he climbed;
+    - `t_finished_convo_auto_move_yuna` (6674): active at 451.1 s, none at 452.1 s when he passed
+      her;
+    - `t_investigate_ridge_complete_conv` and `t_convo_callout` never went active.
+  - **The one candidate wait** is `t_tutorial_timer_convo` (6649). It completed after 5.0 s
+    the first time and after 8.1 s on the retry. That may be a wait on her `yuna_down` lines or
+    on the player [unknown]. It sits in the stamped tutorial.
+  - **The skipped branch is the game's own case for a line with no audio,** so a conversation
+    should treat a blocked line as one that is over at once, or after a time it estimates
+    [guess, strong]. **The subtitle may still show**, because the line player still runs with
+    handle 0 [unknown].
+  - **The test:** one flat run with `probe voices hush` through the woodpile and the tutorial.
+    It passes if `t_check_position` (6651) follows `t_tutorial_timer_convo` as before, and the
+    probe log shows `hush` lines but no new `m_gp_occupation_*~yuna` loads.
+  - **The fallback if it stalls:** do not skip the branch. Redirect the line to a near-silent
+    take of the same speaker (a breath, `b_exert_breathe`), so the line still has audio.
+
 ## Unknowns
 
 1. Whether a queued task change runs its rules (STORY-STAMP unknown 1).
-2. Whether being seen fails `m_gp_occupation`.
+2. ~~Whether being seen fails `m_gp_occupation`~~: in the stealth tutorial it reloads the stage
+   at the woodpile; the mission does not fail ("Voice run 2026-12-09", 3).
 3. ~~Which task gives the katana and the armour~~: answered, `t_inside_armory_collect_katana`
    and `t_fade_out_and_equip_armor` ("From the 2026-12-09 flat run").
-4. Whether a refused voice load stalls a conversation.
+4. Whether a refused voice load stalls a conversation: the mainline does not wait on lines ("Voice
+   run 2026-12-09", 5); `t_tutorial_timer_convo` is the one to test.
 5. The line player's call (`+0xB63450`'s arguments) and the meaning of each line (a listen).
 6. Yuna's prefab, skeleton and gear record.
 7. Whether `t_inside_armory_collect_katana` completed early starts its cutscene or a draw.
@@ -477,5 +687,8 @@ lets the cutscene skip fast-forward it (the task still completes the game's way)
   (`+0x1139048`, used in `+0x5B60D0`); direct callers of `+0xAC8290` (`+0x5B4DED`,
   `+0x5B4FA0`, `+0x988EB0`, `+0xB63450`, `+0xB6B59C`) and of `+0x5B60D0` (`+0x724C40`,
   `+0xABD72A`, `+0xB63450`); the PostEvent wrapper `+0xAC8CB0`.
+- **Voice run:** `story_probe_2.log` read with the task ids named from the `game.sprig.xpps` table
+  (a scratch script, not committed); the line player `+0xB63450` read around `+0xB63685..+0xB636E8`
+  (capstone over the exe's image) for the filter's branch.
 - **Clean room:** no other game's or mod's code or assets; nothing of the game's data in the repo.
 - Nothing was run in the game, and nothing was written to the game folder or saves.
