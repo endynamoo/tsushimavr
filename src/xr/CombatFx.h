@@ -17,8 +17,9 @@
 //   combat_fx.txt     one word a line (or on one line): "ms 300" (its length, 150 to 1000),
 //                     "strength 0.55" (the edge's darkness at its peak, 0 to 1), "tint 0.35 0.02
 //                     0.02" (the edge's colour), "rearm 10" (s of calm before the next one, 2 to
-//                     120), "inner 30" and "outer 55" (the ring, degrees), "off". No file: on,
-//                     with these.
+//                     120), "inner 30" and "outer 55" (the ring, degrees), "off", "keep_blur"
+//                     (the game's radial blur stays: src/game/FightBlur.h), "blur_watch 3"
+//                     (fight starts the blur's watch logs, 0 to 10). No file: on, with these.
 //
 // The trigger is the game's fight flag on Jin (roommove::GameFight), which is not purely
 // "enemies engaged": it rises when the bow is drawn too, with no enemy anywhere
@@ -50,6 +51,8 @@ inline constexpr float kRingLowest = 10.0f;
 inline constexpr float kRingHighest = 85.0f;
 inline constexpr uint64_t kBowMs = 1500;  // a flag's rise this soon after the bow was held
 inline constexpr float kEnemyNear = 20.0f;  // m: a census enemy this near makes it a fight
+inline constexpr int kBlurWatchDefault = 3;  // fight starts the blur's watch logs (FightBlur.h)
+inline constexpr int kBlurWatchHighest = 10;
 
 struct Settings {
     bool on = true;
@@ -61,6 +64,8 @@ struct Settings {
     float rearm = kRearmDefault;
     float inner = kInner;
     float outer = kOuter;
+    bool keepBlur = false;  // "keep_blur": the game's radial blur is not held at 0 (FightBlur.h)
+    int blurWatch = kBlurWatchDefault;  // "blur_watch <n>": fight starts watched (FightBlur.h)
     int unknown = 0;  // words not understood
 };
 
@@ -80,6 +85,18 @@ inline Settings Parse(bool exists, const std::string& text, bool noFile) {
                 s.offWord = true;
             } else if (word == "on") {
                 // the default
+            } else if (word == "keep_blur" || word == "keepblur") {
+                s.keepBlur = true;
+            } else if (word == "blur_watch") {
+                size_t next = at;
+                if (comfort::detail::Number(comfort::detail::Word(lower, &next), &number)) {
+                    s.blurWatch = std::isfinite(number) ? static_cast<int>(Clamp(number, 0.0f,
+                                                              static_cast<float>(kBlurWatchHighest)))
+                                                        : kBlurWatchDefault;
+                    at = next;
+                } else {
+                    ++s.unknown;
+                }
             } else if (word == "ms") {
                 size_t next = at;
                 if (comfort::detail::Number(comfort::detail::Word(lower, &next), &number)) {

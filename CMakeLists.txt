@@ -63,6 +63,7 @@ add_library(tsushimavr SHARED
     src/game/MushinStormGame.cpp
     src/game/SunshineGame.cpp
     src/game/LegendsWorldGame.cpp
+    src/game/FightBlurGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/NoGlintsGame.cpp
     src/game/KageKubiGame.cpp
@@ -1557,6 +1558,18 @@ add_executable(combat_fx_selftest tests/combat_fx_selftest.cpp)
 target_include_directories(combat_fx_selftest PRIVATE src)
 target_compile_options(combat_fx_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(combat_fx_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's fight-start blur held at 0 (src/game/FightBlur.h, header only:
+# when it is held, the write, the runs' log, the watch around a fight's start). Run:
+#   build\bin\fight_blur_selftest.exe
+add_executable(fight_blur_selftest tests/fight_blur_selftest.cpp)
+target_include_directories(fight_blur_selftest PRIVATE src)
+target_compile_options(fight_blur_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(fight_blur_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
