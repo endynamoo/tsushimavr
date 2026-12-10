@@ -514,7 +514,7 @@ void Tick() {
         if (WriteClock(state, Fraction(to))) {
             ++g_clockWrites;
             g_gameClock.Wrote(to);
-            // A minute's creep back in Hold is every in-game minute: logged only when it jumps.
+            // The creep back in Hold (kHoldStep, a few times a second): logged only when it jumps.
             if (Apart(clockHour, to) > 0.25f && now >= g_nextJumpLogAt) {
                 g_nextJumpLogAt = now + 5000;
                 char a[8], b[8];

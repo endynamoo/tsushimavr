@@ -124,12 +124,20 @@ void TestClock() {
     Settings s = Parse(true, "hour 12");
     float to = -1.0f;
     Check("hold: at 12:00 nothing is written", !ClockWrite(s, 12.0f, &to));
-    Check("hold: half a minute on, nothing", !ClockWrite(s, 12.0f + 0.5f / 60.0f, &to));
+    Check("hold: a second on, nothing", !ClockWrite(s, 12.0f + 1.0f / 3600.0f, &to));
+    // 2026-12-09: no more minute's creep (the sun stepped 0.25 degrees every ~10 s).
+    Check("hold: half a minute on, back to 12",
+          ClockWrite(s, 12.0f + 0.5f / 60.0f, &to) && to == 12.0f);
+    Check("hold: three seconds on, back to 12",
+          ClockWrite(s, 12.0f + 3.0f / 3600.0f, &to) && to == 12.0f);
+    Check("hold: a second before, nothing", !ClockWrite(s, 12.0f - 1.0f / 3600.0f, &to));
     Check("hold: two minutes on, back to 12", ClockWrite(s, 12.0f + 2.0f / 60.0f, &to) && to == 12.0f);
     Check("hold: night (22:00), to 12", ClockWrite(s, 22.0f, &to) && to == 12.0f);
     s = Parse(true, "hour 0");
-    Check("hold: at 0:00, 23:59.5 is half a minute off over midnight (no write)",
-          !ClockWrite(s, 23.0f + 59.5f / 60.0f, &to));
+    Check("hold: at 0:00, 23:59:59 is a second off over midnight (no write)",
+          !ClockWrite(s, 23.0f + 3599.0f / 3600.0f, &to));
+    Check("hold: at 0:00, 23:59.5 is half a minute off over midnight (back to 0)",
+          ClockWrite(s, 23.0f + 59.5f / 60.0f, &to) && to == 0.0f);
     s = Parse(true, "hours 10 14");
     Check("window: 12:00 runs", !ClockWrite(s, 12.0f, &to));
     Check("window: 14:00 back to 10", ClockWrite(s, 14.0f, &to) && to == 10.0f);

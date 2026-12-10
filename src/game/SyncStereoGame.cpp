@@ -94,6 +94,10 @@ std::atomic<bool> g_cutNext{false};      // a camera cut for the next tick (a ch
 safetyhook::MidHook g_foldHook;   // SetViewProjFrustum's first instruction
 safetyhook::MidHook g_grassHook;  // frame end's grass release
 safetyhook::MidHook g_flipHook;   // the scheduler's flip reading jobs made (+0x4D89E2)
+safetyhook::MidHook g_shadowFrameHook;  // frame view's call of the shadow frame (kShadowFrameSite)
+std::atomic<bool> g_shadowFrameLeft{true};  // shadow_frame=left: the second render skips it
+std::atomic<bool> g_shadowFrameHooked{false};
+std::atomic<uint32_t> g_shadowFrameSkips{0};  // second renders that kept the left eye's (10 s)
 std::atomic<uint32_t> g_flipSeq{0};     // flips seen
 std::atomic<uint32_t> g_madeAtFlip{0};  // jobs made as the last flip read it
 uint32_t g_lastFlipSeq = 0;             // game thread: g_flipSeq at the last frame end
@@ -241,7 +245,8 @@ std::string ReadSwitch(bool* there) {
 bool Same(const Settings& a, const Settings& b) {
     return a.there == b.there && a.mode == b.mode && a.probeFrames == b.probeFrames &&
            a.probeEvery == b.probeEvery && a.eyes == b.eyes && a.particles == b.particles &&
-           a.fallback == b.fallback;
+           a.fallback == b.fallback && a.eyeHistory == b.eyeHistory && a.waitMs == b.waitMs &&
+           a.shadowFrameLeft == b.shadowFrameLeft;
 }
 
 void Apply(const Settings& s) {
@@ -255,9 +260,10 @@ void Apply(const Settings& s) {
     g_fallbackWord.store(s.fallback, std::memory_order_relaxed);
     g_probe.left = s.mode == Mode::Probe ? s.probeFrames : 0;
     Log("sync stereo: native_stereo.txt %s: %s (probe_frames=%d probe_every=%d eyes=%d "
-        "particles=%d eye_history=%d wait_ms=%d)%s%s",
+        "particles=%d eye_history=%d wait_ms=%d shadow_frame=%s)%s%s",
         s.there ? "is there" : "is gone", ModeName(s.mode), s.probeFrames, s.probeEvery,
         s.eyes ? 1 : 0, s.particles ? 1 : 0, s.eyeHistory ? 1 : 0, s.waitMs,
+        s.shadowFrameLeft ? "left" : "each",
         s.mode == Mode::On && !g_planOk.load()
             ? ": the second render's calls were not all found, so `on` only probes"
             : "",
@@ -273,6 +279,13 @@ void Apply(const Settings& s) {
     g_eyeHistory.store(s.eyeHistory, std::memory_order_relaxed);
     if (s.eyeHistory != before.eyeHistory) WarnEyeHistory();
     g_waitMs.store(s.waitMs, std::memory_order_relaxed);
+    g_shadowFrameLeft.store(s.shadowFrameLeft, std::memory_order_relaxed);
+    if (s.shadowFrameLeft != before.shadowFrameLeft || !before.there) {
+        Log("sync stereo: shadow frame: %s%s",
+            s.shadowFrameLeft ? "the right eye keeps the left eye's (shadow_frame=left)"
+                              : "each eye makes its own, the old way (shadow_frame=each)",
+            g_shadowFrameHooked.load() ? "" : " (its call was NOT found: each eye makes its own)");
+    }
     g_health = HealthWindow{};
     g_judge = HealthJudge{};
     g_backoff = Backoff{};
@@ -602,6 +615,19 @@ void OnGrass(SafetyHookContext& ctx) {
     ctx.rip = g_base + kGrassAfter;
 }
 
+// Frame view's call of the shadow frame (SyncStereo.h kShadowFrameSite): skipped in the second
+// render with shadow_frame=left, so the right eye draws with the left eye's frame.
+bool SkipShadowFrame() {
+    return g_shadowFrameHooked.load(std::memory_order_relaxed) &&
+           g_shadowFrameLeft.load(std::memory_order_relaxed);
+}
+
+void OnShadowFrame(SafetyHookContext& ctx) {
+    if (g_phase.load(std::memory_order_relaxed) != 1 || !SkipShadowFrame()) return;
+    g_shadowFrameSkips.fetch_add(1, std::memory_order_relaxed);
+    ctx.rip = g_base + kShadowFrameAfter;
+}
+
 void OnStorePrev(SafetyHookContext& ctx) {
     CountIfMain(ctx, g_prevCalls);
 }
@@ -821,7 +847,7 @@ void SecondSummary(uint64_t now) {
         "opened after frame end, %llu no scheduler flip seen), %llu no clock; jobs waited for in "
         "%llu (avg %.2f ms, worst %.2f ms); %llu not a pair's left eye (%llu of them the camera not "
         "posed: a menu, the pause screen or a cutscene); headset %.1f fps, %.0f%% of them pairs; "
-        "SetPose in the second render %u%s",
+        "SetPose in the second render %u; shadow frame %s (%u kept the left eye's)%s",
         PerSecond(r.frameEnds, span), PerSecond(st.ran, span), PerSecond(st.ran, span),
         eyes ? "pairs" : "repeats", eyes ? PerSecond(st.ran, span) : PerSecond(r.frameEnds, span),
         PerSecond(presents - r.presents0, span), u(asked), u(st.ran),
@@ -830,7 +856,11 @@ void SecondSummary(uint64_t now) {
         st.waited ? st.waitMs / st.waited : 0.0, st.worstWaitMs, u(r.notVr), u(r.notPosed),
         PerSecond(hf, span),
         hf ? 100.0 * static_cast<double>(hp) / static_cast<double>(hf) : 0.0,
-        g_posesInSecond.exchange(0, std::memory_order_relaxed), state);
+        g_posesInSecond.exchange(0, std::memory_order_relaxed),
+        !g_shadowFrameHooked.load() ? "not found"
+        : g_shadowFrameLeft.load() ? "left"
+                                   : "each",
+        g_shadowFrameSkips.exchange(0, std::memory_order_relaxed), state);
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
     st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     r = RateStats{};
@@ -986,8 +1016,11 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     for (const int i : kFrozenIndices) {
         WriteBytes(g_base + kGameClock + i * sizeof(float), &frozen[i], sizeof(float));
     }
-    // The history stamps the first render set to this frame: back to the frame before.
+    // The history stamps the first render set to this frame: back to the frame before (not the
+    // shadow mask's when the shadow frame is the left eye's: SyncStereo.h kShadowFrameSite).
+    const bool skipShadowFrame = SkipShadowFrame();
     for (const Stamp& stamp : kStamps) {
+        if (!RewindsStamp(stamp, skipShadowFrame)) continue;
         const uintptr_t at = stamp.stampAt ? g_base + stamp.stamp : g_base + kAaObject + stamp.stamp;
         uint32_t value = 0;
         if (ReadValue(at, &value)) {
@@ -1371,6 +1404,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     }
     // Phase 2: every call of the second render, checked in the tick's bytes.
     g_plan = CheckPlan(f, fetch);
+    const bool shadowFrameFound = CheckShadowFrame(fetch);
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -1395,6 +1429,18 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_grassHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGrassSite), &OnGrass);
         g_flipHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kFlipRead), &OnFlip);
         g_planOk.store(g_foldHook && g_grassHook && g_flipHook, std::memory_order_release);
+        // The shadow frame's skip (kShadowFrameSite): optional; without it each eye makes its
+        // own, as before.
+        if (shadowFrameFound) {
+            g_shadowFrameHook = safetyhook::create_mid(
+                reinterpret_cast<void*>(base + kShadowFrameSite), &OnShadowFrame);
+        }
+        g_shadowFrameHooked.store(static_cast<bool>(g_shadowFrameHook), std::memory_order_release);
+        Log("sync stereo: the shadow frame's call (+0x%X -> +0x%X) %s", kShadowFrameSite,
+            kShadowFrame,
+            g_shadowFrameHooked.load() ? "found and hooked: shadow_frame=left skips it in the "
+                                         "second render"
+                                       : "NOT found or NOT hooked: each eye makes its own");
         Log("sync stereo: the second render's %d calls and checks found (%d steps, %d stamps, the "
             "scheduler and its flip, the grass release)%s",
             g_callCount + g_tailCount, g_plan.steps, static_cast<int>(std::size(kStamps)),
@@ -1449,6 +1495,8 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_foldHook = {};
         g_grassHook = {};
         g_flipHook = {};
+        g_shadowFrameHook = {};
+        g_shadowFrameHooked.store(false);
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");
