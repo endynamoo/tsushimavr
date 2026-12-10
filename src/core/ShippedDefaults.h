@@ -74,6 +74,9 @@ inline const std::vector<Default>& All() {
         {L"damage_by_hit.txt", ""},
         {L"finishers.txt", ""},
         {L"combat_pace.txt", ""},
+        // The attack lunge (Lunge.h, docs/ATTACK-LUNGE.md; the owner 2026-12-10, on): each melee
+        // swing pushes Jin a little toward his target. Words in Lunge.h.
+        {L"lunge.txt", "on\n"},
         {L"animal_hits.txt", ""},
         {L"prop_hits.txt", ""},
         {L"arrow_deflect.txt", ""},

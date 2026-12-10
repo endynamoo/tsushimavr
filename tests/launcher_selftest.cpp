@@ -83,8 +83,9 @@ void TestTable() {
     // owner's rule); prop_hits.txt (2026-12-04).
     // intro_horde.txt (2026-12-04, on by default: the owner's rule). tanto.txt (2026-12-04).
     // mushin.txt (2026-12-04, Mushin: on by default, the owner's rule). quiver_mesh.txt
-    // (2026-12-06, on by default: the owner's rule).
-    Check("table: the tested settings", tested == 42);
+    // (2026-12-06, on by default: the owner's rule). lunge.txt (2026-12-10, the attack lunge: on
+    // by default, the owner's rule).
+    Check("table: the tested settings", tested == 43);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -225,10 +226,10 @@ void TestFiles() {
               FromFile(s, FileWanted(s, Default(s)), FileText(s, Default(s))).on == Default(s).on);
     }
     // The tested files are the defaults: as many as the table marks tested (40 for the alpha:
-    // tanto.txt and Mushin; quiver_mesh.txt).
+    // tanto.txt and Mushin; quiver_mesh.txt; lunge.txt).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 42);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 43);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 

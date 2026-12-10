@@ -37,6 +37,7 @@
 #include "game/JutsuGame.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/LegendsWorldGame.h"
+#include "game/LungeGame.h"
 #include "game/MainMenuGame.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
@@ -222,6 +223,8 @@ void Build(Registry& r) {
     r.Add(&placejin::TableRow(), {{"storystamp"}});
     r.Add(&gamesound::TableRow());
     r.Add(&combatfxprobe::TableRow());
+    // The attack lunge (Lunge.h): lunge.txt only; realhit asks, roommove pushes.
+    r.Add(&attacklunge::TableRow());
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

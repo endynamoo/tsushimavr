@@ -41,6 +41,13 @@ bool TakeCovered();
 // ground run: no jump, vault, fall, landing, dodge or roll, pair or other skill).
 bool TakeWalkGround();
 
+// The move's commit hook, each of Jin's updates (the attack lunge, Lunge.h): true when every solve
+// of his since the last call was the walk/run skill's or the default's (standing: no skill moved
+// him) and none ran the gravity branch: on the ground, and no jump, vault, fall, landing, dodge,
+// roll, pair or other skill. True when there was no solve. Its own marks, apart from
+// TakeWalkGround's.
+bool TakeSteady();
+
 // Any thread: the solve path is on and in (the "solve" word and every check).
 bool Ready();
 

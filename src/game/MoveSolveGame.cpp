@@ -64,6 +64,10 @@ std::atomic<uint32_t> g_walkAll{0};
 std::atomic<uint32_t> g_groundSolves{0};
 std::atomic<uint32_t> g_groundWalk{0};
 std::atomic<uint32_t> g_groundAir{0};
+// The attack lunge's (TakeSteady): its own marks.
+std::atomic<uint32_t> g_steadySolves{0};
+std::atomic<uint32_t> g_steadyOk{0};
+std::atomic<uint32_t> g_steadyAir{0};
 // mushin.txt's "grip" and "turn" (MushinGrip.h): the walk/run's acceleration limit as asked and as
 // made, the last seen, and how many solves and turns were given them.
 std::atomic<float> g_accelGame{0.0f};
@@ -777,6 +781,17 @@ bool TakeWalkGround() {
     const uint32_t dw = w - g_groundWalk.exchange(w, std::memory_order_relaxed);
     const uint32_t da = a - g_groundAir.exchange(a, std::memory_order_relaxed);
     return ds > 0 && dw == ds && da == 0;
+}
+
+bool TakeSteady() {
+    const uint32_t s = g_solvesAll.load(std::memory_order_relaxed);
+    const uint32_t ok = g_walkAll.load(std::memory_order_relaxed) +
+                        g_solves[static_cast<int>(Caller::Default)].load(std::memory_order_relaxed);
+    const uint32_t a = g_air.load(std::memory_order_relaxed);
+    const uint32_t ds = s - g_steadySolves.exchange(s, std::memory_order_relaxed);
+    const uint32_t dok = ok - g_steadyOk.exchange(ok, std::memory_order_relaxed);
+    const uint32_t da = a - g_steadyAir.exchange(a, std::memory_order_relaxed);
+    return dok == ds && da == 0;
 }
 
 bool Ready() { return OffReason() == nullptr; }

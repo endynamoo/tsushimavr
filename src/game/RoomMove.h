@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "game/Lunge.h"
+
 namespace tsv::feature {
 class Feature;
 }  // namespace tsv::feature
@@ -99,6 +101,16 @@ struct LaunchRay {
 };
 int LaunchRays(LaunchRay* out, int most);
 void LaunchWall(uintptr_t person, const float at[3]);
+
+// The attack lunge (Lunge.h, lunge.txt): Jin pushed along `r` in his own move commit, from his
+// next update; it replaces one that still runs. Refused there (and said in the log) when he
+// rides, climbs, is in a pair, a finisher or a dash, is not on the ground on his walk/run, or a
+// room-scale wall is that way. RealHit's camera update.
+void Lunge(const lunge::Request& r);
+// The same swing got faster (Lunge.h Trigger's Raise): its push grows.
+void LungeRaise(lunge::Source source, uint32_t number, float distance, float seconds, float speed);
+// The lunge's wall ray (Lunge.h WallRay) met something at `at`: the push stops kStandOff short of it.
+void LungeWall(lunge::Source source, uint32_t number, const float at[3]);
 
 struct State {
     double total[2];  // how far he has really been moved, without what the game undid

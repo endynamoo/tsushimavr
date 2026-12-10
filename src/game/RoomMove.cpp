@@ -462,6 +462,139 @@ void DashHeight(uintptr_t object, const float now[2], const float next[2],
     }
 }
 
+// The attack lunge (Lunge.h, lunge.txt): asked by the camera update (Lunge), made in Jin's
+// move commit after every other add, so that its stop short of the target counts them. Under
+// g_lock.
+lunge::Push g_lunge;
+lunge::Request g_lungeAsk;
+bool g_lungeAsked = false;
+ULONGLONG g_lungeAskTick = 0;
+bool g_lungeWallWaits = false;  // the wall ray answered before the push began
+float g_lungeWallAt[3] = {};
+ULONGLONG g_lungeSeen = 0;      // his last update that stepped it
+int g_lungeLogs = 0;
+constexpr int kMostLungeLogs = 400;
+constexpr ULONGLONG kLungeAskMs = 200;   // an ask older than this is dropped
+constexpr ULONGLONG kLungeLostMs = 500;  // no update of his for this long ends the push
+
+// "<swing N (1450 cm/s)>" for the log.
+void LungeName(const lunge::Request& r, char* out, size_t size) {
+    std::snprintf(out, size, "%s %u (%.0f cm/s)", lunge::SourceName(r.source), r.number, r.speed);
+}
+
+// "toward 1A2B3C (his attack target)" or "along the gaze (no target)".
+void LungeToward(const lunge::Request& r, char* out, size_t size) {
+    if (r.aim.who) {
+        std::snprintf(out, size, "toward %llX (%s)", static_cast<unsigned long long>(r.aim.who),
+                      lunge::TowardName(r.aim.toward));
+    } else {
+        std::snprintf(out, size, "along %s", lunge::TowardName(r.aim.toward));
+    }
+}
+
+// One line for each lunge, when it is over.
+void LungeSay(const lunge::Push& p) {
+    if (g_lungeLogs >= kMostLungeLogs) return;
+    ++g_lungeLogs;
+    const lunge::Request& r = p.request();
+    char name[64], toward[96], how[128];
+    LungeName(r, name, sizeof(name));
+    LungeToward(r, toward, sizeof(toward));
+    switch (p.end()) {
+        case lunge::End::Short:
+            std::snprintf(how, sizeof(how), "stopped %.1f m short", r.stopShort / 100.0f);
+            break;
+        case lunge::End::Wall:
+            std::snprintf(how, sizeof(how), "stopped %.1f m short of a wall %.2f m along",
+                          lunge::kStandOff / 100.0f, p.wall() / 100.0f);
+            break;
+        case lunge::End::Gated:
+            std::snprintf(how, sizeof(how), "cut short: %s", lunge::GateName(p.gate()));
+            break;
+        case lunge::End::Lost:
+            std::snprintf(how, sizeof(how), "lost: no update of his");
+            break;
+        default:
+            if (p.gapLeft() >= 0.0f) {
+                std::snprintf(how, sizeof(how), "the whole push, %.2f m from him",
+                              p.gapLeft() / 100.0f);
+            } else {
+                std::snprintf(how, sizeof(how), "the whole push");
+            }
+            break;
+    }
+    Log("lunge: %s -> %.2f m %s over %.2f s (%s; asked %.2f m over %.2f s)", name,
+        p.pushed() / 100.0f, toward, p.elapsed(), how, r.distance / 100.0f, r.seconds);
+}
+
+void LungeApplyWall(const float at[3]) {
+    const float* start = g_lunge.start();
+    const float* way = g_lunge.way();
+    g_lunge.SetWall((at[0] - start[0]) * way[0] + (at[1] - start[1]) * way[1]);
+}
+
+// Each of Jin's updates: begins the lunge asked (or says why not), and adds its step to `add`.
+// `next`: where the game puts him, before `add`.
+void LungeStep(const float now[2], const float next[2], float add[2], float dt, ULONGLONG tick,
+               bool pair, bool finisher, bool dash, bool steady) {
+    if (!g_lungeAsked && !g_lunge.running()) return;
+    lunge::GateIn gates;
+    gates.onFoot = g_onFoot.load(std::memory_order_relaxed);
+    gates.pair = pair;
+    gates.finisher = finisher;
+    gates.dash = dash;
+    // Without the move solve's hooks his solves are not known: taken as on the ground.
+    gates.ground = steady || !movesolve::Ready();
+    gates.roomBlocked = g_strict && g_mover.blocked();
+    gates.roomWay[0] = g_mover.blockedWay()[0];
+    gates.roomWay[1] = g_mover.blockedWay()[1];
+    if (g_lungeAsked) {
+        g_lungeAsked = false;
+        if (tick - g_lungeAskTick <= kLungeAskMs) {
+            const lunge::Gate gate = lunge::GateOf(gates, g_lungeAsk.aim.way);
+            if (gate != lunge::Gate::Open) {
+                if (g_lungeLogs < kMostLungeLogs) {
+                    ++g_lungeLogs;
+                    char name[64], toward[96];
+                    LungeName(g_lungeAsk, name, sizeof(name));
+                    LungeToward(g_lungeAsk, toward, sizeof(toward));
+                    Log("lunge: %s -> none %s: %s", name, toward, lunge::GateName(gate));
+                }
+                g_lungeWallWaits = false;
+            } else {
+                if (g_lunge.running()) {
+                    g_lunge.Lose();
+                    LungeSay(g_lunge);
+                }
+                g_lunge.Begin(g_lungeAsk, now);
+                g_lungeSeen = tick;
+                if (g_lungeWallWaits) {
+                    LungeApplyWall(g_lungeWallAt);
+                    g_lungeWallWaits = false;
+                }
+            }
+        }
+    }
+    if (!g_lunge.running()) return;
+    if (tick - g_lungeSeen > kLungeLostMs) {
+        g_lunge.Lose();
+        LungeSay(g_lunge);
+        return;
+    }
+    g_lungeSeen = tick;
+    const float placed[2] = {next[0] + add[0], next[1] + add[1]};
+    const uint64_t who = g_lunge.request().aim.who;
+    float target[2] = {};
+    const bool known = who && ReadPlace(static_cast<uintptr_t>(who), target);
+    float step[2];
+    const lunge::End end = g_lunge.Step(placed, known, target, dt, gates, step);
+    add[0] += step[0];
+    add[1] += step[1];
+    if (end != lunge::End::Running) {
+        LungeSay(g_lunge);
+    }
+}
+
 // The charged punch's launches (Launch.h, hand-to-hand H3): each person's push, made in his own
 // move commit as the finisher pull's (OnFoe). Under g_launchLock; g_launching is how many, so
 // the hook, which runs for every object, looks at nothing while there are none.
@@ -713,6 +846,7 @@ void OnCopy(SafetyHookContext& ctx) {
     // after the collision. Any other move (a jump, a vault, ...) keeps the old stretch.
     const bool solved = movesolve::TakeCovered();
     const bool walkGround = movesolve::TakeWalkGround();  // Mushin's speed (MushinSpeed.h)
+    const bool steady = movesolve::TakeSteady();          // the attack lunge (Lunge.h)
     // Native locomotion (MushinLoco.h): his walk/run step is the game's own at his real speed, so
     // the combat pace judges it as outside the focus, and no momentum is built.
     const bool native = mushinloco::Native();
@@ -845,6 +979,8 @@ void OnCopy(SafetyHookContext& ctx) {
         pullMoved[0] += jinMove[0];
         pullMoved[1] += jinMove[1];
     }
+    // The attack lunge (Lunge.h): last, so that its stop short of him counts every other add.
+    LungeStep(now, next, add, dt, tick, gameMoves, foe != 0, dash != 0 || g_dashing, steady);
     if (add[0] != 0.0f || add[1] != 0.0f) {
         next[0] += add[0];
         next[1] += add[1];
@@ -1084,6 +1220,38 @@ bool PairMoves() {
 void SetDash(uintptr_t foe) {
     if (g_dash.exchange(foe, std::memory_order_relaxed) != foe && foe) {
         Log("pull: Jin dashes to %llX (the standoff chain)", static_cast<unsigned long long>(foe));
+    }
+}
+
+void Lunge(const lunge::Request& r) {
+    std::lock_guard guard(g_lock);
+    g_lungeAsk = r;
+    g_lungeAsked = true;
+    g_lungeAskTick = GetTickCount64();
+    g_lungeWallWaits = false;
+}
+
+void LungeRaise(lunge::Source source, uint32_t number, float distance, float seconds, float speed) {
+    std::lock_guard guard(g_lock);
+    if (g_lungeAsked && g_lungeAsk.source == source && g_lungeAsk.number == number) {
+        g_lungeAsk.distance = std::fmax(g_lungeAsk.distance, distance);
+        g_lungeAsk.seconds = std::fmax(g_lungeAsk.seconds, seconds);
+        g_lungeAsk.speed = std::fmax(g_lungeAsk.speed, speed);
+    }
+    g_lunge.Raise(source, number, distance, seconds, speed);
+}
+
+void LungeWall(lunge::Source source, uint32_t number, const float at[3]) {
+    if (!std::isfinite(at[0] + at[1] + at[2])) return;
+    std::lock_guard guard(g_lock);
+    if (g_lungeAsked && g_lungeAsk.source == source && g_lungeAsk.number == number) {
+        std::memcpy(g_lungeWallAt, at, sizeof(g_lungeWallAt));
+        g_lungeWallWaits = true;
+        return;
+    }
+    const lunge::Request& r = g_lunge.request();
+    if (g_lunge.running() && r.source == source && r.number == number) {
+        LungeApplyWall(at);
     }
 }
 
