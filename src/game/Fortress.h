@@ -51,6 +51,9 @@
 //   skip <id>...   never these Occupied-kind task ids (hex 0x... as the log writes them)
 //   restore        once per load: put back what fortress_changes.txt records (reoccupy and
 //                  always do nothing while it is there)
+//   camps          read only: after each load and on Ctrl+F11, log the camp catalogue (every
+//                  streamed-in encampment by its mission, Camps.h; docs/CAMPS-AND-FORTRESSES.md)
+//                  and the camp Jin stands in
 // A LOST fortress (counter-attack for real) is re-occupied the same way. With `probe` all of
 // it is only logged ("would").
 
@@ -142,6 +145,7 @@ struct Settings {
     uint32_t againMs = 120000;
     float awayM = 200.0f;
     std::set<uint64_t> skip;  // Occupied-kind task ids never re-occupied
+    bool camps = false;       // the read-only camp catalogue probe (Camps.h) after each load and on Ctrl+F11
 
     bool IsFort(int32_t kind) const { return kinds.empty() ? DefaultFortKind(kind) : kinds.count(kind) > 0; }
     // The counter-attack is sent for real (else its waves are only logged).
@@ -267,6 +271,8 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                 want = Want::Away;
             } else if (word == "skip") {
                 want = Want::Skip;
+            } else if (word == "camps") {
+                s.camps = true;  // read only: does not change probe
             } else {
                 ++unknown;
             }
@@ -308,6 +314,7 @@ inline std::string Describe(const Settings& s) {
     if (s.counter && !s.restore) {
         out += s.LostReoccupies() ? "; a LOST fortress is re-occupied" : "; a LOST fortress would be re-occupied";
     }
+    if (s.camps) out += "; camps: the camp catalogue after each load and on Ctrl+F11 (read only)";
     return out;
 }
 

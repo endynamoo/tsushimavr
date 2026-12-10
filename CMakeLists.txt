@@ -3223,6 +3223,8 @@ tsv_selftest(liberation_selftest)
 # pairing of a time stop, a reward screen and the HUD's card.
 #   build\bin\item_banner_selftest.exe
 tsv_selftest(item_banner_selftest)
+# The camp catalogue (src/game/Camps.h, docs/CAMPS-AND-FORTRESSES.md).
+tsv_selftest(camps_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'
