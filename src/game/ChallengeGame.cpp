@@ -10,6 +10,7 @@
 #include "common/Log.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/FortressGame.h"
 #include "game/GameSound.h"
@@ -531,5 +532,22 @@ void GameThreadStep() {
         kName, r.found, n, r.raised, r.already,
         r.found < n ? "; the others are in no encounter the mod reads: they come as they would" : "");
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "challenge"; }
+    std::wstring_view Switch() const override { return L"challenge.txt"; }
+    void OnImage(const feature::ImageCtx&) override {
+        challenge::GameThreadStep();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::challenge

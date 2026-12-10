@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // A development probe for a true cutscene skip (a jump, not the fast-forward of
 // CutsceneSkipGame.cpp). Switch: skip_seek.txt in the game folder (a dev switch, off with no
 // file). docs/CUTSCENE-SKIP.md, "The cutscene's timeline", has what it looks for and why.
@@ -27,5 +31,9 @@ void OnScriptedPose(uint32_t site, uintptr_t rbx, uintptr_t rsi, uintptr_t rbp, 
 // A true skip: jump the playing cutscene to its end. Not found yet (no seek or end method of
 // the cutscene's player is known): logs that and returns false, so the fast-forward runs.
 bool TrySeekToEnd();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// skip_seek.txt's read (OnScriptedPose stays in the hub: it runs before the camera's kind is known).
+feature::Feature& TableRow();
 
 }  // namespace tsv::skipseek

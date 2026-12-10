@@ -1,5 +1,6 @@
 #include "game/CutsceneSkipGame.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 
 #include <windows.h>
 
@@ -600,6 +601,26 @@ void RecoverMuteOnce(uint64_t now, uint64_t start, bool skipping) {
         OnComThread(RecoverMute);
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "cutsceneskip"; }
+    std::wstring_view Switch() const override { return L"cutscene_skip.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        cutsceneskip::ReadSettings(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        cutsceneskip::NoteImage(c.cutscene, c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::cutsceneskip
 

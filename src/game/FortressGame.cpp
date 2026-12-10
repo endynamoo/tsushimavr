@@ -1,5 +1,6 @@
 #include "game/FortressGame.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 
 #include <windows.h>
 
@@ -1088,5 +1089,25 @@ AlarmResult RaiseAlarmFor(const uintptr_t* people, int n) {
     r.found = static_cast<int>(found.size());
     return r;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "fortress"; }
+    std::wstring_view Switch() const override { return L"fortress.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        fortress::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        fortress::NoteImage(c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::fortress

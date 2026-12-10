@@ -1,5 +1,6 @@
 #include "game/GameSound.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 
 #include <windows.h>
 
@@ -887,5 +888,21 @@ void PlayFocusEnd() {
 }
 
 bool FocusSoundActive() { return g_active.load(std::memory_order_relaxed); }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "gamesound"; }
+    void OnImage(const feature::ImageCtx&) override {
+        gamesound::Tick();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::gamesound

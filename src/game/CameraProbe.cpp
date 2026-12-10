@@ -19910,64 +19910,19 @@ void OnSetPose(SafetyHookContext& ctx) {
     if (kind == CameraKind::Other) {
         return;  // shadow, reflection and tool views stay untouched
     }
-    // The cutscene skip (held A, docs/CUTSCENE-SKIP.md): what the main view shows, and the
-    // game's clock slot set here, on the game's thread.
-    cutsceneskip::NoteImage(kind == CameraKind::Scripted && site != kMenuReturn,
-                            kind == CameraKind::Player,
-                            kind == CameraKind::Scripted && site == kMenuReturn);
-    // main_menu.txt (dev): the title menu's labels are changed only while the menu camera is up.
-    mainmenu::NoteImage(kind == CameraKind::Player,
-                        kind == CameraKind::Scripted && site == kMenuReturn);
-    // seamless_boot.txt (dev): the first image from Jin's eyes after the load, or a cutscene.
-    seamless::NoteImage(kind == CameraKind::Player, kind == CameraKind::Scripted && site != kMenuReturn,
-                        kind == CameraKind::Scripted && site == kMenuReturn);
-    // occupation_dump.txt, crunch_occupy.txt (dev): read and request on the game's thread.
-    occupation::NoteImage(kind == CameraKind::Player,
-                          kind == CameraKind::Scripted && site == kMenuReturn);
-    // fortress.txt (dev, Big Crunch): the fortresses near Jin, their garrisons and the
-    // counter-attack (Fortress.h), on the game's thread.
-    fortress::NoteImage(kind == CameraKind::Player,
-                        kind == CameraKind::Scripted && site == kMenuReturn);
-    // overrun.txt (Overrun.h): camps occupied, towns garrisoned, friendlies out, on the game's thread.
-    overrun::NoteImage(kind == CameraKind::Player,
-                       kind == CameraKind::Scripted && site == kMenuReturn);
-    // battlefield.txt step A (BattlefieldDead.h): the dead pools' spacing and cap, on the game's thread.
-    battlefield::NoteImage(kind == CameraKind::Player, kind == CameraKind::Scripted && site == kMenuReturn);
-    // The world look's gate (WorldLook.h): play, a cutscene, the menu, and the prologue's
-    // missions once a second, for sunshine.txt and legends_world.txt.
-    worldlook::NoteImage(kind == CameraKind::Player, kind == CameraKind::Scripted && site != kMenuReturn,
-                         kind == CameraKind::Scripted && site == kMenuReturn);
-    // legends_world.txt's red (dev): in play or not, and the nearest occupied camp, once a second.
-    legendsworld::NoteImage(kind == CameraKind::Player,
-                            kind == CameraKind::Scripted && site == kMenuReturn);
-    // The game's fight-start blur (FightBlur.h): in play or not.
-    fightblur::NoteImage(kind == CameraKind::Player,
-                         kind == CameraKind::Scripted && site == kMenuReturn);
-    // challenge.txt: a challenge's alert (the encounters' alarm), on the game's thread.
-    challenge::GameThreadStep();
-    // systemic_dump.txt (dev, Big Crunch 0.2): the read-only dumps, on the game's thread.
-    systemicdump::NoteImage(kind == CameraKind::Player,
-                            kind == CameraKind::Scripted && site == kMenuReturn);
-    // story.txt probe (dev, docs/STORY-STAMP.md): every task's state once a second, read only.
-    storyprobe::NoteImage();
-    // story.txt stamp (docs/STORY-STAMP.md "Built"): a fresh new game stamped to the shore.
-    storystamp::NoteImage();
-    // tutorials.txt (Tutorials.h): the game's tutorial pop-ups asked complete before they show.
-    tutorials::NoteImage();
-    // place.txt and the stamp's shore (docs/PLACE-JIN.md): Jin moved as the game's warp places
-    // him, held until the ground there is found, on the game's thread.
-    placejin::NoteImage(kind == CameraKind::Player);
-    // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
-    gamesound::Tick();
-    // combat_fx_probe.txt (dev, read only): the picture around a fight's start (CombatFxProbe.h).
-    combatfxprobe::NoteImage(kind == CameraKind::Player);
-    // The feature table (src/feature/Features.cpp): one snapshot of this image for every row.
+    // The feature table (src/feature/Features.cpp): one snapshot of this image for every row,
+    // in the table's order: the cutscene skip (its clock slot), the title menu then the seamless
+    // boot, occupation, fortress, overrun, battlefield, the world look's gate, legends_world.txt's
+    // red, the fight-start blur, challenge.txt's alert, systemic_dump.txt, story.txt (probe,
+    // stamp), tutorials.txt, place.txt, the game's own sounds, combat_fx_probe.txt.
     {
         feature::ImageCtx image;
         image.view = kind == CameraKind::Player ? feature::View::Player
                      : site == kMenuReturn      ? feature::View::Menu
                                                 : feature::View::Scripted;
         image.site = site;
+        // As the hub passed them before (kind is Player or Scripted here): gameplay is kind ==
+        // Player, menu is Scripted at kMenuReturn, cutscene is Scripted anywhere else.
         image.gameplay = image.view == feature::View::Player;
         image.menu = image.view == feature::View::Menu;
         image.cutscene = image.view == feature::View::Scripted;
@@ -25111,36 +25066,11 @@ void ControlThread() {
             }
             lastCalls = calls;
         }
-        // cutscene_skip.txt: the held A that skips a cutscene (docs/CUTSCENE-SKIP.md). No file:
-        // on, with its defaults; "off" turns it off.
-        cutsceneskip::ReadSettings(g_dir);
-        skipseek::ReadSwitch(g_dir);  // skip_seek.txt: the timeline probe (dev)
-        skipprobe::ReadSwitch(g_dir);  // skip_probe.txt: the game's own skip, caught (dev)
-        // seamless_boot.txt: black from the boot to Jin (dev; before main_menu.txt, which uses it)
-        seamless::ReadSwitch(g_dir);
-        mainmenu::ReadSwitch(g_dir);   // main_menu.txt: the title menu cut down (dev)
-        // occupation_dump.txt, crunch_occupy.txt: the Big Crunch's occupation (dev, Occupation.h)
-        occupation::ReadSwitch(g_dir);
-        // fortress.txt: the fortress loop's first slice (dev, Fortress.h, docs/FORTRESS.md)
-        fortress::ReadSwitch(g_dir);
-        // overrun.txt: everything enemy-held, the friendlies out (Overrun.h, docs/STORY-STAMP.md)
-        overrun::ReadSwitch(g_dir);
-        // gear.txt: Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md), its save
-        gear::ReadSwitch(g_dir);
-        // systemic_dump.txt, jin_buffs.txt: Big Crunch 0.2's probe and Jin's buffs (dev)
-        systemicdump::ReadSwitch(g_dir);
-        jinbuffs::ReadSwitch(g_dir);
-        // story.txt: the story stamp's read-only task probe (dev, docs/STORY-STAMP.md)
-        storyprobe::ReadSwitch(g_dir);
-        // story.txt stamp: the gate, the save folder's backup, the stamp's log lines
-        storystamp::ReadSwitch(g_dir);
-        // tutorials.txt: the game's tutorial pop-ups off by default (Tutorials.h)
-        tutorials::ReadSwitch(g_dir);
-        // place.txt: "x y z [yaw]" moves Jin once each time it changes (dev, docs/PLACE-JIN.md)
-        placejin::ReadSwitch(g_dir);
-        // combat_fx_probe.txt: the picture around a fight's start (dev, read only, CombatFxProbe.h)
-        combatfxprobe::ReadSwitch(g_dir);
-        // The feature table's switches (src/feature/Features.cpp), each row its own file.
+        // The feature table's switches (src/feature/Features.cpp), each row its own file, in the
+        // table's order: cutscene_skip.txt (no file: on, with its defaults), skip_seek.txt,
+        // skip_probe.txt, seamless_boot.txt then main_menu.txt, occupation, fortress, overrun,
+        // gear, systemic_dump.txt, jin_buffs.txt, story.txt (probe, stamp), tutorials.txt,
+        // place.txt, combat_fx_probe.txt.
         feature::Table().ReadSwitches(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
@@ -25287,6 +25217,22 @@ void Start(const std::wstring& moduleDir) {
     }
     if (g_mainImageEnd <= g_mainImageBase) {
         g_mainImageEnd = g_mainImageBase + 0x2000000;  // fallback: 32 MB image
+    }
+
+    // The feature table (src/feature/Features.cpp, docs/FEATURE-BASE.md): its rows' hooks,
+    // removed in reverse at Stop. Before the SetPose hook goes in: the rows carry calls that
+    // ran from the first image the hook saw (P2), and a row runs only once installed.
+    {
+        feature::Registry& table = feature::Table();
+        for (const std::string& e : table.Validate()) Log("features: ORDER: %s", e.c_str());
+        feature::InstallCtx install;
+        install.base = reinterpret_cast<uintptr_t>(base);
+        install.dir = g_dir;
+        const int installed = table.InstallAll(install);
+        std::string names;
+        for (const std::string& n : table.OrderNames()) names += (names.empty() ? "" : ", ") + n;
+        Log("features: %d of %zu installed from the table%s%s", installed, table.Size(),
+            names.empty() ? "" : ": ", names.c_str());
     }
 
     g_viewHook = safetyhook::create_mid(base + kSetPose, &OnSetPose);
@@ -25506,20 +25452,6 @@ void Start(const std::wstring& moduleDir) {
         Log("camera: legacy palette hooks INSTALLED (they write instance data)");
     }
 
-    // The feature table (src/feature/Features.cpp, docs/FEATURE-BASE.md): its rows' hooks, after
-    // the hand-wired ones above; removed in reverse at Stop.
-    {
-        feature::Registry& table = feature::Table();
-        for (const std::string& e : table.Validate()) Log("features: ORDER: %s", e.c_str());
-        feature::InstallCtx install;
-        install.base = reinterpret_cast<uintptr_t>(base);
-        install.dir = g_dir;
-        const int installed = table.InstallAll(install);
-        std::string names;
-        for (const std::string& n : table.OrderNames()) names += (names.empty() ? "" : ", ") + n;
-        Log("features: %d of %zu installed from the table%s%s", installed, table.Size(),
-            names.empty() ? "" : ": ", names.c_str());
-    }
     g_controlRunning.store(true);
     g_controlThread = std::thread(ControlThread);
     autocal::Start(moduleDir);

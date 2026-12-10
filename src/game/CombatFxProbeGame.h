@@ -2,6 +2,10 @@
 
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // combat_fx_probe.txt, the game's side (the pure part and why: CombatFxProbe.h). Development,
 // read only, off with no file and in safe mode. Nothing is ever written to the game.
 //
@@ -21,5 +25,9 @@ void NoteImage(bool gameplay);
 void OnL3();
 
 void Remove();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// combat_fx_probe.txt's read, and every image.
+feature::Feature& TableRow();
 
 }  // namespace tsv::combatfxprobe

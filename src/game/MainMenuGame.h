@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The title menu's game side (main_menu.txt in the game folder, a dev switch, off with no
 // file; the rules in MainMenu.h, the decode in docs/MAIN-MENU.md). The first time the file
 // (or auto_continue.txt) is there, one byte-checked mid hook goes into the text boxes' layout
@@ -43,5 +47,10 @@ bool MenuQueueNewGame(std::string* how, bool* lasting);
 // the time scale. `count` (may be null): the pause count (-1 when it cannot be read);
 // `screen` (may be null): the first menu screen up (-1 none or not read). Any thread.
 bool GameMenuUp(int* count = nullptr, int* screen = nullptr);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// seamless_boot.txt and main_menu.txt, one row: their switches are read seamless first (the
+// menu reads it) and their images run the menu first (it takes the seamless load), as before.
+feature::Feature& TableRow();
 
 }  // namespace tsv::mainmenu

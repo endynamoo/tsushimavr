@@ -13,6 +13,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/Fortress.h"
 #include "game/LegendsWorld.h"
@@ -422,5 +423,22 @@ void OnBlend(uint8_t* set, bool cutscene) {
     }
     g_redWriting = true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "legendsworld"; }
+    std::wstring_view Switch() const override { return L"legends_world.txt"; }
+    void OnImage(const feature::ImageCtx& c) override {
+        legendsworld::NoteImage(c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::legendsworld

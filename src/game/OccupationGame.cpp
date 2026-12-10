@@ -1,4 +1,5 @@
 #include "game/OccupationGame.h"
+#include "feature/Feature.h"
 #include "game/TaskGraphGateGame.h"
 #include "core/SwitchFiles.h"
 
@@ -866,5 +867,24 @@ void ReadSwitch(const std::wstring& dir) {
     for (const std::string& l : lines) Log("%s", l.c_str());
     for (const Dump& d : dumps) Write(dir, d);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "occupation"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        occupation::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        occupation::NoteImage(c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::occupation

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/Fortress.h"
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
@@ -1114,5 +1115,25 @@ void ReadSwitch(const std::wstring& dir) {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "overrun"; }
+    std::wstring_view Switch() const override { return L"overrun.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        overrun::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        overrun::NoteImage(c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::overrun

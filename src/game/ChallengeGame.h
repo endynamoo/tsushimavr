@@ -5,6 +5,10 @@
 
 #include "game/Challenge.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The challenge, the game's side (docs/CHALLENGE.md). The rules are in Challenge.h. It replaced
 // the scripted standoff (standoffs.txt, retired 2026-12-08): no D-pad up, no game standoff, no
 // cameras, no kick, no held Y.
@@ -50,5 +54,9 @@ void CutOver(uintptr_t target, bool landed, bool killed);
 // The game's thread, each image of the main view: the alert asked by a start (the encounters'
 // alarm, FortressGame.h RaiseAlarmFor).
 void GameThreadStep();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// the alert's step, every image.
+feature::Feature& TableRow();
 
 }  // namespace tsv::challenge

@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The fortress loop's first slice, the game side (fortress.txt; the rules in Fortress.h, the
 // player's page docs/FORTRESS.md, the research and the design in
 // build/housekeeping/captures/FORTRESS-SYSTEMS-2026-12-08.md). A dev switch, off without its
@@ -28,5 +32,9 @@ struct AlarmResult {
     const char* why = ""; // not ready: why
 };
 AlarmResult RaiseAlarmFor(const uintptr_t* people, int n);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// fortress.txt's read, and every image.
+feature::Feature& TableRow();
 
 }  // namespace tsv::fortress

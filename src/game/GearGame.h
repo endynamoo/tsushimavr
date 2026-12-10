@@ -6,6 +6,10 @@
 #include "game/Gear.h"
 #include "render/GadgetMeshData.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // gear.txt (Gear.h, docs/LEGENDS-GEAR.md): the game's side of Legends gear in single player,
 // architecture (a): the mod's own inventory, saved to tsushimavr_gear.json in the game folder.
 // Nothing here writes the game's save or its inventory's augment list; the only game state it
@@ -116,5 +120,9 @@ void HideMenuSamurai(uintptr_t actor);
 // The inventory's count setter (the game's thread, inside the setter): what Jin's count of craft
 // item `kind` becomes when the game wants `wanted` over `was`. Lock-free.
 int ClampCount(int kind, int was, int wanted);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// gear.txt's read.
+feature::Feature& TableRow();
 
 }  // namespace tsv::gear

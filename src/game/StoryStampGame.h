@@ -2,6 +2,10 @@
 
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The story stamp, step A, the game side (the lists, the guard and the check are StoryStamp.h;
 // docs/STORY-STAMP.md "Built"). story.txt's word `stamp` (off by default): a new game just
 // started in the mod's save folder (any save.txt choice) is stamped to the shore after the bridge:
@@ -28,5 +32,9 @@ bool HoldsWorldRequests();
 // The spirit start's summary ("spirit start: done ...") was logged in this world (until the
 // title): the prologue is over for the world look's gate (WorldLookGame.h). Any thread.
 bool SpiritStartDone();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// story.txt's stamp: its read, and every image.
+feature::Feature& TableRow();
 
 }  // namespace tsv::storystamp
