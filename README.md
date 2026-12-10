@@ -344,7 +344,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   fades to black, the prologue is completed for you, and you wake on the shore after the bridge as the spirit of
   Jin, an adult and alone, with your katana, tanto and armour. Iki Island's opening stays closed, and the game's
   tutorials are completed under the black. The stamp's gifts (stances and techniques) are off by default.
-- 🟡 Skipping the cutscene before the ride starts it at once (the skip ships off in 0.2)
+- 🔧 Skipping the cutscene before the ride starts it at once: needs bug fixing (planned tomorrow); the skip ships off in 0.2
 - 🟡 The red sky and the sun override stay off during the intro and every cutscene, which have their own lighting
 
 ### The launcher, menus and safety
