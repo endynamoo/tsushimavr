@@ -179,7 +179,23 @@ void TestCatchGlide() {
 
 }  // namespace
 
+void TestDeath() {
+    tsv::weapon::DeathEdge e;
+    const bool first = e.Update(false), dies = e.Update(true), still = e.Update(true);
+    e.Update(false);
+    const bool again = e.Update(true);
+    Check("death: once as he dies, again after a revive", !first && dies && !still && again);
+    char line[200];
+    tsv::weapon::DeathList(1, 0, "an enemy's saber", -1, line, sizeof(line));
+    Check("death: the list", std::strcmp(line, "the katana (right hand), the tanto (left hand)") == 0);
+    tsv::weapon::DeathList(-1, -1, "an enemy's saber", 0, line, sizeof(line));
+    Check("death: an enemy's weapon", std::strcmp(line, "an enemy's saber (left hand)") == 0);
+    tsv::weapon::DeathList(-1, -1, "", -1, line, sizeof(line));
+    Check("death: nothing held", std::strcmp(line, "nothing") == 0);
+}
+
 int main() {
+    TestDeath();
     TestSteadyArc();
     TestFlick();
     TestRepeatsAndGaps();

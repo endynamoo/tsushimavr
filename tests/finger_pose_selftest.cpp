@@ -896,6 +896,21 @@ void TestInterlock() {
                                                      InterlockBend(true, 1) == 0.0f &&
                                                      std::fabs(InterlockBend(true, 2) + kInterlockDeg) < 1e-4f &&
                                                      InterlockBend(true, 3) == 0.0f);
+    // The pinch (2026-12-10): forward between the index and middle, reverse the ring and little.
+    Check("pinch: forward is the index and middle", PinchPairFor(false) == PinchPair::IndexMiddle);
+    Check("pinch: reverse is the ring and little", PinchPairFor(true) == PinchPair::RingLittle);
+    Check("pinch: forward lifts the index over the blade, tucks the middle",
+          PinchBend(PinchPair::IndexMiddle, 0, 1.0f) == -kPinchLiftDeg &&
+              PinchBend(PinchPair::IndexMiddle, 1, 1.0f) == kPinchTuckDeg &&
+              PinchBend(PinchPair::IndexMiddle, 2, 1.0f) == 0.0f && PinchBend(PinchPair::IndexMiddle, 3, 1.0f) == 0.0f);
+    Check("pinch: reverse lifts the little finger, tucks the ring",
+          PinchBend(PinchPair::RingLittle, 3, 1.0f) == -kPinchLiftDeg &&
+              PinchBend(PinchPair::RingLittle, 2, 1.0f) == kPinchTuckDeg &&
+              PinchBend(PinchPair::RingLittle, 0, 1.0f) == 0.0f && PinchBend(PinchPair::RingLittle, 1, 1.0f) == 0.0f);
+    Check("pinch: eased in with the blade, never the thumb, NAN is none",
+          std::fabs(PinchBend(PinchPair::IndexMiddle, 0, 0.5f) + 0.5f * kPinchLiftDeg) < 1e-4f &&
+              PinchBend(PinchPair::IndexMiddle, kThumb, 1.0f) == 0.0f &&
+              PinchBend(PinchPair::RingLittle, 3, NAN) == 0.0f);
     Check("interlock: never the thumb", InterlockBend(false, kThumb) == 0.0f && InterlockBend(true, kThumb) == 0.0f);
     bool apart = true;
     for (int f = 0; f < kThumb; ++f) {

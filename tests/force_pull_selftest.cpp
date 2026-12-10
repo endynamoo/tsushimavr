@@ -354,6 +354,59 @@ void TestMirror() {
     Check("mirror: the scenes do pull something", targets > 400);
 }
 
+// The press-aware contest (2026-12-10, 13:30:12-20: six right presses at a saber, each "the other
+// hand takes it" for the LEFT hand, which was not pressing). The same scene for each hand,
+// mirrored: the presser always gets it, either hand, and the result is the same.
+void TestPressing() {
+    for (int presser = 0; presser < 2; ++presser) {
+        const int idle = 1 - presser;
+        w::PullItem items[2][w::kMostItems];
+        items[presser][kKatana] = Loose("an enemy's saber", 154.0f, 38.0f);  // the presser, worse aim
+        items[idle][kKatana] = Loose("an enemy's saber", 183.0f, 15.0f);     // the idle hand, better
+        const w::PullGate gates[2];
+        w::PullVerdict plain[2], v[2];
+        w::ChooseBoth(items, kCount, gates, plain);
+        Check("pressing: the plain contest gives it the idle hand (the bug)", plain[idle].target == kKatana &&
+                                                                                 plain[presser].target < 0);
+        bool pressing[2] = {};
+        pressing[presser] = true;
+        w::ChooseBoth(items, kCount, gates, v, pressing);
+        Check(presser ? "pressing: the right press takes it" : "pressing: the left press takes it",
+              v[presser].target == kKatana);
+        Check("pressing: the idle hand is told the other hand takes it",
+              v[idle].target < 0 && v[idle].why[kKatana] == w::Why::OtherHand);
+        const bool none[2] = {false, false};
+        w::ChooseBoth(items, kCount, gates, v, none);
+        Check("pressing: neither presses: both keep their own claim",
+              v[0].target == kKatana && v[1].target == kKatana);
+        const bool both[2] = {true, true};
+        w::ChooseBoth(items, kCount, gates, v, both);
+        Check("pressing: both press: the plain contest", v[idle].target == kKatana && v[presser].target < 0);
+    }
+}
+
+// The body's handles, one list for both hands, and the fight line.
+void TestBodyAndFight() {
+    const float right[4] = {-1.0f, 22.0f, 9.0f, -1.0f};
+    const float left[3] = {22.0f, 9.0f, -1.0f};
+    Check("body: the nearest handle", w::NearestOnBody(right, 4) == 9.0f && w::NearestOnBody(left, 3) == 9.0f);
+    const float none[2] = {-1.0f, NAN};
+    Check("body: none there", w::NearestOnBody(none, 2) < 0.0f);
+    for (int side = 0; side < 2; ++side) {
+        w::PullItem items[w::kMostItems];
+        items[kKatana] = Loose("an enemy's saber", 150.0f, 60.0f);
+        w::PullGate gate;
+        gate.bodyDistance = 8.0f;
+        const w::PullVerdict v = w::Choose(items, kCount, gate);
+        char line[400];
+        Check("fight: a refused press is told", w::Fights(items, kCount, v, line, sizeof(line)) &&
+                                                     std::strstr(line, "an enemy's saber") != nullptr);
+        items[kKatana] = Loose("an enemy's saber", 150.0f, 10.0f);
+        const w::PullVerdict ok = w::Choose(items, kCount, gate);
+        Check("fight: a press that pulls is not", !w::Fights(items, kCount, ok, line, sizeof(line)));
+    }
+}
+
 void TestMeasure() {
     const float wrist[3] = {0.0f, 0.0f, 100.0f};
     const float fingers[3] = {1.0f, 0.0f, 0.0f};
@@ -377,6 +430,8 @@ int main() {
     TestBoth();
     TestMirror();
     TestMeasure();
+    TestPressing();
+    TestBodyAndFight();
     std::printf("force_pull_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

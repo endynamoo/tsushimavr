@@ -403,6 +403,9 @@ public:
         float blade[16] = {};  // the sword in his hand, one image ago
         bool asked = false;    // the player used the game's own way to put it away
         bool canPickUp = false;  // the right hand is at the handle of the dropped sword
+        // Jin died (ThrowRelease.h DeathEdge, 2026-12-10): held, it is let go at once, whichever
+        // hand and whether or not that hand is known (his arms may be the game's then).
+        bool death = false;
         // dual_wield.txt (DualWield.h): the hand that plays the hilt's part (`1`) is the left
         // one, and the caller found its fist on the hilt in the scabbard (LeftFistOnHilt): its
         // press takes the hilt wherever its wrist is (the left wrist is not where the right
@@ -1347,6 +1350,11 @@ private:
             // Only letting go drops it, and never a hand that was lost. It waits until
             // it is known where the sword is, unless the grip is pressed again.
             letGo_ = (letGo_ || (released1 && known_[1])) && !in.grip[1];
+            if (in.death) {
+                state_ = State::Dropped;  // his death lets go at once (ThrowRelease.h DeathEdge)
+                Let();
+                break;
+            }
             // The hand has to have left the hilt's place first: just drawn by the escape, it is
             // still there, and holding still must not put it back.
             away_ = away_ || (known_[1] && !HandAtHome());

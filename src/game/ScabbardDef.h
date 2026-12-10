@@ -145,7 +145,13 @@ inline ScabbardDef ScaledFrom(const ScabbardDef& from, const char* name, float l
 // it holds the katana's hilt, end for end (the mouth and the tanto's handle on the thumb's
 // side, as the game's own grip on the katana's scabbard has its mouth), the fist right up under
 // the guard: its top finger kGuardRoom below the mouth. The fingers close as on the hilt.
-inline ScabbardDef TantoSheathDef(float tantoLength) {
+// 2026-12-10, the owner: "we need the scabbard grab anchor to be right at the mouth". The fist's
+// top finger now right at the mouth (no room under the tanto's guard: its fingers' middle
+// kHiltFingerHalf below it, 3.6 cm, was 4.1); tanto.txt `sheath_grip <cm>` sets the fingers'
+// middle below the mouth live (`gripAt`, NAN: this), until tanto.txt `spot` measures it.
+inline constexpr float kTantoSheathMouthRoom = 0.0f;
+inline constexpr float kTantoSheathGripAt = kHiltFingerHalf + kTantoSheathMouthRoom;
+inline ScabbardDef TantoSheathDef(float tantoLength, float gripAt = NAN) {
     const float l = std::isfinite(tantoLength) && tantoLength > 8.0f && tantoLength < 60.0f
                         ? tantoLength
                         : 26.0f;
@@ -155,7 +161,7 @@ inline ScabbardDef TantoSheathDef(float tantoLength) {
     d.length = l + kTantoSheathMore;
     d.radius = kTantoSheathRadius;
     d.curved = false;
-    d.gripAt = kHiltFingerHalf + kGuardRoom;
+    d.gripAt = std::isfinite(gripAt) && gripAt >= 1.0f && gripAt <= 15.0f ? gripAt : kTantoSheathGripAt;
     d.holster = kTantoHolster;
     d.grab.weapon = kTantoGrabPrefer;
     d.grab.holder = kTantoSheathGrabPenalty;

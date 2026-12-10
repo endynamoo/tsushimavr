@@ -11,6 +11,8 @@
 #include "game/GameMove.h"
 #include "game/Tanto.h"
 #include "game/TantoImpale.h"
+#include "game/SpotProbe.h"
+#include "game/ScabbardDef.h"
 
 using namespace tsv::tanto;
 namespace grab = tsv::grab;
@@ -249,7 +251,9 @@ void TestDraw() {
                                                            out.nearMouth);
     in = Step(true, false, -30.0f + 20.0f);
     out = d.Update(in);
-    Check("sheathe: slides in with the hand", out.state == State::Inserting && out.travel == 6.0f);
+    // With the hand and the magnet (2026-12-10: DrawSheathe.h pullIn, one image of it).
+    Check("sheathe: slides in with the hand", out.state == State::Inserting &&
+                                                  std::fabs(out.travel - (6.0f - kSheathe.pullIn / 72.0f)) < 1e-3f);
     in = Step(false, false, -10.0f);
     out = d.Update(in);
     Check("sheathe: let go deep: put away", out.state == State::Returning && out.event == Event::Sheathed);
@@ -430,7 +434,7 @@ void TestAnchor() {
         w = AnchorWeight(State::Sliding, 0.0f, w, 0.05f);
     }
     Check("anchor: on the handle while it slides", w == 1.0f);
-    Check("anchor: eased in", AnchorWeight(State::Sliding, 0.0f, 0.0f, 0.06f) == 0.5f);
+    Check("anchor: eased in (0.06 s, 2026-12-10)", AnchorWeight(State::Sliding, 0.0f, 0.0f, 0.03f) == 0.5f);
     Check("anchor: kept while it turns, then gone", AnchorWeight(State::Held, 0.25f, 1.0f, 0.01f) == 0.75f &&
                                                        AnchorWeight(State::Held, 1.0f, 0.75f, 0.01f) == 0.0f);
     Check("anchor: not taken back as it turns", AnchorWeight(State::Held, 0.0f, 0.2f, 0.01f) == 0.2f);
@@ -877,7 +881,115 @@ void TestSnatch() {
     Check("snatch: not without the grip", e.Update(in).state == State::Stored);
 }
 
+// The magnetic sheathe (2026-12-10: "a little bit more magnetic" when held upright): wider catch,
+// a looser line (still some twist), drawn in once caught; and tanto.txt's words.
+void TestMagnet() {
+    const auto drawn = [](Draw& d) {
+        d.Update(Step(true, true, 0.0f));
+        d.Update(Step(true, false, -20.0f));
+        for (int i = 0; i < 20; ++i) {
+            d.Update(Step(true, false, -30.0f));
+        }
+    };
+    const auto at = [](float radial, float deg) {
+        Draw::Input in = Step(true, false, -30.0f);
+        in.bladeKnown = true;
+        in.tip[0] = radial;
+        in.tip[2] = 0.5f;
+        in.along[2] = std::cos(deg * 3.14159265f / 180.0f);
+        in.along[0] = std::sin(deg * 3.14159265f / 180.0f);
+        return in;
+    };
+    {
+        Draw d;
+        drawn(d);
+        Check("magnet: 7 cm off the line and 40 deg turned: caught now", d.Update(at(7.0f, 40.0f)).state == State::Inserting);
+        Check("magnet: the catch is told", std::fabs(d.caughtMouth() - 7.0f) < 1e-3f && std::fabs(d.caughtAlign() - 40.0f) < 0.1f);
+    }
+    {
+        Draw d(tsv::weapon::TuneSheathe(kSheathe, 6.0f, 35.0f, 0.0f));  // the old numbers
+        drawn(d);
+        Check("magnet: the old catch refused that", d.Update(at(7.0f, 40.0f)).state == State::Held);
+    }
+    {
+        Draw d;
+        drawn(d);
+        Check("magnet: still some twist: 60 deg off is refused", d.Update(at(2.0f, 60.0f)).state == State::Held);
+    }
+    {
+        // Caught, the hand held still at the mouth: drawn all the way in by itself.
+        Draw d;
+        drawn(d);
+        d.Update(at(1.0f, 10.0f));
+        Draw::Output out{};
+        bool home = false;
+        for (int i = 0; i < 72 * 2 && !home; ++i) {
+            out = d.Update(Step(true, false, -30.0f));
+            home = out.event == Event::Sheathed;
+        }
+        Check("magnet: held still at the mouth, it is drawn in", home);
+        // Pulled back out against it, it comes out.
+        Draw e;
+        drawn(e);
+        e.Update(at(1.0f, 10.0f));
+        out = e.Update(Step(true, false, -30.0f - 12.0f));
+        Check("magnet: pulled out against it, it comes out", out.state == State::Held);
+    }
+    {
+        Draw d(tsv::weapon::TuneSheathe(kSheathe, NAN, NAN, 0.0f));
+        drawn(d);
+        d.Update(at(1.0f, 10.0f));
+        const Draw::Output out = d.Update(Step(true, false, -30.0f));
+        Check("magnet: sheathe_pull 0: the hand alone", out.state == State::Inserting && std::fabs(out.travel - 26.0f) < 1e-3f);
+    }
+    const Config c = Parse(true, "sheathe_mouth 10 sheathe_align 50 sheathe_pull 45 spot");
+    Check("config: the sheathe words", c.sheatheMouth == 10.0f && c.sheatheAlign == 50.0f && c.sheathePull == 45.0f && c.spot);
+    const Config bad = Parse(true, "sheathe_mouth 99 sheathe_align 1 sheathe_pull -3");
+    Check("config: out of range keeps the defaults", std::isnan(bad.sheatheMouth) && std::isnan(bad.sheatheAlign) &&
+                                                         std::isnan(bad.sheathePull) && !bad.spot);
+    const tsv::weapon::SheatheDef t = tsv::weapon::TuneSheathe(kSheathe, c.sheatheMouth, c.sheatheAlign, c.sheathePull);
+    Check("config: tuned", t.mouth == 10.0f && t.mouthHeld == 16.0f && std::fabs(t.align - std::cos(50.0f * 0.0174532925f)) < 1e-5f &&
+                               t.pullIn == 45.0f);
+    Check("defaults: looser than before", kSheathe.mouth == 8.0f && kSheathe.align < 0.82f && kSheathe.pullIn == 30.0f);
+}
+
+// The sheath's anchors (2026-12-10): its grip at the mouth, the holding hand pinned for the
+// whole draw by the other hand, and the record-the-spot chord and frame.
+void TestSheathAnchors() {
+    namespace w = tsv::weapon;
+    Check("sheath: the fist's top finger at the mouth", std::fabs(w::TantoSheathDef(26.0f).gripAt - w::kHiltFingerHalf) < 1e-5f);
+    Check("sheath: sheath_grip sets it", w::TantoSheathDef(26.0f, 5.0f).gripAt == 5.0f &&
+                                             w::TantoSheathDef(26.0f, 40.0f).gripAt == w::kTantoSheathGripAt);
+    Check("config: sheath_grip", Parse(true, "sheath_grip 4.5").sheathGrip == 4.5f && std::isnan(Parse(true, "").sheathGrip));
+    Check("tighter: the drawing hand onto the handle in 0.06 s", kSheathe.anchorIn == 0.06f);
+    using w::DrawPhase;
+    Check("pin: the left holds, the right draws: pinned while it slides",
+          w::HolderPinned(0, 1, DrawPhase::Sliding, 0.0f) && w::HolderPinned(1, 0, DrawPhase::Sliding, 0.0f));
+    Check("pin: and while it turns into the drawing hand", w::HolderPinned(0, 1, DrawPhase::Held, 0.5f));
+    Check("pin: not once it is in the hand", !w::HolderPinned(0, 1, DrawPhase::Held, 1.0f));
+    Check("pin: not when stored, or with no sheath held, or the same hand",
+          !w::HolderPinned(0, 1, DrawPhase::Stored, 0.0f) && !w::HolderPinned(-1, 1, DrawPhase::Sliding, 0.0f) &&
+              !w::HolderPinned(1, 1, DrawPhase::Sliding, 0.0f));
+    Check("pin: putting it back in too", w::HolderPinned(1, 0, DrawPhase::Inserting, 1.0f));
+    tsv::spot::Chord chord;
+    Check("spot: not R3 alone", !chord.Update(true, false, false));
+    Check("spot: R3 with both triggers, once", chord.Update(true, true, true) && !chord.Update(true, true, true));
+    chord.Update(false, true, true);
+    Check("spot: again after letting go", chord.Update(true, true, true));
+    // A sheath turned a quarter round Z and moved: a wrist 4 cm down its axis reads (0, 0, 4).
+    const float frame[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1};
+    const float wrist[3] = {10, 20, 34}, fingers[3] = {0, 1, 0}, thumb[3] = {0, 0, -1};
+    const tsv::spot::Local l = tsv::spot::InFrame(frame, wrist, fingers, thumb);
+    Check("spot: in its frame", std::fabs(l.wrist[2] - 4.0f) < 1e-5f && std::fabs(l.wrist[0]) < 1e-5f &&
+                                    std::fabs(l.fingers[0] - 1.0f) < 1e-5f && std::fabs(l.thumb[2] + 1.0f) < 1e-5f);
+    char line[300];
+    tsv::spot::Describe("left", "the tanto's sheath", l, line, sizeof(line));
+    Check("spot: the line", std::string(line).find("wrist (0.0, 0.0, 4.0)") != std::string::npos);
+}
+
 int main() {
+    TestSheathAnchors();
+    TestMagnet();
     TestConfig();
     TestForcePull();
     TestPriority();
