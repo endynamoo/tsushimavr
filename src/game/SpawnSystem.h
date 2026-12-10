@@ -23,9 +23,8 @@
 // ever, the groups multiplier copies them); Oni is the mod's (OniGroups.h spawns Oni groups of
 // their own, legends `spawn` adds Oni to a fight). More can be added: the registry, the log and
 // the counts are per faction. Both factions are hostile to Jin. They do not fight each other: an
-// Oni group's members are made in a host roster of the game's (the only safe way the mod knows to
-// start members: no roster or encounter of its own is started, OniGroups.h), so to the game they
-// are of that roster's side, the hostile one.
+// Oni group is a roster of the systemic pools made Oni at its start (OniGroups.h: its own roster
+// and encounter, made by the game), of the same hostile side as the Mongols.
 //
 // The death feed (Deaths, Watch): every hostile person near Jin the system saw alive and then
 // dead, with its faction and place, and every mod member's death; for the loot drops
@@ -1090,6 +1089,10 @@ void RosterEnded(uintptr_t roster);
 
 // The game's MaySpawn for a kind (read only). False when not ready.
 bool MaySpawn(uint64_t kind, bool* answer);
+// Whether the spawn manager has `kind`'s character loaded: its record (+0xB93AD0(manager, kind, 1),
+// a lookup) has a template (+8, or +0x10 for a member whose +0x68 is 1). False when the lookup's
+// bytes are not as expected (nothing asked). The game's thread.
+bool KindLoaded(uint64_t kind, bool* loaded);
 // The entry of `roster`'s data that `member` was made from (the same 0x28 bytes, or the first
 // of the same kind); 0 if none.
 uintptr_t EntryOf(uintptr_t roster, uintptr_t member);

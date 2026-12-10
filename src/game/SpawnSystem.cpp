@@ -254,12 +254,24 @@ bool IsPerson(uintptr_t object);
 
 // Whether `kind` is one of `roster`'s own entries' kinds (its data, [roster+0x28]: entries +0x50,
 // count +0x58): the only kinds the game's own request makes people of.
+// Also a kind of which the game itself made a member with a person in it: an Oni group's own roster
+// (OniGroups.h) keeps its Mongol entries in its data, but its start made Oni members of them.
 bool OwnKind(uintptr_t roster, uint64_t kind) {
+    if (!kind) return false;
     const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
     const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
     const int32_t n = Get<int32_t>(data + horde::kEntryCount, 0);
-    for (int32_t i = 0; kind && entries && i < n && i < kMostEntriesRead; ++i) {
+    for (int32_t i = 0; entries && i < n && i < kMostEntriesRead; ++i) {
         if (Get<uint64_t>(entries + static_cast<uintptr_t>(i) * horde::kEntryStride, 0) == kind) return true;
+    }
+    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+    const int32_t count = Get<int32_t>(roster + horde::kMemberCount, 0);
+    for (int32_t i = 0; list && i < count && i < kMostMembersRead; ++i) {
+        const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+        if (!member || g_registry.Find(member)) continue;  // the game's own members only
+        if (Get<uint64_t>(member + horde::kMemberKind, 0) != kind) continue;
+        const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
+        if (who && IsPerson(who)) return true;
     }
     return false;
 }
@@ -1153,6 +1165,14 @@ bool MaySpawn(uint64_t kind, bool* answer) {
     const uintptr_t manager = Ready() ? Get<uintptr_t>(Base() + horde::kSpawnManager, 0) : 0;
     if (!manager || !answer) return false;
     *answer = CallMaySpawn(manager, kind);
+    return true;
+}
+
+bool KindLoaded(uint64_t kind, bool* loaded) {
+    const uintptr_t manager = Ready() ? Get<uintptr_t>(Base() + horde::kSpawnManager, 0) : 0;
+    if (!manager || !loaded || !g_recordReady.load(std::memory_order_relaxed)) return false;
+    const uintptr_t record = CallKindRecord(manager, kind);
+    *loaded = record && (Get<uintptr_t>(record + 0x8, 0) || Get<uintptr_t>(record + 0x10, 0));
     return true;
 }
 

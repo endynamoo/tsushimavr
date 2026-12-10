@@ -2,11 +2,14 @@
 
 #include <windows.h>
 
+#include <safetyhook.hpp>
+
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "game/AnimalKind.h"
@@ -22,25 +25,63 @@ namespace {
 
 constexpr uint64_t kLookMs = 250;
 constexpr uint64_t kSummaryMs = 10000;
-constexpr uint64_t kNoHostSayMs = 10000;
-constexpr uint64_t kAskAgainMs = 30000;  // a kind refused by the spawn manager is asked again
-constexpr int kMostHosts = 64;
+constexpr uint64_t kBookMs = 2000;      // what the rosters' kinds spawn, learned this often
+constexpr uint64_t kWhyLineMs = 10000;  // one "not made an Oni group" line at most this often
+constexpr int kMostMembersRead = 64;
+constexpr int kMostBookRead = 512;
+
+// The systemic pools' spawn (+0x9FA9F0), around its instantiate (docs/SPAWN-NEVER-APPEARS.md "Oni
+// groups of their own"): movaps [rsp+0x70],xmm3 (the place, row 3 of the spawn's 4x4); call
+// +0x93B990 (the proxy put there); xor edx,edx; mov rcx,rbx; call +0x5A3AB0 (instantiate: the
+// root object); mov r15,rax; test rax,rax; je. Hooked before the instantiate (+0x9FAA79) and
+// after it (+0x9FAA83).
+constexpr uintptr_t kSpawnCodeAt = 0x9FAA6F;
+constexpr uint8_t kSpawnCode[] = {0x0F, 0x29, 0x5C, 0x24, 0x70, 0xE8, 0x17, 0x0F, 0xF4, 0xFF,
+                                  0x33, 0xD2, 0x48, 0x8B, 0xCB, 0xE8, 0x2D, 0x90, 0xBA, 0xFF,
+                                  0x4C, 0x8B, 0xF8, 0x48, 0x85, 0xC0, 0x0F, 0x84};
+constexpr uintptr_t kSpawnBeforeAt = 0x9FAA79, kSpawnAfterAt = 0x9FAA83;
+constexpr uintptr_t kSpawnPlaceOnStack = 0x70;
+// A game object's instance record (+0x38: +0x9D4F40, +0x9D4D00): the same for every object one
+// instantiate made, the roster's (a game object, class 0x1AD) too.
+constexpr uintptr_t kObjectInstance = 0x38;
 
 std::mutex g_settingsLock;
 Settings g_settings;
 bool g_known = false;
 std::atomic<uint32_t> g_version{0};
 
-// The game thread's own.
+SafetyHookMid g_spawnBefore, g_spawnAfter;
+std::atomic<bool> g_hooksReady{false};  // the spawn hooks and the roster start's (MoreEnemies)
+
+// The pools' spawn on this thread (between the two hooks), and where it is put.
+thread_local bool t_inSpawn = false;
+thread_local float t_spawnAt[3] = {};
+// The entry the roster start's MakeMember is given instead (one at a time on a thread).
+thread_local uint8_t t_entry[horde::kEntryStride] = {};
+
+// Under spawnsys::Lock(): the game thread's tick, the roster start and the spawn hooks.
 uint32_t g_seenVersion = 0;
 Settings g_now;
 Groups g_groups;
-uint32_t g_refused = 0;      // bit i: kind i refused by the spawn manager lately
-uint32_t g_refusedSaid = 0;  // bit i: said in the log since the last load
-uint64_t g_refusedAt = 0;
-uint64_t g_lastLook = 0, g_lastSummary = 0, g_lastNoHost = 0;
+KindBook g_book;
+SystemicSpawns g_spawns;
+uint32_t g_usable = 0;                 // bit i: kind i loaded, allowed and not banned now
+uint32_t g_banned = 0;                 // bit i: kind i's members got no person in a group
+int32_t g_kindArchetype[kMostKinds] = {};
+int g_nextPlan = 0;
+float g_jinAt[3] = {};
+bool g_jinKnown = false;
+uint64_t g_why[static_cast<int>(ClaimWhy::Count)] = {};
+// Every roster made Oni at its start, until it ends (a group that ended leaves Oni members in it:
+// the bigger groups and the hosts still leave it alone).
+constexpr int kMostConverted = 64;
+uintptr_t g_converted[kMostConverted] = {};
+int g_nextConverted = 0;
+uint64_t g_lastWhyLine = 0;
+uint64_t g_spawnsSeen = 0, g_startsInSpawn = 0, g_startsOfInstance = 0;
+uint64_t g_lastLook = 0, g_lastSummary = 0, g_lastBook = 0;
 uintptr_t g_lastJin = 0;
-uint64_t g_started = 0, g_made = 0, g_appeared = 0, g_died = 0, g_never = 0;
+uint64_t g_started = 0, g_made = 0, g_appeared = 0, g_died = 0, g_never = 0, g_persons = 0;
 
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) return false;
@@ -58,6 +99,14 @@ T Get(uintptr_t address, T fallback) {
     return Read(address, &value, sizeof(T)) ? value : fallback;
 }
 
+uintptr_t Base() { return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)); }
+
+bool Matches(uintptr_t offset, const uint8_t* bytes, size_t size) {
+    uint8_t here[64] = {};
+    return size <= sizeof(here) && Read(Base() + offset, here, size) &&
+           std::memcmp(here, bytes, size) == 0;
+}
+
 const char* KindText(uint64_t kind, char* buffer, size_t size) {
     if (const char* name = legends::GuessName(kind)) return name;
     std::snprintf(buffer, size, "0x%016llX", static_cast<unsigned long long>(kind));
@@ -68,7 +117,54 @@ float FlatM(const float a[3], const float b[3]) {
     return std::hypot(a[0] - b[0], a[1] - b[1]) / 100.0f;
 }
 
-// The notes of the Oni members (appeared, died, never appeared), into their groups.
+bool PlaceOk(const float p[3]) {
+    return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) &&
+           !(p[0] == 0.0f && p[1] == 0.0f && p[2] == 0.0f) && std::fabs(p[0]) < 2.0e6f &&
+           std::fabs(p[1]) < 2.0e6f;
+}
+
+bool IsPerson(uintptr_t who) {
+    const uintptr_t vt = Get<uintptr_t>(who, 0);
+    const uintptr_t base = Base();
+    return vt == base + animal::kStepVtable || vt == base + animal::kStepSwapVtable;
+}
+
+bool Alive(uintptr_t who) {
+    return Get<int32_t>(who + horde::kLife, -1) == 0 && Get<float>(who + horde::kHealth, 0.0f) > 0.0f;
+}
+
+// The kinds' names for the log ("brute_oni, oni_archer").
+std::string KindsText(const Group& g) {
+    std::string text;
+    for (int i = 0; i < g.entries && i < kMostEntries; ++i) {
+        char hex[24];
+        if (i) text += ", ";
+        const int k = g.kindOf[i];
+        text += k >= 0 && k < g_now.kindCount ? KindText(g_now.kinds[k], hex, sizeof(hex)) : "none";
+    }
+    return text;
+}
+
+// The pools' spawn, before its instantiate: this thread is in a spawn; its place.
+void OnSpawnBefore(SafetyHookContext& ctx) {
+    t_inSpawn = true;
+    if (!Read(static_cast<uintptr_t>(ctx.rsp) + kSpawnPlaceOnStack, t_spawnAt, sizeof(t_spawnAt)) ||
+        !PlaceOk(t_spawnAt)) {
+        std::memset(t_spawnAt, 0, sizeof(t_spawnAt));
+    }
+}
+
+// After it: the root object (rax); its instance record is kept, for rosters that start later.
+void OnSpawnAfter(SafetyHookContext& ctx) {
+    t_inSpawn = false;
+    const uintptr_t root = static_cast<uintptr_t>(ctx.rax);
+    const uintptr_t instance = root ? Get<uintptr_t>(root + kObjectInstance, 0) : 0;
+    std::lock_guard lock(spawnsys::Lock());
+    ++g_spawnsSeen;
+    if (instance) g_spawns.Add(instance, GetTickCount64(), t_spawnAt);
+}
+
+// The notes of the mod's Oni members (appeared, died, never appeared), into their groups.
 void TakeNotes(const float jinAt[3]) {
     spawnsys::Note notes[spawnsys::Inbox::kSize];
     const int n = spawnsys::TakeNotes(spawnsys::Caller::Oni, notes, spawnsys::Inbox::kSize);
@@ -81,114 +177,153 @@ void TakeNotes(const float jinAt[3]) {
             const int32_t a = Get<int32_t>(e.person + horde::kArchetype, -1);
             float at[3] = {};
             Read(e.person + horde::kPlace, at, sizeof(at));
-            Log("%s: group %u: Oni %p appeared %.1f s after it was made: %s, %.0f health, %.0f m "
-                "from Jin",
+            Log("%s: group %u: an Oni the mod added (%p) appeared %.1f s after it was made: %s, "
+                "%.0f health, %.0f m from Jin",
                 kName, e.group, reinterpret_cast<void*>(e.person),
                 static_cast<double>(e.ms - e.madeMs) / 1000.0, animal::Name(a),
                 static_cast<double>(Get<float>(e.person + horde::kHealth, 0.0f)), FlatM(at, jinAt));
         } else if (e.event == spawnsys::Event::Died) {
             ++g_died;
             if (g) ++g->died;
-            Log("%s: group %u: Oni %p is down (%d of %d down)", kName, e.group,
-                reinterpret_cast<void*>(e.person), g ? g->died : 0, g ? g->made : 0);
+            Log("%s: group %u: an Oni the mod added (%p) is down", kName, e.group,
+                reinterpret_cast<void*>(e.person));
         } else if (e.event == spawnsys::Event::NeverAppeared) {
             ++g_never;
             if (g) ++g->failures;
-            Log("%s: group %u: an Oni member never appeared (retired in its roster; %d of %d for "
-                "this group)",
-                kName, e.group, g ? g->failures : 0, kMostFailures);
+            Log("%s: group %u: an Oni the mod added never appeared (%d of %d for this group)", kName,
+                e.group, g ? g->failures : 0, kMostFailures);
         }
     }
 }
 
-// Groups whose roster went, or that make no more and have none left, end.
+// What the game made of each group's own roster: its members, their persons, the living; the
+// first line, each new person, and the kinds whose members got no person (banned).
+void Watch(const float jinAt[3], uint64_t now) {
+    g_groups.ForEach([&](Group& g) {
+        if (g.rosterGone || !spawnsys::IsRoster(g.roster)) return;
+        const uintptr_t list = Get<uintptr_t>(g.roster + horde::kMembers, 0);
+        const int32_t n = Get<int32_t>(g.roster + horde::kMemberCount, 0);
+        int members = 0, persons = 0, alive = 0;
+        uint32_t proven = 0, waiting = 0;
+        char names[160] = "";
+        size_t at = 0;
+        float firstAt[3] = {};
+        bool firstKnown = false;
+        for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
+            const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+            if (!member || spawnsys::IsOurs(member)) continue;
+            const uint64_t kind = Get<uint64_t>(member + horde::kMemberKind, 0);
+            int which = -1;
+            for (int k = 0; k < g_now.kindCount; ++k) {
+                if (g_now.kinds[k] == kind) which = k;
+            }
+            ++members;
+            const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
+            if (!who || !IsPerson(who)) {
+                if (which >= 0) waiting |= 1u << which;
+                continue;
+            }
+            ++persons;
+            if (which >= 0) proven |= 1u << which;
+            if (Alive(who)) {
+                ++alive;
+                if (!firstKnown) firstKnown = Read(who + horde::kPlace, firstAt, sizeof(firstAt));
+            }
+            const int w = std::snprintf(names + at, sizeof(names) - at, "%s%s", at ? ", " : "",
+                                        animal::Name(Get<int32_t>(who + horde::kArchetype, -1)));
+            if (w > 0 && static_cast<size_t>(w) < sizeof(names) - at) at += static_cast<size_t>(w);
+        }
+        g.alive = alive;
+        g.proven |= proven;
+        if (!g.announced && (members > 0 || now - g.startMs >= 2000)) {
+            g.announced = true;
+            Log("%s: group %u: own roster %p (kinds %s): %d member(s) made by the game's start, "
+                "%d person(s) so far (%s; %s)",
+                kName, g.id, reinterpret_cast<void*>(g.roster), KindsText(g).c_str(), members,
+                persons, g.evidence == 's' ? "started in a systemic spawn" : "of a recent systemic spawn",
+                g.distM >= 0.0f ? "" : "its place not known");
+        }
+        if (persons > g.persons) {
+            g_persons += static_cast<uint64_t>(persons - g.persons);
+            if (!g.fillFromMs) g.fillFromMs = now;
+            Log("%s: group %u: own roster %p (kinds %s), %d person(s) made by the game of %d "
+                "member(s): %s; %s %.0f m from Jin",
+                kName, g.id, reinterpret_cast<void*>(g.roster), KindsText(g).c_str(), persons,
+                members, names, firstKnown ? "the first living" : "none living, the spawn",
+                firstKnown ? FlatM(firstAt, jinAt) : (g.distM >= 0.0f ? g.distM : -1.0f));
+        }
+        g.persons = persons > g.persons ? persons : g.persons;
+        g.members = members;
+        // Members of a kind with no person by now: that kind is not used again (the game could not
+        // make it here: its character not loaded, or its assets not streamed).
+        if (!g.bannedSaid && waiting && now - g.startMs >= kPersonWaitMs) {
+            g.bannedSaid = true;
+            const uint32_t ban = waiting & ~proven;
+            g_banned |= ban;
+            char kinds[160] = "";
+            size_t k = 0;
+            for (int i = 0; i < g_now.kindCount; ++i) {
+                if (!(waiting & (1u << i))) continue;
+                char hex[24];
+                const int w = std::snprintf(kinds + k, sizeof(kinds) - k, "%s%s", k ? ", " : "",
+                                            KindText(g_now.kinds[i], hex, sizeof(hex)));
+                if (w > 0 && static_cast<size_t>(w) < sizeof(kinds) - k) k += static_cast<size_t>(w);
+            }
+            Log("%s: group %u: own roster %p: members of %s still have no person after %.0f s%s",
+                kName, g.id, reinterpret_cast<void*>(g.roster), kinds,
+                static_cast<double>(kPersonWaitMs) / 1000.0,
+                ban ? ": those kinds are not used again this run" : " (others of the kind have one)");
+        }
+    });
+}
+
+// Groups whose roster went, or whose Oni are all down, end.
 void EndGroups(uint64_t now) {
     g_groups.ForEach([&](Group& g) {
-        const bool live = spawnsys::IsRoster(g.roster);
+        const bool live = !g.rosterGone && spawnsys::IsRoster(g.roster);
         const int ours = spawnsys::Count(spawnsys::ByGroup(spawnsys::Caller::Oni, g.id));
         if (!Ended(g, live, ours, now)) return;
-        Log("%s: group %u ended (%s): %d of %d made, %d appeared, %d down, %d never appeared; "
-            "%.0f s",
-            kName, g.id, live ? "none of its Oni left" : "its roster ended", g.made, g.wanted,
-            g.appeared, g.died, g.failures, static_cast<double>(now - g.startMs) / 1000.0);
+        Log("%s: group %u ended (%s): own roster %p, %d person(s) of the game's, the mod added %d "
+            "of %d (%d appeared, %d down, %d never appeared); %.0f s",
+            kName, g.id,
+            !live ? "its roster ended" : (g.persons <= 0 ? "the game made no person in it" : "its Oni are all down"),
+            reinterpret_cast<void*>(g.roster), g.persons, g.made, g.wanted, g.appeared, g.died,
+            g.failures, static_cast<double>(now - g.startMs) / 1000.0);
         g_groups.End(g.id);
     });
 }
 
-void TryStart(const float jinAt[3], const float eye[3], float yaw, uint64_t now) {
-    if (!g_groups.StartDue(g_now, now)) return;
-    static enemies::HostileRoster found[kMostHosts];  // large: not on the game's stack
-    static Host hosts[kMostHosts];
-    const int n = enemies::HostileRostersNear(jinAt, g_now.farM * 100.0f, found, kMostHosts);
-    for (int i = 0; i < n; ++i) {
-        Host& h = hosts[i];
-        h = Host{};
-        h.roster = found[i].roster;
-        h.donor = found[i].member;
-        h.distM = found[i].cm / 100.0f;
-        h.hostile = found[i].hostile;
-        h.hosting = g_groups.Hosting(found[i].roster);
-        h.view = horde::SpotScore(found[i].at, eye, yaw);
-        std::memcpy(h.at, found[i].at, sizeof(h.at));
-    }
-    const int best = ChooseHost(hosts, n, g_now.nearM, g_now.farM);
-    if (best < 0) {
-        if (now - g_lastNoHost >= kNoHostSayMs) {
-            g_lastNoHost = now;
-            int inBand = 0, hosting = 0;
-            for (int i = 0; i < n; ++i) {
-                inBand += hosts[i].distM >= g_now.nearM && hosts[i].distM <= g_now.farM ? 1 : 0;
-                hosting += hosts[i].hosting ? 1 : 0;
-            }
-            Log("%s: a group is due, but no host: %d hostile roster(s) of the game's within %.0f m, "
-                "%d between %.0f and %.0f m, %d hosting a group already (waiting for Mongols near)",
-                kName, n, static_cast<double>(g_now.farM), inBand, static_cast<double>(g_now.nearM),
-                static_cast<double>(g_now.farM), hosting);
-        }
-        return;
-    }
-    Group* g = g_groups.Start(hosts[best], g_now.size, now);
-    if (!g) return;
-    ++g_started;
-    const Host& h = hosts[best];
-    Log("%s: group %u starts: %d Oni in roster %p (the host: %d Mongol(s) of the game's, the "
-        "nearest %.0f m from Jin, %s); %d group(s) live of %d",
-        kName, g->id, g->wanted, reinterpret_cast<void*>(h.roster), h.hostile,
-        static_cast<double>(h.distM),
-        h.view >= 2.0f ? "out of view" : (h.view >= 1.0f ? "far, in view" : "near, in view"),
-        g_groups.Live(), g_now.groups);
-}
-
+// The members the mod adds to a group of fewer entries than `size`: copies of its own entries,
+// of a kind the game already made a person of in it (the spawn system asks the person the same way).
 void Fill(uint64_t now) {
-    if (g_refused && now - g_refusedAt >= kAskAgainMs) g_refused = 0;
     int batchLeft = kFillBatch;
     g_groups.ForEach([&](Group& g) {
         if (batchLeft <= 0 || !FillDue(g, now)) return;
         g.lastMakeMs = now;
-        const uintptr_t entry = spawnsys::EntryOf(g.roster, g.donor);
-        if (!entry) {
-            g.stopped = true;
-            Log("%s: group %u: its host's entry is gone: no more Oni for it (%d made)", kName, g.id,
-                g.made);
-            return;
-        }
+        const uintptr_t data = Get<uintptr_t>(g.roster + horde::kRosterData, 0);
+        const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
         int k = g.wanted - g.made;
         if (k > batchLeft) k = batchLeft;
         for (int j = 0; j < k; ++j) {
-            const int which = NextKind(&g.nextKind, g_now.kindCount, g_refused);
-            if (which < 0) {
-                g.stopped = g.made == 0 ? true : g.stopped;
-                Log("%s: group %u: the spawn manager refuses every Oni kind now (%d made): %s",
-                    kName, g.id, g.made,
-                    g.made == 0 ? "the group gives up" : "asked again in 30 s");
+            int index = -1;
+            for (int t = 0; t < g.entries && index < 0; ++t) {
+                const int i = (g.nextKind + t) % g.entries;
+                const int which = g.kindOf[i];
+                if (which >= 0 && (g.proven & (1u << which))) index = i;
+            }
+            if (index < 0 || !entries) {
+                g.stopped = true;
+                Log("%s: group %u: no kind of it has a person of the game's to copy: the mod adds "
+                    "none (%d added)", kName, g.id, g.made);
                 return;
             }
+            g.nextKind = index + 1;
             spawnsys::Request r;
             r.caller = spawnsys::Caller::Oni;
             r.faction = spawnsys::Faction::Oni;
             r.roster = g.roster;
-            r.entry = entry;
-            r.kind = g_now.kinds[which];
+            r.entry = entries + static_cast<uintptr_t>(index) * horde::kEntryStride;
+            r.kind = g_now.kinds[g.kindOf[index]];
             r.group = g.id;
             const char* why = "";
             spawnsys::Refusal no = spawnsys::Refusal::None;
@@ -198,27 +333,39 @@ void Fill(uint64_t now) {
                 ++g.made;
                 ++g_made;
                 --batchLeft;
-                Log("%s: group %u: made %s (%d of %d)", kName, g.id,
+                Log("%s: group %u: the mod added %s (%d of %d)", kName, g.id,
                     KindText(r.kind, hex, sizeof(hex)), g.made, g.wanted);
-                continue;
-            }
-            if (no == spawnsys::Refusal::MayNot || no == spawnsys::Refusal::ForeignKind) {
-                if (!g_refused) g_refusedAt = now;
-                g_refused |= 1u << which;
-                if (!(g_refusedSaid & (1u << which))) {
-                    g_refusedSaid |= 1u << which;
-                    Log("%s: %s not made: %s (the other kinds go on)", kName,
-                        KindText(r.kind, hex, sizeof(hex)), why);
-                }
                 continue;
             }
             if (spawnsys::Limit(no)) return;  // a wait: the next look tries again
             ++g.failures;
-            Log("%s: group %u: %s not made: %s (%d of %d)", kName, g.id,
+            Log("%s: group %u: %s not added: %s (%d of %d)", kName, g.id,
                 KindText(r.kind, hex, sizeof(hex)), why, g.failures, kMostFailures);
             return;
         }
     });
+}
+
+// What the rosters' kinds spawn (for the plain-Mongol test and each entry's Oni counterpart), and
+// which Oni kinds may be used now.
+void LearnAndPick(uint64_t now) {
+    if (now - g_lastBook >= kBookMs) {
+        g_lastBook = now;
+        static enemies::RosterKind kinds[kMostBookRead];  // not on the game thread's stack
+        const int n = enemies::RosterKinds(kinds, kMostBookRead);
+        for (int i = 0; i < n; ++i) g_book.Learn(kinds[i].kind, kinds[i].archetype);
+    }
+    uint32_t usable = 0;
+    for (int i = 0; i < g_now.kindCount; ++i) {
+        const int32_t learned = g_book.Archetype(g_now.kinds[i]);
+        g_kindArchetype[i] = learned >= 0 ? learned : DefaultOniArchetype(g_now.kinds[i]);
+        bool may = false, loaded = false;
+        if (g_banned & (1u << i)) continue;
+        if (!spawnsys::MaySpawn(g_now.kinds[i], &may) || !may) continue;
+        if (!spawnsys::KindLoaded(g_now.kinds[i], &loaded) || !loaded) continue;
+        usable |= 1u << i;
+    }
+    g_usable = usable;
 }
 
 void Summary(uint64_t now) {
@@ -229,15 +376,166 @@ void Summary(uint64_t now) {
     const double next = last && now - last < g_now.everyMs
                             ? static_cast<double>(g_now.everyMs - (now - last)) / 1000.0
                             : 0.0;
-    Log("%s: %d group(s) live of %d (%d filling); Oni %d alive, %d waiting; %llu started, %llu "
-        "made, %llu appeared, %llu down, %llu never appeared; the next may start in %.0f s",
-        kName, g_groups.Live(), g_now.groups, filling, spawnsys::AliveCount(oni),
-        spawnsys::Count(oni) - spawnsys::AliveCount(oni), static_cast<unsigned long long>(g_started),
-        static_cast<unsigned long long>(g_made), static_cast<unsigned long long>(g_appeared),
-        static_cast<unsigned long long>(g_died), static_cast<unsigned long long>(g_never), next);
+    char kinds[200] = "";
+    size_t at = 0;
+    for (int i = 0; i < g_now.kindCount; ++i) {
+        char hex[24];
+        const char* state = (g_banned & (1u << i)) ? "banned" : ((g_usable & (1u << i)) ? "ready" : "not loaded");
+        const int w = std::snprintf(kinds + at, sizeof(kinds) - at, "%s%s %s", i ? ", " : "",
+                                    KindText(g_now.kinds[i], hex, sizeof(hex)), state);
+        if (w > 0 && static_cast<size_t>(w) < sizeof(kinds) - at) at += static_cast<size_t>(w);
+    }
+    Log("%s: %d group(s) live of %d (%d filling); %llu started, %llu person(s) of the game's; the "
+        "mod added %llu (%d alive, %d waiting; %llu appeared, %llu down, %llu never appeared); kinds %s; "
+        "systemic spawns seen %llu, rosters started in one %llu, of a recent one %llu; not made Oni: "
+        "%llu not due, %llu not systemic, %llu unknown kinds, %llu not plain, %llu no kind, %llu "
+        "near, %llu far; %d kinds learned; the next may start in %.0f s",
+        kName, g_groups.Live(), g_now.groups, filling, static_cast<unsigned long long>(g_started),
+        static_cast<unsigned long long>(g_persons), static_cast<unsigned long long>(g_made),
+        spawnsys::AliveCount(oni), spawnsys::Count(oni) - spawnsys::AliveCount(oni),
+        static_cast<unsigned long long>(g_appeared), static_cast<unsigned long long>(g_died),
+        static_cast<unsigned long long>(g_never), at ? kinds : "none",
+        static_cast<unsigned long long>(g_spawnsSeen), static_cast<unsigned long long>(g_startsInSpawn),
+        static_cast<unsigned long long>(g_startsOfInstance),
+        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::NotDue)]),
+        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::NotSystemic)]),
+        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::UnknownKind)]),
+        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::NotPlain)]),
+        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::NoKind)]),
+        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::Near)]),
+        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::Far)]), g_book.count(), next);
 }
 
 }  // namespace
+
+void Install(bool rosterHooksReady) {
+    const uintptr_t base = Base();
+    bool ok = rosterHooksReady && Matches(kSpawnCodeAt, kSpawnCode, sizeof(kSpawnCode));
+    if (ok) {
+        g_spawnBefore = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawnBeforeAt), &OnSpawnBefore);
+        g_spawnAfter = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawnAfterAt), &OnSpawnAfter);
+        ok = g_spawnBefore && g_spawnAfter;
+        if (!ok) {
+            g_spawnBefore = {};
+            g_spawnAfter = {};
+        }
+    }
+    g_hooksReady.store(ok);
+    Log("%s: own rosters %s", kName,
+        ok ? "ready (the pools' spawn hooks and the roster start's)"
+           : (rosterHooksReady ? "NOT ready (the pools' spawn code differs, or its hooks failed): no Oni groups"
+                               : "NOT ready (the roster start's hooks are not): no Oni groups"));
+}
+
+void Remove() {
+    g_hooksReady.store(false);
+    g_spawnBefore = {};
+    g_spawnAfter = {};
+}
+
+void AtRosterStart(uintptr_t roster) {
+    if (!g_hooksReady.load(std::memory_order_relaxed) || !roster) return;
+    const bool inSpawn = t_inSpawn;
+    float spawnAt[3] = {};
+    if (inSpawn) std::memcpy(spawnAt, t_spawnAt, sizeof(spawnAt));
+    std::lock_guard lock(spawnsys::Lock());
+    if (!g_now.on || g_groups.Of(roster)) return;
+    const uint64_t now = GetTickCount64();
+    const uintptr_t instance = Get<uintptr_t>(roster + kObjectInstance, 0);
+    const bool ofInstance = !inSpawn && g_spawns.Find(instance, now, spawnAt);
+    g_startsInSpawn += inSpawn ? 1 : 0;
+    g_startsOfInstance += ofInstance ? 1 : 0;
+    ClaimInput c;
+    c.on = g_now.on;
+    c.due = g_groups.StartDue(g_now, now);
+    c.systemic = inSpawn || ofInstance;
+    c.placeKnown = g_jinKnown && PlaceOk(spawnAt);
+    c.distM = c.placeKnown ? FlatM(spawnAt, g_jinAt) : -1.0f;
+    c.nearM = g_now.nearM;
+    c.farM = g_now.farM;
+    const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
+    const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
+    c.entries = entries ? Get<int32_t>(data + horde::kEntryCount, 0) : 0;
+    int32_t archetype[kMostEntries] = {};
+    for (int i = 0; i < c.entries && i < kMostEntries; ++i) {
+        const uint64_t kind = Get<uint64_t>(entries + static_cast<uintptr_t>(i) * horde::kEntryStride, 0);
+        archetype[i] = g_book.Archetype(kind);
+        if (archetype[i] < 0) {
+            ++c.unknown;
+        } else if (legends::TargetFor(archetype[i]) < 0) {
+            ++c.notPlain;
+        }
+    }
+    c.usable = g_usable;
+    const ClaimWhy why = Judge(c);
+    ++g_why[static_cast<int>(why)];
+    if (why != ClaimWhy::Claimed) {
+        // Only the systemic ones while a group is due are worth a line (the rest: the summary).
+        if (c.due && c.systemic && now - g_lastWhyLine >= kWhyLineMs) {
+            g_lastWhyLine = now;
+            Log("%s: a systemic roster %p started (%d entries, %.0f m from Jin), not made an Oni "
+                "group: %s",
+                kName, reinterpret_cast<void*>(roster), c.entries, static_cast<double>(c.distM),
+                ClaimWhyName(why));
+        }
+        return;
+    }
+    Group* g = g_groups.Start(roster, c.entries, g_now.size, now);
+    if (!g) return;
+    ++g_started;
+    g_converted[g_nextConverted] = roster;
+    g_nextConverted = (g_nextConverted + 1) % kMostConverted;
+    g->evidence = inSpawn ? 's' : 'i';
+    std::memcpy(g->at, spawnAt, sizeof(g->at));
+    g->distM = c.distM;
+    for (int i = 0; i < c.entries && i < kMostEntries; ++i) {
+        const int k = PlanKind(archetype[i], g_kindArchetype, g_now.kindCount, g_usable, &g_nextPlan);
+        g->kindOf[i] = static_cast<int8_t>(k);
+    }
+    Log("%s: group %u starts: systemic roster %p (%s, instance %p), %d entries made Oni at its start "
+        "(kinds %s), %.0f m from Jin; %d group(s) live of %d",
+        kName, g->id, reinterpret_cast<void*>(roster),
+        inSpawn ? "started in a systemic spawn" : "of a recent systemic spawn",
+        reinterpret_cast<void*>(instance), c.entries, KindsText(*g).c_str(),
+        static_cast<double>(c.distM), g_groups.Live(), g_now.groups);
+}
+
+bool EntryAtStart(uintptr_t roster, int index, uintptr_t entry, uintptr_t* out, bool* may) {
+    if (!g_hooksReady.load(std::memory_order_relaxed) || !roster || !out || !may) return false;
+    std::lock_guard lock(spawnsys::Lock());
+    Group* g = g_groups.Of(roster);
+    if (!g || g->rosterGone || index < 0 || index >= g->entries || index >= kMostEntries) return false;
+    *out = 0;
+    *may = false;
+    const int k = g->kindOf[index];
+    if (k < 0 || k >= g_now.kindCount || !Read(entry, t_entry, sizeof(t_entry))) {
+        return true;  // no Oni kind for it: no member (the game's own path for a refused kind)
+    }
+    std::memcpy(t_entry, &g_now.kinds[k], sizeof(uint64_t));  // an entry's kind is its first 8 bytes
+    bool yes = false;
+    if (!spawnsys::MaySpawn(g_now.kinds[k], &yes) || !yes) return true;
+    *out = reinterpret_cast<uintptr_t>(t_entry);
+    *may = true;
+    return true;
+}
+
+void AtRosterEnd(uintptr_t roster) {
+    if (!roster) return;
+    std::lock_guard lock(spawnsys::Lock());
+    if (Group* g = g_groups.Of(roster)) g->rosterGone = true;
+    for (uintptr_t& r : g_converted) {
+        if (r == roster) r = 0;
+    }
+}
+
+bool OwnsRoster(uintptr_t roster) {
+    if (!roster) return false;
+    std::lock_guard lock(spawnsys::Lock());
+    for (uintptr_t r : g_converted) {
+        if (r == roster) return true;
+    }
+    return false;
+}
 
 void SetSettings(bool exists, const std::string& text) {
     int bad = 0;
@@ -265,49 +563,57 @@ void SetSettings(bool exists, const std::string& text) {
         at += static_cast<size_t>(w);
     }
     Log("%s: oni.txt there: ON, up to %d Oni group(s) at once, %d Oni each, one every %.0f s, "
-        "started %.0f to %.0f m from Jin in a hostile roster of the game's; kinds %s%s",
+        "each a roster of the systemic pools made Oni at its start, %.0f to %.0f m from Jin; kinds %s%s",
         kName, s.groups, s.size, s.everyMs / 1000.0, static_cast<double>(s.nearM),
         static_cast<double>(s.farM), at ? kinds : "none",
         bad ? "; some words not understood (ignored)" : "");
 }
 
 void Tick(const float eye[3], float yaw, bool playing) {
+    (void)eye;
+    (void)yaw;
+    std::lock_guard lock(spawnsys::Lock());
     const uint32_t version = g_version.load(std::memory_order_acquire);
     if (version != g_seenVersion) {
-        std::lock_guard lock(g_settingsLock);
+        std::lock_guard settings(g_settingsLock);
         g_seenVersion = version;
         if (!g_settings.on && g_now.on) g_groups.Clear();
         g_now = g_settings;
+        g_banned = 0;
     }
-    if (!g_now.on || !playing || !spawnsys::Ready()) return;
+    if (!g_now.on || !playing || !spawnsys::Ready() || !g_hooksReady.load(std::memory_order_relaxed)) {
+        return;
+    }
     const uint64_t now = GetTickCount64();
     if (now - g_lastLook < kLookMs) return;
     g_lastLook = now;
-    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const uintptr_t base = Base();
     const uintptr_t jin = Get<uintptr_t>(base + horde::kLocalHero, 0);
     float jinAt[3] = {};
     const uintptr_t vt = Get<uintptr_t>(jin, 0);
     if (!jin || vt != base + animal::kHeroVtable || !Read(jin + horde::kPlace, jinAt, sizeof(jinAt)) ||
         !std::isfinite(jinAt[0])) {
+        g_jinKnown = false;
         return;
     }
     if (jin != g_lastJin) {
-        // A load: the groups' rosters are the old world's; the next starts at once.
+        // A load: the groups' rosters and the pools' spawns are the old world's.
         if (g_lastJin && g_groups.Live()) {
             Log("%s: a load: %d group(s) forgotten", kName, g_groups.Live());
         }
         g_lastJin = jin;
         g_groups.Clear();
-        g_refused = 0;
-        g_refusedSaid = 0;
+        g_spawns.Clear();
+        std::memset(g_converted, 0, sizeof(g_converted));
     }
+    std::memcpy(g_jinAt, jinAt, sizeof(g_jinAt));
+    g_jinKnown = true;
+    LearnAndPick(now);
     TakeNotes(jinAt);
+    Watch(jinAt, now);
     EndGroups(now);
-    // Not in the story's big battles (intro_horde.txt's): those are the horde's.
-    if (!enemies::HordeBigBattle()) {
-        TryStart(jinAt, eye, yaw, now);
-        Fill(now);
-    }
+    // The mod adds none in the story's big battles (intro_horde.txt's): those are the horde's.
+    if (!enemies::HordeBigBattle()) Fill(now);
     if (now - g_lastSummary >= kSummaryMs) {
         g_lastSummary = now;
         Summary(now);
