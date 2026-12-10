@@ -7,7 +7,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -1008,6 +1011,24 @@ public:
     // The image's body block (P5): a killing cut waits for his death, then the part comes off.
     void OnBody(const feature::BodyCtx& c) override {
         dismember::Step(c.tickMs);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // dismember.txt: on without it (the probe and the cut, following the game's Blood
+        // option), `off` or `probe` in it, and its words tune it (Dismember.h).
+        {
+            switches::Stream file(v.Dir(), L"dismember.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            dismember::SetFile(exists, text);
+        }
     }
 };
 TableRowFeature g_tableRow;

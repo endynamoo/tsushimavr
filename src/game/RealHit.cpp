@@ -7,7 +7,10 @@
 #include <utility>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -8758,6 +8761,151 @@ public:
     // hilt too, not only its grip held from further off.
     void OnBody(const feature::BodyCtx& c) override {
         realhit::Update(c.jin, c.ignore, c.twoHands);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        switch (v.Point()) {
+            case feature::SwitchPoint::AfterPhysicalBlocks: {
+                // real_hits.txt makes real swings hit enemies.
+                realhit::SetGuards(switches::SwitchOn(v.Dir(), L"enemy_guards.txt"));
+                realhit::SetFinishers(switches::SwitchOn(v.Dir(), L"finishers.txt"));
+                // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
+                // moves, with the old blend and timing (RealHit.h SetMoveFeel).
+                realhit::SetMoveFeel(!switches::SwitchOn(v.Dir(), L"finisher_old_feel.txt"));
+                // guard_break.txt: swings that an enemy's guard stops wear it down, and break it.
+                realhit::SetGuardBreak(switches::SwitchOn(v.Dir(), L"guard_break.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterCombatPace: {
+                realhit::SetDamageByHit(switches::SwitchOn(v.Dir(), L"damage_by_hit.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterArrowAssist: {
+                // no_heavy_swing.txt: every swing is the light attack (HeavySwing.h).
+                realhit::SetHeavySwings(!switches::SwitchOn(v.Dir(), L"no_heavy_swing.txt"));
+                // prop_hits.txt: real swings break breakable props (PropKind.h, RealHit.h).
+                realhit::SetProps(switches::SwitchOn(v.Dir(), L"prop_hits.txt"));
+                // animal_hits.txt: real swings hit animals too (AnimalKind.h).
+                realhit::SetAnimals(switches::SwitchOn(v.Dir(), L"animal_hits.txt"));
+                // hit_tag.txt: a tag hash in hex for every hit (empty: the one asked before the
+                // guard-break branch, 0027FF8070A4ED1C). An experiment toward enemies who guard.
+                {
+                    uint64_t tag = 0;
+                    switches::Stream file(v.Dir(), L"hit_tag.txt");
+                    if (file) {
+                        std::string text;
+                        file >> text;
+                        tag = text.empty() ? 0x0027FF8070A4ED1Cull : std::strtoull(text.c_str(), nullptr, 16);
+                    }
+                    realhit::SetExtraTag(tag);
+                }
+                {
+                    int react = 1;
+                    switches::Stream file(v.Dir(), L"guard_react.txt");
+                    if (file) {
+                        file >> react;
+                    }
+                    realhit::SetGuardReact(react != 0);
+                }
+                {
+                    int kind = -1;
+                    switches::Stream file(v.Dir(), L"hit_kind.txt");
+                    if (file && !(file >> kind)) {
+                        kind = 9;  // an empty file: the game's own attacks' kind
+                    }
+                    realhit::SetHitKind(kind);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterReactions: {
+                realhit::SetAimTarget(switches::SwitchOn(v.Dir(), L"aim_target.txt"));
+                realhit::SetPairReact(switches::SwitchOn(v.Dir(), L"pair_react.txt"));
+                realhit::SetSoloReact(switches::SwitchOn(v.Dir(), L"react_solo.txt"));
+                realhit::SetBrowse(switches::SwitchOn(v.Dir(), L"react_browse.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterHandToHand: {
+                // parry_kick.txt (ParryKick.h): a perfect arm parry, then an arm swing, kicks the
+                // parried attacker. OFF without the file; `probe` logs only. Needs hand_to_hand.txt.
+                {
+                    switches::Stream file(v.Dir(), L"parry_kick.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    const parrykick::Settings next = parrykick::Parse(exists, text);
+                    static parrykick::Settings was;
+                    static bool said = false;
+                    if (!said || next != was) {
+                        Log("parry kick: %s (parry_kick.txt)%s: a swing of %.0f cm/s %u to %u ms after a "
+                            "perfect arm parry, within %.0f deg, %.1f m; %.2fx the hardest punch; launch "
+                            "%.1f m in %.2f s (an elite half, a boss none)%s%llX",
+                            parrykick::ModeName(next.mode),
+                            next.mode == parrykick::Mode::Probe && next.ask ? ", and ASKS the game's kick"
+                                                                            : "",
+                            next.swing, next.afterMs, next.windowMs, next.cone, next.reach / 100.0f,
+                            next.damage, next.launch / 100.0f, next.launchTime, "; the key ",
+                            static_cast<unsigned long long>(next.key));
+                        said = true;
+                        was = next;
+                    }
+                    realhit::SetParryKick(next);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterKageKubi: {
+                // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
+                // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
+                {
+                    switches::Stream file(v.Dir(), L"ghost_host.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    realhit::SetGhostHost(exists, text);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterMushinLock: {
+                realhit::SetOn(switches::SwitchOn(v.Dir(), L"real_hits.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterPoleParry: {
+                // dodge_counter.txt: after a perfect dodge, a swing at an enemy out of reach asks the
+                // dash strike (DodgeCounter.h); on without it.
+                {
+                    switches::Stream file(v.Dir(), L"dodge_counter.txt");
+                    std::string text;
+                    if (file) {
+                        text.assign(std::istreambuf_iterator<char>(file), {});
+                    }
+                    realhit::SetDodgeCounter(dodgecounter::Parse(text));
+                }
+                // tanto_impale.txt: after a tanto perfect parry, a real swing at an enemy within reach
+                // asks the dive (TantoImpale.h); "probe" logs only; off without it.
+                {
+                    switches::Stream file(v.Dir(), L"tanto_impale.txt");
+                    std::string text;
+                    const bool exists = static_cast<bool>(file);
+                    if (file) {
+                        text.assign(std::istreambuf_iterator<char>(file), {});
+                    }
+                    realhit::SetTantoImpale(tantoimpale::Parse(exists, text));
+                }
+                break;
+            }
+            default:
+                break;
+        }
     }
 };
 TableRowFeature g_tableRow;

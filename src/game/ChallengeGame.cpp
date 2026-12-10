@@ -5,7 +5,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "debug/AllFoes.h"
@@ -542,6 +545,32 @@ public:
     std::wstring_view Switch() const override { return L"challenge.txt"; }
     void OnImage(const feature::ImageCtx&) override {
         challenge::GameThreadStep();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // challenge.txt: the challenge (ChallengeGame.h, docs/CHALLENGE.md), which replaced the
+        // scripted standoff (standoffs.txt, retired 2026-12-08: no longer read). Its words may be
+        // on any line, so the whole small file is read.
+        {
+            switches::Stream file(v.Dir(), L"challenge.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            challenge::SetSettings(exists, text);
+            // standoffs.txt is retired: said once if it is there, and never read.
+            static bool retiredSaid = false;
+            if (!retiredSaid && switches::SwitchOn(v.Dir(), L"standoffs.txt")) {
+                retiredSaid = true;
+                Log("challenge: standoffs.txt is retired and ignored (2026-12-08: no scripted "
+                    "standoff; challenge.txt starts the challenge)");
+            }
+        }
     }
 };
 TableRowFeature g_tableRow;

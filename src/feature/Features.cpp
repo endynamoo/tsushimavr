@@ -103,6 +103,8 @@ void Build(Registry& r) {
     constexpr InstallStage kXrThread = InstallStage::XrThread;
     constexpr XrPoint kViews = XrPoint::AfterViews;
     constexpr XrPoint kEndFrame = XrPoint::AfterEndFrame;
+    // The control thread's points (P7, Feature.h SwitchPoint): `.reads`, by their bare names.
+    using enum SwitchPoint;
     // The story task graph's gate (TaskGraphGateGame.h): its health only; the writers call it.
     r.Add(&taskgate::TableRow());
     // The held A that skips a cutscene: the first switch read and the first image call.
@@ -123,72 +125,81 @@ void Build(Registry& r) {
     // their own: they go before sunshine's at Start(), but the blend runs sunshine first.
     r.Add(&worldlook::TableRow());
     r.Add(&mushin::LayersRow(), {.stage = kBlendHook});
-    r.Add(&movesolve::TableRow(), {.stage = kBlendHook});
+    r.Add(&movesolve::TableRow(), {.stage = kBlendHook, .reads = {AfterMushinLayers}});
     r.Add(&mushinloco::TableRow(), {.stage = kBlendHook});
     r.Add(&mushin::StormRow(), {.stage = kBlendHook});
-    r.Add(&sunshine::TableRow(), {.after = {"worldlook"}, .stage = kBlendHook});
-    r.Add(&mushin::TableRow(), {{"sunshine"}});
+    r.Add(&sunshine::TableRow(), {.after = {"worldlook"}, .stage = kBlendHook, .reads = {AfterMushin}});
+    r.Add(&mushin::TableRow(), {.after = {"sunshine"}, .reads = {AfterChallenge, AfterFightBlur, AfterMushinLock}});
     r.Add(&syncstereo::TableRow(), {.stage = kBlendHook});
     r.Add(&upscale::TableRow(), {.stage = kBlendHook});
-    r.Add(&legendsworld::TableRow(), {{"worldlook", "mushin"}});
+    r.Add(&legendsworld::TableRow(), {.after = {"worldlook", "mushin"}, .reads = {AfterMushin}});
     // Chi-Homura's and grass touch's effects: the blend's last calls (P4); installed with the
     // smoke bomb and the Legends enemies (whose row is after the horde's, below), before the
     // blend's hook goes in.
     r.Add(&smokeatpoint::TableRow(), {.stage = kGadgetCounts});
-    r.Add(&chihomura::TableRow(), {.stage = kGadgetCounts});
-    r.Add(&grasstouch::TableRow(), {.stage = kGadgetCounts});
+    r.Add(&chihomura::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
+    r.Add(&grasstouch::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
     // The fight-start blur: the blend's first call (OnBlendFirst), before the hub's own.
-    r.Add(&fightblur::TableRow());
-    r.Add(&challenge::TableRow());
+    r.Add(&fightblur::TableRow(), {.reads = {AfterMushin}});
+    r.Add(&challenge::TableRow(), {.reads = {AfterTanto}});
     // Resolve and the glints: installed after the bow's arrow counts.
-    r.Add(&infiniteresolve::TableRow(), {.stage = kArrowCounts});
-    r.Add(&noglints::TableRow(), {.stage = kArrowCounts});
+    r.Add(&infiniteresolve::TableRow(), {.stage = kArrowCounts, .reads = {AfterInfiniteArrows}});
+    r.Add(&noglints::TableRow(), {.stage = kArrowCounts, .reads = {AfterInfiniteArrows}});
     // Combat, the body and the enemies: installed after the sword's timer, in this order. gear
     // sits here for its install; its switch read keeps its place (no row between overrun and
-    // here reads a switch).
+    // here reads at its point, AfterViewNear). The control thread's reads at the other points
+    // (P7, `.reads`) go in table order within a point: the hub's order needed a point each
+    // where the next feature's reads came earlier in the table (Feature.h SwitchPoint).
     r.Add(&groundray::TableRow(), {.stage = kSwordTimer});
-    r.Add(&roommove::TableRow(), {.stage = kSwordTimer});
+    r.Add(&roommove::TableRow(), {.stage = kSwordTimer, .reads = {AfterGuardBreak}});
     // The body block after the hub's DashGround (P5): the hit log's samples, then the combat
     // arbiter (who has Jin's body now) before the swing path asks it, then the swing path.
     r.Add(&hitlog::SampleRow(), {.body = kDash});
-    r.Add(&arbiter::TableRow(), {.body = kDash});
-    r.Add(&realhit::TableRow(), {.after = {"arbiter"}, .stage = kSwordTimer, .body = kDash});
-    r.Add(&damagepower::TableRow(), {.stage = kSwordTimer});
-    r.Add(&hitskill::TableRow(), {.stage = kSwordTimer});
+    r.Add(&arbiter::TableRow(), {.body = kDash, .reads = {AfterFakeAttack}});
+    r.Add(&realhit::TableRow(), {.after = {"arbiter"},
+                                 .stage = kSwordTimer,
+                                 .body = kDash,
+                                 .reads = {AfterPhysicalBlocks, AfterCombatPace, AfterArrowAssist, AfterReactions,
+                                           AfterHandToHand, AfterKageKubi, AfterMushinLock, AfterPoleParry}});
+    r.Add(&damagepower::TableRow(), {.stage = kSwordTimer, .reads = {AfterCombatPace}});
+    r.Add(&hitskill::TableRow(), {.stage = kSwordTimer, .reads = {AfterCombatPace}});
     r.Add(&gear::TableRow(), {.stage = kSwordTimer});
-    r.Add(&equipment::TableRow(), {.stage = kSwordTimer});
+    r.Add(&equipment::TableRow(), {.stage = kSwordTimer, .reads = {AfterNoKatana}});
     // The body block after the hub's ThrowReleasedGadgets (P5): dismember, the blade wipe (a
     // row of its own: gash's install comes after blood's), the death probe, the ragdoll, the
     // enemies' weapons, a taken one, and the sparks' log (blockhit's row).
-    r.Add(&dismember::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
+    r.Add(&dismember::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     r.Add(&gash::WipeRow(), {.body = kGadgets});
-    r.Add(&deathprobe::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
+    r.Add(&deathprobe::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     r.Add(&handinteract::TableRow(), {.stage = kSwordTimer});
-    r.Add(&ragdoll::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
-    r.Add(&enemyweapons::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
+    r.Add(&ragdoll::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
+    r.Add(&enemyweapons::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     // foreignweapon's removal gives a taken weapon back through enemyweapons, and its step
     // follows enemyweapons' (it reads its `take`): so after it.
     r.Add(&foreignweapon::TableRow(), {.after = {"enemyweapons"}, .stage = kSwordTimer, .body = kGadgets});
-    r.Add(&blood::TableRow(), {.stage = kSwordTimer});
-    r.Add(&gash::TableRow(), {.stage = kSwordTimer});
-    r.Add(&headwear::TableRow(), {.stage = kSwordTimer});
-    r.Add(&enemydodge::TableRow(), {.stage = kSwordTimer});
+    r.Add(&blood::TableRow(), {.stage = kSwordTimer, .reads = {AfterCombatPace}});
+    r.Add(&gash::TableRow(), {.stage = kSwordTimer, .reads = {AfterCombatPace}});
+    r.Add(&headwear::TableRow(), {.stage = kSwordTimer, .reads = {AfterCombatPace}});
+    r.Add(&enemydodge::TableRow(), {.stage = kSwordTimer, .reads = {AfterArrowAssist}});
     // enemydefend watches enemydodge's nodes (and lets go of them in its removal).
-    r.Add(&enemydefend::TableRow(), {.after = {"enemydodge"}, .stage = kSwordTimer});
-    r.Add(&enemyreaction::TableRow(), {.stage = kSwordTimer});
-    r.Add(&blockhit::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
-    r.Add(&arrows::TableRow(), {.stage = kSwordTimer});
+    r.Add(&enemydefend::TableRow(), {.after = {"enemydodge"}, .stage = kSwordTimer, .reads = {AfterArrowAssist}});
+    r.Add(&enemyreaction::TableRow(), {.stage = kSwordTimer, .reads = {AfterArrowAssist}});
+    r.Add(&blockhit::TableRow(), {.stage = kSwordTimer,
+                                  .body = kGadgets,
+                                  .reads = {AfterBlockEffects, AfterHaptics, AfterHorde, AfterFirstPersonCameras,
+                                            AfterTantoImpale, AfterArrowDeflect}});
+    r.Add(&arrows::TableRow(), {.stage = kSwordTimer, .reads = {AfterInfiniteArrows}});
     // enemydefend before fakeattack: plan_probe.txt's hook takes the start of the same
     // function; fakeattack before the hit log: its probes patch the start of +0xB164A0, which
     // fakeattack checks.
-    r.Add(&fakeattack::TableRow(), {.after = {"enemydefend"}, .stage = kSwordTimer});
-    r.Add(&hitlog::TableRow(), {.after = {"fakeattack"}, .stage = kSwordTimer});
-    r.Add(&standoff::TableRow(), {.stage = kSwordTimer});
-    r.Add(&attackers::TableRow(), {.stage = kSwordTimer});
+    r.Add(&fakeattack::TableRow(), {.after = {"enemydefend"}, .stage = kSwordTimer, .reads = {AfterReactions}});
+    r.Add(&hitlog::TableRow(), {.after = {"fakeattack"}, .stage = kSwordTimer, .reads = {AfterArrowDeflect}});
+    r.Add(&standoff::TableRow(), {.stage = kSwordTimer, .reads = {AfterFakeAttack}});
+    r.Add(&attackers::TableRow(), {.stage = kSwordTimer, .reads = {AfterMushinLock}});
     // The body block after the gaze (P5): the horde, then the Legends enemies (installed at
     // the gadget counts, above; nothing else of theirs runs in table order).
-    r.Add(&enemies::TableRow(), {.stage = kSwordTimer, .body = kGaze});
-    r.Add(&legends::TableRow(), {.after = {"enemies"}, .stage = kGadgetCounts, .body = kGaze});
+    r.Add(&enemies::TableRow(), {.stage = kSwordTimer, .body = kGaze, .reads = {AfterMushinLock}});
+    r.Add(&legends::TableRow(), {.after = {"enemies"}, .stage = kGadgetCounts, .body = kGaze, .reads = {AfterIai}});
     r.Add(&ghostclones::TableRow(), {.stage = kSwordTimer});
     r.Add(&jutsu::TableRow(), {.stage = kSwordTimer});
     r.Add(&sneak::TableRow(), {.stage = kSwordTimer});

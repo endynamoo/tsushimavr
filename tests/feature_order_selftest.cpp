@@ -54,7 +54,14 @@
 //     debugpanellayer::Update(panelFrame).
 //   after: feature::Table().Xr(xrFrame, point) at two points (AfterViews, AfterEndFrame); each
 //     expands into the OnXr calls of that point's rows, in table order.
-//   build\bin\feature_order_selftest.exe [repo root]
+// P7 moved the control thread's reads on behalf of features (foo::SetX(switches::SwitchOn(...)),
+// foo::SetFile(exists, text), and the like) into their rows' ReadSwitch, at 24 new points
+// (Feature.h SwitchPoint) among the hub's own reads. TestControl reads the whole ControlThread:
+// every switch file named and every call into a feature with a row, in order, with each
+// ReadSwitches(g_dir, point) expanded into that point's rows' reads; it is the P6 tree's sequence
+// (kControlBefore), and the same binary passes that check on the P6 tree. Who reads what at each
+// point is pinned too (kControlWho).
+//   build\bin\feature_order_selftest.exe [repo root] [print-control]
 
 #include <algorithm>
 #include <cstdio>
@@ -218,7 +225,7 @@ std::vector<std::string> Tokens(const std::string& text, const std::vector<std::
         const std::string name = ns.empty() ? fn : ns + "::" + fn;
         if (name == "feature::Table") {
             std::smatch m;
-            const std::string rest = code.substr(close, 64);
+            const std::string rest = code.substr(close, 128);
             if (std::regex_search(rest, m, std::regex(R"(^\.([A-Za-z]+)\(([^)]*)\))"))) {
                 std::string token = "feature::Table()." + m[1].str();
                 // The body's calls name their point (P5): "feature::Table().Body:AfterJin".
@@ -1155,7 +1162,7 @@ std::string Unroll(std::string code) {
 // as "x.txt") and every call into a feature that has a row ("ns::Fn(args)", normalised), in the
 // order written; each feature::Table().ReadSwitches(g_dir, point) is expanded into the reads of
 // that point's rows, in table order (their `case feature::SwitchPoint::<point>:` sections).
-// `who`, if given, gets "<point> <row> <file>" for each file a row reads.
+// `who`, if given, gets "<point> <row> <token>" for each file a row reads and each call it makes.
 std::vector<std::string> ControlReads(const std::string& root, const std::string& text,
                                       std::vector<std::string>* who = nullptr, const std::string& point = {},
                                       const std::string& row = {}) {
@@ -1203,6 +1210,7 @@ std::vector<std::string> ControlReads(const std::string& root, const std::string
             }
         }
         out.push_back(ns + "::" + (*it)[4].str() + "(" + args + ")");
+        if (who && !row.empty()) who->push_back(point + " " + row + " " + out.back());
     }
     return out;
 }
@@ -1308,6 +1316,74 @@ const std::vector<std::string> kControlBefore = {
     "combatfxprobe::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
 };
 
+// Since P7: each point's rows and the files they read there (P2's rows read their own files
+// inside their features' ReadSwitch; their calls are named).
+const std::vector<std::string> kControlWho = {
+    "AfterBlockEffects blockhit::TableRow: sparks.txt",
+    "AfterHaptics blockhit::TableRow: physical_blocks.txt",
+    "AfterPhysicalBlocks realhit::TableRow: enemy_guards.txt finishers.txt finisher_old_feel.txt guard_break.txt",
+    "AfterGuardBreak roommove::TableRow: combat_pace.txt",
+    "AfterCombatPace realhit::TableRow: damage_by_hit.txt",
+    "AfterCombatPace damagepower::TableRow: damage_power.txt",
+    "AfterCombatPace hitskill::TableRow: damage.txt",
+    "AfterCombatPace dismember::TableRow: dismember.txt",
+    "AfterCombatPace deathprobe::TableRow: death_probe.txt death_anims.txt",
+    "AfterCombatPace ragdoll::TableRow: ragdoll.txt",
+    "AfterCombatPace enemyweapons::TableRow: enemy_weapons.txt",
+    "AfterCombatPace blood::TableRow: blood.txt",
+    "AfterCombatPace gash::TableRow: gash.txt",
+    "AfterCombatPace headwear::TableRow: headwear::Poll(dir)",
+    "AfterArrowAssist realhit::TableRow: no_heavy_swing.txt prop_hits.txt animal_hits.txt hit_tag.txt guard_react.txt hit_kind.txt",
+    "AfterArrowAssist enemydodge::TableRow: enemy_dodge.txt",
+    "AfterArrowAssist enemydefend::TableRow: enemy_defend.txt",
+    "AfterArrowAssist enemyreaction::TableRow: enemy_block_anim.txt kage_kill_anim.txt",
+    "AfterReactions realhit::TableRow: aim_target.txt pair_react.txt react_solo.txt react_browse.txt",
+    "AfterReactions fakeattack::TableRow: fake_attack.txt plan_probe.txt fake_guard.txt fake_events.txt",
+    "AfterFakeAttack arbiter::TableRow: combat_trace.txt",
+    "AfterFakeAttack standoff::TableRow: standoff_probe.txt",
+    "AfterHandToHand realhit::TableRow: parry_kick.txt",
+    "AfterTanto challenge::TableRow: challenge.txt standoffs.txt",
+    "AfterChallenge mushin::TableRow: mushin.txt",
+    "AfterMushin sunshine::TableRow: sunshine.txt",
+    "AfterMushin legendsworld::TableRow: legends_world.txt",
+    "AfterMushin fightblur::TableRow: combat_fx.txt no_combat_fx.txt",
+    "AfterFightBlur mushin::TableRow: mushin_wind.txt mushin_layers.txt",
+    "AfterMushinLayers movesolve::TableRow: movement_probe.txt",
+    "AfterKageKubi realhit::TableRow: ghost_host.txt",
+    "AfterIai chihomura::TableRow: chi_homura.txt",
+    "AfterIai grasstouch::TableRow: grass_touch.txt",
+    "AfterIai legends::TableRow: legends_enemies.txt",
+    "AfterMushinLock mushin::TableRow: no_guard_cut.txt",
+    "AfterMushinLock realhit::TableRow: real_hits.txt",
+    "AfterMushinLock attackers::TableRow: more_attackers.txt",
+    "AfterMushinLock enemies::TableRow: more_enemies.txt intro_horde.txt",
+    "AfterHorde blockhit::TableRow: parry_timing.txt",
+    "AfterFirstPersonCameras blockhit::TableRow: parry_swing.txt pole_parry.txt",
+    "AfterPoleParry realhit::TableRow: dodge_counter.txt tanto_impale.txt",
+    "AfterTantoImpale blockhit::TableRow: recoil.txt recoil.txt",
+    "AfterInfiniteArrows infiniteresolve::TableRow: infinite_resolve.txt",
+    "AfterInfiniteArrows noglints::TableRow: no_glints.txt attack_tell.txt",
+    "AfterInfiniteArrows arrows::TableRow: arrow_deflect.txt arrow_deflect.txt",
+    "AfterArrowDeflect blockhit::TableRow: game_parry.txt",
+    "AfterArrowDeflect hitlog::TableRow: hit_log.txt pair_trace.txt melee_tags.txt record_states.txt",
+    "AfterNoKatana equipment::TableRow: equipment::ReadSwitch(dir)",
+    "AfterViewNear cutsceneskip::TableRow: cutsceneskip::ReadSettings(dir)",
+    "AfterViewNear skipseek::TableRow: skipseek::ReadSwitch(dir)",
+    "AfterViewNear skipprobe::TableRow: skipprobe::ReadSwitch(dir)",
+    "AfterViewNear mainmenu::TableRow: seamless::ReadSwitch(dir) mainmenu::ReadSwitch(dir)",
+    "AfterViewNear occupation::TableRow: occupation::ReadSwitch(dir)",
+    "AfterViewNear fortress::TableRow: fortress::ReadSwitch(dir)",
+    "AfterViewNear overrun::TableRow: overrun::ReadSwitch(dir)",
+    "AfterViewNear gear::TableRow: gear::ReadSwitch(dir)",
+    "AfterViewNear systemicdump::TableRow: systemicdump::ReadSwitch(dir)",
+    "AfterViewNear jinbuffs::TableRow: jinbuffs::ReadSwitch(dir)",
+    "AfterViewNear storyprobe::TableRow: storyprobe::ReadSwitch(dir)",
+    "AfterViewNear storystamp::TableRow: storystamp::ReadSwitch(dir)",
+    "AfterViewNear tutorials::TableRow: tutorials::ReadSwitch(dir)",
+    "AfterViewNear placejin::TableRow: placejin::ReadSwitch(dir)",
+    "AfterViewNear combatfxprobe::TableRow: combatfxprobe::ReadSwitch(dir)",
+};
+
 void TestControl(const std::string& root, bool print) {
     const std::string hub = ReadAll(root + "/src/game/CameraProbe.cpp");
     const std::string thread = Region(hub, "\nvoid ControlThread() {", "\n}");
@@ -1320,11 +1396,59 @@ void TestControl(const std::string& root, bool print) {
             for (char ch : r) q += ch == '"' || ch == '\\' ? std::string("\\") + ch : std::string(1, ch);
             std::printf("    \"%s\",\n", q.c_str());
         }
-        for (const std::string& w : who) std::printf("who: %s\n", w.c_str());
+
     }
     // The same files, read in the same order, each by the same call with the same arguments, as
     // before P7: the moved reads now come from the rows' ReadSwitch at their points.
     Same("effective: control thread reads", reads, kControlBefore);
+
+    // Since P7: the hub's switch points, in Feature.h's order, each called once.
+    std::vector<std::string> points;
+    for (const std::string& t : Tokens(thread, kSkip)) {
+        if (t.rfind("feature::Table().ReadSwitches", 0) == 0) points.push_back(SwitchPointOf(t));
+    }
+    Same("control: the table's switch points", points, kSwitchPoints);
+    // Every switch point is one of Feature.h's, in Feature.h's order, and every point a row
+    // names is one of them.
+    const std::string feature = ReadAll(root + "/src/feature/Feature.h");
+    size_t at = feature.find("enum class SwitchPoint");
+    for (const std::string& s : kSwitchPoints) {
+        const size_t next = feature.find(" " + s + ",", at == std::string::npos ? 0 : at);
+        Check(("switch point: " + s + " in Feature.h, in order").c_str(),
+              at != std::string::npos && next != std::string::npos);
+        at = next;
+    }
+    for (const auto& [row, ps] : RowReads(root)) {
+        for (const std::string& s : ps) {
+            Check(("switch point of " + row).c_str(),
+                  std::find(kSwitchPoints.begin(), kSwitchPoints.end(), s) != kSwitchPoints.end());
+        }
+    }
+    // Who reads what at each point: "<point> <row>: <its files>" (or, with none named here, the
+    // calls that read them), in the run order.
+    std::vector<std::string> byRow;
+    std::string last;
+    for (const std::string& w : who) {
+        const size_t a = w.find(' '), b = w.find(' ', a + 1);
+        const std::string key = w.substr(0, b), token = w.substr(b + 1);
+        const bool file = token.size() > 4 && token.compare(token.size() - 4, 4, ".txt") == 0;
+        if (key != last) {
+            byRow.push_back(key + ":");
+            last = key;
+        }
+        if (file) byRow.back() += " " + token;
+    }
+    for (std::string& r : byRow) {
+        if (r.back() != ':') continue;
+        const std::string key = r.substr(0, r.size() - 1) + " ";
+        for (const std::string& w : who) {
+            if (w.rfind(key, 0) == 0) r += " " + w.substr(key.size());
+        }
+    }
+    if (print) {
+        for (const std::string& r : byRow) std::printf("who: %s\n", r.c_str());
+    }
+    Same("control: who reads what at each point", byRow, kControlWho);
 }
 
 }  // namespace

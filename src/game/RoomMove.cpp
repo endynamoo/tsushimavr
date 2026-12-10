@@ -6,7 +6,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -1144,6 +1147,11 @@ public:
     }
     void Remove() override {
         roommove::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        roommove::SetPace(switches::SwitchOn(v.Dir(), L"combat_pace.txt"));
     }
 };
 TableRowFeature g_tableRow;

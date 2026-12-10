@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -658,6 +659,14 @@ public:
     bool Install(const feature::InstallCtx& c) override {
         headwear::Install(c.base);
         return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // Jin's hair, mask and helmet left out of the view only, his shadow keeping them, and
+        // the read-only probe (HeadwearGame.h): the launcher's three files, headwear.txt and
+        // headwear_probe.txt.
+        headwear::Poll(v.Dir());
     }
 };
 TableRowFeature g_tableRow;

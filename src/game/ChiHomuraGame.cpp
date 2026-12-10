@@ -6,7 +6,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -1430,6 +1433,24 @@ public:
     }
     void Remove() override {
         chihomura::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // chi_homura.txt: Chi-Homura, the blade's life-stealing fire (ChiHomuraGame.h,
+        // docs/CHI-HOMURA.md). A development switch: on with no file, "off" in it turns it off.
+        {
+            switches::Stream file(v.Dir(), L"chi_homura.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            chihomura::SetSettings(exists, text);
+        }
     }
 };
 TableRowFeature g_tableRow;

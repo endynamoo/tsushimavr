@@ -4,6 +4,9 @@
 
 #include <atomic>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <thread>
 
 #include <safetyhook.hpp>
@@ -247,6 +250,11 @@ public:
     }
     void Remove() override {
         standoff::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        standoff::SetOn(switches::SwitchOn(v.Dir(), L"standoff_probe.txt"));
     }
 };
 TableRowFeature g_tableRow;

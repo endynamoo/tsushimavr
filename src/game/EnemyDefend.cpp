@@ -5,7 +5,10 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -895,6 +898,20 @@ public:
     }
     void Remove() override {
         enemydefend::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        {
+            // enemy_defend.txt: real hits count toward the enemies' decision to defend (on with
+            // no file; "off", "game" or the most real hits; EnemyDefend.h).
+            switches::Stream file(v.Dir(), L"enemy_defend.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            enemydefend::Set(enemydefend::Parse(text, static_cast<bool>(file)));
+        }
     }
 };
 TableRowFeature g_tableRow;

@@ -5,7 +5,10 @@
 
 #include <atomic>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -1208,6 +1211,28 @@ public:
     }
     void Remove() override {
         attackers::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
+        // <attacks> <at once> <often> <archer gap> <melee in ranged waves>", each optional. More melee enemies and
+        // archers attack at once, archers shoot while the melee enemies attack (off by
+        // default: the melee then only wait), archers are not counted in the melee attack
+        // slots, melee waves get up to <crowd> attackers and last <attacks> times as many
+        // attacks, <at once> of them swing at the same time, each enemy waits 1/<often> as
+        // long between attacks, and an arrow wave's archers draw one after another,
+        // <archer gap> seconds apart, and the melee attackers keep attacking while a ranged wave
+        // runs (<melee in ranged waves>, on unless 0) (MoreAttackers.h).
+        {
+            switches::Stream file(v.Dir(), L"more_attackers.txt");
+            const bool on = static_cast<bool>(file);
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            attackers::Set(on, attackers::Parse(text.c_str()));
+        }
     }
 };
 TableRowFeature g_tableRow;

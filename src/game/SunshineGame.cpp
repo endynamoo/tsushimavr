@@ -5,7 +5,10 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "feature/Feature.h"
@@ -556,6 +559,25 @@ public:
     bool Install(const feature::InstallCtx& c) override {
         sunshine::Install(c.base);
         return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // sunshine.txt: the Eternal Sunshine switch (Sunshine.h): on while it is there, the world's
+        // clock held at 12:00 and the weather Clear; its words ("hour 12", "weather clear",
+        // "off", "probe") on any line.
+        {
+            switches::Stream file(v.Dir(), L"sunshine.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            sunshine::SetSettings(exists, text);
+        }
     }
 };
 TableRowFeature g_tableRow;

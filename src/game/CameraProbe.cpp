@@ -22818,8 +22818,9 @@ void ControlThread() {
         // no_block_effects.txt: no sparks, and no push, when the blade meets an attack.
         g_blockEffects.store(!switches::SwitchOn(g_dir, L"no_block_effects.txt"),
                              std::memory_order_relaxed);
-        // sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h).
-        blockhit::SetContactSparks(switches::SwitchOn(g_dir, L"sparks.txt"));
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`): sparks.txt
+        // (blockhit).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterBlockEffects);
         // eye_tag.txt: which eye each window image is, in its corner (recordings, AER).
         capture::SetEyeTag(switches::SwitchOn(g_dir, L"eye_tag.txt"));
         // controller_overlay.txt: the Touch controllers in the window's lower corners, with
@@ -23192,127 +23193,17 @@ void ControlThread() {
             }
             xr::SetHaptics(haptics::Parse(text));
         }
-        // physical_blocks.txt makes the real blade block.
-        blockhit::SetOn(switches::SwitchOn(g_dir, L"physical_blocks.txt"));
-        // real_hits.txt makes real swings hit enemies.
-        realhit::SetGuards(switches::SwitchOn(g_dir, L"enemy_guards.txt"));
-        realhit::SetFinishers(switches::SwitchOn(g_dir, L"finishers.txt"));
-        // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
-        // moves, with the old blend and timing (RealHit.h SetMoveFeel).
-        realhit::SetMoveFeel(!switches::SwitchOn(g_dir, L"finisher_old_feel.txt"));
-        // guard_break.txt: swings that an enemy's guard stops wear it down, and break it.
-        realhit::SetGuardBreak(switches::SwitchOn(g_dir, L"guard_break.txt"));
-        roommove::SetPace(switches::SwitchOn(g_dir, L"combat_pace.txt"));
-        realhit::SetDamageByHit(switches::SwitchOn(g_dir, L"damage_by_hit.txt"));
-        // damage_power.txt: on without it, `off` in it turns it off, and its words tune it
-        // (DamagePower.h): real hits do the game's MeleeDamage by power and body part.
-        {
-            switches::Stream file(g_dir, L"damage_power.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            damagepower::SetFile(exists, text);
-        }
-        // damage.txt: on without it, `hits off` in it turns it off, and its words set how many
-        // strikes kill each class (HitsToKill.h).
-        {
-            switches::Stream file(g_dir, L"damage.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            hitskill::SetFile(exists, text);
-        }
-        // dismember.txt: on without it (the probe and the cut, following the game's Blood
-        // option), `off` or `probe` in it, and its words tune it (Dismember.h).
-        {
-            switches::Stream file(g_dir, L"dismember.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            dismember::SetFile(exists, text);
-        }
-        // death_probe.txt (off without it) and death_anims.txt (on without it): deaths traced,
-        // and the mod's killing hits with the blade's real speed (DeathProbe.h).
-        for (const bool anims : {false, true}) {
-            switches::Stream file(g_dir, (anims ? L"death_anims.txt" : L"death_probe.txt"));
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            if (anims) {
-                deathprobe::SetAnimsFile(exists, text);
-            } else {
-                deathprobe::SetFile(exists, text);
-            }
-        }
-        // ragdoll.txt (off without it; probe or on) and enemy_weapons.txt (off without it).
-        for (const bool weapons : {false, true}) {
-            switches::Stream file(g_dir, (weapons ? L"enemy_weapons.txt" : L"ragdoll.txt"));
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            if (weapons) {
-                enemyweapons::SetFile(exists, text);
-            } else {
-                ragdoll::SetFile(exists, text);
-            }
-        }
-        // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
-        // `blood <x>` in it (Blood.h).
-        {
-            switches::Stream file(g_dir, L"blood.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            blood::SetFile(exists, text);
-        }
-        // gash.txt: on without it (blood spots along a blade's cut, only with the game's Blood
-        // option on), `off` or `probe` in it (Gash.h).
-        {
-            switches::Stream file(g_dir, L"gash.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            gash::SetFile(exists, text);
-        }
-        // Jin's hair, mask and helmet left out of the view only, his shadow keeping them, and
-        // the read-only probe (HeadwearGame.h): the launcher's three files, headwear.txt and
-        // headwear_probe.txt.
-        headwear::Poll(g_dir);
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`), a point each
+        // where the next feature's reads come earlier in the table, in this order:
+        // physical_blocks.txt (blockhit) | enemy_guards.txt, finishers.txt, finisher_old_feel.txt,
+        // guard_break.txt (realhit) | combat_pace.txt (roommove) | damage_by_hit.txt (realhit);
+        // damage_power.txt (damagepower); damage.txt (hitskill); dismember.txt (dismember);
+        // death_anims.txt, death_probe.txt (deathprobe); ragdoll.txt (ragdoll); enemy_weapons.txt
+        // (enemyweapons); blood.txt (blood); gash.txt (gash); headwear files (headwear).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterHaptics);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterPhysicalBlocks);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterGuardBreak);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterCombatPace);
         // no_arrow_assist.txt: no help toward an enemy near the arrow's line (ArrowAssist.h).
         {
             const bool assist =
@@ -23322,92 +23213,17 @@ void ControlThread() {
                                                      : "off (no_arrow_assist.txt)");
             }
         }
-        // no_heavy_swing.txt: every swing is the light attack (HeavySwing.h).
-        realhit::SetHeavySwings(!switches::SwitchOn(g_dir, L"no_heavy_swing.txt"));
-        // prop_hits.txt: real swings break breakable props (PropKind.h, RealHit.h).
-        realhit::SetProps(switches::SwitchOn(g_dir, L"prop_hits.txt"));
-        // animal_hits.txt: real swings hit animals too (AnimalKind.h).
-        realhit::SetAnimals(switches::SwitchOn(g_dir, L"animal_hits.txt"));
-        // hit_tag.txt: a tag hash in hex for every hit (empty: the one asked before the
-        // guard-break branch, 0027FF8070A4ED1C). An experiment toward enemies who guard.
-        {
-            uint64_t tag = 0;
-            switches::Stream file(g_dir, L"hit_tag.txt");
-            if (file) {
-                std::string text;
-                file >> text;
-                tag = text.empty() ? 0x0027FF8070A4ED1Cull : std::strtoull(text.c_str(), nullptr, 16);
-            }
-            realhit::SetExtraTag(tag);
-        }
-        {
-            int react = 1;
-            switches::Stream file(g_dir, L"guard_react.txt");
-            if (file) {
-                file >> react;
-            }
-            realhit::SetGuardReact(react != 0);
-        }
-        {
-            int kind = -1;
-            switches::Stream file(g_dir, L"hit_kind.txt");
-            if (file && !(file >> kind)) {
-                kind = 9;  // an empty file: the game's own attacks' kind
-            }
-            realhit::SetHitKind(kind);
-        }
-        {
-            // enemy_dodge.txt: "<chance> <cooldown ms> <rule type> [sidestep]"; empty: 0.6 1500 1
-            // (the evade set; the old 4 or 5 still mean 1). The sidestep (2026-12-06) is on
-            // unless a fourth number 0 turns it off.
-            float chance = 0.6f;
-            int cooldown = 1500, ruleType = 1, sidestep = 1;
-            switches::Stream file(g_dir, L"enemy_dodge.txt");
-            const bool on = static_cast<bool>(file);
-            if (on && file >> chance >> cooldown >> ruleType) {
-                int value = 1;
-                if (file >> value) {
-                    sidestep = value;
-                }
-            }
-            enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0);
-        }
-        {
-            // enemy_defend.txt: real hits count toward the enemies' decision to defend (on with
-            // no file; "off", "game" or the most real hits; EnemyDefend.h).
-            switches::Stream file(g_dir, L"enemy_defend.txt");
-            std::string text;
-            if (file) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-            }
-            enemydefend::Set(enemydefend::Parse(text, static_cast<bool>(file)));
-        }
-        {
-            // enemy_block_anim.txt (on with no file) and kage_kill_anim.txt (off with no file):
-            // an enemy plays his own Blocked or Kill reaction (EnemyReaction.h).
-            switches::Stream block(g_dir, L"enemy_block_anim.txt");
-            switches::Stream kill(g_dir, L"kage_kill_anim.txt");
-            std::string blockText, killText;
-            if (block) {
-                blockText.assign(std::istreambuf_iterator<char>(block), std::istreambuf_iterator<char>());
-            }
-            if (kill) {
-                killText.assign(std::istreambuf_iterator<char>(kill), std::istreambuf_iterator<char>());
-            }
-            enemyreaction::SetSwitches(enemyreaction::ParseBlock(blockText, static_cast<bool>(block)),
-                                       enemyreaction::ParseKill(killText, static_cast<bool>(kill)));
-        }
-        realhit::SetAimTarget(switches::SwitchOn(g_dir, L"aim_target.txt"));
-        realhit::SetPairReact(switches::SwitchOn(g_dir, L"pair_react.txt"));
-        realhit::SetSoloReact(switches::SwitchOn(g_dir, L"react_solo.txt"));
-        realhit::SetBrowse(switches::SwitchOn(g_dir, L"react_browse.txt"));
-        fakeattack::SetOn(switches::SwitchOn(g_dir, L"fake_attack.txt"));
-        fakeattack::SetProbe(switches::SwitchOn(g_dir, L"plan_probe.txt"));
-        fakeattack::SetGuard(switches::SwitchOn(g_dir, L"fake_guard.txt"));
-        fakeattack::SetEvents(switches::SwitchOn(g_dir, L"fake_events.txt"));
-        // combat_trace.txt: the combat arbiter's 'body:' trace with no limit (CombatArbiter.h).
-        arbiter::SetTrace(switches::SwitchOn(g_dir, L"combat_trace.txt"));
-        standoff::SetOn(switches::SwitchOn(g_dir, L"standoff_probe.txt"));
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`), a point each
+        // where the next feature's reads come earlier in the table, in this order:
+        // no_heavy_swing.txt, prop_hits.txt, animal_hits.txt, hit_tag.txt, guard_react.txt,
+        // hit_kind.txt (realhit); enemy_dodge.txt (enemydodge); enemy_defend.txt (enemydefend);
+        // enemy_block_anim.txt, kage_kill_anim.txt (enemyreaction) | aim_target.txt,
+        // pair_react.txt, react_solo.txt, react_browse.txt (realhit); fake_attack.txt,
+        // plan_probe.txt, fake_guard.txt, fake_events.txt (fakeattack) | combat_trace.txt
+        // (arbiter); standoff_probe.txt (standoff).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterArrowAssist);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterReactions);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterFakeAttack);
         // blade_wipe.txt: wiping the blade with the left hand (BladeWipe.h). Its words ("clean",
         // "none", "stow" or "gesture", "drift <cm>", "done <0-1>", "rate <x>", "hold <ms>", "stick <ms>",
         // "follow <ms>", "right <0-1>", "left <0-1>", "probe") may be on any line.
@@ -23514,36 +23330,9 @@ void ControlThread() {
             g_handToHand = next;
             g_handToHandOn.store(next.on, std::memory_order_relaxed);
         }
-        // parry_kick.txt (ParryKick.h): a perfect arm parry, then an arm swing, kicks the
-        // parried attacker. OFF without the file; `probe` logs only. Needs hand_to_hand.txt.
-        {
-            switches::Stream file(g_dir, L"parry_kick.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            const parrykick::Settings next = parrykick::Parse(exists, text);
-            static parrykick::Settings was;
-            static bool said = false;
-            if (!said || next != was) {
-                Log("parry kick: %s (parry_kick.txt)%s: a swing of %.0f cm/s %u to %u ms after a "
-                    "perfect arm parry, within %.0f deg, %.1f m; %.2fx the hardest punch; launch "
-                    "%.1f m in %.2f s (an elite half, a boss none)%s%llX",
-                    parrykick::ModeName(next.mode),
-                    next.mode == parrykick::Mode::Probe && next.ask ? ", and ASKS the game's kick"
-                                                                    : "",
-                    next.swing, next.afterMs, next.windowMs, next.cone, next.reach / 100.0f,
-                    next.damage, next.launch / 100.0f, next.launchTime, "; the key ",
-                    static_cast<unsigned long long>(next.key));
-                said = true;
-                was = next;
-            }
-            realhit::SetParryKick(next);
-        }
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`): parry_kick.txt
+        // (realhit).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterHandToHand);
         // tanto.txt: the tanto by hand and its assassinations (Tanto.h, docs/TANTO.md). Its
         // words ("reach 12", "neck 20", "damage 0.5", ...) may be on any line.
         {
@@ -23708,118 +23497,16 @@ void ControlThread() {
                                                               : "off");
             }
         }
-        // challenge.txt: the challenge (ChallengeGame.h, docs/CHALLENGE.md), which replaced the
-        // scripted standoff (standoffs.txt, retired 2026-12-08: no longer read). Its words may be
-        // on any line, so the whole small file is read.
-        {
-            switches::Stream file(g_dir, L"challenge.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            challenge::SetSettings(exists, text);
-            // standoffs.txt is retired: said once if it is there, and never read.
-            static bool retiredSaid = false;
-            if (!retiredSaid && switches::SwitchOn(g_dir, L"standoffs.txt")) {
-                retiredSaid = true;
-                Log("challenge: standoffs.txt is retired and ignored (2026-12-08: no scripted "
-                    "standoff; challenge.txt starts the challenge)");
-            }
-        }
-        // mushin.txt: Mushin, the focus (MushinGame.h, docs/MUSHIN.md); its words on any line.
-        {
-            switches::Stream file(g_dir, L"mushin.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            mushin::SetSettings(exists, text);
-            mushin::SetStormSettings(exists, text);  // its "storm" and "bolts" words
-        }
-        // sunshine.txt: the Eternal Sunshine switch (Sunshine.h): on while it is there, the world's
-        // clock held at 12:00 and the weather Clear; its words ("hour 12", "weather clear",
-        // "off", "probe") on any line.
-        {
-            switches::Stream file(g_dir, L"sunshine.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            sunshine::SetSettings(exists, text);
-        }
-        // legends_world.txt: Legends' world look (LegendsWorld.h): "probe" (read only) and "red"
-        // (the Legends red near Oni-held camps).
-        {
-            switches::Stream file(g_dir, L"legends_world.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            legendsworld::SetSettings(exists, text);
-        }
-        // combat_fx.txt, no_combat_fx.txt: the game's fight-start blur held at 0 in VR play
-        // unless "keep_blur" (FightBlur.h); the pulse itself is the XR thread's (CombatFx.h).
-        {
-            std::ifstream file(g_dir + L"combat_fx.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            const bool noFx = GetFileAttributesW((g_dir + L"no_combat_fx.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES;
-            fightblur::SetSettings(combatfx::Parse(exists, text, noFx));
-        }
-        // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
-        // on without it, "off" or its words on any line.
-        {
-            switches::Stream file(g_dir, L"mushin_wind.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            mushin::SetWindSettings(exists, text);
-        }
-        // mushin_layers.txt: which systems keep real time in Mushin's focus (MushinLayers.h);
-        // the defaults without it (Jin, the wind and the leaves real, the rest slowed).
-        {
-            switches::Stream file(g_dir, L"mushin_layers.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            mushin::SetLayers(exists, text);
-        }
-        // movement_probe.txt: one CSV line per move solve of Jin's (MoveSolveGame.h), read only.
-        movesolve::SetProbe(switches::SwitchOn(g_dir, L"movement_probe.txt"),
-                            g_dir);
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`), a point each
+        // where the next feature's reads come earlier in the table, in this order: challenge.txt,
+        // standoffs.txt (challenge) | mushin.txt (mushin) | sunshine.txt (sunshine);
+        // legends_world.txt (legendsworld); combat_fx.txt, no_combat_fx.txt (fightblur) |
+        // mushin_wind.txt, mushin_layers.txt (mushin) | movement_probe.txt (movesolve).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterTanto);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterChallenge);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterMushin);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterFightBlur);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterMushinLayers);
         // kage_kubi.txt: Kage-Kubi, the tanto's blink and cut (KageKubiGame.h,
         // docs/KAGE-KUBI.md). A development switch: on with no file, "off" in it turns it off.
         {
@@ -23834,20 +23521,9 @@ void ControlThread() {
             }
             kagekubi::SetSettings(exists, text);
         }
-        // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
-        // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
-        {
-            switches::Stream file(g_dir, L"ghost_host.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            realhit::SetGhostHost(exists, text);
-        }
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`): ghost_host.txt
+        // (realhit).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterKageKubi);
         // iai.txt: the Iai Flash, a fast draw across the draw line is a cut (IaiGame.h,
         // docs/IAI-FLASH.md). A development switch: on with no file, "off" in it turns it off.
         {
@@ -23862,49 +23538,9 @@ void ControlThread() {
             }
             iai::SetSettings(exists, text);
         }
-        // chi_homura.txt: Chi-Homura, the blade's life-stealing fire (ChiHomuraGame.h,
-        // docs/CHI-HOMURA.md). A development switch: on with no file, "off" in it turns it off.
-        {
-            switches::Stream file(g_dir, L"chi_homura.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            chihomura::SetSettings(exists, text);
-        }
-        // grass_touch.txt: Jin's body, forearms and hands push the grass and the bushes aside
-        // through the game's displacement map (GrassTouchGame.h, docs/GRASS-TOUCH.md). A
-        // development switch: on with no file, "off" in it turns it off.
-        {
-            switches::Stream file(g_dir, L"grass_touch.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            grasstouch::SetSettings(exists, text);
-        }
-        // legends_enemies.txt: the game's enemies swapped to their Oni archetypes in normal
-        // fights (LegendsEnemiesGame.h, docs/LEGENDS-ENEMIES.md). Off with no file.
-        {
-            switches::Stream file(g_dir, L"legends_enemies.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (text.size() > 4096) {
-                    text.resize(4096);
-                }
-            }
-            legends::SetSettings(exists, text);
-        }
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`): chi_homura.txt
+        // (chihomura); grass_touch.txt (grasstouch); legends_enemies.txt (legends).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterIai);
         // oni.txt: Oni groups beside the game's Mongols, through the spawn system (OniGroups.h).
         // Off with no file; the mod ships it on (core/ShippedDefaults.h).
         {
@@ -23939,75 +23575,12 @@ void ControlThread() {
             // The owner, bout 208: Mushin must be there to rely on; the new-game lock is off.
             mushin::SetUnlocked(true);
         }
-        // no_guard_cut.txt: real hits no longer cut through enemies' guards (still in Mushin).
-        mushin::SetGuardCut(!switches::SwitchOn(g_dir, L"no_guard_cut.txt"));
-        realhit::SetOn(switches::SwitchOn(g_dir, L"real_hits.txt"));
-        // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
-        // <attacks> <at once> <often> <archer gap> <melee in ranged waves>", each optional. More melee enemies and
-        // archers attack at once, archers shoot while the melee enemies attack (off by
-        // default: the melee then only wait), archers are not counted in the melee attack
-        // slots, melee waves get up to <crowd> attackers and last <attacks> times as many
-        // attacks, <at once> of them swing at the same time, each enemy waits 1/<often> as
-        // long between attacks, and an arrow wave's archers draw one after another,
-        // <archer gap> seconds apart, and the melee attackers keep attacking while a ranged wave
-        // runs (<melee in ranged waves>, on unless 0) (MoreAttackers.h).
-        {
-            switches::Stream file(g_dir, L"more_attackers.txt");
-            const bool on = static_cast<bool>(file);
-            std::string text;
-            if (on) {
-                text.assign(std::istreambuf_iterator<char>(file), {});
-            }
-            attackers::Set(on, attackers::Parse(text.c_str()));
-        }
-        // more_enemies.txt: "<how often> <how many> <groups>", each optional. The open
-        // world's wandering groups and ambushes spawn more often, more of them, and more
-        // of each pool at once (MoreEnemies.h).
-        // The launcher's developer mode may turn it on or off for this run (launcher_run.txt):
-        // on with no file is the mod's own numbers (MoreEnemies.h).
-        {
-            std::ifstream file(g_dir + L"more_enemies.txt");
-            const bool own = static_cast<bool>(file);
-            std::string text;
-            if (own) {
-                text.assign(std::istreambuf_iterator<char>(file), {});
-            }
-            const runoverride::Say say = runoverride::Find(switches::Load(g_dir), "more_enemies.txt");
-            const bool on = say == runoverride::Say::None ? own : say == runoverride::Say::On;
-            static std::string logged;
-            std::string mine = own ? "on \"" + text + "\"" : std::string("off (no file)");
-            for (char& c : mine) if (c == '\r' || c == '\n') c = ' ';
-            const std::string line = mine + "|" + runoverride::Name(say);
-            if (line != logged) {
-                logged = line;
-                Log("settings: more_enemies.txt: the mod's own %s, the launcher's override for this run %s",
-                    mine.c_str(), say == runoverride::Say::None ? "none" : runoverride::Name(say));
-            }
-            enemies::Set(on, enemies::ParseFile(on ? text.c_str() : ""));
-        }
-        // intro_horde.txt: "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most>
-        // <ally harm> <keep>", each optional. In a story battle with samurai allies, such as
-        // the intro's beach, the Mongol rosters get more members, in waves, out of view, and
-        // the Mongols' hits on the allies do more damage: no ally is added (IntroHorde.h).
-        {
-            switches::Stream file(g_dir, L"intro_horde.txt");
-            const bool on = static_cast<bool>(file);
-            std::string text;
-            if (on) {
-                text.assign(std::istreambuf_iterator<char>(file), {});
-            }
-            enemies::SetHorde(on, horde::Parse(text.c_str()));
-        }
-        // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
-        {
-            float lead[3] = {0.10f, 0.25f, 1.20f};
-            switches::Stream file(g_dir, L"parry_timing.txt");
-            float in[3];
-            if (file >> in[0] >> in[1] >> in[2]) {
-                std::memcpy(lead, in, sizeof(lead));
-            }
-            blockhit::SetParryLeads(lead[0], lead[1], lead[2]);
-        }
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`), a point each
+        // where the next feature's reads come earlier in the table, in this order: no_guard_cut.txt
+        // (mushin); real_hits.txt (realhit); more_attackers.txt (attackers); more_enemies.txt,
+        // intro_horde.txt (enemies) | parry_timing.txt (blockhit).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterMushinLock);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterHorde);
         // first_person_cameras.txt: camera owners kept in Jin's head (hex offsets).
         {
             uint32_t sites[8] = {};
@@ -24028,66 +23601,13 @@ void ControlThread() {
                 Log("camlock: %d more camera owner(s) stay in Jin's head", n);
             }
         }
-        // parry_swing.txt: <soft> <perfect> swing speeds, cm/s.
-        {
-            float in[2] = {blade::kSoftSwing, blade::kPerfectSwing};
-            switches::Stream file(g_dir, L"parry_swing.txt");
-            float read[2];
-            if (file >> read[0] >> read[1]) {
-                in[0] = read[0];
-                in[1] = read[1];
-            }
-            blockhit::SetParrySwing(in[0], in[1]);
-        }
-        // pole_parry.txt: how a pole's thrust is parried, "name value" lines (PoleParry.h);
-        // the defaults without it.
-        {
-            switches::Stream file(g_dir, L"pole_parry.txt");
-            std::string text;
-            if (file) {
-                text.assign(std::istreambuf_iterator<char>(file), {});
-            }
-            blockhit::SetPoleParry(blade::ParsePoleParry(text));
-        }
-        // dodge_counter.txt: after a perfect dodge, a swing at an enemy out of reach asks the
-        // dash strike (DodgeCounter.h); on without it.
-        {
-            switches::Stream file(g_dir, L"dodge_counter.txt");
-            std::string text;
-            if (file) {
-                text.assign(std::istreambuf_iterator<char>(file), {});
-            }
-            realhit::SetDodgeCounter(dodgecounter::Parse(text));
-        }
-        // tanto_impale.txt: after a tanto perfect parry, a real swing at an enemy within reach
-        // asks the dive (TantoImpale.h); "probe" logs only; off without it.
-        {
-            switches::Stream file(g_dir, L"tanto_impale.txt");
-            std::string text;
-            const bool exists = static_cast<bool>(file);
-            if (file) {
-                text.assign(std::istreambuf_iterator<char>(file), {});
-            }
-            realhit::SetTantoImpale(tantoimpale::Parse(exists, text));
-        }
-        // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
-        // parries push the blade and the hand by the weapon, its speed and the guard.
-        {
-            const bool on = switches::SwitchOn(g_dir, L"recoil.txt");
-            float strength = 1.0f, settle = recoil::kSettle;
-            if (on) {
-                switches::Stream file(g_dir, L"recoil.txt");
-                float read = 0.0f;
-                if (file >> read) {
-                    strength = read;
-                    if (file >> read) {
-                        settle = read;
-                    }
-                }
-            }
-            blockhit::SetRecoil(on, strength, settle);
-            hitlog::WatchBlocks(on);
-        }
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`), a point each
+        // where the next feature's reads come earlier in the table, in this order: parry_swing.txt,
+        // pole_parry.txt (blockhit) | dodge_counter.txt, tanto_impale.txt (realhit) | recoil.txt
+        // (blockhit).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterFirstPersonCameras);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterPoleParry);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterTantoImpale);
         // bow_nock.txt: the nock at the string, the draw's start and full draw, and the game's
         // share of the arms (BowNock.h). "string <cm> brace <cm> span <cm> angle <deg> snap 0|1
         // start <cm> full <cm> margin <cm> anim <0-1>"; no file is the defaults (on). Read
@@ -24362,55 +23882,13 @@ void ControlThread() {
                 }
             }
         }
-        // infinite_resolve.txt: Jin's Resolve stays at its maximum (InfiniteResolve.h): the
-        // setter's hook refuses every spend, and the top-up fills it after a load. Removed, it
-        // is spent again.
-        {
-            switches::Stream file(g_dir, L"infinite_resolve.txt");
-            const bool exists = static_cast<bool>(file);
-            std::string text;
-            if (exists) {
-                std::getline(file, text, '\0');
-            }
-            infiniteresolve::SetFile(exists, text);
-            infiniteresolve::TopUp(g_mainImageBase);
-        }
-        // no_glints.txt and attack_tell.txt, both on without their files (`off` in one turns
-        // it off): the weapons' windups (the red and blue glints) are refused, and an attack
-        // aimed at Jin buzzes both hands instead (NoGlints.h).
-        {
-            std::string glints, tell;
-            switches::Stream glintsFile(g_dir, L"no_glints.txt");
-            const bool glintsExists = static_cast<bool>(glintsFile);
-            if (glintsExists) std::getline(glintsFile, glints, '\0');
-            switches::Stream tellFile(g_dir, L"attack_tell.txt");
-            const bool tellExists = static_cast<bool>(tellFile);
-            if (tellExists) std::getline(tellFile, tell, '\0');
-            noglints::SetFiles(glintsExists, glints, tellExists, tell);
-        }
-        // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
-        // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
-        // lands (ArrowPath.h).
-        {
-            const bool exists = switches::SwitchOn(g_dir, L"arrow_deflect.txt");
-            float numbers[5] = {};
-            int count = 0;
-            if (exists) {
-                switches::Stream file(g_dir, L"arrow_deflect.txt");
-                while (count < 5 && file >> numbers[count]) {
-                    ++count;
-                }
-            }
-            arrows::Set(arrows::Parse(exists, numbers, count));
-        }
-        // game_parry.txt: the blade presses LB, and the game makes its own parry.
-        blockhit::SetGameParry(switches::SwitchOn(g_dir, L"game_parry.txt"));
-        // hit_log.txt: a diagnostic that logs every hit (HitLog.h).
-        hitlog::SetOn(switches::SwitchOn(g_dir, L"hit_log.txt"));
-        hitlog::SetPairTrace(switches::SwitchOn(g_dir, L"pair_trace.txt"));
-        hitlog::SetStateLog(switches::SwitchOn(g_dir, L"melee_tags.txt"));
-        // record_states.txt: Jin and the last enemy, 20 times a second (HitLog.h).
-        hitlog::SetRecording(switches::SwitchOn(g_dir, L"record_states.txt"));
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`), a point each
+        // where the next feature's reads come earlier in the table, in this order:
+        // infinite_resolve.txt (infiniteresolve); no_glints.txt, attack_tell.txt (noglints);
+        // arrow_deflect.txt (arrows) | game_parry.txt (blockhit); hit_log.txt, pair_trace.txt,
+        // melee_tags.txt, record_states.txt (hitlog).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterInfiniteArrows);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterArrowDeflect);
         // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.
         const bool selfTouch = switches::SwitchOn(g_dir, L"self_touch.txt");
         if (g_selfTouch.exchange(selfTouch) != selfTouch) {
@@ -24459,9 +23937,9 @@ void ControlThread() {
             g_fileKatana.store(fileKit.katana, std::memory_order_relaxed);
             g_fileTanto.store(fileKit.tanto, std::memory_order_relaxed);
         }
-        // equipment.txt (EquipmentGame.h, docs/EQUIPMENT-PERSISTENCE.md): the records beside the
-        // saves, and live.equip on its timer. Then the kit: no_katana.txt AND the loaded record.
-        equipment::ReadSwitch(g_dir);
+        // The feature table's reads here (P7, src/feature/Features.cpp `.reads`): equipment.txt
+        // (equipment).
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterNoKatana);
         ApplyKit("no_katana.txt / equipment.txt");
         // no_two_hand.txt: only the katana's left hand as its second, as before (TwoHand.h).
         const bool twoHand = !switches::SwitchOn(g_dir, L"no_two_hand.txt");
@@ -25048,7 +24526,7 @@ void ControlThread() {
         // skip_probe.txt, seamless_boot.txt then main_menu.txt, occupation, fortress, overrun,
         // gear, systemic_dump.txt, jin_buffs.txt, story.txt (probe, stamp), tutorials.txt,
         // place.txt, combat_fx_probe.txt.
-        feature::Table().ReadSwitches(g_dir);
+        feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterViewNear);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {
