@@ -590,6 +590,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // game_menu_dump_N.log. Off with no file.
         L"game_menu.txt",
         L"jin_buffs.txt",
+        // The big jump (BigJump.h): on (shipped) or off; height <x>, double on|off,
+        // double_height <x>, fall_damage on|off.
+        L"jump.txt",
         // The war table (Big Crunch 0.2d, docs/WAR-TABLE.md): the in-game VR menu's War table page,
         // upgrades from freed villages, loadouts; words off, no_buffs, no_upgrades, unlock_all,
         // loadout <class>. The mod ships it on.

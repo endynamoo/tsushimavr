@@ -2,6 +2,7 @@
 
 #include "game/ArrowDeflect.h"
 #include "game/BattlefieldDeadGame.h"
+#include "game/BigJumpGame.h"
 #include "game/BlockHit.h"
 #include "game/BloodGame.h"
 #include "game/ChallengeGame.h"
@@ -213,6 +214,9 @@ void Build(Registry& r) {
     r.Add(&sneak::TableRow(), {.stage = kSwordTimer});
     r.Add(&systemicdump::TableRow());
     r.Add(&jinbuffs::TableRow());
+    // The big jump, the double jump and no fall damage (jump.txt, BigJump.h): its hooks go in
+    // when its file is first read on.
+    r.Add(&bigjump::TableRow());
     // The war table (0.2d): reads the territory book, hands its buffs to jinbuffs (next read).
     r.Add(&wartable::TableRow());
     // The story: the probe, the stamp, then what the stamp drives (tutorials, Jin's place).

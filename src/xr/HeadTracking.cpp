@@ -88,6 +88,7 @@
 #include "game/VrMenu.h"
 #include "game/VrMainMenuGame.h"
 #include "game/InGameMenuGame.h"
+#include "game/BigJumpGame.h"
 #include "xr/MenuGrip.h"
 #include "game/MainMenuGame.h"
 #include "game/HandSigns.h"
@@ -5186,6 +5187,9 @@ void PollActions(XrTime time) {
         }
     }
     BuzzHands();  // after the sword's pulses, which keep it waiting
+    // The double jump (jump.txt, game/BigJump.h): a press of A in the air in a jump is the mod's,
+    // not the game's (bout of 14:31:06: the game's ledge grab took his body instead).
+    pad.a = bigjump::XrA(pad.a);
     if (menu.blockPad) {  // the VR menu is open: a neutral pad, but the menu button
         const bool start = pad.start;
         pad = input::GamepadState{};
