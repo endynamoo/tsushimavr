@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.0, the Samurai update** · Total working hours: **125** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.11, the Samurai update** · Total working hours: **125** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -28,6 +28,14 @@ forearms, shoot the bow and throw gadgets.
 > **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
 
 > ### ⚔️ 0.2: the Samurai update (2026-12-09)
+> **This update is for testing the intro and heading out into the open world.** Tell me where you crash, and tell me
+> what looks weird. Little by little, from today to next week, we'll fill the world back up with enemies.
+>
+> **YouTubers:** I'm watching, and I've been loving the clips. Please send me your feedback.
+>
+> **Hotfixes ship as they're made:** the last number of the version counts them (v0.2.11 has 11 since 0.2 was put
+> together). Update from the launcher.
+>
 > **Test the combat, and break it.** Things are broken, and I want you to find more. If you see an issue that isn't
 > already listed under Known issues, [open a ticket](https://github.com/endynamoo/tsushimavr/issues/new). Lots still
 > to come: the pre-beta is this Friday.
@@ -276,7 +284,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   game's own fire (the fire is new and untested)
 - 🟡 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front, kill him and drop smoke for a chain of assassinations
-- 🟡 **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
+- ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
   and the left thumb on the thumb rest call the enemies within 40 m, and the enemies watching Jin spot him at once.
   Your first cut kills the nearest, dashing in to him if he's past 2 m; after that, any draw or pull is an Iai Flash.
   New: the chain-slash, with no slow motion: slash again within 2.0 s (lighter swings count) and Jin dashes to the
