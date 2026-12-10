@@ -1,6 +1,6 @@
 # Architecture in UML
 
-**As of v0.2.0, the Samurai update, 2026-12-09** (sections 1 to 3 as of v0.1.445 + rolling-22; section 4 adds 0.2). The diagrams below are kept current with each
+**As of v0.2.13, the Samurai update, 2026-12-10** (sections 1 to 3 as of v0.1.445 + rolling-22; section 4 adds 0.2 and its hotfixes). The diagrams below are kept current with each
 release (see [How to update this diagram](#how-to-update-this-diagram-with-each-release)).
 The written design is in [ARCHITECTURE.md](ARCHITECTURE.md); the feature docs are listed in
 [STATUS.md](STATUS.md#documentation). GitHub draws the Mermaid blocks below as pictures.
@@ -588,8 +588,8 @@ flowchart LR
         AS[ArmSprint: speed by the arms]
         BD[BattlefieldDead: the dead pools]
         HK[HitsToKill: 5 6 8 9 8 6]
-        ME[MoreEnemies: war scale x9] --> SPW[SpawnSystem]
-        ONI[OniGroups: 4 groups of 6] --> SPW
+        ME[MoreEnemies: triple, size 3 garrison 3] --> SPW[SpawnSystem]
+        ONI[OniGroups: 2 groups of 3, every 45 s] --> SPW
     end
 ```
 
