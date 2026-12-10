@@ -13,6 +13,8 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "game/GameMenu.h"
+#include "game/Progression.h"
+#include "xr/ViGEmGamepad.h"
 
 namespace tsv::gamemenu {
 namespace {
@@ -56,6 +58,16 @@ constexpr uintptr_t kPausesAll = 0x80F24, kPauses1 = 0x80F38, kPauses2 = 0x80F3C
 constexpr uintptr_t kMenuVtable = 0x11502A8;     // CMenu (its constructor +0x7D6750)
 constexpr uintptr_t kUiVtable = 0x1142260;       // CUi (+0x6DF580)
 constexpr uintptr_t kTextBoxVtable = 0x121E728;  // CTextBox (+0x97A5D0)
+
+// The game's own Hide (+0x6F9220, its TRIGGER_UI's opposite; CameraProbe.cpp hides the reticles
+// with it) and a menu's SetActive (+0x7D7D10, checked by CodeReady at +0x7D7D31): the
+// progression cards' close (Progression.h).
+constexpr uintptr_t kHide = 0x6F9220;
+constexpr uint8_t kHideBytes[] = {0x40, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x80,
+                                  0xB9, 0x5E, 0x07, 0x00, 0x00, 0x00};
+constexpr uintptr_t kSetActive = 0x7D7D10;
+using HideFn = void(__fastcall*)(uintptr_t ui);
+using SetActiveFn = void(__fastcall*)(uintptr_t menu, bool on);
 
 // A CUi's fields.
 constexpr uintptr_t kShown = 0x75E, kActive = 0x75F;
@@ -501,6 +513,89 @@ void Dump(const Settings& settings, uint64_t now, const std::wstring& dir) {
     Log("game menu: dump %d written to game_menu_dump_%d.log (%zu bytes)", g_dumps, g_session, out.size());
 }
 
+// --- The flat game's progression cards (progression.txt, Progression.h) -----------------------
+
+std::atomic<int> g_progressionMode{static_cast<int>(progression::Mode::StampOut)};
+progression::Watch g_cards;  // the game's thread only
+int g_cardsClosed = 0;
+
+bool CallHide(uintptr_t ui) {
+    __try {
+        reinterpret_cast<HideFn>(Base() + kHide)(ui);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallSetActiveOff(uintptr_t menu) {
+    __try {
+        reinterpret_cast<SetActiveFn>(Base() + kSetActive)(menu, false);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void WatchCards(uint64_t now) {
+    static int hideOk = -1;
+    if (hideOk < 0) {
+        hideOk = Same(Base() + kHide, kHideBytes, sizeof(kHideBytes)) ? 1 : 0;
+        if (!hideOk) {
+            Log("progression: NOT this build's Hide (+0x%X): the cards are confirmed with A only",
+                static_cast<unsigned>(kHide));
+        }
+    }
+    const auto mode = static_cast<progression::Mode>(g_progressionMode.load(std::memory_order_relaxed));
+    Screen screens[kScreenCount];
+    for (int id = 0; id < kScreenCount; ++id) {
+        if (progression::IsCardScreen(id) || id == progression::kHeroUpgrades ||
+            id == progression::kGameMenu) {
+            screens[id] = ReadScreen(id);
+        }
+    }
+    const progression::Decision d = g_cards.Update(screens, kScreenCount, now, mode);
+    if (d.seen >= 0) {
+        Log("progression: the game put up a card: screen %d %s (%s)%s", d.seen, ScreenName(d.seen),
+            Describe(screens[d.seen]).c_str(),
+            mode == progression::Mode::StampOut
+                ? (progression::Pausing(screens[d.seen]) && d.seen != progression::kHeroUpgrades
+                       ? ": A pressed for it, then closed (progression.txt off)"
+                       : ": closed (progression.txt off)")
+                : mode == progression::Mode::Game ? ": the game's (progression.txt on; the floating "
+                                                    "screen and the player's buttons)"
+                                                  : ": logged only (progression.txt probe)");
+    }
+    if (d.gone >= 0) {
+        Log("progression: screen %d %s gone after %.1f s", d.gone, ScreenName(d.gone),
+            d.goneAfter / 1000.0);
+    }
+    if (d.tapFor >= 0) {
+        input::PressA();
+        Log("progression: A pressed for screen %d %s (%d of %d)", d.tapFor, ScreenName(d.tapFor),
+            d.tapNumber, progression::kMostTaps);
+    }
+    if (d.hide >= 0) {
+        const bool ok = hideOk == 1 && CallHide(screens[d.hide].object);
+        if (ok) ++g_cardsClosed;
+        Log("progression: screen %d %s still up: the game's Hide %s (try %d of %d; %d closed so far)",
+            d.hide, ScreenName(d.hide), ok ? "called" : "NOT called (not this build's, or failed)",
+            d.closeNumber, progression::kMostCloses, g_cardsClosed);
+    }
+    if (d.deactivate >= 0) {
+        const bool ok = CallSetActiveOff(screens[d.deactivate].object);
+        Log("progression: screen %d %s hidden but its menu still active: its SetActive(0) %s (the "
+            "game's unpause; try %d of %d)",
+            d.deactivate, ScreenName(d.deactivate), ok ? "called" : "FAILED (an exception)",
+            d.closeNumber, progression::kMostCloses);
+    }
+    if (d.givenUp >= 0) {
+        Log("progression: screen %d %s would not close: left to the player (it counts as a game "
+            "menu: the floating screen, the player's buttons to the game)",
+            d.givenUp, ScreenName(d.givenUp));
+    }
+}
+
 }  // namespace
 
 void OnGameThread(uint64_t now) {
@@ -508,7 +603,7 @@ void OnGameThread(uint64_t now) {
     if (CodeReady()) {
         int up = 0, first = -1;
         for (int id = 0; id < kScreenCount; ++id) {
-            if (!IsMenuScreen(id)) continue;
+            if (!IsMenuScreen(id) && !IsCardMenuScreen(id)) continue;
             if (MenuScreenUp(id, ReadScreen(id))) {
                 ++up;
                 if (first < 0) first = id;
@@ -517,6 +612,7 @@ void OnGameThread(uint64_t now) {
         g_menuUp.store(up, std::memory_order_relaxed);
         g_menuFirst.store(first, std::memory_order_relaxed);
         g_menuRead.store(true, std::memory_order_relaxed);
+        WatchCards(now);
     }
     if (!g_on.load(std::memory_order_relaxed)) return;
     Settings settings;
@@ -587,6 +683,17 @@ bool MenuScreens(int* up, int* first) {
 }
 
 void ReadSettings(const std::wstring& dir) {
+    {
+        // progression.txt: no file is `off` (the flat game's progression cards stamped out).
+        const progression::Config c = progression::Parse(switches::SwitchText(dir, L"progression.txt"));
+        const int before = g_progressionMode.exchange(static_cast<int>(c.mode), std::memory_order_relaxed);
+        static bool logged = false;
+        if (!logged || before != static_cast<int>(c.mode)) {
+            logged = true;
+            Log("progression: %s (progression.txt)%s", progression::ModeName(c.mode),
+                c.unknown ? "; words not understood in it" : "");
+        }
+    }
     static const wchar_t* kFile = L"game_menu.txt";
     bool there = false;
     const std::string text = switches::SwitchText(dir, kFile, &there);

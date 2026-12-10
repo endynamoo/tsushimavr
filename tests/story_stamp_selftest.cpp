@@ -91,7 +91,8 @@ void TestWords() {
     int bad = -1;
     Check("words: no file, no stamp", !Parse("stamp", false, &bad).stamp);
     Check("words: stamp", Parse("stamp", true, &bad).stamp && bad == 0);
-    Check("words: stamp alone has gifts", Parse("stamp", true, &bad).gifts);
+    Check("words: stamp alone has no gifts (0.2)", !Parse("stamp", true, &bad).gifts);
+    Check("words: stamp gifts", Parse("stamp gifts", true, &bad).gifts);
     Check("words: stamp is not the probe", !Parse("stamp", true, &bad).probe);
     Check("words: nogifts", !Parse("stamp nogifts", true, &bad).gifts && bad == 0);
     Check("words: gifts after nogifts", Parse("nogifts gifts stamp", true, &bad).gifts);

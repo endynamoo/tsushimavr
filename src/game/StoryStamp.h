@@ -23,7 +23,7 @@
 //    game's own (guptask_tanto_upgrade_base complete at the start);
 // 2. m_am_suppress_systemics complete as the save has it (the open world's encounters released);
 // 3. the loose tasks the played prologue completed (t_open_world_start, ...);
-// 4. `gifts` (on with the stamp unless `nogifts`): stances, techniques, gadgets, ghost tools;
+// 4. `gifts` (off unless asked, 0.2; `nogifts`): stances, techniques, gadgets, ghost tools;
 // 5. a second look: what the plan would still ask then (a rule undid it), asked once more.
 // m_am_ariake_temple is left as the rules make it (Available): asking it back to Unavailable
 // (until bout 253) rolled the story back to m_gp_occupation's end, and the game then started young

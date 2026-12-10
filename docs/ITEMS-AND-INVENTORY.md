@@ -262,6 +262,48 @@ New game, held-A skips allowed, to the ride where the horse is shot:
 2. No `tutorial: ... slot 22 ... put back to 1` lines any more.
 3. If a card stays on the HUD after `taken away`, note what it asked (the log has the dilation).
 
+## 5.1 The progression cards (progression.txt, 2026-12-09, bout 266)
+
+**What happened.** After the spirit start the owner could not move: screen 85
+ToolUnlockFullscreen came up "SHOWN, active, menu ACTIVE, options pause, takes input" and held the
+game paused (Pause(game, 4), not a time dilation, so prompt_stop.txt never saw it) for two
+minutes. The mod did not count it as a menu, so there was no floating screen and the player's
+buttons never reached the game. The cards came from the story stamp's 17 gifts (stances,
+techniques, tools) and from the play's own unlocks. The owner asked for experience, levelling
+and the skill menu to be stamped out, and for everything else from the flat game too.
+
+**What is built (Progression.h, GameMenuGame.cpp).** One rule for every card screen: 83
+RewardCelebration, 85 ToolUnlockFullscreen, 86 UpsellNotification, 87 LegendsInvite, and 56
+HeroUpgrades when the game puts it up on its own (not as the game menu's Techniques tab). With
+`progression.txt` `off` (the default, and the same with no file), a pausing card gets A for its
+confirm (5 times, 0.4 s apart). If it is still up, the game's own Hide (+0x6F9220) is called,
+then its menu's SetActive(menu, 0) (+0x7D7D10, which unpauses), up to 4 times. A card that does
+not pause is only hidden, at 1.5 s. 56 never gets A, because A would buy a technique. While a
+pausing card is up it counts as a game menu (GameMenu.h MenuScreenUp), so the floating screen
+shows it and the player's buttons go to the game. `on` leaves the game's own cards; `probe`
+only logs them. The story stamp's gifts are off by default for 0.2 (`gifts` in story.txt asks
+for them).
+
+**Not done tonight: the gain itself.** The XP and Legend rank are not found in the exe yet. The
+way in: the HUD's XP / rank bar is a HUD screen, so watch which task or native fills it when an
+enemy dies (story.txt `probe` shows the task rows that complete; a level-up is a `huptask_*` /
+legend-rank row). Then either hook the native that adds XP and zero it for Jin, or complete the
+level-up's technique-point grant early so its card never shows. Until then the cards are closed
+as they come, and the technique points pile up unspent (harmless).
+
+**Still from the flat game, not covered yet (for tomorrow):**
+- the HUD toasts that do not pause: the XP / Legend rank bar, "technique point earned", the
+  collectible pickups' corner toasts, the mission and tale titles (HUD screens 2..28: they do not
+  stop play, so they are left alone);
+- the mythic tales' reward cutscenes and the shrine / hot spring / haiku / bamboo-strike
+  sequences (scripted cameras and their own screens 55, 73, 76: not cards);
+- the stance-switch tutorial trainers and the "new stance" time stops (tutorials.txt and
+  prompt_stop.txt handle the ones seen so far);
+- the vendors', the smith's and the armourer's menus (59..62, 33) when the player walks up and
+  presses the prompt: menus, not pop-ups;
+- the game's own stance wheel and tool wheel (25 ToolSelect, StanceSelect: HUD wheels on a held
+  button).
+
 ## 6. Open questions
 
 1. Which screen draws the cards (`RewardCelebration` or the trainer's prompt): a UI probe of the

@@ -37,10 +37,13 @@ struct Settings {
     bool probe = false;
     bool voices = false;
     // The story stamp (StoryStamp.h, StoryStampGame.cpp): a new game in the mod's fresh save
-    // stamped to the shore after the bridge. `gifts` (on unless `nogifts`) adds the give list;
+    // stamped to the shore after the bridge. `gifts` (off unless asked; `nogifts`) adds the give list;
     // `dry` logs the plan and changes nothing.
     bool stamp = false;
-    bool gifts = true;
+    // Off by default for 0.2 (the owner, 2026-12-09, bout 266: the gifts' unlocks put up the
+    // flat game's full-screen cards right after the shore, and stances and techniques are being
+    // rebuilt for VR): `gifts` asks for them.
+    bool gifts = false;
     bool dry = false;
     // With the stamp: Jin moved to the shore spawn after the read-back (PlaceJinGame.h). On
     // unless `noshore`.
