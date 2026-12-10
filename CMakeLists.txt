@@ -33,6 +33,7 @@ add_library(tsushimavr SHARED
     src/game/SeamlessBootGame.cpp
     src/game/SeamlessArrivalGame.cpp
     src/game/OccupationGame.cpp
+    src/game/TaskGraphGateGame.cpp
     src/game/FortressGame.cpp
     src/game/OverrunGame.cpp
     src/game/GearGame.cpp
@@ -3178,3 +3179,4 @@ set_target_properties(rein_grab_selftest PROPERTIES
 tsv_selftest(feature_registry_selftest SOURCES src/feature/Registry.cpp)
 tsv_selftest(arbiter_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
+tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
