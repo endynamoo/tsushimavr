@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.31, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.32, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -238,7 +238,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 Force pull at any angle of the wrist, aimed by your reach as well as where you point
 - ✅ Two-handing without snaps: the blade stays where it is when the leading hand changes
 - 🟡 Clean forward and reverse grips for either hand, and the left hand as the main hand
-- ✅ Two blades in one fist: hold the katana and pinch the tanto with the trigger
+- ✅ **Ikken Nitō** (一拳二刀, "one fist, two blades"): hold the katana and pinch the tanto with the trigger.
+  *Musashi held a sword in each hand; the onryō holds both in one.*
 - 🟡 Every weapon stops at Jin's body, walls, rocks and trees; a weapon that sinks into the ground is lifted back out
 - 🟡 The tanto's sheath held the way you hold the katana's hilt, with the other hand drawing the tanto, and the tanto
   never sheathes itself on a block
@@ -513,7 +514,7 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 ![In a sunny camp yard, Jin rushes an armoured Mongol leader with the katana and the tanto in one hand and drives the tanto into his neck; the leader drops at once](assets/tanto-leader.gif)
 
-*One stab to the neck with the tanto, held in the same hand as the katana, and the camp's leader goes down: 242 health, gone in one stab. **Yes, the tanto is that deadly** (2026-12-10, bout 283).*
+*Ikken Nitō, one fist and two blades: one stab to the neck with the tanto, held in the same hand as the katana, and the camp's leader goes down: 242 health, gone in one stab. **Yes, the tanto is that deadly** (2026-12-10, bout 283).*
 
 ![The world slows under a dark storm while Jin dashes from one Mongol to the next, cutting each down in a burst of light and blood](assets/mushin-final.gif)
 
