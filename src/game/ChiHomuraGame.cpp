@@ -1546,6 +1546,8 @@ bool FlameScene(uint64_t now, flame::Scene* out) {
     }
     if (out->count <= 0 && !out->core) out->strength = 0.0f;
     return out->strength > 0.0f;
+}
+
 int PsysPlayOnce(uintptr_t jin, uintptr_t entity, uint64_t hash, uintptr_t* object, bool* kept,
                  char* where, size_t whereSize) {
     *object = 0;
