@@ -129,4 +129,62 @@ inline uint32_t AlignedPitch(uint32_t width, uint32_t bytesPerPixel) {
     return (row + 255u) & ~255u;
 }
 
+// --- How much the minidump holds (crash_dump.txt: small, indirect, full; 2026-12-10) ------------
+//
+// The dumps of the spawn crashes held stacks only, so they could not say which encounter or roster
+// was null. `indirect` adds the memory every stack and register pointer points near
+// (MiniDumpWithIndirectlyReferencedMemory) and the modules' data (MiniDumpWithDataSegs).
+enum class DumpKind : int { Small, Indirect, Full };
+
+inline DumpKind ParseDumpKind(const char* text) {
+    if (!text) return DumpKind::Indirect;
+    auto has = [&](const char* word) {
+        const size_t n = std::strlen(word);
+        for (const char* p = text; *p; ++p) {
+            size_t i = 0;
+            while (i < n && p[i] && (p[i] | 0x20) == word[i]) ++i;
+            if (i == n) return true;
+        }
+        return false;
+    };
+    if (has("full")) return DumpKind::Full;
+    if (has("small")) return DumpKind::Small;
+    return DumpKind::Indirect;
+}
+
+inline const char* DumpKindName(DumpKind k) {
+    return k == DumpKind::Full ? "full" : (k == DumpKind::Small ? "small" : "indirect");
+}
+
+// The MINIDUMP_TYPE bits (dbghelp.h): Normal 0, WithDataSegs 0x1, WithFullMemory 0x2,
+// WithUnloadedModules 0x20, WithIndirectlyReferencedMemory 0x40, WithThreadInfo 0x1000.
+inline uint32_t DumpFlags(DumpKind k) {
+    uint32_t f = 0x1000u | 0x20u;
+    if (k == DumpKind::Indirect) f |= 0x40u | 0x1u;
+    if (k == DumpKind::Full) f |= 0x2u | 0x1u;
+    return f;
+}
+
+// The kept dumps: at most kKeptDumps, the oldest go (names sort by their time).
+inline constexpr int kKeptDumps = 10;
+
+// tsushimavr_crash_YYYYMMDD_HHMMSS.dmp
+inline void DumpName(char* out, size_t size, int y, int mo, int d, int h, int mi, int s) {
+    std::snprintf(out, size, "tsushimavr_crash_%04d%02d%02d_%02d%02d%02d.dmp", y, mo, d, h, mi, s);
+}
+
+// How many of `count` kept dumps (sorted oldest first) to delete so that kKeptDumps stay.
+inline int DumpsToDelete(int count) { return count > kKeptDumps ? count - kKeptDumps : 0; }
+
+// The spawn crashes' site (docs/SPAWN-NEVER-APPEARS.md): the encounter director's walks of its
+// encounter's rosters with no null test. At +0xA49D23 the director is in r13, at +0xA4B5F8 in
+// r14; the encounter is [director+0x28]; its lists +0x740/+0x748 and +0x758/+0x760.
+inline constexpr uint64_t kDirectorWalkA = 0xA49D23, kDirectorWalkB = 0xA4B5F8;
+inline constexpr uint64_t kDirectorEncounter = 0x28;
+inline constexpr uint64_t kEncounterLists[2][2] = {{0x740, 0x748}, {0x758, 0x760}};
+// 0 none, 1 the director in r13, 2 in r14.
+inline int DirectorRegister(uint64_t rva) {
+    return rva == kDirectorWalkA ? 1 : (rva == kDirectorWalkB ? 2 : 0);
+}
+
 }  // namespace tsv::crash

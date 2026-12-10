@@ -22,6 +22,12 @@ inline constexpr const wchar_t* kSafeModeFile = L"safe_mode.txt";
 inline constexpr const wchar_t* kDredFile = L"dred.txt";
 // In the game folder, written by the mod's crash handler (a small minidump).
 inline constexpr const wchar_t* kCrashDumpFile = L"tsushimavr_crash.dmp";
+// In the game folder: how much the crash handler's minidump holds (`small`, `indirect` or `full`;
+// no file: indirect). The owner, 2026-12-10: "set up a listener ... it catches the memory address".
+inline constexpr const wchar_t* kCrashDumpSwitch = L"crash_dump.txt";
+// Where the timestamped dumps go when this folder is there (else the game folder, as before).
+inline constexpr const wchar_t* kCrashDumpArchive = L"D:\\TsushimaVR-recordings";
+inline constexpr const wchar_t* kCrashDumpSubfolder = L"\\crash_dumps";
 
 // In the order a good start reaches them.
 enum class Stage : int {

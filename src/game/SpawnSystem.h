@@ -618,12 +618,78 @@ public:
         for (const Entry& e : at_) n += e.person ? 1 : 0;
         return n;
     }
+    // Whether a person of ours stands in `roster` or in `encounter`'s group.
+    bool HasGroup(uintptr_t roster, uintptr_t encounter) const {
+        for (const Entry& e : at_) {
+            if (e.person && ((roster && e.roster == roster) || (encounter && e.encounter == encounter))) {
+                return true;
+            }
+        }
+        return false;
+    }
     uint64_t full() const { return full_; }
 
 private:
     Entry at_[kSize] = {};
     uint64_t full_ = 0;
 };
+
+// Holds again (crash 11, 18:27:06.760, 76796807): the crashing encounter was ours (its director's
+// caller frame holds encounter 0x3C7AC498200, the encounter of roster ...EC080 in which two persons
+// of ours were made 6.5 s before), and no roster end was seen: a roster of it died with no end
+// through the hook. Crash 8 (with holds) and crash 10 (without) share one cause, our persons at
+// the world's unload, now ended when calm play stops, so the holds are back: a reference (+8, the
+// game's count) on every roster of an encounter in which a person of ours stands, taken when the
+// person is made and for any roster that group lists later; let go (calm looks only) once no
+// member and no person of ours is in that group and its encounter no longer lists the roster, or
+// is gone.
+class RosterHolds {
+public:
+    static constexpr int kSize = 256;
+    bool Has(uintptr_t roster) const {
+        if (!roster) return false;
+        for (uintptr_t r : at_) {
+            if (r == roster) return true;
+        }
+        return false;
+    }
+    bool Room(int n = 1) const { return count() + n <= kSize; }
+    bool Add(uintptr_t roster) {
+        if (!roster || Has(roster)) return false;
+        for (uintptr_t& r : at_) {
+            if (!r) {
+                r = roster;
+                return true;
+            }
+        }
+        return false;
+    }
+    bool Remove(uintptr_t roster) {
+        for (uintptr_t& r : at_) {
+            if (roster && r == roster) {
+                r = 0;
+                return true;
+            }
+        }
+        return false;
+    }
+    int count() const {
+        int n = 0;
+        for (uintptr_t r : at_) n += r ? 1 : 0;
+        return n;
+    }
+    template <typename F>
+    void ForEach(F f) const {
+        for (uintptr_t r : at_) {
+            if (r) f(r);
+        }
+    }
+
+private:
+    uintptr_t at_[kSize] = {};
+};
+
+inline bool MayLetGo(bool oursIn, bool listed) { return !oursIn && !listed; }
 
 // Calm play stopped since the last look (it was on, it is off): end all the mod's persons now.
 inline bool CalmEnded(bool wasCalm, bool calm) { return wasCalm && !calm; }

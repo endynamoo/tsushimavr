@@ -110,6 +110,8 @@ std::atomic<bool> g_personReady{false}; // the person code's bytes are as expect
 std::atomic<bool> g_recordReady{false}; // the kind record lookup's bytes are as expected
 std::atomic<bool> g_endReady{false};    // the entity end's bytes are as expected
 MadePeople g_people;                    // under g_lock: the persons the mod made, until it ends them
+RosterHolds g_holds;                    // under g_lock: rosters held while our persons are in their group
+uint64_t g_holdsTaken = 0, g_holdsLet = 0, g_holdsFailed = 0, g_rosterEnds = 0;  // under g_lock
 uint64_t g_endedWithRoster = 0, g_endedOutOfPlay = 0, g_endFaults = 0;  // under g_lock
 bool g_wasCalm = false;                 // under g_lock
 LineGate g_madeLines, g_endLines;       // under g_lock
@@ -316,6 +318,129 @@ bool EncounterOk(uintptr_t roster) {
            ListClean(encounter, kEncounterReady, kEncounterReadyCount);
 }
 
+// A reference on a roster (the game's own count at +8), and its letting go: the last one goes
+// through the game's release (+0x7E0560, the roster's vtable +0x10). SEH only.
+bool CallHold(uintptr_t roster) {
+    __try {
+        int32_t* refs = reinterpret_cast<int32_t*>(roster + horde::kRefs);
+        if (*refs <= 0) return false;  // already on its way out
+        ++*refs;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallLetGo(uintptr_t roster, bool* last) {
+    *last = false;
+    __try {
+        int32_t* refs = reinterpret_cast<int32_t*>(roster + horde::kRefs);
+        if (--*refs == 0) {
+            *last = true;
+            reinterpret_cast<ReleaseFn>(Base() + horde::kRelease)(roster);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Whether `roster` is in one of `encounter`'s two lists.
+bool Listed(uintptr_t encounter, uintptr_t roster) {
+    const uintptr_t lists[2][2] = {{kEncounterRosters, kEncounterRosterCount},
+                                   {kEncounterReady, kEncounterReadyCount}};
+    for (const auto& l : lists) {
+        const int32_t n = Get<int32_t>(encounter + l[1], 0);
+        const uintptr_t list = Get<uintptr_t>(encounter + l[0], 0);
+        for (int32_t i = 0; list && i < n && i < kMostEncounterRosters; ++i) {
+            if (Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0) == roster) return true;
+        }
+    }
+    return false;
+}
+
+// `roster` and every roster its encounter lists (both lists), at most `most`; 0 entries skipped.
+int EncounterRosters(uintptr_t roster, uintptr_t* out, int most) {
+    int n = 0;
+    auto add = [&](uintptr_t r) {
+        if (!r || n >= most || !RosterLive(r)) return;
+        for (int i = 0; i < n; ++i) {
+            if (out[i] == r) return;
+        }
+        out[n++] = r;
+    };
+    add(roster);
+    const uintptr_t encounter = Get<uintptr_t>(roster + kRosterEncounter, 0);
+    if (!encounter) return n;
+    const uintptr_t lists[2][2] = {{kEncounterRosters, kEncounterRosterCount},
+                                   {kEncounterReady, kEncounterReadyCount}};
+    for (const auto& l : lists) {
+        const int32_t c = Get<int32_t>(encounter + l[1], 0);
+        const uintptr_t list = Get<uintptr_t>(encounter + l[0], 0);
+        for (int32_t i = 0; list && i < c && i < kMostEncounterRosters; ++i) {
+            add(Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0));
+        }
+    }
+    return n;
+}
+
+// How many of `roster`'s encounter's rosters are not held yet.
+int NewToHold(uintptr_t roster) {
+    uintptr_t rs[kMostEncounterRosters + 1] = {};
+    const int n = EncounterRosters(roster, rs, kMostEncounterRosters + 1);
+    int k = 0;
+    for (int i = 0; i < n; ++i) k += g_holds.Has(rs[i]) ? 0 : 1;
+    return k;
+}
+
+// Holds `roster` and every roster of its encounter (crash 11, 18:27:06: a roster of an
+// encounter with our persons died with no end the mod saw, and the director walked its null).
+void HoldEncounterOf(uintptr_t roster) {
+    uintptr_t rs[kMostEncounterRosters + 1] = {};
+    const int n = EncounterRosters(roster, rs, kMostEncounterRosters + 1);
+    for (int i = 0; i < n; ++i) {
+        if (g_holds.Has(rs[i])) continue;
+        if (g_holds.Room() && CallHold(rs[i]) && g_holds.Add(rs[i])) {
+            ++g_holdsTaken;
+        } else {
+            ++g_holdsFailed;
+        }
+    }
+}
+
+// The held rosters let go once no member of ours is in them and their encounter no longer lists
+// them (or is gone). Under g_lock, each look.
+void LetGoHolds(uint64_t now) {
+    // Rosters an encounter of ours listed since: held too.
+    uintptr_t held[RosterHolds::kSize] = {};
+    int h = 0;
+    g_holds.ForEach([&](uintptr_t r) { held[h++] = r; });
+    for (int i = 0; i < h; ++i) {
+        if (Get<uintptr_t>(held[i] + kRosterEncounter, 0)) HoldEncounterOf(held[i]);
+    }
+    uintptr_t go[RosterHolds::kSize] = {};
+    int n = 0;
+    g_holds.ForEach([&](uintptr_t r) {
+        bool oursIn = false;
+        g_registry.ForEach([&](const Member& m) { oursIn = oursIn || m.roster == r; });
+        const uintptr_t encounter = Get<uintptr_t>(r + kRosterEncounter, 0);
+        // A person of ours still in its group keeps every roster of that group held.
+        oursIn = oursIn || g_people.HasGroup(r, encounter);
+        if (MayLetGo(oursIn, encounter && Listed(encounter, r))) go[n++] = r;
+    });
+    for (int i = 0; i < n; ++i) {
+        bool last = false;
+        const bool ok = CallLetGo(go[i], &last);
+        g_holds.Remove(go[i]);
+        ++g_holdsLet;
+        if (g_endLines.Allow(now)) {
+            Log("spawn: roster %p let go (no member of ours in it, no encounter lists it)%s",
+                reinterpret_cast<void*>(go[i]),
+                !ok ? ": the letting go FAULTED" : (last ? ": it was the last reference" : ""));
+        }
+    }
+}
+
 // The backstop at +0xA4B5F5 (the game's thread): a null roster is passed over, not read.
 void OnDirectorRoster(SafetyHookContext& ctx) {
     if (!g_personOn.load(std::memory_order_relaxed)) return;
@@ -430,6 +555,7 @@ void AskPerson(Member& m, int k) {
     }
     done(Ask::Made);
     m.madePerson = person;
+    HoldEncounterOf(m.roster);  // no roster of its group can die while it stands there
     // Ended with its group (any roster of its encounter ending), or when calm play stops.
     g_people.Add(person, m.roster, Get<uintptr_t>(m.roster + kRosterEncounter, 0));
     float gameAt[3] = {};
@@ -803,10 +929,14 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_endLines.skipped()), kMemberLines,
         static_cast<unsigned long long>(kMemberLineMs / 1000));
     Log("spawn: our persons: %d live in the table (%llu not kept: full), %llu ended with their roster, "
-        "%llu ended when calm play stopped, %llu end faults",
+        "%llu ended when calm play stopped, %llu end faults; rosters held %d (%llu taken, %llu let go, "
+        "%llu NOT held); roster ends seen %llu",
         g_people.count(), static_cast<unsigned long long>(g_people.full()),
         static_cast<unsigned long long>(g_endedWithRoster),
-        static_cast<unsigned long long>(g_endedOutOfPlay), static_cast<unsigned long long>(g_endFaults));
+        static_cast<unsigned long long>(g_endedOutOfPlay), static_cast<unsigned long long>(g_endFaults),
+        g_holds.count(), static_cast<unsigned long long>(g_holdsTaken),
+        static_cast<unsigned long long>(g_holdsLet), static_cast<unsigned long long>(g_holdsFailed),
+        static_cast<unsigned long long>(g_rosterEnds));
     Log("spawn: cleanup: %llu forgotten members cleared (%d left for the game to unload%s; a removal "
         "from a roster's list: %s)",
         static_cast<unsigned long long>(g_leftCleared), g_left.count(),
@@ -1001,6 +1131,7 @@ void Tick(bool playing) {
     g_wasCalm = calm;
     if (calm) {
         AskPersons();
+        LetGoHolds(now);  // and hold what its group listed since
     }
     StepMembers(now, calm);
     if (playing) Census(now);
@@ -1077,6 +1208,7 @@ const char* Release(uintptr_t member, const char* who) {
 
 void RosterEnded(uintptr_t roster) {
     std::lock_guard lock(g_lock);
+    ++g_rosterEnds;
     g_leftCleared += static_cast<uint64_t>(g_left.RosterEnded(roster));
     // Our persons of its encounter (its group) end with it, before it lets anything go, as the
     // game's own people leave with their group (docs: "The game's bookkeeping").

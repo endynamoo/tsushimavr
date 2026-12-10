@@ -830,6 +830,18 @@ void TestPerson() {
         Check("people: all at once", p.Take(0, 0, out, 4) == 2 && p.count() == 0);
         p.Add(0x500, 0xC0);
         Check("people: remove", p.Remove(0x500) && !p.Remove(0x500) && !p.Remove(0) && p.count() == 0);
+        p.Add(0x600, 0xD0, 0xE5);
+        Check("people: in a group", p.HasGroup(0xD0, 0) && p.HasGroup(0xD9, 0xE5) && !p.HasGroup(0xD9, 0xE6) &&
+                                        !p.HasGroup(0, 0));
+        p.Remove(0x600);
+        static RosterHolds h;
+        h = RosterHolds();
+        Check("holds: add once", h.Add(0x100) && !h.Add(0x100) && !h.Add(0) && h.Has(0x100) && h.count() == 1);
+        for (uintptr_t r = 1; r < RosterHolds::kSize; ++r) h.Add(0x1000 + r);
+        Check("holds: full", !h.Room() && h.Room(0) && !h.Add(0x9999));
+        Check("holds: remove", h.Remove(0x100) && !h.Remove(0x100) && h.Room() && !h.Room(2));
+        Check("holds: let go only when none of ours and not listed",
+              MayLetGo(false, false) && !MayLetGo(true, false) && !MayLetGo(false, true));
         Check("people: calm ended", CalmEnded(true, false) && !CalmEnded(false, false) &&
                                         !CalmEnded(true, true) && !CalmEnded(false, true));
     }
