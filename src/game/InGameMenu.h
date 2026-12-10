@@ -169,11 +169,25 @@ struct PageRow {
     bool ticked = false;
 };
 
+// A dot on a page's little map (the war table, WarTable.h): u, v in 0..1 across the map's box
+// (kMap*), `kind` the colour (InGameMenuPanel.h kDotColours: 0 occupied, 1 clearing, 2 freed,
+// 3 raided, 4 lost), `big` a settlement.
+struct MapDot {
+    float u = 0.0f, v = 0.0f;
+    int kind = 0;
+    bool big = false;
+};
+
 struct PageContent {
     std::string title;
     std::vector<std::string> lines;  // text above the rows (kMaxLines at most are shown)
     std::vector<PageRow> rows;       // kMaxRows at most (fewer when there are lines)
+    // With dots, a map box at the right (kMapX0..kMapX1, kMapY0..kMapY1) and the lines kept left
+    // of it: a page with a map keeps its rows below kMapY1 (enough lines above them).
+    std::vector<MapDot> dots;
 };
+
+inline constexpr int kMapX0 = 640, kMapY0 = 96, kMapX1 = 920, kMapY1 = 356;
 
 // --- The panel's buttons ----------------------------------------------------------------------
 // The same picture size as the main menu's (the same swapchain): kWidth x kHeight pixels.

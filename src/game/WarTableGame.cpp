@@ -1,0 +1,240 @@
+#include "game/WarTableGame.h"
+#include "core/SwitchFiles.h"
+#include "feature/Feature.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <string>
+
+#include "common/Log.h"
+#include "game/InGameMenuGame.h"
+#include "game/JinBuffsGame.h"
+#include "game/ModSaveGame.h"
+#include "game/Territory.h"
+#include "game/WarTable.h"
+#include "game/WarUpgrades.h"
+
+// The book: territory::Global() is defined by the liberation part (0.2b, TerritoryGame.cpp).
+// Until that part is in the build, the linker takes the war table's own empty book in its place
+// (MSVC's /alternatename: used only when Global is defined nowhere else).
+namespace tsv::territory {
+Book& WarTableOwnBook() {
+    static Book book;
+    return book;
+}
+}  // namespace tsv::territory
+#pragma comment(linker, "/alternatename:?Global@territory@tsv@@YAAEAVBook@12@XZ=?WarTableOwnBook@territory@tsv@@YAAEAVBook@12@XZ")
+
+namespace tsv::wartable {
+namespace {
+
+namespace tt = tsv::territory;
+using war::Class;
+
+std::mutex g_mu;
+war::Switch g_sw;            // g_mu
+war::View g_view = war::View::Map;  // g_mu
+bool g_rowClicked = false;   // g_mu: the next page ask follows a row (not an opening)
+war::Saved g_saved;          // g_mu
+std::wstring g_savePath;     // g_mu: empty until the mod's save folder is known
+bool g_pageAdded = false;    // control thread
+bool g_listening = false;    // control thread
+std::atomic<int> g_raidsPending{0};  // raids held since the last save (the book's listener)
+std::string g_lastBuffs = "?";       // g_mu
+std::string g_lastUpgrades;          // g_mu
+bool g_lookSaid = false;             // g_mu
+
+std::string ReadAll(const std::wstring& path, bool* there) {
+    std::ifstream f(path, std::ios::binary);
+    *there = static_cast<bool>(f);
+    if (!f) return {};
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+// Written whole to `<path>.tmp`, then renamed over `path`.
+bool WriteAtomic(const std::wstring& path, const std::string& text) {
+    const std::wstring tmp = path + L".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f << text;
+        f.flush();
+        if (!f) return false;
+    }
+    return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+void SaveLocked() {
+    if (g_savePath.empty()) return;
+    if (!WriteAtomic(g_savePath, war::SaveText(g_saved))) {
+        Log("wartable: could not write its save (error %lu)", GetLastError());
+    }
+}
+
+// The class worn now: the switch's `loadout`, else the save's while it is unlocked.
+Class WornLocked(const war::Tally& t) {
+    if (g_sw.forcedSet) return g_sw.forced;
+    return war::Unlocked(g_saved.loadout, t.everFreed, g_sw.unlockAll) ? g_saved.loadout : Class::None;
+}
+
+// The upgrades and the class, to Jin's buffs when they change.
+void ApplyLocked(const war::Tally& t) {
+    const war::Upgrades u = war::UpgradesFor(t, g_saved.raidsHeld);
+    const std::string text = war::UpgradesText(u);
+    if (g_sw.on && g_sw.upgrades && text != g_lastUpgrades) {
+        g_lastUpgrades = text;
+        Log("upgrades: %s", text.c_str());
+    }
+    jinbuffs::Settings s;
+    if (g_sw.on && g_sw.buffs) s = war::BuffsFor(u, WornLocked(t), g_sw.upgrades);
+    const std::string key = s.on ? jinbuffs::Describe(s) : std::string("off");
+    if (key == g_lastBuffs) return;
+    const bool first = g_lastBuffs == "?";
+    g_lastBuffs = key;
+    if (first && !s.on) return;  // nothing to hand over, and nothing handed before
+    jinbuffs::SetExtra(s, "the war table");
+}
+
+tt::Book& TheBook() { return tt::Global(); }
+
+war::TableIn InLocked(const std::vector<tt::Place>& places) {
+    war::TableIn in;
+    in.places = places;
+    in.raidsHeld = g_saved.raidsHeld;
+    in.sw = g_sw;
+    in.worn = WornLocked(war::Count(places));
+    in.nowMs = GetTickCount64();
+    return in;
+}
+
+ingamemenu::PageContent Content() {
+    const std::vector<tt::Place> places = TheBook().Snapshot();
+    std::lock_guard lock(g_mu);
+    if (!g_sw.on) {
+        ingamemenu::PageContent off;
+        off.title = "War table";
+        off.lines.push_back("The war table is off (wartable.txt off).");
+        return off;
+    }
+    if (!g_rowClicked) {
+        g_view = war::View::Map;
+        const war::Tally t = war::Count(places);
+        Log("wartable: opened (%d freed, %d occupied, %d raided)", t.freed, t.occupied + t.clearing, t.raided);
+    }
+    g_rowClicked = false;
+    const war::TableIn in = InLocked(places);
+    return g_view == war::View::Map ? war::MapPage(in) : war::LoadoutPage(in);
+}
+
+bool Row(const std::string& id, std::string* status) {
+    const std::vector<tt::Place> places = TheBook().Snapshot();
+    std::lock_guard lock(g_mu);
+    g_rowClicked = true;
+    const war::RowAsk ask = war::AskOf(id);
+    switch (ask.what) {
+        case war::RowAsk::What::ShowMap: g_view = war::View::Map; return true;
+        case war::RowAsk::What::ShowLoadouts: g_view = war::View::Loadouts; return true;
+        case war::RowAsk::What::Wear: break;
+        default: return false;
+    }
+    const war::Tally t = war::Count(places);
+    Class now = Class::None;
+    if (!war::Pick(ask.cls, WornLocked(t), t.everFreed, g_sw.unlockAll, &now)) {
+        if (status) *status = std::string(war::ClassTitle(ask.cls)) + " is locked.";
+        return false;
+    }
+    g_saved.loadout = now;
+    SaveLocked();
+    if (now == Class::None) {
+        Log("loadout: %s taken off", war::ClassName(ask.cls));
+        if (status) *status = "No class worn.";
+    } else {
+        Log("loadout: %s chosen (%s)%s", war::ClassName(now), war::ProfileOf(now).text,
+            g_sw.forcedSet ? "; wartable.txt's loadout line still wins" : "");
+        if (!g_lookSaid) {
+            g_lookSaid = true;
+            Log("loadout: no Legends look for Jin yet (only enemies' looks are reachable): the look is skipped");
+        }
+        if (status) *status = std::string(war::ClassTitle(now)) + " worn: " + war::ProfileOf(now).text;
+    }
+    ApplyLocked(t);
+    return true;
+}
+
+}  // namespace
+
+void ReadSwitch(const std::wstring& dir) {
+    bool present = false;
+    const std::string text = switches::SwitchText(dir, L"wartable.txt", &present);
+    const war::Switch sw = war::ParseSwitch(text, present);
+    {
+        std::lock_guard lock(g_mu);
+        const bool changed = sw.on != g_sw.on || sw.buffs != g_sw.buffs || sw.upgrades != g_sw.upgrades ||
+                             sw.unlockAll != g_sw.unlockAll || sw.forcedSet != g_sw.forcedSet ||
+                             sw.forced != g_sw.forced;
+        g_sw = sw;
+        if (changed && (sw.on || present)) {
+            Log("wartable: wartable.txt %s (buffs %s, upgrades %s%s%s%s)", sw.on ? "on" : "off",
+                sw.buffs ? "on" : "off", sw.upgrades ? "on" : "off", sw.unlockAll ? ", every class unlocked" : "",
+                sw.forcedSet ? ", loadout " : "", sw.forcedSet ? war::ClassName(sw.forced) : "");
+        }
+    }
+    if (!sw.on && !g_pageAdded) return;
+    if (!g_pageAdded) {
+        g_pageAdded = true;
+        ingamemenu::AddPage("War table", Content, Row);
+    }
+    if (!g_listening) {
+        g_listening = true;
+        tt::Book& book = TheBook();
+        if (&book == &tt::WarTableOwnBook()) {
+            Log("wartable: no liberation part in this build: the war's book stays empty");
+        }
+        book.Listen([](const tt::Change& c) {
+            if (war::RaidHeld(c)) g_raidsPending.fetch_add(1, std::memory_order_relaxed);
+        });
+    }
+    const std::vector<tt::Place> places = TheBook().Snapshot();
+    const std::wstring folder = modsave::PlayerFolder();
+    std::lock_guard lock(g_mu);
+    // The war table's save, once the mod's save folder is known (and again if it changes).
+    if (!folder.empty() && folder + war::kSaveFile != g_savePath) {
+        g_savePath = folder + war::kSaveFile;
+        bool there = false;
+        const std::string saved = ReadAll(g_savePath, &there);
+        int bad = 0;
+        g_saved = there ? war::LoadText(saved, &bad) : war::Saved{};
+        Log("wartable: its save %s: loadout %s, %d raids held (%d lines not understood)",
+            there ? "read" : "not there yet", war::ClassName(g_saved.loadout), g_saved.raidsHeld, bad);
+    }
+    const int raids = g_raidsPending.exchange(0, std::memory_order_relaxed);
+    if (raids > 0) {
+        g_saved.raidsHeld += raids;
+        Log("wartable: %d raid(s) held (%d in all)", raids, g_saved.raidsHeld);
+        SaveLocked();
+    }
+    ApplyLocked(war::Count(places));
+}
+
+// The feature table's row (docs/FEATURE-BASE.md): the switch's read from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "wartable"; }
+    std::wstring_view Switch() const override { return L"wartable.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        wartable::ReadSwitch(v.Dir());
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
+
+}  // namespace tsv::wartable

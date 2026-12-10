@@ -17,6 +17,28 @@ namespace tsv::ingamemenu {
 namespace dp = tsv::debugpanel;
 namespace vm = tsv::vrmainmenu;
 
+// The map dots' colours (MapDot::kind): occupied, clearing, freed, raided, lost.
+inline constexpr dp::Rgba kDotColours[5] = {
+    {200, 40, 30, 255}, {235, 150, 40, 255}, {90, 200, 90, 255}, {250, 230, 60, 255}, {120, 60, 140, 255}};
+
+inline void DrawMap(dp::Canvas* c, const std::vector<MapDot>& dots) {
+    c->Fill(kMapX0, kMapY0, kMapX1, kMapY1, c->Pack(vm::kRowGrey));
+    vm::Frame(c, kMapX0, kMapY0, kMapX1, kMapY1, c->Pack(vm::kEdge), 2);
+    const int pad = 10, w = kMapX1 - kMapX0 - 2 * pad, h = kMapY1 - kMapY0 - 2 * pad;
+    for (int pass = 0; pass < 2; ++pass) {  // the small ones first, settlements on top
+        for (const MapDot& d : dots) {
+            if (d.big != (pass == 1)) continue;
+            const float u = d.u < 0.0f ? 0.0f : d.u > 1.0f ? 1.0f : d.u;
+            const float v = d.v < 0.0f ? 0.0f : d.v > 1.0f ? 1.0f : d.v;
+            const int x = kMapX0 + pad + static_cast<int>(u * static_cast<float>(w));
+            const int y = kMapY0 + pad + static_cast<int>(v * static_cast<float>(h));
+            const int k = d.kind >= 0 && d.kind < 5 ? d.kind : 0;
+            if (d.big) vm::Dot(c, x, y, 7, c->Pack(vm::kPaper));
+            vm::Dot(c, x, y, d.big ? 5 : 3, c->Pack(kDotColours[k]));
+        }
+    }
+}
+
 inline std::string Label(const Button& b, const Machine& m) {
     switch (b.item) {
         case Item::Resume: return "Resume";
@@ -93,9 +115,12 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
     }
     if (page == Page::Added) {
         const auto& lines = m.content().lines;
+        const bool map = !m.content().dots.empty();
+        if (map) DrawMap(c, m.content().dots);
         const size_t shown = lines.size() < static_cast<size_t>(kMaxLines) ? lines.size() : kMaxLines;
         for (size_t i = 0; i < shown; ++i) {
-            c->Text(40, 96 + static_cast<int>(i) * kLineH, lines[i], c->Pack(vm::kPaper), 2, c->width - 40);
+            c->Text(40, 96 + static_cast<int>(i) * kLineH, lines[i], c->Pack(vm::kPaper), 2,
+                    map ? kMapX0 - 16 : c->width - 40);
         }
     }
     if (page == Page::ConfirmQuit) {

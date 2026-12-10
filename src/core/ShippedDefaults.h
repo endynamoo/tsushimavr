@@ -168,6 +168,10 @@ inline const std::vector<Default>& All() {
         // The menu button opens the mod's VR menu in play, never the game's START (InGameMenu.h;
         // the owner, 2026-12-09); `game` gives the old way.
         {L"menu_button.txt", "vr\npause on\nscreen on\n"},
+        // The war table (Big Crunch 0.2d, WarUpgrades.h; pre-beta, on): its page in that menu, the
+        // upgrades from freed villages and the loadouts. Nothing reaches Jin until a village is
+        // held or a class is picked.
+        {L"wartable.txt", "on\n"},
         {L"auto_continue.txt", ""},
         {L"seamless_boot.txt", "arrival probe\n"},
         // The debug panel in the headset, lower left (the owner, bout 245; on "for now").
