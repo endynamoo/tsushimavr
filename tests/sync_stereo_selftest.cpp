@@ -80,6 +80,36 @@ void TestSwitch() {
     Check("wait_ms out of range keeps 3", ParseSwitch(true, "on\nwait_ms=9\n").waitMs == 3 &&
                                               ParseSwitch(true, "on\nwait_ms=-1\n").waitMs == 3);
     Check("wait_ms=0: no wait", ParseSwitch(true, "on\nwait_ms=0\n").waitMs == 0);
+    // 2026-12-09: the shadow frame (kShadowFrameSite): the left eye's for both by default.
+    Check("shadow_frame: left by default", ParseSwitch(true, "on\n").shadowFrameLeft &&
+                                               ParseSwitch(false, "").shadowFrameLeft);
+    Check("shadow_frame=each: the old way",
+          !ParseSwitch(true, "on\nshadow_frame=each\n").shadowFrameLeft &&
+              !ParseSwitch(true, "on\nshadow_frame 0\n").shadowFrameLeft &&
+              !ParseSwitch(true, "on\nSHADOW_FRAME=Off\n").shadowFrameLeft);
+    Check("shadow_frame=left, and a bad word keeps left",
+          ParseSwitch(true, "on\nshadow_frame=each\nshadow_frame=left\n").shadowFrameLeft &&
+              ParseSwitch(true, "on\nshadow_frame=maybe\n").shadowFrameLeft);
+    // The shadow mask's stamp is kept when the second render skips the shadow frame; every other
+    // stamp is rewound either way.
+    {
+        int rewound = 0, kept = 0, shadowKept = 0;
+        for (const Stamp& st : kStamps) {
+            if (RewindsStamp(st, true)) ++rewound;
+            else ++kept;
+            if (!RewindsStamp(st, true) && st.stampAt && st.stamp == kShadowFrameStamp) {
+                ++shadowKept;
+            }
+        }
+        bool allWithout = true;
+        for (const Stamp& st : kStamps) allWithout = allWithout && RewindsStamp(st, false);
+        Check("stamps: only the shadow mask's kept with the skip",
+              kept == 1 && shadowKept == 1 && rewound == static_cast<int>(std::size(kStamps)) - 1);
+        Check("stamps: all rewound without the skip", allWithout);
+        Check("stamps: the shadow mask's is the shadow frame's",
+              std::strcmp(kStamps[1].name, "shadow mask") == 0 &&
+                  kStamps[1].stamp == kShadowFrameStamp);
+    }
     Check("sync only: a word alone", SyncOnly("probe\n"));
     Check("sync only: not with depth_state", !SyncOnly("probe\ndepth_state=0x20\n"));
     Check("sync only: not without a word", !SyncOnly("depth_state=0x20\n"));
@@ -732,6 +762,7 @@ void TestGame(const std::string& path) {
         }
     }
     const Plan plan = CheckPlan(f, fetch);
+    const bool shadowFrame = CheckShadowFrame(fetch);
     // The same with one call's target moved: the plan names that step.
     std::vector<uint8_t> copy(text.data, text.data + text.size);
     const auto fetchCopy = [&](uint32_t rva, size_t size) -> const uint8_t* {
@@ -743,6 +774,16 @@ void TestGame(const std::string& path) {
     const Plan broken = CheckPlan(f, fetchCopy);
     if (pinned) {
         Check("pinned exe: the second render's plan", plan.ok && plan.steps == 67);
+        Check("pinned exe: the shadow frame's call", shadowFrame);
+        {
+            std::vector<uint8_t> moved(text.data, text.data + text.size);
+            const auto fetchMoved = [&](uint32_t rva, size_t size) -> const uint8_t* {
+                if (rva < text.rva || rva + size > text.rva + text.size) return nullptr;
+                return moved.data() + (rva - text.rva);
+            };
+            moved[kShadowFrameSite + 8 - text.rva] ^= 0x10;  // the call's target moved
+            Check("pinned exe: a moved shadow frame call refused", !CheckShadowFrame(fetchMoved));
+        }
         Check("pinned exe: a moved call refused by name",
               !broken.ok && std::strcmp(broken.failed, "36 frame view") == 0 &&
                   std::strcmp(broken.why, "the call") == 0);

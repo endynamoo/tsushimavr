@@ -58,6 +58,9 @@ struct Settings {
     int waitMs = 3;           // on: how long the second render waits for the job scheduler to
                               // finish before it skips a tick (wait_ms=0..8)
     bool fallback = false;    // `on fallback`: a failure falls back to AER instead of closing
+    bool shadowFrameLeft = true;  // shadow_frame=left (the default): the second render keeps the
+                                  // left eye's shadow frame; shadow_frame=each: it makes its own
+                                  // (the old way; kShadowFrameSite below)
 };
 
 inline const char* ModeName(Mode m) {
@@ -144,6 +147,12 @@ inline Settings ParseSwitch(bool there, const std::string& text) {
                 s.particles = value[0] == '1' || value == "on" || value == "yes";
             } else if (key == "eye_history") {
                 s.eyeHistory = value[0] == '1' || value == "on" || value == "yes";
+            } else if (key == "shadow_frame") {
+                if (value == "left" || value == "1" || value == "on") {
+                    s.shadowFrameLeft = true;
+                } else if (value == "each" || value == "0" || value == "off") {
+                    s.shadowFrameLeft = false;
+                }
             } else if (key == "wait_ms") {
                 const long n = std::strtol(v, &stop, 10);
                 if (stop != v && n >= 0 && n <= 8) s.waitMs = static_cast<int>(n);
@@ -860,6 +869,43 @@ inline constexpr Piece kGrassPieces[] = {
     {kGrassSite, "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 5C 24 38"},
     {kGrassRelease, "40 53 48 83 EC 20 48 8B D9 48 81 C1 98 00 00 00 E8"},
 };
+
+// The shadow mask's frame (2026-12-09, the owner: "The shadows are flickering really bad. Soft
+// shadows are flickering as well.") [static]. Frame view (step 36, +0x5A0950) calls +0x65F310
+// once a tick (+0x5A0B53 mov rcx, [rsi+0x1EA08]; +0x5A0B5A call). It fits a box over the
+// player's parts, aims from the camera (+0x550, each eye's own) at it and keeps two values
+// smoothed over time: a scalar at +0x14ADF68 and the aim at +0x33C8CF0, eased toward the new
+// ones by min(game dt x 8, 1) when its stamp (+0x33C8CEC) is the frame counter - 1. Then it
+// writes a matrix (+0x33C8CA0 .. +0x33C8CDF, read at +0x9A72FE; the spec's "shadow mask") and the
+// stamp. With game dt 0 (the second render's frozen clock) it skips the easing (`jbe`), so
+// the right eye took the raw aim from its own position, 6 cm off, every tick, and the left eye
+// eased only 16% from that: the two eyes' shadow frames differed each tick and the game's
+// smoothing was gone. Now (`shadow_frame=left`, the default) the second render skips the call,
+// so both eyes use the left eye's frame (one shadow for the world, as the game draws one) and
+// the left eye's easing runs on unbroken; its stamp is then not rewound (the next tick's left
+// eye must find the counter - 1 there). `shadow_frame=each` is the old way, for an A/B.
+inline constexpr uint32_t kShadowFrameSite = 0x5A0B53;   // mov rcx, [rsi+0x1EA08]; call (hook)
+inline constexpr uint32_t kShadowFrameAfter = 0x5A0B5F;  // where frame view goes on
+inline constexpr uint32_t kShadowFrame = 0x65F310;
+inline constexpr uint32_t kShadowFrameStamp = 0x33C8CEC;
+inline constexpr Piece kShadowFramePieces[] = {
+    {kShadowFrameSite, "48 8B 8E 08 EA 01 00 E8 ?? ?? ?? ?? 48 8D 0D"},
+    {kShadowFrame, "48 8B C4 53 56 41 56 48 81 EC 60 01 00 00"},
+};
+
+template <typename Fetch>
+bool CheckShadowFrame(Fetch&& fetch) {
+    for (const Piece& g : kShadowFramePieces) {
+        if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) return false;
+    }
+    return RelTarget(kShadowFrameSite + 7, 1, 5, fetch) == kShadowFrame;
+}
+
+// Whether a stamp is rewound before the second render: all of them, except the shadow mask's
+// when the second render skips the shadow frame (nothing there reads it then).
+inline bool RewindsStamp(const Stamp& s, bool skipShadowFrame) {
+    return !(skipShadowFrame && s.stampAt && s.stamp == kShadowFrameStamp);
+}
 
 // The clock's floats the second render freezes (as the frozen tick does), by index of 4 bytes
 // in +0x149EDF0 (Clock_Update +0x56EE80): [0] real dt, [2] game dt, [6], [10] = [12] x [0]

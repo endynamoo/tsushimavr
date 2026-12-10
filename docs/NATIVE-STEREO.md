@@ -628,7 +628,8 @@ after a native tick starts a pair even when the eyes go back to alternating (bef
 right after a native tick made its first alternating pose a right eye).
 
 The new keys of `native_stereo.txt` (after the word `on`): `eyes=0` (the first gate),
-`eye_history=1`, `wait_ms=N`, and as before `particles=1`, `probe_frames=`, `probe_every=`.
+`eye_history=1`, `wait_ms=N`, `shadow_frame=left|each` (B9), and as before `particles=1`,
+`probe_frames=`, `probe_every=`.
 Tests: `sync_stereo_selftest` 149 checks (the eyes and the no-pair warning added) (the jobs after the flip and the backoff added) (the words and keys, a hooked first instruction refused
 in memory, `TextOfFile` on a made PE and on the exe, the health verdicts and the twice-in-a-row
 rule, the plan's 67 steps in the exe).
@@ -705,6 +706,44 @@ guard was then taken for a crash of the second render.
   stereo). Skip launcher does not count down while it is unseen. Mod settings, Picture: **Native
   stereo** is a choice: Off (no file), On (`on`: the game says why and closes), On, alternating
   eyes if it fails (`on fallback`).
+
+## B9. Shadows flickering (2026-12-09, `shadow_frame=`)
+
+The owner, in the headset with `on` (0.2 release candidate): "The shadows are flickering really
+bad. Soft shadows are flickering as well."
+
+**Cause (static, `GhostOfTsushima.exe`):** the stamp B5 calls "shadow mask" (`+0x33C8CEC`) is not
+a GPU history. It guards a CPU value in frame view (step 36, `+0x5A0950`, its call at
+`+0x5A0B5A` of `+0x65F310`): a box fitted over the player's parts, aimed at from the camera's
+`+0x550` (each eye's own), and two values eased over time toward the new ones, a scalar at
+`+0x14ADF68` and the aim at `+0x33C8CF0`, by `min(game dt x 8, 1)` (about 16% a tick at 50 fps).
+From the aim it writes a matrix (`+0x33C8CA0..+0x33C8CDF`), read at `+0x9A72FE` (the spec
+names this piece the shadow mask; what it projects is our reading, not verified live). With
+game dt 0 (the second render's frozen clock, B5 step 2) the easing is skipped
+(`comiss dt, 0; jbe`) and the value is the raw one. So every tick the right eye took the raw aim
+from its own position, 6 cm off and with every small head motion, and the next left eye eased only
+16% away from that: the two eyes' shadow frames differed each tick and the game's smoothing was
+gone. The game's one temporal AA history (FSR native AA in that run: the launcher in the game
+folder was older than the SMAA choice, docs/UPSCALE.md) then blends the two.
+
+**Fix:** `shadow_frame=left` (the default) skips that call in the second render (a mid hook at
+`+0x5A0B53` moves rip to `+0x5A0B5F`), so the right eye draws with the left eye's frame (one
+shadow for the world, as the game makes one) and the left eye's easing runs on unbroken; the
+shadow mask's stamp is then not rewound (`RewindsStamp`). `shadow_frame=each` is the old way.
+Read twice a second, so it can be changed live. Checked in the exe's bytes at start
+(`CheckShadowFrame`); not found: the old way, logged. The 10 s summary ends with `shadow frame
+left (N kept the left eye's)`. `sync_stereo_selftest`: the words, the stamps, the exe's call.
+
+Also: `sunshine.txt` `hour 12` let the clock run a game minute (about 10 s) before it set it back,
+so the sun stepped 0.25 degrees every ~10 s and every shadow stepped with it. It now sets it back
+after two game seconds (`kHoldStep`, Sunshine.h): the sun stands still.
+
+**A/B (headset):** native stereo on, outdoors in sun, stand near a fence or trees and look at the
+shadows on the ground and on Jin's arms, turn the head slowly. Edit `native_stereo.txt` while
+playing: add a line `shadow_frame=each` (the old way), save, look 20 s; change it to
+`shadow_frame=left`, save, look 20 s. The log says `sync stereo: shadow frame: ...` at each change.
+If both flicker the same, try `native_stereo.txt` `off` live (the eyes alternate): flicker that
+stays is not native stereo's.
 
 ## B6. What remains (in order)
 
