@@ -79,6 +79,9 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   noassassinate no assassinations, only the blade (the neck touch; the backstab has its own)
 //   backstab on|off, backstab cone <deg>, backstab reach <cm>, backstab cut <cm/s>,
 //   backstab heavy <x>: a stab at the neck from behind, aware or not (Backstab.h)
+//   assassinate trigger|always|off, lethal head|neck|both, lethal_damage <x>: the lethal tanto
+//                 (Backstab.h: a head or neck stab is lethal; the trigger held asks the game's
+//                 assassination for it, or for a back stab)
 // The force pull and its sheath (the owner, 2026-12-06: "Tanto needs force pull and tanto
 // scabbard should also be grippable and droppable"; ChoosePull, Scabbard.h SheathHold):
 //   pull <x>      how fast it (and its sheath) comes to the hand, of the katana's force pull's
@@ -195,6 +198,21 @@ inline Config Parse(bool exists, const std::string& text) {
                                                        : c.button;
         } else if (w == "noassassinate") {
             c.assassinate = false;
+        } else if (w == "assassinate" && i + 1 < count) {
+            // The lethal tanto (Backstab.h): the game's assassination with the trigger held.
+            const std::string& t = words[i + 1];
+            c.backstab.trigger = t == "trigger"  ? backstab::Trigger::Held
+                                 : t == "always" ? backstab::Trigger::Always
+                                 : t == "off"    ? backstab::Trigger::Off
+                                                 : c.backstab.trigger;
+        } else if (w == "lethal" && i + 1 < count) {
+            const std::string& l = words[i + 1];
+            c.backstab.lethal = l == "head"   ? backstab::Lethal::Head
+                                : l == "neck" ? backstab::Lethal::Neck
+                                : l == "both" ? backstab::Lethal::Both
+                                              : c.backstab.lethal;
+        } else if (w == "lethal_damage") {
+            number(i + 1, 0.05f, 1.0f, &c.backstab.lethalDamage);
         } else if (w == "backstab" && i + 1 < count) {
             const std::string& b = words[i + 1];
             if (b == "on") {

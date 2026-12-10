@@ -23,14 +23,44 @@
 //      just make the boss a beast." (The HEAVY backstab below is kept but no longer chosen.)
 // The neck is his own joint where his rig names Jin's neck joint (DismemberGame.cpp NeckPoint),
 // else kNeckAbove over his feet. No game or Windows code here (backstab_selftest).
+//
+// The lethal tanto (2026-12-10). The owner, after front stabs at the neck never triggered: "We can
+// make the tanto a lot more deadly, but lock you in animations more as a trade-off ... if you hit
+// them in the head or anything like that, let's just do an animation, because I mean, you're not
+// gonna survive a stab to the head." And: "if you want to do an assassination with the Tanto, you
+// have to be holding the right trigger ... now it's more of a decision thing of like, do I stab
+// him or do I assassinate real quick?" The live tune of 14:30 (`backstab cone 180`, `backstab
+// reach 35`) had the game's assassination play from the FRONT (Skirmisher, Brute, both aware),
+// so those are the defaults now, and:
+//   - where the stab met him (PartOf): his NECK (within `reach` of his neck joint, from within
+//     `cone`: any side), his HEAD (PunchHead.h's neck-joint test: within its reach of the joint,
+//     or above it within kOverFlat on the flat), or his BACK from behind (Kage-Kubi's own smoke
+//     judging, KageKubi.h JudgeSmoke: within kBackCone of the middle of his back, at torso height);
+//   - the decision (Choose): the assassination TRIGGER held (TriggerHand: the tanto's own hand's
+//     trigger; pinched beside the katana, the OTHER hand's, as that hand's trigger holds the
+//     pinch) asks the game's assassination for a neck, head or back stab (Jin locked in its
+//     animation, the trade-off), the mod's killing hit if it refuses. Without the trigger a neck
+//     or head stab is still lethal but plays no animation: a normal enemy dies, an elite or a
+//     boss takes `lethal_damage` of his most health (one a person each kHeavyQuietMs, else the
+//     plain stab); a back or body stab is the tanto's own hit;
+//   - the weapons through the game's move (Hold, Restored): both blades stay in the same hands,
+//     grips and pinch, and are put back so if the move changed them.
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+
+#include "game/KageKubi.h"
+#include "game/PunchHead.h"
 
 namespace tsv::backstab {
 
-inline constexpr float kConeDefault = 70.0f;    // degrees either side of the middle of his back
-inline constexpr float kReachDefault = 25.0f;   // cm from his neck to where the blade met him
+// Any side (the live tune of 2026-12-10 14:30: the game's assassination plays from the front).
+inline constexpr float kConeDefault = 180.0f;   // degrees either side of the middle of his back
+inline constexpr float kReachDefault = 35.0f;   // cm from his neck to where the blade met him
+inline constexpr float kBackCone = 70.0f;       // a stab into his back: from behind only
+inline constexpr float kLethalDefault = 0.5f;   // a lethal stab without the trigger: of an
+                                                // elite's or a boss's most health
 inline constexpr float kCutDefault = 450.0f;    // cm/s: a short cut at least this hard counts
 inline constexpr float kHeavyDefault = 0.4f;    // of an elite's or a boss's most health
 inline constexpr float kShortCut = 60.0f;       // cm swept, at most, for a "short" cut
@@ -45,12 +75,31 @@ inline constexpr uint64_t kHeavyQuietMs = 3000; // one heavy backstab a person t
 //   backstab cut <cm/s>   the least speed of a short cut that counts (150 to 3000; 450); a thrust
 //                         counts at any speed the tanto's stab needs
 //   backstab heavy <x>    the heavy backstab's damage, of his most health (0.05 to 1; 0.4)
+// And the lethal tanto's (2026-12-10):
+//   assassinate trigger|always|off   the game's assassination only with the trigger held (the
+//                         default), at every lethal stab, or never (the lethal hit alone)
+//   lethal head|neck|both  which stabs are lethal (both)
+//   lethal_damage <x>     a lethal stab without the trigger on an elite or a boss, of his most
+//                         health (0.05 to 1; 0.5); a normal enemy dies
+enum class Trigger : uint8_t { Held, Always, Off };
+enum class Lethal : uint8_t { Head, Neck, Both };
+
+inline const char* TriggerName(Trigger t) {
+    return t == Trigger::Always ? "always" : t == Trigger::Off ? "off" : "trigger";
+}
+inline const char* LethalName(Lethal l) {
+    return l == Lethal::Head ? "head" : l == Lethal::Neck ? "neck" : "both";
+}
+
 struct Config {
     bool on = true;
     float cone = kConeDefault;
     float reach = kReachDefault;
     float cut = kCutDefault;
     float heavy = kHeavyDefault;
+    Trigger trigger = Trigger::Held;
+    Lethal lethal = Lethal::Both;
+    float lethalDamage = kLethalDefault;
 };
 
 // The angle (degrees, 0 to 180) between the middle of his back and the way from him to Jin, on
@@ -234,5 +283,162 @@ private:
     uint64_t who_[kSlots] = {};
     uint64_t at_[kSlots] = {};
 };
+
+// --- The lethal tanto (2026-12-10) -------------------------------------------------------------
+
+// The hand whose trigger asks the game's assassination (0 left, 1 right; -1 none): the tanto's
+// own hand, or with the tanto PINCHED beside the katana in one fist (DualWield.h: that hand's
+// trigger holds the pinch) the other hand's. `tantoHand` -1: the tanto is not in a hand.
+inline int TriggerHand(int tantoHand, bool pinched) {
+    if (tantoHand < 0 || tantoHand > 1) return -1;
+    return pinched ? 1 - tantoHand : tantoHand;
+}
+
+// Whether this stab asks for the game's assassination: `held` that trigger is down.
+inline bool WantsAssassination(Trigger mode, bool held) {
+    return mode == Trigger::Always || (mode == Trigger::Held && held);
+}
+
+enum class Part : uint8_t { None, Neck, Head, Back };
+inline const char* PartName(Part p) {
+    switch (p) {
+        case Part::None: return "the body";
+        case Part::Neck: return "the NECK";
+        case Part::Head: return "the HEAD";
+        case Part::Back: return "the BACK";
+    }
+    return "?";
+}
+
+// Where the stab met him, for PartOf.
+struct Place {
+    bool stab = false;      // a thrust or a short hard cut (Stab)
+    float neck = NAN;       // cm from the meeting point to his neck (joint or by height)
+    float backAngle = NAN;  // BackAngle
+    float height = NAN;     // cm over his feet where it met him
+    float at[3] = {NAN, NAN, NAN};    // the meeting point (world)
+    float neckAt[3] = {NAN, NAN, NAN};  // his neck joint (world)
+    bool neckJoint = false;  // the neck is his own joint (not by height)
+};
+
+// The neck and the head from within `cone` (180: any side; an unknown side counts only then).
+inline bool FromCone(float angle, float cone) {
+    return cone >= 180.0f || InBackCone(angle, cone);
+}
+
+// Which lethal part the stab met: the neck first, then the head, then the back (Kage-Kubi's
+// smoke judging for the neck and the back, KageKubi.h JudgeSmoke; PunchHead.h's for the head).
+inline Part PartOf(const Config& c, const Place& p) {
+    if (!c.on || !p.stab) return Part::None;
+    kagekubi::Settings s;
+    s.on = true;
+    s.smokeKill = kagekubi::SmokeKill::Both;
+    s.smokeKatana = false;
+    s.smokeNeck = c.reach;
+    s.smokeCone = kBackCone;
+    kagekubi::SmokeHit h;
+    h.inSmoke = true;  // not the smoke's: the same rule everywhere
+    h.blade = kagekubi::Blade::Tanto;
+    h.stab = true;
+    h.neck = p.neck;
+    h.backAngle = p.backAngle;
+    h.height = p.height;
+    kagekubi::SmokePart part = kagekubi::SmokePart::None;
+    kagekubi::JudgeSmoke(s, h, &part);
+    const bool neckOk = c.lethal != Lethal::Head;
+    const bool headOk = c.lethal != Lethal::Neck;
+    const bool cone = FromCone(p.backAngle, c.cone);
+    if (neckOk && cone && NearNeck(p.neck, c.reach)) return Part::Neck;
+    if (headOk && cone) {
+        punchhead::Settings head;
+        const punchhead::Where w = punchhead::Decide(head, p.height, p.at, p.neckAt, p.neckJoint);
+        if (w.part == damage::Part::Head) return Part::Head;
+    }
+    // The back: from behind, at torso height (a neck the switch left out is not the back).
+    if (part == kagekubi::SmokePart::Back) return Part::Back;
+    return Part::None;
+}
+
+enum class Act : uint8_t {
+    None,     // the tanto's own hit (a body slice, or a back stab without the trigger)
+    AskGame,  // the game's assassination (refused: the mod's killing hit)
+    Kill,     // lethal, no animation: the mod's killing hit
+    Heavy,    // lethal on an elite or a boss, no animation: lethal_damage of his most health
+    Plain,    // that, but a heavy one on him just now (kHeavyQuietMs): the tanto's own hit
+};
+
+inline const char* ActText(Act a) {
+    switch (a) {
+        case Act::None: return "the tanto's own hit";
+        case Act::AskGame: return "the game's ASSASSINATION asked (the trigger)";
+        case Act::Kill: return "LETHAL: the mod's killing hit, no animation";
+        case Act::Heavy: return "LETHAL on an elite or a boss: heavy damage, no animation";
+        case Act::Plain: return "the tanto's own hit (a heavy lethal stab on him just now)";
+    }
+    return "?";
+}
+
+// The decision: `wants` WantsAssassination, `quiet` a heavy one on him is allowed now.
+inline Act Choose(const Config& c, Part part, bool wants, Rank rank, bool quiet) {
+    if (!c.on || part == Part::None) return Act::None;
+    if (wants) return Act::AskGame;
+    if (part == Part::Back) return Act::None;  // a back stab without the trigger: a body stab
+    if (rank == Rank::Normal) return Act::Kill;
+    return quiet ? Act::Heavy : Act::Plain;
+}
+
+// --- The weapons through the game's assassination ---------------------------------------------
+// Which hand holds each blade (-1 none), its grip (DualWield.h Grip's number), and the pinch.
+struct Hold {
+    int katanaHand = -1;
+    int katanaGrip = 0;
+    int tantoHand = -1;
+    int tantoGrip = 0;
+    bool pinch = false;
+};
+
+inline bool SameHold(const Hold& a, const Hold& b) {
+    return a.katanaHand == b.katanaHand && a.katanaGrip == b.katanaGrip &&
+           a.tantoHand == b.tantoHand && a.tantoGrip == b.tantoGrip && a.pinch == b.pinch;
+}
+
+inline bool DualWielding(const Hold& h) { return h.katanaHand >= 0 && h.tantoHand >= 0; }
+
+// What to put back after the move: each blade still in a hand goes back to the hand and grip it
+// had before; the pinch as it was if both are in that one fist. Never two blades in one hand
+// without the pinch (then nothing is changed).
+inline Hold Restored(const Hold& before, const Hold& now) {
+    Hold r = now;
+    if (now.katanaHand >= 0 && before.katanaHand >= 0) {
+        r.katanaHand = before.katanaHand;
+        r.katanaGrip = before.katanaGrip;
+    }
+    if (now.tantoHand >= 0 && before.tantoHand >= 0) {
+        r.tantoHand = before.tantoHand;
+        r.tantoGrip = before.tantoGrip;
+    }
+    r.pinch = before.pinch && r.katanaHand >= 0 && r.katanaHand == r.tantoHand;
+    if (!r.pinch && r.katanaHand >= 0 && r.katanaHand == r.tantoHand) {
+        return now;
+    }
+    return r;
+}
+
+// For the log: "katana right/forward, tanto left/reverse, no pinch".
+inline void HoldText(const Hold& h, char* out, size_t size) {
+    const auto hand = [](int x) { return x == 0 ? "left" : x == 1 ? "right" : "none"; };
+    const auto grip = [](int g) { return g == 1 ? "reverse" : "forward"; };
+    std::snprintf(out, size, "katana %s%s%s, tanto %s%s%s, %s", hand(h.katanaHand),
+                  h.katanaHand >= 0 ? "/" : "", h.katanaHand >= 0 ? grip(h.katanaGrip) : "",
+                  hand(h.tantoHand), h.tantoHand >= 0 ? "/" : "",
+                  h.tantoHand >= 0 ? grip(h.tantoGrip) : "", h.pinch ? "PINCHED" : "no pinch");
+}
+
+// The blades stay in the hands through the game's assassination (the tanto impale's way): while
+// it runs, and for kKeepAfterMs after while the game still has Jin's body.
+inline constexpr uint64_t kKeepAfterMs = 1500;
+inline bool KeepThroughMove(bool running, bool gameHasBody, uint64_t sinceEndMs) {
+    return running || (gameHasBody && sinceEndMs <= kKeepAfterMs);
+}
 
 }  // namespace tsv::backstab
