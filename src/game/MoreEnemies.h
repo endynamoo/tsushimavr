@@ -99,8 +99,8 @@ struct Settings {
     int cap = kDefaultGroupCap;
     float fps = kDefaultGroupFps;
     // `person 0`: the mod's members only, their people never asked of the game (as before
-    // 2026-12-10; docs/SPAWN-NEVER-APPEARS.md). Off unless `person 1` (2026-12-10: off by default after the crashes).
-    bool person = false;  // OFF by default (2026-12-10: 3 crashes at +0xA4B5F8/+0xA49D23 with it on); `person 1` turns it on
+    // 2026-12-10; docs/SPAWN-NEVER-APPEARS.md). On otherwise.
+    bool person = true;
 };
 
 // 1 is the game's own; less than 1 is 1, more than the most is the most.
