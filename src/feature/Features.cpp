@@ -13,6 +13,7 @@
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
 #include "game/DismemberGame.h"
+#include "game/DodgeWindowGame.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/EnemyReactionGame.h"
@@ -193,6 +194,8 @@ void Build(Registry& r) {
     r.Add(&gash::TableRow(), {.stage = kSwordTimer, .reads = {AfterCombatPace}});
     r.Add(&headwear::TableRow(), {.stage = kSwordTimer, .reads = {AfterCombatPace}});
     r.Add(&enemydodge::TableRow(), {.stage = kSwordTimer, .reads = {AfterArrowAssist}});
+    // The game's perfect-dodge window, widened (dodge_counter.txt `dodge_window`, read by realhit).
+    r.Add(&dodgewindow::TableRow(), {.stage = kSwordTimer});
     // enemydefend watches enemydodge's nodes (and lets go of them in its removal).
     r.Add(&enemydefend::TableRow(), {.after = {"enemydodge"}, .stage = kSwordTimer, .reads = {AfterArrowAssist}});
     r.Add(&enemyreaction::TableRow(), {.stage = kSwordTimer, .reads = {AfterArrowAssist}});

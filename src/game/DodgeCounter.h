@@ -41,15 +41,19 @@ struct Config {
     float cone = 70.0f;    // degrees either side of the view
     uint64_t slashKey = 0;  // 0: the dive's own (mushin.txt `dive key`)
     uint64_t thrustKey = 0;
+    // The game's perfect-dodge window times this (DodgeWindow.h, docs/DODGE-WINDOW.md): 1 the
+    // game's own. Not tied to "off": that is the dash strike's.
+    float window = 1.15f;
     bool operator==(const Config& o) const {
         return on == o.on && speed == o.speed && reach == o.reach && cone == o.cone &&
-               slashKey == o.slashKey && thrustKey == o.thrustKey;
+               slashKey == o.slashKey && thrustKey == o.thrustKey && window == o.window;
     }
 };
 
 // dodge_counter.txt: words on any line, each optional: "off"; "on"; "speed <cm/s>" (100 to
 // 5000); "reach <cm>" (100 to 1000); "cone <deg>" (10 to 180); "slash_key <hex>" and
-// "thrust_key <hex>". No file: the defaults (on).
+// "thrust_key <hex>"; "dodge_window <x>" (0.5 to 3, the game's perfect-dodge window times x;
+// 1 the game's own). No file: the defaults (on, dodge_window 1.15).
 inline Config Parse(const std::string& text) {
     Config c;
     std::string words[32];
@@ -91,6 +95,7 @@ inline Config Parse(const std::string& text) {
         else if (w == "cone") number(i + 1, 10.0f, 180.0f, &c.cone);
         else if (w == "slash_key") key(i + 1, &c.slashKey);
         else if (w == "thrust_key") key(i + 1, &c.thrustKey);
+        else if (w == "dodge_window") number(i + 1, 0.5f, 3.0f, &c.window);
     }
     return c;
 }
@@ -165,14 +170,20 @@ inline int Pick(const Foe* foes, int n, bool headingKnown, float heading, float 
 }
 
 inline int Describe(const Config& c, char* out, size_t size) {
-    if (!c.on) return std::snprintf(out, size, "OFF: a swing in a dodge's window must meet him");
+    if (!c.on) {
+        return std::snprintf(out, size,
+                             "OFF: a swing in a dodge's window must meet him; the game's "
+                             "perfect-dodge window x%.2f",
+                             c.window);
+    }
     return std::snprintf(out, size,
                          "ON: in a perfect dodge's counter window a swing of %.0f cm/s or more asks "
                          "the dash strike at once, at the nearest enemy within %.1f m and %.0f deg "
-                         "of the view; a cut asks %016llX, a thrust %016llX (0: the dive's own)",
+                         "of the view; a cut asks %016llX, a thrust %016llX (0: the dive's own); "
+                         "the game's perfect-dodge window x%.2f",
                          c.speed, c.reach / 100.0f, c.cone,
                          static_cast<unsigned long long>(c.slashKey),
-                         static_cast<unsigned long long>(c.thrustKey));
+                         static_cast<unsigned long long>(c.thrustKey), c.window);
 }
 
 }  // namespace tsv::dodgecounter

@@ -2285,6 +2285,14 @@ firing (`+0xA7DF39`). The game's melee hit adds its ability row's `+0x68` tag (`
 which `+0x8594A0` expands from the hit table (`[+0x34D81C0]+0x930`, also setting the amounts
 `+0xB0`/`+0xB8`); real hits had only the blade's tags. `enemy_defend.txt` adds it.
 
+## Jin's perfect dodge: the window (2026-12-10, static)
+
+Details in docs/DODGE-WINDOW.md. `+0xB20F30` grades Jin's dodge for each attacker (4 dodged, 5
+perfect, then the attacker's PerfectMiss and the slow motion); perfect when the dodge's time is at
+or after win[3] of `+0xB119E0`: the impact minus 0.183 / 0.083 / 0.050 / 0.050 s by difficulty
+(tables `+0x126B6D0` / `+0x126B730`, float 3 of each row of 6) minus Jin's stat 0x8D
+PerfectDodgeWindowMod. dodge_counter.txt `dodge_window` scales that length (hook `+0xB11C94`).
+
 ## Enemy sidesteps: the AI movement controller's dodge (2026-12-06, static)
 
 For enemy_dodge.txt (`src/game/EnemyDodge.cpp`, `src/game/EnemySidestep.h`). The facts came from
