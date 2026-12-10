@@ -23,7 +23,6 @@ namespace {
 // The game's "defeat this member" (+0x9455A0; MoreEnemies.cpp checks its bytes with the
 // horde's): nothing if its state (+0xA4) is 3; with a person, the person's own defeat; with
 // none, the roster's member state setter (state 3). The member stays in the roster's list.
-constexpr uintptr_t kDefeatMemberAt = 0x9455A0;
 
 // The member's person (docs/SPAWN-NEVER-APPEARS.md): the roster's "make member i's person"
 // (+0xB4BA50: +0xB941B0(manager, list[i], 1, 1), then [person+0x1670]+0x29C = -1), the person
@@ -79,7 +78,6 @@ using MemberPersonFn = uintptr_t (*)(uintptr_t roster, int32_t index);
 using SetMatrixFn = void (*)(uintptr_t entity, const float* matrix);
 using SetVectorFn = void (*)(uintptr_t entity, const float* vector);
 
-using DefeatMemberFn = void (*)(uintptr_t member);
 using MaySpawnFn = bool (*)(uintptr_t manager, uint64_t kind);
 using MakeMemberFn = uintptr_t* (*)(uintptr_t manager, uintptr_t* member, uintptr_t roster,
                                     uintptr_t entry, int32_t index);
@@ -191,15 +189,6 @@ uintptr_t CallMake(uintptr_t manager, uintptr_t roster, uintptr_t entry, int32_t
         return member;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
-    }
-}
-
-bool CallDefeat(uintptr_t member) {
-    __try {
-        reinterpret_cast<DefeatMemberFn>(Base() + kDefeatMemberAt)(member);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
     }
 }
 
@@ -609,25 +598,20 @@ void LogWhyUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
         manager && kind ? (CallMaySpawn(manager, kind) ? "yes" : "NO") : "unknown");
 }
 
-// A member of ours that never appeared: defeated by the game's own code (kDefeatMemberAt) and
-// left in its roster's list, never taken out (IntroHorde.h kAppearMs: bout 241's crash, the
-// game's AI keeps weak pointers to a fight's members and reads them unchecked once freed).
-// Returns what was done.
-const char* RetireUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
-    if (!IsRoster(roster)) return "its roster went";
+// The one way the mod lets a member of its own go (every caller: the never-appeared, a clone sent
+// away, the spirit dog, the yard): forgotten and left in its roster as it is. NEVER the game's
+// defeat (+0x9455A0, or the state setter +0xB4AB10 with state 3): the defeat of a roster's last
+// undefeated member ends and deletes the roster while an encounter that our people keep going
+// still lists it (crashes 1 to 7, docs/SPAWN-NEVER-APPEARS.md). `who` (or null) asks for the
+// fields line; the "left" line is gated by the caller. Returns what was done.
+const char* LeaveMember(const char* who, uintptr_t roster, uintptr_t member) {
+    if (!IsRoster(roster)) return "its roster went (left to the game)";
     const bool listed = InRosterList(roster, member);
-    if (listed && who) LogWhyUnspawned(who, roster, member);  // who null: the line gate is shut
-    const uintptr_t person = listed ? Get<uintptr_t>(member + horde::kMemberPerson, 0) : 0;
-    const int32_t state = Get<int32_t>(member + horde::kMemberState, -99);
-    if (horde::WhatOfUnspawned(listed, person != 0, state) == horde::Unspawned::Leave) {
-        return !listed  ? "NOT found in its roster (left to the game)"
-               : person ? "its person came after all (left to the game)"
-                        : "already defeated (left in its roster)";
-    }
-    if (!CallDefeat(member)) return "the game's defeat FAILED (left in its roster as it was)";
-    return Get<int32_t>(member + horde::kMemberState, -99) == horde::kMemberDefeated
-               ? "defeated in its roster by the game's code (left in its list)"
-               : "the game's defeat left its state as it was (left in its roster)";
+    if (listed && who) LogWhyUnspawned(who, roster, member);
+    Log("spawn: member %p left in roster %p (never defeated through the game)",
+        reinterpret_cast<void*>(member), reinterpret_cast<void*>(roster));
+    return listed ? "left in its roster as it is (never defeated through the game)"
+                  : "NOT found in its roster (left to the game)";
 }
 
 bool PersonAlive(uintptr_t who) {
@@ -702,11 +686,10 @@ void StepMembers(uint64_t now, bool calm) {
             g_busy.Add(m.roster, now);
             g_inbox[static_cast<int>(m.caller)].Push(NoteOf(e, m, now));
             if (g_endLines.Allow(now)) {
-                Log("spawn: a %s member %p (roster %p) did not appear in %.0f s (%s): left in its roster "
-                    "as it is (never the game's defeat)",
+                Log("spawn: a %s member %p (roster %p) did not appear in %.0f s (%s): %s",
                     CallerName(m.caller), reinterpret_cast<void*>(m.member),
                     reinterpret_cast<void*>(m.roster), static_cast<double>(kAppearMs) / 1000.0,
-                    NeverReason(m));
+                    NeverReason(m), LeaveMember(nullptr, m.roster, m.member));
             }
             m = Member{};
             return;
@@ -732,6 +715,7 @@ void StepMembers(uint64_t now, bool calm) {
             if (!LeaveUnretired(m.madeMs, now)) return;
             ++g_tally.never[static_cast<int>(m.caller)];
             if (g_endLines.Allow(now)) {
+                LeaveMember(nullptr, m.roster, m.member);
                 Log("spawn: a %s member %p (roster %p) never appeared; its encounter has a roster not "
                     "loaded, so it is left to the game as it is (not defeated)",
                     CallerName(m.caller), reinterpret_cast<void*>(m.member),
@@ -786,7 +770,7 @@ void StepMembers(uint64_t now, bool calm) {
         } else if (e == Event::NeverAppeared) {
             ++g_tally.never[c];
             const bool line = g_endLines.Allow(now);
-            const char* done = RetireUnspawned(line ? CallerName(m.caller) : nullptr, m.roster, m.member);
+            const char* done = line ? LeaveMember(CallerName(m.caller), m.roster, m.member) : "left";
             if (line) {
                 Log("spawn: a %s member %p (%s, roster %p) did not appear in %.0f s (%s): %s",
                     CallerName(m.caller), reinterpret_cast<void*>(m.member), FactionName(m.faction),
@@ -1139,17 +1123,9 @@ const char* Release(uintptr_t member, const char* who) {
         done = "its roster went (left to the game)";
     } else {
         const uintptr_t person = Get<uintptr_t>(member + horde::kMemberPerson, 0);
-        if (!person) {
-            // Never the game's defeat for a member with no person (crash 7): forgotten.
-            (void)who;
-            done = "it never appeared: left in its roster as it is (not defeated)";
-        } else if (IsPerson(person) && PersonAlive(person)) {
-            done = CallDefeat(member) ? "defeated by the game's own code (its person falls; left in "
-                                        "its roster, nothing freed)"
-                                      : "the game's defeat FAILED (left as it was)";
-        } else {
-            done = "already down (left to the game)";
-        }
+        // Never the game's defeat, with a person or not (the owner, 2026-12-10): left as it is.
+        (void)person;
+        done = LeaveMember(nullptr, roster, member);
     }
     g_registry.Remove(member);
     return done;
