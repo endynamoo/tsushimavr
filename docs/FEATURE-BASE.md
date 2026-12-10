@@ -2,7 +2,8 @@
 
 **Status:** P0 and P1 built, 2026-12-10, branch `feat/feature-base`; P2 built the same day on
 `feat/feature-base-p2`; P4 and then P3 the same day on `feat/feature-base-p34`; P5 the same day on
-`feat/feature-base-p5`. All selftested, not yet tested in the headset. P6 to P8 are not started.
+`feat/feature-base-p5`; P6 the same day on `feat/feature-base-p6`. All selftested, not yet tested
+in the headset. P7 and P8 are not started.
 What changed from the design while building is under "As built" below.
 
 **Goal:** new code inherits a base, or is registered into it. It is never wired into the hub by hand.
@@ -145,7 +146,8 @@ classDiagram
   - The four `HoldsWorldRequests()` checks go away. Occupation's own path gets gated too.
   - This closes the class of bug that pushed the story forward during the prologue and rolled Jin back to his
     teens.
-- **`FadeArbiter` and `PadPressArbiter` come later.** They follow the same pattern for fades and one-shot presses.
+- **`FadeArbiter` and `PadPressArbiter` (P6).** They follow the same pattern for fades and one-shot
+  presses. The pad's is an observer for now: see "As built (P6)".
 
 ### What stays the same
 
@@ -395,6 +397,97 @@ classDiagram
   - `feature_registry_selftest` checks `Registry::Body`: only that point's installed rows run, in
     table order, and a later-stage row waits for its install.
 
+## As built (P6)
+
+- **The XR thread's feature calls moved into rows.** In `HeadTracking.cpp`'s `ThreadMain`,
+  `seamless::XrTick`, the fade's `FullBlack()` check and `debugpanellayer::Update` are now the
+  `OnXr` of three new rows: `seamlessxr` (`seamless::XrRow`, SeamlessBootGame.cpp), `fade`
+  (`fade::TableRow`, xr/Fade.cpp) and `debugpanel` (`xr::debugpanellayer::TableRow`,
+  DebugPanelLayer.cpp). They have no other hook.
+- **Two points, `XrPoint`** (`Feature.h`), as P5's body points: the hub's own frame code sits
+  between. `Order::xr` names a row's point; `Registry::Xr(ctx, point)` runs that point's rows.
+
+  | Point | Where in the frame | Rows |
+  |---|---|---|
+  | `AfterViews` | the eyes' views chosen (native stereo, pairs), before the black cover and the render | seamlessxr, fade |
+  | `AfterEndFrame` | after `xrEndFrame` and `StarveTick` (the next `xrWaitFrame` absorbs it) | debugpanel |
+
+- **The `XrCtx` carries exactly what the hub passed:** `projection` (`showVr && !diagnosticView`),
+  `bDown` (`g_actionsReady && BoolState(g_bAction, ...)`), `canFade` (`vignette::Ready()`), read
+  in the same place and order, and, after the end frame, the debug panel's six `Frame` fields.
+  The rows' answers come back through `XrCtx::out` (`XrFrameOut`): the seamless boot's `cover`
+  and `hud` (seamless::Frame's defaults when no row writes them), and `fadeBlack`. The fade row
+  asks `FullBlack()` only when the boot's black is not on, as `!boot.cover && FullBlack()` did
+  (it has no side effect either way).
+- **What stays in the hub:** the layers (`debugpanellayer::Layer`, `mainmenuxr::InGameLayers`,
+  `mainmenuxr::Layers`) and `ingamemenu::GameMenuScreen()`. They are queries that build the
+  frame's OpenXR layers or decide `showVr`; they return XR structs the hub composes, so they are
+  the hub's frame code, not steps. The input path's `vrmainmenu`/`ingamemenu::XrUpdate` (inside
+  `PollActions`, they rewrite the pad) and the session's `Init`/`Destroy` calls also stay: P8.
+- **A new install stage, `XrThread`, installed by `xr::Start`** before the XR thread starts.
+  These calls ran in every XR frame before, whether the camera hooks went in or not (an
+  unsupported game build starts the XR thread without `camera::Start`). `camera::Start` runs
+  first, on the same thread, so the table's install list is never touched by two threads. The
+  table removes them at the camera's `Stop()`, after `xr::Stop()` joined the XR thread; they
+  have no `Remove`.
+- **Thread rule:** `OnXr` runs on the XR thread only, at its two points. A row with `OnXr` must
+  not touch the XR session from another hook.
+- **Proof.** The golden test now also reads `HeadTracking.cpp`. It pins the frame's sequence
+  (`vignette::Ready`, the two `Xr` calls among `MakeBlackCover`, `RenderTestPattern`, the three
+  layer calls, `xrEndFrame` and `StarveTick`), each `XrCtx` write (once, before its point, and
+  the panel's after `xrEndFrame` and `StarveTick`), the rows' field copies, the install before
+  the thread, and that the table's `Xr` is called nowhere else. `TestEffective` expands the two
+  points into the rows' `OnXr` calls and checks the pre-P6 sequence with every argument. The same
+  binary, run on the pre-P6 tree, passes that `effective:` check; it fails only the new pins.
+
+### FadeArbiter (`src/feature/FadeArbiter.h`, applied by `xr/Fade.h OwnedFader`)
+
+- **Who fades today:** only the story stamp's spirit start (`StoryStampGame.cpp`: one
+  `ToBlack` at the fade out, one `FromBlack` at the fade in). `HeadTracking.cpp` only reads the
+  fade (`Now`, `FullBlack`, `Wanted`); the seamless boot's black is its own (`seamless::`), not
+  through `fade::`. So nothing in today's code is refused.
+- **Owners and priorities:** `SpiritStart` (100), `Mod` (10, `fade::ToBlack`'s default).
+  `ToBlack(who)` is granted when the fade is free, lapsed, `who`'s own (a renewal) or held by a
+  lower priority; refused otherwise. `FromBlack(who)` is granted when `who` holds it (and frees
+  it) or it is free; refused while another owner holds it, so a FromBlack can never lift
+  another owner's black, even by naming its reason.
+- **A higher owner takes over without a gap:** its reason is added first, then the pushed-out
+  owner's reason is dropped, so the level never moves. The pushed-out owner's later `FromBlack`
+  is refused.
+- **The hold lapses** 120 s after the last `ToBlack`, the fader's own safety cap
+  (`kMostHoldMs`; a `static_assert` keeps them equal).
+- **Logs:** a refusal is logged once per (owner, ask) and holder (`fade: ToBlack from ... REFUSED:
+  ... holds the fade`); a take-over is logged each time.
+- **The spirit start is unchanged:** `fade_arbiter_selftest` runs its sequence (fade out, the
+  stamp, dismount and place under the black with no fade asks, fade in) through the arbitrated
+  fader and the plain one, and the level is the same every 50 ms. Both of its asks are granted:
+  the fade is free at the fade out (nothing else asks), and its own at the fade in. If the
+  sequence outlives 120 s, the fader's cap has already let the black go (as before), and the
+  late `FromBlack` finds the fade free and is granted.
+
+### PadPressArbiter (`src/feature/PadPressArbiter.h`): an observer
+
+- **Every one-shot press now names its part** (`input::PressWho`, a defaulted last argument):
+  `PressA/B/Start/Back`, `PressAttack`, `LetGoOfLbThenPressAttack`, `HoldLeftShoulder`,
+  `ReleaseThenHoldLeftShoulder`, `HoldY`, `PressRightTrigger`, `PressDpadUp/Down/Right`. The
+  callers: BlockHit, the thatch hop, the blade wipe and the crouch keeper (CameraProbe.cpp and
+  ViGEmGamepad.cpp's `ToggleCrouch`), CutsceneSkip, InGameMenu, GameMenu (progression),
+  PromptStop, MainMenu, Mushin, RealHit, StoryStamp and the map scroll (HeadTracking.cpp).
+- **No conflict was found that is certain in today's code.** The pairs that could meet (prompt
+  stop's auto A and progression's or the title menu's A; another part's X under BlockHit's LB)
+  are kept apart by when they run (play, a game menu, the title), not by anything shared. So,
+  as agreed, it is an **observer**: it never blocks a press and press behaviour is unchanged.
+- **How it decides an overlap:** buttons are grouped by what they mean together (`Menu`: A, B,
+  START, BACK, D-pad up and down; `Guard`: LB and X, since X does nothing under LB; Y, RT and
+  D-pad right alone). Each group is one `Arbiter` lease, held by the latest presser until its
+  press ends plus 150 ms. A press while another part holds the group is an overlap: logged as
+  `pad press: OVERLAP: <who> pressed <button> (<ms>) while <other>'s <button>, pressed <n> ms
+  ago, was still on`, with what an enforcing arbiter would do by the owners' priorities
+  (`wouldRefuse`), at most one line per pair of parts each 5 s (the rest counted). A part's own
+  presses never overlap.
+- **Next:** if the headset logs show real overlaps, turn the observer's `wouldRefuse` into a
+  refusal for that pair only.
+
 ## Migration phases
 
 **Rules for every phase:**
@@ -412,7 +505,7 @@ classDiagram
 | P3 | `Install`/`Remove` (about 45) moves into the Registry, and `Stop()`'s hand list goes away (built, after P4) | Nothing can be left un-removed |
 | P4 | The `OnSteadyBlend` features (fightblur, worldlook, sunshine, mushin, legendsworld, chihomura, grasstouch) (built, before P3) | A small, self-contained block |
 | P5 | The combat steps in `OnSetPose` (realhit, dismember, gash, ragdoll, weapons, horde…) (built) | Ordering matters, so the `after` fields go in here |
-| P6 | The XR-thread hub in HeadTracking (seamless, menus, fade, debug panel), plus `FadeArbiter` and `PadPressArbiter` | A second thread and a second hub |
+| P6 | The XR-thread hub in HeadTracking (seamless, fade, debug panel), plus `FadeArbiter` and `PadPressArbiter` (built; the pad's as an observer) | A second thread and a second hub |
 | P7 | Switches the hub parses for features (tanto, dualwield, sneak, finder, eyeanchor…) move into each feature's `ReadSwitch` | The control thread shrinks by its largest share |
 | P8 | Glue that exists only as a header inside the hub (reins, bow grips, lean body…) gets its own `FooGame.cpp` + Feature | The hub ends as a thin driver |
 

@@ -371,6 +371,7 @@ classDiagram
         +ReadSwitch(SwitchView)
         +OnImage(ImageCtx)
         +OnBlend(BlendCtx)
+        +OnBody(BodyCtx)
         +OnXr(XrCtx)
         +Health() FeatureHealth
     }
@@ -383,7 +384,18 @@ classDiagram
         +ReadSwitches(dir)
         +Image(ImageCtx)
         +Blend(BlendCtx)
+        +Body(BodyCtx, BodyPoint)
+        +Xr(XrCtx, XrPoint)
         +OrderNames() list
+    }
+    class XrCtx {
+        <<feature snapshot>>
+        +bool projection
+        +bool bDown
+        +bool canFade
+        +XrFrameOut* out
+        +bool rendered
+        +uint64 displayPeriodNs
     }
     class ImageCtx {
         <<feature snapshot>>
@@ -408,6 +420,22 @@ classDiagram
         +RequestRun(writer, nowMs, wait) Decision
         +TakeQueued(nowMs, epoch) list
     }
+    class FadeArbiter {
+        <<fadearb FadeArbiter>>
+        +ToBlack(owner, nowMs) Decision
+        +FromBlack(owner, nowMs) Decision
+        +Holder(nowMs) Owner
+    }
+    class OwnedFader {
+        <<fade OwnedFader>>
+        +ToBlack(owner, reason, seconds, now) Decision
+        +FromBlack(owner, reason, seconds, now) Decision
+    }
+    class PadPressObserver {
+        <<padpress Observer>>
+        +Note(who, button, nowMs, holdMs) Overlap
+        +Holder(group, nowMs) Who
+    }
 
     ObjectTable "1" *-- "many" ObjectDef
     WeaponObjectsFns ..> ObjectTable : reads
@@ -427,7 +455,11 @@ classDiagram
     ShippedDefault ..> LauncherSetting : known lists kept apart
     FeatureRegistry o-- Feature : runs in table order
     FeatureRegistry ..> ImageCtx : hands each row
+    FeatureRegistry ..> XrCtx : hands the XR rows
     TaskGraphGate *-- Arbiter : the story stamp's hold
+    FadeArbiter *-- Arbiter : one owner of the black
+    OwnedFader *-- FadeArbiter : asks first
+    PadPressObserver *-- Arbiter : one lease per button group
 ```
 
 Notes on the diagram:
@@ -450,6 +482,18 @@ Notes on the diagram:
   place and others). Each row is a `TableRowFeature` in the feature's own `FooGame.cpp` that
   calls its free functions; the hub makes one `ReadSwitches` call on the control thread and one
   `Image` call per image.
+- Since P6 the XR thread's frame (`HeadTracking.cpp`, the second hub) calls the table at two
+  points (`Xr(ctx, AfterViews)`, `Xr(ctx, AfterEndFrame)`): the seamless boot's `XrTick`, the
+  fade's full-black check and the debug panel's `Update` are rows (`seamlessxr`, `fade`,
+  `debugpanel`), installed from `xr::Start`. `OnXr` runs on the XR thread only.
+- **The fade has one owner** (`tsv::feature::fadearb::FadeArbiter`, applied by
+  `tsv::fade::OwnedFader` in `xr/Fade.h`): `fade::ToBlack`/`FromBlack` name their owner; a
+  lower priority cannot darken or lift another owner's black (refused, logged once), and a
+  higher one takes it over without it lifting. Today only the spirit start fades.
+- **The mod's pad presses are observed** (`tsv::feature::padpress::Observer`, in
+  `ViGEmGamepad.cpp`): each one-shot press (`PressA`, `HoldLeftShoulder`, `PressAttack`...) names
+  its part; two parts pressing in the same button group and window are logged (`pad press:
+  OVERLAP`). It blocks nothing.
 
 ## 3. Sequences
 
