@@ -637,6 +637,18 @@ int OniPeople(uintptr_t* who, float (*at)[3], int most) {
     return n;
 }
 
+int HostileAliveNear(const float at[3], float cm) {
+    if (!at) return 0;
+    std::lock_guard lock(g_lock);
+    int n = 0;
+    g_registry.ForEach([&](const Member& m) {
+        if (!Hostile(m.faction) || m.life != Life::Alive || !m.person || !m.atKnown) return;
+        const float dx = m.at[0] - at[0], dy = m.at[1] - at[1];
+        if (dx * dx + dy * dy <= cm * cm) ++n;
+    });
+    return n;
+}
+
 int OniWaitingMembers(uintptr_t* out, int most) {
     int n = 0;
     for (int i = 0; i < kMostOniWaiting && n < most; ++i) {

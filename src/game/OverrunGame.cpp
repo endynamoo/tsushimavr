@@ -29,6 +29,7 @@
 #include "game/TaskGraphGateGame.h"
 #include "game/SystemicDump.h"
 #include "game/SystemicDumpGame.h"
+#include "game/TerritoryGame.h"
 
 // The mod's own save (feat/mod-save): camps writes the game's save only into it, unless
 // overrun.txt says allow_original_save. Until that branch is merged this build has none.
@@ -269,6 +270,11 @@ void RunCamps(const std::vector<occupation::Location>& locations, uint64_t now) 
     std::vector<CampJob> jobs;
     int fresh = 0, retaken = 0;
     for (const Read& r : camps) {
+        // 0.2b: a camp the territory book holds freed stays free (liberation.txt).
+        if (territory::KeepsFreed(r.c.key)) {
+            Say("overrun:   camp left: " + PlaceName(r.c) + ": freed in the territory book (liberation.txt)");
+            continue;
+        }
         const CampPlan plan = PlanCamp(r.c, retake);
         ++count[static_cast<int>(plan.why)];
         if (plan.why != CampWhy::Fresh && plan.why != CampWhy::Retake) {
@@ -606,6 +612,7 @@ void TakePlaces(const std::vector<occupation::Location>& locations) {
         if (l.classId != 0x116 || !l.dataRead || !l.posRead || !g_now.GarrisonKind(l.kind)) continue;
         Garrison g;
         g.key = l.label != ~0ull ? l.label : static_cast<uint64_t>(l.ptr);
+        g.territory = territory::IdOf(l);
         g.kind = l.kind;
         g.dest = l.ptr;
         std::memcpy(g.at, l.pos, sizeof(g.at));
@@ -869,6 +876,8 @@ void LookAtTowns(uint64_t now) {
     // Not in the story's big battles (intro_horde.txt's): those are the horde's.
     const bool battle = enemies::HordeBigBattle();
     for (Garrison& g : g_places) {
+        // 0.2b: a village the territory book holds freed gets no new garrison (liberation.txt).
+        if (territory::KeepsFreed(g.territory)) continue;
         const GStep step = NextGarrison(g, FlatM(at, g.at), now, g_now);
         if (step == GStep::Rearm) {
             Say("overrun: towns: " + GName(g) + ": Jin was away long enough: garrisoned again when he comes back");
@@ -916,6 +925,8 @@ void OnLoad(uint64_t now) {
 bool RefuseStart(uint64_t kind) {
     if (!g_pedsLive.load(std::memory_order_relaxed)) return false;
     if (!RefuseKind(true, false, true, HasPedKind(kind))) return false;
+    // 0.2b: Jin in a freed village: its villagers come back (liberation.txt).
+    if (territory::JinInFreedTown()) return false;
     g_pedsRefused.fetch_add(1, std::memory_order_relaxed);
     return true;
 }

@@ -650,6 +650,9 @@ int DeathsSince(uint64_t* cursor, Death* out, int most);
 // The live Oni people the system knows (the mod's Oni members that appeared and live), with their
 // places (world cm), at most `most`. For the red (LegendsWorldGame.cpp).
 int OniPeople(uintptr_t* who, float (*at)[3], int most);
+// The mod's hostile members alive within `cm` (flat) of `at` (world cm), by their last seen
+// place: the territory book's garrison count (TerritoryGame.cpp) adds them to the game's own.
+int HostileAliveNear(const float at[3], float cm);
 
 // The people of the mod's Oni members waiting to appear, published for any thread (the flavor
 // hook asks whether the object it is given is one: LegendsEnemiesGame.cpp looks), at most

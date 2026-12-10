@@ -23,6 +23,7 @@
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
+#include "game/SpawnSystem.h"
 
 namespace tsv::territory {
 
@@ -264,6 +265,96 @@ void Populate(const std::vector<occupation::Location>& locations) {
         std::to_string(lone) + " camp(s)/fortress(es) in no region; the book: " + lib::Tally(all));
 }
 
+// Hostile fighters standing in a place: the game's own (enemies::HostileRostersNear) and the
+// mod's (spawnsys). Within `camp` m of it, widened to reach Jin while he fights near it, so
+// Mongols chasing him out of it still count.
+int HostilesAt(const Place& p, float distM) {
+    const float at[3] = {p.x, p.y, p.z};
+    const float cm = (g_now.campM + std::min(distM, g_now.clearM)) * 100.0f;
+    static enemies::HostileRoster found[kMostHosts];
+    const int n = enemies::HostileRostersNear(at, cm, found, kMostHosts);
+    int alive = 0;
+    for (int i = 0; i < n; ++i) alive += found[i].hostile;
+    return alive + spawnsys::HostileAliveNear(at, cm);
+}
+
+// A village just freed: its people (step 4).
+void VillageFreed(const Place& p) {
+    char b[200];
+    if (g_now.repopulate) {
+        std::snprintf(b, sizeof(b), "territory: %s: its villagers may come back (the game's own, let start while Jin is "
+                      "within %.0f m of it)", p.name.c_str(), g_now.townM);
+        Say(b);
+    }
+    if (g_now.villagers) {
+        std::snprintf(b, sizeof(b), "territory: %s: would spawn 4 villager(s) at (%.0f, %.0f, %.0f) (our own villager "
+                      "spawn is not built: logged only)", p.name.c_str(), p.x, p.y, p.z);
+        Say(b);
+    }
+}
+
+// Liberation.h's rules on every place of the book this tick, then the region's villages.
+void Loop(const std::vector<occupation::Location>& locations, uint64_t now) {
+    const uintptr_t jin = occupation::JinNow();
+    float jinAt[3] = {};
+    if (!jin || !occupation::PlaceOf(jin, jinAt)) return;
+    std::map<uint64_t, const occupation::Location*> byId;
+    for (const occupation::Location& l : locations) {
+        Kind kind;
+        if (l.classId != 0x116 || !l.dataRead || !lib::KindOf(l.kind, &kind)) continue;
+        const uint64_t id = IdOf(l);
+        if (id && !byId.count(id)) byId[id] = &l;
+    }
+    const std::vector<Place> book = Global().Snapshot();
+    const std::map<int, int> regionCamps = lib::RegionCamps(book);
+    bool inTown = false;
+    for (const Place& p : book) {
+        const auto it = byId.find(p.id);
+        if (it == byId.end()) continue;
+        const occupation::Location& l = *it->second;
+        lib::Obs o;
+        o.distM = lib::FlatMeters(jinAt[0], jinAt[1], p.x, p.y);
+        const occupation::Task& t = l.task[occupation::kOccupied];
+        o.mission = t.set && t.read ? t.state : -1;
+        o.occupied = l.occupiedRead ? l.occupied : -9;
+        if (o.distM <= g_now.leaveM && lib::MongolHeld(p.state)) o.alive = HostilesAt(p, o.distM);
+        const auto rc = regionCamps.find(p.region);
+        const bool regionRule = p.kind == Kind::Village && rc != regionCamps.end() && rc->second > 0;
+        const lib::Step step = lib::Decide(p.state, regionRule, o, g_watch[p.id], g_now, now);
+        State to = p.state;
+        switch (step.act) {
+            case lib::Act::Clear: to = State::Clearing; break;
+            case lib::Act::Free: to = State::Freed; break;
+            case lib::Act::Abandon: to = State::Occupied; break;
+            default: break;
+        }
+        if (to != p.state) {
+            if (Global().Move(p.id, to, step.why, now)) {
+                if (to == State::Freed && p.kind == Kind::Village) VillageFreed(p);
+            } else {
+                Say(std::string("territory: ") + p.name + ": the move " + StateName(p.state) + " -> " + StateName(to) +
+                    " was refused by the book");
+            }
+        }
+        if (p.kind == Kind::Village && (to == State::Freed) && o.distM <= g_now.townM) inTown = true;
+    }
+    // Step 3: a region's village, once none of its camps is the Mongols' any more.
+    std::map<uint64_t, int> counts;
+    for (uint64_t id : lib::VillagesToFree(Global().Snapshot(), &counts)) {
+        const std::string why = "its region's " + std::to_string(counts[id]) + " camp(s) and fortress(es) are free";
+        Place p;
+        if (Global().Move(id, State::Freed, why, now) && Global().Get(id, &p)) {
+            VillageFreed(p);
+            if (lib::FlatMeters(jinAt[0], jinAt[1], p.x, p.y) <= g_now.townM) inTown = true;
+        }
+    }
+    const bool was = g_inFreedTown.exchange(inTown && g_now.repopulate, std::memory_order_relaxed);
+    if (was != (inTown && g_now.repopulate)) {
+        Say(inTown && g_now.repopulate ? "territory: Jin is in a freed village: its villagers may start again"
+                                       : "territory: Jin left the freed village");
+    }
+}
+
 void Tick(uint64_t now) {
     std::vector<occupation::Location> locations;
     int bad = 0;
@@ -285,7 +376,7 @@ void Tick(uint64_t now) {
         g_populated = true;
         Populate(locations);
     }
-    (void)now;
+    Loop(locations, now);
 }
 
 }  // namespace
