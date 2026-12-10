@@ -83,7 +83,7 @@ inline constexpr float kConeCos = 0.70710678f;
 // slash with nobody to go to, or a link that misses: the chain ends and the fight goes on (a draw
 // still flashes). The game's own standoff chain (the Y taps) needs the game's standoff, which the
 // challenge never starts (it was removed with the scripted standoff), so it is the mod's dash.
-inline constexpr uint64_t kFollowDefaultMs = 1200;  // "window <s>"
+inline constexpr uint64_t kFollowDefaultMs = 2000;  // "window <s>" (was 1.2 s; owner 2026-12-09: more forgiving)
 inline constexpr uint64_t kFollowLeastMs = 200;
 inline constexpr uint64_t kFollowMostMs = 5000;
 inline constexpr float kDashDefault = 800.0f;  // cm: Mushin's reach ("dash <m>")
@@ -92,7 +92,7 @@ inline constexpr float kDashMost = 2000.0f;
 inline constexpr float kChainConeCos = 0.0f;  // 90 degrees either side of the gaze
 // A slash (SlashWatch below): the right wrist against Jin's body this fast (cm/s; "slash <cm/s>").
 // Lenient: Mushin's draw-cut needs 300 (Mushin.h kStrikeHand); a moderate swing is enough here.
-inline constexpr float kSlashDefault = 250.0f;
+inline constexpr float kSlashDefault = 200.0f;  // was 250 (owner 2026-12-09: slashes were missed)
 inline constexpr float kSlashLeast = 100.0f;
 inline constexpr float kSlashMost = 2000.0f;
 

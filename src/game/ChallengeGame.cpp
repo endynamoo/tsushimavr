@@ -382,7 +382,18 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
                     g_answered.store(false, std::memory_order_relaxed);
                     g_answerFor.store(out.target, std::memory_order_relaxed);
                 }
-                iai::SendChallengeStrike(strike);
+                // HOTFIX 2026-12-09 (bout 266, orchestrator): the owner's first draw cut an enemy
+                // 3.5 m away from where Jin stood; the first flash should fly him in like the
+                // chain does. Past kFirstDashCm (and within the dash's reach) the first flash is
+                // the chain's own dash and cut; closer, Iai's cut as before.
+                constexpr float kFirstDashCm = 200.0f;
+                if (first && apart > kFirstDashCm && apart <= s.dash) {
+                    realhit::AskChainDash(out.target, s.sure);
+                    Log("%s: the first flash: %.1f m away, so Jin dashes in (the chain's dash and cut)",
+                        kName, apart / 100.0f);
+                } else {
+                    iai::SendChallengeStrike(strike);
+                }
                 xr::CuePulse(1.0f, 70u);  // sharp, both hands: the flash
                 Log("%s: FLASH %d of %d by %s (the %s hand) on %llX %.1f m (%.0f deg off the "
                     "gaze%s), picked by %s (%d of %d listed usable): Iai's own cut%s, no speed or "

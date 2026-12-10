@@ -68,7 +68,7 @@ void TestSettings() {
     Check("settings: on with no file", d.on);
     Check("settings: the defaults", Near(d.radius, kRadiusDefault) && d.beatMs == kBeatDefaultMs &&
                                         Near(d.slow, 1.0f) && d.chain == 5 && d.chainOn &&
-                                        d.followMs == 1200 && Near(d.dash, 800.0f) &&
+                                        d.followMs == kFollowDefaultMs && Near(d.dash, 800.0f) &&
                                         Near(d.slash, kSlashDefault) &&
                                         d.timeMs == kTimeDefaultMs && Near(d.reach, 250.0f) && !d.stick);
     Check("settings: off", !Parse(true, "off").on);
@@ -485,7 +485,7 @@ void TestChainSlash() {
     Output out = run.Update(Answer(1150, true), s);
     Check("chain-slash: the flash lands: the window opens, no slow motion",
           out.event == Event::Landed && !out.link && Near(out.scale, 1.0f) && !run.Slowed(1150) &&
-              run.ChainOpen(1150) && run.ChainOpen(1150 + 1199) && !run.ChainOpen(1150 + 1200));
+              run.ChainOpen(1150) && run.ChainOpen(1150 + kFollowDefaultMs - 1) && !run.ChainOpen(1150 + kFollowDefaultMs));
     // WatchSlash: the draw's follow-through is not a slash; a new swing after it slowed is.
     Check("chain-slash: the follow-through asks nothing", !run.WatchSlash(1160, 800.0f, true, s));
     run.WatchSlash(1300, 120.0f, true, s);
@@ -510,15 +510,15 @@ void TestChainSlash() {
     Check("chain-slash: every one remembered as cut", run.struckCount() == 3);
     out = run.Update(Answer(2900, true), s);
     // Miss the window: the chain ends, the challenge (the fight) goes on.
-    out = run.Update(At(2900 + 1200), s);
+    out = run.Update(At(2900 + kFollowDefaultMs), s);
     Check("chain-slash: no slash in the window: it lapses", out.event == Event::Lapsed &&
-                                                               run.active() && !run.ChainOpen(4100));
-    out = run.Update(Slash(4200, 0x5000), s);
+                                                               run.active() && !run.ChainOpen(2900 + kFollowDefaultMs));
+    out = run.Update(Slash(2900 + kFollowDefaultMs + 100, 0x5000), s);
     Check("chain-slash: a slash after it lapsed is nothing", out.event == Event::None && !out.dash);
     // A draw still flashes, and a landed flash opens a new chain.
-    run.Update(Draw(5000, Source::Katana, 0x5000), s);
-    run.Update(Answer(5050, true), s);
-    Check("chain-slash: a new flash opens a new chain", run.ChainOpen(5100));
+    run.Update(Draw(5800, Source::Katana, 0x5000), s);
+    run.Update(Answer(5850, true), s);
+    Check("chain-slash: a new flash opens a new chain", run.ChainOpen(5900));
 }
 
 void TestChainSlashEnds() {
