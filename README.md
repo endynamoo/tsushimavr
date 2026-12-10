@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.27, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.28, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -355,7 +355,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ The sword drawn from the saddle, and leaping from it onto an enemy
 - ✅ Room scale in the saddle, with no sliding after you get off
 - 🟡 Free reins: grab either rein anywhere, with either hand; the rope runs through your fist and slides
-- 🟡 The horse call, healing and assassinations now ask the game directly, with no pretend button press
+- ✅ The horse call, healing and assassinations now ask the game directly, with no pretend button press
 - 🟡 Riding by the reins: push to go, pull to slow and stop, move them to turn, and whip them to speed up a step at a
   time
 
