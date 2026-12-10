@@ -556,6 +556,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // allow_original_save), towns garrisoned, friendly pools capped and villagers refused; the
         // mod ships it on (camps towns no_friendlies), each part its own word.
         L"overrun.txt",
+        // 0.2b liberation (Liberation.h, docs/LIBERATION.md): the territory book (one file per
+        // game slot beside the saves), clearing and freeing camps, a region's village freed with
+        // its camps and its villagers let back; the mod ships it on. Words: off, no_repopulate,
+        // villagers, clear/leave/camp/region/town <m>.
+        L"liberation.txt",
         // Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md): enemies drop kunai and
         // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
         // to tsushimavr_gear.json: on with no file, "off", "probe" (the game's augments, read only).

@@ -107,6 +107,11 @@ inline const std::vector<Default>& All() {
         // Everything overrun (Overrun.h, 2026-12-09, the owner: "make every single location enemy
         // territory; take all the friendly NPCs out"): each part a word; camps write only the mod's save.
         {L"overrun.txt", "camps towns no_friendlies\n"},
+        // 0.2b liberation (Liberation.h, docs/LIBERATION.md; the pre-beta, 2026-12-10): the
+        // territory book kept beside the saves, camps and fortresses freed by clearing them, a
+        // region's village freed with its camps, its villagers let back. It writes nothing to the
+        // game's task graph: on.
+        {L"liberation.txt", "on\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},

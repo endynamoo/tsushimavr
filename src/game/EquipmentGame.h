@@ -53,6 +53,15 @@ struct PutBack {
 bool TakePutBack(const char* kind, PutBack* out);
 void NoteRestored(const char* kind, bool ok, const char* why);
 
+// The game's slot reads and writes as NxSave's hooks saw them (whatever equipment.txt says),
+// for the territory book (TerritoryGame.cpp: one book file beside each slot). Any thread.
+struct SlotFeed {
+    bool hooked = false;      // both hooks are in
+    uint32_t reads = 0, writes = 0;  // successful slot reads and writes so far
+    std::string lastRead, lastWritten;  // their slot names (auto.sav, manual_0001.sav ...)
+};
+SlotFeed SlotFeedNow();
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();
 

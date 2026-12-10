@@ -1,0 +1,403 @@
+#pragma once
+
+// Liberation (Big Crunch 0.2b, "clear and free"; docs/LIBERATION.md): the pure rules. The game
+// side is TerritoryGame.cpp, which also owns the territory book (Territory.h Global()), fills it
+// from the game's map locations and keeps it in the mod's save folder.
+//
+// The loop:
+//   1. Every territory starts occupied (the book's default; overrun.txt `camps` and fortress.txt
+//      `reoccupy` put the game's own camps back, and now leave the ones the book holds freed).
+//   2. Occupied -> Clearing when Jin is near (`clear` m) and its fight begins: a kill among the
+//      Mongols standing in it, or the game's liberation mission turning Active.
+//      Clearing -> Freed when the game completes its liberation mission (the game's own
+//      liberation), or when every Mongol seen standing in it is down for 3 s. Clearing ->
+//      Occupied when Jin rides off (`leave` m) before it falls.
+//   3. A village (Town, MajorHub) whose region holds camps or fortresses is freed when none of
+//      them is occupied any more; a village with none is cleared like a camp.
+//   4. A freed village gets its people back (overrun.txt `peds` lets villagers start again while
+//      Jin is within `town` m of it); `villagers` only logs what a spawn of our own would add.
+//
+// No game or Windows code here (liberation_selftest).
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "game/Territory.h"
+
+namespace tsv::liberation {
+
+using territory::Kind;
+using territory::Place;
+using territory::State;
+
+// --- The game's location kinds (HERODESTK, data+0x90; Fortress.h KindName) ------------------
+
+inline constexpr int32_t kTown = 0, kMajorHub = 2, kFarmstead = 3, kRoadblock = 4, kWarcamp = 5,
+                         kCastle = 25;
+
+// The kinds the book holds, and what each is to the war. False: not a territory.
+inline bool KindOf(int32_t kind, Kind* out) {
+    Kind k;
+    switch (kind) {
+        case kFarmstead:
+        case kRoadblock:
+        case kWarcamp: k = Kind::Camp; break;
+        case kTown:
+        case kMajorHub: k = Kind::Village; break;
+        case kCastle: k = Kind::Fortress; break;
+        default: return false;
+    }
+    if (out) *out = k;
+    return true;
+}
+
+inline const char* KindText(Kind k) {
+    switch (k) {
+        case Kind::Camp: return "camp";
+        case Kind::Village: return "village";
+        case Kind::Fortress: return "fortress";
+        default: return "place";
+    }
+}
+
+// Held by Jin's side: the parts that would put the game's camps back, or garrison a town,
+// leave these alone. Raided is still Jin's until the raid is lost (0.2c).
+inline bool HeldByJin(State s) { return s == State::Freed || s == State::Raided; }
+// Still the Mongols': counts against its region's village.
+inline bool MongolHeld(State s) { return s == State::Occupied || s == State::Clearing || s == State::Lost; }
+
+// --- liberation.txt ----------------------------------------------------------------------------
+
+struct Settings {
+    bool on = false;
+    bool repopulate = true;   // freed villages: the game's villagers may start again near them
+    bool villagers = false;   // log what a villager spawn of our own would add (not built)
+    float clearM = 120.0f;    // Jin this near a place: its fight can begin
+    float leaveM = 400.0f;    // Jin this far from a place being cleared: it goes back to occupied
+    float campM = 80.0f;      // Mongols this near a place stand in it
+    float regionM = 1500.0f;  // a camp belongs to the nearest village this near
+    float townM = 250.0f;     // Jin this near a freed village: its people come back
+};
+
+inline std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    return s;
+}
+
+// Words, any order (# starts a comment), case-blind: off, no_repopulate, villagers,
+// clear <m>, leave <m>, camp <m>, region <m>, town <m>. An empty file is on with the defaults.
+inline Settings Parse(const std::string& text, bool present, int* bad = nullptr) {
+    Settings s;
+    s.on = present;
+    int unknown = 0;
+    std::istringstream lines(text);
+    std::string line;
+    float* want = nullptr;
+    float lo = 0, hi = 0;
+    while (std::getline(lines, line)) {
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        std::istringstream words(line);
+        std::string w;
+        while (words >> w) {
+            w = Lower(w);
+            if (want) {
+                char* end = nullptr;
+                const double v = std::strtod(w.c_str(), &end);
+                if (end && *end == '\0' && std::isfinite(v)) {
+                    *want = static_cast<float>(std::clamp(v, static_cast<double>(lo), static_cast<double>(hi)));
+                    want = nullptr;
+                    continue;
+                }
+                ++unknown;  // a number was wanted: the word is read on its own below
+                want = nullptr;
+            }
+            if (w == "off") {
+                s.on = false;
+            } else if (w == "on") {
+                // the default
+            } else if (w == "no_repopulate") {
+                s.repopulate = false;
+            } else if (w == "villagers") {
+                s.villagers = true;
+            } else if (w == "clear") {
+                want = &s.clearM, lo = 20, hi = 1000;
+            } else if (w == "leave") {
+                want = &s.leaveM, lo = 50, hi = 3000;
+            } else if (w == "camp") {
+                want = &s.campM, lo = 10, hi = 500;
+            } else if (w == "region") {
+                want = &s.regionM, lo = 100, hi = 20000;
+            } else if (w == "town") {
+                want = &s.townM, lo = 20, hi = 2000;
+            } else {
+                ++unknown;
+            }
+        }
+    }
+    if (want) ++unknown;
+    if (s.leaveM < s.clearM) s.leaveM = s.clearM;
+    if (bad) *bad = unknown;
+    return s;
+}
+
+inline std::string Describe(const Settings& s) {
+    if (!s.on) return "off";
+    char b[256];
+    std::snprintf(b, sizeof(b),
+                  "on: clear %.0f m, leave %.0f m, camp %.0f m, region %.0f m; freed villages %s within "
+                  "%.0f m%s",
+                  s.clearM, s.leaveM, s.campM, s.regionM,
+                  s.repopulate ? "get their villagers back" : "stay empty (no_repopulate)", s.townM,
+                  s.villagers ? "; villagers: our own spawn logged only" : "");
+    return b;
+}
+
+// --- The places --------------------------------------------------------------------------------
+
+inline float FlatMeters(float ax, float ay, float bx, float by) {
+    const float dx = ax - bx, dy = ay - by;
+    return std::sqrt(dx * dx + dy * dy) / 100.0f;  // the game's units are cm
+}
+
+inline std::string NameOf(Kind k, int32_t gameKind, uint64_t id, const char* kindName) {
+    char b[96];
+    std::snprintf(b, sizeof(b), "%s %s 0x%llX", KindText(k), kindName ? kindName : "?",
+                  static_cast<unsigned long long>(id));
+    (void)gameKind;
+    return b;
+}
+
+// Regions (the engine links no camp to a village: CRUNCH-OCCUPATION-RESEARCH.md 2, so the rule
+// is ours): every village is a region of its own, numbered by its id's order (stable across
+// loads); a camp or fortress belongs to the nearest village within `regionM`, else to none (-1).
+inline void AssignRegions(std::vector<Place>* places, float regionM) {
+    std::vector<size_t> villages;
+    for (size_t i = 0; i < places->size(); ++i) {
+        if ((*places)[i].kind == Kind::Village) villages.push_back(i);
+    }
+    std::sort(villages.begin(), villages.end(),
+              [&](size_t a, size_t b) { return (*places)[a].id < (*places)[b].id; });
+    for (size_t r = 0; r < villages.size(); ++r) (*places)[villages[r]].region = static_cast<int>(r);
+    for (Place& p : *places) {
+        if (p.kind == Kind::Village) continue;
+        int best = -1;
+        float bestM = regionM;
+        for (size_t r = 0; r < villages.size(); ++r) {
+            const Place& v = (*places)[villages[r]];
+            const float m = FlatMeters(p.x, p.y, v.x, v.y);
+            if (m <= bestM) {
+                bestM = m;
+                best = static_cast<int>(r);
+            }
+        }
+        p.region = best;
+    }
+}
+
+// How many camps and fortresses each region holds (region -> count).
+inline std::map<int, int> RegionCamps(const std::vector<Place>& places) {
+    std::map<int, int> n;
+    for (const Place& p : places) {
+        if (p.kind != Kind::Village && p.region >= 0) ++n[p.region];
+    }
+    return n;
+}
+
+// --- Clearing a place ----------------------------------------------------------------------------
+
+// What the game side read of a place this tick.
+struct Obs {
+    float distM = 1.0e9f;   // from Jin, flat
+    int mission = -1;       // its liberation (Occupied-kind) mission's raw state 0..4, -1 none
+    int occupied = -9;      // OCCUPIED_STATE: 1, 0, -1 none, -9 unread
+    int alive = -1;         // hostile fighters standing in it now, -1 not counted
+};
+
+// What the rules keep of a place between ticks (one load).
+struct Watch {
+    bool seen = false;       // a first reading was taken (its states are a baseline, not events)
+    int mission = -1;
+    int occupied = -9;
+    int maxAlive = 0;        // the most Mongols seen standing in it while Jin was near
+    uint64_t emptySince = 0; // when they were all down (0: not)
+};
+
+enum class Act : uint8_t { None, Clear, Free, Abandon };
+
+struct Step {
+    Act act = Act::None;
+    const char* why = "";
+};
+
+inline constexpr int kMissionActive = 3, kMissionComplete = 4;
+inline constexpr uint64_t kEmptyForMs = 3000;
+
+// One place, one tick. `regionRule`: a village whose region holds camps (freed by the region,
+// not by its own garrison). Updates `w`.
+inline Step Decide(State s, bool regionRule, const Obs& o, Watch& w, const Settings& st, uint64_t now) {
+    const bool inReach = o.distM <= st.clearM;
+    const bool about = o.distM <= st.leaveM;
+    // The game's own liberation: its mission completed, or the map turned it free, seen happen
+    // (not a load's baseline) while Jin was about.
+    const bool liberated =
+        w.seen && about &&
+        ((w.mission >= 0 && w.mission != kMissionComplete && o.mission == kMissionComplete) ||
+         (w.occupied == 1 && o.occupied == 0));
+    const bool activeNow = w.seen && o.mission == kMissionActive && w.mission != kMissionActive;
+    int lastMax = w.maxAlive;
+    if (o.alive >= 0 && inReach) w.maxAlive = std::max(w.maxAlive, o.alive);
+    const bool kill = inReach && o.alive >= 0 && lastMax > 0 && o.alive < lastMax;
+    w.seen = true;
+    w.mission = o.mission;
+    w.occupied = o.occupied;
+
+    Step out;
+    switch (s) {
+        case State::Occupied:
+        case State::Lost:
+            if (liberated) {
+                out = {Act::Free, "the game's liberation"};
+            } else if (inReach && (kill || activeNow || (o.mission == kMissionActive && w.maxAlive > 0))) {
+                out = {Act::Clear, kill ? "a Mongol fell in it" : "its liberation mission is active"};
+                w.emptySince = 0;
+            }
+            break;
+        case State::Clearing:
+            if (liberated) {
+                out = {Act::Free, "the game's liberation"};
+                break;
+            }
+            if (!about) {
+                out = {Act::Abandon, "Jin rode off before it fell"};
+                w.maxAlive = 0;
+                w.emptySince = 0;
+                break;
+            }
+            if (!regionRule && o.alive == 0 && w.maxAlive > 0 && inReach) {
+                if (!w.emptySince) w.emptySince = now ? now : 1;
+                if (now - w.emptySince >= kEmptyForMs) out = {Act::Free, "its garrison is dead"};
+            } else if (o.alive > 0) {
+                w.emptySince = 0;
+            }
+            break;
+        default:
+            break;
+    }
+    return out;
+}
+
+// The villages the region rule frees now: occupied (or being cleared, or lost), with at least
+// one camp or fortress in their region and none of them still the Mongols'. With `counts`, how
+// many camps each freed one had.
+inline std::vector<uint64_t> VillagesToFree(const std::vector<Place>& places, std::map<uint64_t, int>* counts = nullptr) {
+    std::map<int, int> total, held;
+    for (const Place& p : places) {
+        if (p.kind == Kind::Village || p.region < 0) continue;
+        ++total[p.region];
+        if (MongolHeld(p.state)) ++held[p.region];
+    }
+    std::vector<uint64_t> out;
+    for (const Place& p : places) {
+        if (p.kind != Kind::Village || !MongolHeld(p.state) || p.region < 0) continue;
+        const auto t = total.find(p.region);
+        if (t == total.end() || t->second == 0 || held[p.region] > 0) continue;
+        out.push_back(p.id);
+        if (counts) (*counts)[p.id] = t->second;
+    }
+    return out;
+}
+
+// --- The book's file ------------------------------------------------------------------------------
+
+// Every known place back to occupied (Book::Load of this text): a save with no book of its own.
+inline std::string ResetText(const std::vector<Place>& places) {
+    std::ostringstream o;
+    o << "territory 1\n";
+    for (const Place& p : places) o << p.id << " occupied 0 0 0\n";
+    return o.str();
+}
+
+// A game slot's name (auto.sav, manual_0001.sav) as the stem of the book's file beside it:
+// letters, digits, '_' and '-' only; empty when nothing is left.
+inline std::string SlotStem(const std::string& slot) {
+    std::string s = slot;
+    if (s.size() > 4 && Lower(s.substr(s.size() - 4)) == ".sav") s.resize(s.size() - 4);
+    std::string out;
+    for (char c : s) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+                        c == '-';
+        out.push_back(ok ? c : '_');
+    }
+    if (out.size() > 64) out.resize(64);
+    return out;
+}
+
+// Where a load's book comes from.
+enum class Source : uint8_t {
+    Keep,      // the book in memory (fast travel, a death without a slot read)
+    SlotFile,  // the file beside the slot the game just read
+    Current,   // the last book written (no slot feed: equipment's save hooks are not in)
+    Fresh,     // every place occupied (a new game: no slot read before the first load)
+};
+
+inline const char* SourceText(Source s) {
+    switch (s) {
+        case Source::Keep: return "kept in memory";
+        case Source::SlotFile: return "the read slot's book";
+        case Source::Current: return "the last book written";
+        case Source::Fresh: return "a fresh book (every place occupied)";
+    }
+    return "?";
+}
+
+inline Source ChooseSource(bool feedHooked, bool slotReadSinceLastLoad, bool firstLoad) {
+    if (feedHooked && slotReadSinceLastLoad) return Source::SlotFile;
+    if (!feedHooked) return firstLoad ? Source::Current : Source::Keep;
+    return firstLoad ? Source::Fresh : Source::Keep;
+}
+
+// Writes wait until the book has been quiet this long (a fight frees several places at once).
+struct Debounce {
+    uint64_t dirtyAt = 0;
+    bool dirty = false;
+    void Mark(uint64_t now) {
+        dirty = true;
+        dirtyAt = now;
+    }
+    bool Due(uint64_t now, uint64_t quietMs) const { return dirty && now - dirtyAt >= quietMs; }
+    void Done() { dirty = false; }
+};
+
+// One log line per key at most every `gapMs`.
+class RateLimit {
+public:
+    bool Allow(uint64_t key, uint64_t now, uint64_t gapMs) {
+        auto it = last_.find(key);
+        if (it != last_.end() && now - it->second < gapMs) return false;
+        last_[key] = now;
+        return true;
+    }
+
+private:
+    std::map<uint64_t, uint64_t> last_;
+};
+
+// A count of the book's places by state, for the log.
+inline std::string Tally(const std::vector<Place>& places) {
+    int n[5] = {};
+    for (const Place& p : places) ++n[static_cast<int>(p.state)];
+    char b[160];
+    std::snprintf(b, sizeof(b), "%d occupied, %d clearing, %d freed, %d raided, %d lost", n[0], n[1], n[2], n[3],
+                  n[4]);
+    return b;
+}
+
+}  // namespace tsv::liberation
