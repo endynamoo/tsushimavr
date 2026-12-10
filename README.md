@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.32, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.33, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -511,6 +511,10 @@ gadgets, and in menus.
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![In a sunny village yard, Jin punches a Mongol with his free fist while holding the katana in his other hand, then cuts into the next enemy with the sword](assets/sword-and-fist.gif)
+
+*Sword and fist at once: the katana stays in one hand while the other makes a fist and punches, then the blade takes over. No mode switch, just your two hands (2026-12-10, bout 270).*
 
 ![In a sunny camp yard, Jin rushes an armoured Mongol leader with the katana and the tanto in one hand and drives the tanto into his neck; the leader drops at once](assets/tanto-leader.gif)
 
