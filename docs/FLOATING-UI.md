@@ -604,7 +604,7 @@ Log lines (all start with `floating ui:`):
   list vtable ... hooked (8 of 8)`; `hud split: backbuffer ...`; `hud split: the UI pass's
   depth is ...` when the clear is first seen; `hud split: the UI pass draws into ...` when its
   target is first seen; `hud split: before-UI texture N made` and `after-UI texture N made`.
-- Once a second: `hud split: in the last second N UI depth clears, B binds of a target with
+- Once a second while an image lacks the pair, else every 10 s (since the UI audit, 2026-12-10): `hud split: in the last S s N UI depth clears, B binds of a target with
   the UI depth, C copies before the UI and A after it (x at a barrier, y at the list's end),
   E passes that drew nothing (both copies the world); X of Y images had the pair`. This line says whether the rules found the pass: if the clears
   are 0 the pass's depth is not the one the trace saw; if B is 0 the UI's target is not of the

@@ -201,6 +201,17 @@ inline bool Take(Pending* table, int count, uintptr_t list, uintptr_t target, Pe
     return false;
 }
 
+// The once-a-second line (HudSplit.cpp LogSecond). The UI audit (2026-12-10, docs/UI-AUDIT.md):
+// two lines a second for the whole session ("hud split: in the last second ..." and "hud split:
+// pairing: ..."), mostly saying all is well, drowned the log. Now a second whose images all had
+// the pair is written at most every kQuietLogMs (with its pairing line); a second with an image
+// short of the pair, or the split off, is written at once, as before.
+inline constexpr uint64_t kQuietLogMs = 10000;
+
+inline bool LogSecondNow(uint64_t sinceLoggedMs, bool allPaired) {
+    return !allPaired || sinceLoggedMs >= kQuietLogMs;
+}
+
 // ---------------------------------------------------------------- hud_trace.txt
 //
 // The owner, 2026-12-04: "When we cross areas, there's a HUD layer that makes this opaque." The
@@ -215,6 +226,13 @@ inline constexpr uint64_t kTraceGapMs = 6000;  // one trace at a time
 inline bool MayTrigger(uint64_t nowMs, uint64_t lastMs) {
     return lastMs == 0 || nowMs - lastMs >= kTraceGapMs;
 }
+
+// The UI audit (2026-12-10): hud_trace.txt stayed in the game folder through normal play, and L3
+// (a game button too) wrote 211 traces of about 20 MB each: 4.5 GB on a nearly full drive. A
+// session writes at most kMostTraces; later presses are only logged once.
+inline constexpr int kMostTraces = 5;
+
+inline bool UnderTraceCap(int written) { return written < kMostTraces; }
 
 // Whether an event at `atMs` goes in the trace of a press at `pressMs`.
 inline bool InTraceWindow(uint64_t atMs, uint64_t pressMs) {

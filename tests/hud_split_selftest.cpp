@@ -289,7 +289,18 @@ void TestTrace() {
 
 }  // namespace
 
+// The once-a-second line: quiet seconds every kQuietLogMs, a short second at once (UI audit).
+void TestLogRate() {
+    Check("log: a short second is written at once", LogSecondNow(1000, false));
+    Check("log: an all-paired second waits", !LogSecondNow(1000, true));
+    Check("log: an all-paired line every 10 s", LogSecondNow(kQuietLogMs, true));
+    Check("log: the first line (long since) is written", LogSecondNow(~0ull >> 1, true));
+    Check("trace: the first traces are written", UnderTraceCap(0) && UnderTraceCap(kMostTraces - 1));
+    Check("trace: no more than kMostTraces a session", !UnderTraceCap(kMostTraces));
+}
+
 int main() {
+    TestLogRate();
     TestClear();
     TestBind();
     TestTraceFrame();
