@@ -6,13 +6,17 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "core/SwitchFiles.h"
 #include "xr/Comfort.h"
 #include "xr/CombatFx.h"
 #include "xr/FloatingUi.h"
 #include "xr/HorseBack.h"
+#include "xr/DebugPanelLayer.h"
 #include "xr/HudLayer.h"
 #include "xr/HudLayout.h"
+#include "xr/MainMenuXr.h"
 #include "xr/RideSteer.h"
+#include "xr/StickChord.h"
 #include "xr/StickShift.h"
 #include "xr/FreezePrompt.h"
 #include "xr/WorldUi.h"
@@ -30,6 +34,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -55,11 +60,14 @@
 #include "game/MeleePhysics.h"
 #include "game/ProxyInput.h"
 #include "game/ProxyRenderer.h"
+#include "game/MushinGame.h"
+#include "game/MushinLocoGame.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/DirectAsk.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
@@ -69,13 +77,21 @@
 #include "game/ReinMount.h"
 #include "game/AutoInteract.h"
 #include "game/AutoMount.h"
+#include "game/ArmSprint.h"
 #include "game/Reins.h"
 #include "game/StandoffProbe.h"
 #include "game/TitleBackgroundGame.h"
 #include "game/SeamlessBootGame.h"
+#include "xr/Fade.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
+#include "game/VrMainMenuGame.h"
+#include "game/InGameMenuGame.h"
+#include "game/MainMenuGame.h"
 #include "game/HandSigns.h"
+#include "game/MapScroll.h"
+#include "game/GameMenuGame.h"
+#include "game/JutsuGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
 #include "render/GadgetMesh.h"
@@ -90,6 +106,7 @@
 #include "render/Sparks.h"
 #include "render/TitleGrade.h"
 #include "render/UpscaleGame.h"
+#include "render/HeadsetResolutionGame.h"
 #include "render/Vignette.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
@@ -97,6 +114,7 @@
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
 #include "render/FrameCapture.h"
+#include "xr/LoopTiming.h"
 #include "xr/ViGEmGamepad.h"
 
 // From game/RealHit.h (not included here: its headers clash with windows.h's macros).
@@ -135,10 +153,38 @@ ID3D12Fence* g_fence = nullptr;
 HANDLE g_fenceEvent = nullptr;
 UINT64 g_fenceValue = 0;
 
+// Where the XR thread's time goes (xr/LoopTiming.h): XR thread only.
+looptiming::Meter g_meter;
+
+// Microseconds on a steady clock.
+uint64_t NowUs() {
+    static const int64_t frequency = [] {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return f.QuadPart ? f.QuadPart : 1;
+    }();
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return static_cast<uint64_t>(now.QuadPart / frequency * 1000000 +
+                                 now.QuadPart % frequency * 1000000 / frequency);
+}
+
+// Times one stage of the XR loop from its construction (or the last Lap) to Lap.
+struct StageClock {
+    uint64_t at = NowUs();
+    void Lap(looptiming::Stage stage) {
+        const uint64_t now = NowUs();
+        g_meter.Add(stage, static_cast<uint32_t>(now - at));
+        at = now;
+    }
+};
+
 // One single-layer swapchain per eye. With the previous shared two-layer texture
 // the headset showed layer 0 as black, although its contents were correct.
 XrSwapchain g_eyeSwapchain[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 uint32_t g_swapchainWidth = 0;
+char g_xrSystemName[XR_MAX_SYSTEM_NAME_SIZE] = {};       // for resolution.txt's record
+char g_xrRuntimeName[XR_MAX_RUNTIME_NAME_SIZE] = {};
 uint32_t g_swapchainHeight = 0;
 DXGI_FORMAT g_swapchainFormat = DXGI_FORMAT_UNKNOWN;
 std::vector<XrSwapchainImageD3D12KHR> g_eyeImages[2];
@@ -315,6 +361,13 @@ std::atomic<bool> g_bowLaunchWatched{false};  // the launch hook is in
 std::atomic<uint64_t> g_bowGripTick{0};  // while the left grip holds the bow
 std::atomic<float> g_bowSteer[2] = {0.0f, 0.0f};
 std::atomic<uint64_t> g_bowSteerTick{0};
+// The map scroll (map_scroll.txt, MapScroll.h): its mode, the left grip's distances from the
+// pose, and whether the left hand holds it.
+std::atomic<int> g_mapScrollMode{static_cast<int>(mapscroll::Mode::Off)};
+std::atomic<float> g_mapScrollCm{-1.0f};
+std::atomic<float> g_mapScrollGadgetCm{-1.0f};
+std::atomic<uint64_t> g_mapScrollTick{0};
+std::atomic<bool> g_mapScrollHeld{false};
 // Gadgets on Jin's body (torso_gadgets.txt, TorsoGadgets.h).
 std::mutex g_gadgetMutex;
 torsogadgets::Config g_gadgetConfig;  // under g_gadgetMutex, as the two below
@@ -727,6 +780,44 @@ bool WaitForDevice(ID3D12Device** device, ID3D12CommandQueue** queue) {
         Sleep(100);
     }
     return false;
+}
+
+// A DIRECT queue of the headset's own, at high priority, on the game's device; the game's queue
+// if xr_game_queue.txt is in the game folder or the queue cannot be made. Made once (kept for
+// the session's retries). The images the headset reads are copies whose copy finished on the
+// game's queue before Acquire hands them out (its fence), and a slot is not written again until
+// the headset's GPU work on it was waited for, so no wait between the queues is needed.
+ID3D12CommandQueue* HeadsetQueue(ID3D12Device* device, ID3D12CommandQueue* gameQueue) {
+    static ID3D12CommandQueue* own = nullptr;
+    static bool tried = false;
+    if (own) {
+        return own;
+    }
+    if (tried) {
+        return gameQueue;
+    }
+    tried = true;
+    if (switches::SwitchOn(g_exeDir, L"xr_game_queue.txt")) {
+        Log("xr: the headset draws on the game's queue (xr_game_queue.txt)");
+        return gameQueue;
+    }
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
+    HRESULT hr = device->CreateCommandQueue(&desc, IID_PPV_ARGS(&own));
+    if (FAILED(hr)) {
+        desc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
+        hr = device->CreateCommandQueue(&desc, IID_PPV_ARGS(&own));
+    }
+    if (FAILED(hr) || !own) {
+        own = nullptr;
+        Log("xr: the headset's own queue could not be made (0x%08X): the game's queue it is",
+            static_cast<unsigned>(hr));
+        return gameQueue;
+    }
+    Log("xr: the headset draws on its own queue %p (priority %d), not behind the game's frames",
+        static_cast<void*>(own), static_cast<int>(desc.Priority));
+    return own;
 }
 
 XrPath Path(const char* text) {
@@ -1455,17 +1546,64 @@ void DropKageSmoke(input::GamepadState* pad) {
     kagekubi::SmokeDropEvent(out.event, now, tool);
 }
 
+// vr_input.txt's direct-ask words (DirectAsk.h), read every 2 s; a change is logged.
+void ReadDirectAsks(uint64_t now) {
+    namespace da = directask;
+    static uint64_t read = 0;
+    static bool logged = false;
+    static da::Config was;
+    if (read != 0 && now - read < 2000) {
+        return;
+    }
+    read = now;
+    std::string text;
+    {
+        std::ifstream file(g_exeDir + L"vr_input.txt");
+        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+    const da::Config next = da::Parse(text);
+    da::SetConfig(next);
+    if (!logged || next != was) {
+        logged = true;
+        was = next;
+        for (int i = 0; i < da::kSwitches; ++i) {
+            Log("direct: %s %s (vr_input.txt %s %s)", da::SwitchName(i),
+                next.on[i] ? "is ASKED of the game by key, its button only if it says no"
+                           : "is its button only",
+                da::SwitchWord(i), next.on[i] ? "on" : "off");
+        }
+    }
+}
+
+// One action's press through the direct ask first (DirectAsk.h Flow), logged; the old button
+// is down while this returns true.
+bool DirectPress(directask::Action action, directask::Flow* flow, uint32_t* number, uint64_t now) {
+    namespace da = directask;
+    const da::Answer answer = flow->asking() ? da::Box().Take(action, *number) : da::Answer::None;
+    const bool down = flow->Update(now, answer);
+    const da::Spec& spec = da::SpecOf(action);
+    if (flow->event() == da::Event::TimedOut) {
+        Log("direct: %s: no answer from the game in %llu ms: %s instead", spec.name,
+            static_cast<unsigned long long>(da::kAnswerMs), spec.button);
+    }
+    return down;
+}
+
 void PlayHorseCall(input::GamepadState* pad) {
     namespace hc = horsecall;
+    namespace da = directask;
+    static da::Flow flow;
+    static uint32_t number = 0;
     static hc::Caller caller;
     static hc::Config config;
     static uint64_t read = 0;
     const uint64_t now = GetTickCount64();
+    ReadDirectAsks(now);
     if (read == 0 || now - read >= 2000) {
         read = now;
         float numbers[2] = {};
         int count = 0;
-        std::ifstream file(g_exeDir + L"horse_call.txt");
+        switches::Stream file(g_exeDir, L"horse_call.txt");
         while (file && count < 2 && file >> numbers[count]) {
             ++count;
         }
@@ -1497,13 +1635,20 @@ void PlayHorseCall(input::GamepadState* pad) {
             hands[side].mouth = 100.0f * std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         }
     }
+    const bool direct = da::On(da::Action::HorseCall);
     if (caller.Update(config, hands, now)) {
         Log("horse: %s thumb on the rest at the mouth (%.0f cm): the call, %s",
             caller.side() == 0 ? "left" : "right", hands[caller.side()].mouth,
-            hc::ButtonName(config.button));
+            direct ? "asked of the game by key (vr_input.txt horse_call_direct)"
+                   : hc::ButtonName(config.button));
         PulseHand(caller.side(), 0.4f, 60000000);
+        if (direct && flow.Start(true, now, hc::kPressMs)) {
+            number = da::Box().Post(da::Action::HorseCall);
+        }
     }
-    if (caller.Pressed(now)) {
+    // The direct way: the button only once the game said no (DirectAsk.h).
+    if (direct || flow.busy() ? DirectPress(da::Action::HorseCall, &flow, &number, now)
+                              : caller.Pressed(now)) {
         switch (config.button) {
             case hc::Button::Up: pad->dpadUp = true; break;
             case hc::Button::Down: pad->dpadDown = true; break;
@@ -1511,6 +1656,118 @@ void PlayHorseCall(input::GamepadState* pad) {
             case hc::Button::Right: pad->dpadRight = true; break;
         }
     }
+}
+
+// map_scroll.txt (MapScroll.h): the scroll on the right forearm, taken with the left grip, opens
+// the game's map and closes it when let go; or (`quiver`) the right thumb alone on its rest at
+// the quiver opens it. Before the gadgets: true while the left grip is the scroll's, so it is
+// neither LB nor a gadget's take.
+bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordState& sword) {
+    namespace ms = mapscroll;
+    static ms::Grab grab;
+    static ms::RestBeat beat;
+    static bool opened = false;
+    static int lastMode = -1;
+    const uint64_t now = GetTickCount64();
+    const auto mode = static_cast<ms::Mode>(g_mapScrollMode.load(std::memory_order_relaxed));
+    if (static_cast<int>(mode) != lastMode) {
+        Log("map scroll: map_scroll.txt %s%s", ms::ModeName(mode),
+            mode == ms::Mode::Forearm ? ": the scroll on the right forearm; the left grip on it "
+                                        "opens the map, letting go closes it"
+            : mode == ms::Mode::Quiver ? ": the right thumb alone on its rest at the quiver, "
+                                         "0.3 s, opens the map (again: closes it); any trigger, "
+                                         "grip or button cancels"
+                                       : "");
+        lastMode = static_cast<int>(mode);
+        grab.Reset();
+        beat.Reset();
+        opened = false;
+        g_mapScrollHeld.store(false, std::memory_order_relaxed);
+    }
+    int up = -1;
+    const auto screens = [&] {
+        int count = 0;
+        return gamemenu::MenuScreens(&count) ? count : -1;
+    };
+    const auto press = [&](ms::MapPress p, const char* why) {
+        if (p == ms::MapPress::Back) {
+            input::PressBack();
+        } else if (p == ms::MapPress::B) {
+            input::PressB();
+        }
+        Log("map scroll: %s: %s (the game's screens up: %d, -1 not read)", why,
+            ms::MapPressName(p), up);
+    };
+    if (mode == ms::Mode::Forearm) {
+        ms::GrabInput in;
+        in.grip = grips[0];
+        const uint64_t tick = g_mapScrollTick.load(std::memory_order_relaxed);
+        if (tick != 0 && now - tick <= 200) {
+            in.distance = g_mapScrollCm.load(std::memory_order_relaxed);
+            in.gadgetCm = g_mapScrollGadgetCm.load(std::memory_order_relaxed);
+        }
+        const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+        in.busy = (sword.known && sword.scabbard) || (bowTick != 0 && now - bowTick <= 200) ||
+                  g_gadgetHeld[0].load(std::memory_order_relaxed) !=
+                      static_cast<int>(torsogadgets::Item::None);
+        static bool wasNear = false;
+        const ms::GrabOutput out = grab.Update(in);
+        if (out.nearby && !wasNear) {
+            PulseHand(0, 0.15f, 12000000);
+        }
+        wasNear = out.nearby;
+        if (out.took) {
+            PulseHand(0, 0.55f, 35000000);
+            up = screens();
+            const ms::MapPress p = ms::OnTake(up);
+            opened = p == ms::MapPress::Back;
+            press(p, "the left grip took the scroll");
+        }
+        if (out.letGo) {
+            PulseHand(0, 0.3f, 20000000);
+            up = screens();
+            press(ms::OnLetGo(up, opened), "the scroll put back");
+            opened = false;
+        }
+        g_mapScrollHeld.store(out.held, std::memory_order_relaxed);
+        if (out.held || out.letGo) {
+            pad->leftShoulder = false;  // the scroll's grip, not LB
+        }
+        return out.held || out.letGo;
+    }
+    g_mapScrollHeld.store(false, std::memory_order_relaxed);
+    if (mode == ms::Mode::Quiver) {
+        ms::RestInput in;
+        in.now = now;
+        {
+            std::lock_guard lock(g_vrBowMutex);
+            in.inZone = g_bowReachTick != 0 && now - g_bowReachTick <= 200 &&
+                        g_bowReach.quiver.in && !g_bowReach.quiverInFront;
+        }
+        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+        info.action = g_leftRestTouchAction;  // bound on both hands
+        info.subactionPath = g_handPaths[1];
+        XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+        if (XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive) {
+            in.rest = state.currentState ? 1 : 0;
+        }
+        const XrPath hand = g_handPaths[1];
+        in.trigger = FloatState(g_triggerAction, hand) > 0.1f;
+        in.grip = grips[1] || FloatState(g_gripAction, hand) > 0.15f;
+        in.buttons = BoolState(g_aAction, hand) || BoolState(g_bAction, hand) ||
+                     BoolState(g_rightStickClickAction, hand);
+        const ms::RestOutput out = beat.Update(in);
+        if (out.cancelled) {
+            Log("map scroll: the thumb rest's count at the quiver cancelled (a trigger, grip or "
+                "button)");
+        }
+        if (out.fire) {
+            PulseHand(1, 0.4f, 40000000);
+            up = screens();
+            press(ms::OnRest(up), "the right thumb rested at the quiver");
+        }
+    }
+    return false;
 }
 
 void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState& sword) {
@@ -1728,7 +1985,27 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     if (out.rb) {
         pad->rightShoulder = true;
     }
-    if (out.heal) {
+    // vr_input.txt `heal_direct` (on by default, DirectAsk.h): the heal asked of the game by key
+    // as the gourd is pressed at the mouth; its D-pad button only if the game says no.
+    bool heal = out.heal;
+    {
+        namespace da = directask;
+        static da::Flow flow;
+        static uint32_t number = 0;
+        const bool direct = da::On(da::Action::Heal);
+        if (direct) {
+            for (int side = 0; side < 2; ++side) {
+                if (out.hand[side].event == tg::Event::Drank && out.hand[side].pressed &&
+                    !flow.asking() && flow.Start(true, now, config.healMs)) {
+                    number = da::Box().Post(da::Action::Heal);
+                }
+            }
+        }
+        if (direct || flow.busy()) {
+            heal = DirectPress(da::Action::Heal, &flow, &number, now);
+        }
+    }
+    if (heal) {
         switch (config.heal) {
             case tg::HealButton::Up: pad->dpadUp = true; break;
             case tg::HealButton::Down: pad->dpadDown = true; break;
@@ -1883,12 +2160,12 @@ void ReadReins() {
     }
     read = now;
     const std::wstring path = g_exeDir + L"reins.txt";
-    const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool exists = switches::SwitchOnAt(path);
     float numbers[16] = {};
     int count = 0;
     std::string text;
     if (exists) {
-        std::ifstream whole(path, std::ios::binary);
+        switches::Stream whole(path, std::ios::binary);
         text.assign(std::istreambuf_iterator<char>(whole), std::istreambuf_iterator<char>());
     }
     if (exists) {
@@ -1971,11 +2248,10 @@ void ReadReinMount() {
         return;
     }
     read = now;
-    const bool off = GetFileAttributesW((g_exeDir + L"no_rein_mount.txt").c_str()) !=
-                     INVALID_FILE_ATTRIBUTES;
+    const bool off = switches::SwitchOn(g_exeDir, L"no_rein_mount.txt");
     char text[256] = {};
     {
-        std::ifstream file(g_exeDir + L"rein_mount.txt");
+        switches::Stream file(g_exeDir, L"rein_mount.txt");
         if (file) {
             file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
         }
@@ -2078,10 +2354,10 @@ void PressAutoButton(input::GamepadState* pad, ai::Button b) {
 // The file text, or empty with `*exists` false.
 std::string ReadSwitchText(const wchar_t* name, bool* exists) {
     const std::wstring path = g_exeDir + name;
-    *exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    *exists = switches::SwitchOnAt(path);
     std::string text;
     if (*exists) {
-        std::ifstream file(path);
+        switches::Stream file(path);
         std::getline(file, text, '\0');
     }
     return text;
@@ -2134,6 +2410,162 @@ void ReadAutoInteract(ai::Config* config, autotraverse::Config* words) {
     }
     *config = next;
     *words = traverse;
+}
+
+// The arm-swing sprint (arm_sprint.txt, game/ArmSprint.h, docs/ARM-SWING-SPRINT.md): running arms
+// (both hands pumping in opposite phase) move Jin, faster the harder they pump: the stick's walk
+// and run, the game's sprint (its L3 click, through the same pad as the player's: ViGEm or the
+// direct pad), and past it his ground speed set by the arms' speed, up to `max` x the sprint
+// (RoomMove.cpp's move hook scales the step to it). The player's own stick keeps its way and is only ever raised. `probe`: the detector
+// runs and logs, nothing reaches the pad or Jin. Read every 2 s; after the auto interactions.
+void ReadArmSprint(armsprint::Config* config) {
+    static uint64_t read = 0;
+    static bool logged = false;
+    const uint64_t now = GetTickCount64();
+    if (read != 0 && now - read < 2000) return;
+    read = now;
+    bool exists = false;
+    const std::string text = ReadSwitchText(L"arm_sprint.txt", &exists);
+    const armsprint::Config next = armsprint::Parse(exists, text);
+    if (!logged || next != *config) {
+        char words[200];
+        armsprint::Describe(next, words, sizeof(words));
+        Log("armsprint: %s (arm_sprint.txt %s)", words, exists ? "read" : "none: the default");
+        logged = true;
+    }
+    *config = next;
+}
+
+void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool blocked) {
+    static armsprint::Config config;
+    static armsprint::Detector detector;
+    static armsprint::Clicker clicker;
+    static bool wasSprint = false;
+    static bool wasActive = false;
+    static LARGE_INTEGER last{};
+    static uint64_t lastLog = 0;
+    static uint32_t gates[armsprint::kGateCount] = {};
+    static uint32_t frames = 0, pushed = 0, clicked = 0;
+    static float mostEffort = 0.0f, mostStretch = 1.0f;
+    ReadArmSprint(&config);
+    mushinloco::WantGait(config.Runs());  // the game's run and sprint speeds, read twice a second
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart == 0
+                         ? 0.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    last = time;
+    const uint64_t now = GetTickCount64();
+    armsprint::Frame f;
+    f.dt = dt;
+    for (int side = 0; side < 2; ++side) {
+        f.tracked[side] = g_handPoseValid[side].load(std::memory_order_relaxed) &&
+                          now - g_handPoseTick[side].load(std::memory_order_relaxed) <= 100;
+        for (int i = 0; i < 3; ++i) {
+            f.hand[side][i] = g_handRaw[side][i].load(std::memory_order_relaxed);
+        }
+    }
+    f.headTracked = g_headPoseValid.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) f.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+    {
+        const float x = g_headOrientation[0].load(std::memory_order_relaxed);
+        const float y = g_headOrientation[1].load(std::memory_order_relaxed);
+        const float z = g_headOrientation[2].load(std::memory_order_relaxed);
+        const float w = g_headOrientation[3].load(std::memory_order_relaxed);
+        // The view's -Z on the floor (X, Z).
+        f.forward[0] = -2.0f * (x * z + w * y);
+        f.forward[1] = -(1.0f - 2.0f * (x * x + y * y));
+    }
+    const uint64_t rideTick = g_rideTick.load(std::memory_order_acquire);
+    f.riding = rideTick != 0 && now - rideTick <= 200;
+    f.onFoot = roommove::OnFoot();
+    f.mushin = mushin::Active();
+    f.blocked = blocked;
+    f.fists = g_fistStance.load(std::memory_order_relaxed);
+    f.bow = BowGripHeld();
+    f.bladeInHand = BladeInHand(sword);
+    f.fight = roommove::InFight();
+    const armsprint::Reading r = detector.Update(f, config);
+    const float effort = r.active ? r.effort : detector.tail();
+    const armsprint::Speed speed = armsprint::Map(effort, r.active, wasSprint, config.max,
+                                                    config.curve);
+    wasSprint = speed.sprint;
+    float run = 0.0f, sprint = 0.0f;
+    mushinloco::GaitSpeeds(&run, &sprint);
+    const float jinSpeed = roommove::JinSpeed();
+    const bool acts = config.Acts();
+    bool moved = false, click = false;
+    if (acts) {
+        float x = pad->leftStickX, y = pad->leftStickY;
+        moved = armsprint::Merge(&x, &y, speed.stick, config.direction, r.swingWay);
+        if (moved) {
+            pad->leftStickX = x;
+            pad->leftStickY = y;
+            roommove::SetStick(std::sqrt(x * x + y * y));  // the combat pace sees the arms' push
+        }
+        click = clicker.Update(speed.sprint && moved, dt, jinSpeed, run, sprint);
+        if (click) pad->leftThumb = true;  // the game's sprint (after the player's L3 was read)
+        // From the sprint's threshold up, his ground speed is the arms' (x the game's sprint).
+        roommove::SetArmSprint(speed.sprint && moved ? speed.stretch : 1.0f,
+                               speed.sprint && moved ? std::fmax(r.energy, 0.01f) : 0.0f);
+    } else {
+        clicker.Update(false, dt, jinSpeed, run, sprint);
+        roommove::SetArmSprint(1.0f);
+    }
+    // A light buzz in both hands as the sprint starts.
+    static bool buzzed = false;
+    const bool sprinting = acts && speed.sprint && moved;
+    if (sprinting && !buzzed) {
+        PulseHand(0, 0.25f, 30000000);
+        PulseHand(1, 0.25f, 30000000);
+    }
+    buzzed = sprinting;
+    // The log: each start and end, and once a second while the arms move or the probe runs.
+    if (config.Runs()) {
+        ++frames;
+        ++gates[static_cast<int>(r.gate)];
+        pushed += moved ? 1 : 0;
+        clicked += click ? 1 : 0;
+        mostEffort = std::fmax(mostEffort, r.effort);
+        mostStretch = std::fmax(mostStretch, speed.sprint ? speed.stretch : 1.0f);
+    }
+    if (config.Runs() && r.active != wasActive) {
+        Log("armsprint: %s%s (energy %.2f m/s, opposite phase %.2f, balance %.2f, cadence %.2f "
+            "Hz, effort %.2f; stick (%.2f,%.2f), run %.0f / sprint %.0f cm/s, Jin %.0f cm/s)",
+            r.active ? "the arms run: START" : "END: ", r.active ? "" : armsprint::GateName(r.gate),
+            r.energy, r.anti, r.balance, r.cadence, r.effort, pad->leftStickX, pad->leftStickY,
+            run, sprint, jinSpeed);
+    }
+    wasActive = r.active;
+    const bool busy = r.active || r.energy > armsprint::kStopEnergy || effort > 0.0f;
+    if (config.Runs() && (busy || config.probe) && now - lastLog >= 1000) {
+        lastLog = now;
+        char spread[400];
+        int at = 0;
+        for (int i = 0; i < armsprint::kGateCount && at < static_cast<int>(sizeof(spread)) - 40;
+             ++i) {
+            if (gates[i] == 0) continue;
+            at += std::snprintf(spread + at, sizeof(spread) - static_cast<size_t>(at), "%s%s %u",
+                                at ? ", " : "", armsprint::GateName(static_cast<armsprint::Gate>(i)),
+                                gates[i]);
+        }
+        if (at == 0) spread[0] = '\0';
+        Log("armsprint%s: %s; energy %.2f m/s (x%.2f), opposite phase %.2f, balance %.2f, cadence "
+            "%.2f Hz, way %.0f deg; effort %.2f (most %.2f) -> stick %.2f%s, sprint %s, x%.2f "
+            "(most x%.2f); %u of %u frames pushed the stick, %u with L3 (clicks %d); run %.0f / "
+            "sprint %.0f cm/s%s, Jin %.0f cm/s; frames: %s",
+            config.probe ? " PROBE (nothing sent)" : "", armsprint::GateName(r.gate), r.energy,
+            config.sensitivity, r.anti, r.balance, r.cadence, r.swingWay * 57.2957795f, r.effort,
+            mostEffort, speed.stick, moved ? " (sent)" : "", speed.sprint ? "asked" : "no",
+            speed.stretch, mostStretch, pushed, frames, clicked, clicker.clicks(), run, sprint,
+            run > 0.0f ? "" : " (not read: no step past the sprint)", jinSpeed, spread);
+        for (uint32_t& g : gates) g = 0;
+        frames = pushed = clicked = 0;
+        mostEffort = 0.0f;
+        mostStretch = 1.0f;
+    }
 }
 
 void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool blocked) {
@@ -2343,10 +2775,10 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
     if (read == 0 || now - read >= 2000) {
         read = now;
         const std::wstring path = g_exeDir + L"hand_interact.txt";
-        const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const bool exists = switches::SwitchOnAt(path);
         std::string text;
         if (exists) {
-            std::ifstream file(path);
+            switches::Stream file(path);
             std::getline(file, text, '\0');
         }
         const hi::Config next = hi::Parse(exists, text);
@@ -2900,10 +3332,10 @@ combatfx::Sting g_sting;
 float g_stingAmount = 0.0f;  // this frame's, the same for both eyes
 
 std::string ReadSmallFile(const std::wstring& path, bool* exists) {
-    *exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    *exists = switches::SwitchOnAt(path);
     char text[256] = {};
     if (*exists) {
-        std::ifstream file(path, std::ios::binary);
+        switches::Stream file(path, std::ios::binary);
         file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
     }
     return text;
@@ -2953,13 +3385,15 @@ void ReadComfort() {
         fx.strength != g_combatFx.strength || fx.rearm != g_combatFx.rearm ||
         fx.tint[0] != g_combatFx.tint[0] || fx.tint[1] != g_combatFx.tint[1] ||
         fx.tint[2] != g_combatFx.tint[2] || fx.inner != g_combatFx.inner ||
-        fx.outer != g_combatFx.outer || fx.unknown != g_combatFx.unknown) {
+        fx.outer != g_combatFx.outer || fx.keepBlur != g_combatFx.keepBlur ||
+        fx.unknown != g_combatFx.unknown) {
         if (fx.on) {
             Log("combat fx: a fight's start gives a %.0f ms pulse at the view's edges (strength "
                 "%.2f, tint %.2f %.2f %.2f, clear inside %.0f degrees, full from %.0f), once a "
                 "fight: again after %.0f s without the fight flag; no haptics. The game's own "
-                "effect is left as it is (its place is not found yet: combat_fx_probe.txt)%s",
+                "radial blur %s%s",
                 fx.ms, fx.strength, fx.tint[0], fx.tint[1], fx.tint[2], fx.inner, fx.outer, fx.rearm,
+                fx.keepBlur ? "as it is (keep_blur)" : "held at 0 in play (\"fight blur\" lines)",
                 fx.unknown ? "; combat_fx.txt has words not understood" : "");
         } else {
             Log("combat fx: off (%s): no pulse, the game's own effect as it is",
@@ -3022,7 +3456,8 @@ bool VignetteWanted() {
     return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade) ||
            g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted() ||
            g_combatFx.on ||  // the combat sting, made at the start: not at the first fight
-           seamless::FadeWanted();  // the seamless boot's fade-in (made during its black)
+           seamless::FadeWanted() ||  // the seamless boot's fade-in (made during its black)
+           tsv::fade::Wanted();      // the mod's fade to black as a call (xr/Fade.h)
 }
 
 // Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
@@ -3164,6 +3599,7 @@ comfort::Shape VignetteShape() {
     }
     fade = std::fmax(fade, kagekubi::FadeNow());  // Kage-Kubi's black-out (KageKubi.h Fade)
     fade = std::fmax(fade, seamless::FadeNow());  // the seamless boot's black and fade-in
+    fade = std::fmax(fade, tsv::fade::Now());       // fade::ToBlack (xr/Fade.h): the spirit start
     const comfort::Shape shape =
         comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
     // The combat sting (xr/CombatFx.h) over it, the same in both eyes.
@@ -3366,7 +3802,7 @@ bool VrMenuEnabled() {
     if (first || now - last >= 1000) {
         last = now;
         const std::wstring path = g_exeDir + L"no_vr_menu.txt";
-        const bool next = GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
+        const bool next = !switches::SwitchOnAt(path);
         if (first || next != enabled) {
             Log("vr menu: %s", next ? "ON (opens by itself once; the prayer clap no longer "
                                       "opens it, it is the seal stance's; the clap or B closes it)"
@@ -3435,6 +3871,33 @@ vrmenu::Ray PointerRay(int hand, XrTime time) {
 }
 
 bool g_guideAsk = false;  // the hand signs' "guide" spell: open the guide next frame
+
+// The in-game VR menu's Settings page (ingamemenu::AddPage): the switches that work in VR now.
+ingamemenu::PageContent InGameSettingsPage() {
+    ingamemenu::PageContent page;
+    page.title = "Settings";
+    page.lines.push_back("More settings: the launcher's Settings, and the Game menu's Options.");
+    page.lines.push_back(ingamemenu::Current().mode == ingamemenu::ButtonMode::Vr
+                             ? "Menu button: this menu (menu_button.txt vr; game for the game's START)."
+                             : "Menu button: the game's START (menu_button.txt game).");
+    page.rows.push_back({"guide", "Controls guide", true, false, false});
+    page.rows.push_back({"debug", "Debug panel: show or hide", true, false, false});
+    return page;
+}
+
+bool InGameSettingsRow(const std::string& id, std::string* status) {
+    if (id == "guide") {
+        g_guideAsk = true;  // UpdateVrMenu opens it next frame (the XR thread: PollActions)
+        ingamemenu::Close("Settings: the controls guide");
+        return true;
+    }
+    if (id == "debug") {
+        debugpanellayer::ToggleShown();
+        *status = "The debug panel is shown or hidden (both stick clicks do it too).";
+        return true;
+    }
+    return false;
+}
 
 // Once an input frame, with the player's own grips, triggers, B and right stick. Says what
 // the game may not have (vrmenu::Output); the caller takes it off the pad.
@@ -3624,18 +4087,50 @@ void PlaySignTicks(uint64_t now) {
     }
 }
 
-// A spell's effect, by its id (a small registry: a new spell is one more line here).
-void CastSpell(const std::string& id) {
+// A refused spell (docs/JUTSU.md 2.1): three short weak pulses on both hands, 90 ms apart.
+void RefuseBuzz(uint64_t now) {
+    for (int side = 0; side < 2; ++side) {
+        PulseHand(side, 0.2f, 15000000, haptics::Category::Interaction);
+        QueueSignTick(now + 90, side, 0.2f, 15000000);
+        QueueSignTick(now + 180, side, 0.2f, 15000000);
+    }
+}
+
+// A spell's effect, by its id: the jutsu rules (game/Jutsu.h: cost, cooldown, refusals) decide
+// and start it (JutsuGame.cpp); the guide is the VR menu's, opened here.
+void CastSpell(const std::string& id, uint64_t now) {
+    if (!jutsu::Ask(id)) {
+        RefuseBuzz(now);
+        return;
+    }
     if (id == "guide") {
         g_guideAsk = true;  // UpdateVrMenu opens it next frame
-        return;
     }
-    if (id == "ghost_host") {
-        realhit::CastGhostHost();  // the camera update starts it (GhostHost.h, ghost_host.txt)
-        return;
-    }
-    Log("hand signs: %s is no spell the mod knows: nothing happens", id.c_str());
 }
+
+// jutsu.txt (game/Jutsu.h): the spells' costs and cooldowns, read again when it changes.
+void ReadJutsu() {
+    static uint64_t last = 0;
+    static bool first = true;
+    static std::string seen;
+    const uint64_t now = GetTickCount64();
+    if (!first && now - last < 1000) {
+        return;
+    }
+    last = now;
+    bool exists = false;
+    const std::string text = ReadSmallFile(g_exeDir + L"jutsu.txt", &exists);
+    const std::string key = (exists ? "1" : "0") + text;
+    if (!first && key == seen) {
+        return;
+    }
+    first = false;
+    seen = key;
+    jutsu::SetSettings(exists, text);
+}
+
+// The stance's feel (game/Jutsu.h Feel): a hum while it is held, a tick half way to a sign.
+jutsu::Feel g_signFeel;
 
 void ReadHandSigns() {
     static uint64_t last = 0;
@@ -3654,7 +4149,13 @@ void ReadHandSigns() {
     }
     first = false;
     seen = key;
-    const handsigns::Config config = handsigns::Parse(exists, text);
+    bool migrated = false;
+    const handsigns::Config config = handsigns::Parse(exists, handsigns::Migrated(text, &migrated));
+    if (migrated) {
+        Log("hand signs: hand_signs.txt is the table shipped before the beta (any right-hand turn "
+            "casts Ghost Host): read as the beta's (R+90 Ghost Host, L+90 Chi-Homura, R-90 Kemuri, "
+            "L-90 the guide; hold 0.2, menutap 1)");
+    }
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
     if (!config.on) {
@@ -3680,6 +4181,10 @@ void ReadHandSigns() {
         config.probe ? ", PROBE: angles logged in the stance" : "",
         config.axes ? ", AXES: each hand's x, y and z angles (some spell names y or z)" : "",
         config.builtIn ? "the built-in" : "the file's", spells.c_str());
+    if (config.menuTap > 0.0f) {
+        Log("hand signs: menutap %.1f: the clap let go within it with no sign opens the VR menu",
+            config.menuTap);
+    }
     if (config.badLines > 0) {
         Log("hand signs: %d line(s) of hand_signs.txt not understood, the first: \"%s\"",
             config.badLines, config.firstBad.c_str());
@@ -3711,6 +4216,7 @@ handsigns::Busy HandSignsBusy(bool any) {
 // Once an input frame, after the VR menu, with the player's own grips and triggers.
 handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadHandSigns();
+    ReadJutsu();
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -3770,9 +4276,35 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         PulseHand(0, 0.5f, 40000000, haptics::Category::Interaction);
         PulseHand(1, 0.5f, 40000000, haptics::Category::Interaction);
         Log("hand signs: SEAL STANCE (baselines taken; left q=(%.3f,%.3f,%.3f,%.3f), right "
-            "q=(%.3f,%.3f,%.3f,%.3f))",
+            "q=(%.3f,%.3f,%.3f,%.3f)); now tip a hand %.0f deg (fingers forward or back) and hold "
+            "%.2f s: a hum while held, a tick half way",
             in.turn[0][0], in.turn[0][1], in.turn[0][2], in.turn[0][3], in.turn[1][0],
-            in.turn[1][1], in.turn[1][2], in.turn[1][3]);
+            in.turn[1][1], in.turn[1][2], in.turn[1][3], config.step, config.hold);
+    }
+    // The feel (docs/JUTSU.md 2.1): a soft hum on both hands every 0.5 s in the stance, and a
+    // faint tick on a hand as it passes half a step (half way to a sign).
+    {
+        jutsu::FeelIn feel;
+        feel.stance = out.stance;
+        feel.dt = dt;
+        feel.step = config.step;
+        for (int side = 0; side < 2; ++side) {
+            const handsigns::HandState& h = out.hand[side];
+            float t = std::fabs(h.angle);
+            if (config.axes) t = std::fmax(t, std::fmax(std::fabs(h.angleY), std::fabs(h.angleZ)));
+            feel.turn[side] = t;
+        }
+        const jutsu::FeelOut felt = g_signFeel.Update(feel);
+        if (felt.hum) {
+            PulseHand(0, 0.12f, 15000000, haptics::Category::Interaction);
+            PulseHand(1, 0.12f, 15000000, haptics::Category::Interaction);
+        }
+        for (int side = 0; side < 2; ++side) {
+            if (!felt.half[side]) continue;
+            PulseHand(side, 0.18f, 8000000, haptics::Category::Interaction);
+            Log("hand signs: the %s hand is half way to a sign (%.0f of %.0f deg)",
+                side == 0 ? "left" : "right", feel.turn[side], config.step);
+        }
     }
     if (out.fizzled != handsigns::Fizzle::None) {
         PulseHand(0, 0.15f, 10000000, haptics::Category::Interaction);
@@ -3806,11 +4338,26 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "");
-        CastSpell(spell.effect);
+        CastSpell(spell.effect, now);
     }
     if (out.cancelled != handsigns::Cancel::None) {
         Log("hand signs: the stance ends: %s%s%s", handsigns::CancelName(out.cancelled),
             out.cancelled == handsigns::Cancel::Busy ? ", " : "", out.busyWhy);
+    }
+    if (out.noSign) {
+        // How far from a sign the hands were (docs/JUTSU.md): a sign needs a turn within the
+        // tolerance of a step.
+        Log("hand signs: no sign was made in %.1f s; the biggest turns: left x %.0f y %.0f z %.0f, "
+            "right x %.0f y %.0f z %.0f deg%s (a sign: a hand turned %.0f deg, +-%.0f, and held "
+            "%.2f s)",
+            out.stanceS, out.peak[0][0], out.peak[0][1], out.peak[0][2], out.peak[1][0],
+            out.peak[1][1], out.peak[1][2], config.axes ? "" : " (y: off the x axis)", config.step,
+            config.tolerance, config.hold);
+    }
+    if (out.menuTap) {
+        g_guideAsk = true;  // UpdateVrMenu opens it next frame
+        Log("hand signs: the clap let go after %.1f s with no sign (menutap %.1f): the VR menu "
+            "opens", out.stanceS, config.menuTap);
     }
 
     // P1: both hands' angles 10 times a second in the stance, the raw turns once a second.
@@ -4059,16 +4606,29 @@ void PollActions(XrTime time) {
     pad.x = BoolState(g_xAction, g_handPaths[0]);
     pad.y = BoolState(g_yAction, g_handPaths[0]);
     pad.start = BoolState(g_menuAction, g_handPaths[0]);
-    pad.leftThumb = BoolState(g_leftStickClickAction, g_handPaths[0]);  // run, gallop
+    // The stick clicks as read, then through the L3 + R3 chord (xr/StickChord.h): both
+    // together show or hide the debug panel and reach nothing else; one alone goes on as before
+    // (held back up to 50 ms while the other may come). Everything below reads the chord's.
+    const bool rawL3 = BoolState(g_leftStickClickAction, g_handPaths[0]);
+    const bool rawR3 = BoolState(g_rightStickClickAction, g_handPaths[1]);
+    static stickchord::Chord stickChord;
+    const stickchord::Output clicks = stickChord.Update(rawL3, rawR3, GetTickCount64());
+    if (clicks.toggle) {
+        debugpanellayer::ToggleShown();
+        PulseHand(0, 0.4f, 40000000, haptics::Category::Menu);
+        PulseHand(1, 0.4f, 40000000, haptics::Category::Menu);
+    }
+    pad.leftThumb = clicks.l3;  // run, gallop
     // The owner's jank mark (2026-12-05): both stick clicks down together, twice within 1.5 s,
-    // writes "JANK MARK n" in the log and buzzes both hands. The clicks still reach the game.
+    // writes "JANK MARK n" in the log and buzzes both hands. It reads the clicks as pressed (the
+    // chord keeps them from the game, and each chord also shows or hides the debug panel).
     {
         static bool wasBoth = false;
         static uint64_t firstAt = 0;
         static int marks = 0;
-        const bool right = BoolState(g_rightStickClickAction, g_handPaths[1]);
+        const bool right = clicks.r3;
         if (right) g_rightClickTick.store(GetTickCount64(), std::memory_order_relaxed);
-        const bool both = pad.leftThumb && right;
+        const bool both = rawL3 && rawR3;
         const uint64_t now = GetTickCount64();
         if (both && !wasBoth) {
             if (firstAt != 0 && now - firstAt <= 1500) {
@@ -4092,6 +4652,13 @@ void PollActions(XrTime time) {
     sources.Note("the player's own trigger or grip", pad);
     // The VR menu first (docs/VR-MENU.md): a clap being made, or the menu open, keeps the
     // grips and triggers (and the B that closed it) from everything below and from the game.
+    // The player's own buttons as read (the in-game VR menu, and the game's own menus: past
+    // everything of the mod's that keeps them from the game).
+    const bool menuButton = pad.start;
+    const bool rawA = pad.a, rawB = pad.b, rawX = pad.x, rawY = pad.y;
+    const float rawTrigger[2] = {pad.leftTrigger, pad.rightTrigger};
+    const bool rawShoulder[2] = {pad.leftShoulder, pad.rightShoulder};
+    ingamemenu::XrOut inGame;
     vrmenu::Output menu;
     {
         const float grip[2] = {FloatState(g_gripAction, g_handPaths[0]),
@@ -4100,7 +4667,10 @@ void PollActions(XrTime time) {
         menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x,
                             time);
         // The seal stance (HandSigns.h): its clap forming, the stance, and until let go after.
-        const handsigns::Output signs = UpdateHandSigns(grip, trigger);
+        // Not while the in-game VR menu is up (its lasers click with the triggers).
+        static constexpr float kNoHands[2] = {0.0f, 0.0f};
+        const bool inGameUp = ingamemenu::Shown();
+        const handsigns::Output signs = UpdateHandSigns(inGameUp ? kNoHands : grip, inGameUp ? kNoHands : trigger);
         if (signs.blockHands) {
             pad.leftShoulder = pad.rightShoulder = false;
             pad.leftTrigger = pad.rightTrigger = 0.0f;
@@ -4114,6 +4684,83 @@ void PollActions(XrTime time) {
         }
         if (menu.blockPad) {
             pad.a = pad.x = pad.y = pad.leftThumb = false;
+        }
+        // The VR main menu (game/VrMainMenuGame.h): while its panel is up in the boot's realm,
+        // the lasers, sticks and buttons are its, and nothing reaches the game.
+        vrmainmenu::XrIn boot;
+        boot.realm = mainmenuxr::BootShown();
+        if (boot.realm) {
+            boot.ray[0] = PointerRay(0, time);
+            boot.ray[1] = PointerRay(1, time);
+            boot.trigger[0] = pad.leftTrigger;
+            boot.trigger[1] = pad.rightTrigger;
+            const XrVector2f leftStick = VectorState(g_stickAction, g_handPaths[0]);
+            const XrVector2f rightStick = VectorState(g_stickAction, g_handPaths[1]);
+            boot.stickY = std::fabs(leftStick.y) > std::fabs(rightStick.y) ? leftStick.y : rightStick.y;
+            boot.a = pad.a || pad.x;
+            boot.b = pad.b || pad.y;
+            boot.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+            for (int i = 0; i < 3; ++i) boot.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+            for (int i = 0; i < 4; ++i) boot.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+            static uint64_t lastBootUs = 0;
+            const uint64_t nowUs = GetTickCount64() * 1000;
+            boot.dt = lastBootUs && nowUs > lastBootUs ? static_cast<float>(nowUs - lastBootUs) * 1.0e-6f : 0.0f;
+            lastBootUs = nowUs;
+            boot.bgra = mainmenuxr::Bgra();
+        }
+        const vrmainmenu::XrOut bootMenu = vrmainmenu::XrUpdate(boot);
+        for (int side = 0; side < 2; ++side) {
+            if (bootMenu.pulse[side] > 0.0f) {
+                PulseHand(side, bootMenu.pulse[side], bootMenu.pulseNs[side], haptics::Category::Menu);
+            }
+        }
+        if (bootMenu.shown) {
+            pad = input::GamepadState{};
+            menu.blockPad = true;  // the sticks too, below
+        }
+        // The in-game VR menu on the menu button (game/InGameMenuGame.h, menu_button.txt): the
+        // button opens and closes it and reaches the game only as menu_button.txt says; while it
+        // is up (and until everything is let go after) the game gets a neutral pad.
+        ingamemenu::XrIn ig;
+        ig.button = menuButton;
+        ig.bootMenu = bootMenu.shown || boot.realm;
+        ig.guideOpen = g_vrMenu.open();
+        ig.gameMenu = mainmenu::GameMenuUp(&ig.gameMenuCount, &ig.gameMenuScreen);
+        ig.timeScale = blockhit::GameTimeScale();
+        ig.cutscene = CutsceneDetected() || clockslot::CutsceneNow(GetTickCount64());
+        ig.ray[0] = PointerRay(0, time);
+        ig.ray[1] = PointerRay(1, time);
+        ig.trigger[0] = rawTrigger[0];
+        ig.trigger[1] = rawTrigger[1];
+        {
+            const XrVector2f leftStick = VectorState(g_stickAction, g_handPaths[0]);
+            const XrVector2f rightStick = VectorState(g_stickAction, g_handPaths[1]);
+            ig.stickY = std::fabs(leftStick.y) > std::fabs(rightStick.y) ? leftStick.y : rightStick.y;
+        }
+        ig.a = rawA || rawX;
+        ig.b = rawB || rawY;
+        ig.anyDown = ig.a || ig.b || rawTrigger[0] > 0.3f || rawTrigger[1] > 0.3f || grip[0] > 0.5f || grip[1] > 0.5f;
+        ig.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+        for (int i = 0; i < 3; ++i) ig.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+        for (int i = 0; i < 4; ++i) ig.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+        {
+            static uint64_t lastUs = 0;
+            const uint64_t nowUs = GetTickCount64() * 1000;
+            ig.dt = lastUs && nowUs > lastUs ? static_cast<float>(nowUs - lastUs) * 1.0e-6f : 0.0f;
+            lastUs = nowUs;
+        }
+        ig.bgra = mainmenuxr::Bgra();
+        inGame = ingamemenu::XrUpdate(ig);
+        for (int side = 0; side < 2; ++side) {
+            if (inGame.pulse[side] > 0.0f) {
+                PulseHand(side, inGame.pulse[side], inGame.pulseNs[side], haptics::Category::Menu);
+            }
+        }
+        if (!bootMenu.shown) pad.start = inGame.startToGame;
+        if (inGame.pressedStart) g_startPress.store(GetTickCount64(), std::memory_order_relaxed);
+        if (inGame.shown || inGame.holdPad) {
+            pad = input::GamepadState{};
+            menu.blockPad = true;
         }
     }
     // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate): a free fist's grip takes
@@ -4195,7 +4842,7 @@ void PollActions(XrTime time) {
     // stick for the D-pad (see StickShift.h).
     static StickShift stickShift;
     const StickShift::Output shift =
-        stickShift.Update(BoolState(g_rightStickClickAction, g_handPaths[1]), left.x, left.y,
+        stickShift.Update(clicks.r3, left.x, left.y,
                           GetTickCount64());
     pad.rightStickX = right.x;
     pad.rightStickY = right.y;
@@ -4419,7 +5066,8 @@ void PollActions(XrTime time) {
     // The game's time stopped in play: a tutorial's prompt waits for a button (FreezePrompt.h,
     // docs/FLASHBACK.md). Its buttons are its own then, and a swing is its attack.
     static freeze::Prompt freezePrompt;
-    const freeze::Output frozen = FreezeUpdate(freezePrompt, gameplay);
+    // Not the VR menu's own pause (InGameMenuGame.cpp): its time stop is no tutorial's.
+    const freeze::Output frozen = FreezeUpdate(freezePrompt, gameplay && !inGame.shown && !inGame.holdPad);
     if (frozen.frozen) {
         sword = SwordState{};  // not known: SwordButtons and KeepLeftTrigger leave the pad be
         pad.x = pad.x || frozen.pressX;
@@ -4477,7 +5125,11 @@ void PollActions(XrTime time) {
     PlayBow(&pad, right.x, right.y, grips);
     g_ltToGameTick.store(pad.leftTrigger > 0.3f ? GetTickCount64() : 0, std::memory_order_relaxed);
     sources.Note("the bow (bow_grips.txt)", pad);
-    PlayGadgets(&pad, grips, sword);  // after the sword and the bow, which come first
+    // The map scroll (map_scroll.txt) before the gadgets: its left grip is no one else's.
+    const bool scrollGrip = PlayMapScroll(&pad, grips, sword);
+    sources.Note("the map scroll", pad);
+    const bool gadgetGrips[2] = {grips[0] && !scrollGrip, grips[1]};
+    PlayGadgets(&pad, gadgetGrips, sword);  // after the sword and the bow, which come first
     sources.Note("the gadgets", pad);
     DropKageSmoke(&pad);  // Kage-Kubi's smoke bomb, after the gadgets' own throws
     sources.Note("Kage-Kubi's smoke", pad);
@@ -4492,6 +5144,11 @@ void PollActions(XrTime time) {
     // walking or jumping into them.
     PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay);
     sources.Note("the auto interactions", pad);
+    // arm_sprint.txt (ArmSprint.h): running arms walk, run and sprint Jin; never in a menu, a
+    // tutorial's freeze or with the left stick as the D-pad.
+    PlayArmSprint(&pad, sword,
+                  menu.blockHands || menu.blockPad || !gameplay || frozen.frozen ||
+                      shift.blockMove);
     // Last: with a blade in his hand nothing above brings the bow out with LT either.
     const bool ltKeptLate = KeepLeftTrigger(sword, &pad);
     KeepPinchTrigger(sword, &pad);
@@ -4512,6 +5169,31 @@ void PollActions(XrTime time) {
         const bool start = pad.start;
         pad = input::GamepadState{};
         pad.start = start;
+    }
+    if (inGame.gameMenuScreen && !inGame.shown) {
+        // A game menu screen is up (bout 251: the Skills tab could not be left): the player's own
+        // buttons and sticks reach it, past the mod's blocks (the sword's, the fists', the reins').
+        const XrVector2f menuLeft = VectorState(g_stickAction, g_handPaths[0]);
+        const XrVector2f menuRight = VectorState(g_stickAction, g_handPaths[1]);
+        pad.a = rawA;
+        pad.b = rawB;
+        pad.x = rawX;
+        pad.y = rawY;
+        pad.leftShoulder = rawShoulder[0];
+        pad.rightShoulder = rawShoulder[1];
+        pad.leftTrigger = rawTrigger[0];
+        pad.rightTrigger = rawTrigger[1];
+        pad.leftThumb = rawL3;
+        pad.leftStickX = menuLeft.x;
+        pad.leftStickY = menuLeft.y;
+        pad.rightStickX = menuRight.x;
+        pad.rightStickY = menuRight.y;
+        static uint64_t menuLogged = 0;
+        const uint64_t menuNow = GetTickCount64();
+        if ((rawA || rawB) && menuNow - menuLogged >= 1000) {
+            menuLogged = menuNow;
+            Log("game menu: the player's %s straight to the game", rawB ? "B" : "A");
+        }
     }
     input::NoteSources(sources.lt(), sources.lb());
     input::Update(pad);
@@ -4949,8 +5631,7 @@ bool ProjectionTest() {
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
         lastCheck = now;
-        mode = GetFileAttributesW((g_exeDir + L"proj_test.txt").c_str()) !=
-               INVALID_FILE_ATTRIBUTES;
+        mode = switches::SwitchOn(g_exeDir, L"proj_test.txt");
     }
     return mode;
 }
@@ -4964,8 +5645,7 @@ bool ProjectionSliceOne() {
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
         lastCheck = now;
-        mode = GetFileAttributesW((g_exeDir + L"proj_slice1.txt").c_str()) !=
-               INVALID_FILE_ATTRIBUTES;
+        mode = switches::SwitchOn(g_exeDir, L"proj_slice1.txt");
     }
     return mode;
 }
@@ -4975,8 +5655,7 @@ bool DebugOverlay() {    static uint64_t lastCheck = 0;
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
         lastCheck = now;
-        mode = GetFileAttributesW((g_exeDir + L"debug_overlay.txt").c_str()) !=
-               INVALID_FILE_ATTRIBUTES;
+        mode = switches::SwitchOn(g_exeDir, L"debug_overlay.txt");
     }
     return mode;
 }
@@ -4988,7 +5667,7 @@ bool TrainingMode() {
     if (now - lastCheck >= 1000) {
         lastCheck = now;
         const std::wstring path = g_exeDir + L"training_mode.txt";
-        const bool next = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const bool next = switches::SwitchOnAt(path);
         if (next != mode) {
             mode = next;
             if (mode) {
@@ -5302,6 +5981,16 @@ void MakePipelines() {
         g_maker.titleGradeTried = true;
         if (crash::PipelineAllowed("title_grade")) {
             MakeNamed("title_grade", MakeTitleGrade);
+        }
+        return;
+    }
+    // The VR main menu's realm (xr/MainMenuXr.h), right after the blit: the boot's black until
+    // it is made; no_menu_realm_pipeline.txt and safe mode keep the black.
+    static bool realmTried = false;
+    if (!realmTried && mainmenuxr::RealmWanted() && !g_maker.named) {
+        realmTried = true;
+        if (crash::PipelineAllowed("menu_realm")) {
+            MakeNamed("menu_realm", mainmenuxr::MakeRealm);
         }
         return;
     }
@@ -5859,6 +6548,7 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
         last = now;
     }
     ++frames;
+    debugpanellayer::NoteGamePresent(width, height);  // the debug panel's graph and rate
     const double elapsedMs = static_cast<double>(now.QuadPart - last.QuadPart) * 1000.0 /
                              static_cast<double>(frequency.QuadPart);
     if (elapsedMs >= 1000.0) {
@@ -5909,6 +6599,8 @@ bool CreateHudLayer() {
     if (crash::SafeMode()) {
         return false;
     }
+    // The debug panel (debug_panel.txt, xr/DebugPanelLayer.h): made when it is first on.
+    debugpanellayer::Init(g_device, g_queue, g_session, g_swapchainFormat, g_exeDir);
     return hudlayer::Create(g_device, g_session, g_swapchainFormat, g_swapchainWidth,
                             g_swapchainHeight, g_exeDir);
 }
@@ -6020,8 +6712,7 @@ void UpdateFloatingUi() {
         return;
     }
     lastCheck = now;
-    const bool on = GetFileAttributesW((g_exeDir + L"no_floating_ui.txt").c_str()) ==
-                    INVALID_FILE_ATTRIBUTES;
+    const bool on = !switches::SwitchOn(g_exeDir, L"no_floating_ui.txt");
     if (g_floatingUi.exchange(on, std::memory_order_relaxed) != on || !read) {
         Log("floating ui: %s", on ? "ON (no_floating_ui.txt turns it off)"
                                   : "OFF (no_floating_ui.txt): the old screen, the HUD only "
@@ -6312,6 +7003,8 @@ bool CreateSwapchain() {
     }
     g_swapchainWidth = configs[0].recommendedImageRectWidth;
     g_swapchainHeight = configs[0].recommendedImageRectHeight;
+    // resolution.txt's record of the headset (docs/HEADSET-RESOLUTION.md).
+    headsetres::SetEyeSize(g_swapchainWidth, g_swapchainHeight, g_xrSystemName, g_xrRuntimeName);
 
     uint32_t formatCount = 0;
     if (!Check(xrEnumerateSwapchainFormats(g_session, 0, &formatCount, nullptr),
@@ -6440,7 +7133,61 @@ bool CreateSwapchain() {
         }
     }
     // The HUD in VR has a pipeline too: it is made with the overlays (MakePipelines).
+    // The VR main menu's realm and panel (xr/MainMenuXr.h): made when first needed.
+    mainmenuxr::Init(g_device, g_queue, g_session, g_swapchainFormat, g_swapchainWidth, g_swapchainHeight, g_exeDir);
+    // The in-game VR menu on the menu button (game/InGameMenu.h, menu_button.txt), and its
+    // Settings page: the mod's in-VR switches.
+    ingamemenu::Setup(g_exeDir);
+    ingamemenu::AddPage("Settings", InGameSettingsPage, InGameSettingsRow);
     return true;
+}
+
+// The browser preview's BMP goes to the disk on a thread of its own (it was written, and
+// flushed through, on the XR thread every 45 frames). Only the newest one waits; an older one
+// not yet written is dropped.
+void SavePreviewLater(std::vector<uint8_t> bytes) {
+    static std::mutex mutex;
+    static std::condition_variable wake;
+    static std::vector<uint8_t> pending;
+    static bool waiting = false;
+    static bool started = false;
+    {
+        std::lock_guard lock(mutex);
+        pending.swap(bytes);
+        waiting = true;
+        if (!started) {
+            started = true;
+            std::thread([] {
+                std::vector<uint8_t> mine;
+                for (;;) {
+                    {
+                        std::unique_lock lock(mutex);
+                        wake.wait(lock, [] { return waiting; });
+                        mine.swap(pending);
+                        waiting = false;
+                    }
+                    wchar_t temp[MAX_PATH]{};
+                    if (mine.empty() || !GetTempPathW(MAX_PATH, temp)) {
+                        continue;
+                    }
+                    const std::wstring dir = std::wstring(temp) + L"tsushimavr";
+                    CreateDirectoryW(dir.c_str(), nullptr);
+                    const std::wstring path = dir + L"\\xr_preview.bmp";
+                    const std::wstring tempPath = dir + L"\\xr_preview.tmp";
+                    {
+                        std::ofstream file(tempPath, std::ios::binary);
+                        if (!file) {
+                            continue;
+                        }
+                        file.write(reinterpret_cast<const char*>(mine.data()),
+                                   static_cast<std::streamsize>(mine.size()));
+                    }
+                    MoveFileExW(tempPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+                }
+            }).detach();
+        }
+    }
+    wake.notify_one();
 }
 
 void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
@@ -6497,15 +7244,6 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
         }
     }
 
-    wchar_t temp[MAX_PATH]{};
-    if (!GetTempPathW(MAX_PATH, temp)) {
-        return;
-    }
-    const std::wstring dir = std::wstring(temp) + L"tsushimavr";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    const std::wstring path = dir + L"\\xr_preview.bmp";
-    const std::wstring tempPath = dir + L"\\xr_preview.tmp";
-
     constexpr uint32_t kScale = 8;
     const uint32_t outWidth = width / kScale;
     const uint32_t outHeight = height / kScale;
@@ -6534,11 +7272,10 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
     std::memcpy(header + 28, &bpp, 2);
     std::memcpy(header + 34, &imageSize, 4);
 
-    std::ofstream file(tempPath, std::ios::binary);
-    if (!file) {
-        return;
-    }
-    file.write(reinterpret_cast<const char*>(header), sizeof(header));
+    // Built here, written to the disk on a thread of its own (SavePreviewLater).
+    std::vector<uint8_t> bytes;
+    bytes.reserve(sizeof(header) + imageSize);
+    bytes.insert(bytes.end(), header, header + sizeof(header));
     std::vector<uint8_t> row(stride, 0);
     for (int y = static_cast<int>(outHeight) - 1; y >= 0; --y) {
         const size_t sourceRow = static_cast<size_t>(y * kScale);
@@ -6555,11 +7292,9 @@ void WritePreviewBmp(const uint8_t* left, const uint8_t* right, uint32_t width,
                 row[(outWidth + x) * 3 + 2] = r[0];
             }
         }
-        file.write(reinterpret_cast<const char*>(row.data()), stride);
+        bytes.insert(bytes.end(), row.begin(), row.end());
     }
-    file.close();
-    MoveFileExW(tempPath.c_str(), path.c_str(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    SavePreviewLater(std::move(bytes));
 }
 
 void CapturePreview(ID3D12Resource* const textures[2]) {
@@ -6658,6 +7393,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         return false;
     }
     MakePipelines();  // before the images are taken: it may take a while
+    StageClock clock;
     uint32_t imageIndex[2] = {0, 0};
     for (int eye = 0; eye < 2; ++eye) {
         XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -6686,6 +7422,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     }
     ID3D12Resource* const targets[2] = {g_eyeImages[0][imageIndex[0]].texture,
                                         g_eyeImages[1][imageIndex[1]].texture};
+    clock.Lap(looptiming::Stage::Images);
 
     g_allocator->Reset();
     g_list->Reset(g_allocator, nullptr);
@@ -6930,12 +7667,14 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         CapturePreview(targets);
     }
     g_list->Close();
+    clock.Lap(looptiming::Stage::Record);
 
     ID3D12CommandList* lists[] = {g_list};
     g_queue->ExecuteCommandLists(1, lists);
     ++g_fenceValue;
     g_queue->Signal(g_fence, g_fenceValue);
     g_fence->SetEventOnCompletion(g_fenceValue, g_fenceEvent);
+    clock.Lap(looptiming::Stage::Submit);
     if (WaitForSingleObject(g_fenceEvent, 1000) != WAIT_OBJECT_0) {
         static uint32_t slow = 0;
         if (++slow <= 3) {
@@ -6943,6 +7682,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         }
         crash::CheckDevice(g_device, S_OK, "the headset's frame");
     }
+    clock.Lap(looptiming::Stage::Gpu);
 
     if (capture) {
         void* left = nullptr;
@@ -6959,6 +7699,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             }
             g_readback[0]->Unmap(0, nullptr);
         }
+        clock.Lap(looptiming::Stage::Preview);
     }
 
     for (int eye = 0; eye < 2; ++eye) {
@@ -6966,6 +7707,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         xrReleaseSwapchainImage(g_eyeSwapchain[eye], &release);
     }
     hudlayer::Release();  // the HUD in VR
+    clock.Lap(looptiming::Stage::Images);
     return true;
 }
 
@@ -7072,6 +7814,11 @@ bool TryCreateSession() {
             properties.graphicsProperties.maxLayerCount > 0) {
             g_maxLayers = properties.graphicsProperties.maxLayerCount;
         }
+        strncpy_s(g_xrSystemName, properties.systemName, _TRUNCATE);
+        XrInstanceProperties instance{XR_TYPE_INSTANCE_PROPERTIES};
+        if (XR_SUCCEEDED(xrGetInstanceProperties(g_instance, &instance))) {
+            strncpy_s(g_xrRuntimeName, instance.runtimeName, _TRUNCATE);
+        }
         Log("xr: the runtime takes up to %u layers a frame", g_maxLayers);
     }
     crash::Mark(progress::Stage::Headset);
@@ -7097,6 +7844,12 @@ bool TryCreateSession() {
     Log("xr: adapter LUID %08X%08X, min feature level 0x%X",
         static_cast<unsigned>(requirements.adapterLuid.HighPart),
         requirements.adapterLuid.LowPart, static_cast<unsigned>(requirements.minFeatureLevel));
+
+    // The headset's own queue (2026-12-09): on the game's present queue the headset's few draws
+    // waited behind every game frame already queued, and the XR thread waits for them on the
+    // CPU: in a GPU-bound fight its loop ran at 25 fps (38-41 ms a loop) while the game made 75.
+    // xr_game_queue.txt goes back to it.
+    queue = HeadsetQueue(device, queue);
 
     XrGraphicsBindingD3D12KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D12_KHR};
     binding.device = device;
@@ -7180,6 +7933,40 @@ void PumpEvents(bool& running, bool& beginSession) {
     }
 }
 
+// The end of one XR loop: its time and what the frame source said, and once a second, while
+// in play with fewer than 60 new images shown, where the time went (xr/LoopTiming.h).
+void StarveTick(uint64_t loopStart, pairpick::Why why, bool inPlay) {
+    looptiming::Got got = looptiming::Got::Nothing;
+    switch (why) {
+        case pairpick::Why::New: got = looptiming::Got::New; break;
+        case pairpick::Why::NoNewImage: got = looptiming::Got::NoNewImage; break;
+        case pairpick::Why::WaitPartner: got = looptiming::Got::WaitPartner; break;
+        case pairpick::Why::CopyLate: got = looptiming::Got::CopyLate; break;
+        case pairpick::Why::Nothing: got = looptiming::Got::Nothing; break;
+    }
+    g_meter.EndLoop(static_cast<uint32_t>(NowUs() - loopStart), got, inPlay);
+    looptiming::Second second;
+    if (!g_meter.Roll(GetTickCount64(), &second)) {
+        return;
+    }
+    static capture::Stats previous{};
+    static bool havePrevious = false;
+    const capture::Stats stats = capture::GetStats();
+    second.captured = stats.submitted - previous.submitted;
+    second.imagesShown = stats.shownImages - previous.shownImages;
+    const bool first = !havePrevious;
+    previous = stats;
+    havePrevious = true;
+    if (first || !looptiming::WorthLogging(second)) {
+        return;
+    }
+    char times[1024];
+    char counts[512];
+    looptiming::Format(second, times, sizeof(times), counts, sizeof(counts));
+    Log("%s", times);
+    Log("%s", counts);
+}
+
 void ThreadMain() {
     // The headset may connect after the game starts (Virtual Desktop). Retry
     // instead of giving up, so plugging in mid-session brings VR up without a
@@ -7209,7 +7996,10 @@ void ThreadMain() {
             Sleep(50);
             continue;
         }
+        const uint64_t loopStart = NowUs();
+        StageClock clock;
         PumpEvents(running, beginSession);
+        clock.Lap(looptiming::Stage::Events);
         if (beginSession && !sessionActive) {
             beginSession = false;
             XrSessionBeginInfo beginInfo{XR_TYPE_SESSION_BEGIN_INFO};
@@ -7234,12 +8024,15 @@ void ThreadMain() {
             Sleep(10);
             continue;
         }
+        clock.Lap(looptiming::Stage::Wait);
         XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
         if (XR_FAILED(xrBeginFrame(g_session, &beginInfo))) {
             Sleep(10);
             continue;
         }
+        clock.Lap(looptiming::Stage::Begin);
         PollActions(frameState.predictedDisplayTime);
+        clock.Lap(looptiming::Stage::Actions);
 
         XrViewLocateInfo locateInfo{XR_TYPE_VIEW_LOCATE_INFO};
         locateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -7266,6 +8059,17 @@ void ThreadMain() {
                         view.pose.orientation.z, view.pose.orientation.w,
                         view.fov.angleLeft, view.fov.angleRight, view.fov.angleDown,
                         view.fov.angleUp);
+                }
+                if (viewCount >= 2) {
+                    float tans[2][4];
+                    for (int e = 0; e < 2; ++e) {
+                        const XrFovf& f = views[e].fov;
+                        tans[e][0] = std::tan(f.angleLeft);
+                        tans[e][1] = std::tan(f.angleRight);
+                        tans[e][2] = std::tan(f.angleUp);
+                        tans[e][3] = std::tan(f.angleDown);
+                    }
+                    headsetres::SetEyeFov(tans[0], tans[1]);
                 }
             }
             XrQuaternionf q = views[0].pose.orientation;
@@ -7340,12 +8144,19 @@ void ThreadMain() {
             Log("xr: immersive rendering %s", wantImmersive ? "ON" : "OFF");
         }
 
+        clock.Lap(looptiming::Stage::Locate);
         // The previous frame's GPU work was waited for at the end of its render.
-        capture::Acquire(g_device, g_srvHeap, g_srvSize, g_frames);
+        capture::AcquireInfo acquired;
+        capture::Acquire(g_device, g_srvHeap, g_srvSize, g_frames, &acquired);
+        g_meter.AddLockWait(acquired.lockWaitUs);
+        clock.Lap(looptiming::Stage::Acquire);
         XrView drawViews[2] = {views[0], views[1]};
         const bool diagnosticView = ProjectionTest() || ProjectionSliceOne();
+        // A game menu screen up (menu_button.txt screen, bout 251): its image on the floating
+        // screen, never Jin's eyes with the menu unseen.
         const bool showVr = g_frames[1].slot >= 0 && g_frames[1].view.vr &&
-                            g_frames[1].view.tanH > 0.0f && g_frames[1].view.tanV > 0.0f;
+                            g_frames[1].view.tanH > 0.0f && g_frames[1].view.tanV > 0.0f &&
+                            !ingamemenu::GameMenuScreen();
         if (showVr && !diagnosticView && g_maker.nextOverlay > 0) {
             // In play, and the prompt's panel was tried (made, or left out): the calibration
             // prompt may show (AutoCalibration.cpp).
@@ -7403,12 +8214,17 @@ void ThreadMain() {
         const seamless::Frame boot = seamless::XrTick(
             showVr && !diagnosticView, g_actionsReady && BoolState(g_bAction, g_handPaths[1]),
             vignette::Ready());
-        const bool cover = boot.cover && MakeBlackCover();
+        // fade::ToBlack (xr/Fade.h) once fully black: the same quad, so the view is black even
+        // without the vignette's pipeline.
+        const bool fadeCover = !boot.cover && tsv::fade::FullBlack();
+        const bool cover = (boot.cover || fadeCover) && MakeBlackCover();
 
+        clock.Lap(looptiming::Stage::Acquire);  // with the native stereo bind and the boot
         bool rendered = false;
         if (XR_SUCCEEDED(locate) && viewCount == 2) {
-            rendered = RenderTestPattern(drawViews, viewCount);
+            rendered = RenderTestPattern(drawViews, viewCount);  // times its own stages
         }
+        clock.at = NowUs();
 
         XrCompositionLayerProjectionView projectionViews[2] = {
             {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
@@ -7469,34 +8285,92 @@ void ThreadMain() {
         // The HUD in VR: its quads over the projection, in gameplay only. The parts need a
         // layer each, besides the projection.
         XrCompositionLayerQuad hudQuads[hud::kMostQuads];
+        // The debug panel (debug_panel.txt): one quad over everything, its place kept from the
+        // HUD's room. Not over the seamless boot's black.
+        XrCompositionLayerQuad panelQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        bool panel = false;
+        if (rendered && !cover && g_maxLayers > 2 && viewCount >= 2) {
+            const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
+                                   (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
+                                   (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
+            const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
+                                          views[0].pose.orientation.z, views[0].pose.orientation.w};
+            panel = debugpanellayer::Layer(g_space, head, orientation, &panelQuad);
+        }
+        const uint32_t panelRoom = panel ? 1u : 0u;
+        // The in-game VR menu's panel and lasers (menu button, xr/MainMenuXr.h InGameLayers), over
+        // everything; the HUD gives way to them.
+        const XrCompositionLayerBaseHeader* inGameLayers[3] = {};
+        const uint32_t inGameCount =
+            rendered && !cover && g_maxLayers > 1 + panelRoom
+                ? mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))
+                : 0u;
         const int hudRoom =
-            static_cast<int>(g_maxLayers > 1 ? std::min<uint32_t>(g_maxLayers - 1, hud::kMostQuads)
-                                             : 0);
+            static_cast<int>(g_maxLayers > 1 + panelRoom + inGameCount
+                                 ? std::min<uint32_t>(g_maxLayers - 1 - panelRoom - inGameCount, hud::kMostQuads)
+                                 : 0);
         // None while the seamless boot's black or fade is on (the fade does not dim them).
-        const int hudCount = rendered && showVr && !diagnosticView && boot.hud
+        const int hudCount = rendered && showVr && !diagnosticView && boot.hud && !inGameCount
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
-        const XrCompositionLayerBaseHeader* firstPersonLayers[1 + hud::kMostQuads] = {
+        const XrCompositionLayerBaseHeader* firstPersonLayers[2 + hud::kMostQuads + 3] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
             firstPersonLayers[1 + i] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
         }
+        const XrCompositionLayerBaseHeader* screenLayers[2 + 3] = {screenLayer, nullptr};
+        if (panel) {
+            firstPersonLayers[1 + hudCount] =
+                reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
+            screenLayers[1] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
+        }
+        for (uint32_t i = 0; i < inGameCount; ++i) {
+            firstPersonLayers[1 + hudCount + panelRoom + i] = inGameLayers[i];
+            screenLayers[1 + panelRoom + i] = inGameLayers[i];
+        }
+        clock.Lap(looptiming::Stage::Layers);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         endInfo.layerCount =
-            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) : 0u;
-        endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : &screenLayer) : nullptr;
+            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) + panelRoom + inGameCount : 0u;
+        endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : screenLayers) : nullptr;
         XrCompositionLayerQuad coverQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* coverLayer = nullptr;
-        if (cover) {
+        // The VR main menu's realm (or the black) and its panel where the black went
+        // (xr/MainMenuXr.h).
+        const XrCompositionLayerBaseHeader* menuLayers[mainmenuxr::kMostLayers] = {};
+        const uint32_t menuCount =
+            boot.cover && XR_SUCCEEDED(locate) && viewCount >= 2
+                ? mainmenuxr::Layers(views, g_space, FloorHeightMetres(),
+                                     cover ? BlackCoverLayer(&coverQuad) : nullptr, menuLayers,
+                                     std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))
+                : 0u;
+        if (menuCount) {
+            endInfo.layerCount = menuCount;
+            endInfo.layers = menuLayers;
+        } else if (cover) {
             // Only the black: no title, no menu, no loading screen, no HUD.
             coverLayer = BlackCoverLayer(&coverQuad);
             endInfo.layerCount = 1u;
             endInfo.layers = &coverLayer;
         }
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
+        clock.Lap(looptiming::Stage::End);
+        StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
+        {
+            // The debug panel's drawing and copy (debug_panel.txt), after the loop's timing:
+            // the next xrWaitFrame absorbs it.
+            debugpanellayer::Frame panelFrame;
+            panelFrame.rendered = rendered && XR_SUCCEEDED(endResult);
+            panelFrame.pair = showVr && !diagnosticView && ShowingPair();
+            panelFrame.reprojected = g_reproject;
+            panelFrame.displayPeriodNs = static_cast<uint64_t>(frameState.predictedDisplayPeriod);
+            panelFrame.eyeWidth = g_swapchainWidth;
+            panelFrame.eyeHeight = g_swapchainHeight;
+            debugpanellayer::Update(panelFrame);
+        }
         static bool firstFrame = false;
         // The launcher lets go of the headset at the first image with the game in it (not the
         // mod's own clear before the game's first image).
@@ -7520,7 +8394,8 @@ void ThreadMain() {
             lastEndLayerCount = endInfo.layerCount;
             lastEndProjection = firstPerson;
             lastEndCover = cover;
-            Log("xr: layer %s", cover         ? "black quad (the seamless boot)"
+            Log("xr: layer %s", menuCount     ? "the menu realm or black, with the menu (the seamless boot)"
+                                : cover       ? (fadeCover ? "black quad (fade::ToBlack)" : "black quad (the seamless boot)")
                                 : firstPerson ? "projection (gameplay)"
                                               : "screen");
             Log("xr: endFrame result=%d layers=%u projection=%d", static_cast<int>(endResult),
@@ -7550,6 +8425,8 @@ void ThreadMain() {
     g_active.store(false, std::memory_order_relaxed);
     DestroyFloor();
     DestroyBlackCover();
+    mainmenuxr::Destroy();
+    debugpanellayer::Destroy();
     if (g_space != XR_NULL_HANDLE) {
         xrDestroySpace(g_space);
         g_space = XR_NULL_HANDLE;
@@ -7748,6 +8625,24 @@ uint64_t GadgetPress(torsogadgets::Item* item) {
     const uint64_t tick = g_gadgetPressTick.load(std::memory_order_acquire);
     *item = static_cast<torsogadgets::Item>(g_gadgetPressItem.load(std::memory_order_relaxed));
     return tick;
+}
+
+void SetMapScrollMode(int mode) {
+    g_mapScrollMode.store(mode, std::memory_order_relaxed);
+}
+
+int MapScrollMode() {
+    return g_mapScrollMode.load(std::memory_order_relaxed);
+}
+
+void SetMapScrollReach(float scrollCm, float gadgetCm) {
+    g_mapScrollCm.store(scrollCm, std::memory_order_relaxed);
+    g_mapScrollGadgetCm.store(gadgetCm, std::memory_order_relaxed);
+    g_mapScrollTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+bool MapScrollHeld() {
+    return g_mapScrollHeld.load(std::memory_order_relaxed);
 }
 
 torsogadgets::Item GadgetHeld(int hand) {

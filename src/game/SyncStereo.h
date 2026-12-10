@@ -21,6 +21,10 @@
 //           gate, the same camera twice; see docs/NATIVE-STEREO.md)
 //   off     nothing (the same as no word)
 // Its hooks are only installed when the word is there at game start.
+// `on fallback` (or `fallback` on a line of its own): when `on` cannot run, the eyes alternate
+// (AER) for the rest of the run, with a message in the headset. Without it (the owner's
+// default, 2026-12-09) the game says why and closes (FailStep, below): "people would think
+// they have it on and they don't".
 
 #include <cmath>
 #include <cstddef>
@@ -31,6 +35,7 @@
 #include <string>
 
 #include "core/SigScan.h"
+#include "game/NativeStereoFailure.h"
 
 namespace tsv::syncstereo {
 
@@ -52,6 +57,10 @@ struct Settings {
                               // texture is (see docs/NATIVE-STEREO.md B5)
     int waitMs = 3;           // on: how long the second render waits for the job scheduler to
                               // finish before it skips a tick (wait_ms=0..8)
+    bool fallback = false;    // `on fallback`: a failure falls back to AER instead of closing
+    bool shadowFrameLeft = true;  // shadow_frame=left (the default): the second render keeps the
+                                  // left eye's shadow frame; shadow_frame=each: it makes its own
+                                  // (the old way; kShadowFrameSite below)
 };
 
 inline const char* ModeName(Mode m) {
@@ -102,9 +111,29 @@ inline Settings ParseSwitch(bool there, const std::string& text) {
             const char* v = value.c_str();
             char* stop = nullptr;
             Mode m{};
+            // `fallback` after the mode word (`on fallback`, `sync on fallback`) or alone; `quit`
+            // the same way turns it off again (the default).
+            const auto tail = [&s](const std::string& w) {
+                if (w == "fallback") s.fallback = true;
+                else if (w == "quit") s.fallback = false;
+                else return false;
+                return true;
+            };
+            std::string head = value, rest;
+            const size_t gap = value.find_first_of(" \t");
+            if (gap != std::string::npos) {
+                head = value.substr(0, gap);
+                const size_t from = value.find_first_not_of(" \t", gap);
+                rest = from == std::string::npos ? std::string() : value.substr(from);
+            }
             if (value.empty() && modeOf(key, &m)) {
                 s.mode = m;
+            } else if (value.empty() && tail(key)) {
+            } else if (modeOf(key, &m) && tail(value)) {
+                s.mode = m;
             } else if (key == "sync" && modeOf(value, &m)) {
+                s.mode = m;
+            } else if (key == "sync" && modeOf(head, &m) && tail(rest)) {
                 s.mode = m;
             } else if (key == "probe_frames") {
                 const long n = std::strtol(v, &stop, 10);
@@ -118,6 +147,12 @@ inline Settings ParseSwitch(bool there, const std::string& text) {
                 s.particles = value[0] == '1' || value == "on" || value == "yes";
             } else if (key == "eye_history") {
                 s.eyeHistory = value[0] == '1' || value == "on" || value == "yes";
+            } else if (key == "shadow_frame") {
+                if (value == "left" || value == "1" || value == "on") {
+                    s.shadowFrameLeft = true;
+                } else if (value == "each" || value == "0" || value == "off") {
+                    s.shadowFrameLeft = false;
+                }
             } else if (key == "wait_ms") {
                 const long n = std::strtol(v, &stop, 10);
                 if (stop != v && n >= 0 && n <= 8) s.waitMs = static_cast<int>(n);
@@ -126,6 +161,128 @@ inline Settings ParseSwitch(bool there, const std::string& text) {
         if (end == text.size()) break;
     }
     return s;
+}
+
+// --- No silent fall-back (the owner, 2026-12-09) -----------------------------------------------
+// "Native stereo is falling back to AER. When native stereo is on and it doesn't work, we
+// should kick out - quit the game and show an error message - because people would think they
+// have it on and they don't." Bout 249: a start found native_stereo_try.txt left by a start
+// three starts back (its second render ran once, then only menus, and nothing ever cleared it;
+// two flat starts came between), took it for a crash, and ran the whole session in AER with
+// only a warning in the log every 10 s.
+//
+// So, with native_stereo.txt `on`:
+// - a failure (the calls not found, a fault, the health after its pauses, the crash guard
+//   twice, the pairs stopped) is told: a message in the headset and a Windows message box,
+//   the reason in native_stereo_failed.txt for the launcher, then the game closes (WM_CLOSE).
+//   `on fallback` keeps the old way (AER for the run), with the headset's message.
+// - the crash guard (native_stereo_try.txt) names its start (tsushimavr_progress.txt's
+//   started=) and how many starts in a row it stopped (tries=). Found at the next start it
+//   counts only when that start was the last one and did not close normally; then it tries
+//   again once, with a message, and fails at the second (DecideGuard).
+// - the guard goes once the second render ran kGuardClearRuns times (about 20 s of pairs),
+//   not after a minute that had to end with a pair in it.
+
+enum class FailStep : uint8_t { Quit, FallBack };
+
+inline FailStep StepOnFail(bool fallbackWord) {
+    return fallbackWord ? FailStep::FallBack : FailStep::Quit;
+}
+
+inline constexpr int kGuardMostTries = 2;          // starts in a row that stopped: fail
+inline constexpr uint64_t kGuardClearRuns = 1200;  // second renders that clear the guard
+
+struct Guard {
+    bool there = false;
+    int tries = 0;         // starts in a row whose second render stopped in the guard (1 the first)
+    std::string started;   // the start that wrote it (tsushimavr_progress.txt started=)
+};
+
+inline std::string GuardText(int tries, const std::string& started) {
+    return "# native_stereo.txt `on`: the second render is in its first stretch; the next start reads\n"
+           "# this (game/SyncStereo.h DecideGuard)\n"
+           "tries=" + std::to_string(tries) + "\nstarted=" + started + "\n";
+}
+
+inline Guard ParseGuard(bool there, const std::string& text) {
+    Guard g;
+    g.there = there;
+    if (!there) return g;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        const std::string line = text.substr(at, end - at);
+        at = end + 1;
+        if (line.rfind("tries=", 0) == 0) {
+            g.tries = std::atoi(line.c_str() + 6);
+        } else if (line.rfind("started=", 0) == 0) {
+            g.started = line.substr(8);
+        }
+    }
+    return g;
+}
+
+enum class GuardCall : uint8_t {
+    Run,     // no guard: `on` as asked
+    Stale,   // a guard from an older start than the last (flat starts came between, or an old
+             // build's guard without its start): not counted, `on` as asked
+    Closed,  // the last start closed normally (the player, the launcher, a WM_CLOSE): not counted
+    Retry,   // the last start stopped in the guard (a crash, a hang, a forced close): once more
+    Fail,    // kGuardMostTries starts in a row stopped in it: tell the player
+};
+
+inline const char* GuardCallName(GuardCall c) {
+    switch (c) {
+        case GuardCall::Run: return "no guard";
+        case GuardCall::Stale: return "an older start's guard (not the last start's): not counted";
+        case GuardCall::Closed: return "the last start closed normally: not counted";
+        case GuardCall::Retry: return "the last start stopped in it: trying once more";
+        case GuardCall::Fail: return "the second render stopped in its first stretch at the last starts";
+    }
+    return "?";
+}
+
+struct GuardInput {
+    Guard guard;
+    bool lastFound = false;      // tsushimavr_progress.txt had the last start
+    std::string lastStarted;     // its started=
+    bool lastExited = false;     // it closed normally
+    bool lastCrashed = false;    // the crash handler ran in it
+};
+
+inline GuardCall DecideGuard(const GuardInput& in) {
+    if (!in.guard.there) return GuardCall::Run;
+    if (in.guard.started.empty() || !in.lastFound || in.guard.started != in.lastStarted) {
+        return GuardCall::Stale;
+    }
+    if (in.lastExited && !in.lastCrashed) return GuardCall::Closed;
+    return in.guard.tries >= kGuardMostTries ? GuardCall::Fail : GuardCall::Retry;
+}
+
+// The tries this start's guard writes: one more after a retry, else 1.
+inline int NextTries(GuardCall c, int tries) {
+    return c == GuardCall::Retry ? tries + 1 : 1;
+}
+
+// The headset's message, then the close: once it was in the headset kAlertMs, or after
+// kAlertMs + kAlertGraceMs when the headset never shows it (no session yet, a menu's cover).
+inline constexpr uint64_t kAlertMs = 8000;
+inline constexpr uint64_t kAlertGraceMs = 12000;
+inline constexpr uint64_t kCloseWaitMs = 20000;  // after WM_CLOSE, the process ends anyway
+
+inline bool QuitDue(uint64_t shownMs, uint64_t waitedMs) {
+    return shownMs >= kAlertMs || waitedMs >= kAlertMs + kAlertGraceMs;
+}
+
+// The words the player reads (the headset, the message box, the launcher).
+inline std::string FailMessage(const std::string& why, bool fallback) {
+    return fallback ? "Native stereo failed: " + why +
+                          ". The eyes alternate (AER) for the rest of this run (native_stereo.txt "
+                          "says `on fallback`). Start again to retry."
+                    : "Native stereo failed: " + why +
+                          ". The game will close. Start again to retry, or set Native stereo off "
+                          "in the launcher.";
 }
 
 // True when the file only asks for this (a mode word and no depth_state= line): the depth
@@ -655,6 +812,50 @@ inline constexpr uint32_t kJobsDone = 0x2B5C64;
 inline constexpr Piece kSchedulerPiece = {0x4DBAAA,
                                           "8B 91 60 5C 2B 00 48 8B F9 8B 81 64 5C 2B 00 3B C2"};
 
+// The scheduler's frame [static]. Jobs made counts the frame's command contexts (each opened by a
+// `lock xadd` on +0x2B5C60, +0x4DA4AB), jobs done counts the ones closed (`lock inc` +0x4DA314).
+// Frame end calls the scheduler's flip (+0x5779E8: +0x4D8850(scheduler)), which reads jobs made
+// (+0x4D89E2), submits that many contexts and sets jobs made to 0 (+0x4D9AA3); jobs done is set
+// to 0 only by frame begin's scheduler call (+0x4D7EB0, at +0x4D832A). So after frame end jobs
+// made is 0 and jobs done is the frame's count: `made == done` (what step 46 waits for inside
+// the frame) is never true there. The second render waits instead until jobs done reaches what
+// the flip read (OnFlip hooks +0x4D89E2), and its own frame begin then starts a fresh count.
+inline constexpr uint32_t kFlipCall = 0x5779E8;      // frame end: call flip(scheduler)
+inline constexpr uint32_t kFlipArg = 0x5779E1;       // lea rcx, scheduler
+inline constexpr uint32_t kFlip = 0x4D8850;
+inline constexpr uint32_t kFlipRead = 0x4D89E2;      // mov r15d, [rdi + jobs made] (the hook)
+inline constexpr Piece kFlipPieces[] = {
+    {kFlipRead, "44 8B BF 60 5C 2B 00 44 89 7D 88"},
+    {0x4D9A9D, "33 C0 49 89 4D 48 41 89 85 60 5C 2B 00"},  // jobs made = 0
+    {0x4D832A, "C7 87 64 5C 2B 00 00 00 00 00"},            // frame begin: jobs done = 0
+    {0x4DA314, "F0 FF 81 64 5C 2B 00"},                     // a context closed: jobs done + 1
+};
+
+// Where the first render's jobs are, read right after its frame end.
+enum class Jobs : uint8_t {
+    Done,     // every context the flip submitted is closed (and none opened since)
+    Running,  // jobs done is still under what the flip read: wait (up to wait_ms)
+    Open,     // jobs made is not 0: a context was opened after the flip
+    NoFlip,   // no flip seen since the last frame end: the counters are not this frame's
+};
+
+inline Jobs JobsAfterFlip(bool flipped, uint32_t madeAtFlip, uint32_t made, uint32_t done) {
+    if (!flipped) return Jobs::NoFlip;
+    if (made != 0) return Jobs::Open;
+    if (done < madeAtFlip) return Jobs::Running;
+    return Jobs::Done;
+}
+
+inline const char* JobsName(Jobs j) {
+    switch (j) {
+        case Jobs::Done: return "done";
+        case Jobs::Running: return "jobs still running";
+        case Jobs::Open: return "a job opened after frame end";
+        case Jobs::NoFlip: return "no scheduler flip seen";
+    }
+    return "?";
+}
+
 // Frame end's last call releases the grass's two per-frame buffers (+0x98, +0xB8 through the
 // engine's retire +0x7E23A0). Between the eyes it would leave the second render without them,
 // so the first render's frame end skips it (the hook sets rip past the call) and the second
@@ -668,6 +869,43 @@ inline constexpr Piece kGrassPieces[] = {
     {kGrassSite, "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 5C 24 38"},
     {kGrassRelease, "40 53 48 83 EC 20 48 8B D9 48 81 C1 98 00 00 00 E8"},
 };
+
+// The shadow mask's frame (2026-12-09, the owner: "The shadows are flickering really bad. Soft
+// shadows are flickering as well.") [static]. Frame view (step 36, +0x5A0950) calls +0x65F310
+// once a tick (+0x5A0B53 mov rcx, [rsi+0x1EA08]; +0x5A0B5A call). It fits a box over the
+// player's parts, aims from the camera (+0x550, each eye's own) at it and keeps two values
+// smoothed over time: a scalar at +0x14ADF68 and the aim at +0x33C8CF0, eased toward the new
+// ones by min(game dt x 8, 1) when its stamp (+0x33C8CEC) is the frame counter - 1. Then it
+// writes a matrix (+0x33C8CA0 .. +0x33C8CDF, read at +0x9A72FE; the spec's "shadow mask") and the
+// stamp. With game dt 0 (the second render's frozen clock) it skips the easing (`jbe`), so
+// the right eye took the raw aim from its own position, 6 cm off, every tick, and the left eye
+// eased only 16% from that: the two eyes' shadow frames differed each tick and the game's
+// smoothing was gone. Now (`shadow_frame=left`, the default) the second render skips the call,
+// so both eyes use the left eye's frame (one shadow for the world, as the game draws one) and
+// the left eye's easing runs on unbroken; its stamp is then not rewound (the next tick's left
+// eye must find the counter - 1 there). `shadow_frame=each` is the old way, for an A/B.
+inline constexpr uint32_t kShadowFrameSite = 0x5A0B53;   // mov rcx, [rsi+0x1EA08]; call (hook)
+inline constexpr uint32_t kShadowFrameAfter = 0x5A0B5F;  // where frame view goes on
+inline constexpr uint32_t kShadowFrame = 0x65F310;
+inline constexpr uint32_t kShadowFrameStamp = 0x33C8CEC;
+inline constexpr Piece kShadowFramePieces[] = {
+    {kShadowFrameSite, "48 8B 8E 08 EA 01 00 E8 ?? ?? ?? ?? 48 8D 0D"},
+    {kShadowFrame, "48 8B C4 53 56 41 56 48 81 EC 60 01 00 00"},
+};
+
+template <typename Fetch>
+bool CheckShadowFrame(Fetch&& fetch) {
+    for (const Piece& g : kShadowFramePieces) {
+        if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) return false;
+    }
+    return RelTarget(kShadowFrameSite + 7, 1, 5, fetch) == kShadowFrame;
+}
+
+// Whether a stamp is rewound before the second render: all of them, except the shadow mask's
+// when the second render skips the shadow frame (nothing there reads it then).
+inline bool RewindsStamp(const Stamp& s, bool skipShadowFrame) {
+    return !(skipShadowFrame && s.stampAt && s.stamp == kShadowFrameStamp);
+}
 
 // The clock's floats the second render freezes (as the frozen tick does), by index of 4 bytes
 // in +0x149EDF0 (Clock_Update +0x56EE80): [0] real dt, [2] game dt, [6], [10] = [12] x [0]
@@ -727,6 +965,15 @@ Plan CheckPlan(const Found& found, Fetch&& fetch) {
     if (!Matches(fetch(kSchedulerPiece.delta, PatternSize(kSchedulerPiece.pattern)),
                  kSchedulerPiece.pattern)) {
         return fail("the scheduler", "its counters");
+    }
+    for (const Piece& g : kFlipPieces) {
+        if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) {
+            return fail("the scheduler's flip", "its bytes");
+        }
+    }
+    if (RelTarget(kFlipArg, 3, 7, fetch) != kScheduler ||
+        RelTarget(kFlipCall, 1, 5, fetch) != kFlip) {
+        return fail("the scheduler's flip", "frame end's call");
     }
     for (const Piece& g : kGrassPieces) {
         if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) {
@@ -945,6 +1192,165 @@ struct HealthJudge {
         bad = v == Verdict::Good ? 0 : bad + 1;
         return bad >= 2;
     }
+};
+
+// After two bad windows in a row the second render pauses (the eyes alternate, AER) and then
+// tries again, each pause twice as long as the last (10 s, 20 s, 40 s, 80 s, then 160 s). Skipped
+// ticks (busy) may pass, so they retry for the whole run; the other verdicts say the renders are
+// wrong, not late, and give up for the run after kMostPauses pauses. A good window starts the
+// pauses over. A fault never retries (FallBack).
+inline constexpr uint64_t kFirstPauseMs = 10000;
+inline constexpr int kLongestPauseStep = 4;  // 10 s << 4 = 160 s
+inline constexpr int kMostPauses = 3;
+
+struct Backoff {
+    int pauses = 0;          // pauses since the last good window
+    uint64_t until = 0;      // paused until this time (ms), 0 = running
+    // A fall (two bad windows in a row) at `now`: the pause in ms, or 0 = off for the run.
+    uint64_t Fall(Verdict v, uint64_t now) {
+        if (v != Verdict::Busy && pauses >= kMostPauses) {
+            until = 0;
+            return 0;
+        }
+        const int step = pauses < kLongestPauseStep ? pauses : kLongestPauseStep;
+        const uint64_t ms = kFirstPauseMs << step;
+        ++pauses;
+        until = now + ms;
+        return ms;
+    }
+    bool Paused(uint64_t now) const { return until != 0 && now < until; }
+    // True once, when a pause has run out at `now`.
+    bool Resume(uint64_t now) {
+        if (until == 0 || now < until) return false;
+        until = 0;
+        return true;
+    }
+    void Good() { pauses = 0; }
+};
+
+// --- The eyes of the camera's poses ----------------------------------------------------------
+// The camera hook (CameraProbe.cpp) gives each pose of the main view an eye. Alternating eyes
+// (stereo_on.txt, and `on`'s fail-safe): the left eye starts a pair and the next pose is its
+// right eye, unless more than kPairGapMs passed (a new pair then). Native stereo with the eyes
+// (`on`, eyes=1, PairsPerTick): every pose is a pair's left eye, its right eye drawn by the same
+// tick's second render; nothing carries over from one tick to the next, so a pose that is not
+// followed by a second render (a skipped tick) cannot make the next one a right eye.
+
+inline constexpr uint64_t kPairGapMs = 50;
+
+struct PairEyes {
+    uint64_t pair = 0;   // the pair number of the last pose (1 the first)
+    int next = 0;        // the eye of the next pose (alternating eyes)
+    uint64_t tick = 0;   // the last pose's time (ms)
+    // One pose at `now`: its eye (0 left, 1 right); *fresh when it starts a pair.
+    int Step(bool tickPairs, uint64_t now, bool* fresh) {
+        if (tickPairs) next = 0;
+        *fresh = next == 0 || now - tick > kPairGapMs;
+        if (*fresh) {
+            next = 0;
+            ++pair;
+        }
+        tick = now;
+        const int eye = next;
+        // Native pairs: the right eye is the second render's, so the next pose starts a pair
+        // even when the eyes go back to alternating (a pause, the fall-back).
+        next = tickPairs ? 0 : eye ^ 1;
+        return eye;
+    }
+    // The next pose starts a pair (a recentre, a pose that makes no pair).
+    void Reset() { next = 0; }
+};
+
+// Whether a first render left a right eye for its tick's second render to draw.
+inline bool SecondEyeFor(bool vr, uint64_t pair, int eye, bool pairsPerTick) {
+    return vr && pair != 0 && eye == 0 && pairsPerTick;
+}
+
+// --- Ticks without a pair, with the game's temporal AA -------------------------------------------
+// Why a 3D tick under `on` with the eyes had no pair (the frame end's hook). The game's temporal
+// AA or upscaler keeps one history for both eyes: with eyes that alternate through it, it blends
+// them (a doubled picture); so whenever ticks pass without pairs while it is temporal, the log
+// warns once per kNoPairWarnMs.
+enum class NoPair : uint8_t {
+    None,       // the pair ran
+    NotPosed,   // the camera hook did not pose the main view this tick (a menu, the pause
+                // screen, a cutscene): the game's own camera, one image
+    NotLeft,    // posed, but not as a pair's left eye (no head, no IPD yet)
+    Skipped,    // the second render was skipped (jobs still running, no clock): the last pair
+                // is repeated
+    Paused,     // the second render paused (Backoff): the eyes alternate (AER)
+    Off,        // fell back for the run (a fault, the health, the crash guard): AER
+};
+
+inline const char* NoPairName(NoPair why) {
+    switch (why) {
+        case NoPair::None: return "a pair";
+        case NoPair::NotPosed: return "the camera not posed (a menu, the pause screen or a cutscene)";
+        case NoPair::NotLeft: return "posed, but not a pair's left eye";
+        case NoPair::Skipped: return "the second render skipped";
+        case NoPair::Paused: return "the second render paused (the eyes alternate)";
+        case NoPair::Off: return "the second render off for the run (the eyes alternate)";
+    }
+    return "?";
+}
+
+inline constexpr uint64_t kNoPairWarnMs = 10000;
+
+struct NoPairWatch {
+    uint64_t since = 0;    // the window's start (ms), 0 before the first tick
+    uint64_t ticks = 0;    // 3D ticks under `on` with the eyes
+    uint64_t counts[6] = {};  // by NoPair
+    void Add(NoPair why, uint64_t now) {
+        if (since == 0) since = now;
+        ++ticks;
+        ++counts[static_cast<int>(why)];
+    }
+    uint64_t Missing() const { return ticks - counts[static_cast<int>(NoPair::None)]; }
+    // True when the window is over (kNoPairWarnMs) and the warning is due: ticks without a pair
+    // while the game's AA is temporal. The window starts over either way.
+    bool Due(uint64_t now, bool temporal) {
+        if (since == 0 || now - since < kNoPairWarnMs) return false;
+        const bool due = temporal && Missing() > 0;
+        if (!due) Clear(now);
+        return due;
+    }
+    void Clear(uint64_t now) {
+        since = now;
+        ticks = 0;
+        for (uint64_t& c : counts) c = 0;
+    }
+};
+
+// Mid-run: 3D ticks under `on` that should have had a pair and had none (skipped, off), for
+// kStallMs of them in a row: the pairs stopped. Ticks the camera hook did not pose (menus, the
+// pause screen, cutscenes, loading) and the health's own pauses (Backoff, which ends in a
+// failure of its own) neither count nor break the run; a pair starts it over. One tick adds at
+// most kStallStepMs (a hitch or a load between ticks is not a stall).
+inline constexpr uint64_t kStallMs = 30000;
+inline constexpr uint64_t kStallStepMs = 250;
+
+struct PairStall {
+    uint64_t last = 0;  // the last tick's time (ms), 0 before the first
+    uint64_t ms = 0;    // time without a pair, counted
+    // One 3D tick under `on` at `now`, and why it had no pair. True when the pairs have
+    // stopped for kStallMs.
+    bool Add(NoPair why, uint64_t now) {
+        const uint64_t step = last != 0 && now > last ? now - last : 0;
+        last = now;
+        switch (why) {
+            case NoPair::None:
+                ms = 0;
+                return false;
+            case NoPair::NotPosed:
+            case NoPair::NotLeft:
+            case NoPair::Paused:
+                return false;
+            default:
+                ms += step < kStallStepMs ? step : kStallStepMs;
+                return ms >= kStallMs;
+        }
+    }
+    void Reset() { last = 0, ms = 0; }
 };
 
 // Events per second over a span in milliseconds (0 for an empty span).

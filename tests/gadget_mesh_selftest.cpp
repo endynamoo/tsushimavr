@@ -280,7 +280,7 @@ void TestModelsV2() {
     Check("compose: ours after", all.ranges[gadgetmesh::kSticky].first == 12 &&
                                      all.ranges[gadgetmesh::kSticky].count ==
                                          r[gadgetmesh::kSticky].count &&
-                                     all.parts.size() == 2 + 1 + 3 + 2 + 1 + 1);  // the two occluders, the collar's cap, the arrow
+                                     all.parts.size() == 2 + 1 + 3 + 1 + 2 + 1 + 1);  // the scroll, the two occluders, the collar's cap, the arrow
     bool covered = true;
     for (int s = 0; s < gadgetmesh::kShapes; ++s) {
         uint32_t sum = 0;

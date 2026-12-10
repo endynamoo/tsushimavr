@@ -152,7 +152,7 @@ int main() {
         Settings s = Parse(true, "probe");
         Check("red off by default", s.on && !s.red);
         s = Parse(true, "red");
-        Check("red", s.red && s.strength == 1.0f && s.nearM == 80.0f && s.farM == 250.0f &&
+        Check("red", s.red && near(s.strength, 0.7f) && s.nearM == 80.0f && s.farM == 250.0f &&
                          s.easeMs == 2000 && !s.everywhere);
         s = Parse(true, "red on");
         Check("red on", s.red);
@@ -303,6 +303,75 @@ int main() {
         Check("a cut drops at once", e.w == 0.0f);
         e.Step(1.0f, t += 16, 0, false);
         Check("ease 0: at once", e.w == 1.0f);
+    }
+
+    // The red's trigger (2026-12-09): live Oni, Oni-held camps; everywhere and camps test words.
+    {
+        Settings s = Parse(true, "red");
+        Check("trigger: defaults", !s.camps && s.campRadiusM == 120.0f && s.fallMs == 500 &&
+                                       near(s.strength, 0.7f));
+        s = Parse(true, "red camps camp 60 fall 0.2");
+        Check("trigger: words", s.camps && s.campRadiusM == 60.0f && s.fallMs == 200);
+        s = Parse(true, "red camp 1 fall 99");
+        Check("trigger: clamped", s.campRadiusM == 10.0f && s.fallMs == 30000);
+        Check("trigger: same", Same(Parse(true, "red"), Parse(true, "red")) &&
+                                   !Same(Parse(true, "red"), Parse(true, "red camps")));
+
+        RedPick p = RedFor(false, false, -1.0f, -1.0f, 30.0f, 80.0f, 250.0f);
+        Check("trigger: a camp with no Oni: no red", p.target == 0.0f && p.why == RedWhy::None);
+        p = RedFor(false, true, -1.0f, -1.0f, 30.0f, 80.0f, 250.0f);
+        Check("trigger: camps (test word): the camp", p.target == 1.0f && p.why == RedWhy::Camp);
+        p = RedFor(true, false, -1.0f, -1.0f, -1.0f, 80.0f, 250.0f);
+        Check("trigger: everywhere", p.target == 1.0f && p.why == RedWhy::Everywhere);
+        p = RedFor(false, false, 40.0f, -1.0f, -1.0f, 80.0f, 250.0f);
+        Check("trigger: a live Oni near: full", p.target == 1.0f && p.why == RedWhy::Oni && p.distM == 40.0f);
+        p = RedFor(false, false, 200.0f, -1.0f, -1.0f, 80.0f, 250.0f);
+        Check("trigger: a far Oni behind: partial", p.target > 0.0f && p.target < 0.5f && p.why == RedWhy::Oni);
+        p = RedFor(false, false, 200.0f, -1.0f, -1.0f, 80.0f, 250.0f, true);
+        Check("trigger: a far Oni ahead: full", p.target == 1.0f && p.why == RedWhy::Oni);
+        p = RedFor(false, false, 300.0f, -1.0f, -1.0f, 80.0f, 250.0f, true);
+        Check("trigger: beyond far: none", p.target == 0.0f && p.why == RedWhy::None);
+        p = RedFor(false, false, 240.0f, 50.0f, -1.0f, 80.0f, 250.0f);
+        Check("trigger: an Oni-held camp near", p.target == 1.0f && p.why == RedWhy::OniCamp);
+        p = RedFor(false, false, 50.0f, 50.0f, -1.0f, 80.0f, 250.0f);
+        Check("trigger: a tie goes to the Oni", p.why == RedWhy::Oni);
+        p = RedFor(false, false, -1.0f, -1.0f, -1.0f, 80.0f, 250.0f);
+        Check("trigger: no Oni at all", p.target == 0.0f && p.why == RedWhy::None);
+
+        const float camps[3][2] = {{0.0f, 0.0f}, {500.0f, 0.0f}, {100.0f, 0.0f}};
+        const float oni[2][2] = {{510.0f, 20.0f}, {90.0f, 300.0f}};
+        const float jin[2] = {0.0f, 0.0f};
+        int which = -1, in = 0;
+        float m = NearestOniCampM(camps, 3, oni, 2, jin, 120.0f, &which, &in);
+        Check("oni camp: only the camp with an Oni in it", which == 1 && in == 1 && near(m, 500.0f));
+        m = NearestOniCampM(camps, 3, oni, 0, jin, 120.0f, &which, &in);
+        Check("oni camp: the Oni down, no Oni-held camp", m < 0.0f);
+        m = NearestOniCampM(camps, 3, oni, 2, jin, 400.0f, &which, &in);
+        Check("oni camp: a wider radius, the nearest", which == 0 && near(m, 0.0f));
+        which = -1;
+        Check("nearest", near(NearestM(oni, 2, jin, &which), std::sqrt(90.0f * 90.0f + 300.0f * 300.0f)) &&
+                             which == 1 && NearestM(oni, 0, jin) < 0.0f);
+
+        const float at[2] = {0.0f, 0.0f};
+        const float front[2] = {100.0f, 10.0f}, side[2] = {0.0f, 100.0f}, back[2] = {-100.0f, 0.0f};
+        Check("ahead: in front", Ahead(at, 0.0f, front, 250.0f));
+        Check("ahead: to the side is not", !Ahead(at, 0.0f, side, 250.0f));
+        Check("ahead: the head turned to it", Ahead(at, 1.5707963f, side, 250.0f));
+        Check("ahead: behind is not", !Ahead(at, 0.0f, back, 250.0f));
+        Check("ahead: beyond far is not", !Ahead(at, 0.0f, front, 50.0f));
+
+        Check("fall: down fast when the Oni are down", EaseMsFor(0.0f, 0.7f, RedWhy::None, 2000, 500) == 500);
+        Check("fall: up at the ease", EaseMsFor(1.0f, 0.0f, RedWhy::Oni, 2000, 500) == 2000);
+        Check("fall: a farther Oni eases", EaseMsFor(0.3f, 1.0f, RedWhy::Oni, 2000, 500) == 2000);
+        Ease e;
+        uint64_t t = 1000;
+        for (int i = 0; i < 200; ++i) e.Step(1.0f, t += 16, 2000, false);
+        int frames = 0;
+        while (e.w > 0.0f && frames < 1000) {
+            e.Step(0.0f, t += 16, EaseMsFor(0.0f, e.w, RedWhy::None, 2000, 500), false);
+            ++frames;
+        }
+        Check("fall: to 0 in about half a second", frames >= 30 && frames <= 33);
     }
 
     std::printf("legends_world_selftest: %d checks, %d failed\n", g_checks, g_failures);

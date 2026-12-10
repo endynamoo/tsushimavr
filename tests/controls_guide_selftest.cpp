@@ -402,7 +402,7 @@ void TestArt() {
     Check("art: interact is Y on the left", LitOn(L"Interact", 0) == kSecondary && LitOn(L"Interact", 1) == 0);
     Check("art: X, Y lights both", LitOn(L"X, Y", 0) == (kPrimary | kSecondary));
     Check("art: dodge is B", LitOn(L"Dodge, roll", 1) == kSecondary);
-    Check("art: pause is the left menu", LitOn(L"Pause, map", 0) == kMenu && LitOn(L"Pause, map", 1) == 0);
+    Check("art: pause is the left menu", LitOn(L"VR menu, pause", 0) == kMenu && LitOn(L"VR menu, pause", 1) == 0);
     Check("art: the D-pad: right in, left pushed", LitOn(L"D-pad", 1) == kStickClick && LitOn(L"D-pad", 0) == kStick);
     Check("art: run is the left stick in", LitOn(L"Run", 0) == kStickClick);
     Check("art: move tilts the left stick", LitOn(L"Move", 0) == kStick && ArtOf(Row(L"Move")).hands[0].stickY > 0.5f);
@@ -421,7 +421,7 @@ void TestArt() {
     for (const wchar_t* label : {L"Drop sword", L"Shoot", L"Put back", L"Put bow away", L"Let go"}) {
         Check("art: let go rows", ArtOf(Row(label)).letGo);
     }
-    for (const wchar_t* label : {L"Draw sword", L"Block", L"Take bow", L"Pause, map"}) {
+    for (const wchar_t* label : {L"Draw sword", L"Block", L"Take bow", L"VR menu, pause"}) {
         Check("art: press rows", !ArtOf(Row(label)).letGo);
     }
     for (const wchar_t* label : {L"Walk", L"Look", L"Crouch", L"Calibrate"}) {
@@ -461,7 +461,7 @@ void TestArt() {
         Check("draw: the arrow is upright", std::fabs(std::sin(shaft.angle)) < 0.01f && shaft.hy > shaft.hx);
         Check("draw: the arrow in its box", shaft.cx >= p.boxes[1].x && shaft.cx <= p.boxes[1].x + p.boxes[1].width());
         // The menu button, lit, is bigger than the overlay's and ringed twice as far.
-        const Art pause = ArtOf(Row(L"Pause, map"));
+        const Art pause = ArtOf(Row(L"VR menu, pause"));
         BuildArt(pause, p, shapes);
         co::Shape plain[co::kMaxShapes];
         co::Build(co::Hand{}, 0, p.boxes[0], true, plain);

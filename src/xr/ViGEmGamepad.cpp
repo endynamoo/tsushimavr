@@ -2,6 +2,7 @@
 // game's own pad object (vr_input.txt `direct`, or no ViGEmBus; xr/PadInject.h).
 
 #include "xr/ViGEmGamepad.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -15,6 +16,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/CombatFxProbeGame.h"
+#include "game/DirectBlock.h"
 #include "game/MushinGame.h"
 #include "game/OccupationGame.h"
 #include "game/PadInjectGame.h"
@@ -77,7 +79,7 @@ void EnsureGameFocus() {
             path.resize(slash + 1);
         }
         path += L"focus_game.txt";
-        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (!switches::SwitchOnAt(path)) {
             return;
         }
     }
@@ -263,6 +265,7 @@ std::atomic<uint64_t> g_pressBUntil{0};
 std::atomic<uint64_t> g_standButton{0};  // LastStandButton
 std::atomic<uint64_t> g_crouchButton{0};  // LastCrouchButton
 std::atomic<uint64_t> g_pressStartUntil{0};
+std::atomic<uint64_t> g_pressBackUntil{0};  // the map (PressBack)
 std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
 std::atomic<uint64_t> g_pressXFrom{0};  // X not before this (LB let go first)
@@ -273,6 +276,7 @@ std::atomic<uint64_t> g_pressUpUntil{0};
 std::atomic<uint64_t> g_pressDownUntil{0};
 std::atomic<uint64_t> g_pressRightUntil{0};
 std::atomic<uint64_t> g_pressRtUntil{0};
+std::atomic<bool> g_noGameBlock{false};  // no_katana.txt: LB never to the game
 std::atomic<uint64_t> g_stickRightFrom{0};  // the sheathe gesture's right stick
 std::atomic<uint64_t> g_stickRightUntil{0};
 std::atomic<uint64_t> g_leftPushUntil{0};  // the title menu's stick push (PushLeftStick)
@@ -343,6 +347,10 @@ void ReleaseY(unsigned ms) {
     g_releaseYUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
+void SetNoGameBlock(bool on) { g_noGameBlock.store(on, std::memory_order_relaxed); }
+
+bool NoGameBlock() { return g_noGameBlock.load(std::memory_order_relaxed); }
+
 void PressAttack(unsigned ms) {
     g_pressXFrom.store(0, std::memory_order_relaxed);
     g_pressXUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
@@ -378,8 +386,16 @@ void HoldLeftShoulder(unsigned ms) {
 }
 
 unsigned long long LeftShoulderHoldLeft() {
-    return hold::Left(g_holdLbUntil.load(std::memory_order_relaxed),
-                      g_releaseLbUntil.load(std::memory_order_relaxed), GetTickCount64());
+    const uint64_t now = GetTickCount64();
+    const unsigned long long pad = hold::Left(g_holdLbUntil.load(std::memory_order_relaxed),
+                                              g_releaseLbUntil.load(std::memory_order_relaxed), now);
+    const unsigned long long asked = directblock::Held().Left(now);
+    return pad > asked ? pad : asked;
+}
+
+void NoteDirectGuard() {
+    g_guardPress.store(GetTickCount64(), std::memory_order_relaxed);
+    g_guardWasB.store(false, std::memory_order_relaxed);
 }
 
 void PressA() {
@@ -392,6 +408,10 @@ void PressB() {
 
 void PressStart() {
     g_pressStartUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
+}
+
+void PressBack() {
+    g_pressBackUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
 }
 
 namespace {
@@ -513,6 +533,9 @@ void Update(const GamepadState& state) {
     if (GetTickCount64() < g_pressStartUntil.load(std::memory_order_relaxed)) {
         effective.start = true;  // the pause menu (PressStart, skip_candidate.txt)
     }
+    if (GetTickCount64() < g_pressBackUntil.load(std::memory_order_relaxed)) {
+        effective.back = true;  // the map (PressBack, the in-game VR menu)
+    }
     // A standoff's Y (HoldY), after SwordButtons, which keeps the player's Y from the game
     // while the sword is put away: the standoff's is meant for the game.
     if (GetTickCount64() < g_pressUpUntil.load(std::memory_order_relaxed)) {
@@ -551,6 +574,10 @@ void Update(const GamepadState& state) {
             lbSource = "the mod's held LB (a physical block, parry or deflect)";
         }
         effective.leftShoulder = true;
+    }
+    if (effective.leftShoulder && g_noGameBlock.load(std::memory_order_relaxed)) {
+        effective.leftShoulder = false;  // no_katana.txt: the game's block would draw the katana
+        lbSource = nullptr;
     }
     {
         // Once a second while LT or LB is down for the game: who put it down (bout 167).
@@ -591,6 +618,7 @@ void Update(const GamepadState& state) {
     if ((standoffProbe || modYWas) && !effective.y && previous.y) Log("input: Y released");
     modYWas = modY;
     if (effective.start && !previous.start) Log("input: START pressed");
+    if (effective.back && !previous.back) Log("input: BACK (the touch pad: the map) pressed");
     if (effective.leftShoulder && !previous.leftShoulder) Log("input: LB pressed");
     if (!effective.leftShoulder && previous.leftShoulder) {
         g_lbUp.store(GetTickCount64(), std::memory_order_relaxed);
@@ -729,7 +757,7 @@ bool LeftShoulderDown() {
     const uint64_t now = GetTickCount64();
     const bool held = now >= g_releaseLbUntil.load(std::memory_order_relaxed) &&
                       now < g_holdLbUntil.load(std::memory_order_relaxed);
-    return held || g_lbDown.load(std::memory_order_relaxed);
+    return held || g_lbDown.load(std::memory_order_relaxed) || directblock::Held().Holding(now);
 }
 
 unsigned long long LastLeftShoulderUp() { return g_lbUp.load(std::memory_order_relaxed); }

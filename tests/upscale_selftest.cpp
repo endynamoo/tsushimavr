@@ -49,7 +49,15 @@ void TestParse() {
     const Settings fs = Parse("fsr sharpen 0.3\n");
     Check("parse: fsr sharpen 0.3", fs.mode == Mode::Fsr && Near(fs.sharpen, 0.3f));
     Check("parse: fsr sharpen alone", Near(Parse("fsr sharpen").sharpen, kDefaultSharpen));
-    for (const char* bad : {"sharp 1", "sharpen x", "sharpen 0.5 more", "fsr blur", "dlss", "sharpen nan"}) {
+    const Settings pe = Parse("fsr per_eye sharpen 0.3\n");
+    Check("parse: fsr per_eye sharpen 0.3", pe.mode == Mode::Fsr && pe.perEye && Near(pe.sharpen, 0.3f) && pe.understood);
+    Check("parse: fsr per_eye alone", Parse("FSR PER_EYE").perEye && Parse("fsr per_eye").sharpen == 0.0f &&
+                                          Parse("fsr per-eye").perEye);
+    Check("parse: per eye only when asked", !Parse("fsr").perEye && !Parse("fsr sharpen 0.3").perEye &&
+                                                !Parse("sharpen 0.5").perEye);
+    for (const char* bad : {"sharp 1", "sharpen x", "sharpen 0.5 more", "fsr blur", "dlss", "sharpen nan",
+                            "per_eye", "sharpen per_eye", "fsr per_eye blur", "fsr sharpen 0.3 per_eye",
+                            "fsr per_eye per_eye"}) {
         const Settings b = Parse(bad);
         char label[64];
         std::snprintf(label, sizeof(label), "parse: '%s' is not understood, off", bad);
@@ -89,7 +97,10 @@ void TestAdvice() {
     Check("advice: SMAA with pairs is fine", Advice(1, 0, true, false, Mode::Sharpen)[0] == 0);
     Check("advice: FSR native AA with pairs warns", Advice(5, 0, true, false, Mode::Off)[0] != 0);
     Check("advice: FSR native AA in mono is fine", Advice(5, 0, false, false, Mode::Fsr)[0] == 0);
-    Check("advice: FSR under native stereo is fine", Advice(5, 0, true, true, Mode::Fsr)[0] == 0);
+    Check("advice: FSR under native stereo warns (one history for both eyes, bout 244)",
+          std::strstr(Advice(5, 0, true, true, Mode::Fsr), "WARNING") != nullptr &&
+              std::strstr(Advice(5, 0, false, true, Mode::Off), "both eyes") != nullptr);
+    Check("advice: SMAA under native stereo is fine", Advice(1, 0, false, true, Mode::Off)[0] == 0);
     Check("advice: fsr asked with SMAA says so",
           std::strstr(Advice(1, 0, false, false, Mode::Fsr), "does not use FSR") != nullptr);
     Check("advice: the upscaler FSR is FSR", Advice(1, 2, false, false, Mode::Fsr)[0] == 0);
@@ -98,6 +109,120 @@ void TestAdvice() {
                                std::strcmp(GameAaName(9), "?") == 0);
     Check("advice: temporal", !GameTemporal(1, 0) && !GameTemporal(0, 0) && GameTemporal(5, 0) &&
                                   GameTemporal(3, 0) && GameTemporal(1, 2));
+}
+
+// The start's line and the fall-back warning (the launcher's VR anti-aliasing rule).
+void TestModeLine() {
+    const auto has = [](const std::string& line, const char* word) { return line.find(word) != std::string::npos; };
+    Check("mode: FSR with native stereo points at the warning", has(ModeLine(5, 2, true, false), "FSR 4") &&
+                                                                    has(ModeLine(5, 2, true, true), "see the warning"));
+    Check("mode: DLSS, DLAA, XeSS with native stereo point at the warning",
+          has(ModeLine(4, 1, true, false), "DLSS with native stereo") &&
+              has(ModeLine(4, 0, true, false), "DLAA with native stereo") &&
+              has(ModeLine(6, 3, true, false), "XeSS with native stereo"));
+    Check("mode: SMAA because the eyes alternate", ModeLine(1, 0, false, true) == "SMAA because the eyes alternate");
+    Check("mode: SMAA because native stereo is on", has(ModeLine(1, 0, true, false), "SMAA because native stereo is on"));
+    Check("mode: temporal with alternating eyes points at the warning",
+          has(ModeLine(5, 0, false, true), "while the eyes alternate"));
+    Check("mode: mono", has(ModeLine(5, 2, false, false), "in mono"));
+    Check("mode: the fall-back warns only when temporal", FallbackWarning(5, 2)[0] != 0 &&
+                                                              FallbackWarning(4, 1)[0] != 0 &&
+                                                              FallbackWarning(1, 0)[0] == 0 &&
+                                                              FallbackWarning(0, 0)[0] == 0);
+    Check("mode: fsr1 is not a word any more (2026-12-09)", !Parse("fsr1").understood);
+}
+
+// FSR per eye: which context each dispatch goes to, and when its history starts again.
+void TestRouter() {
+    const auto in = [](uint64_t right, uint64_t now, float frameMs = 16.0f) {
+        RouteIn r;
+        r.twin = true;
+        r.pairs = true;
+        r.rightRenders = right;
+        r.gameFrameMs = frameMs;
+        r.nowMs = now;
+        return r;
+    };
+    // Off: no twin, or not native pairs: the game's context, its call as it was.
+    {
+        EyeRouter r;
+        RouteIn x = in(1, 100);
+        x.twin = false;
+        const Route a = r.Next(x);
+        Check("router: no twin, not routed", !a.routed && a.eye == 0 && !a.reset && a.frameMs == 16.0f);
+        x = in(2, 116);
+        x.pairs = false;
+        const Route b = r.Next(x);
+        Check("router: not native pairs, not routed", !b.routed && b.eye == 0 && !b.reset);
+    }
+    // A tick of pairs: left (the game's context), then right (the twin) once the right render started.
+    EyeRouter r;
+    const Route l1 = r.Next(in(0, 1000));
+    Check("router: the first dispatch is the left eye's, fresh", l1.routed && l1.eye == 0 && l1.reset && l1.resetByMod);
+    const Route r1 = r.Next(in(1, 1005, 0.1f));
+    Check("router: after a right render started, the right eye's, fresh",
+          r1.routed && r1.eye == 1 && r1.reset && r1.frameByMod && Near(r1.frameMs, kFirstFrameMs));
+    const Route l2 = r.Next(in(1, 1016));
+    Check("router: the next tick's first is left, no reset", l2.eye == 0 && !l2.reset && l2.frameMs == 16.0f &&
+                                                                 !l2.frameByMod && !l2.sameEyeTwice);
+    const Route r2 = r.Next(in(2, 1021, 0.1f));
+    Check("router: right again, its own frame time", r2.eye == 1 && !r2.reset && r2.frameByMod &&
+                                                         Near(r2.frameMs, 16.0f));
+    // A tick whose second render was skipped: left twice, which is normal; then right counts once.
+    const Route l3 = r.Next(in(2, 1032));
+    const Route l4 = r.Next(in(2, 1048));
+    Check("router: a skipped second render: left twice", l3.eye == 0 && l4.eye == 0 && l4.sameEyeTwice);
+    // Two right renders started (one dispatch lost): one claim, the next is left.
+    const Route r3 = r.Next(in(4, 1053, 0.1f));
+    const Route l5 = r.Next(in(4, 1064));
+    Check("router: a lost right dispatch is claimed once", r3.eye == 1 && l5.eye == 0);
+    const Route l6 = r.Next(in(4, 1080));
+    Check("router: no new right render, no right eye", l6.eye == 0);
+    // The game's reset (a camera cut) goes to both, not counted as the mod's.
+    RouteIn cut = in(5, 1085, 0.1f);
+    cut.gameReset = true;
+    const Route rc = r.Next(cut);
+    Check("router: the game's reset kept", rc.eye == 1 && rc.reset && !rc.resetByMod);
+    // An eye without its own previous camera (no bank): its motion vectors point at the other eye.
+    RouteIn noBank = in(5, 1096);
+    noBank.ownPrev[0] = false;
+    const Route lb = r.Next(noBank);
+    Check("router: no own previous camera, a fresh history", lb.eye == 0 && lb.reset && lb.resetByMod);
+    // Stale: more than kStaleMs since the eye's last dispatch.
+    const Route ls = r.Next(in(5, 1096 + kStaleMs + 1));
+    Check("router: a stale eye starts again", ls.eye == 0 && ls.reset && ls.frameMs == 16.0f);
+    const Route rs = r.Next(in(6, 1096 + kStaleMs + 6, 0.1f));
+    Check("router: a stale right eye starts again, first frame time", rs.eye == 1 && rs.reset &&
+                                                                          Near(rs.frameMs, kFirstFrameMs));
+    // Routing stops (paused, AER): the game's context gets one reset (it held the left eye
+    // only), a right render from before is not claimed later, and both start fresh after.
+    RouteIn off = in(7, 1400);
+    off.pairs = false;
+    const Route o1 = r.Next(off);
+    const Route o2 = r.Next(off);
+    Check("router: off: one reset of the game's context", !o1.routed && o1.reset && o1.resetByMod && !o2.reset);
+    const Route back = r.Next(in(7, 1420));
+    Check("router: back on: the old right render not claimed, left fresh", back.routed && back.eye == 0 && back.reset);
+    const Route backR = r.Next(in(8, 1425, 0.1f));
+    Check("router: back on: right fresh", backR.eye == 1 && backR.reset);
+    // The frame time: kept when it reads as real, the mod's when frozen or not a number.
+    EyeRouter f;
+    f.Next(in(0, 1000));
+    const Route nan = f.Next(in(0, 1020, std::nanf("")));
+    Check("router: a frame time that is not a number is the mod's", nan.frameByMod && Near(nan.frameMs, 20.0f));
+    const Route big = f.Next(in(0, 1040, 5000.0f));
+    Check("router: a frame time over a second is the mod's", big.frameByMod && Near(big.frameMs, 20.0f));
+    const Route clamp = f.Next(in(0, 1040, 0.0f));
+    Check("router: the mod's frame time is at least 1 ms", clamp.frameByMod && Near(clamp.frameMs, 1.0f));
+}
+
+void TestPerEyeAdvice() {
+    Check("advice: per eye under native stereo is not the doubling warning",
+          std::string(Advice(5, 2, false, true, Mode::Fsr, true)).find("FSR per eye") != std::string::npos);
+    Check("advice: per eye without native stereo says so",
+          std::string(Advice(5, 0, false, false, Mode::Fsr, true)).find("native stereo is not on") != std::string::npos);
+    Check("advice: without per eye, the doubling warning",
+          std::string(Advice(5, 2, false, true, Mode::Fsr)).find("WARNING") != std::string::npos);
 }
 
 void TestFfx() {
@@ -386,7 +511,10 @@ int main() {
     TestParse();
     TestRcas();
     TestAdvice();
+    TestModeLine();
     TestFfx();
+    TestRouter();
+    TestPerEyeAdvice();
     TestDraw();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -5,6 +5,19 @@ here. A game patch invalidates them until re-validated.
 
 ## Current development build
 
+Pinned since 2026-12-03 (`src/core/ModSwitches.h` `kPinnedLabel`, `kPinnedSha256`, `kPinnedSize`;
+the port: commit 849f74b3, `docs/port/offsets-0623.1807-to-1110.1020.tsv`):
+
+| Field | Value |
+|---|---|
+| Build string (window title) | `v1053.9.1110.1020` |
+| Steam build | 26564530 (2026-12-03) |
+| Exe | `GhostOfTsushima.exe` |
+| Size | 29,413,840 bytes |
+| SHA-256 | `4181189DA80A4761C1C07614F3F0A3B5B2545F93E9557FEC6BB086E6465B9680` |
+
+## The previous build (until 2026-12-03)
+
 | Field | Value |
 |---|---|
 | Build string (window title) | `v1053.9.0623.1807` |
@@ -41,3 +54,4 @@ here. A game patch invalidates them until re-validated.
 | Date | Build | Probe | Result |
 |---|---|---|---|
 | 2026-11-21 | `v1053.9.0623.1807` | 0.1 (root CBV + descriptor tables) | Runs; 12 root CBVs, 0 descriptor-table CBVs, camera not yet located |
+| 2026-12-03 | `v1053.9.1110.1020` | the port (849f74b3) | Every offset moved by `tools/port_offsets.py`; `signatures_selftest` checks the signatures in the exe ([SIGNATURES.md](SIGNATURES.md)) |

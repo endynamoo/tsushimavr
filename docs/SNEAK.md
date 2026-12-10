@@ -144,6 +144,13 @@ Code: `src/game/SneakNotice.cpp`, the math `Sneak.h NoticeRate`; the RE is in
   start, and while it scales, at most once a second: `sneak: notice 0.50: an enemy's awareness
   of crouched Jin fills at 0.400/s, not 0.800/s (N scaled so far)`.
 
+### The challenge's spotting (2026-12-09, bout 265 hotfix)
+
+The same hook works the other way at a challenge's start (docs/CHALLENGE.md): for 8 s
+(`sneak::ForceNoticeUntil`), every awareness meter filling for Jin fills at least at 4 a second
+(`kForceRate`: full in 0.25 s), so the game's own AI spots him and comes. It is every enemy whose
+meter is filling, not only the challenge's (a TODO after 0.2). Built, not confirmed in the headset.
+
 ## To check in the headset
 
 - Run at full stick (L3), tap the right stick click: Jin slows to a crouch-walk and stays

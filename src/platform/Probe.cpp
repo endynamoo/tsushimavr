@@ -4,7 +4,9 @@
 // It never forces a resource state, never re-records a command list, and never
 // touches game memory. Everything it learns is written next to the DLL.
 
+#include <thread>
 #include "platform/Probe.h"
+#include "core/SwitchFiles.h"
 
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -37,16 +39,20 @@
 #include "game/AudioProbe.h"
 #include "game/CameraProbe.h"
 #include "game/EnemyScan.h"
+#include "game/FlatFastForwardGame.h"
 #include "game/GameSound.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
 #include "game/SplashSkipGame.h"
 #include "game/TitleBackgroundGame.h"
 #include "game/TitleSceneGame.h"
+#include "game/StoryProbeGame.h"
+#include "game/BattlefieldDeadGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/MeleePhysics.h"
 #include "game/BowPhysics.h"
+#include "game/ModSaveGame.h"
 #include "platform/CrashFormat.h"
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
@@ -55,6 +61,7 @@
 #include "platform/DrawTrace.h"
 #include "render/HudSplit.h"
 #include "render/MainDepth.h"
+#include "render/HeadsetResolutionGame.h"
 #include "platform/FocusGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/VTable.h"
@@ -281,7 +288,7 @@ void RefreshViewPatch() {
         return;
     }
     lastCheck = now;
-    std::ifstream file(g_dir + L"view_patch.txt");
+    switches::Stream file(g_dir, L"view_patch.txt");
     ViewPatch next{};
     if (file) {
         std::string text;
@@ -451,6 +458,9 @@ VTablePatch g_factoryHwndPatch;         // CreateSwapChainForHwnd (15)
 VTablePatch g_factoryCompositionPatch;  // CreateSwapChainForComposition (24)
 SafetyHookInline g_presentHook;         // IDXGISwapChain::Present (vtable 8)
 SafetyHookInline g_present1Hook;        // IDXGISwapChain1::Present1 (vtable 22)
+// resolution.txt (render/HeadsetResolutionGame.h): only with the file.
+SafetyHookInline g_resizeHook;          // IDXGISwapChain::ResizeBuffers (vtable 13)
+SafetyHookInline g_resize1Hook;         // IDXGISwapChain3::ResizeBuffers1 (vtable 39)
 
 bool g_queueVtablePatched = false;
 bool g_factoryVtablePatched = false;
@@ -1806,6 +1816,41 @@ void RememberPresentQueue(IUnknown* device) {
     }
 }
 
+bool SwapchainWindowed(IDXGISwapChain* swapchain) {
+    BOOL fullscreen = FALSE;
+    return !(swapchain && SUCCEEDED(swapchain->GetFullscreenState(&fullscreen, nullptr)) && fullscreen);
+}
+
+HRESULT STDMETHODCALLTYPE HookResizeBuffers(IDXGISwapChain* self, UINT count, UINT width,
+                                            UINT height, DXGI_FORMAT format, UINT flags) {
+    uint32_t w = width, h = height;
+    headsetres::Override(&w, &h, SwapchainWindowed(self), "ResizeBuffers");
+    return g_resizeHook.stdcall<HRESULT>(self, count, w, h, format, flags);
+}
+
+HRESULT STDMETHODCALLTYPE HookResizeBuffers1(IDXGISwapChain3* self, UINT count, UINT width,
+                                             UINT height, DXGI_FORMAT format, UINT flags,
+                                             const UINT* nodeMasks, IUnknown* const* queues) {
+    uint32_t w = width, h = height;
+    headsetres::Override(&w, &h, SwapchainWindowed(self), "ResizeBuffers1");
+    return g_resize1Hook.stdcall<HRESULT>(self, count, w, h, format, flags, nodeMasks, queues);
+}
+
+// resolution.txt: the game's resizes at the mod's size too (only with the file).
+void InstallResizeHooks(IDXGISwapChain* swapchain) {
+    if (!headsetres::Active()) return;
+    void** vtable = *reinterpret_cast<void***>(swapchain);
+    g_resizeHook = safetyhook::create_inline(vtable[13], reinterpret_cast<void*>(&HookResizeBuffers));
+    Log("resolution: ResizeBuffers %s at %p", g_resizeHook ? "hooked" : "NOT hooked", vtable[13]);
+    IDXGISwapChain3* swapchain3 = nullptr;
+    if (SUCCEEDED(swapchain->QueryInterface(IID_PPV_ARGS(&swapchain3))) && swapchain3) {
+        void* target = (*reinterpret_cast<void***>(swapchain3))[39];
+        g_resize1Hook = safetyhook::create_inline(target, reinterpret_cast<void*>(&HookResizeBuffers1));
+        Log("resolution: ResizeBuffers1 %s at %p", g_resize1Hook ? "hooked" : "NOT hooked", target);
+        swapchain3->Release();
+    }
+}
+
 void InstallSwapchainHooks(IDXGISwapChain* swapchain) {
     if (!swapchain) {
         return;
@@ -1842,6 +1887,7 @@ void InstallSwapchainHooks(IDXGISwapChain* swapchain) {
         }
         swapchain1->Release();
     }
+    InstallResizeHooks(swapchain);
 }
 
 void LogSwapchain(const DXGI_SWAP_CHAIN_DESC1& desc) {
@@ -1853,6 +1899,15 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChainForHwnd(
     IDXGIFactory2* self, IUnknown* device, HWND hwnd, const DXGI_SWAP_CHAIN_DESC1* desc,
     const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen, IDXGIOutput* restrict,
     IDXGISwapChain1** out) {
+    // resolution.txt: the swapchain at the mod's size (render/HeadsetResolutionGame.h).
+    DXGI_SWAP_CHAIN_DESC1 sized{};
+    if (desc) {
+        sized = *desc;
+        if (headsetres::Override(&sized.Width, &sized.Height, !fullscreen || fullscreen->Windowed,
+                                 "CreateSwapChainForHwnd")) {
+            desc = &sized;
+        }
+    }
     const HRESULT hr =
         g_createSwapChainForHwnd(self, device, hwnd, desc, fullscreen, restrict, out);
     if (SUCCEEDED(hr) && out && *out) {
@@ -1870,6 +1925,13 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChainForComposition(IDXGIFactory2* self,
                                                              const DXGI_SWAP_CHAIN_DESC1* desc,
                                                              IDXGIOutput* restrict,
                                                              IDXGISwapChain1** out) {
+    DXGI_SWAP_CHAIN_DESC1 sized{};
+    if (desc) {
+        sized = *desc;
+        if (headsetres::Override(&sized.Width, &sized.Height, true, "CreateSwapChainForComposition")) {
+            desc = &sized;
+        }
+    }
     const HRESULT hr = g_createSwapChainForComposition(self, device, desc, restrict, out);
     if (SUCCEEDED(hr) && out && *out) {
         ++g_swapchainCount;
@@ -1885,6 +1947,14 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChainForComposition(IDXGIFactory2* self,
 HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* device,
                                               DXGI_SWAP_CHAIN_DESC* desc,
                                               IDXGISwapChain** out) {
+    DXGI_SWAP_CHAIN_DESC sized{};
+    if (desc) {
+        sized = *desc;
+        if (headsetres::Override(&sized.BufferDesc.Width, &sized.BufferDesc.Height,
+                                 sized.Windowed != FALSE, "CreateSwapChain")) {
+            desc = &sized;
+        }
+    }
     const HRESULT hr = g_createSwapChain(self, device, desc, out);
     if (SUCCEEDED(hr) && out && *out) {
         ++g_swapchainCount;
@@ -2031,16 +2101,43 @@ bool Start() {
     extern HMODULE g_selfModule;
     g_dir = ModuleDir(g_selfModule);
     g_iniPath = g_dir + L"tsushimavr.ini";
-    if (GetFileAttributesW((g_dir + modswitch::kFlatFile).c_str()) != INVALID_FILE_ATTRIBUTES) {
+    // save.txt (docs/MOD-SAVE.md): the game's saves in <game>\TsushimaVR Save\, first thing,
+    // before the game's save system starts; in flat and safe mode too, so that the player's
+    // save is the same one however the game is played. Its own byte checks stand for the build.
+    modsave::Install(g_dir);
+    if (switches::SwitchOn(g_dir, modswitch::kFlatFile)) {
         g_flat = true;
         Log("probe: %ls is there: the mod stays off, and the game is played flat",
             modswitch::kFlatFile);
         crash::Mark(progress::Stage::Flat);
+        // story.txt probe (docs/STORY-STAMP.md): the owner's flat run. Read only: the task
+        // graph once a second on a thread of its own, written out as in VR. Nothing else of
+        // the mod runs.
+        if (switches::SwitchOn(g_dir, L"story.txt") && !crash::SafeMode()) {
+            storyprobe::Start(false);
+            const std::wstring dir = g_dir;
+            std::thread([dir] {
+                Log("probe: flat: the story probe runs on its own thread");
+                for (;;) {
+                    storyprobe::ReadSwitch(dir);
+                    storyprobe::NoteImage();
+                    Sleep(250);
+                }
+            }).detach();
+        }
+        // battlefield.txt probe (docs/BATTLEFIELD-DEAD.md): read only, on a thread of its own;
+        // the dead and the objects near Jin, so the flat run can capture the prologue's beach.
+        battlefield::StartThread(g_dir, crash::SafeMode(), false);  // flat: never writes
+        // flat_ff.txt (game/FlatFastForward.h): the cutscene fast-forward, alone: View::SetPose
+        // hooked and the game's clock slot, driven from the pad and the keyboard. Off without it.
+        flatff::Start(g_dir, crash::SafeMode());
         return true;
     }
 
     LoadConfig();
     LogEnvironment();
+    // resolution.txt (EXPERIMENTAL, docs/HEADSET-RESOLUTION.md): before the game's swapchain.
+    headsetres::Init(g_dir, crash::SafeMode());
     Log("probe: starting");
 
     // Exact-build gate. On another build, the mod stays off as in flat mode: its offsets
@@ -2048,7 +2145,7 @@ bool Start() {
     // check a new build: then only the game-memory hooks are left out, as before.
     const bool buildSupported = build::Check();
     if (!buildSupported &&
-        GetFileAttributesW((g_dir + L"unsupported_build.txt").c_str()) == INVALID_FILE_ATTRIBUTES) {
+        !switches::SwitchOn(g_dir, L"unsupported_build.txt")) {
         g_flat = true;
         Log("probe: not the supported build (%s): the mod stays off, and the game is played flat",
             build::PinnedLabel());
@@ -2098,6 +2195,9 @@ bool Start() {
         // found and the spawn's log-only hook. jin_buffs.txt (off with no file): Jin's hooks.
         systemicdump::Start(g_dir, crash::SafeMode());
         jinbuffs::Start(g_dir, crash::SafeMode());
+        storyprobe::Start(crash::SafeMode());  // story.txt probe: off in safe mode
+        // battlefield.txt: the probe (read only) and step A, the dead pools opened up (BattlefieldDead.h).
+        battlefield::StartThread(g_dir, crash::SafeMode(), true);
         // title_background.txt: the title's background in the Legends red in the headset
         // (legends with no file; docs/MAIN-MENU.md "The Legends background").
         titlebg::Start(g_dir, crash::SafeMode());

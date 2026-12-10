@@ -1,4 +1,5 @@
 #include "render/HudSplit.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 #include <wrl/client.h>
@@ -1079,19 +1080,15 @@ void* const kDetours[kAllSlots] = {
 }  // namespace
 
 void Init(const std::wstring& dir) {
-    const bool off = GetFileAttributesW((dir + L"no_hud_split.txt").c_str()) !=
-                     INVALID_FILE_ATTRIBUTES;
-    const bool noFloating = GetFileAttributesW((dir + L"no_floating_ui.txt").c_str()) !=
-                            INVALID_FILE_ATTRIBUTES;
+    const bool off = switches::SwitchOn(dir, L"no_hud_split.txt");
+    const bool noFloating = switches::SwitchOn(dir, L"no_floating_ui.txt");
     g_enabled = !off && !noFloating;
-    g_worldWithoutUi = GetFileAttributesW((dir + L"no_clean_world.txt").c_str()) ==
-                       INVALID_FILE_ATTRIBUTES;
+    g_worldWithoutUi = !switches::SwitchOn(dir, L"no_clean_world.txt");
     Log("hud split: %s", g_enabled ? "ON: the HUD's quads show only what the game's UI pass "
                                      "draws (no_hud_split.txt turns it off)"
                         : off      ? "off (no_hud_split.txt): the HUD uses the key"
                                    : "off (no_floating_ui.txt)");
-    g_tintGuard = GetFileAttributesW((dir + L"no_hud_tint_guard.txt").c_str()) ==
-                  INVALID_FILE_ATTRIBUTES;
+    g_tintGuard = !switches::SwitchOn(dir, L"no_hud_tint_guard.txt");
     if (g_enabled) {
         Log("hud split: the eyes get the world without the UI: %s",
             g_worldWithoutUi ? "ON (no_clean_world.txt turns it off)"
@@ -1103,7 +1100,7 @@ void Init(const std::wstring& dir) {
     // hud_trace.txt (HudSplitRules.h): read at start, as the hooks it needs are put in then.
     g_dir = dir;
     g_traceOn = g_enabled &&
-                GetFileAttributesW((dir + L"hud_trace.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+                switches::SwitchOn(dir, L"hud_trace.txt");
     if (g_traceOn) {
         LARGE_INTEGER frequency;
         QueryPerformanceFrequency(&frequency);

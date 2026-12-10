@@ -56,6 +56,8 @@ std::atomic<bool> g_crouched{false};
 std::atomic<uint64_t> g_crouchMs{0};
 std::atomic<uint64_t> g_scaled{0};
 std::atomic<uint64_t> g_lastLog{0};
+std::atomic<uint64_t> g_forceUntil{0};
+std::atomic<uint64_t> g_forced{0};
 
 bool Matches(uintptr_t offset, const uint8_t* bytes, size_t size) {
     return std::memcmp(reinterpret_cast<const void*>(g_base + offset), bytes, size) == 0;
@@ -63,9 +65,19 @@ bool Matches(uintptr_t offset, const uint8_t* bytes, size_t size) {
 
 // The AI's threads: atomics only.
 void OnRate(safetyhook::Context& ctx) {
+    const uint64_t now = GetTickCount64();
+    // The challenge's call (ForceNoticeUntil): any enemy filling a meter for Jin fills it fast.
+    if (now < g_forceUntil.load(std::memory_order_relaxed) && ctx.rbx >= 0x10000) {
+        const uintptr_t hero = *reinterpret_cast<const volatile uintptr_t*>(g_base + horde::kLocalHero);
+        const uintptr_t who = *reinterpret_cast<const uintptr_t*>(ctx.rbx + kRecordTarget);
+        if (hero != 0 && who == hero && ctx.xmm6.f32[0] < kForceRate) {
+            ctx.xmm6.f32[0] = kForceRate;
+            g_forced.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+    }
     const float notice = g_notice.load(std::memory_order_relaxed);
     if (!(notice < 1.0f)) return;
-    const uint64_t now = GetTickCount64();
     if (!CrouchFresh(g_crouched.load(std::memory_order_relaxed),
                      g_crouchMs.load(std::memory_order_relaxed), now)) {
         return;
@@ -105,6 +117,15 @@ void InstallNotice(uintptr_t base) {
         static_cast<unsigned long long>(kSites[0].at),
         static_cast<unsigned long long>(kSites[1].at), made,
         made ? "" : " (the game's code differs): notice changes nothing");
+}
+
+void ForceNoticeUntil(uint64_t untilMs) {
+    const uint64_t before = g_forced.exchange(0, std::memory_order_relaxed);
+    g_forceUntil.store(untilMs, std::memory_order_relaxed);
+    Log("sneak: the challenge's call: enemies watching Jin spot him at %.1f/s for %.1f s "
+        "(%llu meters filled fast by the last call)",
+        static_cast<double>(kForceRate), static_cast<double>(untilMs - GetTickCount64()) / 1000.0,
+        static_cast<unsigned long long>(before));
 }
 
 void RemoveNotice() {

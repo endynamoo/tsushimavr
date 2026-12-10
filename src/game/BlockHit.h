@@ -16,6 +16,12 @@ namespace tsv::blockhit {
 
 // base: the game's image. If the game's code is not as expected, nothing is ever blocked.
 void Install(uintptr_t base);
+// The camera update only: tells the game to guard (its block, parry or deflect) for `ms`, as the
+// mod's LB did: asked of Jin's katana by its learned key and held by the mod (DirectBlock.h,
+// vr_input.txt block_direct), or LB held for `ms` (HoldLeftShoulder) when it is not asked or the
+// game says no. `again`: a guard let go and started anew (LB released for `gapMs` then held,
+// ReleaseThenHoldLeftShoulder with `keepLonger`). `what`: for the log. True if asked by key.
+bool GuardForGame(unsigned ms, bool again, unsigned gapMs, bool keepLonger, const char* what);
 void Remove();
 void SetOn(bool on);
 bool On();  // it is on, and ready: the game's own block can be left out

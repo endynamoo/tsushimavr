@@ -769,7 +769,7 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
     wchar_t title[256] = {};
     GetWindowTextW(owner, title, 256);
     g_title = title;
-    SetWindowTextW(owner, L"TsushimaVR: in the headset, stand in a T (B skips)");
+    SetWindowTextW(owner, L"Genkō: Fallen Tsushima: in the headset, stand in a T (B skips)");
     EnableWindow(owner, FALSE);
     g_thread = c.answered ? CreateThread(nullptr, 0, Thread, &c, 0, nullptr) : nullptr;
     if (g_thread) {
@@ -788,7 +788,7 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
         marker << "done or skipped before the game\n";
         Line(c, "pregame: the game starts; no prompt in it (%ls); black until it takes the headset",
              prompt::kMarkerFile);
-        SetWindowTextW(owner, L"TsushimaVR: starting the game");
+        SetWindowTextW(owner, L"Genkō: Fallen Tsushima: starting the game");
         return;  // HandOver ends the session
     }
     Line(c, "pregame: the game starts; the mod asks in the game");

@@ -75,7 +75,7 @@ enum class Part : uint8_t { None, Grip, Trigger, Stick, StickClick, ThumbRest, A
 // behind, so the player's left is on the left.
 enum class Spot : uint8_t {
     None, Mouth, Hilt, LeftHip, RightHip, LeftShoulder, RightShoulder, LeftForearm, RightChest,
-    Blade, Reins, Waist
+    Blade, Reins, Waist, RightForearm
 };
 
 // The motion, when there is no body spot to show.
@@ -203,6 +203,8 @@ inline constexpr Control kControls[] = {
      Hand::Left, Part::ThumbRest, Spot::LeftHip, Motion::None, L"challenge.txt", Status::Changing, Default::On, L"start-standoff.gif"},
     {Group::Standoffs, L"Flash", L"Any draw or pull, foe ahead", L"None",
      Hand::Either, Part::Grip, Spot::None, Motion::Pull, L"challenge.txt", Status::Changing, Default::On, nullptr},
+    {Group::Standoffs, L"Chain-slash", L"Slash again right after a kill", L"None",
+     Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"challenge.txt", Status::Changing, Default::On, nullptr},
     // --- Horse -------------------------------------------------------------------------------
     {Group::Horse, L"Call horse", L"Thumb rest, hand at mouth", L"D-pad left",
      Hand::Either, Part::ThumbRest, Spot::Mouth, Motion::None, nullptr, Status::Tested, Default::On, L"call-horse.gif"},
@@ -246,6 +248,10 @@ inline constexpr Control kControls[] = {
     // --- Gadgets -----------------------------------------------------------------------------
     {Group::Gadgets, L"Kunai", L"Grip left forearm, throw", L"RB",
      Hand::Right, Part::Grip, Spot::LeftForearm, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"kunai.gif"},
+    // map_scroll.txt (game/MapScroll.h, 2026-12-09): the scroll on the right forearm opens the
+    // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver).
+    {Group::Gadgets, L"Map scroll", L"Grip right forearm, hold", L"View",
+     Hand::Left, Part::Grip, Spot::RightForearm, Motion::None, L"map_scroll.txt", Status::New, Default::Option, nullptr},
     {Group::Gadgets, L"Sticky bomb", L"Grip right chest, throw", L"RB",
      Hand::Right, Part::Grip, Spot::RightChest, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"sticky-bomb.gif"},
     {Group::Gadgets, L"Smoke bomb", L"Grip right shoulder, throw", L"RB",
@@ -265,9 +271,12 @@ inline constexpr Control kControls[] = {
     {Group::Menus, L"Motion guide", L"Opens once, B closes", L"None",
      Hand::Right, Part::B, Spot::None, Motion::None, L"no_vr_menu.txt", Status::Changing, Default::On, nullptr},
     {Group::Menus, L"Skip cutscene", L"Hold A button for 2 s", L"None",
-     Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::On, L"skip-cutscene.gif"},
-    {Group::Menus, L"Pause, map", L"Left menu button", L"Start",
-     Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
+     Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::Option, L"skip-cutscene.gif"},
+    // The menu button opens the mod's VR menu in play, never the game's START (2026-12-09,
+    // menu_button.txt, a file the launcher has no control for yet; its Game menu row opens the
+    // game's own pause menu, Map its map).
+    {Group::Menus, L"VR menu, pause", L"Left menu button", L"Start",
+     Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     {Group::Menus, L"Choose", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     {Group::Menus, L"Back", L"B button", L"B",

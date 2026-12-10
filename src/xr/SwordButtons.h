@@ -37,6 +37,9 @@ struct SwordState {
     bool tanto = false;  // the tanto is out of its sheath (in the right hand)
     // The tanto pinched beside the katana (DualWield.h, the pinch): the trigger holds it.
     bool pinch = false;
+    // no_katana.txt (game/JinArms.h, docs/NO-KATANA.md): Jin owns no katana, so nothing draws
+    // the game's: not the double press of X or Y either.
+    bool noKatana = false;
 };
 
 // A blade in his hand: the katana drawn, held or on its way, or the tanto out.
@@ -123,8 +126,8 @@ public:
         // pose (BlockHit.cpp). The draw below may still press it.
         pad->leftShoulder = false;
         if (sword.stored || sword.moving) {
-            pad->x = pad->x && twice_[0];
-            pad->y = pad->y && twice_[1];
+            pad->x = pad->x && twice_[0] && !sword.noKatana;
+            pad->y = pad->y && twice_[1] && !sword.noKatana;
         }
         if (sword.moving) {
             pad->rightShoulder = false;

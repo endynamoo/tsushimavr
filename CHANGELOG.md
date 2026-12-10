@@ -6,221 +6,78 @@ has releases.
 
 ## [Unreleased]
 
-### The new name: Genkō: Fallen Tsushima (2026-12-09)
+### v0.2.0: the Samurai update (2026-12-09)
 
-The project is now **Genkō: Fallen Tsushima** (元寇, the Mongol invasions of Japan). Only the name players see changes: the repo, `TsushimaVR.exe`, the mod's files, the saves and updates keep their names.
+The first release numbered 0.2, covering the work since v0.1.430 (2026-12-07 evening to 2026-12-09,
+about 250 commits). **Start a New game in VR:** the intro ride plays in the headset, and when the
+horse goes down you wake on the shore as the spirit of Jin, with your gear. Much of it is new and
+untested; most features have an off switch.
 
-### Built on 2026-12-09, not yet released or tested in the headset
+#### ✅ Confirmed in the headset
+- **Jin's head is hidden only in your view** (`head_view.txt`, on): his shadow keeps its head and
+  helmet. The hide radius is now 52 cm, so the helmet's crest stays hidden.
+- **No tutorial pop-ups** (`tutorials.txt` off); the game's pop-ups and its banner are smaller and
+  closer to the middle, each on its own panel.
+- **The VR main menu hands the headset to the game** as soon as the game has a picture after
+  New game, Continue or Load.
+- **The spirit start** (see below) ran end to end in the release candidate's bouts.
 
-Today is a "snowball build": features are built one after another and tested all together at the end. **Nothing
-here has been confirmed in the headset yet.** 🟡 is built and on; 🧪 is experimental.
-
-#### VR and the view
-- 🧪 **Native stereo draws both eyes for real**, with SMAA. Upscalers such as FSR 4 keep one history between frames,
-  which two eyes can't share, so native stereo uses SMAA.
-- 🧪 **Headset-shaped resolution (experimental):** the game renders at your eye's own size and shape (2880p on the
-  owner's Quest), with a resolution picker per headset in the launcher.
-- 🟡 **Smoother fights in the headset:** the headset gets its own GPU queue, so its frame rate no longer falls behind
-  a busy game in big fights.
-- 🟡 **A debug panel** in the headset that shows the frame rate; both stick clicks (L3+R3) hide and show it.
-- 🟡 **No fight-start blur:** the game's blur is held off, and only the short dark-red edge pulse remains.
-
-#### Saves and menus
-- 🟡 **A separate mod save, "TsushimaVR Save"**, in the game's folder. On the launcher's Home page, choose to carry
-  your save over, start fresh, or use the original. It stays on your PC only (no cloud sync); back up your saves
-  first.
-- 🧪 **The VR main menu:** a red, Legends-style realm on start instead of black, a panel with a laser from either
-  hand (Continue, Load, New game, Settings, Quit), and an Auto load box in the launcher. Still being wired up.
-
-#### Enemies and the world
-- 🟡 **Mongols and Oni as separate sides:** Oni groups appear beside the game's Mongol groups.
-- 🟡 **The red tone follows the live Oni,** and fades when they're dead.
-- 🟡 **One spawn system** behind every enemy and ally the mod adds.
-- 🔜 In progress: **enemy costumes** (Mongols dressed by tribe, picked per spawn).
-
-#### Loot
-- 🟡 **Enemies drop loot** by enemy type (tougher enemies drop more often), with rarities shown by colour.
-- 🟡 **Real enemy swords as katana loot,** and gadget pouches.
-- 🟡 **Equip by body spot:** pick it up and let go at its place on Jin's body; a **hip satchel** holds more.
-- 🔜 In progress: **armour as loot.**
-
-#### Jutsu
-- 🟡 **The seal stance:** both grips together at the chest, then tip one hand about 90° and hold it a moment. A hum
-  in the controllers tells you the stance is ready. Spells cost Resolve and have cooldowns.
-- 🟡 **Six spells:** **Ghost Host** (echoes of Jin as allies), **Chi-Homura**, **Kemuri** (a smoke vanish),
-  **Guide** (opens the VR menu), **Hachiman's Fury** (a chain of dash-cuts) and the **Spirit Dog** (a dog on Jin's
-  side for 20 s).
-
-#### Combat and movement
-- 🟡 **A hard head punch knocks a normal enemy down,** with the game's own fall and get-up; elites stumble.
-- 🟡 **The horse call, healing and assassinations** ask the game directly, with no pretend button press.
-- 🟡 **Force pull at any angle of the wrist.**
-- 🟡 **Two-handing without snaps** when the leading hand changes.
-- 🟡 **Run by swinging your arms:** walk, run and sprint.
-
-#### Plans (not built yet)
-- **The overrun world:** camps and villages to clear and hold, being built.
-- **The beta's opening:** Jin died on the bridge, and the beta starts with the katana, the tanto and armour.
-
-### v0.1.445: experimental end-of-day build (2026-12-08)
-
-The last build of a long day of testing. **It's experimental: much of what's new here hasn't been tested in the
-headset yet.** If a feature messes with your game, switch it off in the launcher's settings. Testing picks back up
-tomorrow (2026-12-09), and fixes ship as rolling updates.
-
-**A black screen after calibration is still normal for now:** the seamless boot loads straight into your save, and
-that can take a few seconds.
-
-#### ✅ Confirmed in the headset today
-- **Two-handing** the katana and the tanto: the first hand leads, the second holds on, and the fingers interlock on
-  the tanto.
-- **The tanto's perfect parry, then a stab:** the game's slow motion, and its impale with the tanto kept in your hand.
-- **Tossing between hands:** smooth catches in either hand, and a spun toss flips the grip (now a little easier to
-  spin).
-- **The left hand's katana** sits like the right hand's.
-- **Grass parting:** grass moves away from Jin's body and hands.
-- From earlier today: the seamless boot, auto-mount, Eternal Sunshine, and the katana's perfect dodge counter.
-
-#### 🧪 New in this build (not yet confirmed in the headset)
-
-**Combat**
-- **A set number of hits to kill** each kind of enemy: 4 for most, 5 for brutes, 6 for Oni, 7 for Oni brutes, 6 for
-  elites and 5 for bosses. Head hits count double. `damage.txt` sets it (easy: one fewer).
-- **Open-world fights no longer cut your damage to a third.** The mod mistook open-world enemies for allies and
-  treated every fight as a big battle. This was behind the "infinite health" Oni.
-- **The tanto:** stabs hit as hard as the katana, and a stab at the neck kills from **any side**, aware or not,
-  **bosses and elites included**. Hits land again 0.3 s after a parry (was 0.6 s).
-- **Parries and dodges** share one set of rules for every weapon. With the tanto, a perfect dodge goes to the tanto's
-  impale; if the game refuses, the mod's own counter strikes. A perfect parry the game ignored still gives you one
-  quick strike.
-- **The challenge** reaches enemies up to 40 m away (it used to be 15 m, so it often didn't start), and its first
-  draw always kills the nearest.
-- **Iai Flash** now needs only a calm draw (35 cm/s).
-- **Fists:** grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand.
-  Open hands never hit, and a fist grabs nothing. Punches land from 35 cm/s. A hard punch to the head stuns him and
-  knocks him back 1.5 m (elites lose their guard, bosses stagger).
-- **Gashes** show where each cut lands, over the game's own blood.
-- **The blade wipe:** one full stroke from the guard to the tip cleans the whole blade (it used to clean the hilt).
-- **The tanto gets bloody** too.
-
-**Weapons**
-- **One weapon table** drives the force pull, the grabs and the highlight for every weapon: the katana, the tanto,
-  their sheaths, and enemies' swords. A dropped sheath can be pulled back too.
-- **Enemies' swords** use the katana's force pull (aim anywhere along the blade, either hand), stay in your hand
-  until you let go, and now follow your hand.
-- **The tanto's sheath** is held exactly the way you hold the katana's hilt, and the other hand can reach the tanto
-  to draw it.
-- **The spun toss** is easier to trigger.
-- **Rocks stop things again.** The world's collision rays were only cast when other people were near, so alone in the
-  field hands and dropped weapons went through rocks. The mod now casts its own. A weapon that sinks into the ground
-  is lifted back out, still free to pull.
-
-**Mushin**
-- **Resolve drains while it runs:** 1 every 3 s, plus 0.35 per draw-cut; it ends when Resolve runs out. Sheathe
-  quickly after the last kill.
-- **Jin runs at twice his sprint** in Mushin, back to normal when it ends. Jumps, dodges and dashes are untouched.
-
-**The world and enemies**
-- **Bigger groups:** `more_enemies.txt` takes `size` and `garrison` (try `48 24 12 size 3 garrison 3` for three
-  times the enemies). Extras join from out of view. Use a spare save slot: a camp may keep its extras in your save.
-- **Oni masks:** the Legends enemies now wear their real Oni masks (the earlier masks used the wrong names). Looks
-  apply when enemies spawn, so try a camp you haven't met since loading.
-- **The open-world side fix** reaches the fortresses, Chi-Homura's drain and Ghost Host too.
-- **A Legends red tone** in the world near Oni-held camps (`legends_world.txt red`): a first prototype.
-- **Auto-interact**, one system for walking into things: getting on your horse (it now finds your horse anywhere,
-  from the side or behind, even standing still facing it), squeeze gaps and crawlspaces. Loot, doors and shrines are
-  left alone.
-
-**Riding**
-- **The rein grab:** either hand takes either rein where you see it, and the rope runs through your fist and slides,
-  like a real rein.
-
-**Visuals**
-- **Chi-Homura's fire found:** the game's own fire blade. The gesture is now the scabbard and the hilt gripped, and
-  the right trigger held for half a second (the right stick click is left to the crouch). `chi_homura.txt test` lights
-  it on every draw.
-- **Grass parting** (✅ confirmed above).
-- **Native stereo** (`native_stereo.txt on`): both eyes rendered in the same game frame, falling back to the old way by
-  itself.
-- **Sharpness:** each eye sharpened on its own (the launcher's Picture page), and a log of which upscaler the game
-  runs.
-
-**Stability**
-- **Closing the game** no longer calls into the game once it starts shutting down (a second fix for the crash on
-  close; untested).
-- **A crash when extra enemies were taken out of a group** is fixed.
-
-**Research**
-- **Controls straight from OpenXR:** a plan to replace every emulated gamepad press with direct calls, starting with
-  the crouch.
-- **Ragdolls:** the game has no ragdoll physics; knock-downs are animations. The mod's own ragdoll had two bugs, both
-  found; a head punch can whip the head and body for a moment (`ragdoll.txt probe live`).
-- **The Legends look:** how Oni looks are applied to overworld enemies, and how places can be tinted red.
+#### 🧪 New in this build (built and self-tested, not all tried in the headset)
+- **Rendering:** 0.2 renders with **alternate eye rendering** (one eye per game frame). The
+  launcher's "Both eyes in each frame" mode is an early same-frame test, **not true native
+  stereo**: its second render refits the sun's shadows, so leaf shadows flicker. It is off by
+  default, and when it fails it now says why and closes the game instead of silently falling
+  back. True native stereo is planned for the next update (docs/NATIVE-STEREO.md).
+- **The spirit start** (`story.txt` `stamp`; docs/STORY-STAMP.md): at the dismount of the beach
+  ride (or a held-A skip that ends at it), the screen goes black; the mod checks it is the grown
+  Jin, takes him off the horse, stamps the prologue's tasks as done, completes the tutorials
+  under the black, places Jin on the shore with the game's own warp, lets go of the game's held
+  fade, and keeps Iki Island's opening shut. Gifts (stances, techniques, tools) are off by
+  default in 0.2. The held-A skip trigger needs 25 task rows, with a 10 s latch.
+- **The cutscene skip ships off** (`cutscene_skip.txt` `off`): it broke the new start. Turn it
+  back on in the launcher or the file.
+- **The flat game's progression stamped out:** new tool, new item and level-up cards are closed
+  for you (`progression.txt` off), and a new item no longer pauses the game (`prompt_stop.txt`).
+  The level-up card that shows anyway is held on a small quad of its own, with no flicker.
+- **Menus:** the controller's menu button opens the mod's VR menu (Resume, Game menu, Map,
+  Equipment, Settings, Quit), never the game's START (`menu_button.txt`). A game menu is decided
+  by the game's own screens, and shows on the floating screen.
+- **Equipment persistence** (`equipment.txt`, on): what Jin carries is recorded with each save and
+  put back when it loads; a tanto left in the world stays where it lay.
+- **The mod's saves** in `<game>\TsushimaVR Save` (`save.txt`: carry, fresh, original).
+- **The map scroll** (`map_scroll.txt`, not shipped yet): grab a scroll on Jin's right forearm to
+  open the map.
+- **Head follow:** Jin's head turns with your headset, so his shadow nods with you.
+- **The challenge:** the first flash dashes in when the enemy is past 2 m; the chain-slash's
+  window is 2.0 s (was 1.2) and a slash counts from 200 cm/s; enemies spot Jin for 8 s when a
+  challenge starts. Chain-slash: slash again after a kill to dash to the next enemy, no slow motion.
+- **Hits to kill x1.25:** normal 5, brute 6, Oni 8, Oni brute 9, elite 8, boss 6 (`damage.txt`).
+- **War scale:** `more_enemies.txt` ships `96 48 24 size 9 garrison 9 animals 3` (groups x9,
+  hostile animals x3), and `oni.txt` four Oni groups of six beside the Mongols. Overrun: camps
+  occupied, towns garrisoned, friendlies out (`overrun.txt`). More dead along the roads
+  (`battlefield.txt`: up to 16, 30 m apart).
+- **The world look gate:** the Legends red and Eternal Sunshine stay off in the prologue,
+  cutscenes and loads; the red follows live Oni, at 0.7.
+- **Arm sprint:** past a sprint, faster arms take Jin up to twice his sprint speed.
+- **Also:** jutsu spells (Ghost Host, Chi-Homura, Kemuri, Guide, Hachiman's Fury, Spirit Dog),
+  Legends gear and armour as loot, the VR main menu and practice yard, the debug panel (L3+R3),
+  headset-shaped resolution (experimental), the headset on its own GPU queue, FSR per eye (with
+  the same-frame test only), knock-downs, free reins, weapon pulls for enemies' swords, the
+  game's moves asked by key, and the mod shipping its own defaults (it writes each switch once,
+  never over yours).
+- **Fixes:** a rare crash at start (a hook made while the game ran that code could return to
+  address 0; the vendored safetyhook is patched, docs/RE-NOTES.md), the shadow frame of the
+  same-frame test, and the sun held still by Eternal Sunshine.
 
 #### 🛠️ Known issues
-- Crouching with the right stick click can turn into a dodge while the katana is drawn; try it sheathed.
-- The dive strike after a perfect dodge is refused by the game (a counter plays instead).
-- The seamless boot's black screen can last a few seconds.
-- Flower fields can still pop in places, especially on AMD's RX 9000 series.
+- Getting back out of a game menu sometimes needs A held or B pressed.
+- If Jin can't move on the shore, restart the game.
+- Soft-shadow flicker and pop-in are still being looked at; the eyes are one game frame apart
+  until native stereo.
 
-Total working hours: 116.
+### The new name: Genkō: Fallen Tsushima (2026-12-09)
 
-### v0.1.436: the testing build (2026-12-08)
-
-A full day of headset testing and building. **The newest features are experimental.** If one messes with your game,
-switch it off in the launcher's settings. **One more update is coming today.**
-
-**A black screen after calibration is normal for now:** the seamless boot loads straight into your save, and that can
-take a few seconds. A fix is on the way.
-
-#### ✅ Done (confirmed in the headset)
-- **Eternal Sunshine:** `sunshine.txt` holds the world at clear noon (a few places keep their own weather after a fast travel).
-- **The seamless boot:** calibration, then straight into Jin, faster (the save loads from the boot, no title).
-- **Auto-mount:** walk or jump into your horse's saddle and you're on; a short gate after getting off.
-- **Two-handing the katana** in a reverse grip; **the perfect dodge counter** with the katana.
-
-#### 🧪 New in this build (experimental, not yet confirmed in the headset)
-- **The challenge replaces the standoffs.** The scripted standoff is gone. The left grip on the scabbard and the left
-  thumb on the thumb rest call the enemies in front. Any draw or pull is an Iai Flash, and a cut that lands slows time
-  for 1.5 s so you can chain the next (up to 5).
-- **Iai Flash, reworked:** your own cut lands for sure on a fast draw (no game counter needed).
-- **Riding:** free reins that hang from the bit and can be grabbed anywhere, either hand, both in one fist; riding by the
-  reins: push to go (trot), pull to slow and stop, move them to turn, whip to speed up a step at a time.
-- **Mushin moves at normal speed** in the slowed world (`locomotion native` in `mushin.txt`).
-- **Weapons:**
-  - One force pull for every weapon, aimed where your controller points (palm up, down or sideways), either hand,
-    reaching 2.5 m and aiming at the whole weapon.
-  - The left hand as the main hand; the second hand closes on the handle and turns with you.
-  - The tanto and its sheath held and pulled apart like the katana; the tanto wins the grab over its sheath; its fingers
-    interlock when both hands hold it.
-  - Two blades in one hand: hold the katana and pull the trigger to pinch the tanto.
-  - A spun toss is caught in the other grip.
-  - Picking up and fighting with an enemy's sword (`enemy_weapons.txt take`).
-- **Combat:**
-  - No red or blue glints; a buzz before an attack instead (two pulses red, one blue).
-  - The tanto's perfect parry, then a thrust: the dash-in impale with the tanto.
-  - Hand-to-hand is a little stronger, and fists hit animals too.
-  - Blood on every katana hit, a gash on every cut, enemy faces at normal blood.
-  - Crouch at a run slows to a crouch-walk and stays down.
-- **The world:** auto squeeze-through gaps; Legends Oni rules for enemies (`legends_enemies.txt`); fortresses that
-  counter-attack (`fortress.txt`, logging first); the wake-up arrival on boot (`arrival` in `seamless_boot.txt`).
-
-#### 🛠️ Known issues (being worked on now)
-- **Hands and dropped weapons can pass through rocks** in this build: the world's collision rays stopped being cast.
-- The seamless boot's black screen can last a few seconds.
-- The dive strike after a perfect dodge is refused by the game (a counter plays instead).
-- Chi-Homura's fire, Legends Oni looks and spawns, the grass parting around your body, and FSR 4 are still in progress.
-- Flower fields can still pop in places.
-
-Total working hours: 112.
-
-### Announced: pre-beta on Friday 2026-12-11, beta on Friday 2026-12-18
-
-The beta is gated on jutsu spells (hand signs, starting with Ghost Host), fundamental combat (complete), new enemies, new weapons, a more physical world and a more physical Jin, and fortress systems that show the game's new direction. There's no story mode from the beta on: a new story is being made.
-
-### v0.1.433: README refresh (2026-12-07)
-
-The README is rewritten for where the mod stands today: a download-and-play section, what's confirmed in the headset this week, what's waiting for a test, what the next build fixes, the weapon system, hand-to-hand, the skills, known issues, what's coming next, updated controls, and new and replaced clips, with a clearer katana toss at the top. Total working hours: 109. The game files are the same as v0.1.430.
+The project is now called **Genkō: Fallen Tsushima** (formerly TsushimaVR). The launcher, its dialogs, the VR main menu and the docs show the new name. The repository, `TsushimaVR.exe`, the mod's files, the `TsushimaVR Save` folder and the update check stay as they were: nothing to reinstall, and saves carry on.
 
 ### v0.1.430: Bloody Bug Fixing, part 2 (2026-12-07)
 

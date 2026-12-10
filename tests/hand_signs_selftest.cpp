@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 
+#include "core/ShippedDefaults.h"
 #include "game/HandSigns.h"
 
 using namespace tsv;
@@ -650,6 +651,128 @@ void TestAxesRecognizer() {
     Check("axes: a sequence of two axes casts", one && s.cast == 0 && s.hand == 0);
 }
 
+// 2026-12-09 (docs/JUTSU.md): a stance with no sign says how far the hands turned; `menutap`
+// opens the menu on a quick clap with no sign.
+void TestNoSignAndMenuTap() {
+    {
+        hs::Recognizer r = Make("");
+        Enter(&r);
+        Run(&r, Sign(Clap(), 10.0f, 25.0f), 0.3f);  // short of a sign (45 +- 15)
+        Seen s = Run(&r, Let(Sign(Clap(), 10.0f, 25.0f)), kFrame);
+        Check("no sign: said on the cancel", s.cancelled == hs::Cancel::Grip && s.last.noSign);
+        Check("no sign: the peaks", Near(s.last.peak[0][0], 10.0f, 0.5f) &&
+                                        Near(s.last.peak[1][0], 25.0f, 0.5f));
+        Check("no sign: the stance's time", s.last.stanceS > 0.25f && s.last.stanceS < 0.4f);
+        Check("no sign: no menu without menutap", !s.last.menuTap);
+        Check("table: menutap off by default", r.config().menuTap == 0.0f);
+    }
+    {
+        hs::Recognizer r = Make("menutap 1\n");
+        Check("table: menutap 1", r.config().menuTap == 1.0f && r.config().badLines == 0);
+        Enter(&r);
+        Run(&r, Clap(), 0.3f);
+        Seen s = Run(&r, Let(Clap()), kFrame);
+        Check("menutap: a quick clap opens the menu", s.last.menuTap && s.last.noSign);
+    }
+    {
+        hs::Recognizer r = Make("menutap 0.5\n");
+        Enter(&r);
+        Run(&r, Clap(), 0.8f);
+        Seen s = Run(&r, Let(Clap()), kFrame);
+        Check("menutap: too long a clap does not", !s.last.menuTap && s.last.noSign);
+    }
+    {
+        hs::Recognizer r = Make("menutap 3\nnoautocast\n");
+        Enter(&r);
+        Run(&r, Sign(Clap(), 0.0f, 90.0f), 0.4f);  // a sign accepted, not cast
+        Seen s = Run(&r, Let(Sign(Clap(), 0.0f, 90.0f)), kFrame);
+        Check("menutap: not after a sign", !s.last.menuTap && !s.last.noSign);
+    }
+    {
+        hs::Recognizer r = Make("menutap 3\n");
+        Enter(&r);
+        Seen s = Run(&r, Sign(Clap(), 0.0f, 90.0f), 0.4f);  // the built-in R+90 casts
+        Check("menutap: a cast is no tap", s.cast == 0 && !s.last.menuTap && !s.last.noSign);
+    }
+    Check("table: menutap out of range", hs::Parse(true, "menutap 9\n").badLines == 1);
+}
+
+// 2026-12-09 (docs/JUTSU.md): the beta's shipped table, and the one shipped before read as it.
+void TestBetaTable() {
+    std::string shipped;
+    for (const tsv::shipped::Default& d : tsv::shipped::All()) {
+        if (std::wstring(d.file) == L"hand_signs.txt") shipped = d.text;
+    }
+    Check("beta: shipped is kBetaTable", shipped == hs::kBetaTable);
+    const hs::Config c = hs::Parse(true, hs::kBetaTable);
+    Check("beta: six spells, none bad", c.on && !c.builtIn && c.spells.size() == 6 && c.badLines == 0);
+    Check("beta: x only (the simple recognizer)", !c.axes);
+    Check("beta: hold 0.2, menutap 1, step 90, tolerance 22",
+          Near(c.hold, 0.2f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 22.0f));
+    const char* ids[] = {"ghost_host", "chi_homura", "kemuri", "guide"};
+    const hs::Sign signs[] = {hs::Sign{0, 1}, hs::Sign{1, 0}, hs::Sign{0, -1}, hs::Sign{-1, 0}};
+    for (int i = 0; i < 4; ++i) {
+        Check("beta: the spell's sign", c.spells[i].id == ids[i] && c.spells[i].effect == ids[i] &&
+                                            c.spells[i].signs.size() == 1 && c.spells[i].signs[0] == signs[i]);
+    }
+    // Each casts from its tip: 72 degrees is enough (90 - 22 = 68).
+    const float tips[4][2] = {{0.0f, 72.0f}, {72.0f, 0.0f}, {0.0f, -72.0f}, {-72.0f, 0.0f}};
+    for (int i = 0; i < 4; ++i) {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.17f);
+        const bool early = s.cast < 0;
+        s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.06f);
+        Check("beta: a 72-degree tip held 0.2 s casts its spell", early && s.cast == i);
+    }
+    bool migrated = false;
+    Check("migrate: the old shipped text is read as the beta's",
+          hs::Migrated(hs::kShippedBefore, &migrated) == hs::kBetaTable && migrated);
+    std::string crlf;
+    for (const char* p = hs::kShippedBefore; *p; ++p) {
+        if (*p == '\n') crlf += "  \r";
+        crlf += *p;
+    }
+    Check("migrate: with CRLF and spaces too", hs::Migrated(crlf + "\n\n", &migrated) == hs::kBetaTable && migrated);
+    const std::string own = std::string(hs::kShippedBefore) + "hold 0.3\n";
+    Check("migrate: the player's own text is kept", hs::Migrated(own, &migrated) == own && !migrated);
+    Check("migrate: the beta's is kept", hs::Migrated(hs::kBetaTable, &migrated) == hs::kBetaTable && !migrated);
+    Check("migrate: empty is kept", hs::Migrated("", &migrated).empty() && !migrated);
+    Check("migrate: the four-spell beta is read as the six",
+          hs::Migrated(hs::kBetaFour, &migrated) == hs::kBetaTable && migrated);
+    Check("migrate: the five-spell beta is read as the six",
+          hs::Migrated(hs::kBetaFive, &migrated) == hs::kBetaTable && migrated);
+    const hs::Spell& dog = c.spells[5];
+    Check("beta: the spirit dog's sign", dog.id == "spirit_dog" && dog.signs.size() == 1 &&
+                                             dog.signs[0] == (hs::Sign{-1, 1}));
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen s = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Check("beta: left back, right forward casts the spirit dog", s.cast == 5);
+    }
+    // Hachiman's Fury: both back, then both forward; no other spell starts with its first sign.
+    const hs::Spell& fury = c.spells[4];
+    Check("beta: hachiman's two signs", fury.id == "hachiman" && fury.signs.size() == 2 &&
+                                            fury.signs[0] == (hs::Sign{-1, -1}) &&
+                                            fury.signs[1] == (hs::Sign{1, 1}));
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen s = Run(&r, Sign(Clap(), -80.0f, -80.0f), 0.3f);
+        const bool waits = s.cast < 0;
+        s = Run(&r, Sign(Clap(), 80.0f, 80.0f), 0.3f);
+        Check("beta: back then forward casts hachiman", waits && s.cast == 4);
+    }
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen s = Run(&r, Sign(Clap(), -80.0f, -80.0f), 0.3f);
+        s = Run(&r, Sign(Clap(), 80.0f, 0.0f), 0.3f);
+        Check("beta: back then only the left forward is not hachiman", s.cast != 4);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -664,6 +787,8 @@ int main() {
     TestAxesText();
     TestAxesTable();
     TestAxesRecognizer();
+    TestNoSignAndMenuTap();
+    TestBetaTable();
     std::printf("hand_signs_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

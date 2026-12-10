@@ -1,4 +1,5 @@
 #include "game/FortressGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -22,6 +23,7 @@
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
 #include "game/RealHit.h"
+#include "game/StoryStampGame.h"
 
 namespace tsv::fortress {
 namespace {
@@ -882,7 +884,10 @@ void NoteImage(bool gameplay, bool menu) {
         g_nextRead = 0;
     }
     if (play && jin) RunPhase(s, now);
-    if (play && jin && g_phase == Phase::Idle && (g_restoreDue || g_reoccupyDue)) {
+    // Not while the spirit start is armed or a story stamp runs (StoryStampGame.h): the requests
+    // wait, still due.
+    if (play && jin && g_phase == Phase::Idle && (g_restoreDue || g_reoccupyDue) &&
+        !storystamp::HoldsWorldRequests()) {
         if (g_restoreDue) {
             StartRestore(s, now);
         } else {
@@ -982,7 +987,7 @@ std::string ReadText(const std::wstring& path, bool* present) {
 
 void ReadSwitch(const std::wstring& dir) {
     bool present = false;
-    const std::string text = ReadText(dir + L"fortress.txt", &present);
+    const std::string text = switches::SwitchText(dir, L"fortress.txt", &present);
     static std::string lastText = "?";
     static bool lastPresent = false;
     if (text != lastText || present != lastPresent) {

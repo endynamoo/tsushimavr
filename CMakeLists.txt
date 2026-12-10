@@ -20,18 +20,31 @@ add_library(tsushimavr SHARED
     src/game/GameSound.cpp
     src/game/CameraProbe.cpp
     src/game/CutsceneSkipGame.cpp
+    src/game/PromptStopGame.cpp
+    src/game/GameMenuGame.cpp
+    src/game/FlatFastForwardGame.cpp
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
     src/game/MainMenuGame.cpp
+    src/game/ModSaveGame.cpp
     src/game/SplashSkipGame.cpp
     src/game/SeamlessBootGame.cpp
     src/game/SeamlessArrivalGame.cpp
     src/game/OccupationGame.cpp
     src/game/FortressGame.cpp
+    src/game/OverrunGame.cpp
+    src/game/GearGame.cpp
+    src/game/EquipmentGame.cpp
     src/game/TitleBackgroundGame.cpp
     src/game/TitleSceneGame.cpp
     src/game/GamePiecesGame.cpp
     src/game/SystemicDumpGame.cpp
+    src/game/StoryProbeGame.cpp
+    src/game/StoryStampGame.cpp
+    src/game/TutorialsGame.cpp
+    src/game/GameFadeGame.cpp
+    src/game/PlaceJinGame.cpp
+    src/game/BattlefieldDeadGame.cpp
     src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
     src/game/AutoCalibration.cpp
@@ -53,6 +66,7 @@ add_library(tsushimavr SHARED
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
     src/game/EnemyReactionGame.cpp
+    src/game/KnockDownGame.cpp
     src/game/FakeAttack.cpp
     src/game/StandoffProbe.cpp
     src/game/Mushin.cpp
@@ -62,6 +76,8 @@ add_library(tsushimavr SHARED
     src/game/MushinStormGame.cpp
     src/game/SunshineGame.cpp
     src/game/LegendsWorldGame.cpp
+    src/game/WorldLookGame.cpp
+    src/game/FightBlurGame.cpp
     src/game/InfiniteResolveGame.cpp
     src/game/NoGlintsGame.cpp
     src/game/KageKubiGame.cpp
@@ -69,6 +85,7 @@ add_library(tsushimavr SHARED
     src/game/ChiHomuraGame.cpp
     src/game/GrassTouchGame.cpp
     src/game/PsysLookupGame.cpp
+    src/game/PsysIndexGame.cpp
     src/game/LegendsEnemiesGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp
@@ -76,7 +93,11 @@ add_library(tsushimavr SHARED
     src/game/MoreAttackers.cpp
     src/game/WaveTrace.cpp
     src/game/MoreEnemies.cpp
+    src/game/SpawnSystem.cpp
+    src/game/OniGroupsGame.cpp
+    src/game/PracticeYardGame.cpp
     src/game/GhostClones.cpp
+    src/game/JutsuGame.cpp
     src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
@@ -91,7 +112,14 @@ add_library(tsushimavr SHARED
     src/game/MeleePhysics.cpp
     src/game/BowPhysics.cpp
     src/xr/HeadTracking.cpp
+    src/xr/Fade.cpp
     src/xr/HudLayer.cpp
+    src/xr/DebugPanelLayer.cpp
+    src/xr/MenuRealmLayer.cpp
+    src/xr/MenuPanelLayer.cpp
+    src/game/VrMainMenuGame.cpp
+    src/game/InGameMenuGame.cpp
+    src/xr/MainMenuXr.cpp
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
     src/debug/DebugTools.cpp
@@ -109,6 +137,7 @@ add_library(tsushimavr SHARED
     src/render/GameDepthCopy.cpp
     src/render/MainDepth.cpp
     src/render/UpscaleGame.cpp
+    src/render/HeadsetResolutionGame.cpp
     src/render/StereoReproject.cpp
     src/render/Sparks.cpp
     src/render/Vignette.cpp
@@ -136,7 +165,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -370,6 +399,25 @@ set_target_properties(driver_stack_hook_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# safetyhook's mid hooks made while other threads run the hooked code (the vendored
+# externals/safetyhook, patched: bout 264's crash at start, 2026-12-09). Run:
+#   build\bin\mid_hook_race_selftest.exe
+add_executable(mid_hook_race_selftest
+    tests/mid_hook_race_selftest.cpp
+    externals/safetyhook/safetyhook.cpp
+    externals/safetyhook/Zydis.c
+)
+target_include_directories(mid_hook_race_selftest PRIVATE externals/safetyhook)
+target_compile_definitions(mid_hook_race_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(mid_hook_race_selftest PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:/permissive- /utf-8 /W3>
+)
+set_target_properties(mid_hook_race_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the VR camera math (header only, no game or headset). Run:
 #   build\bin\camera_math_selftest.exe
 add_executable(camera_math_selftest tests/camera_math_selftest.cpp)
@@ -389,6 +437,43 @@ target_include_directories(floating_ui_selftest PRIVATE src)
 target_compile_options(floating_ui_selftest PRIVATE /permissive- /utf-8 /W3)
 target_compile_definitions(floating_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(floating_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game menu probe's parsing and its lit-row rule (src/game/GameMenu.h,
+# header only; game_menu.txt, docs/GAME-MENU.md). Run:
+#   build\bin\game_menu_selftest.exe
+add_executable(game_menu_selftest tests/game_menu_selftest.cpp)
+target_include_directories(game_menu_selftest PRIVATE src)
+target_compile_options(game_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(game_menu_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's time stops for a prompt in play: the new-item cards confirmed with
+# A, else taken off the game's list (src/game/PromptStop.h, header only; prompt_stop.txt,
+# docs/ITEMS-AND-INVENTORY.md). Run:
+#   build\bin\prompt_stop_selftest.exe
+add_executable(prompt_stop_selftest tests/prompt_stop_selftest.cpp)
+target_include_directories(prompt_stop_selftest PRIVATE src)
+target_compile_options(prompt_stop_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(prompt_stop_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for tutorials.txt: the game's tutorial pop-ups (its trainers) asked complete
+# before they show (src/game/Tutorials.h, header only). Run:
+#   build\bin\tutorials_selftest.exe
+add_executable(tutorials_selftest tests/tutorials_selftest.cpp)
+target_include_directories(tutorials_selftest PRIVATE src)
+target_compile_options(tutorials_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(tutorials_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -431,6 +516,30 @@ set_target_properties(hud_tint_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the headset's frame pick and the XR thread's timing (src/render/PairPick.h,
+# src/xr/LoopTiming.h, header only). Run:
+#   build\bin\xr_timing_selftest.exe
+add_executable(xr_timing_selftest tests/xr_timing_selftest.cpp)
+target_include_directories(xr_timing_selftest PRIVATE src)
+target_compile_options(xr_timing_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(xr_timing_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the debug panel in the headset (src/debug/DebugPanel.h, header only): the
+# switch, the lines it shows, the font, the frame-time ring and the graph's scale. Run:
+#   build\bin\debug_panel_selftest.exe
+add_executable(debug_panel_selftest tests/debug_panel_selftest.cpp)
+target_include_directories(debug_panel_selftest PRIVATE src)
+target_compile_options(debug_panel_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(debug_panel_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for POV cutscenes (src/game/CutscenePov.h, header only). Run:
 #   build\bin\cutscene_pov_selftest.exe
 add_executable(cutscene_pov_selftest tests/cutscene_pov_selftest.cpp)
@@ -449,6 +558,18 @@ add_executable(cutscene_skip_selftest tests/cutscene_skip_selftest.cpp)
 target_include_directories(cutscene_skip_selftest PRIVATE src)
 target_compile_options(cutscene_skip_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(cutscene_skip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the flat cutscene fast-forward (src/game/FlatFastForward.h, header only):
+# flat_ff.txt, the camera's kinds and the auto start. Run:
+#   build\bin\flat_ff_selftest.exe
+add_executable(flat_ff_selftest tests/flat_ff_selftest.cpp)
+target_include_directories(flat_ff_selftest PRIVATE src)
+target_compile_options(flat_ff_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(flat_ff_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -503,6 +624,32 @@ set_target_properties(seamless_boot_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the VR main menu (src/game/VrMainMenu.h, VrMainMenuPanel.h,
+# src/render/MenuRealm.h, header only): the realm, the switch, Auto load, the boot's decision,
+# the laser's hit and the menu's states. Run:
+#   build\bin\vr_main_menu_selftest.exe
+add_executable(vr_main_menu_selftest tests/vr_main_menu_selftest.cpp)
+target_include_directories(vr_main_menu_selftest PRIVATE src)
+target_compile_options(vr_main_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(vr_main_menu_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the in-game VR menu on the menu button (src/game/InGameMenu.h,
+# InGameMenuPanel.h, InGameMenuEquipment.h, header only): menu_button.txt, the button's routing,
+# the let-go, the game menu watch, the pages and the state machine. Run:
+#   build\bin\in_game_menu_selftest.exe
+add_executable(in_game_menu_selftest tests/in_game_menu_selftest.cpp)
+target_include_directories(in_game_menu_selftest PRIVATE src)
+target_compile_options(in_game_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(in_game_menu_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the Big Crunch's occupation (src/game/Occupation.h, header only):
 # crunch_occupy.txt, which tasks are requested, the dump's CSV and the load watch. Run:
 #   build\bin\occupation_selftest.exe
@@ -515,13 +662,63 @@ set_target_properties(occupation_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Legends gear in single player (src/game/Gear.h, header only): gear.txt,
+# the drop rolls, the perk ranges, the save's round trip and recovery, the slots, the satchel,
+# the unlock refusal, the pouch's count clamp and the katana's floor multiplier. Run:
+#   build\bin\gear_selftest.exe
+add_executable(gear_selftest tests/gear_selftest.cpp)
+target_include_directories(gear_selftest PRIVATE src)
+target_compile_options(gear_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(gear_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for equipment persistence (src/game/Equipment.h, header only; equipment.txt,
+# docs/EQUIPMENT-PERSISTENCE.md): the record's round trip and refusals, the atomic write, the
+# slot mapping by the save's bytes, the decisions on a load. Run:
+#   build\bin\equipment_selftest.exe
+add_executable(equipment_selftest tests/equipment_selftest.cpp)
+target_include_directories(equipment_selftest PRIVATE src)
+target_compile_options(equipment_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(equipment_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the mod's own save folder (src/game/ModSave.h, header only): save.txt,
+# the save root's move, the first run's choice and the copy (never over a file). Run:
+#   build\bin\mod_save_selftest.exe
+add_executable(mod_save_selftest tests/mod_save_selftest.cpp)
+target_include_directories(mod_save_selftest PRIVATE src)
+target_compile_options(mod_save_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mod_save_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the fortress loop's first slice (src/game/Fortress.h, header only):
 # fortress.txt, the location kinds, the tracker's events and the counter-attack's steps. Run:
-#   buildinortress_selftest.exe
+#   build\bin\fortress_selftest.exe
 add_executable(fortress_selftest tests/fortress_selftest.cpp)
 target_include_directories(fortress_selftest PRIVATE src)
 target_compile_options(fortress_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(fortress_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for overrun.txt (src/game/Overrun.h, header only): its words and parts, the
+# save-safety gate, which camps flip, which pools and archetypes are friendly, the garrisons. Run:
+#   build\bin\overrun_selftest.exe
+add_executable(overrun_selftest tests/overrun_selftest.cpp)
+target_include_directories(overrun_selftest PRIVATE src)
+target_compile_options(overrun_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(overrun_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -563,7 +760,14 @@ set_target_properties(title_scene_selftest PROPERTIES
 # pieces of the game's code). Run:
 #   build\bin\systemic_dump_selftest.exe
 #   build\bin\jin_buffs_selftest.exe
-foreach(crunch_test systemic_dump_selftest jin_buffs_selftest)
+#   build\bin\story_probe_selftest.exe (story.txt's probe, src/game/StoryProbe.h)
+#   build\bin\story_stamp_selftest.exe (story.txt's stamp, src/game/StoryStamp.h)
+#   build\bin\place_jin_selftest.exe (place.txt and the stamp's shore, src/game/PlaceJin.h)
+#   build\bin\battlefield_selftest.exe (battlefield.txt's probe, src/game/BattlefieldDead.h)
+#   build\bin\spirit_start_selftest.exe (story.txt's at_grant, src/game/SpiritStart.h)
+#   build\bin\fade_selftest.exe (the fade to black as a call, src/xr/Fade.h)
+foreach(crunch_test systemic_dump_selftest jin_buffs_selftest story_probe_selftest story_stamp_selftest
+                    battlefield_selftest place_jin_selftest spirit_start_selftest fade_selftest)
     add_executable(${crunch_test} tests/${crunch_test}.cpp)
     target_include_directories(${crunch_test} PRIVATE src)
     target_compile_options(${crunch_test} PRIVATE /permissive- /utf-8 /W3)
@@ -836,6 +1040,18 @@ set_target_properties(defense_events_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's arms (src/game/JinArms.h, docs/NO-KATANA.md): what each hand holds,
+# what he owns, their events, the no_katana mode and each decoupled decision (header only). Run:
+#   build/bin/jin_arms_selftest.exe
+add_executable(jin_arms_selftest tests/jin_arms_selftest.cpp)
+target_include_directories(jin_arms_selftest PRIVATE src)
+target_compile_options(jin_arms_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(jin_arms_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the tanto's backstab: tanto.txt's backstab words, the back-cone and
 # neck-reach gates, and what it does (header only). Run:
 #   build/bin/backstab_selftest.exe
@@ -854,6 +1070,18 @@ add_executable(mushin_selftest tests/mushin_selftest.cpp)
 target_include_directories(mushin_selftest PRIVATE src)
 target_compile_options(mushin_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(mushin_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the arm-swing sprint (ArmSprint.h, header only): the detector on made-up
+# arms, the speed mapping, the stick merge, the L3 clicker and the step past the sprint. Run:
+#   build\bin\arm_sprint_selftest.exe
+add_executable(arm_sprint_selftest tests/arm_sprint_selftest.cpp)
+target_include_directories(arm_sprint_selftest PRIVATE src)
+target_compile_options(arm_sprint_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(arm_sprint_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -982,6 +1210,43 @@ set_target_properties(sunshine_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the practice yard (PracticeYard.h: the posts, the hold, who may be a dummy,
+# the yard's state machine) (header only). Run:
+#   build/bin/practice_yard_selftest.exe
+add_executable(practice_yard_selftest tests/practice_yard_selftest.cpp)
+target_include_directories(practice_yard_selftest PRIVATE src)
+target_compile_options(practice_yard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(practice_yard_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the spawn system (SpawnSystem.h: factions, admission, the budget, the
+# registry's steps, the notes, the death feed) and the Oni groups (OniGroups.h: oni.txt, the
+# cadence, the host, the fill) (header only). Run:
+#   build/bin/spawn_system_selftest.exe
+add_executable(spawn_system_selftest tests/spawn_system_selftest.cpp)
+target_include_directories(spawn_system_selftest PRIVATE src)
+target_compile_options(spawn_system_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(spawn_system_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the world look's gate (WorldLook.h: closed in the prologue, the title, a
+# cutscene and a load, for sunshine.txt and legends_world.txt) (header only). Run:
+#   build/bin/world_look_selftest.exe
+add_executable(world_look_selftest tests/world_look_selftest.cpp)
+target_include_directories(world_look_selftest PRIVATE src)
+target_compile_options(world_look_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(world_look_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for legends_world.txt (Legends' world look, docs/LEGENDS-WORLD.md): its words,
 # the look's parameter list and how an entry is written to the log (header only). Run:
 #   build/bin/legends_world_selftest.exe
@@ -1071,6 +1336,18 @@ add_executable(effect_catalogue_selftest tests/effect_catalogue_selftest.cpp)
 target_include_directories(effect_catalogue_selftest PRIVATE src)
 target_compile_options(effect_catalogue_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(effect_catalogue_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the global particle-system index (header only; docs/CHI-HOMURA.md "The
+# global scan"). Run:
+#   build\bin\psys_index_selftest.exe
+add_executable(psys_index_selftest tests/psys_index_selftest.cpp)
+target_include_directories(psys_index_selftest PRIVATE src)
+target_compile_options(psys_index_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(psys_index_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1183,7 +1460,7 @@ set_target_properties(view_near_selftest PROPERTIES
 )
 
 # Offline checks for the eye anchor: the camera's one resolver (header only). Run:
-#   buildin\eye_anchor_selftest.exe
+#   build\bin\eye_anchor_selftest.exe
 add_executable(eye_anchor_selftest tests/eye_anchor_selftest.cpp)
 target_include_directories(eye_anchor_selftest PRIVATE src)
 target_compile_options(eye_anchor_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -1482,6 +1759,18 @@ set_target_properties(combat_fx_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the game's fight-start blur held at 0 (src/game/FightBlur.h, header only:
+# when it is held, the write, the runs' log, the watch around a fight's start). Run:
+#   build\bin\fight_blur_selftest.exe
+add_executable(fight_blur_selftest tests/fight_blur_selftest.cpp)
+target_include_directories(fight_blur_selftest PRIVATE src)
+target_compile_options(fight_blur_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(fight_blur_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the controller overlay (src/render/ControllerOverlay.h, header only: its
 # packing, layout and fills), and the overlay drawn on the software device as the shader draws
 # it. With a path, it also writes the drawn 1920 x 1080 image there as a .bmp. Run:
@@ -1533,7 +1822,7 @@ set_target_properties(arrow_selftest PROPERTIES
 )
 
 # Offline checks for the recoil of the blade and the hand on a block or a parry. Run:
-#   buildinecoil_selftest.exe
+#   build\bin\recoil_selftest.exe
 add_executable(recoil_selftest tests/recoil_selftest.cpp)
 target_include_directories(recoil_selftest PRIVATE src)
 target_compile_options(recoil_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -1798,6 +2087,17 @@ set_target_properties(headwear_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's head on the camera (head_view.txt follow; header only). Run:
+#   build\bin\head_follow_selftest.exe
+add_executable(head_follow_selftest tests/head_follow_selftest.cpp)
+target_include_directories(head_follow_selftest PRIVATE src)
+target_compile_options(head_follow_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(head_follow_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for sword gashes (header only; with the game's exe, its code). Run:
 #   build\bin\gash_selftest.exe
 add_executable(gash_selftest tests/gash_selftest.cpp)
@@ -1924,6 +2224,19 @@ set_target_properties(upscale_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for resolution.txt (render/HeadsetResolution.h, docs/HEADSET-RESOLUTION.md):
+# the words, the eyes' frustum, the share of each eye's pixels, the sizes, the headset table.
+# Header only. Run:
+#   build/bin/headset_resolution_selftest.exe
+add_executable(headset_resolution_selftest tests/headset_resolution_selftest.cpp)
+target_include_directories(headset_resolution_selftest PRIVATE src)
+target_compile_options(headset_resolution_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(headset_resolution_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for more attackers at once (header only). Run:
 #   build\bin\more_attackers_selftest.exe
 add_executable(more_attackers_selftest tests/more_attackers_selftest.cpp)
@@ -2005,8 +2318,21 @@ set_target_properties(quiver_mesh_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for map_scroll.txt: the scroll's place on the right forearm (the kunai's
+# mirrored), the left grip's take and let-go and the map's presses, the thumb rest at the quiver,
+# and its mesh (header only). Run:
+#   build\bin\map_scroll_selftest.exe
+add_executable(map_scroll_selftest tests/map_scroll_selftest.cpp)
+target_include_directories(map_scroll_selftest PRIVATE src)
+target_compile_options(map_scroll_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(map_scroll_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the arrow's aim help (header only). Run:
-#   buildinrrow_assist_selftest.exe
+#   build\bin\arrow_assist_selftest.exe
 add_executable(arrow_assist_selftest tests/arrow_assist_selftest.cpp)
 target_include_directories(arrow_assist_selftest PRIVATE src)
 target_compile_options(arrow_assist_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2067,8 +2393,30 @@ set_target_properties(bow_anim_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the moves asked of the game by key (DirectAsk.h): the switches, the direct
+# ask first and the old button on a refusal. Run: build\bin\direct_ask_selftest.exe
+add_executable(direct_ask_selftest tests/direct_ask_selftest.cpp)
+target_include_directories(direct_ask_selftest PRIVATE src)
+target_compile_options(direct_ask_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(direct_ask_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's guard asked by key (DirectBlock.h, migration step 5): LB's
+# reasons, the learning, the route and the mod's hold. Run: build\bin\direct_block_selftest.exe
+add_executable(direct_block_selftest tests/direct_block_selftest.cpp)
+target_include_directories(direct_block_selftest PRIVATE src)
+target_compile_options(direct_block_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(direct_block_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the horse call (a thumb on the rest at the mouth). Run:
-#   buildin\horse_call_selftest.exe
+#   build\bin\horse_call_selftest.exe
 add_executable(horse_call_selftest tests/horse_call_selftest.cpp)
 target_include_directories(horse_call_selftest PRIVATE src)
 target_compile_options(horse_call_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2093,7 +2441,7 @@ set_target_properties(reins_selftest PROPERTIES
 # Offline checks for riding by the reins' motions (bout 234): push to go, pull to stop, turn,
 # whips stepping the gait up, the decay, one hand or two, noise, and the L3 clicks (header
 # only). Run:
-#   buildinein_gesture_selftest.exe
+#   build\bin\rein_gesture_selftest.exe
 add_executable(rein_gesture_selftest tests/rein_gesture_selftest.cpp)
 target_include_directories(rein_gesture_selftest PRIVATE src)
 target_compile_options(rein_gesture_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2105,7 +2453,7 @@ set_target_properties(rein_gesture_selftest PROPERTIES
 
 # Offline checks for getting on and off the horse with the reins: the mount press on foot,
 # the grip carried into the saddle, and the dismount after letting go (header only). Run:
-#   buildinein_mount_selftest.exe
+#   build\bin\rein_mount_selftest.exe
 add_executable(rein_mount_selftest tests/rein_mount_selftest.cpp)
 target_include_directories(rein_mount_selftest PRIVATE src)
 target_compile_options(rein_mount_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2117,7 +2465,7 @@ set_target_properties(rein_mount_selftest PROPERTIES
 
 # Offline checks for getting on the horse by walking or jumping to it (AutoMount.h): the file's
 # words, the gate after a dismount, the zone around the saddle, and when RT is pressed. Run:
-#   buildinuto_mount_selftest.exe
+#   build\bin\auto_mount_selftest.exe
 add_executable(auto_mount_selftest tests/auto_mount_selftest.cpp)
 target_include_directories(auto_mount_selftest PRIVATE src)
 target_compile_options(auto_mount_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2141,7 +2489,7 @@ set_target_properties(hand_interact_selftest PROPERTIES
 
 # Offline checks for the auto interactions (AutoInteract.h): the registry, auto_interact.txt and
 # the older files' words, the gate after a dismount, the shared machine, each kind's defaults. Run:
-#   buildinuto_interact_selftest.exe
+#   build\bin\auto_interact_selftest.exe
 add_executable(auto_interact_selftest tests/auto_interact_selftest.cpp)
 target_include_directories(auto_interact_selftest PRIVATE src)
 target_compile_options(auto_interact_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2154,7 +2502,7 @@ set_target_properties(auto_interact_selftest PROPERTIES
 # Offline checks for the walk-through traversals (AutoTraverse.h): the file's words, which
 # interacts are traversals, the gates, walking into it, once per approach; with the game's exe,
 # the fields and functions it reads and calls. Run:
-#   buildinuto_traverse_selftest.exe
+#   build\bin\auto_traverse_selftest.exe
 add_executable(auto_traverse_selftest tests/auto_traverse_selftest.cpp)
 target_include_directories(auto_traverse_selftest PRIVATE src)
 target_compile_options(auto_traverse_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2417,6 +2765,18 @@ set_target_properties(hand_signs_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the jutsu rules (src/game/Jutsu.h): jutsu.txt, the spells' costs, cooldowns
+# and refusals, Kemuri's smoke bomb or Resolve, and the seal stance's hum and half-way tick. Run:
+#   build/bin/jutsu_selftest.exe
+add_executable(jutsu_selftest tests/jutsu_selftest.cpp)
+target_include_directories(jutsu_selftest PRIVATE src)
+target_compile_options(jutsu_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(jutsu_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Ghost Host (src/game/GhostHost.h): ghost_host.txt, the anchors, the echo
 # hit and when a swing echoes, the Resolve rules and the end. Run:
 #   build/bin/ghost_host_selftest.exe
@@ -2595,6 +2955,17 @@ set_target_properties(two_hand_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Weapon system: a change of main hand with both hands on a weapon keeps it where it is (Regrip.h, bout 243). Run:
+#   build/bin/regrip_selftest.exe
+add_executable(regrip_selftest tests/regrip_selftest.cpp)
+target_include_directories(regrip_selftest PRIVATE src)
+target_compile_options(regrip_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(regrip_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Weapon system: the core, WeaponDef and WeaponState, the shared hand-attach core (Weapon.h, HandAttach.h; docs/WEAPON-SYSTEM.md). Run:
 #   build/bin/weapon_selftest.exe
 add_executable(weapon_selftest tests/weapon_selftest.cpp)
@@ -2649,6 +3020,18 @@ add_executable(fist_gate_selftest tests/fist_gate_selftest.cpp)
 target_include_directories(fist_gate_selftest PRIVATE src)
 target_compile_options(fist_gate_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(fist_gate_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# The game's own knock-down for the head punch (KnockDown.h, HeadKnock.h AskFor): the stun
+# kinds from a hit's flags, the throw's speed and way, and what each rank is asked for. Run:
+#   build/bin/knockdown_selftest.exe
+add_executable(knockdown_selftest tests/knockdown_selftest.cpp)
+target_include_directories(knockdown_selftest PRIVATE src)
+target_compile_options(knockdown_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(knockdown_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

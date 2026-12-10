@@ -39,6 +39,9 @@ using std::min;
 
 #include "core/ModSwitches.h"
 #include "core/LaunchProgress.h"
+#include "core/RunOverride.h"
+#include "core/ShippedDefaults.h"
+#include "game/VrMainMenu.h"
 #include "launcher/Installer.h"
 #include "launcher/ControlArt.h"
 #include "launcher/ControlClips.h"
@@ -46,6 +49,7 @@ using std::min;
 #include "launcher/InstallerWin.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/PreGameCalibration.h"
+#include "launcher/ResolutionPicker.h"
 #include "launcher/Preflight.h"
 #include "launcher/SystemInfo.h"
 
@@ -61,9 +65,13 @@ namespace controlart = tsv::controlart;
 namespace controlleroverlay = tsv::controlleroverlay;
 namespace clips = tsv::clips;
 namespace controls = tsv::controls;
+namespace syncstereo = tsv::syncstereo;
 namespace modswitch = tsv::modswitch;
+namespace modsave = tsv::modsave;
 namespace progress = tsv::progress;
 namespace sysinfo = tsv::sysinfo;
+namespace runoverride = tsv::runoverride;
+namespace shipped = tsv::shipped;
 namespace preflight = tsv::preflight;
 namespace installer = tsv::installer;
 
@@ -84,6 +92,7 @@ constexpr UINT kUpdateChecked = WM_APP + 2;   // lParam: a new installer::CheckR
 constexpr UINT kInstallProgress = WM_APP + 3; // wParam: bytes so far, lParam: the total (0 unknown)
 constexpr UINT kInstallDone = WM_APP + 4;     // lParam: a new InstallOutcome
 constexpr UINT_PTR kSkipTimer = 1;            // Skip launcher's countdown, once a second
+constexpr UINT_PTR kStereoTimer = 3;          // once, after the window shows: OfferStereoOff
 
 enum : int {
     kIdPlay = 100,
@@ -110,6 +119,8 @@ enum : int {
     kIdVsync,
     kIdFrameGen,
     kIdLens,
+    kIdHeadsetTable,  // Graphics: the headset's preview (resolution.txt, docs/HEADSET-RESOLUTION.md)
+    kIdResolutionPick,  // Graphics: the headset's Resolution list (ResolutionPicker.h), writes resolution.txt
     kIdRestore,
     kIdCalibrate,
     kIdGetViGEmBus,
@@ -129,6 +140,9 @@ enum : int {
     kIdGotIt,         // Controls, the first view only: home
     kIdDontShow,      // Controls, the first view only: Don't show again (controls_seen)
     kIdSystemDetails, // System: show or hide the three cards (the summary by default)
+    kIdSaveChoice,    // home: Your save (save.txt, docs/MOD-SAVE.md)
+    kIdOpenSaves,     // home: open the save folder in use
+    kIdAutoLoad,      // home: the VR main menu's Auto load (menu_auto_load= in tsushimavr_state.txt)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdPresetBase = 360,  // the Debug page's presets
@@ -384,6 +398,13 @@ struct System {
     bool Nvidia() const {
         return main >= 0 &&
                sysinfo::VendorFromId(gpus[static_cast<size_t>(main)].vendorId) == sysinfo::Vendor::Nvidia;
+    }
+
+    // The main GPU for the VR anti-aliasing's choice (LauncherCore.h ChooseVrAa).
+    GpuKind Kind() const {
+        if (main < 0) return GpuKind::Other;
+        const sysinfo::Gpu& gpu = gpus[static_cast<size_t>(main)];
+        return GpuKindOf(gpu.vendorId, gpu.name);
     }
 };
 
@@ -645,6 +666,16 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
         }
     }
     const Profile& profile = flat ? s->flatProfile : s->vr;
+    // The VR anti-aliasing (LauncherCore.h ChooseVrAa): SMAA in stereo (native or alternating
+    // eyes: the game keeps one history for both), the profile's own in mono, vr_aa.txt over all.
+    const VrAa vrAa =
+        flat ? VrAa::Keep
+             : ChooseVrAa(NativeStereoOn(ReadText(s->game + L"native_stereo.txt")),
+                          Exists(s->game + L"stereo_on.txt"), g_system.Kind(),
+                          HighPixels(ReadText(s->game + L"resolution.txt"), profile.height),
+                          ParseVrAa(ReadText(s->game + L"vr_aa.txt")),
+                          UpscalePerEye(ReadText(s->game + L"upscale.txt")))
+                   .aa;
     Values values;
     if (profile.own) {
         for (const auto& [name, value] : s->originals) {
@@ -653,8 +684,9 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
                                             [&](const wchar_t* k) { return name == k; });
             if (known != keys.end()) values.push_back({*known, value});
         }
+        ApplyVrAa(vrAa, &values);
     } else {
-        values = GraphicsValues(profile, !flat, nvidia);
+        values = GraphicsValues(profile, !flat, nvidia, vrAa);
     }
     for (const auto& [name, value] : values) {
         uint32_t old = 0;
@@ -736,6 +768,8 @@ Fix g_homeAction = Fix::None;
 HWND g_playButton = nullptr;
 int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_autoUpdate = nullptr;  // home: Auto update (Installer.h DecideAuto)
+HWND g_saveChoice = nullptr;  // home: Your save (save.txt)
+HWND g_autoLoad = nullptr;    // home: the VR main menu's Auto load (game/VrMainMenu.h)
 HWND g_skipHome = nullptr, g_skipSettings = nullptr, g_cancelSkip = nullptr, g_safeStart = nullptr, g_playFlat = nullptr;
 int g_countdown = -1;     // Skip launcher: seconds left, or -1 when not counting down
 int g_countdownWaits = 0; // seconds waited for the checks after the countdown
@@ -760,6 +794,10 @@ std::vector<std::pair<uint32_t, uint32_t>> g_resolutions;
 std::map<HWND, COLORREF> g_textColors;  // statics that are not in the paper color
 bool g_editingFlat = false;  // which profile the Graphics page shows
 HWND g_gamePath, g_headset, g_advanced, g_report;
+HWND g_headsetTable = nullptr, g_headsetInfo = nullptr, g_guardNote = nullptr;
+HWND g_resolutionPick = nullptr;  // the headset's Resolution list (ResolutionPicker.h)
+std::vector<tsv::launcher::ResolutionEntry> g_resolutionEntries;  // what g_resolutionPick lists
+tsv::headsetres::Known g_knownHeadset;  // tsushimavr_headset.txt, written by the mod
 HWND g_profileVr, g_profileFlat, g_own, g_display, g_resolution, g_upscaler, g_upscale, g_aa,
     g_quality, g_vsync, g_frameGen, g_lens;
 
@@ -1078,7 +1116,75 @@ COLORREF LevelColor(Level level) {
     }
 }
 
+// --- Your save (save.txt, docs/MOD-SAVE.md) --------------------------------------------------
+
+void Message(const std::wstring& text, UINT icon);  // below
+
+// The game's own save folder: Documents (OneDrive's when it moves Documents) \ the game's
+// folder, ending in '\'.
+std::wstring DocumentsSaveFolder() {
+    PWSTR docs = nullptr;
+    std::wstring folder;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
+        folder = std::wstring(docs) + L"\\" + modsave::kGameFolderName + L"\\";
+    }
+    if (docs) CoTaskMemFree(docs);
+    return folder;
+}
+
+// save.txt's choice in the game folder (SaveChoices()); carry with no file or no folder.
+int SaveChoiceNow() {
+    if (g_state.game.empty()) return 0;
+    const std::wstring path = g_state.game + kSaveFile;
+    return SaveChoiceIndex(Exists(path), ReadText(path));
+}
+
+// The folder the game's saves are in with save.txt as it is now.
+std::wstring SaveFolder() {
+    return SaveFolderFor(SaveChoiceNow(), g_state.game, DocumentsSaveFolder());
+}
+
+void ShowSaveChoice() {
+    if (!g_saveChoice) return;
+    Pick(g_saveChoice, SaveChoiceNow());
+    EnableWindow(g_saveChoice, !g_state.game.empty());
+}
+
+// The player changed Your save: written at once (the player's own setting, read by the mod
+// at the game's next start).
+void ChooseSave() {
+    const int index = Picked(g_saveChoice);
+    const auto& choices = SaveChoices();
+    if (g_state.game.empty() || index < 0 || index >= static_cast<int>(choices.size())) return;
+    const bool ok = WriteText(g_state.game + kSaveFile, choices[static_cast<size_t>(index)].text);
+    if (g_log) {
+        g_log->Line(std::string("save: save.txt set to ") + modsave::ChoiceName(static_cast<modsave::Choice>(index)) +
+                    (ok ? " (the game's next start)" : " (could not be written)"));
+    }
+    if (!ok) {
+        Message(L"save.txt could not be written in the game folder.", MB_ICONWARNING);
+        ShowSaveChoice();
+        return;
+    }
+    if (GameRunning()) {
+        Message(L"The game is running: the save choice takes effect at its next start.", MB_ICONINFORMATION);
+    }
+}
+
+void OpenSaveFolder() {
+    const std::wstring folder = SaveFolder();
+    if (folder.empty()) return;
+    if (!Exists(folder)) {
+        Message(L"The save folder is not there yet:\n" + folder +
+                    L"\n\nThe mod makes it the first time the game starts with the mod.",
+                MB_ICONINFORMATION);
+        return;
+    }
+    ShellExecuteW(g_window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 void ShowStatus() {
+    ShowSaveChoice();
     const std::wstring& game = g_state.game;
     Facts f;
     f.gameFound = !game.empty();
@@ -1153,6 +1259,11 @@ void ShowStatus() {
     for (HWND b : {g_safeStart, g_playFlat}) ShowWindow(b, g_startMode.safe && !counting ? SW_SHOW : SW_HIDE);
     Check(g_skipHome, g_state.skipLauncher);
     Check(g_autoUpdate, g_state.autoUpdate);
+    // The VR main menu's Auto load: the same key the headset's box writes.
+    Check(g_autoLoad, !g_state.game.empty() &&
+                          tsv::vrmainmenu::AutoLoadFromText(ReadText(g_state.game + tsv::vrmainmenu::kStateFile)) ==
+                              tsv::vrmainmenu::AutoLoad::On);
+    EnableWindow(g_autoLoad, !g_state.game.empty());
     Check(g_skipSettings, g_state.skipLauncher);
 
     // The banner: only when there is something to install, or an install is running.
@@ -2179,7 +2290,7 @@ std::wstring HomeVersion() {
 // the headset's software, small. Everything else is in Settings.
 void BuildHomePage(HWND page) {
     // The name and version, centred and narrow enough to clear Controls and Settings.
-    Make(page, L"STATIC", L"TsushimaVR", SS_CENTER | SS_NOPREFIX, 324, 30, kWidth - 648, 40, 0, g_title);
+    Make(page, L"STATIC", kProductName, SS_CENTER | SS_NOPREFIX, 324, 30, kWidth - 648, 40, 0, g_title);
     g_homeRelease = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 324, 74, kWidth - 648, 22, 0, g_small);
     g_textColors[g_homeRelease] = color::kDim;
     Button(page, L"Controls", kWidth - 48 - 132 - 12 - 132, 40, 132, 40, kIdControls);
@@ -2209,23 +2320,50 @@ void BuildHomePage(HWND page) {
     // As wide as Play, under it (the owner, bout 135).
     const int footerWidth = 232;
     HWND footer = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-                                  S((kWidth - footerWidth) / 2), S(kHeight - 160), S(footerWidth), S(150), page, nullptr,
+                                  S((kWidth - footerWidth) / 2), S(kHeight - 160), S(footerWidth), S(158), page, nullptr,
                                   g_instance, nullptr);
     Tip(Text(footer, L"Headset", 16, 12, footerWidth - 32, 22, nullptr, color::kDim),
         L"The PC software your headset connects through: Virtual Desktop, SteamVR or Meta Quest Link. Quest Touch controllers.");
     g_headset = Make(footer, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 16, 38, footerWidth - 32, 300,
                      kIdHeadset);
     g_skipHome = Make(footer, L"BUTTON", L"Skip launcher",
-                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 80, footerWidth - 24, 26, kIdSkipHome);
+                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 76, footerWidth - 24, 24, kIdSkipHome);
     g_autoUpdate = Make(footer, L"BUTTON", L"Auto update (recommended)",
-                        BS_AUTOCHECKBOX | WS_TABSTOP, 16, 108, footerWidth - 24, 26, kIdAutoUpdate);
+                        BS_AUTOCHECKBOX | WS_TABSTOP, 16, 102, footerWidth - 24, 24, kIdAutoUpdate);
+    g_autoLoad = Make(footer, L"BUTTON", L"Auto load newest save",
+                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 128, footerWidth - 24, 24, kIdAutoLoad);
     SetWindowTheme(g_headset, L"DarkMode_CFD", nullptr);
     Tip(g_skipHome, L"Next time, start the game right away after a 3 s countdown. Hold Shift while opening to see the launcher.");
     Tip(g_autoUpdate, L"Join the rolling alpha: get the newest bug fixes and features as they ship. A newer release is "
                       L"downloaded, checked and installed by itself, and the launcher starts again.");
+    Tip(g_autoLoad, L"Skip the VR main menu: the game loads your newest save straight away in the headset. "
+                    L"Hold B while it loads to see the menu. The same box as the menu's own.");
     Tip(g_safeStart, L"Play once with the mod's extras off.");
+
+    // Your save (save.txt, docs/MOD-SAVE.md): a quiet card left of the footer, as wide.
+    HWND saves = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                                 S(48), S(kHeight - 160), S(footerWidth + 24), S(150), page, nullptr, g_instance,
+                                 nullptr);
+    Tip(Text(saves, L"Your save", 16, 12, footerWidth - 8, 22, nullptr, color::kDim),
+        L"Where the game saves while you play Genkō: Fallen Tsushima. The mod's saves are kept in the game folder, in "
+        L"TsushimaVR Save, so your original saves in Documents are never written.");
+    std::vector<const wchar_t*> labels;
+    for (const Choice& c : SaveChoices()) labels.push_back(c.label);
+    g_saveChoice = Make(saves, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 16, 38, footerWidth - 8,
+                        300, kIdSaveChoice);
+    SetWindowTheme(g_saveChoice, L"DarkMode_CFD", nullptr);
+    for (const wchar_t* label : labels) SendMessageW(g_saveChoice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+    Tip(g_saveChoice,
+        L"Carry my save over: play from TsushimaVR Save in the game folder; the first time, your saves are copied "
+        L"into it (the originals are only read).\nStart fresh: the same folder, empty the first time: a new game.\n"
+        L"Use my original save: the game's own save folder in Documents (the mod can change it).\n"
+        L"Takes effect at the game's next start.");
+    Tip(Button(saves, L"Open save folder", 16, 84, footerWidth - 8, 34, kIdOpenSaves),
+        L"Open the folder your saves are in with this choice.");
     Tip(g_cancelSkip, L"Stop the countdown and stay in the launcher.");
 }
+
+void ShowHeadset();  // below
 
 void ShowProfile() {
     const Profile& p = g_editingFlat ? g_state.flatProfile : g_state.vr;
@@ -2262,6 +2400,96 @@ void ShowProfile() {
     for (HWND box : {g_profileVr, g_profileFlat, g_own, g_vsync, g_frameGen, g_lens}) {
         InvalidateRect(box, nullptr, TRUE);
     }
+    ShowHeadset();
+}
+
+// A setting file's text as the Mod page has it now (not saved yet), else as it is on disk.
+std::string SettingText(const wchar_t* file) {
+    for (const Row& row : g_rows) {
+        const Setting& setting = Settings()[row.setting];
+        if (std::wcscmp(setting.file, file) == 0) {
+            const Value v = ReadRow(row);
+            if (setting.kind == Kind::On) return v.on ? std::string("on") : std::string();
+            return FileText(setting, v);
+        }
+    }
+    return g_state.game.empty() || !Exists(g_state.game + file) ? std::string()
+                                                                : ReadText(g_state.game + file) + " ";
+}
+
+// The headset's Resolution list (Graphics page): its sizes, with the one resolution.txt holds
+// picked, or the file's own line after them.
+void ShowResolutionList(const tsv::headsetres::Known& known, int pick) {
+    if (!g_resolutionPick) return;
+    const Profile& vr = g_state.vr;
+    g_resolutionEntries = ResolutionEntries(known, pick, vr.width, vr.height);
+    const std::string text = SettingText(L"resolution.txt");
+    SendMessageW(g_resolutionPick, CB_RESETCONTENT, 0, 0);
+    for (const ResolutionEntry& e : g_resolutionEntries) {
+        SendMessageW(g_resolutionPick, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(e.label.c_str()));
+    }
+    int index = FindResolutionEntry(g_resolutionEntries, text);
+    if (index < 0) {
+        const std::string words = ResolutionWords(tsv::headsetres::Parse(text));
+        const std::wstring line = words.empty() ? std::wstring(L"As in the file (not understood: off)")
+                                                : L"As in the file: " + std::wstring(words.begin(), words.end());
+        SendMessageW(g_resolutionPick, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
+        index = static_cast<int>(g_resolutionEntries.size());
+    }
+    Pick(g_resolutionPick, index);
+    EnableWindow(g_resolutionPick, !g_state.game.empty());
+}
+
+// The player picked a size: resolution.txt now (the player's own setting, kept on Play), with
+// the file's other words, and the Mod page's Picture row shows the same.
+void PickResolution() {
+    const int index = Picked(g_resolutionPick);
+    if (g_state.game.empty() || index < 0 || index >= static_cast<int>(g_resolutionEntries.size())) return;
+    const std::wstring path = g_state.game + L"resolution.txt";
+    const std::string text =
+        ResolutionFileText(Exists(path) ? ReadText(path) : std::string(), g_resolutionEntries[index].words);
+    if (!WriteText(path, text)) {
+        MessageBoxW(g_window, L"Could not write resolution.txt in the game's folder.", kProductName,
+                    MB_OK | MB_ICONWARNING);
+    }
+    for (Row& row : g_rows) {
+        const Setting& setting = Settings()[row.setting];
+        if (std::wcscmp(setting.file, L"resolution.txt") == 0) ShowValue(row, FromFile(setting, true, text));
+    }
+}
+
+// The headset's preview and the anti-aliasing note (Graphics page).
+void ShowHeadset() {
+    if (!g_headsetTable) return;
+    const tsv::headsetres::Known known =
+        g_state.game.empty() ? tsv::headsetres::Known{}
+                             : tsv::headsetres::ParseKnown(ReadText(g_state.game + L"tsushimavr_headset.txt"));
+    std::vector<std::wstring> names = HeadsetNames(known);
+    names.push_back(OtherHeadsetName());
+    int pick = Picked(g_headsetTable);
+    if (SendMessageW(g_headsetTable, CB_GETCOUNT, 0, 0) != static_cast<LRESULT>(names.size()) ||
+        known.Valid() != g_knownHeadset.Valid()) {
+        SendMessageW(g_headsetTable, CB_RESETCONTENT, 0, 0);
+        for (const std::wstring& name : names) {
+            SendMessageW(g_headsetTable, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+        }
+        // The one found at the last start, else "Other headset" (its sizes come from its eye).
+        pick = known.Valid() ? 0 : static_cast<int>(names.size()) - 1;
+        Pick(g_headsetTable, pick);
+    }
+    g_knownHeadset = known;
+    const Profile& vr = g_state.vr;
+    SetText(g_headsetInfo,
+            HeadsetPreview(known, std::max(0, pick), SettingText(L"resolution.txt"), vr.width, vr.height),
+            color::kDim);
+    ShowResolutionList(known, std::max(0, pick));
+    const bool native = NativeStereoOn(SettingText(L"native_stereo.txt"));
+    const bool pairs = !SettingText(L"stereo_on.txt").empty();
+    const bool perEyeFsr = UpscalePerEye(SettingText(L"upscale.txt"));
+    const VrAaPick vrAa = ChooseVrAa(native, pairs, g_system.Kind(),
+                                     HighPixels(SettingText(L"resolution.txt"), vr.height),
+                                     ParseVrAa(SettingText(L"vr_aa.txt")), perEyeFsr);
+    SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind(), perEyeFsr), color::kNote);
 }
 
 void ReadProfile() {
@@ -2337,10 +2565,26 @@ void BuildGraphicsPage(HWND page) {
                       300, 24, kIdFrameGen);
     y += 30;
     g_lens = Make(page, L"BUTTON", L"No lens effects",
-                  BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 720, 24, kIdLens);
-    y += 40;
-    Tip(Button(page, L"Default", 32, y, 160, 36, kIdRestore), L"Put back the graphics you had before TsushimaVR.");
-    Tip(g_own, L"Leave the game's graphics as you had them before TsushimaVR.");
+                  BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 300, 24, kIdLens);
+    Tip(Button(page, L"Default", 592, y - 6, 160, 34, kIdRestore), L"Put back the graphics you had before the mod.");
+    y += 34;
+    // EXPERIMENTAL (docs/HEADSET-RESOLUTION.md): the headset, its Resolution list (writes
+    // resolution.txt, also on Mod, Picture), and what that draws for its eye.
+    label(32, L"Headset");
+    g_headsetTable = Combo(page, kIdHeadsetTable, 160, y, 220, {});
+    label(404, L"In the headset");
+    g_resolutionPick = Combo(page, kIdResolutionPick, 532, y, 220, {});
+    SendMessageW(g_resolutionPick, CB_SETDROPPEDWIDTH, S(470), 0);
+    y += 32;
+    g_headsetInfo = Text(page, L"", 32, y, 720, 36, nullptr, color::kDim);
+    y += 38;
+    g_guardNote = Text(page, L"", 32, y, 720, 20, nullptr, color::kNote);
+    Tip(g_headsetTable, L"Experimental: your headset's eye, as the mod found it at the last start, or a common "
+                        L"headset's. Its sizes are in the list beside it.");
+    Tip(g_resolutionPick, L"Experimental: the size the game draws at, in your headset eye's shape instead of 16:9 "
+                          L"(Borderless or Window). Picking one saves it now. 100% is one game pixel for each of "
+                          L"the eye's; the fps is a rough guide against 2560 x 1440.");
+    Tip(g_own, L"Leave the game's graphics as you had them before the mod.");
     Tip(g_vsync, L"Flat only: always off in VR.");
     Tip(g_frameGen, L"Flat only: always off in VR.");
     Tip(g_lens, L"No depth of field, motion blur, film grain, vignette or lens flares.");
@@ -2447,6 +2691,8 @@ std::vector<InfoLine> PcLines() {
 }
 
 // The "Other programs and the last start" card.
+syncstereo::Failure StereoFailure();  // below
+
 std::vector<InfoLine> HistoryLines() {
     std::vector<InfoLine> lines;
     std::wstring clashes;
@@ -2473,6 +2719,10 @@ std::vector<InfoLine> HistoryLines() {
         lines.push_back({last.exited && last.crash.empty() ? Level::Ok : Level::Note, L"Last start", text});
     } else {
         lines.push_back({Level::Ok, L"Last start", L"no record"});
+    }
+    {
+        const syncstereo::Failure failure = StereoFailure();
+        lines.push_back({failure.there ? Level::Note : Level::Ok, L"Native stereo", StereoFailureLine(failure)});
     }
     if (!g_state.game.empty()) {
         const std::wstring dump = g_state.game + progress::kCrashDumpFile;
@@ -2710,12 +2960,16 @@ void BuildHelpPage(HWND page) {
 // --- Actions ---------------------------------------------------------------------------
 
 void Message(const std::wstring& text, UINT icon = MB_ICONINFORMATION) {
-    MessageBoxW(g_window, text.c_str(), L"TsushimaVR", MB_OK | icon);
+    MessageBoxW(g_window, text.c_str(), kProductName, MB_OK | icon);
 }
 
 void Open(const std::wstring& what) {
     ShellExecuteW(g_window, L"open", what.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
+
+// The run-only switches' boxes (Setting::runOnly), from the last Save: what Play sends in
+// launcher_run.txt in developer mode.
+std::vector<runoverride::Line> g_runLines;
 
 // Writes everything. False if something could not be.
 bool Save(bool quiet) {
@@ -2736,7 +2990,14 @@ bool Save(bool quiet) {
 
     std::wstring failed;
     const auto& all = Settings();
+    g_runLines.clear();
     for (size_t i = 0; i < all.size(); ++i) {
+        if (all[i].runOnly) {  // the mod's file: never written here (core/RunOverride.h)
+            std::string name;
+            for (const wchar_t* c = all[i].file; *c; ++c) name += static_cast<char>(*c);
+            g_runLines.push_back({name, FileWanted(all[i], values[i]) ? runoverride::Say::On : runoverride::Say::Off});
+            continue;
+        }
         const std::wstring path = g_state.game + all[i].file;
         const bool ok = FileWanted(all[i], values[i])
                             ? WriteText(path, SaveText(all[i], values[i], Exists(path), ReadText(path)))
@@ -2768,31 +3029,23 @@ bool Save(bool quiet) {
 }
 
 // forceSafe: the safe mode launcher's Safe mode start (the extras off for this one start).
-// The game's save folder: Documents (OneDrive's when it moves Documents) \ the game's folder.
-std::wstring SaveFolder() {
-    PWSTR docs = nullptr;
-    std::wstring folder;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
-        folder = std::wstring(docs) + L"\\Ghost of Tsushima DIRECTOR'S CUT";
-    }
-    if (docs) CoTaskMemFree(docs);
-    return folder;
-}
-
 // Once (per kSavesWarning), before a VR start: the mod can break saves from here on. True: play.
 bool AcceptSavesWarning() {
     if (g_state.savesWarned >= kSavesWarning) return true;
     const std::wstring folder = SaveFolder();
+    const bool own = SaveChoiceNow() != static_cast<int>(modsave::Choice::Original);
     for (;;) {
         const std::wstring text =
-            std::wstring(L"From here on, TsushimaVR can break your saves.\n\n"
+            std::wstring(L"From here on, the mod can break your saves.\n\n"
                          L"The coming updates change the game's own progress (they complete story tasks, "
-                         L"free and retake villages) and keep their own save beside the game's.\n\n"
-                         L"Back up your save folder first, and play the mod on a fresh save slot, not "
-                         L"your main playthrough.\n\n") +
+                         L"free and retake villages).\n\n") +
+            (own ? std::wstring(L"The mod plays from its own save folder (Your save, on the home screen): your "
+                                L"original saves in Documents are only read, never written.\n\n")
+                 : std::wstring(L"Your save is set to your original save: back up your save folder first, and "
+                                L"play the mod on a fresh save slot, not your main playthrough.\n\n")) +
             (folder.empty() ? std::wstring() : L"Your saves: " + folder + L"\n\n") +
             L"Yes: I've backed up, play.\nNo: open the save folder.\nCancel: not now.";
-        const int answer = MessageBoxW(g_window, text.c_str(), L"TsushimaVR: your saves",
+        const int answer = MessageBoxW(g_window, text.c_str(), (std::wstring(kProductName) + L": your saves").c_str(),
                                        MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON2);
         if (answer == IDYES) {
             g_state.savesWarned = kSavesWarning;
@@ -2818,7 +3071,7 @@ void Play(bool forceSafe = false) {
     g_system.clashes = sysinfo::FindClashes(RunningPrograms());
     if (sysinfo::MustClose(g_system.clashes) &&
         MessageBoxW(g_window, (sysinfo::CloseWarning(g_system.clashes) + L"\n\nPlay anyway?").c_str(),
-                    L"TsushimaVR", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                    kProductName, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
         return;
     }
     const bool flat = g_preset == Preset::Flat;
@@ -2828,7 +3081,7 @@ void Play(bool forceSafe = false) {
             if (c.level == Level::Problem && c.needed) list += std::wstring(L"• ") + c.what + L": " + c.detail + L"\n";
         }
         if (MessageBoxW(g_window, (L"VR will not work yet:\n\n" + list + L"\nStart the game anyway?").c_str(),
-                        L"TsushimaVR", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                        kProductName, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
             return;
         }
     }
@@ -2844,11 +3097,18 @@ void Play(bool forceSafe = false) {
         text += L"\n\nStart in safe mode? The mod's extras (combat, hands, bow, gadgets, room scale, "
                 L"stereo, sparks) are off for this start; the view in the headset stays. Your settings "
                 L"come back when you open the launcher again.\n\nYes: safe mode.   No: as set.";
-        const int answer = MessageBoxW(g_window, text.c_str(), L"TsushimaVR", MB_YESNOCANCEL | MB_ICONQUESTION);
+        const int answer = MessageBoxW(g_window, text.c_str(), kProductName, MB_YESNOCANCEL | MB_ICONQUESTION);
         if (answer == IDCANCEL) return;
         safe = answer == IDYES;
     }
     if (!Save(true)) return;
+    // Developer mode: the run-only switches for this run (the mod reads and removes the file).
+    // Otherwise nothing is sent: the mod's own files.
+    {
+        const std::wstring run = g_state.game + runoverride::kRunFile;
+        if (g_dev) WriteText(run, runoverride::Text(g_runLines));
+        else Remove(run);
+    }
     if (safe && !BeginSafeMode(g_state.game)) {
         Message(L"Safe mode could not be written in the game folder; the game starts as set.", MB_ICONWARNING);
     }
@@ -2902,9 +3162,9 @@ void Uninstall() {
         return;
     }
     if (MessageBoxW(g_window,
-                    L"Remove TsushimaVR from the game folder, and put back your own graphics settings?\n\n"
+                    L"Remove the mod from the game folder, and put back your own graphics settings?\n\n"
                     L"The launcher closes, and a window shows what was removed.",
-                    L"TsushimaVR", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
+                    kProductName, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
         return;
     }
     std::wstring game = g_state.game;
@@ -2969,10 +3229,14 @@ installer::Request MakeRequest(const std::wstring& game, const installer::Releas
     req.asset = release.zip.name;
     req.stamp = Stamp();
     for (const wchar_t* dev : DevSwitches()) {
-        if (std::wcscmp(dev, L"launcher_dev.txt") != 0) req.oldFiles.push_back(dev);
+        // The mod's shipped switches stay (core/ShippedDefaults.h: on by default, 2026-12-09).
+        bool kept = false;
+        for (const shipped::Default& d : shipped::All()) kept = kept || std::wcscmp(d.file, dev) == 0;
+        if (std::wcscmp(dev, L"launcher_dev.txt") != 0 && !kept) req.oldFiles.push_back(dev);
     }
     for (const Setting& s : Settings()) req.keep.push_back(s.file);
-    for (const wchar_t* own : {modswitch::kFlatFile, modswitch::kRuntimeFile, kStateFile, L"launcher_dev.txt"}) {
+    for (const wchar_t* own : {modswitch::kFlatFile, modswitch::kRuntimeFile, kStateFile, L"launcher_dev.txt",
+                               shipped::kKnownFile}) {
         req.keep.push_back(own);
     }
     req.keep.push_back(progress::kSafeModeFile);
@@ -3161,13 +3425,13 @@ void StartInstall() {
     const std::vector<installer::DepItem> deps = InstallDeps(release, &writable);
     const std::wstring tag = Wide(release.tag);
     if (installer::DepsBlock(deps)) {
-        Message(L"TsushimaVR " + tag + L" cannot be installed yet:\n\n" + DepText(deps), MB_ICONWARNING);
+        Message(std::wstring(kProductName) + L" " + tag + L" cannot be installed yet:\n\n" + DepText(deps), MB_ICONWARNING);
         return;
     }
     const bool update = g_update.state == UpdateState::Available;
     wchar_t size[32];
     std::swprintf(size, 32, L"%.1f MB", static_cast<double>(release.zip.size) / (1024.0 * 1024.0));
-    std::wstring text = std::wstring(update ? L"Update TsushimaVR to " : L"Install TsushimaVR ") + tag + L" in\n" +
+    std::wstring text = (update ? L"Update " + std::wstring(kProductName) + L" to " : L"Install " + std::wstring(kProductName) + L" ") + tag + L" in\n" +
                         g_state.game + L"?\n\n" + L"It downloads " + Wide(release.zip.name) + L" (" + size +
                         L") from github.com/endynamoo/tsushimavr, checks it, and puts it in the game folder. "
                         L"Your settings are kept; the files it replaces go to TsushimaVR\\backup-<date>.\n\n" +
@@ -3175,7 +3439,7 @@ void StartInstall() {
     if (g_update.state == UpdateState::DevBuild || g_update.state == UpdateState::Unknown) {
         text += L"\nThe build in the folder now is not a release: it is replaced (and kept in the backup).\n";
     }
-    if (MessageBoxW(g_window, text.c_str(), L"TsushimaVR", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    if (MessageBoxW(g_window, text.c_str(), kProductName, MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     g_log->Line("install: the player chose " + release.tag + " for " + installer::Utf8Of(g_state.game));
     BeginInstall(release, writable, update, false);
 }
@@ -3271,7 +3535,7 @@ void InstallDone(std::unique_ptr<InstallOutcome> out) {
             g_autoNote = L"Auto update " + tag + L" failed: " + Wide(out->error);
             g_log->Line("auto update: failed: " + out->error);
         } else {
-            Message(L"TsushimaVR " + tag + L" was not installed: " + Wide(out->error) +
+            Message(std::wstring(kProductName) + L" " + tag + L" was not installed: " + Wide(out->error) +
                         L".\n\nNothing in the game folder was changed (or it was put back). The launcher log has each "
                         L"step:\n" + g_log->Path(),
                     MB_ICONERROR);
@@ -3286,7 +3550,7 @@ void InstallDone(std::unique_ptr<InstallOutcome> out) {
     g_update.state = installer::Decide(g_update.local, &g_update.result.latest, g_update.result.latestCommit);
     const std::wstring release = ReleaseText();
     SetWindowTextW(g_homeRelease, HomeVersion().c_str());
-    std::wstring text = L"TsushimaVR " + tag + L" is installed.";
+    std::wstring text = std::wstring(kProductName) + L" " + tag + L" is installed.";
     for (const std::string& w : out->warnings) text += L"\n\n! " + Wide(w);
     if (!out->backup.empty()) text += L"\n\nThe files it replaced are in " + out->backup;
     const bool here = _wcsicmp(ExeDir().c_str(), WithSlash(g_state.game).c_str()) == 0;
@@ -3420,9 +3684,41 @@ void GetViGEmBus() {
                     L"ViGEmBus lets the VR controllers press the game's buttons, as a game controller.\n\n"
                     L"Its official release page opens in your browser. Download the .exe of the latest "
                     L"release, run it, and accept its driver. Then press Check again.",
-                    L"TsushimaVR", MB_OKCANCEL | MB_ICONINFORMATION) == IDOK) {
+                    kProductName, MB_OKCANCEL | MB_ICONINFORMATION) == IDOK) {
         Open(preflight::kViGEmBusUrl);
     }
+}
+
+// native_stereo_failed.txt (game/NativeStereoFailure.h), as it is now.
+syncstereo::Failure StereoFailure() {
+    if (g_state.game.empty()) return {};
+    const std::wstring path = g_state.game + syncstereo::kFailedFile;
+    return syncstereo::ParseFailure(Exists(path), ReadText(path));
+}
+
+// Native stereo failed at the last start and the player was not told here yet: the reason
+// once, and Native stereo off on Yes (native_stereo.txt set aside as native_stereo.txt.off).
+void OfferStereoOff() {
+    syncstereo::Failure f = StereoFailure();
+    if (!ShowStereoFailure(f)) return;
+    g_log->Line("native stereo failed at the last start (" + f.when + "): " + f.reason);
+    f.seen = true;
+    WriteText(g_state.game + syncstereo::kFailedFile, syncstereo::FailureText(f));
+    const int answer = MessageBoxW(g_window, StereoFailureBox(f).c_str(), kProductName, MB_YESNO | MB_ICONWARNING);
+    if (answer != IDYES) {
+        g_log->Line("native stereo: kept on (the next start tries again)");
+        return;
+    }
+    const std::wstring path = g_state.game + L"native_stereo.txt";
+    if (MoveFileExW(path.c_str(), (path + L".off").c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        g_log->Line("native stereo: off (native_stereo.txt set aside as native_stereo.txt.off)");
+    } else {
+        g_log->Line("native stereo: native_stereo.txt could NOT be set aside");
+        MessageBoxW(g_window, L"Could not turn Native stereo off (native_stereo.txt in the game's folder).",
+                    kProductName, MB_OK | MB_ICONERROR);
+    }
+    LoadSettings();
+    ShowHeadset();
 }
 
 // What Skip launcher decides from (LauncherCore.h DecideSkip).
@@ -3437,6 +3733,7 @@ SkipInput SkipNow() {
     in.lastStage = static_cast<int>(last.stage);
     in.lastFailed = progress::OfferSafeMode(last, false);
     in.lastSafeMode = last.safeMode;
+    in.stereoFailed = ShowStereoFailure(StereoFailure());
     in.checking = g_build == Build::Checking || g_update.state == installer::UpdateState::Checking;
     if (installer::OfferLabel(g_update.state, g_dev)[0] != 0 && g_update.result.hasLatest) {
         in.offeredTag = Wide(g_update.result.latest.tag);
@@ -3511,6 +3808,7 @@ void ShowPage(int index) {
     InvalidateRect(g_window, nullptr, TRUE);
     if (home || index == kGraphicsPage) ShowCards();
     if (index == kSystemPage) ShowSystem();
+    if (index == kGraphicsPage) ShowHeadset();
     if (index == kHelpPage) SetWindowTextW(g_report, MakeReport().c_str());
     ShowControlsClips(index == kControlsPage);  // the clips play only while it is shown
     // The first view's start line, Got it and Don't show again; gone once the page is left.
@@ -3637,6 +3935,9 @@ void BuildWindow(HWND window) {
         g_controlsByItself = true;
     }
     ShowPage(open);
+    // Native stereo's failure, once the window is up (Skip launcher does not count down while
+    // it is unseen: DecideSkip).
+    if (ShowStereoFailure(StereoFailure())) SetTimer(window, kStereoTimer, 400, nullptr);
 }
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     switch (message) {
@@ -3720,6 +4021,17 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                         ShowStatus();
                     }
                     break;
+                case kIdAutoLoad:
+                    if (code == BN_CLICKED && !g_state.game.empty()) {
+                        const bool on = Checked(reinterpret_cast<HWND>(l));
+                        const std::wstring path = g_state.game + tsv::vrmainmenu::kStateFile;
+                        const bool written = WriteText(path, tsv::vrmainmenu::WithAutoLoad(ReadText(path), on));
+                        g_log->Line(std::string("vr main menu: Auto load ") + (on ? "ticked" : "unticked") +
+                                    " (menu_auto_load=" + (on ? "1" : "0") + " in tsushimavr_state.txt" +
+                                    (written ? ")" : "; NOT written)"));
+                        ShowStatus();
+                    }
+                    break;
                 case kIdAutoUpdate:
                     if (code == BN_CLICKED) {
                         g_state.autoUpdate = Checked(reinterpret_cast<HWND>(l));
@@ -3739,6 +4051,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdDefault: ResetSettings(); break;
                 case kIdUninstall: Uninstall(); break;
                 case kIdBrowse: Browse(); break;
+                case kIdSaveChoice:
+                    if (code == CBN_SELCHANGE) ChooseSave();
+                    break;
+                case kIdOpenSaves: OpenSaveFolder(); break;
                 case kIdSystemDetails:
                     g_systemDetails = !g_systemDetails;
                     ShowSystemCards();
@@ -3781,7 +4097,18 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                         ShowProfile();
                     }
                     break;
+                case kIdHeadsetTable:
+                    if (code == CBN_SELCHANGE) ShowHeadset();
+                    break;
+                case kIdResolutionPick:
+                    if (code == CBN_SELCHANGE) {
+                        PickResolution();
+                        ShowHeadset();
+                    }
+                    break;
                 case kIdOwn:
+                case kIdResolution:
+                case kIdAa:
                 case kIdUpscaler:
                     if (code == BN_CLICKED || code == CBN_SELCHANGE) {
                         ReadProfile();
@@ -3836,6 +4163,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             return 0;
         case WM_TIMER:
             if (w == kSkipTimer) SkipTick();
+            if (w == kStereoTimer) {
+                KillTimer(window, kStereoTimer);
+                OfferStereoOff();
+            }
             return 0;
         case kHashed:
             g_build = static_cast<Build>(w);
@@ -3943,6 +4274,7 @@ int CommandLineInstall(int count, wchar_t** args, bool* handled) {
 int WriteTested(const std::wstring& folder) {
     const std::wstring dir = WithSlash(folder);
     for (const Setting& s : Settings()) {
+        if (s.runOnly) continue;  // the mod ships its own (LauncherCore.h ReadPerRun)
         const Value v = Default(s);
         if (FileWanted(s, v) && !WriteText(dir + s.file, FileText(s, v))) return 1;
     }
@@ -4045,7 +4377,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     RECT rect{0, 0, S(kWidth), S(kHeight)};
     AdjustWindowRectExForDpi(&rect, style, FALSE, 0, static_cast<UINT>(g_dpi));
-    HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, main.lpszClassName, L"TsushimaVR Launcher", style,
+    HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, main.lpszClassName, kProductName, style,
                                   CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
                                   nullptr, nullptr, instance, nullptr);
     ShowWindow(window, show);

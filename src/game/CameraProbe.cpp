@@ -16,11 +16,15 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "core/SwitchFiles.h"
+#include "game/JinArms.h"
 #include "game/AnchorBubble.h"
 #include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
 #include "game/BladeWipe.h"
 #include "game/GameMove.h"
+#include "core/RunOverride.h"
+#include "core/ShippedDefaults.h"
 
 #include <windows.h>
 
@@ -44,10 +48,12 @@
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
 #include "render/GadgetMeshData.h"
+#include "render/HeadsetResolutionGame.h"
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
 #include "render/UpscaleGame.h"
 #include "game/GhostClones.h"
+#include "game/JutsuGame.h"
 #include "game/GrassDetail.h"
 #include "game/FoliageLayers.h"
 #include "debug/DebugTools.h"
@@ -63,8 +69,16 @@
 #include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
 #include "game/OccupationGame.h"
+#include "game/StoryProbeGame.h"
+#include "game/StoryStampGame.h"
+#include "game/TutorialsGame.h"
+#include "game/PlaceJinGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/FortressGame.h"
+#include "game/BattlefieldDeadGame.h"
+#include "game/OverrunGame.h"
+#include "game/GearGame.h"
+#include "game/EquipmentGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/SkipProbeGame.h"
@@ -99,6 +113,7 @@
 #include "game/DismemberGame.h"
 #include "game/GashGame.h"
 #include "game/HeadwearGame.h"
+#include "game/HeadFollow.h"
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HeroRig.h"
@@ -128,6 +143,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/GrassTouchGame.h"
 #include "game/LegendsEnemiesGame.h"
+#include "game/OniGroupsGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/HorseSword.h"
@@ -135,6 +151,7 @@
 #include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
 #include "game/QuiverMesh.h"
+#include "game/MapScroll.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/NoGlintsGame.h"
 #include "game/MoreAttackers.h"
@@ -155,6 +172,7 @@
 #include "game/ChallengeGame.h"
 #include "game/StandoffProbe.h"
 #include "game/Recoil.h"
+#include "game/Regrip.h"
 #include "game/ReinAnchor.h"
 #include "game/ReinAttachProbe.h"
 #include "game/ReinFree.h"
@@ -169,6 +187,8 @@
 #include "game/MushinStormGame.h"
 #include "game/SunshineGame.h"
 #include "game/LegendsWorldGame.h"
+#include "game/WorldLookGame.h"
+#include "game/FightBlurGame.h"
 #include "game/RoomMove.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
@@ -642,7 +662,10 @@ std::atomic<float> g_gazeMinusCamera{0.0f};
 std::atomic<float> g_eyeForward{0.0f};  // head joint to eyes, cm (eye_offset.txt)
 std::atomic<float> g_eyeUp{8.0f};
 std::atomic<bool> g_fillView{true};
-std::atomic<bool> g_hideHead{true};
+std::atomic<bool> g_hideHead{true};  // his head out of the view (no show_head.txt)
+// This pose's head joints were collapsed: the old way, only while head_view.txt's view hide is
+// not working (HeadwearGame.h CollapseHead; docs/HEAD-SHADOW-PLAN.md 6).
+std::atomic<bool> g_headCollapsing{true};
 std::atomic<bool> g_pairStereo{false};  // stereo_on.txt
 std::atomic<bool> g_jinArms{true};      // no_jin_arms.txt turns them off
 std::atomic<bool> g_bodyFollow{true};   // no_body_follow.txt turns it off
@@ -803,6 +826,15 @@ std::atomic<bool> g_tantoPinch{false};
 // is some weapon's fake grip (it is busy then: no take, pull or pass of its own).
 std::atomic<int> g_gripReal[2] = {-1, -1};
 std::atomic<int> g_gripFake[2] = {-1, -1};
+// A change of main hand with both hands on a weapon (Regrip.h, bout 243), each weapon's (0 the
+// katana, 1 the tanto): its turn round its handle in the new main hand (Spec::roll, degrees; 0
+// again at every fresh take, GripAtTake), and a count of the changes with the hand that took it,
+// for the pose's glide of what is left (PoseJinArms). g_twoHandSpot: the second hand's place on
+// the handle (cm along its Z, the fingers' middle) while it is on it, else NAN.
+std::atomic<float> g_regripRoll[2] = {};
+std::atomic<uint32_t> g_regripCount[2] = {};
+std::atomic<int> g_regripSide[2] = {-1, -1};
+std::atomic<float> g_twoHandSpot[2] = {NAN, NAN};
 weapon::GripRoles RolesOf(int slot) {
     return weapon::GripRoles::Of(g_gripReal[slot].load(std::memory_order_relaxed),
                                  g_gripFake[slot].load(std::memory_order_relaxed));
@@ -826,6 +858,24 @@ std::atomic<uint64_t> g_fistAt{0};
 // A weapon in that hand (the katana, the tanto, a pulled weapon), from the same PoseFingers;
 // the seal stance's "no weapon" (WeaponInHand, game/HandSigns.h).
 std::atomic<bool> g_handWeapon[2] = {};
+// no_katana.txt (JinArms.h Mode, docs/NO-KATANA.md): Jin owns no katana (the game's object stays
+// in his things, hidden: it lends the hits). Read with the other switches.
+std::atomic<bool> g_noKatana{false};
+// no_katana.txt's part of the kit (JinArms.h KitFor), read with the other switches; the kit is
+// it AND equipment.txt's (EquipmentGame.h OwnedNow: what the loaded save's record says he has).
+std::atomic<bool> g_fileKatana{true};
+std::atomic<bool> g_fileTanto{true};
+// Puts the kit together and into JinArms (both threads: the switches' and, on a record's change,
+// the pose's). `why` names who changed it, for the log.
+void ApplyKit(const char* why);
+// equipment.txt: what the game shows of Jin's things this image, fed to EquipmentGame (after
+// DriveDraw and DriveTanto).
+void FeedEquipment(const float world[16], const nativedraw::SwordDraw::Output& draw);
+// What Jin owns (JinArms.h Kit): the katana, the tanto.
+bool KatanaOwnedNow() { return arms::Global().Get().kit.katana; }
+bool TantoOwnedNow() { return arms::Global().Get().kit.tanto; }
+// Collapses the belt's joints of what he does not own (no_katana.txt), at the pose's end.
+void HideUnownedOnBelt(uintptr_t joints, uint32_t count);
 // The charged punch (Charge.h, hand-to-hand H4): while it builds or waits at MAX, both empty
 // hands close into fists with their triggers alone (no grip: nothing is rewired).
 std::atomic<bool> g_chargeFists{false};
@@ -1079,6 +1129,7 @@ struct HandFrame {
     float eyeFromRoot[3] = {};
     float viewFromRoot[3] = {};  // the view itself, with the player's head, from his root
     float viewForward[3] = {1.0f, 0.0f, 0.0f};  // the view's forward, game space (unit)
+    float viewUp[3] = {0.0f, 0.0f, 1.0f};       // the view's up, game space (head_view follow)
     float turn = 0.0f;     // XR space to game space, radians about +Z
     float lean[3] = {};    // movement of the player's neck, game space, cm
     float gaze = 0.0f;     // heading of the player's head
@@ -1121,6 +1172,9 @@ std::mutex g_headOffsetMutex;
 HeadOffset g_headOffset;
 // When the head above came last from another rig than the grown Jin's (HeroRig.h), or 0.
 std::atomic<uint64_t> g_foreignHeadTick{0};
+// Jin's skeleton as last posed (HeroJoints): its joint count and when.
+std::atomic<uint32_t> g_heroJoints{0};
+std::atomic<uint64_t> g_heroJointsTick{0};
 
 // The eye anchor (EyeAnchor.h, docs/EYE-ANCHOR.md). camera_legacy.txt gives back the old
 // camera, untouched; eye_anchor.txt tunes it; eye_sphere_hide.txt hides only what of the head
@@ -1185,6 +1239,7 @@ std::mutex g_secondEyeMutex;
 capture::RenderedView g_secondEye;  // under g_secondEyeMutex
 uint64_t g_secondEyeFrame = 0;
 bool g_secondEyeReady = false;
+std::atomic<uint64_t> g_mainPoses{0};  // the main view's poses by the camera hook (MainPoses)
 
 void RecordView(uint64_t frame, const capture::RenderedView& view) {
     std::lock_guard lock(g_viewMutex);
@@ -2484,6 +2539,10 @@ float g_fallenScabbardPlace[16] = {};
 nativedrop::ForcePull g_scabbardPull;
 // Stuck in the ground or a tree (the pull's log: a stuck thing is pulled out all the same).
 bool g_fallenStuck = false, g_fallenScabbardStuck = false;
+// Resting where it fell (not in the air), and the surface under it: equipment.txt's record.
+bool g_fallenResting = false, g_fallenScabbardResting = false;
+int g_fallenSurface = -1;
+float g_fallenDepth = 0.0f;
 // The tanto (0) and its sheath (1) lying on the ground, in the world, to be lit (LightDropped),
 // and the Z on each along which the glow goes (DriveTanto).
 bool g_tantoLoose[2] = {};
@@ -2828,6 +2887,8 @@ bool ShowFallenScabbard(const float root[16], const float scabbard[16],
 // `leftHand` is the left one with its angle. `scabbard` gets joint 592.
 dualwield::Grip GripAtTake(heldblade::Kind kind, int side, const float* blade, float slide,
                            const char* how);  // below
+dualwield::Grip KeepOnRegrip(int k, int side, const float* blade, float slide,
+                             dualwield::Grip chosen, const char* before);  // below
 
 nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                                         const float wrists[2][3],
@@ -3150,6 +3211,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // (never while the left hand slides it into the scabbard, or draws it).
         const bool gone = (inScabbard && !last.hold[1]) || last.state == State::Dropped ||
                           last.state == State::Unknown;
+        if (gone) {
+            g_regripRoll[kKatanaSlot].store(0.0f, std::memory_order_relaxed);  // Regrip.h
+        }
         if (katanaSide != 1 && (gone || !dual.on || !dual.left)) {
             katanaSide = 1;
             Log("dual: the katana is the right hand's again (%s)",
@@ -3220,32 +3284,54 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                 roles.HandOver(in.grip[0] || (handedTo == 0 && leftDown), rightDown) == 1) {
                 // The left hand had it first and let go; the right, its fake grip on the hilt,
                 // holds it now, from where its fist already is on the handle.
+                // Bout 243: where its fist already is (its place as the second hand), not back
+                // at the draw's place (slide 0, up to 17 cm away), and the blade kept as it lies
+                // (KeepOnRegrip, Regrip.h).
+                const float mainWas = hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed));
+                const float spot = g_twoHandSpot[kKatanaSlot].load(std::memory_order_relaxed);
+                const float slide = regrip::KatanaSlideAt(spot);
                 katanaSide = 1;
                 handedTo = 1;
-                g_hiltSlide.store(0.0f, std::memory_order_relaxed);  // the left's; the right's is the draw's
+                g_hiltSlide.store(slide, std::memory_order_relaxed);
                 Log("dual: the katana HANDED OVER to the right hand (the left, its real grip, let "
                     "go with the right on its hilt: the right is the real grip now)");
-                g_weapons[kKatanaSlot].grip.store(static_cast<int>(GripAtTake(heldblade::Kind::Katana, 1,
-                                                              bladeKnown ? bladeModel : nullptr,
-                                                              0.0f, "handed over by the left hand")),
-                                  std::memory_order_relaxed);
+                char before[128];
+                std::snprintf(before, sizeof(before),
+                              "before: the left (main) at %.1f cm along the handle, the right "
+                              "(second) at %.1f",
+                              mainWas, spot);
+                const dualwield::Grip taken = GripAtTake(heldblade::Kind::Katana, 1,
+                                                         bladeKnown ? bladeModel : nullptr, slide,
+                                                         "handed over by the left hand");
+                g_weapons[kKatanaSlot].grip.store(
+                    static_cast<int>(KeepOnRegrip(kKatanaSlot, 1, bladeKnown ? bladeModel : nullptr,
+                                                  slide, taken, before)),
+                    std::memory_order_relaxed);
             } else if (katanaSide == 1 && !(in.grip[1] || (handedTo == 1 && rightDown)) &&
                        g_leftOnHilt.load(std::memory_order_relaxed) && leftDown) {
                 // The left hand stays where it was on the hilt: alone, its fingers' middle
                 // where the two-hand grip had it (DualWield.h LeftAloneSlide).
-                const float slide = std::fmax(
-                    hilt::kLowest, std::fmin(0.0f, dualwield::kLeftMiddle +
-                                                       g_leftSlide.load(std::memory_order_relaxed) -
-                                                       hilt::Middle(0.0f)));
+                const float mainWas = hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed));
+                const float spot =
+                    dualwield::kLeftMiddle + g_leftSlide.load(std::memory_order_relaxed);
+                const float slide = regrip::KatanaSlideAt(spot);
                 g_hiltSlide.store(slide, std::memory_order_relaxed);
                 katanaSide = 0;
                 handedTo = 0;
                 Log("dual: the katana PASSED to the left hand (the right, its real grip, let go with "
                     "the left on its hilt, %.1f cm along it: the left is the real grip now)", slide);
-                g_weapons[kKatanaSlot].grip.store(static_cast<int>(GripAtTake(heldblade::Kind::Katana, 0,
-                                                              bladeKnown ? bladeModel : nullptr,
-                                                              slide, "passed from the right hand")),
-                                  std::memory_order_relaxed);
+                char before[128];
+                std::snprintf(before, sizeof(before),
+                              "before: the right (main) at %.1f cm along the handle, the left "
+                              "(second) at %.1f",
+                              mainWas, spot);
+                const dualwield::Grip taken = GripAtTake(heldblade::Kind::Katana, 0,
+                                                         bladeKnown ? bladeModel : nullptr, slide,
+                                                         "passed from the right hand");
+                g_weapons[kKatanaSlot].grip.store(
+                    static_cast<int>(KeepOnRegrip(kKatanaSlot, 0, bladeKnown ? bladeModel : nullptr,
+                                                  slide, taken, before)),
+                    std::memory_order_relaxed);
             }
             // No pass by a press any more (DualWield.h PassTo): with the katana in the left hand,
             // the right grip at its hilt is the second, fake grip (TwoHand.h), never a take.
@@ -3315,7 +3401,26 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         }
         g_weapons[kKatanaSlot].hand.store(katanaSide, std::memory_order_relaxed);
     }
+    // no_katana.txt: Jin owns no katana, so nothing comes from the hip: no grip takes the hilt
+    // or the scabbard, no slide-up, no stow, no draw pressed (JinArms.h MayDrawFromHip). The
+    // tanto, gadgets and fists near the hip are never beaten by a hilt that is not there.
+    const bool noKatana = !arms::MayDrawFromHip(arms::Global().Get().kit, arms::Item::Katana);
+    if (noKatana) {
+        in.grip[0] = false;
+        in.grip[1] = false;
+        in.thumb = false;
+        in.asked = false;
+        in.restOnHilt = true;
+        in.busy = true;
+    }
     nativedraw::SwordDraw::Output out = sword.Update(in);
+    if (noKatana) {
+        out.reach[0] = -1.0f;
+        out.reach[1] = -1.0f;
+        out.inReach[0] = false;
+        out.inReach[1] = false;
+        out.pressDraw = false;
+    }
     {
         static uint64_t refusedSaid = 0;
         if (out.guardRefused && in.now - refusedSaid >= 1000) {
@@ -3358,6 +3463,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         mh.handle = out.hold[1];
         mh.drawing = out.state == State::Drawing || out.state == State::Sliding ||
                      out.state == State::Held;
+        // Any blade in a hand is the draw-cut's (JinArms.h StrikeReady, docs/NO-KATANA.md).
+        mh.bladeInHand = arms::Global().Fed() && arms::StrikeReady(arms::Global().Get());
         mushin::Drive(g_mainImageBase, mh);
         // Kage-Kubi (KageKubiGame.h): a right stick click with the tanto in the hand.
         kagekubi::Drive(g_mainImageBase, HeroRiding() != 0);
@@ -3384,7 +3491,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             challenge::NoteDraw(challenge::Source::Katana, f.side);
         }
         iai::Drive(g_mainImageBase, f);
-        challenge::Drive(g_mainImageBase);
+        // The chain-slash's slash (Challenge.h SlashWatch): the right wrist against Jin's body (his
+        // run and the dash's pull are no slash), any blade in a hand.
+        challenge::Drive(g_mainImageBase, mh.bodySpeed, mh.held || mh.bladeInHand);
         // Chi-Homura (ChiHomuraGame.h): the left grip on or near the scabbard, the right on or
         // near the hilt, then a right stick click: the blade's life-stealing fire. This sword
         // is the katana (the katana class); a floating scabbard is measured where it is.
@@ -3627,6 +3736,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                     sizeof(g_fallenScabbardPlace));
         g_fallenStuck = fallen.active() && fallen.stuck();
         g_fallenScabbardStuck = fallenScabbard.active() && fallenScabbard.stuck();
+        g_fallenResting = fallen.resting();
+        g_fallenScabbardResting = fallenScabbard.resting();
+        g_fallenSurface = fallen.active() ? fallen.surface() : -1;
+        g_fallenDepth = fallen.active() && fallen.stuck() ? fallen.depth() : 0.0f;
     }
     if (out.hold[1] && out.state != State::Held && katanaSide == 0) {
         // The left hand on the hilt (dual_wield.txt): its place was found from its fist as it
@@ -3690,6 +3803,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     buttons.pinch = g_tantoPinch.load(std::memory_order_relaxed) ||
                     (g_wipeKeepRight.load(std::memory_order_relaxed) &&
                      GetTickCount64() - g_wipeTick.load(std::memory_order_relaxed) <= kWipeStaleMs);
+    if (noKatana) {
+        buttons.noKatana = true;  // no double press of X or Y draws the game's katana
+        buttons.draw = false;
+    }
     xr::SetSword(buttons);
     // For the reins: how near each hand is to what its grip would take here.
     {
@@ -4207,8 +4324,11 @@ heldblade::Spec KatanaSpec() {
                                                          ? g_hiltSlide.load(std::memory_order_relaxed)
                                                          : 0.0f);
     // dual_wield.txt: in the hand that holds it, its way (DualWield.h).
-    return heldblade::InHand(katana, g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed),
-                             static_cast<dualwield::Grip>(g_weapons[kKatanaSlot].grip.load(std::memory_order_relaxed)));
+    heldblade::Spec s =
+        heldblade::InHand(katana, g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed),
+                          static_cast<dualwield::Grip>(g_weapons[kKatanaSlot].grip.load(std::memory_order_relaxed)));
+    s.roll = g_regripRoll[kKatanaSlot].load(std::memory_order_relaxed);  // Regrip.h
+    return s;
 }
 
 // Keeps the drawn blade (the katana, or the tanto in its reverse grip: `blade`, HeldBlade.h)
@@ -4813,6 +4933,10 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
                     const nativearms::HandTarget hands[2], const bool handsTracked[2],
                     const float* elbow, const float* neck);
+// gear.txt (GearGame.h): Legends gear's drops, pickups, body slots and satchel, each image.
+void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bool valid[2],
+               const float world[16], const nativedraw::SwordDraw::Output& draw,
+               const float scabbard[16]);
 
 // Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
 // horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
@@ -5415,7 +5539,7 @@ void PollReinAttachProbe() {
     std::string text;
     bool on = false;
     {
-        std::ifstream file(g_dir + L"rein_attach_probe.txt");
+        switches::Stream file(g_dir, L"rein_attach_probe.txt");
         if (file) {
             on = true;
             text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -5873,7 +5997,7 @@ void PollReinRope() {
     std::string text;
     bool exists = false;
     {
-        std::ifstream file(g_dir + L"reins.txt");
+        switches::Stream file(g_dir, L"reins.txt");
         if (file) {
             exists = true;
             text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -5951,7 +6075,7 @@ void PollReinRopeProbe() {
     std::string text;
     bool on = false;
     {
-        std::ifstream file(g_dir + L"rein_rope_probe.txt");
+        switches::Stream file(g_dir, L"rein_rope_probe.txt");
         if (file) {
             on = true;
             text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -6857,6 +6981,23 @@ struct TantoPose {
 std::mutex g_tantoPoseMutex;
 TantoPose g_tantoPose;
 float g_tantoHeld[16] = {};  // the tanto as it was shown in the hand last (g_tantoPoseMutex)
+// What DriveTanto saw of the tanto and its sheath, for equipment.txt's record (g_tantoPoseMutex).
+struct TantoEquip {
+    uint64_t tick = 0;       // 0: never
+    bool stored = true;      // in its sheath
+    bool lying = false;      // Dropped: where it fell (or falls)
+    bool resting = false;
+    int side = 1;            // in that hand otherwise
+    int grip = 0;
+    float place[16] = {};    // lying: the world's
+    bool stuck = false;
+    float depth = 0.0f;
+    int surface = -1;
+    int sheathSide = -1;     // its sheath in that hand, -1 not held
+    bool sheathLying = false;
+    float sheathPlace[16] = {};
+};
+TantoEquip g_tantoEquip;
 bool g_tantoHeldKnown = false;
 
 // The tanto as HeldBlade.h has it, from what DriveTanto decided for this image.
@@ -6864,6 +7005,7 @@ heldblade::Spec TantoSpec(const TantoPose& p) {
     heldblade::Spec s =
         heldblade::InHand(heldblade::Tanto(p.handle, p.length, p.grip, p.weight), p.side, p.way);
     s.pinch = p.pinch;
+    s.roll = g_regripRoll[kTantoSlot].load(std::memory_order_relaxed);  // Regrip.h
     return s;
 }
 
@@ -6962,7 +7104,50 @@ dualwield::Grip GripAtTake(heldblade::Kind kind, int side, const float* blade, f
         std::isfinite(dot) ? std::acos(std::fmax(-1.0f, std::fmin(1.0f, -dot))) * 57.29578f : -1.0f,
         dualwield::GripName(last), dualwield::GripName(way), how);
     g_weapons[k].lastGrip.store(static_cast<int>(way), std::memory_order_relaxed);
+    // A take is held the standard way round its handle; a pass or a hand-over sets its own turn
+    // after this (KeepOnRegrip, Regrip.h).
+    g_regripRoll[k].store(0.0f, std::memory_order_relaxed);
     return way;
+}
+
+// A change of main hand with the other hand still on the handle (the PASS, the HAND-OVER;
+// Regrip.h, bout 243: "it glitched my orientation, and it would snap my hands up"): the weapon
+// in slot `k` stays where it is. Its way and turn round the handle are set from how the new main
+// hand `side` (the player's) lies on it as it is now (`blade`, Jin's model space), at the
+// katana's `slide` (where that hand already is); what is left is eased out in PoseJinArms.
+// `before` is what the log says of the hands' places before. Returns the way to store.
+dualwield::Grip KeepOnRegrip(int k, int side, const float* blade, float slide,
+                             dualwield::Grip chosen, const char* before) {
+    heldblade::Spec spec = KatanaSpec();
+    if (k == kTantoSlot) {
+        std::lock_guard pose(g_tantoPoseMutex);
+        spec = TantoSpec(g_tantoPose);
+    }
+    spec = heldblade::InHand(spec, side, chosen);
+    spec.slide = slide;
+    spec.hand = k == kTantoSlot ? spec.hand : hilt::Middle(slide);
+    float hand[16];
+    regrip::Kept kept;
+    if (blade && PlayerHandJoint(side, hand)) {
+        kept = regrip::Keep(&spec, hand, blade);
+    }
+    if (!kept.ok) {
+        Log("regrip: %s: the %s hand took it over (%s), its hand not known: as taken",
+            k == kTantoSlot ? "the tanto" : "the katana", dualwield::SideName(side), before);
+        return chosen;
+    }
+    g_regripRoll[k].store(kept.roll, std::memory_order_relaxed);
+    g_weapons[k].lastGrip.store(static_cast<int>(spec.way), std::memory_order_relaxed);
+    g_regripSide[k].store(side, std::memory_order_relaxed);
+    g_regripCount[k].fetch_add(1, std::memory_order_relaxed);
+    Log("regrip: %s: the %s hand is the main hand now, the blade kept where it is (%s; after: "
+        "the %s hand at %.1f cm along the handle, %s%s, turned %.0f deg round the handle; %.1f deg "
+        "and %.1f cm left over, eased over %.2f s)",
+        k == kTantoSlot ? "the tanto" : "the katana", dualwield::SideName(side), before,
+        dualwield::SideName(side), spec.hand, dualwield::GripName(spec.way),
+        spec.way != chosen ? " (not as the take had it: that turned the blade over)" : "",
+        kept.roll, kept.angle, kept.apart, regrip::kEase);
+    return spec.way;
 }
 
 bool BowOnHand();  // the bow is out, on joint 639 (the game's): below
@@ -7018,6 +7203,8 @@ struct LentLit {
     const char* lit = "";
     float place[16] = {};
     float low = 0.0f, high = 0.0f;
+    bool gear = false;  // a gear pickup (gear.txt): lit along all of it, low to high
+    float hue = 0.0f;   // its highlight's colour: a gear item's rarity (GearLook.h), 0 orange
 };
 LentLit g_lentLit[weapon::kMostDynamic];  // under g_bladeMutex
 int g_lentLitCount = 0;
@@ -7249,7 +7436,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const bool rightFree = tracked[1] && !katanaInRight &&
                                xr::GadgetHeld(1) == torsogadgets::Item::None &&
                                !g_sheathHeldRight.load(std::memory_order_relaxed);
-        leftTake = leftPressed && leftPick && blade.state() == State::Stored;
+        leftTake = leftPressed && leftPick && blade.state() == State::Stored && TantoOwnedNow();
         float toHandle = -1.0f, toMiddle = -1.0f;
         if (known && tracked[0]) {
             const float h[3] = {0.0f, 0.0f, handle}, m[3] = {0.0f, 0.0f, 0.5f * length};
@@ -7672,6 +7859,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                                  g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 1,
                                              draw.hold[1] && g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 1) &&
                       xr::GadgetHeld(1) == torsogadgets::Item::None && !xr::LeftTriggerHeld() &&
+                      // no_katana.txt without `tanto`: not his (JinArms.h MayDrawFromHip).
+                      arms::MayDrawFromHip(arms::Global().Get().kit, arms::Item::Tanto) &&
                       // Never by the hand that holds its sheath (DrawSheathe.h HolderAllows).
                       weapon::HolderAllows(held.held ? held.side : -1, 1);
     reach.crouched = tanto::Crouched(g_crouchDrop.load(std::memory_order_relaxed), cfg.crouch,
@@ -7690,7 +7879,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     if (GrabSelects()) {
         // grab_system.txt (phase 3): what the core hovers for the right hand.
         const int hover = GrabHover(1);
-        pick = hover == grabsys::kKatana  ? Pick::Katana
+        pick = hover == grabsys::kKatana  ? (KatanaOwnedNow() ? Pick::Katana : Pick::None)
                : hover == grabsys::kTanto ? (reach.tantoFree ? Pick::Tanto : Pick::None)
                : hover >= grabsys::kGourd ? Pick::Gadget
                                           : Pick::None;
@@ -7739,9 +7928,16 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 dualwield::SideName(to));
             char how[48];
             std::snprintf(how, sizeof(how), "handed over by the %s hand", dualwield::SideName(side));
-            g_weapons[kTantoSlot].grip.store(static_cast<int>(GripAtTake(heldblade::Kind::Tanto, to,
-                                                         shownKnown ? shownTanto : nullptr, 0.0f, how)),
-                                             std::memory_order_relaxed);
+            const dualwield::Grip taken = GripAtTake(heldblade::Kind::Tanto, to,
+                                                     shownKnown ? shownTanto : nullptr, 0.0f, how);
+            // Bout 243: kept where it lies, as the katana's (KeepOnRegrip, Regrip.h).
+            char before[96];
+            std::snprintf(before, sizeof(before), "before: the %s (main) and the %s (second) on it",
+                          dualwield::SideName(side), dualwield::SideName(to));
+            g_weapons[kTantoSlot].grip.store(
+                static_cast<int>(KeepOnRegrip(kTantoSlot, to, shownKnown ? shownTanto : nullptr,
+                                              0.0f, taken, before)),
+                std::memory_order_relaxed);
             side = to;
             g_weapons[kTantoSlot].hand.store(side, std::memory_order_relaxed);
         }
@@ -8015,6 +8211,28 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         in.grip = dualwield::PinchHolds(side == 0 ? leftGrip : grip, trigger[side]);
         in.handValid = known && tracked[side] && nativedraw::ToLocal(wrists[side], sheath, in.hand);
     }
+    // equipment.txt (docs/EQUIPMENT-PERSISTENCE.md): the tanto lay in the world when the game
+    // saved, and Jin is near where it lay now: put back there, as the tanto dropped (from its
+    // sheath straight to Dropped, its fall at rest where it was, stuck as it was; one saved in
+    // the air falls from there). The kit gives the sheath back to the belt.
+    if (known && blade.state() == State::Stored && !in.giveBack && !in.dead) {
+        equipment::PutBack put;
+        if (equipment::TakePutBack("tanto", &put)) {
+            const nativedrop::Body body = heldblade::DropBody(spec, g_bladeStick.load(std::memory_order_relaxed));
+            const float still[3] = {};
+            const bool placed = put.flying ? fallen.Drop(put.m, still, root[14], body)
+                                           : fallen.Rest(put.m, body, put.stuck, put.depth, put.surface);
+            if (placed && blade.PlaceDropped()) {
+                ++drops;
+                equipment::NoteRestored("tanto", true, put.flying ? " (saved in the air: it falls from there)"
+                                                   : put.stuck ? " (stuck, as it was)" : "");
+            } else {
+                fallen.Clear();
+                equipment::NoteRestored("tanto", false, placed ? "the tanto was not in its sheath"
+                                                               : "its place is not a frame");
+            }
+        }
+    }
     const State before = blade.state();
     const tanto::Draw::Output out = blade.Update(in);
     if (g_tantoPinch.load(std::memory_order_relaxed) && out.state != State::Held &&
@@ -8144,6 +8362,28 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     } else if (fallen.active() && blade.state() != State::Dropped) {
         Log("tanto: where it fell: %s", in.giveBack ? "given back, in its sheath" : "back in its sheath");
         fallen.Clear();
+    }
+    {
+        // equipment.txt's record: where the tanto and its sheath are now.
+        std::lock_guard pose(g_tantoPoseMutex);
+        TantoEquip& e = g_tantoEquip;
+        e.tick = GetTickCount64();
+        e.stored = blade.state() == State::Stored || blade.state() == State::Returning;
+        e.lying = blade.state() == State::Dropped && fallen.active();
+        e.resting = e.lying && fallen.resting();
+        e.side = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
+        e.grip = g_weapons[kTantoSlot].grip.load(std::memory_order_relaxed);
+        if (e.lying) {
+            std::memcpy(e.place, fallen.place(), sizeof(e.place));
+        }
+        e.stuck = e.lying && fallen.stuck();
+        e.depth = e.stuck ? fallen.depth() : 0.0f;
+        e.surface = e.lying ? fallen.surface() : -1;
+        e.sheathSide = held.held ? held.side : -1;
+        e.sheathLying = sheathFallen.active();
+        if (e.sheathLying) {
+            std::memcpy(e.sheathPlace, sheathFallen.place(), sizeof(e.sheathPlace));
+        }
     }
 
     // tanto.txt `attach` (637 by default): while it is out of its sheath, the thing hangs on
@@ -8331,6 +8571,25 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 std::memcpy(fingers[s], g_fingersWay[s], sizeof(fingers[s]));
             }
         }
+        // The reach (ForcePull.h ReachWay, bout 243): from his shoulder as last posed through the
+        // wrist, the same however the hand is turned.
+        float reachWay[2][3]{};
+        bool reachKnown[2] = {};
+        {
+            std::lock_guard lock(g_leftElbowMutex);
+            const uint64_t tick = GetTickCount64();
+            for (int s = 0; s < 2; ++s) {
+                const PosedArm& a = g_posedArm[s];
+                reachKnown[s] = tracked[s] && a.tick != 0 && tick - a.tick <= 200 &&
+                                weapon::ReachWay(a.shoulder, wrists[s], reachWay[s]);
+            }
+        }
+        float reachAimOf[2][tanto::kLooseKinds];
+        for (auto& side : reachAimOf) {
+            for (float& r : side) {
+                r = -2.0f;
+            }
+        }
         const nativedrop::Part tantoPart = heldblade::Handle(spec);
         const nativedrop::Part sheathPart{0.0f, length + scabbard::kTantoMore};
         const bool sheathLoose = held.onGround && sheathFallen.active() && !sheathPull.active();
@@ -8339,16 +8598,20 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         bool there[tanto::kLooseKinds] = {};  // loose, whichever hand (ForcePull.h)
         float bodyOf[2] = {-1.0f, -1.0f};
         float wristWorld[2][3] = {}, wayWorld[2][3] = {};  // enemy_weapons.txt `pull`, below
+        float reachWorld[2][3] = {};
         for (int s = 0; s < 2; ++s) {
-            float at[3], origin[3], tip[3], way[3];
+            float at[3], origin[3], tip[3], way[3], reachTip[3], reachWayNow[3];
             const float zero[3] = {0.0f, 0.0f, 0.0f};
             nativedraw::ToModel(wrists[s], root, at);
             nativedraw::ToModel(zero, root, origin);
             nativedraw::ToModel(fingers[s], root, tip);
+            nativedraw::ToModel(reachWay[s], root, reachTip);
             for (int k = 0; k < 3; ++k) {
                 way[k] = tip[k] - origin[k];  // the fingers' way, in the world
+                reachWayNow[k] = reachTip[k] - origin[k];  // the reach, in the world
                 wristWorld[s][k] = at[k];
                 wayWorld[s][k] = way[k];
+                reachWorld[s][k] = reachWayNow[k];
             }
             const bool busy = s == 0 ? leftBusy : rightBusy;
             tanto::LooseThing (&things)[tanto::kLooseKinds] = pullThings[s];
@@ -8370,6 +8633,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     const float aim = nativedrop::PartAim(place, at, whole, way);
                     if (aim >= -1.0f) {
                         t.aim = aim;
+                    }
+                }
+                if (reachKnown[s]) {
+                    const float aim = nativedrop::PartAim(place, at, whole, reachWayNow);
+                    if (aim >= -1.0f) {
+                        reachAimOf[s][static_cast<int>(kind)] = aim;
                     }
                 }
             };
@@ -8471,7 +8740,20 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             // The loose enemy weapons: dynamic entries after the four (WeaponObjects.h, bout
             // 239), measured as the four are (the wrist to the handle, the aim at the whole).
             const LentThings lent = GatherLent(root + 12);
-            const weapon::ObjectTable table = weapon::WithDynamic(objects, lent.defs, lent.count);
+            // And gear.txt's pickups (GearGame.h): after the enemy weapons, two places kept for
+            // them when both are about.
+            gear::Loose gearLoose[weapon::kMostDynamic];
+            const int gearFound = gear::LooseNear(root + 12, gearLoose, weapon::kMostDynamic);
+            const int lentKept = std::min(lent.count, weapon::kMostDynamic - std::min(gearFound, 2));
+            const int gearKept = std::min(gearFound, weapon::kMostDynamic - lentKept);
+            weapon::ObjectDef dynamicDefs[weapon::kMostDynamic];
+            for (int i = 0; i < lentKept; ++i) {
+                dynamicDefs[i] = lent.defs[i];
+            }
+            for (int i = 0; i < gearKept; ++i) {
+                dynamicDefs[lentKept + i] = weapon::LentBladeObject(gearLoose[i].name, gearLoose[i].lit);
+            }
+            const weapon::ObjectTable table = weapon::WithDynamic(objects, dynamicDefs, lentKept + gearKept);
             const int count = table.count;
             weapon::ObjectSeen seenNow[weapon::kMostItems];
             for (int i = 0; i < tanto::kLooseKinds; ++i) {
@@ -8494,12 +8776,30 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 for (int i = 0; i < tanto::kLooseKinds; ++i) {
                     measured[i].distance = pullThings[s][i].distance;
                     measured[i].aim = pullThings[s][i].aim;
+                    measured[i].reachAim = reachAimOf[s][i];
                 }
-                for (int i = 0; i < lent.count && tanto::kLooseKinds + i < count; ++i) {
+                for (int i = 0; i < gearKept && tanto::kLooseKinds + lentKept + i < count; ++i) {
+                    const gear::Loose& g = gearLoose[i];
+                    weapon::PullSeen& m = measured[tanto::kLooseKinds + lentKept + i];
+                    weapon::MeasureLoose(wristWorld[s], fingersKnown[s] ? wayWorld[s] : nullptr, g.from,
+                                         g.to, g.from, g.to, &m.distance, &m.aim);
+                    if (reachKnown[s]) {
+                        float unused = 0.0f;
+                        weapon::MeasureLoose(wristWorld[s], reachWorld[s], g.from, g.to, g.from, g.to,
+                                             &unused, &m.reachAim);
+                    }
+                }
+                for (int i = 0; i < lentKept && tanto::kLooseKinds + i < count; ++i) {
                     const enemyweapons::Loose& l = lent.loose[i];
                     weapon::PullSeen& m = measured[tanto::kLooseKinds + i];
                     weapon::MeasureLoose(wristWorld[s], fingersKnown[s] ? wayWorld[s] : nullptr, l.from,
                                          l.to, lent.whole[i][0], lent.whole[i][1], &m.distance, &m.aim);
+                    if (reachKnown[s]) {
+                        float unused = 0.0f;
+                        weapon::MeasureLoose(wristWorld[s], reachWorld[s], l.from, l.to,
+                                             lent.whole[i][0], lent.whole[i][1], &unused,
+                                             &m.reachAim);
+                    }
                 }
                 for (int i = 0; i < count; ++i) {
                     measured[i].recent = pullMemory[s].Recent(i, memoryNow);
@@ -8516,19 +8816,22 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             // With `pull` alone an enemy weapon is seen, never taken: the claim stays the mod's
             // own things' (chosen again without the lent ones).
             weapon::PullVerdict ownVerdict[2] = {verdict[0], verdict[1]};
-            if (!lent.take && lent.count > 0) {
+            if (!lent.take && lentKept + gearKept > 0) {
                 weapon::ChooseBoth(items, tanto::kLooseKinds, gates, ownVerdict);
             }
             static uint64_t readySaid[2] = {};
             static int lastTarget[2] = {-1, -1};
             const uint64_t nowMs = GetTickCount64();
-            bool anyLoose = lent.count > 0;
+            bool anyLoose = lentKept + gearKept > 0;
             for (const bool b : there) {
                 anyLoose = anyLoose || b;
             }
             for (int s = 0; s < 2; ++s) {
-                const int lentWon = weapon::DynamicIndex(table, verdict[s].target);
-                const int own = lent.take ? verdict[s].target : ownVerdict[s].target;
+                const int dynamicWon = weapon::DynamicIndex(table, verdict[s].target);
+                const int lentWon = dynamicWon < lentKept ? dynamicWon : -1;
+                const int gearWon = dynamicWon >= lentKept ? dynamicWon - lentKept : -1;
+                // A gear pickup is never one of the mod's own things' claims.
+                const int own = lent.take && gearWon < 0 ? verdict[s].target : ownVerdict[s].target;
                 const tanto::Loose claim = own >= 0 && own < tanto::kLooseKinds
                                                ? static_cast<tanto::Loose>(own)
                                                : tanto::Loose::None;
@@ -8545,9 +8848,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     nowMs - readySaid[s] >= 1000) {
                     readySaid[s] = nowMs;
                     const int i = verdict[s].target;
-                    Log("pull: ready: a %s grip takes %s (%.0f cm, %.0f deg off)",
-                        dualwield::SideName(s), items[s][i].name, items[s][i].distance,
-                        std::isfinite(verdict[s].offDeg[i]) ? verdict[s].offDeg[i] : -1.0f);
+                    Log("pull: ready: a %s grip takes %s (%.0f cm, %.0f deg off; pointing %.0f, "
+                        "reach %.0f)", dualwield::SideName(s), items[s][i].name, items[s][i].distance,
+                        std::isfinite(verdict[s].offDeg[i]) ? verdict[s].offDeg[i] : -1.0f,
+                        std::isfinite(verdict[s].pointDeg[i]) ? verdict[s].pointDeg[i] : -1.0f,
+                        std::isfinite(verdict[s].reachDeg[i]) ? verdict[s].reachDeg[i] : -1.0f);
                 }
                 lastTarget[s] = verdict[s].target;
                 pullClaim[s] = claim;
@@ -8560,11 +8865,15 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 if (lent.take && lentWon >= 0 && pressedBy[s]) {
                     TakeLent(s, lent.loose[lentWon], items[s][verdict[s].target].distance, root);
                 }
+                // A gear pickup's claim is gear.txt's: the press pulls it to that hand.
+                if (gearWon >= 0 && gearWon < gearKept && pressedBy[s]) {
+                    gear::TakeByPull(s, gearLoose[gearWon].id);
+                }
             }
             {
                 std::lock_guard bladeLock(g_bladeMutex);
                 g_lentLitCount = 0;
-                for (int i = 0; i < lent.count; ++i) {
+                for (int i = 0; i < lentKept; ++i) {
                     LentLit& lit = g_lentLit[g_lentLitCount];
                     if (!foreignweapon::Unscaled(lent.loose[i].frame, lit.place)) {
                         continue;
@@ -8573,7 +8882,20 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     lit.lit = lent.defs[i].lit;
                     lit.low = lent.loose[i].low;
                     lit.high = lent.loose[i].high;
+                    lit.gear = false;
+                    // A gear katana riding on this blade (GearLook.h): its rarity's colour.
+                    lit.hue = gear::HueOfBlade(lit.weapon);
                     ++g_lentLitCount;
+                }
+                for (int i = 0; i < gearKept && g_lentLitCount < weapon::kMostDynamic; ++i) {
+                    LentLit& lit = g_lentLit[g_lentLitCount++];
+                    lit.weapon = 0x6EA0000000000000ull | gearLoose[i].id;  // its identity only
+                    lit.lit = gearLoose[i].lit;
+                    std::memcpy(lit.place, gearLoose[i].place, sizeof(lit.place));
+                    lit.low = gearLoose[i].low;
+                    lit.high = gearLoose[i].high;
+                    lit.gear = true;
+                    lit.hue = gearLoose[i].hue;
                 }
             }
         } else {
@@ -9285,7 +9607,9 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
     const int katanaSide = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
     const int holds[2] = {OldHolds(0, draw), OldHolds(1, draw)};
     // The katana and its scabbard (joint 592 and NativeDraw's places on it).
-    const bool scabbardKnown = nativesword::Rigid(scabbard) && draw.state != State::Unknown;
+    // Not his (no_katana.txt): absent, so the grab core never hovers a hilt that is not there.
+    const bool scabbardKnown =
+        nativesword::Rigid(scabbard) && draw.state != State::Unknown && KatanaOwnedNow();
     if (scabbardKnown) {
         float sword[16], sheathFrame[16];
         nativedraw::Compose(draw.sword, scabbard, sword);
@@ -9313,7 +9637,7 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
         }
     }
     // The tanto and its sheath (DriveTanto).
-    if (tanto.known && grabsys::Rigid(tanto.sheath)) {
+    if (tanto.known && grabsys::Rigid(tanto.sheath) && TantoOwnedNow()) {
         float tantoFrame[16];
         std::memcpy(tantoFrame, tanto.sheath, sizeof(tantoFrame));
         grabsys::State state = tanto.tantoStored ? grabsys::State::InSlot : grabsys::State::Absent;
@@ -10171,6 +10495,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         holdWas = draw.hold[1];
     }
     DriveTanto(joints, count, world, wrists, tracked, draw, leftHand);  // tanto.txt (Tanto.h)
+    FeedEquipment(world, draw);  // equipment.txt: what Jin has and where, for the save's record
     FeedScabbard(world, scabbard, draw);  // scabbard.txt: a held one blocks and hits
     FeedFists(world, chest, torso, draw);  // hand_to_hand.txt: the fists punch, the arms guard
     {
@@ -10201,6 +10526,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
                        world, targets, tracked, elbow,
                        neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
+        DriveGear(body, gripsAt, frame.valid, world, draw, scabbard);  // gear.txt
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
         handinteract::Measure(world, gripsAt, frame.valid);  // hand_interact.txt
     }
@@ -10257,6 +10583,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         float weight = 0.0f;
         float mainAt = 0.0f, spot = 0.0f;
         float frame[16] = {};  // the blade, model space, as shown last
+        bool frameKnown = false;  // and whether that is known this image
         bool katana = false;
         // A short handle (the tanto's): both hands at one place in the real hand's grip, the
         // fingers interlocked (TwoHand.h Interlocks; the owner, bout 230).
@@ -10338,6 +10665,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             }
             TwoHandNow& t = two[k];
             t.katana = isKatana;
+            t.frameKnown = held;
             std::memcpy(t.frame, frameNow, sizeof(t.frame));
             if (leftHolds) {
                 // LeftHold's share and place (g_leftShare, g_leftSlide), for the aim and the log.
@@ -10369,6 +10697,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                     t.way = tantoBlade.way;
                 }
             }
+            // The second hand's place, for a change of main hand (Regrip.h KatanaSlideAt).
+            g_twoHandSpot[k].store(t.active ? t.spot : NAN, std::memory_order_relaxed);
             if (!isKatana) {
                 static bool interlockWas = false;
                 if (t.interlock != interlockWas && t.interlock) {
@@ -10715,6 +11045,61 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                     hilt::Glide(onHandle, t.weight, &target);
                     anchored = true;
                 }
+            }
+        }
+        // A change of main hand with both hands on it (Regrip.h, bout 243): the new main hand
+        // first holds the blade where it was at the change (as it then lay to the player's
+        // hand), and glides from there to the player's own hand over regrip::kEase, so whatever
+        // KeepOnRegrip could not keep (the hand tilted off the handle, a place the grip cannot
+        // reach) is eased, never a jump.
+        for (int slot = 0; slot < 2; ++slot) {
+            static regrip::Glide glide[2];
+            static uint32_t seen[2] = {};
+            static uint64_t tickWas[2] = {};
+            const int mainSide = slot == kKatanaSlot ? katanaSide : tantoSide;
+            const bool inHand = slot == kKatanaSlot ? katanaInHand : tantoInHand;
+            if (side != mainSide) {
+                if (glide[slot].active() && glide[slot].side() == side) {
+                    glide[slot].Stop();  // it left this hand
+                }
+                continue;
+            }
+            const uint64_t nowTick = GetTickCount64();
+            const uint32_t count = g_regripCount[slot].load(std::memory_order_relaxed);
+            if (count != seen[slot]) {
+                seen[slot] = count;
+                tickWas[slot] = nowTick;
+                float joint[16], from[16];
+                const heldblade::Spec spec = slot == kKatanaSlot ? KatanaSpec() : tantoBlade;
+                if (g_regripSide[slot].load(std::memory_order_relaxed) == side && inHand &&
+                    two[slot].frameKnown && dualwield::HandJoint(side, target, joint) &&
+                    glide[slot].Start(side, joint, two[slot].frame)) {
+                    const bool placed = heldblade::FromHand(spec, joint, from);
+                    Log("regrip: %s: the %s hand holds it where it was, and glides to the "
+                        "player's hand over %.2f s (from it, the blade would be %.1f deg and %.1f "
+                        "cm off)",
+                        slot == kKatanaSlot ? "the katana" : "the tanto", dualwield::SideName(side), regrip::kEase,
+                        placed ? regrip::FrameAngle(from, two[slot].frame) : -1.0f,
+                        placed ? regrip::PointApart(from, two[slot].frame, spec.hand) : -1.0f);
+                }
+            }
+            if (!glide[slot].active()) {
+                continue;
+            }
+            if (!inHand || glide[slot].side() != side) {
+                glide[slot].Stop();
+                continue;
+            }
+            glide[slot].Advance(std::fmin(0.1f, static_cast<float>(nowTick - tickWas[slot]) / 1000.0f));
+            tickWas[slot] = nowTick;
+            const float share = glide[slot].Share();
+            float joint[16], kept[16];
+            nativearms::HandTarget hold{};
+            const heldblade::Spec spec = slot == kKatanaSlot ? KatanaSpec() : tantoBlade;
+            if (share > 0.0f && dualwield::HandJoint(side, target, joint) &&
+                glide[slot].Kept(joint, kept) && heldblade::HandFor(spec, kept, &hold)) {
+                hilt::Glide(hold, share, &target);
+                anchored = true;
             }
         }
         // blade_wipe.txt: this hand pinches the blade in the other one (any pair but the
@@ -12257,6 +12642,27 @@ void LightScabbard(uintptr_t job, uintptr_t joints, const nativedraw::SwordDraw:
     g_glowTick = GetTickCount64();
 }
 
+// Jin's arms (JinArms.h): the hands as PoseFingers saw them; each event logged (at most 8 an
+// image: the bus keeps the rest for its subscribers).
+void FeedArms(const arms::Hand& right, const arms::Hand& left) {
+    static std::mutex mutex;
+    static bool subscribed = false;
+    static arms::Cursor cursor;
+    std::lock_guard lock(mutex);
+    arms::Arms& state = arms::Global();
+    if (!subscribed) {
+        subscribed = true;
+        cursor = state.Subscribe(arms::kAllKinds);
+    }
+    state.SetHands(right, left, GetTickCount64());
+    arms::Event e;
+    for (int i = 0; i < 8 && state.Next(cursor, &e); ++i) {
+        char line[160];
+        arms::Describe(e, line, sizeof(line));
+        Log("arms: %s", line);
+    }
+}
+
 // Opens his empty hands (open_hand.txt), and closes them on the hilt and the scabbard, but
 // only through their anchors (anchors.txt). Both follow the blend of his arms, so that
 // after a climb they come back together: the fingers used to wait until the arms were
@@ -12302,9 +12708,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     // (the fingers close round it, the fist gate sees a hand that holds something), or on its way
     // as a pull (bout 239: the hand that held one was EMPTY here, its fingers POINTED).
     foreignweapon::InHand lent[2];
+    int32_t lentType = 0;  // its game type, for Jin's arms (JinArms.h Hand::tag)
     {
         foreignweapon::Now lentNow;
         if (foreignweapon::NowTaken(&lentNow)) {
+            lentType = lentNow.foreign.type;
             for (int side = 0; side < 2; ++side) {
                 lent[side] = foreignweapon::InHandOf(lentNow.phase, lentNow.side, side);
             }
@@ -12412,6 +12820,23 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         // hand is merely in a gadget's reach (a fist passing the belt stays a fist).
         h.gadget = gadgetTaken(side);
         gateEmpty[side] = known && unarmed::Empty(h);
+    }
+    // Jin's arms (JinArms.h, docs/NO-KATANA.md): what each hand holds, whatever the weapon, for
+    // the systems that read "a blade in hand" instead of "the katana". Here side 0 is the left.
+    if (known) {
+        arms::Hand hand[2];
+        for (int side = 0; side < 2; ++side) {
+            if (katanaHolds && katanaSide == side) {
+                hand[side].item = arms::Item::Katana;
+            } else if (tantoHolds && tantoSide == side) {
+                hand[side].item = arms::Item::Tanto;
+            } else if (lent[side].held) {
+                hand[side] = arms::Hand{arms::Item::Foreign, lentType};
+            } else if (gadgetTaken(side)) {
+                hand[side] = arms::Hand{arms::Item::Gear, static_cast<int32_t>(xr::GadgetHeld(side))};
+            }
+        }
+        FeedArms(hand[1], hand[0]);
     }
     {
         handtohand::Settings gateSettings;
@@ -12907,6 +13332,121 @@ void PoseCutsceneArms(uintptr_t job, uintptr_t joints, uint32_t count) {
     }
 }
 
+// head_view.txt `follow` (HeadFollow.h, docs/HEAD-SHADOW-PLAN.md 7): his head on the camera. The
+// skull joint and its subtree (17 to 493: face, hair, mask, helmet, hat) are turned rigidly about
+// the skull joint so that his head joint (18) faces the way the headset faces, at most
+// `neck_limit` from the game's own head; the hair and helmet are skinned to the subtree, so they
+// go with it. The main view leaves them all out (head_view.txt's draw skip): it is his shadow's
+// head that nods and turns with the player's. Done after every other edit but the hides, so the
+// arms, the sword and the camera's head offset (read before any edit) are not touched.
+bool TurnHeadSafely(uintptr_t joints, uint32_t count, const float pivot[3], const float delta[9]) {
+    __try {
+        headfollow::TurnJoints(reinterpret_cast<float*>(joints), count, kSkullJoint,
+                               kLastHeadJoint, pivot, delta);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void FollowHead(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
+    static std::mutex mutex;
+    static uint64_t since = 0;    // the head on the camera since (0: not now)
+    static uint64_t lastLog = 0;
+    static uint32_t poses = 0, clamped = 0, kept = 0, failed = 0;
+    static float wantedSum = 0.0f, wantedMost = 0.0f, leftSum = 0.0f, leftMost = 0.0f;
+    static bool wasOn = false;
+    std::lock_guard lock(mutex);
+    const uint64_t now = GetTickCount64();
+    float limitDeg = headwear::kDefaultNeckLimitDeg;
+    const bool on = headwear::HeadFollow(&limitDeg);
+    if (on != wasOn) {
+        wasOn = on;
+        Log("headfollow: his head %s the headset (head_view.txt follow; neck limit %.0f deg)",
+            on ? "FOLLOWS" : "no longer follows", limitDeg);
+    }
+    float root[16]{}, head[16]{}, pivot[3]{};
+    float view[9], skull[9];
+    const bool ready = on && count > kLastHeadJoint && frame.tick && now - frame.tick <= 100 &&
+                       ReadFloats(job, root, 16) &&
+                       ReadFloats(joints + kHeadJoint * 0x40, head, 16) &&
+                       ReadFloats(joints + kSkullJoint * 0x40 + 0x30, pivot, 3);
+    bool unitRoot = ready;
+    for (int row = 0; row < 3 && unitRoot; ++row) {
+        unitRoot = std::fabs(headfollow::Dot(root + row * 4, root + row * 4) - 1.0f) < 0.02f;
+    }
+    if (!unitRoot || !headfollow::ViewFrameInModel(root, frame.viewForward, frame.viewUp, view) ||
+        !headfollow::HeadFrameFromJoint(head, skull)) {
+        since = 0;  // fades in again when it comes back
+        if (ready) ++failed;  // read, but no frame to turn to
+        return;
+    }
+    if (!since) since = now;
+    const headfollow::Turn turn =
+        headfollow::TurnHead(skull, view, limitDeg * headfollow::kDegree,
+                             headfollow::FadeIn(since, now));
+    ++poses;
+    if (turn.kept) {
+        ++kept;
+    } else if (!TurnHeadSafely(joints, count, pivot, turn.delta)) {
+        ++failed;
+    }
+    clamped += turn.clamped ? 1 : 0;
+    // What is left between his drawn head and the headset (read back from the pose).
+    float after = -1.0f;
+    float rest[9];
+    if (ReadFloats(joints + kHeadJoint * 0x40, head, 16) &&
+        headfollow::HeadFrameFromJoint(head, skull)) {
+        headfollow::TransposeMultiply(skull, view, rest);
+        after = headfollow::Angle(rest) / headfollow::kDegree;
+    }
+    const float wanted = turn.wanted / headfollow::kDegree;
+    wantedSum += wanted;
+    wantedMost = std::fmax(wantedMost, wanted);
+    if (after >= 0.0f) {
+        leftSum += after;
+        leftMost = std::fmax(leftMost, after);
+    }
+    if (now - lastLog >= 5000) {
+        lastLog = now;
+        Log("headfollow: the headset vs his skull: %.1f deg on average (most %.0f) from the game's "
+            "head, %.1f deg (most %.0f) after the turn; %u poses, %u at the neck limit (%.0f "
+            "deg), %u too far (kept the game's), %u not done",
+            poses ? wantedSum / poses : 0.0f, wantedMost, poses ? leftSum / poses : 0.0f, leftMost,
+            poses, clamped, limitDeg, kept, failed);
+        poses = clamped = kept = failed = 0;
+        wantedSum = wantedMost = leftSum = leftMost = 0.0f;
+    }
+}
+
+// head_view.txt's radius (HeadwearGame.h NoteEyeToHead): the main camera to his skull joint, in
+// the world, from this pose (his model-space skull through the job's world matrix).
+void NoteEyeToSkull(uintptr_t job, uintptr_t joints) {
+    float world[16]{};
+    float skull[3]{};
+    float eye[3]{};
+    uintptr_t view = 0;
+    if (!ReadFloats(job, world, 16) || !ReadFloats(joints + kSkullJoint * 0x40 + 0x30, skull, 3) ||
+        !ReadPointer(g_mainImageBase + kMainView, &view) || !view ||
+        !ReadFloats(view + 0x170, eye, 3)) {
+        headwear::NoteEyeToHead(-1.0f);
+        return;
+    }
+    float at[3];
+    ModelToWorld(world, skull, at);
+    const float cm = Apart3(at, eye) * 100.0f;
+    // Over 10 m is not a body the player walked away from but a misread: unknown (hidden).
+    headwear::NoteEyeToHead(std::isfinite(cm) && cm <= 1000.0f ? cm : -1.0f);
+}
+
+// The old head collapse for this pose: only without show_head.txt and while the view-only hide
+// (head_view.txt) is not working.
+bool CollapseHeadNow() {
+    const bool collapse = headwear::CollapseHead(!g_hideHead.load(std::memory_order_relaxed));
+    g_headCollapsing.store(collapse, std::memory_order_relaxed);
+    return collapse;
+}
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
@@ -12932,6 +13472,8 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     }
     // Jin's job writes palette + 0x40 and has 655 joints, so joint i is matrix i.
     const uint32_t count = static_cast<uint32_t>(countField);
+    g_heroJoints.store(count, std::memory_order_relaxed);
+    g_heroJointsTick.store(GetTickCount64(), std::memory_order_relaxed);
     if (count != kHeroJoints) {
         PublishForeignHead(job, joints, count);  // young Jin in the flashback (HeroRig.h)
         return;
@@ -12958,10 +13500,11 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         // A cutscene seen from his eyes: the game keeps his body; the head goes, and the
         // player has a share of his arms while the scene leaves them calm.
         headwear::NoteFirstPerson();  // his hidden parts stay out of the view
+        NoteEyeToSkull(job, joints);
         PoseCutsceneArms(job, joints, count);
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
-        if (g_headJointsReady.load(std::memory_order_acquire) &&
-            g_hideHead.load(std::memory_order_relaxed) && CollapseHead(joints, count)) {
+        if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadNow() &&
+            CollapseHead(joints, count)) {
             g_headHidden.fetch_add(1, std::memory_order_relaxed);
         }
         return;
@@ -12970,7 +13513,8 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
         return;
     }
-    headwear::NoteFirstPerson();  // hide_hair.txt and the rest: only through his eyes
+    headwear::NoteFirstPerson();  // head_view.txt, hide_hair.txt and the rest: through his eyes
+    NoteEyeToSkull(job, joints);
     if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
         return;  // already has every edit, including the hidden head
     }
@@ -13038,6 +13582,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             buttons.tanto = g_tantoOut.load(std::memory_order_relaxed) ||
                             g_tantoOutLeft.load(std::memory_order_relaxed);
             buttons.pinch = g_tantoPinch.load(std::memory_order_relaxed);
+            buttons.noKatana = !KatanaOwnedNow();  // no_katana.txt
             xr::SetSword(buttons);
         }
     }
@@ -13120,11 +13665,13 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         const bool tantoHeld = TantoHeldNow() && tantoPose.attach && tantoPose.safe;
         KickBlade(job, joints, tantoHeld, tantoPose.joint, TantoSpec(tantoPose).hand);
     }
+    FollowHead(job, joints, count, frame);  // head_view.txt follow: his head on the camera
     // eye_sphere_hide.txt (the eye anchor's): only what of the head reaches into its sphere.
     const bool sphereHide = !g_cameraLegacy.load(std::memory_order_relaxed) &&
                             g_sphereHide.load(std::memory_order_relaxed);
-    if (g_headJointsReady.load(std::memory_order_acquire) &&
-        g_hideHead.load(std::memory_order_relaxed) &&
+    // head_view.txt working: his head is left out of the view draw by draw and his pose keeps it
+    // (his shadow too); else the old ways below (CollapseHeadNow).
+    if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadNow() &&
         (ConeCull(job, joints, count, frame) ||  // body_cull.txt: the cone, or else
          (sphereHide ? HideInSphere(job, joints, count, frame) : CollapseHead(joints, count))) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -13134,10 +13681,69 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     PublishKnuckles(job, joints);  // vr_bow.txt: the arrow's line, from his drawn hands
     NockArrow(job, joints, props, bowOut);  // the 7th number 3: the arrow between the fingers
     CullNearEye(job, joints, count, frame);
+    HideUnownedOnBelt(joints, count);  // no_katana.txt: after everything that reads the belt
     if (hidden) {
         HideBody(job, joints, count);  // after every other edit
     }
     KeepLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted());
+}
+
+// no_katana.txt (JinArms.h ShowOnBelt, docs/NO-KATANA.md): what Jin does not own is not on his
+// belt. The katana and its scabbard (types 7 and 41) hang on joint 592, the tanto and its sheath
+// (6 and 42) on 594: the joint is collapsed in place (CollapseHead's way) at the end of the pose,
+// after everything that reads it (DriveDraw, LightScabbard, the tanto). UNTESTED in the headset.
+bool CollapseJointSafely(uintptr_t joints, uint32_t joint) {
+    __try {
+        float* m = reinterpret_cast<float*>(joints + joint * 0x40);
+        for (int row = 0; row < 3; ++row) {
+            for (int i = 0; i < 3; ++i) {
+                m[row * 4 + i] *= 1.0e-4f;
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void ApplyKit(const char* why) {
+    static std::mutex kitMutex;
+    std::lock_guard lock(kitMutex);
+    const equipment::Owned own = equipment::OwnedNow();
+    arms::Kit kit;
+    kit.katana = g_fileKatana.load(std::memory_order_relaxed) && own.katana;
+    kit.tanto = g_fileTanto.load(std::memory_order_relaxed) && own.tanto;
+    input::SetNoGameBlock(!arms::MayPassBlockToGame(kit));
+    if (!(arms::Global().Get().kit == kit)) {
+        arms::Global().SetKit(kit, GetTickCount64());
+        Log("arms: (%s) the katana %s, the tanto %s (no_katana.txt: katana %s, tanto %s; the save's record: katana "
+            "%s, tanto %s)",
+            why, kit.katana ? "his" : "NOT his", kit.tanto ? "his" : "NOT his",
+            g_fileKatana.load(std::memory_order_relaxed) ? "yes" : "no",
+            g_fileTanto.load(std::memory_order_relaxed) ? "yes" : "no", own.katana ? "yes" : "no",
+            own.tanto ? "yes" : "no");
+    }
+    g_noKatana.store(!kit.katana, std::memory_order_relaxed);
+}
+
+void HideUnownedOnBelt(uintptr_t joints, uint32_t count) {
+    const arms::Kit kit = arms::Global().Get().kit;
+    const uint32_t belt[2] = {nativedraw::kScabbard, tanto::kJoint};
+    const bool hide[2] = {!arms::ShowOnBelt(kit, arms::Item::Katana),
+                          !arms::ShowOnBelt(kit, arms::Item::Tanto)};
+    static bool said[2] = {};
+    for (int i = 0; i < 2; ++i) {
+        if (!hide[i] || belt[i] >= count) {
+            said[i] = false;
+            continue;
+        }
+        const bool done = CollapseJointSafely(joints, belt[i]);
+        if (!said[i]) {
+            said[i] = true;
+            Log("arms: %s is not his (no_katana.txt or equipment.txt): joint %u on the belt hidden%s",
+                i == 0 ? "the katana" : "the tanto", belt[i], done ? "" : " (FAILED)");
+        }
+    }
 }
 
 // eye_sphere_hide.txt: of Jin's head (the face, hair, helmet and mask: joints 17 to 493), only
@@ -13398,7 +14004,7 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
                 *crouch = g_headOffset.crouch;
             }
         } else if (g_headHidden.load(std::memory_order_relaxed) != 0 &&
-                   g_hideHead.load(std::memory_order_relaxed)) {
+                   g_headCollapsing.load(std::memory_order_relaxed)) {
             return false;  // the published head joint may be an edited one
         }
     }
@@ -16333,6 +16939,11 @@ uint64_t g_gadgetGlowTick = 0;
 // The torso gadgets' meshes in the world (render/GadgetMeshData.h), under g_gadgetGlowMutex.
 gadgetmesh::Placed g_gadgetPlaced[gadgetmesh::kMostShown];
 int g_gadgetPlacedCount = 0;
+// gear.txt's pickups and the gear in the hands (GearGame.h), in the world; under
+// g_gadgetGlowMutex, drawn after the gadgets.
+gadgetmesh::Placed g_gearPlaced[gear::kMostMeshes];
+int g_gearPlacedCount = 0;
+uint64_t g_gearPlacedTick = 0;
 uint64_t g_gadgetPlacedTick = 0;
 
 // The mesh for a torso gadget, or -1 (the ones without a place on him have none).
@@ -16465,6 +17076,7 @@ std::mutex g_droppedGlowMutex;
 glow::Line g_droppedGlow[finder::kMost];
 float g_finderAt[finder::kMost][3] = {};  // each marker's thing, its middle in the world
 float g_finderStrength[finder::kMost] = {};
+float g_finderHue[finder::kMost] = {};  // each marker's colour (glow::Glow::hue)
 float g_finderSize = 1.0f;
 uint64_t g_droppedGlowTick = 0;
 std::mutex g_finderMutex;
@@ -16506,6 +17118,7 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     float zRange[kThings][2] = {{-15.0f, 12.0f}, {0.0f, nativedraw::kClear}, {}, {}};
     const char* names[kThings] = {};
     const char* lits[kThings] = {};
+    float hues[kThings] = {};  // a gear item's rarity colour (GearLook.h), 0 the orange
     static uintptr_t lentIn[kThings] = {};  // the enemy weapon each lent slot shows
     {
         std::lock_guard blade(g_bladeMutex);
@@ -16533,10 +17146,13 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
             }
             fallen[item] = true;
             std::memcpy(place[item], g_lentLit[i].place, sizeof(place[item]));
-            // Lit round its handle and guard, as the katana's (its origin is the enemy's fist).
-            zRange[item][0] = std::fmax(g_lentLit[i].low, foreignweapon::kPommelMost);
-            zRange[item][1] = foreignweapon::kGuardAbove + 4.0f;
+            // Lit round its handle and guard, as the katana's (its origin is the enemy's fist); a
+            // gear pickup along all of it.
+            zRange[item][0] = g_lentLit[i].gear ? g_lentLit[i].low
+                                                : std::fmax(g_lentLit[i].low, foreignweapon::kPommelMost);
+            zRange[item][1] = g_lentLit[i].gear ? g_lentLit[i].high : foreignweapon::kGuardAbove + 4.0f;
             lits[item] = g_lentLit[i].lit;
+            hues[item] = g_lentLit[i].hue;
         }
     }
     for (int item = 0; item < kOwn; ++item) {
@@ -16553,6 +17169,7 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     static float strength[kThings] = {};
     static float markAt[kThings][3] = {};
     static float markStrength[kThings] = {};
+    static float keepHue[kThings] = {};
     glow::Line lines[finder::kMost];
     float marks[finder::kMost] = {};
     for (int item = 0; item < kThings; ++item) {
@@ -16614,8 +17231,12 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
             keepZ[item][1] = zRange[item][1];
             strength[item] = lit;
         }
+        if (fallen[item]) {
+            keepHue[item] = hues[item];  // kept while it fades out
+        }
         glow::Line& line = lines[item];
         line.strength = fade[item].Update(lit > 0.0f, dt) * strength[item];
+        line.hue = keepHue[item];
         if (line.strength > 0.0f) {
             // Along it, as the scabbard's highlight (its joint's Z, the blade's length).
             for (int i = 0; i < glow::kPoints; ++i) {
@@ -16640,12 +17261,198 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
     for (int i = 0; i < finder::kMost; ++i) {
         g_droppedGlow[i] = lines[i];
         g_finderStrength[i] = marks[i];
+        g_finderHue[i] = lines[i].hue;
         if (i < kThings) {
             std::memcpy(g_finderAt[i], markAt[i], sizeof(g_finderAt[i]));
         }
     }
     g_finderSize = config.size;
     g_droppedGlowTick = now;
+}
+
+// gear.txt (GearGame.h): Jin's count of a pouch's gadget set to `value` through the game's own
+// adjust (the HUD's counter follows), else written straight. The game's thread.
+bool GearSetCount(uintptr_t jin, int kind, int value) {
+    const int before = JinCraftCount(kind);
+    if (before < 0 || value < 0) {
+        return false;
+    }
+    if (before != value) {
+        smokeatpoint::Adjust(jin, kind, value - before);
+    }
+    if (JinCraftCount(kind) == value) {
+        return true;
+    }
+    const uintptr_t at = JinCraftCountAt(kind);
+    return at && WriteInt32(at, value) && JinCraftCount(kind) == value;
+}
+
+void FeedEquipment(const float world[16], const nativedraw::SwordDraw::Output& draw) {
+    using nativedraw::State;
+    equipment::Frame f;
+    f.jin = g_heroPawn.load(std::memory_order_acquire);
+    f.dead = realhit::JinIsDead();
+    f.now = GetTickCount64();
+    f.loads = g_giveBacks.load(std::memory_order_relaxed);
+    equipment::Snapshot& s = f.seen;
+    s.jinKnown = std::isfinite(world[12]) && std::isfinite(world[13]) && std::isfinite(world[14]);
+    for (int i = 0; i < 3; ++i) {
+        s.jin[i] = world[12 + i];
+    }
+    s.noKatanaMode = !g_fileKatana.load(std::memory_order_relaxed);
+    // The katana and its scabbard (the draw machine, its fall: DriveDraw).
+    {
+        std::lock_guard blade(g_bladeMutex);
+        equipment::Seen& k = s.katana;
+        k.known = draw.state != State::Unknown;
+        if (draw.state == State::Held) {
+            k.place = equipment::Place::Hand;
+            k.side = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
+            k.grip = g_weapons[kKatanaSlot].grip.load(std::memory_order_relaxed);
+        } else if (draw.state == State::Dropped && g_fallen) {
+            k.place = g_fallenResting ? equipment::Place::World : equipment::Place::Flying;
+            std::memcpy(k.m, g_fallenPlace, sizeof(k.m));
+            k.stuck = g_fallenStuck;
+            k.depth = g_fallenDepth;
+            k.surface = g_fallenSurface;
+        } else {
+            k.place = equipment::Place::Mounted;  // stored, sheathed, being drawn or put away
+            k.mount = equipment::kHip;
+        }
+        equipment::Seen& c = s.scabbard;
+        c.known = k.known;
+        if (g_fallenScabbard) {
+            c.place = g_fallenScabbardResting ? equipment::Place::World : equipment::Place::Flying;
+            std::memcpy(c.m, g_fallenScabbardPlace, sizeof(c.m));
+            c.stuck = g_fallenScabbardStuck;
+        } else if (draw.hold[0]) {
+            c.place = equipment::Place::Hand;
+            c.side = 0;
+        } else {
+            c.place = equipment::Place::Mounted;
+            c.mount = equipment::kHip;
+        }
+    }
+    // The tanto and its sheath (DriveTanto's last image; kept as it was when DriveTanto does not
+    // run: a tanto lying where it fell does not move).
+    {
+        std::lock_guard pose(g_tantoPoseMutex);
+        const TantoEquip& e = g_tantoEquip;
+        equipment::Seen& t = s.tanto;
+        t.known = e.tick != 0;
+        if (e.lying) {
+            t.place = e.resting ? equipment::Place::World : equipment::Place::Flying;
+            std::memcpy(t.m, e.place, sizeof(t.m));
+            t.stuck = e.stuck;
+            t.depth = e.depth;
+            t.surface = e.surface;
+        } else if (!e.stored) {
+            t.place = equipment::Place::Hand;
+            t.side = e.side;
+            t.grip = e.grip;
+        } else {
+            t.place = equipment::Place::Mounted;
+            t.mount = equipment::kHip;
+        }
+        equipment::Seen& h = s.sheath;
+        h.known = t.known;
+        if (e.sheathLying) {
+            h.place = equipment::Place::World;
+            std::memcpy(h.m, e.sheathPlace, sizeof(h.m));
+        } else if (e.sheathSide >= 0) {
+            h.place = equipment::Place::Hand;
+            h.side = e.sheathSide;
+        } else {
+            h.place = equipment::Place::Mounted;
+            h.mount = equipment::kHip;
+        }
+    }
+    // An enemy's weapon in a hand (ForeignWeapon.h).
+    foreignweapon::Now taken;
+    if (foreignweapon::NowTaken(&taken) && taken.side >= 0 && taken.side < 2 &&
+        (taken.phase == foreignweapon::Phase::Held || taken.phase == foreignweapon::Phase::Coming)) {
+        s.foreign[taken.side] = taken.foreign.type > 0 ? taken.foreign.type : 1;
+        s.foreignGrip[taken.side] = taken.grip == weapon::Grip::Reverse ? 1 : 0;
+    }
+    // Jin's gadget counts (the game's save keeps them; the record notes them), once a second.
+    static int counts[3] = {-1, -1, -1};
+    static uint64_t countsAt = 0;
+    if (f.jin && f.now - countsAt >= 1000) {
+        countsAt = f.now;
+        for (int i = 0; i < 3; ++i) {
+            counts[i] = JinCraftCount(gadgetcounts::kWatchedKinds[i]);
+        }
+    }
+    std::memcpy(s.counts, counts, sizeof(s.counts));
+    equipment::Update(f);
+    if (equipment::TakeOwnedChanged()) {
+        ApplyKit("equipment.txt: the save's record");
+    }
+}
+
+// The satchel on the right hip, behind the quiver's arrow spot and the gourd (the left hip is the
+// katana's), and the katana's place at the left hip: on the belt (forward, left, up cm).
+constexpr float kGearSatchel[3] = {-20.0f, -17.0f, -4.0f};
+constexpr float kGearHip[3] = {0.0f, 18.0f, 2.0f};
+// Armour (docs/ARMOUR.md 4): pressed to the middle of the chest, off the armour; a helmet or a
+// mask to the head (the eye is about 40 cm over the chest joint and 9 forward of it).
+constexpr float kGearTorso[3] = {16.0f, 0.0f, 0.0f};
+constexpr float kGearHead[3] = {6.0f, 0.0f, 36.0f};
+
+void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bool valid[2],
+               const float world[16], const nativedraw::SwordDraw::Output& draw,
+               const float scabbard[16]) {
+    namespace tg = torsogadgets;
+    static bool accessSet = false;
+    if (!accessSet) {
+        accessSet = true;
+        gear::SetCountAccess({&JinCraftCount, &GearSetCount});
+    }
+    gear::Frame f;
+    f.jin = g_heroPawn.load(std::memory_order_acquire);
+    f.dead = realhit::JinIsDead();
+    std::memcpy(f.world, world, sizeof(f.world));
+    const int katanaSide = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
+    const int tantoSide = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
+    const bool tantoOut = realhit::TantoInHand();
+    for (int side = 0; side < 2; ++side) {
+        std::memcpy(f.grips[side], grips[side], sizeof(f.grips[side]));
+        f.valid[side] = valid[side];
+        f.gripHeld[side] = xr::GripHeld(side);
+        f.busy[side] = draw.hold[side] ||
+                       (draw.state == nativedraw::State::Held && katanaSide == side) ||
+                       (tantoOut && tantoSide == side) || xr::GadgetHasGrip(side) ||
+                       (side == 0 && xr::BowGripHeld());
+    }
+    gear::Places& p = f.places;
+    const auto set = [&](gear::Spot spot, bool known, const float* at) {
+        const int i = static_cast<int>(spot);
+        p.known[i] = known && at && std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2]);
+        if (p.known[i]) {
+            std::memcpy(p.at[i], at, sizeof(p.at[i]));
+        }
+    };
+    float at[3];
+    set(gear::Spot::Kunai, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Kunai)], at), at);
+    set(gear::Spot::Smoke, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Smoke)], at), at);
+    set(gear::Spot::Chest, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Sticky)], at), at);
+    set(gear::Spot::Satchel, tg::AnchorPoint(body, tg::Anchor::Belt, kGearSatchel, at), at);
+    set(gear::Spot::Hip, tg::AnchorPoint(body, tg::Anchor::Belt, kGearHip, at), at);
+    set(gear::Spot::Torso, tg::AnchorPoint(body, tg::Anchor::Chest, kGearTorso, at), at);
+    set(gear::Spot::Head, tg::AnchorPoint(body, tg::Anchor::Chest, kGearHead, at), at);
+    if (draw.state != nativedraw::State::Unknown && nativesword::Rigid(scabbard)) {
+        float sword[16];
+        nativedraw::Compose(draw.sword, scabbard, sword);
+        set(gear::Spot::Hilt, true, sword + 12);
+    }
+    gadgetmesh::Placed meshes[gear::kMostMeshes];
+    const int count = gear::Update(f, meshes, gear::kMostMeshes);
+    std::lock_guard glow(g_gadgetGlowMutex);
+    for (int i = 0; i < count; ++i) {
+        g_gearPlaced[i] = meshes[i];
+    }
+    g_gearPlacedCount = count;
+    g_gearPlacedTick = GetTickCount64();
 }
 
 void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
@@ -16954,6 +17761,41 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         }
     }
     xr::SetGadgetReach(reach);
+    // map_scroll.txt `forearm` (MapScroll.h): the scroll on the right forearm, mirrored from the
+    // kunai on the left; the left grip's distance to it for the input thread.
+    tg::Pose scrollPose;
+    bool scrollPlaced = false;
+    if (xr::MapScrollMode() == static_cast<int>(mapscroll::Mode::Forearm)) {
+        PosedArm arm;
+        {
+            std::lock_guard lock(g_leftElbowMutex);
+            arm = g_posedArm[1];
+        }
+        const uint64_t tick = GetTickCount64();
+        if (handsTracked[1] && arm.tick != 0 && tick - arm.tick <= 200) {
+            const tg::Body right = mapscroll::RightForearm(arm.wrist, arm.elbow, true,
+                                                           hands[1].fingers, hands[1].thumb);
+            scrollPlaced = mapscroll::WornPose(right, &scrollPose);
+        }
+        float gadgetCm = -1.0f;
+        for (int i = 0; i < tg::kItems; ++i) {
+            const float d = reach.distance[0][i];
+            if (tg::kPlaces[i].built && d >= 0.0f && (gadgetCm < 0.0f || d < gadgetCm)) {
+                gadgetCm = d;
+            }
+        }
+        const float cm = scrollPlaced && valid[0] ? mapscroll::GripDistance(scrollPose, grips[0])
+                                                  : -1.0f;
+        xr::SetMapScrollReach(cm, gadgetCm);
+        static bool loggedPlace = false;
+        if (scrollPlaced && !loggedPlace) {
+            loggedPlace = true;
+            Log("map scroll: on the right forearm at (%.0f, %.0f, %.0f) in his model space, "
+                "along (%.2f, %.2f, %.2f); the left grip %.0f cm from it",
+                scrollPose.at[0], scrollPose.at[1], scrollPose.at[2], scrollPose.z[0],
+                scrollPose.z[1], scrollPose.z[2], cm);
+        }
+    }
     {
         // Where they are: the place a free hand comes near (30 cm), or what a hand holds.
         const tg::Item held[2] = {xr::GadgetHeld(0), xr::GadgetHeld(1)};
@@ -17117,7 +17959,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 tube(a.shoulder, a.elbow, 6.0f);
                 tube(a.elbow, a.wrist, 5.0f);
                 ball(a.elbow, 5.5f);
-                if (held[side] == tg::Item::None) {  // a held gadget is in that fist
+                if (held[side] == tg::Item::None &&
+                    !(side == 0 && xr::MapScrollHeld())) {  // a held gadget is in that fist
                     float palm[3];
                     for (int k = 0; k < 3; ++k) {
                         palm[k] = a.wrist[k] + 7.0f * a.fingers[k];
@@ -17208,6 +18051,29 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     }
                     ok = true;
                 }
+            }
+            if (ok) {
+                PlacedToWorld(world, &mesh);
+                shown[count++] = mesh;
+            }
+        }
+        // The map scroll (map_scroll.txt `forearm`): in the left hand while it holds it, else on
+        // the right forearm (no pivot, as the kunai on the left one).
+        if (meshes && count < gadgetmesh::kMostShown &&
+            xr::MapScrollMode() == static_cast<int>(mapscroll::Mode::Forearm)) {
+            gadgetmesh::Placed mesh;
+            mesh.shape = gadgetmesh::kScroll;
+            bool ok = false;
+            if (xr::MapScrollHeld()) {
+                ok = handsTracked[0] && HeldPlace(hands[0], 0, &mesh);
+            } else if (scrollPlaced) {
+                for (int k = 0; k < 3; ++k) {
+                    mesh.origin[k] = scrollPose.at[k];
+                    mesh.x[k] = scrollPose.x[k];
+                    mesh.y[k] = scrollPose.y[k];
+                    mesh.z[k] = scrollPose.z[k];
+                }
+                ok = true;
             }
             if (ok) {
                 PlacedToWorld(world, &mesh);
@@ -18659,9 +19525,28 @@ bool KeepKageSmoke(SafetyHookContext& ctx) {
     return true;
 }
 
+// gear.txt (GearGame.h ClampCount): a worn pouch's capacity over the kunai and smoke-bomb counts.
+bool KeepGearCount(SafetyHookContext& ctx) {
+    const int kind = static_cast<int>(ctx.rbp);
+    if (kind != gear::kCraftKunai && kind != gear::kCraftSmoke) {
+        return false;
+    }
+    const int was = static_cast<int>(static_cast<uint32_t>(ctx.rcx));
+    const int wanted = static_cast<int>(static_cast<uint32_t>(ctx.rsi));
+    const int keep = gear::ClampCount(kind, was, wanted);
+    if (keep == wanted || keep < 0) {
+        return false;
+    }
+    ctx.rsi = (ctx.rsi & ~0xFFFFFFFFull) | static_cast<uint32_t>(keep);
+    return true;
+}
+
 void OnArrowCount(SafetyHookContext& ctx) {
     CheckGadgetCount(ctx);
     if (KeepKageSmoke(ctx)) {
+        return;
+    }
+    if (KeepGearCount(ctx)) {
         return;
     }
     KeepArrows(ctx, false);
@@ -19042,14 +19927,35 @@ void OnSetPose(SafetyHookContext& ctx) {
     // counter-attack (Fortress.h), on the game's thread.
     fortress::NoteImage(kind == CameraKind::Player,
                         kind == CameraKind::Scripted && site == kMenuReturn);
+    // overrun.txt (Overrun.h): camps occupied, towns garrisoned, friendlies out, on the game's thread.
+    overrun::NoteImage(kind == CameraKind::Player,
+                       kind == CameraKind::Scripted && site == kMenuReturn);
+    // battlefield.txt step A (BattlefieldDead.h): the dead pools' spacing and cap, on the game's thread.
+    battlefield::NoteImage(kind == CameraKind::Player, kind == CameraKind::Scripted && site == kMenuReturn);
+    // The world look's gate (WorldLook.h): play, a cutscene, the menu, and the prologue's
+    // missions once a second, for sunshine.txt and legends_world.txt.
+    worldlook::NoteImage(kind == CameraKind::Player, kind == CameraKind::Scripted && site != kMenuReturn,
+                         kind == CameraKind::Scripted && site == kMenuReturn);
     // legends_world.txt's red (dev): in play or not, and the nearest occupied camp, once a second.
     legendsworld::NoteImage(kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
+    // The game's fight-start blur (FightBlur.h): in play or not.
+    fightblur::NoteImage(kind == CameraKind::Player,
+                         kind == CameraKind::Scripted && site == kMenuReturn);
     // challenge.txt: a challenge's alert (the encounters' alarm), on the game's thread.
     challenge::GameThreadStep();
     // systemic_dump.txt (dev, Big Crunch 0.2): the read-only dumps, on the game's thread.
     systemicdump::NoteImage(kind == CameraKind::Player,
                             kind == CameraKind::Scripted && site == kMenuReturn);
+    // story.txt probe (dev, docs/STORY-STAMP.md): every task's state once a second, read only.
+    storyprobe::NoteImage();
+    // story.txt stamp (docs/STORY-STAMP.md "Built"): a fresh new game stamped to the shore.
+    storystamp::NoteImage();
+    // tutorials.txt (Tutorials.h): the game's tutorial pop-ups asked complete before they show.
+    tutorials::NoteImage();
+    // place.txt and the stamp's shore (docs/PLACE-JIN.md): Jin moved as the game's warp places
+    // him, held until the ground there is found, on the game's thread.
+    placejin::NoteImage(kind == CameraKind::Player);
     // The game's own sounds for the focus (GameSound.h), started and ended on the game's thread.
     gamesound::Tick();
     // combat_fx_probe.txt (dev, read only): the picture around a fight's start (CombatFxProbe.h).
@@ -19135,12 +20041,11 @@ void OnSetPose(SafetyHookContext& ctx) {
     // Matched-pair stereo: consecutive game frames render the left and right eye
     // from one frozen centre view. Only the world's own motion differs between them;
     // walking (3 cm per frame at a run) would otherwise read as false depth.
-    static uint64_t pairNumber = 0;
-    static int nextEye = 0;
+    // The eyes (syncstereo::PairEyes, tested in sync_stereo_selftest).
+    static syncstereo::PairEyes pairEyes;
     static float pairCentre[16]{};
     static cameramath::HeadSample pairHead;
     static float pairHalfIpd = 0.0f;
-    static uint64_t pairTick = 0;
 
     capture::RenderedView rendered;
     float tangents[2]{};
@@ -19259,7 +20164,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 recenterHead = head;
                 recenterEpoch = epoch;
                 haveRecenter = true;
-                nextEye = 0;
+                pairEyes.Reset();
                 viewHeading.Reset();
                 Log("camlock: recentered at (%.2f,%.2f,%.2f) m yaw=%.1f deg, facing=%.1f "
                     "game camera=%.1f",
@@ -19271,7 +20176,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 // turned to it since recentering. Straight ahead is now where they
                 // look. The position stays, so leaning and crouching do too.
                 recenter.yaw = cameramath::MakeRecenter(head).yaw;
-                nextEye = 0;
+                pairEyes.Reset();
                 Log("camlock: returned, yaw=%.1f deg, facing=%.1f game camera=%.1f",
                     recenter.yaw * 57.2957795f, front * 57.2957795f,
                     heading * 57.2957795f);
@@ -19420,31 +20325,26 @@ void OnSetPose(SafetyHookContext& ctx) {
         // Its part B (game/SyncStereo.h) renders twice a tick: with the same camera, no pairs;
         // with eyes=1 every tick is a whole pair, this the left eye.
         const bool tickPairs = syncstereo::PairsPerTick();
-        if (tickPairs) {
-            nextEye = 0;
-        }
         // native_stereo.txt `on` that cannot run or stopped: alternating eyes (its fail-safe).
         if ((g_pairStereo.load(std::memory_order_relaxed) || tickPairs ||
              syncstereo::FallbackPairs()) &&
             halfIpd > 0.0f &&
             !maindepth::Active() && !syncstereo::OnePerTick()) {
             std::lock_guard lock(recenterMutex);
-            if (nextEye == 0 || now - pairTick > 50) {
-                nextEye = 0;
-                ++pairNumber;
+            bool fresh = false;
+            const int eyeNow = pairEyes.Step(tickPairs, now, &fresh);
+            if (fresh) {
                 std::memcpy(pairCentre, centre, sizeof(pairCentre));
                 pairHead = head;
                 pairHalfIpd = halfIpd;
             }
-            pairTick = now;
             std::memcpy(centre, pairCentre, sizeof(centre));
-            head = cameramath::EyeSample(pairHead, nextEye, pairHalfIpd);
-            cameramath::EyeView(centre, nextEye, pairHalfIpd, t_pose);
-            rendered.pair = pairNumber;
-            rendered.eye = nextEye;
-            nextEye ^= 1;
+            head = cameramath::EyeSample(pairHead, eyeNow, pairHalfIpd);
+            cameramath::EyeView(centre, eyeNow, pairHalfIpd, t_pose);
+            rendered.pair = pairEyes.pair;
+            rendered.eye = eyeNow;
         } else {
-            nextEye = 0;
+            pairEyes.Reset();
             std::memcpy(t_pose, centre, sizeof(t_pose));
         }
         // Foliage (FoliageLayers.h): the layers' scales once per pair, and where each eye is.
@@ -19465,6 +20365,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 frame.eyeFromRoot[i] = eye[12 + i] - heroRoot[i];
                 frame.viewFromRoot[i] = centre[12 + i] - heroRoot[i];
                 frame.viewForward[i] = centre[i];
+                frame.viewUp[i] = centre[8 + i];
                 frame.root[i] = heroRoot[i];
                 frame.recenter[i] = origin.position[i];
                 frame.lean[i] = lean[i];
@@ -19537,12 +20438,31 @@ void OnSetPose(SafetyHookContext& ctx) {
                         ++rendered.meshes.count;
                     }
                 }
+                // gear.txt's pickups and the gear in the hands (GearGame.h), after them.
+                gadgetmesh::Placed gearPlaced[gear::kMostMeshes];
+                int gearCount = 0;
+                {
+                    std::lock_guard lock(g_gadgetGlowMutex);
+                    if (g_gearPlacedTick != 0 && now - g_gearPlacedTick <= 100) {
+                        gearCount = g_gearPlacedCount;
+                        for (int i = 0; i < gearCount; ++i) {
+                            gearPlaced[i] = g_gearPlaced[i];
+                        }
+                    }
+                }
+                for (int i = 0; i < gearCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
+                    if (gadgetmesh::Project(gearPlaced[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                            &rendered.meshes.item[rendered.meshes.count])) {
+                        ++rendered.meshes.count;
+                    }
+                }
             }
             {
                 // The dropped weapons and scabbards, and their markers (WeaponFinder.h).
                 glow::Line dropped[finder::kMost];
                 float markAt[finder::kMost][3] = {};
                 float markStrength[finder::kMost] = {};
+                float markHue[finder::kMost] = {};
                 float markSize = 1.0f;
                 {
                     std::lock_guard lock(g_droppedGlowMutex);
@@ -19550,6 +20470,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                         for (int i = 0; i < finder::kMost; ++i) {
                             dropped[i] = g_droppedGlow[i];
                             markStrength[i] = g_finderStrength[i];
+                            markHue[i] = g_finderHue[i];
                             std::memcpy(markAt[i], g_finderAt[i], sizeof(markAt[i]));
                         }
                         markSize = g_finderSize;
@@ -19560,6 +20481,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                                   &rendered.dropped[i]);
                     finder::ProjectMarker(markAt[i], markStrength[i], markSize, t_pose,
                                           tangents[0], tangents[1], &rendered.markers[i]);
+                    rendered.markers[i].hue = markHue[i];  // a gear item's rarity (GearLook.h)
                 }
             }
             glow::Line mount;
@@ -19623,10 +20545,11 @@ void OnSetPose(SafetyHookContext& ctx) {
         PublishEyePose(heading, eye + 12, now);
     }
     RecordView(frame, rendered);
+    g_mainPoses.fetch_add(1, std::memory_order_relaxed);
     {
         std::lock_guard lock(g_secondEyeMutex);
-        g_secondEyeReady = rendered.vr && rendered.pair != 0 && rendered.eye == 0 &&
-                           syncstereo::PairsPerTick();
+        g_secondEyeReady = syncstereo::SecondEyeFor(rendered.vr, rendered.pair, rendered.eye,
+                                                    syncstereo::PairsPerTick());
         if (g_secondEyeReady) {
             g_secondEye = rendered;
             g_secondEye.eye = 1;
@@ -19723,6 +20646,7 @@ void OnSetFov(SafetyHookContext& ctx) {
         !std::isfinite(aspect) || aspect < 0.1f || aspect > 10.0f) {
         return;
     }
+    headsetres::NoteCameraAspect(aspect);  // resolution.txt: the frustum's shape against the swapchain's
     g_nativeFov.store(ctx.xmm1.f32[0], std::memory_order_relaxed);
     ctx.xmm1.f32[0] = g_fillView.load(std::memory_order_relaxed)
                           ? 2.0f * std::atan(needV)
@@ -19759,6 +20683,16 @@ void OnSetNear(SafetyHookContext& ctx) {
 // The game's own timer for putting a drawn sword away. It stays the game's when the
 // player does not have the sword in hand.
 void OnSwordTimer(SafetyHookContext& ctx) {
+    // no_katana.txt: a katana the game drew by itself (a standoff, its block) goes away at once.
+    if (g_noKatana.load(std::memory_order_relaxed)) {
+        ctx.xmm2.f32[0] = 0.0f;
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) {
+            Log("draw: the game drew its katana, which Jin does not own (no_katana.txt): its "
+                "put-away timer is 0");
+        }
+        return;
+    }
     const bool changed = nativedraw::HoldTimer(
         ctx.xmm2.f32[0], g_swordDraw.load(std::memory_order_relaxed) &&
                              g_swordInUse.load(std::memory_order_relaxed));
@@ -19906,12 +20840,18 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
         return;
     }
     const bool cutscene = g_povRunActive.load(std::memory_order_relaxed);
+    // The game's fight-start blur (FightBlur.h): first, while the set is the game's own; the watch
+    // reads it, then RADIAL_BLUR_STRENGTH and _MAX are held at 0 in VR play.
+    fightblur::OnBlend(owner, set, cutscene, xr::Active());
     SteadyDiagnose(owner, set, cutscene);
     // Foliage (FoliageLayers.h): the bushes layer multiplies LOD_ADJUST (every mesh's LOD; the
     // grass hooks take it back out), and the far layer moves the terrain's grass sheen fade with
     // the grass's far end ("scaled by LODAdjust so that it can match the distance at which
     // grass is drawn"). The blend writes the set afresh each time, so once per blend.
     FoliageBlend(set);
+    // The world look's gate (WorldLook.h): closed in the prologue (until the spirit start is
+    // done), the title, any cutscene and a load; sunshine and legends_world act only while open.
+    worldlook::Update(cutscene);
     // sunshine.txt (Sunshine.h): the world's clock held in daytime and the weather asked Clear,
     // before Mushin's storm and night (they still win while the focus lasts).
     sunshine::Tick();
@@ -20445,8 +21385,7 @@ void ProbeBoneHierarchy(uintptr_t job, uint64_t now) {
             return;
         }
     }
-    if (GetFileAttributesW((g_dir + L"bone_parent_probe.txt").c_str()) ==
-        INVALID_FILE_ATTRIBUTES) {
+    if (!switches::SwitchOn(g_dir, L"bone_parent_probe.txt")) {
         return;
     }
     lastProbe = now;
@@ -21200,8 +22139,7 @@ void RigScanThread() {
             continue;
         }
         const uint64_t now = GetTickCount64();
-        const bool enabled = GetFileAttributesW((g_dir + L"rig_scan.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES;
+        const bool enabled = switches::SwitchOn(g_dir, L"rig_scan.txt");
         if (g_rigDiagnostics.exchange(enabled, std::memory_order_relaxed) != enabled) {
             Log("rigscan: diagnostics %s", enabled ? "ON" : "OFF");
         }
@@ -21495,7 +22433,7 @@ void OnBuilderReturn(SafetyHookContext& ctx) {
 }
 
 uintptr_t ReadHexFile(const std::wstring& path) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     if (!file) {
         return 0;
     }
@@ -21508,7 +22446,7 @@ uintptr_t ReadHexFile(const std::wstring& path) {
 }
 
 int ReadHexList(const std::wstring& path, uintptr_t out[8]) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     if (!file) {
         return 0;
     }
@@ -21530,7 +22468,7 @@ int ReadHexList(const std::wstring& path, uintptr_t out[8]) {
 }
 
 float ReadFloatFile(const std::wstring& path) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     if (!file) {
         return 0.0f;
     }
@@ -21542,11 +22480,11 @@ float ReadFloatFile(const std::wstring& path) {
 void PollSwordButtons(const wchar_t* name, const char* where, const horsesword::Plan& fallback,
                       std::atomic<bool>* on, horsesword::Plan* plan) {
     const bool exists =
-        GetFileAttributesW((g_dir + name).c_str()) != INVALID_FILE_ATTRIBUTES;
+        switches::SwitchOn(g_dir, name);
     horsesword::Plan next = fallback;
     bool named = false;
     if (exists) {
-        std::ifstream file(g_dir + name);
+        switches::Stream file(g_dir, name);
         std::string text((std::istreambuf_iterator<char>(file)),
                          std::istreambuf_iterator<char>());
         named = text.find_first_not_of(" ,\t\r\n") != std::string::npos;
@@ -21674,7 +22612,7 @@ void ControlThread() {
             Log("camera: reset candidate list");
         }
         const bool hold =
-            GetFileAttributesW(cutscenePath.c_str()) != INVALID_FILE_ATTRIBUTES;
+            switches::SwitchOnAt(cutscenePath);
         if (hold != g_cutsceneHold.load(std::memory_order_relaxed)) {
             g_cutsceneHold.store(hold, std::memory_order_relaxed);
             Log("camera: cutscene hold %s", hold ? "ON" : "OFF");
@@ -21687,7 +22625,7 @@ void ControlThread() {
             Log("camera: head anchor boom=%.2f cm", boom);
         }
         const bool firstPerson =
-            GetFileAttributesW(firstPersonPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+            switches::SwitchOnAt(firstPersonPath);
         if (firstPerson != g_firstPerson.load(std::memory_order_relaxed)) {
             g_firstPerson.store(firstPerson, std::memory_order_relaxed);
             Log("camera: first-person %s", firstPerson ? "ON" : "OFF");
@@ -21721,13 +22659,11 @@ void ControlThread() {
         steady::Caps steadyCaps;
         bool steadyBig = false;
         {
-            const bool on = GetFileAttributesW((g_dir + L"steady_render.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES &&
-                            GetFileAttributesW((g_dir + L"no_steady_render.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES;
+            const bool on = switches::SwitchOn(g_dir, L"steady_render.txt") &&
+                            !switches::SwitchOn(g_dir, L"no_steady_render.txt");
             if (on) {
                 float caps[2] = {0.0f, 0.0f};
-                std::ifstream file(g_dir + L"steady_render.txt");
+                switches::Stream file(g_dir, L"steady_render.txt");
                 file >> caps[0] >> caps[1];
                 steadyCaps.shadow = steady::ValidCap(caps[0], steady::kBigShadowCap);
                 steadyCaps.grass = steady::ValidCap(caps[1], steady::kBigGrassCap);
@@ -21795,7 +22731,7 @@ void ControlThread() {
         {
             float detail = NAN;
             {
-                std::ifstream file(g_dir + L"grass_detail.txt");
+                switches::Stream file(g_dir, L"grass_detail.txt");
                 float v = 0.0f;
                 if (file >> v) {
                     detail = v;
@@ -21804,7 +22740,7 @@ void ControlThread() {
             std::string text;
             bool have = false;
             {
-                std::ifstream file(g_dir + L"foliage.txt");
+                switches::Stream file(g_dir, L"foliage.txt");
                 if (file) {
                     have = true;
                     std::ostringstream all;
@@ -21870,7 +22806,7 @@ void ControlThread() {
         // weapon_finder.txt: the dropped-weapon finder (WeaponFinder.h), on without it. Words:
         // off, size <0.5..3>, reach_only, dim <0..1>.
         {
-            std::ifstream file(g_dir + L"weapon_finder.txt");
+            switches::Stream file(g_dir, L"weapon_finder.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -21897,7 +22833,7 @@ void ControlThread() {
         // way. Without them, the defaults are used.
         {
             float radius = nativedraw::kCurve, level = nativedraw::kLevel;
-            std::ifstream file(g_dir + L"sword_curve.txt");
+            switches::Stream file(g_dir, L"sword_curve.txt");
             if (!(file >> radius)) {
                 radius = nativedraw::kCurve;
             }
@@ -21914,7 +22850,7 @@ void ControlThread() {
         // sword_weight.txt: 0 (off) to 2. Without a number, it is 1.
         {
             float weight = 1.0f;
-            std::ifstream file(g_dir + L"sword_weight.txt");
+            switches::Stream file(g_dir, L"sword_weight.txt");
             if (!(file >> weight)) {
                 weight = 1.0f;
             }
@@ -21924,44 +22860,35 @@ void ControlThread() {
             }
         }
         // no_block_effects.txt: no sparks, and no push, when the blade meets an attack.
-        g_blockEffects.store(GetFileAttributesW((g_dir + L"no_block_effects.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES,
+        g_blockEffects.store(!switches::SwitchOn(g_dir, L"no_block_effects.txt"),
                              std::memory_order_relaxed);
         // sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h).
-        blockhit::SetContactSparks(GetFileAttributesW((g_dir + L"sparks.txt").c_str()) !=
-                                   INVALID_FILE_ATTRIBUTES);
+        blockhit::SetContactSparks(switches::SwitchOn(g_dir, L"sparks.txt"));
         // eye_tag.txt: which eye each window image is, in its corner (recordings, AER).
-        capture::SetEyeTag(GetFileAttributesW((g_dir + L"eye_tag.txt").c_str()) !=
-                           INVALID_FILE_ATTRIBUTES);
+        capture::SetEyeTag(switches::SwitchOn(g_dir, L"eye_tag.txt"));
         // controller_overlay.txt: the Touch controllers in the window's lower corners, with
         // what is pressed (recordings; render/ControllerOverlay.h).
-        capture::SetControllerOverlay(GetFileAttributesW((g_dir + L"controller_overlay.txt").c_str()) !=
-                                      INVALID_FILE_ATTRIBUTES);
+        capture::SetControllerOverlay(switches::SwitchOn(g_dir, L"controller_overlay.txt"));
         // window_sparks.txt: the sparks are in the window too, for recordings.
-        capture::SetWindowSparks(GetFileAttributesW((g_dir + L"window_sparks.txt").c_str()) !=
-                                 INVALID_FILE_ATTRIBUTES);
+        capture::SetWindowSparks(switches::SwitchOn(g_dir, L"window_sparks.txt"));
         // bow_bend.txt: the hand's pull poses the bow's skeleton (the game's draw otherwise).
-        const bool bowBend = GetFileAttributesW((g_dir + L"bow_bend.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES;
+        const bool bowBend = switches::SwitchOn(g_dir, L"bow_bend.txt");
         if (g_bowBend.exchange(bowBend) != bowBend) {
             Log("bow: %s", bowBend ? "the hand's pull poses the bow (bow_bend.txt)"
                                    : "the game's own draw plays the bow");
         }
         // no_gadget_meshes.txt hides the torso gadgets' meshes.
-        const bool meshesOn = GetFileAttributesW((g_dir + L"no_gadget_meshes.txt").c_str()) ==
-                              INVALID_FILE_ATTRIBUTES;
+        const bool meshesOn = !switches::SwitchOn(g_dir, L"no_gadget_meshes.txt");
         if (g_gadgetMeshes.exchange(meshesOn) != meshesOn) {
             Log("gadget meshes: turned %s by the player", meshesOn ? "on" : "off");
         }
         // no_highlight.txt never lights up the scabbard.
-        const bool highlightOn = GetFileAttributesW((g_dir + L"no_highlight.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES;
+        const bool highlightOn = !switches::SwitchOn(g_dir, L"no_highlight.txt");
         if (g_highlight.exchange(highlightOn) != highlightOn) {
             Log("highlight: turned %s by the player", highlightOn ? "on" : "off");
         }
         // no_sword_turn.txt keeps the sword and scabbard the way the game has them.
-        const bool halfTurn = GetFileAttributesW((g_dir + L"no_sword_turn.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool halfTurn = !switches::SwitchOn(g_dir, L"no_sword_turn.txt");
         if (g_swordTurn.exchange(halfTurn) != halfTurn) {
             Log("draw: the sword and scabbard are %s", halfTurn ? "turned half way" : "the game's way");
         }
@@ -21978,7 +22905,7 @@ void ControlThread() {
         // or out of range, keeps its default.
         {
             float value[2] = {nativeturn::kStandStart * 57.2957795f, nativeturn::kStandWait};
-            std::ifstream file(g_dir + L"auto_center.txt");
+            switches::Stream file(g_dir, L"auto_center.txt");
             float read = 0.0f;
             for (int i = 0; i < 2 && file >> read; ++i) {
                 if (i == 0 ? nativeturn::ValidStandStart(read) : nativeturn::ValidStandWait(read)) {
@@ -21996,7 +22923,7 @@ void ControlThread() {
         // range, keeps its default; 0 turns either off.
         {
             float value[2] = {cameramath::RideHeight::kTime, nearcull::kRadius};
-            std::ifstream file(g_dir + L"ride_camera.txt");
+            switches::Stream file(g_dir, L"ride_camera.txt");
             float read = 0.0f;
             for (int i = 0; i < 2 && file >> read; ++i) {
                 if (i == 0 ? cameramath::ValidRideTime(read) : nearcull::ValidRadius(read)) {
@@ -22021,7 +22948,7 @@ void ControlThread() {
             const uintptr_t address =
                 reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + shadows::kDistanceOffset;
             float scale = 0.0f;
-            std::ifstream file(g_dir + L"shadow_distance.txt");
+            switches::Stream file(g_dir, L"shadow_distance.txt");
             if (!(file >> scale)) {
                 scale = shadows::kDefaultScale;
             }
@@ -22063,8 +22990,7 @@ void ControlThread() {
         // the eye anchor places the view (docs/EYE-ANCHOR.md).
         {
             const bool legacy =
-                eyeanchor::Route(GetFileAttributesW((g_dir + L"camera_legacy.txt").c_str()) !=
-                                 INVALID_FILE_ATTRIBUTES) == eyeanchor::Path::Legacy;
+                eyeanchor::Route(switches::SwitchOn(g_dir, L"camera_legacy.txt")) == eyeanchor::Path::Legacy;
             static bool said = false;
             if (g_cameraLegacy.exchange(legacy) != legacy || !said) {
                 said = true;
@@ -22073,8 +22999,7 @@ void ControlThread() {
             }
             // eye_sphere_hide.txt: only what of his head reaches into the anchor's sphere is
             // hidden, not the whole head. Not with camera_legacy.txt.
-            const bool sphere = GetFileAttributesW((g_dir + L"eye_sphere_hide.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool sphere = switches::SwitchOn(g_dir, L"eye_sphere_hide.txt");
             if (g_sphereHide.exchange(sphere) != sphere) {
                 Log("anchor: %s", sphere ? "only the head joints in the sphere are hidden"
                                          : "the whole head is hidden");
@@ -22082,7 +23007,7 @@ void ControlThread() {
             // eye_anchor.txt: "<crouch time s> <crouch drop cm> <sphere radius cm> <margin cm>".
             std::string text;
             {
-                std::ifstream file(g_dir + L"eye_anchor.txt");
+                switches::Stream file(g_dir, L"eye_anchor.txt");
                 std::getline(file, text);
             }
             const eyeanchor::Settings settings = eyeanchor::ParseSettings(text.c_str());
@@ -22102,7 +23027,7 @@ void ControlThread() {
         {
             std::string text;
             {
-                std::ifstream file(g_dir + L"sneak.txt");
+                switches::Stream file(g_dir, L"sneak.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             const sneak::Settings settings = sneak::Parse(text);
@@ -22128,7 +23053,7 @@ void ControlThread() {
         {
             std::string text;
             {
-                std::ifstream file(g_dir + L"lean_body.txt");
+                switches::Stream file(g_dir, L"lean_body.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             const leanbody::Settings settings = leanbody::Parse(text);
@@ -22157,7 +23082,7 @@ void ControlThread() {
         {
             std::string text;
             {
-                std::ifstream file(g_dir + L"anchor_bubble.txt");
+                switches::Stream file(g_dir, L"anchor_bubble.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             const anchorbubble::Settings settings = anchorbubble::Parse(text);
@@ -22192,7 +23117,7 @@ void ControlThread() {
         {
             std::string text;
             {
-                std::ifstream file(g_dir + L"collar.txt");
+                switches::Stream file(g_dir, L"collar.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             const collarcap::Settings settings = collarcap::Parse(text);
@@ -22216,7 +23141,7 @@ void ControlThread() {
         {
             bodycull::Settings settings;  // off
             {
-                std::ifstream file(g_dir + L"body_cull.txt");
+                switches::Stream file(g_dir, L"body_cull.txt");
                 if (file) {
                     std::string text;
                     text.assign(std::istreambuf_iterator<char>(file),
@@ -22245,7 +23170,7 @@ void ControlThread() {
         {
             float eyeForward = 0.0f;
             float eyeUp = 8.0f;
-            std::ifstream file(g_dir + L"eye_offset.txt");
+            switches::Stream file(g_dir, L"eye_offset.txt");
             float a = 0.0f, b = 0.0f;
             if (file >> a >> b && std::fabs(a) <= 50.0f && std::fabs(b) <= 50.0f) {
                 eyeForward = a;
@@ -22258,14 +23183,12 @@ void ControlThread() {
             }
         }
         // anchors.txt holds the hilt with the game's own grip.
-        const bool anchors = GetFileAttributesW((g_dir + L"anchors.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES;
+        const bool anchors = switches::SwitchOn(g_dir, L"anchors.txt");
         if (g_anchors.exchange(anchors) != anchors) {
             Log("anchor: the hilt %s", anchors ? "ON" : "off");
         }
         // no_rein_anchors.txt leaves his hands with the controllers on the reins.
-        const bool reinAnchors = GetFileAttributesW((g_dir + L"no_rein_anchors.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES;
+        const bool reinAnchors = !switches::SwitchOn(g_dir, L"no_rein_anchors.txt");
         if (g_reinAnchors.exchange(reinAnchors) != reinAnchors) {
             Log("reins: his hands on the reins %s", reinAnchors ? "ON (when reins.txt holds them)"
                                                                : "off (no_rein_anchors.txt)");
@@ -22273,8 +23196,7 @@ void ControlThread() {
         // no_reins_follow_hands.txt puts his hands back on the saddle's rein ends; without it
         // his hands stay with the player's and the reins follow them (ReinFollow.h).
         const bool reinsFollow =
-            GetFileAttributesW((g_dir + L"no_reins_follow_hands.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_reins_follow_hands.txt");
         if (g_reinsFollow.exchange(reinsFollow) != reinsFollow) {
             Log("reins: %s", reinsFollow
                                  ? "the reins follow his hands (ON)"
@@ -22282,8 +23204,7 @@ void ControlThread() {
                                    "(no_reins_follow_hands.txt)");
         }
         // rein_bisect.txt lifts candidate joints in turn, to see which carry the rein.
-        const bool bisect = GetFileAttributesW((g_dir + L"rein_bisect.txt").c_str()) !=
-                            INVALID_FILE_ATTRIBUTES;
+        const bool bisect = switches::SwitchOn(g_dir, L"rein_bisect.txt");
         if (g_reinBisect.exchange(bisect) != bisect) {
             Log("rein bisect: %s", bisect ? "ON (one group lifted 25 cm at a time, 4 s each)" : "off");
         }
@@ -22294,53 +23215,43 @@ void ControlThread() {
         // reins.txt's rope lines: the rein's own bones follow the hands (ReinRope.h).
         PollReinRope();
         // open_hand.txt opens his empty hands.
-        const bool openHand = GetFileAttributesW((g_dir + L"open_hand.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES;
+        const bool openHand = switches::SwitchOn(g_dir, L"open_hand.txt");
         if (g_openHand.exchange(openHand) != openHand) {
             Log("fingers: open hands %s", openHand ? "ON" : "off");
         }
         // fingers.txt bends his fingers round the hilt, surfaces and each other.
-        const bool fingersOn = GetFileAttributesW((g_dir + L"fingers.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+        const bool fingersOn = switches::SwitchOn(g_dir, L"fingers.txt");
         if (g_fingers.exchange(fingersOn) != fingersOn) {
             Log("fingers: %s", fingersOn ? "ON" : "off");
         }
-        g_touchHaptics.store(GetFileAttributesW((g_dir + L"no_touch_haptics.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES,
+        g_touchHaptics.store(!switches::SwitchOn(g_dir, L"no_touch_haptics.txt"),
                              std::memory_order_relaxed);
         // haptics.txt: the combat haptics' words (xr/Haptics.h, docs/HAPTICS.md). No file:
         // all on at 1.
         {
             std::string text;
-            std::ifstream file(g_dir + L"haptics.txt");
+            switches::Stream file(g_dir, L"haptics.txt");
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
             xr::SetHaptics(haptics::Parse(text));
         }
         // physical_blocks.txt makes the real blade block.
-        blockhit::SetOn(GetFileAttributesW((g_dir + L"physical_blocks.txt").c_str()) !=
-                        INVALID_FILE_ATTRIBUTES);
+        blockhit::SetOn(switches::SwitchOn(g_dir, L"physical_blocks.txt"));
         // real_hits.txt makes real swings hit enemies.
-        realhit::SetGuards(GetFileAttributesW((g_dir + L"enemy_guards.txt").c_str()) !=
-                           INVALID_FILE_ATTRIBUTES);
-        realhit::SetFinishers(GetFileAttributesW((g_dir + L"finishers.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
+        realhit::SetGuards(switches::SwitchOn(g_dir, L"enemy_guards.txt"));
+        realhit::SetFinishers(switches::SwitchOn(g_dir, L"finishers.txt"));
         // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
         // moves, with the old blend and timing (RealHit.h SetMoveFeel).
-        realhit::SetMoveFeel(GetFileAttributesW((g_dir + L"finisher_old_feel.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES);
+        realhit::SetMoveFeel(!switches::SwitchOn(g_dir, L"finisher_old_feel.txt"));
         // guard_break.txt: swings that an enemy's guard stops wear it down, and break it.
-        realhit::SetGuardBreak(GetFileAttributesW((g_dir + L"guard_break.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES);
-        roommove::SetPace(GetFileAttributesW((g_dir + L"combat_pace.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
-        realhit::SetDamageByHit(GetFileAttributesW((g_dir + L"damage_by_hit.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES);
+        realhit::SetGuardBreak(switches::SwitchOn(g_dir, L"guard_break.txt"));
+        roommove::SetPace(switches::SwitchOn(g_dir, L"combat_pace.txt"));
+        realhit::SetDamageByHit(switches::SwitchOn(g_dir, L"damage_by_hit.txt"));
         // damage_power.txt: on without it, `off` in it turns it off, and its words tune it
         // (DamagePower.h): real hits do the game's MeleeDamage by power and body part.
         {
-            std::ifstream file(g_dir + L"damage_power.txt");
+            switches::Stream file(g_dir, L"damage_power.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22354,7 +23265,7 @@ void ControlThread() {
         // damage.txt: on without it, `hits off` in it turns it off, and its words set how many
         // strikes kill each class (HitsToKill.h).
         {
-            std::ifstream file(g_dir + L"damage.txt");
+            switches::Stream file(g_dir, L"damage.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22368,7 +23279,7 @@ void ControlThread() {
         // dismember.txt: on without it (the probe and the cut, following the game's Blood
         // option), `off` or `probe` in it, and its words tune it (Dismember.h).
         {
-            std::ifstream file(g_dir + L"dismember.txt");
+            switches::Stream file(g_dir, L"dismember.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22382,7 +23293,7 @@ void ControlThread() {
         // death_probe.txt (off without it) and death_anims.txt (on without it): deaths traced,
         // and the mod's killing hits with the blade's real speed (DeathProbe.h).
         for (const bool anims : {false, true}) {
-            std::ifstream file(g_dir + (anims ? L"death_anims.txt" : L"death_probe.txt"));
+            switches::Stream file(g_dir, (anims ? L"death_anims.txt" : L"death_probe.txt"));
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22399,7 +23310,7 @@ void ControlThread() {
         }
         // ragdoll.txt (off without it; probe or on) and enemy_weapons.txt (off without it).
         for (const bool weapons : {false, true}) {
-            std::ifstream file(g_dir + (weapons ? L"enemy_weapons.txt" : L"ragdoll.txt"));
+            switches::Stream file(g_dir, (weapons ? L"enemy_weapons.txt" : L"ragdoll.txt"));
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22417,7 +23328,7 @@ void ControlThread() {
         // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
         // `blood <x>` in it (Blood.h).
         {
-            std::ifstream file(g_dir + L"blood.txt");
+            switches::Stream file(g_dir, L"blood.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22431,7 +23342,7 @@ void ControlThread() {
         // gash.txt: on without it (blood spots along a blade's cut, only with the game's Blood
         // option on), `off` or `probe` in it (Gash.h).
         {
-            std::ifstream file(g_dir + L"gash.txt");
+            switches::Stream file(g_dir, L"gash.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22449,27 +23360,23 @@ void ControlThread() {
         // no_arrow_assist.txt: no help toward an enemy near the arrow's line (ArrowAssist.h).
         {
             const bool assist =
-                GetFileAttributesW((g_dir + L"no_arrow_assist.txt").c_str()) ==
-                INVALID_FILE_ATTRIBUTES;
+                !switches::SwitchOn(g_dir, L"no_arrow_assist.txt");
             if (assist != g_arrowAssist.exchange(assist, std::memory_order_relaxed)) {
                 Log("bow: arrow aim help %s", assist ? "ON (ArrowAssist.h)"
                                                      : "off (no_arrow_assist.txt)");
             }
         }
         // no_heavy_swing.txt: every swing is the light attack (HeavySwing.h).
-        realhit::SetHeavySwings(GetFileAttributesW((g_dir + L"no_heavy_swing.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES);
+        realhit::SetHeavySwings(!switches::SwitchOn(g_dir, L"no_heavy_swing.txt"));
         // prop_hits.txt: real swings break breakable props (PropKind.h, RealHit.h).
-        realhit::SetProps(GetFileAttributesW((g_dir + L"prop_hits.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
+        realhit::SetProps(switches::SwitchOn(g_dir, L"prop_hits.txt"));
         // animal_hits.txt: real swings hit animals too (AnimalKind.h).
-        realhit::SetAnimals(GetFileAttributesW((g_dir + L"animal_hits.txt").c_str()) !=
-                            INVALID_FILE_ATTRIBUTES);
+        realhit::SetAnimals(switches::SwitchOn(g_dir, L"animal_hits.txt"));
         // hit_tag.txt: a tag hash in hex for every hit (empty: the one asked before the
         // guard-break branch, 0027FF8070A4ED1C). An experiment toward enemies who guard.
         {
             uint64_t tag = 0;
-            std::ifstream file(g_dir + L"hit_tag.txt");
+            switches::Stream file(g_dir, L"hit_tag.txt");
             if (file) {
                 std::string text;
                 file >> text;
@@ -22479,7 +23386,7 @@ void ControlThread() {
         }
         {
             int react = 1;
-            std::ifstream file(g_dir + L"guard_react.txt");
+            switches::Stream file(g_dir, L"guard_react.txt");
             if (file) {
                 file >> react;
             }
@@ -22487,7 +23394,7 @@ void ControlThread() {
         }
         {
             int kind = -1;
-            std::ifstream file(g_dir + L"hit_kind.txt");
+            switches::Stream file(g_dir, L"hit_kind.txt");
             if (file && !(file >> kind)) {
                 kind = 9;  // an empty file: the game's own attacks' kind
             }
@@ -22499,7 +23406,7 @@ void ControlThread() {
             // unless a fourth number 0 turns it off.
             float chance = 0.6f;
             int cooldown = 1500, ruleType = 1, sidestep = 1;
-            std::ifstream file(g_dir + L"enemy_dodge.txt");
+            switches::Stream file(g_dir, L"enemy_dodge.txt");
             const bool on = static_cast<bool>(file);
             if (on && file >> chance >> cooldown >> ruleType) {
                 int value = 1;
@@ -22512,7 +23419,7 @@ void ControlThread() {
         {
             // enemy_defend.txt: real hits count toward the enemies' decision to defend (on with
             // no file; "off", "game" or the most real hits; EnemyDefend.h).
-            std::ifstream file(g_dir + L"enemy_defend.txt");
+            switches::Stream file(g_dir, L"enemy_defend.txt");
             std::string text;
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -22522,8 +23429,8 @@ void ControlThread() {
         {
             // enemy_block_anim.txt (on with no file) and kage_kill_anim.txt (off with no file):
             // an enemy plays his own Blocked or Kill reaction (EnemyReaction.h).
-            std::ifstream block(g_dir + L"enemy_block_anim.txt");
-            std::ifstream kill(g_dir + L"kage_kill_anim.txt");
+            switches::Stream block(g_dir, L"enemy_block_anim.txt");
+            switches::Stream kill(g_dir, L"kage_kill_anim.txt");
             std::string blockText, killText;
             if (block) {
                 blockText.assign(std::istreambuf_iterator<char>(block), std::istreambuf_iterator<char>());
@@ -22534,32 +23441,22 @@ void ControlThread() {
             enemyreaction::SetSwitches(enemyreaction::ParseBlock(blockText, static_cast<bool>(block)),
                                        enemyreaction::ParseKill(killText, static_cast<bool>(kill)));
         }
-        realhit::SetAimTarget(GetFileAttributesW((g_dir + L"aim_target.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
-        realhit::SetPairReact(GetFileAttributesW((g_dir + L"pair_react.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
-        realhit::SetSoloReact(GetFileAttributesW((g_dir + L"react_solo.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
-        realhit::SetBrowse(GetFileAttributesW((g_dir + L"react_browse.txt").c_str()) !=
-                           INVALID_FILE_ATTRIBUTES);
-        fakeattack::SetOn(GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
-        fakeattack::SetProbe(GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES);
-        fakeattack::SetGuard(GetFileAttributesW((g_dir + L"fake_guard.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES);
-        fakeattack::SetEvents(GetFileAttributesW((g_dir + L"fake_events.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES);
+        realhit::SetAimTarget(switches::SwitchOn(g_dir, L"aim_target.txt"));
+        realhit::SetPairReact(switches::SwitchOn(g_dir, L"pair_react.txt"));
+        realhit::SetSoloReact(switches::SwitchOn(g_dir, L"react_solo.txt"));
+        realhit::SetBrowse(switches::SwitchOn(g_dir, L"react_browse.txt"));
+        fakeattack::SetOn(switches::SwitchOn(g_dir, L"fake_attack.txt"));
+        fakeattack::SetProbe(switches::SwitchOn(g_dir, L"plan_probe.txt"));
+        fakeattack::SetGuard(switches::SwitchOn(g_dir, L"fake_guard.txt"));
+        fakeattack::SetEvents(switches::SwitchOn(g_dir, L"fake_events.txt"));
         // combat_trace.txt: the combat arbiter's 'body:' trace with no limit (CombatArbiter.h).
-        arbiter::SetTrace(GetFileAttributesW((g_dir + L"combat_trace.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
-        standoff::SetOn(GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
-                        INVALID_FILE_ATTRIBUTES);
+        arbiter::SetTrace(switches::SwitchOn(g_dir, L"combat_trace.txt"));
+        standoff::SetOn(switches::SwitchOn(g_dir, L"standoff_probe.txt"));
         // blade_wipe.txt: wiping the blade with the left hand (BladeWipe.h). Its words ("clean",
         // "none", "stow" or "gesture", "drift <cm>", "done <0-1>", "rate <x>", "hold <ms>", "stick <ms>",
         // "follow <ms>", "right <0-1>", "left <0-1>", "probe") may be on any line.
         {
-            std::ifstream file(g_dir + L"blade_wipe.txt");
+            switches::Stream file(g_dir, L"blade_wipe.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22600,7 +23497,7 @@ void ControlThread() {
         }
         // scabbard.txt: a held scabbard or sheath blocks and hits (Scabbard.h); on by default.
         {
-            std::ifstream file(g_dir + L"scabbard.txt");
+            switches::Stream file(g_dir, L"scabbard.txt");
             std::string text;
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -22627,7 +23524,7 @@ void ControlThread() {
         // hand_to_hand.txt: the bare hands as a weapon (Unarmed.h, hand-to-hand H1 and H2): the
         // fists punch, the forearms guard. OFF without the file, until the owner's headset test.
         {
-            std::ifstream file(g_dir + L"hand_to_hand.txt");
+            switches::Stream file(g_dir, L"hand_to_hand.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22664,7 +23561,7 @@ void ControlThread() {
         // parry_kick.txt (ParryKick.h): a perfect arm parry, then an arm swing, kicks the
         // parried attacker. OFF without the file; `probe` logs only. Needs hand_to_hand.txt.
         {
-            std::ifstream file(g_dir + L"parry_kick.txt");
+            switches::Stream file(g_dir, L"parry_kick.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22694,7 +23591,7 @@ void ControlThread() {
         // tanto.txt: the tanto by hand and its assassinations (Tanto.h, docs/TANTO.md). Its
         // words ("reach 12", "neck 20", "damage 0.5", ...) may be on any line.
         {
-            std::ifstream file(g_dir + L"tanto.txt");
+            switches::Stream file(g_dir, L"tanto.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22707,7 +23604,7 @@ void ControlThread() {
             {
                 // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md): no file is ON with the
                 // defaults; `off` turns it all off.
-                std::ifstream dual(g_dir + L"dual_wield.txt");
+                switches::Stream dual(g_dir, L"dual_wield.txt");
                 std::string words;
                 if (dual) {
                     words.assign(std::istreambuf_iterator<char>(dual), std::istreambuf_iterator<char>());
@@ -22734,7 +23631,7 @@ void ControlThread() {
             }
             {
                 // grab_prefer.txt: the grabs' weights (GrabChoice.h), a development knob.
-                std::ifstream prefer(g_dir + L"grab_prefer.txt");
+                switches::Stream prefer(g_dir, L"grab_prefer.txt");
                 std::string words;
                 if (prefer) {
                     words.assign(std::istreambuf_iterator<char>(prefer), std::istreambuf_iterator<char>());
@@ -22755,7 +23652,7 @@ void ControlThread() {
             }
             {
                 // grab_system.txt (Grab.h, docs/GRAB-SYSTEM.md): the shadow and the selection.
-                std::ifstream file(g_dir + L"grab_system.txt");
+                switches::Stream file(g_dir, L"grab_system.txt");
                 std::string words;
                 if (file) {
                     words.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -22849,8 +23746,7 @@ void ControlThread() {
             } else if (changed) {
                 Log("tanto: tanto.txt off");
             }
-            const bool probe = GetFileAttributesW((g_dir + L"tanto_probe.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+            const bool probe = switches::SwitchOn(g_dir, L"tanto_probe.txt");
             if (g_tantoProbe.exchange(probe) != probe) {
                 Log("tanto probe: tanto_probe.txt %s", probe ? "ON: Jin's carried things every 2 s"
                                                               : "off");
@@ -22860,7 +23756,7 @@ void ControlThread() {
         // scripted standoff (standoffs.txt, retired 2026-12-08: no longer read). Its words may be
         // on any line, so the whole small file is read.
         {
-            std::ifstream file(g_dir + L"challenge.txt");
+            switches::Stream file(g_dir, L"challenge.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22872,8 +23768,7 @@ void ControlThread() {
             challenge::SetSettings(exists, text);
             // standoffs.txt is retired: said once if it is there, and never read.
             static bool retiredSaid = false;
-            if (!retiredSaid && GetFileAttributesW((g_dir + L"standoffs.txt").c_str()) !=
-                                    INVALID_FILE_ATTRIBUTES) {
+            if (!retiredSaid && switches::SwitchOn(g_dir, L"standoffs.txt")) {
                 retiredSaid = true;
                 Log("challenge: standoffs.txt is retired and ignored (2026-12-08: no scripted "
                     "standoff; challenge.txt starts the challenge)");
@@ -22881,7 +23776,7 @@ void ControlThread() {
         }
         // mushin.txt: Mushin, the focus (MushinGame.h, docs/MUSHIN.md); its words on any line.
         {
-            std::ifstream file(g_dir + L"mushin.txt");
+            switches::Stream file(g_dir, L"mushin.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22897,7 +23792,7 @@ void ControlThread() {
         // clock held at 12:00 and the weather Clear; its words ("hour 12", "weather clear",
         // "off", "probe") on any line.
         {
-            std::ifstream file(g_dir + L"sunshine.txt");
+            switches::Stream file(g_dir, L"sunshine.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22911,7 +23806,7 @@ void ControlThread() {
         // legends_world.txt: Legends' world look (LegendsWorld.h): "probe" (read only) and "red"
         // (the Legends red near Oni-held camps).
         {
-            std::ifstream file(g_dir + L"legends_world.txt");
+            switches::Stream file(g_dir, L"legends_world.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22922,10 +23817,26 @@ void ControlThread() {
             }
             legendsworld::SetSettings(exists, text);
         }
+        // combat_fx.txt, no_combat_fx.txt: the game's fight-start blur held at 0 in VR play
+        // unless "keep_blur" (FightBlur.h); the pulse itself is the XR thread's (CombatFx.h).
+        {
+            std::ifstream file(g_dir + L"combat_fx.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            const bool noFx = GetFileAttributesW((g_dir + L"no_combat_fx.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES;
+            fightblur::SetSettings(combatfx::Parse(exists, text, noFx));
+        }
         // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
         // on without it, "off" or its words on any line.
         {
-            std::ifstream file(g_dir + L"mushin_wind.txt");
+            switches::Stream file(g_dir, L"mushin_wind.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22939,7 +23850,7 @@ void ControlThread() {
         // mushin_layers.txt: which systems keep real time in Mushin's focus (MushinLayers.h);
         // the defaults without it (Jin, the wind and the leaves real, the rest slowed).
         {
-            std::ifstream file(g_dir + L"mushin_layers.txt");
+            switches::Stream file(g_dir, L"mushin_layers.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22951,13 +23862,12 @@ void ControlThread() {
             mushin::SetLayers(exists, text);
         }
         // movement_probe.txt: one CSV line per move solve of Jin's (MoveSolveGame.h), read only.
-        movesolve::SetProbe(GetFileAttributesW((g_dir + L"movement_probe.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES,
+        movesolve::SetProbe(switches::SwitchOn(g_dir, L"movement_probe.txt"),
                             g_dir);
         // kage_kubi.txt: Kage-Kubi, the tanto's blink and cut (KageKubiGame.h,
         // docs/KAGE-KUBI.md). A development switch: on with no file, "off" in it turns it off.
         {
-            std::ifstream file(g_dir + L"kage_kubi.txt");
+            switches::Stream file(g_dir, L"kage_kubi.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22971,7 +23881,7 @@ void ControlThread() {
         // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
         // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
         {
-            std::ifstream file(g_dir + L"ghost_host.txt");
+            switches::Stream file(g_dir, L"ghost_host.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22985,7 +23895,7 @@ void ControlThread() {
         // iai.txt: the Iai Flash, a fast draw across the draw line is a cut (IaiGame.h,
         // docs/IAI-FLASH.md). A development switch: on with no file, "off" in it turns it off.
         {
-            std::ifstream file(g_dir + L"iai.txt");
+            switches::Stream file(g_dir, L"iai.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -22999,7 +23909,7 @@ void ControlThread() {
         // chi_homura.txt: Chi-Homura, the blade's life-stealing fire (ChiHomuraGame.h,
         // docs/CHI-HOMURA.md). A development switch: on with no file, "off" in it turns it off.
         {
-            std::ifstream file(g_dir + L"chi_homura.txt");
+            switches::Stream file(g_dir, L"chi_homura.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23014,7 +23924,7 @@ void ControlThread() {
         // through the game's displacement map (GrassTouchGame.h, docs/GRASS-TOUCH.md). A
         // development switch: on with no file, "off" in it turns it off.
         {
-            std::ifstream file(g_dir + L"grass_touch.txt");
+            switches::Stream file(g_dir, L"grass_touch.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23028,7 +23938,7 @@ void ControlThread() {
         // legends_enemies.txt: the game's enemies swapped to their Oni archetypes in normal
         // fights (LegendsEnemiesGame.h, docs/LEGENDS-ENEMIES.md). Off with no file.
         {
-            std::ifstream file(g_dir + L"legends_enemies.txt");
+            switches::Stream file(g_dir, L"legends_enemies.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23038,6 +23948,20 @@ void ControlThread() {
                 }
             }
             legends::SetSettings(exists, text);
+        }
+        // oni.txt: Oni groups beside the game's Mongols, through the spawn system (OniGroups.h).
+        // Off with no file; the mod ships it on (core/ShippedDefaults.h).
+        {
+            std::ifstream file(g_dir + L"oni.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            onigroups::SetSettings(exists, text);
         }
         // Mushin is locked only on a new game: the owner wants it to come after the first
         // mission's flashback teaches the standoff. A new game is told by the intro's big
@@ -23060,10 +23984,8 @@ void ControlThread() {
             mushin::SetUnlocked(true);
         }
         // no_guard_cut.txt: real hits no longer cut through enemies' guards (still in Mushin).
-        mushin::SetGuardCut(GetFileAttributesW((g_dir + L"no_guard_cut.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES);
-        realhit::SetOn(GetFileAttributesW((g_dir + L"real_hits.txt").c_str()) !=
-                       INVALID_FILE_ATTRIBUTES);
+        mushin::SetGuardCut(!switches::SwitchOn(g_dir, L"no_guard_cut.txt"));
+        realhit::SetOn(switches::SwitchOn(g_dir, L"real_hits.txt"));
         // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
         // <attacks> <at once> <often> <archer gap> <melee in ranged waves>", each optional. More melee enemies and
         // archers attack at once, archers shoot while the melee enemies attack (off by
@@ -23074,7 +23996,7 @@ void ControlThread() {
         // <archer gap> seconds apart, and the melee attackers keep attacking while a ranged wave
         // runs (<melee in ranged waves>, on unless 0) (MoreAttackers.h).
         {
-            std::ifstream file(g_dir + L"more_attackers.txt");
+            switches::Stream file(g_dir, L"more_attackers.txt");
             const bool on = static_cast<bool>(file);
             std::string text;
             if (on) {
@@ -23085,21 +24007,34 @@ void ControlThread() {
         // more_enemies.txt: "<how often> <how many> <groups>", each optional. The open
         // world's wandering groups and ambushes spawn more often, more of them, and more
         // of each pool at once (MoreEnemies.h).
+        // The launcher's developer mode may turn it on or off for this run (launcher_run.txt):
+        // on with no file is the mod's own numbers (MoreEnemies.h).
         {
             std::ifstream file(g_dir + L"more_enemies.txt");
-            const bool on = static_cast<bool>(file);
+            const bool own = static_cast<bool>(file);
             std::string text;
-            if (on) {
+            if (own) {
                 text.assign(std::istreambuf_iterator<char>(file), {});
             }
-            enemies::Set(on, enemies::Parse(text.c_str()));
+            const runoverride::Say say = runoverride::Find(switches::Load(g_dir), "more_enemies.txt");
+            const bool on = say == runoverride::Say::None ? own : say == runoverride::Say::On;
+            static std::string logged;
+            std::string mine = own ? "on \"" + text + "\"" : std::string("off (no file)");
+            for (char& c : mine) if (c == '\r' || c == '\n') c = ' ';
+            const std::string line = mine + "|" + runoverride::Name(say);
+            if (line != logged) {
+                logged = line;
+                Log("settings: more_enemies.txt: the mod's own %s, the launcher's override for this run %s",
+                    mine.c_str(), say == runoverride::Say::None ? "none" : runoverride::Name(say));
+            }
+            enemies::Set(on, enemies::ParseFile(on ? text.c_str() : ""));
         }
         // intro_horde.txt: "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most>
         // <ally harm> <keep>", each optional. In a story battle with samurai allies, such as
         // the intro's beach, the Mongol rosters get more members, in waves, out of view, and
         // the Mongols' hits on the allies do more damage: no ally is added (IntroHorde.h).
         {
-            std::ifstream file(g_dir + L"intro_horde.txt");
+            switches::Stream file(g_dir, L"intro_horde.txt");
             const bool on = static_cast<bool>(file);
             std::string text;
             if (on) {
@@ -23110,7 +24045,7 @@ void ControlThread() {
         // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
         {
             float lead[3] = {0.10f, 0.25f, 1.20f};
-            std::ifstream file(g_dir + L"parry_timing.txt");
+            switches::Stream file(g_dir, L"parry_timing.txt");
             float in[3];
             if (file >> in[0] >> in[1] >> in[2]) {
                 std::memcpy(lead, in, sizeof(lead));
@@ -23120,7 +24055,7 @@ void ControlThread() {
         // first_person_cameras.txt: camera owners kept in Jin's head (hex offsets).
         {
             uint32_t sites[8] = {};
-            std::ifstream file(g_dir + L"first_person_cameras.txt");
+            switches::Stream file(g_dir, L"first_person_cameras.txt");
             int n = 0;
             std::string word;
             while (n < 8 && file >> word) {
@@ -23140,7 +24075,7 @@ void ControlThread() {
         // parry_swing.txt: <soft> <perfect> swing speeds, cm/s.
         {
             float in[2] = {blade::kSoftSwing, blade::kPerfectSwing};
-            std::ifstream file(g_dir + L"parry_swing.txt");
+            switches::Stream file(g_dir, L"parry_swing.txt");
             float read[2];
             if (file >> read[0] >> read[1]) {
                 in[0] = read[0];
@@ -23151,7 +24086,7 @@ void ControlThread() {
         // pole_parry.txt: how a pole's thrust is parried, "name value" lines (PoleParry.h);
         // the defaults without it.
         {
-            std::ifstream file(g_dir + L"pole_parry.txt");
+            switches::Stream file(g_dir, L"pole_parry.txt");
             std::string text;
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), {});
@@ -23161,7 +24096,7 @@ void ControlThread() {
         // dodge_counter.txt: after a perfect dodge, a swing at an enemy out of reach asks the
         // dash strike (DodgeCounter.h); on without it.
         {
-            std::ifstream file(g_dir + L"dodge_counter.txt");
+            switches::Stream file(g_dir, L"dodge_counter.txt");
             std::string text;
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), {});
@@ -23171,7 +24106,7 @@ void ControlThread() {
         // tanto_impale.txt: after a tanto perfect parry, a real swing at an enemy within reach
         // asks the dive (TantoImpale.h); "probe" logs only; off without it.
         {
-            std::ifstream file(g_dir + L"tanto_impale.txt");
+            switches::Stream file(g_dir, L"tanto_impale.txt");
             std::string text;
             const bool exists = static_cast<bool>(file);
             if (file) {
@@ -23182,11 +24117,10 @@ void ControlThread() {
         // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
         // parries push the blade and the hand by the weapon, its speed and the guard.
         {
-            const bool on = GetFileAttributesW((g_dir + L"recoil.txt").c_str()) !=
-                            INVALID_FILE_ATTRIBUTES;
+            const bool on = switches::SwitchOn(g_dir, L"recoil.txt");
             float strength = 1.0f, settle = recoil::kSettle;
             if (on) {
-                std::ifstream file(g_dir + L"recoil.txt");
+                switches::Stream file(g_dir, L"recoil.txt");
                 float read = 0.0f;
                 if (file >> read) {
                     strength = read;
@@ -23205,7 +24139,7 @@ void ControlThread() {
         bownock::Config nockFile;
         {
             std::string text;
-            std::ifstream file(g_dir + L"bow_nock.txt");
+            switches::Stream file(g_dir, L"bow_nock.txt");
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file),
                             std::istreambuf_iterator<char>());
@@ -23216,12 +24150,11 @@ void ControlThread() {
         // degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3>
         // <reticle 0-2>", all optional.
         {
-            const bool exists = GetFileAttributesW((g_dir + L"vr_bow.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool exists = switches::SwitchOn(g_dir, L"vr_bow.txt");
             float numbers[8] = {};
             int count = 0;
             if (exists) {
-                std::ifstream file(g_dir + L"vr_bow.txt");
+                switches::Stream file(g_dir, L"vr_bow.txt");
                 while (count < 8 && file >> numbers[count]) {
                     ++count;
                 }
@@ -23268,9 +24201,8 @@ void ControlThread() {
         {
             float numbers[9] = {};
             int count = 0;
-            if (GetFileAttributesW((g_dir + L"bow_grips.txt").c_str()) !=
-                INVALID_FILE_ATTRIBUTES) {
-                std::ifstream file(g_dir + L"bow_grips.txt");
+            if (switches::SwitchOn(g_dir, L"bow_grips.txt")) {
+                switches::Stream file(g_dir, L"bow_grips.txt");
                 while (count < 9 && file >> numbers[count]) {
                     ++count;
                 }
@@ -23337,14 +24269,26 @@ void ControlThread() {
             }
             xr::SetBowGrips(grips);
         }
+        // map_scroll.txt (MapScroll.h): the scroll on the right forearm that opens the map, or
+        // the thumb rest at the quiver. Off with no file.
+        {
+            const bool exists = switches::SwitchOn(g_dir, L"map_scroll.txt");
+            std::string text;
+            if (exists) {
+                switches::Stream file(g_dir, L"map_scroll.txt");
+                std::ostringstream all;
+                all << file.rdbuf();
+                text = all.str();
+            }
+            xr::SetMapScrollMode(static_cast<int>(mapscroll::Parse(exists, text).mode));
+        }
         // quiver_mesh.txt (QuiverMesh.h): the game's quiver where the right grip takes arrows,
         // its arrows as many as Jin has, and none left gives nothing. On with the file.
         {
-            const bool exists = GetFileAttributesW((g_dir + L"quiver_mesh.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool exists = switches::SwitchOn(g_dir, L"quiver_mesh.txt");
             std::string text;
             if (exists) {
-                std::ifstream file(g_dir + L"quiver_mesh.txt");
+                switches::Stream file(g_dir, L"quiver_mesh.txt");
                 std::ostringstream all;
                 all << file.rdbuf();
                 text = all.str();
@@ -23381,12 +24325,11 @@ void ControlThread() {
         // up / 1 down / 2 left / 3 right> <mouth cm> <aim 0 the game's / 1 along the hand>
         // <keep degrees>", all optional; off without the file.
         {
-            const bool exists = GetFileAttributesW((g_dir + L"torso_gadgets.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool exists = switches::SwitchOn(g_dir, L"torso_gadgets.txt");
             float numbers[10] = {};
             int count = 0;
             if (exists) {
-                std::ifstream file(g_dir + L"torso_gadgets.txt");
+                switches::Stream file(g_dir, L"torso_gadgets.txt");
                 while (count < 10 && file >> numbers[count]) {
                     ++count;
                 }
@@ -23431,8 +24374,7 @@ void ControlThread() {
         // change, his ammo counts (craft items 6 to 18, all three banks) when they change, and
         // every ammo launched within 4 m of him: to find the black powder bomb's throw.
         {
-            const bool probe = GetFileAttributesW((g_dir + L"gadget_probe.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+            const bool probe = switches::SwitchOn(g_dir, L"gadget_probe.txt");
             if (g_gadgetProbe.exchange(probe, std::memory_order_relaxed) != probe) {
                 Log("gadget probe: gadget_probe.txt %s",
                     probe ? "ON: logs Jin's quick-fire tool, his ammo counts and every ammo "
@@ -23443,7 +24385,7 @@ void ControlThread() {
         // infinite_arrows.txt: Jin's arrows are not used up ("all": no ammo is), for bow
         // tests (InfiniteArrows.h). Removed, they are spent again.
         {
-            std::ifstream file(g_dir + L"infinite_arrows.txt");
+            switches::Stream file(g_dir, L"infinite_arrows.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23468,7 +24410,7 @@ void ControlThread() {
         // setter's hook refuses every spend, and the top-up fills it after a load. Removed, it
         // is spent again.
         {
-            std::ifstream file(g_dir + L"infinite_resolve.txt");
+            switches::Stream file(g_dir, L"infinite_resolve.txt");
             const bool exists = static_cast<bool>(file);
             std::string text;
             if (exists) {
@@ -23482,10 +24424,10 @@ void ControlThread() {
         // aimed at Jin buzzes both hands instead (NoGlints.h).
         {
             std::string glints, tell;
-            std::ifstream glintsFile(g_dir + L"no_glints.txt");
+            switches::Stream glintsFile(g_dir, L"no_glints.txt");
             const bool glintsExists = static_cast<bool>(glintsFile);
             if (glintsExists) std::getline(glintsFile, glints, '\0');
-            std::ifstream tellFile(g_dir + L"attack_tell.txt");
+            switches::Stream tellFile(g_dir, L"attack_tell.txt");
             const bool tellExists = static_cast<bool>(tellFile);
             if (tellExists) std::getline(tellFile, tell, '\0');
             noglints::SetFiles(glintsExists, glints, tellExists, tell);
@@ -23494,12 +24436,11 @@ void ControlThread() {
         // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
         // lands (ArrowPath.h).
         {
-            const bool exists = GetFileAttributesW((g_dir + L"arrow_deflect.txt").c_str()) !=
-                                INVALID_FILE_ATTRIBUTES;
+            const bool exists = switches::SwitchOn(g_dir, L"arrow_deflect.txt");
             float numbers[5] = {};
             int count = 0;
             if (exists) {
-                std::ifstream file(g_dir + L"arrow_deflect.txt");
+                switches::Stream file(g_dir, L"arrow_deflect.txt");
                 while (count < 5 && file >> numbers[count]) {
                     ++count;
                 }
@@ -23507,61 +24448,67 @@ void ControlThread() {
             arrows::Set(arrows::Parse(exists, numbers, count));
         }
         // game_parry.txt: the blade presses LB, and the game makes its own parry.
-        blockhit::SetGameParry(GetFileAttributesW((g_dir + L"game_parry.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES);
+        blockhit::SetGameParry(switches::SwitchOn(g_dir, L"game_parry.txt"));
         // hit_log.txt: a diagnostic that logs every hit (HitLog.h).
-        hitlog::SetOn(GetFileAttributesW((g_dir + L"hit_log.txt").c_str()) !=
-                      INVALID_FILE_ATTRIBUTES);
-        hitlog::SetPairTrace(GetFileAttributesW((g_dir + L"pair_trace.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES);
-        hitlog::SetStateLog(GetFileAttributesW((g_dir + L"melee_tags.txt").c_str()) !=
-                            INVALID_FILE_ATTRIBUTES);
+        hitlog::SetOn(switches::SwitchOn(g_dir, L"hit_log.txt"));
+        hitlog::SetPairTrace(switches::SwitchOn(g_dir, L"pair_trace.txt"));
+        hitlog::SetStateLog(switches::SwitchOn(g_dir, L"melee_tags.txt"));
         // record_states.txt: Jin and the last enemy, 20 times a second (HitLog.h).
-        hitlog::SetRecording(GetFileAttributesW((g_dir + L"record_states.txt").c_str()) !=
-                             INVALID_FILE_ATTRIBUTES);
+        hitlog::SetRecording(switches::SwitchOn(g_dir, L"record_states.txt"));
         // self_touch.txt makes them stop at Jin himself, the hilt and the scabbard.
-        const bool selfTouch = GetFileAttributesW((g_dir + L"self_touch.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+        const bool selfTouch = switches::SwitchOn(g_dir, L"self_touch.txt");
         if (g_selfTouch.exchange(selfTouch) != selfTouch) {
             Log("self: hands stop at Jin himself: %s", selfTouch ? "ON" : "off");
         }
         // hand_touch.txt makes his drawn hands stop at solid things.
-        const bool handTouch = GetFileAttributesW((g_dir + L"hand_touch.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+        const bool handTouch = switches::SwitchOn(g_dir, L"hand_touch.txt");
         if (g_handTouch.exchange(handTouch) != handTouch) {
             Log("touch: hands stop at solid things: %s", handTouch ? "ON" : "off");
         }
         // no_sword_body.txt lets the drawn katana go through Jin himself (SwordBody.h).
-        const bool swordBody = GetFileAttributesW((g_dir + L"no_sword_body.txt").c_str()) ==
-                               INVALID_FILE_ATTRIBUTES;
+        const bool swordBody = !switches::SwitchOn(g_dir, L"no_sword_body.txt");
         if (g_swordBody.exchange(swordBody) != swordBody) {
             Log("swordbody: the drawn katana stops at Jin himself: %s",
                 swordBody ? "ON" : "off");
         }
         // no_weapon_pull.txt: the old per-weapon force pulls (ForcePull.h, docs/WEAPON-SYSTEM.md).
-        const bool weaponPull = GetFileAttributesW((g_dir + L"no_weapon_pull.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES;
+        const bool weaponPull = !switches::SwitchOn(g_dir, L"no_weapon_pull.txt");
         if (g_weaponPull.exchange(weaponPull) != weaponPull) {
             Log("pull: the weapon system's force pull (one choice by the aim, either hand): %s",
                 weaponPull ? "ON" : "off (no_weapon_pull.txt: the old pulls)");
         }
         // no_throw_release.txt: the old release (the 40 ms filters) and catch glides (W4).
-        const bool throwRelease = GetFileAttributesW((g_dir + L"no_throw_release.txt").c_str()) ==
-                                  INVALID_FILE_ATTRIBUTES;
+        const bool throwRelease = !switches::SwitchOn(g_dir, L"no_throw_release.txt");
         if (g_throwRelease.exchange(throwRelease) != throwRelease) {
             Log("throw: a release from the hand's real motion, a catch at its flight's speed: %s",
                 throwRelease ? "ON" : "off (no_throw_release.txt: the old filters and glides)");
         }
         // no_weapon_grip.txt: the old grip at a take (W2, Weapon.h DecideGrip).
-        const bool weaponGrip = GetFileAttributesW((g_dir + L"no_weapon_grip.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES;
+        const bool weaponGrip = !switches::SwitchOn(g_dir, L"no_weapon_grip.txt");
         if (g_weaponGrip.exchange(weaponGrip) != weaponGrip) {
             Log("weapon: one grip rule for both hands, the last grip when across or pulled: %s",
                 weaponGrip ? "ON" : "off (no_weapon_grip.txt: each hand's own grip)");
         }
+        // no_katana.txt (JinArms.h, docs/NO-KATANA.md): the mod behaves as if Jin owns no katana
+        // (and no tanto, unless the file says `tanto`): no draw from the hip, nothing on the
+        // belt, no game katana moves, LB never to the game. Enemy weapons and fists only.
+        {
+            std::ifstream file(g_dir + L"no_katana.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            const arms::Mode mode = arms::ParseMode(static_cast<bool>(file), text);
+            const arms::Kit fileKit = arms::KitFor(mode);
+            g_fileKatana.store(fileKit.katana, std::memory_order_relaxed);
+            g_fileTanto.store(fileKit.tanto, std::memory_order_relaxed);
+        }
+        // equipment.txt (EquipmentGame.h, docs/EQUIPMENT-PERSISTENCE.md): the records beside the
+        // saves, and live.equip on its timer. Then the kit: no_katana.txt AND the loaded record.
+        equipment::ReadSwitch(g_dir);
+        ApplyKit("no_katana.txt / equipment.txt");
         // no_two_hand.txt: only the katana's left hand as its second, as before (TwoHand.h).
-        const bool twoHand = GetFileAttributesW((g_dir + L"no_two_hand.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES;
+        const bool twoHand = !switches::SwitchOn(g_dir, L"no_two_hand.txt");
         if (g_twoHand.exchange(twoHand) != twoHand) {
             Log("two-hand: either weapon, either hand first: %s",
                 twoHand ? "ON" : "off (no_two_hand.txt: the katana's left hand only)");
@@ -23569,16 +24516,14 @@ void ControlThread() {
         // no_weapon_collide.txt: the weapon system's collision layer off (WeaponCollide.h): the
         // held weapons pass through each other, and only the first held blade stops at Jin and
         // the world, as before.
-        const bool weaponCollide = GetFileAttributesW((g_dir + L"no_weapon_collide.txt").c_str()) ==
-                                   INVALID_FILE_ATTRIBUTES;
+        const bool weaponCollide = !switches::SwitchOn(g_dir, L"no_weapon_collide.txt");
         if (g_weaponCollide.exchange(weaponCollide) != weaponCollide) {
             Log("collide: the weapons meet each other, and every held weapon stops at Jin and the "
                 "world: %s",
                 weaponCollide ? "ON" : "off (no_weapon_collide.txt: the first blade only, as before)");
         }
         // no_sheathe_guard.txt: a block or a parry may sheathe the tanto again (SheatheGuard.h).
-        const bool sheatheGuard = GetFileAttributesW((g_dir + L"no_sheathe_guard.txt").c_str()) ==
-                                  INVALID_FILE_ATTRIBUTES;
+        const bool sheatheGuard = !switches::SwitchOn(g_dir, L"no_sheathe_guard.txt");
         if (g_sheatheGuard.exchange(sheatheGuard) != sheatheGuard) {
             Log("tanto: no sheathing in a block or a parry: %s",
                 sheatheGuard ? "ON" : "off (no_sheathe_guard.txt)");
@@ -23586,7 +24531,7 @@ void ControlThread() {
         // physical_sword.txt makes the drawn katana stop at solid things, with the hand.
         // Optional: `<turn length> <flags>`, default `30 0x2` (BladeTouch.h, CastSolid).
         {
-            std::ifstream file(g_dir + L"physical_sword.txt");
+            switches::Stream file(g_dir, L"physical_sword.txt");
             const bool on = static_cast<bool>(file);
             float length = bladetouch::kTurnLength;
             std::string flags;
@@ -23611,7 +24556,7 @@ void ControlThread() {
             // blade_layers.txt (BladeLayers.h): what the second ray stops at, and its probe.
             // Its `solid` wins over the flags above.
             {
-                std::ifstream layersFile(g_dir + L"blade_layers.txt");
+                switches::Stream layersFile(g_dir, L"blade_layers.txt");
                 bladelayers::Layers layers;
                 int bad = 0;
                 if (layersFile) {
@@ -23648,20 +24593,18 @@ void ControlThread() {
             }
         }
         // no_room_steps.txt lets his feet slide when he follows the player's steps.
-        const bool roomSteps = GetFileAttributesW((g_dir + L"no_room_steps.txt").c_str()) ==
-                               INVALID_FILE_ATTRIBUTES;
+        const bool roomSteps = !switches::SwitchOn(g_dir, L"no_room_steps.txt");
         if (g_roomSteps.exchange(roomSteps) != roomSteps) {
             Log("step: steps %s", roomSteps ? "ON" : "off");
         }
         // room_scale.txt makes Jin follow the player's steps. What it holds picks the mode:
         // strict (the default, his neck under the player's every update) or `legacy`
         // (RoomFollow.h, docs/CAMERA-ANCHOR.md section 8).
-        const bool roomScale = GetFileAttributesW((g_dir + L"room_scale.txt").c_str()) !=
-                               INVALID_FILE_ATTRIBUTES;
+        const bool roomScale = switches::SwitchOn(g_dir, L"room_scale.txt");
         roomfollow::Settings roomMode;
         saddlelead::Axes saddleBox;
         if (roomScale) {
-            std::ifstream file(g_dir + L"room_scale.txt");
+            switches::Stream file(g_dir, L"room_scale.txt");
             const std::string text(std::istreambuf_iterator<char>(file),
                                    std::istreambuf_iterator<char>{});
             roomMode = roomfollow::Parse(text);
@@ -23691,10 +24634,8 @@ void ControlThread() {
         // Room scale in the saddle (SaddleLead.h): no_saddle_lead.txt turns the box off and
         // no_mount_lead_zero.txt the zero at the mount and dismount; both on by default.
         {
-            const bool saddleLead = GetFileAttributesW((g_dir + L"no_saddle_lead.txt").c_str()) ==
-                                    INVALID_FILE_ATTRIBUTES;
-            const bool mountZero = GetFileAttributesW((g_dir + L"no_mount_lead_zero.txt").c_str()) ==
-                                   INVALID_FILE_ATTRIBUTES;
+            const bool saddleLead = !switches::SwitchOn(g_dir, L"no_saddle_lead.txt");
+            const bool mountZero = !switches::SwitchOn(g_dir, L"no_mount_lead_zero.txt");
             const bool leadChanged = g_saddleLead.exchange(saddleLead) != saddleLead;
             const bool zeroChanged = g_mountLeadZero.exchange(mountZero) != mountZero;
             const bool forwardChanged = g_saddleForward.exchange(saddleBox.forward) != saddleBox.forward;
@@ -23721,7 +24662,7 @@ void ControlThread() {
             int mode = 0;
             uint32_t first = 0;
             uint32_t last = 0;
-            std::ifstream file(g_dir + L"pose_test.txt");
+            switches::Stream file(g_dir, L"pose_test.txt");
             if (!(file >> mode) || mode < 1 || mode > 3 ||
                 (mode == 3 && (!(file >> first >> last) || last < first || last >= 655))) {
                 mode = 0;
@@ -23739,8 +24680,7 @@ void ControlThread() {
             }
         }
         // no_body_follow.txt gives the chest and spine back to the game's animation.
-        const bool follow = GetFileAttributesW((g_dir + L"no_body_follow.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool follow = !switches::SwitchOn(g_dir, L"no_body_follow.txt");
         if (g_bodyFollow.exchange(follow) != follow) {
             Log("spine: body follow %s", follow ? "on" : "off");
         }
@@ -23748,7 +24688,7 @@ void ControlThread() {
         {
             float back = nativespine::kNeckBack;
             float down = nativespine::kNeckDown;
-            std::ifstream file(g_dir + L"neck_offset.txt");
+            switches::Stream file(g_dir, L"neck_offset.txt");
             float a = 0.0f, b = 0.0f;
             if (file >> a >> b && std::fabs(a) <= 60.0f && std::fabs(b) <= 60.0f) {
                 back = a;
@@ -23761,58 +24701,49 @@ void ControlThread() {
             }
         }
         // no_leg_follow.txt gives the hips and legs back to the game's animation.
-        const bool legs = GetFileAttributesW((g_dir + L"no_leg_follow.txt").c_str()) ==
-                          INVALID_FILE_ATTRIBUTES;
+        const bool legs = !switches::SwitchOn(g_dir, L"no_leg_follow.txt");
         if (g_legFollow.exchange(legs) != legs) {
             Log("legs: follow %s", legs ? "on" : "off");
         }
         // no_horse_hold.txt lets the horse move between the two eyes' images.
-        const bool horseOn = GetFileAttributesW((g_dir + L"no_horse_hold.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES;
+        const bool horseOn = !switches::SwitchOn(g_dir, L"no_horse_hold.txt");
         if (g_horseHold.exchange(horseOn) != horseOn) {
             Log("hold: horse %s", horseOn ? "on" : "off");
         }
         // no_pair_hold.txt lets Jin move between the two eyes' images.
-        const bool holdOn = GetFileAttributesW((g_dir + L"no_pair_hold.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool holdOn = !switches::SwitchOn(g_dir, L"no_pair_hold.txt");
         if (g_pairHold.exchange(holdOn) != holdOn) {
             Log("hold: %s", holdOn ? "on" : "off");
         }
         // no_walk_turn.txt turns Jin the way he walks, as the game does.
-        const bool walkOn = GetFileAttributesW((g_dir + L"no_walk_turn.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool walkOn = !switches::SwitchOn(g_dir, L"no_walk_turn.txt");
         if (g_walkTurn.exchange(walkOn) != walkOn) {
             Log("turn: facing the view while walking %s", walkOn ? "on" : "off");
         }
         // no_horse_back.txt sends the stick to the game as it is on the horse.
-        const bool horseBackOn = GetFileAttributesW((g_dir + L"no_horse_back.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES;
+        const bool horseBackOn = !switches::SwitchOn(g_dir, L"no_horse_back.txt");
         if (g_horseBack.exchange(horseBackOn) != horseBackOn) {
             Log("horse: pulling back %s", horseBackOn ? "on" : "off");
         }
         // no_sword_hold.txt leaves what he holds where the game puts it.
-        const bool swordOn = GetFileAttributesW((g_dir + L"no_sword_hold.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES;
+        const bool swordOn = !switches::SwitchOn(g_dir, L"no_sword_hold.txt");
         if (g_swordHold.exchange(swordOn) != swordOn) {
             Log("sword: holding %s", swordOn ? "on" : "off");
         }
         // no_sword_draw.txt gives the sword's buttons back to the game.
-        const bool drawOn = GetFileAttributesW((g_dir + L"no_sword_draw.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool drawOn = !switches::SwitchOn(g_dir, L"no_sword_draw.txt");
         if (g_swordDraw.exchange(drawOn) != drawOn) {
             Log("draw: by hand %s", drawOn ? "on" : "off");
         }
         // no_ground_rays.txt lands dropped items at the height of his feet.
         const bool groundRays =
-            GetFileAttributesW((g_dir + L"no_ground_rays.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_ground_rays.txt");
         if (g_groundRays.exchange(groundRays) != groundRays) {
             Log("ground: rays for dropped items %s", groundRays ? "ON" : "off");
         }
         // no_blade_stick.txt never sticks the katana in the ground.
         const bool bladeStick =
-            GetFileAttributesW((g_dir + L"no_blade_stick.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_blade_stick.txt");
         if (g_bladeStick.exchange(bladeStick) != bladeStick) {
             Log("drop: the katana can stick in the ground: %s", bladeStick ? "ON" : "off");
         }
@@ -23820,7 +24751,7 @@ void ControlThread() {
         // file is on; its words tune it, `off` is the old drop.
         {
             std::string text;
-            std::ifstream file(g_dir + L"weapon_physics.txt");
+            switches::Stream file(g_dir, L"weapon_physics.txt");
             if (file) {
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
@@ -23841,8 +24772,7 @@ void ControlThread() {
         }
         // realistic_grab.txt picks things up only within reach, with no force pull.
         const bool realistic =
-            GetFileAttributesW((g_dir + L"realistic_grab.txt").c_str()) !=
-            INVALID_FILE_ATTRIBUTES;
+            switches::SwitchOn(g_dir, L"realistic_grab.txt");
         if (g_realisticGrab.exchange(realistic) != realistic) {
             Log("drop: %s", realistic ? "realistic grab" : "force pull");
         }
@@ -23858,7 +24788,7 @@ void ControlThread() {
             const xr::SteerTuning defaults;
             float value[3] = {defaults.band / xr::kSteerDegree, defaults.rate / xr::kSteerDegree,
                               defaults.lead / xr::kSteerDegree};
-            std::ifstream file(g_dir + L"ride_steer.txt");
+            switches::Stream file(g_dir, L"ride_steer.txt");
             float read = 0.0f;
             for (int i = 0; i < 3 && file >> read; ++i) {
                 const bool valid = i == 0   ? xr::ValidBand(read)
@@ -23887,8 +24817,7 @@ void ControlThread() {
             }
         }
         // horse_gaze_steer.txt steers the horse by the view again, as the game does.
-        const bool byStick = GetFileAttributesW((g_dir + L"horse_gaze_steer.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES
+        const bool byStick = !switches::SwitchOn(g_dir, L"horse_gaze_steer.txt")
                                  ? xr::kHorseByStickOnly
                                  : false;
         if (g_horseByStick.exchange(byStick) != byStick) {
@@ -23896,83 +24825,70 @@ void ControlThread() {
         }
         // no_horse_straight.txt lets the drawn horse curve with the game's.
         const bool straightOn =
-            GetFileAttributesW((g_dir + L"no_horse_straight.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_horse_straight.txt");
         if (g_horseStraight.exchange(straightOn) != straightOn) {
             Log("horse: straight path %s", straightOn ? "on" : "off");
         }
         // no_horse_turn.txt lets the drawn horse turn around when it backs up.
-        const bool horseTurnOn = GetFileAttributesW((g_dir + L"no_horse_turn.txt").c_str()) ==
-                                 INVALID_FILE_ATTRIBUTES;
+        const bool horseTurnOn = !switches::SwitchOn(g_dir, L"no_horse_turn.txt");
         if (g_horseTurn.exchange(horseTurnOn) != horseTurnOn) {
             Log("horse: facing forward %s", horseTurnOn ? "on" : "off");
         }
         // riding_hide.txt hides his body in loops on the horse (a test, see g_saddleHide).
         const bool saddleHideOn =
-            GetFileAttributesW((g_dir + L"riding_hide.txt").c_str()) !=
-            INVALID_FILE_ATTRIBUTES;
+            switches::SwitchOn(g_dir, L"riding_hide.txt");
         if (g_saddleHide.exchange(saddleHideOn) != saddleHideOn) {
             Log("saddle: hiding %s", saddleHideOn ? "on" : "off");
         }
         // no_thatch_hide.txt always shows his body on thatch.
-        const bool hideOn = GetFileAttributesW((g_dir + L"no_thatch_hide.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool hideOn = !switches::SwitchOn(g_dir, L"no_thatch_hide.txt");
         if (g_thatchHide.exchange(hideOn) != hideOn) {
             Log("thatch: hiding %s", hideOn ? "on" : "off");
         }
         // no_thatch_hop.txt leaves climbing down thatch to the game.
-        const bool hopOn = GetFileAttributesW((g_dir + L"no_thatch_hop.txt").c_str()) ==
-                           INVALID_FILE_ATTRIBUTES;
+        const bool hopOn = !switches::SwitchOn(g_dir, L"no_thatch_hop.txt");
         if (g_thatchHop.exchange(hopOn) != hopOn) {
             Log("thatch: hop %s", hopOn ? "on" : "off");
         }
         // no_roll_release.txt keeps the player's arms in a roll.
-        const bool rollOn = GetFileAttributesW((g_dir + L"no_roll_release.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool rollOn = !switches::SwitchOn(g_dir, L"no_roll_release.txt");
         if (g_rollRelease.exchange(rollOn) != rollOn) {
             Log("roll: release %s", rollOn ? "on" : "off");
         }
         // no_move_view.txt smooths the view in the game's moves too, as before.
-        const bool moveViewOn = GetFileAttributesW((g_dir + L"no_move_view.txt").c_str()) ==
-                                INVALID_FILE_ATTRIBUTES;
+        const bool moveViewOn = !switches::SwitchOn(g_dir, L"no_move_view.txt");
         if (g_moveView.exchange(moveViewOn) != moveViewOn) {
             Log("view: on Jin's head in the game's moves %s", moveViewOn ? "on" : "off");
         }
         // no_climb_release.txt keeps the player's pose while he climbs.
-        const bool climbOn = GetFileAttributesW((g_dir + L"no_climb_release.txt").c_str()) ==
-                             INVALID_FILE_ATTRIBUTES;
+        const bool climbOn = !switches::SwitchOn(g_dir, L"no_climb_release.txt");
         if (g_climbRelease.exchange(climbOn) != climbOn) {
             Log("climb: release %s", climbOn ? "on" : "off");
         }
         // no_riding_upright.txt keeps the game's lean on the horse, without auto-centre.
         const bool seatOn =
-            GetFileAttributesW((g_dir + L"no_riding_upright.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_riding_upright.txt");
         if (g_seatOn.exchange(seatOn) != seatOn) {
             Log("centre: upright on the horse %s", seatOn ? "on" : "off");
         }
         // no_square.txt keeps the turn the game gives his chest.
-        const bool squareOn = GetFileAttributesW((g_dir + L"no_square.txt").c_str()) ==
-                              INVALID_FILE_ATTRIBUTES;
+        const bool squareOn = !switches::SwitchOn(g_dir, L"no_square.txt");
         if (g_squareOn.exchange(squareOn) != squareOn) {
             Log("turn: square chest %s", squareOn ? "on" : "off");
         }
         // no_reach_buffer.txt keeps his arms at their own length.
         const bool bufferOn =
-            GetFileAttributesW((g_dir + L"no_reach_buffer.txt").c_str()) ==
-            INVALID_FILE_ATTRIBUTES;
+            !switches::SwitchOn(g_dir, L"no_reach_buffer.txt");
         if (g_reachBuffer.exchange(bufferOn) != bufferOn) {
             Log("arms: reach buffer %s", bufferOn ? "on" : "off");
         }
         // no_upright.txt keeps the game's lean, and turns auto-centre off.
-        const bool uprightOn = GetFileAttributesW((g_dir + L"no_upright.txt").c_str()) ==
-                               INVALID_FILE_ATTRIBUTES;
+        const bool uprightOn = !switches::SwitchOn(g_dir, L"no_upright.txt");
         if (g_uprightOn.exchange(uprightOn) != uprightOn) {
             Log("centre: upright %s", uprightOn ? "on" : "off");
         }
         // no_body_turn.txt leaves Jin's body facing the way the game faces him.
-        const bool turnOn = GetFileAttributesW((g_dir + L"no_body_turn.txt").c_str()) ==
-                            INVALID_FILE_ATTRIBUTES;
+        const bool turnOn = !switches::SwitchOn(g_dir, L"no_body_turn.txt");
         if (g_bodyTurnOn.exchange(turnOn) != turnOn) {
             Log("turn: body turn %s", turnOn ? "on" : "off");
         }
@@ -23980,7 +24896,7 @@ void ControlThread() {
         // fixed pose in
         // Jin's root frame for checking the spine on screen.
         {
-            std::ifstream file(g_dir + L"body_test.txt");
+            switches::Stream file(g_dir, L"body_test.txt");
             float a = 0.0f, b = 0.0f, t = 0.0f, crouch = 0.0f;
             const bool test = (file >> a >> b >> t) && std::fabs(a) <= 100.0f &&
                               std::fabs(b) <= 100.0f && std::fabs(t) <= 60.0f;
@@ -23998,8 +24914,7 @@ void ControlThread() {
             }
         }
         // no_jin_arms.txt gives the arms back to the game's animation.
-        const bool arms = GetFileAttributesW((g_dir + L"no_jin_arms.txt").c_str()) ==
-                          INVALID_FILE_ATTRIBUTES;
+        const bool arms = !switches::SwitchOn(g_dir, L"no_jin_arms.txt");
         if (g_jinArms.exchange(arms) != arms) {
             Log("arms: %s", arms ? "follow the controllers" : "follow the game");
         }
@@ -24007,7 +24922,7 @@ void ControlThread() {
         {
             float start = 25.0f;
             float full = 80.0f;
-            std::ifstream file(g_dir + L"elbow_lift.txt");
+            switches::Stream file(g_dir, L"elbow_lift.txt");
             float a = 0.0f, b = 0.0f;
             if (file >> a >> b && a >= 0.0f && b >= a + 5.0f && b <= 180.0f) {
                 start = a;
@@ -24023,7 +24938,7 @@ void ControlThread() {
         {
             float length = 2.0f;
             float depth = 3.0f;
-            std::ifstream file(g_dir + L"hand_offset.txt");
+            switches::Stream file(g_dir, L"hand_offset.txt");
             float a = 0.0f, b = 0.0f;
             if (file >> a >> b && std::fabs(a) <= 30.0f && std::fabs(b) <= 30.0f) {
                 length = a;
@@ -24037,7 +24952,7 @@ void ControlThread() {
         }
         // reach.txt: the reach scale from auto calibration (AutoCalibrate.h), live.
         {
-            std::ifstream file(g_dir + L"reach.txt");
+            switches::Stream file(g_dir, L"reach.txt");
             const std::string text((std::istreambuf_iterator<char>(file)),
                                    std::istreambuf_iterator<char>());
             const float reach = autocal::ParseReach(text);
@@ -24048,23 +24963,21 @@ void ControlThread() {
             }
         }
         // stereo_on.txt turns on matched-pair stereo, live.
-        const bool pairs = GetFileAttributesW((g_dir + L"stereo_on.txt").c_str()) !=
-                           INVALID_FILE_ATTRIBUTES;
+        const bool pairs = switches::SwitchOn(g_dir, L"stereo_on.txt");
         if (g_pairStereo.exchange(pairs) != pairs) {
             Log("camlock: stereo %s (half eye distance %.1f mm)", pairs ? "ON" : "OFF",
                 xr::HalfIpdMetres() * 1000.0f);
         }
         // POV cutscenes (docs/CUTSCENE-POV.md): no_cutscene_pov.txt turns them off;
         // cutscene_pov.txt may hold its limits and camera lists, one "<name> <value>" a line.
-        const bool povOn = GetFileAttributesW((g_dir + L"no_cutscene_pov.txt").c_str()) ==
-                           INVALID_FILE_ATTRIBUTES;
+        const bool povOn = !switches::SwitchOn(g_dir, L"no_cutscene_pov.txt");
         if (g_cutscenePov.exchange(povOn) != povOn) {
             Log("cutscene: POV cutscenes %s", povOn ? "ON (no_cutscene_pov.txt turns them off)"
                                                     : "off (no_cutscene_pov.txt)");
         }
         {
             static std::string lastText = "?";
-            std::ifstream file(g_dir + L"cutscene_pov.txt");
+            switches::Stream file(g_dir, L"cutscene_pov.txt");
             const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
                                                         std::istreambuf_iterator<char>())
                                           : std::string();
@@ -24111,8 +25024,7 @@ void ControlThread() {
         }
         // cutscene_dof.txt: the game's depth of field in Jin's eyes (off without it).
         {
-            const bool keep = GetFileAttributesW((g_dir + L"cutscene_dof.txt").c_str()) !=
-                              INVALID_FILE_ATTRIBUTES;
+            const bool keep = switches::SwitchOn(g_dir, L"cutscene_dof.txt");
             if (g_cutsceneDof.exchange(keep) != keep || !g_cutsceneDofLogged) {
                 g_cutsceneDofLogged = true;
                 Log("dof: in a cutscene in Jin's eyes, %s",
@@ -24137,7 +25049,7 @@ void ControlThread() {
         // view_near.txt (ViewNear.h): the near plane of the mod's views. No file: on, 15 cm.
         {
             static std::string lastText = "?";
-            std::ifstream file(g_dir + L"view_near.txt");
+            switches::Stream file(g_dir, L"view_near.txt");
             const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
                                                         std::istreambuf_iterator<char>())
                                           : std::string();
@@ -24187,16 +25099,28 @@ void ControlThread() {
         occupation::ReadSwitch(g_dir);
         // fortress.txt: the fortress loop's first slice (dev, Fortress.h, docs/FORTRESS.md)
         fortress::ReadSwitch(g_dir);
+        // overrun.txt: everything enemy-held, the friendlies out (Overrun.h, docs/STORY-STAMP.md)
+        overrun::ReadSwitch(g_dir);
+        // gear.txt: Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md), its save
+        gear::ReadSwitch(g_dir);
         // systemic_dump.txt, jin_buffs.txt: Big Crunch 0.2's probe and Jin's buffs (dev)
         systemicdump::ReadSwitch(g_dir);
         jinbuffs::ReadSwitch(g_dir);
+        // story.txt: the story stamp's read-only task probe (dev, docs/STORY-STAMP.md)
+        storyprobe::ReadSwitch(g_dir);
+        // story.txt stamp: the gate, the save folder's backup, the stamp's log lines
+        storystamp::ReadSwitch(g_dir);
+        // tutorials.txt: the game's tutorial pop-ups off by default (Tutorials.h)
+        tutorials::ReadSwitch(g_dir);
+        // place.txt: "x y z [yaw]" moves Jin once each time it changes (dev, docs/PLACE-JIN.md)
+        placejin::ReadSwitch(g_dir);
         // combat_fx_probe.txt: the picture around a fight's start (dev, read only, CombatFxProbe.h)
         combatfxprobe::ReadSwitch(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {
             static std::string lastText = "?";
-            std::ifstream file(g_dir + L"cutscene_arms.txt");
+            switches::Stream file(g_dir, L"cutscene_arms.txt");
             const std::string text = file ? std::string(std::istreambuf_iterator<char>(file),
                                                         std::istreambuf_iterator<char>())
                                           : std::string();
@@ -24216,14 +25140,12 @@ void ControlThread() {
             }
         }
         // show_head.txt turns off the head-joint edit.
-        const bool hide = GetFileAttributesW((g_dir + L"show_head.txt").c_str()) ==
-                          INVALID_FILE_ATTRIBUTES;
+        const bool hide = !switches::SwitchOn(g_dir, L"show_head.txt");
         if (g_hideHead.exchange(hide) != hide) {
             Log("camlock: head-joint edit %s", hide ? "ON" : "OFF");
         }
         // no_view_fill.txt returns to square pixels.
-        const bool fill = GetFileAttributesW((g_dir + L"no_view_fill.txt").c_str()) ==
-                          INVALID_FILE_ATTRIBUTES;
+        const bool fill = !switches::SwitchOn(g_dir, L"no_view_fill.txt");
         if (g_fillView.exchange(fill) != fill) {
             Log("camlock: view fill %s", fill ? "ON" : "OFF");
         }
@@ -24231,7 +25153,7 @@ void ControlThread() {
         // beyond the normal one-update-per-Present pairing.
         const std::wstring latencyPath = g_dir + L"pose_latency.txt";
         int latency = 0;
-        if (GetFileAttributesW(latencyPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (switches::SwitchOnAt(latencyPath)) {
             const float value = ReadFloatFile(latencyPath);
             latency = value >= 0.0f && value <= 8.0f ? static_cast<int>(value) : 0;
         }
@@ -24298,6 +25220,28 @@ void Start(const std::wstring& moduleDir) {
         return;
     }
     g_dir = moduleDir;
+    // The mod's own defaults (core/ShippedDefaults.h): the switches it ships on, written once
+    // a folder; and the launcher's developer mode's choices for this run (core/RunOverride.h).
+    {
+        std::vector<std::string> failed;
+        const std::vector<std::string> written = shipped::Apply(g_dir, &failed);
+        std::string names;
+        for (const std::string& n : written) names += (names.empty() ? "" : ", ") + n;
+        if (!written.empty()) Log("settings: the mod's defaults written (new to this folder): %s", names.c_str());
+        for (const std::string& n : failed) Log("settings: the mod's default %s could not be written", n.c_str());
+        // Read and taken away by the first switch read (core/SwitchFiles.h), here or earlier.
+        const std::vector<runoverride::Line>& run = switches::Load(g_dir);
+        if (switches::Run().fromFile) {
+            std::string said;
+            for (const runoverride::Line& l : run) {
+                said += (said.empty() ? "" : ", ") + l.file + " " + runoverride::Name(l.say);
+            }
+            Log("settings: launcher_run.txt: %zu overrides from the launcher for this run (taken away)%s%s",
+                run.size(), said.empty() ? "" : ": ", said.c_str());
+        } else {
+            Log("settings: no launcher_run.txt: the mod's own switch files, no overrides for this run");
+        }
+    }
     HMODULE module = GetModuleHandleW(nullptr);
     if (!module) {
         return;
@@ -24334,8 +25278,7 @@ void Start(const std::wstring& moduleDir) {
 
     // Optional: the camera does not depend on it.
     // Same instruction as the legacy builder-return hook, so never install both.
-    if (GetFileAttributesW((g_dir + L"legacy_camera_hooks.txt").c_str()) ==
-        INVALID_FILE_ATTRIBUTES) {
+    if (!switches::SwitchOn(g_dir, L"legacy_camera_hooks.txt")) {
         g_modelPoseHook = safetyhook::create_mid(base + kModelPoseDone, &OnModelPoseDone);
         if (!g_modelPoseHook) {
             Log("camera: model-space pose hook FAILED; jin's arms and head are unedited");
@@ -24485,6 +25428,9 @@ void Start(const std::wstring& moduleDir) {
     damagepower::Install(reinterpret_cast<uintptr_t>(base));
     // damage.txt: the game's difficulty for hits to kill (HitsToKillGame.h).
     hitskill::Install(reinterpret_cast<uintptr_t>(base));
+    gear::Install(reinterpret_cast<uintptr_t>(base));
+    // equipment.txt: NxSave's slot write and read, for the records (EquipmentGame.h).
+    equipment::Install(reinterpret_cast<uintptr_t>(base), g_dir);
     // dismember.txt: the game's dismemberment and the piece's hook (DismemberGame.h).
     dismember::Install(reinterpret_cast<uintptr_t>(base));
     // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook (DeathProbeGame.h).
@@ -24510,25 +25456,24 @@ void Start(const std::wstring& moduleDir) {
     arrows::Install(reinterpret_cast<uintptr_t>(base));
     // Before the hit log: its probes patch the start of +0xB164A0, which this checks.
     fakeattack::Install(reinterpret_cast<uintptr_t>(base),
-                        GetFileAttributesW((g_dir + L"fake_attack.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
-                            GetFileAttributesW((g_dir + L"plan_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES ||
-                            GetFileAttributesW((g_dir + L"fake_guard.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+                        switches::SwitchOn(g_dir, L"fake_attack.txt") ||
+                            switches::SwitchOn(g_dir, L"plan_probe.txt") ||
+                            switches::SwitchOn(g_dir, L"fake_guard.txt"));
     hitlog::Install(reinterpret_cast<uintptr_t>(base));
     // Logging only: the standoff probe (docs/STANDOFF-PLAN.md step 1).
     standoff::Install(reinterpret_cast<uintptr_t>(base),
-                      GetFileAttributesW((g_dir + L"standoff_probe.txt").c_str()) !=
-                          INVALID_FILE_ATTRIBUTES);
+                      switches::SwitchOn(g_dir, L"standoff_probe.txt"));
     attackers::Install(reinterpret_cast<uintptr_t>(base));
     enemies::Install(reinterpret_cast<uintptr_t>(base));
     ghostclones::Install(reinterpret_cast<uintptr_t>(base));
+    jutsu::Install(reinterpret_cast<uintptr_t>(base));  // the hand-sign spells (JutsuGame.h)
     // The enemies' noticing while Jin is crouched (sneak.txt notice, docs/SNEAK.md).
     sneak::InstallNotice(reinterpret_cast<uintptr_t>(base));
 
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
     // camera. They are research tools now, installed only on request.
-    if (GetFileAttributesW((g_dir + L"legacy_camera_hooks.txt").c_str()) !=
-        INVALID_FILE_ATTRIBUTES) {
+    if (switches::SwitchOn(g_dir, L"legacy_camera_hooks.txt")) {
         g_entryHook = safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry);
         g_returnHook = safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn);
         g_renderHook = safetyhook::create_mid(base + 0xAB412E, &OnRenderCamera);
@@ -24737,9 +25682,17 @@ bool TakeGadgetFallback(GadgetRelease* out) {
 
 void FoliageMark() { g_foliageMarkWanted.store(true, std::memory_order_relaxed); }
 
+uint32_t HeroJoints(uint64_t* tick) {
+    const uint32_t joints = g_heroJoints.load(std::memory_order_relaxed);
+    if (tick) *tick = g_heroJointsTick.load(std::memory_order_relaxed);
+    return joints;
+}
+
 int RenderedEye() {
     return g_cameraEye.load(std::memory_order_relaxed);
 }
+
+uint64_t MainPoses() { return g_mainPoses.load(std::memory_order_relaxed); }
 
 bool SecondEyeWaiting() {
     std::lock_guard lock(g_secondEyeMutex);

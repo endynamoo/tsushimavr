@@ -16,8 +16,15 @@
 // only for Shaman (74) touches more. A swap changes the game's rules for that enemy (tribe,
 // elite, the Oni counters), not his body, his mask, his moves or his health.
 //
+// 2026-12-09, the owner: "I still want Mongols, and I want an ADDITIONAL enemy spawn that spawns
+// Oni." The Oni are now their own faction, spawned as their own groups (oni.txt, OniGroups.h,
+// through the spawn system, SpawnSystem.h); the game's Mongols are no longer swapped by default
+// (`chance` 0), and the looks go to the mod's Oni members (and to swapped ones, if `chance` is
+// set again for a test).
+//
 // The lines (# starts a comment):
-//   chance <0..1>       the share of the game's enemies swapped (0.5); decided once per person
+//   chance <0..1>       the share of the game's enemies swapped (0: none, the default since
+//                       2026-12-09; 1 swapped every one before); decided once per person
 //   only <archetype>    only this one swapped: a name (Brute, OniBrute) or a number, the game's
 //                       archetype before or after the swap
 //   hits <x>            how many times the hits of a plain enemy a swapped one takes (2.5;
@@ -34,19 +41,25 @@
 //
 // Phase 2 (LegendsLooks.h, captures/LEGENDS-ENEMIES-PHASE2-2026-12-08.md):
 //   looks [<archetype>] <name|hex>
-//                       a flavor (a look) to add when an enemy who will be swapped is spawned,
+//                       a flavor (a look) to add when one of the mod's Oni members (oni.txt's
+//                       groups, `spawn`) or an enemy who will be swapped is spawned,
 //                       if his prefab carries it (at most 4, the first carried that is for his
 //                       archetype or his swap's is used; no archetype: anyone). A name is
 //                       hashed as the game hashes names. None carried: nothing changes
 //   looks_replace       the look instead of the game's flavors, not after them
-//   looks_all           the look for any person whose prefab carries it (not only those with
-//                       an Oni swap; still `chance`)
+//   looks_all           the look for any person whose prefab carries it (not only the Oni;
+//                       still `chance`: a test word, it turns Mongols' looks too)
 //   spawn <name|hex>    a kind (a prefab) to add to a hostile roster in a fight near Jin, if the
 //                       spawn manager may spawn it (at most 4). Refused: nothing is made
 //   spawns <n>          how many `spawn` makes in one fight, all kinds together (2; 0 to 6)
 //   looks_probe         read only (docs/LEGENDS-LOOKS.md): once a prefab, which of the Oni
 //                       looks (LegendsLooks.h kOniLookNames) its table carries as flavors and
 //                       its model as groups; once a person near Jin, his applied flavors
+//   costumes on|off     enemies in different armour (EnemyCostumes.h, docs/ARMOUR.md 3): each
+//                       plain Mongol spawned near Jin wears one of the story's tribe costumes
+//                       of his body type (melee, ranged, heavy; tribes 01..05), picked at random
+//                       among the ones his own prefab carries, and a third of them a helmet.
+//                       On by default (with the file there); every spawn's pick is logged
 
 #include <cctype>
 #include <cmath>
@@ -55,6 +68,7 @@
 #include <cstring>
 
 #include "game/AnimalKind.h"
+#include "game/EnemyCostumes.h"
 #include "game/LegendsLooks.h"
 
 namespace tsv::legends {
@@ -182,7 +196,7 @@ inline int32_t ArchetypeOf(const char* word) {
 
 // --- The chance, once per person --------------------------------------------------------------
 
-inline constexpr float kDefaultChance = 0.5f;
+inline constexpr float kDefaultChance = 0.0f;  // 0.5 until 2026-12-09: the Mongols stay Mongols
 inline constexpr float kDefaultHits = 2.5f, kMostHits = 8.0f;
 inline constexpr int kMostKinds = 8;
 
@@ -221,13 +235,14 @@ struct Settings {
     uint64_t spawn[kMostSpawnKinds] = {};  // `spawn` words
     int spawnCount = 0;
     int spawns = kDefaultSpawns;
+    bool costumes = true;  // `costumes on|off` (EnemyCostumes.h)
 };
 
 inline bool SameSettings(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.chance != b.chance || a.only != b.only || a.probe != b.probe ||
         a.hits != b.hits || a.kindCount != b.kindCount || a.lookCount != b.lookCount ||
         a.lookReplace != b.lookReplace || a.looksAll != b.looksAll ||
-        a.looksProbe != b.looksProbe ||
+        a.looksProbe != b.looksProbe || a.costumes != b.costumes ||
         a.spawnCount != b.spawnCount || a.spawns != b.spawns) {
         return false;
     }
@@ -279,7 +294,29 @@ inline bool Number(const char* word, float* out) {
 }  // namespace detail
 
 // `exists`: whether the file is there. `bad` (optional) counts the lines not understood.
-inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
+inline Settings Parse(const char* text, bool exists, int* bad = nullptr);
+
+// The text the mod ships (core/ShippedDefaults.h has the same; spawn_system_selftest checks it):
+// the Oni looks for the mod's Oni members, no swaps.
+inline constexpr const char* kShippedText =
+    "looks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
+    "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\n";
+// The text it shipped on 2026-12-09 (every Mongol swapped and masked, two Oni added to a fight):
+// a folder that still has it (the mod never writes a switch twice) is read as kShippedText.
+inline constexpr const char* kShippedText20261209 =
+    "chance 1\nlooks_all\nlooks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
+    "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\nspawn brute_oni\nspawn oni_berserker\n";
+
+// Parse, with the 2026-12-09 shipped text (however it is spaced) read as today's; `old` (optional)
+// says it was.
+inline Settings ParseShipped(const char* text, bool exists, int* bad = nullptr, bool* old = nullptr) {
+    const Settings s = Parse(text, exists, bad);
+    const bool was = exists && SameSettings(s, Parse(kShippedText20261209, true));
+    if (old) *old = was;
+    return was ? Parse(kShippedText, true, bad) : s;
+}
+
+inline Settings Parse(const char* text, bool exists, int* bad) {
     Settings s;
     int wrong = 0;
     s.on = exists;
@@ -332,6 +369,9 @@ inline Settings Parse(const char* text, bool exists, int* bad = nullptr) {
         } else if (std::strcmp(key, "looks") == 0 && KindOrName(value) &&
                    s.lookCount < kMostSpawnKinds) {
             s.looks[s.lookCount++] = KindOrName(value);
+        } else if (std::strcmp(key, "costumes") == 0 &&
+                   (std::strcmp(value, "on") == 0 || std::strcmp(value, "off") == 0)) {
+            s.costumes = std::strcmp(value, "on") == 0;
         } else if (std::strcmp(key, "looks_replace") == 0 && !*value) {
             s.lookReplace = true;
         } else if (std::strcmp(key, "looks_all") == 0 && !*value) {

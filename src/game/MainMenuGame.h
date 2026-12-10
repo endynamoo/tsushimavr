@@ -26,4 +26,22 @@ int FindNewestSave(std::string* name, std::string* folder, const char** why, int
 // The game object the title world check found (0: not found, or not looked for yet).
 uintptr_t GameObject();
 
+// The VR main menu's picks (game/VrMainMenuGame.cpp), on the game's thread: the game's own load
+// of `slot` (as the seamless boot queues it), or its NewGame. True when the request is in the
+// game's queue; else `how` says why, and `lasting` whether trying again cannot help.
+// MenuPickReady: the title world (or a world after a load) is up, so the game's flow takes
+// requests; before that the pick waits.
+bool MenuPickReady();
+bool MenuQueueLoad(int slot, std::string* how, bool* lasting);
+bool MenuQueueNewGame(std::string* how, bool* lasting);
+
+// A game menu screen is up (its pause menu and its tabs: Map, Gear, Techniques, Options...): one
+// of the game's menu screens shown and active, or its menu active (gamemenu::MenuScreens,
+// GameMenu.h GameMenuDecision); only when the screens cannot be read, the game's options pause
+// count (game +0x80F40) above 0. Never the menu camera (bout 254: the New game's opening
+// cutscene poses from the title menu's camera site and ran on the floating screen) and never
+// the time scale. `count` (may be null): the pause count (-1 when it cannot be read);
+// `screen` (may be null): the first menu screen up (-1 none or not read). Any thread.
+bool GameMenuUp(int* count = nullptr, int* screen = nullptr);
+
 }  // namespace tsv::mainmenu

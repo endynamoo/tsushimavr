@@ -109,6 +109,7 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
 | Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
+| Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens; let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest for 0.3 s; any trigger, grip or button cancels) | View | Left, Grip | `map_scroll.txt` | Option | New |
 | Sticky bomb | Grip right chest, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Smoke bomb | Grip right shoulder, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |
@@ -120,13 +121,19 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
-| Motion guide | Prayer clap at your chest: both grips and both triggers, hands together, no sword in hand, held 0.3 s (`docs/VR-MENU.md`) | None | Both, GripTrigger | `no_vr_menu.txt` | On | New |
+| Motion guide | Opens once, B closes (since the hand signs, 2026-12-07, the full prayer clap is the seal stance; a quick clap let go within 1 s, `hand_signs.txt` `menutap 1`, opens it; `docs/VR-MENU.md`) | None | Right, B | `no_vr_menu.txt` | On | Changing |
 | Skip cutscene | Hold A button for 2 s ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)) | None | Right, A | - | On | New |
-| Pause, map | Left menu button | Start | Left, Menu | - | On | Tested |
+| VR menu, pause | Left menu button: the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit game; [VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6) | Start | Left, Menu | `menu_button.txt` (`game`: the game's START as before) | On | New |
 | Choose | A button | A | Right, A | - | On | Tested |
 | Back | B button | B | Right, B | - | On | Tested |
 | X, Y | X and Y buttons | X, Y | Left, XY | - | On | Tested |
 | Tabs | Grips | LB, RB | Both, Grip | - | On | Tested |
+
+**0.2 (2026-12-09):** the held-A cutscene skip ships **off** (`cutscene_skip.txt` with `off`,
+written by the mod; `on` brings it back; [CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)), though the
+launcher's table still lists it as On. `map_scroll.txt` is not shipped (the scroll is the mod's
+own shape until it is seen in the headset), so the map scroll above stays an option; the VR
+menu's Map row opens the map meanwhile.
 | Triggers | Triggers | LT, RT | Both, Trigger | - | On | Tested |
 | Cursor | Left stick | Left stick | Left, Stick | - | On | Tested |
 
@@ -142,11 +149,11 @@ Not done: the clips themselves (none recorded yet; CONTROL-CLIPS.md lists them),
 
 - **Guard** (7c7a592, COMBAT-DESIGN.md 2.8): the left grip is never the game's LB while the mod knows the sword. The guard is only the blade held across the attack (Block, Parry, Perfect parry, Deflect arrows press LB for it). The row "Guard: empty left grip, sword out" is gone.
 - **Reins** (bouts 134 to 139, Reins.h, ReinSteer.h, ReinMount.h): either hand alone holds the reins and steers; whichever hand holds them steers. The steer is the held hands' move to a side, measured in the room about the way the head faced at the take (a stick's feel, 2 to 13 cm). Mount: a grip at the lit bar of his horse's reins (MountGlow, 35 cm, retried while held). Letting go no longer dismounts (`letgo` is off since bout 134): the reins drop, the horse stops, and Y gets off as in the game. Pulling back slows and stops, and kept pulled back (0.5 s, or 8 cm further) backs up. The gallop is a flick of the reins (both hands, 12 cm in 0.15 s) or both pushed forward; a second spur never stops it. The launcher's label for `no_rein_mount.txt` now says "Grab the reins to get on the horse; Y gets off".
-- **Intro fight** (7628ee8, `intro_horde.txt`, INTRO-HORDE.md): merged, on by default, launcher default "16 24 2 60 3 4 6 60 3 1" (`<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>`). It adds Mongols to the story's rosters while samurai allies fight near Jin (at least 16 near him, at most 24, 60 added per fight, only with frame rate to spare), adds no allies, and the Mongols' hits on the allies do 3 times the damage until one is left. No control: nothing on the page. Not tested in the game yet.
+- **Intro fight** (7628ee8, `intro_horde.txt`, INTRO-HORDE.md): merged, on by default, shipped text "10 14 1 72 3 2 8 20 100 1" (`<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>`; it was "16 24 2 60 3 4 6 60 3 1" when this was written). It adds Mongols to the story's rosters while samurai allies fight near Jin (at least 10 near him, at most 14, 20 added per fight, only at 72 fps or more), adds no allies, and the Mongols' hits on the allies do 100 times the damage (a touch kills) until one is left. No control: nothing on the page.
 
 ## Unclear, for the owner
 
-1. **View/Back is never sent** (`pad.back` is never set in HeadTracking.cpp). The game's map/touchpad button has no control; START opens the menus. Decided: the map gesture below (not built).
+1. **View/Back** (the game's map, the pad's touch pad) is sent only by the VR menu's Map row (2026-12-09, `input::PressBack`). The map gesture below is still not built.
 2. **Left trigger is kept from the game in play** (bow_grips.txt 7th number 0): LT only reaches the game in menus. Bow only from the back.
 3. **Right trigger passes through**: what it does in the game is not in the code; the guide just says RT. R3 no longer reaches the game (2026-12-06): the right stick click's tap is the crouch. In the pad presets R3 was the bow's concentration (btnk 0x0D), a second stealth binding (btnks 7 and 8) and the menus' R3; the mod logs the live list once at start ("crouch: ... is:").
 4. **An empty right grip is still RB** (throws the game's chosen tool, "Chosen tool" on the page). The guard decision removed the left grip's LB only. Should the right grip's RB go too ("empty grips must not press LB/RB")?

@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "game/EffectCatalogue.h"
+#include "game/PsysIndex.h"
 
 // Finding the game's particle systems (psys, resource kind 0x3C8) by the hash of their names, for
 // Chi-Homura and grass touch (docs/CHI-HOMURA.md "Where the fire is"). Read only: nothing here
@@ -37,10 +38,12 @@ struct Found {
     uintptr_t owner = 0;  // the object whose table (or, for Live, the instance)
     uintptr_t table = 0;
     int searched = 0;     // how many tables were read
+    psysindex::Entry global;  // Source::Global: how the scan found it
+    bool scanning = false;    // not found while the global scan still runs (or was just asked)
 };
 
 // The psys `hash`: the tables in order, then a live psys under Jin or the katana whose own name
-// hash (+0x18) it is. `skip(object)` leaves out a live instance (a caller's own). 0 if none.
+// hash (+0x18) it is, then the global scan's index (PsysIndexGame.h; a miss asks the scan). `skip(object)` leaves out a live instance (a caller's own). 0 if none.
 uintptr_t Find(uintptr_t jin, uintptr_t katana, bool bladeFirst, uint64_t hash, Found* found,
                bool (*skip)(uintptr_t object) = nullptr);
 

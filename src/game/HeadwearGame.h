@@ -5,14 +5,16 @@
 
 #include "game/Headwear.h"
 
-// Jin's hair, mask and helmet in the view only (Headwear.h, docs/HEADWEAR.md): the game's side.
-// Install finds the two places where the game skips a skinned draw whose mesh is empty and the
-// palette binder they both call (each byte-checked, or found by its signature and checked
-// again), and the main view's and Jin's globals, and logs each as found or NOT found. Nothing is
-// hooked until a part is hidden or the probe is on; with any piece missing, nothing is hidden
-// (the probe still runs on what was found). The skips are mid hooks that only set ZF on the
-// game's own je for an empty mesh: his draw in the main view, in first person, of a part the
-// player hides; every other draw (his shadow above all) is the game's.
+// Jin's head, hair, mask and helmet in the view only (Headwear.h, docs/HEADWEAR.md,
+// docs/HEAD-SHADOW-PLAN.md 6): the game's side. Install finds the places where the game's draw
+// lists skip a draw whose mesh is empty (A and B, and D and E when found), the palette binder A
+// and B call, and the main camera's and Jin's globals (each byte-checked, or found by its
+// signature and checked again), and logs each as found or NOT found. Nothing is hooked until a
+// part is hidden (head_view.txt hides his whole head by default) or the probe is on; with A or B
+// missing, nothing is hidden and the old collapse stays. The skips are mid hooks that only set
+// ZF on the game's own je for an empty mesh: his draw whose draw list's camera is the main
+// camera, in first person, of a part hidden; every other draw (his shadow above all) is the
+// game's.
 namespace tsv::headwear {
 
 // base: the game's image.
@@ -23,5 +25,21 @@ void Poll(const std::wstring& dir);
 // From Jin's pose hook whenever the player sees through his eyes (play or a cutscene from his
 // eyes). Parts are hidden only within 150 ms of it.
 void NoteFirstPerson();
+
+// head_view.txt (Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6): his whole head out of the
+// main view only, on by default. From Jin's pose hook: whether the old head-joint collapse
+// (CameraProbe CollapseHead) should run this pose. False with show_head.txt, and while the view
+// hide is working; true (the fail-safe, logged "HEAD VIEW FALLBACK") when the game's draw sites
+// were not found or hooked, or when the player has seen through his eyes for a second with no
+// main-view draw of his head found.
+bool CollapseHead(bool showHead);
+// The view hide is working now (his head's main-view draws found in the last second).
+bool HeadViewWorking();
+// head_view.txt `follow` (HeadFollow.h): his head turns with the headset (on with head view on,
+// unless `follow off`); `neckLimitDeg` gets `neck_limit` (default 60).
+bool HeadFollow(float* neckLimitDeg);
+// From Jin's pose hook through his eyes: the distance from the main camera to his skull, cm
+// (head_view.txt's radius).
+void NoteEyeToHead(float cm);
 
 }  // namespace tsv::headwear

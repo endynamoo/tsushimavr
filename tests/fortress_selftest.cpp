@@ -279,6 +279,12 @@ void TestKindFilter() {
     Check("msnk: never towns, castles or activities", CampMissionKind(kTown) < 0 && CampMissionKind(kCastle) < 0 &&
                                                          CampMissionKind(11) < 0 && CampMissionKind(10) < 0);
 
+    {
+        // Bout 256: an Iki camp is never put back (its rules start the Iki expansion).
+        Candidate iki = Camp();
+        iki.key = iki.occ.id = 0xEFF2A071D554E8D8ull;  // m_rb_iki_NW_settlement
+        Check("reoccupy: an Iki camp never", PlanReoccupy(iki, s).why == ReWhy::Iki && !PlanReoccupy(iki, s).occ);
+    }
     RePlan p = PlanReoccupy(Camp(), s);
     Check("plan: a liberated warcamp", p.why == ReWhy::Reoccupy && p.occ && p.notOcc);
     Candidate c = Camp(kRoadblock, kMsnkRoadblock);

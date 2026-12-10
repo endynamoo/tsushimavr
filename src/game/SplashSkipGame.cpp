@@ -1,4 +1,5 @@
 #include "game/SplashSkipGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -134,7 +135,7 @@ void OnUpdate(SafetyHookContext& ctx) {
 }  // namespace
 
 void Start(const std::wstring& dir, bool safeMode) {
-    std::ifstream file(dir + L"skip_splash.txt");
+    switches::Stream file(dir, L"skip_splash.txt");
     const bool there = static_cast<bool>(file);
     const std::string text = there ? std::string(std::istreambuf_iterator<char>(file),
                                                  std::istreambuf_iterator<char>())

@@ -1,7 +1,10 @@
 # Story battles: more enemies, the allies fall (intro_horde.txt)
 
-**Status: built, selftests pass (intro_horde_selftest 92 checks), NOT tested in game.**
-Nothing below has been seen in the headset. Every "does" is what the code is written to do.
+**Status: built, selftests pass (intro_horde_selftest 92 checks).** Shipped on
+(`ShippedDefaults.h`: `10 14 1 72 3 2 8 20 100 1`). In 0.2 the intro's beach ride is played in
+VR before the spirit start ([STORY-STAMP.md](STORY-STAMP.md)), so the horde runs there; the
+points in "UNTESTED IN GAME" below have not been checked one by one in the headset. Every
+"does" is what the code is written to do.
 
 ## The owner's call (2026-12-04)
 
@@ -26,15 +29,15 @@ the other way round:
 
 | # | Name | Default | Range | What |
 |---|---|---|---|---|
-| 1 | enemies | 20 (was 16) | 0..40 | Mongols near Jin in a big battle, however many allies are left |
-| 2 | cap | 24 | 1..40 | the most enemies alive near Jin at once (the game's and ours) |
-| 3 | ratio | 2 | 0..4 | at least this many for each of Jin and his allies, if more than `enemies` |
-| 4 | min fps | 60 | 0..144 | no new enemies while the game's smoothed frame rate is lower |
+| 1 | enemies | 10 (was 20, 16) | 0..40 | Mongols near Jin in a big battle, however many allies are left |
+| 2 | cap | 14 (was 24) | 1..40 | the most enemies alive near Jin at once (the game's and ours) |
+| 3 | ratio | 1 (was 2) | 0..4 | at least this many for each of Jin and his allies, if more than `enemies` |
+| 4 | min fps | 72 (was 60) | 0..144 | no new enemies while the game's smoothed frame rate is lower |
 | 5 | min allies | 3 | 1..50 | allies near Jin that make a fight a big battle |
-| 6 | wave | 4 | 1..8 | the most added at once |
-| 7 | gap | 6 s | 2..120 | from one wave to the next |
-| 8 | most | 60 | 0..200 | the most added in one fight |
-| 9 | ally harm | 5 (was 3) | 1..10 | the Mongols' hits on samurai allies do this many times the damage, and the allies bleed (below) by (harm - 1) x 1% of their most health a second (1: both off) |
+| 6 | wave | 2 (was 4) | 1..8 | the most added at once |
+| 7 | gap | 8 s (was 6) | 2..120 | from one wave to the next |
+| 8 | most | 20 (was 60) | 0..200 | the most added in one fight |
+| 9 | ally harm | 100 (was 5, 3; 100 and up: a touch kills, bout 167) | 1..1000 | the Mongols' hits on samurai allies do this many times the damage, and the allies bleed (below) by (harm - 1) x 1% of their most health a second (1: both off) |
 | 10 | keep | 1 | 0..20 | the last this many allies near Jin take only the game's damage |
 
 Why these numbers: bout 133's beach census saw at most 12 Mongols at once (the first wave),

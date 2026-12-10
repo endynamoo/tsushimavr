@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -15,7 +16,11 @@
 
 #include "core/LaunchProgress.h"
 #include "core/ModSwitches.h"
+#include "core/RunOverride.h"
+#include "core/ShippedDefaults.h"
+#include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
+#include "launcher/ResolutionPicker.h"
 
 using namespace tsv::launcher;
 
@@ -259,8 +264,19 @@ void TestFiles() {
     Check("calibrated: a new file gets the tested number", SaveText(boom, boomOn, false, "") == "300\n");
     Check("calibrated: an empty one too", SaveText(boom, boomOn, true, " \r\n") == "300\n");
     Check("calibrated: measured numbers are kept", SaveText(boom, boomOn, true, "287\n") == "287\n");
-    Check("calibrated: others are written as before",
-          SaveText(attackers, Default(attackers), true, "1 1\n") == attackers.content);
+    Check("an On file already there keeps the player's own text",
+          SaveText(attackers, Default(attackers), true, "1 1\n") == "1 1\n");
+    Check("an empty On file stays empty", SaveText(attackers, Default(attackers), true, "") == "");
+    Check("a missing On file gets the tested text",
+          SaveText(attackers, Default(attackers), false, "") == attackers.content);
+    {
+        const Setting* more = Find(L"more_enemies.txt");
+        Check("more_enemies.txt: the launcher writes no numbers (the mod owns them)",
+              more && more->kind == Kind::On && !more->content);
+        Check("more_enemies.txt: the owner's own text survives a save",
+              more && SaveText(*more, Default(*more), true, "48 24 12 size 3 garrison 3\n") ==
+                          "48 24 12 size 3 garrison 3\n");
+    }
     Check("calibrated: numbers as before", SaveText(pull, Default(pull), true, "500\n") == FileText(pull, Default(pull)));
     const Setting& reach = *Find(L"reach.txt");
     Check("calibrated: no reach file by default", !FileWanted(reach, Default(reach)));
@@ -754,6 +770,24 @@ void TestSkip() {
     x.gameRunning = true;
     Check("skip: already running", DecideSkip(x) == SkipWhy::Running);
     x = in;
+    x.stereoFailed = true;
+    Check("skip: native stereo failed at the last start", DecideSkip(x) == SkipWhy::StereoFailed &&
+                                                            !SkipText(SkipWhy::StereoFailed).empty());
+    {
+        tsv::syncstereo::Failure f;
+        Check("stereo failure: none: no box", !ShowStereoFailure(f) && StereoFailureLine(f) == L"No failure on record");
+        f.there = true;
+        f.when = "2026-12-09 14:31:35";
+        f.reason = "the pairs stopped for 30 s in play";
+        Check("stereo failure: shown once", ShowStereoFailure(f));
+        Check("stereo failure: the box says why and asks", StereoFailureBox(f).find(L"the pairs stopped") != std::wstring::npos &&
+                                                             StereoFailureBox(f).find(L"Turn Native stereo off") != std::wstring::npos &&
+                                                             StereoFailureBox(f).find(L"was closed") != std::wstring::npos);
+        f.seen = true;
+        Check("stereo failure: seen: no box, still on the System page",
+              !ShowStereoFailure(f) && StereoFailureLine(f).find(L"(the game closed)") != std::wstring::npos);
+    }
+    x = in;
     x.lastFound = false;
     Check("skip: no start yet", DecideSkip(x) == SkipWhy::NoGoodStart);
     x = in;
@@ -930,7 +964,12 @@ void TestSource(const char* root) {
     std::set<std::string> known = {Narrow(tsv::modswitch::kFlatFile), Narrow(tsv::modswitch::kRuntimeFile),
                                    "safe_mode.txt", "tsushimavr_progress.txt",
                                    "tsushimavr_state.txt",   // the mod's own state (game/VrMenu.h guide_seen)
-                                   "fortress_changes.txt"};  // fortress.txt reoccupy's record (Fortress.h)
+                                   "fortress_changes.txt",  // fortress.txt reoccupy's record (Fortress.h)
+                                   "overrun_state.txt",     // overrun.txt's saves overrun and villager kinds (Overrun.h)
+                                   "tsushimavr_shipped.txt",  // the mod's shipped switches offered (ShippedDefaults.h)
+                                   "launcher_run.txt",        // the launcher's choices for one run (RunOverride.h)
+                                   "save.txt",  // Your save, on Home (LauncherCore.h kSaveFile, game/ModSave.h)
+                                   "tsushimavr_headset.txt"};  // the headset's eyes (HeadsetResolutionGame.cpp)
     for (const Setting& s : Settings()) known.insert(Narrow(s.file));
     for (const wchar_t* f : DevSwitches()) known.insert(Narrow(f));
     // As safe_mode.txt: the mod writes these itself after a crash in the driver's shader
@@ -997,7 +1036,7 @@ void TestNoProbesShipped() {
     // The switch files of 2026-12-04 are development knobs: the mod is on without them
     // (ViewNear.h, SteadyRender.h, Sneak.h), so a player's install never has one. Each is a
     // development switch, never a setting or a diagnostic, so the launcher never writes it.
-    for (const wchar_t* knob : {L"view_near.txt", L"cutscene_dof.txt", L"sneak.txt"}) {
+    for (const wchar_t* knob : {L"view_near.txt", L"cutscene_dof.txt", L"sneak.txt", L"head_view.txt"}) {
         bool dev = false;
         for (const wchar_t* d : DevSwitches()) dev = dev || std::wcscmp(d, knob) == 0;
         Check("ship: today's knobs are development switches", dev);
@@ -1034,7 +1073,7 @@ void TestNewDefaults() {
     // An older launcher (no list): every tested switch is offered, never a Debug one.
     const std::vector<size_t> old = NewDefaults(all, "");
     size_t tested = 0;
-    for (const Setting& s : all) tested += s.tested && s.tab != Tab::Debug ? 1 : 0;
+    for (const Setting& s : all) tested += s.tested && s.tab != Tab::Debug && !s.runOnly ? 1 : 0;  // run-only: the mod ships its file
     size_t offeredTested = 0;
     for (size_t i : old) {
         Check("known: offered ones want a file", FileWanted(all[i], Default(all[i])));
@@ -1044,7 +1083,7 @@ void TestNewDefaults() {
     Check("known: every tested switch offered to an old folder", offeredTested == tested);
     // A list missing one tested switch offers exactly that one.
     for (size_t i = 0; i < all.size(); ++i) {
-        if (!all[i].tested || all[i].tab == Tab::Debug) continue;
+        if (!all[i].tested || all[i].tab == Tab::Debug || all[i].runOnly) continue;  // run-only: never offered
         std::string without;
         for (size_t k = 0; k < all.size(); ++k) {
             if (k == i) continue;
@@ -1112,7 +1151,444 @@ void TestTitleScene() {
     }
 }
 
+// The mod's own defaults (core/ShippedDefaults.h) and the launcher's one-run choices
+// (core/RunOverride.h), 2026-12-09: the launcher never overwrites the mod.
+void TestShipped() {
+    namespace sh = tsv::shipped;
+    namespace ro = tsv::runoverride;
+    std::set<std::string> names;
+    for (const sh::Default& d : sh::All()) {
+        const std::string name = sh::Narrow(d.file);
+        Check("shipped: each once", names.insert(name).second);
+        Check("shipped: never an off switch", name.rfind("no_", 0) != 0);
+        // save.txt: Home's Your save, not a Mod settings row (LauncherCore.h kSaveFile).
+        bool listed = InList(DevSwitches(), d.file) || FindDebug(d.file) != nullptr ||
+                      std::wcscmp(d.file, kSaveFile) == 0;
+        for (const Setting& s : Settings()) {
+            if (std::wcscmp(s.file, d.file) == 0) {
+                listed = true;
+                Check("shipped: a setting shipped is an On or Choice switch",
+                      s.kind == Kind::On || s.kind == Kind::Choice);
+            }
+        }
+        if (!listed) std::printf("  shipped but in no list: %s\n", name.c_str());
+        Check("shipped: a setting, a diagnostic or a development switch", listed);
+        for (const char* probe : {"sound_probe", "death_probe", "hud_trace", "eye_tag", "systemic_dump",
+                                  "recording", "pad_cmd", "reach.txt", "turn_mode", "launcher_dev"}) {
+            Check("shipped: no diagnostic, command or player's own", name.find(probe) == std::string::npos);
+        }
+    }
+    Check("shipped: the owner's switches", names.size() > 50 && names.count("fortress.txt") &&
+                                                names.count("more_enemies.txt") && names.count("ghost_host.txt"));
+    for (const sh::Default& d : sh::All()) {
+        if (sh::Narrow(d.file) == "more_enemies.txt") {
+            Check("shipped: more_enemies.txt is the tested triple (the war scale rolled back)",
+                  std::string(d.text) == "48 24 12 size 3 garrison 3\n");
+        }
+        if (sh::Narrow(d.file) == "fortress.txt") {
+            Check("shipped: the fortress is retaken (being built: on)",
+                  std::string(d.text).find("reoccupy") != std::string::npos);
+        }
+    }
+    const auto none = [](size_t) { return false; };
+    Check("shipped: a new folder gets them all", sh::ToWrite("", "", none).size() == sh::All().size());
+    Check("shipped: a file there is the player's",
+          sh::ToWrite("", "", [](size_t i) { return i == 0; }).size() == sh::All().size() - 1);
+    Check("shipped: once offered, a removed file stays removed",
+          sh::ToWrite("anchors.txt\nfortress.txt\n", "", none).size() == sh::All().size() - 2);
+    Check("shipped: what the launcher offered stays as the player left it",
+          sh::ToWrite("", "known=anchors.txt,real_hits.txt", none).size() == sh::All().size() - 2);
+    Check("shipped: the launcher's known= line",
+          sh::LauncherKnown("game=C:\\x\nknown=a.txt,b.txt\nflat=0\n") == "known=a.txt,b.txt");
+    const std::string known = sh::KnownText("");
+    Check("shipped: the record lists them all", sh::ToWrite(known, "", none).empty());
+    Check("shipped: the record keeps what it had", sh::KnownText("old.txt").rfind("old.txt\n", 0) == 0 &&
+                                                      sh::KnownText(known) == known);
+
+    const std::vector<ro::Line> lines = ro::Parse("# note\nmore_enemies.txt off\r\nfoo.txt maybe\nbar.txt on # x\n");
+    Check("run: two lines", lines.size() == 2);
+    Check("run: off", ro::Find(lines, "more_enemies.txt") == ro::Say::Off);
+    Check("run: on", ro::Find(lines, "bar.txt") == ro::Say::On);
+    Check("run: other words are nothing", ro::Find(lines, "foo.txt") == ro::Say::None);
+    Check("run: the last line wins",
+          ro::Find(ro::Parse("a.txt on\na.txt off\n"), "a.txt") == ro::Say::Off);
+    Check("run: written and read back", ro::Find(ro::Parse(ro::Text(lines)), "bar.txt") == ro::Say::On &&
+                                            ro::Parse(ro::Text(lines)).size() == 2);
+    const Setting* more = Find(L"more_enemies.txt");
+    Check("run: more_enemies.txt is set for one run only", more && more->runOnly);
+    // Every on/off switch the mod reads through core/SwitchFiles.h (LauncherCore.h ReadPerRun).
+    int runOnly = 0;
+    for (const Setting& s : Settings()) {
+        runOnly += s.runOnly ? 1 : 0;
+        if (!s.runOnly) continue;
+        Check("run: a run-only switch is on/off", s.kind == Kind::On || s.kind == Kind::Off);
+        Check("run: a run-only switch carries no launcher text or numbers",
+              s.content == nullptr && !s.calibrated && s.choices == nullptr);
+        bool shipped = false;
+        for (const sh::Default& d : sh::All()) shipped = shipped || std::wcscmp(d.file, s.file) == 0;
+        Check("run: a default-on run-only switch is shipped by the mod",
+              !FileWanted(s, Default(s)) || shipped);
+    }
+    std::printf("  run-only (developer mode sets them for one run): %d settings\n", runOnly);
+    Check("run: the on/off switches are run-only, not only more_enemies.txt", runOnly > 50);
+    const Setting* scan = Find(L"enemy_scan.txt");
+    Check("run: a trigger the mod takes away is not run-only", scan && !scan->runOnly);
+    const Setting* attackers = Find(L"more_attackers.txt");
+    Check("run: a switch with the launcher's text is not run-only", attackers && !attackers->runOnly);
+    bool offered = false;
+    for (size_t i : NewDefaults(Settings(), "")) offered = offered || Settings()[i].runOnly;
+    Check("run: the launcher never writes a run-only switch's file", !offered);
+}
+
+// The mod's one switch reader (core/SwitchFiles.h), 2026-12-09: the run's override first,
+// then the mod's own file.
+void TestSwitchFiles() {
+    namespace fs = std::filesystem;
+    namespace sw = tsv::switches;
+    namespace ro = tsv::runoverride;
+    const fs::path folder = fs::temp_directory_path() / ("tsv_switch_selftest_" + std::to_string(std::rand()));
+    fs::create_directories(folder);
+    const std::wstring dir = folder.wstring() + L"\\";
+    const auto write = [&](const wchar_t* name, const std::string& text) {
+        std::ofstream(dir + name, std::ios::binary) << text;
+    };
+    write(L"launcher_run.txt", "# test\nhas_off.txt off\nnone_on.txt on\n");
+    write(L"has_off.txt", "1 2\r\n");
+    write(L"has.txt", "3 4\r\n");
+    const std::vector<ro::Line>& run = sw::Load(dir);
+    Check("switch: launcher_run.txt read", run.size() == 2 && sw::Run().fromFile);
+    Check("switch: launcher_run.txt taken away", !fs::exists(folder / "launcher_run.txt"));
+    Check("switch: read once", sw::Load(dir).size() == 2);
+    Check("switch: run off beats the file", !sw::SwitchOn(dir, L"has_off.txt"));
+    Check("switch: run off: no text", sw::SwitchText(dir, L"has_off.txt").empty());
+    Check("switch: run on with no file", sw::SwitchOn(dir, L"none_on.txt"));
+    bool on = false;
+    Check("switch: run on with no file: empty text, on",
+          sw::SwitchText(dir, L"none_on.txt", &on).empty() && on);
+    Check("switch: no override: the file", sw::SwitchOn(dir, L"has.txt") && sw::SwitchText(dir, L"has.txt") == "3 4\r\n");
+    Check("switch: no override, no file", !sw::SwitchOn(dir, L"missing.txt"));
+    Check("switch: a whole path", !sw::SwitchOnAt(dir + L"has_off.txt") && sw::SwitchOnAt(dir + L"none_on.txt") &&
+                                      sw::SwitchTextAt(dir + L"has.txt") == "3 4\r\n");
+    {
+        sw::Stream off(dir, L"has_off.txt");
+        Check("switch: stream off is false", !off);
+        sw::Stream empty(dir, L"none_on.txt");
+        Check("switch: stream on with no file is true and empty", static_cast<bool>(empty) && empty.str().empty());
+        sw::Stream textMode(dir, L"has.txt");
+        Check("switch: stream text mode drops \\r", std::string(std::istreambuf_iterator<char>(textMode), {}) == "3 4\n");
+        sw::Stream binary(dir + L"has.txt", std::ios::binary);
+        Check("switch: stream binary keeps \\r", std::string(std::istreambuf_iterator<char>(binary), {}) == "3 4\r\n");
+        float a = 0.0f, b = 0.0f;
+        sw::Stream numbers(dir, L"has.txt");
+        Check("switch: stream numbers", (numbers >> a >> b) && a == 3.0f && b == 4.0f);
+        Check("switch: stream of no file is false", !sw::Stream(dir, L"missing.txt"));
+    }
+    sw::SetRunForTest({{"has.txt", ro::Say::Off}, {"missing.txt", ro::Say::On}});
+    Check("switch: the seam", !sw::SwitchOn(dir, L"has.txt") && sw::SwitchOn(dir, L"missing.txt") &&
+                                  sw::SwitchOn(dir, L"has_off.txt"));
+    sw::SetRunForTest({});
+    Check("switch: no run: the files", sw::SwitchOn(dir, L"has.txt") && !sw::SwitchOn(dir, L"none_on.txt"));
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
+// The VR anti-aliasing's automatic choice and the headset's preview (docs/UPSCALE.md,
+// docs/HEADSET-RESOLUTION.md).
+void TestGuardAndHeadset() {
+    // The GPU from DXGI's vendor id and name.
+    Check("vr aa: AMD", GpuKindOf(0x1002, L"AMD Radeon RX 9070 XT") == GpuKind::Amd);
+    Check("vr aa: NVIDIA RTX and not", GpuKindOf(0x10DE, L"NVIDIA GeForce RTX 4080") == GpuKind::NvidiaRtx &&
+                                         GpuKindOf(0x10DE, L"NVIDIA GeForce GTX 1080 Ti") == GpuKind::NvidiaOther);
+    Check("vr aa: Intel Arc and not", GpuKindOf(0x8086, L"Intel(R) Arc(TM) B580 Graphics") == GpuKind::IntelArc &&
+                                        GpuKindOf(0x8086, L"Intel(R) UHD Graphics 770") == GpuKind::IntelOther);
+    Check("vr aa: others", GpuKindOf(0x1414, L"Microsoft Basic Render Driver") == GpuKind::Other);
+
+    // native_stereo.txt's words, as the mod reads them.
+    Check("vr aa: native stereo on", NativeStereoOn("on\n") && NativeStereoOn("# both eyes\nON\neyes=1\n") &&
+                                         NativeStereoOn("sync=on") && NativeStereoOn("sync on\r\n") &&
+                                         NativeStereoOn("on fallback\n") && NativeStereoOn("sync on fallback") &&
+                                         NativeStereoOn("on quit\n"));
+    Check("vr aa: native stereo not on with other second words",
+          !NativeStereoOn("on fallbacks\n") && !NativeStereoOn("on fallback extra\n") && !NativeStereoOn("probe fallback\n"));
+    {
+        // The Picture tab's choice writes what the mod reads.
+        const Setting* native = nullptr;
+        for (const Setting& setting : Settings()) {
+            if (std::wstring(setting.file) == L"native_stereo.txt") native = &setting;
+        }
+        Check("native stereo: a choice on the Picture tab", native && native->kind == Kind::Choice &&
+                                                               native->tab == Tab::Picture && native->choices &&
+                                                               native->choices->size() == 3 &&
+                                                               !(*native->choices)[0].text &&
+                                                               NativeStereoOn((*native->choices)[1].text) &&
+                                                               NativeStereoOn((*native->choices)[2].text));
+    }
+    Check("vr aa: native stereo not on", !NativeStereoOn("") && !NativeStereoOn("probe\n") &&
+                                             !NativeStereoOn("on\noff\n") && !NativeStereoOn("# on\n") &&
+                                             !NativeStereoOn("depth_state=1\n") && !NativeStereoOn("eyes=on\n"));
+
+    // The rule: stereo, native or alternating, -> SMAA (the game keeps one history for both eyes;
+    // bout 244, 2026-12-09: FSR native AA under native stereo doubled the picture).
+    const auto pick = [](bool native, bool pairs, GpuKind gpu, bool high = false) {
+        return ChooseVrAa(native, pairs, gpu, high).aa;
+    };
+    Check("vr aa: no per-eye history yet", !kPerEyeHistory);
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::NvidiaOther, GpuKind::IntelArc,
+                        GpuKind::IntelOther, GpuKind::Other}) {
+        Check("vr aa: native stereo is SMAA on any GPU", pick(true, false, gpu) == VrAa::Smaa &&
+                                                            pick(true, true, gpu) == VrAa::Smaa &&
+                                                            pick(true, false, gpu, true) == VrAa::Smaa);
+    }
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
+        Check("vr aa: alternating eyes are SMAA on any GPU", pick(false, true, gpu) == VrAa::Smaa &&
+                                                                 pick(false, true, gpu, true) == VrAa::Smaa);
+        Check("vr aa: mono keeps the profile's", pick(false, false, gpu) == VrAa::Keep);
+    }
+    const VrAaPick forced = ChooseVrAa(false, true, GpuKind::Amd, false, VrAa::Dlss);
+    Check("vr aa: vr_aa.txt is over the rule", forced.aa == VrAa::Dlss && forced.forced &&
+                                                   ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Smaa).aa == VrAa::Smaa);
+    Check("vr aa: vr_aa.txt's words", ParseVrAa("fsr\n") == VrAa::Fsr && ParseVrAa("DLSS") == VrAa::Dlss &&
+                                          ParseVrAa("dlaa") == VrAa::Dlaa && ParseVrAa("xess") == VrAa::Xess &&
+                                          ParseVrAa("smaa") == VrAa::Smaa && ParseVrAa("auto") == VrAa::Keep &&
+                                          ParseVrAa("") == VrAa::Keep && ParseVrAa("fsr1") == VrAa::Keep);
+    // FSR per eye (upscale.txt `fsr per_eye`): native stereo gets the game's FSR on any GPU.
+    Check("vr aa: upscale.txt per eye", UpscalePerEye("fsr per_eye sharpen 0.3\n") && UpscalePerEye("fsr per_eye") &&
+                                            !UpscalePerEye("fsr sharpen 0.3\n") && !UpscalePerEye("") &&
+                                            !UpscalePerEye("sharpen 0.6\n") && !UpscalePerEye("per_eye"));
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
+        Check("vr aa: native stereo with FSR per eye is FSR",
+              ChooseVrAa(true, false, gpu, false, VrAa::Keep, true).aa == VrAa::Fsr &&
+                  ChooseVrAa(true, true, gpu, true, VrAa::Keep, true).aa == VrAa::Fsr);
+        Check("vr aa: FSR per eye needs native stereo", ChooseVrAa(false, true, gpu, false, VrAa::Keep, true).aa == VrAa::Smaa &&
+                                                            ChooseVrAa(false, false, gpu, false, VrAa::Keep, true).aa == VrAa::Keep);
+    }
+    Check("vr aa: vr_aa.txt is over FSR per eye", ChooseVrAa(true, false, GpuKind::Amd, false, VrAa::Smaa, true).aa == VrAa::Smaa);
+    {
+        const std::wstring note = VrAaNote(ChooseVrAa(true, false, GpuKind::Amd, false, VrAa::Keep, true), true, false,
+                                           GpuKind::Amd, true);
+        Check("vr aa: the note for FSR per eye", note.find(L"FSR per eye") != std::wstring::npos &&
+                                                     note.find(L"FSR 4") != std::wstring::npos);
+    }
+    Check("vr aa: high pixels", HighPixels("eye\n", 1440) && HighPixels("", 2160) && !HighPixels("match\n", 1440) &&
+                                    !HighPixels("", 1440));
+
+    // The game's values (GhostOfTsushima.exe's name tables: AA Off, SMAA, SMAAT2x, TAA, DLAA, FSR,
+    // XeAA; upscalers None, DLSS, FSR, XeSS; qualities ... Balanced, Quality = 3 ...).
+    Profile p = VrProfile();
+    p.aa = 5;  // FSR native AA
+    p.upscaler = 2;
+    const Values smaa = GraphicsValues(p, true, false, VrAa::Smaa);
+    Check("vr aa: SMAA and no upscaler", ValueOf(smaa, L"AA") == 1 && ValueOf(smaa, L"UpscaleMethod") == 0);
+    const Values keep = GraphicsValues(p, true, false, VrAa::Keep);
+    Check("vr aa: Keep is the profile's", ValueOf(keep, L"AA") == 5 && ValueOf(keep, L"UpscaleMethod") == 2);
+    Check("vr aa: flat is never changed", ValueOf(GraphicsValues(p, false, false, VrAa::Smaa), L"AA") == 5);
+    p.aa = 1;
+    p.upscaler = 0;
+    p.upscale = 0;
+    const Values fsr = GraphicsValues(p, true, false, VrAa::Fsr);
+    Check("vr aa: FSR at Quality with FSR's AA", ValueOf(fsr, L"UpscaleMethod") == 2 &&
+                                                     ValueOf(fsr, L"UpscaleQuality") == 3 && ValueOf(fsr, L"AA") == 5);
+    const Values dlss = GraphicsValues(p, true, true, VrAa::Dlss);
+    Check("vr aa: DLSS at Quality", ValueOf(dlss, L"UpscaleMethod") == 1 && ValueOf(dlss, L"UpscaleQuality") == 3 &&
+                                        ValueOf(dlss, L"AA") == 4 && ValueOf(dlss, L"DLSSG") == 0);
+    const Values dlaa = GraphicsValues(p, true, true, VrAa::Dlaa);
+    Check("vr aa: DLAA alone", ValueOf(dlaa, L"UpscaleMethod") == 0 && ValueOf(dlaa, L"AA") == 4);
+    const Values xess = GraphicsValues(p, true, false, VrAa::Xess);
+    Check("vr aa: XeSS at Quality with XeAA", ValueOf(xess, L"UpscaleMethod") == 3 &&
+                                                  ValueOf(xess, L"UpscaleQuality") == 3 && ValueOf(xess, L"AA") == 6);
+    p.aa = 0;
+    Check("vr aa: SMAA keeps AA off off", ValueOf(GraphicsValues(p, true, false, VrAa::Smaa), L"AA") == 0);
+    Values own = {{L"AA", 3}, {L"VSync", 1}};
+    ApplyVrAa(VrAa::Smaa, &own);
+    Check("vr aa: the player's own values too", ValueOf(own, L"AA") == 1 && ValueOf(own, L"UpscaleMethod") == 0 &&
+                                                    ValueOf(own, L"VSync") == 1);
+    Check("vr aa: the names' order is the game's", std::wcscmp(kAntiAliasing[4], L"DLAA") == 0 &&
+                                                       std::wcscmp(kAntiAliasing[6], L"XeAA") == 0 &&
+                                                       std::wcscmp(kUpscalers[1], L"DLSS") == 0 &&
+                                                       std::wcscmp(kUpscalers[3], L"XeSS") == 0 &&
+                                                       std::wcscmp(kUpscaleQualities[3], L"Quality") == 0);
+
+    // The Graphics page's line says what and why.
+    const std::wstring amd = VrAaNote(ChooseVrAa(true, false, GpuKind::Amd, false), true, false, GpuKind::Amd);
+    Check("vr aa: the note for native stereo", amd.find(L"SMAA") != std::wstring::npos &&
+                                                   amd.find(L"native stereo is on") != std::wstring::npos &&
+                                                   amd.find(L"one history for both eyes") != std::wstring::npos);
+    const std::wstring aer = VrAaNote(ChooseVrAa(false, true, GpuKind::Amd, false), false, true, GpuKind::Amd);
+    Check("vr aa: the note for SMAA", aer.find(L"SMAA") != std::wstring::npos &&
+                                          aer.find(L"alternate") != std::wstring::npos);
+    Check("vr aa: the note for the override", VrAaNote(forced, false, true, GpuKind::Amd).find(L"vr_aa.txt") !=
+                                                  std::wstring::npos);
+    const Setting* vrAa = Find(L"vr_aa.txt");
+    Check("vr aa: a Picture choice, automatic by default",
+          vrAa && vrAa->tab == Tab::Picture && vrAa->kind == Kind::Choice && vrAa->choices &&
+              (*vrAa->choices)[0].text == nullptr);
+    if (vrAa && vrAa->choices) {
+        for (size_t i = 1; i < vrAa->choices->size(); ++i) {
+            Check("vr aa: each choice is understood", ParseVrAa((*vrAa->choices)[i].text) != VrAa::Keep);
+        }
+    }
+
+    const Setting* res = Find(L"resolution.txt");
+    Check("resolution: a Picture choice, off by default", res && res->tab == Tab::Picture && res->kind == Kind::Choice &&
+                                                              res->choices && (*res->choices)[0].text == nullptr);
+    if (res && res->choices) {
+        for (size_t i = 1; i < res->choices->size(); ++i) {
+            const tsv::headsetres::Settings parsed = tsv::headsetres::Parse((*res->choices)[i].text);
+            Check("resolution: each choice is understood and on",
+                  parsed.understood && parsed.mode != tsv::headsetres::Mode::Off);
+        }
+    }
+    const Setting* up = Find(L"upscale.txt");
+    bool fsr1 = false;
+    for (const Choice& c : *up->choices) fsr1 = fsr1 || (c.text && std::string(c.text).find("fsr1") != std::string::npos);
+    Check("upscale: FSR 1 is cut (2026-12-09)", !fsr1);
+
+    tsv::headsetres::Known none;
+    const auto names = HeadsetNames(none);
+    Check("headset: the table without a found one", names.size() == tsv::headsetres::kHeadsetCount);
+    tsv::headsetres::Known quest = tsv::headsetres::ParseKnown(
+        "eye 2688 2880\nfov -1.375 0.840 0.966 -1.428\nfov -0.840 1.375 0.966 -1.428\nsystem Meta Quest 3\n");
+    const auto found = HeadsetNames(quest);
+    Check("headset: the found one first", found.size() == tsv::headsetres::kHeadsetCount + 1 &&
+                                              found[0].find(L"Meta Quest 3") != std::wstring::npos &&
+                                              found[0].find(L"2688 x 2880") != std::wstring::npos);
+    const std::wstring off = HeadsetPreview(quest, 0, "", 2560, 1440);
+    std::printf("  preview: %s\n", std::string(off.begin(), off.end()).c_str());
+    Check("headset: the preview says the share now and with match",
+          off.find(L"fills 4") != std::wstring::npos && off.find(L" x 1960: 5") != std::wstring::npos);
+    const std::wstring scaled = HeadsetPreview(quest, 0, "scale 50\n", 2560, 1440);
+    Check("headset: and with the Picture tab's choice", scaled.find(L"Picture tab: draws") != std::wstring::npos &&
+                                                           scaled.find(L"50%") != std::wstring::npos);
+    const std::wstring table = HeadsetPreview(none, 1, "match", 2560, 1440);  // Meta Quest 3
+    Check("headset: a table headset's panel", table.find(L"2064 x 2208") != std::wstring::npos &&
+                                                 table.find(L"draws") != std::wstring::npos);
+    Check("headset: nothing past the table", HeadsetPreview(none, 99, "", 2560, 1440).find(L"Start once") == 0);
+}
+
+// The Graphics page's Resolution list (ResolutionPicker.h): each headset's sizes from the table,
+// in its eye's shape, rounded to 8, and resolution.txt's words back to the same entry.
+void TestResolutionPicker() {
+    using namespace tsv::headsetres;
+    const Known none;
+    // No headset found: the table, then "Other headset".
+    for (int i = 0; i < kHeadsetCount; ++i) {
+        const Headset& h = kHeadsets[i];
+        int steps = 0;
+        while (steps < kMaxSteps && h.steps[steps]) ++steps;
+        Check("picker: each headset has 5 or more steps, 100% among them", steps >= 5 && [&] {
+            for (int k = 0; k < steps; ++k) if (h.steps[k] == 100) return true;
+            return false;
+        }());
+        const auto list = ResolutionEntries(none, i, 2560, 1440);
+        Check("picker: Desktop, Match and each step", static_cast<int>(list.size()) == 2 + steps);
+        Check("picker: Desktop 16:9 is off at the game's size",
+              list[0].words == "off" && list[0].width == 2560 && list[0].height == 1440);
+        Check("picker: Match keeps the cost (within 2%)",
+              list[1].words == "match" &&
+                  std::fabs(static_cast<double>(list[1].width) * list[1].height / (2560.0 * 1440.0) - 1.0) < 0.02);
+        for (size_t k = 1; k < list.size(); ++k) {
+            const ResolutionEntry& e = list[k];
+            Check("picker: sizes even, multiples of 8 (as the mod draws)",
+                  e.width % 8 == 0 && e.height % 8 == 0 && e.width % 2 == 0 && e.height % 2 == 0);
+            const double aspect = static_cast<double>(e.width) / e.height;
+            Check("picker: the panel's shape kept (within 1%)", std::fabs(aspect / h.Aspect() - 1.0) < 0.01);
+            Check("picker: sizes in the mod's range", e.width >= kMinSide && e.height >= kMinSide &&
+                                                          e.width <= kMaxSide && e.height <= kMaxSide);
+            if (k >= 2) {
+                char words[48];
+                std::snprintf(words, sizeof(words), "size %u %u", e.width, e.height);
+                Check("picker: a step writes size <w> <h>", e.words == words);
+                Check("picker: steps grow", e.width > list[k - 1].width || k == 2);
+            }
+        }
+        // Round trip: each entry's words, written to the file, select it again.
+        for (size_t k = 0; k < list.size(); ++k) {
+            Check("picker: round trip", FindResolutionEntry(list, ResolutionFileText("", list[k].words)) ==
+                                            static_cast<int>(k));
+        }
+    }
+    const auto quest3 = ResolutionEntries(none, 1, 2560, 1440);
+    Check("picker: Quest 3 100% is its panel", quest3.back().words == "size 2064 2208" &&
+                                                   quest3.back().label.find(L"2064 x 2208") != std::wstring::npos);
+    Check("picker: Quest 3 50%", quest3[2].words == "size 1032 1104");
+    Check("picker: the cost and fps in the label", quest3[0].label.find(L"1.00x the pixels, ~100% fps") != std::wstring::npos);
+
+    // The headset found at the last start (the owner's Quest 3 on 2026-12-09): its live eye and
+    // fields, as `scale` would draw, written exactly; plus the runtime's eye size.
+    Known found = ParseKnown("eye 2688 2880\nfov -1.3713 0.8379 0.9654 -1.4284\nfov -0.8379 1.3713 0.9654 -1.4284\n"
+                             "system Meta Quest 3\n");
+    Check("picker: found headset read", found.Valid());
+    const auto live = ResolutionEntries(found, 0, 2560, 1440);
+    Check("picker: found: Desktop, Match, 5 steps, eye", live.size() == 8 && live.back().words == "eye" &&
+                                                            live.back().width == 2688 && live.back().height == 2880);
+    Check("picker: found: Match 1880 x 1960", live[1].width == 1880 && live[1].height == 1960);
+    {
+        tsv::headsetres::Settings full;
+        full.mode = Mode::Scale;
+        full.percent = 100.0f;
+        const Target t = TargetSize(full, found.eyes[0], CoverOf(found.eyes[0], found.eyes[1]), 2560, 1440);
+        Check("picker: found: 100% is what scale 100 draws", live[6].width == t.size.width &&
+                                                                 live[6].height == t.size.height);
+    }
+    // The table's picks come after the found one; "Other headset" last.
+    Check("picker: found: table picks shift by one", ResolutionEntries(found, 2, 2560, 1440)[6].words == "size 2064 2208");
+
+    // Unknown headsets: one the table does not know (its live eye, the default steps), and
+    // "Other headset" (never started: `scale` words, sized at the start).
+    Known alvr = ParseKnown("eye 2000 2100\nsystem ALVR\n");
+    const auto unknown = ResolutionEntries(alvr, 0, 2560, 1440);
+    Check("picker: unknown found: default steps and eye", unknown.size() == 8 && unknown[6].words == "size 2000 2104");
+    const auto other = ResolutionEntries(none, kHeadsetCount, 2560, 1440);
+    Check("picker: Other headset: scale words", other.size() == 8 && other[4].words == "scale 75" &&
+                                                    other[4].width == 0 && other.back().words == "eye");
+    Check("picker: Other headset: no cost until the start", other[4].label.find(L"at the start") != std::wstring::npos);
+    Check("picker: Other headset: scale 75 selects it", FindResolutionEntry(other, "scale 75\n") == 4);
+    Check("picker: names: Other headset", OtherHeadsetName()[0] == L'O');
+    // Bout 246: the game drew 16:9 into the corner of an eye-shaped swapchain; until the mod's
+    // fix lands, every eye-shaped entry says EXPERIMENTAL and Desktop 16:9 does not.
+    Check("picker: Desktop 16:9 not experimental", quest3[0].label.find(L"EXPERIMENTAL") == std::wstring::npos);
+    bool tagged = true;
+    for (const auto* list : {&quest3, &live, &other}) {
+        for (size_t k = 1; k < list->size(); ++k) tagged = tagged && (*list)[k].label.rfind(L"EXPERIMENTAL ", 0) == 0;
+    }
+    Check("picker: eye-shaped entries say EXPERIMENTAL", tagged);
+
+    // The file: other words kept, one setting line, and text not in the list shows as the file's own.
+    const std::string kept = ResolutionFileText("# my note\nmatch  # was match\n\nscale 50\n", "size 1032 1104");
+    Check("picker: file keeps the player's comments", kept == "# my note\nsize 1032 1104  # was match\n\n");
+    Check("picker: file read back", FindResolutionEntry(quest3, kept) == 2);
+    Check("picker: file with only comments gets the line", ResolutionFileText("# note\r\n", "eye") == "# note\neye\n");
+    Check("picker: a size not in the list", FindResolutionEntry(quest3, "size 1234 1000") == -1);
+    Check("picker: text not understood", FindResolutionEntry(quest3, "huge") == -1);
+    Check("picker: no file is Desktop 16:9", FindResolutionEntry(quest3, "") == 0);
+    Check("picker: words of a size", ResolutionWords(Parse("SIZE 1032 1104")) == "size 1032 1104");
+}
+
+// Your save on Home (save.txt, game/ModSave.h): each choice's text reads back as itself, no
+// file is carry, and the folder is the mod's but for the original save.
+void TestSaveChoice() {
+    const auto& choices = SaveChoices();
+    Check("save: three choices", choices.size() == 3);
+    for (size_t i = 0; i < choices.size(); ++i) {
+        Check("save: each choice reads back", SaveChoiceIndex(true, choices[i].text) == static_cast<int>(i));
+        Check("save: each choice has a file text", choices[i].text && *choices[i].text);
+    }
+    Check("save: no file is carry", SaveChoiceIndex(false, "") == 0);
+    Check("save: an empty file is carry", SaveChoiceIndex(true, "") == 0);
+    Check("save: original", SaveChoiceIndex(true, "Original\r\n") == 2);
+    Check("save: fresh", SaveChoiceIndex(true, "mod fresh\n") == 1);
+    const std::wstring game = L"C:\\Games\\GoT\\", docs = L"D:\\Docs\\Ghost of Tsushima DIRECTOR'S CUT\\";
+    Check("save: carry's folder", SaveFolderFor(0, game, docs) == L"C:\\Games\\GoT\\TsushimaVR Save\\");
+    Check("save: fresh's folder", SaveFolderFor(1, game, docs) == L"C:\\Games\\GoT\\TsushimaVR Save\\");
+    Check("save: the original's folder", SaveFolderFor(2, game, docs) == docs);
+    Check("save: not a Mod settings row", Find(kSaveFile) == nullptr);
+}
+
 int main(int argc, char** argv) {
+    TestShipped();
+    TestSwitchFiles();
+    TestSaveChoice();
+    TestGuardAndHeadset();
     TestTable();
     TestDebug();
     TestFiles();
@@ -1127,6 +1603,7 @@ int main(int argc, char** argv) {
     TestPages();
     TestSkip();
     TestHeadsets();
+    TestResolutionPicker();
     TestVersionLine();
     TestNewDefaults();
     TestNoProbesShipped();

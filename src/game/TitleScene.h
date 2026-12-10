@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -345,6 +347,110 @@ inline uint64_t StoredHash(uint64_t computed, bool swapPending) {
 inline bool GiveBack(bool islandIsTitle, bool leftTitle, int state, uint64_t stored) {
     return islandIsTitle && leftTitle && state >= kStateLoadWorld && state <= kStateDone &&
            stored == kTitleWorldHash;
+}
+
+// --- The lobby report (docs/INGAME-LOBBY.md, the probe) ---------------------------------------
+//
+// For the in-game lobby research: after each world the game loads (the title, the swapped
+// island with Legends' menu mission, a save's island), every 2 s for 40 s, one read-only line
+// says where the game's camera is and looks, whether the game poses its main view through the
+// mod's camera hook (the VR stereo path) or not (the floating screen), whether a Jin exists
+// and where, and three of the game's globals that tell offline from online Legends: the
+// inventory bank byte (+0x1D865F8: 1 is Legends' bank, +0x59A960), the session state the warp's
+// network states test (+0x3496740: 5 is a Legends session up, +0x91BD3A) and the state the
+// Legends entry gate wants at 6 (+0x34CBB70, +0x54509F). Nothing is written.
+
+inline constexpr uint64_t kLobbyEveryMs = 2000;    // a line every 2 s
+inline constexpr uint64_t kLobbyWindowMs = 40000;  // for 40 s after a world loads
+inline constexpr int kLobbyLinesPerWorld = 20;
+inline constexpr int kLobbyLineBudget = 100;       // the report's lines a launch
+
+// Is a lobby line due now? `worldAt` when the last world loaded (0: none yet), `lastAt` the
+// last line for it (0: none yet), `lines` its lines so far, `total` the launch's.
+inline bool LobbyDue(uint64_t now, uint64_t worldAt, uint64_t lastAt, int lines, int total) {
+    if (!worldAt || now < worldAt) return false;
+    if (total >= kLobbyLineBudget || lines >= kLobbyLinesPerWorld) return false;
+    if (now - worldAt > kLobbyWindowMs) return false;
+    return !lastAt || now - lastAt >= kLobbyEveryMs;
+}
+
+struct LobbyReading {
+    double sinceWorldS = 0.0;     // since the world loaded
+    std::string world;            // its name, as the game object holds it
+    bool title = false;           // the game's title check says title (ghost_title's hash)
+    bool islandAsTitle = false;   // the swapped island is up, stored as the title
+    bool jinRead = false;         // the local hero's slot was read
+    uint64_t jin = 0;             // the local hero (0: none)
+    bool jinPosOk = false;
+    float jinPos[3] = {};         // his +0x120
+    bool camOk = false;           // the camera palette's latest pose
+    float camPos[3] = {};
+    float camFwd[3] = {};
+    uint64_t camAgeMs = 0;
+    long long poses = -1;         // main-view poses through the mod's hook since the last line
+    int bank = -1;                // +0x1D865F8, -1 not read
+    int session = -1;             // +0x3496740
+    int gate = -1;                // +0x34CBB70
+};
+
+namespace detail {
+inline std::string Fmt3(const float v[3]) {
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "(%.1f %.1f %.1f)", v[0], v[1], v[2]);
+    return buf;
+}
+inline std::string IntOr(int v) { return v < 0 ? std::string("?") : std::to_string(v); }
+}  // namespace detail
+
+// "title scene: lobby 4.0 s after \"ghost_title\" loaded (title): camera (x y z) looking
+//  (x y z), 12 ms old; main view posed 0 times in 2 s (the game's own camera: the floating
+//  screen); Jin 0x... at (x y z), 3.2 m from the camera; bank 0, session 0, Legends gate 3"
+inline std::string LobbyLine(const LobbyReading& r) {
+    std::string out;
+    char head[160];
+    std::snprintf(head, sizeof(head), "title scene: lobby %.1f s after \"%s\" loaded%s: ", r.sinceWorldS,
+                  r.world.c_str(), r.islandAsTitle ? " (the island as the title)" : r.title ? " (title)" : "");
+    out += head;
+    if (r.camOk) {
+        char age[48];
+        std::snprintf(age, sizeof(age), ", %llu ms old", static_cast<unsigned long long>(r.camAgeMs));
+        out += "camera " + detail::Fmt3(r.camPos) + " looking " + detail::Fmt3(r.camFwd) + age;
+    } else {
+        out += "camera not read";
+    }
+    if (r.poses < 0) {
+        out += "; main view poses not read";
+    } else if (r.poses == 0) {
+        out += "; main view posed 0 times since the last line (the game's own camera: the floating screen)";
+    } else {
+        out += "; main view posed " + std::to_string(r.poses) +
+               " times since the last line (the mod's camera hook: the VR view)";
+    }
+    if (!r.jinRead) {
+        out += "; Jin not read";
+    } else if (!r.jin) {
+        out += "; no Jin";
+    } else {
+        char jin[40];
+        std::snprintf(jin, sizeof(jin), "; Jin 0x%llX", static_cast<unsigned long long>(r.jin));
+        out += jin;
+        if (r.jinPosOk) {
+            out += " at " + detail::Fmt3(r.jinPos);
+            if (r.camOk) {
+                const float dx = r.jinPos[0] - r.camPos[0], dy = r.jinPos[1] - r.camPos[1],
+                            dz = r.jinPos[2] - r.camPos[2];
+                char d[64];
+                std::snprintf(d, sizeof(d), ", %.1f units from the camera",
+                              std::sqrt(dx * dx + dy * dy + dz * dz));
+                out += d;
+            }
+        } else {
+            out += " (his place not read)";
+        }
+    }
+    out += "; bank " + detail::IntOr(r.bank) + ", session " + detail::IntOr(r.session) +
+           ", Legends gate " + detail::IntOr(r.gate);
+    return out;
 }
 
 }  // namespace tsv::titlescene

@@ -49,10 +49,13 @@ inline constexpr float kRadiusLeast = 300.0f;
 inline constexpr float kRadiusMost = 6000.0f;
 // The start's look around, for the log when nobody is within `radius`: how near the nearest is.
 inline constexpr float kSurveyCm = 6000.0f;
-inline constexpr uint64_t kWindowDefaultMs = 1500;  // the old chain's slow beat after a cut
-inline constexpr uint64_t kWindowLeastMs = 200;
-inline constexpr uint64_t kWindowMostMs = 6000;
-inline constexpr float kSlowDefault = 0.2f;  // the old standoff's x0.2
+// The slow beat after a cut ("beat <s>"; "window" until 2026-12-09). Since the chain-slash
+// (2026-12-09) there is no beat unless `slow` asks for one: the owner, "this time no slow motion.
+// That's the challenge with this one."
+inline constexpr uint64_t kBeatDefaultMs = 1500;
+inline constexpr uint64_t kBeatLeastMs = 200;
+inline constexpr uint64_t kBeatMostMs = 6000;
+inline constexpr float kSlowDefault = 1.0f;  // none (the old standoff's x0.2 with "slow 0.2")
 inline constexpr float kSlowLeast = 0.05f;
 inline constexpr float kSlowMost = 1.0f;
 inline constexpr int kChainDefault = 5;  // the old chain's most
@@ -65,6 +68,33 @@ inline constexpr float kReachLeast = 100.0f;
 inline constexpr float kReachMost = 400.0f;
 // The front: 45 degrees either side of the gaze (Iai.h PickTarget's cone).
 inline constexpr float kConeCos = 0.70710678f;
+
+// --- The chain-slash (2026-12-09) ------------------------------------------------------------
+// The owner: "Make the standoff chain-slash just like Mushin can. When we do a standoff and we
+// slash the first enemy, if we immediately slash again we go to the next one, and the next one --
+// but this time no slow motion." And, more forgiving: about 1.2 s, "a moderate swing counts", Jin's
+// legendary swordsmanship carrying the player: the player's slash starts it, the dash and the cut
+// to the next enemy are fast and assisted.
+//
+// After a cut lands (a flash or a link), a slash of the blade in hand within `window` (real s) is a
+// chain link: Mushin's own dash (OwnDash.h: Jin pulled to him at up to 22 m/s, the mod's own hit as
+// he arrives, through his guard) on the next living enemy within `dash` m and 90 degrees either
+// side of the gaze, nearest first, one not cut yet. Real time all along. No slash in the window, a
+// slash with nobody to go to, or a link that misses: the chain ends and the fight goes on (a draw
+// still flashes). The game's own standoff chain (the Y taps) needs the game's standoff, which the
+// challenge never starts (it was removed with the scripted standoff), so it is the mod's dash.
+inline constexpr uint64_t kFollowDefaultMs = 2000;  // "window <s>" (was 1.2 s; owner 2026-12-09: more forgiving)
+inline constexpr uint64_t kFollowLeastMs = 200;
+inline constexpr uint64_t kFollowMostMs = 5000;
+inline constexpr float kDashDefault = 800.0f;  // cm: Mushin's reach ("dash <m>")
+inline constexpr float kDashLeast = 200.0f;
+inline constexpr float kDashMost = 2000.0f;
+inline constexpr float kChainConeCos = 0.0f;  // 90 degrees either side of the gaze
+// A slash (SlashWatch below): the right wrist against Jin's body this fast (cm/s; "slash <cm/s>").
+// Lenient: Mushin's draw-cut needs 300 (Mushin.h kStrikeHand); a moderate swing is enough here.
+inline constexpr float kSlashDefault = 200.0f;  // was 250 (owner 2026-12-09: slashes were missed)
+inline constexpr float kSlashLeast = 100.0f;
+inline constexpr float kSlashMost = 2000.0f;
 
 // The first flash (bout 237, the owner: "if you do the standoff and you're supposed to do the
 // flash skill, then it should ALWAYS trigger on the first draw ... It should only be harder to do
@@ -84,6 +114,8 @@ inline constexpr uint64_t kGraceMs = 1000;
 // A flash's cut is made on the game's thread's next camera update: its answer within this long,
 // or the flash is taken as missed.
 inline constexpr uint64_t kCutWaitMs = 1000;
+// A chain link's dash and cut (OwnDash.h: the pull's slack past 8 m, then 0.65 s at most).
+inline constexpr uint64_t kLinkWaitMs = 2000;
 // Never longer than this in all, whatever happens.
 inline constexpr uint64_t kCapMs = 300000;
 inline constexpr int kMostStruck = 32;
@@ -91,9 +123,13 @@ inline constexpr int kMostStruck = 32;
 struct Settings {
     bool on = true;
     float radius = kRadiusDefault;
-    uint64_t windowMs = kWindowDefaultMs;
+    uint64_t beatMs = kBeatDefaultMs;  // "beat <s>": the slow beat (only with `slow` under 1)
     float slow = kSlowDefault;
-    int chain = kChainDefault;
+    int chain = kChainDefault;         // "max <n>" (or "chain <n>"): the most cuts
+    bool chainOn = true;               // "chain on|off": the chain-slash
+    uint64_t followMs = kFollowDefaultMs;  // "window <s>": a slash this soon after a cut chains
+    float dash = kDashDefault;         // "dash <m>": how far a link reaches
+    float slash = kSlashDefault;       // "slash <cm/s>": the wrist speed of a slash
     uint64_t timeMs = kTimeDefaultMs;
     float reach = kReachDefault;
     bool stick = false;  // "stick": the left stick's touch starts it, not the thumb rest
@@ -104,13 +140,16 @@ struct Settings {
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
-    return a.on == b.on && a.radius == b.radius && a.windowMs == b.windowMs && a.slow == b.slow &&
-           a.chain == b.chain && a.timeMs == b.timeMs && a.reach == b.reach && a.stick == b.stick &&
+    return a.on == b.on && a.radius == b.radius && a.beatMs == b.beatMs && a.slow == b.slow &&
+           a.chain == b.chain && a.chainOn == b.chainOn && a.followMs == b.followMs &&
+           a.dash == b.dash && a.slash == b.slash && a.timeMs == b.timeMs && a.reach == b.reach && a.stick == b.stick &&
            a.first == b.first && a.firstSet == b.firstSet && a.front == b.front &&
            a.sure == b.sure;
 }
 
-// Words on any line: "off", "radius 15" (m), "window 1.5" (s), "slow 0.2", "chain 5",
+// Words on any line: "off", "radius 15" (m), "window 1.2" (s: the chain-slash's window),
+// "chain on|off" (the chain-slash), "max 5" (or "chain 5": the most cuts), "dash 8" (m: a link's
+// reach), "slash 250" (cm/s: a slash), "slow 0.2" and "beat 1.5" (s: a slow beat after each cut),
 // "time 30" (s), "reach 2.5" (m), "stick", "first 15" (m: the first flash's range), "front"
 // (the start needs an enemy in front), "nokill" (Iai's damage, not a kill). A number out of range
 // leaves the default.
@@ -158,13 +197,23 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "radius") {
             if (number(kRadiusLeast / 100.0, kRadiusMost / 100.0)) s.radius = static_cast<float>(v * 100.0);
         } else if (w == "window") {
-            if (number(kWindowLeastMs / 1000.0, kWindowMostMs / 1000.0)) {
-                s.windowMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            if (number(kFollowLeastMs / 1000.0, kFollowMostMs / 1000.0)) {
+                s.followMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            }
+        } else if (w == "beat") {
+            if (number(kBeatLeastMs / 1000.0, kBeatMostMs / 1000.0)) {
+                s.beatMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
             }
         } else if (w == "slow") {
             if (number(kSlowLeast, kSlowMost)) s.slow = static_cast<float>(v);
-        } else if (w == "chain") {
+        } else if (w == "chain" && i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {
+            s.chainOn = words[++i] == "on";
+        } else if (w == "chain" || w == "max") {
             if (number(1.0, kChainMost)) s.chain = static_cast<int>(v + 0.5);
+        } else if (w == "dash") {
+            if (number(kDashLeast / 100.0, kDashMost / 100.0)) s.dash = static_cast<float>(v * 100.0);
+        } else if (w == "slash") {
+            if (number(kSlashLeast, kSlashMost)) s.slash = static_cast<float>(v);
         } else if (w == "time") {
             if (number(kTimeLeastMs / 1000.0, kTimeMostMs / 1000.0)) {
                 s.timeMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
@@ -270,6 +319,81 @@ inline int PickFlashTarget(bool first, const Foe* foes, int n, bool headingKnown
     return i;
 }
 
+// A chain link's enemy (the chain-slash): the nearest within `range` cm and 90 degrees either side
+// of `heading` (any way with no heading) that was not cut yet in this challenge. -1 for none.
+inline int PickChainTarget(const Foe* foes, int n, bool headingKnown, float heading, float range,
+                           const uintptr_t* struck, int nStruck, float* apart = nullptr) {
+    const float fx = std::cos(heading), fy = std::sin(heading);
+    int best = -1;
+    float bestCm = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        if (!foes[i].who || StruckAlready(foes[i].who, struck, nStruck)) continue;
+        const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
+        if (!std::isfinite(cm) || cm > range) continue;
+        if (headingKnown && cm > 1.0f &&
+            (foes[i].dx * fx + foes[i].dy * fy) / cm < kChainConeCos) {
+            continue;
+        }
+        if (best < 0 || cm < bestCm) {
+            best = i;
+            bestCm = cm;
+        }
+    }
+    if (apart && best >= 0) *apart = bestCm;
+    return best;
+}
+
+// --- The slash (the chain-slash's) ------------------------------------------------------------
+// The right wrist's speed against Jin's body (MushinHilt.h BodyHandSpeed: his run and the dash's
+// pull are no slash), with a blade in the hand. Lenient, but never the last cut's follow-through:
+// after a cut (Rearm) the hand must first slow (under kSlashRest, or to half its fastest since) for
+// kSlashSettleMs at least, and then a slash is the wrist at `slash` cm/s and kSlashRise faster than
+// its slowest since: a new swing, whichever way.
+inline constexpr float kSlashRest = 150.0f;   // cm/s
+inline constexpr float kSlashRise = 120.0f;   // cm/s over the slowest since it slowed
+inline constexpr uint64_t kSlashSettleMs = 120;
+inline constexpr float kSlashUnknown = 1.0e8f;  // a speed this big: the hand is not tracked
+
+class SlashWatch {
+public:
+    // One image; true on the image a slash starts.
+    bool Update(uint64_t now, float speed, bool blade, float slash) {
+        if (!blade || !std::isfinite(speed) || speed >= kSlashUnknown) {
+            armed_ = false;
+            peak_ = 0.0f;
+            return false;
+        }
+        if (!armed_) {
+            if (speed > peak_) peak_ = speed;
+            if (now - since_ >= kSlashSettleMs && (speed < kSlashRest || speed <= peak_ * 0.5f)) {
+                armed_ = true;
+                trough_ = speed;
+            }
+            return false;
+        }
+        if (speed < trough_) trough_ = speed;
+        if (speed >= slash && speed >= trough_ + kSlashRise) {
+            Rearm(now);
+            peak_ = speed;
+            return true;
+        }
+        return false;
+    }
+    // A cut was made: its swing is spent.
+    void Rearm(uint64_t now) {
+        armed_ = false;
+        peak_ = 0.0f;
+        since_ = now;
+    }
+    bool armed() const { return armed_; }
+
+private:
+    bool armed_ = false;
+    float peak_ = 0.0f;
+    float trough_ = 0.0f;
+    uint64_t since_ = 0;
+};
+
 // The times the weapon's damage of a challenge's cut: `base` (Iai's `damage`), raised so that it
 // kills him (his health and 1) with `sure`, up to kSureMost.
 inline float CutTimes(bool sure, float plain, float health, float base) {
@@ -308,8 +432,11 @@ enum class Event : uint8_t {
     Flash,     // a draw or pull: the cut goes out on `target`
     NoTarget,  // a draw or pull, but no enemy in reach in front: a plain draw
     Busy,      // a draw or pull while the last flash's cut is still out: nothing
-    Landed,    // the cut landed: the slow beat (the chain counts)
-    Missed,    // the cut did not land (or no answer)
+    Landed,    // the cut landed (the chain counts): the chain-slash's window opens
+    Missed,    // the cut did not land (or no answer); a link's miss ends the chain-slash
+    Link,      // a slash in the window: Mushin's dash and cut on `target` (the chain-slash)
+    NoLink,    // a slash in the window, but nobody to go to: the chain-slash ends
+    Lapsed,    // no slash in the window: the chain-slash ends, the fight goes on
     BeatOver,  // the slow beat is over: the time back to normal
     Ended,     // the challenge is over (End says why)
 };
@@ -325,6 +452,9 @@ inline const char* EventName(Event e) {
         case Event::Busy: return "busy";
         case Event::Landed: return "landed";
         case Event::Missed: return "missed";
+        case Event::Link: return "chain link";
+        case Event::NoLink: return "no one to chain to";
+        case Event::Lapsed: return "the chain window lapsed";
         case Event::BeatOver: return "beat over";
         case Event::Ended: return "ended";
     }
@@ -356,6 +486,8 @@ struct Input {
     uintptr_t targetWho = 0;
     bool answered = false;      // the cut's answer came (RealHit)
     bool landed = false;        // ... and it landed
+    bool slash = false;         // a slash in the chain's window (Run::WatchSlash said so)
+    uintptr_t linkWho = 0;      // with `slash`: the next enemy (PickChainTarget), 0 none
 };
 
 struct Output {
@@ -364,12 +496,24 @@ struct Output {
     End end = End::None;
     float scale = 1.0f;          // the time scale the challenge wants now
     bool flash = false;          // send the cut on `target` now
+    bool dash = false;           // send the chain link's dash and cut on `target` now
     uintptr_t target = 0;
     int chain = 0;               // cuts landed so far
+    bool link = false;           // with Landed or Missed: the cut was a chain link's
+    uint64_t sinceLand = 0;      // with Link: ms since the last cut landed
+    uint64_t sinceSlash = 0;     // with Link: ms since the last link's slash (0: the first link)
 };
 
 class Run {
 public:
+    // The pose job, each image before Update: the slash watch (SlashWatch); true when this image's
+    // slash is a chain link to look for (a challenge runs, no cut is out, the window is open and
+    // the chain is not full). `speed`: the right wrist against Jin's body, cm/s.
+    bool WatchSlash(uint64_t now, float speed, bool blade, const Settings& s) {
+        const bool slash = slash_.Update(now, speed, blade, s.slash);
+        return slash && step_ == Step::Live && ChainOpen(now) && chain_ < s.chain && s.chainOn;
+    }
+
     Output Update(const Input& in, const Settings& s) {
         Output out;
         if (step_ == Step::Off) {
@@ -382,6 +526,9 @@ public:
                     chain_ = 0;
                     nStruck_ = 0;
                     slowUntil_ = 0;
+                    followUntil_ = 0;
+                    slashAt_ = 0;
+                    link_ = false;
                     out.event = Event::Started;
                 }
             }
@@ -402,15 +549,22 @@ public:
         }
         if (end == End::None && step_ == Step::Cut) {
             if (in.answered) {
+                out.link = link_;
                 if (in.landed) {
                     ++chain_;
-                    slowUntil_ = in.now + s.windowMs;
+                    slowUntil_ = s.slow < 1.0f ? in.now + s.beatMs : 0;
+                    followUntil_ = s.chainOn && chain_ < s.chain ? in.now + s.followMs : 0;
+                    landAt_ = in.now;
+                    slash_.Rearm(in.now);
                     out.event = Event::Landed;
                 } else {
+                    followUntil_ = 0;  // a link's miss ends the chain; a flash's had none open
                     out.event = Event::Missed;
                 }
                 step_ = Step::Live;
-            } else if (in.now - cutAt_ >= kCutWaitMs) {
+            } else if (in.now - cutAt_ >= CutWaitMs()) {
+                out.link = link_;
+                followUntil_ = 0;
                 out.event = Event::Missed;
                 step_ = Step::Live;
             } else if (in.draw != Source::None) {
@@ -426,6 +580,8 @@ public:
                 } else if (in.target && in.targetWho) {
                     step_ = Step::Cut;
                     cutAt_ = lastAt_ = in.now;
+                    link_ = false;
+                    followUntil_ = 0;
                     out.event = Event::Flash;
                     out.flash = true;
                     out.target = in.targetWho;
@@ -435,6 +591,27 @@ public:
                 } else {
                     out.event = Event::NoTarget;
                 }
+            } else if (in.slash && ChainOpen(in.now) && chain_ < s.chain && s.chainOn) {
+                followUntil_ = 0;
+                if (in.linkWho) {
+                    step_ = Step::Cut;
+                    cutAt_ = lastAt_ = in.now;
+                    link_ = true;
+                    out.event = Event::Link;
+                    out.dash = true;
+                    out.target = in.linkWho;
+                    out.sinceLand = in.now - landAt_;
+                    out.sinceSlash = slashAt_ ? in.now - slashAt_ : 0;
+                    slashAt_ = in.now;
+                    if (nStruck_ < kMostStruck && !StruckAlready(in.linkWho, struck_, nStruck_)) {
+                        struck_[nStruck_++] = in.linkWho;
+                    }
+                } else {
+                    out.event = Event::NoLink;
+                }
+            } else if (followUntil_ && in.now >= followUntil_) {
+                followUntil_ = 0;
+                out.event = Event::Lapsed;
             }
         }
         // The beat's end, told once.
@@ -456,8 +633,10 @@ public:
             out.end = end;
             step_ = Step::Off;
             slowUntil_ = 0;
+            followUntil_ = 0;
             beatWas_ = false;
             out.flash = false;
+            out.dash = false;
         }
         out.scale = step_ != Step::Off && Slowed(in.now) ? s.slow : 1.0f;
         out.chain = chain_;
@@ -470,6 +649,12 @@ public:
     bool active() const { return step_ != Step::Off; }
     bool Slowed(uint64_t now) const { return step_ != Step::Off && slowUntil_ && now < slowUntil_; }
     int chain() const { return chain_; }
+    // The chain-slash's window is open: a slash now chains to the next enemy.
+    bool ChainOpen(uint64_t now) const {
+        return step_ == Step::Live && followUntil_ && now < followUntil_;
+    }
+    // The cut out is a chain link's (Mushin's dash), not a flash's.
+    bool Linking() const { return step_ == Step::Cut && link_; }
     uint64_t startAt() const { return startAt_; }
     const uintptr_t* struck() const { return struck_; }
     int struckCount() const { return nStruck_; }
@@ -481,6 +666,13 @@ private:
     uint64_t nearAt_ = 0;   // an enemy was last near
     uint64_t cutAt_ = 0;
     uint64_t slowUntil_ = 0;
+    uint64_t followUntil_ = 0;  // the chain-slash's window, 0 shut
+    uint64_t landAt_ = 0;       // the last cut landed
+    uint64_t slashAt_ = 0;      // the last link's slash (0: none yet in this challenge)
+    bool link_ = false;         // the cut out (or just answered) is a link's
+    SlashWatch slash_;
+    // A link's dash may take its pull's time (up to 20 m at 22 m/s) and owndash's miss time.
+    uint64_t CutWaitMs() const { return link_ ? kLinkWaitMs : kCutWaitMs; }
     bool beatWas_ = false;
     int chain_ = 0;
     uintptr_t struck_[kMostStruck] = {};

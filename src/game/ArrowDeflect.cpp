@@ -538,20 +538,19 @@ void Follow(Arrow& arrow, double now, const float chest[3], const float* hilt, c
         return;
     }
     const unsigned hold = HoldMs(grade, in.eta);
+    // The game's guard: by key (DirectBlock.h, block_direct) or LB, as BlockHit's.
     if (upgrade) {
         arrow.upgraded = true;
-        input::ReleaseThenHoldLeftShoulder(40, hold);
-    } else {
-        input::HoldLeftShoulder(hold);
     }
-    xr::HitPulse(0.3f);  // the tick: LB went down for it
+    const bool byKey = blockhit::GuardForGame(hold, upgrade, 40, false, "an arrow");
+    xr::HitPulse(0.3f);  // the tick: the guard began for it
     arrow.pressed = true;
     arrow.pressedAt = now;
     arrow.grade = grade;
     arrow.why = judged.why;
-    Log("parry: LB%s for an arrow from %.1f m, %.0f ms before it lands: %s, %s (%.1f cm from "
+    Log("parry: %s%s for an arrow from %.1f m, %.0f ms before it lands: %s, %s (%.1f cm from "
         "its path, swing %.0f cm/s, held %u ms, %s)",
-        upgrade ? " AGAIN (a perfect deflect)" : "", arrow.from, in.eta * 1000.0f, Name(grade),
+        byKey ? "the guard by key" : "LB", upgrade ? " AGAIN (a perfect deflect)" : "", arrow.from, in.eta * 1000.0f, Name(grade),
         Name(judged.why), judged.distance, swing, hold, twoHands ? "both hands" : "one hand");
 }
 

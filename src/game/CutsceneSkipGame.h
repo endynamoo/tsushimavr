@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string>
 
+#include "game/CutsceneSkip.h"
+
 // The game side of skipping a cutscene by holding A (game/CutsceneSkip.h has the logic,
 // docs/CUTSCENE-SKIP.md the design). Three threads use it:
 //
@@ -23,12 +25,36 @@ bool OnInput(bool a, bool* tapA, bool cancel = false);
 // Whether a skip runs now (POV cutscenes then leave Jin's eyes for the screen).
 bool Skipping();
 
+// The story stamp (StoryStampGame.cpp): while on, every cutscene is fast-forwarded as if A had
+// been held (the same run, ring and mute). Any thread.
+void ForceSkip(bool on);
+
 // The ring as it is to be drawn now: false if nothing is to be shown. `fill` 0 to 1, `alpha`
 // 0 to 1, `skipping` once the skip runs (the ring full, the screen dimmed).
 bool Ring(float* fill, float* alpha, bool* skipping);
 
 // cutscene_skip.txt in `dir` (the game folder), live. Control thread.
 void ReadSettings(const std::wstring& dir);
+
+// --- Flat mode (flat_ff.txt, game/FlatFastForwardGame.cpp) ---------------------------------
+// The fast-forward without the rest of the mod: the flat thread drives the run, these do the
+// slot and the sound as in VR.
+
+// From now on NoteImage sets the skip's slot only: no tutorial unfreeze, no focus slot, no
+// Jin's time, no skip probe. `dir`: the game folder (the mute mark). Before the first image.
+void SetFlat(const std::wstring& dir);
+// What NoteImage saw (no movie: the movie player is not hooked in flat).
+Seen SeenNow();
+// The slot wanted now (1: none); put back from the calling thread if the game's thread has been
+// quiet for a second. Whether the game's SetTimeScaleSlot is this build's.
+void WantScale(float scale);
+bool Available();
+// The game's time scale now (-1 if not available).
+float GameScale();
+// The game's sound off while skipping (the mark as in VR); and once, 20 s after `start`, the
+// unmute of a start that ended in a skip.
+void MuteForSkip(bool mute);
+void RecoverMuteOnce(uint64_t now, uint64_t start, bool skipping);
 
 }  // namespace tsv::cutsceneskip
 
@@ -49,6 +75,11 @@ namespace tsv::clockslot {
 void WantFocus(mushin::Owner who, float scale);
 // WantFocus(Owner::Standoff, scale).
 void WantStandoff(float scale);
+// The in-game VR menu's pause (InGameMenuGame.cpp, menu_button.txt `pause`): while on, the focus
+// slot holds 0 (the game's time stopped, as its own pause does with slot 9), over the standoff's
+// and Mushin's wants; off, theirs again. If the game's thread is quiet for a second, the 1 is
+// put back from here. Any thread.
+void WantMenuPause(bool on);
 // What the focus slot holds now (1: no focus). The game's time scale (+0x149EE00) is the least
 // of its slots under 1, so the game's own slow motion is a scale under this (Mushin.h
 // GameOwnScale, BlockHit).

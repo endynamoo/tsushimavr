@@ -312,7 +312,7 @@ void TestLentWeapons() {
         Check("lent: the left hand pulls it at 79 cm, 42 deg", v.target == e);
         char line[640];
         w::Describe(items, t.count, v, line, sizeof(line));
-        Check("lent: the one pull line names it", std::strstr(line, "-> an enemy's saber (79 cm, 42 deg off)") != nullptr);
+        Check("lent: the one pull line names it", std::strstr(line, "-> an enemy's saber (79 cm, 42 deg off;") != nullptr);
         w::PullGate busy;
         busy.busy = true;
         Check("lent: a busy hand pulls nothing", s.Pull(t, 0, items, busy).why[e] == w::Why::HandBusy);

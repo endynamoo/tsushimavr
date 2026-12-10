@@ -54,6 +54,10 @@ capture::RenderedView RenderedViewFor(uint64_t presentFrame);
 // ramps and the view's pace (FoliageLayers.h, docs/FOLIAGE-LOD.md).
 void FoliageMark();
 
+// Jin's skeleton as last posed: its joint count (655: the grown Jin; young Jin's in the training
+// flashback has 634, HeroRig.h) and when (GetTickCount64), or 0 when never seen. Any thread.
+uint32_t HeroJoints(uint64_t* tick);
+
 // The eye of the last camera update in matched pairs (stereo_on.txt): 0 left, 1 right, -1 one
 // image (the middle view). For native stereo's probe (game/SyncStereo.h).
 int RenderedEye();
@@ -65,6 +69,10 @@ bool RecordSecondEye();
 // True when this tick's view was a pair's left eye and its right eye is not recorded yet
 // (RecordSecondEye would record it). Changes nothing.
 bool SecondEyeWaiting();
+// How many times the camera hook has posed the main view (it counts every pose it finished,
+// in VR or not). Unchanged over a tick: the game did not pose its camera through the hook (a
+// menu, the pause screen), so that tick has no pair. Any thread.
+uint64_t MainPoses();
 
 
 // Latest camera palette basis/position written by the game. Safe to call from

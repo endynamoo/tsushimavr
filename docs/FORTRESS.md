@@ -21,7 +21,8 @@ The mod drives them rather than adding a new system.
 
 ## The first slice: `fortress.txt` (a development switch)
 
-Off without the file. Put `fortress.txt` in the game folder:
+Off without the file. The mod ships it as `probe reoccupy` (2026-12-09, "ship everything on";
+`ShippedDefaults.h`). Put `fortress.txt` in the game folder:
 
 | Word | What |
 |---|---|

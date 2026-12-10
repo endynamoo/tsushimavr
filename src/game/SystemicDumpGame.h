@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 // Big Crunch 0.2's dynamic events, the read-only probe (systemic_dump.txt, off with no file;
@@ -21,5 +22,12 @@ void ReadSwitch(const std::wstring& dir);
 void NoteImage(bool gameplay, bool menu);
 
 void Remove();
+
+// For overrun.txt's pools (OverrunGame.cpp), with or without systemic_dump.txt. FindPieces: the
+// game's code found (once; the control thread, as it scans the image). ManagerNow: the systemic
+// manager (SystemicDump.h's layout, every piece byte-checked), 0 when the pieces are missing, in
+// the title world or before it is made. The game's thread.
+bool FindPieces();
+uintptr_t ManagerNow();
 
 }  // namespace tsv::systemicdump

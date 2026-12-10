@@ -496,3 +496,28 @@ at the hand (why): thrown the old way`.
   where it lands.
 - Look for `launched NO`, `started not yet` in the 0.25 s line, `owner NOT Jin` or `its hit NOT
   set`: each says which part did not take.
+
+## The map scroll (`map_scroll.txt`, 2026-12-09)
+
+The owner: "When we grab that scroll, the map opens up." Off with no file (the launcher's
+Hands tab, "Map scroll"); `game/MapScroll.h`, `tests/map_scroll_selftest.cpp`.
+
+- **`forearm`** (or an empty file): a rolled scroll lies on Jin's **right** forearm, the kunai's
+  place on the left forearm mirrored (6.5 cm from the forearm's line, rolling with the back of
+  the right hand), 5 cm further up the arm so its 14 cm lie along it. The **left** grip closed
+  on it (within 10 cm of it anywhere along it, nearer it than any gadget, the left hand not
+  holding the scabbard, the bow or a gadget) takes it: a firm pulse and the pad's BACK (the
+  game's map, `input::PressBack`), unless a game screen is up already. While held it is drawn in
+  the left fist and that grip is not LB. Letting go puts it back and presses B while a game
+  screen is still up (none when the player closed the map already).
+- **`quiver`**: no scroll. The right hand at the quiver (the bow grips' quiver reach, behind the
+  hip) with **only** the right thumb on its thumb rest for 0.3 s opens the map (again: B closes
+  it). Any trigger, grip, A, B or stick click cancels the count and blocks it until the thumb is
+  lifted, so an arrow's grab is never held up.
+- **The model:** the mod's own (`gadgetmesh::kScroll`: paper on dark rods, a red cord). No
+  scroll, letter or makimono prop was among the unpacked game meshes on 2026-12-09; a
+  `gadget_models.bin` with shape 5 replaces it, as the kunai's.
+- **Needs** `torso_gadgets.txt` (the scroll is placed by the gadgets' pose step) and, for
+  `quiver`, `vr_bow.txt` with its grips.
+- **Log:** `map scroll:` lines (the mode, the scroll's place once, each take, let-go and press,
+  and the game's screens up).

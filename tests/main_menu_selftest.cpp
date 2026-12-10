@@ -70,6 +70,11 @@ void TestParse() {
     s = Parse("# nothing\n\n   \n", &bad);
     Check("parse: comments and blanks", bad == 0 && s.rules.size() == Defaults().rules.size());
 
+    s = Parse("vr on\nyard on\nyard off\n", &bad);
+    Check("parse: the VR menu's `vr` and `yard` words are understood", bad == 0);
+    s = Parse("yard maybe\n", &bad);
+    Check("parse: `yard` takes only on or off", bad == 1);
+
     s = Parse("rename Continue = Begin\n", &bad);
     Decision d = Decide(s, "continue", None());
     Check("parse: rename replaces the default", bad == 0 && d.action == Action::Rename && d.to == "Begin");
@@ -284,6 +289,24 @@ void TestSaves() {
     Check("newest: none", NewestSlot({{"user.sav", 5}}) == -1 && NewestSlot({}) == -1);
     Check("load kinds: 2..6", !IsLoadKind(1) && IsLoadKind(2) && IsLoadKind(kKindLoadSlot) &&
                                   IsLoadKind(6) && !IsLoadKind(7) && !IsLoadKind(0));
+}
+
+void TestRelaid() {
+    // Bout 251: Back from the game's Options lays the title's rows out again as before.
+    const std::vector<RowKey> plan = {{1, 10, false}, {2, 11, true}, {3, 0, false}, {4, 12, false}, {5, 13, true}};
+    std::vector<RowKey> seen = {{1, 10, false}, {2, 11, true}, {4, 12, false}, {5, 13, true}};
+    Check("relaid: the same rows keep the plan at once", RelaidAsBefore(plan, seen));
+    Check("relaid: in another order too",
+          RelaidAsBefore(plan, {{5, 13, true}, {4, 12, false}, {2, 11, true}, {1, 10, false}}));
+    Check("relaid: not all seen yet waits", !RelaidAsBefore(plan, {{1, 10, false}, {2, 11, true}}));
+    seen[1].blanked = false;
+    Check("relaid: a row no longer blanked builds again", !RelaidAsBefore(plan, seen));
+    seen[1] = {9, 11, true};
+    Check("relaid: another row object builds again", !RelaidAsBefore(plan, seen));
+    seen[1] = {2, 11, true};
+    seen.push_back({6, 14, false});
+    Check("relaid: an extra row builds again", !RelaidAsBefore(plan, seen));
+    Check("relaid: no plan builds", !RelaidAsBefore({}, {}));
 }
 
 void TestRows() {
@@ -1040,6 +1063,7 @@ int main() {
     TestAutoQueued();
     TestSaves();
     TestRows();
+    TestRelaid();
     TestNextShown();
     TestSkipMachine();
     TestBout195Replay();

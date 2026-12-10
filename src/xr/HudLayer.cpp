@@ -1,4 +1,5 @@
 #include "xr/HudLayer.h"
+#include "core/SwitchFiles.h"
 
 #include <cstring>
 #include <fstream>
@@ -36,6 +37,35 @@ hud::Settings g_settings;
 hud::Anchor g_anchor;
 LARGE_INTEGER g_lastLayer{};
 float g_promptShare = 0.0f;  // the prompt line's share in the image Record drew
+bool g_bannerOn = false;     // the banner's own quad (hud::BannerPart) in the image Record drew
+bool g_popupOn = false;      // the pop-ups' own quad (hud::PopupPart)
+bool g_cardOn = false;       // a card on its own quad (hud::CardPart), held by g_hold
+
+// The probe (bout 266): the seams' sums drawn into a 1 x 1 float target, copied to a readback
+// ring and read kProbeSlots - 1 frames later, so the CPU can hold the regions (hud::CrossHold)
+// where the shader alone would move them each frame. Made the first time; a failure leaves the
+// frame-by-frame regions and the card in the eyes, as before.
+constexpr int kProbeSlots = 4;
+constexpr UINT64 kProbeStride = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;  // 512
+ID3D12Resource* g_probeTarget = nullptr;
+ID3D12Resource* g_probeReadback = nullptr;
+const float* g_probeMapped = nullptr;
+ID3D12DescriptorHeap* g_probeRtvHeap = nullptr;
+ID3D12PipelineState* g_probePso = nullptr;
+bool g_probeTried = false;
+uint64_t g_probeFrames = 0;
+hud::CrossHold g_hold;
+int g_heldBits = 0;  // what Record gave the shader (extra.w), for the eyes too
+LARGE_INTEGER g_lastProbe{};
+
+// The banner and the pop-ups get quads of their own with the parts and the split's pair (with
+// the key alone the sky would show on them), and a scale above 0.
+bool BannerWanted(bool haveBeforeUi) {
+    return g_settings.layout == 1 && haveBeforeUi && g_settings.bannerScale > 0.0f;
+}
+bool PopupWanted(bool haveBeforeUi) {
+    return g_settings.layout == 1 && haveBeforeUi && g_settings.popupScale > 0.0f;
+}
 
 bool g_floating = true;  // the floating UI is on: the HUD is shown without hud.txt
 bool g_fileThere = false;  // hud.txt
@@ -153,22 +183,186 @@ bool CreateEyePipeline() {
     return true;
 }
 
+void DestroyProbe() {
+    if (g_probeReadback && g_probeMapped) g_probeReadback->Unmap(0, nullptr);
+    g_probeMapped = nullptr;
+    if (g_probeReadback) g_probeReadback->Release();
+    g_probeReadback = nullptr;
+    if (g_probeTarget) g_probeTarget->Release();
+    g_probeTarget = nullptr;
+    if (g_probeRtvHeap) g_probeRtvHeap->Release();
+    g_probeRtvHeap = nullptr;
+    if (g_probePso) g_probePso->Release();
+    g_probePso = nullptr;
+    g_probeFrames = 0;
+    g_hold = hud::CrossHold{};
+    g_heldBits = 0;
+    g_lastProbe.QuadPart = 0;
+}
+
+bool CreateProbe() {
+    const DXGI_FORMAT format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = 1;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = format;
+    desc.SampleDesc = {1, 0};
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    HRESULT hr = g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                   D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+                                                   IID_PPV_ARGS(&g_probeTarget));
+    if (SUCCEEDED(hr)) {
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC buffer{};
+        buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buffer.Width = kProbeStride * kProbeSlots;
+        buffer.Height = 1;
+        buffer.DepthOrArraySize = 1;
+        buffer.MipLevels = 1;
+        buffer.SampleDesc = {1, 0};
+        buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        hr = g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+                                               D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                               IID_PPV_ARGS(&g_probeReadback));
+    }
+    void* mapped = nullptr;
+    if (SUCCEEDED(hr)) hr = g_probeReadback->Map(0, nullptr, &mapped);
+    if (SUCCEEDED(hr)) {
+        g_probeMapped = static_cast<const float*>(mapped);
+        D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+        heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        heapDesc.NumDescriptors = 1;
+        hr = g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_probeRtvHeap));
+    }
+    if (SUCCEEDED(hr)) {
+        g_device->CreateRenderTargetView(g_probeTarget, nullptr,
+                                         g_probeRtvHeap->GetCPUDescriptorHandleForHeapStart());
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+        pso.pRootSignature = g_root;
+        pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        pso.SampleMask = UINT_MAX;
+        pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        pso.RasterizerState.DepthClipEnable = TRUE;
+        pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pso.NumRenderTargets = 1;
+        pso.RTVFormats[0] = format;
+        pso.SampleDesc = {1, 0};
+        shaders::Kind kind = shaders::Kind::Dxil;
+        const char* step = "pipeline";
+        hr = shaders::CreatePipeline(g_device, pso, "hud", &g_probePso, &kind, &step);
+        if (FAILED(hr)) g_probePso = nullptr;
+    }
+    if (FAILED(hr)) {
+        Log("hud: the card's probe failed (0x%08X): regions move frame by frame, cards stay in "
+            "the eyes", static_cast<unsigned>(hr));
+        DestroyProbe();
+        return false;
+    }
+    Log("hud: the card's probe ready (held %d frames late)", kProbeSlots - 1);
+    return true;
+}
+
+// The probe's draw and copy for this frame, and the hold from kProbeSlots - 1 frames ago:
+// the held bits for the shader (extra.w). The root signature, heaps and tables are set.
+int Probe(ID3D12GraphicsCommandList* list, const float constants[16]) {
+    if (!g_probeTried) {
+        g_probeTried = true;
+        CreateProbe();
+    }
+    if (!g_probePso) return 0;
+    LARGE_INTEGER frequency{}, now{};
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&now);
+    float dt = 0.0f;
+    if (g_lastProbe.QuadPart != 0) {
+        dt = static_cast<float>(static_cast<double>(now.QuadPart - g_lastProbe.QuadPart) /
+                                static_cast<double>(frequency.QuadPart));
+    }
+    g_lastProbe = now;
+    const int slot = static_cast<int>(g_probeFrames % kProbeSlots);
+    if (g_probeFrames >= kProbeSlots - 1) {
+        // The oldest slot: written kProbeSlots - 1 frames ago (the GPU is done with it by then).
+        const int oldest = static_cast<int>((g_probeFrames + 1) % kProbeSlots);
+        const float* sums = g_probeMapped + oldest * (kProbeStride / sizeof(float));
+        const float banner = sums[0] == sums[0] ? sums[0] : 0.0f;
+        const float popup = sums[1] == sums[1] ? sums[1] : 0.0f;
+        const int before = g_hold.held;
+        g_hold.Update(hud::Crossings(banner, popup), dt, g_settings.cardHold,
+                      g_settings.cardFrames);
+        if ((before & hud::kCrossCard) != (g_hold.held & hud::kCrossCard)) {
+            Log("hud: a card %s (pop-ups' crossings %.1f, banner's %.1f)",
+                (g_hold.held & hud::kCrossCard) ? "held on its own quad" : "gone (held time over)",
+                popup, banner);
+        }
+    }
+    ++g_probeFrames;
+    float probe[16];
+    std::memcpy(probe, constants, sizeof(probe));
+    probe[7] = 3.0f;   // mask.w: the probe
+    probe[11] = 0.0f;  // extra.w: nothing held
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_probeRtvHeap->GetCPUDescriptorHandleForHeapStart();
+    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    D3D12_VIEWPORT viewport{0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+    D3D12_RECT scissor{0, 0, 1, 1};
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &scissor);
+    list->SetGraphicsRoot32BitConstants(1, 16, probe, 0);
+    list->SetPipelineState(g_probePso);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->DrawInstanced(3, 1, 0, 0);
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = g_probeTarget;
+    barrier.Transition.Subresource = 0;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    list->ResourceBarrier(1, &barrier);
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    dst.pResource = g_probeReadback;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint.Offset = static_cast<UINT64>(slot) * kProbeStride;
+    dst.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    dst.PlacedFootprint.Footprint.Width = 1;
+    dst.PlacedFootprint.Footprint.Height = 1;
+    dst.PlacedFootprint.Footprint.Depth = 1;
+    dst.PlacedFootprint.Footprint.RowPitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+    D3D12_TEXTURE_COPY_LOCATION src{};
+    src.pResource = g_probeTarget;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    src.SubresourceIndex = 0;
+    list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(1, &barrier);
+    int bits = g_hold.held;
+    if (g_settings.cardScale > 0.0f) bits |= 8;  // the card on its own quad
+    return bits;
+}
+
 void ReadSettings() {
-    std::ifstream file(g_dir + L"hud.txt", std::ios::binary);
+    switches::Stream file(g_dir, L"hud.txt", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
     g_settings = hud::Parse(text);
     Log("hud: settings distance=%.2f m size=%.0f deg band=%.2f opacity=%.2f key=%.2f "
         "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
         "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d "
-        "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s",
+        "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s card_scale=%.2f "
+        "card_hold=%.2f s card_frames=%d",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
         g_settings.layout ? "parts" : "band", g_settings.spread, g_settings.bottom,
         g_settings.top, g_settings.mask, g_settings.fullLayer ? 1 : 0,
         g_settings.prompts ? 1 : 0, g_settings.fightClean ? 1 : 0, g_settings.fightRadius,
-        g_settings.promptsEase);
+        g_settings.promptsEase, g_settings.cardScale, g_settings.cardHold,
+        g_settings.cardFrames);
 }
 
 }  // namespace
@@ -283,6 +477,9 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             bool haveBeforeUi, float promptShare, const float* tint) {
     g_drawn = false;
     g_promptShare = 0.0f;
+    g_bannerOn = false;
+    g_popupOn = false;
+    g_cardOn = false;
     if (!g_ready || !list || !heap || g_acquired) {
         return false;
     }
@@ -307,14 +504,6 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     // Acquired in RENDER_TARGET (XR_KHR_D3D12_enable), released in it: no transition.
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
     rtv.ptr += static_cast<SIZE_T>(index) * g_rtvSize;
-    const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    list->ClearRenderTargetView(rtv, clear, 0, nullptr);
-    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-    D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(g_width),
-                            static_cast<float>(g_height), 0.0f, 1.0f};
-    D3D12_RECT scissor{0, 0, static_cast<LONG>(g_width), static_cast<LONG>(g_height)};
-    list->RSSetViewports(1, &viewport);
-    list->RSSetScissorRects(1, &scissor);
     list->SetGraphicsRootSignature(g_root);
     ID3D12DescriptorHeap* heaps[] = {heap};
     list->SetDescriptorHeaps(1, heaps);
@@ -327,13 +516,26 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
                              ? (promptShare < 1.0f ? promptShare : 1.0f)
                              : 0.0f;
     const bool guard = haveBeforeUi && tint && tint[3] > 0.0f;
-    const float constants[16] = {g_settings.band,   g_settings.opacity,
+    const bool banner = BannerWanted(haveBeforeUi);
+    const bool popup = PopupWanted(haveBeforeUi);
+    float constants[16] = {g_settings.band,   g_settings.opacity,
                                  g_settings.key,    static_cast<float>(g_settings.layout),
                                  haveBeforeUi ? 1.0f : 0.0f, g_settings.mask,
                                  g_settings.fullLayer ? 1.0f : 0.0f, 0.0f,
-                                 prompt, 0.0f, 0.0f, 0.0f,
+                                 prompt, banner ? 1.0f : 0.0f, popup ? 1.0f : 0.0f, 0.0f,
                                  guard ? tint[0] : 0.0f, guard ? tint[1] : 0.0f,
                                  guard ? tint[2] : 0.0f, guard ? (tint[3] < 1.0f ? tint[3] : 1.0f) : 0.0f};
+    // The regions held (hud::CrossHold): only with the parts and the split's pair.
+    g_heldBits = g_settings.layout == 1 && haveBeforeUi ? Probe(list, constants) : 0;
+    constants[11] = static_cast<float>(g_heldBits);
+    const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    list->ClearRenderTargetView(rtv, clear, 0, nullptr);
+    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(g_width),
+                            static_cast<float>(g_height), 0.0f, 1.0f};
+    D3D12_RECT scissor{0, 0, static_cast<LONG>(g_width), static_cast<LONG>(g_height)};
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &scissor);
     list->SetGraphicsRoot32BitConstants(1, 16, constants, 0);
     // Which way the HUD is cut, for the log when it changes.
     static int lastWay = -1;
@@ -347,6 +549,9 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->DrawInstanced(3, 1, 0, 0);
     g_drawn = true;
     g_promptShare = prompt;
+    g_bannerOn = banner;
+    g_popupOn = popup;
+    g_cardOn = (g_heldBits & 8) && (g_heldBits & hud::kCrossCard);
     // The prompt line's quad comes and goes (worldui::PromptLine), for the log.
     static bool promptShown = false;
     if (promptShown != (prompt > 0.0f)) {
@@ -380,11 +585,14 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->SetGraphicsRootDescriptorTable(2, before);
     // shaders/hud.hlsl: info (band, the UI's share, no key, layout), mask (the split's pair,
     // threshold, full layer, where: xr/WorldUi.h EyesMode), extra (no prompt line: the eyes
-    // never leave it out), tint (no guard: the eyes keep what the game shows).
+    // never leave it out; the banner and the pop-ups, which are on their own quads, are left
+    // out), tint (no guard: the eyes keep what the game shows).
     const float share = weight > 1.0f ? 1.0f : weight;
     const float constants[16] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
                                  1.0f, g_settings.mask, g_settings.fullLayer ? 1.0f : 0.0f, mode,
-                                 0.0f, 0.0f, 0.0f, 0.0f,
+                                 0.0f, BannerWanted(true) ? 1.0f : 0.0f,
+                                 PopupWanted(true) ? 1.0f : 0.0f,
+                                 static_cast<float>(g_heldBits),
                                  0.0f, 0.0f, 0.0f, 0.0f};
     list->SetGraphicsRoot32BitConstants(1, 16, constants, 0);
     list->SetPipelineState(g_eyePso);
@@ -446,22 +654,74 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         quad->size = {placed.width, placed.height};
     };
     // The parts need a quad each; a runtime that takes fewer layers gets the band. The prompt
-    // line is one more, while it is drawn and there is room.
+    // line, the banner and the pop-ups are one more each, while drawn and there is room.
     if (g_settings.layout == 1 && maxQuads >= hud::kParts) {
+        // A card held on its own quad (hud::CardBox): the quads whose rectangles meet it are
+        // left out (they are empty then: the shader keeps their regions in the eyes).
+        const bool card = g_cardOn;
         const hud::Part* parts = hud::Parts();
+        int count = 0;
         for (int i = 0; i < hud::kParts; ++i) {
-            fill(&quads[i],
+            if (card && hud::Overlap(parts[i], hud::CardBox())) continue;
+            fill(&quads[count++],
                  hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, parts[i]),
                  parts[i].u0, parts[i].v0, parts[i].u1, parts[i].v1);
         }
-        if (g_promptShare > 0.0f && maxQuads > hud::kParts) {
+        if (card && count < maxQuads) {
+            const hud::Part& c = hud::CardBox();
+            fill(&quads[count++],
+                 hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, c,
+                                 hud::PopupDegrees(g_settings.cardScale, imageTanH,
+                                                   g_settings.popupMin),
+                                 -1.0f),
+                 c.u0, c.v0, c.u1, c.v1);
+        }
+        if (g_promptShare > 0.0f && !card && count < maxQuads) {
             const hud::Part& line = hud::PromptPart();
-            fill(&quads[hud::kParts],
+            fill(&quads[count++],
                  hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, line), line.u0,
                  line.v0, line.u1, line.v1);
-            return hud::kParts + 1;
         }
-        return hud::kParts;
+        const float aspect = hud::ImageAspect(imageTanH, imageTanV);
+        const float bannerDeg =
+            hud::PopupDegrees(g_settings.bannerScale, imageTanH, g_settings.popupMin);
+        const float popupDeg =
+            hud::PopupDegrees(g_settings.popupScale, imageTanH, g_settings.popupMin);
+        // Where they are, once (and again when hud.txt changes them).
+        static float loggedBanner = -1.0f, loggedPopup = -1.0f, loggedYaw = -1.0f;
+        if ((g_bannerOn || g_popupOn) && (loggedBanner != bannerDeg || loggedPopup != popupDeg ||
+                                          loggedYaw != g_settings.bannerYaw)) {
+            loggedBanner = bannerDeg;
+            loggedPopup = popupDeg;
+            loggedYaw = g_settings.bannerYaw;
+            const hud::Part& b = hud::BannerPart();
+            const hud::Part& p = hud::PopupPart();
+            float by = 0, bp = 0, py = 0, pp = 0;
+            hud::PopupAngles(b, bannerDeg, aspect, g_settings.bannerYaw, &by, &bp);
+            hud::PopupAngles(p, popupDeg, aspect, -1.0f, &py, &pp);
+            const float image = hud::ImageDegrees(imageTanH);
+            Log("hud: banner u %.2f-%.2f v %.2f-%.2f -> %.1f deg wide (%.0f%% of the eyes' %.0f), "
+                "%.1f deg right of the anchor, pitch %.1f; pop-ups u %.2f-%.2f v %.2f-%.2f -> "
+                "%.1f deg wide (%.0f%%), yaw %.1f pitch %.1f (regions the UI crosses stay in the eyes)",
+                b.u0, b.u1, b.v0, b.v1, (b.u1 - b.u0) * bannerDeg, 100.0f * bannerDeg / image,
+                image, -by, bp, p.u0, p.u1, p.v0, p.v1, (p.u1 - p.u0) * popupDeg,
+                100.0f * popupDeg / image, py, pp);
+        }
+        if (g_bannerOn && !card && count < maxQuads) {
+            const hud::Part& b = hud::BannerPart();
+            fill(&quads[count++],
+                 hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, b, bannerDeg,
+                                 g_settings.bannerYaw),
+                 b.u0, b.v0, b.u1, b.v1);
+        }
+        if (g_popupOn && !card && count < maxQuads) {
+            const hud::Part& p = hud::PopupPart();
+            fill(&quads[count++],
+                 hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, p, popupDeg,
+                                 -1.0f),
+                 p.u0, p.v0, p.u1, p.v1);
+        }
+        return count;
     }
     fill(&quads[0], hud::Place(g_settings, g_anchor, head, imageTanH, imageTanV), 0.0f, 0.0f,
          1.0f, 1.0f);
@@ -486,6 +746,8 @@ void Destroy() {
         g_eyePso = nullptr;
     }
     g_eyeTried = false;
+    DestroyProbe();
+    g_probeTried = false;
     if (g_root) {
         g_root->Release();
         g_root = nullptr;

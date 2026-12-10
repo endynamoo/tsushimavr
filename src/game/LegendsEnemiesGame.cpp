@@ -22,6 +22,7 @@
 #include "game/LegendsLooks.h"
 #include "game/MoreEnemies.h"
 #include "game/PsysLookupGame.h"
+#include "game/SpawnSystem.h"
 
 namespace tsv::legends {
 namespace {
@@ -132,6 +133,9 @@ std::atomic<bool> g_managerReady{false};  // the spawn manager's bytes as expect
 std::atomic<bool> g_looksOn{false};
 std::atomic<bool> g_probeOn{false};
 std::atomic<bool> g_looksProbeOn{false};  // `looks_probe` (docs/LEGENDS-LOOKS.md)
+std::atomic<bool> g_costumesOn{false};    // `costumes` (EnemyCostumes.h, docs/ARMOUR.md 3)
+std::atomic<uint32_t> g_costumeSaid{0};   // the per-spawn costume lines (a cap against a flood)
+constexpr uint32_t kMostCostumeLines = 2000;
 std::atomic<uint64_t> g_lookIds[kMostSpawnKinds] = {};
 std::atomic<int32_t> g_lookFor[kMostSpawnKinds] = {};
 std::atomic<int> g_lookCount{0};
@@ -649,16 +653,32 @@ void LooksPerson(uintptr_t object, int32_t archetype) {
         static_cast<unsigned long long>(data), count, at ? line : "-");
 }
 
-// ApplyFlavors' start (any thread the game spawns on). `looks`: for a person who will be
-// swapped (an Oni swap for his archetype and his roll under `chance`; any person with
-// `looks_all`), the first `looks` id his prefab carries is added to the ids (or replaces them),
-// by pointing the call at the mod's own list. Nothing else is written; a prefab without the
-// look keeps the game's call as it is.
+// Whether `object` is the person of one of the mod's Oni members waiting to appear (the spawn
+// system publishes them for any thread; a member's person +0x70 is read in place).
+std::atomic<uint32_t> g_oniMadeSeen{0};
+bool OniMade(uintptr_t object) {
+    uintptr_t members[spawnsys::kMostOniWaiting];
+    const int n = spawnsys::OniWaitingMembers(members, spawnsys::kMostOniWaiting);
+    for (int i = 0; i < n; ++i) {
+        if (Get<uintptr_t>(members[i] + 0x70, 0) == object) return true;
+    }
+    return false;
+}
+
+// ApplyFlavors' start (any thread the game spawns on). `looks`: for one of the mod's Oni members
+// (oni.txt's groups, `spawn`: told by the spawn system's list, or by an Oni archetype), or a
+// person who will be swapped (an Oni swap for his archetype and his roll under `chance`; any
+// person with `looks_all` and his roll), the first `looks` id his prefab carries is added to the
+// ids (or replaces them). `costumes` (EnemyCostumes.h): a plain Mongol gets one of his body
+// type's tribe costumes (and maybe a helmet) among the ones his prefab carries, after the
+// game's ids. Both by pointing the call at the mod's own list. Nothing else is written; a
+// prefab without them keeps the game's call as it is.
 void OnApplyFlavors(SafetyHookContext& ctx) {
     const bool looks = g_looksOn.load(std::memory_order_relaxed);
+    const bool costumes = g_costumesOn.load(std::memory_order_relaxed);
     const bool probe = g_probeOn.load(std::memory_order_relaxed);
     const bool looksProbe = g_looksProbeOn.load(std::memory_order_relaxed);
-    if (!looks && !probe && !looksProbe) return;
+    if (!looks && !costumes && !probe && !looksProbe) return;
     const uintptr_t object = static_cast<uintptr_t>(ctx.rcx);
     if (!IsPerson(object)) return;
     // Already flavored: the game's call does nothing.
@@ -683,37 +703,76 @@ void OnApplyFlavors(SafetyHookContext& ctx) {
                 count > 1 ? HashText(ids[1], b, sizeof(b)) : "");
         }
     }
-    if (!looks) return;
-    const bool all = g_looksAll.load(std::memory_order_relaxed);
-    if (!all && TargetFor(archetype, g_lookOnly.load(std::memory_order_relaxed)) < 0) return;
-    if (!Chosen(object, g_salt, g_lookChance.load(std::memory_order_relaxed))) return;
-    // The `looks` lines for him (his archetype, or the Oni one he becomes), in the file's order.
-    const int32_t target = TargetFor(archetype, -1);
-    uint64_t wanted[kMostSpawnKinds] = {};
-    int wantedCount = 0;
-    const int lines = g_lookCount.load(std::memory_order_relaxed);
-    for (int i = 0; i < lines && i < kMostSpawnKinds; ++i) {
-        if (LookFor(g_lookFor[i].load(std::memory_order_relaxed), archetype, target)) {
-            wanted[wantedCount++] = g_lookIds[i].load(std::memory_order_relaxed);
+    if (!looks && !costumes) return;
+    const bool oni = spawnsys::OniArchetype(archetype) || OniMade(object);
+    uint64_t look = 0;
+    if (looks) {
+        const bool all = g_looksAll.load(std::memory_order_relaxed);
+        if (oni && g_oniMadeSeen.fetch_add(1, std::memory_order_relaxed) < 8) {
+            Log("%s: looks: %llX (%s) is one of the mod's Oni at its spawn", kName,
+                static_cast<unsigned long long>(object), animal::Name(archetype));
+        }
+        bool wants = true;
+        if (!oni) {
+            wants = (all || TargetFor(archetype, g_lookOnly.load(std::memory_order_relaxed)) >= 0) &&
+                    Chosen(object, g_salt, g_lookChance.load(std::memory_order_relaxed));
+        }
+        // The `looks` lines for him (his archetype, or the Oni one he becomes), in the file's order.
+        const int32_t target = TargetFor(archetype, -1);
+        uint64_t wanted[kMostSpawnKinds] = {};
+        int wantedCount = 0;
+        const int lines = g_lookCount.load(std::memory_order_relaxed);
+        for (int i = 0; wants && i < lines && i < kMostSpawnKinds; ++i) {
+            if (LookFor(g_lookFor[i].load(std::memory_order_relaxed), archetype, target)) {
+                wanted[wantedCount++] = g_lookIds[i].load(std::memory_order_relaxed);
+            }
+        }
+        if (wantedCount > 0) {
+            int n = 0;
+            look = FirstCarried(object, wanted, wantedCount, &n);
+            if (!look && g_noLookSaid.fetch_add(1, std::memory_order_relaxed) < 8) {
+                Log("%s: looks: %llX (%s): his prefab carries none of the `looks` (%d flavors): "
+                    "the game's own look", kName, static_cast<unsigned long long>(object),
+                    animal::Name(archetype), n);
+            }
         }
     }
-    if (wantedCount == 0) return;
-    int n = 0;
-    const uint64_t look = FirstCarried(object, wanted, wantedCount, &n);
-    if (!look) {
-        if (g_noLookSaid.fetch_add(1, std::memory_order_relaxed) < 8) {
-            Log("%s: looks: %llX (%s): his prefab carries none of the `looks` (%d flavors): "
-                "the game's own look", kName, static_cast<unsigned long long>(object),
-                animal::Name(archetype), n);
+    // The costume (EnemyCostumes.h): plain Mongols only (never one who gets an Oni look).
+    CostumeChoice costume;
+    if (costumes && !oni && !look) {
+        int rows = -1;
+        const auto carried = [&](uint64_t h) { return FirstCarried(object, &h, 1, &rows) == h; };
+        costume = ChooseCostume(archetype, Roll(object, g_salt ^ 0xC0571E5ull), Roll(object, g_salt ^ 0x4E1E7ull),
+                                Roll(object, g_salt ^ 0x4E1E8ull), carried);
+        if (costume.cls != CostumeClass::None &&
+            g_costumeSaid.fetch_add(1, std::memory_order_relaxed) < kMostCostumeLines) {
+            const char* const* names = Costumes(costume.cls);
+            const char* const* helmets = Helmets(costume.cls);
+            if (costume.costume) {
+                Log("%s: costumes: %llX (%s, %s): APPLIED %s (%d of %d carried)%s%s%s", kName,
+                    static_cast<unsigned long long>(object), animal::Name(archetype),
+                    CostumeClassName(costume.cls), names[costume.costumeIndex], costume.costumesCarried,
+                    kCostumesPerClass,
+                    costume.helmet ? "; helmet " : (costume.helmetRolled ? "; helmet REFUSED (none of " : ""),
+                    costume.helmet ? helmets[costume.helmetIndex] : (costume.helmetRolled ? "the 3 carried)" : ""),
+                    costume.helmetRolled ? "" : "; no helmet this time");
+            } else {
+                Log("%s: costumes: %llX (%s, %s): REFUSED: his prefab carries none of the %d %s tribe costumes "
+                    "(%d flavors): the game's own look", kName, static_cast<unsigned long long>(object),
+                    animal::Name(archetype), CostumeClassName(costume.cls), kCostumesPerClass,
+                    CostumeClassName(costume.cls), rows);
+            }
         }
-        return;
     }
+    const uint64_t extras[3] = {look, costume.costume, costume.costume ? costume.helmet : 0};
+    if (!extras[0] && !extras[1]) return;
     static thread_local uint64_t mine[kMostIds];
-    const int total = LookIds(ids, count, look, g_lookReplace.load(std::memory_order_relaxed),
-                              mine, kMostIds);
+    const int total = ComposeIds(ids, count, extras, 3,
+                                 look && g_lookReplace.load(std::memory_order_relaxed), mine, kMostIds);
     if (total <= 0) return;
     ctx.r8 = reinterpret_cast<uintptr_t>(mine);
     ctx.rdx = static_cast<uintptr_t>(total);
+    if (!look) return;
     std::lock_guard lock(g_lookLock);
     g_looked[g_nextLooked] = Looked{object, look, archetype, false};
     g_nextLooked = (g_nextLooked + 1) % kMostLooked;
@@ -894,6 +953,7 @@ void Remove() {
     g_looksOn.store(false);
     g_probeOn.store(false);
     g_looksProbeOn.store(false);
+    g_costumesOn.store(false);
     g_flavorHook = {};
     g_looksReady.store(false);
     std::lock_guard lock(g_lock);
@@ -905,7 +965,8 @@ void Remove() {
 
 void SetSettings(bool exists, const std::string& text) {
     int bad = 0;
-    const Settings s = Parse(text.c_str(), exists, &bad);
+    bool old = false;
+    const Settings s = ParseShipped(text.c_str(), exists, &bad, &old);
     {
         std::lock_guard lock(g_settingsLock);
         if (g_settingsKnown && SameSettings(s, g_settings)) return;
@@ -924,13 +985,19 @@ void SetSettings(bool exists, const std::string& text) {
     g_looksOn.store(s.on && s.lookCount > 0 && g_ready.load() && g_looksReady.load());
     g_probeOn.store(s.on && s.probe && g_looksReady.load());
     g_looksProbeOn.store(s.on && s.looksProbe && g_looksReady.load());
-    if (s.on && (s.probe || s.looksProbe || s.lookCount > 0 || s.spawnCount > 0)) {
+    g_costumesOn.store(s.on && s.costumes && g_looksReady.load());
+    if (s.on && (s.probe || s.looksProbe || s.lookCount > 0 || s.spawnCount > 0 || s.costumes)) {
         GuessName(0);  // the dictionary made here, on the control thread, not in a spawn
     }
     if (!s.on) {
         Log("%s: legends_enemies.txt %s: off%s", kName, exists ? "says off" : "not there",
             g_swapped.load() ? " (the swapped enemies get their own archetype back)" : "");
         return;
+    }
+    if (old) {
+        Log("%s: legends_enemies.txt is the 2026-12-09 shipped text (every Mongol swapped): read as "
+            "today's (no swaps; the Oni looks for the mod's Oni members; oni.txt spawns the Oni)",
+            kName);
     }
     Log("%s: legends_enemies.txt there: ON, chance %.2f, only %s, hits %.2f (a swapped enemy "
         "takes %.2f times the hits of the plain one), probe %s, looks_probe %s%s%s",
@@ -939,6 +1006,12 @@ void SetSettings(bool exists, const std::string& text) {
         s.looksProbe ? (g_looksReady.load() ? "on" : "NOT ready") : "off",
         bad ? ", lines not understood: " : "",
         bad ? std::to_string(bad).c_str() : "");
+    Log("%s: costumes %s: %s", kName, s.costumes ? "on" : "off",
+        !s.costumes ? "the enemies wear the game's own picks (`costumes off`)"
+        : g_looksReady.load()
+            ? "each plain Mongol spawned wears one of his body type's tribe costumes 01..05 his prefab carries "
+              "(a third of them a helmet too); every pick is logged (\"costumes: ... APPLIED / REFUSED\")"
+            : "NOT ready (the flavor hook is not ready): the game's own picks");
     if (s.lookCount > 0 || s.spawnCount > 0) {
         char looks[256] = "", spawns[160] = "";
         size_t a = 0, b = 0;

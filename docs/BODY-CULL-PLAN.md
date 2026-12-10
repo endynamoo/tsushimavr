@@ -5,6 +5,10 @@ the game. Tags as in RE-NOTES: **[static]** read in code or the exe, **[trace]**
 `draw_trace_1.log` (2026-12-03, `build/housekeeping/build/launcher/build/clips/`), **[live]**
 measured before (cited), **[guess]** not checked.
 
+**Status 2026-12-09 (0.2):** the head part is done another way: `head_view.txt` skips his head's
+draws in the main view only, and his shadow keeps them (docs/HEAD-SHADOW-PLAN.md section 6,
+confirmed in the headset). The body cone below is not built.
+
 ## What the owner wants
 
 1. His head, helmet and mask back, not hidden whole.

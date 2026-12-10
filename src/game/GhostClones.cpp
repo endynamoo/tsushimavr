@@ -13,6 +13,7 @@
 #include "game/MoreEnemies.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
+#include "game/SpawnSystem.h"
 
 namespace tsv::ghostclones {
 namespace {
@@ -162,6 +163,21 @@ const char* FactionName(int32_t f) {
 
 const char* TowardsName(int32_t t) {
     return t == 1 ? "allied" : t == 2 ? "hostile" : t == 0 ? "none" : "?";
+}
+
+// The team byte of a person's team component ([+0xB8] + 4, Sides.h), or -1.
+int TeamByte(uintptr_t who) {
+    const uintptr_t team = who ? Get<uintptr_t>(who + 0xB8, 0) : 0;
+    return team >= 0x10000 ? static_cast<int>(Get<uint8_t>(team + 4, 0xFF)) : -1;
+}
+
+// The team probe (docs/JUTSU.md 3.3): the clone's side and team byte against its enemy's.
+void TeamProbe(uintptr_t clone, uintptr_t foe, char* out, size_t size) {
+    const int mine = realhit::SideOfPerson(clone), theirs = foe ? realhit::SideOfPerson(foe) : -1;
+    std::snprintf(out, size, "team probe: side %d (team byte %d) vs its enemy's side %d (team byte %d), "
+                  "the hostile side %d: %s",
+                  mine, TeamByte(clone), theirs, foe ? TeamByte(foe) : -1, realhit::HostileSide(),
+                  ghosthost::TeamsName(ghosthost::TeamsOf(mine, theirs)));
 }
 
 // One line about a person's sides, for the log.
@@ -449,13 +465,13 @@ void Turn(uintptr_t jin, Slot& s, uint64_t now) {
 void Release(Slot& s, const char* why) {
     if (s.person) roommove::Unlead(s.person);
     DropSpec(s);
-    bool out = false;
-    if (s.member) out = enemies::ReleaseClone(s.roster, s.member);
     if (s.member) {
+        // The spawn system's Release: never freed (bout 241's crash); defeated by the game's
+        // code if it lives, retired in its roster if it never appeared.
+        const char* done = spawnsys::Release(s.member, "ghost host");
         Log("%s: clone %llX (member %llX) for %llX %s: %s", ghosthost::kName,
             static_cast<unsigned long long>(s.person), static_cast<unsigned long long>(s.member),
-            static_cast<unsigned long long>(s.foe), why,
-            out ? "taken out of its roster" : "NOT found in its roster (left to the game)");
+            static_cast<unsigned long long>(s.foe), why, done);
     }
     const bool built = s.specBuilt;
     uint8_t spec[kSpecSize];
@@ -519,6 +535,22 @@ void Install(uintptr_t base) {
         ask ? "found" : "NOT found", g_towardsOk ? "found" : "NOT found");
 }
 
+bool TurnToJin(uintptr_t person, char* said, size_t size) {
+    if (!g_ready || !IsPerson(person)) {
+        std::snprintf(said, size, "%s", !g_ready ? "the turn's code is not as expected"
+                                                 : "not a person");
+        return false;
+    }
+    const int32_t pinned = Override(person, 0x70);
+    const bool wrote = pinned < 0 && WriteFaction(person, ghosthost::kJapanese);
+    const bool set = CallSetRelation(person, ghosthost::kBuddy);
+    std::snprintf(said, size, "faction %s, hero relationship Buddy %s",
+                  wrote ? "Japanese written"
+                        : (pinned >= 0 ? "NOT written (the roster overrides it)" : "NOT written (it threw)"),
+                  set ? "set (the game's setter)" : "NOT set (it threw)");
+    return wrote || set;
+}
+
 bool IsClone(uintptr_t person) {
     if (!person) return false;
     for (const auto& p : g_clonePeople) {
@@ -541,7 +573,20 @@ void Begin(const ghosthost::Config& c, uintptr_t jin, const uintptr_t* foes, int
     Step(c, jin, foes, n, now);
 }
 
+// The spawn system's notes of the clones (appeared, down, never appeared, roster gone): logged.
+void Notes() {
+    spawnsys::Note notes[16];
+    const int k = spawnsys::TakeNotes(spawnsys::Caller::Clones, notes, 16);
+    for (int i = 0; i < k; ++i) {
+        const spawnsys::Note& e = notes[i];
+        Log("%s: the spawn system: clone member %llX (%s) %s, %.1f s after it was made", ghosthost::kName,
+            static_cast<unsigned long long>(e.member), spawnsys::FactionName(e.faction),
+            spawnsys::EventName(e.event), e.ms > e.madeMs ? (e.ms - e.madeMs) / 1000.0 : 0.0);
+    }
+}
+
 void Step(const ghosthost::Config& c, uintptr_t jin, const uintptr_t* foes, int n, uint64_t now) {
+    Notes();
     if (!g_live) return;
     // New ghosts get a clone; slots whose enemy is no longer a ghost go.
     for (Slot& s : g_slots) {
@@ -607,8 +652,10 @@ void Step(const ghosthost::Config& c, uintptr_t jin, const uintptr_t* foes, int 
             s.told = true;
             char line[320];
             Sides(s.person, jin, s.foe, line, sizeof(line));
-            Log("%s: clone %llX now: %s", ghosthost::kName,
-                static_cast<unsigned long long>(s.person), line);
+            char teams[320];
+            TeamProbe(s.person, s.foe, teams, sizeof(teams));
+            Log("%s: clone %llX now: %s; %s", ghosthost::kName,
+                static_cast<unsigned long long>(s.person), line, teams);
             // Still Jin's enemy to the game: it would fight him, and his blade passes it by (it
             // counts as an ally). Sent away; the echo stands in.
             if (Towards(s.person, jin) == 2) {

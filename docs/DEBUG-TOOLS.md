@@ -239,10 +239,13 @@ Each returns at once while `miss_mark.txt` is off.
   `recenter`, `training_mode`, `unsupported_build`, `view_patch`, `no_driver_stack_fix`
   (the NVIDIA driver's threads keep the 64 KB stacks it asks for;
   `src/platform/DriverStack.h`), `no_steady_render` (steady render off even with
-  `steady_render.txt`; [STEADY-RENDER.md](STEADY-RENDER.md)), `native_stereo` (both eyes made
-  from one middle view and its depth, or with `on` both eyes rendered in one tick; read at
+  `steady_render.txt`; [STEADY-RENDER.md](STEADY-RENDER.md)), `native_stereo` (since
+  2026-12-09 a setting on the launcher's Picture page, "Both eyes in each frame (early test, not
+  true native stereo yet)"; off with no file, and 0.2 renders with alternate eyes: `on` renders
+  both eyes in one tick but makes leaf shadows flicker; read at
   start; [NATIVE-STEREO.md](NATIVE-STEREO.md); `native_stereo_try` is written by the mod, its
-  crash guard for `on`'s first minute),
+  crash guard for `on`'s first stretch, and `native_stereo_failed` says why `on` failed (the game
+  closed; `on fallback` keeps playing in AER), shown once by the launcher),
   `mushin_wind` (Mushin's gust of the game's wind and the breath; on without it, `off` or its
   words; [MUSHIN.md](MUSHIN.md) "The wind"), `mushin_layers` (what keeps real time in Mushin's
   focus, `<layer> slow|real` lines; the defaults without it; [MUSHIN.md](MUSHIN.md) "Layers").
@@ -277,7 +280,7 @@ tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
 | File | List | Default (no file) | What it does | Tested |
 |---|---|---|---|---|
 | `skip_splash.txt` | Dev | **On**: the boot movie is skipped | `off` plays the splash again (safe mode plays it too). Each boot's states are logged with the seconds since the launch ([MAIN-MENU.md](MAIN-MENU.md) "Straight to the title") | Yes (PR #49) |
-| `main_menu.txt` | Dev | Off | The title menu cut down to Start, Load Game and Quit Game, with Options in the corner, and the cursor skip; `probe`, `skip` and rule lines ([MAIN-MENU.md](MAIN-MENU.md)) | Yes (bouts 193 to 198) |
+| `main_menu.txt` | Dev | Off (shipped `vr on` since 2026-12-09) | The title menu cut down to Start, Load Game and Quit Game, with Options in the corner, and the cursor skip; `probe`, `skip` and rule lines ([MAIN-MENU.md](MAIN-MENU.md)) | Yes (bouts 193 to 198) |
 | `auto_continue.txt` | Dev | Off | Loads the newest save from the title by itself, through the game's own load; `delay`, `presses` | Yes (bout 191) |
 | `title_background.txt` | Dev | Off: the game's own title (the katana in the grass) | `legends` draws the title in the Legends red in the headset; empty or `game` is the game's. With `no_title_grade_pipeline.txt` the grade's pipeline is not made ([MAIN-MENU.md](MAIN-MENU.md) "The Legends background") | Not yet |
 | `quiver_mesh.txt` | Combat | **On** | Jin's quiver moved onto the grab spot, the mod's arrows in its mouth as many as he has (at most 6); none left, a grip takes nothing. `off 1`, `move 0`, `mouth <cm>`, `arrows <n>`, `lift <cm>` ([LAUNCHER-SETTINGS.md](LAUNCHER-SETTINGS.md)) | Not yet |
@@ -287,18 +290,40 @@ tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
 | `mushin_wind.txt` | Dev | **On** | The focus's gust of the game's wind along Jin's gaze: `off`, `speed`, `least`, `gust`, `rise`, `hold` (`hold fixed` for the old 4 s), `ease`, `swirl` (the wind turning round Jin), `breath <hex>` and `leaves <hex>` (off until an effect ID is known), `mouth`, `radius`, `ring` ([MUSHIN.md](MUSHIN.md) "The wind") | The gust ran (bout 206) |
 | `mushin_layers.txt` | Dev | The defaults: `jin`, `wind` and `leaves` real, the rest slowed | `<layer> slow\|real` lines for `jin`, `wind`, `leaves`, `particles`, `cloth`, `weather`, `audio`, `enemies`, `projectiles`; `momentum <cap> <seconds>` (x1.8 over 3 s; `momentum 0` off); `dash lift <cm>` (5; 0 to 30, `0` the game's height); `solve off` (Jin's moves on his own clock in the move solve, on by default: off, the old stretch after the collision) ([MUSHIN.md](MUSHIN.md) "Layers", "The move solve") | The wind's layer yes (bout 209); the rest not yet |
 | `infinite_resolve.txt` | Dev | Off | Jin's Resolve stays at its maximum (above); Mushin and Kage-Kubi spend none while it is on | On in bout 213, not confirmed |
-| `vr_input.txt` | Dev | Off: the virtual pad (ViGEm); with no ViGEmBus the direct way anyway | `direct`: the VR controllers go into the game's own pad object (bits ORed at its edge step +0x53EE90, sticks at +0x53E790, triggers), merged with a real pad, frame-exact presses, the game kept in gamepad mode while they are live, no virtual pad; `vigem`: never the direct way; `ignore_blocked`: press even while NxInput says input is blocked. The right stick click's crouch always goes the direct way ([xr/PadInject.h](../src/xr/PadInject.h)) | Not yet |
+| `vr_input.txt` | Dev | Off: the virtual pad (ViGEm); with no ViGEmBus the direct way anyway | `direct`: the VR controllers go into the game's own pad object (bits ORed at its edge step +0x53EE90, sticks at +0x53E790, triggers), merged with a real pad, frame-exact presses, the game kept in gamepad mode while they are live, no virtual pad; `vigem`: never the direct way; `ignore_blocked`: press even while NxInput says input is blocked. The right stick click's crouch always goes the direct way ([xr/PadInject.h](../src/xr/PadInject.h)). `horse_call_direct`, `heal_direct`, `assassinate_direct` `on`/`off` (on with no word, shipped on): the horse call, the gourd's heal and the mod's assassination are asked of the game by key, the old button only if it says no; `finisher_direct`, `counter_direct`, `dodge_counter_direct`, `execution_direct`, `end_suffering_direct`, `mushin_x_direct`, `heavy_direct` (the same, shipped on): the mod's own X and Y for the game's moves (the finisher, the counters, the X after a refused dive) are asked at the enemy by key, the X or Y only if it says no; the finisher's and execution's keys are learned from the game's plan for the first X ([game/DirectAsk.h](../src/game/DirectAsk.h)); `block_direct` (the same, shipped on): the game's guard for the mod's physical block, parry and deflect is asked of the katana by key and held by the mod, LB only if it says no or until its key is learned from the game's plan for the first LB ([game/DirectBlock.h](../src/game/DirectBlock.h)) | Not yet |
 | `kage_kubi.txt` | Dev | Off (work in progress; the file, even empty, turns it on) | Kage-Kubi with the tanto and a tap of the right stick click: `off`, `range`, `cooldown`, `cost`, `fade`, `pair stab\|assassinate\|finisher\|heavy` (stab), `smoke`, `smoke cost`, `smoke time`, `smoke radius`, `smoke at target\|start\|both` (target), `smoke way spawn\|throw` (spawn), `smoke fuse`, `chain`, `head key`, `head row` ([KAGE-KUBI.md](KAGE-KUBI.md) "Settings") | Bout 213 (janky); the rework not yet |
 | `iai.txt` | Dev | **On** | The Iai Flash: a draw that leaves the scabbard fast and across the draw line asks the game's perfect-parry counter at the enemy in reach. `off`, `speed` (cm/s, 800), `across` (deg, 30), `reach` (m, 2; 1 to 3), `cooldown` (s, 6), `cost` (Resolve, 0), `key` (hex, C35806AF769BB7FF), `kill`, `fallback own\|none` (own), `damage` (the fallback hit, 4), `probe`; the old `dash`, `hitch`, `slow`, `perfect`, `aim`, `strong`, `nodash` are ignored ([IAI-FLASH.md](IAI-FLASH.md)) | Not yet |
 | `occupation_dump.txt` | Dev | Off | Read only: once per load (and Ctrl+F9, or L3+R3 held 1 s) every map location, nav painting and roster to `occupation_dump_N.log` and `.csv` in the game folder; `tools/occupation_diff.py` diffs two ([CRUNCH-OCCUPATION-RESEARCH.md](CRUNCH-OCCUPATION-RESEARCH.md) "Built") | Run: 638 locations, 308 with occupation missions |
 | `crunch_occupy.txt` | Dev | Off | On each load, every location's Occupied-kind mission that is Unavailable or Locked is requested Available (the whole map under Mongol control); `dry`, `all` (risky), `shared`, `only`, `skip`, `kinds`, `delay` | Not run yet |
 | `title_scene.txt` | Dev | Off | Legends' real menu scene behind the Ghost title: `probe` logs every warp request, world load and warp state path (with the world-mode byte, the fade's alpha and the skippable-scene slot); `legends` sends the title's warp to the island with Legends' menu mission; `mission` adds the mission to `ghost_title`; `flags`, `tries`, `bounce` ([MAIN-MENU.md](MAIN-MENU.md) "The Legends scene behind the title") | Not yet |
 | `systemic_dump.txt` | Dev | Off | Read only (Big Crunch 0.2): once per load (and Ctrl+F10, or L3+R3 held 1 s) the systemic manager's pools, entries, proxies and live encounters, the roads and spawn sites near Jin, the director's classes near him and every task with its graph and running state to `systemic_dump_N.log` and `systemic_tasks_N.csv`; a light log of the manager's states and every spawn; `off`, `no_tasks`, `no_light`, `radius <m>` ([BIG-CRUNCH-0.2.md](BIG-CRUNCH-0.2.md) "Built: the systemic probe and Jin's buffs") | Not yet |
+| `game_menu.txt` | Dev | Off | Read only: `probe` logs the game's 88 screens as they open and close, the menus' active state, the pause counts, the focus, the lit tab and Options page and every lit row with its texts; Ctrl+F10 writes `game_menu_dump_N.log` (every open screen's tree); `every <ms>`, `nodes <n>`, `text 0`, `hud` ([GAME-MENU.md](GAME-MENU.md)) | Not yet |
 | `jin_buffs.txt` | Dev | Off | Jin only: `damage_taken <f>`, `guard_taken <f>` (the damage step's join +0x854533), `resolve_gain <f>` (+0x8E2A41), `stat <id or name> x\|+\|= <v>` (the stat getter +0x8EB23E), `log`, `off`; read live, hooked the first time the file is there | Not yet |
 | `legends_enemies.txt` | Dev | Off | Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes through SetArchetype +0x69DE50, and back on the killing blow or when the file goes; `chance <0..1>`, `only <archetype>`, `probe`, `off` ([LEGENDS-ENEMIES.md](LEGENDS-ENEMIES.md)) | Not yet |
 | `no_hud_tint_guard.txt` | Dev | **On**: the hit tint guard (2026-12-07) | Read at start: turns off the guard that keeps a coloured tint the game draws in its UI pass (the low-health vignette after a hit) off the HUD's quads ([FLOATING-UI.md](FLOATING-UI.md) "Jin hurt: the red kept off the HUD") | Not yet |
 | `no_title_grade_pipeline.txt` | - | Off | The title grade's pipeline is not made (as the other overlays' `no_*_pipeline.txt`) | - |
-| `boot_menu.txt` | - | - | Not read by any code on `test/rolling-3` yet | - |
+| `boot_menu.txt` | - | - | Retired 2026-12-07: ignored (the mod logs it) | - |
+
+Since 2026-12-09 several of these ship on in the mod's own defaults (`src/core/ShippedDefaults.h`):
+`main_menu.txt` as `vr on` (the VR main menu), `legends_enemies.txt` (the Oni looks on the mod's
+Oni only), `hand_signs.txt`, `ghost_host.txt`, `debug_panel.txt` and more.
+
+### New switches (2026-12-09, 0.2)
+
+Development switches (`DevSwitches()`) that change play; what each ships with and its words are
+in [STATUS.md](STATUS.md), "Live settings". Their logs and probes:
+
+| File | Default | Probe or log |
+|---|---|---|
+| `story.txt` | Off | `probe`: every task's state change once a second (`story_probe_N.log`, `story_tasks_N.csv`); `voices`: each voice line the game loads, once ([STORY-STAMP.md](STORY-STAMP.md), [OWN-STORY.md](OWN-STORY.md)) |
+| `battlefield.txt` | Shipped (`dead_spacing 30 dead_cap 16`) | `probe`: the dead pools and the objects near Jin, read only, in VR and flat (`battlefield_probe_N.log`; [BATTLEFIELD-DEAD.md](BATTLEFIELD-DEAD.md)) |
+| `tutorials.txt`, `progression.txt` | Shipped `off` | `probe` logs the game's tutorial pop-ups / progression cards instead of acting |
+| `prompt_stop.txt` | On with no file | `probe`: a prompt's time stop logged only ([ITEMS-AND-INVENTORY.md](ITEMS-AND-INVENTORY.md)) |
+| `equipment.txt` | Shipped `on` | `probe`: the record logged, nothing applied ([EQUIPMENT-PERSISTENCE.md](EQUIPMENT-PERSISTENCE.md)) |
+| `head_view.txt` | Shipped `on` | `probe` ([HEAD-SHADOW-PLAN.md](HEAD-SHADOW-PLAN.md)) |
+| `menu_button.txt` | Shipped `vr`, `pause on`, `screen on` | the in-game menu's state in the log ([VR-MAIN-MENU.md](VR-MAIN-MENU.md)) |
+| `flat_ff.txt` | `auto` with an empty file; read only with `flat_mode.txt` | the flat cutscene fast-forward (`flat_ff_selftest`) |
+| `place.txt` | Off | `x y z [yaw]` moves Jin there once each time the text changes ([PLACE-JIN.md](PLACE-JIN.md)) |
 
 **Recordings (2026-12-06):** the bout recordings now take the sound of every audio device, so
 the game's sound is there whichever device it plays to (the session's recording setup;

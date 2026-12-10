@@ -11,6 +11,7 @@
 #include "game/MushinStorm.h"
 #include "game/MushinStormGame.h"
 #include "game/Sunshine.h"
+#include "game/WorldLookGame.h"
 
 // The Eternal Sunshine switch (Sunshine.h has the rules and the static notes).
 namespace tsv::sunshine {
@@ -49,6 +50,8 @@ float g_sunKeptHour = 0.0f;
 bool g_sunRefused = false;
 uint32_t g_clockWrites = 0;
 uint64_t g_nextJumpLogAt = 0;  // a jump of the clock logged at most every 5 s
+GameClock g_gameClock;         // the game's own hour while ours holds (given back on release)
+bool g_gateOpen = true;        // worldlook::Allowed() as last seen (its changes logged here)
 bool g_periodsLogged = false;
 
 struct Tag {
@@ -427,12 +430,11 @@ void SetSettings(bool exists, const std::string& text) {
         g_known = true;
         g_settings = next;
         g_version.fetch_add(1, std::memory_order_relaxed);
+        worldlook::NoteUser(0, next.on);
         if (first && !exists) return;  // no file at start: nothing to say
     }
     if (!exists) {
-        Log("%s: sunshine.txt removed: OFF (the game's clock and weather; the clock stays "
-            "where it is and runs on)",
-            kName);
+        Log("%s: sunshine.txt removed: OFF (the game's clock, given back, and its weather)", kName);
         return;
     }
     if (!next.on) {
@@ -464,13 +466,45 @@ void Tick() {
         g_nextMakerAt = 0;
     }
     // Nothing on and nothing of ours left: nothing to do.
-    if (!s.on && !s.probe && g_requestId < 0 && !g_sunHeld) return;
+    if (!s.on && !s.probe && g_requestId < 0 && !g_sunHeld && !g_gameClock.kept()) return;
     const uint64_t now = GetTickCount64();
     uintptr_t hero = 0;
     const bool world = ReadPointer(base + kLocalHero, &hero) && hero >= 0x10000;
     const uintptr_t state = base + kState;
     TimeRead t;
     const bool readOk = ReadTime(state, &t);
+    // The world look's gate (WorldLook.h): closed in the prologue, the title, a cutscene or a
+    // load. Closed, ours acts as off: the clock given back, the sun's override given back, our
+    // weather request taken away, so the game's scene has its own light (bouts 254-256).
+    const bool open = worldlook::Allowed();
+    if (s.on && open != g_gateOpen) {
+        Log("%s: %s (%s)", kName,
+            open ? "on again: the world look's gate is open"
+                 : "held back: the world look's gate is closed; the game's clock, sun and weather",
+            open ? "play" : worldlook::WhyNow());
+    }
+    g_gateOpen = open;
+    if (!open) s.on = false;
+
+    // The game's own clock: given back once ours no longer holds it (off, or the gate closed).
+    float clockRead = 0.0f;
+    const bool clockReadOk = readOk && ClockHour(t.clock, &clockRead);
+    const bool clockOurs = s.on && (s.time == Time::Hold || s.time == Time::Window) &&
+                           g_clockOk.load(std::memory_order_relaxed);
+    if (!clockOurs && g_gameClock.kept() && clockReadOk) {
+        float back = 0.0f;
+        char a[8], b[8];
+        Clock(clockRead, a);
+        if (g_gameClock.Release(clockRead, &back) && WriteClock(state, Fraction(back))) {
+            Clock(back, b);
+            Log("%s: clock: given back to the game: from %s to its own %s", kName, a, b);
+            t.clock = Fraction(back);
+        } else {
+            Log("%s: clock: given back to the game at %s (its own already)", kName, a);
+        }
+    } else if (clockOurs && world && clockReadOk) {
+        g_gameClock.Note(clockRead);
+    }
 
     // The world's clock (Hold, Window): written back when it has run off; the next tick of the
     // game's step takes it and SetTime fires the period's events as for the game's own change.
@@ -479,7 +513,8 @@ void Tick() {
         ClockHour(t.clock, &clockHour) && ClockWrite(s, clockHour, &to)) {
         if (WriteClock(state, Fraction(to))) {
             ++g_clockWrites;
-            // A minute's creep back in Hold is every in-game minute: logged only when it jumps.
+            g_gameClock.Wrote(to);
+            // The creep back in Hold (kHoldStep, a few times a second): logged only when it jumps.
             if (Apart(clockHour, to) > 0.25f && now >= g_nextJumpLogAt) {
                 g_nextJumpLogAt = now + 5000;
                 char a[8], b[8];

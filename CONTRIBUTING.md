@@ -1,4 +1,7 @@
-# Contributing to Tsushima VR
+# Contributing to Genkō: Fallen Tsushima
+
+The project was called Tsushima VR (TsushimaVR) until 2026-12-09; the repository, the
+binaries and the files keep that name.
 
 Thanks for looking. This is a pre-alpha project: the pipeline runs, but most of
 the interesting work is still ahead. Contributions are welcome from reverse
@@ -81,6 +84,9 @@ Every change must keep these green:
 .\build\bin\signatures_selftest.exe
 ```
 
+`tools/deploy.sh` runs its list of self-tests before it installs, and `tools/dev_release.ps1`
+runs every `*_selftest.exe` in `build/bin` (one per file in `tests/`).
+
 `signatures_selftest` also checks every signature against the game's exe when it finds
 one (Steam's default folder, `TSUSHIMAVR_GAME_EXE`, or a path as its argument).
 
@@ -146,7 +152,7 @@ res/            default ini
 
 Record findings in `docs/RE-NOTES.md` with:
 
-- game build (`v1053.9.0623.1807` today) and module-relative offsets, never
+- game build (`v1053.9.1110.1020` since 2026-12-03, [docs/BUILDS.md](docs/BUILDS.md)) and module-relative offsets, never
   absolute addresses;
 - how the offset was found (pattern, page guard, xref, static analysis);
 - what was verified live vs inferred;
@@ -176,6 +182,11 @@ restore path.
 - Update `CHANGELOG.md` under `[Unreleased]` in the same commit.
 - Add new settings, and values that players may want to change, to
   [docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md).
+- A switch the mod should ship on goes in `src/core/ShippedDefaults.h` (written into the game
+  folder once, never over the player's file), and every switch file in `tools/uninstall.ps1`;
+  `launcher_selftest` checks both.
+- A release PR updates [docs/ARCHITECTURE-UML.md](docs/ARCHITECTURE-UML.md) (its "How to
+  update" section).
 - Update the relevant doc when behaviour or an offset changes.
 - Include evidence: build output, self-test lines, log excerpts, and (for VR)
   what the headset showed.

@@ -151,8 +151,8 @@ void TestReasons() {
     char line[512];
     w::Describe(items, kCount, v, line, sizeof(line));
     const std::string s = line;
-    Check("line: names the target", s.find("-> the katana (153 cm, 12 deg off)") == 0);
-    Check("line: the tanto's reason", s.find("the tanto: aim too wide (44 cm, 85 deg, over 70)") !=
+    Check("line: names the target", s.find("-> the katana (153 cm, 12 deg off;") == 0);
+    Check("line: the tanto's reason", s.find("the tanto: aim too wide (44 cm, 85 deg, over 70;") !=
                                           std::string::npos);
     Check("line: the scabbard not loose", s.find("the katana's scabbard: not loose") != std::string::npos);
     w::PullItem none[kCount];
@@ -232,7 +232,7 @@ void TestAlwaysPullable() {
     char line[512];
     w::Describe(items, kCount, v, line, sizeof(line), gate.bodyDistance);
     Check("line: stuck, pulled out", std::string(line).find("-> the tanto (110 cm, 26 deg off, stuck: "
-                                                             "pulled out)") == 0);
+                                                             "pulled out; pointing 26, reach -1)") == 0);
     items[kTanto].aim = Cos(30.0f);
     gate.bodyDistance = 5.0f;
     v = w::Choose(items, kCount, gate);

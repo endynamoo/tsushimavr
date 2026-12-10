@@ -456,6 +456,39 @@ public:
 
     void Clear() { *this = Fallen(); }
 
+    // equipment.txt (docs/EQUIPMENT-PERSISTENCE.md): a thing that lay at `place` (the world's,
+    // as place() gives it) when the game saved, put back there at rest: no fall, no rays (it
+    // lay on the ground then), stuck `depth` cm in as it was. Everything that works on a thing
+    // that rests works on it (the pick-up, the force pull, MoveTo). False, and nothing changes,
+    // unless the place is a frame.
+    bool Rest(const float place[16], const Body& body, bool stuck, float depth, int surface) {
+        if (!nativesword::Rigid(place) || !std::isfinite(depth)) {
+            return false;
+        }
+        Clear();
+        std::memcpy(place_, place, sizeof(place_));
+        std::memcpy(landed_, place, sizeof(landed_));
+        std::memcpy(flat_, place, sizeof(flat_));
+        std::memcpy(start_, place, sizeof(start_));
+        body_ = body;
+        floor_ = place[14];
+        line_ = {place[14], 0.0f};
+        seen_ = place[14];
+        answered_ = true;
+        lying_ = 1.0f;
+        turn_ = 1.0f;
+        stuck_ = stuck;
+        depth_ = stuck ? std::fmax(0.0f, depth) : 0.0f;
+        slide_ = 1.0f;
+        tipAsked_ = true;
+        missed_ = true;
+        surface_ = surface;
+        tipSurface_ = surface;
+        active_ = true;
+        resting_ = true;
+        return true;
+    }
+
     // Puts a thing that rests at `to` (its origin), turned as it lies (LooseRescue.h: out of
     // the ground). It still rests and stays loose. False, and nothing changes, unless it rests.
     bool MoveTo(const float to[3]) {

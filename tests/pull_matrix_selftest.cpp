@@ -294,6 +294,168 @@ void TestRollInvariant() {
     Check("roll: without the aim pose, the grip's -Y", way[1] == -1.0f && way[0] == 0.0f);
 }
 
+// --- Any roll, 0 to 2 pi (bout 243) -----------------------------------------------------------
+// The owner, bout 243: "I have to force my hands into specific orientations to pull the weapon
+// in: up, down, left, right. It should work at ANY orientation - the complete unit circle." The
+// log: the katana 61, 64, 56 deg off the pointing ray at 246, 155, 138 cm; the tanto 63, 77, 52
+// at 212, 214, 160. That runtime's pointing ray, in the grip's axes: (0 -0.87 -0.5), 30 deg off
+// the grip's -Y and 60 off its -Z. A wrist rolls about the forearm, not about that ray.
+void Unit(float v[3]) {
+    const float n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    for (int k = 0; k < 3; ++k) {
+        v[k] /= n;
+    }
+}
+
+void Cross3(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+// One press: `item` measured by pointing ray `way` and reach `reach` (null: not known) from
+// `wrist`, the thing lying from `a` to `b`. Its verdict: the target (0) or not (-1), and why.
+w::PullVerdict Press(const float wrist[3], const float* way, const float* reach, const float a[3],
+                     const float b[3], w::PullSpec spec = w::KatanaPull()) {
+    w::PullSeen seen;
+    seen.loose = true;
+    float aim = -2.0f, reachAim = -2.0f;
+    w::Measure(wrist, way, a, b, &seen.distance, &aim);
+    float d = 0.0f;
+    w::Measure(wrist, reach, a, b, &d, &reachAim);
+    seen.aim = aim;
+    seen.reachAim = reachAim;
+    const w::PullItem item = w::MakeItem(spec, seen);
+    return w::Choose(&item, 1, w::PullGate{});
+}
+
+void TestAnyRoll() {
+    const float aimInGrip[3] = {0.0f, -0.87f, -0.5f};  // bout 243's runtime (09:32:38.536)
+    for (int side = 0; side < 2; ++side) {
+        const float m = side == 0 ? -1.0f : 1.0f;
+        const char* hand = side == 0 ? "left" : "right";
+        const float shoulder[3] = {m * 18.0f, 0.0f, 140.0f};
+        // The katana lying 2 m ahead, a little to this hand's side; one behind him too.
+        const float a[3] = {m * 40.0f, 190.0f, 0.0f}, b[3] = {m * 40.0f, 290.0f, 0.0f};
+        const float ba[3] = {m * 40.0f, -190.0f, 0.0f}, bb[3] = {m * 40.0f, -290.0f, 0.0f};
+        const float mid[3] = {m * 40.0f, 240.0f, 0.0f};
+        // The arm out at it: the wrist 60 cm from the shoulder toward it.
+        float out[3] = {mid[0] - shoulder[0], mid[1] - shoulder[1], mid[2] - shoulder[2]};
+        Unit(out);
+        float wrist[3];
+        for (int k = 0; k < 3; ++k) {
+            wrist[k] = shoulder[k] + out[k] * 60.0f;
+        }
+        float reach[3];
+        Check("any roll: the arm out, a reach", w::ReachWay(shoulder, wrist, reach));
+        // Each axis a wrist may roll about: the forearm along the reach as the grip's -Z (the
+        // worst: 60 deg off the pointing ray), as its -Y (30 off), and the pointing ray itself.
+        for (int axisCase = 0; axisCase < 3; ++axisCase) {
+            float gx0[3], gy0[3], gz0[3], about[3];
+            float lift[3] = {0.0f, 0.0f, 1.0f};
+            if (axisCase == 0) {  // forearm = -Z
+                for (int k = 0; k < 3; ++k) gz0[k] = -reach[k];
+                Cross3(gz0, lift, gx0);  // x = y cross z needs y; take x across, y = z cross x
+                Unit(gx0);
+                Cross3(gz0, gx0, gy0);
+                std::memcpy(about, reach, sizeof(about));
+            } else if (axisCase == 1) {  // forearm = -Y
+                for (int k = 0; k < 3; ++k) gy0[k] = -reach[k];
+                Cross3(lift, gy0, gx0);
+                Unit(gx0);
+                Cross3(gx0, gy0, gz0);
+                std::memcpy(about, reach, sizeof(about));
+            } else {  // rolled about the pointing ray, which is on the katana
+                for (int k = 0; k < 3; ++k) gy0[k] = -reach[k];
+                Cross3(lift, gy0, gx0);
+                Unit(gx0);
+                Cross3(gx0, gy0, gz0);
+                // Turn the grip so the pointing ray lies along the reach: about gx by -30 deg.
+                float way0[3];
+                w::PointingAxis(aimInGrip, gx0, gy0, gz0, way0);
+                float turnAxis[3];
+                Cross3(way0, reach, turnAxis);
+                const float sinA = std::sqrt(turnAxis[0] * turnAxis[0] + turnAxis[1] * turnAxis[1] +
+                                             turnAxis[2] * turnAxis[2]);
+                const float angle = std::atan2(sinA, way0[0] * reach[0] + way0[1] * reach[1] +
+                                                         way0[2] * reach[2]);
+                if (sinA > 1.0e-6f) {
+                    Unit(turnAxis);
+                    float t[3];
+                    Rotate(turnAxis, angle, gx0, t); std::memcpy(gx0, t, sizeof(t));
+                    Rotate(turnAxis, angle, gy0, t); std::memcpy(gy0, t, sizeof(t));
+                    Rotate(turnAxis, angle, gz0, t); std::memcpy(gz0, t, sizeof(t));
+                }
+                w::PointingAxis(aimInGrip, gx0, gy0, gz0, about);
+            }
+            bool alwaysPulled = true, behindNever = true, pointOnlyMissed = false;
+            float pointMost = 0.0f;
+            for (int step = 0; step <= 36; ++step) {  // 0 to 360 deg in 10 deg steps
+                const float r = static_cast<float>(step) * 10.0f * kPi / 180.0f;
+                float gx[3], gy[3], gz[3], way[3];
+                Rotate(about, r, gx0, gx);
+                Rotate(about, r, gy0, gy);
+                Rotate(about, r, gz0, gz);
+                w::PointingAxis(aimInGrip, gx, gy, gz, way);
+                const w::PullVerdict v = Press(wrist, way, reach, a, b);
+                alwaysPulled = alwaysPulled && v.target == 0;
+                pointMost = std::fmax(pointMost, v.pointDeg[0]);
+                behindNever = behindNever && Press(wrist, way, reach, ba, bb).target < 0;
+                pointOnlyMissed = pointOnlyMissed || Press(wrist, way, nullptr, a, b).target < 0;
+            }
+            char name[160];
+            const char* const axes[3] = {"the grip's -Z (forearm)", "the grip's -Y", "the pointing ray"};
+            std::snprintf(name, sizeof(name), "any roll: the %s hand rolled about %s, 0 to 360 by 10: "
+                          "pulled at every roll", hand, axes[axisCase]);
+            Check(name, alwaysPulled);
+            std::snprintf(name, sizeof(name), "any roll: the %s hand about %s: one behind him never",
+                          hand, axes[axisCase]);
+            Check(name, behindNever);
+            if (axisCase == 0) {
+                // The bug: by the pointing ray alone some rolls were too wide (the ray sweeps a 60 deg cone).
+                std::snprintf(name, sizeof(name), "any roll: the %s hand about the forearm: the "
+                              "pointing ray alone missed (%.0f deg off at worst)", hand, pointMost);
+                Check(name, pointOnlyMissed && pointMost > 45.0f);
+            }
+        }
+        // A hand hanging at his side does not reach.
+        const float hanging[3] = {shoulder[0], shoulder[1], shoulder[2] - 25.0f};
+        float r2[3];
+        Check("any roll: the arm not out 30 cm, no reach", !w::ReachWay(shoulder, hanging, r2));
+    }
+    // The bout 243 presses: each was refused by the pointing ray alone; reaching at it pulls.
+    struct Case {
+        const char* name;
+        float distance, pointDeg;
+        bool tanto;
+    };
+    const Case cases[] = {{"the katana", 246.0f, 61.0f, false}, {"the katana", 155.0f, 64.0f, false},
+                          {"the katana", 138.0f, 56.0f, false}, {"the tanto", 212.0f, 63.0f, true},
+                          {"the tanto", 214.0f, 77.0f, true},   {"the tanto", 160.0f, 52.0f, true}};
+    for (const Case& c : cases) {
+        for (const float reachDeg : {-1.0f, 15.0f, 44.0f, 60.0f}) {
+            w::PullSeen seen;
+            seen.loose = true;
+            seen.distance = c.distance;
+            seen.aim = Cos(c.pointDeg);
+            seen.reachAim = reachDeg < 0.0f ? -2.0f : Cos(reachDeg);
+            const w::PullItem item = w::MakeItem(c.tanto ? w::TantoPull() : w::KatanaPull(), seen);
+            const w::PullVerdict v = w::Choose(&item, 1, w::PullGate{});
+            const bool pulls = reachDeg >= 0.0f && reachDeg <= 45.0f;
+            char name[160];
+            std::snprintf(name, sizeof(name), "bout 243: %s %.0f cm, pointing %.0f, reach %.0f: %s",
+                          c.name, c.distance, c.pointDeg, reachDeg, pulls ? "pulled" : "aim too wide");
+            Check(name, pulls ? v.target == 0 : (v.target < 0 && v.why[0] == w::Why::AimWide));
+            char line[256];
+            w::Describe(&item, 1, v, line, sizeof(line));
+            char want[64];
+            std::snprintf(want, sizeof(want), "pointing %.0f, reach %.0f", c.pointDeg, reachDeg);
+            std::snprintf(name, sizeof(name), "bout 243: the line logs both angles (%s)", want);
+            Check(name, std::strstr(line, want) != nullptr);
+        }
+    }
+}
+
 // --- The dropped tanto: measured where it LIES, never at a hand, his hip or joint 639 ---------
 void Pose(float x, float y, float z, float out[16]) {
     // The blade lying flat along X (its +Z along the world's +X).
@@ -379,6 +541,7 @@ int main() {
     TestPressGrace();
     TestHolsterYields();
     TestRollInvariant();
+    TestAnyRoll();
     TestDroppedTantoPlace();
     TestShownLine();
     std::printf("pull_matrix_selftest: %d checks, %d failures\n", g_checks, g_failures);

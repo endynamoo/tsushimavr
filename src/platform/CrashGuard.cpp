@@ -1,4 +1,5 @@
 #include "platform/CrashGuard.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -369,7 +370,7 @@ void Install(const std::wstring& dir) {
             g_previous.pipeline.c_str());
     }
     g_safeMode = Exists(dir + progress::kSafeModeFile);
-    g_wantDred = g_safeMode || Exists(dir + progress::kDredFile) || progress::WantDred(g_previous);
+    g_wantDred = g_safeMode || switches::SwitchOn(dir, progress::kDredFile) || progress::WantDred(g_previous);
     if (g_safeMode) {
         Log("launch: SAFE MODE (safe_mode.txt): the overlays drawn by the mod (highlight, "
             "sparks, panel, body mesh) and the draw trace stay off");
@@ -412,6 +413,11 @@ void Reassert() {
 
 const progress::Progress& Previous() {
     return g_previous;
+}
+
+std::string Started() {
+    std::lock_guard lock(g_progressMutex);
+    return g_progress.started;
 }
 
 void Mark(progress::Stage stage) {
@@ -465,7 +471,7 @@ bool PipelineAllowed(const char* name) {
         why = "safe mode";
     } else if (g_overlaysOffOnce) {
         why = "for this start, after a crash in the driver's shader compiler";
-    } else if (Exists(g_dir + overlay->offFile)) {
+    } else if (switches::SwitchOn(g_dir, overlay->offFile)) {
         why = Narrow(overlay->offFile) + " is in the game folder";
     } else {
         return true;

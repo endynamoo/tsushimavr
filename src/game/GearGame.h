@@ -1,0 +1,120 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "game/Gear.h"
+#include "render/GadgetMeshData.h"
+
+// gear.txt (Gear.h, docs/LEGENDS-GEAR.md): the game's side of Legends gear in single player,
+// architecture (a): the mod's own inventory, saved to tsushimavr_gear.json in the game folder.
+// Nothing here writes the game's save or its inventory's augment list; the only game state it
+// changes is Jin's kunai and smoke-bomb counts, through the game's own count adjust (the HUD
+// follows), when a pouch is equipped, and the count setter's new value while a pouch is worn
+// (Gear.h ClampCount).
+//
+//   drop     an enemy near Jin dies (the world's list of living foes, DebugTools.h AllFoesNear:
+//            one who leaves it with no health while still in the world): his class
+//            (HitsToKill.h) rolls a drop (Gear.h RollDrop); a pickup lies at his feet, drawn
+//            with the mod's own gadget meshes, tinted by its rarity, and lit and marked by the
+//            weapon finder; the force pull takes it as any weapon (WeaponObjects.h dynamic
+//            entries). A katana rides on a GAME blade when there is one (GearLook.h): his own
+//            sword, else a loose sword near; the game draws it, it is taken as an enemy weapon
+//            (ForeignWeapon.h), and its highlight and marker take the rarity's colour. Without
+//            one, the mod's marker (a kunai blade at 2.2x). The choice is logged per drop
+//            ("gear: look of ...")
+//   pickup   a grip pressed within 20 cm of one, or a force pull that claims it
+//   equip    let go at its body slot: a kunai pouch at the kunai's place on the left forearm, a
+//            smoke-bomb pouch at the smoke bomb's over the right shoulder (either at the gadget
+//            place on the right chest), a katana at the katana's hilt or the left hip. The old
+//            one drops at Jin's feet. A pouch for a gadget Jin has not unlocked is refused (a
+//            bump; it drops)
+//   stash    let go at the satchel on the right hip (6 items); full: a bump, it drops. A grip
+//            pressed there with an empty hand takes the last one out
+//   effects  the katana's perk times the hits-to-kill floor (RealHit StrikeFloor); a pouch's clip
+//            perk on Jin's count (equip fills it; the setter keeps it, ClampCount)
+//   armour   a piece (docs/ARMOUR.md 4) is worn by letting go of it at the middle of the chest
+//            (or the gadget place on the right chest), a helmet or a mask at the head. Its look
+//            goes on DISPLAY ONLY (the game's SetDisplayedGearInSlot +0x590520; never the
+//            cosmetic or tier setters, so the game's inventory and save are not written) and is
+//            put back after the game's own refreshes. The first piece in a slot gives back Jin's
+//            own (a pickup at his feet, to wear again). A look the game cannot show yet (a Legends
+//            skin whose cosmetic id gear.txt does not have, a look not loaded) stays worn in the
+//            mod's inventory and is logged "look pending probe"
+// Every drop, pickup, equip, stash, refusal and save is logged ("gear: ...").
+namespace tsv::gear {
+
+// base: the game's image (for the probe's reads and the archetypes' flags).
+void Install(uintptr_t base);
+
+// The control thread: gear.txt (logs a change); the save is read once when on, and written
+// here when the inventory changed.
+void ReadSwitch(const std::wstring& dir);
+bool On();
+
+// The camera update's way to Jin's gadget counts (CameraProbe.cpp): read one (-1 not known),
+// and set one through the game's own adjust (the HUD follows), else straight. Game thread.
+struct CountAccess {
+    int (*get)(int kind) = nullptr;
+    bool (*set)(uintptr_t jin, int kind, int value) = nullptr;
+};
+void SetCountAccess(const CountAccess& access);
+
+inline constexpr int kMostMeshes = 8;  // pickups drawn (the nearest), and the two in the hands
+inline constexpr int kMostGround = 12;  // pickups kept in the world (the oldest go first)
+
+struct Frame {
+    uintptr_t jin = 0;           // CHero, 0 not known
+    bool dead = false;           // Jin is dead (nothing is taken)
+    float world[16] = {};        // Jin's root: rows forward, left, up, place (game cm)
+    float grips[2][3] = {};      // each hand's grip in his model space
+    bool valid[2] = {};
+    bool gripHeld[2] = {};       // xr::GripHeld
+    bool busy[2] = {};           // the hand holds the katana, the tanto, a gadget or the bow
+    Places places;               // the body slots and the satchel, his model space
+};
+
+// The camera update (the game's thread), each image: deaths, drops, the hands, the satchel and
+// the probe. `out` gets the gear meshes to draw (world), at most `most`; returns how many.
+int Update(const Frame& frame, gadgetmesh::Placed* out, int most);
+
+// For the force pull (CameraProbe.cpp, the weapon system's dynamic entries): the pickups lying
+// nearest `jin` (world), at most `most`. `from`/`to` its ends in the world, `place` its frame
+// (rows x, y, z, place) for the highlight, `low`/`high` its extent along z.
+struct Loose {
+    uint32_t id = 0;
+    float from[3] = {}, to[3] = {};
+    float place[16] = {};
+    float low = 0.0f, high = 0.0f;
+    const char* name = "";  // the pull line's ("a kunai pouch")
+    const char* lit = "";   // the highlight's
+    float hue = 0.0f;       // the highlight's colour: its rarity (GearLook.h RarityHue)
+};
+int LooseNear(const float jin[3], Loose* out, int most);
+
+// The highlight's colour for a loose game weapon a gear katana rides on (GearLook.h RarityHue),
+// 0 when none does. Any thread.
+float HueOfBlade(uintptr_t weapon);
+
+// A press of hand `side` whose force pull claims pickup `id`: it flies to that hand.
+void TakeByPull(int side, uint32_t id);
+
+// RealHit's strike floor (any game thread): the worn katana's multiplier on an enemy of class
+// `kind` (1: none, or gear off). Logs when it is not 1.
+float FloorScale(hitskill::Kind kind);
+
+// The VR menu's body in the Legends Samurai's Ash armour (docs/ARMOUR.md 2; the menu character
+// is a Legends Samurai, the owner 2026-12-09), display only on `actor` (the menu's own body):
+// ChestSamurai with the Ash's cosmetic (gear.txt cosmetic:WarriorDamage01=<id>, found by
+// armour_probe). The game's thread; cheap to call every frame (nothing is called when the look
+// is already there, and a refresh is put back). False, logged once ("STUB, not shown: ..."), while
+// the setter or the Ash's id is not known. Hide: the menu stops asking; the game's next refresh
+// draws its own look.
+bool ShowMenuSamurai(uintptr_t actor);
+void HideMenuSamurai(uintptr_t actor);
+
+// The inventory's count setter (the game's thread, inside the setter): what Jin's count of craft
+// item `kind` becomes when the game wants `wanted` over `was`. Lock-free.
+int ClampCount(int kind, int was, int wanted);
+
+}  // namespace tsv::gear

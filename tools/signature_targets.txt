@@ -343,6 +343,8 @@ SkinPaletteBinder     0xAAD940  code  src/game/Headwear.h       a skinned draw's
 SkinnedDrawEmptyA     0x647341  code  src/game/Headwear.h       a skinned draw list's je past an empty mesh (mesh +0x18 & 0xFFFFFF); context rbx, binding rcx, part r15, mesh r13
 SkinnedDrawEmptyB     0xAAFC74  code  src/game/Headwear.h       the non-instanced draw's je past an empty mesh; context rsi, binding r13, part rdi, mesh rax
 NonInstancedDraw      0xAAE0C0  code  src/game/Headwear.h       the non-instanced skinned draw (record +0x10 binding, +0x18 part)
+SkinnedDrawEmptyD     0xAFC2F2  code  src/game/Headwear.h       a third draw list's je past an empty mesh (head_view.txt); record rdi, part r12, mesh rax, the list at [rsp+0x60]
+SkinnedDrawEmptyE     0xAFCDE3  code  src/game/Headwear.h       a fourth draw list's je past an empty mesh (head_view.txt); record r13, mesh rdi, the list at [rsp+0x70]
 RenderMainView        0x1EF0D40 data  src/game/Headwear.h       the main view's camera: a render context's +0x2A60 in the main view
 # Legends' real menu scene behind the Ghost title (title_scene.txt, TitleScene.h, docs/MAIN-MENU.md)
 RequestWarp           0x918350  code  src/game/TitleSceneGame.cpp  RequestWarp(game, request, params): every warp (title_scene.txt's hook)
@@ -386,3 +388,18 @@ PsysStop              0x74DC30  code  src/game/ChiHomuraGame.cpp StopPsys(psys, 
 Instance              0x8488A0  code  src/game/ChiHomuraGame.cpp Instance(resource, scene, parent, flag): every prefab child, the psys probe's hook
 ParticleTriggerAt     0x5B5C70  code  src/game/MushinWind.h      TriggerAt(owner, tag, effect, worldPos): a one-shot at a place (Mushin's breath)
 DamageFunction        0x694180  code  src/game/HitLog.cpp        the damage function of people and Jin (target, hit): Chi-Homura's drain reads it
+# The head punch's knock-down (src/game/KnockDownGame.cpp, docs/LIVE-RAGDOLL.md section 4)
+KnockDownCall         0x6A37A0  code  src/game/KnockDownGame.cpp KnockDown(person, velocity): a pooled hit with the Throw flag 0x2000, applied (was "blocked-hit maker")
+HitOnPerson           0x84B800  code  src/game/KnockDownGame.cpp HitOn(hit, person): sets a pooled hit up on him
+HitStumble            0x85A6D0  code  src/game/KnockDownGame.cpp Stumble(hit, way): flag 0x1000, way at +0xD0
+HitThrow              0x85A8D0  code  docs/LIVE-RAGDOLL.md      Throw(hit, velocity, second): flag 0x2000, +0xE0/+0xF0 (script +0xCE8F10)
+HitApply              0x85A960  code  src/game/KnockDownGame.cpp Apply(hit): applies a hit at once
+DropRef               0x7E0560  code  src/game/KnockDownGame.cpp drops an object's last reference
+StunKindTable         0x8572C4  data  docs/LIVE-RAGDOLL.md      the damage step's jump table: stun kind -> hit flags
+HitPoolHead           0x34D8208 data  src/game/KnockDownGame.cpp the free hits' head (read through +0x6A37BF)
+# Placing Jin (src/game/PlaceJinGame.cpp, docs/PLACE-JIN.md): the warp's own SetTransforms step
+WarpSetTransforms     0x916BC0  code  docs/PLACE-JIN.md         the warp's SetTransforms state (31): places the hero, horse and camera
+SetWorldMatrix        0x93F2E0  code  src/game/PlaceJinGame.cpp SetWorldMatrix(entity, matrix4x4): local turn/place from a world matrix, then vtable +0x160
+EntityTransformChanged 0x5930B0 code  src/game/PlaceJinGame.cpp the entity vtable +0x160: rebuilds +0x150, the joints, the body and the render proxy
+EntitySetSpin         0x591F80  code  src/game/PlaceJinGame.cpp the entity vtable +0x180: sets the spin (+0x1F0), as the warp zeroes it
+HeroTeleportReset     0x8F05E0  code  src/game/PlaceJinGame.cpp CHero vtable +0x168: resets locomotion after a warp (the warp calls it last)

@@ -3,6 +3,15 @@
 The owner (0.2 Big Crunch): "decode the main menu so we can just make it say Start, Load, Quit,
 and settings off to a corner."
 
+**Where it stands at 0.2 (2026-12-09):** in VR the title is no longer the player's menu. The
+mod ships `main_menu.txt` with `vr on`: the **VR main menu** in the boot's realm (Continue, Load,
+New game, Auto load; [VR-MAIN-MENU.md](VR-MAIN-MENU.md)) calls the game's own loads, and in play
+the controller's menu button opens the mod's VR menu, whose Game menu row reaches the game's
+pause menu (`menu_button.txt`). Whether one of the game's menus is up is now decided by its menu
+screens ([GAME-MENU.md](GAME-MENU.md)), not the menu camera or the pause count. The boot menu
+below (`boot_menu.txt`) stays a developer switch, off with no file. The passes below are the
+history of the title's decoding; their "NOT run in the game yet" lines are as they were then.
+
 **Status (2026-12-05, third pass, branch `feat/main-menu-3`, NOT run in the game yet):** the
 probe's run (bout 190, flat) decoded the rows: the row objects, the list that holds them, their
 places, and how the highlight shows. No cursor field was found (see "The cursor"). The third

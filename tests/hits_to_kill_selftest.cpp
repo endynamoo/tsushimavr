@@ -88,14 +88,14 @@ void TestClasses() {
         const int a = Find(name);
         return hitskill::HitsFor(c, FlagsOf(a), a, 1);
     };
-    Check("N normal 4", n("Skirmisher") == 4);
-    Check("N brute 5", n("Brute") == 5);
-    Check("N oni 6", n("OniBerserker") == 6);
-    Check("N oni brute 7", n("OniBrute") == 7);
-    Check("N elite 6", n("EliteSwordman") == 6);
-    Check("N oni brute elite 7 (its body's, more)", n("OniBruteElite") == 7);
-    Check("N boss 5", n("Khan") == 5);
-    Check("N boss OniLord 5", n("OniLord") == 5);
+    Check("N normal 5", n("Skirmisher") == 5);
+    Check("N brute 6", n("Brute") == 6);
+    Check("N oni 8", n("OniBerserker") == 8);
+    Check("N oni brute 9", n("OniBrute") == 9);
+    Check("N elite 8", n("EliteSwordman") == 8);
+    Check("N oni brute elite 9 (its body's, more)", n("OniBruteElite") == 9);
+    Check("N boss 6", n("Khan") == 6);
+    Check("N boss OniLord 6", n("OniLord") == 6);
 }
 
 void TestExactlyN() {
@@ -105,11 +105,11 @@ void TestExactlyN() {
         float most;
         int n;
     };
-    const Case cases[] = {{"Skirmisher", 138.0f, 4}, {"Skirmisher", 84.0f, 4},
-                          {"Brute", 300.0f, 5},      {"HeavyShieldman", 200.0f, 5},
-                          {"OniBerserker", 138.0f, 6}, {"OniShieldman", 138.0f, 6},
-                          {"OniBrute", 200.0f, 7},   {"EliteSwordman", 400.0f, 6},
-                          {"Khan", 1000.0f, 5},      {"Ronin", 777.7f, 5}};
+    const Case cases[] = {{"Skirmisher", 138.0f, 5}, {"Skirmisher", 84.0f, 5},
+                          {"Brute", 300.0f, 6},      {"HeavyShieldman", 200.0f, 6},
+                          {"OniBerserker", 138.0f, 8}, {"OniShieldman", 138.0f, 8},
+                          {"OniBrute", 200.0f, 9},   {"EliteSwordman", 400.0f, 8},
+                          {"Khan", 1000.0f, 6},      {"Ronin", 777.7f, 6}};
     char name[128];
     for (const Case& k : cases) {
         // A weak strike after every divisor: a firm 26 cut, /3 big battle, x0.5 tanto, the
@@ -155,10 +155,10 @@ void TestStronger() {
     Check("neck x1.6", std::fabs(hitskill::Least(floor, 1.6f, c.bonus) - floor * 1.6f) < 1e-3f);
     Check("heavy neck x3 capped at bonus 2", hitskill::Least(floor, 3.0f, c.bonus) == floor * 2.0f);
     Check("NaN factor: the floor", hitskill::Least(floor, kNan, c.bonus) == floor);
-    Check("head strikes kill a normal in 2",
-          StrikesToKill(c, "Skirmisher", 138.0f, 5.0f, 1.0f, 1, 2.0f) == 2);
-    Check("neck strikes kill a normal in 3",
-          StrikesToKill(c, "Skirmisher", 138.0f, 5.0f, 1.0f, 1, 1.6f) == 3);
+    Check("head strikes kill a normal in 3",
+          StrikesToKill(c, "Skirmisher", 138.0f, 5.0f, 1.0f, 1, 2.0f) == 3);
+    Check("neck strikes kill a normal in 4",
+          StrikesToKill(c, "Skirmisher", 138.0f, 5.0f, 1.0f, 1, 1.6f) == 4);
     hitskill::Config flat;
     flat.bonus = 1.0f;
     Check("bonus 1: a head strike is the floor", hitskill::Least(floor, 2.0f, flat.bonus) == floor);
@@ -178,15 +178,15 @@ void TestDifficulty() {
     Check("not known: 0", DifficultyStep(Difficulty::On, -1) == 0);
     const hitskill::Config c;
     const int a = Find("Skirmisher");
-    Check("easy normal 3", hitskill::HitsFor(c, FlagsOf(a), a, 0) == 3);
-    Check("lethal normal 4 by default", hitskill::HitsFor(c, FlagsOf(a), a, 3) == 4);
+    Check("easy normal 4", hitskill::HitsFor(c, FlagsOf(a), a, 0) == 4);
+    Check("lethal normal 5 by default", hitskill::HitsFor(c, FlagsOf(a), a, 3) == 5);
     hitskill::Config on;
     on.difficulty = Difficulty::On;
-    Check("lethal normal 5 with difficulty on", hitskill::HitsFor(on, FlagsOf(a), a, 3) == 5);
+    Check("lethal normal 6 with difficulty on", hitskill::HitsFor(on, FlagsOf(a), a, 3) == 6);
     hitskill::Config one;
     one.hits[0] = 1;
     Check("never under 1", hitskill::HitsFor(one, FlagsOf(a), a, 0) == 1);
-    Check("easy: 3 strikes kill a normal", StrikesToKill(c, "Skirmisher", 138.0f, 2.0f, 1.0f, 0) == 3);
+    Check("easy: 4 strikes kill a normal", StrikesToKill(c, "Skirmisher", 138.0f, 2.0f, 1.0f, 0) == 4);
 }
 
 void TestParse() {
@@ -207,13 +207,13 @@ void TestParse() {
     Check("difficulty on", c.difficulty == hitskill::Difficulty::On);
     Check("on still", c.on);
     Check("difficulty off", Parse("difficulty off").difficulty == hitskill::Difficulty::Off);
-    Check("out of range kept", Parse("hits normal 0 hits brute 99").hits[0] == 4 &&
-                                   Parse("hits brute 99").hits[1] == 5);
-    Check("not a number kept", Parse("hits oni six").hits[2] == 6);
+    Check("out of range kept", Parse("hits normal 0 hits brute 99").hits[0] == 5 &&
+                                   Parse("hits brute 99").hits[1] == 6);
+    Check("not a number kept", Parse("hits oni six").hits[2] == 8);
     Check("unknown class ignored", Parse("hits dragon 2") == hitskill::Config{});
     Check("bonus out of range kept", Parse("bonus 9").bonus == hitskill::kDefaultBonus);
-    Check("defaults", hitskill::Config{}.hits[5] == 5 && hitskill::Config{}.hits[0] == 4 &&
-                          hitskill::Config{}.hits[3] == 7);
+    Check("defaults", hitskill::Config{}.hits[5] == 6 && hitskill::Config{}.hits[0] == 5 &&
+                          hitskill::Config{}.hits[3] == 9);
 }
 
 }  // namespace

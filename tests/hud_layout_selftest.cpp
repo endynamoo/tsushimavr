@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <initializer_list>
 #include <string>
+#include <vector>
 
 #include "xr/HudLayout.h"
 
@@ -615,6 +617,303 @@ void TestShaderRects() {
     Check("shader: no discard", text.find("discard;") == std::string::npos);
 }
 
+// The pop-ups and the banner at the right (the owner, bout 257).
+void TestPopups() {
+    const Settings d = Valid(Settings{});
+    Near("popups: popup_scale 0.25 by default", d.popupScale, 0.25f);
+    Near("popups: banner_scale 0.25 by default", d.bannerScale, 0.25f);
+    Near("popups: banner_yaw 18 by default", d.bannerYaw, 18.0f);
+    Near("popups: popup_min 40 by default", d.popupMin, 40.0f);
+    const Settings w = Parse("popup_scale = 0.5\nbanner_scale 0.3\nbanner_yaw 25\npopup_min 10");
+    Near("popups: popup_scale read", w.popupScale, 0.5f);
+    Near("popups: banner_scale read", w.bannerScale, 0.3f);
+    Near("popups: banner_yaw read", w.bannerYaw, 25.0f);
+    Near("popups: popup_min read", w.popupMin, 10.0f);
+    const Settings c = Parse("popup_scale 7\nbanner_scale -1\nbanner_yaw 400\npopup_min -5");
+    Check("popups: clamped", c.popupScale == 1.0f && c.bannerScale == 0.0f &&
+                                 c.bannerYaw == 60.0f && c.popupMin == 0.0f);
+
+    // The sizes: 2 atan(tanH); scale times it, at least popup_min, at most the image.
+    Near("popups: the eyes' image 90 degrees at tanH 1", ImageDegrees(1.0f), 90.0f, 1.0e-2f);
+    Near("popups: a quarter of the eyes", PopupDegrees(0.25f, 1.0f, 0.0f), 22.5f, 1.0e-2f);
+    Near("popups: never under popup_min", PopupDegrees(0.25f, 1.0f, 40.0f), 40.0f);
+    Near("popups: never over the eyes", PopupDegrees(1.0f, 1.0f, 120.0f), 90.0f, 1.0e-2f);
+    Check("popups: smaller than in the eyes by default",
+          PopupDegrees(d.popupScale, 1.3f, d.popupMin) < 0.5f * ImageDegrees(1.3f));
+
+    // The regions: in the image, clear of each other, the parts and the prompt line; holding
+    // what bout 257 showed.
+    const Part& b = BannerPart();
+    const Part& p = PopupPart();
+    Check("banner: holds EXPLORING TSUSHIMA (u 0.664-1.00, v 0.52-0.70)",
+          b.u0 <= 0.664f && b.u1 >= 1.0f && b.v0 <= 0.52f && b.v1 >= 0.70f);
+    Check("banner: holds the bow's names (v 0.672-0.715)", b.v0 <= 0.672f && b.v1 >= 0.715f);
+    Check("popups: hold the area's name (u 0.39-0.61, v 0.22-0.27)",
+          p.u0 <= 0.39f && p.u1 >= 0.61f && p.v0 <= 0.22f && p.v1 >= 0.27f);
+    const auto overlap = [](const Part& a, const Part& q) {
+        return a.u0 < q.u1 && q.u0 < a.u1 && a.v0 < q.v1 && q.v0 < a.v1;
+    };
+    bool clear = !overlap(b, p) && !overlap(b, PromptPart()) && !overlap(p, PromptPart());
+    for (int i = 0; i < kParts; ++i)
+        clear = clear && !overlap(b, Parts()[i]) && !overlap(p, Parts()[i]);
+    Check("popups: no overlap with any other quad", clear);
+    const WashProbe* probes = WashProbes();
+    bool probesClear = true;
+    for (int k = 0; k < 16; ++k)
+        probesClear = probesClear && PartAlpha(probes[k].u, probes[k].v, b, 0.0f) <= 0.0f &&
+                      PartAlpha(probes[k].u, probes[k].v, p, 0.0f) <= 0.0f;
+    Check("popups: the middle's wash probes are in neither", probesClear);
+
+    // Placement: the banner banner_yaw right of the anchor, the pop-ups where they are in the
+    // image, shrunk towards the anchor; both at the HUD's distance, facing the eyes.
+    Settings s = d;
+    Anchor a;
+    a.placed = true;
+    a.yaw = 0.3f;
+    a.pitch = -0.1f;
+    const float head[3] = {0.0f, 1.6f, 0.0f};
+    const float tanH = 1.3f, tanV = 1.3f * 0.5625f;
+    const float deg = PopupDegrees(s.bannerScale, tanH, s.popupMin);
+    const Quad qb = PlacePopup(s, a, head, tanH, tanV, b, deg, s.bannerYaw);
+    float yaw = 0, pitch = 0;
+    YawPitch(qb.orientation, &yaw, &pitch);
+    Near("banner: banner_yaw to the right", yaw, a.yaw - s.bannerYaw * kDeg);
+    Check("banner: near the eyes' level", std::fabs(pitch - a.pitch) < 3.0f * kDeg);
+    const float dist = std::sqrt((qb.position[0] - head[0]) * (qb.position[0] - head[0]) +
+                                 (qb.position[1] - head[1]) * (qb.position[1] - head[1]) +
+                                 (qb.position[2] - head[2]) * (qb.position[2] - head[2]));
+    Near("banner: at the HUD's distance", dist, s.distance);
+    Near("banner: its width", qb.width, 2.0f * s.distance * std::tan(0.5f * (b.u1 - b.u0) * deg * kDeg));
+    Near("banner: the image's shape kept", qb.height / qb.width,
+         (b.v1 - b.v0) / (b.u1 - b.u0) * ImageAspect(tanH, tanV));
+    // Its text (EXPLORING TSUSHIMA, 0.13 of the image) at least 4 degrees wide: readable.
+    Check("banner: its title readable", 0.13f * deg >= 4.0f);
+    // Well inside the view: its right edge within 30 degrees of the middle.
+    Check("banner: brought in from the edge", s.bannerYaw + 0.5f * (b.u1 - b.u0) * deg <= 30.0f);
+    const Quad qp = PlacePopup(s, a, head, tanH, tanV, p, deg, -1.0f);
+    YawPitch(qp.orientation, &yaw, &pitch);
+    Near("popups: straight ahead", yaw, a.yaw);
+    Near("popups: above, as in the image, shrunk",
+         pitch, a.pitch + (0.5f - 0.5f * (p.v0 + p.v1)) * deg * ImageAspect(tanH, tanV) * kDeg);
+    Check("popups: above the eyes", pitch > a.pitch);
+    Near("popups: half as wide at twice smaller",
+         PlacePopup(s, a, head, tanH, tanV, p, 20.0f, -1.0f).width /
+             PlacePopup(s, a, head, tanH, tanV, p, 40.0f, -1.0f).width,
+         0.5f, 0.01f);
+
+    // shaders/hud.hlsl: the same rectangles, switched by extra.y and extra.z.
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    char rect[128];
+    std::snprintf(rect, sizeof(rect), "float4(%.2f, %.2f, %.2f, %.2f)) * saturate(extra.y)", b.u0,
+                  b.v0, b.u1, b.v1);
+    Check("shader: has the banner", text.find(rect) != std::string::npos);
+    std::snprintf(rect, sizeof(rect), "float4(%.2f, %.2f, %.2f, %.2f)) * saturate(extra.z)", p.u0,
+                  p.v0, p.u1, p.v1);
+    Check("shader: has the pop-ups", text.find(rect) != std::string::npos);
+    Check("quads: room for all", kMostQuads == kParts + 4);
+}
+
+// Whole or not at all (the owner, bout 258: "now it's cut two ways").
+void TestWhole() {
+    // Boxes of UI (u0, v0 to u1, v1) in the image.
+    struct Box {
+        float u0, v0, u1, v1;
+    };
+    const auto image = [](std::initializer_list<Box> boxes) {
+        return [boxes = std::vector<Box>(boxes)](float u, float v) {
+            for (const Box& b : boxes)
+                if (u >= b.u0 && u <= b.u1 && v >= b.v0 && v <= b.v1) return 1.0f;
+            return 0.0f;
+        };
+    };
+    Check("whole: nothing on screen, all on their quads", Whole(image({})) == kWholeAll);
+    // Bout 258's new-item card (2560 x 1440, 17:47:47): the diamond, the arrows' lines (2 px),
+    // the rules, the name, "Press (>) to view": all of it in the eyes, nothing on the quads.
+    const float line = 2.0f / 1440.0f;
+    const auto card = image({{0.42f, 0.24f, 0.58f, 0.53f},
+                             {0.16f, 0.385f, 0.37f, 0.385f + line},
+                             {0.62f, 0.385f, 0.84f, 0.385f + line},
+                             {0.295f, 0.62f, 0.705f, 0.62f + line},
+                             {0.37f, 0.64f, 0.63f, 0.67f},
+                             {0.295f, 0.81f, 0.705f, 0.81f + line},
+                             {0.45f, 0.90f, 0.55f, 0.92f}});
+    Check("whole: the card stays whole in the eyes (no banner, pop-ups, subtitles or corners)",
+          Whole(card) == 0);
+    // Bout 257's banner, the bow's names and the area's name: whole on their quads.
+    Check("whole: EXPLORING TSUSHIMA stays on its quad",
+          Whole(image({{0.664f, 0.52f, 1.0f, 0.70f}, {0.70f, 0.672f, 0.95f, 0.715f}})) ==
+              kWholeAll);
+    Check("whole: the area's name stays on its quad",
+          Whole(image({{0.39f, 0.22f, 0.61f, 0.27f}})) == kWholeAll);
+    // The HUD itself, a long subtitle line, a prompt in the world: nothing crosses.
+    Check("whole: the HUD, a subtitle line and a prompt stay as they were",
+          Whole(image({{0.02f, 0.80f, 0.30f, 0.97f}, {0.70f, 0.75f, 0.98f, 0.97f},
+                       {0.20f, 0.87f, 0.80f, 0.90f}, {0.40f, 0.55f, 0.60f, 0.60f}})) ==
+              kWholeAll);
+    // The card's diamond alone (a bright scene hides its arrows), or a dim diamond's tip with
+    // its arrow: still a card.
+    Check("whole: the diamond alone is a card", Whole(image({{0.45f, 0.24f, 0.55f, 0.53f}})) == 0);
+    Check("whole: a thin crossing of both regions is a card",
+          Whole(image({{0.49f, 0.30f, 0.51f, 0.34f}, {0.62f, 0.385f, 0.84f, 0.395f}})) == 0);
+    // Text across the banner's edge: the banner in the eyes, the rest as it was.
+    Check("whole: text across the banner's edge keeps the banner whole in the eyes",
+          Whole(image({{0.55f, 0.50f, 0.80f, 0.53f}})) == (kWholeAll & ~kWholeBanner));
+    // A small prompt across the pop-ups' bottom: the pop-ups in the eyes, not a card.
+    Check("whole: a small prompt across the pop-ups' edge is not a card",
+          Whole(image({{0.48f, 0.30f, 0.52f, 0.34f}})) == (kWholeAll & ~kWholePopup));
+    // Beside an edge, not across it: nothing changes.
+    Check("whole: UI beside the banner's edge only",
+          Whole(image({{0.55f, 0.40f, 0.645f, 0.45f}, {0.656f, 0.50f, 0.70f, 0.55f}})) ==
+              kWholeAll);
+
+    // shaders/hud.hlsl: the same seams and gap, the same card, each region switched by them.
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    char buf[200];
+    std::snprintf(buf, sizeof(buf), "#define GAP %.3f", kSeamGap);
+    Check("shader: the same gap", text.find(buf) != std::string::npos);
+    const Seam* seams = Seams();
+    for (int i = 0; i < kSeams; ++i) {
+        const Seam& s = seams[i];
+        bool all = true;
+        for (int k = 0; k < s.samples; k += 16) {
+            std::snprintf(buf, sizeof(buf),
+                          "seam.%c += Edge16(float4(%.1f, %.3f, %.3f, %.5f), %d.0,",
+                          s.banner ? 'x' : 'y', s.vertical ? 1.0f : 0.0f, s.at, s.from,
+                          (s.to - s.from) / static_cast<float>(s.samples), k);
+            all = all && text.find(buf) != std::string::npos;
+        }
+        std::snprintf(buf, sizeof(buf), "shader: the seam %s", s.name);
+        Check(buf, all);
+    }
+    std::snprintf(buf, sizeof(buf),
+                  "float card = max(max(step(%.1f, seam.y), now.x * now.y), heldCard) * on;",
+                  kCardCrossings);
+    Check("shader: the same card", text.find(buf) != std::string::npos);
+    Check("shader: the banner by whole.x",
+          text.find("saturate(extra.y) * whole.x") != std::string::npos);
+    Check("shader: the pop-ups by whole.y",
+          text.find("saturate(extra.z) * whole.y") != std::string::npos);
+    Check("shader: the subtitles and the bottom corners by whole.z, .w",
+          text.find("float4(0.32, 0.80, 0.68, 1.00)) * whole.z * whole.w") != std::string::npos &&
+              text.find("float4(0.00, 0.66, 0.32, 1.00)) * whole.z") != std::string::npos &&
+              text.find("float4(0.68, 0.72, 1.00, 1.00)) * whole.w") != std::string::npos);
+}
+
+// Held, not frame by frame (the owner, bout 266: "it flickers back and forth really fast").
+void TestHold() {
+    const Settings d = Parse("");
+    Check("hold: defaults card_scale 0.55, card_hold 1 s, card_frames 2",
+          d.cardScale == 0.55f && d.cardHold == 1.0f && d.cardFrames == 2);
+    const Settings t = Parse("card_scale = 0.4\ncard_hold = 2.5\ncard_frames = 3\n");
+    Check("hold: hud.txt's words", t.cardScale == 0.4f && t.cardHold == 2.5f && t.cardFrames == 3);
+    const Settings c = Parse("card_scale = 7\ncard_hold = -1\ncard_frames = 0\n");
+    Check("hold: clamped", c.cardScale == 1.0f && c.cardHold == 0.0f && c.cardFrames == 1);
+    Check("hold: card_scale 0 leaves the card in the eyes", Parse("card_scale = 0").cardScale == 0.0f);
+
+    Check("crossings: none", Crossings(0.0f, 0.0f) == 0);
+    Check("crossings: the banner", Crossings(1.0f, 0.0f) == kCrossBanner);
+    Check("crossings: a prompt across the pop-ups", Crossings(0.0f, 2.0f) == kCrossPopup);
+    Check("crossings: a card", Crossings(0.0f, 13.0f) == (kCrossPopup | kCrossCard));
+    Check("crossings: both regions are a card",
+          Crossings(1.0f, 1.0f) == (kCrossBanner | kCrossPopup | kCrossCard));
+
+    const float dt = 1.0f / 90.0f;
+    // A card fading in: seen every other frame (it crosses and un-crosses), then steady.
+    {
+        CrossHold h;
+        const int card = kCrossPopup | kCrossCard;
+        Check("hold: one frame is not enough", h.Update(card, dt, 1.0f, 2) == 0);
+        Check("hold: a gap starts the count again", h.Update(0, dt, 1.0f, 2) == 0);
+        h.Update(card, dt, 1.0f, 2);
+        Check("hold: two frames in a row hold the card", h.Update(card, dt, 1.0f, 2) == card);
+        // Now it flaps for 2 s (the old flicker): held throughout.
+        bool steady = true;
+        for (int i = 0; i < 180; ++i) steady = steady && h.Update((i & 1) ? card : 0, dt, 1.0f, 2) == card;
+        Check("hold: a flapping card stays held, no flicker", steady);
+        // Gone: held for card_hold after it was last seen, then back on the quads.
+        bool kept = true;
+        for (int i = 0; i < 85; ++i) kept = kept && h.Update(0, dt, 1.0f, 2) == card;
+        Check("hold: held a second after it is last seen", kept);
+        for (int i = 0; i < 10; ++i) h.Update(0, dt, 1.0f, 2);
+        Check("hold: let go after card_hold", h.held == 0);
+    }
+    // Each region on its own; a bad clock adds no time.
+    {
+        CrossHold h;
+        h.Update(kCrossBanner, dt, 0.5f, 1);
+        Check("hold: card_frames 1 holds at once", h.held == kCrossBanner);
+        h.Update(kCrossPopup, dt, 0.5f, 1);
+        Check("hold: regions held apart", h.held == (kCrossBanner | kCrossPopup));
+        h.Update(0, -5.0f, 0.5f, 1);
+        h.Update(0, 1.0e9f, 0.5f, 1);
+        Check("hold: a bad dt is no time", h.held == (kCrossBanner | kCrossPopup));
+        h.Update(0, 0.6f, 0.5f, 1);
+        Check("hold: both let go", h.held == 0);
+    }
+    // A card scaling in over the seams (the shader's sums each frame): without the hold the
+    // regions changed most frames; with it, once in and once out.
+    {
+        CrossHold h;
+        int rawChanges = 0, heldChanges = 0, lastRaw = -1, lastHeld = -1;
+        for (int f = 0; f < 120; ++f) {
+            // The diamond grows and pulses: its top crosses v 0.32 on some frames only.
+            const float top =
+                f < 100 ? 0.30f + 0.04f * static_cast<float>((f * 7) % 5) / 4.0f : 1.0f;
+            const auto image = [top](float u, float v) {
+                return (top < 1.0f && u >= 0.45f && u <= 0.55f && v >= top && v <= 0.53f) ? 1.0f
+                                                                                          : 0.0f;
+            };
+            float banner = 0.0f, popup = 0.0f;
+            SeamSums(image, &banner, &popup);
+            const int raw = WholeOf(Crossings(banner, popup));
+            const int held = WholeOf(h.Update(Crossings(banner, popup), dt, 1.0f, 2));
+            if (raw != lastRaw) ++rawChanges;
+            if (held != lastHeld) ++heldChanges;
+            lastRaw = raw;
+            lastHeld = held;
+        }
+        char buf[120];
+        std::snprintf(buf, sizeof(buf), "hold: a pulsing card flips %d times alone, %d held",
+                      rawChanges - 1, heldChanges - 1);
+        Check(buf, rawChanges > 10 && heldChanges <= 2);
+    }
+    // The card's quad: the bounding box of its two rectangles, and which quads leave for it.
+    Check("card: the box holds both rectangles",
+          CardBox().u0 <= CardPart().u0 && CardBox().u1 >= CardPart().u1 &&
+              CardBox().v0 <= CardPart().v0 && CardBox().v1 >= CardFoot().v1 &&
+              CardBox().u0 <= CardFoot().u0 && CardBox().u1 >= CardFoot().u1);
+    const Part* parts = Parts();
+    int kept = 0;
+    for (int i = 0; i < kParts; ++i) kept += Overlap(parts[i], CardBox()) ? 0 : 1;
+    Check("card: only the top corners keep their quads", kept == 2);
+    Check("card: the banner, the pop-ups and the prompt line leave",
+          Overlap(BannerPart(), CardBox()) && Overlap(PopupPart(), CardBox()) &&
+              Overlap(PromptPart(), CardBox()));
+    // shaders/hud.hlsl: the same rectangles, the held bits, the probe.
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "PartAlpha(uv, float4(%.2f, %.2f, %.2f, %.2f))", CardPart().u0,
+                  CardPart().v0, CardPart().u1, CardPart().v1);
+    Check("shader: the card's rectangle", text.find(buf) != std::string::npos);
+    std::snprintf(buf, sizeof(buf), "PartAlpha(uv, float4(%.2f, %.2f, %.2f, %.2f))", CardFoot().u0,
+                  CardFoot().v0, CardFoot().u1, CardFoot().v1);
+    Check("shader: the card's foot", text.find(buf) != std::string::npos);
+    Check("shader: the held bits (extra.w)",
+          text.find("float heldCard = step(3.5, bits);") != std::string::npos &&
+              text.find("float cardQuad = step(7.5, bits);") != std::string::npos);
+    Check("shader: red-only changes kept off the middle quads (bout 266)",
+          text.find("tintKeep = tintKeep * (1.0 - reddish * middle * (1.0 - step(0.5, mask.w)));") !=
+              std::string::npos);
+    Check("shader: the probe writes the sums",
+          text.find("float4(input.seam.x, input.seam.y, 0.0, 1.0), probe)") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -628,6 +927,9 @@ int main() {
     TestShaderRects();
     TestMask();
     TestWash();
+    TestPopups();
+    TestWhole();
+    TestHold();
     std::printf("hud_layout_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

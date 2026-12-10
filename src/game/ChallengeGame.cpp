@@ -15,6 +15,7 @@
 #include "game/GameSound.h"
 #include "game/IaiGame.h"
 #include "game/RealHit.h"
+#include "game/SneakNotice.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::challenge {
@@ -68,21 +69,35 @@ void LogSettings(const Settings& s, bool exists) {
         Log("%s: challenge.txt: OFF: the thumb rest on the held scabbard starts nothing", kName);
         return;
     }
+    char slowText[96];
+    if (s.slow < 1.0f) {
+        std::snprintf(slowText, sizeof(slowText), "a cut that lands slows the time x%.2f for %.1f s",
+                      s.slow, s.beatMs / 1000.0);
+    } else {
+        std::snprintf(slowText, sizeof(slowText), "no slow motion");
+    }
     Log("%s: challenge.txt%s: ON: the left thumb on the thumb rest for a beat (the scabbard held, "
         "the katana in it)%s alerts the enemies within %.0f m, those in front first (their "
         "encounters' alarm, the game's own), who come at Jin and fight; until the fight is over "
         "(nobody within %.0f m for %.0f s) or %.0f s with no flash, ANY draw or pull (the "
         "katana, the tanto, an enemy's weapon, a force pull) is an Iai Flash: the own cut on the enemy in front within "
         "%.1f m (the FIRST one, until a cut lands: the nearest within %.1f m, in front first, "
-        "else any way); the cuts %s; a cut that lands slows the time x%.2f for %.1f s, and the "
-        "next draw or pull flashes the next enemy, up to %d. It starts with %s. No game "
-        "standoff, no cameras, no kick (standoffs.txt is retired)",
+        "else any way); the cuts %s; %s; the next draw or pull flashes the next enemy, up to %d. "
+        "It starts with %s. No game standoff, no cameras, no kick (standoffs.txt is retired)",
         kName, exists ? "" : " (none: the defaults)",
         s.stick ? " (or the left stick touched: `stick`)" : "", s.radius / 100.0f,
         s.radius / 100.0f, kQuietMs / 1000.0, s.timeMs / 1000.0, s.reach / 100.0f,
         s.first / 100.0f, s.sure ? "kill (up to 40x the weapon's)" : "do Iai's damage (`nokill`)",
-        s.slow, s.windowMs / 1000.0, s.chain,
-        s.front ? "an enemy in front (`front`)" : "any enemy near");
+        slowText, s.chain, s.front ? "an enemy in front (`front`)" : "any enemy near");
+    if (s.chainOn) {
+        Log("%s: the chain-slash: ON: after a cut lands, a slash (the right wrist %.0f cm/s against "
+            "Jin, a new swing) within %.1f s dashes to the next enemy within %.0f m in front "
+            "(Mushin's own dash and cut, real time) and cuts him; again after each, up to %d cuts; "
+            "no slash in time, or nobody to go to: the chain ends and the fight goes on",
+            kName, s.slash, s.followMs / 1000.0, s.dash / 100.0f, s.chain);
+    } else {
+        Log("%s: the chain-slash: OFF (`chain off`): only draws and pulls flash", kName);
+    }
 }
 
 // Every living hostile person within `radius` (AllFoes.h: the census's, aware of Jin, and the
@@ -176,6 +191,29 @@ uintptr_t PickFlash(const Settings& s, const Run& run, float* apart, float* aim,
     return foes[pick].who;
 }
 
+// The chain-slash's next enemy (Challenge.h PickChainTarget): alive and up, on the flat, within
+// `dash`, 90 degrees either side of the gaze, not cut yet in this challenge.
+uintptr_t PickLink(const Settings& s, const Run& run, float* apart, int* usable) {
+    static debugtools::NearFoe listed[kMostFoes];
+    static Foe foes[kMostFoes];
+    const int listedCount = debugtools::AllFoesNear(listed, kMostFoes, s.dash, nullptr);
+    int n = 0;
+    for (int i = 0; i < listedCount; ++i) {
+        if (!allfoes::Dashable(listed[i].dz)) continue;
+        if (!realhit::StrikableNow(listed[i].who)) continue;
+        foes[n].who = listed[i].who;
+        foes[n].dx = listed[i].dx;
+        foes[n].dy = listed[i].dy;
+        ++n;
+    }
+    *usable = n;
+    float gaze = 0.0f;
+    const bool gazeKnown = realhit::Gaze(&gaze);
+    const int pick =
+        PickChainTarget(foes, n, gazeKnown, gaze, s.dash, run.struck(), run.struckCount(), apart);
+    return pick < 0 ? 0 : foes[pick].who;
+}
+
 }  // namespace
 
 void SetSettings(bool exists, const std::string& text) {
@@ -227,7 +265,7 @@ void NoteDraw(Source source, int side) {
     g_drawSide = side == 0 ? 0 : 1;
 }
 
-void Drive(uintptr_t base) {
+void Drive(uintptr_t base, float slashSpeed, bool blade) {
     (void)base;
     static Run run;
     static Near nearby;
@@ -268,6 +306,13 @@ void Drive(uintptr_t base) {
         in.targetWho = PickFlash(s, run, &apart, &aim, &attacking, &how, &listedCount, &usable);
         in.target = in.targetWho != 0;
     }
+    // The chain-slash: a slash in the window (a draw on the same image is the flash instead).
+    float linkApart = 0.0f;
+    int linkUsable = 0;
+    if (run.WatchSlash(now, slashSpeed, blade, s) && in.draw == Source::None) {
+        in.slash = true;
+        in.linkWho = PickLink(s, run, &linkApart, &linkUsable);
+    }
     if (g_answered.exchange(false, std::memory_order_relaxed)) {
         in.answered = true;
         in.landed = g_landed.load(std::memory_order_relaxed);
@@ -293,6 +338,7 @@ void Drive(uintptr_t base) {
                 char sources[256];
                 SourcesText(nearby, sources, sizeof(sources));
                 Log("%s: START (%s)", kName, sources);
+                sneak::ForceNoticeUntil(GetTickCount64() + 8000);  // HOTFIX 2026-12-09: loose enemies come too
                 Log("%s: START: %d enemies within %.0f m %s (%d in front, %d near in all) are "
                     "alerted and come at Jin; the FIRST draw or pull is a sure flash on the "
                     "nearest within %.0f m (any speed, any way, any weapon%s), later ones within "
@@ -336,7 +382,18 @@ void Drive(uintptr_t base) {
                     g_answered.store(false, std::memory_order_relaxed);
                     g_answerFor.store(out.target, std::memory_order_relaxed);
                 }
-                iai::SendChallengeStrike(strike);
+                // HOTFIX 2026-12-09 (bout 266, orchestrator): the owner's first draw cut an enemy
+                // 3.5 m away from where Jin stood; the first flash should fly him in like the
+                // chain does. Past kFirstDashCm (and within the dash's reach) the first flash is
+                // the chain's own dash and cut; closer, Iai's cut as before.
+                constexpr float kFirstDashCm = 200.0f;
+                if (first && apart > kFirstDashCm && apart <= s.dash) {
+                    realhit::AskChainDash(out.target, s.sure);
+                    Log("%s: the first flash: %.1f m away, so Jin dashes in (the chain's dash and cut)",
+                        kName, apart / 100.0f);
+                } else {
+                    iai::SendChallengeStrike(strike);
+                }
                 xr::CuePulse(1.0f, 70u);  // sharp, both hands: the flash
                 Log("%s: FLASH %d of %d by %s (the %s hand) on %llX %.1f m (%.0f deg off the "
                     "gaze%s), picked by %s (%d of %d listed usable): Iai's own cut%s, no speed or "
@@ -362,16 +419,65 @@ void Drive(uintptr_t base) {
                 Log("%s: %s while the last flash's cut is still out: nothing", kName,
                     SourceName(draw));
                 break;
-            case Event::Landed:
-                gamesound::PlayFocusStart();
-                Log("%s: the cut LANDED%s (%d of %d): time x%.2f for %.1f s; draw or pull again for "
-                    "the next enemy",
-                    kName, g_killed.load(std::memory_order_relaxed) ? ", a kill" : "", out.chain,
-                    s.chain, s.slow, s.windowMs / 1000.0);
+            case Event::Landed: {
+                char beat[64] = "real time";
+                if (s.slow < 1.0f) {
+                    gamesound::PlayFocusStart();
+                    std::snprintf(beat, sizeof(beat), "time x%.2f for %.1f s", s.slow,
+                                  s.beatMs / 1000.0);
+                }
+                char next[96] = "draw or pull again for the next enemy";
+                if (run.ChainOpen(now)) {
+                    std::snprintf(next, sizeof(next),
+                                  "SLASH within %.1f s for the next enemy (or draw or pull)",
+                                  s.followMs / 1000.0);
+                }
+                Log("%s: the %s LANDED%s (%d of %d): %s; %s", kName,
+                    out.link ? "chain-slash's cut" : "cut",
+                    g_killed.load(std::memory_order_relaxed) ? ", a kill" : "", out.chain, s.chain,
+                    beat, next);
                 break;
+            }
             case Event::Missed:
-                Log("%s: the cut did not land (no answer, or the hit was not made): no slow beat%s",
-                    kName, run.First() ? "; the next draw or pull is still a sure first flash" : "");
+                if (out.link) {
+                    Log("%s: chain-slash: the link's cut did not land (no answer, or the hit was not "
+                        "made): the chain ends after %d cut(s), the fight goes on",
+                        kName, out.chain);
+                } else {
+                    Log("%s: the cut did not land (no answer, or the hit was not made)%s", kName,
+                        run.First() ? "; the next draw or pull is still a sure first flash" : "");
+                }
+                break;
+            case Event::Link: {
+                {
+                    g_answered.store(false, std::memory_order_relaxed);
+                    g_answerFor.store(out.target, std::memory_order_relaxed);
+                }
+                realhit::AskChainDash(out.target, s.sure);
+                xr::CuePulse(1.0f, 60u);
+                char last[48] = "the first link";
+                if (out.sinceSlash) {
+                    std::snprintf(last, sizeof(last), "%.2f s since the last link's slash",
+                                  out.sinceSlash / 1000.0);
+                }
+                Log("%s: CHAIN LINK %d of %d: a slash (%.0f cm/s) %.2f s after the last cut landed "
+                    "(%s): the dash to %llX, %.1f m away (%d usable within %.0f m), Mushin's own "
+                    "dash and cut%s, real time",
+                    kName, run.chain() + 1, s.chain, slashSpeed, out.sinceLand / 1000.0, last,
+                    static_cast<unsigned long long>(out.target), linkApart / 100.0f, linkUsable,
+                    s.dash / 100.0f, s.sure ? " to kill" : "");
+                break;
+            }
+            case Event::NoLink:
+                Log("%s: chain-slash: a slash (%.0f cm/s) in the window, but nobody to go to (%d "
+                    "usable within %.0f m, none in front not cut yet): the chain ends after %d "
+                    "cut(s), the fight goes on",
+                    kName, slashSpeed, linkUsable, s.dash / 100.0f, out.chain);
+                break;
+            case Event::Lapsed:
+                Log("%s: chain-slash: no slash within %.1f s: the chain ends after %d cut(s), the "
+                    "fight goes on",
+                    kName, s.followMs / 1000.0, out.chain);
                 break;
             case Event::BeatOver:
                 gamesound::PlayFocusEnd();

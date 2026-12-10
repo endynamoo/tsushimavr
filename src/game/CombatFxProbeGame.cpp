@@ -1,4 +1,5 @@
 #include "game/CombatFxProbeGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 #include <psapi.h>
@@ -536,7 +537,7 @@ void Start(const std::wstring& dir) {
 
 void ReadSwitch(const std::wstring& dir) {
     const bool present =
-        GetFileAttributesW((dir + L"combat_fx_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+        switches::SwitchOn(dir, L"combat_fx_probe.txt");
     const bool on = present && !crash::SafeMode();
     if (on && !g_started.exchange(true)) Start(dir);
     static bool last = false;

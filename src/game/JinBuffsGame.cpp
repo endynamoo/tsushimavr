@@ -1,4 +1,5 @@
 #include "game/JinBuffsGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -153,7 +154,7 @@ void Install() {
 }
 
 std::string ReadText(const std::wstring& path, bool* present) {
-    std::ifstream file(path, std::ios::binary);
+    switches::Stream file(path, std::ios::binary);
     *present = static_cast<bool>(file);
     if (!file) return {};
     return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -162,7 +163,7 @@ std::string ReadText(const std::wstring& path, bool* present) {
 }  // namespace
 
 void Start(const std::wstring& dir, bool safeMode) {
-    if (GetFileAttributesW((dir + L"jin_buffs.txt").c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    if (!switches::SwitchOn(dir, L"jin_buffs.txt")) return;
     if (safeMode) {
         g_safe.store(true, std::memory_order_relaxed);
         Log("%s: off (safe mode)", kTag);

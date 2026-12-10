@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.1.468** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.12, the Samurai update** · Total working hours: **125** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -25,28 +25,51 @@ forearms, shoot the bow and throw gadgets.
 >
 > **This project goes in a different direction: it's a total conversion.** We're building a fan-made **"1.5" expansion** on top of Ghost of Tsushima. We take content from the **Legends** mode (its enemies, classes and gear) and use it to build a **new single-player experience**, with new VR gesture attacks made for your hands. GoTVR and Genkō: Fallen Tsushima play differently. They're two separate mods for two different experiences.
 >
-> **To avoid confusion, this project will get a new name for its stable release.**
+> **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
 
-> ### 📣 Big Crunch update (2026-12-09): about halfway there, 0.2 is next
-> **0.2 ETA: tonight, around 9 PM EST (2026-12-09).**
+> ### ⚔️ 0.2: the Samurai update (2026-12-09)
+> **This update is for testing the intro and heading out into the open world.** Tell me where you crash, and tell me
+> what looks weird. Little by little, from today to next week, we'll fill the world back up with enemies.
 >
-> The Big Crunch is roughly **halfway done**. The new opening is almost playable: a New game plays the intro ride in
-> VR, then fades to black and wakes you on the shore as the spirit of Jin, with your gear. As soon as that's in,
-> **0.2 ships.**
+> **YouTubers:** I'm watching, and I've been loving the clips. Please send me your feedback.
 >
-> **Testers, this is the time to jump in.** Play 0.2 and tell me what's broken, as soon as you find it: [open an
-> issue](https://github.com/endynamoo/tsushimavr/issues/new). I have time right now to fix things fast, and I
-> won't have this much time later, so reports sent now get fixed now.
+> **Hotfixes ship as they're made:** the last number of the version counts them (v0.2.12 has 12 since 0.2 was put
+> together). Update from the launcher.
 >
-> **A black screen after calibration is normal for now.** The seamless boot loads straight into your save with no title
-> screen, and that can take a few seconds. Don't worry: it's normal, and a fix is on the way.
+> **Test the combat, and break it.** Things are broken, and I want you to find more. If you see an issue that isn't
+> already listed under Known issues, [open a ticket](https://github.com/endynamoo/tsushimavr/issues/new). Lots still
+> to come: the pre-beta is this Friday.
+>
+> **This build is for experiencing the intro and VR my way.** Start a **New game** in VR: the intro ride plays in the
+> headset, and when the horse goes down the screen fades and you wake on the shore as the spirit of Jin, with your
+> gear. You'll notice a lot more enemies on the beach, and they look very different. They're waiting for you, but you
+> won't fight them just yet.
+>
+> - **The cutscene skip is off** in this build: it was causing issues with the new start. You can turn it back on
+>   (`cutscene_skip.txt`, or the launcher), and please tell me where else it breaks.
+> - **If you can't move when you reach the shore,** restart the game. You should be able to move the first time.
+> - **The game's menus (Skills and the rest):** press the controller's menu button for the VR menu, pick **Game menu**,
+>   and the game's screen shows on the floating screen behind it, with the button to leave it. Sometimes you have to
+>   hold A or press B to get out. Smoothing this out is the next priority; 0.2 ships now so you can start
+>   testing the combat and sending feedback.
+> - **Enemies:** groups and camps are three times bigger, with two Oni groups of three. A bigger "war scale" (nine
+>   times) was tried tonight and crashed the game in long fights, so it's back to triple; we'll fill the world back
+>   up little by little.
+> - **Rendering:** 0.2 renders with alternate eye rendering (one eye per game frame). Native stereo is being worked on,
+>   planned for the next update.
+>   **Picture settings:** I recommend upscaling with SMAA, and experimenting with the different anti-aliasing options
+>   in the game's graphics menu. Frame generation isn't tested yet; it's built into the game, so I don't see why it
+>   shouldn't work, and I'll test it next, after this release.
+>
+> **Testers, now is the time.** I have time right now to fix things fast, and I won't have this much time later, so
+> reports sent now get fixed now.
 
 ## 📣 Pre-beta this Friday, beta next Friday
 
 - **Pre-beta: Friday, December 11, 2026.**
 - **Beta: Friday, December 18, 2026.**
 
-The beta is where Tsushima VR turns into its own game. It's gated on these features:
+The beta is where Genkō turns into its own game. It's gated on these features:
 
 - ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where you swing. This is done and confirmed in the headset.
 - 🥷 **Jutsu spells:** hand signs made with your controllers: six spells built, from **Ghost Host** allies to **Hachiman's Fury** (untested).
@@ -76,26 +99,28 @@ You need Ghost of Tsushima: Director's Cut on PC, an OpenXR headset with motion 
 render the game twice. The launcher checks the game's version, the gamepad driver (ViGEmBus) and the OpenXR runtime
 before you play.
 
-**It's a rolling alpha.** Fixes and features ship as soon as they're made, as releases numbered 0.1.x. In the
+**It's a rolling alpha.** Fixes and features ship as soon as they're made, as numbered releases (0.2.x now). In the
 launcher, tick **Auto update (recommended)** on the home screen, or use **Settings → Help → Check updates**. The
 version you're on is shown under the launcher's name.
 
-> **⚠️ Back up your save.** The coming updates (0.2, "the Big Crunch") change the game's own progress. They complete
-> story tasks, free and retake villages, and keep their own save next to the game's. Back up your save folder
+> **⚠️ Back up your save.** 0.2 and the coming updates (the Big Crunch) change the game's own progress. They complete
+> story tasks (0.2's spirit start completes the prologue), free and retake villages, and keep their own save next to
+> the game's. Back up your save folder
 > before playing (`Documents\Ghost of Tsushima DIRECTOR'S CUT\`, one folder per Steam account; with OneDrive it's
 > under `OneDrive\Documents`), and use a **fresh save slot** for the mod, not your main playthrough.
 
 **How to play:**
 
-1. **From 0.2: start a New game in VR.** The intro ride plays in the headset, then the screen fades and you wake on
-   the shore as the spirit of Jin, with your katana, tanto and armour. (Before 0.2, play the intro flat with the
-   launcher's **Flat** preset.)
-2. **Play the open world:** fight, explore and ride.
+1. **Start a New game in VR.** The intro ride plays in the headset; when the horse goes down the screen fades, and you
+   wake on the shore as the spirit of Jin, an adult and alone, with your katana, tanto and armour. If you can't move
+   on the shore, restart the game.
+2. **Play the open world:** fight, explore and ride. The controller's menu button opens the mod's VR menu; the
+   game's own menus are under **Game menu** there.
 3. **Tell us what breaks.** Please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the
    launcher's report, the mission's name and what happened. Most new features have an off switch in the launcher if
    something feels wrong.
 
-## Where it stands (2026-12-08)
+## Where it stands (0.2, 2026-12-09)
 
 **Confirmed in the headset:**
 
@@ -110,20 +135,35 @@ version you're on is shown under the launcher's name.
 - **Grass that bends away** from Jin's body and hands.
 - **Dual-wielding** with a clash, the **seamless boot**, **getting on your horse** by walking or jumping into the
   saddle, **Eternal Sunshine**, and the **perfect dodge counter** with the katana.
-- **Parry**, **defence**, the **kunai**, and the katana's sheathe and L3 hilt slide-up.
+- **Parry**, **defence**, the **kunai** (now thrown the moment you let go), and the katana's sheathe and L3 hilt
+  slide-up.
+- **Jin's head hidden only in your view,** so his shadow keeps its head and helmet.
+- **A cleaner HUD:** the game's pop-ups and banner smaller and closer to the centre, no tutorial pop-ups, and the
+  debug panel low on the left.
 
-**New and untested in this build** (details in [the changelog](CHANGELOG.md)):
+**New and untested in 0.2** (details in [the changelog](CHANGELOG.md)):
 
-- **Enemies die in a set number of hits:** 4 for most enemies, 5 for brutes and bosses, 6 to 7 for Oni.
-  Open-world fights no longer cut your damage to a third.
+- **The spirit start:** a New game plays the intro ride in VR, then you wake on the shore as adult Jin, alone, with
+  your gear. Iki Island's opening stays shut. The flat game's tutorials and its unlock, reward and level-up cards are
+  stamped out (XP itself isn't stopped yet).
+- **Bigger groups:** enemy groups and camps x3, two Oni groups of three; enemies that never show up are retired one
+  at a time (the faster retiring crashed the game).
+- **Enemies die in a set number of hits:** 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for
+  Oni brutes (a head hit counts double). Open-world fights no longer cut your damage to a third.
 - **The tanto hits harder,** and a stab at the neck kills from any side, bosses included.
-- **The challenge** reaches enemies up to 40 m away, and its first draw kills.
+- **The challenge** reaches enemies up to 40 m away, and the enemies watching Jin spot him at once. The first cut
+  dashes in to an enemy past 2 m, and the chain-slash gives you 2.0 s to slash again (lighter swings count).
+- **The menu button** opens the mod's VR menu; the game's menus are under **Game menu**.
+- **Jin's head turns with your headset,** so his shadow nods and turns with you.
+- **Arm sprint** up to twice Jin's sprint, **your equipment remembered** with each save, and **more roadside dead**
+  (up to 16).
 - **Mushin** drains Resolve while it runs, and Jin runs at twice his sprint in it.
 - **Force pull for every weapon**, enemies' swords too, and they follow your hand.
 - **Free-fist punches,** a head punch that knocks him back, gashes where cuts land, and a blade wipe that cleans the
   whole blade.
 - **Reins** that run through your fist, **Oni masks** on Legends enemies, and the **Chi-Homura** fire blade.
-- **Fixes:** hands and dropped weapons stop at rocks again, and two crashes: one when closing the game, and one when extra enemies joined a fight.
+- **Fixes:** the rare crash in the first seconds after starting the game, hands and dropped weapons stopping at
+  rocks again, and two more crashes: one when closing the game, and one when extra enemies joined a fight.
 
 ## Features
 
@@ -136,26 +176,30 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ First person from your head with 6DoF, and recentering (hold the right stick click)
 - ✅ Room scale: walk in your room, and Jin steps his feet to follow
 - ✅ A fixed camera anchor on Jin's upper body, so you never see inside his body
-- ✅ Jin's head and helmet hidden from your view
-- 🟡 New: his head is hidden only in your view, so his shadow keeps its head and helmet
+- ✅ Jin's head and helmet hidden only in your view, so his shadow keeps its head and helmet
+- 🟡 New: his head follows your headset, so his shadow nods and turns with you
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
 - ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, and detailed grass further away
 - ✅ Grass that bends away from Jin's body and hands as you walk through it
 - 🟡 Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
   (tune it on the launcher's Picture page)
-- 🧪 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness)
-- 🧪 Native stereo (the launcher's Picture page): both eyes rendered in the same game frame, with SMAA. New: if it
-  can't run, it tells you in the headset and closes the game instead of quietly falling back (or picks alternating
-  eyes, if you chose that)
-- 🧪 FSR per eye (Picture → Sharpness, testing): the game's FSR with its own history for each eye, under native stereo
+- 🟡 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness)
+- ✅ **Alternate eye rendering (AER)** is how 0.2 renders: one eye per game frame.
+- 🔜 **Native stereo** (both eyes rendered at the same moment, every headset refresh) is being worked on and is planned
+  for the next update. The launcher's Picture page has an early "both eyes in each frame" test mode; it isn't true
+  native stereo yet, and it makes sun shadows on leaves flicker
+- 🧪 FSR per eye (Picture → Sharpness, testing): the game's FSR with its own history for each eye, with that test mode
 - 🧪 Headset-shaped resolution, **experimental**: the game renders at your eye's own size and shape (2880p on the
   owner's Quest), and the launcher has a picker per headset
 - 🟡 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
   busy game in big fights
-- 🟡 A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
+- ✅ A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
 - 🟡 The HUD stays clean when Jin is hit: the red flash stays in the world
-- 🟡 New: the game's pop-ups and its notification banner are smaller and closer to the centre, each on its own panel
-- 🟡 New: no tutorial pop-ups (they can be turned back on)
+- ✅ New: the game's pop-ups and its notification banner are smaller and closer to the centre, each on its own panel
+- 🟡 New: the game's level-up and new-item cards held on a small panel of their own, with no flicker
+- ✅ New: no tutorial pop-ups (they can be turned back on)
+- 🟡 New: the flat game's progression cards (unlocks, rewards, level-ups) stamped out (`progression.txt`); XP itself
+  isn't stopped yet
 - 🟡 A quick dark-red edge pulse when a fight starts, and the game's fight-start blur is now held off entirely
 - ✅ Seamless boot (`seamless_boot.txt`): with a save, from calibration to black, then a fade straight into Jin, with
   no title, menu or loading screen
@@ -204,8 +248,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the controllers
 - ✅ Finishers and executions
 - ✅ The tanto's perfect parry, then a stab: the game's own impale, with the tanto kept in your hand
-- 🟡 A set number of hits to kill: 4 for most enemies, 5 for brutes and bosses, 6 to 7 for Oni (a head hit counts
-  double); open-world fights no longer cut your damage to a third
+- 🟡 A set number of hits to kill: 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for Oni
+  brutes (a head hit counts double); open-world fights no longer cut your damage to a third
 - 🟡 Backstabs: a tanto stab at the neck kills from any side, aware or not, bosses included; tanto stabs hit as hard as
   the katana
 - 🟡 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
@@ -217,7 +261,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 Swatting arrows away with the blade
 - ✅ Animals can be fought with real cuts and stabs (never your own horse)
 
-### Hand-to-hand (🧪 `hand_to_hand.txt`)
+### Hand-to-hand (`hand_to_hand.txt`)
 
 - 🟡 Punch with your fists, and block and parry with your forearms; an empty-hand parry never draws the katana
 - 🟡 Grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand; open hands
@@ -239,12 +283,13 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
   For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
   game's own fire (the fire is new and untested)
-- 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
+- 🟡 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front, kill him and drop smoke for a chain of assassinations
-- 🧪 **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
-  and the left thumb on the thumb rest call the enemies within 40 m. Your first draw kills the nearest; after that,
-  any draw or pull is an Iai Flash. New: the chain-slash, with no slow motion: slash again within about 1.2 s and Jin
-  dashes to the next enemy and cuts him down, up to five in a row
+- ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
+  and the left thumb on the thumb rest call the enemies within 40 m, and the enemies watching Jin spot him at once.
+  Your first cut kills the nearest, dashing in to him if he's past 2 m; after that, any draw or pull is an Iai Flash.
+  New: the chain-slash, with no slow motion: slash again within 2.0 s (lighter swings count) and Jin dashes to the
+  next enemy and cuts him down, up to five in a row
 
 ### Jutsu (hand-sign spells)
 
@@ -260,13 +305,14 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 - ✅ Bigger fights and more groups in the open world, and invasions overrun
 - ✅ Several melee enemies attack at once, and archers shoot in turns
-- 🧪 Legends Oni in single player (`legends_enemies.txt`): some normal enemies become their Oni versions, with Oni
-  rules and, new in this build, their Oni masks
-- 🧪 Bigger groups (`more_enemies.txt`, `size` and `garrison`): every hostile group nearby gets extra members, up to
-  three times as many. Use a spare save slot: a camp may keep its extras in your save
+- 🟡 Legends Oni in single player (`legends_enemies.txt`): Oni members with Oni rules and their Oni masks; the
+  Mongols stay the game's own
+- 🟡 Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger. The file can ask
+  for more (up to `size 12`, `animals` for wildlife), but nine times crashed the game in testing. Use a spare save
+  slot: a camp may keep its extras in your save
 - 🟡 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype; new: it follows the Oni
   that are still alive, and fades when they're dead
-- 🟡 Mongols and Oni as two separate sides: Oni groups appear beside the game's Mongol groups
+- 🟡 Mongols and Oni as two separate sides: two Oni groups of three appear beside the game's Mongol groups
 - 🟡 One spawn system behind every enemy and ally the mod adds
 - 🟡 New: more of the dead along the roads: up to 16 bodies, 30 m apart, instead of the game's two
 - 🔜 In progress: Mongols dressed in their tribes' costumes, picked per spawn
@@ -275,7 +321,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 - ✅ The VR bow: an arrow from the quiver in an archer's pinch, nocked near the string, drawn with two fingers and
   loosed when you let go, with a little aim help
-- ✅ Gadgets on Jin's body, using the game's own models: a kunai on the left forearm, the healing gourd on the right
+- ✅ Gadgets on Jin's body, using the game's own models (new: the kunai throws the moment you let go): a kunai on the left forearm, the healing gourd on the right
   hip, a sticky bomb on the chest and a smoke bomb over the shoulder; one you have none of is hidden
 - 🟡 Jin's quiver shows as many arrows as you have
 - 🟡 Gadgets leave your hand the moment you let go, along your hand's line
@@ -302,23 +348,25 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 ### Cutscenes and the story
 
-- 🟡 Being stamped out
+- 🟡 **Being stamped out, in progress:** the intro stamped, the skills, level-up and experience pop-ups stamped, and
+  much more to be rebuilt for VR (experience still adds up quietly in the background for now)
 - ✅ New in 0.2, **the spirit start:** a New game plays the intro ride in VR. When the horse goes down, the screen
   fades to black, the prologue is completed for you, and you wake on the shore after the bridge as the spirit of
-  Jin, with your gear. Iki Island's opening stays closed.
-- 🟡 Skipping the cutscene before the ride starts it at once
-- 🟡 The red sky and the sun override stay off during the intro and every cutscene, which have their own lighting
+  Jin, an adult and alone, with your katana, tanto and armour. Iki Island's opening stays closed, and the game's
+  tutorials are completed under the black. The stamp's gifts (stances and techniques) are off by default.
+- 🔧 Skipping the cutscene before the ride starts it at once: needs bug fixing (planned tomorrow); the skip ships off in 0.2
+- ✅ The red sky and the sun override stay off during the intro and every cutscene, which have their own lighting
 
 ### The launcher, menus and safety
 
 - ✅ Straight to the title menu (the boot movie is skipped), cut down to Start, Load Game and Quit Game
 - ✅ A VR menu with a pointer from your index finger, and a first-open guide to the controls
-- 🧪 A VR main menu: a red, Legends-style realm on start instead of black, and a panel with a laser from either hand
+- 🟡 A VR main menu: a red, Legends-style realm on start instead of black, and a panel with a laser from either hand
   (Continue, Load, New game, Settings, Quit), with an Auto load box in the launcher
 - ✅ New: picking New game, Continue or Load hands the headset to the game as soon as it has a picture
-- 🟡 New: the controller's menu button opens the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit)
+- ✅ New: the controller's menu button opens the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit)
   instead of the game's; the game's menus show on the floating screen
-- 🟡 A separate mod save, "TsushimaVR Save", in the game's folder: carry your save over, start fresh, or use the
+- ✅ A separate mod save, "TsushimaVR Save", in the game's folder: carry your save over, start fresh, or use the
   original. It is kept on your PC only (no cloud sync), so back up your saves first
 - ✅ The launcher: tested presets, a Flat preset, the settings, auto-updates, a controls page with clips, reports for
   bug reports, and an uninstaller
@@ -330,33 +378,36 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
-- **The intro** now plays in VR with a New game (from 0.2). If you skip the cutscene just before the ride, the spirit
-  start begins right there and you skip the ride.
+- **Known bugs I'm still investigating:** soft shadows, pop-in, and a black screen at boot that can last a while
+  (possibly the game compiling its shaders).
+- **Finishers** can cause a slight stutter.
+- **The cutscene skip** is off for 0.2 (it broke the new start). Turn it back on if you like, and report where it breaks.
+- **Stuck on the shore** (no walking, no sword): restart the game. It should work the first time.
+- **The cutscene skip, if you turn it back on:** skipping just before the ride starts the spirit start right there,
+  and you skip the ride.
 - **Much of 0.2 is new.** Many of its features were built and tested in one long day; if one misbehaves, switch it
   off in the launcher's settings and tell us.
 - **Story missions are being stamped out.** After the spirit start, the game's own story and its NPCs may still show
   up in places while we replace them with our own events.
-- **The game's menus** (map, gear, skills, options) show on a floating screen and are driven with the controller's
-  buttons for now; a VR version of each is coming.
+- **The game's menus** (map, gear, skills, options) open from the VR menu's **Game menu** and show on a floating
+  screen, driven with the controller's buttons for now. Sometimes you have to hold A or press B to leave them. A VR
+  version of each is coming.
 - **Flower-field pop-in on AMD (Radeon RX 9000 series).** From the owner's own testing on an RX 9070 XT, the pop-in
   in flower fields looks like an AMD issue on the 9000 series. In the footage other YouTubers have posted, the flower
   fields look fixed. If the pop-in is still really bad for you, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new)
   with your graphics card while we work on a fix for AMD.
-- **The seamless boot** can hold a black screen for a few seconds after calibration (see the note at the top).
+- **The seamless boot** can hold a black screen for a while after calibration (the long black screen at boot above).
 - **Crouching with the right stick click** can turn into a dodge while the katana is drawn; try it with the katana
   sheathed. A proper fix comes with moving the controls off the emulated gamepad.
 - **Closing the game** could crash it (the AMD crash popup). This build has a second fix, still untested.
 - **The dive strike after a perfect dodge** is refused by the game for now; a counter plays instead.
 - **Animation locks and crashes** can still happen on enemy moves we haven't found yet.
-- **Cutscenes:** the game moves its actors for each shot, so the view can jump between cuts. The skip fast-forwards;
-  it isn't the game's own skip.
-- **The two eyes are one game frame apart**, so fast things can look slightly different in each eye. A smooth 72
-  pairs a second needs about 144 fps. Native stereo, the fix, now draws both eyes with SMAA; it's still off by
-  default while it's tested.
+- **Cutscenes:** the game moves its actors for each shot, so the view can jump between cuts. The skip (off in 0.2)
+  fast-forwards; it isn't the game's own skip.
+- **The two eyes are one game frame apart** (alternate eye rendering), so fast things can look slightly different in
+  each eye. A smooth 72 pairs a second needs about 144 fps. Native stereo, the fix, is planned for the next update.
 - **Hands and surfaces:** big rocks can stop your hands in empty air, metal ornaments don't, and hands sink a little
   into flat things.
-- **Jin's head in his shadow** is back (it's hidden only from your view now), but it doesn't follow your own head
-  yet; that's being built for 0.2.
 - **Few hand interactions yet:** squeeze gaps and the horse work by walking in, but doors, loot and prayers still use
   the game's buttons.
 - **Young Jin in the flashback has no body.**
@@ -365,16 +416,17 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 
 ## Coming next
 
-- **0.2 tonight (around 9 PM EST, 2026-12-09):** the spirit start, the chain-slash, and the fixes from today's tests.
-- **Jin's head following yours:** his head, hair and helmet move with your headset, so his shadow nods and turns
-  with you.
-- **Our own story:** the first village after the beach is the first camp to free, with Yuna as the first samurai to
-  join you, your gear stolen and won back by hand.
+- **Native stereo:** both eyes rendered at the same moment, planned for the next update (0.2 uses alternate eye
+  rendering).
+- **The flat game's progression stamped out:** experience and levelling stopped too, not just their cards.
+- **The game's menus in VR:** every tab (map, gear, skills, options) read and driven from our own VR panels.
 - **A 3D lobby in the game:** the main menu inside the game's own world, with a samurai standing in it, instead of the
   red realm drawn over the title screen.
-- **The game's menus in VR:** every tab (map, gear, skills, options) read and driven from our own VR panels.
-- **Items in VR:** a notice in the HUD for each new item, then a VR inventory, and weapons that stay where you left
-  them, the katana included.
+- **A shared task-graph gate:** one rule for every system that writes to the game's story missions (the story stamp,
+  overrun, fortresses, tutorials), so they never change them at the same time.
+- **Our own story:** the first village after the beach is the first camp to free, with Yuna as the first samurai to
+  join you, your gear stolen and won back by hand.
+- **Items in VR:** a notice in the HUD for each new item, then a VR inventory.
 - **Armour and costumes:** armour as loot, and enemies in their tribes' costumes.
 - **An overrun world:** camps and villages to clear and hold, garrisons that refill, freed towns that get their people
   back, and battlefields with the dead.
@@ -382,7 +434,7 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
   the weapon system.
 - **Ragdoll deaths**, doors, loot and prayers by hand, and **fortresses** to take and hold.
 - **Controls straight from OpenXR**, with no emulated gamepad underneath (this fixes the crouch for good).
-- **0.2, the Big Crunch:** the story out, an overrun Tsushima to clear and free, and villages to defend.
+- **The Big Crunch:** the story out, an overrun Tsushima to clear and free, and villages to defend.
 - **Goal: 4-player co-op for the new story mode:** fight the invasion together as four legendary samurai (a long-term goal, after the single-player story).
 - **Goal: standalone headsets, starting with the Quest 3 (planned for the stable release):** the mod and the game running on the headset itself, with your own copy of the game. The port is planned to ship with the mod's stable release; graphics will be tuned for the headset first.
 
@@ -404,9 +456,9 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 | Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
 | Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
 | The left grip on the scabbard, the left thumb on the thumb rest | Start a challenge: the enemies within 40 m come at you |
-| Slash again within about 1.2 s after a challenge cut | Chain-slash: dash to the next enemy and cut him down (up to five) |
+| Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut him down (up to five) |
 | Both grips and triggers, hands together at your chest | Open the controls guide in VR |
-| Hold A for 2 s in a cutscene | Fast-forward it (B stops) |
+| Hold A for 2 s in a cutscene | Fast-forward it (B stops); off in 0.2, turn it on with `cutscene_skip.txt` or the launcher |
 | Walk or jump into the saddle, or RT near your horse | Mount |
 | Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
 | D-pad left, or a thumb on a thumb rest with the hand at your mouth | Call the horse |
@@ -463,7 +515,7 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 ![Under a blood-red sky, Jin raises his hands toward a burning sun over a red field and forest](assets/legends-never-die.gif)
 
-***Legends never die.*** *The sky turns red: a first look at the Legends tone coming to the open world, drawn through the game's own lighting and fog (2026-12-09, bout 245, native stereo).*
+***Legends never die.*** *The sky turns red: a first look at the Legends tone coming to the open world, drawn through the game's own lighting and fog (2026-12-09, bout 245, recorded in the early native stereo test mode).*
 
 ![In a sunny meadow, an Oni archer rolls and sidesteps away from the katana again and again, keeping his distance](assets/oni-archer-rolls.gif)
 

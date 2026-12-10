@@ -1,9 +1,13 @@
 # Current status
 
-> **Now: v0.1.444 (2026-12-08), an experimental rolling build; much of it is untested.** The
-> README's "Where it stands" and [CHANGELOG.md](../CHANGELOG.md) are the newest summary. The intro
-> mission still has to be played **flat** (the launcher's Flat preset); switch to VR in the open
-> world. Report what breaks on GitHub issues. (The open alpha was v0.1.263, released 2026-12-05.)
+> **Now: v0.2.0, the Samurai update (2026-12-09), a rolling alpha; much of it is untested.** The
+> README's "Where it stands" and [CHANGELOG.md](../CHANGELOG.md) are the newest summary. From 0.2
+> a **New game plays in VR**: the intro ride in the headset, then the spirit start puts Jin on the
+> shore with his gear ([STORY-STAMP.md](STORY-STAMP.md)). 0.2 renders with alternate eye
+> rendering (AER); native stereo is next ([NATIVE-STEREO.md](NATIVE-STEREO.md)). The mod writes
+> its own defaults into the game folder once (`src/core/ShippedDefaults.h`); the table below
+> says what each switch does. Report what breaks on GitHub issues. (The open alpha was v0.1.263,
+> released 2026-12-05.)
 
 
 Moved from the README on 2026-12-01, when the README became the clips and a timeline.
@@ -48,6 +52,10 @@ The new switches, with their defaults: [DEBUG-TOOLS.md](DEBUG-TOOLS.md), "New sw
 
 ## Status
 
+> *This section is the state of 2026-12-01, kept as a record; the note at the top of this file
+> and the README are current (0.2: an open rolling alpha, VR menus, and the mod's own defaults
+> on without the launcher).*
+>
 > **Status: pre-alpha.** Not ready for players. First-person VR, stereo 3D, Jin's
 > real arms, and drawing and handling the katana work on the development setup.
 > Room scale works, with stepping legs. Physical combat with the katana works through the
@@ -223,7 +231,8 @@ runtimes are untested):
   or show a little late.
 - In the saddle, his spine closes a gap of up to 15 cm. A bigger one was seen once
   at a gallop, with 28 cm left.
-- Hiding Jin's head also hides it, and any headgear, in his shadow.
+- Hiding Jin's head no longer hides it in his shadow: since 2026-12-09 the head is left out of
+  the main view only (`head_view.txt`, radius 52 cm), and it turns with the headset (`follow`).
 - Longer shadows made near shadows blurrier at the game's shadow quality 2. With
   quality 3, they looked sharp enough in the headset. On one computer, standing
   still at quality 3, longer shadows and grass had no frame rate cost that could be
@@ -240,8 +249,9 @@ runtimes are untested):
 
 **Not working yet:**
 
-- Both eyes rendered in the same game frame.
-- Real foot tracking, and showing equipped headgear.
+- True native stereo (both eyes rendered in the same game frame). `native_stereo.txt` `on` is an
+  early same-frame test that makes leaf shadows flicker; 0.2 ships on AER, native stereo is next.
+- Real foot tracking.
 - Polished hands. Open fingers get ready for surfaces (`fingers.txt` with
   `open_hand.txt`, off by default), and their bends looked right in the last test. Polish,
   such as for the elbows, is planned for the beta. On the development setup, the left
@@ -294,7 +304,7 @@ second, with no restart. Delete a file to return to the default.
 | `animal_hits.txt` | Real swings hit animals |
 | `arrow_deflect.txt` | Swat arrows away with the blade |
 | `more_attackers.txt` | `<melee> <archers> <together> <free archers> <crowd> <attacks> <at once> <often> <archer gap>` (tested: `8 8 1 1 8 3`; to test: `8 8 0 1 8 3 3 1`, `together` 1 holds the melee back; `<archer gap>` seconds between archers, default 0.75, 0 the game's volleys, untested) |
-| `more_enemies.txt` | `<how often> <how many> <groups>` (tested: `16 8 4`) |
+| `more_enemies.txt` | `<how often> <how many> <groups>`, then words `size <x>` `garrison <x>` `animals <x>` `cap <n>` `fps <n>` (members of each group, of camps and garrisons, and of hostile animals multiplied). Shipped (war scale, 2026-12-09): `96 48 24 size 9 garrison 9 animals 3`; the same with an empty file |
 | `vr_bow.txt` | Unfinished: the bow with the hands |
 | `infinite_arrows.txt` | Arrows are not used up; `all`: no ammunition is |
 | `infinite_resolve.txt` | Development: Jin's Resolve stays full (heal, revive, Ghost weapons, Mushin, Kage-Kubi); on in bout 213, not confirmed yet |
@@ -362,18 +372,34 @@ second, with no restart. Delete a file to return to the default.
 | `no_view_fill.txt` | Use square pixels instead of filling the headset's view |
 | `cutscene_hold.txt` | Use the game's own camera on the virtual screen |
 | `no_cutscene_pov.txt` | Never show a cutscene from Jin's eyes ([CUTSCENE-POV.md](CUTSCENE-POV.md)) |
-| `cutscene_skip.txt` | Hold A 2 s to skip a cutscene: on with no file; `off`, or its numbers ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)) |
+| `cutscene_skip.txt` | Hold A 2 s to skip a cutscene: on with no file or an empty one; `off`, or its numbers ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)). **Shipped `off` in 0.2** (its path into the spirit start needs more testing) |
 | `challenge.txt` | The challenge that replaces the standoffs: `radius` (m, default 40), `first` (how far the first flash reaches), `front`, `nokill` ([CHALLENGE.md](CHALLENGE.md)) |
 | `mushin.txt` | Mushin: `drain <s>` (seconds per Resolve, default 3; 0 the old one-time cost), `swing <x>` (Resolve per draw-cut, 0.35), `speed <x>` (the run in the focus, times the sprint, default 2), `locomotion native` ([MUSHIN.md](MUSHIN.md)) |
-| `damage.txt` | Hits to kill each kind of enemy (normal 4, brute 5, Oni 6, Oni brute 7, elite 6, boss 5); easy: one fewer. Experimental (2026-12-08) |
+| `damage.txt` | Hits to kill each kind of enemy (normal 5, brute 6, Oni 8, Oni brute 9, elite 8, boss 6, since 2026-12-09; before 4 5 6 7 6 5); easy: one fewer; `hits <class> <n>`, `hits off`. Experimental |
 | `tanto.txt` | The tanto: `stab <x>` (its stabs' damage against the katana's, default 1), `backstab cone <deg>` (180: from any side) |
 | `hand_to_hand.txt` | Fists and forearms: `fist_gate`, `fist_form`, `head_knock <m>` (the head punch's knock-back) |
 | `chi_homura.txt` | Chi-Homura: `test` lights the fire blade on every draw; `gesture click` brings back the right stick click; `hold <s>` ([CHI-HOMURA.md](CHI-HOMURA.md)) |
 | `reins.txt` | The free reins: `auto_grab on` (the hands on the reins at mounting, the old way), `rope through on/off/<cm>` |
-| `legends_enemies.txt` | Legends Oni in single player: Oni rules, and their masks at spawn ([LEGENDS-ENEMIES.md](LEGENDS-ENEMIES.md)) |
-| `legends_world.txt` | `red`: a red tone near Oni-held camps (a prototype); `probe` logs only |
-| `native_stereo.txt` | `on`: both eyes rendered in the same game frame, with a fall-back by itself ([NATIVE-STEREO.md](NATIVE-STEREO.md)) |
-| `upscale.txt` | `sharpen <x>`: each eye sharpened on its own (the launcher's Picture page: Sharpness) |
+| `legends_enemies.txt` | Legends Oni in single player: Oni rules, and their masks at spawn ([LEGENDS-ENEMIES.md](LEGENDS-ENEMIES.md)). Shipped with no `chance`: the Mongols stay the game's, and the Oni looks go on the mod's Oni members only |
+| `oni.txt` | Oni groups beside the Mongols, through the spawn system: `groups <n>`, `size <n>`, `every <s>`, `near <m>`, `far <m>`, `kind`. Off with no file; shipped `groups 4 size 6 every 45 near 40 far 150` (war scale) |
+| `legends_world.txt` | `red`: the Legends red where live Oni are, `strength <x>` (shipped `red strength 0.7`); held off in the prologue, cutscenes and loads; `probe` logs only |
+| `native_stereo.txt` | Off with no file (0.2 renders with alternate eyes). `on`: an early test with both eyes rendered in the same game frame, **not true native stereo yet** (leaf shadows flicker); it never falls back to alternate eyes by itself: it says why and closes the game; `on fallback` allows it ([NATIVE-STEREO.md](NATIVE-STEREO.md)) |
+| `upscale.txt` | `sharpen <x>`: each eye sharpened on its own (the launcher's Picture page: Sharpness; shipped `sharpen 0.6`); `fsr per_eye` needs `native_stereo.txt` `on` ([UPSCALE.md](UPSCALE.md)) |
+| `head_view.txt` | Jin's head left out of the main view only, his shadow keeping it: on with no file (shipped `on`); `off`, `probe`, `radius <cm>` (default 52), `follow on/off` (on: the head turns with the headset) ([HEAD-SHADOW-PLAN.md](HEAD-SHADOW-PLAN.md)) |
+| `tutorials.txt` | The game's tutorial pop-ups: off with no file (shipped `off`); they are completed for the player once the prologue is complete; `on` the game's own, `probe` logs |
+| `progression.txt` | The flat game's progression cards (new tool, new item, the level-up's techniques screen) stamped out: off with no file (shipped `off`); `on` the game's own, `probe` logs |
+| `prompt_stop.txt` | A new item's card no longer pauses the game: answered with A, else the stop lifted; on with no file; `confirm`, `release`, `probe`, `off` ([ITEMS-AND-INVENTORY.md](ITEMS-AND-INVENTORY.md)) |
+| `menu_button.txt` | The menu button in play: `vr` (the mod's VR menu, never the game's START; the default) or `game` (the old way); `pause on/off`, `screen on/off` (a game menu screen shown on the floating screen). Shipped `vr`, `pause on`, `screen on` ([VR-MAIN-MENU.md](VR-MAIN-MENU.md), [GAME-MENU.md](GAME-MENU.md)) |
+| `main_menu.txt` | The title menu cut down; `vr on/off`: the VR main menu in the boot's realm (shipped `vr on`); `yard on`: the practice yard ([VR-MAIN-MENU.md](VR-MAIN-MENU.md)) |
+| `equipment.txt` | Jin's weapons recorded beside each game save and applied when it loads: on with no file (shipped `on`); `off`, `probe` ([EQUIPMENT-PERSISTENCE.md](EQUIPMENT-PERSISTENCE.md)) |
+| `map_scroll.txt` | The map on a scroll on Jin's right forearm: grip it with the left hand to open the map, let go to close it; `quiver`: the right thumb on its rest at the quiver instead; off with no file and **not shipped** (until it is seen in the headset) |
+| `story.txt` | The story stamp and the spirit start: `stamp` (with `dry`, `nogifts`, `noshore`), `at_grant` (the spirit start, the default with `stamp`), `at_start`, `probe`, `voices`; gifts off unless `gifts`. Off with no file, and **not in the mod's shipped defaults** ([STORY-STAMP.md](STORY-STAMP.md)) |
+| `battlefield.txt` | The game's pool of roadside dead opened up: `dead_spacing <m>`, `dead_cap <n>` (shipped `dead_spacing 30 dead_cap 16`), `nodead`, `probe` ([BATTLEFIELD-DEAD.md](BATTLEFIELD-DEAD.md)) |
+| `overrun.txt` | Everything overrun: `camps` (occupied, into the mod's save only), `towns` (garrisoned), `no_friendlies`; shipped with all three ([OVERRUN-MAP.md](OVERRUN-MAP.md)) |
+| `gear.txt` | Legends gear: drops, body slots and the hip satchel (shipped `on`) ([LEGENDS-GEAR.md](LEGENDS-GEAR.md)) |
+| `save.txt` | The game's saves in `<game>\TsushimaVR Save\`: `carry` (the default: the original saves carried over the first time), `fresh`, `original` ([MOD-SAVE.md](MOD-SAVE.md)) |
+| `flat_ff.txt` | Flat mode only (`flat_mode.txt`): the cutscene fast-forward. `auto` (the default with an empty file: each cutscene fast-forwarded after `arm` seconds, B or Escape stops it), `hold` (hold A, Enter or Space), `off`; and `cutscene_skip.txt`'s numbers. Not shipped |
+| `debug_panel.txt` | The see-through debug panel lower left in the headset (shipped `on`); both stick clicks (L3+R3) show or hide it |
 
 Other trigger files in the source are diagnostics: the launcher's Debug page (with `launcher_dev.txt`) lists them, and
 [docs/DEBUG-TOOLS.md](DEBUG-TOOLS.md) says how to run a debug bout and read its log, crash

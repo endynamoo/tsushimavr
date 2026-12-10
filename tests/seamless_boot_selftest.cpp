@@ -771,6 +771,85 @@ void TestArrivalNext() {
     Check("arrival: the view's spring is soft", kArrivalViewTime >= 0.2f && kArrivalViewTime <= 0.5f);
 }
 
+
+// Bout 249: the VR main menu's New game. The pick queued the game's load at 20.8 s with the title's
+// world up; the warp ran 0.6 s to 6.0 s; then the opening cutscene through the title's camera site
+// (no Jin, no cutscene image) and the game's fade down by 6.5 s. The realm held 40 s to the limit;
+// now it hands the view to the game 1.5 s after the fade, and never during the load.
+Machine MenuPick(uint64_t at) {
+    Machine m;
+    m.Start(On(), true, 369);
+    m.SetMenu(true);
+    RunWorld(m, 400, at - 20, 2, false, false, 0.0f);
+    m.NoteMenuLoad(at);
+    return m;
+}
+
+void TestMenuHandOver() {
+    {
+        Machine m = MenuPick(20841);
+        Check("menu: loading after the pick", m.stage() == Stage::Loading && m.menuLoad() && !m.menu());
+        RunWorld(m, 20850, 21400, 2, false, true, 0.5f);  // the title's world, its fade coming up
+        Check("menu: the title's world is not the load's end", m.Holding() && !m.loadOverAt());
+        RunWorld(m, 21423, 26800, 0, false, true, 1.0f);  // the warp (0, 1, 0)
+        Check("menu: held through the load", m.stage() == Stage::Loading && m.Holding());
+        RunWorld(m, 26813, 27300, 2, false, true, 1.0f);  // the world up, the game's fade still black
+        Check("menu: held while the game's fade is black", m.Holding() && m.loadOverAt() == 26813);
+        RunWorld(m, 27311, 28300, 2, false, true, 0.0f);  // the fade down
+        Check("menu: held the first 1.5 s after the load", m.Holding());
+        RunWorld(m, 28311, 28400, 2, false, true, 0.0f);
+        Check("menu: handed over 1.5 s after the load (the game's own camera)",
+              m.stage() == Stage::FadeIn && std::strstr(m.outcome(), "the menu's load is over") &&
+                  std::strstr(m.outcome(), "its fade done"));
+    }
+    {
+        // The fade not known: 3 s after the load.
+        Machine m = MenuPick(20000);
+        RunWorld(m, 20011, 25000, 0, false, true, -1.0f);
+        RunWorld(m, 25011, 27900, 2, false, true, -1.0f);
+        Check("menu: the fade unknown, held under 3 s", m.Holding());
+        RunWorld(m, 27911, 28100, 2, false, true, -1.0f);
+        Check("menu: the fade unknown, handed over at 3 s",
+              m.stage() == Stage::FadeIn && std::strstr(m.outcome(), "3 s after the load"));
+    }
+    {
+        // Continue: Jin's image with the world: his ready path, not the hand-over.
+        Machine m = MenuPick(20000);
+        RunWorld(m, 20011, 25000, 1, false, true, 1.0f);
+        RunWorld(m, 25011, 25200, 2, true, true, 0.0f);
+        Check("menu: Continue with Jin: the ready path", m.stage() == Stage::Settle);
+        RunWorld(m, 25211, 25400, 2, true, true, 0.0f);
+        Check("menu: Continue with Jin: Jin in control", std::strcmp(m.outcome(), "Jin in control") == 0);
+    }
+    {
+        // A load still running: the menu's 60 s timeout, not before.
+        Machine m = MenuPick(10000);
+        RunWorld(m, 10011, 69990, 1, false, true, 1.0f);
+        Check("menu: a long load held to 60 s", m.stage() == Stage::Loading);
+        RunWorld(m, 70001, 70100, 1, false, true, 1.0f);
+        Check("menu: the timeout at 60 s",
+              m.stage() == Stage::FadeIn && std::strstr(m.outcome(), "the menu's timeout") &&
+                  std::strstr(m.outcome(), "still running"));
+    }
+    {
+        // The warp never seen (the world stays up): no early hand-over; the limit or the timeout.
+        Machine m = MenuPick(10000);
+        RunWorld(m, 10011, 30000, 2, false, true, 0.0f);
+        Check("menu: no warp seen: no hand-over at once", m.Holding() && !m.loadOverAt());
+    }
+    {
+        // A boot's own load (not the menu's): the new rule is not used.
+        Machine m;
+        m.Start(On(), true, 0);
+        m.NoteTitleRow(1000, true);
+        m.TakeLoad(1200);
+        m.NoteLoad(1200, true);
+        RunWorld(m, 1211, 5000, 0, false, true, 1.0f);
+        RunWorld(m, 5011, 12000, 2, false, true, 0.0f);
+        Check("boot load: no menu hand-over", m.Holding() && !m.loadOverAt());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -797,6 +876,7 @@ int main() {
     TestArrivalFile();
     TestArrivalStages();
     TestArrivalNext();
+    TestMenuHandOver();
     std::printf("seamless_boot_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

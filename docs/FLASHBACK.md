@@ -16,6 +16,13 @@ uncle so that it's in VR", and "something happened with the standoff where it ju
 | 22:55:16.7 | The game stops its time (scale 0.00) with **"Point (L) to target enemies with your sword attacks."** (video frame at 2175 s), sword drawn, three skirmishers ahead | Jin's pose stops with the time, so the view fell back to `anchor=boom`; the player pressed B, A, LB, LT, Y and X once (the stick was pointed right, not at them) and swung the sword, which did nothing |
 | 22:55:28.8 | START: the pause menu ("restart from last checkpoint") | `menu, map or loading (camera not posed for a while)` to the end of the log at 139 fps: the pause menu, not a hang of the mod's |
 
+**Since (2026-12-09, 0.2):** with the spirit start (`story.txt` `stamp`, [STORY-STAMP.md](STORY-STAMP.md))
+the prologue is stamped Complete at the beach ride's dismount, so the training flashback is not
+played; the spirit start uses the same 655-joint test to check it brought back the grown Jin
+(young Jin has 634) before the view comes back. The tutorial pop-ups are off (`tutorials.txt`
+`off`, shipped), and the game's time stops for a card are lifted by `prompt_stop.txt`
+([ITEMS-AND-INVENTORY.md](ITEMS-AND-INVENTORY.md)).
+
 There was no standoff in this bout (no `standoff:` lines, and none in the video). What
 "hung" was the targeting tutorial above.
 

@@ -1,4 +1,5 @@
 #include "game/SystemicDumpGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -715,7 +716,7 @@ bool FindCode() {
 }
 
 std::string ReadText(const std::wstring& path, bool* present) {
-    std::ifstream file(path, std::ios::binary);
+    switches::Stream file(path, std::ios::binary);
     *present = static_cast<bool>(file);
     if (!file) return {};
     return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -773,7 +774,7 @@ void Write(const std::wstring& dir, const Dump& d) {
 }  // namespace
 
 void Start(const std::wstring& dir, bool safeMode) {
-    if (!Exists(dir + L"systemic_dump.txt")) return;
+    if (!switches::SwitchOn(dir, L"systemic_dump.txt")) return;
     if (safeMode) {
         g_safe.store(true, std::memory_order_relaxed);
         Log("%s: off (safe mode)", kTag);
@@ -786,6 +787,13 @@ void Start(const std::wstring& dir, bool safeMode) {
 }
 
 void Remove() { g_spawnHook = {}; }
+
+bool FindPieces() { return FindCode(); }
+
+uintptr_t ManagerNow() {
+    if (g_ready.load(std::memory_order_relaxed) != 1) return 0;
+    return TitleWorld() ? 0 : Manager();
+}
 
 void NoteImage(bool gameplay, bool menu) {
     if (!g_on.load(std::memory_order_relaxed)) return;

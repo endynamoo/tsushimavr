@@ -308,6 +308,8 @@ inline constexpr Signature kSignatures[] = {
     {"SkinnedDrawEmptyA", 0x647341, "0F 84 ?? ?? ?? ?? 4C 3B E2 74 ?? 4D 8B C4", 0, Resolve::Direct, 0, 0},
     {"SkinnedDrawEmptyB", 0xAAFC74, "0F 84 ?? ?? ?? ?? 48 3B D9 74 ?? 4C 8B C3", 0, Resolve::Direct, 0, 0},
     {"NonInstancedDraw", 0xAAE0C0, "48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 60 04 00 00", 0, Resolve::Direct, 0, 0},
+    {"SkinnedDrawEmptyD", 0xAFC2F2, "0F 84 ?? ?? ?? ?? 49 8B 5C 24 08 48 3B D9", 0, Resolve::Direct, 0, 0},
+    {"SkinnedDrawEmptyE", 0xAFCDE3, "0F 84 ?? ?? ?? ?? 48 8B 5D A8 48 3B 5D 90", 0, Resolve::Direct, 0, 0},
     {"RenderMainView", 0x1EF0D40, "72 ?? 48 8B 05 ?? ?? ?? ?? 0F 57 D2", 2, Resolve::RipRelative, 3, 7},
     {"RequestWarp", 0x918350, "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 83 B9 A0 00 00 00 00", 0, Resolve::Direct, 0, 0},
     {"WarpForTitleWorld", 0x50FB20, "4C 8B DC 55 53 49 8D AB A8 FE FF FF", 0, Resolve::Direct, 0, 0},
@@ -347,6 +349,11 @@ inline constexpr Signature kSignatures[] = {
     {"Instance", 0x8488A0, "48 89 5C 24 18 55 56 57 48 81 EC C0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 B0 00 00 00 48 8B F9", 0, Resolve::Direct, 0, 0},
     {"ParticleTriggerAt", 0x5B5C70, "48 89 5C 24 08 57 48 83 EC 50 4C 89 4C 24 30", 0, Resolve::Direct, 0, 0},
     {"DamageFunction", 0x694180, "40 55 53 56 57 41 55 41 56 48 8D 6C 24 A8", 0, Resolve::Direct, 0, 0},
+    {"WarpSetTransforms", 0x916BC0, "4C 8B DC 55 56 57 48 8D 6C 24 80 48 81 EC 80 01 00 00", 0, Resolve::Direct, 0, 0},
+    {"SetWorldMatrix", 0x93F2E0, "40 53 48 81 EC C0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 B0 00 00 00 48 8B D9 48 8B 49 38 48 85 C9 74 ?? 80 BB F4 00 00 00 00 74 ?? 48 63 83 F0 00 00 00 48 FF C0 48 C1 E0 06 48 03 81 78 02 00 00 0F 10 00 0F 10 48 10 0F 29 44 24 20 0F 10 40 20 0F 29 4C 24 30 0F 10 48 30 EB ?? 0F 28 05 ?? ?? ?? ?? 0F 28 0D ?? ?? ?? ?? 0F 29 44 24 20 0F 28 05 ?? ?? ?? ?? 0F 29 4C 24 30 0F 28 0D ?? ?? ?? ?? 4C 8B CA 0F 29 4C 24 50 33 D2 0F 29 44 24 40 4C 8D 44 24 20 48 8D 4C 24 60 E8 ?? ?? ?? ?? 48 8D 93 20 01 00 00 45 33 C9 4C 8D 44 24 60 48 8D 4C 24 60 E8 ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
+    {"EntityTransformChanged", 0x5930B0, "40 57 48 83 EC 20 F6 81 E2 00 00 00 04", 0, Resolve::Direct, 0, 0},
+    {"EntitySetSpin", 0x591F80, "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 8B 28 03 00 00 48 85 C9 74 ?? 48 39 59 40 75 ?? 48 83 C4 20 5B E9 ?? ?? ?? ?? 48 83 C4 20 5B C3 49 8B C0", 0, Resolve::Direct, 0, 0},
+    {"HeroTeleportReset", 0x8F05E0, "41 55 41 56 48 83 EC 28 48 89 5C 24 40", 0, Resolve::Direct, 0, 0},
 };
 
 }  // namespace tsv::sigs

@@ -14,6 +14,12 @@ void InstallNotice(uintptr_t base);
 void RemoveNotice();
 // From the control thread: sneak.txt's `notice` (0.1 to 1).
 void SetNotice(float notice);
+// HOTFIX 2026-12-09 (bout 265, orchestrator): the challenge calls enemies that are in no
+// encounter the mod can alarm, and they stayed put. Until `untilMs` (GetTickCount64), every
+// enemy whose awareness meter is filling for Jin fills it at least at kForceRate per second, so
+// the game's own AI spots him and comes. TODO after 0.2: target only the challenge's enemies.
+void ForceNoticeUntil(uint64_t untilMs);
+inline constexpr float kForceRate = 4.0f;  // per second: the meter (0 to 1) full in 0.25 s
 // From the pose (CameraProbe.cpp KeepCrouch): the keeper's read of the game's crouch.
 // `firm`: CrouchSense::firm (the hips say it plainly); `hips`: cm over his root.
 void PublishCrouch(bool crouched, bool firm, float hips);

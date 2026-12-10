@@ -3,6 +3,7 @@
 // the second render, right after the tick's frame end, with the clock frozen.
 
 #include "game/SyncStereoGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -22,7 +23,10 @@
 #include "core/SigScan.h"
 #include "core/Signatures.h"
 #include "game/CameraProbe.h"
+#include "platform/CrashGuard.h"
+#include "platform/ExitGuard.h"
 #include "platform/Probe.h"
+#include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::syncstereo {
@@ -72,6 +76,14 @@ std::atomic<int> g_phase{0};             // 1 while the second render runs
 std::atomic<bool> g_eyes{false};         // eyes=1
 std::atomic<bool> g_particles{false};    // particles=1
 std::atomic<bool> g_eyeHistory{false};   // eye_history=1
+std::atomic<bool> g_aaTemporal{false};   // the game's AA or upscaler is temporal (SetGameAa)
+std::atomic<bool> g_aaKnown{false};
+std::atomic<bool> g_perEyeUpscale{false};  // the right eye's own FSR context exists (UpscaleGame)
+std::atomic<uint64_t> g_rightRenders{0};   // right-eye second renders started
+std::atomic<bool> g_ownPrev[2] = {false, false};  // each eye's last temporal update: its own bank
+char g_aaName[96] = "?";                 // its name (written once, before g_aaKnown)
+NoPairWatch g_noPair;                    // game thread
+uint64_t g_lastPoses = 0;                // camera::MainPoses() at the last frame end
 std::atomic<int> g_waitMs{3};            // wait_ms=
 std::atomic<uint32_t> g_posesInSecond{0};  // the camera hook's SetPose calls in second renders
 std::atomic<bool> g_foldOn{false};       // the second render folds the eye offset in
@@ -81,6 +93,21 @@ std::atomic<bool> g_grassDeferred{false};
 std::atomic<bool> g_cutNext{false};      // a camera cut for the next tick (a change of mode)
 safetyhook::MidHook g_foldHook;   // SetViewProjFrustum's first instruction
 safetyhook::MidHook g_grassHook;  // frame end's grass release
+safetyhook::MidHook g_flipHook;   // the scheduler's flip reading jobs made (+0x4D89E2)
+safetyhook::MidHook g_shadowFrameHook;  // frame view's call of the shadow frame (kShadowFrameSite)
+std::atomic<bool> g_shadowFrameLeft{true};  // shadow_frame=left: the second render skips it
+std::atomic<bool> g_shadowFrameHooked{false};
+std::atomic<uint32_t> g_shadowFrameSkips{0};  // second renders that kept the left eye's (10 s)
+std::atomic<uint32_t> g_flipSeq{0};     // flips seen
+std::atomic<uint32_t> g_madeAtFlip{0};  // jobs made as the last flip read it
+uint32_t g_lastFlipSeq = 0;             // game thread: g_flipSeq at the last frame end
+std::atomic<bool> g_paused{false};      // the second render paused (Backoff): the eyes alternate
+Backoff g_backoff;                      // game thread
+// For the debug panel (CurrentStatus): the second renders run since start, the pause's end (ms,
+// GetTickCount64) and why (a VerdictName literal).
+std::atomic<uint64_t> g_secondRendersRun{0};
+std::atomic<uint64_t> g_pauseUntil{0};
+std::atomic<const char*> g_pauseWhy{nullptr};
 
 // Each eye's camera as its last render left it: put back as the previous camera before that
 // eye's temporal update, so each eye's motion is measured against its own last image.
@@ -97,7 +124,10 @@ EyeBank g_bank[2];  // game thread
 
 struct SecondStats {
     uint64_t ran = 0, busy = 0, faults = 0;
+    uint64_t running = 0, open = 0, noFlip = 0, noClock = 0;  // busy's reasons, and no clock
+    uint64_t waited = 0;  // ticks whose jobs were still running at first and finished in wait_ms
     double ms = 0.0, worstMs = 0.0;
+    double waitMs = 0.0, worstWaitMs = 0.0;  // the time spent waiting for the jobs
     uint64_t lastLog = 0;
     bool first = true;
 };
@@ -108,6 +138,7 @@ struct RateStats {
     uint64_t since = 0;            // GetTickCount64 at the window's start
     uint64_t frameEnds = 0;        // all ticks
     uint64_t notVr = 0;            // with the eyes: 3D ticks whose first render was no left eye
+    uint64_t notPosed = 0;         // of those, ticks the camera hook did not pose (a menu, pause)
     uint64_t presents0 = 0;        // probe::FrameIndex() at the start
     uint64_t headsetFrames0 = 0, headsetPairs0 = 0;
 };
@@ -119,11 +150,21 @@ uint64_t g_healthFrames0 = 0, g_healthPairs0 = 0;
 bool g_lastWanted = false;       // the last tick wanted a second render (its presents count)
 
 // The crash guard: native_stereo_try.txt is there while the second render is in its first
-// minute of a start. Found at the next start, `on` only probes for that start (the camera
-// alternates eyes) and the file is removed, so the start after tries again.
+// stretch of a start (kGuardClearRuns second renders). Found at the next start, DecideGuard
+// (SyncStereo.h) says whether it counts: a retry once, then a failure that is told (Fail).
 uint64_t g_guardSince = 0;  // game thread: when the file was written, 0 = not written
 bool g_guardCleared = false;
+int g_guardTries = 1;               // what this start's guard writes as tries=
+uint64_t g_guardRuns0 = 0;          // g_secondRendersRun when it was written
 void ClearGuard(const char* why);
+
+// No silent fall-back (SyncStereo.h): `on` that cannot run is told, then the game closes,
+// or with `on fallback` the eyes alternate for the run.
+std::atomic<bool> g_fallbackWord{false};  // native_stereo.txt says `on fallback`
+std::atomic<bool> g_failed{false};        // Fail ran (once a run)
+bool g_hooksMade = false;                 // Install made the frame end's hook
+PairStall g_stall;                        // game thread
+void Fail(const char* why);
 
 // The probe's window and its summary (game thread only).
 struct ProbeState {
@@ -189,11 +230,13 @@ uintptr_t MainCamera() {
 
 // --- The switch -------------------------------------------------------------------------------
 
+void WarnEyeHistory();
+
 std::string ReadSwitch(bool* there) {
     const std::wstring path = g_dir + L"native_stereo.txt";
-    *there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    *there = switches::SwitchOnAt(path);
     if (!*there) return {};
-    std::ifstream file(path, std::ios::binary);
+    switches::Stream file(path, std::ios::binary);
     std::ostringstream text;
     text << file.rdbuf();
     return text.str();
@@ -201,7 +244,9 @@ std::string ReadSwitch(bool* there) {
 
 bool Same(const Settings& a, const Settings& b) {
     return a.there == b.there && a.mode == b.mode && a.probeFrames == b.probeFrames &&
-           a.probeEvery == b.probeEvery && a.eyes == b.eyes && a.particles == b.particles;
+           a.probeEvery == b.probeEvery && a.eyes == b.eyes && a.particles == b.particles &&
+           a.fallback == b.fallback && a.eyeHistory == b.eyeHistory && a.waitMs == b.waitMs &&
+           a.shadowFrameLeft == b.shadowFrameLeft;
 }
 
 void Apply(const Settings& s) {
@@ -212,11 +257,13 @@ void Apply(const Settings& s) {
         g_settings = s;
     }
     g_mode.store(s.mode, std::memory_order_release);
+    g_fallbackWord.store(s.fallback, std::memory_order_relaxed);
     g_probe.left = s.mode == Mode::Probe ? s.probeFrames : 0;
     Log("sync stereo: native_stereo.txt %s: %s (probe_frames=%d probe_every=%d eyes=%d "
-        "particles=%d eye_history=%d wait_ms=%d)%s%s",
+        "particles=%d eye_history=%d wait_ms=%d shadow_frame=%s)%s%s",
         s.there ? "is there" : "is gone", ModeName(s.mode), s.probeFrames, s.probeEvery,
         s.eyes ? 1 : 0, s.particles ? 1 : 0, s.eyeHistory ? 1 : 0, s.waitMs,
+        s.shadowFrameLeft ? "left" : "each",
         s.mode == Mode::On && !g_planOk.load()
             ? ": the second render's calls were not all found, so `on` only probes"
             : "",
@@ -230,10 +277,25 @@ void Apply(const Settings& s) {
     g_eyes.store(s.eyes, std::memory_order_relaxed);
     g_particles.store(s.particles, std::memory_order_relaxed);
     g_eyeHistory.store(s.eyeHistory, std::memory_order_relaxed);
+    if (s.eyeHistory != before.eyeHistory) WarnEyeHistory();
     g_waitMs.store(s.waitMs, std::memory_order_relaxed);
+    g_shadowFrameLeft.store(s.shadowFrameLeft, std::memory_order_relaxed);
+    if (s.shadowFrameLeft != before.shadowFrameLeft || !before.there) {
+        Log("sync stereo: shadow frame: %s%s",
+            s.shadowFrameLeft ? "the right eye keeps the left eye's (shadow_frame=left)"
+                              : "each eye makes its own, the old way (shadow_frame=each)",
+            g_shadowFrameHooked.load() ? "" : " (its call was NOT found: each eye makes its own)");
+    }
     g_health = HealthWindow{};
     g_judge = HealthJudge{};
+    g_backoff = Backoff{};
+    g_paused.store(false, std::memory_order_relaxed);
     if (before.mode == Mode::On && s.mode != Mode::On) ClearGuard("`on` was turned off");
+    g_stall.Reset();
+    // `on` asked in the run (the hooks were made for `probe`) when its calls were not found.
+    if (g_hooksMade && s.mode == Mode::On && before.mode != Mode::On && !g_planOk.load()) {
+        Fail("its calls were not all found in this build of the game");
+    }
     // A change of mode or eyes: no history crosses it (the banks, and a camera cut, as the
     // game's set cut +0x806D80 makes one: the word at least 1, the byte 1).
     g_bank[0].valid = false;
@@ -277,7 +339,8 @@ void OnFrustum(SafetyHookContext& ctx) {
 
 bool SecondWanted() {
     return g_mode.load(std::memory_order_acquire) == Mode::On &&
-           g_planOk.load(std::memory_order_acquire) && !g_broken.load(std::memory_order_relaxed);
+           g_planOk.load(std::memory_order_acquire) && !g_broken.load(std::memory_order_relaxed) &&
+           !g_paused.load(std::memory_order_relaxed);
 }
 
 std::wstring GuardPath() {
@@ -300,11 +363,10 @@ void WriteGuard() {
         Log("sync stereo: the crash guard (native_stereo_try.txt) could NOT be written");
         return;
     }
-    const char text[] =
-        "native_stereo.txt `on`: the second render is in its first minute. If the game stops "
-        "now, the next start only probes (the eyes alternate) and removes this file.\r\n";
+    g_guardRuns0 = g_secondRendersRun.load(std::memory_order_relaxed);
+    const std::string text = GuardText(g_guardTries, crash::Started());
     DWORD written = 0;
-    WriteFile(file, text, static_cast<DWORD>(sizeof(text) - 1), &written, nullptr);
+    WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
     CloseHandle(file);
 }
 
@@ -319,6 +381,143 @@ void FallBack(const char* why) {
         "once a tick again and the probe's summaries go on; restart the game to try `on` again",
         why);
     ClearGuard("the second render stopped on its own");
+}
+
+// The game's own window (top level, visible, this process's).
+HWND GameWindow() {
+    struct Find {
+        HWND found = nullptr;
+    } find;
+    EnumWindows(
+        [](HWND window, LPARAM param) -> BOOL {
+            DWORD process = 0;
+            GetWindowThreadProcessId(window, &process);
+            if (process != GetCurrentProcessId() || !IsWindowVisible(window) ||
+                GetWindow(window, GW_OWNER)) {
+                return TRUE;
+            }
+            reinterpret_cast<Find*>(param)->found = window;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&find));
+    return find.found;
+}
+
+std::wstring Wide(const std::string& text) {
+    if (text.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(n > 0 ? n : 0), L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
+    return out;
+}
+
+std::wstring g_boxText;  // written once by Fail, before the box's thread starts
+
+DWORD WINAPI BoxThread(void*) {
+    MessageBoxW(nullptr, g_boxText.c_str(), L"Genk\u014D: Fallen Tsushima - native stereo",
+                MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND | MB_SYSTEMMODAL);
+    return 0;
+}
+
+// Fail's close: the headset's message for kAlertMs (QuitDue), then WM_CLOSE to the game's
+// window (its own close: its saves, ExitGuard); if the process still runs kCloseWaitMs later,
+// it ends here (marked closed: the failure is told, not a crash).
+DWORD WINAPI CloseThread(void*) {
+    const uint64_t start = GetTickCount64();
+    while (!QuitDue(xr::debugpanellayer::AlertShownMs(), GetTickCount64() - start)) {
+        if (exitguard::Exiting()) return 0;
+        Sleep(100);
+    }
+    if (exitguard::Exiting()) return 0;
+    HWND window = GameWindow();
+    const bool sent = window && PostMessageW(window, WM_CLOSE, 0, 0);
+    Log("sync stereo: closing the game (native stereo failed): %s",
+        sent ? "WM_CLOSE sent to the game's window" : "the game's window was NOT found");
+    LogFlush();
+    const uint64_t closeAt = GetTickCount64();
+    while (GetTickCount64() - closeAt < (sent ? kCloseWaitMs : 0)) {
+        if (exitguard::Exiting()) return 0;
+        Sleep(100);
+    }
+    if (exitguard::Exiting()) return 0;
+    Log("sync stereo: the game did not close in %llu s: the process ends here",
+        static_cast<unsigned long long>((GetTickCount64() - closeAt) / 1000));
+    LogFlush();
+    crash::MarkExited();
+    TerminateProcess(GetCurrentProcess(), 1);
+    return 0;
+}
+
+void WriteFailure(const std::string& why, bool fallback) {
+    Failure f;
+    f.there = true;
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char when[32];
+    snprintf(when, sizeof(when), "%04u-%02u-%02u %02u:%02u:%02u", t.wYear, t.wMonth, t.wDay,
+             t.wHour, t.wMinute, t.wSecond);
+    f.when = when;
+    f.reason = why;
+    f.fallback = fallback;
+    const std::string text = FailureText(f);
+    const HANDLE file = CreateFileW((g_dir + kFailedFile).c_str(), GENERIC_WRITE, 0, nullptr,
+                                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        Log("sync stereo: native_stereo_failed.txt could NOT be written");
+        return;
+    }
+    DWORD written = 0;
+    WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    CloseHandle(file);
+}
+
+// `on` cannot run (SyncStereo.h, no silent fall-back): the second render stops for the run (the
+// eyes alternate meanwhile), the reason goes to native_stereo_failed.txt for the launcher, and
+// the player is told in the headset; then the game closes (with a message box too), or with
+// `on fallback` the run goes on in AER. Once a run; any thread.
+void Fail(const char* why) {
+    if (g_failed.exchange(true)) return;
+    const bool fallback = StepOnFail(g_fallbackWord.load(std::memory_order_relaxed)) == FailStep::FallBack;
+    FallBack(why);
+    // The next start tries again (the guard told its story here).
+    DeleteFileW(GuardPath().c_str());
+    WriteFailure(why, fallback);
+    const std::string message = FailMessage(why, fallback);
+    Log("sync stereo: NATIVE STEREO FAILED: %s; %s", why,
+        fallback ? "`on fallback`: the eyes alternate (AER) for the rest of this run"
+                 : "the player is told (the headset, a message box) and the game closes");
+    LogFlush();
+    xr::debugpanellayer::ShowAlert("NATIVE STEREO FAILED", message, fallback ? kAlertMs : 0);
+    if (fallback) return;
+    g_boxText = Wide(message);
+    if (HANDLE box = CreateThread(nullptr, 0, &BoxThread, nullptr, 0, nullptr)) CloseHandle(box);
+    if (HANDLE closer = CreateThread(nullptr, 0, &CloseThread, nullptr, 0, nullptr)) {
+        CloseHandle(closer);
+    } else {
+        Log("sync stereo: the close's thread could NOT start: the eyes alternate until the game "
+            "is closed");
+    }
+}
+
+// Two bad windows in a row (Health): pause the second render and try again later (Backoff,
+// SyncStereo.h), or, when the retries are used up, fall back for the run.
+void Pause(Verdict v, uint64_t now) {
+    if (g_broken.load()) return;
+    const uint64_t ms = g_backoff.Fall(v, now);
+    if (ms == 0) {
+        char why[160];
+        snprintf(why, sizeof(why), "%s (after %d pauses)", VerdictName(v), kMostPauses);
+        Fail(why);
+        return;
+    }
+    g_pauseUntil.store(now + ms, std::memory_order_relaxed);
+    g_pauseWhy.store(VerdictName(v), std::memory_order_relaxed);
+    g_paused.store(true, std::memory_order_relaxed);
+    g_bank[0].valid = g_bank[1].valid = false;
+    g_cutNext.store(true, std::memory_order_relaxed);
+    Log("sync stereo: PAUSED for %llu s (pause %d): %s. The eyes alternate (AER) meanwhile; "
+        "then the second render tries again",
+        static_cast<unsigned long long>(ms / 1000), g_backoff.pauses, VerdictName(v));
 }
 
 bool WriteBytes(uintptr_t address, const void* in, size_t size) {
@@ -366,9 +565,17 @@ void OnTemporal(SafetyHookContext& ctx) {
     // eye_history=1: each eye measured against its own last camera. Off (the default), the
     // previous camera is the last render's, the other eye's, which is what the game's one TAA
     // history texture holds: its reprojection stays consistent (as with alternating eyes).
-    if (g_eyeHistory.load(std::memory_order_relaxed) && g_bank[phase].valid) {
-        WriteBankAsPrevious(camera, g_bank[phase]);
-    }
+    // With a temporal AA the game's one history texture holds the other eye's image: banked
+    // cameras would reproject it as this eye's last one (6 cm of doubling), so it is not used
+    // then (SetGameAa warns).
+    // FSR per eye: each eye's FSR context holds that eye's own last image, so the banks are
+    // what its motion vectors must measure against (docs/UPSCALE.md "FSR 4 per eye").
+    const bool perEye = g_perEyeUpscale.load(std::memory_order_relaxed);
+    const bool bank = (perEye || (g_eyeHistory.load(std::memory_order_relaxed) &&
+                                  !g_aaTemporal.load(std::memory_order_relaxed))) &&
+                      g_bank[phase].valid;
+    if (bank) WriteBankAsPrevious(camera, g_bank[phase]);
+    g_ownPrev[phase ? 1 : 0].store(bank, std::memory_order_release);
 }
 
 // SetViewProjFrustum's first instruction: in the second render, from slot 43 on the main
@@ -406,6 +613,19 @@ void OnGrass(SafetyHookContext& ctx) {
     }
     g_grassDeferred.store(true, std::memory_order_relaxed);
     ctx.rip = g_base + kGrassAfter;
+}
+
+// Frame view's call of the shadow frame (SyncStereo.h kShadowFrameSite): skipped in the second
+// render with shadow_frame=left, so the right eye draws with the left eye's frame.
+bool SkipShadowFrame() {
+    return g_shadowFrameHooked.load(std::memory_order_relaxed) &&
+           g_shadowFrameLeft.load(std::memory_order_relaxed);
+}
+
+void OnShadowFrame(SafetyHookContext& ctx) {
+    if (g_phase.load(std::memory_order_relaxed) != 1 || !SkipShadowFrame()) return;
+    g_shadowFrameSkips.fetch_add(1, std::memory_order_relaxed);
+    ctx.rip = g_base + kShadowFrameAfter;
 }
 
 void OnStorePrev(SafetyHookContext& ctx) {
@@ -609,20 +829,40 @@ void SecondSummary(uint64_t now) {
     if (span < 10000) return;
     const uint64_t hf = frames - r.headsetFrames0, hp = pairs - r.headsetPairs0;
     const bool eyes = g_eyes.load(std::memory_order_relaxed);
-    Log("sync stereo: second render 10 s: %.1f ticks/s, %.1f second renders/s = %.1f %s/s "
-        "(each eye %.1f fps), %.1f presents/s; ran %llu (avg %.2f ms, worst %.2f ms on the game's "
-        "thread), skipped %llu (jobs still running after %d ms), %llu not a pair's left eye; "
-        "headset %.1f fps, %.0f%% of them pairs; SetPose in the second render %u%s%s",
+    const auto u = [](uint64_t v) { return static_cast<unsigned long long>(v); };
+    const uint64_t asked = st.ran + st.busy + st.noClock;
+    char state[200] = "";
+    if (g_broken.load()) {
+        snprintf(state, sizeof(state), "; OFF for this run: %s", g_brokenWhy);
+    } else if (g_paused.load()) {
+        snprintf(state, sizeof(state), "; PAUSED for %llu s more (pause %d), the eyes alternate",
+                 u(g_backoff.until > now ? (g_backoff.until - now + 999) / 1000 : 0),
+                 g_backoff.pauses);
+    }
+    // Ticks are the game's 3D-world ticks with the camera found (menus and loading are not
+    // counted; their presents are).
+    Log("sync stereo: second render 10 s: %.1f 3D ticks/s, %.1f second renders/s = %.1f %s/s "
+        "(each eye %.1f fps), %.1f presents/s; of %llu asked: ran %llu (avg %.2f ms, worst %.2f "
+        "ms on the game's thread), skipped %llu (%llu jobs still running after %d ms, %llu a job "
+        "opened after frame end, %llu no scheduler flip seen), %llu no clock; jobs waited for in "
+        "%llu (avg %.2f ms, worst %.2f ms); %llu not a pair's left eye (%llu of them the camera not "
+        "posed: a menu, the pause screen or a cutscene); headset %.1f fps, %.0f%% of them pairs; "
+        "SetPose in the second render %u; shadow frame %s (%u kept the left eye's)%s",
         PerSecond(r.frameEnds, span), PerSecond(st.ran, span), PerSecond(st.ran, span),
         eyes ? "pairs" : "repeats", eyes ? PerSecond(st.ran, span) : PerSecond(r.frameEnds, span),
-        PerSecond(presents - r.presents0, span), static_cast<unsigned long long>(st.ran),
-        st.ran ? st.ms / st.ran : 0.0, st.worstMs, static_cast<unsigned long long>(st.busy),
-        g_waitMs.load(), static_cast<unsigned long long>(r.notVr), PerSecond(hf, span),
+        PerSecond(presents - r.presents0, span), u(asked), u(st.ran),
+        st.ran ? st.ms / st.ran : 0.0, st.worstMs, u(st.busy), u(st.running), g_waitMs.load(),
+        u(st.open), u(st.noFlip), u(st.noClock), u(st.waited),
+        st.waited ? st.waitMs / st.waited : 0.0, st.worstWaitMs, u(r.notVr), u(r.notPosed),
+        PerSecond(hf, span),
         hf ? 100.0 * static_cast<double>(hp) / static_cast<double>(hf) : 0.0,
         g_posesInSecond.exchange(0, std::memory_order_relaxed),
-        g_broken.load() ? "; OFF for this run: " : "", g_broken.load() ? g_brokenWhy : "");
-    st.ran = st.busy = 0;
-    st.ms = st.worstMs = 0.0;
+        !g_shadowFrameHooked.load() ? "not found"
+        : g_shadowFrameLeft.load() ? "left"
+                                   : "each",
+        g_shadowFrameSkips.exchange(0, std::memory_order_relaxed), state);
+    st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
+    st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     r = RateStats{};
     r.since = now;
     r.presents0 = presents;
@@ -652,6 +892,7 @@ void Health(uint64_t now, bool wanted, Second result) {
     const bool eyes = g_eyes.load(std::memory_order_relaxed);
     const Verdict v = Judge(g_health, eyes);
     const bool fall = g_judge.Add(v);
+    if (v == Verdict::Good) g_backoff.Good();
     if (v != Verdict::Good && v != Verdict::Wait) {
         Log("sync stereo: health: %s (ticks %llu, ran %llu, skipped %llu, presents %llu, headset "
             "%llu frames, %llu pairs)%s",
@@ -661,16 +902,21 @@ void Health(uint64_t now, bool wanted, Second result) {
             static_cast<unsigned long long>(g_health.presents),
             static_cast<unsigned long long>(g_health.headsetFrames),
             static_cast<unsigned long long>(g_health.headsetPairs),
-            fall ? "; the second time in a row" : "; once more and it falls back");
+            fall ? "; the second time in a row" : "; once more and it pauses");
     }
-    if (fall) FallBack(VerdictName(v));
+    if (fall) Pause(v, now);
     g_health = HealthWindow{};
-    (void)now;
 }
 
-// The job scheduler's jobs all finished (step 46 waits on exactly this), waiting up to
-// wait_ms for it; the second render starts only then.
-bool JobsDone() {
+// The first render's jobs, after its frame end (JobsAfterFlip, SyncStereo.h): every command
+// context the scheduler's flip submitted is closed. Only `Running` is waited for (up to wait_ms);
+// the time waited goes to *waited (ms, 0 when it was done at once).
+Jobs JobsAfterFrameEnd(double* waited) {
+    *waited = 0.0;
+    const uint32_t seq = g_flipSeq.load(std::memory_order_acquire);
+    const bool flipped = seq != g_lastFlipSeq;
+    g_lastFlipSeq = seq;
+    const uint32_t madeAtFlip = g_madeAtFlip.load(std::memory_order_relaxed);
     const uintptr_t scheduler = g_base + kScheduler;
     const int waitMs = g_waitMs.load(std::memory_order_relaxed);
     LARGE_INTEGER f{}, t0{}, t{};
@@ -679,15 +925,29 @@ bool JobsDone() {
     for (;;) {
         uint32_t made = 0, done = 0;
         if (!ReadValue(scheduler + kJobsMade, &made) || !ReadValue(scheduler + kJobsDone, &done)) {
-            return false;
+            return Jobs::NoFlip;
         }
-        if (made == done) return true;
+        const Jobs j = JobsAfterFlip(flipped, madeAtFlip, made, done);
         QueryPerformanceCounter(&t);
+        if (j != Jobs::Running) {
+            if (t.QuadPart != t0.QuadPart) *waited = Ms(t0, t);
+            return j;
+        }
         if (waitMs <= 0 || !f.QuadPart || (t.QuadPart - t0.QuadPart) * 1000 >= f.QuadPart * waitMs) {
-            return false;
+            return j;
         }
         SwitchToThread();
     }
+}
+
+// The scheduler's flip in frame end (+0x4D89E2, rdi = the scheduler): what it is about to submit.
+void OnFlip(SafetyHookContext& ctx) {
+    const uintptr_t scheduler = static_cast<uintptr_t>(ctx.rdi);
+    if (scheduler != g_base + kScheduler) return;
+    uint32_t made = 0;
+    if (!ReadValue(scheduler + kJobsMade, &made)) return;
+    g_madeAtFlip.store(made, std::memory_order_relaxed);
+    g_flipSeq.fetch_add(1, std::memory_order_release);
 }
 
 // Right after the first render's frame end: the second render, with the clock frozen. Game
@@ -705,14 +965,25 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
         ReleaseDeferredGrass();
         return Second::NotVr;
     }
-    if (!JobsDone()) {
+    double waited = 0.0;
+    const Jobs jobs = JobsAfterFrameEnd(&waited);
+    if (jobs != Jobs::Done) {
         ++st.busy;
+        if (jobs == Jobs::Running) ++st.running;
+        if (jobs == Jobs::Open) ++st.open;
+        if (jobs == Jobs::NoFlip) ++st.noFlip;
         g_bank[1].valid = false;
         ReleaseDeferredGrass();
         return Second::Busy;
     }
+    if (waited > 0.0) {
+        ++st.waited;
+        st.waitMs += waited;
+        st.worstWaitMs = std::fmax(st.worstWaitMs, waited);
+    }
     float clock[kClockFloats];
     if (!ReadBytes(g_base + kGameClock, clock, sizeof(clock))) {
+        ++st.noClock;
         ReleaseDeferredGrass();
         return Second::NoClock;
     }
@@ -725,6 +996,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     if (eyes) {
         float world[16];
         if (!ReadBytes(camera + kWorld, world, sizeof(world))) {
+            ++st.noClock;
             ReleaseDeferredGrass();
             return Second::NoClock;
         }
@@ -744,8 +1016,11 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     for (const int i : kFrozenIndices) {
         WriteBytes(g_base + kGameClock + i * sizeof(float), &frozen[i], sizeof(float));
     }
-    // The history stamps the first render set to this frame: back to the frame before.
+    // The history stamps the first render set to this frame: back to the frame before (not the
+    // shadow mask's when the shadow frame is the left eye's: SyncStereo.h kShadowFrameSite).
+    const bool skipShadowFrame = SkipShadowFrame();
     for (const Stamp& stamp : kStamps) {
+        if (!RewindsStamp(stamp, skipShadowFrame)) continue;
         const uintptr_t at = stamp.stampAt ? g_base + stamp.stamp : g_base + kAaObject + stamp.stamp;
         uint32_t value = 0;
         if (ReadValue(at, &value)) {
@@ -763,6 +1038,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     WriteGuard();
     LARGE_INTEGER t0{}, t1{};
     QueryPerformanceCounter(&t0);
+    if (fold) g_rightRenders.fetch_add(1, std::memory_order_release);  // upscale::EyeRouter
     g_phase.store(1, std::memory_order_relaxed);
     int at = -1;
     const char* where = "";
@@ -785,12 +1061,13 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
         char why[160];
         snprintf(why, sizeof(why), "the second render FAULTED in call %s", where ? where : "?");
         ++st.faults;
-        FallBack(why);
+        Fail(why);
         return Second::Fault;
     }
     ReadBank(camera, &g_bank[1]);
     const double ms = Ms(t0, t1);
     ++st.ran;
+    g_secondRendersRun.fetch_add(1, std::memory_order_relaxed);
     st.ms += ms;
     st.worstMs = std::fmax(st.worstMs, ms);
     if (st.first) {
@@ -800,8 +1077,13 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
             counter, g_callCount + g_tailCount, ms,
             fold ? "the right eye folded in: both eyes in this tick" : "the same camera as the first");
     }
-    if (g_guardSince != 0 && !g_guardCleared && now - g_guardSince >= 60000) {
-        ClearGuard("the second render held for a minute");
+    if (g_guardSince != 0 && !g_guardCleared &&
+        g_secondRendersRun.load(std::memory_order_relaxed) - g_guardRuns0 >= kGuardClearRuns) {
+        ClearGuard("the second render held (its first stretch of second renders ran)");
+        // `on` works: an earlier failure's note is no longer news.
+        if (DeleteFileW((g_dir + kFailedFile).c_str())) {
+            Log("sync stereo: native_stereo_failed.txt removed: `on` held this time");
+        }
     }
     return Second::Ran;
 }
@@ -818,6 +1100,42 @@ void CutIfAsked(uintptr_t camera) {
     }
 }
 
+// Ticks without a pair while the game's AA is temporal: a WARNING once per 10 s
+// (NoPairWatch, SyncStereo.h). Game thread.
+void WatchNoPair(NoPair why, uint64_t now) {
+    g_noPair.Add(why, now);
+    if (!g_noPair.Due(now, g_aaTemporal.load(std::memory_order_relaxed))) return;
+    char reasons[400] = "";
+    size_t at = 0;
+    for (int i = 1; i < static_cast<int>(std::size(g_noPair.counts)); ++i) {
+        if (g_noPair.counts[i] == 0 || at >= sizeof(reasons)) continue;
+        const int n = snprintf(reasons + at, sizeof(reasons) - at, "%s%llu %s", at ? ", " : "",
+                               static_cast<unsigned long long>(g_noPair.counts[i]),
+                               NoPairName(static_cast<NoPair>(i)));
+        if (n > 0) at += static_cast<size_t>(n);
+    }
+    Log("sync stereo: WARNING: %llu of %llu 3D ticks in the last %llu s had no pair (%s) while the "
+        "game's AA is temporal (%s): its one history then takes the eyes one after the other and "
+        "blends them (a doubled, soft picture); SMAA has no history",
+        static_cast<unsigned long long>(g_noPair.Missing()),
+        static_cast<unsigned long long>(g_noPair.ticks),
+        static_cast<unsigned long long>((now - g_noPair.since) / 1000), reasons, g_aaName);
+    g_noPair.Clear(now);
+}
+
+void WarnEyeHistory() {
+    if (g_perEyeUpscale.load(std::memory_order_relaxed)) return;  // per eye: the banks are right
+    if (!g_aaKnown.load(std::memory_order_acquire) || !g_aaTemporal.load(std::memory_order_relaxed) ||
+        !g_eyeHistory.load(std::memory_order_relaxed) || g_mode.load() != Mode::On) {
+        return;
+    }
+    Log("sync stereo: WARNING: eye_history=1 is NOT used: the game's AA (%s) is temporal, and its "
+        "one history texture holds the other eye's image; each eye's own last camera would "
+        "reproject it as this eye's (6 cm of doubling). Take eye_history out of "
+        "native_stereo.txt, or set SMAA",
+        g_aaName);
+}
+
 // Where the tick's frame end returns: the first render is complete (its CPU half), the camera
 // holds what it drew with. Game thread.
 void OnFrameEnd(SafetyHookContext&) {
@@ -830,6 +1148,20 @@ void OnFrameEnd(SafetyHookContext&) {
     const uintptr_t camera = MainCamera();
     g_mainCamera.store(camera, std::memory_order_relaxed);
     const Mode mode = g_mode.load(std::memory_order_acquire);
+    // Whether the camera hook posed the main view in this tick's first render.
+    const uint64_t poses = camera::MainPoses();
+    const bool posed = poses != g_lastPoses;
+    g_lastPoses = poses;
+    if (g_backoff.Resume(now) && !g_broken.load()) {
+        g_paused.store(false, std::memory_order_relaxed);
+        g_health = HealthWindow{};
+        g_judge = HealthJudge{};
+        g_bank[0].valid = g_bank[1].valid = false;
+        g_cutNext.store(true, std::memory_order_relaxed);
+        g_lastFlipSeq = g_flipSeq.load(std::memory_order_acquire);
+        Log("sync stereo: the pause is over: the second render tries again (pause %d so far)",
+            g_backoff.pauses);
+    }
     if (mode == Mode::Off) {
         ReleaseDeferredGrass();
         CutIfAsked(camera);
@@ -866,13 +1198,34 @@ void OnFrameEnd(SafetyHookContext&) {
                     settings.probeFrames);
             }
         }
+        NoPair why = NoPair::None;
         if (mode == Mode::On && SecondWanted()) {
             const Second result = RunSecond(camera, now);
-            if (result == Second::NotVr) ++g_rate.notVr;
+            if (result == Second::NotVr) {
+                ++g_rate.notVr;
+                if (!posed) ++g_rate.notPosed;
+            }
+            why = result == Second::Ran     ? NoPair::None
+                  : result == Second::NotVr ? (posed ? NoPair::NotLeft : NoPair::NotPosed)
+                  : result == Second::Fault ? NoPair::Off
+                                            : NoPair::Skipped;
             ++g_rate.frameEnds;
             Health(now, result != Second::NotVr && result != Second::NoClock, result);
             healthDone = true;
             SecondSummary(now);
+        } else if (mode == Mode::On && g_paused.load(std::memory_order_relaxed)) {
+            why = NoPair::Paused;
+            ++g_rate.frameEnds;
+            SecondSummary(now);
+        } else if (mode == Mode::On) {
+            why = NoPair::Off;
+        }
+        if (mode == Mode::On && g_eyes.load(std::memory_order_relaxed)) WatchNoPair(why, now);
+        if (mode == Mode::On && !g_failed.load(std::memory_order_relaxed) && g_stall.Add(why, now)) {
+            char text[200];
+            snprintf(text, sizeof(text), "the pairs stopped for %llu s in play (%s)",
+                     static_cast<unsigned long long>(kStallMs / 1000), NoPairName(why));
+            Fail(text);
         }
     }
     if (!healthDone) Health(now, false, Second::NotVr);
@@ -973,9 +1326,11 @@ void Install(uintptr_t base, const std::wstring& dir) {
         }
         return;
     }
+    g_fallbackWord.store(s.fallback, std::memory_order_relaxed);
     uint32_t textBegin = 0, textSize = 0;
     if (!base || !ImageText(base, &textBegin, &textSize)) {
         Log("sync stereo: NOT installed (the game's .text not read)");
+        if (s.mode == Mode::On) Fail("the game's code could not be read");
         return;
     }
     const auto fetchMemory = [&](uint32_t rva, size_t size) -> const uint8_t* {
@@ -1044,10 +1399,12 @@ void Install(uintptr_t base, const std::wstring& dir) {
     if (!f.ProbeOk() || !slots) {
         UnmapExe(&exe);
         Log("sync stereo: NOT installed: a place above was not found; the game renders as before");
+        if (s.mode == Mode::On) Fail("its places were not found in this build of the game");
         return;
     }
     // Phase 2: every call of the second render, checked in the tick's bytes.
     g_plan = CheckPlan(f, fetch);
+    const bool shadowFrameFound = CheckShadowFrame(fetch);
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -1070,25 +1427,52 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_foldHook = safetyhook::create_mid(reinterpret_cast<void*>(base + f.at[kTSetViewProj]),
                                             &OnSetViewProj);
         g_grassHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGrassSite), &OnGrass);
-        g_planOk.store(g_foldHook && g_grassHook, std::memory_order_release);
+        g_flipHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kFlipRead), &OnFlip);
+        g_planOk.store(g_foldHook && g_grassHook && g_flipHook, std::memory_order_release);
+        // The shadow frame's skip (kShadowFrameSite): optional; without it each eye makes its
+        // own, as before.
+        if (shadowFrameFound) {
+            g_shadowFrameHook = safetyhook::create_mid(
+                reinterpret_cast<void*>(base + kShadowFrameSite), &OnShadowFrame);
+        }
+        g_shadowFrameHooked.store(static_cast<bool>(g_shadowFrameHook), std::memory_order_release);
+        Log("sync stereo: the shadow frame's call (+0x%X -> +0x%X) %s", kShadowFrameSite,
+            kShadowFrame,
+            g_shadowFrameHooked.load() ? "found and hooked: shadow_frame=left skips it in the "
+                                         "second render"
+                                       : "NOT found or NOT hooked: each eye makes its own");
         Log("sync stereo: the second render's %d calls and checks found (%d steps, %d stamps, the "
-            "scheduler, the grass release)%s",
+            "scheduler and its flip, the grass release)%s",
             g_callCount + g_tailCount, g_plan.steps, static_cast<int>(std::size(kStamps)),
             g_planOk.load() ? "" : ", but a hook FAILED: `on` only probes");
     } else {
         Log("sync stereo: the second render NOT available: %s (%s); `on` only probes",
             g_plan.failed, g_plan.why);
     }
-    // The crash guard: the last start's second render did not reach its first minute.
-    if (GetFileAttributesW(GuardPath().c_str()) != INVALID_FILE_ATTRIBUTES) {
-        DeleteFileW(GuardPath().c_str());
-        if (s.mode == Mode::On && g_planOk.load()) {
-            snprintf(g_brokenWhy, sizeof(g_brokenWhy),
-                     "the last start's second render stopped within its first minute (a crash, a "
-                     "hang, or the game closed): this start only probes, the next tries again");
-            g_broken.store(true);
-            Log("sync stereo: native_stereo_try.txt was there: %s; the eyes alternate (AER)",
-                g_brokenWhy);
+    // The crash guard (SyncStereo.h DecideGuard): the last start's second render did not get
+    // through its first stretch. It counts only when it was the last start's, and that start
+    // did not close normally; then this start tries once more, and the one after fails.
+    GuardCall guardCall = GuardCall::Run;
+    {
+        bool guardThere = false;
+        const std::string guardText = switches::ReadFile(GuardPath(), &guardThere);
+        if (guardThere) {
+            GuardInput in;
+            in.guard = ParseGuard(true, guardText);
+            const progress::Progress& last = crash::Previous();
+            in.lastStarted = last.started;
+            in.lastFound = !last.started.empty();
+            in.lastExited = last.exited;
+            in.lastCrashed = last.crashed;
+            guardCall = DecideGuard(in);
+            DeleteFileW(GuardPath().c_str());
+            g_guardTries = NextTries(guardCall, in.guard.tries);
+            Log("sync stereo: native_stereo_try.txt was there (tries=%d, from the start of %s; the "
+                "last start: %s, %s%s): %s",
+                in.guard.tries, in.guard.started.empty() ? "?" : in.guard.started.c_str(),
+                in.lastFound ? in.lastStarted.c_str() : "no record",
+                in.lastExited ? "closed normally" : "did NOT close normally",
+                in.lastCrashed ? ", crashed" : "", GuardCallName(guardCall));
         }
     }
     // The settings first: the frame end's hook may run as soon as it is made.
@@ -1110,9 +1494,33 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_prevHook = {};
         g_foldHook = {};
         g_grassHook = {};
+        g_flipHook = {};
+        g_shadowFrameHook = {};
+        g_shadowFrameHooked.store(false);
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
+        if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");
         return;
+    }
+    g_hooksMade = true;
+    if (s.mode == Mode::On && !g_planOk.load()) {
+        char why[200];
+        snprintf(why, sizeof(why), "its calls were not all found in this build of the game (%s)",
+                 g_plan.ok ? "a hook could not be made" : g_plan.failed);
+        Fail(why);
+    } else if (s.mode == Mode::On && guardCall == GuardCall::Fail) {
+        char why[200];
+        snprintf(why, sizeof(why),
+                 "it stopped while starting at the last %d starts (a crash, a hang or a forced "
+                 "close)",
+                 kGuardMostTries);
+        Fail(why);
+    } else if (s.mode == Mode::On && guardCall == GuardCall::Retry) {
+        xr::debugpanellayer::ShowAlert(
+            "NATIVE STEREO: TRYING AGAIN",
+            "The last start stopped while native stereo was starting (a crash, a hang or a forced "
+            "close). Trying again now. If it stops again, the game will tell you and close.",
+            kAlertMs);
     }
     Log("sync stereo: hooked (frame end +0x%X, slot 43 %s, temporal %s, store-prev %s)",
         f.frameEndReturn, g_frustumHook ? "yes" : "NO", g_temporalHook ? "yes" : "NO",
@@ -1134,7 +1542,36 @@ bool PairsPerTick() {
 bool FallbackPairs() {
     return g_mode.load(std::memory_order_acquire) == Mode::On &&
            g_eyes.load(std::memory_order_relaxed) &&
-           (g_broken.load(std::memory_order_relaxed) || !g_planOk.load(std::memory_order_acquire));
+           (g_broken.load(std::memory_order_relaxed) || g_paused.load(std::memory_order_relaxed) ||
+            !g_planOk.load(std::memory_order_acquire));
+}
+
+Status CurrentStatus() {
+    Status s;
+    s.mode = g_mode.load(std::memory_order_acquire);
+    s.eyes = g_eyes.load(std::memory_order_relaxed);
+    s.planOk = g_planOk.load(std::memory_order_acquire);
+    s.broken = g_broken.load(std::memory_order_acquire);
+    // g_brokenWhy is written once, before g_broken.
+    if (s.broken) snprintf(s.why, sizeof(s.why), "%s", g_brokenWhy);
+    s.paused = !s.broken && g_paused.load(std::memory_order_relaxed);
+    if (s.paused) {
+        const uint64_t until = g_pauseUntil.load(std::memory_order_relaxed);
+        const uint64_t now = GetTickCount64();
+        s.pauseLeftS = until > now ? static_cast<uint32_t>((until - now + 999) / 1000) : 0;
+        const char* why = g_pauseWhy.load(std::memory_order_relaxed);
+        snprintf(s.why, sizeof(s.why), "%s", why ? why : "");
+    }
+    s.secondRenders = g_secondRendersRun.load(std::memory_order_relaxed);
+    return s;
+}
+
+void SetGameAa(bool temporal, const char* name) {
+    if (g_aaKnown.load(std::memory_order_acquire)) return;
+    snprintf(g_aaName, sizeof(g_aaName), "%s", name ? name : "?");
+    g_aaTemporal.store(temporal, std::memory_order_relaxed);
+    g_aaKnown.store(true, std::memory_order_release);
+    WarnEyeHistory();
 }
 
 bool InSecondRender() {
@@ -1143,6 +1580,21 @@ bool InSecondRender() {
 
 void NoteSecondRenderPose() {
     g_posesInSecond.fetch_add(1, std::memory_order_relaxed);
+}
+
+void SetPerEyeUpscale(bool on) {
+    if (g_perEyeUpscale.exchange(on, std::memory_order_relaxed) == on) return;
+    Log("sync stereo: FSR per eye %s: each eye's previous camera is %s", on ? "on" : "off",
+        on ? "banked (its own last camera), as each eye's FSR keeps its own history"
+           : "as eye_history= and the game's AA say");
+}
+
+UpscaleMarks Marks() {
+    UpscaleMarks m;
+    m.rightRenders = g_rightRenders.load(std::memory_order_acquire);
+    m.ownPrev[0] = g_ownPrev[0].load(std::memory_order_acquire);
+    m.ownPrev[1] = g_ownPrev[1].load(std::memory_order_acquire);
+    return m;
 }
 
 }  // namespace tsv::syncstereo

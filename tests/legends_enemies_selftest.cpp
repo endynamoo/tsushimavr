@@ -35,7 +35,7 @@ void TestFile() {
     Settings s = Parse("", false, &bad);
     Check("file: no file is off", !s.on && bad == 0);
     s = Parse("", true, &bad);
-    Check("file: an empty file is on, half swapped", s.on && Near(s.chance, 0.5f) &&
+    Check("file: an empty file is on, none swapped (2026-12-09)", s.on && Near(s.chance, 0.0f) &&
                                                          s.only == -1 && !s.probe && bad == 0);
     s = Parse("chance 1\nonly Brute\r\nprobe # the probes\n", true, &bad);
     Check("file: the words", s.on && Near(s.chance, 1.0f) && s.only == kBrute && s.probe &&
@@ -49,7 +49,7 @@ void TestFile() {
     s = Parse("chance -2\n", true, &bad);
     Check("file: chance at least 0", Near(s.chance, 0.0f) && bad == 0);
     s = Parse("chance x\nonly Samurai\nonly Nobody\nswap Brute\nchance 0.2 0.3\n", true, &bad);
-    Check("file: not understood", s.on && Near(s.chance, 0.5f) && s.only == -1 && bad == 5);
+    Check("file: not understood", s.on && Near(s.chance, 0.0f) && s.only == -1 && bad == 5);
     s = Parse("probe\noff\n", true, &bad);
     Check("file: off", !s.on && s.probe && bad == 0);
     s = Parse("hits 3\n", true, &bad);
@@ -453,7 +453,94 @@ void TestStoryBattle() {
     Check("story battle: about 15 such cuts for 200", HitsToKill(200.0f, 33.0f, 2.5f) <= 16);
 }
 
+// Enemies in different armour (EnemyCostumes.h, `costumes on|off`).
+void TestCostumes() {
+    int bad = -1;
+    Check("costumes: on by default", Parse("", true, &bad).costumes && bad == 0);
+    Check("costumes: on by default in the shipped text", Parse(kShippedText, true).costumes);
+    Check("costumes off", !Parse("costumes off\n", true, &bad).costumes && bad == 0);
+    Check("costumes on", Parse("costumes off\ncostumes on\n", true, &bad).costumes && bad == 0);
+    Parse("costumes maybe\n", true, &bad);
+    Check("costumes: a wrong word is not understood", bad == 1);
+    Check("costumes: a change is a change", !SameSettings(Parse("costumes off", true), Parse("", true)));
+
+    // Who is dressed, on the game's real flags.
+    Check("costumes: a Skirmisher is melee", CostumeClassOf(kSkirmisher) == CostumeClass::Melee);
+    Check("costumes: a Shieldman is melee", CostumeClassOf(kShieldman) == CostumeClass::Melee);
+    Check("costumes: an Archer is ranged", CostumeClassOf(kArcher) == CostumeClass::Ranged);
+    Check("costumes: a Sniper is ranged", CostumeClassOf(kSniper) == CostumeClass::Ranged);
+    Check("costumes: a Brute is heavy", CostumeClassOf(kBrute) == CostumeClass::Heavy);
+    Check("costumes: a HeavyAxeman is heavy", CostumeClassOf(kHeavyAxeman) == CostumeClass::Heavy);
+    Check("costumes: never the Oni", CostumeClassOf(kOniBrute) == CostumeClass::None &&
+                                         CostumeClassOf(kOniArcher) == CostumeClass::None &&
+                                         CostumeClassOf(kOniBerserker) == CostumeClass::None);
+    Check("costumes: never Jin, samurai, ronin", CostumeClassOf(kHero) == CostumeClass::None &&
+                                                     CostumeClassOf(kSamurai) == CostumeClass::None &&
+                                                     CostumeClassOf(kRonin) == CostumeClass::None);
+    Check("costumes: never bandits or pirates", CostumeClassOf(kBanditArcher) == CostumeClass::None &&
+                                                    CostumeClassOf(kPirateShieldman) == CostumeClass::None);
+    Check("costumes: never a warlord or the Khan", CostumeClassOf(33) == CostumeClass::None &&
+                                                       CostumeClassOf(7) == CostumeClass::None);
+    Check("costumes: never an animal", CostumeClassOf(4) == CostumeClass::None &&
+                                           CostumeClassOf(animal::kHorse) == CostumeClass::None);
+    Check("costumes: never an unknown archetype", CostumeClassOf(-1) == CostumeClass::None &&
+                                                      CostumeClassOf(999) == CostumeClass::None);
+    int dressed = 0;
+    for (int32_t a = 0; a < animal::kArchetypes; ++a) dressed += CostumeClassOf(a) != CostumeClass::None;
+    Check("costumes: a good share of the archetypes are dressed", dressed >= 15 && dressed <= 40);
+
+    // The rotation's names hash to the catalogue's (docs/armour-catalogue.csv).
+    Check("costumes: melee tribe 01's hash", NameHash(kMeleeCostumes[0]) == 0x3D1008EA6F689672ull);
+    Check("costumes: ranged tribe 05's hash", NameHash(kRangedCostumes[4]) == 0x36CABA66D7E60767ull);
+    Check("costumes: heavy tribe 03's hash", NameHash(kHeavyCostumes[2]) == 0xA6FFF0FC37477319ull);
+    Check("costumes: the heavy tribe 06 helmet's hash", NameHash(kHeavyHelmets[1]) == 0x7451E1CA6FCA492Eull);
+
+    // Only ids the model carries; random among them.
+    const uint64_t t2 = NameHash(kHeavyCostumes[1]), t4 = NameHash(kHeavyCostumes[3]);
+    const auto two = [&](uint64_t h) { return h == t2 || h == t4; };
+    int seen2 = 0, seen4 = 0, other = 0;
+    for (int i = 0; i < 1000; ++i) {
+        const CostumeChoice c = ChooseCostume(kBrute, (i + 0.5) / 1000.0, 0.9, 0.0, two);
+        if (c.costume == t2) ++seen2;
+        else if (c.costume == t4) ++seen4;
+        else ++other;
+        if (c.costumesCarried != 2) ++other;
+    }
+    Check("costumes: only carried ids are chosen", other == 0);
+    Check("costumes: both carried ones are chosen, about evenly", seen2 > 400 && seen4 > 400);
+    const auto none = [](uint64_t) { return false; };
+    const CostumeChoice refused = ChooseCostume(kArcher, 0.3, 0.0, 0.0, none);
+    Check("costumes: none carried is refused", refused.cls == CostumeClass::Ranged && refused.costume == 0 &&
+                                                   refused.costumesCarried == 0 && refused.helmet == 0);
+    const auto all = [](uint64_t) { return true; };
+    const CostumeChoice c1 = ChooseCostume(kSkirmisher, 0.0, 0.1, 0.99, all);
+    Check("costumes: the roll's ends", c1.costume == NameHash(kMeleeCostumes[0]) && c1.costumeIndex == 0 &&
+                                           ChooseCostume(kSkirmisher, 0.9999, 0.9, 0.0, all).costumeIndex == 4);
+    Check("costumes: a helmet under the chance", c1.helmetRolled && c1.helmet == NameHash(kMeleeHelmets[2]));
+    Check("costumes: no helmet over it", ChooseCostume(kSkirmisher, 0.0, 0.5, 0.0, all).helmet == 0);
+    Check("costumes: nothing for the Oni", ChooseCostume(kOniBrute, 0.0, 0.0, 0.0, all).costume == 0);
+
+    // The ids handed to the game.
+    const uint64_t game[2] = {kDefaultFlavor, 0x1234};
+    uint64_t out[kMostIds] = {};
+    const uint64_t extras[3] = {0, t2, 0};
+    int n = ComposeIds(game, 2, extras, 3, false, out, kMostIds);
+    Check("compose: the game's, then the costume", n == 3 && out[0] == kDefaultFlavor && out[1] == 0x1234 && out[2] == t2);
+    const uint64_t both[3] = {0x77, t2, t4};
+    n = ComposeIds(game, 2, both, 3, false, out, kMostIds);
+    Check("compose: a look, a costume and a helmet", n == 5 && out[2] == 0x77 && out[3] == t2 && out[4] == t4);
+    n = ComposeIds(game, 2, both, 3, true, out, kMostIds);
+    Check("compose: replace leaves the game's out", n == 3 && out[0] == 0x77);
+    const uint64_t again[3] = {0x1234, 0, 0};
+    Check("compose: one already asked for adds nothing", ComposeIds(game, 2, again, 3, false, out, kMostIds) == 0);
+    Check("compose: nothing to add", ComposeIds(game, 2, extras, 0, false, out, kMostIds) == 0);
+    Check("compose: no room", ComposeIds(game, 2, both, 3, false, out, 3) == 0);
+    Check("compose: a bad count", ComposeIds(game, -1, extras, 3, false, out, kMostIds) == 0 &&
+                                      ComposeIds(game, kMostIds + 1, extras, 3, false, out, kMostIds) == 0);
+}
+
 int main() {
+    TestCostumes();
     TestStoryBattle();
     TestPhase2();
     TestFile();

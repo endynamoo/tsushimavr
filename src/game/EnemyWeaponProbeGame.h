@@ -31,6 +31,19 @@ struct Loose {
 bool NearestLoose(const float wrist[3], Loose* out);
 // Any thread: every loose one (`pull` or `take`), nearest `wrist` first, at most `most`.
 int AllLoose(const float wrist[3], Loose* out, int most);
+// Any thread (gear.txt, GearLook.h): every followed weapon of the dead, loose or still in a dead
+// hand, taken or not (a taken one is listed with `taken`), as of the last camera update. One
+// no longer listed is gone (despawned) or no longer followed (Jin went far). `place` its handle.
+struct FollowedBlade {
+    uintptr_t weapon = 0;
+    uintptr_t owner = 0;
+    int32_t type = -1;
+    Class cls = Class::Other;
+    bool loose = false;
+    bool taken = false;
+    float place[3] = {};
+};
+int AllFollowed(FollowedBlade* out, int most);
 // Any thread (ForeignWeapon, E3): `weapon` is in Jin's hand or on its way there (true), or not
 // any more (false). A taken one is never published as loose, and its life is not followed
 // while it is taken.

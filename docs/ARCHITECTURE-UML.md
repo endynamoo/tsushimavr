@@ -1,0 +1,617 @@
+# Architecture in UML
+
+**As of v0.2.0, the Samurai update, 2026-12-09** (sections 1 to 3 as of v0.1.445 + rolling-22; section 4 adds 0.2). The diagrams below are kept current with each
+release (see [How to update this diagram](#how-to-update-this-diagram-with-each-release)).
+The written design is in [ARCHITECTURE.md](ARCHITECTURE.md); the feature docs are listed in
+[STATUS.md](STATUS.md#documentation). GitHub draws the Mermaid blocks below as pictures.
+
+Contents:
+
+1. [Components](#1-components): the processes, the mod's subsystems and how they depend on each other
+2. [Key types](#2-key-types): the decoupled, self-tested types that the features are built on
+3. [Sequences](#3-sequences): one frame, a sword strike, a force pull, and starting the game from the launcher
+4. [Added in 0.2](#4-added-in-02-the-samurai-update-2026-12-09): the spirit start, the world look, the view, menus and items, combat
+5. [How to update this diagram with each release](#how-to-update-this-diagram-with-each-release)
+
+A word on layout: almost every feature is split in two. `src/game/Foo.h` is the logic, with
+no game or Windows code, tested by `tests/foo_selftest.cpp`; `src/game/FooGame.cpp` (or a part
+of `CameraProbe.cpp`, the per-image update in namespace `camera`) reads and writes the game.
+A feature's switch is a text file in the game folder (`foo.txt`): there, it is on, and its
+words tune it.
+
+## 1. Components
+
+The processes, and the mod's subsystems inside the game. An arrow means "calls / depends on".
+
+```mermaid
+flowchart TB
+    subgraph PC["Player's PC"]
+        Launcher["TsushimaVR.exe<br/>launcher, installer, updater<br/>(src/launcher)"]
+        Steam["Steam<br/>steam://rungameid"]
+        Folder[("Game folder<br/>switch files *.txt, launcher_run.txt,<br/>tsushimavr_shipped.txt, tsushimavr.log")]
+        Runtime["OpenXR runtime<br/>VDXR / SteamVR / Quest Link"]
+        ViGEmBus["ViGEmBus driver<br/>(virtual pad, optional)"]
+
+        subgraph GameProc["GhostOfTsushima.exe"]
+            Engine["The game's engine<br/>D3D12 renderer, tick, damage, AI, pad object"]
+            AsiLoader["Ultimate ASI Loader<br/>(d3d12.dll in the game folder)"]
+
+            subgraph Mod["tsushimavr.asi (src/)"]
+                Loader["loader/AsiMain<br/>DllMain, worker thread"]
+
+                subgraph Platform["platform + core + common"]
+                    Hooks["Probe: D3D12 + Present hooks<br/>PatternScan, Signatures, SigScan"]
+                    Guards["CrashGuard, ExitGuard,<br/>DriverStack, PageGuard, GameBuild"]
+                    LogIni["Log, Ini, LaunchProgress"]
+                end
+
+                subgraph RenderXr["render + xr"]
+                    Capture["FrameCapture<br/>game image + depth into slots"]
+                    XrLoop["HeadTracking: OpenXR session,<br/>actions, frame loop, headset queue"]
+                    Stereo["Native stereo (off; 0.2 renders AER)<br/>StereoReproject (depth warp),<br/>SyncStereo (second render, early test)"]
+                    Overlays["HUD layer, VR menu, Highlight,<br/>Sparks, Vignette, Upscale,<br/>Headset resolution"]
+                    Input["Input: GamepadState,<br/>ViGEmGamepad, PadInject,<br/>Haptics, Comfort"]
+                end
+
+                Hub["CameraProbe (namespace camera)<br/>the per-image update: reads the<br/>switches, runs every feature"]
+
+                subgraph Settings["settings"]
+                    Switches["Switch files<br/>(per feature, read live)"]
+                    Shipped["ShippedDefaults<br/>(written once a folder)"]
+                    RunOv["RunOverride<br/>(launcher_run.txt, one run)"]
+                end
+
+                subgraph Combat["combat"]
+                    RealHit["RealHit<br/>blade rays to game hits"]
+                    BlockHit["BlockHit, Clash"]
+                    Defense["DefenseEvents bus"]
+                    H2K["HitsToKill, DamagePower"]
+                    Moves["Backstab, Iai, Challenge,<br/>Mushin, EnemyDefend"]
+                end
+
+                subgraph Weapons["weapons"]
+                    WObjects["WeaponObjects table"]
+                    ForcePull["ForcePull"]
+                    Foreign["ForeignWeapon"]
+                    DrawDrop["NativeDraw, NativeDrop,<br/>DualWield, Regrip, Tanto"]
+                    BloodW["WeaponBlood, BladeWipe"]
+                end
+
+                subgraph H2H["hand-to-hand"]
+                    FistGate["FistGate"]
+                    HeadKnock["HeadKnock"]
+                end
+
+                subgraph World["world and enemies"]
+                    MoreEnemies["MoreEnemies groups"]
+                    Horde["IntroHorde sides"]
+                    Legends["LegendsEnemies, LegendsLooks,<br/>LegendsWorld red"]
+                    Fortress["Fortress"]
+                    AutoInt["AutoInteract registry"]
+                end
+
+                subgraph Visuals["visuals"]
+                    ChiHomura["Chi-Homura<br/>PsysLookup, PsysIndex"]
+                    Gash["Gash, Blood"]
+                    Sun["Sunshine, FoliageLayers"]
+                end
+
+                subgraph Loco["locomotion"]
+                    RoomMove["RoomMove"]
+                    MushinSpeed["MushinSpeed"]
+                    ArmSprint["ArmSprint"]
+                    Sneak["Sneak / crouch"]
+                end
+
+                subgraph Riding["riding"]
+                    Reins["Reins, ReinFree"]
+                    AutoMount["AutoMount"]
+                end
+            end
+        end
+    end
+
+    Launcher -->|"writes switch files"| Folder
+    Launcher -->|"launcher_run.txt (developer mode)"| Folder
+    Launcher -->|"starts the game"| Steam
+    Steam --> Engine
+    AsiLoader -->|"loads"| Loader
+    Loader --> Guards
+    Loader --> Hooks
+    Hooks -->|"vtable / mid hooks"| Engine
+    Hooks -->|"Present callback"| XrLoop
+    Hooks --> Hub
+    XrLoop --> Capture
+    XrLoop --> Stereo
+    XrLoop --> Overlays
+    XrLoop <-->|"xrWaitFrame / xrEndFrame"| Runtime
+    XrLoop --> Input
+    Input -->|"virtual pad"| ViGEmBus
+    Input -->|"PadInject: the game's own pad object"| Engine
+    Stereo -->|"SyncStereo hooks the tick's frame end"| Engine
+    Shipped --> Folder
+    RunOv --> Folder
+    Switches --> Folder
+    Hub --> Settings
+    Hub --> Combat
+    Hub --> Weapons
+    Hub --> H2H
+    Hub --> World
+    Hub --> Visuals
+    Hub --> Loco
+    Hub --> Riding
+    XrLoop -->|"controller poses, buttons"| Hub
+    Weapons --> RealHit
+    FistGate --> RealHit
+    RealHit --> H2K
+    RealHit --> Defense
+    BlockHit --> Defense
+    Moves --> Defense
+    RealHit -->|"the game's damage function"| Engine
+    RealHit --> Gash
+    BloodW --> Gash
+    ForcePull --> WObjects
+    Foreign --> WObjects
+    DrawDrop --> WObjects
+    AutoInt --> Input
+    World -->|"spawns, rosters, looks"| Engine
+    Visuals -->|"particles, lighting, LOD"| Engine
+    Guards --> LogIni
+```
+
+What each group is for, in a line:
+
+| Group | Main files | Role |
+|---|---|---|
+| Processes | `src/launcher/Launcher.cpp`, `src/loader/AsiMain.cpp` | The launcher sets things up and starts the game through Steam; the ASI loader loads `tsushimavr.asi` into the game |
+| Platform | `src/platform/Probe.cpp`, `CrashGuard`, `ExitGuard`, `DriverStack`, `src/core/Signatures.h` | Finds the game's code (signatures), hooks D3D12 and Present, keeps a crash and progress record |
+| Render + XR | `src/render/FrameCapture.cpp`, `src/xr/HeadTracking.cpp`, `StereoReproject`, `SyncStereoGame.cpp` | Copies the game's image to the headset on its own thread and queue; native stereo makes the two eyes |
+| Input | `src/xr/ViGEmGamepad.cpp`, `src/game/PadInjectGame.cpp`, `src/xr/Haptics.h` | VR controllers to a gamepad the game reads (its own pad object, or ViGEm) |
+| Hub | `src/game/CameraProbe.cpp` | Each image: read the switches, the hands and the game, and run every feature's update |
+| Combat | `RealHit`, `BlockHit`, `DefenseEvents.h`, `HitsToKill`, `Backstab`, `Iai`, `Challenge`, `Mushin` | Real swings become the game's hits; guards publish events others subscribe to |
+| Weapons | `WeaponObjects.h`, `ForcePull.h`, `ForeignWeapon`, `NativeDraw.h`, `NativeDrop.h`, `DualWield.h`, `Regrip.h`, `WeaponBlood.h`, `BladeWipe.h`, `Tanto.h` | One table of things that can be held, pulled, dropped and bloodied |
+| Hand-to-hand | `FistGate.h`, `HeadKnock.h` | Free fists punch; the stance keeps grabs off |
+| World | `MoreEnemies`, `IntroHorde.h`, `LegendsEnemies`, `LegendsLooks.h`, `LegendsWorld`, `Fortress`, `AutoInteract.h` | More and other enemies, the Legends look, gates and doors that open themselves |
+| Visuals | `ChiHomuraGame.cpp`, `PsysLookupGame.cpp`, `PsysIndex`, `Gash`, `BloodGame`, `Sunshine`, `FoliageLayers.h`, `Upscale`, `HeadsetResolution` | Effects, blood, light, grass and the picture's sharpness |
+| Locomotion | `RoomMove`, `MushinSpeed.h`, `ArmSprint.h`, `Sneak.h` | Walking in the room, running by swinging the arms, crouching for real |
+| Riding | `Reins.h`, `ReinFree.h`, `AutoMount.h` | Steering by the reins, getting on by the saddle |
+| Settings | `src/core/ShippedDefaults.h`, `RunOverride.h`, `ModSwitches.h`, `src/launcher/LauncherCore.h` | What is on, who wrote it, and for how long |
+
+## 2. Key types
+
+The types that decouple the features: tables and buses that a new feature adds to, rather than
+editing the callers. Fields and methods are the main ones only.
+
+```mermaid
+classDiagram
+    direction LR
+
+    class ObjectDef {
+        <<weapon>>
+        +string name
+        +string lit
+        +ObjectKind kind
+        +HandRule hands
+        +PullTuning tuning
+        +Drive drive
+        +int holds
+    }
+    class ObjectTable {
+        <<weapon>>
+        +ObjectDef defs[kMostItems]
+        +int count
+        +Add(ObjectDef d) int
+        +At(int i) ObjectDef
+    }
+    class WeaponObjectsFns {
+        <<functions>>
+        +Objects() ObjectTable
+        +BuildItems(table, tunings, seen, hand, side, leftBlades, out) int
+        +ClaimFor(table, claim, drive) bool
+        +WithDynamic(base, extra, count) ObjectTable
+        +HandMay(def, side, leftBlades) bool
+    }
+    class PullItem {
+        <<forcepull>>
+        +float distance
+        +float aim
+        +bool loose
+        +bool held
+        +bool handMay
+    }
+    class PullVerdict {
+        <<forcepull>>
+        +int target
+        +Why why
+    }
+    class BloodProfile {
+        <<weapon>>
+        +BladeId id
+        +int object
+        +float fromZ, toZ, guardZ, tipZ
+        +int spots
+        +int killSpots
+        +float focus
+        +float radius
+    }
+    class BloodTable {
+        <<weapon>>
+        +BloodProfile defs[kBloodBlades]
+        +int count
+        +Add(BloodProfile p) int
+        +Of(BladeId b) BloodProfile
+    }
+
+    class DefenseEvent {
+        <<defense Event>>
+        +Kind kind
+        +Source source
+        +Weapon weapon
+        +uintptr attacker
+        +int hand
+        +float quality
+        +bool gameWindow
+        +uint32 id
+    }
+    class SharedBus {
+        <<defense>>
+        +Publish(Event e) uint32
+        +Subscribe(uint32 mask) Cursor
+        +Next(Cursor c, Event out) bool
+        +Latest(uint32 mask, Event out) bool
+    }
+    class Cursor {
+        <<defense>>
+        +uint32 mask
+        +uint32 next
+        +uint32 missed
+    }
+    class ModWindow {
+        <<defense>>
+        +Feed(Event e, Rules r, uint32 swing) Change
+        +Live(now, r, gameWindow, swing) bool
+        +Use()
+        +Disarm()
+    }
+
+    class AutoInteractRegistry {
+        <<autointeract Registry>>
+        -Machine machines_[Count]
+        +Update(Config c, Frame f, uint64 now, Decision out)
+    }
+    class AutoInteractMachine {
+        <<autointeract Machine>>
+        +Update(Rules r, Sample s, Blockers b, now, others) Decision
+        +holding() bool
+        +Reset()
+    }
+    class AutoInteractRules {
+        <<autointeract Rules>>
+        +bool on
+        +float radius
+        +float speed
+        +float cooldown
+        +Button button
+        +Via via
+    }
+
+    class HitsToKillConfig {
+        <<hitskill Config>>
+        +bool on
+        +int hits[Kind Count]
+        +float bonus
+        +Difficulty difficulty
+    }
+    class HitsToKillFns {
+        <<functions>>
+        +KindOf(flags, archetype) Kind
+        +HitsFor(config, flags, archetype, difficulty, kind) int
+        +Floor(most, n) float
+        +Strike(amount, floor, factor, bonus) float
+    }
+
+    class FistGateSettings {
+        <<fistgate Settings>>
+        +bool on
+        +bool form
+        +float enter
+        +float stay
+    }
+    class FistGate {
+        <<fistgate Gate>>
+        -Fist fists_[2]
+        +Update(grip, trigger, empty, known, now, s) Output
+        +stance() bool
+    }
+    class FistStance {
+        <<xr>>
+        +bool gate
+        +bool stance
+        +bool fist[2]
+        +bool punch[2]
+    }
+
+    class ShippedDefault {
+        <<shipped Default>>
+        +wstring file
+        +string text
+        +All()$ vector
+        +Apply(dir, failed)$ vector
+    }
+    class RunOverrideLine {
+        <<runoverride Line>>
+        +string file
+        +Say say
+        +Parse(text)$ vector
+        +Find(lines, file)$ Say
+    }
+    class LauncherSetting {
+        <<launcher Setting>>
+        +Tab tab
+        +wstring file
+        +Kind kind
+        +float def[2]
+        +bool advanced
+        +bool runOnly
+    }
+    class SyncStereoSettings {
+        <<syncstereo Settings>>
+        +Mode mode
+        +bool eyes
+        +bool particles
+        +int waitMs
+    }
+
+    ObjectTable "1" *-- "many" ObjectDef
+    WeaponObjectsFns ..> ObjectTable : reads
+    WeaponObjectsFns ..> PullItem : builds
+    PullItem ..> PullVerdict : Choose
+    BloodTable "1" *-- "many" BloodProfile
+    BloodProfile ..> ObjectTable : object index
+    SharedBus "1" o-- "many" DefenseEvent : ring of 64
+    SharedBus ..> Cursor : hands out
+    ModWindow ..> DefenseEvent : fed by
+    AutoInteractRegistry "1" *-- "4" AutoInteractMachine : Horse, Squeeze, Crawl, Door
+    AutoInteractMachine ..> AutoInteractRules : uses
+    HitsToKillFns ..> HitsToKillConfig : uses
+    FistGate ..> FistGateSettings : uses
+    FistGate ..> FistStance : published as
+    LauncherSetting ..> RunOverrideLine : runOnly writes
+    ShippedDefault ..> LauncherSetting : known lists kept apart
+```
+
+Notes on the diagram:
+
+- `WeaponObjectsFns`, `HitsToKillFns` are free functions in a namespace (`tsv::weapon`,
+  `tsv::hitskill`), drawn as a class to show what they offer.
+- The class names carry their namespace in the stereotype: `DefenseEvent` is
+  `tsv::defense::Event`, `AutoInteractRegistry` is `tsv::autointeract::Registry`, and so on.
+- The weapon table's first four entries are the katana, its scabbard, the tanto and its
+  sheath; loose enemy weapons are dynamic entries after them (`WithDynamic`).
+- `FistStance` is what the XR thread publishes for the rest of the mod (`xr::FistGateNow()`).
+
+## 3. Sequences
+
+### 3.1 One frame
+
+The game renders and presents on its own threads; the headset has its own thread and its own
+high-priority D3D12 queue (`HeadsetQueue`, or the game's with `xr_game_queue.txt`), so neither
+waits for the other. 0.2 renders with alternate eyes (one eye per tick). With native stereo's
+`on` (an early test, off by default), the game's tick renders twice: the second
+render, with the clock frozen and the camera posed for the other eye, runs right after the
+tick's frame end.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Tick as Game tick (game thread)
+    participant SS as SyncStereoGame
+    participant Hub as camera update (CameraProbe)
+    participant GPU as Game D3D12 queue
+    participant Probe as Probe Present hook
+    participant Cap as FrameCapture
+    participant XR as XR thread (HeadTracking)
+    participant HQ as Headset queue
+    participant RT as OpenXR runtime
+
+    Tick->>Hub: camera update: hands, head pose, every feature
+    Hub->>Tick: pose the camera from the head (left eye, or middle)
+    Tick->>GPU: render the frame
+    Tick->>SS: frame end returns (mid hook)
+    opt native_stereo.txt on (SyncStereo)
+        SS->>Tick: render again, clock frozen, camera posed for the right eye
+        Tick->>GPU: second render
+    end
+    GPU->>Probe: IDXGISwapChain Present
+    Probe->>XR: present callback (backbuffer, size)
+    XR->>Cap: Submit(backbuffer, present queue, rendered view, frame index)
+    Cap->>GPU: copy image and depth into a free slot, signal its fence
+    loop every headset frame
+        XR->>RT: xrWaitFrame, xrBeginFrame
+        XR->>RT: xrLocateViews (predicted head)
+        XR->>Cap: Acquire newest left and right (or middle) slots
+        alt native stereo depth warp
+            XR->>HQ: StereoReproject: middle image and depth into both eyes
+        else one image per eye
+            XR->>HQ: blit each eye's image into its swapchain
+        end
+        XR->>HQ: HUD layer, highlights, sparks, vignette, upscale
+        XR->>RT: xrEndFrame (projection layers posed as rendered)
+    end
+    RT-->>XR: runtime reprojects to the live head
+```
+
+### 3.2 A sword strike
+
+From the swing in the room to the game's own damage, blood on the blade and the gash on the
+enemy. The blade's rays are cast on the camera thread, or posted to the game's threads and
+read an image later (`RayBatch.h`).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Ctl as Controller (XR thread)
+    participant Hub as camera update
+    participant RH as RealHit
+    participant Ray as GroundRay / RayBatch
+    participant DP as DamagePower
+    participant HK as HitsToKill
+    participant Bus as DefenseEvents bus
+    participant Game as Game damage function
+    participant Log as HitLog damage hook
+    participant Gash as GashGame / BloodGame
+
+    Ctl->>Hub: grip pose of the hand holding the katana
+    Hub->>RH: SetBlade(model points, world points)
+    RH->>Ray: cast rays along the blade's sweep
+    Ray-->>RH: BladeHit (target, part, point)
+    alt hit a guard (shield or drawn weapon)
+        RH->>Bus: Publish Block / Parry event
+        RH->>Game: block damage only (guard break)
+    else hit a body
+        RH->>DP: Compute(melee, weapon, swing speed)
+        DP-->>RH: amount by power and body part
+        RH->>HK: StrikeFloor: HitsFor(kind, difficulty), Floor, Strike
+        HK-->>RH: amount raised to the floor (N hits to kill)
+        RH->>Game: MakeHit: the game's own hit (tags, amount, reaction)
+        Game->>Log: OnDamage (mid hook)
+        Log->>HK: OnDamage: keep the noted least
+        RH->>Gash: NoteHit(blow): blood spots along the cut
+        Gash->>Gash: WeaponBlood profile: spots on the blade by its focus
+    end
+```
+
+### 3.3 A force pull
+
+A grip press with an empty hand, aimed at a loose thing. Every thing comes from the one
+weapon table; nothing has pull code of its own.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Ctl as Controller (XR thread)
+    participant Hub as camera update
+    participant WO as WeaponObjects
+    participant FP as ForcePull
+    participant Own as Drive owner (DriveDraw, DriveTanto, ForeignWeapon)
+    participant Game as Game
+
+    Ctl->>Hub: grip pressed, hand pose
+    Hub->>Game: read each thing: loose, held, stuck
+    Hub->>WO: Objects(), WithDynamic(loose enemy weapons)
+    loop each hand
+        Hub->>WO: BuildItems(table, tunings, seen, hand measures, side)
+        WO->>FP: MakeItem(SpecOf(def), seen)
+    end
+    Hub->>FP: ChooseBoth(items, gates)
+    FP-->>Hub: PullVerdict per hand (target, why)
+    Hub->>WO: ClaimFor(table, claim, Drive)
+    alt the claim's Drive owns the press
+        Hub->>Own: take: fly it to the hand (SnapSeconds)
+        Own->>Game: move the thing, attach to the hand
+        Own-->>Hub: held (keeps the last grip)
+    else no claim
+        Hub-->>Ctl: the press is a holster take or a grab
+    end
+```
+
+### 3.4 The launcher starts the game
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Player
+    participant L as TsushimaVR.exe
+    participant F as Game folder
+    participant S as Steam
+    participant Mod as tsushimavr.asi
+    participant Hub as camera Start
+
+    Player->>L: Play
+    L->>L: Preflight checks (runtime, loader, build)
+    L->>F: read tsushimavr_progress (last start's stage)
+    opt last start never reached the headset
+        L->>Player: offer safe mode
+    end
+    L->>F: Save: write the settings' switch files
+    alt developer mode
+        L->>F: write launcher_run.txt (runOnly switches)
+    else
+        L->>F: remove launcher_run.txt
+    end
+    L->>L: pre-game calibration in the headset
+    L->>S: steam://rungameid/2215430
+    L->>L: hand the headset over and close
+    S->>Mod: game starts, ASI loader loads the mod
+    Mod->>Mod: CrashGuard, ExitGuard, DriverStack, Probe Start
+    Mod->>Hub: camera Start(game folder)
+    Hub->>F: shipped Apply: write defaults new to this folder
+    Hub->>F: read and delete launcher_run.txt
+    Hub->>Hub: RunOverride Find per switch, over the switch files
+    Mod->>Mod: xr Start: OpenXR session, progress stages
+```
+
+## 4. Added in 0.2, the Samurai update (2026-12-09)
+
+```mermaid
+flowchart LR
+    subgraph Story["The spirit start"]
+        SP[StoryProbe: the task graph] --> SS[StoryStamp: prologue requests]
+        SS --> SPS[SpiritStart: trigger, fade, stamp, dismount, place, stay, fade in]
+        SPS --> PJ[PlaceJin: the game's hero placement]
+        SPS --> FD[Fade: black and back]
+        SPS --> GF[GameFade: the game's own black let go]
+        SS --> TU[Tutorials: trainers complete under the black]
+        SS --> IK[IkiGate: Iki's start kept shut]
+        PR[Progression: the flat game's cards stamped out]
+    end
+    subgraph Look["World look"]
+        WL[WorldLook gate] --> SUN[Sunshine]
+        WL --> LW[LegendsWorld red sky]
+    end
+    subgraph View["The view"]
+        HV[Headwear head_view: per-pass draw skip] --> HF[HeadFollow: the head turns with the headset]
+        HUD[HudLayout: banner and pop-up quads] --> HL[HudLayer]
+        HL --> CHD[CrossHold: regions the UI crosses held; the level-up card on its own quad]
+        NS[SyncStereo: early same-frame test, off; 0.2 ships AER] --> DP[DebugPanel alert]
+        UP[Upscale: FSR per eye]
+    end
+    subgraph Menus["Menus and items"]
+        VMM[VrMainMenu: hand-off to the game] --> SB[SeamlessBoot]
+        IGM[InGameMenu: the menu button] --> GM[GameMenu: the game's 88 screens]
+        PS[PromptStop: grants never pause]
+        EQ[Equipment: per-save record]
+        MS[MapScroll]
+    end
+    subgraph Combat
+        CH[Challenge: chain-slash] --> RH[RealHit dash]
+        AS[ArmSprint: speed by the arms]
+        BD[BattlefieldDead: the dead pools]
+        HK[HitsToKill: 5 6 8 9 8 6]
+        ME[MoreEnemies: war scale x9] --> SPW[SpawnSystem]
+        ONI[OniGroups: 4 groups of 6] --> SPW
+    end
+```
+
+TODO after 0.2: one shared gate for every system that writes to the task graph (StoryStamp, Overrun,
+Fortress, Tutorials), so none of them writes while another's sequence is running.
+
+## How to update this diagram with each release
+
+Every release PR (the one that bumps README's "Rolling alpha" line) checks this file:
+
+1. **The version line** at the top: the release's version and the date.
+2. **A new feature** (`src/game/Foo.h` + `FooGame.cpp`): add a node to its group in
+   section 1 (combat, weapons, hand-to-hand, world, visuals, locomotion, riding) and its
+   file to the group's row in the table; draw an arrow only to what it calls that is already on the diagram
+   (RealHit, the DefenseEvents bus, the weapon table, Input, the engine).
+3. **A new group or process** (a new executable, a new thread, a second queue): a subgraph or
+   node in section 1, and a step in the sequence it joins (3.1 for anything on the frame path).
+4. **A new decoupled type** (a table, registry or bus others add to): a class in section 2 with
+   its main fields and methods; keep the diagram to about 20 classes, dropping the least used.
+5. **A changed flow** (a new step in the strike, the pull, the frame, the start): edit the
+   sequence in section 3.
+6. **A removed or renamed file**: search this file for its name.
+7. Check that it still draws: open the file on GitHub (or paste a block into
+   [mermaid.live](https://mermaid.live)). Quote labels that have brackets, colons, slashes or
+   `#`; do not use `end` as a node id; avoid `;` in sequence messages.

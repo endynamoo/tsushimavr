@@ -571,12 +571,14 @@ ThrowMade Throw(const ThrowAsk& ask) {
     return made;
 }
 
-bool Spend(uintptr_t jin, int kind) {
+bool Spend(uintptr_t jin, int kind) { return Adjust(jin, kind, -1); }
+
+bool Adjust(uintptr_t jin, int kind, int delta) {
     if (!g_throw.adjustAt || !jin || g_adjustBroken.load(std::memory_order_relaxed) || kind < 0 ||
-        kind >= 0x13) {
+        kind >= 0x13 || delta == 0) {
         return false;
     }
-    if (!CallAdjust(reinterpret_cast<AdjustFn>(g_base + g_throw.adjustAt), jin, kind, -1)) {
+    if (!CallAdjust(reinterpret_cast<AdjustFn>(g_base + g_throw.adjustAt), jin, kind, delta)) {
         g_adjustBroken.store(true, std::memory_order_relaxed);
         Log("gadget throw: the game's count adjust FAULTED: counts are written straight from now");
         return false;

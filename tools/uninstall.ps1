@@ -42,7 +42,7 @@ if ($running) {
     Stop-WithMessage 'Close the game first: it writes its settings when it closes.'
 }
 
-Write-Host "This removes TsushimaVR from $GameDir"
+Write-Host "This removes Genko: Fallen Tsushima (TsushimaVR) from $GameDir"
 Write-Host 'and puts back the graphics settings you had before the launcher changed them.'
 if (-not $Yes) {
     $answer = Read-Host 'Remove it? (y/n)'
@@ -76,23 +76,33 @@ $names = @(
     'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'tsushimavr_write_test.tmp',
     # the mod's own state: the guide's first opening was turned off (guide_seen=1)
     'tsushimavr_state.txt',
+    # the mod's shipped switches already offered (core/ShippedDefaults.h), and the launcher's
+    # developer mode's choices for one run (core/RunOverride.h)
+    'tsushimavr_shipped.txt', 'launcher_run.txt',
+    # gear.txt's inventory (game/Gear.h): its save, a write in progress, a broken one set aside
+    'tsushimavr_gear.json', 'tsushimavr_gear.json.tmp', 'tsushimavr_gear.json.bad',
+    # where the game's saves are (game/ModSave.h): the switch only; the saves in 'TsushimaVR Save' stay (below)
+    'save.txt', 'tutorials.txt', 'progression.txt',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt', 'no_title_grade_pipeline.txt',
-    'no_controller_overlay_pipeline.txt', 'no_vr_menu_pipeline.txt', 'no_stereo_reproject_pipeline.txt', 'no_sharpen_pipeline.txt',
-    # native_stereo.txt `on`'s crash guard (its first minute; game/SyncStereoGame.cpp)
-    'native_stereo_try.txt',
+    'no_controller_overlay_pipeline.txt', 'no_vr_menu_pipeline.txt', 'no_stereo_reproject_pipeline.txt', 'no_sharpen_pipeline.txt', 'no_menu_realm_pipeline.txt',
+    # native_stereo.txt `on`'s crash guard (its first stretch; game/SyncStereoGame.cpp), and why
+    # it failed when it did (game/NativeStereoFailure.h, the launcher shows it once)
+    'native_stereo_try.txt', 'native_stereo_failed.txt',
     # the NVIDIA driver's threads keep their own stacks (platform/DriverStack.h)
     'no_driver_stack_fix.txt',
     # the process ends at ExitProcess (platform/ExitGuard.h)
     'no_fast_exit.txt',
+    # the headset on the game's queue, not its own (xr/HeadTracking.cpp HeadsetQueue)
+    'xr_game_queue.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
     'flat_mode.txt', 'xr_runtime.txt',
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',
     'no_ground_rays.txt', 'no_blade_stick.txt', 'weapon_physics.txt', 'no_highlight.txt', 'bow_bend.txt', 'eye_tag.txt', 'controller_overlay.txt', 'launcher_dev.txt', 'no_heavy_swing.txt', 'no_arrow_assist.txt', 'no_gadget_meshes.txt', 'no_sword_hold.txt',
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
     'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'physical_sword.txt',
-    'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'hand_interact.txt', 'auto_traverse.txt', 'auto_interact.txt', 'scabbard.txt', 'dual_wield.txt', 'no_throw_release.txt', 'no_weapon_grip.txt', 'no_two_hand.txt', 'no_sheathe_guard.txt', 'no_weapon_pull.txt', 'no_weapon_collide.txt', 'hand_to_hand.txt', 'parry_kick.txt', 'hand_signs.txt', 'ghost_host.txt', 'weapon_finder.txt',
+    'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'hand_interact.txt', 'auto_traverse.txt', 'auto_interact.txt', 'scabbard.txt', 'dual_wield.txt', 'no_throw_release.txt', 'no_weapon_grip.txt', 'no_two_hand.txt', 'no_sheathe_guard.txt', 'no_weapon_pull.txt', 'no_weapon_collide.txt', 'hand_to_hand.txt', 'parry_kick.txt', 'hand_signs.txt', 'jutsu.txt', 'ghost_host.txt', 'weapon_finder.txt', 'no_katana.txt',
     'sparks.txt',
     'anchors.txt', 'no_rein_anchors.txt', 'no_reins_follow_hands.txt',
     'hand_touch.txt', 'self_touch.txt', 'open_hand.txt', 'fingers.txt',
@@ -101,21 +111,21 @@ $names = @(
     'eye_offset.txt', 'hand_offset.txt', 'elbow_lift.txt', 'room_scale.txt',
     'no_room_steps.txt', 'no_saddle_lead.txt', 'no_mount_lead_zero.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
-    'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'foliage.txt', 'upscale.txt', 'steady_render.txt', 'no_steady_render.txt', 'keep_tutorial_freeze.txt', 'more_attackers.txt',
-    'more_enemies.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'standoffs.txt', 'challenge.txt', 'mushin.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'sunshine.txt', 'legends_world.txt', 'kage_kubi.txt', 'iai.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt', 'chi_homura.txt', 'grass_touch.txt',
+    'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'foliage.txt', 'upscale.txt', 'vr_aa.txt', 'resolution.txt', 'tsushimavr_headset.txt', 'steady_render.txt', 'no_steady_render.txt', 'keep_tutorial_freeze.txt', 'prompt_stop.txt', 'more_attackers.txt',
+    'more_enemies.txt', 'oni.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'map_scroll.txt', 'standoffs.txt', 'challenge.txt', 'mushin.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'sunshine.txt', 'legends_world.txt', 'kage_kubi.txt', 'iai.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt', 'chi_homura.txt', 'grass_touch.txt',
     'damage_by_hit.txt', 'damage_power.txt', 'damage.txt', 'dismember.txt', 'no_glints.txt', 'attack_tell.txt', 'death_anims.txt', 'death_probe.txt', 'ragdoll.txt', 'enemy_weapons.txt', 'blood.txt', 'gash.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'infinite_resolve.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
-    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_hud_tint_guard.txt', 'hud_trace.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'title_scene.txt', 'systemic_dump.txt', 'jin_buffs.txt', 'legends_enemies.txt', 'cutscene_skip_muted.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'auto_continue.txt', 'seamless_boot.txt', 'boot_menu.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'fortress.txt', 'fortress_changes.txt', 'title_background.txt',
+    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_hud_tint_guard.txt', 'hud_trace.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'title_scene.txt', 'systemic_dump.txt', 'game_menu.txt', 'jin_buffs.txt', 'story.txt', 'place.txt', 'battlefield.txt', 'legends_enemies.txt', 'cutscene_skip_muted.txt', 'flat_ff.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'menu_button.txt', 'auto_continue.txt', 'seamless_boot.txt', 'debug_panel.txt', 'boot_menu.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'fortress.txt', 'fortress_changes.txt', 'overrun.txt', 'overrun_state.txt', 'title_background.txt', 'gear.txt', 'equipment.txt',
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
     'no_calibration_prompt.txt', 'calibrated_this_start.txt', 'handover_early.txt', 'handover_late.txt', 'rein_bisect.txt', 'rein_attach_probe.txt', 'rein_rope_probe.txt',
     'turn_mode.txt', 'snap_fade.txt', 'comfort_vignette.txt', 'no_combat_fx.txt', 'combat_fx.txt',
     # Jin's head parts in the view only (docs/HEADWEAR.md)
-    'hide_hair.txt', 'hide_mask.txt', 'hide_helmet.txt', 'headwear.txt', 'headwear_probe.txt',
+    'hide_hair.txt', 'hide_mask.txt', 'hide_helmet.txt', 'headwear.txt', 'headwear_probe.txt', 'head_view.txt',
     # the VR menu (docs/VR-MENU.md)
     'no_vr_menu.txt', 'no_prayer_pose.txt', 'prayer_pose.txt',
-    # the VR controllers' way into the game (xr/PadInject.h) and its probe
+    # the VR controllers' way into the game (xr/PadInject.h; the direct asks, game/DirectAsk.h) and its probe
     'vr_input.txt', 'input_probe.txt',
     # for tests and development
     'audio_probe.txt', 'body_test.txt', 'body_yaw.txt', 'bone_parent_probe.txt',
@@ -134,13 +144,13 @@ $names = @(
     'hit_log.txt', 'hit_tag.txt', 'horse_call.txt', 'horse_gaze_steer.txt', 'melee_tags.txt',
     'pair_react.txt', 'parry_swing.txt', 'parry_timing.txt', 'pole_parry.txt', 'dodge_counter.txt', 'tanto_impale.txt', 'plan_probe.txt',
     'react_browse.txt', 'react_solo.txt', 'record_states.txt', 'ride_camera.txt', 'camera_legacy.txt', 'eye_anchor.txt', 'eye_sphere_hide.txt', 'sneak.txt', 'lean_body.txt', 'collar.txt', 'body_cull.txt',
-    'ride_steer.txt', 'draw_trace.txt', 'native_stereo.txt', 'game_depth.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'auto_mount.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt', 'anchor_bubble.txt', 'enemy_defend.txt', 'enemy_block_anim.txt', 'kage_kill_anim.txt',
+    'ride_steer.txt', 'draw_trace.txt', 'native_stereo.txt', 'game_depth.txt', 'standoff_probe.txt', 'reins.txt', 'no_rein_mount.txt', 'rein_mount.txt', 'auto_mount.txt', 'arm_sprint.txt', 'gadget_probe.txt', 'fake_guard.txt', 'fake_events.txt', 'pair_trace.txt', 'enemy_dodge.txt', 'guard_window_block.txt', 'wave_trace.txt', 'dxbc_shaders.txt', 'anchor_bubble.txt', 'enemy_defend.txt', 'enemy_block_anim.txt', 'kage_kill_anim.txt',
     'blade_layers.txt',
     # diagnostics of the launcher's Debug tab (docs/DEBUG-TOOLS.md), and what they record
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt', 'combat_fx_probe.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'death_trace.csv', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', 'arrival_moves.log', '*.before_calibration')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', 'story_probe_*.log', 'story_tasks_*.csv', 'battlefield_probe_*.log', 'game_menu_dump_*.log', 'arrival_moves.log', '*.before_calibration')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name
@@ -234,7 +244,14 @@ foreach ($name in 'd3d12.dll', 'dinput8.dll', 'winmm.dll', 'version.dll', 'dsoun
     }
 }
 
-Write-Host 'TsushimaVR is removed. ViGEmBus and the Visual C++ runtime are still installed;'
+# The mod's saves (docs/MOD-SAVE.md) are the player's: never removed here.
+$modSaves = Join-Path $GameDir 'TsushimaVR Save'
+if (Test-Path -LiteralPath $modSaves) {
+    Write-Host "Your TsushimaVR saves were kept: $modSaves"
+    Write-Host 'Delete that folder yourself if you no longer want them. Your original saves in Documents were never changed.'
+}
+
+Write-Host 'Genko: Fallen Tsushima (TsushimaVR) is removed. ViGEmBus and the Visual C++ runtime are still installed;'
 Write-Host "remove them in Windows' Installed apps if nothing else needs them."
 
 # 4. This script and the .bat that starts it, once they have finished. Only installed

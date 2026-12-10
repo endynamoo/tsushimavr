@@ -5,6 +5,7 @@
 // before a capture starts; the worker thread writes the file after the last frame.
 
 #include "platform/DrawTrace.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -834,7 +835,7 @@ void Worker() {
 
 void Init(const std::wstring& dir) {
     g_dir = dir;
-    g_enabled = GetFileAttributesW((g_dir + L"draw_trace.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+    g_enabled = switches::SwitchOn(g_dir, L"draw_trace.txt");
     if (!g_enabled) {
         return;
     }

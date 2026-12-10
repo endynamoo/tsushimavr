@@ -13,13 +13,25 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "core/ShippedDefaults.h"
+#include "game/ModSave.h"
+#include "game/NativeStereoFailure.h"
+#include "render/HeadsetResolution.h"
+#include "render/Upscale.h"
+
 namespace tsv::launcher {
+
+// The project's name as players see it (2026-12-09; formerly TsushimaVR). Only the shown
+// name: the files, folders, the exe and the release assets keep the TsushimaVR names, so
+// that updates, installs and saves carry on.
+inline constexpr const wchar_t* kProductName = L"Genkō: Fallen Tsushima";
 
 enum class Tab { Sword, Combat, Hands, Body, Movement, Picture, Debug, Count };
 
@@ -74,7 +86,40 @@ struct Setting {
     bool calibrated = false;
     // A Choice setting's choices, the first one with no file.
     const std::vector<Choice>* choices = nullptr;
+    // The mod's own switch, set by the launcher for one run only (core/RunOverride.h): the
+    // launcher never writes or removes its file; in developer mode its box goes into
+    // launcher_run.txt when the game starts, and without developer mode nothing is sent
+    // (2026-12-09, the owner: "the launcher should just change the mod settings for that run").
+    bool runOnly = false;
 };
+
+// --- The save (docs/MOD-SAVE.md, game/ModSave.h) -------------------------------------------
+//
+// save.txt, on Home: the player's own setting, written as soon as it is changed (not by Save,
+// Default or the presets). Carry (the default, also with no file): the game's saves in
+// <game>\TsushimaVR Save\, the original ones copied in the first time; fresh: the same folder,
+// empty the first time (a new game); original: the game's own folder in Documents.
+inline constexpr const wchar_t* kSaveFile = modsave::kSaveFile;
+
+inline const std::vector<Choice>& SaveChoices() {
+    static const std::vector<Choice> all = {
+        {modsave::ChoiceLabel(modsave::Choice::Carry), modsave::ChoiceText(modsave::Choice::Carry)},
+        {modsave::ChoiceLabel(modsave::Choice::Fresh), modsave::ChoiceText(modsave::Choice::Fresh)},
+        {modsave::ChoiceLabel(modsave::Choice::Original), modsave::ChoiceText(modsave::Choice::Original)},
+    };
+    return all;
+}
+
+// The choice save.txt holds (its index in SaveChoices()); no file is carry, as the mod reads it.
+inline int SaveChoiceIndex(bool exists, const std::string& text) {
+    return static_cast<int>(modsave::ChoiceOf(modsave::Parse(exists ? text : std::string())));
+}
+
+// The folder the game's saves are in for a choice (`game` and `documents` end in '\').
+inline std::wstring SaveFolderFor(int choice, const std::wstring& game, const std::wstring& documentsGame) {
+    return choice == static_cast<int>(modsave::Choice::Original) ? documentsGame
+                                                                  : game + modsave::kFolderName + L"\\";
+}
 
 // --- Comfort (docs/COMFORT.md, src/xr/Comfort.h) ------------------------------------------
 //
@@ -113,6 +158,41 @@ inline const std::vector<Choice>& UpscaleChoices() {
         {L"Sharpen, medium", "sharpen 0.6\n"},
         {L"Sharpen, strong", "sharpen 1\n"},
         {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
+        {L"Testing: the game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly",
+         "fsr per_eye sharpen 0.3\n"},
+    };
+    return all;
+}
+
+// vr_aa.txt (developers: Mod, Picture): the game's anti-aliasing and upscaler in VR, over the
+// launcher's automatic choice (ChooseVrAa below, docs/UPSCALE.md).
+inline const std::vector<Choice>& VrAaChoices() {
+    static const std::vector<Choice> all = {
+        {L"Automatic: by the stereo and the GPU", nullptr},
+        {L"SMAA, no upscaler", "smaa\n"},
+        {L"The game's FSR at Quality (FSR 4 on a Radeon RX 9000)", "fsr\n"},
+        {L"The game's DLSS at Quality (NVIDIA RTX)", "dlss\n"},
+        {L"The game's DLAA, no upscaler (NVIDIA RTX)", "dlaa\n"},
+        {L"The game's XeSS at Quality", "xess\n"},
+    };
+    return all;
+}
+
+// resolution.txt (render/HeadsetResolution.h, docs/HEADSET-RESOLUTION.md): EXPERIMENTAL. The
+// game drawn in the shape of the headset's eye instead of the desktop's 16:9. Off by default;
+// not headset-tested yet.
+inline const std::vector<Choice>& ResolutionChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off: the Resolution on the Graphics page", nullptr},
+        {L"The headset's shape at the same cost (match)", "match\n"},
+        // The owner (2026-12-09): "put me at 2880p": the runtime's own eye size, 2688 x 2880 on
+        // his Quest; about 2.1x the pixels of 2560 x 1440.
+        {L"The eye's own size (2880p on a Quest 3: 2688 x 2880, about 2.1x the cost)", "eye\n"},
+        {L"The headset's shape, 50% of its pixels per side", "scale 50\n"},
+        {L"The headset's shape, 60% per side", "scale 60\n"},
+        {L"The headset's shape, 70% per side", "scale 70\n"},
+        {L"The headset's shape, 85% per side", "scale 85\n"},
+        {L"The headset's shape, 100% (very heavy)", "scale 100\n"},
     };
     return all;
 }
@@ -144,9 +224,71 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
 
 // Getting on the horse by walking or jumping to it (auto_mount.txt: AutoInteract.h's horse kind,
 // the owner 2026-12-08).
+// map_scroll.txt (game/MapScroll.h): the scroll on the right forearm that opens the game's map
+// while the left grip holds it, or the right thumb rest at the quiver. Off with no file.
+inline const std::vector<Choice>& MapScrollChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off", nullptr},
+        {L"Scroll on the right forearm", "forearm\n"},
+        {L"Thumb rest at the quiver", "quiver\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& AutoMountChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
+        {L"Probe (logs only)", "probe\n"},
+        {L"Off", "off\n"},
+    };
+    return all;
+}
+
+// native_stereo.txt (game/SyncStereo.h, docs/NATIVE-STEREO.md): both eyes rendered in each
+// tick. Off with no file. When it cannot run, the game says why and closes (the owner,
+// 2026-12-09: no silent fall-back), or with `on fallback` the eyes alternate for that run.
+inline const std::vector<Choice>& NativeStereoChoices() {
+    static const std::vector<Choice> all = {
+        {L"Off", nullptr},
+        {L"On (if it fails, the game says why and closes)", "on\n"},
+        {L"On, alternating eyes if it fails", "on fallback\n"},
+    };
+    return all;
+}
+
+// What the launcher says about native_stereo_failed.txt (game/NativeStereoFailure.h): the box
+// it shows once (`show`: there and not seen yet), and its line on the System page.
+inline std::wstring WideAscii(const std::string& text) {
+    std::wstring out;
+    for (const char c : text) out += static_cast<wchar_t>(static_cast<unsigned char>(c));
+    return out;
+}
+
+inline bool ShowStereoFailure(const syncstereo::Failure& f) {
+    return f.there && !f.seen && !f.reason.empty();
+}
+
+inline std::wstring StereoFailureBox(const syncstereo::Failure& f) {
+    return L"Native stereo failed at the last start" + (f.when.empty() ? L"" : L" (" + WideAscii(f.when) + L")") +
+           L":\n\n" + WideAscii(f.reason) + L"\n\n" +
+           (f.fallback ? L"The game went on with the eyes alternating (Native stereo: On, alternating eyes if it fails)."
+                       : L"The game was closed, so that you would not play without it.") +
+           L"\n\nTurn Native stereo off now?\n(Yes: off. No: keep it on; the next start tries again.)";
+}
+
+inline std::wstring StereoFailureLine(const syncstereo::Failure& f) {
+    if (!f.there || f.reason.empty()) return L"No failure on record";
+    return (f.when.empty() ? std::wstring() : WideAscii(f.when) + L": ") + WideAscii(f.reason) +
+           (f.fallback ? L" (went on in alternating eyes)" : L" (the game closed)");
+}
+
+// arm_sprint.txt (game/ArmSprint.h, docs/ARM-SWING-SPRINT.md): running arms move Jin, up to
+// 2x the game's sprint (past the sprint, the arms' speed sets his). On by default (the owner's
+// rule); headset-tested at 1.25x (2026-12-09), the 2x mapping not yet.
+inline const std::vector<Choice>& ArmSprintChoices() {
+    static const std::vector<Choice> all = {
+        {L"On: swing your arms to run, harder to sprint (the stick's way if pushed, else ahead)", nullptr},
+        {L"Only with the stick pushed (the arms add speed)", "direction stick\n"},
         {L"Probe (logs only)", "probe\n"},
         {L"Off", "off\n"},
     };
@@ -227,6 +369,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
         {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},
         {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
+        {L"debug_panel.txt", DebugGroup::Rendering, L"A see-through panel lower left in the headset: the stereo (native pairs, alternating eyes, mono), frame generation, upscaling, the frame rates and a graph of frame times; words: on, off, hidden, left, right, low, high, alpha <0..1>, scale <x>, distance <m>; both stick clicks together (within 50 ms) show or hide it (xr/DebugPanelLayer.h)"},
         {L"audio_probe.txt", DebugGroup::Rendering, L"The game's audio listener and the sounds around it, once a second (read when the game starts)"},
         {L"sound_probe.txt", DebugGroup::Rendering, L"The game's Wwise events, RTPCs and states around each slow motion (a perfect parry): the IDs for mushin_sound.txt and sound_block.txt, and each event the first time it plays (read when the game starts)"},
         {L"combat_fx_probe.txt", DebugGroup::Rendering, L"The picture around each fight's start and each L3, 1.5 s before to 2.5 s after, to combat_fx_probe_<n>.log: time scale, fight flag, census, fader, and the floats it finds rising with the fight (it looks through memory: a short bout only)"},
@@ -293,6 +436,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)
         L"no_weapon_grip.txt",  // the old grip at a take: each hand's own grip when across or pulled (Weapon.h)
         L"no_two_hand.txt",  // only the katana's left hand as its second, as before (TwoHand.h)
+        L"no_katana.txt",  // the mod as if Jin owns no katana (and no tanto unless `tanto`): fists and enemy weapons (JinArms.h, docs/NO-KATANA.md)
         L"no_sheathe_guard.txt",  // a block or a parry may sheathe the tanto, as before (SheatheGuard.h)
         L"no_weapon_pull.txt",  // the old per-weapon force pulls, not the weapon system's (ForcePull.h)
         L"no_weapon_collide.txt",  // held weapons pass through each other; only the first stops at Jin and the world (WeaponCollide.h)
@@ -300,6 +444,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"hand_to_hand.txt",  // the bare hands: fists punch, forearms block and parry; off without it (Unarmed.h)
         L"parry_kick.txt",    // a perfect arm parry, then a swing, kicks him; `probe` logs only (ParryKick.h)
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
+        L"jutsu.txt",  // the hand-sign spells' costs and cooldowns (Jutsu.h): cost <spell> <Resolve>, cooldown <spell> <s>, key hachiman <hex>, off; the defaults without it
         L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3), visible, visible probe, attack <key>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"damage.txt",  // hits to kill: a strike does at least most health / N by class, on without it; hits off, hits <class> <n>, bonus, difficulty (HitsToKill.h)
@@ -311,6 +456,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"attack_tell.txt",  // a buzz for an attack at Jin (two: red, one: blue), on without it; off, red/blue <effect> (NoGlints.h)
         L"gash.txt",  // blood spots along a blade's cut, on without it (Gash.h)
         L"headwear.txt",  // parts of his head out of the view only, by hand (Headwear.h)
+        // His whole head out of the main view only, his shadow keeping it; on without it (on,
+        // off, probe, radius <cm>; Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6).
+        L"head_view.txt",
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
         L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
@@ -318,8 +466,20 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"kage_kill_anim.txt",  // Kage-Kubi's cut plays his own Kill reaction, off without it
         L"no_driver_stack_fix.txt",
         L"no_fast_exit.txt",  // the process ends at ExitProcess, on without it (ExitGuard.h)
+        L"xr_game_queue.txt",  // the headset draws on the game's queue, its own without it
         L"no_steady_render.txt",  // steady render off, over steady_render.txt (SteadyRender.h)
         L"keep_tutorial_freeze.txt",  // the tutorials' time stops kept (CutsceneSkipGame.cpp)
+        // A prompt's time stop in play (a new item's card): A pressed for its confirm, then taken
+        // off the game's list if it stands; on with no file: confirm, release, probe, off
+        // (PromptStop.h, docs/ITEMS-AND-INVENTORY.md).
+        L"prompt_stop.txt",
+        // The game's tutorial pop-ups (its trainers): off with no file, asked complete before
+        // they show; `on` the game's own, `probe` logs (Tutorials.h).
+        L"tutorials.txt",
+        // The flat game's progression cards (new tool, new item, the techniques screen a level-up
+        // puts up): off with no file, confirmed and closed for the player; `on` the game's own,
+        // `probe` logs (Progression.h).
+        L"progression.txt",
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
         L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",
@@ -344,9 +504,15 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The held-A cutscene skip: on with no file, "off" or its numbers (docs/CUTSCENE-SKIP.md);
         // and the mark the mod leaves while a skip has the game's sound off.
         L"cutscene_skip.txt", L"cutscene_skip_muted.txt",
+        L"flat_ff.txt",  // flat mode: the cutscene fast-forward alone, auto|hold|off (FlatFastForward.h)
         L"skip_seek.txt",  // the cutscene timeline probe (SkipSeekProbe.h)
         L"skip_probe.txt",  // the game's own skip, caught in the log (SkipProbe.h)
-        L"main_menu.txt",  // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md)
+        // the title menu cut down: Start, Load, Quit, Options small (docs/MAIN-MENU.md); and `vr on|off`,
+        // the VR main menu in the boot's realm (on with no line; docs/VR-MAIN-MENU.md)
+        L"main_menu.txt",
+        // The menu button in play: `vr` (the mod's VR menu, never START) or `game` (the game's
+        // START); `pause on|off`, `screen on|off` (docs/VR-MAIN-MENU.md 4.6, InGameMenu.h).
+        L"menu_button.txt",
         L"auto_continue.txt",  // the title's Continue confirmed once a launch: straight to Jin (MAIN-MENU.md)
         // The seamless boot: black from the calibration to Jin, then a fade (off with no file in S1;
         // "off", fade, settle, limit, delay, early, start; captures/SEAMLESS-BOOT-RESEARCH-2026-12-07.md
@@ -371,7 +537,12 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grass_touch.txt",
         // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
         // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
-        // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md).
+        // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md); and the moves
+        // asked of the game by key, on with no word: `horse_call_direct`, `heal_direct`,
+        // `assassinate_direct` on|off (game/DirectAsk.h, docs/OPENXR-ONLY.md step 3), and the
+        // mod's own X and Y: `finisher_direct`, `counter_direct`, `dodge_counter_direct`,
+        // `execution_direct`, `end_suffering_direct`, `mushin_x_direct`, `heavy_direct` (step 4);
+        // the game's block and parry: `block_direct` (step 5, game/DirectBlock.h).
         L"vr_input.txt",
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
@@ -380,6 +551,18 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Jin and their garrisons logged (probe, or an empty file), and the counter-attack on a
         // fortress just liberated (counter).
         L"fortress.txt",
+        // Overrun (Overrun.h, docs/STORY-STAMP.md): camps occupied (only into the mod's save, or with
+        // allow_original_save), towns garrisoned, friendly pools capped and villagers refused; the
+        // mod ships it on (camps towns no_friendlies), each part its own word.
+        L"overrun.txt",
+        // Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md): enemies drop kunai and
+        // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
+        // to tsushimavr_gear.json: on with no file, "off", "probe" (the game's augments, read only).
+        L"gear.txt",
+        // Equipment persistence (EquipmentGame.h, docs/EQUIPMENT-PERSISTENCE.md): a record of what
+        // Jin had and where beside each game save, applied when that save loads (the tanto put back
+        // where it lay): on with no file, "off", "probe" (logged, nothing applied), radius/pickup/timer.
+        L"equipment.txt",
         // The title's background in the Legends red in the headset: legends with no file,
         // "game" in it keeps the katana in the grass (docs/MAIN-MENU.md).
         L"title_background.txt",
@@ -393,10 +576,35 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // encounters, roads and every task (systemic_dump_N.log, systemic_tasks_N.csv), and
         // Jin's buffs (damage_taken, guard_taken, resolve_gain, stat lines). Both off with no file.
         L"systemic_dump.txt",
+        // The game's own menus, read only (docs/GAME-MENU.md): `probe` logs its screens, menus,
+        // pause counts, focus and lit rows and tabs as they change; Ctrl+F10 writes
+        // game_menu_dump_N.log. Off with no file.
+        L"game_menu.txt",
         L"jin_buffs.txt",
+        // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
+        // second, read only (story_probe_N.log, story_tasks_N.csv); `voices` logs each voice line
+        // the game loads, once (docs/OWN-STORY.md); `stamp` (with `dry`, `nogifts`, `noshore`)
+        // stamps a New game in the mod save folder to the shore after the bridge, backing the save
+        // folder up first (TsushimaVR Save\backup-<time>, kept by the uninstaller); `at_grant`
+        // (the default with `stamp`: the spirit start) waits for the beach ride's gear grant, fades
+        // to black, stamps, moves Jin to the shore and fades back in; `at_start` stamps at once.
+        // Off with no file.
+        L"story.txt",
+        // Placing Jin (docs/PLACE-JIN.md): "x y z" or "x y z yaw" (cm, degrees) moves him there
+        // once each time the file's text changes in the game, as the game's own warp places him,
+        // held until the ground there is found. Off with no file.
+        L"place.txt",
+        // Battlefield dead (docs/BATTLEFIELD-DEAD.md): the game's pool of roadside dead opened up
+        // (dead_spacing, dead_cap; nodead keeps the game's; VR only; the mod ships it on), and
+        // `probe` logs the dead pools and the objects near Jin, read only, in VR and flat
+        // (battlefield_probe_N.log).
+        L"battlefield.txt",
         // Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes
         // (off with no file; chance, only, probe; docs/LEGENDS-ENEMIES.md).
         L"legends_enemies.txt",
+        // Oni groups beside the game's Mongols, through the spawn system (off with no file; the
+        // mod ships it on: groups, size, every, near, far, kind; OniGroups.h).
+        L"oni.txt",
         L"mushin_sound.txt",  // the focus's game sounds: event, RTPC and state IDs (docs/GAME-SOUND.md)
         L"mushin_wind.txt",  // the focus's gust of the game's wind and the breath; on without it (MushinWind.h)
         L"mushin_layers.txt",  // what keeps real time in the focus: "<layer> slow|real" lines (MushinLayers.h)
@@ -409,8 +617,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"riding_hide.txt", L"training_mode.txt",
         L"eye_anchor.txt", L"eye_sphere_hide.txt",  // the eye anchor: its numbers, and the head hidden by its sphere (docs/EYE-ANCHOR.md)
         L"unsupported_build.txt", L"view_patch.txt",
-        L"native_stereo.txt",  // both eyes from the middle view and its depth, or (probe, on) both rendered in one tick (docs/NATIVE-STEREO.md)
-        L"native_stereo_try.txt",  // written by the mod: native_stereo.txt `on`'s crash guard in its first minute (docs/NATIVE-STEREO.md B5)
+        // native_stereo.txt is a setting (Picture, NativeStereoChoices) since 2026-12-09.
+        L"native_stereo_try.txt",  // written by the mod: native_stereo.txt `on`'s crash guard in its first stretch (docs/NATIVE-STEREO.md B5)
+        L"native_stereo_failed.txt",  // written by the mod: why native stereo failed (it closed the game); the launcher shows it once
         L"game_depth.txt",     // the gadget meshes behind the game's surfaces (docs/GADGET-RENDER-PLAN.md)
         L"cutscene_dof.txt",  // the game's depth of field in Jin's eyes in cutscenes (SteadyRender.h)
         L"view_near.txt",  // the near plane of the mod's views, on at 15 cm without it (ViewNear.h)
@@ -430,6 +639,24 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
 }
 
 // The order is the order on the screen. The Debug tab's rows come last, from DebugSwitches().
+// The mod reads every on/off switch through its one reader (core/SwitchFiles.h, 2026-12-09),
+// so the launcher's developer mode sets them for one run (launcher_run.txt) and never writes
+// their files. Not: a file with the launcher's own text or calibrated numbers (on/off cannot
+// carry them), a default-on switch the mod does not ship itself (the launcher's tested files
+// would lose it), and the triggers the mod takes away when it has acted (enemy_scan.txt,
+// pose_trace.txt: "on" for a run would act again and again).
+inline bool ReadPerRun(const Setting& s) {
+    if (s.kind != Kind::On && s.kind != Kind::Off) return false;
+    if (s.content != nullptr || s.calibrated || s.choices != nullptr) return false;
+    if (std::wcscmp(s.file, L"enemy_scan.txt") == 0 || std::wcscmp(s.file, L"pose_trace.txt") == 0) return false;
+    const bool defaultFile = s.kind == Kind::On && s.tested;  // FileWanted(s, Default(s))
+    if (!defaultFile) return true;
+    for (const shipped::Default& d : shipped::All()) {
+        if (std::wcscmp(d.file, s.file) == 0) return true;
+    }
+    return false;
+}
+
 inline const std::vector<Setting>& Settings() {
     static const std::vector<Setting> all = [] {
     std::vector<Setting> list = {
@@ -472,7 +699,7 @@ inline const std::vector<Setting>& Settings() {
         // Owner, 2026-12-03: six melee enemies may swing at once (the game's cap is 1), and the
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
         {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 4\n"},
-        {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world", 0, {}, {}, {}, Rule::None, false, true, "16 8 4\n"},
+        {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, groups tripled (this run only; the mod's file keeps its own)", 0, {}, {}, {}, Rule::None, false, true, nullptr, false, nullptr, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet
         // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
         // enemies, no extra allies, the allies there dying, the player outnumbered.
@@ -485,7 +712,7 @@ inline const std::vector<Setting>& Settings() {
         // The challenge (docs/CHALLENGE.md), which replaced the scripted standoff (standoffs.txt,
         // retired 2026-12-08, owner bout 232). On by default (the owner's rule of 2026-12-03:
         // every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, each cut that lands slows time, and the cuts chain", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time)", 0, {}, {}, {}, Rule::None, false, true},
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
@@ -518,6 +745,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"self_touch.txt", Kind::On, L"Empty hands stop at Jin's body, each other and the sword", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"open_hand.txt", Kind::On, L"Empty hands are open", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"fingers.txt", Kind::On, L"Fingers get ready for surfaces", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_touch_haptics.txt", Kind::Off, L"Controllers buzz when a hand touches something", 0, {}, {}, {}, Rule::None, false, false},
@@ -568,6 +796,9 @@ inline const std::vector<Setting>& Settings() {
         // The owner (2026-12-08): in range of his horse he just gets on, by walking or jumping
         // to it; hard right after getting off. On by default; not headset-tested yet.
         {Tab::Movement, L"auto_mount.txt", Kind::Choice, L"Get on the horse by walking or jumping to it (right after getting off it takes a few seconds)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &AutoMountChoices()},
+        // The owner (2026-12-09): run by swinging the arms, faster than the sprint at full
+        // effort. On by default; not headset-tested yet (docs/ARM-SWING-SPRINT.md).
+        {Tab::Movement, L"arm_sprint.txt", Kind::Choice, L"Arm-swing sprint: swing both arms like running to move Jin; past his sprint, the faster your arms the faster he runs (up to 2x his sprint)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ArmSprintChoices()},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
@@ -583,6 +814,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"no_combat_fx.txt", Kind::Off, L"A fight's start: a quick dark-red pulse at the view's edges (0.3 s, the middle clear)", 0, {}, {}, {}, Rule::None, false, false},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
+        // Native stereo (docs/NATIVE-STEREO.md): no silent fall-back (the owner, 2026-12-09).
+        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"Both eyes in each frame (early test, not true native stereo yet)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
@@ -596,7 +829,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
-        {Tab::Picture, L"upscale.txt", Kind::Choice, L"Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &UpscaleChoices()},
+        {Tab::Picture, L"upscale.txt", Kind::Choice, L"Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 checked in the log", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &UpscaleChoices()},
+        // EXPERIMENTAL (the owner, 2026-12-09): the game's size in the headset's shape.
+        // Developers (the Mod page): the VR anti-aliasing over the automatic choice (VrAaChoices).
+        {Tab::Picture, L"vr_aa.txt", Kind::Choice, L"VR anti-aliasing and upscaler over the automatic choice (FSR, DLSS, XeSS or SMAA)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &VrAaChoices()},
+        {Tab::Picture, L"resolution.txt", Kind::Choice, L"EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (Borderless or Window)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ResolutionChoices()},
         {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
         // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.
@@ -605,6 +842,7 @@ inline const std::vector<Setting>& Settings() {
     for (const DebugSwitch& d : DebugSwitches()) {
         list.push_back({Tab::Debug, d.file, Kind::On, d.what, 0, {}, {}, {}, Rule::None, false, false});
     }
+    for (Setting& s : list) s.runOnly = s.runOnly || ReadPerRun(s);  // core/SwitchFiles.h
     return list;
     }();
     return all;
@@ -756,19 +994,23 @@ inline std::vector<size_t> NewDefaults(const std::vector<Setting>& all, const st
     std::vector<size_t> out;
     for (size_t i = 0; i < all.size(); ++i) {
         const Setting& s = all[i];
-        if (s.tab == Tab::Debug || IsKnown(value, s.file)) continue;
+        if (s.tab == Tab::Debug || s.runOnly || IsKnown(value, s.file)) continue;
         if (FileWanted(s, Default(s))) out.push_back(i);
     }
     return out;
 }
 
 
-// What saving writes when the file is wanted: FileText, except that a switch whose numbers
-// auto calibration writes keeps the numbers already in its file.
+// What saving writes when the file is wanted: FileText, except that an On switch already there
+// keeps what is in it. The file is the mod's: the launcher only makes it (with its tested
+// text) when it is missing, and takes it away when the box is cleared. Before 2026-12-09 every
+// launch wrote the tested text over the file's own: more_enemies.txt's "48 24 12 size 3
+// garrison 3" became "16 8 4" at each start (bout 243: no extra enemies). A switch whose numbers
+// auto calibration writes gets its tested number when its file is empty.
 inline std::string SaveText(const Setting& s, const Value& v, bool exists, const std::string& current) {
-    if (s.calibrated && s.kind == Kind::On && exists &&
-        current.find_first_not_of(" \t\r\n") != std::string::npos) {
-        return current;
+    if (s.kind == Kind::On && exists) {
+        const bool blank = current.find_first_not_of(" \t\r\n") == std::string::npos;
+        if (!(s.calibrated && blank)) return current;
     }
     return FileText(s, v);
 }
@@ -966,7 +1208,8 @@ struct Profile {
 };
 
 inline const wchar_t* const kUpscalers[] = {L"Off", L"DLSS", L"FSR", L"XeSS"};
-// The game's own list for each upscaler. The values were not checked in the game.
+// The game's own lists (the name tables in GhostOfTsushima.exe, ChooseVrAa's note; the last
+// quality, Ultra Quality Plus, is not offered).
 inline const wchar_t* const kUpscaleQualities[] = {L"Ultra Performance", L"Performance",
                                                    L"Balanced", L"Quality", L"Ultra Quality"};
 inline const wchar_t* const kAntiAliasing[] = {L"Off", L"SMAA", L"SMAA T2x", L"TAA",
@@ -978,6 +1221,275 @@ inline Profile FlatProfile() {
     Profile p;
     p.own = true;
     return p;
+}
+
+// Whether a profile's picture blends frames: an upscaler, or a temporal AA (SMAA T2x and up).
+inline bool TemporalProfile(const Profile& p) { return p.upscaler != 0 || p.aa >= 2; }
+
+// --- The game's anti-aliasing and upscaler in VR, chosen by the stereo and the GPU -------------
+//
+// The owner, 2026-12-09: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". The game has
+// its own FSR (which AMD's driver upgrades to FSR 4 on a Radeon RX 9000), DLSS (NVIDIA RTX) and
+// XeSS (Intel, any GPU). All three are temporal: one history, so they are right only when each
+// eye keeps its own. The game keeps one history for both eyes, with alternating eyes
+// (stereo_on.txt, AER) and with native stereo too (native_stereo.txt `on`: both eyes rendered
+// each tick, one after the other through the same history; docs/NATIVE-STEREO.md B6): bout 244
+// (2026-12-09), FSR native AA under native stereo doubled the picture. So stereo is SMAA and no
+// upscaler until each eye has its own history (kPerEyeHistory). In mono (neither), the
+// profile's own choice is kept. vr_aa.txt (Mod, Picture:
+// developers only) overrides the choice. The game's values (GhostOfTsushima.exe v1053.9.1110,
+// the name tables after "XeAA" at file offset 0x14993B8): AA 0 Off, 1 SMAA, 2 SMAAT2x, 3 TAA,
+// 4 DLAA, 5 FSR, 6 XeAA; UpscaleMethod 0 None, 1 DLSS, 2 FSR, 3 XeSS; UpscaleQuality 0 Ultra
+// Performance, 1 Performance, 2 Balanced, 3 Quality, 4 Ultra Quality, 5 Ultra Quality Plus.
+// Docs: docs/UPSCALE.md, docs/HEADSET-RESOLUTION.md.
+
+enum class VrAa { Keep, Smaa, Fsr, Dlss, Dlaa, Xess };
+
+// The main GPU, for the choice: the DXGI adapter's vendor id and its name.
+enum class GpuKind { Other, Amd, NvidiaRtx, NvidiaOther, IntelArc, IntelOther };
+
+inline GpuKind GpuKindOf(uint32_t vendorId, const std::wstring& name) {
+    const auto has = [&](const wchar_t* word) { return name.find(word) != std::wstring::npos; };
+    switch (vendorId) {
+        case 0x1002:
+        case 0x1022: return GpuKind::Amd;
+        case 0x10DE: return has(L"RTX") ? GpuKind::NvidiaRtx : GpuKind::NvidiaOther;
+        case 0x8086: return has(L"Arc") ? GpuKind::IntelArc : GpuKind::IntelOther;
+        default: return GpuKind::Other;
+    }
+}
+
+inline const wchar_t* GpuKindName(GpuKind gpu) {
+    switch (gpu) {
+        case GpuKind::Amd: return L"an AMD GPU";
+        case GpuKind::NvidiaRtx: return L"an NVIDIA RTX GPU";
+        case GpuKind::NvidiaOther: return L"an NVIDIA GPU without DLSS";
+        case GpuKind::IntelArc: return L"an Intel Arc GPU";
+        case GpuKind::IntelOther: return L"an Intel GPU";
+        default: return L"this GPU";
+    }
+}
+
+// native_stereo.txt's text asks for `on` (both eyes rendered each tick): a mode word alone on a
+// line, or `sync on` / `sync=on`; the last mode word wins, '#' starts a comment. The same
+// words as the mod's own reading (game/SyncStereo.h ParseSwitch).
+inline bool NativeStereoOn(const std::string& text) {
+    bool on = false;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        for (char& c : line) {
+            c = c == '=' ? ' ' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        std::istringstream words(line);
+        std::string first, second, extra, fourth;
+        words >> first >> second >> extra >> fourth;
+        // `fallback` or `quit` may follow the mode word (`on fallback`, `sync on fallback`).
+        const auto tail = [](const std::string& w) { return w == "fallback" || w == "quit"; };
+        std::string mode;
+        if (second.empty() || (tail(second) && extra.empty())) mode = first;
+        else if (first == "sync" && (extra.empty() || (tail(extra) && fourth.empty()))) mode = second;
+        if (mode == "on") on = true;
+        else if (mode == "off" || mode == "probe") on = false;
+    }
+    return on;
+}
+
+// vr_aa.txt's word: auto (or no file), smaa, fsr, dlss, dlaa, xess. Keep stands for auto.
+inline VrAa ParseVrAa(const std::string& text) {
+    std::istringstream in(text);
+    std::string word;
+    in >> word;
+    for (char& c : word) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (word == "smaa") return VrAa::Smaa;
+    if (word == "fsr") return VrAa::Fsr;
+    if (word == "dlss") return VrAa::Dlss;
+    if (word == "dlaa") return VrAa::Dlaa;
+    if (word == "xess") return VrAa::Xess;
+    return VrAa::Keep;
+}
+
+struct VrAaPick {
+    VrAa aa = VrAa::Keep;
+    bool forced = false;  // vr_aa.txt chose it
+};
+
+// The choice. `native`: native_stereo.txt `on`; `pairs`: stereo_on.txt; `high`: the game
+// already draws many pixels (resolution.txt `eye`, or a 4K profile), where DLSS's own
+// resolution is enough and DLAA is the better use of the card.
+// Each eye with its own temporal history under native stereo, for every upscaler: not yet (see
+// above). FSR alone can have it: upscale.txt `fsr per_eye` (`perEyeFsr`, UpscalePerEye below)
+// gives the right eye its own FSR context (docs/UPSCALE.md "FSR 4 per eye"); not headset-tested,
+// so it is the player's choice on the Picture page, not the default.
+inline constexpr bool kPerEyeHistory = false;
+
+// upscale.txt asks for FSR per eye (`fsr per_eye ...`; render/Upscale.h Parse).
+inline bool UpscalePerEye(const std::string& text) {
+    const tsv::upscale::Settings s = tsv::upscale::Parse(text);
+    return s.mode == tsv::upscale::Mode::Fsr && s.perEye;
+}
+
+inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa forced = VrAa::Keep,
+                           bool perEyeFsr = false) {
+    if (forced != VrAa::Keep) return {forced, true};
+    // FSR per eye: the game's FSR on any GPU (FSR 4 from the driver on an RX 9000), since only
+    // FSR has a context per eye.
+    if (native && perEyeFsr && !kPerEyeHistory) return {VrAa::Fsr, false};
+    if (native && kPerEyeHistory) {
+        switch (gpu) {
+            case GpuKind::NvidiaRtx: return {high ? VrAa::Dlaa : VrAa::Dlss, false};
+            case GpuKind::IntelArc: return {VrAa::Xess, false};
+            default: return {VrAa::Fsr, false};  // AMD, and any other card: FSR runs anywhere
+        }
+    }
+    return {native || pairs ? VrAa::Smaa : VrAa::Keep, false};
+}
+
+// Whether the game already draws many pixels: resolution.txt `eye`, or a profile of 2160 lines.
+inline bool HighPixels(const std::string& resolutionText, uint32_t height) {
+    return headsetres::Parse(resolutionText).mode == headsetres::Mode::Eye || height >= 2160;
+}
+
+inline const wchar_t* VrAaName(VrAa aa) {
+    switch (aa) {
+        case VrAa::Smaa: return L"SMAA, no upscaler";
+        case VrAa::Fsr: return L"the game's FSR at Quality";
+        case VrAa::Dlss: return L"the game's DLSS at Quality";
+        case VrAa::Dlaa: return L"the game's DLAA";
+        case VrAa::Xess: return L"the game's XeSS at Quality";
+        default: return L"the profile's own";
+    }
+}
+
+// The game's values for a choice, put over `values` (Keep changes nothing). SMAA keeps AA off
+// when it was off.
+inline void ApplyVrAa(VrAa aa, std::vector<std::pair<const wchar_t*, uint32_t>>* values) {
+    if (aa == VrAa::Keep) return;
+    const auto set = [&](const wchar_t* key, uint32_t value, bool keepOff) {
+        for (auto& [name, v] : *values) {
+            if (std::wcscmp(name, key) == 0) {
+                if (!(keepOff && v == 0)) v = value;
+                return;
+            }
+        }
+        values->push_back({key, value});
+    };
+    switch (aa) {
+        case VrAa::Smaa:
+            set(L"UpscaleMethod", 0, false);
+            set(L"AA", 1, true);
+            break;
+        case VrAa::Fsr:
+            set(L"UpscaleMethod", 2, false);
+            set(L"UpscaleQuality", 3, false);
+            set(L"AA", 5, false);
+            break;
+        case VrAa::Dlss:
+            set(L"UpscaleMethod", 1, false);
+            set(L"UpscaleQuality", 3, false);
+            set(L"AA", 4, false);
+            break;
+        case VrAa::Dlaa:
+            set(L"UpscaleMethod", 0, false);
+            set(L"AA", 4, false);
+            break;
+        case VrAa::Xess:
+            set(L"UpscaleMethod", 3, false);
+            set(L"UpscaleQuality", 3, false);
+            set(L"AA", 6, false);
+            break;
+        default:
+            break;
+    }
+}
+
+// The Graphics page's line: what VR uses and why.
+inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuKind gpu,
+                             bool perEyeFsr = false) {
+    std::wstring line = L"VR anti-aliasing: ";
+    line += VrAaName(pick.aa);
+    if (pick.forced) return line + L" (vr_aa.txt, Mod, Picture).";
+    if (native && perEyeFsr && !kPerEyeHistory && pick.aa == VrAa::Fsr) {
+        line += L", because native stereo is on and Sharpness asks for FSR per eye (each eye its own "
+                L"FSR history; testing)";
+        if (gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
+        return line + L".";
+    }
+    if (native && !kPerEyeHistory) {
+        return line + L", because native stereo is on (the game keeps one history for both eyes; a "
+                      L"temporal one would double the picture).";
+    }
+    if (native) {
+        line += L", because native stereo is on (each eye keeps its own history) on ";
+        line += GpuKindName(gpu);
+        if (pick.aa == VrAa::Fsr && gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
+        return line + L".";
+    }
+    if (pairs) return line + L", because the eyes alternate (a temporal one would mix them).";
+    return line + L" (mono).";
+}
+
+// --- The headset's preview (Graphics page; render/HeadsetResolution.h) -----------------------
+
+// The headset list's names: the one found at the last start first (when there is one), then the
+// table. `found`: the launcher read tsushimavr_headset.txt.
+inline std::vector<std::wstring> HeadsetNames(const headsetres::Known& known) {
+    std::vector<std::wstring> names;
+    if (known.Valid()) {
+        std::wstring system(known.system.begin(), known.system.end());
+        wchar_t text[160];
+        std::swprintf(text, 160, L"Found: %ls (%u x %u an eye)", system.empty() ? L"headset" : system.c_str(),
+                      known.eyes[0].width, known.eyes[0].height);
+        names.push_back(text);
+    }
+    for (const headsetres::Headset& h : headsetres::kHeadsets) {
+        names.push_back(std::wstring(h.name, h.name + std::strlen(h.name)));
+    }
+    return names;
+}
+
+// What resolution.txt's text draws at for the picked entry (`pick` in HeadsetNames' order),
+// with the game's own size gameW x gameH, in one or two short lines.
+inline std::wstring HeadsetPreview(const headsetres::Known& known, int pick, const std::string& resolutionText,
+                                   uint32_t gameW, uint32_t gameH) {
+    using namespace headsetres;
+    const bool found = known.Valid();
+    Eye eye;
+    Cover need;
+    std::wstring what;
+    wchar_t text[400];
+    if (found && pick == 0) {
+        eye = known.eyes[0];
+        need = CoverOf(known.eyes[0], known.eyes[1]);
+    } else {
+        const int index = found ? pick - 1 : pick;
+        if (index < 0 || index >= kHeadsetCount) return L"Start once with the headset to see its eye.";
+        const Headset& h = kHeadsets[index];
+        eye = TableEye(h);
+        std::swprintf(text, 400, L"Panel %u x %u an eye; its runtime asks about %u x %u. ", h.panelW, h.panelH,
+                      eye.width, eye.height);
+        what = text;
+    }
+    const headsetres::Settings s = headsetres::Parse(resolutionText);
+    const Coverage now = CoverageOf(gameW, gameH, eye, need);
+    if (now.x > 0.0f) {
+        std::swprintf(text, 400, L"%u x %u fills %.0f%% x %.0f%% of each eye's pixels. ", gameW, gameH,
+                      now.x * 100.0f, now.y * 100.0f);
+        what += text;
+    }
+    const Target t = TargetSize(s.mode == Mode::Off ? headsetres::Parse("match") : s, eye, need, gameW, gameH);
+    if (!t.size.Valid()) return what;
+    const Coverage then = CoverageOf(t.size.width, t.size.height, eye, need);
+    const wchar_t* label = s.mode == Mode::Off ? L"Headset's shape (Picture tab) would draw" : L"Picture tab: draws";
+    if (then.x > 0.0f) {
+        std::swprintf(text, 400, L"%ls %u x %u: %.0f%% x %.0f%%.", label, t.size.width, t.size.height,
+                      then.x * 100.0f, then.y * 100.0f);
+    } else {
+        std::swprintf(text, 400, L"%ls about %u x %u.", label, t.size.width, t.size.height);
+    }
+    return what + text;
 }
 
 // Every value that a profile can write, so that the player's own can be kept first.
@@ -1002,7 +1514,7 @@ using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 // headset, and the other makes frames that the mod cannot pair. On an NVIDIA card, VR also
 // turns Reflex off: it is NVIDIA Streamline's, which wraps the game's swapchain and queues
 // that the mod hooks, and the mod had never been run with it.
-inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false) {
+inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrAa vrAa = VrAa::Keep) {
     Values v;
     switch (p.display) {
         case Display::Borderless:
@@ -1031,6 +1543,9 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false) {
     }
     if (vr && nvidia) {
         v.push_back({L"ReflexMode", 0});
+    }
+    if (vr) {
+        ApplyVrAa(vrAa, &v);  // the automatic choice (ChooseVrAa)
     }
     if (p.quality != Quality::Keep) {
         // The game's own Very High preset (tools/vr_graphics.ps1).
@@ -1464,6 +1979,7 @@ enum class SkipWhy {
     Shift,         // Shift held while the launcher opened
     NoGame,
     Running,       // the game runs already
+    StereoFailed,  // native stereo failed at the last start (native_stereo_failed.txt, not seen)
     NoGoodStart,   // no start on record yet that reached the headset (or the screen, flat)
     LastFailed,    // the last start failed (the launcher offers safe mode)
     SafeMode,      // the last start was in safe mode: not the player's settings
@@ -1481,6 +1997,7 @@ struct SkipInput {
     int lastStage = 0;           // progress::Stage of that start
     bool lastFailed = false;     // progress::OfferSafeMode for it
     bool lastSafeMode = false;
+    bool stereoFailed = false;   // ShowStereoFailure(native_stereo_failed.txt)
     bool checking = false;       // the game's version or the update check not done yet
     std::wstring offeredTag;     // a release offered (Install / Update), or empty
     std::wstring seenTag;        // the last one the launcher showed (update_seen=)
@@ -1496,6 +2013,7 @@ inline SkipWhy DecideSkip(const SkipInput& in) {
     if (in.shift) return SkipWhy::Shift;
     if (!in.gameFound) return SkipWhy::NoGame;
     if (in.gameRunning) return SkipWhy::Running;
+    if (in.stereoFailed) return SkipWhy::StereoFailed;
     if (in.lastFound && in.lastFailed) return SkipWhy::LastFailed;
     if (in.lastFound && in.lastSafeMode) return SkipWhy::SafeMode;
     // A good start: it reached the headset (VR), or the game ran flat.
@@ -1514,6 +2032,7 @@ inline std::wstring SkipText(SkipWhy why) {
         case SkipWhy::Shift: return L"Not skipped: Shift held";
         case SkipWhy::NoGame: return L"Not skipped: no game";
         case SkipWhy::Running: return L"Not skipped: game running";
+        case SkipWhy::StereoFailed: return L"Not skipped: native stereo failed";
         case SkipWhy::NoGoodStart: return L"Not skipped: no good start yet";
         case SkipWhy::LastFailed: return L"Not skipped: last start failed";
         case SkipWhy::SafeMode: return L"Not skipped: last start safe";
@@ -1608,7 +2127,7 @@ struct ReportInput {
 
 // A plain text for a bug report: what a tester pastes.
 inline std::wstring Report(const ReportInput& in) {
-    std::wstring r = L"TsushimaVR report\r\n";
+    std::wstring r = std::wstring(kProductName) + L" report\r\n";
     r += L"release: " + (in.release.empty() ? std::wstring(L"development build") : in.release) + L"\r\n";
     r += std::wstring(L"mode: ") + (in.flat ? L"flat" : L"VR") + L"\r\n";
     r += L"headset runtime: " + (in.runtime.empty() ? std::wstring(L"Windows' active") : in.runtime) + L"\r\n";

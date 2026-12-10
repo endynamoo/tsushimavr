@@ -12,6 +12,7 @@
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/DirectBlock.h"
 #include "game/CameraProbe.h"
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
@@ -839,6 +840,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.scabbard = hands.scabbard && hands.known;
     in.stored = hands.known && hands.stored;
     in.held = hands.known && hands.held;
+    in.bladeInHand = hands.bladeInHand;
     // The draw-cut's speed: the wrist against his body, not in the world, where his running
     // counted (bout 226: "a draw-cut at 594 cm/s" with the hand still, Jin at 618 cm/s).
     in.handSpeed = hands.known ? hands.bodySpeed : 0.0f;
@@ -912,10 +914,14 @@ void Drive(uintptr_t base, const Hands& hands) {
         // focus the blade's blocks are the mod's own (no LB).
         if (s.strike == StrikeMove::Own) {
             if (const unsigned long long held = input::LeftShoulderHoldLeft(); held > 0) {
+                // The pad's LB, and a guard the mod asked by key (DirectBlock.h): both let go,
+                // so the game sees LB up.
+                const bool asked = directblock::Held().Holding(GetTickCount64());
+                directblock::Held().End();
                 input::ReleaseThenHoldLeftShoulder(40, 0);
-                Log("%s: the mod's LB for the game let go (%llu ms of its hold were left): no "
+                Log("%s: the mod's %s for the game let go (%llu ms of its hold were left): no "
                     "game block (a paired animation) takes Jin's body in the focus",
-                    kName, held);
+                    kName, asked ? "guard asked by key" : "LB", held);
             }
         }
         WindBurst(g_wind.load(std::memory_order_relaxed));  // the effects' start

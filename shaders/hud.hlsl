@@ -19,8 +19,13 @@ cbuffer Hud : register(b0) {
     float4 mask;   // 1 with the copy from before the UI pass (t1), its threshold, 1 to take out a
                    // wash over the image (HudLayout.h FitWash), where it draws: 0 the HUD's
                    // quads, 1 the eyes without the quads' parts, 2 the eyes, all of the image
-                   // (xr/WorldUi.h EyesMode: the game's prompts in the world)
-    float4 extra;  // x: the prompt line's share (xr/WorldUi.h PromptShare; 0 for the eyes)
+                   // (xr/WorldUi.h EyesMode: the game's prompts in the world), 3 the probe:
+                   // the seams' sums (HudLayout.h SeamSums) into a 1 x 1 target for the CPU
+    float4 extra;  // x: the prompt line's share (xr/WorldUi.h PromptShare; 0 for the eyes),
+                   // y: 1 with the banner's quad (HudLayout.h BannerPart), z: 1 with the
+                   // pop-ups' quad (PopupPart); the eyes get them too, to leave them out;
+                   // w: HudLayout.h CrossHold's held bits from the CPU (1 the banner, 2 the
+                   // pop-ups, 4 a card) plus 8 with the card's own quad (CardPart)
     float4 tint;   // the hit tint guard (render/HudTint.h): its colour, and 1 as long as it
                    // holds a tint up (0 for the eyes, and with no_hud_tint_guard.txt)
 };
@@ -88,7 +93,17 @@ struct VSOut {
     nointerpolation float4 a6 : TEXCOORD9;
     nointerpolation float4 a7 : TEXCOORD10;
     nointerpolation float4 a8 : TEXCOORD11;
+    // HudLayout.h Whole(): x the banner, y the pop-ups, z and w the subtitles and the bottom
+    // corners: 1 keeps the region on its quad, 0 leaves it in the eyes this frame.
+    nointerpolation float4 whole : TEXCOORD12;
+    // The seams' sums (x the banner's, y the pop-ups'), for the probe; z: 1 draws the card
+    // (CardPart, CardFoot) for its own quad, or leaves it out of the eyes.
+    nointerpolation float4 seam : TEXCOORD13;
 };
+
+// HudLayout.h Seams(): each edge sampled just inside and just outside (kSeamGap).
+#define GAP 0.004
+
 
 // FitWash's sums: where the probes' lines meet, and each group's cover.
 struct Sums {
@@ -133,6 +148,47 @@ float Strength(float2 at, float3 colour, float threshold, inout float2 error) {
     error += float2(c * max(e.r, max(e.g, e.b)), c);
     return a;
 }
+
+// The UI's own change at a point (HudLayout.h Whole's changed): how much it got brighter than the
+// scene with the wash taken out (the point's own strength along it). Dark UI (letterbox bars,
+// subtitle boxes) only darkens: it never counts.
+float Changed(float2 at, float t, float3 colour, float full) {
+    float3 x = beforeUi.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 y = source.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 to = colour - x;
+    float a = saturate(dot(y - x, to) / max(dot(to, to), 0.0001));
+    float3 up = y - (x + full * a * to);
+    return smoothstep(t, 4.0 * t, max(up.r, max(up.g, up.b)));
+}
+
+// Changed on both sides of an edge, at the same place: something crosses it.
+float Across(float2 inside, float2 outside, float t, float3 colour, float full) {
+    return min(Changed(inside, t, colour, full), Changed(outside, t, colour, full));
+}
+
+// Edge8: 8 samples along an edge e (x: 1 at u = e.y, 0 at v = e.y; z: where it starts along it;
+// w: the step), from sample i; Edge16: 16 of them. Straight code, no loops (render/ShaderSet.h).
+float Edge8(float4 e, float i, float t, float3 colour, float full) {
+    float2 along = lerp(float2(1.0, 0.0), float2(0.0, 1.0), e.x);
+    float2 at = lerp(float2(e.z, e.y), float2(e.y, e.z), e.x);
+    float stride = e.w;
+    float2 off = (1.0 - along) * GAP;
+    float sum = 0.0;
+    sum += Across(at + (0.5 + i) * stride * along - off, at + (0.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (1.5 + i) * stride * along - off, at + (1.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (2.5 + i) * stride * along - off, at + (2.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (3.5 + i) * stride * along - off, at + (3.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (4.5 + i) * stride * along - off, at + (4.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (5.5 + i) * stride * along - off, at + (5.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (6.5 + i) * stride * along - off, at + (6.5 + i) * stride * along + off, t, colour, full);
+    sum += Across(at + (7.5 + i) * stride * along - off, at + (7.5 + i) * stride * along + off, t, colour, full);
+    return sum;
+}
+
+float Edge16(float4 e, float i, float t, float3 colour, float full) {
+    return Edge8(e, i, t, colour, full) + Edge8(e, i + 8.0, t, colour, full);
+}
+
 
 VSOut VSMain(uint id : SV_VertexID) {
     float2 uv = float2((id << 1) & 2, id & 2);
@@ -230,6 +286,41 @@ VSOut VSMain(uint id : SV_VertexID) {
     full = full * saturate(mask.z);
     o.wash = float4(colour, max(full, guard));
     o.keep = 1.0 - full * (1.0 - fit) * (1.0 - guard);  // WashKeep: never empty under the guard
+    // HudLayout.h Whole(): only with the split's pair (mask.x), else every region is whole.
+    float4 seam = float4(0.0, 0.0, 0.0, 0.0);
+    // BANNER_L: 32 samples
+    seam.x += Edge16(float4(1.0, 0.650, 0.360, 0.01125), 0.0, t, colour, full);
+    seam.x += Edge16(float4(1.0, 0.650, 0.360, 0.01125), 16.0, t, colour, full);
+    // POPUP_B: 48 samples
+    seam.y += Edge16(float4(0.0, 0.320, 0.320, 0.00750), 0.0, t, colour, full);
+    seam.y += Edge16(float4(0.0, 0.320, 0.320, 0.00750), 16.0, t, colour, full);
+    seam.y += Edge16(float4(0.0, 0.320, 0.320, 0.00750), 32.0, t, colour, full);
+    // POPUP_L: 16 samples
+    seam.y += Edge16(float4(1.0, 0.320, 0.140, 0.01125), 0.0, t, colour, full);
+    // POPUP_R: 16 samples
+    seam.y += Edge16(float4(1.0, 0.680, 0.140, 0.01125), 0.0, t, colour, full);
+    // HudLayout.h CrossHold from the CPU (extra.w): held for card_hold after it was last seen, so a
+    // card fading in and out does not jump between the eyes and the quads each frame.
+    float bits = extra.w;
+    float cardQuad = step(7.5, bits);
+    bits = bits - 8.0 * cardQuad;
+    float heldCard = step(3.5, bits);
+    bits = bits - 4.0 * heldCard;
+    float heldPopup = step(1.5, bits);
+    bits = bits - 2.0 * heldPopup;
+    float heldBanner = step(0.5, bits);
+    // A card (kCardCrossings of the pop-ups' edges, or both regions crossed) keeps the banner,
+    // the subtitles and the bottom corners in the eyes too.
+    float on = saturate(mask.x);
+    float2 now = step(0.5, seam.xy);
+    float2 crossed = max(now, float2(heldBanner, heldPopup)) * on;
+    float card = max(max(step(8.0, seam.y), now.x * now.y), heldCard) * on;
+    o.whole = float4((1.0 - crossed.x) * (1.0 - card), (1.0 - crossed.y) * (1.0 - card),
+                     1.0 - card, 1.0 - card);
+    // The card's own quad: the quads' image draws it only as long as the CPU holds it (its quad is
+    // there then); the eyes leave it out from the first frame it is seen.
+    float eyes = step(0.5, mask.w);
+    o.seam = float4(seam.x, seam.y, cardQuad * lerp(heldCard * on, card, eyes), 0.0);
     return o;
 }
 
@@ -254,14 +345,22 @@ float4 PSMain(VSOut input) : SV_Target {
     float bandAlpha = 1.0 - smoothstep(band - feather, band, edge);
 
     // HudLayout.h Parts(): bottom left, bottom right, top left, top right, the subtitles; then
-    // PromptPart() by its share.
+    // PromptPart() by its share, BannerPart() and PopupPart() when on.
     float prompt = saturate(extra.x);
-    float parts = PartAlpha(uv, float4(0.00, 0.66, 0.32, 1.00));
-    parts = max(parts, PartAlpha(uv, float4(0.68, 0.66, 1.00, 1.00)));
+    // Each by input.whole (HudLayout.h Whole): a region something crosses stays in the eyes.
+    float4 whole = input.whole;
+    float parts = PartAlpha(uv, float4(0.00, 0.66, 0.32, 1.00)) * whole.z;
+    parts = max(parts, PartAlpha(uv, float4(0.68, 0.72, 1.00, 1.00)) * whole.w);
     parts = max(parts, PartAlpha(uv, float4(0.00, 0.00, 0.32, 0.25)));
     parts = max(parts, PartAlpha(uv, float4(0.68, 0.00, 1.00, 0.25)));
-    parts = max(parts, PartAlpha(uv, float4(0.32, 0.80, 0.68, 1.00)));
-    parts = max(parts, PartAlpha(uv, float4(0.32, 0.55, 0.68, 0.66)) * prompt);
+    parts = max(parts, PartAlpha(uv, float4(0.32, 0.80, 0.68, 1.00)) * whole.z * whole.w);
+    parts = max(parts, PartAlpha(uv, float4(0.35, 0.55, 0.65, 0.66)) * prompt * (1.0 - input.seam.z));
+    parts = max(parts, PartAlpha(uv, float4(0.65, 0.36, 1.00, 0.72)) * saturate(extra.y) * whole.x);
+    parts = max(parts, PartAlpha(uv, float4(0.32, 0.14, 0.68, 0.32)) * saturate(extra.z) * whole.y);
+    // HudLayout.h CardPart and CardFoot: the card on its own quad (input.seam.z).
+    float cardAlpha = max(PartAlpha(uv, float4(0.14, 0.25, 0.86, 0.68)),
+                          PartAlpha(uv, float4(0.32, 0.64, 0.68, 0.97)));
+    parts = max(parts, cardAlpha * input.seam.z);
     float where = lerp(bandAlpha, parts, saturate(info.w));
     // The eyes (xr/WorldUi.h Where): what the quads do not show, or everything without them.
     where = lerp(where, 1.0 - where, saturate(mask.w));
@@ -358,6 +457,19 @@ float4 PSMain(VSOut input) : SV_Target {
     float offShare = length(left) / max(length(moved), 0.001);
     float tinted = (1.0 - smoothstep(0.25, 0.50, offShare)) * smoothstep(0.0, 0.05, towards);
     float tintKeep = 1.0 - tinted * saturate(tint.w);
+    // Red kept off the middle quads (bout 266: "still getting the red flash on the VR HUD, the
+    // one floating in space"): the banner, the pop-ups, the prompt line and the card show the
+    // middle of the image, which only the eyes showed before; the guard above did not hold for
+    // that hit (the log: no tint kept). On the quads (mask.w 0) a change that only went up in
+    // red (the flash, the vignette) is dropped there; white, grey and gold UI goes up in green
+    // too and stays, as does red UI drawn darker over a light card.
+    float3 went3 = post - pre;
+    float upGb = max(went3.g, went3.b);
+    float reddish = smoothstep(0.02, 0.06, went3.r - upGb) * (1.0 - smoothstep(0.02, 0.06, upGb));
+    float middle = max(max(PartAlpha(uv, float4(0.65, 0.36, 1.00, 0.72)),
+                           PartAlpha(uv, float4(0.32, 0.14, 0.68, 0.32))),
+                       max(PartAlpha(uv, float4(0.35, 0.55, 0.65, 0.66)), cardAlpha));
+    tintKeep = tintKeep * (1.0 - reddish * middle * (1.0 - step(0.5, mask.w)));
     maskAlpha = maskAlpha * keepLight * input.keep * tintKeep;
     maskColor = maskColor * keepLight * input.keep * tintKeep;
 
@@ -365,5 +477,7 @@ float4 PSMain(VSOut input) : SV_Target {
     float a = lerp(keyAlpha, maskAlpha, useMask);
     float3 color = lerp(keyColor, maskColor, useMask);
     float keep = where * info.y;
-    return float4(color * keep, a * keep);
+    // The probe (mask.w 3): the seams' sums for HudLayout.h CrossHold, in a float target.
+    float probe = step(2.5, mask.w);
+    return lerp(float4(color * keep, a * keep), float4(input.seam.x, input.seam.y, 0.0, 1.0), probe);
 }

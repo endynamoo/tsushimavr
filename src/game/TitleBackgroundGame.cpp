@@ -1,4 +1,5 @@
 #include "game/TitleBackgroundGame.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -75,7 +76,7 @@ int g_unreadable = 0;  // XR thread: reads that failed, logged once
 }  // namespace
 
 void Start(const std::wstring& dir, bool safeMode) {
-    std::ifstream file(dir + L"title_background.txt");
+    switches::Stream file(dir, L"title_background.txt");
     const bool there = static_cast<bool>(file);
     const std::string text = there ? std::string(std::istreambuf_iterator<char>(file),
                                                  std::istreambuf_iterator<char>())

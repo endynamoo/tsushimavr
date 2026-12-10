@@ -1,4 +1,5 @@
 #include "game/MainMenuGame.h"
+#include "core/SwitchFiles.h"
 #include "game/GameSound.h"
 
 #include <windows.h>
@@ -20,9 +21,12 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/GameMenuGame.h"
 #include "game/MainMenu.h"
+#include "game/ModSaveGame.h"
 #include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
+#include "game/VrMainMenuGame.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::mainmenu {
@@ -266,6 +270,9 @@ struct Plan {
     int skipLines = 0;
 };
 Plan g_plan;
+// The last plan's rows that were written, kept while the title is up: the title's rows laid out
+// again as they were (Back from the game's Options, bout 251) take them at once (RowsTick).
+std::vector<RowPlan> g_lastRows;
 
 // The game's load (auto_continue.txt): found by Install (InstallLoad).
 std::atomic<uintptr_t> g_flow{0};
@@ -992,6 +999,37 @@ void SkipTick(uint64_t now) {
     }
 }
 
+// The title's rows laid out again as the last plan had them (bout 251: Back from the game's
+// Options): the last plan is kept at once, so the game's own places never show for the settle
+// (everything shown for a moment, then collapsed). Only while every row is still where the game
+// or the mod put it (g_mutex held).
+bool KeepLastPlan() {
+    if (g_lastRows.empty()) return false;
+    std::vector<RowKey> plan, seen;
+    for (const RowPlan& r : g_lastRows) plan.push_back(RowKey{r.row, r.tbid, r.blanked});
+    for (const RowSeen& r : g_rowsSeen) seen.push_back(RowKey{r.row, r.tbid, r.blanked});
+    if (!RelaidAsBefore(plan, seen)) return false;
+    std::vector<RowPlan> rows = g_lastRows;
+    for (RowPlan& r : rows) {
+        float x = 0, y = 0;
+        if (!VtableIs(r.row, kRowVtable) || !ReadAt(r.row + kLocalX, &x) || !ReadAt(r.row + kLocalY, &y) ||
+            !((x == r.x0 && y == r.y0) || (x == r.x && y == r.y))) {
+            return false;
+        }
+        for (const RowSeen& s : g_rowsSeen) {
+            if (s.row == r.row) r.box = s.box;
+        }
+        r.rewrites = 0;
+        r.leftAlone = false;
+    }
+    g_plan = Plan{};
+    g_plan.built = true;
+    g_plan.rows = rows;
+    Log("mainmenu: rows: the title's rows laid out again as before (%zu rows): their places kept at once",
+        rows.size());
+    return true;
+}
+
 // Every image (game thread): the rows' places and the cursor while the title is up.
 void RowsTick(uint64_t now, bool title) {
     std::lock_guard lock(g_mutex);
@@ -1000,6 +1038,7 @@ void RowsTick(uint64_t now, bool title) {
             g_rowsSeen.clear();
             g_plan = Plan{};
         }
+        g_lastRows.clear();
         return;
     }
     const bool on = g_on.load(std::memory_order_relaxed);
@@ -1012,10 +1051,18 @@ void RowsTick(uint64_t now, bool title) {
         return;
     }
     if (!g_plan.built) {
-        if (g_rowsSeen.empty() || now - g_lastRowSeen < kRowsSettleMs) return;
-        BuildPlan();
+        if (g_rowsSeen.empty()) return;
+        if (!KeepLastPlan()) {
+            if (now - g_lastRowSeen < kRowsSettleMs) return;
+            BuildPlan();
+        }
     }
     if (g_settings.collapse || g_settings.corner) ApplyPlan(false);
+    if (g_plan.off) {
+        g_lastRows.clear();
+    } else if (g_plan.moved) {
+        g_lastRows = g_plan.rows;
+    }
     SkipTick(now);
 }
 
@@ -1043,18 +1090,14 @@ bool LoadQueued(bool* known) {
     return false;
 }
 
-// The newest save of the one player who has saves: Documents\Ghost of Tsushima DIRECTOR'S
-// CUT\<steam id>\ (auto.sav, manual_NNNN.sav). -1 with `why` when it is not clear. `players`
-// (if given): how many player folders hold saves.
+// The newest save of the one player who has saves: <saves>\<steam id>\ (auto.sav,
+// manual_NNNN.sav), where <saves> is the folder in use this launch: the mod's TsushimaVR Save
+// or Documents\Ghost of Tsushima DIRECTOR'S CUT (save.txt, game/ModSaveGame.h). -1 with `why`
+// when it is not clear. `players` (if given): how many player folders hold saves.
 int NewestSave(std::string* name, std::string* folderText, const char** why, int* players = nullptr) {
-    PWSTR docs = nullptr;
-    std::wstring root;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) {
-        root = std::wstring(docs) + L"\\Ghost of Tsushima DIRECTOR'S CUT\\";
-    }
-    if (docs) CoTaskMemFree(docs);
+    const std::wstring root = modsave::SavesBase();
     if (root.empty()) {
-        *why = "the Documents folder is not known";
+        *why = "the save folder is not known";
         return -1;
     }
     int found = 0, slot = -1;
@@ -2136,7 +2179,7 @@ void Install() {
 }
 
 std::string ReadFile(const std::wstring& path, bool* there) {
-    std::ifstream file(path);
+    switches::Stream file(path);
     *there = static_cast<bool>(file);
     return *there ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>())
                   : std::string();
@@ -2163,6 +2206,7 @@ void NoteImage(bool gameplay, bool menu) {
         AutoTick(now, title);
         SeamlessLoad();
     }
+    vrmainmenu::GameTick();  // the VR main menu's picks, on the game's thread
     if (menu) {
         const uint64_t last = g_lastMenu.exchange(now, std::memory_order_relaxed);
         if (last && now - last >= kMenuGapMs) {
@@ -2175,6 +2219,105 @@ void NoteImage(bool gameplay, bool menu) {
     }
     // boot_menu.txt: the pause menu opened once after auto-continue's load, cut down.
     if (g_ready.load(std::memory_order_relaxed)) BootTick(now, gameplay);
+}
+
+// --- The VR main menu's picks (game/VrMainMenuGame.cpp), on the game's thread ----------------
+
+bool MenuPickReady() {
+    if (g_gameplaySeen.load(std::memory_order_relaxed)) return true;  // a world is up (B held over the load)
+    bool known = false;
+    const bool title = TitleWorld(&known);
+    if (known) return title;
+    const uint64_t last = g_lastMenu.load(std::memory_order_relaxed);
+    return last && GetTickCount64() - last < kMenuGapMs;  // the title's menu camera
+}
+
+bool MenuQueueLoad(int slot, std::string* how, bool* lasting) {
+    *lasting = false;
+    bool known = false;
+    const bool queued = LoadQueued(&known);
+    std::lock_guard lock(g_mutex);
+    if (!g_queueLoad) {
+        *how = "the game's load: its checks failed at the start";
+        *lasting = true;
+        return false;
+    }
+    if (!known) {
+        *how = "the game's queue cannot be read";
+        *lasting = true;
+        return false;
+    }
+    if (queued) {
+        *how = "a load is queued already: try again in a moment";
+        return false;
+    }
+    g_nativeTried = true;  // no auto-continue after this
+    bool after = false;
+    if (CallQueueLoad(slot) && LoadQueued(&after)) {
+        g_autoLoadTaken.store(true, std::memory_order_relaxed);
+        *how = "the game's own load of slot " + std::to_string(slot) + " (" + SaveNameOfSlot(slot) + ".sav)";
+        return true;
+    }
+    *how = "the game's load did not show in its queue";
+    return false;
+}
+
+// NewGame's path [static, docs/MAIN-MENU.md]: the native +0xD09060 -> +0x9933C0 ("lea rcx, [the
+// flow]; jmp +0x525C40", which queues a request of kind 2, slot -1). The thunk is checked here
+// (its lea names the flow the load uses, its jmp +0x525C40) and called with the flow it loads.
+constexpr uintptr_t kNewGameQueue = 0x525C40;
+
+bool CallNewGame() {
+    using NewGameFn = void(__fastcall*)(void*, void*);
+    g_ourLoad.store(true, std::memory_order_relaxed);
+    bool ok = true;
+    __try {
+        reinterpret_cast<NewGameFn>(Base() + kNewGameThunk)(nullptr, nullptr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
+    g_ourLoad.store(false, std::memory_order_relaxed);
+    return ok;
+}
+
+bool MenuQueueNewGame(std::string* how, bool* lasting) {
+    *lasting = false;
+    bool known = false;
+    const bool queued = LoadQueued(&known);
+    uint8_t thunk[12] = {};
+    uintptr_t flow = 0, target = 0;
+    const bool thunkOk = Copy(Base() + kNewGameThunk, thunk, sizeof(thunk)) && thunk[0] == 0x48 &&
+                         thunk[1] == 0x8D && thunk[2] == 0x0D && thunk[7] == 0xE9 &&
+                         Rel32Target(kNewGameThunk, 3, 7, &flow) && Rel32Target(kNewGameThunk, 8, 12, &target) &&
+                         target == kNewGameQueue;
+    std::lock_guard lock(g_mutex);
+    const uintptr_t flowAt = g_flow.load(std::memory_order_relaxed);
+    if (!g_queueLoad || !flowAt || !thunkOk || Base() + flow != flowAt) {
+        *how = thunkOk ? "the game's load: its checks failed at the start"
+                       : "NewGame's thunk +0x9933C0 is not as expected";
+        *lasting = true;
+        return false;
+    }
+    if (!known) {
+        *how = "the game's queue cannot be read";
+        *lasting = true;
+        return false;
+    }
+    if (queued) {
+        *how = "a load is queued already: try again in a moment";
+        return false;
+    }
+    g_nativeTried = true;
+    const bool called = CallNewGame();
+    bool after = false;
+    if (called && LoadQueued(&after)) {
+        g_autoLoadTaken.store(true, std::memory_order_relaxed);
+        *how = "the game's own NewGame (+0x9933C0 -> +0x525C40, a request of kind 2)";
+        return true;
+    }
+    *how = called ? "NewGame's request did not show in the game's queue" : "NewGame's call faulted";
+    *lasting = !called;
+    return false;
 }
 
 void ReadSwitch(const std::wstring& dir) {
@@ -2256,6 +2399,15 @@ void ReadSwitch(const std::wstring& dir) {
                                                         : "ON but NOT available: nothing is pressed")
                                                  : "off");
     }
+}
+
+bool GameMenuUp(int* count, int* screen) {
+    const int n = OptionsPauses();
+    if (count) *count = n;
+    int up = 0, first = -1;
+    const bool read = gamemenu::MenuScreens(&up, &first);
+    if (screen) *screen = read ? first : -1;
+    return gamemenu::GameMenuDecision(read, up, n);
 }
 
 }  // namespace tsv::mainmenu

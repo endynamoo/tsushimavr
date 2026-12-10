@@ -30,9 +30,44 @@ bool PairsPerTick();
 // stereo_on.txt does, so the headset keeps its depth.
 bool FallbackPairs();
 
+// For the debug panel (xr/DebugPanelLayer.cpp), any thread: the mode, whether the second render
+// runs, and why not when it stopped (broken: off for the run) or paused (and for how long).
+struct Status {
+    Mode mode = Mode::Off;
+    bool eyes = false;      // eyes=1: each tick a whole pair
+    bool planOk = false;    // every call of the second render was found
+    bool broken = false;
+    bool paused = false;
+    uint32_t pauseLeftS = 0;
+    char why[160] = "";
+    uint64_t secondRenders = 0;  // run since start (a pair each with eyes=1)
+};
+Status CurrentStatus();
+
 // True while the second render's calls run (game thread). The camera hook leaves the main
 // view's pose as the first render had it then, and counts the call (NoteSecondRenderPose).
+// The game's anti-aliasing at start (render/UpscaleGame.cpp, once): `temporal` when it or the
+// upscaler keeps a history (SMAA T2x, TAA, DLAA, FSR, XeAA, an upscaler). The game has one
+// history for both eyes, so eye_history=1 is not used then, and ticks without a pair are warned
+// about every 10 s (the eyes then go through that history one after the other).
+void SetGameAa(bool temporal, const char* name);
+
 bool InSecondRender();
 void NoteSecondRenderPose();
+
+// FSR per eye (upscale.txt `fsr per_eye`, render/UpscaleGame.cpp, docs/UPSCALE.md). `on` while
+// the right eye's own FSR context (the twin) exists: each eye's previous camera is then banked
+// (as eye_history=1) even with the game's temporal AA, since each eye's FSR history is that
+// eye's own last image and its motion vectors must point there.
+void SetPerEyeUpscale(bool on);
+
+// For the per-eye routing (upscale::EyeRouter), any thread: the right-eye second renders
+// started so far (counted just before each starts), and whether each eye's last temporal update
+// had its own previous camera (its bank).
+struct UpscaleMarks {
+    uint64_t rightRenders = 0;
+    bool ownPrev[2] = {false, false};
+};
+UpscaleMarks Marks();
 
 }  // namespace tsv::syncstereo

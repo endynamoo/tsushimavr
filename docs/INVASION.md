@@ -88,18 +88,25 @@ After the numbers, words (any order, each optional; built 2026-12-08, not tested
 
 | Word | What it does |
 |---|---|
-| `size <x>` | Multiplies the members of each wandering group and ambush (1 to 4; 1, the default, is the game's own) |
-| `garrison <x>` | The same for camps, occupied places, roadblocks and story fights (1 to 4) |
-| `cap <n>` | The most added members alive at once (1 to 120, default 48) |
-| `fps <n>` | No new members while the game makes fewer frames a second (0 to 144, default 60; 0 is no guard) |
+| `size <x>` | Multiplies the members of each wandering group and ambush (1 to 12; 1 is the game's own) |
+| `garrison <x>` | The same for camps, occupied places, roadblocks and story fights (1 to 12) |
+| `animals <x>` | The same for groups of hostile animals only: bears, wolves, boars, Oni dogs (1 to 12; 2026-12-09) |
+| `cap <n>` | The most added members alive at once (default 150, at most 300) |
+| `fps <n>` | No new members while the game makes fewer frames a second (0 to 144, default 50; 0 is no guard) |
 
 The added members are copies of the group's own, made the way the game makes them, two at a
-time where the player is not looking where possible. "Triple everything" is
-**`48 24 12 size 3 garrison 3`** (the numbers go up to 50, 30 and 12).
+time where the player is not looking where possible. "Triple everything" (2026-12-08) was
+**`48 24 12 size 3 garrison 3`**. The numbers go up to 100, 50 and 24.
 
-The release default is **`16 8 4`**.
+The default since 0.2 (the war scale, 2026-12-09; the same with an empty file) is
+**`96 48 24 size 9 garrison 9 animals 3`**. A folder still holding the 2026-12-08 text gets the
+war scale too. Not tested in the headset yet.
 
-Both files are switched on by the launcher's Combat tab. Delete a file to get the game's
+Beside them, `oni.txt` starts the mod's own Oni groups: 4 groups of 6 since 0.2 (`groups 4`,
+`size 6`; it was 2 of 3).
+
+The mod writes both files with its own defaults the first time it meets the game folder; the
+launcher's Combat tab turns them on and off. Delete a file to get the game's
 own behaviour back.
 
 **Still in progress for the alpha:** enemies guarding against VR swings, the VR bow, and

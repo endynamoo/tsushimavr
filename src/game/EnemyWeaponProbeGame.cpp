@@ -113,6 +113,8 @@ bool g_wasOn = false;
 std::mutex g_looseLock;
 Loose g_loose[kMostFollowed];  // g_looseLock
 int g_looseCount = 0;
+enemyweapons::FollowedBlade g_seen[kMostFollowed];  // g_looseLock: every followed one (AllFollowed)
+int g_seenCount = 0;
 
 bool ReadLook(uintptr_t w, Look* l) {
     *l = Look{};
@@ -286,6 +288,19 @@ void Snapshot(uintptr_t person, int32_t archetype, const Switch& sw, double now)
 void Publish(const Switch& sw) {
     Loose list[kMostFollowed];
     int n = 0;
+    enemyweapons::FollowedBlade seen[kMostFollowed];
+    int seenCount = 0;
+    for (const Followed& f : g_followed) {
+        if (!f.on || f.life.Gone() || !std::isfinite(f.place[0] + f.place[1] + f.place[2])) continue;
+        enemyweapons::FollowedBlade& s = seen[seenCount++];
+        s.weapon = f.weapon;
+        s.owner = f.owner;
+        s.type = f.type;
+        s.cls = f.cls;
+        s.loose = f.life.Loose();
+        s.taken = IsTaken(f.weapon);
+        std::memcpy(s.place, f.place, sizeof(s.place));
+    }
     for (const Followed& f : g_followed) {
         if (!sw.pull || !f.on || !f.life.Loose() || !Pullable(f.cls) || !std::isfinite(f.place[0]) ||
             IsTaken(f.weapon)) {
@@ -309,6 +324,8 @@ void Publish(const Switch& sw) {
     std::lock_guard guard(g_looseLock);
     std::memcpy(g_loose, list, sizeof(Loose) * static_cast<size_t>(n));
     g_looseCount = n;
+    std::memcpy(g_seen, seen, sizeof(seen[0]) * static_cast<size_t>(seenCount));
+    g_seenCount = seenCount;
 }
 
 }  // namespace
@@ -322,6 +339,7 @@ void Remove() {
     g_installed.store(false, std::memory_order_release);
     std::lock_guard guard(g_looseLock);
     g_looseCount = 0;
+    g_seenCount = 0;
 }
 
 void SetFile(bool exists, const std::string& text) {
@@ -490,6 +508,13 @@ void SetTaken(uintptr_t weapon, bool taken) {
             }
         }
     }
+}
+
+int AllFollowed(FollowedBlade* out, int most) {
+    std::lock_guard guard(g_looseLock);
+    const int n = g_seenCount < most ? g_seenCount : most;
+    for (int i = 0; i < n; ++i) out[i] = g_seen[i];
+    return n < 0 ? 0 : n;
 }
 
 bool NearestLoose(const float wrist[3], Loose* out) {

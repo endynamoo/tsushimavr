@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 #include "game/GhostHost.h"
@@ -35,6 +36,12 @@ int Swing(const ghosthost::Config& c, uint32_t number);
 uintptr_t CloneFor(uintptr_t foe);
 // The spell ends: every clone is taken out of its roster again.
 void End(const char* why);
+
+// The game's thread: `person` (one of the mod's, made in a hostile roster) turned to Jin's side
+// as a clone is (faction Japanese unless its roster overrides it, hero relationship Buddy by the
+// game's setter): the Spirit Dog (SpiritDog.h). False if the code is not as expected or both
+// failed; `said` says what was done, for the log.
+bool TurnToJin(uintptr_t person, char* said, size_t size);
 
 // Any thread (BlockHit's hit request): `attacker` swung `weapon` at Jin. Its current ability's
 // key is learned for his archetype (GhostHost.h AttackKeys).

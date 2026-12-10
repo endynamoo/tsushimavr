@@ -1,4 +1,5 @@
 #include "game/GameSound.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -766,8 +767,8 @@ bool HookAt(SafetyHookMid* hook, const Code& code, Fn fn) {
 void StartHooks() {
     const std::wstring probePath = g_dir + L"sound_probe.txt";
     const std::wstring blockPath = g_dir + L"sound_block.txt";
-    bool probe = GetFileAttributesW(probePath.c_str()) != INVALID_FILE_ATTRIBUTES;
-    const bool blockFile = GetFileAttributesW(blockPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+    bool probe = switches::SwitchOnAt(probePath);
+    const bool blockFile = switches::SwitchOnAt(blockPath);
     bool block = BlockHooksWanted(blockFile);
     if (!block) {
         Log("soundblock: off (no sound_block.txt, and the mod mutes nothing by default)");
@@ -790,7 +791,7 @@ void StartHooks() {
         g_blockHooks = true;
     }
     if (probe) {
-        g_probeAll = ReadFileText(probePath).find("all") != std::string::npos;
+        g_probeAll = switches::SwitchTextAt(probePath).find("all") != std::string::npos;
         g_probeOn.store(true, std::memory_order_relaxed);
     }
     int events = 0;

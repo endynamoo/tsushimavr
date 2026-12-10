@@ -1,0 +1,119 @@
+#pragma once
+
+// The in-game VR menu's picture (InGameMenu.h): drawn on the CPU with the debug panel's canvas
+// and font, in the VR main menu's colours (VrMainMenuPanel.h), into the same panel swapchain
+// (xr/MenuPanelLayer.cpp). Its place, the lasers' hits and the quads are the main menu's.
+//
+// No Windows, D3D or OpenXR code: tested by in_game_menu_selftest.
+
+#include <string>
+#include <vector>
+
+#include "game/InGameMenu.h"
+#include "game/VrMainMenuPanel.h"
+
+namespace tsv::ingamemenu {
+
+namespace dp = tsv::debugpanel;
+namespace vm = tsv::vrmainmenu;
+
+inline std::string Label(const Button& b, const Machine& m) {
+    switch (b.item) {
+        case Item::Resume: return "Resume";
+        case Item::GameMenu: return "Game menu";
+        case Item::Map: return "Map";
+        case Item::Quit: return "Quit game";
+        case Item::Back: return "Back";
+        case Item::Yes: return "Yes, quit";
+        case Item::No: return "No";
+        case Item::OpenPage:
+            return b.index >= 0 && b.index < static_cast<int>(m.pages().size()) ? m.pages()[static_cast<size_t>(b.index)]
+                                                                                : "?";
+        case Item::Row: {
+            const auto& rows = m.content().rows;
+            return b.index >= 0 && b.index < static_cast<int>(rows.size()) ? rows[static_cast<size_t>(b.index)].label
+                                                                            : "?";
+        }
+        default: return "";
+    }
+}
+
+inline std::string Title(const Machine& m) {
+    switch (m.page()) {
+        case Page::Main: return "Paused";
+        case Page::ConfirmQuit: return "Quit game";
+        case Page::Added:
+            if (!m.content().title.empty()) return m.content().title;
+            return m.added() >= 0 && m.added() < static_cast<int>(m.pages().size())
+                       ? m.pages()[static_cast<size_t>(m.added())]
+                       : "?";
+    }
+    return "";
+}
+
+// The whole panel. `paused`: the game's time is stopped (the first page says so).
+inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paused) {
+    c->Fill(0, 0, c->width, c->height, c->Pack(vm::kBack));
+    vm::Frame(c, 0, 0, c->width, c->height, c->Pack(vm::kEdge), 3);
+    const Page page = m.page();
+    c->Text(40, 28, Title(m), c->Pack(vm::kPaper), 5, c->width - 40);
+    const std::vector<Button> buttons = m.Buttons();
+    for (size_t i = 0; i < buttons.size(); ++i) {
+        const Button& b = buttons[i];
+        const bool lit = b.enabled && (static_cast<int>(i) == m.focus() || static_cast<int>(i) == m.hover(0) ||
+                                       static_cast<int>(i) == m.hover(1));
+        const uint32_t text = c->Pack(b.enabled ? vm::kPaper : vm::kDim);
+        c->Fill(b.x0, b.y0, b.x1, b.y1, c->Pack(!b.enabled ? vm::kRowGrey : lit ? vm::kRowLit : vm::kRow));
+        if (lit) vm::Frame(c, b.x0, b.y0, b.x1, b.y1, c->Pack(vm::kPaper), 3);
+        int x = b.x0 + 20;
+        if (b.item == Item::Row && b.index >= 0 && b.index < static_cast<int>(m.content().rows.size())) {
+            const PageRow& row = m.content().rows[static_cast<size_t>(b.index)];
+            if (row.toggle) {
+                const int box = 36, bx = b.x0 + 12, by = b.y0 + (b.y1 - b.y0 - box) / 2;
+                vm::Frame(c, bx, by, bx + box, by + box, c->Pack(lit ? vm::kPaper : vm::kEdge), 4);
+                if (row.ticked) c->Fill(bx + 9, by + 9, bx + box - 9, by + box - 9, c->Pack(vm::kNote));
+                x = bx + box + 16;
+            }
+        }
+        const std::string label = Label(b, m);
+        if (b.item == Item::Resume) {
+            c->Text(x, b.y0 + 14, label, text, 4, b.x1 - 10);
+            c->Text(x, b.y0 + 62, paused ? "The game is paused." : "The game's controls are held.",
+                    c->Pack(vm::kNote), 2, b.x1 - 10);
+            continue;
+        }
+        const int scale = b.item == Item::Row ? 3 : 4;
+        const int h = dp::kGlyphH * scale;
+        c->Text(x, b.y0 + (b.y1 - b.y0 - h) / 2, label, text, scale, b.x1 - 10);
+    }
+    if (page == Page::Main) {
+        c->Text(40, 372, "Game menu: the game's own pause menu (skills, map,", c->Pack(vm::kDim), 2, 600);
+        c->Text(40, 398, "options); the menu button closes it again.", c->Pack(vm::kDim), 2, 600);
+        c->Text(40, 572, "Menu button or B: back to the game", c->Pack(vm::kDim), 2, 600);
+    }
+    if (page == Page::Added) {
+        const auto& lines = m.content().lines;
+        const size_t shown = lines.size() < static_cast<size_t>(kMaxLines) ? lines.size() : kMaxLines;
+        for (size_t i = 0; i < shown; ++i) {
+            c->Text(40, 96 + static_cast<int>(i) * kLineH, lines[i], c->Pack(vm::kPaper), 2, c->width - 40);
+        }
+    }
+    if (page == Page::ConfirmQuit) {
+        c->Text(40, 120, "Close the game?", c->Pack(vm::kPaper), 3, c->width - 40);
+        c->Text(40, 180, "Anything since the game's last save is lost.", c->Pack(vm::kDim), 2, c->width - 40);
+        c->Text(40, 206, "B goes back.", c->Pack(vm::kDim), 2, c->width - 40);
+    }
+    if (!m.status().empty()) {
+        const int y = page == Page::Main ? 440 : 506;
+        c->Text(40, y, m.status(), c->Pack(vm::kNote), 2, page == Page::Main ? 600 : c->width - 40);
+    }
+    for (int h = 0; h < 2; ++h) {
+        if (!hands[h].onPanel) continue;
+        const int px = static_cast<int>(hands[h].u * static_cast<float>(c->width));
+        const int py = static_cast<int>(hands[h].v * static_cast<float>(c->height));
+        vm::Dot(c, px, py, 9, c->Pack(vm::kEdge));
+        vm::Dot(c, px, py, 6, c->Pack(vm::kDot));
+    }
+}
+
+}  // namespace tsv::ingamemenu

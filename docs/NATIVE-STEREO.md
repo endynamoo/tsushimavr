@@ -1,11 +1,21 @@
 # Native (synchronous) stereo: research, the chosen path, and the first step
 
+> **Status for 0.2, the Samurai update (2026-12-09):** 0.2 renders with **alternate eye
+> rendering (AER)**, one eye per game frame (`stereo_on.txt`). Part B's `on` mode (SyncStereo,
+> the tick's render half run twice) is an **early same-frame test, not true native stereo**: its
+> second render re-fits the sun's shadow cascades from the right eye's own camera, so leaf and
+> soft shadows flicker (B9's `shadow_frame=left` did not end it). It stays **off by default** (no `native_stereo.txt`; not in the shipped defaults,
+> `src/core/ShippedDefaults.h`), and the launcher's Picture page names it "Both eyes in each
+> frame (early test, not true native stereo yet)". True native stereo (both eyes from one
+> moment, each with its own shadow and history state) is planned for the next update. What
+> depends on it today (FSR per eye, docs/UPSCALE.md) is a test with it, not a 0.2 feature.
+
 Two ways, one switch file: **part A** (sections 1-7) makes both eyes from one rendered view and
 its depth; **part B** (2026-12-06, after section 7) renders both eyes in one game tick, the
 engine running its render half twice. Part B's places are all checked in our exe.
 
 Written 2026-12-03; brought onto main 2026-12-05 (branch `feat/depth-stereo`, section 4b).
-Nothing here has been run in the game or the headset yet. Tags as in
+Part B's `on` has since run in the headset (B7 to B9). Tags as in
 RE-NOTES: **[static]** read in code or the exe, **[live]/[screen]** measured before (cited),
 **[trace]** read from `draw_trace_1.log` (2026-12-03 19:48, 4 frames), **[offline]** checked by
 a self-test on the software device, **[web]** a public source (listed at the end; treated as
@@ -486,9 +496,17 @@ by its name).
 What runs, after the tick's frame end returns (`+0x4C5081`), on the game's thread, only in a 3D
 world, with the main camera found:
 
-1. **Not now**: if the job scheduler (`+0x1A1F850`) has made more jobs (`+0x2B5C60`) than it
-   finished (`+0x2B5C64`) [static: step 46 `+0x4DBAA0` waits on exactly these], the second
-   render is skipped this tick (counted as `skipped ... (jobs still running)`).
+1. **Not now**: the first render's command contexts are not all closed yet. The job scheduler
+   (`+0x1A1F850`) counts jobs made (`+0x2B5C60`) and jobs done (`+0x2B5C64`); step 46
+   `+0x4DBAA0` waits inside the tick until they are equal. But frame end's scheduler flip
+   (`+0x5779E8` calls `+0x4D8850`) reads jobs made (`+0x4D89E2`), submits that many and sets jobs
+   made to 0 (`+0x4D9AA3`), while jobs done is set to 0 only by frame begin (`+0x4D7EB0`, at
+   `+0x4D832A`) [static]. So after frame end `made == done` is never true (made 0, done the
+   frame's count): until 2026-12-09 that test skipped every tick (`ran 0`) and the health check
+   fell back after ~10 s, in every run. Now a hook at `+0x4D89E2` keeps what the flip read, and
+   the second render starts when jobs done has reached it and jobs made is still 0
+   (`JobsAfterFlip`, tested); its own frame begin starts a fresh count. Skips are counted by
+   reason: jobs still running after `wait_ms`, a job opened after frame end, no flip seen.
 2. **The clock frozen** (`+0x149EDF0`, read in Clock_Update `+0x56EE80` [static]): real dt
    [0] = 1e-4, game dts [2] [6] [14] = 0, [10] = [12] x 1e-4 (not 0: the tick's "time moves"
    test, `ucomiss [+0x149EE18], 0`, gates store previous and four `+0x59E160` calls), the
@@ -568,32 +586,61 @@ the function's first bytes. What changed:
   previous leaves (as with alternating eyes). Banked cameras with a shared texture reproject the
   other eye's image as if it were this eye's last one: 6 cm of doubling.
 - **The jobs are waited for** (`wait_ms=3`, 0-8): the second render starts when the job scheduler
-  has finished what it made, as step 46 waits for; after `wait_ms` the tick is skipped.
+  has closed every context frame end's flip submitted; after `wait_ms` the tick is skipped. The
+  10 s summary says how many ticks waited and how long (avg, worst).
 - **The camera hook leaves the main view alone during the second render** (a SetPose there keeps
   the first render's pose and runs none of the hook's once-a-tick work); counted in the summary.
-- **The fail-safe, back to alternating eyes (AER)** for the rest of the run, logged `FALLING BACK
-  to alternating eyes (AER) for this run: <why>`. Once the second render is off for the run (or
-  cannot run at all), the camera alternates eyes with `on` as `stereo_on.txt` does, so the
-  headset keeps its depth. A single skipped tick only repeats the last pair. It falls back on:
+- **The fail-safe, back to alternating eyes (AER)**, logged `PAUSED for N s (pause K): <why>`
+  or, for the rest of the run, `FALLING BACK to alternating eyes (AER) for this run: <why>`.
+  While paused or off (or when it cannot run at all), the camera alternates eyes with `on` as
+  `stereo_on.txt` does, so the headset keeps its depth. A single skipped tick only repeats the
+  last pair. A pause ends with `the pause is over: the second render tries again`; each pause is
+  twice the last (10, 20, 40, 80, then 160 s; a good health window starts over at 10 s)
+  (`Backoff`, tested). Skipped ticks retry for the whole run; the other health verdicts give up
+  after 3 pauses. It stops for the run on the failures below; since 2026-12-09 a failure is
+  never silent (B8): the player is told and the game closes, or with `on fallback` the run goes
+  on in AER with a message in the headset:
   - a fault in any call (as before);
-  - the health check, twice in a row over windows of 300 ticks (`Judge`, tested): under half the
+  - the health check, twice in a row over windows of 300 ticks (`Judge`, tested), pausing first
+    as above: under half the
     ticks had their second render (jobs still running), fewer presents than the ticks plus half
     the second renders (the second render makes no present of its own), more than 1.25 times the
     renders (the eyes cannot be told apart), or under half the headset's frames showed a pair;
     a bad window logs `health: ...` first;
   - **the crash guard**: `native_stereo_try.txt` is written when the second render first runs
-    and removed after a minute (or when it stops on its own, or `on` is turned off). Found at the
-    next start, that start only probes (AER) and removes it; the start after tries `on` again.
-  - the second render's calls not all found (another build): AER.
-- **The frame rate**, every 10 s: `sync stereo: second render 10 s: T ticks/s, R second
-  renders/s = R pairs/s (each eye R fps), P presents/s; ran N (avg X ms, worst Y ms on the game's
-  thread), skipped M (jobs still running after 3 ms), K not a pair's left eye; headset H fps, S%
-  of them pairs; SetPose in the second render Z`. Compare with `xr: loop frame avg` and `game:
-  present fps`.
+    and removed once it has run 1200 times (about 20 s of pairs; or when it stops on its own, or
+    `on` is turned off). Found at the next start, see B8: counted only when it is the last
+    start's and that start did not close normally; one retry, then a failure.
+  - the second render's calls not all found (another build), or its hooks not made;
+  - the pairs stopped: 30 s of 3D ticks in play without a pair (B8).
+- **The frame rate**, every 10 s: `sync stereo: second render 10 s: T 3D ticks/s, R second
+  renders/s = R pairs/s (each eye R fps), P presents/s; of A asked: ran N (avg X ms, worst Y ms
+  on the game's thread), skipped M (a jobs still running after 3 ms, b a job opened after frame
+  end, c no scheduler flip seen), d no clock; jobs waited for in W (avg, worst ms); K not a
+  pair's left eye; headset H fps, S% of them pairs; SetPose in the second render Z[; PAUSED for
+  N s more | ; OFF for this run: why]`. T counts only ticks in a 3D world with the camera found;
+  P counts every present (menus and loading too), so P can be far above T after a load. Compare
+  with `xr: loop frame avg` and `game: present fps`.
+
+**Bout 244 (2026-12-09), the first run with the second render: "a sort of doubling".**
+`native_stereo.txt` had `eye_history 1` and the launcher had written FSR native AA (temporal).
+Banked cameras against the game's one history texture are the 6 cm doubling above, and even
+without them a temporal AA blends each eye with the other's last image. Now: `eye_history=1` is
+not used while the game's AA is temporal (`sync stereo: WARNING: eye_history=1 is NOT used ...`),
+the launcher writes SMAA under native stereo too (docs/UPSCALE.md), and the log warns every 10 s
+while 3D ticks pass without a pair under a temporal AA (`sync stereo: WARNING: N of M 3D ticks in
+the last 10 s had no pair (reasons) ...`). In that run the pairs stopped at 10:18:25.5 because the
+owner pressed START (the pause screen): the camera hook was not called (no `camlock` lines, the
+floating screen on), so those ticks had no left eye to pair; the 10 s summary now says how many of
+its "not a pair's left eye" ticks were the camera not posed. The camera hook's eyes are
+`PairEyes` (SyncStereo.h, tested): with native pairs every pose is a left eye and the next pose
+after a native tick starts a pair even when the eyes go back to alternating (before, a pause
+right after a native tick made its first alternating pose a right eye).
 
 The new keys of `native_stereo.txt` (after the word `on`): `eyes=0` (the first gate),
-`eye_history=1`, `wait_ms=N`, and as before `particles=1`, `probe_frames=`, `probe_every=`.
-Tests: `sync_stereo_selftest` 111 checks (the words and keys, a hooked first instruction refused
+`eye_history=1`, `wait_ms=N`, `shadow_frame=left|each` (B9), and as before `particles=1`,
+`probe_frames=`, `probe_every=`.
+Tests: `sync_stereo_selftest` 149 checks (the eyes and the no-pair warning added) (the jobs after the flip and the backoff added) (the words and keys, a hooked first instruction refused
 in memory, `TextOfFile` on a made PE and on the exe, the health verdicts and the twice-in-a-row
 rule, the plan's 67 steps in the exe).
 
@@ -612,18 +659,107 @@ rule, the plan's 67 steps in the exe).
      eyes in this tick)`
    - `xr: showing matched stereo pairs`
    - every 10 s `sync stereo: second render 10 s: ...` (the frame rate), and after a minute
-     `the crash guard (native_stereo_try.txt) removed: the second render held for a minute`.
-   - Bad: `FAULTED`, `health: ...`, `FALLING BACK ...` (the game goes on in AER; send the log).
+     `the crash guard (native_stereo_try.txt) removed: the second render held ...`.
+   - Bad: `FAULTED`, `health: ...`, `NATIVE STEREO FAILED: <why>` (the headset says why and the
+     game closes, B8; send the log).
 4. If the eyes look swapped or doubled (each eye alone looks right, together wrong):
    `pose_latency.txt` with `1` (live) shifts which present each pose belongs to.
-5. If it hangs or crashes: start again (that start is AER by the crash guard), send the log and
+5. If it hangs or crashes: start again (that start tries once more, with a message; a second
+   stop in a row is a failure, B8), send the log and
    `dred.txt`; `native_stereo.txt` with `on` and `eyes=0` is the first gate, `wait_ms=8` waits
    longer for the jobs.
 
+## B8. No silent fall-back (2026-12-09)
+
+The owner: "Native stereo is falling back to AER. When native stereo is on and it doesn't work,
+we should kick out - quit the game and show an error message - because people would think they
+have it on and they don't."
+
+**What happened (bout 249, 14:31:35).** The start found `native_stereo_try.txt` and ran the whole
+session in AER, with only a warning in the log every 10 s. The guard was left by the start of
+11:08:13: its second render ran once, then only menus and cutscenes followed (no pair at all for
+the rest of that run), so the old rule (removed a minute after it was written, at a second render)
+never removed it. Two starts came between (one of them flat, where native stereo is not
+installed), and the start before 14:31 was force-closed while switching from flat mode. The
+guard was then taken for a crash of the second render.
+
+**Now** (`SyncStereo.h`, tested in `sync_stereo_selftest`; `SyncStereoGame.cpp`):
+- **A failure is told.** With `on`: the second render stops for the run (the eyes alternate
+  while the message is up), the reason goes to `native_stereo_failed.txt`, the headset shows
+  `NATIVE STEREO FAILED` and "Native stereo failed: <reason>. The game will close. Start again to
+  retry, or set Native stereo off in the launcher." straight ahead (the debug panel's layer,
+  larger, whether `debug_panel.txt` is on or not: `debugpanellayer::ShowAlert`), a Windows
+  message box says the same, and after it was in the headset 8 s (or 20 s when the headset never
+  showed it) the game gets WM_CLOSE (its own close: saves, `ExitGuard`); 20 s later the process
+  ends anyway (`QuitDue`, `kCloseWaitMs`). Log: `sync stereo: NATIVE STEREO FAILED: <why>; ...`,
+  then `sync stereo: closing the game (native stereo failed): WM_CLOSE sent ...`.
+- **`on fallback`** (or `fallback` on a line of its own; `quit` turns it off again): the old way,
+  the eyes alternate (AER) for the rest of the run, with the headset's message for 8 s and the
+  launcher's note; no message box, no close.
+- **The failures**: the places or calls not found (another build) or a hook not made, at start or
+  when `on` comes in the run; a fault in the second render; the health after its 3 pauses; the
+  crash guard twice in a row; the pairs stopped (`PairStall`: 30 s of 3D ticks in play that
+  should have had a pair and had none, skipped or off; ticks the camera hook did not pose
+  (menus, the pause screen, cutscenes, loading) and the health's own pauses neither count nor
+  start it over; one tick adds at most 250 ms; a pair starts it over).
+- **The crash guard** now names its start (`started=`, as `tsushimavr_progress.txt`) and how many
+  starts in a row it stopped (`tries=`). At the next start (`DecideGuard`): no guard, or one not
+  from the last start (an older start's, an old build's without `started=`: flat starts came
+  between), or the last start closed normally (`exited=1` without a crash: the player, the
+  launcher, a plain `taskkill`): `on` as asked. Else (a crash, a hang, a forced close): one more
+  try, with `NATIVE STEREO: TRYING AGAIN` in the headset for 8 s; the start after that one stops
+  too: a failure. It is removed once the second render ran 1200 times since it was written
+  (about 20 s of pairs), and then `native_stereo_failed.txt` goes too (`on` held).
+- **The launcher** shows `native_stereo_failed.txt` once when it next opens ("Native stereo failed
+  at the last start (time): reason ... Turn Native stereo off now?"; Yes sets `native_stereo.txt`
+  aside as `native_stereo.txt.off`), marks it `seen=1`, and keeps it on the System page (Native
+  stereo). Skip launcher does not count down while it is unseen. Mod settings, Picture: **Native
+  stereo** is a choice: Off (no file), On (`on`: the game says why and closes), On, alternating
+  eyes if it fails (`on fallback`).
+
+## B9. Shadows flickering (2026-12-09, `shadow_frame=`)
+
+The owner, in the headset with `on` (0.2 release candidate): "The shadows are flickering really
+bad. Soft shadows are flickering as well."
+
+**Cause (static, `GhostOfTsushima.exe`):** the stamp B5 calls "shadow mask" (`+0x33C8CEC`) is not
+a GPU history. It guards a CPU value in frame view (step 36, `+0x5A0950`, its call at
+`+0x5A0B5A` of `+0x65F310`): a box fitted over the player's parts, aimed at from the camera's
+`+0x550` (each eye's own), and two values eased over time toward the new ones, a scalar at
+`+0x14ADF68` and the aim at `+0x33C8CF0`, by `min(game dt x 8, 1)` (about 16% a tick at 50 fps).
+From the aim it writes a matrix (`+0x33C8CA0..+0x33C8CDF`), read at `+0x9A72FE` (the spec
+names this piece the shadow mask; what it projects is our reading, not verified live). With
+game dt 0 (the second render's frozen clock, B5 step 2) the easing is skipped
+(`comiss dt, 0; jbe`) and the value is the raw one. So every tick the right eye took the raw aim
+from its own position, 6 cm off and with every small head motion, and the next left eye eased only
+16% away from that: the two eyes' shadow frames differed each tick and the game's smoothing was
+gone. The game's one temporal AA history (FSR native AA in that run: the launcher in the game
+folder was older than the SMAA choice, docs/UPSCALE.md) then blends the two.
+
+**Fix:** `shadow_frame=left` (the default) skips that call in the second render (a mid hook at
+`+0x5A0B53` moves rip to `+0x5A0B5F`), so the right eye draws with the left eye's frame (one
+shadow for the world, as the game makes one) and the left eye's easing runs on unbroken; the
+shadow mask's stamp is then not rewound (`RewindsStamp`). `shadow_frame=each` is the old way.
+Read twice a second, so it can be changed live. Checked in the exe's bytes at start
+(`CheckShadowFrame`); not found: the old way, logged. The 10 s summary ends with `shadow frame
+left (N kept the left eye's)`. `sync_stereo_selftest`: the words, the stamps, the exe's call.
+
+Also: `sunshine.txt` `hour 12` let the clock run a game minute (about 10 s) before it set it back,
+so the sun stepped 0.25 degrees every ~10 s and every shadow stepped with it. It now sets it back
+after two game seconds (`kHoldStep`, Sunshine.h): the sun stands still.
+
+**A/B (headset):** native stereo on, outdoors in sun, stand near a fence or trees and look at the
+shadows on the ground and on Jin's arms, turn the head slowly. Edit `native_stereo.txt` while
+playing: add a line `shadow_frame=each` (the old way), save, look 20 s; change it to
+`shadow_frame=left`, save, look 20 s. The log says `sync stereo: shadow frame: ...` at each change.
+If both flicker the same, try `native_stereo.txt` `off` live (the eyes alternate): flicker that
+stays is not native stereo's.
+
 ## B6. What remains (in order)
 
-- **Not run in the game at all yet** (2026-12-08: `on` is both eyes now, B7; the first gate is
-  `eyes=0`). The first gate decides whether the call list is complete:
+- **Run in the headset** (2026-12-09, the 0.2 release candidate): both eyes render, but the
+  sun's shadows flicker (B9), so 0.2 ships on AER and this list is the road to true native
+  stereo. (Before: the first gate was `eyes=0`.) The first gate decided whether the call list is complete:
   the spec's order of findings says hangs and crashes came first from repeating the wrong calls.
   The prep block's role is our reading of the tick (the spec names it but does not list it).
 - **Shared CPU-written buffers** [spec, not verified by us]: the AA object's instance streams

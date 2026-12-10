@@ -222,6 +222,15 @@ void TestClones() {
 
 }  // namespace
 
+void TestTeams() {
+    Check("teams: same", gh::TeamsOf(1, 1) == gh::Teams::Same && gh::TeamsOf(2, 2) == gh::Teams::Same);
+    Check("teams: apart", gh::TeamsOf(1, 2) == gh::Teams::Apart && gh::TeamsOf(2, 1) == gh::Teams::Apart);
+    Check("teams: a hero", gh::TeamsOf(3, 1) == gh::Teams::Hero && gh::TeamsOf(4, 0) == gh::Teams::Hero);
+    Check("teams: no team", gh::TeamsOf(0, 1) == gh::Teams::Unknown && gh::TeamsOf(1, 0) == gh::Teams::Unknown &&
+                                gh::TeamsOf(1, 3) == gh::Teams::Unknown && gh::TeamsOf(-1, -1) == gh::Teams::Unknown);
+    Check("teams: named", std::string(gh::TeamsName(gh::Teams::Apart)).find("both ways") != std::string::npos);
+}
+
 int main() {
     TestParse();
     TestAnchor();
@@ -231,6 +240,7 @@ int main() {
     TestDonors();
     TestAttackKeys();
     TestClones();
+    TestTeams();
     std::printf("ghost_host_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

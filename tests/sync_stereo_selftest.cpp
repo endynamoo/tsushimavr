@@ -80,6 +80,36 @@ void TestSwitch() {
     Check("wait_ms out of range keeps 3", ParseSwitch(true, "on\nwait_ms=9\n").waitMs == 3 &&
                                               ParseSwitch(true, "on\nwait_ms=-1\n").waitMs == 3);
     Check("wait_ms=0: no wait", ParseSwitch(true, "on\nwait_ms=0\n").waitMs == 0);
+    // 2026-12-09: the shadow frame (kShadowFrameSite): the left eye's for both by default.
+    Check("shadow_frame: left by default", ParseSwitch(true, "on\n").shadowFrameLeft &&
+                                               ParseSwitch(false, "").shadowFrameLeft);
+    Check("shadow_frame=each: the old way",
+          !ParseSwitch(true, "on\nshadow_frame=each\n").shadowFrameLeft &&
+              !ParseSwitch(true, "on\nshadow_frame 0\n").shadowFrameLeft &&
+              !ParseSwitch(true, "on\nSHADOW_FRAME=Off\n").shadowFrameLeft);
+    Check("shadow_frame=left, and a bad word keeps left",
+          ParseSwitch(true, "on\nshadow_frame=each\nshadow_frame=left\n").shadowFrameLeft &&
+              ParseSwitch(true, "on\nshadow_frame=maybe\n").shadowFrameLeft);
+    // The shadow mask's stamp is kept when the second render skips the shadow frame; every other
+    // stamp is rewound either way.
+    {
+        int rewound = 0, kept = 0, shadowKept = 0;
+        for (const Stamp& st : kStamps) {
+            if (RewindsStamp(st, true)) ++rewound;
+            else ++kept;
+            if (!RewindsStamp(st, true) && st.stampAt && st.stamp == kShadowFrameStamp) {
+                ++shadowKept;
+            }
+        }
+        bool allWithout = true;
+        for (const Stamp& st : kStamps) allWithout = allWithout && RewindsStamp(st, false);
+        Check("stamps: only the shadow mask's kept with the skip",
+              kept == 1 && shadowKept == 1 && rewound == static_cast<int>(std::size(kStamps)) - 1);
+        Check("stamps: all rewound without the skip", allWithout);
+        Check("stamps: the shadow mask's is the shadow frame's",
+              std::strcmp(kStamps[1].name, "shadow mask") == 0 &&
+                  kStamps[1].stamp == kShadowFrameStamp);
+    }
     Check("sync only: a word alone", SyncOnly("probe\n"));
     Check("sync only: not with depth_state", !SyncOnly("probe\ndepth_state=0x20\n"));
     Check("sync only: not without a word", !SyncOnly("depth_state=0x20\n"));
@@ -477,9 +507,142 @@ void TestHealth() {
     }
     Check("judge: every verdict has a name", named);
     Check("rate: per second", PerSecond(450, 10000) == 45.0 && PerSecond(7, 0) == 0.0);
+
+    // The jobs after frame end: the flip set jobs made to 0 and jobs done is the frame's count,
+    // which the old `made == done` test never saw as finished (the bug: ran 0 in every run).
+    Check("jobs: after the flip, all closed: done", JobsAfterFlip(true, 42, 0, 42) == Jobs::Done);
+    Check("jobs: a frame without jobs: done", JobsAfterFlip(true, 0, 0, 0) == Jobs::Done);
+    Check("jobs: closed past the flip's count: done", JobsAfterFlip(true, 40, 0, 42) == Jobs::Done);
+    Check("jobs: still closing: running", JobsAfterFlip(true, 42, 0, 41) == Jobs::Running);
+    Check("jobs: one opened after the flip: open", JobsAfterFlip(true, 42, 1, 42) == Jobs::Open);
+    Check("jobs: no flip: not this frame's", JobsAfterFlip(false, 42, 0, 42) == Jobs::NoFlip);
+    bool jobsNamed = true;
+    for (int v = 0; v <= static_cast<int>(Jobs::NoFlip); ++v) {
+        jobsNamed = jobsNamed && std::strcmp(JobsName(static_cast<Jobs>(v)), "?") != 0;
+    }
+    Check("jobs: every reason has a name", jobsNamed);
+
+    // The backoff: a fall pauses and then retries, each pause twice as long, up to 160 s.
+    Backoff b;
+    Check("backoff: running at first", !b.Paused(0));
+    Check("backoff: first fall pauses 10 s", b.Fall(Verdict::Busy, 1000) == 10000);
+    Check("backoff: paused inside the pause", b.Paused(5000) && !b.Resume(10999));
+    Check("backoff: resumes once when it runs out", b.Resume(11000) && !b.Resume(11001) &&
+                                                        !b.Paused(11000));
+    Check("backoff: second fall pauses 20 s", b.Fall(Verdict::Busy, 20000) == 20000);
+    Check("backoff: third 40 s", b.Fall(Verdict::Busy, 50000) == 40000);
+    Check("backoff: fourth 80 s", b.Fall(Verdict::Busy, 100000) == 80000);
+    Check("backoff: fifth 160 s", b.Fall(Verdict::Busy, 200000) == 160000);
+    Check("backoff: capped at 160 s, busy never gives up",
+          b.Fall(Verdict::Busy, 400000) == 160000 && b.Fall(Verdict::Busy, 600000) == 160000);
+    b.Good();
+    Check("backoff: a good window starts over at 10 s", b.Fall(Verdict::Busy, 800000) == 10000);
+    Backoff wrong;
+    Check("backoff: a wrong render pauses too", wrong.Fall(Verdict::NoPresent, 0) == 10000);
+    wrong.Fall(Verdict::NoPairs, 20000);
+    wrong.Fall(Verdict::ExtraPresents, 50000);
+    Check("backoff: a wrong render gives up after the last pause",
+          wrong.Fall(Verdict::NoPresent, 100000) == 0 && !wrong.Paused(100000));
+    Check("backoff: busy still retries after wrong renders' pauses",
+          wrong.Fall(Verdict::Busy, 100000) > 0);
 }
 
 // --- The exe file's .text (FileText) -----------------------------------------------------------
+
+// The camera hook's eyes (PairEyes) and the ticks without a pair (bout 244, 2026-12-09: the
+// pairs stopped when the game was paused, and the log called those ticks "not a pair's left eye").
+void TestPairs() {
+    bool fresh = false;
+    {
+        PairEyes e;
+        bool allLeft = true, allFresh = true, allSecond = true;
+        for (uint64_t t = 0; t < 1000; ++t) {
+            const int eye = e.Step(true, 1000 + t * 7, &fresh);
+            allLeft = allLeft && eye == 0;
+            allFresh = allFresh && fresh;
+            allSecond = allSecond && SecondEyeFor(true, e.pair, eye, true);
+        }
+        Check("pairs: native, every tick a pair's left eye", allLeft && allFresh && e.pair == 1000);
+        Check("pairs: native, every tick leaves a right eye", allSecond);
+    }
+    {
+        // A tick whose second render was skipped, and two poses in one tick: still left eyes.
+        PairEyes e;
+        e.Step(true, 100, &fresh);
+        const int skipped = e.Step(true, 107, &fresh);
+        const int twice = e.Step(true, 107, &fresh);
+        Check("pairs: native, no parity carried across ticks", skipped == 0 && twice == 0 && fresh);
+    }
+    {
+        PairEyes e;
+        int eyes[6];
+        bool freshes[6];
+        for (int i = 0; i < 6; ++i) eyes[i] = e.Step(false, 100 + i * 14, &freshes[i]);
+        Check("pairs: alternating, left right left right",
+              eyes[0] == 0 && eyes[1] == 1 && eyes[2] == 0 && eyes[3] == 1 && eyes[4] == 0 &&
+                  eyes[5] == 1 && freshes[0] && !freshes[1] && freshes[2] && e.pair == 3);
+        Check("pairs: alternating leaves no right eye to a second render",
+              !SecondEyeFor(true, e.pair, 0, false));
+    }
+    {
+        PairEyes e;
+        e.Step(false, 100, &fresh);
+        const int late = e.Step(false, 100 + kPairGapMs + 1, &fresh);
+        Check("pairs: a late right eye starts a pair", late == 0 && fresh && e.pair == 2);
+    }
+    {
+        // Native, then paused (the eyes alternate), then native again mid-pair.
+        PairEyes e;
+        e.Step(true, 100, &fresh);
+        e.Step(true, 107, &fresh);
+        const int a = e.Step(false, 114, &fresh);
+        const bool aFresh = fresh;
+        const int b = e.Step(false, 121, &fresh);
+        const int c = e.Step(false, 128, &fresh);
+        const int back = e.Step(true, 135, &fresh);
+        Check("pairs: native to alternating starts with the left eye", a == 0 && aFresh && b == 1 && c == 0);
+        Check("pairs: alternating mid-pair back to native is a left eye", back == 0 && fresh);
+    }
+    {
+        PairEyes e;
+        e.Step(false, 100, &fresh);
+        e.Reset();
+        Check("pairs: a reset starts a pair", e.Step(false, 110, &fresh) == 0 && fresh);
+    }
+    Check("pairs: no right eye without VR, a pair, the left eye or native pairs",
+          !SecondEyeFor(false, 5, 0, true) && !SecondEyeFor(true, 0, 0, true) &&
+              !SecondEyeFor(true, 5, 1, true) && !SecondEyeFor(true, 5, 0, false) &&
+              SecondEyeFor(true, 5, 0, true));
+
+    // The warning's window.
+    {
+        NoPairWatch w;
+        Check("no pair: nothing before the first tick", !w.Due(50000, true));
+        w.Add(NoPair::None, 1000);
+        w.Add(NoPair::NotPosed, 1010);
+        w.Add(NoPair::NotPosed, 1020);
+        w.Add(NoPair::Paused, 1030);
+        Check("no pair: not before 10 s", !w.Due(1000 + kNoPairWarnMs - 1, true));
+        Check("no pair: the counts", w.ticks == 4 && w.Missing() == 3 &&
+                                         w.counts[static_cast<int>(NoPair::NotPosed)] == 2 &&
+                                         w.counts[static_cast<int>(NoPair::Paused)] == 1);
+        Check("no pair: due after 10 s with a temporal AA", w.Due(1000 + kNoPairWarnMs, true));
+        w.Clear(11000);
+        Check("no pair: cleared", w.ticks == 0 && w.Missing() == 0 && w.since == 11000);
+    }
+    {
+        NoPairWatch w;
+        w.Add(NoPair::Off, 1000);
+        Check("no pair: never with SMAA (the window starts over)",
+              !w.Due(1000 + kNoPairWarnMs, false) && w.ticks == 0 && w.since == 1000 + kNoPairWarnMs);
+        for (int i = 0; i < 100; ++i) w.Add(NoPair::None, 12000 + i);
+        Check("no pair: never when every tick was a pair", !w.Due(30000, true) && w.ticks == 0);
+    }
+    Check("no pair: every reason has a name",
+          std::strcmp(NoPairName(NoPair::NotPosed), "?") != 0 &&
+              std::strstr(NoPairName(NoPair::NotPosed), "pause") != nullptr &&
+              std::strcmp(NoPairName(NoPair::Off), "?") != 0);
+}
 
 void TestFileText() {
     // A made PE: one section before .text, .text's raw size smaller than its virtual size.
@@ -599,6 +762,7 @@ void TestGame(const std::string& path) {
         }
     }
     const Plan plan = CheckPlan(f, fetch);
+    const bool shadowFrame = CheckShadowFrame(fetch);
     // The same with one call's target moved: the plan names that step.
     std::vector<uint8_t> copy(text.data, text.data + text.size);
     const auto fetchCopy = [&](uint32_t rva, size_t size) -> const uint8_t* {
@@ -610,6 +774,16 @@ void TestGame(const std::string& path) {
     const Plan broken = CheckPlan(f, fetchCopy);
     if (pinned) {
         Check("pinned exe: the second render's plan", plan.ok && plan.steps == 67);
+        Check("pinned exe: the shadow frame's call", shadowFrame);
+        {
+            std::vector<uint8_t> moved(text.data, text.data + text.size);
+            const auto fetchMoved = [&](uint32_t rva, size_t size) -> const uint8_t* {
+                if (rva < text.rva || rva + size > text.rva + text.size) return nullptr;
+                return moved.data() + (rva - text.rva);
+            };
+            moved[kShadowFrameSite + 8 - text.rva] ^= 0x10;  // the call's target moved
+            Check("pinned exe: a moved shadow frame call refused", !CheckShadowFrame(fetchMoved));
+        }
         Check("pinned exe: a moved call refused by name",
               !broken.ok && std::strcmp(broken.failed, "36 frame view") == 0 &&
                   std::strcmp(broken.why, "the call") == 0);
@@ -636,13 +810,125 @@ void TestGame(const std::string& path) {
 
 }  // namespace
 
+// --- No silent fall-back (the owner, 2026-12-09) ------------------------------------------------
+
+void TestNoSilentFallback() {
+    // The word.
+    Check("fallback: off by default", !ParseSwitch(true, "on\n").fallback);
+    Check("fallback: `on fallback`", ParseSwitch(true, "on fallback\n").mode == Mode::On &&
+                                         ParseSwitch(true, "on fallback\n").fallback);
+    Check("fallback: `sync on fallback`", ParseSwitch(true, "sync on fallback\n").mode == Mode::On &&
+                                              ParseSwitch(true, "sync on fallback\n").fallback);
+    Check("fallback: alone on its line", ParseSwitch(true, "on\nFALLBACK\n").fallback &&
+                                             ParseSwitch(true, "on\nfallback\n").mode == Mode::On);
+    Check("fallback: `quit` after it turns it off", !ParseSwitch(true, "on fallback\nquit\n").fallback);
+    Check("fallback: not a mode word", ParseSwitch(true, "fallback\n").mode == Mode::Off);
+    Check("fallback: `on fallbacks` is no word", ParseSwitch(true, "on fallbacks\n").mode == Mode::Off);
+    Check("fallback: still sync only", SyncOnly("on fallback\n"));
+    Check("fail: quit by default", StepOnFail(false) == FailStep::Quit);
+    Check("fail: fall back with the word", StepOnFail(true) == FailStep::FallBack);
+
+    // The guard's file.
+    const Guard g = ParseGuard(true, GuardText(2, "2026-12-09 14:31:35"));
+    Check("guard: its text read back", g.there && g.tries == 2 && g.started == "2026-12-09 14:31:35");
+    const Guard old = ParseGuard(true, "native_stereo.txt `on`: the second render is in its first "
+                                       "minute. If the game stops now, ...\r\n");
+    Check("guard: an old build's text has no start", old.there && old.tries == 0 && old.started.empty());
+
+    // The guard's decision.
+    GuardInput in;
+    Check("guard: none: run", DecideGuard(in) == GuardCall::Run);
+    in.guard = ParseGuard(true, GuardText(1, "2026-12-09 11:08:13"));
+    in.lastFound = true;
+    in.lastStarted = "2026-12-09 14:11:33";  // bout 249: two flat starts came between
+    Check("guard: an older start's (flat starts between): stale", DecideGuard(in) == GuardCall::Stale);
+    in.guard = old;
+    in.lastStarted = "";
+    Check("guard: an old build's guard: stale", DecideGuard(in) == GuardCall::Stale);
+    in.guard = ParseGuard(true, GuardText(1, "2026-12-09 11:08:13"));
+    in.lastFound = false;
+    Check("guard: no record of the last start: stale", DecideGuard(in) == GuardCall::Stale);
+    in.lastFound = true;
+    in.lastStarted = "2026-12-09 11:08:13";
+    in.lastExited = true;
+    Check("guard: the last start closed normally: not counted", DecideGuard(in) == GuardCall::Closed);
+    in.lastExited = false;
+    Check("guard: a forced close or a hang: retry once", DecideGuard(in) == GuardCall::Retry);
+    Check("guard: the retry writes tries=2", NextTries(GuardCall::Retry, 1) == 2);
+    in.lastCrashed = true;
+    Check("guard: a crash: retry once", DecideGuard(in) == GuardCall::Retry);
+    in.lastExited = true;
+    Check("guard: closed after a crash: still counted", DecideGuard(in) == GuardCall::Retry);
+    in.guard.tries = 2;
+    Check("guard: the second start in a row: fail", DecideGuard(in) == GuardCall::Fail);
+    Check("guard: a fresh start writes tries=1", NextTries(GuardCall::Run, 5) == 1 &&
+                                                     NextTries(GuardCall::Stale, 2) == 1 &&
+                                                     NextTries(GuardCall::Closed, 2) == 1);
+
+    // The pairs stopping in play.
+    PairStall st;
+    uint64_t t = 1000;
+    bool stopped = false;
+    for (int i = 0; i < 100; ++i, t += 16) stopped = stopped || st.Add(NoPair::None, t);
+    Check("stall: pairs: none", !stopped && st.ms == 0);
+    for (int i = 0; i < 1000; ++i, t += 16) stopped = stopped || st.Add(NoPair::NotPosed, t);
+    Check("stall: menus and cutscenes do not count", !stopped && st.ms == 0);
+    for (int i = 0; i < 1000; ++i, t += 16) stopped = stopped || st.Add(NoPair::Paused, t);
+    Check("stall: the health's pauses do not count", !stopped && st.ms == 0);
+    int ticks = 0;
+    while (!st.Add(NoPair::Skipped, t) && ticks < 100000) {
+        t += 16;
+        ++ticks;
+    }
+    Check("stall: 30 s of skipped ticks: stopped", ticks >= 1870 && ticks <= 1880);
+    st.Reset();
+    st.Add(NoPair::Off, t);
+    Check("stall: a 10 s gap (a load) adds at most a step", !st.Add(NoPair::Off, t + 10000) &&
+                                                                st.ms == kStallStepMs);
+    for (int i = 0; i < 1000; ++i, t += 16) st.Add(NoPair::Skipped, t);
+    st.Add(NoPair::None, t);
+    Check("stall: a pair starts it over", st.ms == 0);
+    for (int i = 0; i < 1000; ++i, t += 16) st.Add(NoPair::Skipped, t);
+    for (int i = 0; i < 500; ++i, t += 16) st.Add(NoPair::NotPosed, t);
+    const uint64_t before = st.ms;
+    st.Add(NoPair::Skipped, t);
+    Check("stall: a menu between keeps the count", before > 15000 && st.ms > before);
+
+    // The close.
+    Check("close: not before the message was seen", !QuitDue(0, 1000) && !QuitDue(7999, 7999));
+    Check("close: after 8 s in the headset", QuitDue(8000, 8100));
+    Check("close: without a headset, after the grace", !QuitDue(0, 19999) && QuitDue(0, 20000));
+    const std::string quit = FailMessage("its calls were not all found", false);
+    Check("message: quit", quit == "Native stereo failed: its calls were not all found. The game will "
+                                   "close. Start again to retry, or set Native stereo off in the launcher.");
+    Check("message: fall back", FailMessage("x", true).find("alternate") != std::string::npos);
+
+    // The launcher's file.
+    Failure f;
+    f.there = true;
+    f.when = "2026-12-09 14:31:35";
+    f.reason = "the pairs stopped\r\nfor 30 s";
+    f.fallback = false;
+    Failure back = ParseFailure(true, FailureText(f));
+    Check("failure file: read back", back.there && back.when == f.when &&
+                                         back.reason == "the pairs stopped  for 30 s" && !back.fallback &&
+                                         !back.seen);
+    f.fallback = true;
+    f.seen = true;
+    back = ParseFailure(true, FailureText(f));
+    Check("failure file: fallback and seen", back.fallback && back.seen);
+    Check("failure file: none", !ParseFailure(false, "reason=x\n").there);
+}
+
 int main(int argc, char** argv) {
     TestSwitch();
     TestPlaces();
     TestMath();
     TestSecondRender();
     TestHealth();
+    TestPairs();
     TestFileText();
+    TestNoSilentFallback();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
         const char* env = std::getenv("TSUSHIMAVR_GAME_EXE");

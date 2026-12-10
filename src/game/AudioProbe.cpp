@@ -1,4 +1,5 @@
 #include "game/AudioProbe.h"
+#include "core/SwitchFiles.h"
 
 #include <windows.h>
 
@@ -246,7 +247,7 @@ void OnSetPosition(SafetyHookContext& ctx) {
 }  // namespace
 
 void Start(const std::wstring& dir) {
-    if (GetFileAttributesW((dir + L"audio_probe.txt").c_str()) == INVALID_FILE_ATTRIBUTES) {
+    if (!switches::SwitchOn(dir, L"audio_probe.txt")) {
         return;
     }
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));

@@ -28,6 +28,11 @@ bool InFight();
 // Jin, or 0. The hook runs for other objects too, and leaves them alone.
 void SetJin(uintptr_t pawn);
 
+// The arm-swing sprint (ArmSprint.h, arm_sprint.txt): his ground speed set to `stretch` x the
+// game's sprint (1: the game's own), only while the game's sprint runs on his own walk/run (no
+// jump, dodge, roll, pair, dash, Mushin). `armSpeed` (m/s, 0: not sprinting) for the log's
+// mapping. Without a new one, 1 after 0.15 s. Any thread (the pad's).
+void SetArmSprint(float stretch, float armSpeed = 0.0f);
 // combat_pace.txt: in a fight, Jin's slow combat walk is made his usual pace (CombatPace.h).
 void SetPace(bool on);
 // How far the move stick is pushed, 0 to 1. Without a new one, it is 0 after 0.1 s.

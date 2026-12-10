@@ -130,6 +130,10 @@ inline void DropRule(Settings* s, std::string_view label) {
 //   options in place                 Options stays in its row ("options corner": the default)
 //   options at 1690 1020             Options' corner: its text's left end, in pixels of a
 //                                    1920 x 1080 screen from the top left (0..1920, 0..1080)
+//   vr on|off                        the VR main menu in the boot's realm (game/VrMainMenu.h;
+//                                    on with no such line): read there, not here
+//   yard on|off                      the VR main menu's Practice yard (game/PracticeYard.h;
+//                                    off with no such line): read there, not here
 // `bad` counts the lines not understood.
 inline Settings Parse(std::string_view text, int* bad) {
     Settings s = Defaults();
@@ -197,6 +201,10 @@ inline Settings Parse(std::string_view text, int* bad) {
         } else if (word == "KEEP") {
             ok = !rest.empty();
             if (ok) DropRule(&s, rest);
+        } else if (word == "VR" || word == "YARD") {
+            // The VR main menu's switch and its practice yard's (game/VrMainMenu.h VrFromText,
+            // YardFromText read them): on or off.
+            ok = Key(rest) == "ON" || Key(rest) == "OFF";
         } else if (word == "DEFAULTS") {
             ok = Key(rest) == "OFF" || Key(rest) == "ON";
             if (ok) s.rules = Key(rest) == "OFF" ? std::vector<Rule>{} : Defaults().rules;
@@ -594,6 +602,32 @@ inline std::vector<float> CompactYs(const std::vector<float>& ys, const std::vec
         if (stays[i]) out[i] = ys[k++];
     }
     return out;
+}
+
+// A title row as the rows' plan knows it: the row object, its text id (0: Options found between
+// its neighbours, its box not seen) and whether its label is blanked.
+struct RowKey {
+    uint64_t row = 0;
+    uint64_t tbid = 0;
+    bool blanked = false;
+};
+
+// The title's rows laid out again just as the last plan had them (bout 251: backing out of the
+// game's Options re-lays the title's rows): every row the plan saw is seen again, the same row
+// object, text id and blanked, and no other row. Then the last plan is kept at once, with no
+// settle in which the game's own places would show for a moment before the collapse.
+inline bool RelaidAsBefore(const std::vector<RowKey>& plan, const std::vector<RowKey>& seen) {
+    size_t planned = 0;
+    for (const RowKey& p : plan) {
+        if (!p.tbid) continue;
+        ++planned;
+        bool found = false;
+        for (const RowKey& s : seen) {
+            found = found || (s.row == p.row && s.tbid == p.tbid && s.blanked == p.blanked);
+        }
+        if (!found) return false;
+    }
+    return planned >= 3 && seen.size() == planned;
 }
 
 // The slots are the layout's: evenly spaced, top to bottom (a step of 20 to 400, within 0.5).

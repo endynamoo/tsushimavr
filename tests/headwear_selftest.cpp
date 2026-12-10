@@ -9,7 +9,9 @@
 //    a site's binder call is not as expected.
 // 6. With the game's exe (argument 1, TSUSHIMAVR_GAME_EXE, or Steam's default folder): every
 //    piece at its place on the pinned build, both sites calling the binder, the globals by
-//    their signatures. Skipped without the exe.
+//    their signatures, each site's draw list slot. Skipped without the exe.
+// 7. head_view.txt (2026-12-09): its words, the radius, the state (working, waiting, lost, not
+//    hooked, off) and when the old head collapse runs.
 
 #define _CRT_SECURE_NO_WARNINGS  // std::getenv
 
@@ -129,7 +131,9 @@ void TestDraw() {
     Check("no model: a null owner is not his", MatchJin(0, 0, hero, 0) == 0);
 
     const uint64_t main = 0xAA00, other = 0xBB00;
-    Check("the main view by its camera", PassOf(main, main, 2, false) == Pass::Main);
+    Check("the main view by its draw list's camera", PassOf(main, main, 2, false) == Pass::Main);
+    Check("the main camera whatever its kind", PassOf(main, main, 0, false) == Pass::Main &&
+                                                   PassOf(main, main, 1, false) == Pass::Main);
     Check("another kind-2 camera is not", PassOf(other, main, 2, false) == Pass::Other);
     Check("but is with kind", PassOf(other, main, 2, true) == Pass::Main);
     Check("a shadow camera", PassOf(other, main, 1, false) == Pass::Shadow &&
@@ -169,6 +173,42 @@ void TestDraw() {
         d.part = p;
         Check("each part by its word", Skip(Parse(PartName(p)), d) && Hides(Parse(PartName(p)), p));
     }
+
+    // head_view.txt: the word "head" (Poll sets it from the file) hides every part of his head.
+    Config head;
+    head.head = true;
+    Check("head: a hiding config", head.hidesAny() && head.active() && Parse("head").head);
+    for (Part p : {Part::Face, Part::Hair, Part::Mask, Part::Helmet}) {
+        d.part = p;
+        Check("head: each part of his head skipped in the main view", Skip(head, d));
+        s = d;
+        s.pass = Pass::Shadow;
+        Check("head: never in his shadow", !Skip(head, s));
+        s.pass = Pass::Other;
+        Check("head: never in another view", !Skip(head, s));
+        s = d;
+        s.firstPerson = false;
+        Check("head: not through his eyes, drawn", !Skip(head, s));
+        s = d;
+        s.nearHead = false;
+        Check("head: the eye far from his head, drawn", !Skip(head, s));
+    }
+    d.part = Part::None;
+    Check("head: his body drawn", !Skip(head, d));
+    head.off = true;
+    d.part = Part::Face;
+    Check("head: headwear.txt off wins", !Skip(head, d));
+    Check("all ignores the distance", [&] {
+        Draw away = d;
+        away.nearHead = false;
+        away.part = Part::None;
+        return Skip(Parse("all"), away);
+    }());
+    char line[400];
+    Config described;
+    described.head = true;
+    Describe(described, line, sizeof(line));
+    Check("head: described", std::strstr(line, "his head (head_view.txt)") != nullptr);
 }
 
 // --- 4. The probe's table -----------------------------------------------------------------------
@@ -216,9 +256,15 @@ struct Made {
         const int32_t rel = static_cast<int32_t>(to) - static_cast<int32_t>(at + 5);
         std::memcpy(&bytes[at + 1], &rel, 4);
     }
+    // The je at `at` (its 0F 84 already put) to `to`, where the next-record path `next` is.
+    void Je(uint32_t at, uint32_t to, const char* next) {
+        const int32_t rel = static_cast<int32_t>(to) - static_cast<int32_t>(at + 6);
+        std::memcpy(&bytes[at + 2], &rel, 4);
+        Put(to, next);
+    }
 };
 
-constexpr uint32_t kB = 0x1000, kA = 0x3000, kS = 0x6000;
+constexpr uint32_t kB = 0x1000, kA = 0x3000, kS = 0x6000, kD = 0x8000, kE = 0xA000;
 
 Made MadeImage() {
     Made m;
@@ -229,8 +275,15 @@ Made MadeImage() {
     m.Put(kS - kSiteB.checkAt, kSiteB.pattern);
     m.Put(kS + kSiteBCallAt, kSiteBCall);
     m.Call(kS + kSiteBCallAt + kSiteBCallE8, kB);
+    m.Je(kA, kA + 0x400, kListA.next);
+    m.Je(kS, kS + 0x400, kListB.next);
+    m.Put(kD - kSiteD.checkAt, kSiteD.pattern);
+    m.Je(kD, kD + 0x400, kListD.next);
+    m.Put(kE - kSiteE.checkAt, kSiteE.pattern);
+    m.Je(kE, kE + 0x400, kListE.next);
     m.sigs = {{"SkinPaletteBinder", kB}, {"SkinnedDrawEmptyA", kA}, {"SkinnedDrawEmptyB", kS},
-              {"RenderMainView", 0x9000}, {"LocalHero", 0x9100}};
+              {"SkinnedDrawEmptyD", kD}, {"SkinnedDrawEmptyE", kE},
+              {"MainView", 0xF000}, {"LocalHero", 0xF100}};
     return m;
 }
 
@@ -250,8 +303,24 @@ void TestLocate() {
     Found f = LocateIn(m);
     Check("made: every piece, by its signatures",
           f.binder == kB && f.siteA == kA && f.siteB == kS && f.byBinderSig && f.byASig &&
-              f.byBSig && f.aCallsBinder && f.bCallsBinder && f.mainView == 0x9000 &&
-              f.hero == 0x9100 && f.skips() && f.probe());
+              f.byBSig && f.aCallsBinder && f.bCallsBinder && f.mainView == 0xF000 &&
+              f.hero == 0xF100 && f.skips() && f.probe());
+    Check("made: each site's draw list slot", f.aList && f.bList && f.dList && f.eList);
+    Check("made: D and E too", f.siteD == kD && f.siteE == kE && f.byDSig && f.byESig &&
+                                   f.observeD() && f.observeE());
+    m = MadeImage();
+    m.Put(kA + 0x400, "44 8B 6C 24 68 4C 8B 64 24 70");  // the list from [rsp+0x70]: not A's slot
+    f = LocateIn(m);
+    Check("made: A's list somewhere else, no skips", f.siteA == kA && !f.aList && !f.skips());
+    m = MadeImage();
+    m.Je(kS, kS + 0x500, "CC CC CC CC");  // B's je goes somewhere else
+    Check("made: B's je elsewhere, no skips", !LocateIn(m).bList && !LocateIn(m).skips());
+    m = MadeImage();
+    m.sigs.erase("SkinnedDrawEmptyD");
+    m.bytes[kE + 0x400] = 0x90;  // E's next path not as expected
+    f = LocateIn(m);
+    Check("made: no D, E's list not as expected: A and B still", f.skips() && !f.observeD() &&
+                                                                  !f.observeE() && f.siteE == kE);
     m = MadeImage();
     m.sigs.erase("SkinnedDrawEmptyB");
     f = LocateIn(m);
@@ -269,8 +338,8 @@ void TestLocate() {
     f = LocateIn(m);
     Check("made: A's record not as expected, no A", f.siteA == 0 && !f.skips());
     m = MadeImage();
-    m.sigs.erase("RenderMainView");
-    Check("made: no main view, no skips", !LocateIn(m).skips());
+    m.sigs.erase("MainView");
+    Check("made: no main camera, no skips", !LocateIn(m).skips());
     m = MadeImage();
     m.sigs.erase("LocalHero");
     Check("made: no Jin, no skips", !LocateIn(m).skips());
@@ -358,11 +427,35 @@ void TestGame(const std::string& path) {
                 f.aCallsBinder ? "calls" : "does NOT call",
                 f.bCallsBinder ? "calls" : "does NOT call");
     Check("found: the skips can be hooked", f.skips() && f.probe());
+    Check("found: D and E with their lists", f.observeD() && f.observeE());
     if (!pinned) return;
     Check("pinned: the binder +0xAAD940 at its place", f.binder == kBinder.rva && !f.byBinderSig);
     Check("pinned: A +0x647341 at its place", f.siteA == kSiteA.rva && !f.byASig);
     Check("pinned: B +0xAAFC74 at its place", f.siteB == kSiteB.rva && !f.byBSig);
-    Check("pinned: the main view +0x1EF0D40", f.mainView == kMainViewRva);
+    Check("pinned: the main camera +0x1EF09D0", f.mainView == kMainViewRva && kMainViewRva == 0x1EF09D0);
+    Check("pinned: D +0xAFC2F2 and E +0xAFCDE3 at their places",
+          f.siteD == kSiteD.rva && !f.byDSig && f.siteE == kSiteE.rva && !f.byESig);
+    Check("pinned: every site's list slot", f.aList && f.bList && f.dList && f.eList);
+    Check("pinned: the signatures find D and E", findSig("SkinnedDrawEmptyD") == kSiteD.rva &&
+                                                     findSig("SkinnedDrawEmptyE") == kSiteE.rva);
+    const uint8_t* jeD = exe.At(kSiteD.rva, 6);
+    const uint8_t* jeE = exe.At(kSiteE.rva, 6);
+    Check("pinned: D skips to +0xAFC906, E to +0xAFD722",
+          jeD && jeE && JeTarget(kSiteD.rva, jeD) == 0xAFC906 && JeTarget(kSiteE.rva, jeE) == 0xAFD722);
+    // A and B read the main camera themselves (their rip-relative loads of +0x1EF09D0).
+    for (uint32_t load : {0x647251u, 0xAAFAE0u}) {
+        const uint8_t* b = exe.At(load, 7);
+        int32_t disp = 0;
+        if (b) std::memcpy(&disp, b + 3, 4);
+        Check("pinned: A and B load the main camera",
+              b && b[0] == 0x48 && b[1] == 0x8B && load + 7 + disp == 0x1EF09D0);
+    }
+    // Each draw list's first word is its camera: A and B read the View's origin (+0x550) from it.
+    const uint8_t* camA = exe.At(0x647096, 4);  // mov r8, [r12]
+    const uint8_t* camB = exe.At(0xAAFA7D, 3);  // mov rcx, [rdi]
+    Check("pinned: the list's first word is the camera",
+          camA && camA[0] == 0x4D && camA[1] == 0x8B && camA[2] == 0x04 && camA[3] == 0x24 &&
+              camB && camB[0] == 0x48 && camB[1] == 0x8B && camB[2] == 0x0F);
     Check("pinned: Jin +0x34DBC30", f.hero == kHeroRva);
     // Each site is the 6-byte je (0F 84) the hook takes whole.
     for (uint32_t site : {kSiteA.rva, kSiteB.rva}) {
@@ -384,6 +477,71 @@ void TestGame(const std::string& path) {
     Check("pinned: A skips to +0x6478D6", jeA && kSiteA.rva + 6 + rel == 0x6478D6);
 }
 
+// --- 7. head_view.txt -------------------------------------------------------------------------
+
+void TestHeadView() {
+    const HeadView d;
+    Check("head view: on by default, 52 cm, no probe", d.on && !d.probe && d.radiusCm == 52.0f &&
+                                                         d.unknown == 0);
+    Check("head view: an empty file is the default", ParseHeadView("") == HeadView{});
+    Check("head view: on", ParseHeadView("on\n").on);
+    Check("head view: off", !ParseHeadView("OFF").on);
+    HeadView h = ParseHeadView("probe\nradius 60  # wider\n");
+    Check("head view: probe and radius", h.on && h.probe && h.radiusCm == 60.0f && h.unknown == 0);
+    Check("head view: radius 0 is any distance", ParseHeadView("radius 0").radiusCm == 0.0f);
+    h = ParseHeadView("radius 5");
+    Check("head view: a radius under 10 cm is refused", h.radiusCm == 52.0f && h.unknown == 1);
+    h = ParseHeadView("radius 400 radius x");
+    Check("head view: over 300 cm, or no number, refused", h.radiusCm == 52.0f && h.unknown == 2);
+    h = ParseHeadView("radius");
+    Check("head view: radius without its number", h.unknown == 1);
+    h = ParseHeadView("# off\non beard");
+    Check("head view: a comment is not a word; an unknown word counted", h.on && h.unknown == 1);
+    Check("head view: a change is a change", ParseHeadView("off") != ParseHeadView("on") &&
+                                                 ParseHeadView("radius 30") != HeadView{});
+
+    Check("near: within the radius", NearHead(d, 20.0f) && NearHead(d, 52.0f));
+    Check("near: past it, not", !NearHead(d, 53.0f));
+    Check("near: unknown distance counts as near", NearHead(d, -1.0f));
+    HeadView any;
+    any.radiusCm = 0.0f;
+    Check("near: radius 0, any distance", NearHead(any, 1000.0f));
+
+    const uint64_t t = 100000;
+    Check("state: off", HeadViewStateOf(ParseHeadView("off"), true, t, t, t) == HeadViewState::Off);
+    Check("state: not hooked", HeadViewStateOf(d, false, t, t, t) == HeadViewState::NotHooked);
+    Check("state: working (seen just now)", HeadViewStateOf(d, true, t, t, t - 5000) ==
+                                                HeadViewState::Working);
+    Check("state: working up to a second", HeadViewStateOf(d, true, t, t - kHeadSeenMs, t - 5000) ==
+                                               HeadViewState::Working);
+    Check("state: waiting, his eyes just now", HeadViewStateOf(d, true, t, 0, t - 200) ==
+                                                   HeadViewState::Waiting);
+    Check("state: waiting, not through his eyes", HeadViewStateOf(d, true, t, 0, 0) ==
+                                                      HeadViewState::Waiting);
+    Check("state: lost, his eyes for over a second and none seen",
+          HeadViewStateOf(d, true, t, 0, t - kHeadSeenMs - 1) == HeadViewState::Lost &&
+              HeadViewStateOf(d, true, t, t - 3000, t - 5000) == HeadViewState::Lost);
+    Check("state: a stale tick from the future is not working",
+          HeadViewStateOf(d, true, t, t + 50, 0) == HeadViewState::Waiting);
+    Check("state names", std::strcmp(HeadViewStateName(HeadViewState::Working), "working") == 0 &&
+                             std::strcmp(HeadViewStateName(HeadViewState::Lost), "LOST") == 0);
+
+    // The old collapse: never with show_head.txt; never while working; the fail-safe otherwise.
+    for (HeadViewState s : {HeadViewState::Off, HeadViewState::NotHooked, HeadViewState::Waiting,
+                            HeadViewState::Working, HeadViewState::Lost}) {
+        Check("collapse: never with show_head.txt", !CollapseHead(true, s, false) &&
+                                                        !CollapseHead(true, s, true));
+    }
+    Check("collapse: not while working", !CollapseHead(false, HeadViewState::Working, true));
+    Check("collapse: the fail-safe when not hooked, lost or off",
+          CollapseHead(false, HeadViewState::NotHooked, true) &&
+              CollapseHead(false, HeadViewState::Lost, true) &&
+              CollapseHead(false, HeadViewState::Off, true));
+    Check("collapse: waiting before it ever worked (the first moments, safe)",
+          CollapseHead(false, HeadViewState::Waiting, false));
+    Check("collapse: waiting after it worked once, not", !CollapseHead(false, HeadViewState::Waiting, true));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -392,6 +550,7 @@ int main(int argc, char** argv) {
     TestDraw();
     TestProbe();
     TestLocate();
+    TestHeadView();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
         if (const char* env = std::getenv("TSUSHIMAVR_GAME_EXE")) exe = env;
