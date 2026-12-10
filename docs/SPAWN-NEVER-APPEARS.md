@@ -423,3 +423,29 @@ there only because rosters went null under the director, and they went null only
 game's defeat of a member of ours (crashes 1 to 7), which the mod no longer calls. So **the
 holds are removed**: the mod takes no reference on any roster. Kept: no defeat (`LeaveMember`),
 the calm gate, the own-kind rule, the 3 s stable encounter, the settle, the backstop.
+
+## Crash 9 (17:37:43.759, 4bc354fb, no defeat, no Oni): keep the lists null-free (option c)
+
+[live] `+0xA49D23` again, in a fight 2.7 s after a challenge alerted 5 enemies, 200 ms after two
+of our persons appeared; no defeat anywhere and no Oni. So the game itself ends and frees rosters
+(its own people killed, the pools' streaming, encounters changing) and their weak slots go null,
+while our people keep that encounter's director walking. The holds (e4720deb) prevented it in
+play but crashed in teardown (crash 8).
+
+[static] The game's own removal from such a weak list (`+0x8CCF70..+0x8CD00D`, a list of members):
+for each later slot, `+0x842890(old+0x10, &slot)` takes the slot out of its object's list, the
+next entry is moved in and `+0x8427A0(new+0x10, &slot)` registers the slot with it; the last
+slot's registration is taken out and the count lowered. The encounter's lists are the same kind
+(entries `+0x740`, count `+0x748`; `+0x758`, `+0x760`).
+
+The fix (`WeakRemoveAt`, the same steps; both calls' bytes checked, persons off without them):
+
+- When the game ends a roster (the mod's end hook at `+0xB4AE80`, before the roster can die) and
+  its encounter has a person of ours alive, the roster is taken out of both lists. In calm play
+  only: a world being torn down is left to the game.
+- Each look (calm), any null still in such an encounter's lists (a roster that died with no end
+  the mod saw) is taken out the same way.
+- No roster is held. Logs: `roster R ended: taken out of its encounter E's lists`, `encounter E
+  (people of ours): N null roster(s) taken out`, and the 10 s `spawn: encounter lists: ...` line.
+- Not covered: a roster that dies without an end and is walked by the director within the same
+  250 ms look (the backstop at `+0xA4B5F5` covers one of the walks).

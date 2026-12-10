@@ -74,6 +74,15 @@ constexpr uint8_t kKindRecordCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48,
                                        0xDA, 0x48, 0x8B, 0xF9, 0x48, 0x83, 0xFA, 0xFF, 0x0F, 0x84};
 using KindRecordFn = uintptr_t (*)(uintptr_t manager, uint64_t kind, int32_t flag);
 
+// The game's weak slots (+0x8427A0 registers `slot` in `holder` = object+0x10, +0x842890 takes
+// it out; a dying object clears every slot registered with it).
+constexpr uintptr_t kWeakRegAt = 0x8427A0, kWeakUnregAt = 0x842890;
+constexpr uint8_t kWeakRegCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48,
+                                    0x83, 0xEC, 0x20, 0x48, 0x83, 0x39, 0x00};
+constexpr uint8_t kWeakUnregCode[] = {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08,
+                                      0x48, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0xC3};
+using WeakFn = void (*)(uintptr_t holder, uintptr_t* slot);
+
 using MemberPersonFn = uintptr_t (*)(uintptr_t roster, int32_t index);
 using SetMatrixFn = void (*)(uintptr_t entity, const float* matrix);
 using SetVectorFn = void (*)(uintptr_t entity, const float* vector);
@@ -99,6 +108,8 @@ std::atomic<float> g_fps{50.0f};
 std::atomic<bool> g_personOn{true};     // more_enemies.txt `person`
 std::atomic<bool> g_personReady{false}; // the person code's bytes are as expected
 std::atomic<bool> g_recordReady{false}; // the kind record lookup's bytes are as expected
+std::atomic<bool> g_weakReady{false};   // the weak slot calls' bytes are as expected
+uint64_t g_listOut = 0, g_nullsOut = 0, g_weakFaults = 0;  // under g_lock
 LineGate g_madeLines, g_endLines;       // under g_lock
 uint64_t g_asked[static_cast<int>(Ask::Count)] = {};  // under g_lock: by what was asked
 uint64_t g_unsound = 0;                 // under g_lock: persons retired unsound
@@ -189,6 +200,15 @@ uintptr_t CallMake(uintptr_t manager, uintptr_t roster, uintptr_t entry, int32_t
         return member;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
+    }
+}
+
+bool CallWeak(uintptr_t at, uintptr_t object, uintptr_t* slot) {
+    __try {
+        reinterpret_cast<WeakFn>(Base() + at)(object + 0x10, slot);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 
@@ -291,6 +311,70 @@ bool EncounterOk(uintptr_t roster) {
     if (!encounter) return true;
     return ListClean(encounter, kEncounterRosters, kEncounterRosterCount) &&
            ListClean(encounter, kEncounterReady, kEncounterReadyCount);
+}
+
+// Whether an encounter has a person of ours alive (they keep its director going). Under g_lock.
+bool OursIn(uintptr_t encounter) {
+    bool in = false;
+    g_registry.ForEach([&](const Member& m) {
+        in = in || (m.life == Life::Alive && m.person &&
+                    Get<uintptr_t>(m.roster + kRosterEncounter, 0) == encounter);
+    });
+    return in;
+}
+
+// Takes `roster` (or, with roster 0, every null entry) out of one of the encounter's weak lists,
+// the game's way (WeakRemoveAt). How many entries went. The game's thread, under g_lock.
+int TakeOut(uintptr_t encounter, uintptr_t listAt, uintptr_t countAt, uintptr_t roster) {
+    int32_t* count = reinterpret_cast<int32_t*>(encounter + countAt);
+    int32_t n = Get<int32_t>(encounter + countAt, -1);
+    const uintptr_t listAddress = Get<uintptr_t>(encounter + listAt, 0);
+    if (n <= 0 || n > kMostEncounterRosters || !listAddress) return 0;
+    uintptr_t* list = reinterpret_cast<uintptr_t*>(listAddress);
+    bool faulted = false;
+    const auto unreg = [&](uintptr_t object, uintptr_t* slot) {
+        faulted = !CallWeak(kWeakUnregAt, object, slot) || faulted;
+    };
+    const auto reg = [&](uintptr_t object, uintptr_t* slot) {
+        faulted = !CallWeak(kWeakRegAt, object, slot) || faulted;
+    };
+    int out = 0;
+    for (int i = 0; i < n && !faulted;) {
+        const uintptr_t at = Get<uintptr_t>(listAddress + static_cast<uintptr_t>(i) * 8, 1);
+        if (at == (roster ? roster : 0) && WeakRemoveAt(list, count, i, unreg, reg)) {
+            ++out;
+            n = Get<int32_t>(encounter + countAt, 0);
+            continue;
+        }
+        ++i;
+    }
+    if (faulted) ++g_weakFaults;
+    return out;
+}
+
+// The nulls an encounter with people of ours still has (a roster that died with no end the mod
+// saw): taken out at each look. Under g_lock, the game's thread.
+void CompactOurEncounters(uint64_t now) {
+    if (!g_weakReady.load()) return;
+    uintptr_t seen[64] = {};
+    int k = 0;
+    g_registry.ForEach([&](const Member& m) {
+        if (m.life != Life::Alive || !m.person || k >= 64) return;
+        const uintptr_t e = Get<uintptr_t>(m.roster + kRosterEncounter, 0);
+        for (int i = 0; i < k; ++i) {
+            if (seen[i] == e) return;
+        }
+        if (e) seen[k++] = e;
+    });
+    for (int i = 0; i < k; ++i) {
+        const int out = TakeOut(seen[i], kEncounterRosters, kEncounterRosterCount, 0) +
+                        TakeOut(seen[i], kEncounterReady, kEncounterReadyCount, 0);
+        g_nullsOut += static_cast<uint64_t>(out);
+        if (out && g_endLines.Allow(now)) {
+            Log("spawn: encounter %p (people of ours): %d null roster(s) taken out of its lists",
+                reinterpret_cast<void*>(seen[i]), out);
+        }
+    }
 }
 
 // The backstop at +0xA4B5F5 (the game's thread): a null roster is passed over, not read.
@@ -777,6 +861,10 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_madeLines.skipped()),
         static_cast<unsigned long long>(g_endLines.skipped()), kMemberLines,
         static_cast<unsigned long long>(kMemberLineMs / 1000));
+    Log("spawn: encounter lists: %llu ended rosters and %llu nulls taken out of encounters with "
+        "people of ours (%llu faults)",
+        static_cast<unsigned long long>(g_listOut), static_cast<unsigned long long>(g_nullsOut),
+        static_cast<unsigned long long>(g_weakFaults));
     Log("spawn: cleanup: %llu forgotten members cleared (%d left for the game to unload%s; a removal "
         "from a roster's list: %s)",
         static_cast<unsigned long long>(g_leftCleared), g_left.count(),
@@ -814,7 +902,11 @@ void SetGame(uintptr_t base, bool ready) {
     const bool setters = ready && CodeMatches(kSetVelocityAt, kSetterCode, sizeof(kSetterCode)) &&
                          CodeMatches(kSetSpinAt, kSetterCode, sizeof(kSetterCode));
     g_recordReady.store(ready && CodeMatches(kKindRecordAt, kKindRecordCode, sizeof(kKindRecordCode)));
-    g_personReady.store(member && maker && matrix && setters && g_recordReady.load());
+    g_weakReady.store(ready && CodeMatches(kWeakRegAt, kWeakRegCode, sizeof(kWeakRegCode)) &&
+                      CodeMatches(kWeakUnregAt, kWeakUnregCode, sizeof(kWeakUnregCode)));
+    // The lists are kept null-free only with the weak calls: no persons without them.
+    g_personReady.store(member && maker && matrix && setters && g_recordReady.load() &&
+                        g_weakReady.load());
     // The backstop: installed with the person path, removed with the system.
     if (!ready) {
         g_directorGuard = {};
@@ -946,6 +1038,7 @@ void Tick(bool playing) {
     const bool calm = g_calm.Ok(now);
     if (calm) {
         AskPersons();
+        CompactOurEncounters(now);
     }
     StepMembers(now, calm);
     if (playing) Census(now);
@@ -1023,6 +1116,18 @@ const char* Release(uintptr_t member, const char* who) {
 void RosterEnded(uintptr_t roster) {
     std::lock_guard lock(g_lock);
     g_leftCleared += static_cast<uint64_t>(g_left.RosterEnded(roster));
+    // Out of its encounter's lists before it can die there, if our people keep that encounter.
+    const uintptr_t encounter = Get<uintptr_t>(roster + kRosterEncounter, 0);
+    // Only in calm play: a world being torn down is left to the game (crash 8).
+    if (!encounter || !g_weakReady.load() || !g_calm.Ok(GetTickCount64()) || !OursIn(encounter)) return;
+    const int out = TakeOut(encounter, kEncounterRosters, kEncounterRosterCount, roster) +
+                    TakeOut(encounter, kEncounterReady, kEncounterReadyCount, roster);
+    g_listOut += static_cast<uint64_t>(out);
+    if (out && g_endLines.Allow(GetTickCount64())) {
+        Log("spawn: roster %p ended: taken out of its encounter %p's lists (%d), which has people of "
+            "ours (no null left for its director)",
+            reinterpret_cast<void*>(roster), reinterpret_cast<void*>(encounter), out);
+    }
 }
 
 void ForgetRoster(uintptr_t roster) {
