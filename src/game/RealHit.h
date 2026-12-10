@@ -43,6 +43,13 @@ void SetDodgeCounter(const dodgecounter::Config& config);
 void SetTantoImpale(const tantoimpale::Config& config);
 // The tanto impale's move runs (its dive, or the X after it): the tanto stays in the hand.
 bool TantoImpaleRunning();
+// The lethal tanto (Backstab.h): which hands hold the blades, each image (CameraProbe's tanto
+// update), for the assassination trigger and to put them back after the game's assassination.
+void SetTantoHold(const backstab::Hold& hold);
+// The game's assassination asked by the tanto's trigger runs: the blades stay in the hands.
+bool TantoAssassinationRunning();
+// Once, after that move ended: the hold from before it (true), to put back.
+bool TakeTantoAssassinationEnd(backstab::Hold* before);
 // The newest weapon Jin attacked with (his katana, as a rule), or 0. Any thread.
 uintptr_t JinWeapon();
 // The game's moves play freely (the default; finisher_old_feel.txt turns it off): the

@@ -6,10 +6,12 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "game/Backstab.h"
 #include "game/GameMove.h"
 #include "game/Tanto.h"
+#include "xr/SwordButtons.h"
 
 using namespace tsv::backstab;
 namespace tanto = tsv::tanto;
@@ -153,6 +155,7 @@ void TestStroke() {
 
 void TestJudge() {
     Config c;
+    c.cone = 70.0f;  // the old back cone: Judge's own gates (the shipped cone is 180)
     Input in;
     in.tanto = true;
     in.thrust = true;
@@ -246,6 +249,221 @@ void TestMoveKind() {
               m.Update(1900, 0.0f, 6) == gamemove::Event::Landed);
 }
 
+
+// --- The lethal tanto (2026-12-10) -------------------------------------------------------------
+
+void TestLethalConfig() {
+    tanto::Config c = tanto::Parse(true, "");
+    Check("lethal config: shipped: any side, 35 cm, the trigger, both, 0.5",
+          c.backstab.cone == 180.0f && c.backstab.reach == 35.0f &&
+              c.backstab.trigger == Trigger::Held && c.backstab.lethal == Lethal::Both &&
+              c.backstab.lethalDamage == kLethalDefault && kLethalDefault == 0.5f);
+    c = tanto::Parse(true, "assassinate always");
+    Check("lethal config: assassinate always", c.backstab.trigger == Trigger::Always);
+    c = tanto::Parse(true, "assassinate off");
+    Check("lethal config: assassinate off", c.backstab.trigger == Trigger::Off && c.assassinate);
+    c = tanto::Parse(true, "assassinate off\nassassinate trigger");
+    Check("lethal config: the last word wins", c.backstab.trigger == Trigger::Held);
+    c = tanto::Parse(true, "assassinate sometimes");
+    Check("lethal config: an unknown mode keeps the trigger", c.backstab.trigger == Trigger::Held);
+    c = tanto::Parse(true, "lethal head");
+    Check("lethal config: lethal head", c.backstab.lethal == Lethal::Head);
+    c = tanto::Parse(true, "lethal neck neck 30");
+    Check("lethal config: lethal neck leaves the neck touch's `neck` alone",
+          c.backstab.lethal == Lethal::Neck && c.neck == 30.0f);
+    c = tanto::Parse(true, "lethal neck lethal both");
+    Check("lethal config: lethal both", c.backstab.lethal == Lethal::Both);
+    c = tanto::Parse(true, "lethal_damage 0.3");
+    Check("lethal config: lethal_damage", c.backstab.lethalDamage == 0.3f);
+    c = tanto::Parse(true, "lethal_damage 0.01 lethal_damage 3");
+    Check("lethal config: lethal_damage out of range keeps 0.5", c.backstab.lethalDamage == kLethalDefault);
+    c = tanto::Parse(true, "noassassinate");
+    Check("lethal config: noassassinate (the neck touch) keeps the trigger",
+          !c.assassinate && c.backstab.trigger == Trigger::Held);
+    Check("lethal config: names", TriggerName(Trigger::Held)[0] == 't' &&
+                                      TriggerName(Trigger::Always)[0] == 'a' &&
+                                      LethalName(Lethal::Neck)[0] == 'n');
+}
+
+void TestTrigger() {
+    Check("trigger: the tanto in the right hand: the right trigger", TriggerHand(1, false) == 1);
+    Check("trigger: the tanto in the left hand: the left trigger", TriggerHand(0, false) == 0);
+    Check("trigger: pinched in the right fist (its trigger holds the pinch): the left",
+          TriggerHand(1, true) == 0);
+    Check("trigger: pinched in the left fist: the right", TriggerHand(0, true) == 1);
+    Check("trigger: no tanto in a hand: none", TriggerHand(-1, false) == -1 && TriggerHand(-1, true) == -1);
+    Check("trigger: held asks", WantsAssassination(Trigger::Held, true));
+    Check("trigger: not held does not", !WantsAssassination(Trigger::Held, false));
+    Check("trigger: always asks without it", WantsAssassination(Trigger::Always, false));
+    Check("trigger: off never asks", !WantsAssassination(Trigger::Off, true));
+}
+
+// He stands with his feet at the origin, facing +X; his neck joint 150 cm up.
+Place At(float x, float y, float z, float backAngle, bool thrust = true) {
+    Place p;
+    p.stab = thrust;
+    p.at[0] = x;
+    p.at[1] = y;
+    p.at[2] = z;
+    p.neckAt[0] = 0.0f;
+    p.neckAt[1] = 0.0f;
+    p.neckAt[2] = 150.0f;
+    p.neckJoint = true;
+    p.neck = Distance(p.at, p.neckAt);
+    p.backAngle = backAngle;
+    p.height = z;
+    return p;
+}
+
+void TestPart() {
+    Config c;
+    // 14:25:59 to 14:26:02: four front thrusts 21 to 30 cm from the neck joint, refused (cone 70,
+    // reach 25). Lethal now.
+    Check("part: a front thrust 28 cm from the neck joint (14:26) is the neck",
+          PartOf(c, At(25.0f, 0.0f, 137.0f, 176.0f)) == Part::Neck);
+    Check("part: a front thrust 24 cm (14:30, the live tune) is the neck",
+          PartOf(c, At(20.0f, 0.0f, 137.0f, 176.0f)) == Part::Neck);
+    Check("part: from his side", PartOf(c, At(0.0f, 20.0f, 145.0f, 90.0f)) == Part::Neck);
+    Check("part: from behind", PartOf(c, At(-15.0f, 0.0f, 150.0f, 5.0f)) == Part::Neck);
+    Check("part: an unknown side counts with the 180 cone",
+          PartOf(c, At(10.0f, 0.0f, 150.0f, NAN)) == Part::Neck);
+    // The head: over his neck joint (PunchHead.h), 40 cm up from the neck's middle and beyond
+    // the neck's reach.
+    Check("part: the top of the skull, 40 cm over the joint, is the head",
+          PartOf(c, At(5.0f, 0.0f, 190.0f, 176.0f)) == Part::Head);
+    Config head = c;
+    head.lethal = Lethal::Head;
+    Check("part: lethal head: a stab at the joint is the head (PunchHead's reach)",
+          PartOf(head, At(10.0f, 0.0f, 155.0f, 176.0f)) == Part::Head);
+    Check("part: lethal head: the throat 25 cm off is not lethal from the front",
+          PartOf(head, At(25.0f, 0.0f, 140.0f, 176.0f)) == Part::None);
+    Config neck = c;
+    neck.lethal = Lethal::Neck;
+    Check("part: lethal neck: the top of the skull is not",
+          PartOf(neck, At(5.0f, 0.0f, 190.0f, 176.0f)) == Part::None);
+    Place noJoint = At(5.0f, 0.0f, 150.0f, 176.0f);
+    noJoint.neckJoint = false;
+    noJoint.neck = 60.0f;
+    Check("part: no neck joint: the head by height (140 cm over his feet)",
+          PartOf(c, noJoint) == Part::Head);
+    // The back: from behind, at torso height (Kage-Kubi's JudgeSmoke).
+    Check("part: a thrust into his back from behind", PartOf(c, At(-15.0f, 0.0f, 110.0f, 10.0f)) == Part::Back);
+    Check("part: the chest from the front is the body", PartOf(c, At(15.0f, 0.0f, 110.0f, 176.0f)) == Part::None);
+    Check("part: the back from his side (100 deg) is the body",
+          PartOf(c, At(0.0f, -15.0f, 110.0f, 100.0f)) == Part::None);
+    Check("part: the legs from behind are the body", PartOf(c, At(-15.0f, 0.0f, 50.0f, 10.0f)) == Part::None);
+    Check("part: a long cut is never lethal", PartOf(c, At(20.0f, 0.0f, 137.0f, 176.0f, false)) == Part::None);
+    Config off = c;
+    off.on = false;
+    Check("part: off", PartOf(off, At(20.0f, 0.0f, 137.0f, 176.0f)) == Part::None);
+    Config narrow = c;
+    narrow.cone = 70.0f;
+    Check("part: a 70 cone keeps the front neck out", PartOf(narrow, At(20.0f, 0.0f, 137.0f, 176.0f)) == Part::None);
+    Check("part: names", PartName(Part::Head)[0] == 't' && PartName(Part::None)[0] == 't');
+}
+
+void TestChoose() {
+    Config c;
+    // The decision table.
+    struct Row {
+        Part part;
+        bool wants;
+        Rank rank;
+        bool quiet;
+        Act act;
+        const char* name;
+    };
+    const Row rows[] = {
+        {Part::Neck, true, Rank::Normal, true, Act::AskGame, "neck, trigger, normal: the assassination"},
+        {Part::Head, true, Rank::Elite, true, Act::AskGame, "head, trigger, elite: the assassination"},
+        {Part::Back, true, Rank::Boss, false, Act::AskGame, "back, trigger, boss: the assassination"},
+        {Part::Neck, false, Rank::Normal, true, Act::Kill, "neck, no trigger, normal: killed, no animation"},
+        {Part::Head, false, Rank::Normal, false, Act::Kill, "head, no trigger, normal: killed (no quiet time)"},
+        {Part::Neck, false, Rank::Elite, true, Act::Heavy, "neck, no trigger, elite: heavy"},
+        {Part::Head, false, Rank::Boss, true, Act::Heavy, "head, no trigger, boss: heavy"},
+        {Part::Neck, false, Rank::Boss, false, Act::Plain, "neck, no trigger, boss just hit: plain"},
+        {Part::Back, false, Rank::Normal, true, Act::None, "back, no trigger: the tanto's own hit"},
+        {Part::None, true, Rank::Normal, true, Act::None, "the body with the trigger: own hit"},
+        {Part::None, false, Rank::Normal, true, Act::None, "the body: own hit"},
+    };
+    for (const Row& r : rows) {
+        Check(r.name, Choose(c, r.part, r.wants, r.rank, r.quiet) == r.act);
+    }
+    Config off = c;
+    off.on = false;
+    Check("choose: off is never lethal", Choose(off, Part::Neck, true, Rank::Normal, true) == Act::None);
+    Check("choose: assassinate off: the trigger does not ask (WantsAssassination), still lethal",
+          Choose(c, Part::Neck, WantsAssassination(Trigger::Off, true), Rank::Normal, true) == Act::Kill);
+    Check("choose: the heavy amount is lethal_damage of his most health",
+          Near(HeavyAmount(3.0f, 200.0f, c.lethalDamage), 100.0f));
+    Check("choose: texts", ActText(Act::AskGame)[0] != '?' && ActText(Act::Plain)[0] != '?');
+}
+
+void TestHold() {
+    Hold dual;  // the katana right forward, the tanto left reverse
+    dual.katanaHand = 1;
+    dual.katanaGrip = 0;
+    dual.tantoHand = 0;
+    dual.tantoGrip = 1;
+    Check("hold: dual wielding", DualWielding(dual) && SameHold(dual, dual));
+    Hold moved = dual;
+    moved.tantoHand = 1;
+    moved.tantoGrip = 0;
+    moved.pinch = true;
+    Hold put = Restored(dual, moved);
+    Check("hold: a tanto moved into the katana's fist goes back to the left, reverse, unpinched",
+          SameHold(put, dual));
+    Hold pinched;  // both in the right fist, pinched
+    pinched.katanaHand = 1;
+    pinched.tantoHand = 1;
+    pinched.tantoGrip = 1;
+    pinched.pinch = true;
+    Hold lost = pinched;
+    lost.pinch = false;
+    Check("hold: a pinch lost in the move is put back", Restored(pinched, lost).pinch &&
+                                                            SameHold(Restored(pinched, lost), pinched));
+    Hold katanaGone = pinched;
+    katanaGone.katanaHand = -1;
+    katanaGone.pinch = false;
+    put = Restored(pinched, katanaGone);
+    Check("hold: the katana out of the hand: no pinch, the tanto stays",
+          put.katanaHand == -1 && put.tantoHand == 1 && !put.pinch);
+    Hold dropped = dual;
+    dropped.tantoHand = -1;
+    put = Restored(dual, dropped);
+    Check("hold: a tanto let go stays let go", put.tantoHand == -1 && put.katanaHand == 1);
+    Hold flipped = dual;
+    flipped.katanaGrip = 1;
+    Check("hold: a grip turned in the move is put back", Restored(dual, flipped).katanaGrip == 0);
+    Check("hold: nothing moved: the same", SameHold(Restored(dual, dual), dual));
+    Hold alone;  // the tanto alone in the right hand
+    alone.tantoHand = 1;
+    alone.tantoGrip = 1;
+    Check("hold: alone: not dual wielding", !DualWielding(alone) && SameHold(Restored(alone, alone), alone));
+    Hold noBefore;  // the hold was not known at the ask
+    Check("hold: nothing known before: nothing changed", SameHold(Restored(noBefore, dual), dual));
+    char text[96];
+    HoldText(pinched, text, sizeof(text));
+    Check("hold: text", std::strstr(text, "PINCHED") != nullptr && std::strstr(text, "right/reverse") != nullptr);
+    Check("keep: while it runs", KeepThroughMove(true, false, 0));
+    Check("keep: after, while the game has Jin's body", KeepThroughMove(false, true, 1000));
+    Check("keep: not past kKeepAfterMs", !KeepThroughMove(false, true, kKeepAfterMs + 1));
+    Check("keep: not once the game let go", !KeepThroughMove(false, false, 100));
+}
+
+void TestTriggerKept() {
+    namespace xr = tsv::xr;
+    xr::SwordState sword;
+    sword.known = true;
+    sword.tanto = true;
+    tsv::input::GamepadState pad;
+    pad.rightTrigger = 0.8f;
+    Check("rt: the tanto out, not its trigger: RT reaches the game",
+          !xr::KeepPinchTrigger(sword, &pad) && pad.rightTrigger == 0.8f);
+    sword.tantoTrigger = true;
+    Check("rt: the lethal tanto's right trigger is kept from the game",
+          xr::KeepPinchTrigger(sword, &pad) && pad.rightTrigger == 0.0f);
+}
 }  // namespace
 
 int main() {
@@ -256,6 +474,12 @@ int main() {
     TestJudge();
     TestOutcome();
     TestMoveKind();
+    TestLethalConfig();
+    TestTrigger();
+    TestPart();
+    TestChoose();
+    TestHold();
+    TestTriggerKept();
     std::printf("backstab: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

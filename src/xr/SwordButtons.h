@@ -37,6 +37,9 @@ struct SwordState {
     bool tanto = false;  // the tanto is out of its sheath (in the right hand)
     // The tanto pinched beside the katana (DualWield.h, the pinch): the trigger holds it.
     bool pinch = false;
+    // The right trigger is the lethal tanto's assassination trigger (game/Backstab.h TriggerHand):
+    // held with the tanto out, it is the decision to assassinate, never the game's RT.
+    bool tantoTrigger = false;
     // no_katana.txt (game/JinArms.h, docs/NO-KATANA.md): Jin owns no katana, so nothing draws
     // the game's: not the double press of X or Y either.
     bool noKatana = false;
@@ -64,8 +67,9 @@ inline bool KeepLeftTrigger(const SwordState& sword, input::GamepadState* pad) {
 // The trigger that holds a pinched tanto beside the katana (DualWield.h, the pinch; bout 230)
 // is the pinch's, never the game's RT (the left one is kept with any blade in his hand
 // already). Returns whether a right trigger was taken off the pad.
+// The same for the lethal tanto's right trigger (`tantoTrigger`).
 inline bool KeepPinchTrigger(const SwordState& sword, input::GamepadState* pad) {
-    if (!sword.known || !sword.pinch || pad->rightTrigger == 0.0f) {
+    if (!sword.known || !(sword.pinch || sword.tantoTrigger) || pad->rightTrigger == 0.0f) {
         return false;
     }
     pad->rightTrigger = 0.0f;
