@@ -776,3 +776,40 @@ the asymmetry was in what was fed to them.
 **Tests:** force_pull_selftest TestPressing (the 13:30 scene for each hand as the presser: the
 plain contest reproduces the bug, the press-aware one gives it the presser, either hand),
 TestBodyAndFight. **Headset:** untested.
+
+## Enemy weapons inherit the weapon system (2026-12-10)
+
+**Why (the owner, 2026-12-10):** "It should be inheriting the weapon system class, but I'm seeing
+it doesn't have grips, the correct grips ... And then the grab anchors, same thing ... it should be
+something that is decoupled from the actual weapon, so when we instantiate these weapons, they can
+inherit those properties from the class."
+
+**Evidence:** every enemy take today came out forward: `the right grip takes enemy weapon
+30FA8C00000 (type 8, saber, 220 cm): forward grip (the hand never met the handle: its last grip,
+along -0.28)`. A pull from afar keeps the weapon's last grip (W2), but every enemy weapon shared
+ONE static last grip in CameraProbe.cpp's TakeLent, Forward until a near take changed it; the hand
+always held it at its origin (enemy_weapons.txt `slide`), wherever it closed on the handle; and
+the class numbers were three switch statements.
+
+**Now:**
+
+- `ForeignWeapon.h kClasses`: one row per class (katana 7, sabers 8 and 9, elite sword 49): names,
+  damage and weight shares, guard and pommel, default grip, `snapCos`, meet reach, throw scale.
+  `Make` turns a row and the game's box into a `weapon::WeaponDef` with both grips allowed. A new
+  class is a new row; spears and the rest (E4, E5) add rows with their own geometry.
+- Grab anchors are weapon-system data (`Weapon.h GrabAnchor`, `WeaponDef::anchors`), made from a
+  def's handle by `DefaultAnchors` (the katana's hilt and the tanto's handle get theirs the same
+  way; nothing reads those two yet, their verified paths are unchanged). `PickAnchor` gives, for
+  the palm in the weapon's own frame, the anchor and the fingers' middle on it (a whole fist on
+  the handle, `kGuardRoom` under the guard), or its authored place when the hand never met it.
+  The enemy take holds the weapon where the hand closed (`AskTake(..., holdAt)`), and logs
+  `grab: an enemy's saber anchor handle at -6.0 cm along it (where the hand closed; the palm 1.2 cm off it; its handle -22.0 to 8.0 cm)`.
+- The last grip a pull falls back on (`LastGripFor`, `LentGrips`): the weapon's own once taken
+  (kept per game object, eight at a time); a weapon never taken before, the grip this hand last
+  took ANY blade with (the katana, the tanto, an enemy's: `g_handLastGrip`); else its class's
+  default. The `pull:` line says which.
+
+**Tests:** foreign_weapon_selftest TestInherits (every row makes a def with both grips and an
+anchor; DecideGrip forward, reverse and the pull's last grip on each; PickAnchor on the handle,
+under the guard, never met; the held def slid to the anchor; LastGripFor and LentGrips).
+**Headset:** untested.

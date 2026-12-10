@@ -56,6 +56,27 @@ struct ArmSegment {
     float radius = 0.0f;
 };
 
+// A grab anchor (2026-12-10, the owner: "the grab anchors ... They just need to be done. But it
+// should be something that is decoupled from the actual weapon, so when we instantiate these
+// weapons, they can inherit those properties from the class"): a stretch of the weapon's own Z
+// (cm) where a hand may close, how thick it is there, how far from it a palm still takes it,
+// and where the fingers' middle sits when the hand never met it (a pull from afar). A def's
+// anchors come from its handle (DefaultAnchors) unless it authors its own; the take picks one
+// and the place on it (PickAnchor) for any weapon, so a new weapon gets them by its def alone.
+struct GrabAnchor {
+    const char* name = "";
+    float from = 0.0f;    // cm along its Z: the pommel's end of the stretch
+    float to = 0.0f;      // the guard's end
+    float radius = 1.5f;  // cm round its axis
+    float reach = 15.0f;  // cm from the palm to its surface: within this the hand met it
+    float at = 0.0f;      // the fingers' middle for a take that never met it
+};
+inline constexpr int kMaxAnchors = 3;
+// The fist's half width along a handle (the right hand on the katana's hilt: ScabbardDef.h
+// kHiltFingerHalf) and the room left under a guard.
+inline constexpr float kFistHalf = kHiltFingerHalf;
+inline constexpr float kAnchorGuardRoom = kGuardRoom;
+
 struct WeaponDef {
     const char* name = "";
     // False for the bare hands (Unarmed.h HandsDef): no blade and nothing held; `strike` (along
@@ -73,6 +94,105 @@ struct WeaponDef {
     float slideLow = 0.0f;         // and how far (hilt::kLowest)
     float meetReach = 15.0f;       // cm: a take from further never met the handle (W2)
     float throwScale = 1.0f;       // ThrowRelease.h: of the hand's speed and spin
+    GrabAnchor anchors[kMaxAnchors];  // where hands close on it (DefaultAnchors: its handle)
+    int anchorCount = 0;
+};
+
+// Its handle as its one anchor: the whole handle span, the def's own hand place for a pull.
+inline void DefaultAnchors(WeaponDef& d, const char* name = "handle") {
+    GrabAnchor a;
+    a.name = name;
+    a.from = std::fmin(d.handle.from, d.handle.to);
+    a.to = std::fmax(d.handle.from, d.handle.to);
+    a.radius = d.spec.handRadius > 0.0f ? d.spec.handRadius : 1.5f;
+    a.reach = d.meetReach;
+    a.at = std::isfinite(d.spec.hand) ? std::fmax(a.from, std::fmin(a.to, d.spec.hand)) : 0.5f * (a.from + a.to);
+    d.anchors[0] = a;
+    d.anchorCount = 1;
+}
+
+// Where a hand closes on a weapon: which anchor, the fingers' middle along the weapon's Z (on
+// that anchor, the fist kept whole on it and kAnchorGuardRoom under its guard end), how far the
+// palm was from its axis, and whether that counts as having met it.
+struct AnchorPick {
+    int index = -1;
+    float along = 0.0f;     // cm along its Z: the fingers' middle
+    float off = 1.0e9f;     // cm from the palm to the anchor's surface
+    bool met = false;
+};
+// `palm`: the fingers' middle in the weapon's own frame (null: not known: the anchor's `at`).
+inline AnchorPick PickAnchor(const WeaponDef& d, const float* palm) {
+    AnchorPick p;
+    for (int i = 0; i < d.anchorCount && i < kMaxAnchors; ++i) {
+        const GrabAnchor& a = d.anchors[i];
+        float low = a.from + kFistHalf, high = a.to - kFistHalf - kAnchorGuardRoom;
+        if (low > high) {
+            low = high = 0.5f * (a.from + a.to);
+        }
+        float along = a.at, off = 1.0e9f;
+        if (palm && std::isfinite(palm[0]) && std::isfinite(palm[1]) && std::isfinite(palm[2])) {
+            const float z = std::fmax(a.from, std::fmin(a.to, palm[2]));
+            off = std::fmax(0.0f, std::sqrt(palm[0] * palm[0] + palm[1] * palm[1] +
+                                            (palm[2] - z) * (palm[2] - z)) - a.radius);
+            along = palm[2];
+        }
+        along = std::fmax(low, std::fmin(high, along));
+        if (p.index < 0 || off < p.off) {
+            p.index = i;
+            p.along = along;
+            p.off = off;
+            p.met = off <= a.reach;
+        }
+    }
+    if (p.index >= 0 && !p.met) {
+        const GrabAnchor& a = d.anchors[p.index];
+        float low = a.from + kFistHalf, high = a.to - kFistHalf - kAnchorGuardRoom;
+        if (low > high) {
+            low = high = 0.5f * (a.from + a.to);
+        }
+        p.along = std::fmax(low, std::fmin(high, a.at));  // never met: its authored place
+    }
+    return p;
+}
+
+// The last grip a take falls back on (DecideGrip's `last`): the weapon's own once it has been
+// taken; a weapon never taken (an enemy's sword picked up for the first time) the grip this
+// HAND last took a blade with, so a pull from afar arrives as that hand last held a blade; else
+// the weapon's default. (2026-12-10: every enemy weapon shared one static last grip, Forward
+// until a near take changed it, so pulled swords always came forward.)
+inline Grip LastGripFor(bool weaponTaken, Grip weaponLast, bool handKnown, Grip handLast, Grip def) {
+    return weaponTaken ? weaponLast : handKnown ? handLast : def;
+}
+
+// The last grips of the lent weapons (by the game's object), a few at a time.
+struct LentGrips {
+    static constexpr int kKept = 8;
+    uintptr_t id[kKept] = {};
+    Grip grip[kKept] = {};
+    int next = 0;
+    bool Find(uintptr_t w, Grip* out) const {
+        for (int i = 0; i < kKept; ++i) {
+            if (w != 0 && id[i] == w) {
+                *out = grip[i];
+                return true;
+            }
+        }
+        return false;
+    }
+    void Note(uintptr_t w, Grip g) {
+        if (w == 0) {
+            return;
+        }
+        for (int i = 0; i < kKept; ++i) {
+            if (id[i] == w) {
+                grip[i] = g;
+                return;
+            }
+        }
+        id[next] = w;
+        grip[next] = g;
+        next = (next + 1) % kKept;
+    }
 };
 
 inline const GripPose& PoseOf(const WeaponDef& d, Grip g) {
@@ -93,6 +213,7 @@ inline WeaponDef KatanaDef(float slide = 0.0f) {
     d.handle = HandleSpan{hilt::kBottom, hilt::kRightHigh};
     d.slides = true;
     d.slideLow = hilt::kLowest;
+    DefaultAnchors(d, "hilt");
     return d;
 }
 
@@ -109,6 +230,7 @@ inline WeaponDef TantoDef(float handle, float length, float grip, float mass) {
     d.defaultGrip = Grip::Reverse;  // bout 155
     d.handle = HandleSpan{d.spec.pommel, d.spec.guard};
     d.slides = false;
+    DefaultAnchors(d, "handle");
     return d;
 }
 

@@ -807,6 +807,9 @@ std::atomic<int> g_pullClaim[2] = {-1, -1};
 // WeaponObjects.h WithDynamic): routed as a claim on the mod's own things (the holster yields).
 std::atomic<bool> g_lentClaim[2] = {};
 std::atomic<bool> g_weaponPull{true};
+// The grip each hand last took any blade with (the katana, the tanto, an enemy's), -1 none yet:
+// a weapon never taken before falls back on it (Weapon.h LastGripFor, 2026-12-10).
+std::atomic<int> g_handLastGrip[2] = {-1, -1};
 // No sheathing in a block or a parry (SheatheGuard.h, bout 226); no_sheathe_guard.txt: as before.
 std::atomic<bool> g_sheatheGuard{true};
 // Two hands on one weapon (TwoHand.h): each weapon's support-hand share (0 the katana, 1 the
@@ -7105,6 +7108,9 @@ dualwield::Grip GripAtTake(heldblade::Kind kind, int side, const float* blade, f
         std::isfinite(dot) ? std::acos(std::fmax(-1.0f, std::fmin(1.0f, -dot))) * 57.29578f : -1.0f,
         dualwield::GripName(last), dualwield::GripName(way), how);
     g_weapons[k].lastGrip.store(static_cast<int>(way), std::memory_order_relaxed);
+    if (side == 0 || side == 1) {
+        g_handLastGrip[side].store(static_cast<int>(way), std::memory_order_relaxed);
+    }
     // A take is held the standard way round its handle; a pass or a hand-over sets its own turn
     // after this (KeepOnRegrip, Regrip.h).
     g_regripRoll[k].store(0.0f, std::memory_order_relaxed);
@@ -7215,10 +7221,14 @@ int g_lentLitCount = 0;
 // (Weapon.h DecideGrip: the hand along its blade, met within its meetReach; a pull from afar
 // keeps the last grip). `root` is Jin's.
 void TakeLent(int side, const enemyweapons::Loose& l, float distance, const float root[16]) {
-    static weapon::Grip lastGrip = weapon::Grip::Forward;  // every enemy weapon's last grip
+    // Each enemy weapon's own last grip once taken (Weapon.h LentGrips); one never taken falls
+    // back on this hand's last blade grip (LastGripFor): the weapon system's state, per weapon.
+    static weapon::LentGrips lentGrips;
     const enemyweapons::Switch sw = enemyweapons::Current();
     const foreignweapon::Foreign f = foreignweapon::Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage);
     float along = NAN;
+    float palmLocal[3] = {NAN, NAN, NAN};
+    bool palmKnown = false;
     float hand[16], calibration[16], grip[16], weaponFrame[16];
     if (f.ok && PlayerHandJoint(side, hand) && weapon::Calibration(side, calibration) &&
         attach::GripFrame(calibration, hand, grip) && foreignweapon::Unscaled(l.frame, weaponFrame)) {
@@ -7227,16 +7237,42 @@ void TakeLent(int side, const enemyweapons::Loose& l, float distance, const floa
             z[k] = grip[8] * root[k] + grip[9] * root[4 + k] + grip[10] * root[8 + k];
         }
         along = z[0] * weaponFrame[8] + z[1] * weaponFrame[9] + z[2] * weaponFrame[10];
+        // The fingers' middle (the grip frame's hilt::Middle(0)), in the weapon's own frame: where
+        // on it the hand closes (its grab anchor, Weapon.h PickAnchor).
+        const float mid[3] = {0.0f, 0.0f, hilt::Middle(0.0f)};
+        float model[3], world[3];
+        nativedraw::ToModel(mid, grip, model);
+        nativedraw::ToModel(model, root, world);
+        palmKnown = nativedraw::ToLocal(world, weaponFrame, palmLocal);
     }
+    weapon::Grip own = weapon::Grip::Forward;
+    const bool weaponTaken = lentGrips.Find(l.weapon, &own);
+    const int handGrip = g_handLastGrip[side == 0 ? 0 : 1].load(std::memory_order_relaxed);
+    const weapon::Grip last = weapon::LastGripFor(weaponTaken, own, handGrip >= 0,
+                                                  static_cast<weapon::Grip>(handGrip < 0 ? 0 : handGrip),
+                                                  f.ok ? f.def.defaultGrip : weapon::Grip::Forward);
+    const weapon::AnchorPick anchor = f.ok ? weapon::PickAnchor(f.def, palmKnown ? palmLocal : nullptr)
+                                           : weapon::AnchorPick{};
+    // Met: the press was within its meet reach (the pull's distance), as before.
+    const bool met = f.ok && distance <= f.def.meetReach;
     weapon::GripWhy why = weapon::GripWhy::Unknown;
-    const weapon::Grip held =
-        f.ok ? weapon::DecideGrip(f.def, along, distance <= f.def.meetReach, lastGrip, &why) : lastGrip;
-    Log("pull: the %s grip takes enemy weapon %llX (type %d, %s, %.0f cm): %s grip (%s, along %.2f)",
+    const weapon::Grip held = f.ok ? weapon::DecideGrip(f.def, along, met, last, &why) : last;
+    Log("pull: the %s grip takes enemy weapon %llX (type %d, %s, %.0f cm): %s grip (%s, along %.2f; "
+        "its last grip %s, %s)",
         dualwield::SideName(side), static_cast<unsigned long long>(l.weapon), l.type,
         enemyweapons::TypeName(l.type), distance, held == weapon::Grip::Reverse ? "reverse" : "forward",
-        weapon::GripWhyName(why), along);
-    if (foreignweapon::AskTake(side, l, distance, held, sw)) {
-        lastGrip = held;
+        weapon::GripWhyName(why), along, last == weapon::Grip::Reverse ? "reverse" : "forward",
+        weaponTaken ? "this weapon's own" : handGrip >= 0 ? "this hand's last blade grip" : "its class's default");
+    const float holdAt = anchor.index >= 0 && met ? anchor.along : NAN;
+    if (anchor.index >= 0) {
+        Log("grab: %s anchor %s at %.1f cm along it (%s; the palm %.1f cm off it; its handle %.1f to %.1f cm)",
+            f.def.name, f.def.anchors[anchor.index].name, met ? anchor.along : f.def.anchors[anchor.index].at,
+            met ? "where the hand closed" : "the hand never met it: its authored place",
+            palmKnown ? anchor.off : -1.0f, f.def.anchors[anchor.index].from, f.def.anchors[anchor.index].to);
+    }
+    if (foreignweapon::AskTake(side, l, distance, held, sw, holdAt)) {
+        lentGrips.Note(l.weapon, held);
+        g_handLastGrip[side == 0 ? 0 : 1].store(static_cast<int>(held), std::memory_order_relaxed);
         // The challenge (ChallengeGame.h): an enemy's weapon taken (or pulled) is a flash.
         challenge::NoteDraw(distance <= f.def.meetReach ? challenge::Source::Foreign
                                                         : challenge::Source::Pull,
