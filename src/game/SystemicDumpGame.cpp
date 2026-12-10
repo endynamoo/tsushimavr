@@ -1,5 +1,6 @@
 #include "game/SystemicDumpGame.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 
 #include <windows.h>
 
@@ -875,5 +876,25 @@ void ReadSwitch(const std::wstring& dir) {
     for (const std::string& l : lines) Log("%s", l.c_str());
     for (const Dump& d : dumps) Write(dir, d);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "systemicdump"; }
+    std::wstring_view Switch() const override { return L"systemic_dump.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        systemicdump::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        systemicdump::NoteImage(c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::systemicdump

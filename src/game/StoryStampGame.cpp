@@ -1,4 +1,5 @@
 #include "game/StoryStampGame.h"
+#include "feature/Feature.h"
 #include "game/TutorialsGame.h"
 
 #include <windows.h>
@@ -792,5 +793,25 @@ void ReadSwitch(const std::wstring& dir) {
 bool HoldsWorldRequests() { return g_hold.load(std::memory_order_relaxed); }
 
 bool SpiritStartDone() { return g_spiritDone.load(std::memory_order_relaxed); }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "storystamp"; }
+    std::wstring_view Switch() const override { return L"story.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        storystamp::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx&) override {
+        storystamp::NoteImage();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::storystamp

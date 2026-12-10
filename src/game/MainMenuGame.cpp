@@ -1,5 +1,6 @@
 #include "game/MainMenuGame.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 #include "game/GameSound.h"
 
 #include <windows.h>
@@ -2409,5 +2410,26 @@ bool GameMenuUp(int* count, int* screen) {
     if (screen) *screen = read ? first : -1;
     return gamemenu::GameMenuDecision(read, up, n);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "seamless+mainmenu"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        seamless::ReadSwitch(v.Dir());  // first: main_menu.txt's read uses it
+        mainmenu::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        mainmenu::NoteImage(c.gameplay, c.menu);  // first: it takes the seamless boot's load
+        seamless::NoteImage(c.gameplay, c.cutscene, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::mainmenu

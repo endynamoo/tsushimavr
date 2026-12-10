@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/StoryProbeGame.h"
 #include "game/StoryStampGame.h"
 #include "game/WorldLook.h"
@@ -133,5 +134,21 @@ void Update(bool cutscene) {
 bool Allowed() { return g_allowed; }
 
 const char* WhyNow() { return WhyName(g_gate.why()); }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "worldlook"; }
+    void OnImage(const feature::ImageCtx& c) override {
+        worldlook::NoteImage(c.gameplay, c.cutscene, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::worldlook

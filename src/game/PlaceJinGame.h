@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Placing Jin, the game side (docs/PLACE-JIN.md; the pure part is PlaceJin.h). The game's own
 // warp places the hero in its SetTransforms state with SetWorldMatrix (+0x93F2E0), his velocity
 // and spin set to zero, and CHero's reset after a warp; the mod makes the same calls on the
@@ -42,5 +46,9 @@ void NoteImage(bool inPlay);
 // Control thread, twice a second: place.txt in `dir` (the game folder), and the lines the
 // game's thread handed over.
 void ReadSwitch(const std::wstring& dir);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// place.txt's read, and every image.
+feature::Feature& TableRow();
 
 }  // namespace tsv::placejin

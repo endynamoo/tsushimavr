@@ -14,6 +14,7 @@
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"  // kHeroVtable
 #include "game/GamePiecesGame.h"
 #include "game/GroundRay.h"
@@ -410,5 +411,25 @@ void ReadSwitch(const std::wstring& dir) {
     }
     for (const std::string& l : lines) Log("%s", l.c_str());
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "placejin"; }
+    std::wstring_view Switch() const override { return L"place.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        placejin::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        placejin::NoteImage(c.gameplay);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::placejin

@@ -1,5 +1,6 @@
 #include "game/SkipSeekProbe.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 
 #include <windows.h>
 
@@ -227,5 +228,22 @@ bool TrySeekToEnd() {
         "fast-forward runs");
     return false;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "skipseek"; }
+    std::wstring_view Switch() const override { return L"skip_seek.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        skipseek::ReadSwitch(v.Dir());
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::skipseek

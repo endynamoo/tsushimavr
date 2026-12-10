@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The world look's gate, the game's side (the rules in WorldLook.h): whether sunshine.txt and
 // legends_world.txt may change the world's light now. Closed in the prologue (until the spirit
 // start is done), on the title screen, in any cutscene and in a load; they give the game its own
@@ -24,5 +28,9 @@ void Update(bool cutscene);
 bool Allowed();
 // Why it is closed ("play" while open).
 const char* WhyNow();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// the world look's gate, every image (OnBlend's Update stays in the hub until P4).
+feature::Feature& TableRow();
 
 }  // namespace tsv::worldlook

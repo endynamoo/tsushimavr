@@ -2,6 +2,10 @@
 
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The game's own sounds, triggered by the mod at runtime (docs/GAME-SOUND.md). The mod never
 // ships or plays audio of its own: it only asks the game's Wwise for the game's events and
 // states. Pinned build only: every function called is byte-checked first, and on a mismatch
@@ -48,5 +52,9 @@ void PlayFocusStart();
 void PlayFocusEnd();
 // Whether the focus sound is on now (the game's thread has started it and not ended it).
 bool FocusSoundActive();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// the game's own sounds, every image.
+feature::Feature& TableRow();
 
 }  // namespace tsv::gamesound

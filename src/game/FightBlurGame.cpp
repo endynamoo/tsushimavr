@@ -10,6 +10,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/FightBlur.h"
 #include "game/RoomMove.h"
 #include "game/SteadyRender.h"
@@ -198,5 +199,21 @@ void OnBlend(uintptr_t owner, uint8_t* set, bool cutscene, bool vr) {
             static_cast<unsigned long long>(g_holdWrites));
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "fightblur"; }
+    void OnImage(const feature::ImageCtx& c) override {
+        fightblur::NoteImage(c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::fightblur

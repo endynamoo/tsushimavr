@@ -5,6 +5,10 @@
 
 #include "game/CutsceneSkip.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The game side of skipping a cutscene by holding A (game/CutsceneSkip.h has the logic,
 // docs/CUTSCENE-SKIP.md the design). Three threads use it:
 //
@@ -55,6 +59,10 @@ float GameScale();
 // unmute of a start that ended in a skip.
 void MuteForSkip(bool mute);
 void RecoverMuteOnce(uint64_t now, uint64_t start, bool skipping);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// the held A's settings (ReadSettings) and every image (NoteImage).
+feature::Feature& TableRow();
 
 }  // namespace tsv::cutsceneskip
 

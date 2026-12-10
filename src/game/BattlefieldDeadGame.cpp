@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/BattlefieldDead.h"
 #include "game/GamePiecesGame.h"
 #include "game/IntroHorde.h"  // kLocalHero, kLife
@@ -515,5 +516,22 @@ void NoteImage(bool gameplay, bool menu) {
         Status(mgr);
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "battlefield"; }
+    std::wstring_view Switch() const override { return L"battlefield.txt"; }
+    void OnImage(const feature::ImageCtx& c) override {
+        battlefield::NoteImage(c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::battlefield

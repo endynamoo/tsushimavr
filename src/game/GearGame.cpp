@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/ArmourKeys.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
@@ -1515,5 +1516,22 @@ int ClampCount(int kind, int was, int wanted) {
     }
     return kept;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "gear"; }
+    std::wstring_view Switch() const override { return L"gear.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        gear::ReadSwitch(v.Dir());
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::gear

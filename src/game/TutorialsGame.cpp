@@ -7,6 +7,7 @@
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 #include "game/ModSaveGame.h"
 #include "game/OccupationGame.h"
 #include "game/StoryProbe.h"
@@ -163,5 +164,25 @@ void ReadSwitch(const std::wstring& dir) {
             why && *why ? "; waiting: " : "", why && *why ? why : "");
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "tutorials"; }
+    std::wstring_view Switch() const override { return L"tutorials.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        tutorials::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx&) override {
+        tutorials::NoteImage();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::tutorials
