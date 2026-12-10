@@ -756,7 +756,8 @@ Made MakeOne(Garrison& g, bool wantOni, bool* oni, const char** why) {
         Count([&](Tally& t) { (*oni ? t.oniMade : t.mongolsMade) += 1; });
         return Made::Yes;
     }
-    if (no == spawnsys::Refusal::MayNot && r.faction == spawnsys::Faction::Oni) {
+    if ((no == spawnsys::Refusal::MayNot || no == spawnsys::Refusal::ForeignKind) &&
+        r.faction == spawnsys::Faction::Oni) {
         for (int k = 0; k < onigroups::kDefaultKindCount; ++k) {
             if (g_oniKinds[k] == r.kind) g_oniRefused |= 1u << k;
         }

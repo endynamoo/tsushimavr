@@ -278,3 +278,26 @@ The rules now:
   mod holds (an encounter with our people) is forgotten and left in it as it is, never defeated.
 - **No member added to a roster just retired from** (`BusyRosters`, 2 s, `Refusal::RosterBusy`).
 - The 10 s line says `in play` or `PAUSED`, and counts the never-appeared left (not defeated).
+
+## Crash 7 (16:37:08.743, cab40329) and the end of the game's defeat for never-appeared members
+
+[live] `oni: group 2: an Oni member never appeared (retired in its roster; 1 of 2)` at
+16:37:07.367 and `2 of 2` at 08.374, two group persons made at 08.620 (encounter whole for 3 s),
+the crash at `+0xA49D23` 120 ms later. The 7th crash with an Oni member of a host roster retired
+(or made) just before it. The Oni groups' "retired in its roster" line is their reading of the
+spawn system's own never-appeared note: the defeat was the spawn system's (`DefeatUnappeared`
+only spared held rosters, and an Oni host roster with no person of ours was not held). The
+other callers (clones, the spirit dog, the yard) retire through `spawnsys::Release`, which
+defeated a member with no person the same way. Nothing else in the mod calls `+0x9455A0`.
+
+The rules now:
+
+- **No member of a foreign kind is made** (`KindAllowed`, `Refusal::ForeignKind`): a request
+  whose replaced kind is none of the roster's own entries' (the Oni groups', the towns' Oni,
+  legends `spawn`) is refused. The Oni groups take it as a refused kind (the other kinds go on,
+  all refused: no group fills); the towns make Mongols in their place. The Oni wait for
+  rosters of their own (feat/oni-own-groups).
+- **No never-appeared member is ever defeated by the game's code**, held roster or not, from
+  any caller (`DefeatUnappeared` is false; `Release` of a member with no person forgets it). It
+  is left in its roster as it is. Cost: a roster with such a member may not count as defeated (a
+  camp's "rosters defeated" could wait on it); with persons on, most members get their person.

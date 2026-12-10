@@ -184,7 +184,7 @@ private:
 // Why a request made nothing: the system's limits (Admit), then the game's answers (Spawn).
 enum class Refusal : uint8_t {
     None, NotReady, Cap, Fps, Budget, Full, Paused, RosterBusy,  // the system's
-    RosterGone, NoEntry, MayNot, MakeFailed, Count,  // the game's
+    RosterGone, NoEntry, MayNot, MakeFailed, ForeignKind, Count,  // the game's
 };
 
 inline const char* RefusalName(Refusal r) {
@@ -201,6 +201,9 @@ inline const char* RefusalName(Refusal r) {
         case Refusal::NoEntry: return "the member's roster entry was not found";
         case Refusal::MayNot: return "the game's spawn manager refused the kind (MaySpawn)";
         case Refusal::MakeFailed: return "the game made no member (MakeMember)";
+        case Refusal::ForeignKind:
+            return "its kind is none of the roster's own (an Oni in a host roster of the game's: none "
+                   "until the Oni have rosters of their own)";
         default: return "?";
     }
 }
@@ -527,9 +530,14 @@ private:
     int next_ = 0;
 };
 
-// A never-appeared member of a held roster (an encounter with our people) is never defeated by the
-// game's code: forgotten, left in its roster as it is.
-inline bool DefeatUnappeared(bool rosterHeld) { return !rosterHeld; }
+// A never-appeared member is never defeated by the game's code (crash 7, 16:37:08: the 7th crash
+// with an Oni member of a host roster retired just before it): forgotten, left in its roster as it
+// is, whatever roster or encounter it is in.
+inline bool DefeatUnappeared(bool /*rosterHeld*/) { return false; }
+
+// A member of another kind than its roster's own (an Oni from a Mongol host's entry) is not made
+// at all (Refusal::ForeignKind): the game never makes such a member.
+inline bool KindAllowed(uint64_t replaced, bool ownKind) { return !replaced || ownKind; }
 
 // A person is asked only once its encounter has been whole for kStableMs without a break.
 inline constexpr uint64_t kStableMs = 3000;

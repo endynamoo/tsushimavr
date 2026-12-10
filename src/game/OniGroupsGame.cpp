@@ -202,7 +202,7 @@ void Fill(uint64_t now) {
                     KindText(r.kind, hex, sizeof(hex)), g.made, g.wanted);
                 continue;
             }
-            if (no == spawnsys::Refusal::MayNot) {
+            if (no == spawnsys::Refusal::MayNot || no == spawnsys::Refusal::ForeignKind) {
                 if (!g_refused) g_refusedAt = now;
                 g_refused |= 1u << which;
                 if (!(g_refusedSaid & (1u << which))) {

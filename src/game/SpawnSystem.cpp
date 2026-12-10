@@ -702,8 +702,8 @@ void StepMembers(uint64_t now, bool calm) {
             g_busy.Add(m.roster, now);
             g_inbox[static_cast<int>(m.caller)].Push(NoteOf(e, m, now));
             if (g_endLines.Allow(now)) {
-                Log("spawn: a %s member %p (roster %p) did not appear in %.0f s (%s): its roster is held "
-                    "(our people's encounter), so it is left in it as it is (not defeated)",
+                Log("spawn: a %s member %p (roster %p) did not appear in %.0f s (%s): left in its roster "
+                    "as it is (never the game's defeat)",
                     CallerName(m.caller), reinterpret_cast<void*>(m.member),
                     reinterpret_cast<void*>(m.roster), static_cast<double>(kAppearMs) / 1000.0,
                     NeverReason(m));
@@ -1009,6 +1009,7 @@ uintptr_t Spawn(const Request& r, const char** why, Refusal* refusal) {
     const uintptr_t manager = Get<uintptr_t>(Base() + horde::kSpawnManager, 0);
     if (!manager) return refuse(Refusal::NotReady);
     uintptr_t entry = r.entry;
+    if (!KindAllowed(r.kind, OwnKind(r.roster, r.kind))) return refuse(Refusal::ForeignKind);
     if (entry && r.kind) {
         uint8_t* copy = g_copies[g_nextCopy];
         if (!Read(entry, copy, horde::kEntryStride)) return refuse(Refusal::NoEntry);
@@ -1139,7 +1140,9 @@ const char* Release(uintptr_t member, const char* who) {
     } else {
         const uintptr_t person = Get<uintptr_t>(member + horde::kMemberPerson, 0);
         if (!person) {
-            done = RetireUnspawned(who, roster, member);
+            // Never the game's defeat for a member with no person (crash 7): forgotten.
+            (void)who;
+            done = "it never appeared: left in its roster as it is (not defeated)";
         } else if (IsPerson(person) && PersonAlive(person)) {
             done = CallDefeat(member) ? "defeated by the game's own code (its person falls; left in "
                                         "its roster, nothing freed)"

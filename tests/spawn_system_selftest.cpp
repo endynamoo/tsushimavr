@@ -711,7 +711,11 @@ void TestPerson() {
     Check("busy: waits are the system's limits", Limit(Refusal::Paused) && Limit(Refusal::RosterBusy) &&
                                                      std::strcmp(RefusalName(Refusal::Paused), "?") != 0 &&
                                                      std::strcmp(RefusalName(Refusal::RosterBusy), "?") != 0);
-    Check("held: never defeated", !DefeatUnappeared(true) && DefeatUnappeared(false));
+    Check("never-appeared: never defeated, held or not", !DefeatUnappeared(true) && !DefeatUnappeared(false));
+    Check("kind: the roster's own or none replaced", KindAllowed(0, false) && KindAllowed(0x55, true) &&
+                                                         !KindAllowed(0x55, false));
+    Check("kind: a foreign kind is the game's answer, not a wait",
+          !Limit(Refusal::ForeignKind) && std::strcmp(RefusalName(Refusal::ForeignKind), "?") != 0);
 
     // Holding the rosters our persons stand in (the crash of 15:59:39).
     static RosterHolds h;
