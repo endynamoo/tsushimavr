@@ -2903,7 +2903,7 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
                                                                : backstab::Rank::Normal;
     const uint64_t now = GetTickCount64();
     const bool quiet = g_backstabQuiet.Allows(target, now);
-    const backstab::Act act = backstab::Choose(c, part, wants, rank, quiet);
+    const backstab::Act act = backstab::Choose(c, part, wants, rank, quiet, thrust);
     const bool aware = FoughtLately(target) || debugtools::InFight(target);
     char where[200];
     std::snprintf(where, sizeof(where),

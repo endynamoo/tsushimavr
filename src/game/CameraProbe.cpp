@@ -24297,7 +24297,8 @@ void ControlThread() {
                           was.backstab.heavy != next.backstab.heavy ||
                           was.backstab.trigger != next.backstab.trigger ||
                           was.backstab.lethal != next.backstab.lethal ||
-                          was.backstab.lethalDamage != next.backstab.lethalDamage;
+                          was.backstab.lethalDamage != next.backstab.lethalDamage ||
+                          was.backstab.bodyAssassinate != next.backstab.bodyAssassinate;
                 g_tantoConfig = next;
             }
             if (changed && next.on) {
@@ -24317,8 +24318,8 @@ void ControlThread() {
                         "Jin within %.0f deg of the middle of his back; the head by his neck joint), "
                         "aware or not; assassinate %s: %s; without it a lethal stab kills a normal "
                         "enemy and takes %.2f of an elite's or a boss's most health (and a "
-                        "stagger), no animation; a stab into his back from behind (%.0f deg) is "
-                        "an assassination only with the trigger",
+                        "stagger), no animation; a thrust from the neck down (chest, belly, back; "
+                        "his back from behind within %.0f deg) %s",
                         next.backstab.cut, backstab::kShortCut,
                         next.backstab.lethal == backstab::Lethal::Both ? "neck or head"
                         : next.backstab.lethal == backstab::Lethal::Head ? "head"
@@ -24332,7 +24333,10 @@ void ControlThread() {
                         : next.backstab.trigger == backstab::Trigger::Always
                             ? "every lethal stab asks the game's assassination"
                             : "never the game's assassination",
-                        next.backstab.lethalDamage, backstab::kBackCone);
+                        next.backstab.lethalDamage, backstab::kBackCone,
+                        next.backstab.bodyAssassinate
+                            ? "asks the game's assassination without the trigger (body_assassinate on)"
+                            : "is an assassination only with the trigger (body_assassinate off)");
                 } else {
                     Log("tanto: backstab off (tanto.txt `backstab off`)");
                 }

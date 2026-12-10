@@ -273,6 +273,13 @@ void TestLethalConfig() {
           c.backstab.lethal == Lethal::Neck && c.neck == 30.0f);
     c = tanto::Parse(true, "lethal neck lethal both");
     Check("lethal config: lethal both", c.backstab.lethal == Lethal::Both);
+    Check("lethal config: body_assassinate on by default", c.backstab.bodyAssassinate);
+    c = tanto::Parse(true, "body_assassinate off");
+    Check("lethal config: body_assassinate off", !c.backstab.bodyAssassinate);
+    c = tanto::Parse(true, "body_assassinate off body_assassinate on");
+    Check("lethal config: body_assassinate on", c.backstab.bodyAssassinate);
+    c = tanto::Parse(true, "body_assassinate maybe");
+    Check("lethal config: an unknown word keeps it on", c.backstab.bodyAssassinate);
     c = tanto::Parse(true, "lethal_damage 0.3");
     Check("lethal config: lethal_damage", c.backstab.lethalDamage == 0.3f);
     c = tanto::Parse(true, "lethal_damage 0.01 lethal_damage 3");
@@ -335,8 +342,8 @@ void TestPart() {
     head.lethal = Lethal::Head;
     Check("part: lethal head: a stab at the joint is the head (PunchHead's reach)",
           PartOf(head, At(10.0f, 0.0f, 155.0f, 176.0f)) == Part::Head);
-    Check("part: lethal head: the throat 25 cm off is not lethal from the front",
-          PartOf(head, At(25.0f, 0.0f, 140.0f, 176.0f)) == Part::None);
+    Check("part: lethal head: the throat 25 cm off, below the joint, is the body",
+          PartOf(head, At(25.0f, 0.0f, 140.0f, 176.0f)) == Part::Body);
     Config neck = c;
     neck.lethal = Lethal::Neck;
     Check("part: lethal neck: the top of the skull is not",
@@ -348,18 +355,31 @@ void TestPart() {
           PartOf(c, noJoint) == Part::Head);
     // The back: from behind, at torso height (Kage-Kubi's JudgeSmoke).
     Check("part: a thrust into his back from behind", PartOf(c, At(-15.0f, 0.0f, 110.0f, 10.0f)) == Part::Back);
-    Check("part: the chest from the front is the body", PartOf(c, At(15.0f, 0.0f, 110.0f, 176.0f)) == Part::None);
+    Check("part: the chest from the front is the body", PartOf(c, At(15.0f, 0.0f, 110.0f, 176.0f)) == Part::Body);
     Check("part: the back from his side (100 deg) is the body",
-          PartOf(c, At(0.0f, -15.0f, 110.0f, 100.0f)) == Part::None);
-    Check("part: the legs from behind are the body", PartOf(c, At(-15.0f, 0.0f, 50.0f, 10.0f)) == Part::None);
+          PartOf(c, At(0.0f, -15.0f, 110.0f, 100.0f)) == Part::Body);
+    Check("part: the legs from behind are the body (from the neck down)",
+          PartOf(c, At(-15.0f, 0.0f, 50.0f, 10.0f)) == Part::Body);
+    Place unknownBody = At(15.0f, 0.0f, 110.0f, 176.0f);
+    unknownBody.neckJoint = false;
+    unknownBody.neck = 60.0f;
+    Check("part: no joint: below kNeckAbove is the body", PartOf(c, unknownBody) == Part::Body);
+    unknownBody.height = NAN;
+    unknownBody.at[2] = NAN;
+    Check("part: nowhere known: not the body", PartOf(c, unknownBody) == Part::None);
+    Check("part: below the joint", BelowNeck(At(15.0f, 0.0f, 149.0f, 176.0f)) &&
+                                       !BelowNeck(At(15.0f, 0.0f, 151.0f, 176.0f)));
     Check("part: a long cut is never lethal", PartOf(c, At(20.0f, 0.0f, 137.0f, 176.0f, false)) == Part::None);
     Config off = c;
     off.on = false;
     Check("part: off", PartOf(off, At(20.0f, 0.0f, 137.0f, 176.0f)) == Part::None);
     Config narrow = c;
     narrow.cone = 70.0f;
-    Check("part: a 70 cone keeps the front neck out", PartOf(narrow, At(20.0f, 0.0f, 137.0f, 176.0f)) == Part::None);
-    Check("part: names", PartName(Part::Head)[0] == 't' && PartName(Part::None)[0] == 't');
+    Check("part: a 70 cone keeps the front neck out (below the joint: the body)",
+          PartOf(narrow, At(20.0f, 0.0f, 137.0f, 176.0f)) == Part::Body);
+    Check("part: a 70 cone, above the joint from the front: nothing",
+          PartOf(narrow, At(20.0f, 0.0f, 160.0f, 176.0f)) == Part::None);
+    Check("part: names", PartName(Part::Head)[0] == 't' && PartName(Part::None)[0] == 't' && PartName(Part::Body)[0] == 't');
 }
 
 void TestChoose() {
@@ -382,13 +402,31 @@ void TestChoose() {
         {Part::Neck, false, Rank::Elite, true, Act::Heavy, "neck, no trigger, elite: heavy"},
         {Part::Head, false, Rank::Boss, true, Act::Heavy, "head, no trigger, boss: heavy"},
         {Part::Neck, false, Rank::Boss, false, Act::Plain, "neck, no trigger, boss just hit: plain"},
-        {Part::Back, false, Rank::Normal, true, Act::None, "back, no trigger: the tanto's own hit"},
+        {Part::Back, false, Rank::Normal, true, Act::AskGame, "back thrust, no trigger: the assassination"},
+        {Part::Body, false, Rank::Normal, true, Act::AskGame, "chest thrust from the front, no trigger: the assassination"},
+        {Part::Body, false, Rank::Boss, false, Act::AskGame, "body thrust, boss: the assassination (as the trigger's)"},
+        {Part::Body, true, Rank::Elite, true, Act::AskGame, "body, trigger: the assassination"},
         {Part::None, true, Rank::Normal, true, Act::None, "the body with the trigger: own hit"},
         {Part::None, false, Rank::Normal, true, Act::None, "the body: own hit"},
     };
     for (const Row& r : rows) {
         Check(r.name, Choose(c, r.part, r.wants, r.rank, r.quiet) == r.act);
     }
+    Check("choose: a short cut into the body, no trigger: own hit",
+          Choose(c, Part::Body, false, Rank::Normal, true, false) == Act::None);
+    Check("choose: a short cut into the body with the trigger: the assassination",
+          Choose(c, Part::Body, true, Rank::Normal, true, false) == Act::AskGame);
+    Check("choose: a neck short cut is still lethal (no animation)",
+          Choose(c, Part::Neck, false, Rank::Normal, true, false) == Act::Kill);
+    Config noBody = c;
+    noBody.bodyAssassinate = false;
+    Check("choose: body_assassinate off: a body thrust is the tanto's own hit",
+          Choose(noBody, Part::Body, false, Rank::Normal, true) == Act::None &&
+              Choose(noBody, Part::Back, false, Rank::Normal, true) == Act::None);
+    Check("choose: body_assassinate off: the trigger still asks",
+          Choose(noBody, Part::Body, true, Rank::Normal, true) == Act::AskGame);
+    Check("choose: body_assassinate off: the neck still kills",
+          Choose(noBody, Part::Neck, false, Rank::Normal, true) == Act::Kill);
     Config off = c;
     off.on = false;
     Check("choose: off is never lethal", Choose(off, Part::Neck, true, Rank::Normal, true) == Act::None);

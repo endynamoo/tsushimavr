@@ -81,7 +81,8 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   backstab heavy <x>: a stab at the neck from behind, aware or not (Backstab.h)
 //   assassinate trigger|always|off, lethal head|neck|both, lethal_damage <x>: the lethal tanto
 //                 (Backstab.h: a head or neck stab is lethal; the trigger held asks the game's
-//                 assassination for it, or for a back stab)
+//                 assassination for it, or for a back stab), body_assassinate on|off (a thrust
+//                 from the neck down asks the game's assassination without the trigger)
 // The force pull and its sheath (the owner, 2026-12-06: "Tanto needs force pull and tanto
 // scabbard should also be grippable and droppable"; ChoosePull, Scabbard.h SheathHold):
 //   pull <x>      how fast it (and its sheath) comes to the hand, of the katana's force pull's
@@ -211,6 +212,9 @@ inline Config Parse(bool exists, const std::string& text) {
                                 : l == "neck" ? backstab::Lethal::Neck
                                 : l == "both" ? backstab::Lethal::Both
                                               : c.backstab.lethal;
+        } else if (w == "body_assassinate" && i + 1 < count) {
+            const std::string& o = words[i + 1];
+            c.backstab.bodyAssassinate = o == "on" ? true : o == "off" ? false : c.backstab.bodyAssassinate;
         } else if (w == "lethal_damage") {
             number(i + 1, 0.05f, 1.0f, &c.backstab.lethalDamage);
         } else if (w == "backstab" && i + 1 < count) {

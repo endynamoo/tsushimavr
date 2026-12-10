@@ -81,6 +81,8 @@ inline constexpr uint64_t kHeavyQuietMs = 3000; // one heavy backstab a person t
 //   lethal head|neck|both  which stabs are lethal (both)
 //   lethal_damage <x>     a lethal stab without the trigger on an elite or a boss, of his most
 //                         health (0.05 to 1; 0.5); a normal enemy dies
+//   body_assassinate on|off  a thrust from the neck down asks the game's assassination without
+//                         the trigger (on); off: only with the trigger
 enum class Trigger : uint8_t { Held, Always, Off };
 enum class Lethal : uint8_t { Head, Neck, Both };
 
@@ -100,6 +102,11 @@ struct Config {
     Trigger trigger = Trigger::Held;
     Lethal lethal = Lethal::Both;
     float lethalDamage = kLethalDefault;
+    // `body_assassinate on|off` (on): a THRUST from the neck down (chest, belly, back, below his
+    // neck joint), from any side, asks the game's assassination without the trigger (the owner,
+    // 2026-12-10, after the test: "when it's a stab in the chest or something from the front, do
+    // an animation. Anything from the neck down, it can just do an animation").
+    bool bodyAssassinate = true;
 };
 
 // The angle (degrees, 0 to 180) between the middle of his back and the way from him to Jin, on
@@ -299,13 +306,14 @@ inline bool WantsAssassination(Trigger mode, bool held) {
     return mode == Trigger::Always || (mode == Trigger::Held && held);
 }
 
-enum class Part : uint8_t { None, Neck, Head, Back };
+enum class Part : uint8_t { None, Neck, Head, Back, Body };
 inline const char* PartName(Part p) {
     switch (p) {
         case Part::None: return "the body";
         case Part::Neck: return "the NECK";
         case Part::Head: return "the HEAD";
         case Part::Back: return "the BACK";
+        case Part::Body: return "the BODY (from the neck down)";
     }
     return "?";
 }
@@ -324,6 +332,15 @@ struct Place {
 // The neck and the head from within `cone` (180: any side; an unknown side counts only then).
 inline bool FromCone(float angle, float cone) {
     return cone >= 180.0f || InBackCone(angle, cone);
+}
+
+// Where the stab met him is from his neck down: below his neck joint, else below kNeckAbove
+// over his feet; never above his head (unknown: not).
+inline bool BelowNeck(const Place& p) {
+    if (p.neckJoint && std::isfinite(p.at[2]) && std::isfinite(p.neckAt[2])) {
+        return p.at[2] < p.neckAt[2];
+    }
+    return std::isfinite(p.height) && p.height < kNeckAbove;
 }
 
 // Which lethal part the stab met: the neck first, then the head, then the back (Kage-Kubi's
@@ -356,6 +373,8 @@ inline Part PartOf(const Config& c, const Place& p) {
     }
     // The back: from behind, at torso height (a neck the switch left out is not the back).
     if (part == kagekubi::SmokePart::Back) return Part::Back;
+    // From the neck down, any side: below his neck joint (or his neck by height).
+    if (BelowNeck(p)) return Part::Body;
     return Part::None;
 }
 
@@ -370,7 +389,7 @@ enum class Act : uint8_t {
 inline const char* ActText(Act a) {
     switch (a) {
         case Act::None: return "the tanto's own hit";
-        case Act::AskGame: return "the game's ASSASSINATION asked (the trigger)";
+        case Act::AskGame: return "the game's ASSASSINATION asked";
         case Act::Kill: return "LETHAL: the mod's killing hit, no animation";
         case Act::Heavy: return "LETHAL on an elite or a boss: heavy damage, no animation";
         case Act::Plain: return "the tanto's own hit (a heavy lethal stab on him just now)";
@@ -379,10 +398,16 @@ inline const char* ActText(Act a) {
 }
 
 // The decision: `wants` WantsAssassination, `quiet` a heavy one on him is allowed now.
-inline Act Choose(const Config& c, Part part, bool wants, Rank rank, bool quiet) {
+// `thrust`: the stroke was a thrust (a short hard cut is not, for body_assassinate).
+inline Act Choose(const Config& c, Part part, bool wants, Rank rank, bool quiet,
+                  bool thrust = true) {
     if (!c.on || part == Part::None) return Act::None;
-    if (wants) return Act::AskGame;
-    if (part == Part::Back) return Act::None;  // a back stab without the trigger: a body stab
+    if (wants) return Act::AskGame;  // the trigger: the assassination for any part
+    if (part == Part::Back || part == Part::Body) {
+        // From the neck down without the trigger: a thrust asks the assassination
+        // (body_assassinate), else the tanto's own hit.
+        return c.bodyAssassinate && thrust ? Act::AskGame : Act::None;
+    }
     if (rank == Rank::Normal) return Act::Kill;
     return quiet ? Act::Heavy : Act::Plain;
 }
