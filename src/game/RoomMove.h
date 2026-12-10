@@ -33,8 +33,8 @@ bool InFight();
 void SetJin(uintptr_t pawn);
 
 // The arm-swing sprint (ArmSprint.h, arm_sprint.txt): his ground speed set to `stretch` x the
-// game's sprint (1: the game's own), only while the game's sprint runs on his own walk/run (no
-// jump, dodge, roll, pair, dash, Mushin). `armSpeed` (m/s, 0: not sprinting) for the log's
+// base (ArmSprint.h StepBase: the game's sprint when read, else his run; 1: the game's own), while
+// he runs or sprints on his own walk/run (no jump, dodge, roll, pair, dash, Mushin). `armSpeed` (m/s, 0: not sprinting) for the log's
 // mapping. Without a new one, 1 after 0.15 s. Any thread (the pad's).
 void SetArmSprint(float stretch, float armSpeed = 0.0f);
 // combat_pace.txt: in a fight, Jin's slow combat walk is made his usual pace (CombatPace.h).

@@ -211,6 +211,9 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
     static float most = 1.0f, before = 0.0f, after = 0.0f, time = 0.0f;
     static float arms = 0.0f, armsTime = 0.0f, target = 0.0f, targetTime = 0.0f;
     static bool was = false;
+    static ULONGLONG offAt = 0;
+    static int baseSaid = -1;
+    static ULONGLONG baseSaidAt = 0;
     armsprint::StepIn in;
     const ULONGLONG at = g_armTick.load(std::memory_order_relaxed);
     const bool fresh = at != 0 && tick - at <= kArmFreshMs;
@@ -221,14 +224,31 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
     in.dash = dash;
     in.mushin = mushin::Active();
     in.walkGround = walkGround;
-    float run = 0.0f;
-    mushinloco::GaitSpeeds(&run, &in.sprint);
+    mushinloco::GaitSpeeds(&in.run, &in.sprint);
     in.dt = dt;
     const float length = std::sqrt(step[0] * step[0] + step[1] * step[1]);
     const float scale = g_armSpeed.Update(step, in);
     // On while the arms sprint (from the game's sprint threshold up), so the log shows the
-    // mapping at x1 too.
-    const bool on = in.want > 1.0f || energy > 0.0f;
+    // mapping at x1 too; held 0.3 s so a flicker of the pad's thread is not an end.
+    const bool onNow = in.want > 1.0f || energy > 0.0f;
+    if (onNow) offAt = 0;
+    else if (was && offAt == 0) offAt = tick;
+    const bool on = onNow || (was && tick - offAt < 300);
+    // The base the multiple is of (ArmSprint.h StepBase): said once each time it changes (at
+    // most every 5 s), so a fallback is never silent.
+    if (onNow && g_armSpeed.gate() == armsprint::StepGate::Scaled) {
+        const armsprint::BaseSpeed& b = g_armSpeed.base();
+        if (static_cast<int>(b.kind) != baseSaid && (baseSaidAt == 0 || tick - baseSaidAt >= 5000)) {
+            baseSaid = static_cast<int>(b.kind);
+            baseSaidAt = tick;
+            Log("armsprint: the multiple is of his %s, %.0f cm/s (read: run %.0f, sprint %.0f "
+                "cm/s)%s",
+                armsprint::BaseName(b.kind), b.speed, in.run, in.sprint,
+                b.kind == armsprint::Base::Sprint || b.kind == armsprint::Base::Run
+                    ? ""
+                    : ": the gait speeds are not read, so a fallback");
+        }
+    }
     if (on) {
         ++gates[static_cast<int>(g_armSpeed.gate())];
         most = std::fmax(most, scale);
@@ -236,8 +256,9 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
         static ULONGLONG twiceSaid = 0;
         if (armsprint::ReachedTwice(scale) && (twiceSaid == 0 || tick - twiceSaid >= 30000)) {
             twiceSaid = tick;
-            Log("armsprint: x2 reached: his step x%.2f the sprint (%.0f cm/s sprint, arms %.2f m/s)",
-                scale, in.sprint, energy);
+            Log("armsprint: x2 reached: his step x%.2f his own (%.0f cm/s %s base, arms %.2f m/s)",
+                scale, g_armSpeed.base().speed, armsprint::BaseName(g_armSpeed.base().kind),
+                energy);
         }
         if (dt > 0.0f && dt <= 0.25f && std::isfinite(length)) {
             before += length;
@@ -254,25 +275,28 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
     }
     const auto log = [&](const char* when) {
         // The mapping, the second's means: the arms' speed -> the ground speed wanted -> got.
-        Log("armsprint: arms %.2f m/s -> x%.2f the sprint = %.0f cm/s wanted (sprint %.0f); "
-            "ground %.0f cm/s (the game's %.0f)%s",
-            armsTime > 0.0f ? arms / armsTime : 0.0f, in.want,
-            targetTime > 0.0f ? target / targetTime : in.want * in.sprint, in.sprint,
+        const float meanArms = armsTime > 0.0f ? arms / armsTime : 0.0f;
+        const armsprint::BaseSpeed& b = g_armSpeed.base();
+        Log("armsprint: x%.2f (effort %.2f, arms %.2f m/s) of %.0f cm/s %s base -> %.0f cm/s "
+            "wanted; ground %.0f cm/s (the game's %.0f)%s",
+            in.want, armsprint::Detector::EffortOf(meanArms), meanArms, b.speed,
+            armsprint::BaseName(b.kind),
+            targetTime > 0.0f ? target / targetTime : in.want * b.speed,
             time > 0.0f ? after / time : 0.0f, time > 0.0f ? before / time : 0.0f, when);
         Log("armsprint: step x%.2f asked%s: %u updates scaled (up to x%.2f), left as the game's: "
-            "%u not sprinting yet, %u not his walk/run (jump, fall, dodge, roll, ...), %u a game "
-            "move's step, %u a pair, %u the dash, %u Mushin, %u not on foot, %u no gait speeds; "
-            "%.0f -> %.0f cm/s (sprint %.0f cm/s)",
+            "%u not running yet, %u not his walk/run (jump, fall, dodge, roll, ...), %u a game "
+            "move's step, %u a pair, %u the dash, %u Mushin, %u not on foot; "
+            "%.0f -> %.0f cm/s (run %.0f / sprint %.0f cm/s read)",
             in.want, when, gates[static_cast<int>(armsprint::StepGate::Scaled)], most,
-            gates[static_cast<int>(armsprint::StepGate::NotSprint)],
+            gates[static_cast<int>(armsprint::StepGate::NotRunning)],
             gates[static_cast<int>(armsprint::StepGate::NotWalk)],
             gates[static_cast<int>(armsprint::StepGate::GameMove)],
             gates[static_cast<int>(armsprint::StepGate::Pair)],
             gates[static_cast<int>(armsprint::StepGate::Dash)],
             gates[static_cast<int>(armsprint::StepGate::Mushin)],
             gates[static_cast<int>(armsprint::StepGate::NotFoot)],
-            gates[static_cast<int>(armsprint::StepGate::NoGait)],
-            time > 0.0f ? before / time : 0.0f, time > 0.0f ? after / time : 0.0f, in.sprint);
+            time > 0.0f ? before / time : 0.0f, time > 0.0f ? after / time : 0.0f, in.run,
+            in.sprint);
         for (uint32_t& g : gates) g = 0;
         most = 1.0f;
         before = after = time = 0.0f;
