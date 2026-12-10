@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.15, the Samurai update** · Total working hours: **129** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.16, the Samurai update** · Total working hours: **130** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -173,6 +173,8 @@ version you're on is shown under the launcher's name.
 **✅** has been confirmed in the headset. **🟡** is built and on, but not confirmed yet. **🧪** is experimental and
 off by default (turn it on in the launcher or with its settings file).
 
+> **In testing now (built 2026-12-10, not yet confirmed):** the enemy groups' extra members finally appear (the x3 was counted but never seen); a steady view after many reloads; item cards become a small banner with no freeze; the right trigger (or walking in) mounts the horse and takes loot, doors and prompts; arm swings carry Jin up to 3x his run, with a quick dash; a hard head punch launches a normal enemy; enemies' swords with both grips; an easier tanto sheathe; weapons fly from Jin's hands when he dies; a riding tune for pop-in. Being built: Chi-Homura's fire, Kage-Kubi's blink and smoke assassinations, a 2.5x jump with a double jump, the view kept out of enemies' bodies, and the spirit respawn.
+
 ### VR and the view
 
 - ✅ The game in an OpenXR headset, in stereo 3D, with matched left and right images
@@ -180,11 +182,11 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Room scale: walk in your room, and Jin steps his feet to follow
 - ✅ A fixed camera anchor on Jin's upper body, so you never see inside his body
 - ✅ Jin's head and helmet hidden only in your view, so his shadow keeps its head and helmet
-- 🟡 New: his head follows your headset, so his shadow nods and turns with you
+- ✅ New: his head follows your headset, so his shadow nods and turns with you
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
 - ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, and detailed grass further away
 - ✅ Grass that bends away from Jin's body and hands as you walk through it
-- 🟡 Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
+- ✅ Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
   (tune it on the launcher's Picture page)
 - 🟡 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness)
 - ✅ **Alternate eye rendering (AER)** is how 0.2 renders: one eye per game frame.
@@ -229,15 +231,15 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Tosses between hands at your hand's real speed and spin; a hard spin flips the grip
 - 🟡 Force pull for every weapon, enemies' swords included, with either hand, aimed where your controller points
   (palm up, down or sideways); a weapon stuck in the ground always comes out
-- 🟡 Enemies' swords: pull one in, and it follows your hand until you let go
+- ✅ Enemies' swords: pull one in, and it follows your hand until you let go
 - 🟡 Force pull at any angle of the wrist, aimed by your reach as well as where you point
-- 🟡 Two-handing without snaps: the blade stays where it is when the leading hand changes
+- ✅ Two-handing without snaps: the blade stays where it is when the leading hand changes
 - 🟡 Clean forward and reverse grips for either hand, and the left hand as the main hand
-- 🟡 Two blades in one fist: hold the katana and pinch the tanto with the trigger
+- ✅ Two blades in one fist: hold the katana and pinch the tanto with the trigger
 - 🟡 Every weapon stops at Jin's body, walls, rocks and trees; a weapon that sinks into the ground is lifted back out
 - 🟡 The tanto's sheath held the way you hold the katana's hilt, with the other hand drawing the tanto, and the tanto
   never sheathes itself on a block
-- 🟡 Dropped-weapon finder: a small orange marker over every dropped weapon or scabbard, even in tall grass, that
+- ✅ Dropped-weapon finder: a small orange marker over every dropped weapon or scabbard, even in tall grass, that
   pulses within force-pull reach
 - 🟡 Wipe the blood off with a pinch of the left trigger: one full stroke from the guard to the tip cleans the blade
 - 🟡 New: your equipment is remembered with each save: what you carry, and a tanto left in the world stays where it lay
@@ -266,8 +268,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 ### Hand-to-hand (`hand_to_hand.txt`)
 
-- 🟡 Punch with your fists, and block and parry with your forearms; an empty-hand parry never draws the katana
-- 🟡 Grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand; open hands
+- ✅ Punch with your fists, and block and parry with your forearms; an empty-hand parry never draws the katana
+- ✅ Grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand; open hands
   never hit, and a fist grabs nothing
 - 🟡 Punches do light damage, wear down a guard and stagger; a hard punch to the head stuns and knocks him back
   (elites lose their guard, bosses stagger)
@@ -280,7 +282,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ **Mushin**, the focus: with the left grip on the scabbard, click the left stick. The world slows to a tenth while
   Jin keeps his speed. Hard swings dash him into the nearest enemy, and each strike chains to the enemy you look at.
   A storm rolls in with lightning, and clears when you sheathe. Click again, or sheathe, to end it.
-  - 🟡 New: Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it runs
+  - ✅ New: Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it runs
     (1 every 3 s, and a little more per cut), and Mushin ends when it runs out
 - 🟡 **Iai Flash:** draw the katana at an enemy within about 2.5 m in front, and your own cut lands (`iai.txt`)
 - 🟡 **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
