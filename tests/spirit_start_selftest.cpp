@@ -1,9 +1,9 @@
 // Offline checks for the spirit start (src/game/SpiritStart.h, docs/STORY-STAMP.md "Spirit
 // start"): story.txt's at_grant / at_start, the at-grant guard (the beach under way passes), the
-// trigger (the dismount; the grant and the beach's end as fallbacks; not the ridge's skip, not a
-// whole-graph change), the sequence (watch, fade out, stamp, place, the grown-Jin check, the
-// second stamp, fade in) with its timeouts, the failures that fade back in at once, the title,
-// noshore, and the summary line with each step's time.
+// trigger (the dismount; the grant and the beach's end as fallbacks; a held-A skip to the ride's
+// own rows; not the ridge's skip, not a whole-graph change), the sequence (watch, fade out,
+// stamp, place, the grown-Jin check, the second stamp, fade in) with its timeouts, the failures
+// that fade back in at once, the title, noshore, and the summary line with each step's time.
 //
 //   build\bin\spirit_start_selftest.exe
 
@@ -165,36 +165,81 @@ void TestTrigger() {
     Check("trigger: no graph: none", FindTrigger({}).trigger == Trigger::None);
 }
 
-// The owner's skip run (2026-12-09 17:45): held-A skips 1 to 4 ended at 5 .. 13 rows complete,
-// skip 5 took the rows from 14 to 22 mid-skip and 29 at its end (the ride's start), then the ride
-// (30) failed with no dismount.
+// The skip trigger reads the ride's own rows (kRideMarkers), not a row count. m_gp_invasion's
+// row 30 is word 2545, t_ride_through_cavalry_first_beachhead; row 31 t_REFORM_cavalry_on_beach;
+// row 36 the dismount (word 2551). The owner's skip run (2026-12-09 17:45, story_probe_12): held-A
+// skips 1 to 4 ended before the ride; skip 5 ended with the ride row active (214.2 s); MissionFail
+// put it back to none (the checkpoint, 16 rows), and the replayed ride made it active again.
+std::vector<Row> Ride(int done, int32_t rideRow, int32_t reformRow = kRowNone) {
+    std::vector<Row> rows = Graph(done);
+    SetInvasionRow(&rows, 30, kRideMarkers[0].id, rideRow);
+    SetInvasionRow(&rows, 31, kRideMarkers[1].id, reformRow);
+    return rows;
+}
+
 void TestSkipTrigger() {
-    Check("skip: an early cutscene skipped (5 rows): none", FindTrigger(Graph(5), true).trigger == Trigger::None);
-    Check("skip: skip 4's end (13 rows): none", FindTrigger(Graph(13), true).trigger == Trigger::None);
-    Check("skip: mid skip 5 (22 rows): none", FindTrigger(Graph(22), true).trigger == Trigger::None);
-    Found f = FindTrigger(Graph(kRideRows), true);
-    Check("skip: bout 261's 28 rows after the skip trigger", FindTrigger(Graph(28), true).trigger == Trigger::Skip);
-    Check("skip: the checkpoint's 16 rows do not", FindTrigger(Graph(16), true).trigger == Trigger::None);
-    Check("skip: the ride rows after a skip: the trigger",
-          f.trigger == Trigger::Skip && Has(f.why, "skipped") && Has(f.why, "25 rows"));
-    Check("skip: the ride (30) right after the skip: the trigger", FindTrigger(Graph(30), true).trigger == Trigger::Skip);
+    // A skip before the ride: the ride row none, whatever the count.
+    Check("skip: an early cutscene skipped (5 rows): none", FindTrigger(Ride(5, kRowNone), true).trigger == Trigger::None);
+    Check("skip: skip 4's end (13 rows): none", FindTrigger(Ride(13, kRowNone), true).trigger == Trigger::None);
+    Check("skip: the ridge skipped, ride row not yet active (30 rows): none",
+          FindTrigger(Ride(30, kRowNone), true).trigger == Trigger::None);
+    Check("skip: bout 261's 28 rows alone no longer count", FindTrigger(Graph(28), true).trigger == Trigger::None);
+    Check("skip: the checkpoint's 16 rows, ride row reset: none",
+          FindTrigger(Ride(16, kRowNone), true).trigger == Trigger::None);
+    // A skip that lands at the ride: the ride row active.
+    Found f = FindTrigger(Ride(30, kRowActive), true);
+    Check("skip: the ride row active after a skip: the trigger",
+          f.trigger == Trigger::Skip && Has(f.why, "skipped") && Has(f.why, "t_ride_through_cavalry_first_beachhead") &&
+              Has(f.why, "30 rows"));
+    Check("skip: the ride row active with few rows counted: still the trigger",
+          FindTrigger(Ride(16, kRowActive), true).trigger == Trigger::Skip);
+    // A skip during the ride: the ride row complete, the charge's next row active.
+    f = FindTrigger(Ride(31, kRowComplete, kRowActive), true);
+    Check("skip: during the ride (the ride complete, the reform active): the trigger",
+          f.trigger == Trigger::Skip && Has(f.why, "t_ride_through_cavalry_first_beachhead"));
+    f = FindTrigger(Ride(30, kRowNone, kRowActive), true);
+    Check("skip: a later ride row alone (a pass missed the first): the trigger",
+          f.trigger == Trigger::Skip && Has(f.why, "t_REFORM_cavalry_on_beach"));
+    // No skip: the ride is played, the dismount is waited for.
     Check("skip: the ride played, no skip: none (the dismount waited for)",
-          FindTrigger(Graph(30), false).trigger == Trigger::None);
-    // The dismount still names itself when both are there.
-    std::vector<Row> rows = Graph(36);
-    SetInvasionRow(&rows, 36, kDismountMarkers[0].id, kRowActive);
+          FindTrigger(Ride(30, kRowActive), false).trigger == Trigger::None);
+    Check("skip: during the ride, no skip: none",
+          FindTrigger(Ride(31, kRowComplete, kRowActive), false).trigger == Trigger::None);
+    Check("skip: nothing at all: none", FindTrigger(Graph(5), false).trigger == Trigger::None);
+    // A skip after the dismount already happened: the dismount names itself.
+    std::vector<Row> rows = Ride(36, kRowComplete, kRowComplete);
+    SetInvasionRow(&rows, 36, kDismountMarkers[0].id, kRowComplete);
     f = FindTrigger(rows, true);
-    Check("skip: the dismount first", f.trigger == Trigger::Dismount);
-    // The checkpoint after MissionFail (16 rows): a skip there is not the ride.
-    Check("skip: after the checkpoint (16 rows): none", FindTrigger(Graph(16), true).trigger == Trigger::None);
-    // m_gp_invasion done: the beach's end, as before.
-    std::vector<Row> past = Graph(30);
+    Check("skip: after the dismount: the dismount first", f.trigger == Trigger::Dismount);
+    SetInvasionRow(&rows, 36, kDismountMarkers[0].id, kRowActive);
+    Check("skip: at the dismount: the dismount first", FindTrigger(rows, true).trigger == Trigger::Dismount);
+    // A ride id outside m_gp_invasion is not the ride.
+    std::vector<Row> loose = Graph(30);
+    for (Row& r : loose) {
+        if (r.mission == 0 && r.id == kGrantMarkers[5].id) r.id = kRideMarkers[0].id, r.row = kRowActive;
+    }
+    Check("skip: a loose row with the ride's id is not the ride", FindTrigger(loose, true).trigger == Trigger::None);
+    Check("skip: no graph: none", FindTrigger({}, true).trigger == Trigger::None);
+    // m_gp_invasion done (the whole intro skipped): the beach's end, as before.
+    std::vector<Row> past = Ride(30, kRowComplete);
     for (Row& r : past) {
         if (r.mission == kMissions[kInvasion].id) r.graph = kComplete;
     }
     Check("skip: m_gp_invasion complete: past the beach", FindTrigger(past, true).trigger == Trigger::PastBeach);
+    Check("skip: m_gp_invasion complete, no skip: past the beach", FindTrigger(past, false).trigger == Trigger::PastBeach);
+    // The markers' ids are distinct from each other and from the dismount's.
+    bool distinct = true;
+    for (size_t i = 0; i < sizeof(kRideMarkers) / sizeof(kRideMarkers[0]); ++i) {
+        for (size_t j = i + 1; j < sizeof(kRideMarkers) / sizeof(kRideMarkers[0]); ++j) {
+            if (kRideMarkers[i].id == kRideMarkers[j].id) distinct = false;
+        }
+        for (const Named& d : kDismountMarkers) {
+            if (d.id == kRideMarkers[i].id) distinct = false;
+        }
+    }
+    Check("skip: the ride markers are distinct", distinct);
     // The at-grant guard still holds at the ride (the stamp's guard after a skip).
-    Check("skip: the at-grant guard holds at the ride rows", Guard(Graph(kRideRows), true).newGame);
+    Check("skip: the at-grant guard holds at the ride rows", Guard(Ride(30, kRowActive), true).newGame);
 }
 
 // The game side, as a test drives it.
