@@ -250,3 +250,31 @@ The rule now (`PersonAllowed`, `Bans`):
 (OniGroups.h) and never touch an encounter's lists. Their members were what was retired before
 crashes 1 to 4 and made before crash 5; with the rule above they get no person, and their
 retirement cannot null a slot of an encounter with our people (the holds).
+
+## Crash 6 (16:24:43.109, e95a2c05): +0x8CCC1B, reading 0x270
+
+[static] `+0x8CCBC8..+0x8CCC26` is the game's walk of **all its encounters** (a linked list, head
+`+0x34D8D50`, next `+0x670`): by the encounter's state `+0x5A8` it calls its vtable `+0x270` or
+`+0x268`. `rax = [rcx] = 0`: the encounter at `rcx` had no vtable: destroyed while still in the
+list. It is not the roster walk of crashes 1 to 5, and no roster index is involved: `6 of 8
+added to the game's 4` is only the mod's own count (the roster's list grows; its request's
+callback `+0xB4A530` gives person i to member i only for the people it made, so members past
+the roster's own entries are never written over). No overflow, so no cap per roster.
+
+[live] The context: Jin was down (`spirit: death is final: the game's revive refused`, every
+~8 ms) and the world map screen was going (`game menu: screen 36 WorldMap: hidden`): the game was
+on its way out of the world. In that same look the mod made two persons, defeated a never-appeared
+member (`no person was asked`: the 2-a-look queue had 31 waiting) and added two more members to
+that same roster. [inferred, medium] An encounter torn down by the game's death path while the
+mod was still calling into it, or holding its people in it.
+
+The rules now:
+
+- **Calm** (`Calm`, `kCalmMs` 3 s): persons, defeats, letting rosters go and the background
+  callers' new members happen only while the game is in play and Jin lives, and 3 s after that
+  came back. Otherwise new members wait (`Refusal::Paused`), never-appeared ones wait.
+  Event-driven callers (fortress wave, clones, spirit, yard) are as before.
+- **No defeat in a held roster** (`DefeatUnappeared`): a never-appeared member of a roster the
+  mod holds (an encounter with our people) is forgotten and left in it as it is, never defeated.
+- **No member added to a roster just retired from** (`BusyRosters`, 2 s, `Refusal::RosterBusy`).
+- The 10 s line says `in play` or `PAUSED`, and counts the never-appeared left (not defeated).
