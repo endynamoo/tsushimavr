@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.18, the Samurai update** · Total working hours: **134** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.19, the Samurai update** · Total working hours: **134** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -502,6 +502,14 @@ gadgets, and in menus.
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![In a sunny village, Jin rushes a Mongol brute in front of his group and drives the tanto into his neck; the game's assassination plays out in a spray of blood](assets/assassination-rush.gif)
+
+*The tanto's assassination: rush in, hold the trigger, and drive the blade into his neck, even from the front with his friends watching. Work in progress: next, his friends will rush in to stop you, and an aerial one is still to come (2026-12-10, bout 280).*
+
+![Jin leaps high from the grass, leaps again in mid-air onto a thatched roof, and drops into the village unharmed](assets/onryo-leap.gif)
+
+***Onryō's Leap.*** *Jin died on the bridge, and what walks Tsushima now is an onryō, a vengeful spirit: he leaps about 2.5 times higher, leaps once more in mid-air, and no fall can hurt him (2026-12-10, bout 280).*
 
 ![In a sunny village yard, Jin swings a katana wreathed in fire; the flames trail the blade through each cut](assets/chi-homura-wip.gif)
 
