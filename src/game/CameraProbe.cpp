@@ -1099,6 +1099,10 @@ std::atomic<bool> g_swordTouching[2] = {};
 // held one stops at Jin and the world as the first does; no_weapon_collide.txt: as before.
 std::atomic<bool> g_weaponCollide{true};
 std::atomic<bool> g_swordBody{true};       // no_sword_body.txt turns it off (SwordBody.h)
+// His armour round his bare body, for the held blades' stop at him (SwordBody.h Armour;
+// blade_layers.txt `body armour on|off`, `body_pad <region> <cm>`).
+std::mutex g_bodyArmourMutex;
+swordbody::Armour g_bodyArmour;
 std::atomic<float> g_handEmpty[2] = {0.0f, 0.0f};  // how far each hand holds nothing, 0 to 1
 std::atomic<bool> g_roomSteps{true};       // no_room_steps.txt
 std::atomic<uint64_t> g_roomOkTick{0};     // when Jin was last on foot, not in a climb or roll
@@ -4590,8 +4594,13 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
             std::memcpy(body.fingers[side], a.fingers, sizeof(a.fingers));
         }
     }
+    swordbody::Armour armour;
+    {
+        std::lock_guard lockArmour(g_bodyArmourMutex);
+        armour = g_bodyArmour;
+    }
     swordbody::Capsule capsules[swordbody::kMostCapsules];
-    swordbody::Build(body, capsules);
+    swordbody::Build(body, capsules, armour);
     // The scabbard, the sheath and the other blade (Scabbard.h): never its own at the mouth.
     const bool isTanto = blade.kind == heldblade::Kind::Tanto;
     const float tipAt[3] = {0.0f, blade.curved ? nativedraw::CurveY(blade.tip, radius, level) : 0.0f,
@@ -4674,6 +4683,28 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
                                                        : "the katana's scabbard");
         }
         metWas = met;
+    }
+    {
+        // Its first touch of a part of him: which, and how far his armour stands out there
+        // ("collide: the katana stopped at his left shoulder guard (pad 5 cm)"), at most one
+        // line a second.
+        constexpr uint32_t kBody = (1u << swordbody::kBodyParts) - 1u;
+        static uint32_t bodyWas = 0;
+        static weaponcollide::Gate gate(1000);
+        const uint32_t met = stopper.met() & kBody;
+        const uint32_t fresh = met & ~bodyWas;
+        bodyWas = met;
+        if (fresh && gate.Allow(GetTickCount64())) {
+            int part = 0;
+            while (part < swordbody::kBodyParts && !(fresh & (1u << part))) {
+                ++part;
+            }
+            const int region = swordbody::RegionOfPart(part);
+            Log("collide: %s stopped at %s (pad %.1f cm)%s; %u held back",
+                heldblade::KindName(blade.kind), swordbody::PartName(part),
+                region >= 0 ? armour.Pad(region) : 0.0f, armour.on ? "" : ", armour off",
+                gate.TakeHeld());
+        }
     }
     QueryPerformanceCounter(&done);
     slowest = std::fmax(slowest, 1.0e6 * static_cast<double>(done.QuadPart - time.QuadPart) /
@@ -24232,6 +24263,21 @@ void ControlThread() {
                 }
                 if (layers.solid) {
                     mask = layers.solid;
+                }
+                {
+                    // His armour for the held blades' stop at him (SwordBody.h Armour).
+                    std::lock_guard lockArmour(g_bodyArmourMutex);
+                    const bool same = swordbody::Same(g_bodyArmour, layers.armour);
+                    static bool armourTold = false;
+                    if (!same || !armourTold) {
+                        armourTold = true;
+                        g_bodyArmour = layers.armour;
+                        char text[256];
+                        bladelayers::ArmourText(layers.armour, text, sizeof(text));
+                        Log("swordbody: the held blades stop at his armour, round his bare body: %s "
+                            "(cm; blade_layers.txt body armour, body_pad)",
+                            text);
+                    }
                 }
                 const bool changed =
                     (g_bladeExtra.exchange(layers.extra) != layers.extra) |

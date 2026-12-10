@@ -3,6 +3,7 @@
 //   build\bin\blade_layers_selftest.exe
 
 #include <cstdio>
+#include <cstring>
 
 #include "game/BladeLayers.h"
 #include "game/ContactSparks.h"
@@ -107,6 +108,31 @@ void TestParse() {
     Check("parse: soft with nothing makes nothing soft", bad == 0 && l.soft == 0);
     Check("parse: defaults leave out grass, water and leaves",
           (kSkip & 0x200) && (kSkip & 0x4) && (kSkip & 0x400) && !(kExtra & 0x2));
+    // His armour for the held blades' stop at him (SwordBody.h Armour).
+    namespace sb = tsv::swordbody;
+    l = Parse("", &bad);
+    Check("parse: armour on by default", l.armour.on && l.armour.Pad(sb::kRegionChest) > 0.0f &&
+                                             l.armour.Pad(sb::kRegionShoulder) > 0.0f);
+    l = Parse("body armour off\nbody_pad shoulder 8\nbody_pad skirt 6.5 # plates\n", &bad);
+    Check("parse: body armour off, pads kept", bad == 0 && !l.armour.on && l.armour.pad[sb::kRegionShoulder] == 8.0f &&
+                                                    l.armour.pad[sb::kRegionSkirt] == 6.5f &&
+                                                    l.armour.Pad(sb::kRegionShoulder) == 0.0f);
+    l = Parse("body armor on\nbody_pad all 2\nbody_pad chest 4\n", &bad);
+    bool two = true;
+    for (int r = 0; r < sb::kRegions; ++r) {
+        two = two && l.armour.pad[r] == (r == sb::kRegionChest ? 4.0f : 2.0f);
+    }
+    Check("parse: all, then one", bad == 0 && l.armour.on && two);
+    l = Parse("body armour\nbody_pad hat 3\nbody_pad chest -1\nbody_pad chest 31\nbody_pad chest 3cm\n"
+              "body_pad chest\nbody clothes on\n",
+              &bad);
+    Check("parse: bad body lines counted, defaults kept",
+          bad == 7 && l.armour.on && sb::Same(l.armour, sb::Armour()));
+    char text[256];
+    ArmourText(sb::Armour(), text, sizeof(text));
+    Check("parse: armour text", std::strstr(text, "chest 3.0") && std::strstr(text, "shoulder 5.0"));
+    ArmourText(sb::Armour::Bare(), text, sizeof(text));
+    Check("parse: armour text off", std::strstr(text, "off") != nullptr);
 }
 
 void TestLog() {

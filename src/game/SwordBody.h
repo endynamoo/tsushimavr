@@ -19,6 +19,10 @@
 // curve of a limb, without jitter. It lets go as soon as the player's sword is out of the
 // body and nothing is between it and the drawn one, and glides there.
 //
+// His ARMOUR (Armour, 2026-12-10): the capsules are his bare body plus how far his armour
+// stands out of it, by region (the breastplate, the shoulder guards, the skirt's plates, the
+// thigh and shin plates, the bracers), so a blade stops at what is drawn, not inside it.
+//
 // What it does not stop at: a capsule that the blade is already in when it starts (drawn out
 // of the scabbard across his belly, for example) until the player's blade is out of it, and
 // anything near the scabbard's path, so that the blade still goes into the scabbard at his
@@ -57,8 +61,14 @@ inline constexpr float kForearm = 5.0f;
 inline constexpr float kPalm = 4.0f;
 inline constexpr float kPalmAlong = 7.0f;   // the palm's middle from the wrist
 inline constexpr float kScabbardRoom = 7.0f;  // round the scabbard's path: never stops there
+// His armour's own pieces (the owner, 2026-12-10: "The blades can still go through Jin, but I
+// think it's because of his armor"): the shoulder guards along the top of each upper arm, and
+// the skirt's plates round each hip down the thigh.
+inline constexpr float kShoulderFrom = 3.0f;  // cm along the upper arm from the shoulder joint
+inline constexpr float kShoulderTo = 15.0f;
+inline constexpr float kSkirtAlong = 0.45f;   // of the thigh, from the hip joint
 
-inline constexpr int kMostCapsules = 16;
+inline constexpr int kMostCapsules = 20;
 inline constexpr int kSamples = 10;  // along the blade
 inline constexpr float kFrom = 9.0f;   // the guard, along the sword's Z
 inline constexpr float kTo = 85.0f;    // the tip (85.6)
@@ -221,11 +231,76 @@ struct Joints {
     float wrist[2][3] = {}, fingers[2][3] = {};
 };
 
+// How far his armour stands out of his bare body (cm), by region. The bare capsules above
+// are his body; these are added to their radii (the chest's moves the torso's tubes forward,
+// where the breastplate is), and the shoulder guards and the skirt are capsules of their own,
+// as thick as the upper arm and the thigh plus their pads. With `on` false he is bare: the
+// capsules as before (and no shoulder guards or skirt).
+// The defaults are generous, from what was measured on him: the gadgets on his chest were
+// inside the armour at 14 to 16 cm in front of the chest joint and on it at 19 to 21 (bouts
+// 68 and 101, TorsoGadgets.h), so the front is at 2 + 3 + 12.5 + 3 = 20.5 cm; the bracer's
+// surface is 6.5 cm from the forearm's line (bouts 116 to 118), so the forearm is 5 + 1.5.
+// The shoulder guards, the skirt and the thigh and shin plates are not measured: generous.
+enum Region {
+    kRegionTorso, kRegionChest, kRegionShoulder, kRegionArm, kRegionForearm, kRegionSkirt,
+    kRegionThigh, kRegionShin, kRegions
+};
+
+inline const char* RegionName(int r) {
+    switch (r) {
+        case kRegionTorso: return "torso";
+        case kRegionChest: return "chest";
+        case kRegionShoulder: return "shoulder";
+        case kRegionArm: return "arm";
+        case kRegionForearm: return "forearm";
+        case kRegionSkirt: return "skirt";
+        case kRegionThigh: return "thigh";
+        case kRegionShin: return "shin";
+        default: return "?";
+    }
+}
+
+inline constexpr float kMostPad = 30.0f;  // cm: a pad beyond this is not read
+
+struct Armour {
+    bool on = true;
+    float pad[kRegions] = {3.0f, 3.0f, 5.0f, 1.5f, 1.5f, 5.0f, 2.5f, 1.5f};
+    float Pad(int region) const {
+        return on && region >= 0 && region < kRegions && std::isfinite(pad[region])
+                   ? std::fmax(0.0f, std::fmin(kMostPad, pad[region]))
+                   : 0.0f;
+    }
+    // His bare body: the capsules as they were before the armour.
+    static Armour Bare() {
+        Armour a;
+        a.on = false;
+        return a;
+    }
+};
+
+inline bool Same(const Armour& a, const Armour& b) {
+    bool same = a.on == b.on;
+    for (int r = 0; r < kRegions; ++r) {
+        same = same && a.pad[r] == b.pad[r];
+    }
+    return same;
+}
+
+inline int RegionOf(const char* name) {
+    for (int r = 0; r < kRegions; ++r) {
+        if (name && std::strcmp(name, RegionName(r)) == 0) {
+            return r;
+        }
+    }
+    return -1;
+}
+
 // Each part of him has its own place in the list, so that a part keeps it from one image
 // to the next. A part that is not known has no radius, and is left out.
 enum Part {
     kTorsoLeft, kTorsoRight, kThighLeft, kShinLeft, kThighRight, kShinRight,
     kUpperArmLeft, kForearmLeft, kPalmLeft, kUpperArmRight, kForearmRight, kPalmRight,
+    kShoulderLeft, kShoulderRight, kSkirtLeft, kSkirtRight,  // his armour's (Armour)
     kBodyParts,
     // Not his body (Scabbard.h, bout 169): the katana's scabbard in two along its curve, the
     // tanto's sheath, and the other blade where it lies. Build leaves them out; the caller
@@ -241,8 +316,57 @@ inline void Set(const float a[3], const float b[3], float radius, Capsule* out) 
     out->radius = radius;
 }
 
-// The capsules of his body, kMostCapsules of them (see Part).
-inline void Build(const Joints& j, Capsule out[kMostCapsules]) {
+// Which part of him a capsule is, for the log ("his left shoulder guard").
+inline const char* PartName(int part) {
+    switch (part) {
+        case kTorsoLeft: return "his chest, left";
+        case kTorsoRight: return "his chest, right";
+        case kThighLeft: return "his left thigh";
+        case kShinLeft: return "his left shin";
+        case kThighRight: return "his right thigh";
+        case kShinRight: return "his right shin";
+        case kUpperArmLeft: return "his left upper arm";
+        case kForearmLeft: return "his left forearm";
+        case kPalmLeft: return "his left palm";
+        case kUpperArmRight: return "his right upper arm";
+        case kForearmRight: return "his right forearm";
+        case kPalmRight: return "his right palm";
+        case kShoulderLeft: return "his left shoulder guard";
+        case kShoulderRight: return "his right shoulder guard";
+        case kSkirtLeft: return "his armour's skirt, left";
+        case kSkirtRight: return "his armour's skirt, right";
+        case kScabbardNear: return "the katana's scabbard";
+        case kScabbardFar: return "the katana's scabbard's end";
+        case kSheath: return "the tanto's sheath";
+        case kOtherBlade: return "the other blade";
+        default: return "?";
+    }
+}
+
+// The region of the armour a part of him is in, or -1 (the palms, and what is not his body).
+inline int RegionOfPart(int part) {
+    switch (part) {
+        case kTorsoLeft:
+        case kTorsoRight: return kRegionTorso;
+        case kThighLeft:
+        case kThighRight: return kRegionThigh;
+        case kShinLeft:
+        case kShinRight: return kRegionShin;
+        case kUpperArmLeft:
+        case kUpperArmRight: return kRegionArm;
+        case kForearmLeft:
+        case kForearmRight: return kRegionForearm;
+        case kShoulderLeft:
+        case kShoulderRight: return kRegionShoulder;
+        case kSkirtLeft:
+        case kSkirtRight: return kRegionSkirt;
+        default: return -1;
+    }
+}
+
+// The capsules of his body, kMostCapsules of them (see Part), with his armour on them.
+// Without `armour`: his bare body, as before.
+inline void Build(const Joints& j, Capsule out[kMostCapsules], const Armour& armour) {
     for (int c = 0; c < kMostCapsules; ++c) {
         out[c] = Capsule();
     }
@@ -255,38 +379,64 @@ inline void Build(const Joints& j, Capsule out[kMostCapsules]) {
             }
             for (int side = 0; side < 2; ++side) {
                 const float way = side == 0 ? kTorsoAcross : -kTorsoAcross;
+                const float forward = kTorsoForward + armour.Pad(kRegionChest);
                 float a[3], b[3];
                 for (int k = 0; k < 3; ++k) {
-                    const float shift = j.left[k] * way + j.forward[k] * kTorsoForward;
+                    const float shift = j.left[k] * way + j.forward[k] * forward;
                     a[k] = j.hips[k] + shift - up[k] * kTorsoBelowHips;
                     b[k] = j.chest[k] + shift;
                 }
-                Set(a, b, kTorso, &out[kTorsoLeft + side]);
+                Set(a, b, kTorso + armour.Pad(kRegionTorso), &out[kTorsoLeft + side]);
             }
         }
     }
     if (j.legs) {
         for (int side = 0; side < 2; ++side) {
             const auto& leg = j.leg[side];
-            Set(leg[0], leg[1], kThigh, &out[kThighLeft + 2 * side]);
-            Set(leg[1], leg[2], kShin, &out[kShinLeft + 2 * side]);
+            Set(leg[0], leg[1], kThigh + armour.Pad(kRegionThigh), &out[kThighLeft + 2 * side]);
+            Set(leg[1], leg[2], kShin + armour.Pad(kRegionShin), &out[kShinLeft + 2 * side]);
+            if (armour.on && armour.Pad(kRegionSkirt) > 0.0f) {
+                float to[3];
+                for (int k = 0; k < 3; ++k) {
+                    to[k] = leg[0][k] + (leg[1][k] - leg[0][k]) * kSkirtAlong;
+                }
+                Set(leg[0], to, kThigh + armour.Pad(kRegionSkirt), &out[kSkirtLeft + side]);
+            }
         }
     }
     for (int side = 0; side < 2; ++side) {
         const int first = side == 0 ? kUpperArmLeft : kUpperArmRight;
         if (j.upperArm[side]) {
-            Set(j.shoulder[side], j.elbow[side], kUpperArm, &out[first]);
+            Set(j.shoulder[side], j.elbow[side], kUpperArm + armour.Pad(kRegionArm), &out[first]);
+            // The shoulder guard: along the top of the upper arm, as that arm is (never for an
+            // arm that is no stop: the hand's own in a reverse grip, ArmStopsFor).
+            float way[3] = {j.elbow[side][0] - j.shoulder[side][0],
+                            j.elbow[side][1] - j.shoulder[side][1],
+                            j.elbow[side][2] - j.shoulder[side][2]};
+            const float length = std::sqrt(Dot(way, way));
+            if (armour.on && armour.Pad(kRegionShoulder) > 0.0f && length > 1.0f) {
+                const float from = std::fmin(kShoulderFrom, length), to = std::fmin(kShoulderTo, length);
+                float a[3], b[3];
+                for (int k = 0; k < 3; ++k) {
+                    a[k] = j.shoulder[side][k] + way[k] / length * from;
+                    b[k] = j.shoulder[side][k] + way[k] / length * to;
+                }
+                Set(a, b, kUpperArm + armour.Pad(kRegionShoulder),
+                    &out[side == 0 ? kShoulderLeft : kShoulderRight]);
+            }
         }
         if (j.forearm[side]) {
             float palm[3];
             for (int k = 0; k < 3; ++k) {
                 palm[k] = j.wrist[side][k] + kPalmAlong * j.fingers[side][k];
             }
-            Set(j.elbow[side], j.wrist[side], kForearm, &out[first + 1]);
+            Set(j.elbow[side], j.wrist[side], kForearm + armour.Pad(kRegionForearm), &out[first + 1]);
             Set(palm, palm, kPalm, &out[first + 2]);
         }
     }
 }
+
+inline void Build(const Joints& j, Capsule out[kMostCapsules]) { Build(j, out, Armour::Bare()); }
 
 inline bool Present(const Capsule& c) {
     return c.radius > 0.0f && std::isfinite(c.a[0] + c.a[1] + c.a[2] + c.b[0] + c.b[1] + c.b[2]);
