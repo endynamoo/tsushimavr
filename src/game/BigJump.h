@@ -109,6 +109,7 @@ struct Settings {
     float boost = kBoost;
     float doubleAfter = 0.2f;    // BigJump.h kDoubleAfter
     float doubleRise = 250.0f;   // kDoubleRise
+    bool aimGaze = true;         // `double_aim gaze|flight`: the double jump turns to the gaze
     bool Changes() const {
         return on && (height != 1.0f || dbl || !fallDamage || carry > 0.0f || boost != 1.0f);
     }
@@ -165,6 +166,13 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
                 }
             } else {
                 in.clear();
+                fail();
+            }
+        } else if (w == "double_aim") {
+            std::string v;
+            if (in >> v && (v == "gaze" || v == "flight")) {
+                s.aimGaze = v == "gaze";
+            } else {
                 fail();
             }
         } else if (w == "carry" || w == "boost") {
@@ -288,6 +296,41 @@ inline bool HoldSpeed(float v[2], float* hold) {
     return true;
 }
 
+// The double jump's turn toward the gaze (the owner, 2026-12-10: it goes where the player looks):
+// over kAimTime s from the way he flew at the double jump to the gaze's heading, the shortest way
+// round. `heading` the game's (NativeSpine.h GazeHeading: forward (-sin h, cos h)); `from` his
+// horizontal velocity then; `f` 0..1 of the turn; `out` a unit direction.
+inline constexpr float kAimTime = 0.1f;
+
+inline void GazeForward(float heading, float out[2]) {
+    out[0] = -std::sin(heading);
+    out[1] = std::cos(heading);
+}
+
+inline bool AimDirection(const float from[2], float heading, float f, float out[2]) {
+    if (!std::isfinite(heading) || !std::isfinite(f)) return false;
+    if (f < 0.0f) f = 0.0f;
+    if (f > 1.0f) f = 1.0f;
+    float to[2];
+    GazeForward(heading, to);
+    const float n = Horizontal(from);
+    if (!(n > 1.0f) || !std::isfinite(n)) {
+        out[0] = to[0];
+        out[1] = to[1];
+        return true;
+    }
+    const float a0 = std::atan2(from[1], from[0]);
+    const float a1 = std::atan2(to[1], to[0]);
+    float d = a1 - a0;
+    const float pi = 3.14159265f;
+    while (d > pi) d -= 2.0f * pi;
+    while (d < -pi) d += 2.0f * pi;
+    const float a = a0 + d * f;
+    out[0] = std::cos(a);
+    out[1] = std::sin(a);
+    return true;
+}
+
 // The ground speed, smoothed over about a tenth of a second, from his place each image.
 class SpeedMeter {
 public:
@@ -336,8 +379,8 @@ inline constexpr uint64_t kAskFreshMs = 250;  // an ask not taken by the flight 
 // there and I didn't get it": the double jump went 61 and 111 ms after take-off, on the jump's own
 // press or a bounce, and every later press got nothing). A press counts only (1) kDoubleAfter s or
 // more after the take-off, (2) after A was let go since the take-off, and (3) near the top or
-// falling (his vertical speed under kDoubleRise). A press that does not count is kept from the
-// game (no ledge grab) and leaves the double jump there for a later one.
+// falling (his vertical speed under kDoubleRise). A press that does not count goes to the game (a
+// ledge grab near a ledge) and leaves the double jump there for a later one.
 inline constexpr float kDoubleAfter = 0.2f;   // s after the take-off (`double_after <s>`)
 inline constexpr float kDoubleRise = 250.0f;  // cm/s up, at most (`double_rise <cm/s>`)
 
@@ -387,9 +430,11 @@ public:
                          : !wasLetGo               ? NotYet::NotLetGo
                          : in.vz > in.rise         ? NotYet::Rising
                                                    : NotYet::None;
-            taking_ = true;  // counted or not, this press is not the game's
+            // Only the press that is the double jump is kept from the game; one that does not
+            // count goes to it (the owner, 2026-12-10: ledge grabs should work).
             if (out.notYet == NotYet::None) {
                 usedId_ = in.jumpId;
+                taking_ = true;
                 out.ask = true;
             }
         }

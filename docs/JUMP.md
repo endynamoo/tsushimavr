@@ -82,8 +82,9 @@ What happened, in order (tsushimavr.log, 2026-12-10):
   1. `xr/MenuGrip.h`: the mod's grips are kept as they were before a menu took the pad, for as
      long as it has it; after it a kept grip stays held until the player's own grip is next seen
      down, then it is his again. So no menu drops a held weapon (the game's pad is still neutral).
-  2. The double jump takes the second A in the air (it does not reach the game), so it is not the
-     game's ledge grab any more.
+  2. The press that is the double jump does not reach the game. Other presses in the air do, so
+     ledge grabs still work; the tanto stays in the hand through them, as it did through the
+     14:31 climb.
 - Not from this jump, seen in the same log and left for now: `tanto: DROPPED (it falls) at 0 cm/s`
   right after the game's own pause menu closes (14:25:49.943, 14:30:33.113, 14:34:55.961): one
   sample, 0 ms, no hand speed: a different path (the game's pause, not the grip).
@@ -134,5 +135,15 @@ and every fall-damage ask the game makes for Jin logs `jump: fall of N m, no dam
 The double jump went 61 ms and 111 ms after take-off (the jump's own press or a bounce), so the
 later presses got nothing. A press now counts only `double_after` (0.2 s) after the take-off,
 after A was let go since it, and with him rising under `double_rise` (250 cm/s): near the top or
-falling. A press that does not count is kept from the game and leaves the double jump for later;
-`jump: double jump not yet (...)` once a jump. The flight also refuses an ask older than its take-off.
+falling. A press that does not count goes to the game (so a press near a ledge still starts the
+game's ledge grab or climb; the owner, 2026-12-10) and leaves the double jump for later;
+`jump: double jump not yet (...)` once a jump. Only the press that is the double jump is kept
+from the game. The flight also refuses an ask older than its take-off.
+
+## The double jump turns to the gaze
+
+`double_aim gaze` (default; `flight` keeps the way he flies): at the double jump his horizontal
+velocity turns from the way he flew to the headset's gaze heading (the view's, flattened, as
+realhit::Gaze has it each image), the shortest way round over 0.1 s, at the carried and boosted
+speed; after that the game's own air steering has it again. `jump: the double jump turns N deg to
+the gaze over 0.1 s`.
