@@ -90,6 +90,7 @@
 #include "game/SheatheGuard.h"
 #include "game/ThumbPress.h"
 #include "game/ThrowRelease.h"
+#include "game/SpotProbe.h"
 #include "game/TwoHand.h"
 #include "game/Weapon.h"
 #include "game/WeaponCollide.h"
@@ -7768,7 +7769,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         // where that hand holds the katana's hilt, end for end, the fist up under the tanto's
         // guard, the thumb toward it (bout 240: the squared, mirrored grip lay 48 and 52 degrees
         // off the line each fist closes on). no_weapon_grip.txt: held where it was taken.
-        const weapon::ScabbardDef sheathDef = weapon::TantoSheathDef(length);
+        const weapon::ScabbardDef sheathDef = weapon::TantoSheathDef(length, cfg.sheathGrip);
         hold.gripKnown = g_weaponGrip.load(std::memory_order_relaxed) &&
                          weapon::ScabbardInHand(sheathDef, sheathSide, 0.0f, hold.gripPose);
         const bool withTanto = blade.state() == State::Stored;
@@ -10963,6 +10964,68 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                           HeroRiding() == 0;
         }
     }
+    // The tanto's sheath in a hand, and the tanto drawn from it by the other (DrawSheathe.h
+    // HolderPinned), and tanto.txt `spot` (SpotProbe.h): read once for both hands.
+    TantoPose sheathPose;
+    {
+        std::lock_guard pose(g_tantoPoseMutex);
+        sheathPose = g_tantoPose;
+    }
+    float sheathGripAt = NAN;
+    bool spotOn = false;
+    {
+        std::lock_guard config(g_tantoMutex);
+        sheathGripAt = g_tantoConfig.sheathGrip;
+        spotOn = g_tantoConfig.on && g_tantoConfig.spot;
+    }
+    const bool sheathFresh = sheathPose.tick != 0 && GetTickCount64() - sheathPose.tick <= 100 &&
+                             nativesword::Rigid(sheathPose.sheath);
+    const int sheathHolder = !sheathFresh || !sheathPose.sheathHeld ? -1
+                             : g_sheathHeld.load(std::memory_order_relaxed)      ? 0
+                             : g_sheathHeldRight.load(std::memory_order_relaxed) ? 1
+                                                                                 : -1;
+    {
+        // Record the spot: R3 with both triggers held logs each hand in the sheath's frame and
+        // in the tanto's (in a hand: as shown; in its sheath: the sheath's, its guard at 0).
+        static spot::Chord chord;
+        const bool closed = chord.Update(xr::RightStickHeld(), xr::TriggerHeld(0), xr::TriggerHeld(1));
+        if (spotOn && closed) {
+            float tantoFrame[16];
+            bool tantoKnown = false;
+            {
+                std::lock_guard pose(g_tantoPoseMutex);
+                tantoKnown = g_tantoHeldKnown && nativesword::Rigid(g_tantoHeld);
+                std::memcpy(tantoFrame, g_tantoHeld, sizeof(tantoFrame));
+            }
+            if (!tantoKnown && sheathFresh) {
+                std::memcpy(tantoFrame, sheathPose.sheath, sizeof(tantoFrame));
+                tantoKnown = true;
+            }
+            const weapon::ScabbardDef def = weapon::TantoSheathDef(sheathPose.length, sheathGripAt);
+            for (int s = 0; s < 2; ++s) {
+                if (!frame.valid[s]) {
+                    continue;
+                }
+                char a[240], b[240];
+                a[0] = b[0] = '\0';
+                if (sheathFresh) {
+                    spot::Describe(dualwield::SideName(s), "the tanto's sheath (its mouth at 0, +Z to its end)",
+                                   spot::InFrame(sheathPose.sheath, players[s].wrist, players[s].fingers,
+                                                 players[s].thumb),
+                                   a, sizeof(a));
+                }
+                if (tantoKnown) {
+                    spot::Describe(dualwield::SideName(s), "the tanto (its guard at 0, +Z to its tip)",
+                                   spot::InFrame(tantoFrame, players[s].wrist, players[s].fingers,
+                                                 players[s].thumb),
+                                   b, sizeof(b));
+                }
+                Log("spot: %s | %s | the sheath's grip now: the fingers' middle %.1f cm below its mouth "
+                    "(tanto.txt sheath_grip)", a[0] ? a : "the sheath not known", b[0] ? b : "the tanto not known",
+                    def.gripAt);
+            }
+        }
+    }
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {
             continue;
@@ -11193,6 +11256,39 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                                wipeFrameKnown ? wipeFrame : nullptr, wipeAllowed, players[side],
                                &target);
             anchored = anchored || wipeHere.onBlade;
+        }
+        // The tanto drawn from its sheath held in THIS hand (DrawSheathe.h HolderPinned, the
+        // owner 2026-12-10: the off hand "floats up to the hilt when it should be at the top of
+        // the scabbard under the guard"): this hand stays on its own grip on the sheath for the
+        // whole draw, the last word on where it goes. If something had moved it more than 2 cm,
+        // that is said once a draw (what moved it, for the next look).
+        {
+            static bool pinSaid[2] = {};
+            const bool pinned = sheathHolder == side && g_anchors.load(std::memory_order_relaxed) &&
+                                weapon::HolderPinned(sheathHolder, sheathPose.side, tanto::PhaseOf(sheathPose.state),
+                                                     sheathPose.turn);
+            float inSheath[16], joint[16];
+            nativearms::HandTarget pin{};
+            const weapon::ScabbardDef def = weapon::TantoSheathDef(sheathPose.length, sheathGripAt);
+            if (pinned && weapon::HandInScabbard(def, side, 0.0f, inSheath)) {
+                nativedraw::Compose(inSheath, sheathPose.sheath, joint);
+                if (reinanchor::FromJoint(side, joint, &pin)) {
+                    const float moved = std::hypot(target.wrist[0] - pin.wrist[0], target.wrist[1] - pin.wrist[1],
+                                                   target.wrist[2] - pin.wrist[2]);
+                    if (moved > 2.0f && !pinSaid[side]) {
+                        pinSaid[side] = true;
+                        Log("grab: the %s hand kept on the tanto's sheath, anchor mouth at %.1f cm below it, "
+                            "while the %s hand draws (it had been moved %.1f cm off its grip%s%s)",
+                            dualwield::SideName(side), def.gripAt, dualwield::SideName(sheathPose.side), moved,
+                            anchored ? " by an anchor this image" : "", wipeHere.onBlade ? ", the wipe" : "");
+                    }
+                    target = pin;
+                    anchored = true;
+                }
+            }
+            if (!pinned) {
+                pinSaid[side] = false;
+            }
         }
         float swordBuzz = 0.0f;
         // The blade in the right hand (HeldBlade.h): the katana, or the tanto all the way in

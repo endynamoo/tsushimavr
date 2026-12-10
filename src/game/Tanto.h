@@ -123,9 +123,12 @@ struct Config {
     float sheatheMouth = NAN;  // `sheathe_mouth <cm>`
     float sheatheAlign = NAN;  // `sheathe_align <deg>`
     float sheathePull = NAN;   // `sheathe_pull <cm/s>`
-    // `spot`: the record-the-spot probe (TantoSpot.h): a chord logs the hands in the sheath's
+    // `spot`: the record-the-spot probe (SpotProbe.h): a chord logs the hands in the sheath's
     // and the tanto's frames, for exact grab anchors.
     bool spot = false;
+    // `sheath_grip <cm>`: the fingers' middle below the sheath's mouth (ScabbardDef.h
+    // TantoSheathDef); NAN: kTantoSheathGripAt.
+    float sheathGrip = NAN;
 };
 
 inline const char* ButtonName(Button b) {
@@ -223,6 +226,8 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 0.0f, 200.0f, &c.sheathePull);
         } else if (w == "spot") {
             c.spot = true;
+        } else if (w == "sheath_grip") {
+            number(i + 1, 1.0f, 15.0f, &c.sheathGrip);
         }
     }
     return c;

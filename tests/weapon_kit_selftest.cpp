@@ -141,7 +141,8 @@ void TestKatanaSheathe() {
 // --- The tanto through the same functions: its old answers unchanged ---------------------------
 // Tanto.h's AnchorWeight before the kit (2026-12-08), for the comparison.
 float OldAnchorWeight(tanto::State state, float turn, float was, float dt) {
-    const float step = dt > 0.0f && dt <= 0.5f ? dt / 0.12f : 0.0f;
+    // 2026-12-10: the drawing hand locks on in 0.06 s (was 0.12: "tightened up").
+    const float step = dt > 0.0f && dt <= 0.5f ? dt / 0.06f : 0.0f;
     switch (state) {
         case tanto::State::Sliding:
         case tanto::State::Inserting: return std::fmin(1.0f, was + step);
@@ -215,7 +216,7 @@ void TestTanto() {
             }
         }
     }
-    Check("tanto: its hand kept on the handle (KeptOnHandle) as its old AnchorWeight", anchor);
+    Check("tanto: its hand kept on the handle (KeptOnHandle) as its old AnchorWeight, at 0.06 s", anchor);
 
     // Its machine on the kit's numbers: a draw frees at 60% of the blade, a release at 40%
     // puts it away, the escape after a second, as before.

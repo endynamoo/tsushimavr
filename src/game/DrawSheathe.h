@@ -94,8 +94,12 @@ inline constexpr SheatheDef TantoSheathe() {
     d.mouthHeld = 14.0f;  // was 12
     d.align = kTantoSheatheAlign;
     d.pullIn = kTantoSheathePull;
+    // The drawing hand locked onto the handle faster (the owner, 2026-12-10: "the hilt grab
+    // anchor needed to be tightened up as well"): 0.06 s, was the katana's 0.12.
+    d.anchorIn = 0.06f;
     return d;
 }
+
 
 // tanto.txt's words over a def: the mouth's catch (cm; the held sheath's grows with it, 6 cm
 // wider), the line (degrees off the sheath's), the magnet (cm/s). NAN or out of range: kept.
@@ -169,6 +173,21 @@ inline float KeptOnHandle(DrawPhase phase, float turn, float was, float dt, floa
 // to 13:50:43, and seven left grips at the tanto's handle took nothing).
 inline bool HolderAllows(int holderSide, int hand) {
     return holderSide < 0 || (hand != holderSide && (hand == 0 || hand == 1));
+}
+
+// A weapon drawn from a scabbard held in the OTHER hand (the tanto's sheath held like the
+// katana's hilt; the owner, 2026-12-10: "when you're pulling out [of] the scabbard, the grab
+// anchor for the offhand that's holding the scabbard currently floats up to the hilt when it
+// should be at the top of the scabbard under the guard"): the holding hand is pinned to its own
+// grip on the scabbard for the whole draw, from the take until the weapon has turned into the
+// drawing hand, whatever else moved it. `holderSide` the hand on the scabbard (-1 none),
+// `weaponSide` the hand drawing.
+inline bool HolderPinned(int holderSide, int weaponSide, DrawPhase phase, float turn) {
+    if (holderSide < 0 || weaponSide < 0 || holderSide == weaponSide) {
+        return false;
+    }
+    return phase == DrawPhase::Sliding || phase == DrawPhase::Inserting ||
+           (phase == DrawPhase::Held && turn < 1.0f);
 }
 
 }  // namespace tsv::weapon

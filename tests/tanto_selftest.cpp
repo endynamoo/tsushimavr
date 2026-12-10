@@ -11,6 +11,8 @@
 #include "game/GameMove.h"
 #include "game/Tanto.h"
 #include "game/TantoImpale.h"
+#include "game/SpotProbe.h"
+#include "game/ScabbardDef.h"
 
 using namespace tsv::tanto;
 namespace grab = tsv::grab;
@@ -432,7 +434,7 @@ void TestAnchor() {
         w = AnchorWeight(State::Sliding, 0.0f, w, 0.05f);
     }
     Check("anchor: on the handle while it slides", w == 1.0f);
-    Check("anchor: eased in", AnchorWeight(State::Sliding, 0.0f, 0.0f, 0.06f) == 0.5f);
+    Check("anchor: eased in (0.06 s, 2026-12-10)", AnchorWeight(State::Sliding, 0.0f, 0.0f, 0.03f) == 0.5f);
     Check("anchor: kept while it turns, then gone", AnchorWeight(State::Held, 0.25f, 1.0f, 0.01f) == 0.75f &&
                                                        AnchorWeight(State::Held, 1.0f, 0.75f, 0.01f) == 0.0f);
     Check("anchor: not taken back as it turns", AnchorWeight(State::Held, 0.0f, 0.2f, 0.01f) == 0.2f);
@@ -951,7 +953,42 @@ void TestMagnet() {
     Check("defaults: looser than before", kSheathe.mouth == 8.0f && kSheathe.align < 0.82f && kSheathe.pullIn == 30.0f);
 }
 
+// The sheath's anchors (2026-12-10): its grip at the mouth, the holding hand pinned for the
+// whole draw by the other hand, and the record-the-spot chord and frame.
+void TestSheathAnchors() {
+    namespace w = tsv::weapon;
+    Check("sheath: the fist's top finger at the mouth", std::fabs(w::TantoSheathDef(26.0f).gripAt - w::kHiltFingerHalf) < 1e-5f);
+    Check("sheath: sheath_grip sets it", w::TantoSheathDef(26.0f, 5.0f).gripAt == 5.0f &&
+                                             w::TantoSheathDef(26.0f, 40.0f).gripAt == w::kTantoSheathGripAt);
+    Check("config: sheath_grip", Parse(true, "sheath_grip 4.5").sheathGrip == 4.5f && std::isnan(Parse(true, "").sheathGrip));
+    Check("tighter: the drawing hand onto the handle in 0.06 s", kSheathe.anchorIn == 0.06f);
+    using w::DrawPhase;
+    Check("pin: the left holds, the right draws: pinned while it slides",
+          w::HolderPinned(0, 1, DrawPhase::Sliding, 0.0f) && w::HolderPinned(1, 0, DrawPhase::Sliding, 0.0f));
+    Check("pin: and while it turns into the drawing hand", w::HolderPinned(0, 1, DrawPhase::Held, 0.5f));
+    Check("pin: not once it is in the hand", !w::HolderPinned(0, 1, DrawPhase::Held, 1.0f));
+    Check("pin: not when stored, or with no sheath held, or the same hand",
+          !w::HolderPinned(0, 1, DrawPhase::Stored, 0.0f) && !w::HolderPinned(-1, 1, DrawPhase::Sliding, 0.0f) &&
+              !w::HolderPinned(1, 1, DrawPhase::Sliding, 0.0f));
+    Check("pin: putting it back in too", w::HolderPinned(1, 0, DrawPhase::Inserting, 1.0f));
+    tsv::spot::Chord chord;
+    Check("spot: not R3 alone", !chord.Update(true, false, false));
+    Check("spot: R3 with both triggers, once", chord.Update(true, true, true) && !chord.Update(true, true, true));
+    chord.Update(false, true, true);
+    Check("spot: again after letting go", chord.Update(true, true, true));
+    // A sheath turned a quarter round Z and moved: a wrist 4 cm down its axis reads (0, 0, 4).
+    const float frame[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1};
+    const float wrist[3] = {10, 20, 34}, fingers[3] = {0, 1, 0}, thumb[3] = {0, 0, -1};
+    const tsv::spot::Local l = tsv::spot::InFrame(frame, wrist, fingers, thumb);
+    Check("spot: in its frame", std::fabs(l.wrist[2] - 4.0f) < 1e-5f && std::fabs(l.wrist[0]) < 1e-5f &&
+                                    std::fabs(l.fingers[0] - 1.0f) < 1e-5f && std::fabs(l.thumb[2] + 1.0f) < 1e-5f);
+    char line[300];
+    tsv::spot::Describe("left", "the tanto's sheath", l, line, sizeof(line));
+    Check("spot: the line", std::string(line).find("wrist (0.0, 0.0, 4.0)") != std::string::npos);
+}
+
 int main() {
+    TestSheathAnchors();
     TestMagnet();
     TestConfig();
     TestForcePull();
