@@ -73,7 +73,7 @@ $names = @(
     'tsushimavr.asi', 'tsushimavr.ini', 'tsushimavr_cbv.bin', 'tsushimavr_launcher.ini',
     'TsushimaVR.exe', 'TsushimaVR-INSTALL.md', 'TsushimaVR-safe-mode.bat', 'jin_body.obj', 'pose_trace.bin',
     # how far a start got, the crash handler's dump, safe mode and D3D12 breadcrumbs
-    'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'tsushimavr_write_test.tmp',
+    'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'crash_dump.txt', 'tsushimavr_write_test.tmp',
     # the mod's own state: the guide's first opening was turned off (guide_seen=1)
     'tsushimavr_state.txt',
     # the mod's shipped switches already offered (core/ShippedDefaults.h), and the launcher's

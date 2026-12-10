@@ -367,6 +367,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         // Rendering, audio and crashes
         {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
         {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
+        {L"crash_dump.txt", DebugGroup::Rendering, L"How much the crash handler's minidump holds: small, indirect (no file: the memory near every stack and register pointer) or full; to D:\\TsushimaVR-recordings\\crash_dumps when that folder is there (the last 10)"},
         {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},
         {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
         {L"debug_panel.txt", DebugGroup::Rendering, L"A see-through panel lower left in the headset: the stereo (native pairs, alternating eyes, mono), frame generation, upscaling, the frame rates and a graph of frame times; words: on, off, hidden, left, right, low, high, alpha <0..1>, scale <x>, distance <m>; both stick clicks together (within 50 ms) show or hide it (xr/DebugPanelLayer.h)"},

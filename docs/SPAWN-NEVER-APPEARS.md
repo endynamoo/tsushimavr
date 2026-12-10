@@ -460,3 +460,28 @@ the roster's end, before anything is let go), our person is ended with the game'
 entity tree (`+0x849E30`), and so is every one of ours when calm play stops (Jin down or dead, a
 warp, out of play), before the world's unload can reach them in root order. The mod no longer
 writes an encounter's lists, holds no roster and defeats no member.
+
+## Crash 11 (18:27:06.760, 76796807): ours after all; the holds back; a listener
+
+[live, from the minidump's stack] The crashing thread's frames hold the director `r13 =
+0x3C7B3F01F40` and, pushed by `+0xA62500` (the caller's `rbp`), the encounter
+`0x3C7AC498200`, with `encounter+0x670` (its link in the game's list of encounters) beside it.
+That is the encounter of roster `...EC080`, in which two persons of ours were made at
+18:27:00.213 (6.5 s before; the log's "its encounter 000003C7AC498200 is whole"). So it was ours.
+No `ended with their roster` line came before it: a roster of that encounter died without an end
+through the hook (or the hook's end was never reached): the rule "leave with the group" cannot
+catch every death. Crashes 8 and 10 share one cause (our persons at the world's unload, with and
+without holds), now handled by ending our persons when calm play stops; so the holds come back
+(`RosterHolds`): a reference on every roster of an encounter in which a person of ours stands,
+also on rosters the group lists later, let go in calm looks only once no member and no person of
+ours is in that group and the encounter no longer lists the roster (or is gone). The 10 s line
+says how many are held and how many roster ends the hook saw.
+
+**The listener** (the owner: "once the game crashes, it catches the memory address"):
+`crash_dump.txt` (`small`, `indirect`, `full`; no file: `indirect`) sets the minidump's memory:
+`indirect` adds the memory near every stack and register pointer and the modules' data. Dumps go to
+`D:\TsushimaVR-recordings\crash_dumps\tsushimavr_crash_<time>.dmp` when that folder is there (the
+last 10 kept), else to the game folder as before. At the director's walks (`+0xA49D23`, director in
+`r13`; `+0xA4B5F8`, in `r14`) the crash report logs, before the dump, the director, its encounter
+and both roster lists with each entry's vtable (`crash: listener: ...`): the next crash there names
+the null entry and its neighbours by itself.
