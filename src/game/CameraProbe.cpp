@@ -1164,7 +1164,6 @@ std::atomic<int> g_cameraEye{-1};  // eye of the last camera update, -1 = mono
 // Jin's recent palettes (the game may alternate buffers). Written by OnSetPose,
 // read by the animation worker threads.
 std::atomic<uintptr_t> g_heroPalettes[4]{};
-std::atomic<uint32_t> g_heroPaletteNext{0};
 // The palettes of the horse he is riding. Cleared when he is not riding one.
 std::atomic<uintptr_t> g_horsePalettes[4]{};
 std::atomic<uint32_t> g_horsePaletteNext{0};
@@ -1349,15 +1348,27 @@ foliage::Latched FoliageLatched() {
     return l;
 }
 
-void RememberHeroPalette(uintptr_t palette) {
-    for (const auto& known : g_heroPalettes) {
-        if (known.load(std::memory_order_relaxed) == palette) {
-            return;
-        }
+// Jin's palettes as read from his pawn (HeroRig.h PaletteRing): emptied for another pawn, and a
+// palette not seen lately is forgotten when a new one comes. Before, the ring was never emptied
+// and an enemy given a dead world's palette address was taken for Jin (the ping-pong of
+// 2026-12-10). g_heroPalettes mirrors it for the animation worker threads.
+std::mutex g_heroPaletteMutex;
+herorig::PaletteRing g_heroPaletteRing;
+
+void RememberHeroPalette(uintptr_t pawn, uintptr_t palette) {
+    std::lock_guard lock(g_heroPaletteMutex);
+    int forgotten = 0;
+    const herorig::PaletteRing::Change change =
+        g_heroPaletteRing.Remember(pawn, palette, GetTickCount64(), &forgotten);
+    if (change == herorig::PaletteRing::Change::Known) {
+        return;
     }
-    const uint32_t slot = g_heroPaletteNext.fetch_add(1, std::memory_order_relaxed) % 4;
-    g_heroPalettes[slot].store(palette, std::memory_order_release);
-    Log("camlock: jin palette %p (slot %u)", reinterpret_cast<void*>(palette), slot);
+    for (size_t i = 0; i < herorig::kPaletteSlots; ++i) {
+        g_heroPalettes[i].store(g_heroPaletteRing.palette[i], std::memory_order_release);
+    }
+    Log("camlock: jin palette %p (pawn %p%s; %d old palettes forgotten)",
+        reinterpret_cast<void*>(palette), reinterpret_cast<void*>(pawn),
+        change == herorig::PaletteRing::Change::NewPawn ? ", a new pawn" : "", forgotten);
 }
 
 // Jin's head: the skull (17) and every joint under it, 17 to 493 in his skeleton (found from
@@ -11665,6 +11676,50 @@ void NoteHeroRig(uint32_t count, herorig::Verdict verdict) {
     }
 }
 
+// Which pose jobs on Jin's palette are his (HeroRig.h RigFilter): a grown Jin's job always, young
+// Jin's only when steady and while the flashback can be ahead. Logs each change of the decision
+// and, at most every 10 s, the jobs it ignored (it logged every flip before: 24,867 lines).
+herorig::Use FilterHeroRig(uint32_t count) {
+    static std::mutex mutex;
+    static herorig::RigFilter filter;
+    static uint64_t loggedIgnore = 0;
+    static uint64_t ignoredUnsaid = 0;  // ignored jobs since the last "ignored" line
+    const uint64_t now = GetTickCount64();
+    const bool ahead = !storystamp::SpiritStartDone();
+    bool changed = false;
+    bool sayIgnore = false;
+    uint64_t ignoredBefore = 0;
+    uint64_t ignoredSay = 0;
+    herorig::Use use = herorig::Use::Ignore;
+    herorig::Use state = herorig::Use::Grown;
+    {
+        std::lock_guard lock(mutex);
+        ignoredBefore = filter.ignored;
+        use = filter.Note(count, now, ahead, &changed);
+        state = filter.state;
+        if (use == herorig::Use::Ignore) {
+            ++ignoredUnsaid;
+            if (loggedIgnore == 0 || now - loggedIgnore >= 10000) {
+                loggedIgnore = now;
+                sayIgnore = true;
+                ignoredSay = ignoredUnsaid;
+                ignoredUnsaid = 0;
+            }
+        }
+    }
+    if (changed) {
+        Log("hero: Jin's rig is now %s (a %u-joint job; %llu jobs of other rigs ignored before)",
+            herorig::UseName(state), count, static_cast<unsigned long long>(ignoredBefore));
+    }
+    if (sayIgnore) {
+        Log("hero: a %u-joint job on Jin's palette ignored (%llu since the last such line; the "
+            "rig stays %s; the flashback %s)",
+            count, static_cast<unsigned long long>(ignoredSay), herorig::UseName(state),
+            ahead ? "can be ahead" : "is over");
+    }
+    return use;
+}
+
 // Whether Jin's newest pose was another rig's whose head the view hangs on (HeroRig.h): only
 // the view is his then, none of the mod's body.
 bool HeroRigForeign() {
@@ -13717,9 +13772,13 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     }
     // Jin's job writes palette + 0x40 and has 655 joints, so joint i is matrix i.
     const uint32_t count = static_cast<uint32_t>(countField);
+    const herorig::Use use = FilterHeroRig(count);
+    if (use == herorig::Use::Ignore) {
+        return;  // another rig's job on his palette, or not yet steady: nothing of it is used
+    }
     g_heroJoints.store(count, std::memory_order_relaxed);
     g_heroJointsTick.store(GetTickCount64(), std::memory_order_relaxed);
-    if (count != kHeroJoints) {
+    if (use == herorig::Use::Foreign) {
         PublishForeignHead(job, joints, count);  // young Jin in the flashback (HeroRig.h)
         return;
     }
@@ -14220,7 +14279,7 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
         !ReadPointer(pawn + kPawnPalette, &palette) || !palette) {
         return false;
     }
-    RememberHeroPalette(palette);
+    RememberHeroPalette(pawn, palette);
     g_heroPawn.store(pawn, std::memory_order_release);
     roommove::SetJin(pawn);
     UpdateHorse(pawn);
@@ -19872,7 +19931,7 @@ bool ReadCutsceneJin(uintptr_t view, float head[3], float* heading, float* age,
         return false;
     }
     *pawnOut = pawn;
-    RememberHeroPalette(palette);  // so that his pose job publishes his head
+    RememberHeroPalette(pawn, palette);  // so that his pose job publishes his head
     float root[3]{}, matrix[12]{};
     if (!ReadFloats(palette + 0x30, root, 3) || !ReadFloats(pawn + kPawnRoot, matrix, 12)) {
         return false;

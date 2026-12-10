@@ -81,6 +81,120 @@ void RigChecks() {
               herorig::VerdictName(herorig::Verdict::Head)[0] != '?');
 }
 
+// The ping-pong of 2026-12-10: an enemy's 650-joint job on a dead world's palette.
+void FilterChecks() {
+    using herorig::Use;
+    {
+        herorig::RigFilter f;
+        bool flipped = false;
+        uint64_t t = 1000;
+        for (int i = 0; i < 400; ++i, t += 5) {
+            bool changed = false;
+            const Use use = f.Note(i % 2 ? 650 : herorig::kGrownJoints, t, true, &changed);
+            flipped = flipped || changed;
+            if (i % 2 && use != Use::Ignore) flipped = true;
+        }
+        Check("655 and 650 alternating: the grown Jin, never a flip",
+              !flipped && f.state == Use::Grown);
+        Check("the 650s were counted as ignored", f.ignored == 200);
+    }
+    {
+        herorig::RigFilter f;
+        bool foreign = false;
+        uint64_t t = 1000;
+        for (int i = 0; i < 400; ++i, t += 5) {
+            foreign = foreign ||
+                      f.Note(i % 2 ? herorig::kYoungJoints : herorig::kGrownJoints, t, true) ==
+                          Use::Foreign;
+        }
+        Check("655 and young Jin's 634 in the same frames: the grown Jin wins",
+              !foreign && f.state == Use::Grown);
+    }
+    {
+        herorig::RigFilter f;
+        uint64_t t = 1000;
+        for (int i = 0; i < 50; ++i, t += 16) f.Note(herorig::kGrownJoints, t, true);
+        t += 3000;  // the load into the flashback
+        int firstForeign = -1;
+        for (int i = 0; i < 100; ++i, t += 16) {
+            if (f.Note(herorig::kYoungJoints, t, true) == Use::Foreign && firstForeign < 0) {
+                firstForeign = i;
+            }
+        }
+        Check("a real flashback (634 only) switches to young Jin", f.state == Use::Foreign);
+        Check("only after a steady run", firstForeign == herorig::kForeignJobs - 1);
+        bool changed = false;
+        Check("the grown Jin back at once",
+              f.Note(herorig::kGrownJoints, t, true, &changed) == Use::Grown && changed);
+    }
+    {
+        herorig::RigFilter f;
+        uint64_t t = 1000;
+        for (int i = 0; i < 100; ++i, t += 16) f.Note(herorig::kYoungJoints, t, true);
+        Check("young Jin from the first image (no grown Jin before) switches too",
+              f.state == Use::Foreign);
+    }
+    {
+        herorig::RigFilter f;
+        uint64_t t = 1000;
+        for (int i = 0; i < 100; ++i, t += 16) f.Note(herorig::kYoungJoints, t, false);
+        Check("after the spirit start's stamp, no young Jin", f.state == Use::Grown);
+    }
+    {
+        herorig::RigFilter f;
+        uint64_t t = 1000;
+        for (int i = 0; i < 100; ++i, t += 16) f.Note(650, t, true);
+        Check("an enemy's rig alone is never Jin", f.state == Use::Grown);
+    }
+    {
+        herorig::RigFilter f;
+        uint64_t t = 1000;
+        f.Note(herorig::kGrownJoints, t, true);
+        t += 1000;
+        for (int i = 0; i < herorig::kForeignJobs - 1; ++i, t += 16) {
+            f.Note(herorig::kYoungJoints, t, true);
+        }
+        f.Note(herorig::kGrownJoints, t, true);
+        t += 1000;
+        f.Note(herorig::kYoungJoints, t, true);
+        Check("a grown Jin's job breaks the run", f.state == Use::Grown);
+    }
+}
+
+void PaletteChecks() {
+    using Change = herorig::PaletteRing::Change;
+    herorig::PaletteRing ring;
+    uint64_t t = 1000;
+    int forgotten = -1;
+    Check("the first palette: a new pawn", ring.Remember(0xA0, 0x1000, t) == Change::NewPawn);
+    Check("seen again: known", ring.Remember(0xA0, 0x1000, t + 16) == Change::Known);
+    // Two buffers the game alternates, both seen every image: both stay.
+    for (int i = 0; i < 200; ++i) {
+        t += 8;
+        ring.Remember(0xA0, i % 2 ? 0x2000 : 0x1000, t);
+    }
+    Check("two alternating buffers stay", ring.Holds(0x1000) && ring.Holds(0x2000));
+    // Five world loads with the same pawn: only the newest palette is held after each.
+    for (uintptr_t world = 1; world <= 5; ++world) {
+        t += 2800;  // the warp: the old palette is not seen
+        const uintptr_t palette = 0x10000 * (world + 1);
+        ring.Remember(0xA0, palette, t, &forgotten);
+        ring.Remember(0xA0, palette, t + 16);
+        bool onlyNew = ring.Holds(palette);
+        for (uintptr_t old = 1; old < world; ++old) {
+            onlyNew = onlyNew && !ring.Holds(0x10000 * (old + 1));
+        }
+        Check("after a load only the new palette is held", onlyNew && !ring.Holds(0x1000));
+    }
+    Check("the load forgot the old one", forgotten == 1);
+    t += 16;
+    Check("another pawn empties the ring", ring.Remember(0xB0, 0x9000, t, &forgotten) ==
+                                                   Change::NewPawn &&
+                                               forgotten == 1 && ring.Holds(0x9000) &&
+                                               !ring.Holds(0x60000));
+    Check("a null palette is never held", !ring.Holds(0));
+}
+
 void FreezeChecks() {
     using freeze::Prompt;
     {
@@ -155,6 +269,8 @@ void FreezeChecks() {
 
 int main() {
     RigChecks();
+    FilterChecks();
+    PaletteChecks();
     FreezeChecks();
     std::printf("hero_rig_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
