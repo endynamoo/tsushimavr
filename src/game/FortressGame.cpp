@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/Camps.h"
 #include "game/Fortress.h"
 #include "game/IntroHorde.h"
 #include "game/MoreEnemies.h"
@@ -204,6 +205,8 @@ Tracker g_tracker;
 uint64_t g_nextRead = 0;
 bool g_keyWas = false;
 bool g_listDue = false;
+bool g_campsDue = false;            // the camp catalogue probe (`camps`), after a load or Ctrl+F11
+const char* g_campsWhy = "";
 const char* g_listWhy = "";
 bool g_saidLayout = false, g_saidEncounters = false;
 // The garrison seen while a fortress was occupied: its rosters (and their encounters), kept
@@ -307,6 +310,227 @@ void ReadEncounters(Reading* rd) {
         }
     }
     rd->encountersRead = true;
+}
+
+// --- The camp catalogue probe (`camps`, read only; Camps.h, docs/CAMPS-AND-FORTRESSES.md) ------
+//
+// Every live roster and encounter grouped by the mission its owning task word (+0xD8) resolves
+// to, linked to the map location that registers that mission. Static, build v1053.9.1110.1020:
+//  - +0x846910, the only writer of +0xD8/+0xDA (the prefab instancer hands the parent's word to
+//    every child object): mov [rcx+0xD8],dx; mov [rcx+0xDA],r8w; ret.
+//  - +0x6CD560, word -> mission (the roster's +0xB4AF70 jumps here): task = [+0x33C9D18][word];
+//    slot = task+0xA; node = [+0x33C9D28][slot]; up node+0xC until byte node+8 == 0. The two
+//    arrays are taken from this code's own rip displacements.
+//  - +0x8B3AB0, an encounter's ALL_ROSTERS: [rcx+0x740], count [rcx+0x748] (checked live: the
+//    probe counts the entries that are rosters).
+constexpr uintptr_t kOwnerWord = 0xD8;
+constexpr uintptr_t kNodeKind = 0x40;  // a mission node's MSNK (Fortress.h)
+constexpr uintptr_t kEncAllRosters = 0x740, kEncAllRosterCount = 0x748;
+constexpr uint32_t kRosterClass = 0x1AD;
+constexpr uint8_t kOwnerSetCode[] = {0x66, 0x89, 0x91, 0xD8, 0x00, 0x00, 0x00, 0x66,
+                                     0x44, 0x89, 0x81, 0xDA, 0x00, 0x00, 0x00, 0xC3};
+constexpr uint8_t kMissionOfCode[] = {
+    0x4C, 0x8B, 0xC9, 0x66, 0x83, 0xFA, 0xFF, 0x74, 0x40, 0x48, 0x8B, 0x05, 0xA8, 0xC7, 0xCF, 0x02,
+    0x48, 0x0F, 0xBF, 0xD2, 0x4C, 0x8B, 0x04, 0xD0, 0x4D, 0x85, 0xC0, 0x74, 0x2C, 0x49, 0x0F, 0xBF,
+    0x40, 0x0A, 0x66, 0x83, 0xF8, 0xFF, 0x74, 0x21, 0x48, 0x8B, 0x15, 0x99, 0xC7, 0xCF, 0x02, 0x48,
+    0x8B, 0x0C, 0xC2, 0x48, 0x85, 0xC9, 0x74, 0x11, 0x80, 0x79, 0x08, 0x00, 0x74, 0x0E, 0x48, 0x0F,
+    0xBF, 0x41, 0x0C, 0x66, 0x83, 0xF8, 0xFF, 0x75, 0xE6, 0x33, 0xC0, 0xC3};
+constexpr uint8_t kAllRostersCode[] = {0x48, 0x8B, 0x91, 0x40, 0x07, 0x00, 0x00, 0x41, 0xB1, 0x01,
+                                       0x8B, 0x89, 0x48, 0x07, 0x00, 0x00, 0x41, 0xB0, 0x1A};
+constexpr uintptr_t kOwnerSetFn = 0x846910, kMissionOfFn = 0x6CD560, kAllRostersFn = 0x8B3AB0;
+
+bool CodeIs(uintptr_t at, const uint8_t* code, size_t n) {
+    uint8_t got[128] = {};
+    return n <= sizeof(got) && Copy(Base() + at, got, n) && std::memcmp(got, code, n) == 0;
+}
+
+struct MissionRead {
+    uint64_t id = 0;
+    int32_t msnk = -1;
+    int32_t state = -1;
+};
+
+// The mission a task word belongs to, as +0x6CD560 walks it (0 id: not resolved).
+MissionRead MissionOf(uint16_t word, uintptr_t tasks, uintptr_t nodes, std::map<uint16_t, MissionRead>* cache) {
+    if (word == 0xFFFF || word >= 0x8000) return {};
+    const auto it = cache->find(word);
+    if (it != cache->end()) return it->second;
+    MissionRead m;
+    const uintptr_t task = Get<uintptr_t>(tasks + static_cast<uintptr_t>(word) * 8, 0);
+    int16_t slot = HeapLike(task) ? Get<int16_t>(task + 0xA, -1) : -1;
+    for (int step = 0; slot >= 0 && step < 64; ++step) {
+        const uintptr_t node = Get<uintptr_t>(nodes + static_cast<uintptr_t>(slot) * 8, 0);
+        if (!HeapLike(node)) break;
+        if (Get<uint8_t>(node + 8, 1) == 0) {
+            m.id = Get<uint64_t>(node, 0);
+            m.msnk = Get<int32_t>(node + kNodeKind, -1);
+            m.state = occupation::StateNow(slot);
+            break;
+        }
+        slot = Get<int16_t>(node + 0xC, -1);
+    }
+    (*cache)[word] = m;
+    return m;
+}
+
+void CampsProbe(const char* why) {
+    if (g_readOk.load(std::memory_order_relaxed) != 1) {
+        Say(std::string("camps: ") + why + ": not read (the encounters' code was not found)");
+        return;
+    }
+    const bool ownerOk = CodeIs(kOwnerSetFn, kOwnerSetCode, sizeof(kOwnerSetCode));
+    const bool missionOk = CodeIs(kMissionOfFn, kMissionOfCode, sizeof(kMissionOfCode));
+    const bool allOk = CodeIs(kAllRostersFn, kAllRostersCode, sizeof(kAllRostersCode));
+    if (!ownerOk || !missionOk) {
+        Say(std::string("camps: ") + why + ": not read: the owner word's code (" + (ownerOk ? "ok" : "differs") +
+            ") or the word-to-mission walk (" + (missionOk ? "ok" : "differs") + ") is not this build's");
+        return;
+    }
+    // The two arrays, from +0x6CD560's own `mov rax,[rip+d]` (+0x6CD569) and `mov rdx,[rip+d]`
+    // (+0x6CD588).
+    const uintptr_t base = Base();
+    const uintptr_t tasksAt = base + 0x6CD570 + static_cast<uintptr_t>(static_cast<intptr_t>(Get<int32_t>(base + 0x6CD56C, 0)));
+    const uintptr_t nodesAt = base + 0x6CD58F + static_cast<uintptr_t>(static_cast<intptr_t>(Get<int32_t>(base + 0x6CD58B, 0)));
+    const uintptr_t tasks = Get<uintptr_t>(tasksAt, 0), nodes = Get<uintptr_t>(nodesAt, 0);
+    if (!HeapLike(tasks) || !HeapLike(nodes)) {
+        Say(std::string("camps: ") + why + ": not read: the task graph is not up");
+        return;
+    }
+    const uintptr_t jinObj = occupation::JinNow();
+    float jin[3] = {};
+    if (!jinObj || !occupation::PlaceOf(jinObj, jin)) {
+        Say(std::string("camps: ") + why + ": not read: Jin's place did not read");
+        return;
+    }
+    std::map<uint16_t, MissionRead> cache;
+    std::vector<camps::Group> groups;
+    const uint8_t heroTeam = Get<uint8_t>(base + kHeroTeam, 0xFF);
+    // Rosters, and every member pointer (to tell what an encounter's +0x2A0 list holds).
+    std::set<uintptr_t> rosterSet, memberSet;
+    int rosterObjects = 0, notRosters = 0, unresolved = 0;
+    for (uintptr_t r : Objects(kRosterClass)) {
+        ++rosterObjects;
+        if (Get<uintptr_t>(r, 0) != base + kRosterVtable) {
+            ++notRosters;
+            continue;
+        }
+        rosterSet.insert(r);
+        const uintptr_t list = Get<uintptr_t>(r + kMembers, 0);
+        const int n = std::min<int>(Get<int32_t>(r + kMemberCount, 0), kMostMembers);
+        for (int i = 0; HeapLike(list) && i < n; ++i) {
+            const uintptr_t m = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+            if (HeapLike(m)) memberSet.insert(m);
+        }
+        RosterSeen seen;
+        ReadRoster(r, heroTeam, &seen);
+        camps::Group g;
+        g.word = Get<uint16_t>(r + kOwnerWord, 0xFFFF);
+        const MissionRead m = MissionOf(g.word, tasks, nodes, &cache);
+        g.mission = m.id;
+        g.msnk = m.msnk;
+        g.state = m.state;
+        g.total = seen.total;
+        g.undefeated = seen.undefeated;
+        g.enemies = seen.sides.enemies;
+        g.allies = seen.sides.allies;
+        g.placed = seen.placed;
+        std::memcpy(g.at, seen.at, sizeof(g.at));
+        if (!g.mission) ++unresolved;
+        groups.push_back(g);
+    }
+    // Encounters, and what their two lists hold.
+    int encounters = 0, allEntries = 0, allRosters = 0, oddEntries = 0, oddRosters = 0, oddMembers = 0;
+    for (uint32_t id : {kEncounter, kDefendEncounter}) {
+        for (uintptr_t e : Objects(id)) {
+            ++encounters;
+            camps::Group g;
+            g.encounter = true;
+            g.word = Get<uint16_t>(e + kOwnerWord, 0xFFFF);
+            const MissionRead m = MissionOf(g.word, tasks, nodes, &cache);
+            g.mission = m.id;
+            g.msnk = m.msnk;
+            g.state = m.state;
+            const int32_t alarm = Get<int32_t>(e + kEncAlarm, -1);
+            g.alarm = alarm >= 0 && alarm <= 3 ? alarm : -1;
+            g.placed = occupation::PlaceOf(e, g.at);
+            if (!g.mission) ++unresolved;
+            groups.push_back(g);
+            if (allOk) {
+                const uintptr_t list = Get<uintptr_t>(e + kEncAllRosters, 0);
+                const int n = Get<int32_t>(e + kEncAllRosterCount, 0);
+                for (int i = 0; HeapLike(list) && n > 0 && i < std::min(n, kMostRosters); ++i) {
+                    ++allEntries;
+                    if (rosterSet.count(Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0))) ++allRosters;
+                }
+            }
+            const uintptr_t odd = Get<uintptr_t>(e + kEncRosters, 0);
+            const int n = Get<int32_t>(e + kEncRosterCount, 0);
+            for (int i = 0; HeapLike(odd) && n > 0 && i < std::min(n, kMostRosters); ++i) {
+                const uintptr_t p = Get<uintptr_t>(odd + static_cast<uintptr_t>(i) * 8, 0);
+                ++oddEntries;
+                if (rosterSet.count(p)) ++oddRosters;
+                if (memberSet.count(p)) ++oddMembers;
+            }
+        }
+    }
+    // The markers: every location that registers a mission.
+    std::vector<occupation::Location> locations;
+    int bad = 0;
+    std::vector<camps::Marker> markers;
+    const bool locOk = occupation::ReadLocations(&locations, &bad);
+    for (const occupation::Location& l : locations) {
+        camps::Marker mk;
+        for (int slot = 0; slot < 2; ++slot) {
+            const occupation::Task& t = l.task[slot];
+            if (t.set && t.read) mk.ids[slot] = t.id;
+        }
+        if (!mk.ids[0] && !mk.ids[1]) continue;
+        mk.kind = l.kind;
+        mk.occupied = l.occupiedRead ? l.occupied : -9;
+        mk.placed = l.posRead;
+        std::memcpy(mk.at, l.pos, sizeof(mk.at));
+        markers.push_back(mk);
+    }
+    std::vector<camps::Camp> catalogue = camps::Build(groups, markers);
+    camps::SortByDistance(&catalogue, jin);
+    char b[512];
+    std::snprintf(b, sizeof(b),
+                  "camps: %s: %d roster objects (%d not rosters), %d encounters, %zu locations read%s; "
+                  "%zu camps (%s); %d groups with no mission; Jin at (%.0f, %.0f, %.0f)",
+                  why, rosterObjects, notRosters, encounters, locations.size(), locOk ? "" : " (NOT read)",
+                  catalogue.size(), camps::CountByClass(catalogue).c_str(), unresolved, jin[0], jin[1], jin[2]);
+    Say(b);
+    std::snprintf(b, sizeof(b),
+                  "camps: lists: ALL_ROSTERS (+0x740) entries that are rosters: %d of %d%s; +0x2A0 entries: "
+                  "%d rosters, %d roster members, %d neither, of %d",
+                  allRosters, allEntries, allOk ? "" : " (its code differs: not read)", oddRosters, oddMembers,
+                  oddEntries - oddRosters - oddMembers, oddEntries);
+    Say(b);
+    const int shown = std::min<int>(static_cast<int>(catalogue.size()), 40);
+    for (int i = 0; i < shown; ++i) {
+        const camps::Camp& c = catalogue[static_cast<size_t>(i)];
+        Say("camps:   " + camps::Line(c, jin, MissionKindName(c.msnk), KindName(c.markerKind)));
+    }
+    if (static_cast<int>(catalogue.size()) > shown) {
+        Say("camps:   ... and " + std::to_string(catalogue.size() - static_cast<size_t>(shown)) + " farther");
+    }
+    float d = 0.0f;
+    const int in = camps::JinIn(catalogue, jin, 40.0f, &d);  // 40 m past its spread
+    if (in >= 0) {
+        const camps::Camp& c = catalogue[static_cast<size_t>(in)];
+        std::snprintf(b, sizeof(b), "camps: Jin is IN %s, %.0f m from its centre (radius %.0f m): ", camps::ClassName(c.cls),
+                      d, c.radiusM);
+        Say(b + camps::Line(c, jin, MissionKindName(c.msnk), KindName(c.markerKind)));
+    } else {
+        const int nearest = camps::Nearest(catalogue, jin, &d);
+        if (nearest >= 0) {
+            const camps::Camp& c = catalogue[static_cast<size_t>(nearest)];
+            std::snprintf(b, sizeof(b), "camps: Jin is in no camp; the nearest, %.0f m: ", d);
+            Say(b + camps::Line(c, jin, MissionKindName(c.msnk), KindName(c.markerKind)));
+        } else {
+            Say("camps: Jin is in no camp, and no camp is placed");
+        }
+    }
 }
 
 bool Take(const Settings& s, Reading* rd, std::string* why) {
@@ -912,6 +1136,8 @@ void NoteImage(bool gameplay, bool menu) {
         g_listDue = true;
         g_listWhy = "the fortresses near Jin after the load";
         g_nextRead = 0;
+        g_campsDue = true;
+        g_campsWhy = "the camps after the load";
     }
     // Re-occupation and restore: once per load, and at once when fortress.txt gains the word.
     const uint32_t generation = g_generation.load(std::memory_order_relaxed);
@@ -926,6 +1152,12 @@ void NoteImage(bool gameplay, bool menu) {
         g_listDue = true;
         g_listWhy = "the fortresses near Jin (Ctrl+F11)";
         g_nextRead = 0;
+        g_campsDue = true;
+        g_campsWhy = "the camps (Ctrl+F11)";
+    }
+    if (g_campsDue && play && jin) {
+        g_campsDue = false;
+        if (fortOn && s.camps) CampsProbe(g_campsWhy);
     }
     if (play && jin) RunPhase(s, now);
     // Not while another part holds the task graph's gate (the story stamp, through the spirit
