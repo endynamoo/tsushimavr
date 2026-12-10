@@ -147,3 +147,11 @@ velocity turns from the way he flew to the headset's gaze heading (the view's, f
 realhit::Gaze has it each image), the shortest way round over 0.1 s, at the carried and boosted
 speed; after that the game's own air steering has it again. `jump: the double jump turns N deg to
 the gaze over 0.1 s`.
+
+Live 2026-12-10 18:38 (`double_aim gaze`): "the double jump is kicking me to the left or to the
+right", `turns 73 deg` / `74 deg` while looking straight along the run. The heading realhit::Gaze
+holds is NativeSpine's GazeHeading, atan2(-left.x, left.y) of the composed view (rows forward,
+left, up): that is atan2(forward.y, forward.x), the root heading's frame (CameraProbe's
+atan2(world[1], world[0])) and his velocity's. The build took its forward as (-sin h, cos h), 90
+deg round. Fixed to (cos h, sin h), pinned by a selftest (gaze along the run: a 0 deg turn); a turn
+under 15 deg is not made; the line now gives both headings: `velocity heading H, gaze G`.

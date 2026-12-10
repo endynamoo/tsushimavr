@@ -298,13 +298,28 @@ inline bool HoldSpeed(float v[2], float* hold) {
 
 // The double jump's turn toward the gaze (the owner, 2026-12-10: it goes where the player looks):
 // over kAimTime s from the way he flew at the double jump to the gaze's heading, the shortest way
-// round. `heading` the game's (NativeSpine.h GazeHeading: forward (-sin h, cos h)); `from` his
-// horizontal velocity then; `f` 0..1 of the turn; `out` a unit direction.
+// round. `heading` the game's world heading of the view (NativeSpine.h GazeHeading: the view's
+// rows are forward, left, up; atan2(-left.x, left.y) is atan2(forward.y, forward.x), the same
+// frame as CameraProbe's root heading atan2(world[1], world[0]) and as his velocity). Live
+// 2026-12-10 18:38: forward taken as (-sin h, cos h) turned a straight-ahead double jump 73-74
+// deg sideways (90 deg off, less his gaze's own few degrees). `from` his horizontal velocity then;
+// `f` 0..1 of the turn; `out` a unit direction.
 inline constexpr float kAimTime = 0.1f;
+inline constexpr float kAimLeast = 15.0f * 3.14159265f / 180.0f;  // a smaller turn is not made
 
 inline void GazeForward(float heading, float out[2]) {
-    out[0] = -std::sin(heading);
-    out[1] = std::cos(heading);
+    out[0] = std::cos(heading);
+    out[1] = std::sin(heading);
+}
+
+// The heading of a horizontal velocity, in the same frame.
+inline float VelocityHeading(const float v[2]) { return std::atan2(v[1], v[0]); }
+
+// How far (radians, 0..pi) the double jump would turn from `from` to the gaze `heading`; 0 when he
+// has no horizontal speed to turn.
+inline float AimTurn(const float from[2], float heading) {
+    if (!(Horizontal(from) > 1.0f) || !std::isfinite(heading)) return 0.0f;
+    return std::fabs(std::remainder(heading - VelocityHeading(from), 6.2831853f));
 }
 
 inline bool AimDirection(const float from[2], float heading, float f, float out[2]) {

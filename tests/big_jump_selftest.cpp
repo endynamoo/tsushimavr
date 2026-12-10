@@ -3,6 +3,7 @@
 //
 //   build\bin\big_jump_selftest.exe
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -250,21 +251,37 @@ void TestAim() {
                                        !Parse("double_aim flight", true, nullptr).aimGaze);
     float f[2];
     GazeForward(0.0f, f);
-    Check("aim: heading 0 is +y", Near(f[0], 0.0f) && Near(f[1], 1.0f));
-    const float from[2] = {600.0f, 0.0f};  // flying along +x
+    Check("aim: heading 0 is +x (the root heading's frame)", Near(f[0], 1.0f) && Near(f[1], 0.0f));
+    // The frame pinned (live 18:38, 73-74 deg off): a view whose forward row is the run's way
+    // gives NativeSpine's GazeHeading atan2(-left.x, left.y) equal to the run's heading: no turn.
+    {
+        const float run[2] = {-300.0f, -520.0f};  // the run, any way round
+        const float a = std::atan2(run[1], run[0]);
+        const float forward[2] = {std::cos(a), std::sin(a)};
+        const float left[2] = {-forward[1], forward[0]};  // up x forward
+        const float gaze = std::atan2(-left[0], left[1]);
+        Check("aim: gaze straight along the run: a 0 deg turn", AimTurn(run, gaze) < 1e-3f);
+        float o[2];
+        AimDirection(run, gaze, 1.0f, o);
+        Check("aim: and the turn's end is the run's way", Near(o[0], forward[0]) && Near(o[1], forward[1]));
+        Check("aim: 10 deg off is under the least turn", AimTurn(run, gaze + 0.1745f) < kAimLeast);
+        Check("aim: 30 deg off turns", AimTurn(run, gaze - 0.5236f) > kAimLeast);
+        Check("aim: standing has no turn", AimTurn(std::array<float, 2>{0.0f, 0.0f}.data(), gaze) == 0.0f);
+    }
+    const float from[2] = {0.0f, 600.0f};  // flying along +y
     float out[2];
     AimDirection(from, 0.0f, 0.0f, out);
-    Check("aim: the start is the way he flew", Near(out[0], 1.0f) && Near(out[1], 0.0f));
+    Check("aim: the start is the way he flew", Near(out[0], 0.0f) && Near(out[1], 1.0f));
     AimDirection(from, 0.0f, 1.0f, out);
-    Check("aim: the end is the gaze", Near(out[0], 0.0f) && Near(out[1], 1.0f));
+    Check("aim: the end is the gaze", Near(out[0], 1.0f) && Near(out[1], 0.0f));
     AimDirection(from, 0.0f, 0.5f, out);
     Check("aim: half way, 45 degrees", Near(out[0], std::sqrt(0.5f)) && Near(out[1], std::sqrt(0.5f)));
-    const float back[2] = {0.0f, -600.0f};  // straight away from the gaze: turns, no zero
+    const float back[2] = {-600.0f, 0.0f};  // straight away from the gaze: turns, no zero
     AimDirection(back, 0.0f, 0.5f, out);
     Check("aim: turning round never passes through nothing", Near(Horizontal(out), 1.0f));
     const float still[2] = {0.0f, 0.0f};
     AimDirection(still, 3.14159265f / 2.0f, 0.2f, out);
-    Check("aim: standing: the gaze at once", Near(out[0], -1.0f) && Near(out[1], 0.0f, 1e-3f));
+    Check("aim: standing: the gaze at once", Near(out[0], 0.0f, 1e-3f) && Near(out[1], 1.0f));
 }
 
 void TestFallLevel() {

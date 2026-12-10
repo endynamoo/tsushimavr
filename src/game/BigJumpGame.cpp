@@ -238,21 +238,23 @@ void OnAir(safetyhook::Context& ctx) {
         Log("jump: carried %.0f cm/s forward (+%.0f boost) into the double jump",
             static_cast<double>(speedNow), static_cast<double>(hold - speedNow));
     }
-    // double_aim gaze: it turns toward where the player looks, over kAimTime s.
+    // double_aim gaze: it turns toward where the player looks, over kAimTime s (not for a turn
+    // under kAimLeast: he already flies the way he looks).
     float heading = 0.0f;
     if (s->aimGaze && realhit::Gaze(&heading)) {
-        g_aimId = id;
-        g_aimStart = now;
-        g_aimFrom[0] = vel[0];
-        g_aimFrom[1] = vel[1];
-        g_aimHeading = heading;
-        float to[2];
-        GazeForward(heading, to);
-        const float turn = std::fabs(std::remainder(
-            std::atan2(to[1], to[0]) - std::atan2(vel[1], vel[0]), 6.2831853f));
-        Log("jump: the double jump turns %.0f deg to the gaze over %.1f s",
-            static_cast<double>(Horizontal(vel) > 1.0f ? turn * 57.29578f : 0.0f),
-            static_cast<double>(kAimTime));
+        const float turn = AimTurn(vel, heading);
+        const bool turns = turn >= kAimLeast;
+        if (turns) {
+            g_aimId = id;
+            g_aimStart = now;
+            g_aimFrom[0] = vel[0];
+            g_aimFrom[1] = vel[1];
+            g_aimHeading = heading;
+        }
+        Log("jump: the double jump %s %.0f deg to the gaze%s (velocity heading %.0f, gaze %.0f deg)",
+            turns ? "turns" : "does not turn", static_cast<double>(turn * 57.29578f),
+            turns ? " over 0.1 s" : ": under 15", static_cast<double>(VelocityHeading(vel) * 57.29578f),
+            static_cast<double>(heading * 57.29578f));
     }
     const float launchZ = g_launchZ.load(std::memory_order_relaxed);
     const float g = std::fabs(ReadFloat(ctx.rdi + 0x88));
