@@ -169,6 +169,19 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
     return s;
 }
 
+// The shipped text (ShippedDefaults.h), war scale (2026-12-09 evening, the owner: "every group
+// that shows up should be much bigger"): 4 groups of 6. The text shipped before (2 of 3, the
+// same as no words) is read as today's, so a folder the mod wrote earlier gets the war scale.
+inline constexpr const char* kShippedText = "groups 4\nsize 6\nevery 45\nnear 40\nfar 150\n";
+inline constexpr const char* kShippedOld = "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n";
+inline Settings ParseFile(bool exists, const char* text, int* bad = nullptr) {
+    int wrong = 0;
+    const Settings s = Parse(exists, text, &wrong);
+    if (bad) *bad = wrong;
+    if (wrong == 0 && s.on && Same(s, Parse(true, kShippedOld))) return Parse(true, kShippedText);
+    return s;
+}
+
 // --- Where a group starts ---------------------------------------------------------------------
 
 // A live hostile roster near Jin that could host a group: its nearest living Mongol of its own

@@ -86,11 +86,11 @@ void TestBudget() {
     b.Refill(1000);
     int took = 0;
     while (b.Take()) ++took;
-    Check("budget: a burst of 6", took == static_cast<int>(kBudgetBurst));
+    Check("budget: a full burst", took == static_cast<int>(kBudgetBurst));
     Check("budget: empty after", !b.Has());
-    b.Refill(1250);
-    Check("budget: a quarter second gives one", b.Has() && b.Take() && !b.Has());
-    b.Refill(1250 + 60000);
+    b.Refill(1125);
+    Check("budget: an eighth of a second gives one", b.Has() && b.Take() && !b.Has());
+    b.Refill(1125 + 60000);
     Check("budget: never over the burst", b.tokens() <= kBudgetBurst + 1e-4f);
     Budget c;
     c.Refill(500);
@@ -443,6 +443,18 @@ void TestShipped() {
     const oni::Settings o = oni::Parse(true, oniText.c_str(), &bad);
     Check("shipped: oni.txt on, understood", !oniText.empty() && o.on && bad == 0 && o.groups > 0 &&
                                                  o.size > 0);
+    Check("war: oni.txt ships 4 groups of 6", oniText == oni::kShippedText && o.groups == 4 &&
+                                                  o.size == 6 && o.groups <= oni::kMostGroups &&
+                                                  o.size <= oni::kMostSize);
+    const oni::Settings up = oni::ParseFile(true, oni::kShippedOld, &bad);
+    Check("war: the old shipped oni.txt is read as today's", up.groups == 4 && up.size == 6 && bad == 0);
+    Check("war: an empty oni.txt is today's too", oni::ParseFile(true, "").groups == 4);
+    Check("war: a player's own oni.txt stays", oni::ParseFile(true, "groups 1 size 3").groups == 1 &&
+                                                   oni::ParseFile(true, "groups 2 size 4").size == 4);
+    Check("war: off stays off", !oni::ParseFile(true, "off").on && !oni::ParseFile(false, "").on);
+    Check("war: the budget doubled", tsv::spawnsys::kBudgetBurst == 12.0f &&
+                                         tsv::spawnsys::kBudgetPerSecond == 8.0f &&
+                                         tsv::spawnsys::Registry::kSize == 512);
 }
 
 }  // namespace

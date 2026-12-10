@@ -24027,7 +24027,7 @@ void ControlThread() {
                 Log("settings: more_enemies.txt: the mod's own %s, the launcher's override for this run %s",
                     mine.c_str(), say == runoverride::Say::None ? "none" : runoverride::Name(say));
             }
-            enemies::Set(on, enemies::Parse(on ? text.c_str() : ""));
+            enemies::Set(on, enemies::ParseFile(on ? text.c_str() : ""));
         }
         // intro_horde.txt: "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most>
         // <ally harm> <keep>", each optional. In a story battle with samurai allies, such as

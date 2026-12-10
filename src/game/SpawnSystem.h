@@ -141,8 +141,10 @@ inline Policy PolicyOf(Caller c) {
 // bigger groups alone made at most 2 a batch every 0.75 s (2.7 a second); the Oni groups and the
 // horde now share it.
 
-inline constexpr float kBudgetBurst = 6.0f;
-inline constexpr float kBudgetPerSecond = 4.0f;
+// Doubled 2026-12-09 (war scale: groups x9, a batch of 4 every half second); the frame-rate
+// guard still holds every background caller.
+inline constexpr float kBudgetBurst = 12.0f;
+inline constexpr float kBudgetPerSecond = 8.0f;
 
 class Budget {
 public:
@@ -292,7 +294,7 @@ inline Filter ByGroup(Caller c, uint32_t g) { return Filter{static_cast<int>(c),
 
 class Registry {
 public:
-    static constexpr int kSize = 384;
+    static constexpr int kSize = 512;  // war scale (2026-12-09): the cap is 150 (300 at most)
 
     // Kept, or nullptr if there is no room (or it is kept already, or no member).
     Member* Add(const Member& m) {
@@ -481,7 +483,7 @@ struct Watched {
 
 class Watch {
 public:
-    static constexpr int kSize = 192;
+    static constexpr int kSize = 384;  // war scale (2026-12-09): 192 before
     static constexpr uint64_t kForgetMs = 4000;  // not seen this long (out of range): forgotten
 
     // `who` seen alive now.

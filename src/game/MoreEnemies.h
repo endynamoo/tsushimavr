@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include "game/AnimalKind.h"
+
 namespace tsv::enemies {
 
 // The game's clock (+0x149EDF4) counts 1440 a second.
@@ -35,31 +37,42 @@ inline constexpr uintptr_t kPoolMadeAt = 0x9F2086;
 
 // "<how often> <how many> <groups>", all optional, then words (each optional, any order):
 // `size <x>` (the members of each systemic group and ambush, multiplied), `garrison <x>`
-// (camps, occupied places, roadblocks, story rosters), `cap <n>` (the most members the mod
+// (camps, occupied places, roadblocks, story rosters), `animals <x>` (the hostile animals of a
+// group with no hostile people: bears, wolves, boars, Oni dogs; 2026-12-09), `cap <n>` (the most members the mod
 // added that live at once), `fps <n>` (no new member while the game makes fewer frames a
 // second). The owner's "triple everything" (2026-12-08): "48 24 12 size 3 garrison 3".
 // The mod owns these (2026-12-09, the owner: the spawn system is the mod's, not the
 // launcher's): an empty more_enemies.txt, or one with no numbers, is the owner's "triple
 // everything". Before, the launcher wrote "16 8 4" into the file at every launch, over the
 // owner's own "48 24 12 size 3 garrison 3" (bout 243: no extra enemies, size was 1).
-inline constexpr float kDefaultOften = 48.0f;  // cooldowns are a 48th as long (half a second at least)
-inline constexpr float kDefaultMany = 24.0f;   // 24 times the pawns before spawning stops
-inline constexpr float kDefaultGroups = 12.0f; // each pool keeps 12 times the groups alive
-inline constexpr float kDefaultSize = 3.0f;      // systemic groups and ambushes tripled
-inline constexpr float kDefaultGarrison = 3.0f;  // camps, garrisons, story rosters tripled
-// Raised 2026-12-08 ("triple the zones"): the tested 16 8 4 may go to 48 24 12. Cooldowns
-// stop at half a second anyway (kLeastWait: 4..5 s pools are there from 8 on); the pool's
-// count only sizes the slots its constructor makes (0x50 bytes each), so 96 is 7.5 KB a pool.
-inline constexpr float kMostOften = 50.0f;
-inline constexpr float kMostMany = 30.0f;
-inline constexpr float kMostGroups = 12.0f;
-inline constexpr int32_t kMostLive = 96;      // groups of one pool, after raising
+// War scale (2026-12-09 evening, the owner in the headset: "Triple the enemies, make it crazy,
+// it needs to look like a war is actually taking place ... triple the bears"): every number of
+// the "triple everything" of 2026-12-08 tripled again or doubled: "96 48 24 size 9 garrison 9
+// animals 3". kShippedOld is the 2026-12-08 text, read as today's (ParseFile).
+inline constexpr float kDefaultOften = 96.0f;  // cooldowns are a 96th as long (half a second at least)
+inline constexpr float kDefaultMany = 48.0f;   // 48 times the pawns before spawning stops
+inline constexpr float kDefaultGroups = 24.0f; // each pool keeps 24 times the groups alive
+inline constexpr float kDefaultSize = 9.0f;      // systemic groups and ambushes x9
+inline constexpr float kDefaultGarrison = 9.0f;  // camps, garrisons, story rosters x9
+inline constexpr float kDefaultAnimals = 3.0f;   // bears, wolves, boars tripled
+inline constexpr const char* kShippedText = "96 48 24 size 9 garrison 9 animals 3\n";
+inline constexpr const char* kShippedOld = "48 24 12 size 3 garrison 3";
+// Raised 2026-12-08 ("triple the zones"), then 2026-12-09 (war scale). Cooldowns stop at half a
+// second anyway (kLeastWait: 4..5 s pools are there from 8 on). The pawn thresholds (the game's
+// SUPPRESS/UNSPAWN_SYSTEMICS_NPC_THRESHOLD, 30 and 40 pawns) are plain limits the game compares
+// with its pawn count: x48 is no limit in practice; the frame-rate guard and the mod's cap keep
+// the mod's own members in check. The pool's count only sizes the slots its constructor makes
+// (0x50 bytes each), so 192 is 15 KB a pool.
+inline constexpr float kMostOften = 100.0f;
+inline constexpr float kMostMany = 50.0f;
+inline constexpr float kMostGroups = 24.0f;
+inline constexpr int32_t kMostLive = 192;     // groups of one pool, after raising
 inline constexpr int64_t kLeastWait = 720;    // half a second: no cooldown is made shorter
 
 // The members of a group (GroupWanted and below): 1 is the game's own.
-inline constexpr float kMostSize = 4.0f;
-inline constexpr int kDefaultGroupCap = 48;   // ours alive (and waiting to appear) at once
-inline constexpr int kMostGroupCap = 120;
+inline constexpr float kMostSize = 12.0f;
+inline constexpr int kDefaultGroupCap = 150;  // ours alive (and waiting to appear) at once
+inline constexpr int kMostGroupCap = 300;
 // No new member while the game makes fewer frames a second (its own clock's frames, not the
 // headset's). 50, not 60 (2026-12-09): the owner's game runs 77-160, but a 72 Hz headset with
 // the game held near it dips under 60 in fights, and every batch then waited.
@@ -72,6 +85,7 @@ struct Settings {
     float groups = kDefaultGroups;
     float size = kDefaultSize;          // systemic groups and ambushes
     float garrison = kDefaultGarrison;  // camps, occupied places, roadblocks, story rosters
+    float animals = kDefaultAnimals;    // hostile animals (a group with no hostile people)
     int cap = kDefaultGroupCap;
     float fps = kDefaultGroupFps;
 };
@@ -116,9 +130,10 @@ inline Settings Parse(const char* text) {
             const char* wordEnd = at;
             const bool size = WordIs(word, wordEnd, "size");
             const bool garrison = WordIs(word, wordEnd, "garrison");
+            const bool animals = WordIs(word, wordEnd, "animals");
             const bool cap = WordIs(word, wordEnd, "cap");
             const bool fps = WordIs(word, wordEnd, "fps");
-            if (!size && !garrison && !cap && !fps) {
+            if (!size && !garrison && !animals && !cap && !fps) {
                 // "inf" and "nan" are numbers (as before); other words are passed over.
                 char* end = nullptr;
                 const float value = std::strtof(word, &end);
@@ -137,6 +152,7 @@ inline Settings Parse(const char* text) {
             at = end;
             if (size) s.size = Valid(value, kDefaultSize, kMostSize);
             if (garrison) s.garrison = Valid(value, kDefaultGarrison, kMostSize);
+            if (animals) s.animals = Valid(value, kDefaultAnimals, kMostSize);
             if (cap) {
                 s.cap = !std::isfinite(value) ? kDefaultGroupCap
                         : value < 1.0f       ? 1
@@ -165,6 +181,32 @@ inline Settings Parse(const char* text) {
     if (n > 1) s.many = Valid(read[1], kDefaultMany, kMostMany);
     if (n > 2) s.groups = Valid(read[2], kDefaultGroups, kMostGroups);
     return s;
+}
+
+// The file's text as the mod reads it: the text shipped before (kShippedOld, however spaced) is
+// today's defaults, so a folder the mod wrote on 2026-12-08/09 gets the war scale; any other
+// text is the player's own.
+inline bool SameWords(const char* a, const char* b) {
+    auto skip = [](const char*& p) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    };
+    if (!a || !b) return false;
+    for (;;) {
+        skip(a);
+        skip(b);
+        if (!*a || !*b) return !*a && !*b;
+        while (*a && *b && *a != ' ' && *a != '\t' && *a != '\r' && *a != '\n') {
+            if (*a != *b) return false;
+            ++a;
+            ++b;
+        }
+        const bool aEnd = !*a || *a == ' ' || *a == '\t' || *a == '\r' || *a == '\n';
+        const bool bEnd = !*b || *b == ' ' || *b == '\t' || *b == '\r' || *b == '\n';
+        if (!aEnd || !bEnd) return false;
+    }
+}
+inline Settings ParseFile(const char* text) {
+    return SameWords(text, kShippedOld) ? Settings{} : Parse(text);
 }
 
 // When the pool may spawn again: `until` is the game's, `now` the clock it started from.
@@ -349,12 +391,19 @@ const char* ReleaseClone(uintptr_t roster, uintptr_t member);
 // (tested in more_attackers_selftest); the rest in MoreEnemies.cpp (GroupTick).
 namespace groups {
 
-enum class Kind : uint8_t { Systemic, Garrison };
-inline const char* KindName(Kind k) { return k == Kind::Systemic ? "systemic" : "garrison"; }
+inline constexpr int32_t kDogArchetype = 4;
 
-inline constexpr int kMostAddedPerGroup = 36;   // ours in one roster, whatever the size
-inline constexpr int kBatch = 2;                 // the most made in one look
-inline constexpr uint64_t kGapMs = 750;          // from one batch to the next
+// Wildlife (2026-12-09): a roster near Jin whose game members there are hostile animals only
+// (bears, wolves, boars, Oni dogs: the game's wildlife fights and animal ambushes), copied as the
+// people are, x `animals`.
+enum class Kind : uint8_t { Systemic, Garrison, Wildlife };
+inline const char* KindName(Kind k) {
+    return k == Kind::Systemic ? "systemic" : (k == Kind::Garrison ? "garrison" : "wildlife");
+}
+
+inline constexpr int kMostAddedPerGroup = 60;   // ours in one roster, whatever the size
+inline constexpr int kBatch = 4;                 // the most made in one look
+inline constexpr uint64_t kGapMs = 500;          // from one batch to the next
 inline constexpr float kNearCm = 20000.0f;       // groups within 200 m of Jin (slots spawn at 120-150 m)
 inline constexpr float kSlotNearCm = 6000.0f;    // a group within 60 m of a live slot is systemic
 inline constexpr uint64_t kSystemicWindowMs = 8000;
@@ -399,8 +448,15 @@ inline bool NearRise(uint64_t startMs, const uint64_t* rises, int n) {
 }
 
 // The multiplier of a group of that kind.
-inline float Mult(Kind k, float size, float garrison) {
-    return k == Kind::Systemic ? size : garrison;
+inline float Mult(Kind k, float size, float garrison, float animals = 1.0f) {
+    return k == Kind::Systemic ? size : (k == Kind::Garrison ? garrison : animals);
+}
+
+// The animals a wildlife group copies: those that attack (AnimalKind.h IsHostile) but not the
+// dogs (archetype 4: the villages' dogs are in rosters too). Bears are CHorses, the others
+// CSteps; both are CStep underneath (place, life and health the same fields).
+inline bool WildFighter(int32_t archetype) {
+    return animal::IsHostile(archetype) && archetype != kDogArchetype;
 }
 
 }  // namespace groups
