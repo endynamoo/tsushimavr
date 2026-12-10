@@ -110,6 +110,10 @@ inline const std::vector<Default>& All() {
         // Raids on freed camps (Raids.h, docs/RAIDS.md; 0.2c, pre-beta: on, untested in the headset):
         // rare, telegraphed, a lost camp retaken on the map only into the mod's own save.
         {L"raids.txt", "on\n"},
+        // The big jump (BigJump.h; the owner, 2026-12-10: "make Jin jump about 2.5 times higher,
+        // and then let him double jump"): x2.5 height, one double jump on A in the air, and no
+        // fall damage for now. `fall_damage on` brings the damage back; `off` the game's jump.
+        {L"jump.txt", "on\n"},
         // Everything overrun (Overrun.h, 2026-12-09, the owner: "make every single location enemy
         // territory; take all the friendly NPCs out"): each part a word; camps write only the mod's save.
         {L"overrun.txt", "camps towns no_friendlies\n"},

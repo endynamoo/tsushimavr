@@ -579,12 +579,8 @@ const std::vector<std::string> kRows = {
     "enemyreaction::TableRow", "blockhit::TableRow", "arrows::TableRow", "fakeattack::TableRow",
     "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow", "legends::TableRow",
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
-    "jinbuffs::TableRow", "wartable::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
-<<<<<<< HEAD
-    "placejin::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow", "itembanner::TableRow",
-=======
-    "placejin::TableRow", "spirit::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow",
->>>>>>> feat/spirit-respawn
+    "jinbuffs::TableRow", "bigjump::TableRow", "wartable::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
+    "placejin::TableRow", "spirit::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow", "itembanner::TableRow",
     "seamless::XrRow", "fade::TableRow", "xr::debugpanellayer::TableRow"};
 
 void TestTable(const std::string& root) {
@@ -696,6 +692,7 @@ std::string RowFile(const std::string& row) {
         {"sneak::TableRow", "game/SneakNotice"},
         {"systemicdump::TableRow", "game/SystemicDumpGame"},
         {"jinbuffs::TableRow", "game/JinBuffsGame"},
+        {"bigjump::TableRow", "game/BigJumpGame"},
         {"wartable::TableRow", "game/WarTableGame"},
         {"storyprobe::TableRow", "game/StoryProbeGame"},
         {"storystamp::TableRow", "game/StoryStampGame"},
@@ -1087,15 +1084,10 @@ void TestEffective(const std::string& root) {
          {"cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
           "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
           "fortress::ReadSwitch(dir)", "raids::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "territory::ReadSwitch(dir)",
-          "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
+          "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
           "storyprobe::ReadSwitch(dir)",
-<<<<<<< HEAD
-          "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)",
-          "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)"});
-=======
           "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
-          "combatfxprobe::ReadSwitch(dir)"});
->>>>>>> feat/spirit-respawn
+          "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)"});
 
     // Each image: before P2, the hub's own lines, with `kind == CameraKind::Player` as gameplay,
     // `Scripted && site == kMenuReturn` as menu and `Scripted && site != kMenuReturn` as
@@ -1333,15 +1325,10 @@ const std::vector<std::string> kControlBefore = {
     "cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
     "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
     "fortress::ReadSwitch(dir)", "raids::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "territory::ReadSwitch(dir)",
-    "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
+    "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
     "storyprobe::ReadSwitch(dir)",
-<<<<<<< HEAD
-    "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)",
-    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
-=======
     "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
-    "combatfxprobe::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
->>>>>>> feat/spirit-respawn
+    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
 };
 
 // Since P7: each point's rows and the files they read there (P2's rows read their own files
@@ -1407,6 +1394,7 @@ const std::vector<std::string> kControlWho = {
     "AfterViewNear gear::TableRow: gear::ReadSwitch(dir)",
     "AfterViewNear systemicdump::TableRow: systemicdump::ReadSwitch(dir)",
     "AfterViewNear jinbuffs::TableRow: jinbuffs::ReadSwitch(dir)",
+    "AfterViewNear bigjump::TableRow: bigjump::ReadSwitch(dir)",
     "AfterViewNear wartable::TableRow: wartable::ReadSwitch(dir)",
     "AfterViewNear storyprobe::TableRow: storyprobe::ReadSwitch(dir)",
     "AfterViewNear storystamp::TableRow: storystamp::ReadSwitch(dir)",

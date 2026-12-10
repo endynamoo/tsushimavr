@@ -3125,7 +3125,6 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     {
         static bool wasDead = false;
         const bool dead = realhit::JinIsDead();
-<<<<<<< HEAD
         // His death lets every held weapon go at once, as a release of the grip, with the hand's
         // own motion (ThrowRelease.h DeathEdge, 2026-12-10): the katana here (NativeDraw.h
         // Input::death), the tanto in DriveTanto, an enemy's weapon in PoseForeign.
@@ -3147,10 +3146,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                               list, sizeof(list));
             Log("death: Jin died: let go of %s at once, each with its hand's own motion (W4)", list);
         }
-        if (wasDead && !dead) {
-=======
         if (wasDead && !dead && !spirit::KeepWeaponsAtDeath("Jin alive again")) {
->>>>>>> feat/spirit-respawn
             Log("drop: Jin is alive again%s: the sword is given back",
                 fallen.active() ? ", with the sword dropped" : "");
             in.giveBack = true;

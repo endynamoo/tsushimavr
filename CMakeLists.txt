@@ -53,6 +53,7 @@ add_library(tsushimavr SHARED
     src/game/BattlefieldDeadGame.cpp
     src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
+    src/game/BigJumpGame.cpp
     src/game/WarTableGame.cpp
     src/game/ItemBannerGame.cpp
     src/game/SpiritGame.cpp
@@ -796,8 +797,11 @@ set_target_properties(title_scene_selftest PROPERTIES
 #   build\bin\battlefield_selftest.exe (battlefield.txt's probe, src/game/BattlefieldDead.h)
 #   build\bin\spirit_start_selftest.exe (story.txt's at_grant, src/game/SpiritStart.h)
 #   build\bin\fade_selftest.exe (the fade to black as a call, src/xr/Fade.h)
+#   build\bin\big_jump_selftest.exe (jump.txt: the big jump, the double jump, src/game/BigJump.h)
+#   build\bin\menu_grip_selftest.exe (a menu keeps the held weapons, src/xr/MenuGrip.h)
 foreach(crunch_test systemic_dump_selftest jin_buffs_selftest story_probe_selftest story_stamp_selftest
-                    battlefield_selftest place_jin_selftest spirit_start_selftest fade_selftest)
+                    battlefield_selftest place_jin_selftest spirit_start_selftest fade_selftest
+                    big_jump_selftest menu_grip_selftest)
     add_executable(${crunch_test} tests/${crunch_test}.cpp)
     target_include_directories(${crunch_test} PRIVATE src)
     target_compile_options(${crunch_test} PRIVATE /permissive- /utf-8 /W3)
