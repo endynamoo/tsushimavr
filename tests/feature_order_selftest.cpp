@@ -227,6 +227,8 @@ std::vector<std::string> Tokens(const std::string& text, const std::vector<std::
                 if (std::regex_search(args, p, std::regex(R"(BodyPoint::(\w+))"))) token += ":" + p[1].str();
                 // And the XR frame's (P6): "feature::Table().Xr:AfterViews".
                 if (std::regex_search(args, p, std::regex(R"(XrPoint::(\w+))"))) token += ":" + p[1].str();
+                // And the control thread's (P7): "feature::Table().ReadSwitches:AfterViewNear".
+                if (std::regex_search(args, p, std::regex(R"(SwitchPoint::(\w+))"))) token += ":" + p[1].str();
                 out.push_back(token);
                 continue;
             }
@@ -730,6 +732,75 @@ std::vector<std::string> RowCalls(const std::string& root, const std::string& ro
     return CallsWithArgs(body.substr(open, close - open), kSkip);
 }
 
+// The control thread's switch points (P7), in order (src/feature/Feature.h SwitchPoint): where
+// the hub calls feature::Table().ReadSwitches(g_dir, point). AfterViewNear is P2's place, and
+// the point of every row that names none.
+const std::vector<std::string> kSwitchPoints = {
+    "AfterBlockEffects", "AfterHaptics",   "AfterPhysicalBlocks", "AfterGuardBreak", "AfterCombatPace",
+    "AfterArrowAssist",  "AfterReactions", "AfterFakeAttack",     "AfterHandToHand", "AfterTanto",
+    "AfterChallenge",    "AfterMushin",    "AfterFightBlur",      "AfterMushinLayers", "AfterKageKubi",
+    "AfterIai",          "AfterMushinLock", "AfterHorde",         "AfterFirstPersonCameras",
+    "AfterPoleParry",    "AfterTantoImpale", "AfterInfiniteArrows", "AfterArrowDeflect",
+    "AfterNoKatana",     "AfterViewNear"};
+
+// "feature::Table().ReadSwitches:X" -> X; with no point (before P7), P2's.
+std::string SwitchPointOf(const std::string& token) {
+    const size_t colon = token.rfind(':');
+    if (token.rfind("feature::Table().ReadSwitches:", 0) != 0 || colon == std::string::npos) return "AfterViewNear";
+    return token.substr(colon + 1);
+}
+
+// Each row's switch points, from its r.Add line (`.reads = {A, B}`, the names bare or as
+// SwitchPoint::A); AfterViewNear when it names none.
+std::vector<std::pair<std::string, std::vector<std::string>>> RowReads(const std::string& root) {
+    const std::string table = ReadAll(root + "/src/feature/Features.cpp");
+    std::vector<std::pair<std::string, std::vector<std::string>>> rows;
+    const std::regex add(R"(\br\.Add\(\s*&([A-Za-z0-9_:]+)\(\)([^;]*);)");
+    for (auto it = std::sregex_iterator(table.begin(), table.end(), add); it != std::sregex_iterator(); ++it) {
+        std::smatch m;
+        const std::string rest = (*it)[2].str();
+        std::vector<std::string> points;
+        if (std::regex_search(rest, m, std::regex(R"(\.reads = \{([^}]*)\})"))) {
+            const std::string list = m[1].str();
+            const std::regex name(R"((?:SwitchPoint::)?(\w+))");
+            for (auto n = std::sregex_iterator(list.begin(), list.end(), name); n != std::sregex_iterator(); ++n) {
+                points.push_back((*n)[1].str());
+            }
+        }
+        if (points.empty()) points.push_back("AfterViewNear");
+        rows.emplace_back((*it)[1].str(), points);
+    }
+    return rows;
+}
+
+// The text of one row's ReadSwitch at `point`: the `case feature::SwitchPoint::<point>:`
+// section when the row reads at more than one point (P7), else the whole body.
+std::string RowSwitchSection(const std::string& root, const std::string& row, const std::string& point) {
+    const std::string entry = RowFile(row);
+    Check(("row: file of " + row).c_str(), !entry.empty());
+    const size_t hash = entry.find('#');
+    const std::string text = ReadAll(root + entry.substr(0, hash));
+    const std::string named = hash == std::string::npos
+                                  ? std::string()
+                                  : "class " + entry.substr(hash + 1) + " final : public feature::Feature {";
+    const size_t cls = named.empty() ? text.find(": public feature::Feature {") : text.find(named);
+    if (cls == std::string::npos) return {};
+    const std::string body = text.substr(cls, text.find("\n};", cls) - cls);
+    const size_t at = body.find("void ReadSwitch(");
+    if (at == std::string::npos) return {};
+    const size_t open = body.find('{', at);
+    const std::string fn = body.substr(open, body.find("\n    }", open) - open);
+    const std::string label = "case feature::SwitchPoint::";
+    if (fn.find(label) == std::string::npos) return fn;
+    const size_t from = fn.find(label + point + ":");
+    Check(("row: " + row + " reads at " + point).c_str(), from != std::string::npos);
+    if (from == std::string::npos) return {};
+    const size_t start = from + label.size() + point.size() + 1;
+    size_t end = fn.find(label, start);
+    end = std::min(end, fn.find("default:", start));
+    return fn.substr(start, end == std::string::npos ? std::string::npos : end - start);
+}
+
 // The hub's calls with each table call expanded into its rows' calls: a hook in table order,
 // Start()'s InstallTable(base, stage) as that stage's rows' Install in table order, and
 // RemoveAll as every row's Remove in the reverse of the install order.
@@ -761,6 +832,14 @@ std::vector<std::string> Effective(const std::string& root, const std::vector<st
             for (const auto& [row, p] : RowXrs(root)) {
                 if (p != point) continue;
                 for (const std::string& r : RowCalls(root, row, "OnXr")) out.push_back(r);
+            }
+            continue;
+        }
+        if (c.rfind("feature::Table().ReadSwitches", 0) == 0) {
+            const std::string point = SwitchPointOf(c);
+            for (const auto& [row, points] : RowReads(root)) {
+                if (std::find(points.begin(), points.end(), point) == points.end()) continue;
+                for (const std::string& r : CallsWithArgs(RowSwitchSection(root, row, point), kSkip)) out.push_back(r);
             }
             continue;
         }
@@ -982,7 +1061,7 @@ void TestEffective(const std::string& root) {
     // The control thread: before P2, the hub's own lines (arguments as the hub wrote them,
     // normalised); the table's one row then (taskgraphgate) had no switch.
     Same("effective: switch reads",
-         Effective(root, CallsWithArgs(Region(hub, "lastCalls = calls;", "cutscene_arms.txt"), kSkip), "ReadSwitch"),
+         Effective(root, Tokens(Region(hub, "lastCalls = calls;", "cutscene_arms.txt"), kSkip), "ReadSwitch"),
          {"cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
           "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
           "fortress::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "gear::ReadSwitch(dir)",
@@ -1046,6 +1125,208 @@ void TestEffective(const std::string& root) {
     Same("effective: stop removes what it removed before, no more, no less", got, old);
 }
 
+// The old hub read two pairs of files in a loop, `for (const bool x : {false, true})`, with
+// `(x ? L"a" : L"b")` and `if (x) {...} else {...}` (death_probe/death_anims, and ragdoll and
+// enemy_weapons): unrolled into their run order, so the reads compare one by one.
+std::string Unroll(std::string code) {
+    const std::regex loop(R"(for \(const bool (\w+) : \{false, true\}\) \{)");
+    std::smatch m;
+    while (std::regex_search(code, m, loop)) {
+        const size_t open = static_cast<size_t>(m.position(0) + m.length(0));
+        size_t close = open;
+        for (int depth = 1; close < code.size() && depth > 0; ++close) {
+            depth += code[close] == '{' ? 1 : code[close] == '}' ? -1 : 0;
+        }
+        const std::string body = code.substr(open, close - 1 - open), name = m[1].str();
+        std::string unrolled;
+        for (const bool value : {false, true}) {
+            std::string b = std::regex_replace(
+                body, std::regex("\\(\\s*" + name + R"(\s*\?\s*(L"[^"]*")\s*:\s*(L"[^"]*")\s*\))"), value ? "$1" : "$2");
+            b = std::regex_replace(b, std::regex("if \\(" + name + R"(\) \{([^{}]*)\} else \{([^{}]*)\})"),
+                                   value ? "$1" : "$2");
+            unrolled += "{" + b + "}";
+        }
+        code = code.substr(0, static_cast<size_t>(m.position(0))) + unrolled + code.substr(close);
+    }
+    return code;
+}
+
+// The control thread (P7): what it reads and who gets it. Every switch file it names (L"x.txt",
+// as "x.txt") and every call into a feature that has a row ("ns::Fn(args)", normalised), in the
+// order written; each feature::Table().ReadSwitches(g_dir, point) is expanded into the reads of
+// that point's rows, in table order (their `case feature::SwitchPoint::<point>:` sections).
+// `who`, if given, gets "<point> <row> <file>" for each file a row reads.
+std::vector<std::string> ControlReads(const std::string& root, const std::string& text,
+                                      std::vector<std::string>* who = nullptr, const std::string& point = {},
+                                      const std::string& row = {}) {
+    std::vector<std::string> features;
+    for (const std::string& r : Rows(root)) {
+        const std::string ns = r.substr(0, r.rfind("::"));
+        features.push_back(ns.substr(ns.rfind(':') == std::string::npos ? 0 : ns.rfind(':') + 1));
+    }
+    const std::string code = Unroll(std::regex_replace(text, std::regex("//[^\n]*"), ""));
+    std::vector<std::string> out;
+    const std::regex token(
+        R"(L"([A-Za-z0-9_]+\.txt)\"|\bfeature::Table\(\)\.ReadSwitches\(([^)]*)\)|\b([a-z_][A-Za-z0-9_]*)::([A-Za-z_][A-Za-z0-9_]*)\s*\()");
+    for (auto it = std::sregex_iterator(code.begin(), code.end(), token); it != std::sregex_iterator(); ++it) {
+        if ((*it)[1].matched) {
+            out.push_back((*it)[1].str());
+            if (who && !row.empty()) who->push_back(point + " " + row + " " + (*it)[1].str());
+            continue;
+        }
+        if ((*it)[2].matched) {
+            std::smatch p;
+            const std::string args = (*it)[2].str();
+            const std::string at =
+                std::regex_search(args, p, std::regex(R"(SwitchPoint::(\w+))")) ? p[1].str() : "AfterViewNear";
+            for (const auto& [r, points] : RowReads(root)) {
+                if (std::find(points.begin(), points.end(), at) == points.end()) continue;
+                for (const std::string& t : ControlReads(root, RowSwitchSection(root, r, at), who, at, r)) {
+                    out.push_back(t);
+                }
+            }
+            continue;
+        }
+        const std::string ns = (*it)[3].str();
+        if (std::find(features.begin(), features.end(), ns) == features.end()) continue;
+        const size_t open = static_cast<size_t>(it->position(0) + it->length(0));
+        size_t close = open;
+        for (int depth = 1; close < code.size() && depth > 0; ++close) {
+            depth += code[close] == '(' ? 1 : code[close] == ')' ? -1 : 0;
+        }
+        std::string args = Normalise(code.substr(open, close - open - 1));
+        // A row keeps the game's base from its Install (the hub's g_mainImageBase).
+        for (const char* from : {"g_mainImageBase", "base_"}) {
+            for (size_t a = args.find(from); a != std::string::npos; a = args.find(from, a)) {
+                args.replace(a, std::string(from).size(), "base");
+                a += 4;
+            }
+        }
+        out.push_back(ns + "::" + (*it)[4].str() + "(" + args + ")");
+    }
+    return out;
+}
+
+// The control thread before P7 (P6's tree): its switch files and the calls into features with a
+// row, in order, the P2 table call expanded (its rows' calls). `print-control` prints it.
+const std::vector<std::string> kControlBefore = {
+    "camera_target.txt", "camera_yaw.txt", "camera_pitch.txt", "camera_up.txt", "camera_reset.txt",
+    "stereo_toe.txt", "stereo_ipd.txt", "cutscene_hold.txt", "camera_boom.txt", "first_person.txt",
+    "camera_eye.txt", "steady_render.txt", "no_steady_render.txt", "steady_render.txt", "enemies::HordeBigBattle()",
+    "grass_detail.txt", "foliage.txt", "weapon_finder.txt", "sword_curve.txt", "sword_weight.txt",
+    "no_block_effects.txt", "blockhit::SetContactSparks(switches::SwitchOn(dir, L\"sparks.txt\"))", "sparks.txt",
+    "eye_tag.txt", "controller_overlay.txt", "window_sparks.txt", "bow_bend.txt", "no_gadget_meshes.txt",
+    "no_highlight.txt", "no_sword_turn.txt", "force_pull_speed.txt", "auto_center.txt", "ride_camera.txt",
+    "shadow_distance.txt", "camera_legacy.txt", "eye_sphere_hide.txt", "eye_anchor.txt", "sneak.txt",
+    "sneak::Parse(text)", "sneak::SetNotice(settings.notice)", "sneak::SetRunCrouch(settings.runCrouch)",
+    "lean_body.txt", "anchor_bubble.txt", "collar.txt", "body_cull.txt", "eye_offset.txt", "anchors.txt",
+    "no_rein_anchors.txt", "no_reins_follow_hands.txt", "rein_bisect.txt", "open_hand.txt", "fingers.txt",
+    "no_touch_haptics.txt", "haptics.txt", "blockhit::SetOn(switches::SwitchOn(dir, L\"physical_blocks.txt\"))",
+    "physical_blocks.txt", "realhit::SetGuards(switches::SwitchOn(dir, L\"enemy_guards.txt\"))", "enemy_guards.txt",
+    "realhit::SetFinishers(switches::SwitchOn(dir, L\"finishers.txt\"))", "finishers.txt",
+    "realhit::SetMoveFeel(!switches::SwitchOn(dir, L\"finisher_old_feel.txt\"))", "finisher_old_feel.txt",
+    "realhit::SetGuardBreak(switches::SwitchOn(dir, L\"guard_break.txt\"))", "guard_break.txt",
+    "roommove::SetPace(switches::SwitchOn(dir, L\"combat_pace.txt\"))", "combat_pace.txt",
+    "realhit::SetDamageByHit(switches::SwitchOn(dir, L\"damage_by_hit.txt\"))", "damage_by_hit.txt",
+    "damage_power.txt", "damagepower::SetFile(exists, text)", "damage.txt", "hitskill::SetFile(exists, text)",
+    "dismember.txt", "dismember::SetFile(exists, text)", "death_probe.txt", "deathprobe::SetFile(exists, text)",
+    "death_anims.txt", "deathprobe::SetAnimsFile(exists, text)", "ragdoll.txt", "ragdoll::SetFile(exists, text)",
+    "enemy_weapons.txt", "enemyweapons::SetFile(exists, text)", "blood.txt", "blood::SetFile(exists, text)",
+    "gash.txt", "gash::SetFile(exists, text)", "headwear::Poll(dir)", "no_arrow_assist.txt",
+    "realhit::SetHeavySwings(!switches::SwitchOn(dir, L\"no_heavy_swing.txt\"))", "no_heavy_swing.txt",
+    "realhit::SetProps(switches::SwitchOn(dir, L\"prop_hits.txt\"))", "prop_hits.txt",
+    "realhit::SetAnimals(switches::SwitchOn(dir, L\"animal_hits.txt\"))", "animal_hits.txt", "hit_tag.txt",
+    "realhit::SetExtraTag(tag)", "guard_react.txt", "realhit::SetGuardReact(react != 0)", "hit_kind.txt",
+    "realhit::SetHitKind(kind)", "enemy_dodge.txt",
+    "enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0)", "enemy_defend.txt",
+    "enemydefend::Set(enemydefend::Parse(text, static_cast<bool>(file)))",
+    "enemydefend::Parse(text, static_cast<bool>(file))", "enemy_block_anim.txt", "kage_kill_anim.txt",
+    "enemyreaction::SetSwitches(enemyreaction::ParseBlock(blockText, static_cast<bool>(block)), enemyreaction::ParseKill(killText, static_cast<bool>(kill)))",
+    "enemyreaction::ParseBlock(blockText, static_cast<bool>(block))",
+    "enemyreaction::ParseKill(killText, static_cast<bool>(kill))",
+    "realhit::SetAimTarget(switches::SwitchOn(dir, L\"aim_target.txt\"))", "aim_target.txt",
+    "realhit::SetPairReact(switches::SwitchOn(dir, L\"pair_react.txt\"))", "pair_react.txt",
+    "realhit::SetSoloReact(switches::SwitchOn(dir, L\"react_solo.txt\"))", "react_solo.txt",
+    "realhit::SetBrowse(switches::SwitchOn(dir, L\"react_browse.txt\"))", "react_browse.txt",
+    "fakeattack::SetOn(switches::SwitchOn(dir, L\"fake_attack.txt\"))", "fake_attack.txt",
+    "fakeattack::SetProbe(switches::SwitchOn(dir, L\"plan_probe.txt\"))", "plan_probe.txt",
+    "fakeattack::SetGuard(switches::SwitchOn(dir, L\"fake_guard.txt\"))", "fake_guard.txt",
+    "fakeattack::SetEvents(switches::SwitchOn(dir, L\"fake_events.txt\"))", "fake_events.txt",
+    "arbiter::SetTrace(switches::SwitchOn(dir, L\"combat_trace.txt\"))", "combat_trace.txt",
+    "standoff::SetOn(switches::SwitchOn(dir, L\"standoff_probe.txt\"))", "standoff_probe.txt", "blade_wipe.txt",
+    "scabbard.txt", "hand_to_hand.txt", "parry_kick.txt", "realhit::SetParryKick(next)", "tanto.txt",
+    "dual_wield.txt", "grab_prefer.txt", "grab_system.txt", "tanto_probe.txt", "challenge.txt",
+    "challenge::SetSettings(exists, text)", "standoffs.txt", "mushin.txt", "mushin::SetSettings(exists, text)",
+    "mushin::SetStormSettings(exists, text)", "sunshine.txt", "sunshine::SetSettings(exists, text)",
+    "legends_world.txt", "legendsworld::SetSettings(exists, text)", "combat_fx.txt", "no_combat_fx.txt",
+    "fightblur::SetSettings(combatfx::Parse(exists, text, noFx))", "mushin_wind.txt",
+    "mushin::SetWindSettings(exists, text)", "mushin_layers.txt", "mushin::SetLayers(exists, text)",
+    "movesolve::SetProbe(switches::SwitchOn(dir, L\"movement_probe.txt\"), dir)", "movement_probe.txt",
+    "kage_kubi.txt", "ghost_host.txt", "realhit::SetGhostHost(exists, text)", "iai.txt", "chi_homura.txt",
+    "chihomura::SetSettings(exists, text)", "grass_touch.txt", "grasstouch::SetSettings(exists, text)",
+    "legends_enemies.txt", "legends::SetSettings(exists, text)", "oni.txt", "challenge::EverStarted()",
+    "enemies::HordeBigBattle()", "mushin::SetUnlocked(true)",
+    "mushin::SetGuardCut(!switches::SwitchOn(dir, L\"no_guard_cut.txt\"))", "no_guard_cut.txt",
+    "realhit::SetOn(switches::SwitchOn(dir, L\"real_hits.txt\"))", "real_hits.txt", "more_attackers.txt",
+    "attackers::Set(on, attackers::Parse(text.c_str()))", "attackers::Parse(text.c_str())", "more_enemies.txt",
+    "enemies::Set(on, enemies::ParseFile(on ? text.c_str() : \"\"))",
+    "enemies::ParseFile(on ? text.c_str() : \"\")", "intro_horde.txt",
+    "enemies::SetHorde(on, horde::Parse(text.c_str()))", "parry_timing.txt",
+    "blockhit::SetParryLeads(lead[0], lead[1], lead[2])", "first_person_cameras.txt", "parry_swing.txt",
+    "blockhit::SetParrySwing(in[0], in[1])", "pole_parry.txt",
+    "blockhit::SetPoleParry(blade::ParsePoleParry(text))", "dodge_counter.txt",
+    "realhit::SetDodgeCounter(dodgecounter::Parse(text))", "tanto_impale.txt",
+    "realhit::SetTantoImpale(tantoimpale::Parse(exists, text))", "recoil.txt", "recoil.txt",
+    "blockhit::SetRecoil(on, strength, settle)", "hitlog::WatchBlocks(on)", "bow_nock.txt", "vr_bow.txt",
+    "vr_bow.txt", "bow_grips.txt", "bow_grips.txt", "map_scroll.txt", "map_scroll.txt", "quiver_mesh.txt",
+    "quiver_mesh.txt", "torso_gadgets.txt", "torso_gadgets.txt", "gadget_probe.txt", "infinite_arrows.txt",
+    "infinite_resolve.txt", "infiniteresolve::SetFile(exists, text)", "infiniteresolve::TopUp(base)",
+    "no_glints.txt", "attack_tell.txt", "noglints::SetFiles(glintsExists, glints, tellExists, tell)",
+    "arrow_deflect.txt", "arrow_deflect.txt", "arrows::Set(arrows::Parse(exists, numbers, count))",
+    "arrows::Parse(exists, numbers, count)", "blockhit::SetGameParry(switches::SwitchOn(dir, L\"game_parry.txt\"))",
+    "game_parry.txt", "hitlog::SetOn(switches::SwitchOn(dir, L\"hit_log.txt\"))", "hit_log.txt",
+    "hitlog::SetPairTrace(switches::SwitchOn(dir, L\"pair_trace.txt\"))", "pair_trace.txt",
+    "hitlog::SetStateLog(switches::SwitchOn(dir, L\"melee_tags.txt\"))", "melee_tags.txt",
+    "hitlog::SetRecording(switches::SwitchOn(dir, L\"record_states.txt\"))", "record_states.txt", "self_touch.txt",
+    "hand_touch.txt", "no_sword_body.txt", "no_weapon_pull.txt", "no_throw_release.txt", "no_weapon_grip.txt",
+    "no_katana.txt", "equipment::ReadSwitch(dir)", "no_two_hand.txt", "no_weapon_collide.txt",
+    "no_sheathe_guard.txt", "physical_sword.txt", "blade_layers.txt", "no_room_steps.txt", "room_scale.txt",
+    "room_scale.txt", "roommove::SetStrict(roomMode.strict)", "no_saddle_lead.txt", "no_mount_lead_zero.txt",
+    "recenter.txt", "pose_test.txt", "no_body_follow.txt", "neck_offset.txt", "no_leg_follow.txt",
+    "no_horse_hold.txt", "no_pair_hold.txt", "no_walk_turn.txt", "no_horse_back.txt", "no_sword_hold.txt",
+    "no_sword_draw.txt", "no_ground_rays.txt", "no_blade_stick.txt", "weapon_physics.txt", "realistic_grab.txt",
+    "dismount_draw.txt", "horse_sword.txt", "ride_steer.txt", "horse_gaze_steer.txt", "no_horse_straight.txt",
+    "no_horse_turn.txt", "riding_hide.txt", "no_thatch_hide.txt", "no_thatch_hop.txt", "no_roll_release.txt",
+    "no_move_view.txt", "no_climb_release.txt", "no_riding_upright.txt", "no_square.txt", "no_reach_buffer.txt",
+    "no_upright.txt", "no_body_turn.txt", "body_test.txt", "no_jin_arms.txt", "elbow_lift.txt", "hand_offset.txt",
+    "reach.txt", "stereo_on.txt", "no_cutscene_pov.txt", "cutscene_pov.txt", "cutscene_dof.txt", "view_near.txt",
+    "cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
+    "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
+    "fortress::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "gear::ReadSwitch(dir)",
+    "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "storyprobe::ReadSwitch(dir)",
+    "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)",
+    "combatfxprobe::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
+};
+
+void TestControl(const std::string& root, bool print) {
+    const std::string hub = ReadAll(root + "/src/game/CameraProbe.cpp");
+    const std::string thread = Region(hub, "\nvoid ControlThread() {", "\n}");
+    Check("control: thread found", thread.size() > 50000);
+    std::vector<std::string> who;
+    const std::vector<std::string> reads = ControlReads(root, thread, &who);
+    if (print) {
+        for (const std::string& r : reads) {
+            std::string q;
+            for (char ch : r) q += ch == '"' || ch == '\\' ? std::string("\\") + ch : std::string(1, ch);
+            std::printf("    \"%s\",\n", q.c_str());
+        }
+        for (const std::string& w : who) std::printf("who: %s\n", w.c_str());
+    }
+    // The same files, read in the same order, each by the same call with the same arguments, as
+    // before P7: the moved reads now come from the rows' ReadSwitch at their points.
+    Same("effective: control thread reads", reads, kControlBefore);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1058,6 +1339,7 @@ int main(int argc, char** argv) {
     TestXrHub(root);
     TestTable(root);
     TestEffective(root);
+    TestControl(root, argc > 2 && std::string(argv[2]) == "print-control");
     std::printf("feature_order_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
