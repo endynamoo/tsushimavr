@@ -1,4 +1,4 @@
-// Chi-Homura's fire (render/Flame.cpp, render/FlameMath.h): up to 5 tongues of flame and the
+// Chi-Homura's fire (render/Flame.cpp, render/FlameMath.h): up to 4 tongues of flame and the
 // blade's own glow for each draw, light that is added. Each tongue rises from its foot to its top
 // (both already in the image), its width, sway, flicker and embers worked out here from one time
 // shared by both eyes, with a little value noise for the turbulence.
@@ -13,12 +13,15 @@
 #endif
 
 cbuffer Constants : register(b0) {
-    float4 tongue[5];  // foot X, Y, top X, Y
-    float4 look[5];    // radius, brightness, seed, 0
+    float4 tongue[4];  // foot X, Y, top X, Y
+    float4 look[4];    // radius, brightness (its body), seed, its embers' light
     float4 core;       // the blade's line: from X, Y, to X, Y
     float4 coreLook;   // radius, brightness
     float4 info;       // the aspect, the thinnest, the time (s), the intensity
     float4 box;        // what to draw: left, bottom, right, top
+    float4 heart;      // the colour ramp (FlameMath.h Ramp): heart * h^4 + middle * h^2 + edge * h;
+    float4 middle;     // heart.w how much of the world the hot core hides (black-red's black),
+    float4 edge;       // edge.w the rim's extra light round it
 };
 struct VSOut {
     float4 position : SV_POSITION;
@@ -43,15 +46,15 @@ float Noise(float2 p) {
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
-// The blood blaze's colours: a white-gold heart, orange, then crimson at the edges.
+// The colours (chi_homura.txt `fx color`): crimson's is a white-gold heart, orange, then
+// crimson at the edges. A heart below 0 darkens the middle (black-red).
 float3 Fire(float heat) {
     float h = saturate(heat);
-    return float3(1.0, 0.10, 0.04) * h + float3(0.55, 0.42, 0.05) * (h * h) +
-           float3(0.45, 0.55, 0.60) * (h * h * h * h);
+    return edge.rgb * h + middle.rgb * (h * h) + heart.rgb * (h * h * h * h);
 }
 
-// One tongue: its light at `p`.
-float3 Tongue(float2 p, float4 seg, float4 tl, float time) {
+// One tongue: its light at `p`, and how much of the world it hides (alpha).
+float4 Tongue(float2 p, float4 seg, float4 tl, float time) {
     float2 ab = seg.zw - seg.xy;
     float len = max(length(ab), 1e-5);
     float2 dir = ab / len;
@@ -76,7 +79,15 @@ float3 Tongue(float2 p, float4 seg, float4 tl, float time) {
     float heat = body * below * top * (0.7 + 0.5 * n2);
     // The glow round it, so the tongues run together into one sheet of fire.
     float halo = exp(-0.22 * x * x) * below * (1.0 - smoothstep(0.2, 1.3, t)) * 0.35;
-    float3 light = Fire(heat * 1.3) * heat + float3(0.9, 0.12, 0.03) * halo;
+    float hh = saturate(heat * 1.3);
+    // The rim: the edge's colour round the hot middle (strong for a dark core, against the sky).
+    // A dark heart (heart.w, black-red): the body hides the world and gives no light of its own;
+    // a rim of the edge's colour (edge.w) round its outline, and the halo outside it, so it reads
+    // as fire even against a bright sky. Both 0 for the other colours: light only added.
+    float darkMask = heart.w * smoothstep(0.12, 0.45, hh);
+    float rim = edge.w * 2.5 * smoothstep(0.02, 0.15, hh) * (1.0 - smoothstep(0.2, 0.45, hh));
+    float3 glow = (Fire(hh) * heat + edge.rgb * ((0.9 + edge.w) * halo)) * (1.0 - darkMask) +
+                  edge.rgb * rim;
     // Two embers rising past its top.
     float e1 = frac(time * 0.8 + tl.z * 3.7);
     float e2 = frac(time * 0.8 + tl.z * 3.7 + 0.5);
@@ -85,8 +96,11 @@ float3 Tongue(float2 p, float4 seg, float4 tl, float time) {
     float er = r * 0.16;
     float d1 = dot(p - at1, p - at1) / (er * er);
     float d2 = dot(p - at2, p - at2) / (er * er);
-    light += float3(1.0, 0.55, 0.15) * ((1.0 - e1) * (1.0 - e1) * exp(-d1) + (1.0 - e2) * (1.0 - e2) * exp(-d2));
-    return PICK(tl.y > 0.0, light * tl.y, float3(0.0, 0.0, 0.0));
+    float3 sparkle = saturate(edge.rgb * 0.7 + max(middle.rgb, 0.0) * 0.8 + 0.1) *
+                     ((1.0 - e1) * (1.0 - e1) * exp(-d1) + (1.0 - e2) * (1.0 - e2) * exp(-d2));
+    float3 light = glow * max(tl.y, 0.0) + sparkle * max(tl.w, 0.0);
+    float hide = darkMask * saturate(tl.y);
+    return PICK(tl.y > 0.0 || tl.w > 0.0, float4(light, hide), float4(0.0, 0.0, 0.0, 0.0));
 }
 
 // The blade's own glow: red-hot steel along its line, pulsing.
@@ -97,18 +111,18 @@ float3 Core(float2 p, float time) {
     float r = max(coreLook.x, info.y);
     float d = dot(off, off) / (r * r);
     float pulse = 0.8 + 0.2 * sin(time * 9.0 - t * 12.0);
-    float3 light = (float3(1.0, 0.75, 0.45) * exp(-1.5 * d) + float3(1.0, 0.12, 0.03) * (0.6 * exp(-d / 6.0))) * pulse;
+    float3 hot = saturate(edge.rgb + max(middle.rgb, 0.0) + 0.5 * max(heart.rgb, 0.0));
+    float3 light = (hot * exp(-1.5 * d) + edge.rgb * (0.6 * exp(-d / 6.0))) * pulse;
     return PICK(coreLook.y > 0.0, light * coreLook.y, float3(0.0, 0.0, 0.0));
 }
 
 float4 PSMain(VSOut i) : SV_TARGET {
     float2 p = i.place;
     float time = info.z;
-    float3 light = Tongue(p, tongue[0], look[0], time) + Tongue(p, tongue[1], look[1], time) +
-                   Tongue(p, tongue[2], look[2], time) + Tongue(p, tongue[3], look[3], time) +
-                   Tongue(p, tongue[4], look[4], time) + Core(p, time);
-    light *= info.w;
-    // Bright, but not past white.
+    float4 sum = Tongue(p, tongue[0], look[0], time) + Tongue(p, tongue[1], look[1], time) +
+                 Tongue(p, tongue[2], look[2], time) + Tongue(p, tongue[3], look[3], time);
+    float3 light = max(sum.rgb + Core(p, time), 0.0) * info.w;
+    // Bright, but not past white. The alpha dims the world behind (the blend: ONE, 1 - alpha).
     light = 1.0 - exp(-1.5 * light);
-    return float4(light, 0.0);
+    return float4(light, saturate(sum.a) * saturate(info.w));
 }

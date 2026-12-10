@@ -1476,17 +1476,19 @@ void PoseJobAlive() {
 
 bool FlameScene(uint64_t now, flame::Scene* out) {
     *out = flame::Scene();
-    const Settings s = Current();
+    const Settings s = Current();  // read each image: chi_homura.txt's words apply live
     const bool active = g_active.load(std::memory_order_relaxed);
-    // When it lit and when it went out, as this thread sees it (the flare and the fade).
+    // When it lit, when the blade came into the hand, when it went out (the fronts up and down).
     static std::mutex lock;
     static bool was = false;
-    static uint64_t litAt = 0, outAt = 0;
+    static uint64_t litAt = 0, outAt = 0, bladeAt = 0;
     static bool toldBlade = false, toldSheathed = false, toldOff = false;
+    static int toldColor = -2;
     std::lock_guard held(lock);
     if (active && !was) {
         litAt = now ? now : 1;
         outAt = 0;
+        bladeAt = 0;
         toldBlade = toldSheathed = toldOff = false;
     } else if (!active && was) {
         outAt = now ? now : 1;
@@ -1495,8 +1497,7 @@ bool FlameScene(uint64_t now, flame::Scene* out) {
     if (!s.on || !litAt) return false;
     const float since = static_cast<float>(now - litAt) / 1000.0f;
     const float after = active ? -1.0f : static_cast<float>(now - outAt) / 1000.0f;
-    out->strength = flame::Strength(since, after);
-    if (!(out->strength > 0.0f)) return false;
+    if (!flame::Showing(after, s.fxDie)) return false;
     const bool gameRuns = g_gameBladeRuns.load(std::memory_order_relaxed);
     if (!OwnFx(s.fx, gameRuns)) {
         if (!toldOff) {
@@ -1504,42 +1505,62 @@ bool FlameScene(uint64_t now, flame::Scene* out) {
             Log("%s: fx %s: the game's psys burns on the blade: our own fire not drawn", kName,
                 FxSourceName(s.fx));
         }
-        out->strength = 0.0f;
         return false;
     }
+    out->strength = 1.0f;
     out->intensity = s.fxIntensity;
-    // The blade, guard to tip, wherever the hand has it this image (RealHit.h: either hand).
+    const char* colorName = FxColor(s, out->color, &out->dark, &out->rim);
+    if (toldColor != s.fxColor) {
+        if (toldColor != -2) Log("%s: fx color %s", kName, colorName);
+        toldColor = s.fxColor;
+    }
+    // The blade, guard to tip, wherever the hand has it this image (RealHit.h: either hand). Its
+    // fire runs up it from when it is first in the hand while it burns (lit sheathed: as it is
+    // drawn); after an end in the hand (its time) it dies down the blade. Sheathed, it is gone
+    // with the blade: no fire floats where the blade was.
     float guard[3], tip[3];
     const bool blade = realhit::HeldBladeEnds(false, guard, tip);
-    if (blade) {
+    if (active) {
+        if (blade && !bladeAt) bladeAt = now ? now : 1;
+        if (!blade) bladeAt = 0;  // put away: it runs up again at the next draw
+    }
+    float sinceOf[flame::kTongues] = {};
+    const float bladeSince = bladeAt ? static_cast<float>(now - bladeAt) / 1000.0f : -1.0f;
+    if (blade && bladeAt) {
         out->count = flame::BladeTongues(guard, tip, s.fxPoints, s.fxSize, out->tongue);
-        out->core = out->count > 0;
+        for (int i = 0; i < out->count; ++i) sinceOf[i] = bladeSince;
+        const float reach = flame::CoreReach(bladeSince, after, s.fxIgnite, s.fxDie);
+        out->core = out->count > 0 && reach > 0.0f;
         std::memcpy(out->coreFrom, guard, sizeof(guard));
-        std::memcpy(out->coreTo, tip, sizeof(tip));
+        for (int k = 0; k < 3; ++k) out->coreTo[k] = guard[k] + (tip[k] - guard[k]) * reach;
         out->coreRadius = flame::kCoreRadius * s.fxSize;
     }
+    const int bladeCount = out->count;
     int aura = 0;
     float feet[3] = {};
     bool feetKnown = false;
     {
         std::lock_guard feetGuard(g_feetLock);
-        feetKnown = g_feetTick != 0 && now - g_feetTick <= kFeetFreshMs;
+        feetKnown = g_feetTick != 0 && now - g_feetTick <= kFeetFreshMs + (active ? 0 : 2000);
         std::memcpy(feet, g_feet, sizeof(feet));
     }
     if (feetKnown && s.fxAura > 0) {
         const float turn = flame::kAuraTurn * flame::ShaderTime(now);
         aura = flame::AuraTongues(feet, s.fxAura, s.fxSize, turn, out->tongue + out->count);
+        for (int i = 0; i < aura; ++i) sinceOf[out->count + i] = since;
         out->count += aura;
     }
-    if (blade && out->count > aura && !toldBlade) {
+    flame::ApplyFronts(out, sinceOf, after, s.fxIgnite, s.fxDie);
+    if (active && blade && bladeCount > 0 && !toldBlade) {
         toldBlade = true;
         Log("%s: fx own `blood blaze` (our shader, shaders/flame.hlsl) spawned at %d points along the "
-            "blade (guard to tip, following it each image) and %d round Jin; size %.2f, intensity "
-            "%.2f (fx %s%s)%s", kName, out->count - aura, aura, s.fxSize, s.fxIntensity,
+            "blade (guard to tip, following it each image; up the blade in %.2f s, down it in %.2f s "
+            "at the end) and %d round Jin; color %s, size %.2f, intensity %.2f (fx %s%s)%s", kName,
+            bladeCount, s.fxIgnite, s.fxDie, aura, colorName, s.fxSize, s.fxIntensity,
             FxSourceName(s.fx), gameRuns ? ", the game's psys too" : ", no game psys",
             flame::Ready() ? "" : ": BUT its pipeline is NOT made (safe mode, no_flame_pipeline.txt, "
                                   "or a failure: `pipeline:` lines): nothing shows");
-    } else if (!blade && since > 0.3f && !toldSheathed && active) {
+    } else if (active && !blade && since > 0.3f && !toldSheathed) {
         toldSheathed = true;
         Log("%s: fx own: the blade is not in a hand (sheathed): %d flame(s) round Jin now%s, the "
             "blade's when it is drawn", kName, aura, feetKnown ? "" : " (his feet not read yet)");

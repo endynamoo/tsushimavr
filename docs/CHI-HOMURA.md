@@ -194,6 +194,23 @@ not called and after 1 s the burn ended. That branch now keeps it alive (`PoseJo
 | `fx intensity <x>` (`fx_intensity`) | 1 | 0 to 4: their light |
 | `fx points <n>` | 12 | 1 to 14 along the blade |
 | `fx aura <n>`, `fx aura off` | 6 | 0 to 6 round Jin |
+| `fx color <name>` | black-red | crimson, blue, violet, white-gold, green, black-red, spirit (read live) |
+| `fx color <r g b>` | | one colour, 0..1 or 0..255: it at the edge, lighter inside |
+| `fx ignite <s>` | 0.4 | 0 to 3: the fire runs up the blade, guard to tip |
+| `fx die <s>` | 0.6 | 0 to 5: it dies down the blade, tip to guard, embers left 0.5 s |
+
+**2026-12-10 evening** (the owner, seen live: "Beautiful"). The colours are a ramp the shader
+takes as root constants (`flame::kRamps`: heart, middle, edge). **Black-red is the default** (the
+owner's pick): the core hides the world behind it (the blend is now colour + world x (1 - alpha);
+alpha is 0 for every other colour, so they stay plain added light) and gives no light, a deep red
+rim runs round its outline and a red halo outside it, so it reads as fire against a bright sky
+(checked over white on the software device: `flame_selftest` "dark core"). **In and out**
+(`flame::FrontAt`, `ApplyFronts`): no all-at-once start. As it lights, a front runs up the blade
+from the guard in `ignite` s; each tongue grows as the front passes it, brightest at the leading
+edge, and the steel's glow follows the front. Lit sheathed, the blade's front starts as it is
+drawn (again at each draw). At the end a front runs down from the tip in `die` s; each tongue
+shrinks and fades as it passes, its embers last 0.5 s more. Sheathed at the end, the blade's fire
+goes with the blade. The aura's ring takes the same timing round the ring.
 
 Test (untested in the headset): light it (or `test`), look at the blade and down at the feet; the
 log line above says how many points; if nothing shows, look for `flame: ready` / `pipeline: flame`.
