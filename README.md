@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.29, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.30, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -337,15 +337,15 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Gadgets on Jin's body, using the game's own models (new: the kunai throws the moment you let go): a kunai on the left forearm, the healing gourd on the right
   hip, a sticky bomb on the chest and a smoke bomb over the shoulder; one you have none of is hidden
 - 🟡 Jin's quiver shows as many arrows as you have
-- 🟡 Gadgets leave your hand the moment you let go, along your hand's line
+- 🧪 Gadgets leave your hand the moment you let go, along your hand's line
 - 🟡 New: getting new items no longer pauses the game
 - 🧪 The map scroll (`map_scroll.txt`): a scroll on the right forearm; grab it and the map opens
 
 **Loot** (new, untested):
 
-- 🟡 Enemies drop loot when they die, more often from tougher enemies, with rarities shown by colour
-- 🟡 Real enemy swords as katana loot, and gadget pouches
-- 🟡 Pick it up and let go at its place on Jin's body to equip it; a hip satchel holds more
+- 🧪 Enemies drop loot when they die, more often from tougher enemies, with rarities shown by colour
+- 🧪 Real enemy swords as katana loot, and gadget pouches
+- 🧪 Pick it up and let go at its place on Jin's body to equip it; a hip satchel holds more
 - 🔜 In progress: armour as loot
 
 ### Riding
