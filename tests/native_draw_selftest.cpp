@@ -2617,6 +2617,55 @@ void TestPutAwayHold() {
 }
 
 // The scabbard and the sword come back with it, and nothing else changes.
+// The lethal tanto's put-back (Input::restore; live 2026-12-10 16:51:49: the game put its sword
+// away in its assassination, the left trigger read as the bow, and the sword went to Stored).
+void TestAssassinRestore() {
+    {
+        Player p;
+        DrawIt(&p);
+        p.in.busy = true;  // the old reading of the assassination's left trigger
+        p.gameWorks = false;
+        p.in.drawn = 0;    // the game put it away in its move
+        p.Once();
+        Check("restore: set up: the bow reading gives the sword up", p.out.state == State::Stored);
+        p.in.busy = false;
+        p.in.grip[1] = false;  // the hand relaxed in the move
+        p.in.restore = true;
+        p.Run(300);
+        Check("restore: the game is asked to draw it", p.out.state == State::Drawing && p.drawPresses > 0);
+        p.Run(3000);
+        Check("restore: asked again and again, never given up", p.out.state == State::Drawing);
+        p.gameWorks = true;
+        p.Run(500);
+        Check("restore: drawn: held at once", p.out.state == State::Held && p.in.drawn == 1);
+        p.in.restore = false;
+        p.in.grip[1] = true;  // the sticky hold (CameraProbe.cpp): held as by the grip
+        p.Run(500);
+        Check("restore: it stays in the hand after", p.out.state == State::Held);
+    }
+    {
+        Player p;
+        DrawIt(&p);
+        p.gameWorks = false;
+        p.in.drawn = 0;
+        p.in.restore = true;
+        p.Run(4000);
+        Check("restore: held while the game has it away: kept, never Stored",
+              p.out.state == State::Held);
+        p.gameWorks = true;
+        p.Run(1000);
+        Check("restore: and drawn again in the game", p.out.state == State::Held && p.in.drawn == 1);
+    }
+    {
+        Player p;
+        p.in.drawn = 1;  // drawn in the game, shown in the scabbard (Sheathed)
+        p.Run(100);
+        p.in.restore = true;
+        p.Run(100);
+        Check("restore: drawn in the game: held at once", p.out.state == State::Held);
+    }
+}
+
 void TestGiveBack() {
     for (const bool withSword : {false, true}) {
         Player p;
@@ -3976,6 +4025,7 @@ int main() {
     TestLeftAtHilt();
     TestPutAwayHold();
     TestGiveBack();
+    TestAssassinRestore();
     TestOneHand();
     TestThumb();
     TestPushDown();

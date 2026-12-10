@@ -464,6 +464,40 @@ void TestTriggerKept() {
     Check("rt: the lethal tanto's right trigger is kept from the game",
           xr::KeepPinchTrigger(sword, &pad) && pad.rightTrigger == 0.0f);
 }
+
+void TestPutBack() {
+    Check("bow: the left trigger is the bow", TriggerIsBow(true, false, -1, false));
+    Check("bow: not while it is the tanto's assassination trigger", !TriggerIsBow(true, false, 0, false));
+    Check("bow: the right trigger's tanto leaves the left the bow's", TriggerIsBow(true, false, 1, false));
+    Check("bow: not while the blades are put back", !TriggerIsBow(true, false, -1, true));
+    Check("bow: not in a wipe", !TriggerIsBow(true, true, -1, false));
+    Hold before;  // the live case: katana right, tanto left
+    before.katanaHand = 1;
+    before.tantoHand = 0;
+    before.tantoGrip = 1;
+    Sticky sticky;
+    const bool relaxed[2] = {false, true};  // the left grip let go in the move, the right held
+    sticky.Start(before, relaxed);
+    Check("sticky: the relaxed left hand keeps the tanto", sticky.On(0));
+    Check("sticky: the right grip held is the grip's", !sticky.On(1));
+    Check("sticky: holds while the grip is up", sticky.Step(0, false) && sticky.Step(0, false));
+    Check("sticky: the grip down ends it", !sticky.Step(0, true) && !sticky.On(0));
+    Check("sticky: and it stays ended", !sticky.Step(0, false));
+    Hold alone;
+    alone.tantoHand = 1;
+    const bool none[2] = {false, false};
+    sticky.Start(alone, none);
+    Check("sticky: only the hands that held a blade", !sticky.On(0) && sticky.On(1));
+    sticky.Clear();
+    Check("sticky: clear", !sticky.On(1) && !sticky.Step(-1, false));
+    Check("retake: in its hand: nothing", TantoRetake(0, 0, false, false) == Retake::None);
+    Check("retake: fell (16:51:52): picked up", TantoRetake(0, -1, false, true) == Retake::PickUp);
+    Check("retake: sheathed by the move: snatched", TantoRetake(0, -1, true, false) == Retake::Snatch);
+    Check("retake: in the other hand: its slot", TantoRetake(0, 1, false, false) == Retake::Slot);
+    Check("retake: not in a hand before: nothing", TantoRetake(-1, -1, true, false) == Retake::None);
+    Check("retake: on its way: left alone", TantoRetake(0, -1, false, false) == Retake::None);
+    Check("retake: names", RetakeName(Retake::PickUp)[0] == 'p');
+}
 }  // namespace
 
 int main() {
@@ -480,6 +514,7 @@ int main() {
     TestChoose();
     TestHold();
     TestTriggerKept();
+    TestPutBack();
     std::printf("backstab: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
