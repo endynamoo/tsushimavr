@@ -245,7 +245,7 @@ removes all of these files.
 | `item_banner.txt` | `on` |
 | `cutscene_skip.txt` | `off` |
 | `story.txt` | `stamp` |
-| `spirit.txt` | `on; smoke auto; final_death on; hard off` |
+| `spirit.txt` | `on; smoke auto; sound legends; final_death on; hard off` |
 | `vr_input.txt` | `horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on` |
 | `game_depth.txt` | empty file |
 | `sunshine.txt` | `hour 12; weather clear; probe` |
