@@ -1185,6 +1185,29 @@ flow."
   step over 1.3 x the sprint are left alone. Nothing of the game's is written; it is 1 from the
   first update after the focus ends, whatever ended it. `Mushin: speed ...` once a second.
 
+## Resolve shown in real time (2026-12-10, UNTESTED IN GAME)
+
+The owner: "The resolve drop is a little bit confusing because you don't see it in real time."
+The game's meter hears of Resolve only from its setter `+0x8FB680(hero, new, reason, flag,
+delta)`, which stores `+0x43A4`, copies it to the save and posts the HUD's event 0xF0 on every
+call (disassembled 2026-12-10: no test before the post). The mod's spends write `+0x43A4`
+directly, so the meter waited for the game's next change. Now (`src/game/ResolveHud.h`,
+`InfiniteResolveGame.cpp SyncHud`, on the game's thread each image):
+
+- the setter's hook notes every value it stores; when Jin's Resolve differs (the mod changed it),
+  the old value is put back (compare-and-swap, so a spend in between is not lost) and the setter is
+  called with the new one and the delta (reason 0, flag 0), as a game spend would: the meter moves
+  at once. A drain is played at most every 250 ms, a jump of 0.2 or more at once. The setter's
+  first bytes are checked at the start (`resolve hud: the game's Resolve setter (+0x8FB680)
+  matched`); a fault stops the calls for the session.
+- the mod's own pips (`Resolve [##+-] 2.6`) on the item banner's strip while Mushin or
+  Chi-Homura runs and for 2 s after a change of the mod's or their end; never over an item's
+  banner.
+
+`resolve_hud on` (default: both), `game` (the meter only), `pips` (the pips only), `off`, in
+mushin.txt. Log: `resolve hud: the mod's Resolve change played through the game's setter: 3.00
+-> 2.00 (the HUD's meter told; ...)`, `resolve hud: the pips up (...)`, `the pips down`.
+
 ## Resolve: found statically (2026-12-06), not seen in the game yet
 
 The game calls it the "ultimate": a float on Jin at `+0x43A4`, in Resolve units, his most 3 plus

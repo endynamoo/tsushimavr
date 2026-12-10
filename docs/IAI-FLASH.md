@@ -15,6 +15,31 @@ So a fast draw now gives the game's own perfect-parry counter slash on the enemy
 world's own speed, with no parry first. The mod adds no dash, no pull, no hitch and no slowed
 time.
 
+## Reach and the dash (2026-12-10, fix/iai-reach-dash, UNTESTED IN GAME)
+
+The owner: "sometimes I do it and sometimes I don't ... see when I'm trying to do it and I can't,
+and just make it so I can do it at those times". The day's log had 19 draws that were not
+flashes: 18 `no enemy within 2.5 m in front` (three with one or two enemies near: 13:36:37,
+13:48:14 `(2 near, 1 alive on the flat)`, 13:48:29), one `pulled straight along the scabbard ...
+16 deg; needs 30` (14:13:58), one inside Mushin (kept). The challenge's first flash, which dashes
+in (`challenge: the first flash: 2.3 m away, so Jin dashes in`), always worked. So:
+
+- **The dash** (`dash on`, the default): with no enemy within `reach` and 45 degrees, the nearest
+  living enemy within `dash_reach` (8 m) and `dash_cone` (60 degrees either side of the gaze) gets
+  Mushin's own dash and cut, as the challenge's first flash and chain-slash (RealHit.cpp
+  `IaiDashStart`, `OwnDashStep`): Jin pulled to him in real time, the mod's hit as he arrives,
+  `damage` times the weapon's, through his guard. Missed: the cooldown is given back. Within
+  `reach` it is the own cut where he stands, as before (Iai.h `Choose`).
+- `across` 10 and `reach` 3 by default (the owner's live tune); `reach` up to 10 m.
+- `#` starts a comment (the live iai.txt's comment "needs the dash (queued)" was read as the old
+  word `dash`).
+- Every draw that is not a flash logs the nearest living enemy: `...; the nearest alive: 4.2 m,
+  35 deg off the gaze` (or `no enemy alive on the flat within 20 m`).
+
+Log: `Iai: FLASH by ... on X 5.1 m (...): the dash and cut (Mushin's own dash, real time)`, then
+`Iai: the dash to X, 5.0 m away ...`, `Iai: STRIKE on X as he arrived ...`, `Iai: the dash and
+cut; N flash(es) this start: ... N dash cut(s) ...`.
+
 ## Rework 2 (2026-12-08, bout 230)
 
 The one flash of bout 230 (12:06:36, exit 794 cm/s, an enemy 1.7 m away) was refused: the
@@ -110,8 +135,11 @@ A development switch: on with no file; `off` in it turns it off. Words on any li
 | Word | Default | Range | What |
 |---|---|---|---|
 | `speed` | 35 (300 until 2026-12-08) | 10 to 4000 cm/s | the drawing hand's speed at the exit |
-| `across` | 30 | 0 to 90 deg | off the draw line |
-| `reach` | 2.5 | 1 to 3 m | how far the enemy may be |
+| `across` | 10 (30 until 2026-12-10) | 0 to 90 deg | off the draw line |
+| `reach` | 3 (2.5 until 2026-12-10) | 1 to 10 m | how far the enemy may be for the cut where he stands |
+| `dash` | on | on, off (or `dash <m>`: on, and its reach) | beyond `reach`: the dash and cut |
+| `dash_reach` | 8 | 2 to 20 m | how far the dash goes |
+| `dash_cone` | 60 | 10 to 90 deg | either side of the gaze, for the dash |
 | `strike` | own | own, dive, counter | the own cut at once; or the dash strike, or the parry counter, asked first |
 | `cooldown` | 6 | 0 to 120 s | after a flash that struck |
 | `cost` | 0 | 0 to 10 | Resolve per flash |

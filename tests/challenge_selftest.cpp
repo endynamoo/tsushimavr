@@ -412,7 +412,7 @@ void TestFirstFlash() {
     Check("regular: a slow draw is no flash", x.decided && !x.flash && x.why == tsv::iai::Why::Slow);
     Check("regular: a fast one across is", tsv::iai::ExitWatch::Qualifies(743.0f, 43.0f, is));
     Check("regular: a fast one along the line is not",
-          !tsv::iai::ExitWatch::Qualifies(743.0f, 10.0f, is));
+          !tsv::iai::ExitWatch::Qualifies(743.0f, 5.0f, is));  // across 10 since 2026-12-10
 }
 
 void TestChainWords() {

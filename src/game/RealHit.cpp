@@ -3890,8 +3890,10 @@ struct OwnDash {
     const char* by = nullptr;  // whose dash, for the log (null: Mushin's; Hachiman's Fury)
     bool chain = false;        // the challenge's chain-slash link (answered by challenge::CutOver)
     bool sure = true;          // ... its cut kills (challenge.txt, not `nokill`)
+    bool iai = false;          // the Iai Flash's dash (2026-12-10; answered by iai::StrikeOver)
 };
 OwnDash g_ownDash;
+iai::Strike g_iaiDash;  // the Iai Flash whose dash runs (with g_ownDash.iai), camera update only
 std::atomic<bool> g_ownDashBusy{false};  // MushinStrikeBusy, for the pose job
 
 float ApartOnGround(uintptr_t jin, uintptr_t target);
@@ -4070,8 +4072,14 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     const uint64_t since = owndash::SinceLessSlack(now - d.at, d.slackMs);
     // The challenge's chain-slash link is told how its dash ended (challenge::CutOver).
     const bool chain = d.chain;
+    const bool iaiDash = d.iai;
     const auto answer = [&](bool landed, bool killed) {
         if (chain) challenge::CutOver(target, landed, killed);
+        // The Iai Flash's dash: its tally, and the cooldown given back if no hit was made.
+        if (iaiDash) {
+            iai::StrikeOver(g_iaiDash, landed ? iai::Route::Dash : iai::Route::Nothing, landed,
+                            killed);
+        }
     };
     if (dead) {
         Log("%s: STRIKE on %llX: MISSED, Jin died", mushin::kName,
@@ -4093,7 +4101,9 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         }
         return;
     }
-    const DashDamage damage = !chain   ? DashDamage::Mushin
+    // The Iai Flash's dash: iai.txt's `damage` times the weapon's (the challenge's `nokill` way).
+    const DashDamage damage = iaiDash  ? DashDamage::ChallengeNoKill
+                              : !chain ? DashDamage::Mushin
                               : d.sure ? DashDamage::Challenge
                                        : DashDamage::ChallengeNoKill;
     const DashTry t = TryOwnDash(jin, ignore, target, since, damage, false);
@@ -4129,9 +4139,10 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         static_cast<unsigned long long>(since), t.apart / 100.0f, t.amount, mushin::Damage(),
         t.plain, t.health, kills ? "a kill" : "not a kill", Health(target),
         t.made ? "" : ": the hit FAILED");
-    const char* what = chain ? "the challenge's chain-slash"
-                       : d.by ? "Hachiman's Fury"
-                              : "Mushin's strike";
+    const char* what = chain     ? "the challenge's chain-slash"
+                       : iaiDash ? "the Iai Flash's dash"
+                       : d.by    ? "Hachiman's Fury"
+                                 : "Mushin's strike";
     if (t.made) {
         mushin::NoteDashStrike(target, what);  // effects
     }
@@ -4805,6 +4816,35 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
     iai::StrikeOver(k, made ? iai::Route::Own : iai::Route::Nothing, made, killed);
 }
 
+// The Iai Flash beyond its reach (2026-12-10, Iai.h Choose): Mushin's own dash on him, as the
+// challenge's first flash and chain-slash (ChainDashStep): Jin pulled to him in real time, the
+// mod's hit as he arrives (iai.txt's `damage`, through his guard); OwnDashStep answers
+// iai::StrikeOver. Another dash out: nothing, the cooldown given back.
+void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
+    if (g_ownDash.live) {
+        Log("%s: the dash on %llX: nothing (a dash is already out)", iai::kName,
+            static_cast<unsigned long long>(next.target));
+        iai::StrikeOver(next, iai::Route::Nothing, false, false);
+        return;
+    }
+    const float apart = ApartOnGround(jin, next.target);
+    g_iaiDash = next;
+    roommove::NoteFoe(next.target);
+    roommove::SetDash(next.target);  // to his centre, fast; let go as the hit is made
+    g_ownDash = OwnDash{};
+    g_ownDash.target = next.target;
+    g_ownDash.at = GetTickCount64();
+    g_ownDash.live = true;
+    g_ownDash.slackMs = owndash::SlackMs(apart);
+    g_ownDash.by = iai::kName;
+    g_ownDash.iai = true;
+    g_ownDashBusy.store(true, std::memory_order_relaxed);
+    Log("%s: the dash to %llX, %.1f m away (%.1f m at the flash; Mushin's own dash and hit, real "
+        "time)",
+        iai::kName, static_cast<unsigned long long>(next.target), apart / 100.0f,
+        next.apart / 100.0f);
+}
+
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
     iai::Strike next;
     if (iai::TakeStrike(&next)) {
@@ -4826,6 +4866,10 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
             Log("%s: the flash on %llX: nothing (%s)", iai::kName,
                 static_cast<unsigned long long>(next.target), why);
             iai::StrikeOver(next, iai::Route::Nothing, false, false);
+            return;
+        }
+        if (next.dash && !next.challenge) {
+            IaiDashStart(jin, next);
             return;
         }
         if (next.settings.strike == iai::StrikeKind::Own) {

@@ -154,7 +154,7 @@ void Build(Registry& r) {
     r.Add(&fightblur::TableRow(), {.reads = {AfterMushin}});
     r.Add(&challenge::TableRow(), {.reads = {AfterTanto}});
     // Resolve and the glints: installed after the bow's arrow counts.
-    r.Add(&infiniteresolve::TableRow(), {.stage = kArrowCounts, .reads = {AfterInfiniteArrows}});
+    r.Add(&infiniteresolve::TableRow(), {.stage = kArrowCounts, .body = kGaze, .reads = {AfterInfiniteArrows}});
     r.Add(&noglints::TableRow(), {.stage = kArrowCounts, .reads = {AfterInfiniteArrows}});
     // Combat, the body and the enemies: installed after the sword's timer, in this order. gear
     // sits here for its install; its switch read keeps its place (no row between overrun and

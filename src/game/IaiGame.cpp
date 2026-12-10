@@ -41,6 +41,7 @@ std::atomic<int> g_landed{0};
 std::atomic<int> g_fallbacks{0};
 std::atomic<int> g_owns{0};  // `strike own` cuts made (rework 2)
 std::atomic<int> g_kills{0};
+std::atomic<int> g_dashes{0};  // dash cuts landed (2026-12-10)
 
 // The drawing wrist's speed against Jin (model space), from the pose job's images.
 class WristSpeed {
@@ -80,6 +81,40 @@ private:
     float v_[3] = {};
 };
 
+// The living enemies on the flat (Mushin's census), up to the dash's reach or the census's own
+// 20 m: alive and up, not a tower's archer.
+struct Census {
+    Foe foes[kMostFoes];
+    uintptr_t who[kMostFoes] = {};
+    int n = 0;
+    int listed = 0;
+    float radius = 0.0f;
+};
+
+void TakeCensus(const Settings& s, Census* c) {
+    static debugtools::NearFoe listed[kMostFoes];
+    debugtools::FoeCount counted;
+    c->radius = s.dashReach > allfoes::kDefaultRadius ? s.dashReach : allfoes::kDefaultRadius;
+    const int listedCount = debugtools::AllFoesNear(listed, kMostFoes, c->radius, &counted);
+    c->n = 0;
+    c->listed = counted.listed;
+    for (int i = 0; i < listedCount; ++i) {
+        if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: not on the flat
+        if (!realhit::StrikableNow(listed[i].who)) continue;
+        c->foes[c->n].dx = listed[i].dx;
+        c->foes[c->n].dy = listed[i].dy;
+        c->foes[c->n].attacking = listed[i].attacking;
+        c->who[c->n++] = listed[i].who;
+    }
+}
+
+// "the nearest alive: 4.2 m, 35 deg off the gaze", for a draw that is not a flash.
+void NearestWords(const Census& c, bool gazeKnown, float gaze, char* out, size_t size) {
+    float apart = 0.0f, aim = 0.0f;
+    const int closest = Nearest(c.foes, c.n, gazeKnown, gaze, &apart, &aim);
+    DescribeNearest(closest, apart, aim, gazeKnown, c.radius, out, size);
+}
+
 void LogSettings(const Settings& s, bool exists) {
     if (!s.on) {
         Log("%s: iai.txt: OFF: a fast draw is a plain draw", kName);
@@ -116,6 +151,15 @@ void LogSettings(const Settings& s, bool exists) {
             s.reach / 100.0f,
             s.kill ? "; `kill`: his health lowered so that it kills, unless he is a brute" : "",
             fallback, s.cooldownMs / 1000.0, cost, s.probe ? "; `probe` on" : "");
+    }
+    if (s.dash) {
+        Log("%s: iai.txt: the dash ON: with no enemy within %.1f m in front, the nearest living "
+            "enemy within %.1f m and %.0f deg either side of the gaze gets Mushin's own dash and "
+            "cut (real time, %.1fx the weapon's, through his guard)",
+            kName, s.reach / 100.0f, s.dashReach / 100.0f, s.dashCone, s.damage);
+    } else {
+        Log("%s: iai.txt: `dash off`: only enemies within %.1f m in front are cut", kName,
+            s.reach / 100.0f);
     }
     if (s.badKey) {
         Log("%s: iai.txt: `key` needs a hex number that is not 0: the default %016llX kept", kName,
@@ -179,14 +223,22 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     const char* hand = HandName(feed.side, feed.reverse);
     char words[64];
     DescribeExit(exit.speed, exit.across, words, sizeof(words));
+    static Census census;
+    float gaze = 0.0f;
+    bool gazeKnown = false;
+    char nearest[96];
     if (!exit.flash) {
+        // Every miss says where the nearest enemy was (2026-12-10).
+        TakeCensus(s, &census);
+        gazeKnown = realhit::Gaze(&gaze);
+        NearestWords(census, gazeKnown, gaze, nearest, sizeof(nearest));
         if (exit.why == Why::Straight) {
             Log("%s: not a flash by %s: %s: %s (the most across at %.0f cm/s or more: %.0f deg; "
-                "needs %.0f)",
-                kName, hand, words, WhyName(exit.why), s.speed, exit.bestAcross, s.across);
+                "needs %.0f); %s",
+                kName, hand, words, WhyName(exit.why), s.speed, exit.bestAcross, s.across, nearest);
         } else {
-            Log("%s: not a flash by %s: %s: %s (needs %.0f cm/s and %.0f deg across)", kName, hand,
-                words, WhyName(exit.why), s.speed, s.across);
+            Log("%s: not a flash by %s: %s: %s (needs %.0f cm/s and %.0f deg across); %s", kName,
+                hand, words, WhyName(exit.why), s.speed, s.across, nearest);
         }
         return;
     }
@@ -230,32 +282,27 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         Log("%s: not a flash by %s: %s, but %s", kName, hand, words, GateName(gate));
         return;
     }
-    // The nearest enemy in front within reach, one who is attacking first: alive and up, on the
-    // flat (Mushin's census).
-    static debugtools::NearFoe listed[kMostFoes];
-    static Foe foes[kMostFoes];
-    static uintptr_t who[kMostFoes];
-    debugtools::FoeCount counted;
-    const int listedCount =
-        debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
-    int n = 0;
-    for (int i = 0; i < listedCount; ++i) {
-        if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: not on the flat
-        if (!realhit::StrikableNow(listed[i].who)) continue;
-        foes[n].dx = listed[i].dx;
-        foes[n].dy = listed[i].dy;
-        foes[n].attacking = listed[i].attacking;
-        who[n++] = listed[i].who;
-    }
-    float gaze = 0.0f;
-    const bool gazeKnown = realhit::Gaze(&gaze);
-    float apart = 0.0f;
-    const int pick = PickTarget(foes, n, gazeKnown, gaze, s.reach, &apart);
-    if (pick < 0 || !who[pick]) {
-        Log("%s: not a flash by %s: %s: no enemy within %.1f m in front (%d near, %d alive on "
-            "the flat%s): a plain draw, no cooldown spent",
-            kName, hand, words, s.reach / 100.0f, counted.listed, n,
-            gazeKnown ? "" : "; the gaze not known: any way");
+    // The nearest enemy in front within reach, one who is attacking first; else, with `dash`,
+    // the nearest within the dash's reach and cone: alive and up, on the flat (Mushin's census).
+    TakeCensus(s, &census);
+    gazeKnown = realhit::Gaze(&gaze);
+    const Foe* foes = census.foes;
+    const uintptr_t* who = census.who;
+    const int n = census.n;
+    const Choice choice = Choose(foes, n, gazeKnown, gaze, s);
+    const int pick = choice.pick;
+    const float apart = choice.apart;
+    if (choice.reach == Reach::None || pick < 0 || !who[pick]) {
+        NearestWords(census, gazeKnown, gaze, nearest, sizeof(nearest));
+        char dash[64] = "";
+        if (s.dash) {
+            std::snprintf(dash, sizeof(dash), ", nor within %.1f m and %.0f deg (the dash)",
+                          s.dashReach / 100.0f, s.dashCone);
+        }
+        Log("%s: not a flash by %s: %s: no enemy within %.1f m in front%s (%d near, %d alive on "
+            "the flat%s); %s: a plain draw, no cooldown spent",
+            kName, hand, words, s.reach / 100.0f, dash, census.listed, n,
+            gazeKnown ? "" : "; the gaze not known: any way", nearest);
         return;
     }
     Strike strike;
@@ -269,6 +316,7 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     strike.aim = AimDeg(foes[pick].dx, foes[pick].dy, gazeKnown, gaze);
     strike.apart = apart;
     strike.settings = s;
+    strike.dash = choice.reach == Reach::Dash;
     char cost[96] = "free (cost 0)";
     if (infinite && s.cost > 0.0f) {
         std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
@@ -293,8 +341,9 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         "%s",
         kName, hand, words, static_cast<unsigned long long>(strike.target), apart / 100.0f,
         strike.aim, gazeKnown ? "" : ", the gaze not known",
-        strike.attacking ? ", his attack coming" : "", StrikeKindName(s.strike),
-        s.cooldownMs / 1000.0, cost);
+        strike.attacking ? ", his attack coming" : "",
+        strike.dash ? ReachName(Reach::Dash) : StrikeKindName(s.strike), s.cooldownMs / 1000.0,
+        cost);
 }
 
 bool TakeStrike(Strike* out) {
@@ -327,11 +376,13 @@ void StrikeOver(const Strike& strike, Route route, bool landed, bool killed) {
     if (route == Route::Counter && landed) g_landed.fetch_add(1, std::memory_order_relaxed);
     if (route == Route::Fallback) g_fallbacks.fetch_add(1, std::memory_order_relaxed);
     if (route == Route::Own) g_owns.fetch_add(1, std::memory_order_relaxed);
+    if (route == Route::Dash) g_dashes.fetch_add(1, std::memory_order_relaxed);
     if (landed && killed) g_kills.fetch_add(1, std::memory_order_relaxed);
-    Log("%s: %s%s; %d flash(es) this start: %d own cut(s), %d counter(s) started, %d landed, %d "
-        "fallback hit(s), %d kill(s)",
+    Log("%s: %s%s; %d flash(es) this start: %d own cut(s), %d dash cut(s), %d counter(s) "
+        "started, %d landed, %d fallback hit(s), %d kill(s)",
         kName, RouteName(route), refunded ? " (the cooldown given back)" : "",
         g_flashes.load(std::memory_order_relaxed), g_owns.load(std::memory_order_relaxed),
+        g_dashes.load(std::memory_order_relaxed),
         g_counters.load(std::memory_order_relaxed),
         g_landed.load(std::memory_order_relaxed), g_fallbacks.load(std::memory_order_relaxed),
         g_kills.load(std::memory_order_relaxed));

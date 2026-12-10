@@ -53,6 +53,7 @@ struct Strike {
     bool challenge = false;  // the challenge's flash (ChallengeGame.h): no cooldown of Iai's
     bool sure = false;       // challenge.txt's cuts kill (Challenge.h CutTimes), the default
     bool first = false;      // the challenge's first flash (no cut landed yet): never refused
+    bool dash = false;       // beyond `reach`: Mushin's own dash and cut on him (2026-12-10)
 };
 
 // RealHit's camera update: the flash's strike, once.

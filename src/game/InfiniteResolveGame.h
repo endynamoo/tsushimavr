@@ -27,6 +27,14 @@ bool On();
 // The game's code matched: Jin + kResolveAt is his Resolve on this build.
 bool PlaceKnown();
 
+// Resolve shown in real time (ResolveHud.h): mushin.txt's `resolve_hud` (Mushin.cpp hands its
+// text over, control thread). `bad`: the word with something it does not know after it.
+void SetHudMode(uint8_t mode, bool bad);
+// The game's thread (the image's body block): the mod's changes of Jin's Resolve played through
+// the game's setter so the HUD's meter moves at once, and the mod's own pips while Mushin or
+// Chi-Homura runs (ResolveHud.h).
+void SyncHud(uintptr_t jin);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();
 

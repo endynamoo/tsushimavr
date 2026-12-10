@@ -98,9 +98,12 @@ struct Banner {
     uint64_t ms = 0;
     float yawDeg = 20.0f, pitchDeg = -30.0f;
     uint32_t seq = 0;  // 0: none asked
+    bool keep = false; // UpdateBanner: the same banner's new text (its place and time kept)
 };
 Banner g_banner;                         // under g_bannerLock
+uint64_t g_itemUntilMs = 0;              // under g_bannerLock: ShowBanner's banner is up till then
 std::atomic<uint32_t> g_bannerSeq{0};
+std::atomic<bool> g_bannerPendingKeep{false};  // the asked one is UpdateBanner's
 dp::Canvas g_bannerCanvas;
 uint32_t g_bannerDrawn = 0;    // XR thread: the banner the strip holds
 uint64_t g_bannerFirstUs = 0;  // XR thread: when it was first in the headset
@@ -478,14 +481,24 @@ void Update(const Frame& frame) {
         bannerText = b.text;
         UploadBanner();
         bannerNew = true;
+        // UpdateBanner while the strip is up: the same banner, new text; its place stays and its
+        // time runs on from now (no jump, no log line per update).
+        const bool keep = b.keep && g_bannerDrawn != 0 && g_bannerShownMs < g_bannerMs;
         g_bannerDrawn = b.seq;
-        g_bannerMs = b.ms;
-        g_bannerFirstUs = 0;
-        g_bannerShownMs = 0;
-        g_bannerSettings = dp::BannerSettings(b.yawDeg, b.pitchDeg);
-        g_bannerFollow = dp::Follow{};
+        if (keep) {
+            g_bannerMs = g_bannerShownMs + b.ms;
+            bannerText.clear();
+        } else {
+            g_bannerMs = b.ms;
+            g_bannerFirstUs = 0;
+            g_bannerShownMs = 0;
+            g_bannerSettings = dp::BannerSettings(b.yawDeg, b.pitchDeg);
+            g_bannerFollow = dp::Follow{};
+        }
     }
-    if (bannerNew) Log("debug panel: the banner is in the layer: %s", bannerText.c_str());
+    if (bannerNew && !bannerText.empty()) {
+        Log("debug panel: the banner is in the layer: %s", bannerText.c_str());
+    }
     if (!dp::Shown(g_settings) && !alert) {  // the banner alone
         if (bannerNew && !Send(start)) g_bannerDrawn = 0;  // drawn again next frame
         return;
@@ -573,7 +586,11 @@ bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
 bool BannerLayer(XrSpace space, const float head[3], const float headOrientation[4],
                  XrCompositionLayerQuad* quad) {
     if (!quad || !g_made || !g_hasImage || g_bannerDrawn == 0) return false;
-    if (g_bannerDrawn != g_bannerSeq.load(std::memory_order_acquire)) return false;  // not sent yet
+    // Not sent yet: hidden, unless it is UpdateBanner's new text (the old strip stays till then).
+    if (g_bannerDrawn != g_bannerSeq.load(std::memory_order_acquire) &&
+        !g_bannerPendingKeep.load(std::memory_order_acquire)) {
+        return false;
+    }
     if (g_bannerShownMs >= g_bannerMs) return false;
     const uint64_t now = NowUs();
     static uint64_t lastUs = 0;
@@ -639,8 +656,25 @@ void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchD
     g_banner.ms = ms;
     g_banner.yawDeg = yawDeg;
     g_banner.pitchDeg = pitchDeg;
+    g_banner.keep = false;
+    g_itemUntilMs = GetTickCount64() + ms;
     g_banner.seq = g_banner.seq + 1 == 0 ? 1 : g_banner.seq + 1;
+    g_bannerPendingKeep.store(false, std::memory_order_release);
     g_bannerSeq.store(g_banner.seq, std::memory_order_release);
+}
+
+bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg) {
+    std::lock_guard lock(g_bannerLock);
+    if (GetTickCount64() < g_itemUntilMs) return false;  // an item's banner is up: it stays
+    g_banner.text = text;
+    g_banner.ms = ms;
+    g_banner.yawDeg = yawDeg;
+    g_banner.pitchDeg = pitchDeg;
+    g_banner.keep = true;
+    g_banner.seq = g_banner.seq + 1 == 0 ? 1 : g_banner.seq + 1;
+    g_bannerPendingKeep.store(true, std::memory_order_release);
+    g_bannerSeq.store(g_banner.seq, std::memory_order_release);
+    return true;
 }
 
 uint64_t AlertShownMs() {
