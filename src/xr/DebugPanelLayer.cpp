@@ -13,6 +13,7 @@
 #include "game/SyncStereoGame.h"
 #include "render/FrameCapture.h"
 #include "render/UpscaleGame.h"
+#include "xr/LayerStall.h"
 
 namespace tsv::xr::debugpanellayer {
 namespace dp = tsv::debugpanel;
@@ -55,6 +56,7 @@ ID3D12GraphicsCommandList* g_list = nullptr;
 ID3D12Fence* g_fence = nullptr;
 uint64_t g_fenceValue = 0;
 bool g_hasImage = false;  // an image was released: the quad may be shown
+bool g_firstImageLogged = false;
 dp::Canvas g_canvas;
 dp::Follow g_follow;
 uint64_t g_lastLayerUs = 0;
@@ -179,6 +181,7 @@ void Release() {
     }
     if (g_swapchain != XR_NULL_HANDLE) {
         xrDestroySwapchain(g_swapchain);
+        layerstall::Chains().Destroy(layerstall::Chain::Panel);
         g_swapchain = XR_NULL_HANDLE;
     }
     g_images.clear();
@@ -221,6 +224,7 @@ bool Make() {
         g_swapchain = XR_NULL_HANDLE;
         return false;
     }
+    layerstall::Chains().Create(layerstall::Chain::Panel);
     uint32_t count = 0;
     result = xrEnumerateSwapchainImages(g_swapchain, 0, &count, nullptr);
     if (XR_SUCCEEDED(result) && count) {
@@ -391,6 +395,7 @@ bool Send(uint64_t start) {
         if (++failures <= 3) Log("debug panel: wait failed (%d)", static_cast<int>(result));
         return false;
     }
+    layerstall::Chains().Acquire(layerstall::Chain::Panel);
     ID3D12Resource* image = g_images[index].texture;
     g_allocator->Reset();
     g_list->Reset(g_allocator, nullptr);
@@ -419,8 +424,10 @@ bool Send(uint64_t start) {
     g_queue->Signal(g_fence, ++g_fenceValue);
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     xrReleaseSwapchainImage(g_swapchain, &release);
-    if (!g_hasImage) {
-        g_hasImage = true;
+    layerstall::Chains().Release(layerstall::Chain::Panel);
+    g_hasImage = true;
+    if (!g_firstImageLogged) {
+        g_firstImageLogged = true;
         Log("debug panel: first image (%.0f us)", static_cast<double>(NowUs() - start));
     }
     return true;
@@ -456,11 +463,16 @@ void Update(const Frame& frame) {
     const bool alert = AlertWanted();
     const bool banner = BannerWanted();
     if (!dp::Shown(g_settings) && !alert && !banner) {
-        if (g_made) {
-            Release();
+        // Nothing to show: the layer is not submitted, but its swapchain is kept (made here
+        // once, before anything asks for it). Making and destroying it for every banner or
+        // Resolve pips cost a 5 ms stall each time on the XR thread, and a swapchain made or
+        // destroyed in play is what a runtime handles worst (docs/XR-ENDFRAME-STALL.md).
+        if (g_hasImage) {
+            g_hasImage = false;  // its image is stale: shown again only after the next Send
             g_alertDrawn = 0;
-            Log("debug panel: off: its layer let go");
+            Log("debug panel: nothing to show: its layer hidden (the swapchain kept)");
         }
+        Make();
         return;
     }
     if (!Make()) return;
@@ -689,6 +701,7 @@ void Destroy() {
     g_alertDrawn = 0;
     g_bannerDrawn = 0;
     g_failed = false;
+    g_firstImageLogged = false;
     g_session = XR_NULL_HANDLE;  // Init again with the next session
 }
 

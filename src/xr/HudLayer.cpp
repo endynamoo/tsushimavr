@@ -10,6 +10,7 @@
 #include "game/ItemBannerGame.h"
 #include "render/ShaderSet.h"
 #include "xr/HudLayout.h"
+#include "xr/LayerStall.h"
 
 namespace tsv::xr::hudlayer {
 namespace {
@@ -355,7 +356,7 @@ void ReadSettings() {
         "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
         "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d "
         "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s card_scale=%.2f "
-        "card_hold=%.2f s card_frames=%d",
+        "card_hold=%.2f s card_frames=%d stall_guard=%d",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
@@ -363,7 +364,7 @@ void ReadSettings() {
         g_settings.top, g_settings.mask, g_settings.fullLayer ? 1 : 0,
         g_settings.prompts ? 1 : 0, g_settings.fightClean ? 1 : 0, g_settings.fightRadius,
         g_settings.promptsEase, g_settings.cardScale, g_settings.cardHold,
-        g_settings.cardFrames);
+        g_settings.cardFrames, g_settings.stallGuard ? 1 : 0);
 }
 
 }  // namespace
@@ -398,6 +399,7 @@ bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_
         g_swapchain = XR_NULL_HANDLE;
         return false;
     }
+    layerstall::Chains().Create(layerstall::Chain::Hud);
     uint32_t count = 0;
     result = xrEnumerateSwapchainImages(g_swapchain, 0, &count, nullptr);
     if (XR_SUCCEEDED(result) && count) {
@@ -502,6 +504,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
         return false;
     }
     g_acquired = true;
+    layerstall::Chains().Acquire(layerstall::Chain::Hud);
     // Acquired in RENDER_TARGET (XR_KHR_D3D12_enable), released in it: no transition.
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
     rtv.ptr += static_cast<SIZE_T>(index) * g_rtvSize;
@@ -612,6 +615,7 @@ void Release() {
     }
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     xrReleaseSwapchainImage(g_swapchain, &release);
+    layerstall::Chains().Release(layerstall::Chain::Hud);
     g_acquired = false;
 }
 
@@ -743,6 +747,7 @@ void Destroy() {
     g_acquired = false;
     if (g_swapchain != XR_NULL_HANDLE) {
         xrDestroySwapchain(g_swapchain);
+        layerstall::Chains().Destroy(layerstall::Chain::Hud);
         g_swapchain = XR_NULL_HANDLE;
     }
     g_images.clear();

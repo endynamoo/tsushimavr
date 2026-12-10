@@ -119,6 +119,7 @@
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
 #include "render/FrameCapture.h"
+#include "xr/LayerStall.h"
 #include "xr/LoopTiming.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -160,6 +161,9 @@ UINT64 g_fenceValue = 0;
 
 // Where the XR thread's time goes (xr/LoopTiming.h): XR thread only.
 looptiming::Meter g_meter;
+// xrEndFrame's time by the layers given (xr/LayerStall.h), and the stall guard (XR thread).
+layerstall::EndMeter g_endMeter;
+layerstall::Guard g_stallGuard;
 
 // Microseconds on a steady clock.
 uint64_t NowUs() {
@@ -7033,6 +7037,7 @@ bool MakeBlackCover() {
         }
         return false;
     }
+    layerstall::Chains().Create(layerstall::Chain::Cover);
     Log("seamless: the black quad is ready (16 x 16, fixed to the head, 20 m at 1 m)");
     return true;
 }
@@ -7573,9 +7578,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             if (eye == 1) {
                 XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 xrReleaseSwapchainImage(g_eyeSwapchain[0], &release);
+                layerstall::Chains().Release(layerstall::Chain::Eyes);
             }
             return false;
         }
+        layerstall::Chains().Acquire(layerstall::Chain::Eyes);
     }
     ID3D12Resource* const targets[2] = {g_eyeImages[0][imageIndex[0]].texture,
                                         g_eyeImages[1][imageIndex[1]].texture};
@@ -7863,6 +7870,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     for (int eye = 0; eye < 2; ++eye) {
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         xrReleaseSwapchainImage(g_eyeSwapchain[eye], &release);
+        layerstall::Chains().Release(layerstall::Chain::Eyes);
     }
     hudlayer::Release();  // the HUD in VR
     clock.Lap(looptiming::Stage::Images);
@@ -8123,6 +8131,49 @@ void StarveTick(uint64_t loopStart, pairpick::Why why, bool inPlay) {
     looptiming::Format(second, times, sizeof(times), counts, sizeof(counts));
     Log("%s", times);
     Log("%s", counts);
+}
+
+// Each loop's xrEndFrame under its layers (xr/LayerStall.h); once a second, with any stall, a
+// line of which set of layers stalled and the swapchains' acquire/release balance, and the
+// stall guard's turn.
+void EndTick(const layerstall::Set& set, uint32_t endUs, bool inPlay) {
+    g_endMeter.Add(set, endUs, inPlay);
+    layerstall::Second second;
+    if (!g_endMeter.Roll(GetTickCount64(), &second)) {
+        return;
+    }
+    char chains[256];
+    layerstall::Chains().FormatAndReset(chains, sizeof(chains));
+    if (layerstall::WorthLogging(second)) {
+        char line[1024];
+        layerstall::Format(second, line, sizeof(line));
+        Log("%s; %s", line, chains);
+    }
+    const bool guardOn = hudlayer::CurrentSettings().stallGuard;
+    if (!guardOn) {
+        return;
+    }
+    const layerstall::GuardSettings guard;
+    switch (g_stallGuard.Tick(guard, second.inPlay * 2 > second.loops, second.stalledInPlay,
+                              second.mostLayers)) {
+        case layerstall::Act::Cut:
+            Log("xr: stall guard: xrEndFrame stalled %u times in a second with %u layers in play: "
+                "the HUD's parts on one band quad for %u s (cut %u; hud.txt stall_guard = 0 keeps "
+                "the parts)",
+                second.stalledInPlay, second.mostLayers, g_stallGuard.HoldS(), g_stallGuard.Cuts());
+            break;
+        case layerstall::Act::Restore:
+            Log("xr: stall guard: no stalls with fewer layers: the HUD's parts back (they are cut "
+                "again for longer if the stalls come back with them)");
+            break;
+        case layerstall::Act::Quit:
+            Log("xr: stall guard: xrEndFrame stalled %u times in a second with only %u layers: the "
+                "layers are NOT the cause; the HUD's parts back, the guard off for the session",
+                second.stalledInPlay, second.mostLayers);
+            break;
+        case layerstall::Act::None:
+            break;
+    }
 }
 
 void ThreadMain() {
@@ -8475,10 +8526,12 @@ void ThreadMain() {
             rendered && !cover && g_maxLayers > 1 + panelRoom
                 ? mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))
                 : 0u;
-        const int hudRoom =
+        int hudRoom =
             static_cast<int>(g_maxLayers > 1 + panelRoom + inGameCount
                                  ? std::min<uint32_t>(g_maxLayers - 1 - panelRoom - inGameCount, hud::kMostQuads)
                                  : 0);
+        // The stall guard (xr/LayerStall.h): the HUD on its one band quad for a while.
+        if (g_stallGuard.Cut() && hudRoom > 1) hudRoom = 1;
         // None while the seamless boot's black or fade is on (the fade does not dim them).
         const int hudCount = rendered && showVr && !diagnosticView && boot.hud && !inGameCount
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
@@ -8532,8 +8585,26 @@ void ThreadMain() {
             endInfo.layerCount = 1u;
             endInfo.layers = &coverLayer;
         }
+        layerstall::Set layerSet;
+        if (menuCount) {
+            layerSet.Add(layerstall::Kind::Menu, menuCount);
+        } else if (cover) {
+            layerSet.Add(layerstall::Kind::Cover);
+        } else if (rendered) {
+            if (firstPerson) {
+                layerSet.Add(layerstall::Kind::Projection);
+                layerSet.Add(layerstall::Kind::Hud, static_cast<uint32_t>(hudCount));
+            } else {
+                layerSet.Add(layerstall::Kind::Screen);
+            }
+            if (panel) layerSet.Add(layerstall::Kind::Panel);
+            if (banner) layerSet.Add(layerstall::Kind::Banner);
+            layerSet.Add(layerstall::Kind::InGame, inGameCount);
+        }
+        const uint64_t endStartUs = NowUs();
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         clock.Lap(looptiming::Stage::End);
+        EndTick(layerSet, static_cast<uint32_t>(NowUs() - endStartUs), showVr && !diagnosticView);
         StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
         // The rows after xrEndFrame and the loop's timing (the next xrWaitFrame absorbs them):
         // the debug panel's drawing and copy (debug_panel.txt).
@@ -8561,8 +8632,10 @@ void ThreadMain() {
         static uint32_t lastEndLayerCount = 0xFFFFFFFFu;
         static bool lastEndProjection = false;
         static bool lastEndCover = false;
+        static layerstall::Set lastEndSet;
         if (endResult != lastEndResult || endInfo.layerCount != lastEndLayerCount ||
-            firstPerson != lastEndProjection || cover != lastEndCover) {
+            firstPerson != lastEndProjection || cover != lastEndCover || layerSet != lastEndSet) {
+            lastEndSet = layerSet;
             lastEndResult = endResult;
             lastEndLayerCount = endInfo.layerCount;
             lastEndProjection = firstPerson;
@@ -8571,8 +8644,10 @@ void ThreadMain() {
                                 : cover       ? (fadeCover ? "black quad (fade::ToBlack)" : "black quad (the seamless boot)")
                                 : firstPerson ? "projection (gameplay)"
                                               : "screen");
-            Log("xr: endFrame result=%d layers=%u projection=%d", static_cast<int>(endResult),
-                endInfo.layerCount, firstPerson ? 1 : 0);
+            char described[160];
+            layerstall::Describe(layerSet, described, sizeof(described));
+            Log("xr: endFrame result=%d layers=%u projection=%d %s", static_cast<int>(endResult),
+                endInfo.layerCount, firstPerson ? 1 : 0, described);
         }
 
         static LARGE_INTEGER frequency{};

@@ -3316,6 +3316,10 @@ tsv_selftest(camps_selftest)
 # mod's change is played through the game's setter, and the pips' text and time.
 #   build\bin\resolve_hud_selftest.exe
 tsv_selftest(resolve_hud_selftest)
+# xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
+# (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
+#   build\bin\layer_stall_selftest.exe
+tsv_selftest(layer_stall_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'
