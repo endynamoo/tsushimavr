@@ -35,7 +35,7 @@ constexpr int kMostEntriesRead = 256;
 constexpr uint64_t kLookMs = 250;
 constexpr uint64_t kSummaryMs = 10000;
 constexpr float kCensusCm = 20000.0f;  // the death feed: hostile people within 200 m of Jin
-constexpr int kMostCensus = 160;
+constexpr int kMostCensus = 400;  // war scale (2026-12-09)
 constexpr int kMostCopies = 64;        // entries copied with another kind, kept for the run
 
 std::atomic<uintptr_t> g_base{0};
@@ -215,7 +215,13 @@ Look LookAt(const Member& m) {
     l.rosterLive = IsRoster(m.roster);
     if (!l.rosterLive) return l;
     const uintptr_t who = Get<uintptr_t>(m.member + horde::kMemberPerson, 0);
-    if (who && IsPerson(who)) {
+    // A bear of a wildlife group (MoreEnemies.h groups::WildFighter) is a CHorse, a CStep
+    // underneath (place, life and health the same fields): without this a copied bear that
+    // appeared would be taken for one that never did, and retired.
+    const bool beast = who && VtableRva(who) == animal::kHorseVtable &&
+                       animal::IsAnimal(Get<int32_t>(who + horde::kArchetype, -1)) &&
+                       Get<int32_t>(who + horde::kArchetype, -1) != animal::kHorse;
+    if (who && (IsPerson(who) || beast)) {
         l.person = who;
         l.alive = PersonAlive(who);
         l.atKnown = Read(who + horde::kPlace, l.at, sizeof(l.at)) && std::isfinite(l.at[0]);

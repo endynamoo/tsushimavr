@@ -273,7 +273,7 @@ void TestFiles() {
         const Setting* more = Find(L"more_enemies.txt");
         Check("more_enemies.txt: the launcher writes no numbers (the mod owns them)",
               more && more->kind == Kind::On && !more->content);
-        Check("more_enemies.txt: the owner's triple survives a save",
+        Check("more_enemies.txt: the owner's own text survives a save",
               more && SaveText(*more, Default(*more), true, "48 24 12 size 3 garrison 3\n") ==
                           "48 24 12 size 3 garrison 3\n");
     }
@@ -1182,8 +1182,8 @@ void TestShipped() {
                                                 names.count("more_enemies.txt") && names.count("ghost_host.txt"));
     for (const sh::Default& d : sh::All()) {
         if (sh::Narrow(d.file) == "more_enemies.txt") {
-            Check("shipped: more_enemies.txt is the owner's triple",
-                  std::string(d.text) == "48 24 12 size 3 garrison 3\n");
+            Check("shipped: more_enemies.txt is the war scale (2026-12-09 evening)",
+                  std::string(d.text) == "96 48 24 size 9 garrison 9 animals 3\n");
         }
         if (sh::Narrow(d.file) == "fortress.txt") {
             Check("shipped: the fortress is retaken (being built: on)",

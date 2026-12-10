@@ -241,7 +241,7 @@ void Summary(uint64_t now) {
 
 void SetSettings(bool exists, const std::string& text) {
     int bad = 0;
-    const Settings s = Parse(exists, text.c_str(), &bad);
+    const Settings s = ParseFile(exists, text.c_str(), &bad);
     {
         std::lock_guard lock(g_settingsLock);
         if (g_known && Same(s, g_settings)) return;

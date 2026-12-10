@@ -695,7 +695,7 @@ inline const std::vector<Setting>& Settings() {
         // Owner, 2026-12-03: six melee enemies may swing at once (the game's cap is 1), and the
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
         {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 4\n"},
-        {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, groups tripled (this run only; the mod's file keeps its own)", 0, {}, {}, {}, Rule::None, false, true, nullptr, false, nullptr, true},
+        {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, war scale, groups x9 and animals x3 (this run only; the mod's file keeps its own)", 0, {}, {}, {}, Rule::None, false, true, nullptr, false, nullptr, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet
         // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
         // enemies, no extra allies, the allies there dying, the player outnumbered.

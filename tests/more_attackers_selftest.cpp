@@ -364,23 +364,45 @@ int main() {
         namespace en = tsv::enemies;
         const en::Settings none = en::Parse("");
         Check("enemies: defaults", none.often == en::kDefaultOften && none.many == en::kDefaultMany);
-        Check("enemies: the mod's defaults are the owner's triple (48 24 12 size 3 garrison 3)",
-              en::kDefaultOften == 48.0f && en::kDefaultMany == 24.0f &&
-                  en::kDefaultGroups == 12.0f && none.groups == en::kDefaultGroups &&
-                  none.size == 3.0f && none.garrison == 3.0f);
-        Check("enemies: an empty file is the same as the owner's own",
-              [&] {
-                  const en::Settings own = en::Parse("48 24 12 size 3 garrison 3\n");
-                  return own.often == none.often && own.many == none.many &&
-                         own.groups == none.groups && own.size == none.size &&
-                         own.garrison == none.garrison;
-              }());
+        Check("enemies: the mod's defaults are the war scale (96 48 24 size 9 garrison 9 animals 3)",
+              en::kDefaultOften == 96.0f && en::kDefaultMany == 48.0f &&
+                  en::kDefaultGroups == 24.0f && none.groups == en::kDefaultGroups &&
+                  none.size == 9.0f && none.garrison == 9.0f && none.animals == 3.0f);
+        const auto same = [](const en::Settings& a, const en::Settings& b) {
+            return a.often == b.often && a.many == b.many && a.groups == b.groups &&
+                   a.size == b.size && a.garrison == b.garrison && a.animals == b.animals &&
+                   a.cap == b.cap && a.fps == b.fps;
+        };
+        Check("enemies: an empty file is the same as the shipped text",
+              same(en::Parse(en::kShippedText), none));
+        Check("war: the 2026-12-08 shipped text is read as today's",
+              same(en::ParseFile("48 24 12 size 3 garrison 3\n"), none) &&
+                  same(en::ParseFile("  48 24 12\r\nsize 3  garrison 3"), none));
+        Check("war: any other text stays the player's own",
+              en::ParseFile("48 24 12 size 3 garrison 2").garrison == 2.0f &&
+                  en::ParseFile("48 24 12 size 3 garrison 3 cap 30").size == 3.0f &&
+                  en::ParseFile("48 24 12 size 3").size == 3.0f &&
+                  en::ParseFile("16 8 4").often == 16.0f && same(en::ParseFile(""), none) &&
+                  same(en::ParseFile(nullptr), none));
+        Check("war: same words", en::SameWords("a b", " a\tb\n") && !en::SameWords("a b", "a bc") &&
+                                     !en::SameWords("a b", "a") && !en::SameWords("ab", "a b"));
+        Check("war: animals, held to 1..12", en::Parse("animals 5").animals == 5.0f &&
+                                                 en::Parse("animals 0").animals == 1.0f &&
+                                                 en::Parse("animals 99").animals == en::kMostSize &&
+                                                 en::Parse("animals nan").animals == en::kDefaultAnimals);
+        Check("war: the limits raised", en::kMostSize == 12.0f && en::kMostOften == 100.0f &&
+                                            en::kMostMany == 50.0f && en::kMostGroups == 24.0f &&
+                                            en::kMostLive == 192 && en::kDefaultGroupCap == 150 &&
+                                            en::kMostGroupCap == 300 &&
+                                            en::groups::kMostAddedPerGroup == 60);
+        Check("war: the cap fits the spawn registry",
+              en::kMostGroupCap < tsv::spawnsys::Registry::kSize);
         const en::Settings two = en::Parse("8 3");
         Check("enemies: two numbers", two.often == 8.0f && two.many == 3.0f &&
                                           two.groups == en::kDefaultGroups);
         const en::Settings three = en::Parse("8 4 3\n");
         Check("enemies: three numbers", three.groups == 3.0f, three.groups);
-        Check("enemies: groups are held to 1..12",
+        Check("enemies: groups are held to 1..24",
               en::Parse("8 4 0").groups == 1.0f && en::Parse("8 4 99").groups == en::kMostGroups);
         const en::Settings low = en::Parse("0.5 -2");
         Check("enemies: less than 1 is the game's own", low.often == 1.0f && low.many == 1.0f);
@@ -420,8 +442,9 @@ int main() {
         Check("live: 0 and less stay", en::Live(0, 2.0f) == 0 && en::Live(-1, 2.0f) == -1);
         Check("live: no limit stays (no slots)", en::Live(INT32_MAX, 2.0f) == INT32_MAX);
         Check("live: held to the most", en::Live(20, 12.0f) == en::kMostLive);
-        Check("live: a game's own above the most stays", en::Live(100, 2.0f) == 100);
-        Check("live: 8 at x12 is 96, the most", en::Live(8, 12.0f) == 96 && en::kMostLive == 96);
+        Check("live: a game's own above the most stays", en::Live(200, 2.0f) == 200);
+        Check("live: 8 at x24 is 192, the most", en::Live(8, 24.0f) == 192 && en::kMostLive == 192);
+        Check("live: 8 at x12 is 96", en::Live(8, 12.0f) == 96);
         Check("live: not a number changes nothing", en::Live(3, NAN) == 3);
         Check("enemies: pool hook", en::kPoolMadeAt == 0x9F2086);
 
@@ -432,9 +455,9 @@ int main() {
         Check("triple: size and garrison 3", triple.size == 3.0f && triple.garrison == 3.0f);
         Check("triple: cap and fps their defaults",
               triple.cap == en::kDefaultGroupCap && triple.fps == en::kDefaultGroupFps);
-        Check("groups: tripled by default", none.size == 3.0f && none.garrison == 3.0f);
-        Check("groups: the old 16 8 4 keeps its numbers, groups tripled",
-              en::Parse("16 8 4").size == 3.0f && en::Parse("16 8 4").groups == 4.0f);
+        Check("groups: x9 by default", none.size == 9.0f && none.garrison == 9.0f);
+        Check("groups: the old 16 8 4 keeps its numbers, groups x9",
+              en::Parse("16 8 4").size == 9.0f && en::Parse("16 8 4").groups == 4.0f);
         Check("groups: size 1 is the game's own", en::Parse("size 1 garrison 1").size == 1.0f &&
                                                      en::Parse("size 1 garrison 1").garrison == 1.0f);
         Check("groups: the frame rate guard is 50", en::kDefaultGroupFps == 50.0f);
@@ -447,9 +470,9 @@ int main() {
         Check("groups: words in any case and order, numbers after them",
               en::Parse("SIZE 3 16 8").size == 3.0f && en::Parse("SIZE 3 16 8").often == 16.0f &&
                   en::Parse("SIZE 3 16 8").many == 8.0f);
-        Check("groups: size held to 1..4",
+        Check("groups: size held to 1..12",
               en::Parse("size 0.2").size == 1.0f && en::Parse("size 99").size == en::kMostSize);
-        Check("groups: cap held to 1..120",
+        Check("groups: cap held to 1..300",
               en::Parse("cap 0").cap == 1 && en::Parse("cap 1000").cap == en::kMostGroupCap);
         Check("groups: fps held to 0..144, 0 is no guard",
               en::Parse("fps -5").fps == 0.0f && en::Parse("fps 500").fps == en::kMostGroupFps);
@@ -470,9 +493,14 @@ int main() {
         Check("wanted: x1.5 rounds", gr::Wanted(3, 1.5f) == 2 && gr::Wanted(2, 1.5f) == 1);
         Check("wanted: never over the most a group",
               gr::Wanted(40, 3.0f) == gr::kMostAddedPerGroup && gr::Wanted(40, 4.0f) == gr::kMostAddedPerGroup);
-        Check("wanted: over x4 is x4", gr::Wanted(2, 50.0f) == 6);
+        Check("wanted: over x12 is x12", gr::Wanted(2, 50.0f) == 22, gr::Wanted(2, 50.0f));
+        Check("war: a group of 5 at x9 gets 40", gr::Wanted(5, 9.0f) == 40, gr::Wanted(5, 9.0f));
+        Check("war: a camp of 10 at x9 gets the most, 60", gr::Wanted(10, 9.0f) == 60);
+        Check("war: a bear at x3 gets 2, a pack of 3 wolves 6",
+              gr::Wanted(1, 3.0f) == 2 && gr::Wanted(3, 3.0f) == 6);
         Check("wanted: not a number is none", gr::Wanted(4, NAN) == 0);
-        Check("batch: what is missing, at most a batch", gr::Batch(8, 0, 0, 48, gr::kBatch) == 2);
+        Check("batch: what is missing, at most a batch", gr::Batch(8, 0, 0, 48, gr::kBatch) == 4 &&
+                                                              gr::kBatch == 4 && gr::kGapMs == 500);
         Check("batch: the last one", gr::Batch(8, 7, 0, 48, 2) == 1);
         Check("batch: done", gr::Batch(8, 8, 0, 48, 2) == 0 && gr::Batch(8, 9, 0, 48, 2) == 0);
         Check("batch: the cap", gr::Batch(8, 0, 47, 48, 2) == 1 && gr::Batch(8, 0, 48, 48, 2) == 0);
@@ -503,9 +531,20 @@ int main() {
         const uint64_t none4[4] = {};
         Check("systemic: no rise, a garrison", !gr::NearRise(5000, none4, 4));
         Check("mult: by kind", gr::Mult(gr::Kind::Systemic, 3.0f, 2.0f) == 3.0f &&
-                                   gr::Mult(gr::Kind::Garrison, 3.0f, 2.0f) == 2.0f);
+                                   gr::Mult(gr::Kind::Garrison, 3.0f, 2.0f) == 2.0f &&
+                                   gr::Mult(gr::Kind::Wildlife, 9.0f, 9.0f, 3.0f) == 3.0f &&
+                                   gr::Mult(gr::Kind::Wildlife, 9.0f, 9.0f) == 1.0f);
         Check("kind names", std::strcmp(gr::KindName(gr::Kind::Systemic), "systemic") == 0 &&
-                                std::strcmp(gr::KindName(gr::Kind::Garrison), "garrison") == 0);
+                                std::strcmp(gr::KindName(gr::Kind::Garrison), "garrison") == 0 &&
+                                std::strcmp(gr::KindName(gr::Kind::Wildlife), "wildlife") == 0);
+        // The animals a wildlife group copies (AnimalKind.h: 4 Dog, 5 Deer, 6 Bear, 9 Boar,
+        // 11 Horse, 24 Wolf, 54 OniDog; 0 Skirmisher, 14 PedMale).
+        Check("wild: bears, wolves, boars, Oni dogs", gr::WildFighter(6) && gr::WildFighter(24) &&
+                                                          gr::WildFighter(9) && gr::WildFighter(54));
+        Check("wild: not the villages' dogs, deer, horses or people",
+              !gr::WildFighter(4) && !gr::WildFighter(5) && !gr::WildFighter(11) &&
+                  !gr::WildFighter(0) && !gr::WildFighter(14) && !gr::WildFighter(-1) &&
+                  !gr::WildFighter(500));
         Check("enemies: hook sites", en::kCooldownAt == 0x9FD511 && en::kSuppressAt == 0x9FA63F &&
                                          en::kUnspawnAt == 0x9FF3D1);
     }
