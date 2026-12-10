@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.21, the Samurai update** · Total working hours: **135** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.22, the Samurai update** · Total working hours: **136** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -442,7 +442,7 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 - **Controls straight from OpenXR**, with no emulated gamepad underneath (this fixes the crouch for good).
 - **The Big Crunch:** the story out, an overrun Tsushima to clear and free, and villages to defend.
 - **Goal: 4-player co-op for the new story mode:** fight the invasion together as four legendary samurai (a long-term goal, after the single-player story).
-- **Goal: standalone headsets, starting with the Quest 3 (planned for the stable release):** the mod and the game running on the headset itself, with your own copy of the game. The port is planned to ship with the mod's stable release; graphics will be tuned for the headset first.
+- **Goal: standalone headsets, starting with the Quest 3 (aimed for on or before Q4 2027):** the mod and the game running on the headset itself, with your own copy of the game. It's a long-term goal, not a promise for any one release; graphics will be tuned for the headset first.
 
 ## Controls
 
