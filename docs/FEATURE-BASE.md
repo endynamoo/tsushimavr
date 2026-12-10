@@ -1,7 +1,8 @@
 # The feature base: one shape for every feature
 
-**Status:** P0 and P1 built, 2026-12-10, branch `feat/feature-base`: selftested, not yet tested in the headset.
-P2 to P8 are not started. What changed from the design while building is under "As built" below.
+**Status:** P0 and P1 built, 2026-12-10, branch `feat/feature-base`; P2 built the same day on
+`feat/feature-base-p2`. All selftested, not yet tested in the headset. P3 to P8 are not started.
+What changed from the design while building is under "As built" below.
 
 **Goal:** new code inherits a base, or is registered into it. It is never wired into the hub by hand.
 Decoupled, modular OOP, done in phases that each change no behaviour.
@@ -190,6 +191,54 @@ classDiagram
 - **`HoldsWorldRequests()` stays** as a query: the world look's gate reads it, with `SpiritStartDone()`.
 - **`tsv_selftest(name [SOURCES ...] [SOURCE_DIR])`** builds the new tests; `block_selftest` and
   `swing_selftest` use it too. The other blocks are unchanged.
+
+## As built (P2)
+
+- **21 features moved into 21 table rows** (22 rows with the gate). Each row is a small
+  `TableRowFeature` class at the end of the feature's own `FooGame.cpp`, reached through
+  `foo::TableRow()` in `FooGame.h`. It calls the feature's existing free functions with the same
+  arguments. No feature's internals changed.
+- **What the hub lost:**
+  - On the control thread, 16 hand-written reads became one `feature::Table().ReadSwitches(g_dir)`:
+    `cutsceneskip::ReadSettings`, then `ReadSwitch` for skipseek, skipprobe, seamless, mainmenu,
+    occupation, fortress, overrun, gear, systemicdump, jinbuffs, storyprobe, storystamp, tutorials,
+    placejin and combatfxprobe.
+  - In `OnSetPose`, 18 per-image calls became one `feature::Table().Image(image)`: `NoteImage` for
+    cutsceneskip, mainmenu, seamless, occupation, fortress, overrun, battlefield, worldlook,
+    legendsworld, fightblur, systemicdump, storyprobe, storystamp, tutorials, placejin and
+    combatfxprobe, plus `challenge::GameThreadStep` and `gamesound::Tick`.
+- **Rows the brief did not name.** `challenge::GameThreadStep` and `gamesound::Tick` sat between
+  the migrated image calls. Their rows have only `OnImage`. They became rows because otherwise one
+  table call could not keep the order. `skipseek::OnScriptedPose` stays in the hub: it runs before
+  the camera's kind is known, and for a scripted main view only.
+- **One row holds two features: `seamless+mainmenu`** (in `MainMenuGame.cpp`). The two run in
+  opposite orders on the two threads:
+  - the switch reads go seamless first, because `main_menu.txt`'s read uses it;
+  - the images go the menu first, because it takes the seamless boot's load.
+
+  No pair of separate rows can keep both orders, so the row makes both calls in the old order.
+- **The image context gives each row what the hub passed it before:**
+  - `gameplay`: `kind == Player`;
+  - `menu`: `Scripted && site == kMenuReturn`;
+  - `cutscene`: `Scripted && site != kMenuReturn`;
+  - `kind` is never `Other` at that point.
+
+  The snapshot is now built before the first row instead of after the last call.
+- **The table is installed before the SetPose hook goes in, no longer after the hand installs.** A
+  row runs only once it is installed. The calls it carries ran from the first image the hook saw,
+  so they must not skip the images in between. The installs P3 moves in will need their own place
+  in this order.
+- **`after` fields:** fortress and overrun come after occupation (its funnel), legendsworld after
+  worldlook (its gate), storystamp after storyprobe, and tutorials and placejin after storystamp
+  (the stamp drives them).
+- **How the golden test proves the order did not change.**
+  - The hub's two regions now pin a single table call each.
+  - `TestEffective` reads each row's class from its file and expands that call into the rows'
+    calls, with their arguments.
+  - It normalises the hub's old argument expressions and the rows' context fields to the same
+    words.
+  - It checks the result against the pre-P2 sequence, call for call. The same binary, run on the
+    pre-P2 tree, passes the same `effective:` checks.
 
 ## Migration phases
 

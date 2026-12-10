@@ -444,6 +444,12 @@ Notes on the diagram:
   `TaskGraphGate` is `tsv::feature::taskgraph::Gate`. Every write to the story task graph (story
   stamp, tutorials, fortress, overrun, crunch_occupy) goes through it (`tsv::taskgate`,
   `TaskGraphGateGame.cpp`); the story stamp holds it through the spirit start.
+- Since P2 the table has 22 rows: the gate, then 21 features whose switch reads and per-image
+  calls the hub used to make by hand (the cutscene skip, the title menu and seamless boot,
+  occupation, fortress, overrun, the world look, the story probe and stamp, tutorials, Jin's
+  place and others). Each row is a `TableRowFeature` in the feature's own `FooGame.cpp` that
+  calls its free functions; the hub makes one `ReadSwitches` call on the control thread and one
+  `Image` call per image.
 
 ## 3. Sequences
 
