@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "game/Koiguchi.h"
 #include "game/NativeDraw.h"
 #include "game/ThumbPress.h"
 
@@ -60,7 +61,8 @@ const char* StateName(State s) {
 std::vector<std::string> g_trace;  // every frame of every scenario
 
 // The player, as CameraProbe's DriveDraw feeds the draw: L3 goes through the one arbitration
-// point (RouteL3, the scabbard held as the last image had it), a kick is one image's push.
+// point (RouteL3, the scabbard held as the last image had it); a kick (Mushin's) waits until it
+// is taken, as MushinGame.h's TakeKickPush, through koiguchi::Ask.
 struct Player {
     SwordDraw draw;
     SwordDraw::Input in;
@@ -69,7 +71,7 @@ struct Player {
     int frame = 0;
     bool record = false;
     bool l3 = false;        // the left stick is clicked
-    bool kick = false;      // Mushin's kick push, for the next image only
+    bool kick = false;      // Mushin's kick push, until it is taken
     weapon::WeaponClass cls = weapon::kKatanaClass;
     int drawPresses = 0;
 
@@ -99,8 +101,12 @@ struct Player {
         claims.down = l3;
         claims.weapon = cls;
         claims.scabbardHeld = out.hold[0];
-        in.thumb = weapon::RouteL3(claims).slideUp || kick;
-        kick = false;
+        in.thumb = tsv::koiguchi::Pressed(tsv::koiguchi::Ask(
+            weapon::RouteL3(claims).slideUp, [this] {
+                const bool k = kick;
+                kick = false;
+                return k;
+            }));
         const SwordDraw::Output before = out;
         out = draw.Update(in);
         drawPresses += out.pressDraw && !before.pressDraw ? 1 : 0;
@@ -168,6 +174,8 @@ void ScenarioHold() {
           p.out.pushed && p.out.lift == kThumb && kThumb == 4.0f);
     const float first = p.out.travel;
     Check("hold: the first image is the eased start, not a jump", first > 0.0f && first < 1.0f);
+    Check("hold: eased over kEaseTime (0.08 s)",
+          Near(first, kThumb * (1.0f - std::exp(-p.in.dt / tsv::koiguchi::kEaseTime)), 1.0e-4f));
     const int to95 = MsTo(&p, 0.95f * kThumb, 1000);
     Check("hold: 95% up within 0.25 s (0.08 s easing)", to95 > 0 && to95 <= 250);
     p.Run(1000);
@@ -360,6 +368,99 @@ void ScenarioAgain() {
     Check("again: back up", Near(p.out.travel, kThumb, 0.01f));
 }
 
+// 11. Mushin: the kick is sent on the very L3 that starts it, while the slide-up already pushes.
+// It waits, and is taken on the image L3 is let go: the request stays up one image longer.
+void ScenarioMushin() {
+    Player p;
+    p.in.grip[0] = true;
+    p.Run(300);
+    p.Start("mushin");
+    p.l3 = true;
+    p.kick = true;
+    p.Once();
+    Check("mushin: one push", p.out.pushed && p.out.lift == kThumb);
+    p.Run(500);
+    Check("mushin: the kick waits while L3 pushes", p.kick);
+    p.l3 = false;
+    p.Once();
+    Check("mushin: taken on the image L3 is let go, no second push",
+          !p.kick && !p.out.pushed && p.out.lift == kThumb);
+    p.Once();
+    Check("mushin: and then down as after any click", p.out.lift == 0.0f);
+    p.Run(600);
+    Check("mushin: never drawn", p.out.travel == 0.0f && p.drawPresses == 0);
+}
+
+// The machine alone (Koiguchi.h), without the draw.
+void TestMachine() {
+    using tsv::koiguchi::Thumb;
+    Check("machine: 4 cm, 250 ms, 2 cm slack, half the blade",
+          tsv::koiguchi::kLift == 4.0f && tsv::koiguchi::kShowMs == 250 &&
+              tsv::koiguchi::kPushFree == 2.0f && kFreeThumb == 43.0f && kFree > kFreeThumb);
+    Thumb t;
+    Check("machine: idle", !t.Up() && t.Floor() == 0.0f && !t.Loose());
+    Check("machine: no edge without the scabbard", !t.Edge(true, false, true));
+    Check("machine: no edge while still held", !t.Edge(true, true, true));
+    t.Edge(false, true, true);
+    Check("machine: no edge with the blade out", !t.Edge(true, true, false));
+    t.Edge(false, true, true);
+    const bool edge = t.Edge(true, true, true);
+    Check("machine: the edge", edge);
+    t.Step(edge, true, true, false, false, true, 1000);
+    Check("machine: up 4 cm, loose", t.Up() && t.Floor() == 4.0f && t.Loose());
+    t.Edge(false, true, true);
+    t.Step(false, true, false, false, false, true, 1000 + 249);
+    Check("machine: shown 250 ms after a let go", t.Up());
+    t.Step(false, true, false, false, false, true, 1000 + 250);
+    Check("machine: then down, still loose for this draw", !t.Up() && t.Loose());
+    t.Seat(false, true, 0.4f);
+    Check("machine: all the way in, not loose", !t.Loose());
+    Check("machine: settles toward the floor", t.Settle(2.0f, 0.5f) == 1.0f);
+    Check("machine: the guard shown",
+          tsv::koiguchi::GuardUp(0.0f) == 0.0f && tsv::koiguchi::GuardUp(4.0f) == 1.0f &&
+              tsv::koiguchi::GuardUp(2.0f) == 0.5f && tsv::koiguchi::GuardUp(12.0f) == 0.0f);
+    bool taken = false;
+    const auto r = tsv::koiguchi::Ask(true, [&] { return taken = true; });
+    Check("machine: a kick is not taken while the slide-up pushes", !taken && r.slideUp && !r.kick);
+    Check("machine: the tanto class never slides up",
+          !weapon::kTantoClass.thumbSlideUp && weapon::kKatanaClass.thumbSlideUp);
+}
+
+std::string ReadSource(const char* path) {
+    std::string text;
+    if (FILE* f = std::fopen((std::string(TSUSHIMAVR_SOURCE_DIR) + "/" + path).c_str(), "rb")) {
+        char buffer[4096];
+        size_t n;
+        while ((n = std::fread(buffer, 1, sizeof(buffer), f)) > 0) {
+            text.append(buffer, n);
+        }
+        std::fclose(f);
+    }
+    return text;
+}
+
+// The decoupling itself: the draw keeps no state or rule of the thumb's (only Koiguchi.h does),
+// and the caller sends the kick through the koiguchi's request.
+void TestDecoupled() {
+    const std::string draw = ReadSource("src/game/NativeDraw.h");
+    bool none = !draw.empty();
+    for (const char* token : {"thumbWas_", "thumbAt_", "thumb_ =", "thumb_ ||", "lift_ =",
+                              "liftFrom_", "peak_", "loose_", "pushedIn_", "kThumbShowMs)"}) {
+        if (draw.find(token) != std::string::npos) {
+            std::printf("NativeDraw.h has the thumb's own `%s`: it belongs in Koiguchi.h\n", token);
+            none = false;
+        }
+    }
+    Check("decoupled: NativeDraw.h keeps none of the thumb's state", none);
+    Check("decoupled: NativeDraw.h owns one koiguchi::Thumb",
+          draw.find("koiguchi::Thumb koi_;") != std::string::npos);
+    const std::string probe = ReadSource("src/game/CameraProbe.cpp");
+    Check("decoupled: the kick goes through the koiguchi's request",
+          probe.find("koiguchi::Pressed(koiguchi::Ask(in.thumb, mushin::TakeKickPush))") !=
+                  std::string::npos &&
+              probe.find("|| mushin::TakeKickPush()") == std::string::npos);
+}
+
 std::string GoldenPath() { return std::string(TSUSHIMAVR_SOURCE_DIR) + "/tests/golden/koiguchi.txt"; }
 
 }  // namespace
@@ -376,6 +477,9 @@ int main(int argc, char** argv) {
     ScenarioSheathed();
     ScenarioStandoff();
     ScenarioAgain();
+    ScenarioMushin();
+    TestMachine();
+    TestDecoupled();
 
     const std::string path = GoldenPath();
     if (write) {

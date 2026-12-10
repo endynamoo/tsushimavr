@@ -66,6 +66,7 @@
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
+#include "game/Koiguchi.h"
 #include "game/MainMenuGame.h"
 #include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
@@ -3160,8 +3161,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     const bool click = in.thumb && !xr::RightStickHeld();  // both sticks: the jank mark
     challenge::ThumbRest(last.hold[0], last.state == State::Stored || last.state == State::Sheathed,
                          click);
-    // mushin.txt: Mushin's kick pushes the hilt up (MushinGame.h).
-    in.thumb = in.thumb || mushin::TakeKickPush();
+    // mushin.txt: Mushin's kick pushes the hilt up (MushinGame.h), through the koiguchi's one
+    // request (Koiguchi.h Ask: the kick is only taken when L3 does not push already).
+    in.thumb = koiguchi::Pressed(koiguchi::Ask(in.thumb, mushin::TakeKickPush));
     in.standoff = false;
     // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md): the katana in the left hand. The hand
     // that holds it plays the hilt's part in NativeDraw (its 1); then the right hand is no
