@@ -245,9 +245,12 @@ Note NoteOf(Event e, const Member& m, uint64_t now) {
 
 // Every member's step: appeared, died, retired, its roster gone. Under g_lock.
 void StepMembers(uint64_t now) {
+    int retired = 0;
     g_registry.ForEach([&](Member& m) {
         const Event e = Step(m, LookAt(m), now);
         if (e == Event::None) return;
+        // Retirements spread over the looks (MayRetire): this one waits for the next look.
+        if (e == Event::NeverAppeared && !MayRetire(retired++)) return;
         const int c = static_cast<int>(m.caller);
         g_inbox[c].Push(NoteOf(e, m, now));
         if (e == Event::Appeared) {

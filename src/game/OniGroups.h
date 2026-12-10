@@ -169,16 +169,17 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
     return s;
 }
 
-// The shipped text (ShippedDefaults.h), war scale (2026-12-09 evening, the owner: "every group
-// that shows up should be much bigger"): 4 groups of 6. The text shipped before (2 of 3, the
-// same as no words) is read as today's, so a folder the mod wrote earlier gets the war scale.
-inline constexpr const char* kShippedText = "groups 4\nsize 6\nevery 45\nnear 40\nfar 150\n";
-inline constexpr const char* kShippedOld = "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n";
+// The shipped text (ShippedDefaults.h): 2 groups of 3, the same as no words. The war scale's 4
+// groups of 6 (2026-12-09 evening) was rolled back with MoreEnemies.h's for 0.2 (fix/crash-2025:
+// both sessions that ran it crashed with the game's heap corrupted); its text, which the mod
+// wrote into folders this evening (kShippedWar), is read as the shipped one. A player's own stays.
+inline constexpr const char* kShippedText = "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n";
+inline constexpr const char* kShippedWar = "groups 4\nsize 6\nevery 45\nnear 40\nfar 150\n";
 inline Settings ParseFile(bool exists, const char* text, int* bad = nullptr) {
     int wrong = 0;
     const Settings s = Parse(exists, text, &wrong);
     if (bad) *bad = wrong;
-    if (wrong == 0 && s.on && Same(s, Parse(true, kShippedOld))) return Parse(true, kShippedText);
+    if (wrong == 0 && s.on && Same(s, Parse(true, kShippedWar))) return Parse(true, kShippedText);
     return s;
 }
 

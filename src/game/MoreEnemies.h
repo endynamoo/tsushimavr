@@ -48,15 +48,24 @@ inline constexpr uintptr_t kPoolMadeAt = 0x9F2086;
 // War scale (2026-12-09 evening, the owner in the headset: "Triple the enemies, make it crazy,
 // it needs to look like a war is actually taking place ... triple the bears"): every number of
 // the "triple everything" of 2026-12-08 tripled again or doubled: "96 48 24 size 9 garrison 9
-// animals 3". kShippedOld is the 2026-12-08 text, read as today's (ParseFile).
-inline constexpr float kDefaultOften = 96.0f;  // cooldowns are a 96th as long (half a second at least)
-inline constexpr float kDefaultMany = 48.0f;   // 48 times the pawns before spawning stops
-inline constexpr float kDefaultGroups = 24.0f; // each pool keeps 24 times the groups alive
-inline constexpr float kDefaultSize = 9.0f;      // systemic groups and ambushes x9
-inline constexpr float kDefaultGarrison = 9.0f;  // camps, garrisons, story rosters x9
-inline constexpr float kDefaultAnimals = 3.0f;   // bears, wolves, boars tripled
-inline constexpr const char* kShippedText = "96 48 24 size 9 garrison 9 animals 3\n";
+// animals 3".
+// Rolled back for the 0.2 release (2026-12-09 night, fix/crash-2025): the only two sessions that
+// ran the war scale both crashed in the game's main tick with its heap corrupted (bout 267: a
+// broken small-block free list at +0xE944F6, 10 ms after a look that retired four never-appeared
+// members of one roster; bout 268: a garbage entry in the render device's release list at
+// +0x4FEEFF); the sessions at "triple everything" before them did not. The defaults are the
+// tested 2026-12-08 scale again, and the war text the mod wrote into folders this evening
+// (kShippedWar) is read as them (ParseFile). The raised limits stay: a player's own text may
+// still ask for the war scale.
+inline constexpr float kDefaultOften = 48.0f;  // cooldowns are a 48th as long (half a second at least)
+inline constexpr float kDefaultMany = 24.0f;   // 24 times the pawns before spawning stops
+inline constexpr float kDefaultGroups = 12.0f; // each pool keeps 12 times the groups alive
+inline constexpr float kDefaultSize = 3.0f;      // systemic groups and ambushes tripled
+inline constexpr float kDefaultGarrison = 3.0f;  // camps, garrisons, story rosters tripled
+inline constexpr float kDefaultAnimals = 1.0f;   // hostile animals: the game's own (x3 untested)
+inline constexpr const char* kShippedText = "48 24 12 size 3 garrison 3\n";
 inline constexpr const char* kShippedOld = "48 24 12 size 3 garrison 3";
+inline constexpr const char* kShippedWar = "96 48 24 size 9 garrison 9 animals 3";
 // Raised 2026-12-08 ("triple the zones"), then 2026-12-09 (war scale). Cooldowns stop at half a
 // second anyway (kLeastWait: 4..5 s pools are there from 8 on). The pawn thresholds (the game's
 // SUPPRESS/UNSPAWN_SYSTEMICS_NPC_THRESHOLD, 30 and 40 pawns) are plain limits the game compares
@@ -71,7 +80,7 @@ inline constexpr int64_t kLeastWait = 720;    // half a second: no cooldown is m
 
 // The members of a group (GroupWanted and below): 1 is the game's own.
 inline constexpr float kMostSize = 12.0f;
-inline constexpr int kDefaultGroupCap = 150;  // ours alive (and waiting to appear) at once
+inline constexpr int kDefaultGroupCap = 48;   // ours alive (and waiting to appear) at once (150 crashed)
 inline constexpr int kMostGroupCap = 300;
 // No new member while the game makes fewer frames a second (its own clock's frames, not the
 // headset's). 50, not 60 (2026-12-09): the owner's game runs 77-160, but a 72 Hz headset with
@@ -183,9 +192,9 @@ inline Settings Parse(const char* text) {
     return s;
 }
 
-// The file's text as the mod reads it: the text shipped before (kShippedOld, however spaced) is
-// today's defaults, so a folder the mod wrote on 2026-12-08/09 gets the war scale; any other
-// text is the player's own.
+// The file's text as the mod reads it: a text the mod shipped (kShippedOld, or the war scale's
+// kShippedWar of 2026-12-09 evening, however spaced) is today's defaults, so a folder the mod
+// wrote this evening is back at the tested scale; any other text is the player's own.
 inline bool SameWords(const char* a, const char* b) {
     auto skip = [](const char*& p) {
         while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
@@ -206,7 +215,7 @@ inline bool SameWords(const char* a, const char* b) {
     }
 }
 inline Settings ParseFile(const char* text) {
-    return SameWords(text, kShippedOld) ? Settings{} : Parse(text);
+    return SameWords(text, kShippedOld) || SameWords(text, kShippedWar) ? Settings{} : Parse(text);
 }
 
 // When the pool may spawn again: `until` is the game's, `now` the clock it started from.
@@ -402,8 +411,8 @@ inline const char* KindName(Kind k) {
 }
 
 inline constexpr int kMostAddedPerGroup = 60;   // ours in one roster, whatever the size
-inline constexpr int kBatch = 4;                 // the most made in one look
-inline constexpr uint64_t kGapMs = 500;          // from one batch to the next
+inline constexpr int kBatch = 2;                 // the most made in one look (4 crashed, 2026-12-09)
+inline constexpr uint64_t kGapMs = 750;          // from one batch to the next (500 crashed)
 inline constexpr float kNearCm = 20000.0f;       // groups within 200 m of Jin (slots spawn at 120-150 m)
 inline constexpr float kSlotNearCm = 6000.0f;    // a group within 60 m of a live slot is systemic
 inline constexpr uint64_t kSystemicWindowMs = 8000;
