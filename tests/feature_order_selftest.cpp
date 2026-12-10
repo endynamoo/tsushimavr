@@ -557,7 +557,7 @@ std::vector<std::pair<std::string, std::string>> RowXrs(const std::string& root)
 
 const std::vector<std::string> kRows = {
     "taskgate::TableRow", "cutsceneskip::TableRow", "skipseek::TableRow", "skipprobe::TableRow",
-    "mainmenu::TableRow", "occupation::TableRow", "fortress::TableRow", "overrun::TableRow",
+    "mainmenu::TableRow", "occupation::TableRow", "fortress::TableRow", "raids::TableRow", "overrun::TableRow",
     "battlefield::TableRow", "worldlook::TableRow", "mushin::LayersRow", "movesolve::TableRow",
     "mushinloco::TableRow", "mushin::StormRow", "sunshine::TableRow", "mushin::TableRow",
     "syncstereo::TableRow", "upscale::TableRow", "legendsworld::TableRow", "smokeatpoint::TableRow",
@@ -627,6 +627,7 @@ std::string RowFile(const std::string& row) {
         {"mainmenu::TableRow", "game/MainMenuGame"},
         {"occupation::TableRow", "game/OccupationGame"},
         {"fortress::TableRow", "game/FortressGame"},
+        {"raids::TableRow", "game/RaidsGame"},
         {"overrun::TableRow", "game/OverrunGame"},
         {"battlefield::TableRow", "game/BattlefieldDeadGame"},
         {"worldlook::TableRow", "game/WorldLookGame"},
@@ -985,7 +986,7 @@ void TestEffective(const std::string& root) {
          Effective(root, CallsWithArgs(Region(hub, "lastCalls = calls;", "cutscene_arms.txt"), kSkip), "ReadSwitch"),
          {"cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
           "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
-          "fortress::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "gear::ReadSwitch(dir)",
+          "fortress::ReadSwitch(dir)", "raids::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "gear::ReadSwitch(dir)",
           "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "storyprobe::ReadSwitch(dir)",
           "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)",
           "combatfxprobe::ReadSwitch(dir)"});
@@ -1001,7 +1002,8 @@ void TestEffective(const std::string& root) {
                    "OnImage"),
          {"cutsceneskip::NoteImage(cutscene, gameplay, menu)", "mainmenu::NoteImage(gameplay, menu)",
           "seamless::NoteImage(gameplay, cutscene, menu)", "occupation::NoteImage(gameplay, menu)",
-          "fortress::NoteImage(gameplay, menu)", "overrun::NoteImage(gameplay, menu)",
+          "fortress::NoteImage(gameplay, menu)", "raids::NoteImage(gameplay, menu)",
+          "overrun::NoteImage(gameplay, menu)",
           "battlefield::NoteImage(gameplay, menu)", "worldlook::NoteImage(gameplay, cutscene, menu)",
           "legendsworld::NoteImage(gameplay, menu)", "fightblur::NoteImage(gameplay, menu)",
           "challenge::GameThreadStep()", "systemicdump::NoteImage(gameplay, menu)", "storyprobe::NoteImage()",

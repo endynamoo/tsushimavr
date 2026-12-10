@@ -552,6 +552,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Jin and their garrisons logged (probe, or an empty file), and the counter-attack on a
         // fortress just liberated (counter).
         L"fortress.txt",
+        // Raids and retaking (Raids.h, docs/RAIDS.md, Big Crunch 0.2c): a freed camp raided now and then,
+        // telegraphed by smoke and a headset message; defend it or it is retaken.
+        L"raids.txt",
         // Overrun (Overrun.h, docs/STORY-STAMP.md): camps occupied (only into the mod's save, or with
         // allow_original_save), towns garrisoned, friendly pools capped and villagers refused; the
         // mod ships it on (camps towns no_friendlies), each part its own word.

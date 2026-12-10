@@ -21,6 +21,7 @@
 #include "game/FightBlurGame.h"
 #include "game/ForeignWeaponGame.h"
 #include "game/FortressGame.h"
+#include "game/RaidsGame.h"
 #include "game/GameSound.h"
 #include "game/GashGame.h"
 #include "game/GearGame.h"
@@ -115,6 +116,8 @@ void Build(Registry& r) {
     // The Big Crunch: occupation's funnel first, then the parts that use it.
     r.Add(&occupation::TableRow());
     r.Add(&fortress::TableRow(), {{"occupation"}});
+    // Raids (0.2c, Raids.h): after the fortress loop, whose counter-attack and retake they use.
+    r.Add(&raids::TableRow(), {{"fortress"}});
     r.Add(&overrun::TableRow(), {{"occupation"}});
     r.Add(&battlefield::TableRow());
     // The world look's gate, then what it gates: sunshine's clock and weather, before Mushin's

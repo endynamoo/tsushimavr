@@ -104,6 +104,9 @@ inline const std::vector<Default>& All() {
         {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n"},
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
+        // Raids on freed camps (Raids.h, docs/RAIDS.md; 0.2c, pre-beta: on, untested in the headset):
+        // rare, telegraphed, a lost camp retaken on the map only into the mod's own save.
+        {L"raids.txt", "on\n"},
         // Everything overrun (Overrun.h, 2026-12-09, the owner: "make every single location enemy
         // territory; take all the friendly NPCs out"): each part a word; camps write only the mod's save.
         {L"overrun.txt", "camps towns no_friendlies\n"},

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace tsv::feature {
 class Feature;
@@ -32,6 +33,38 @@ struct AlarmResult {
     const char* why = ""; // not ready: why
 };
 AlarmResult RaiseAlarmFor(const uintptr_t* people, int n);
+
+// --- Raids (raids.txt, RaidsGame.cpp, docs/RAIDS.md): the counter-attack and the retake, for a
+// raid. The game's thread only (RaidsGame's image call runs after this row's).
+
+// Keeps the fortress reader running for raids even with fortress.txt off (its own lines then
+// stay quiet).
+void WantRaids(bool on);
+
+struct RaidOrder {
+    uint64_t id = 0;     // the raided place (territory::Place::id)
+    float pos[3] = {};   // its place (cm): matched to a fortress when `id` is not one's key
+    bool real = false;   // send the waves (else they are only logged)
+    int waves = 2, size = 4;
+    uint32_t gapMs = 30000;
+    float holdM = 150.0f;
+};
+// Starts a raid's counter-attack on the fortress at the place, its first wave at once. False
+// (and logged) when no fortress near Jin matches it.
+bool StartRaid(const RaidOrder& order);
+// Drops a raid's counter-attack (a load, or the raid ended).
+void EndRaid(uint64_t id);
+
+struct RaidNews {
+    uint64_t id = 0;   // the RaidOrder's id
+    int step = 0;      // 1 a wave, 2 held, 3 lost (fortress::Step)
+    int made = 0;      // a wave: attackers made (0 none, -1 only logged)
+};
+std::vector<RaidNews> TakeRaidNews();
+
+// A lost raid's camp put back under Mongol control on the map (the re-occupation, through the
+// task graph's gate), when nothing else holds the gate. `real` false: only logged.
+void RetakeForRaid(uint64_t id, const float pos[3], bool real);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
 // fortress.txt's read, and every image.
