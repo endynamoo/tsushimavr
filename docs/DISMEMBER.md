@@ -118,7 +118,7 @@ nice to have the head cut off finisher working for all enemies. Except for maybe
 - Brutes keep their heads (`skip_brutes on`): his archetype's name has `Brute` (Brute, OniBrute,
   OniBruteElite, BloodBrute).
 
-**What is still missing:** a head for the swordsmen and spearmen. Their definitions have no head
+**What is still missing (answered below, "The head's groups"):** a head for the swordsmen and spearmen. Their definitions have no head
 row, so the game's DISMEMBER has no head piece to make for them. That needs a row of the mod's
 own (a fragment def hiding the head's groups, copied from an arm's and re-pointed), and which of
 their ~140 groups are the head is not known: the next research (log every group's hash and mesh
@@ -129,6 +129,106 @@ range for a basic swordsman and match them to the head's mesh parts).
 by his neck joints), slot S (armed by the game | set up by the mod)`; refusals `dismember: head
 not cut: <person> (<archetype>) by swing N (...): <why>`; at the finisher, `finisher: swing N
 would kill X: the game's finisher plays, and his HEAD comes off when he dies in it (...)`.
+
+## The head's groups, 2026-12-10 (research/head-fragment)
+
+The task: the head off for every non-brute enemy. Static analysis of the player's own unpacked
+copy (`core_common.sprig.xpps`, the `*.xmesh` names; nothing of it is in the repository) settled
+which groups are the head, and found why an arm row cannot simply be re-pointed at them.
+
+**The groups are named after his meshes.** A group's hash is the game's name hash
+(`h = h * 101 + lower(c)`) of `<mesh>_grp`, or `<costume>_<part>_grp` for a part inside a costume
+mesh. Proved by the game's own rows (every hash below is from the 2026-12-10 probe logs):
+
+| Row | Its groups (body index = name) | Stump |
+|---|---|---|
+| `218BEF2E38174589`, left arm (piece kind 538) | 37 = `mongols_body_l_hand_grp`, 34 = `mongols_body_l_fingers_grp`, the class's forearm and sleeve (`mongols_body_l_forearm_grp` on the 137-group class) | 5 |
+| `3D1DB7463D0B575C`, right arm (kind 573) | `mongols_body_r_hand_grp`, `..._r_fingers_grp`, `..._r_forearm_grp` | 7 |
+| `0F7FD04893972489`, the Halberdman (kind 14) | 27 = `mongols_06_head_grp`, 21 = `mongols_warlord_leader_helmet_grp` | 66 = `mongols_neck_stump_grp` |
+
+So the Halberdman's third row is **his head**: the game authored a head row for him alone.
+
+**A basic swordsman** (definition 2A60472E830 in the logs, 149 groups; the same table is in the
+package at +0x10E90A8, its records' mesh ranges match the probe's: group 37 mesh 326-330, 34 mesh
+304-308, 6 mesh 6-12):
+
+- the head: 24-29 `mongols_01_head_grp` .. `mongols_06_head_grp` (one shown per man; the game
+  hides the others), 61 `mongols_head_hair_long_grp`;
+- hair: 47-52 eyebrows (six), 53-57 `mongols_facial_hair_v1..v5_grp`, 60 `mongols_hair_pigtails_grp`,
+  64, 65, 73, 74 the oni masks' hair;
+- gear: 14 `mongols_melee_tribe_02_helmet_grp` (his costume's helmet), 58-59 the grenadier
+  helmets (and tassel), 63 and 66-67 the melee oni masks, 69-71 `mongols_proto_helmet_*_grp`,
+  72, 75, 76 the ranged oni masks;
+- the stump: 68 `mongols_neck_stump_grp`;
+- 0-23 his costume (belt, boots, pants, shirt, sleeves, the arm caps), 30-46 the body, 77-148
+  groups with no mesh (mesh range 0-0).
+
+Every mongol class in the package has the same head set (spearmen, archers, the shield and
+sword classes: 133 to 149 groups, a stump each); the brutes (`mongols_heavy_*`, 105 to 115
+groups) have their own heads and no stump; the Japanese men (bandits, ronin, 309 to 422 groups)
+have `jpm_01..10_head_grp`, their hair, beards, straw hats and masks and, on three of their
+four definitions, the stump `jpm_01_neck_decapitated_grp` (the 422-group one also
+`ped_male_01_neck_decapitated_grp`: both are shown). `tools/head_groups.py` writes them all to `src/game/HeadGroups.h`
+(199 hashes and kinds, numbers only: 39 head, 90 hair, 67 gear, 3 stumps).
+
+**Why not a copy of an arm row.** A row's `data` is an entity template for the flung piece, and
+the piece is **a model of its own**, not his: DISMEMBER spawns it from `data` (+0x5A3B10(data,
+...)), and the fragment def's show list (+0x350, parallel to the hide list) indexes the piece's
+own groups. The left arm's def in the package hides body groups [6, 12, 37, 34], stumps [5] and
+shows piece groups [0, 1, 2, 3]; the piece's own group index (4 groups, the same four names) and
+its four records follow it, their mesh ranges 0-6, 6-12, 12-16, 16-20: the piece model holds
+exactly the arm's 20 mesh parts. A copy of the arm row hiding the head's groups would hide his
+head and fling **an arm**. Only the Halberdman's row carries a head piece model (head 06 and the
+warlord's helmet), and no other head piece template was found in the packages. `[def+0x50]`
+("piece kind") is the piece's joint: 538 and 573 are the forearms (joint 573's hash on the logged
+rig is `r_forearm`, 533 and 568 `l_arm` and `r_arm`), 14 is `c_head`.
+
+**What the mod does (`head_row own`, the default):** on a qualifying neck cut (riding the game's
+finisher as before), the game's head row where his definition has one (a row hiding a head group
+by name: the Halberdman's, a flying head); else **the mod's own head**: the game's own group
+workers, called as DISMEMBER calls them (found from DISMEMBER's own calls, +0x130, +0x172 and
++0x26D, and checked by their first bytes), hide every head, hair and gear group he still shows
+(`+0x58EFF0(person, record)`: mesh, physics, children, and his removed bits) and show his neck
+stump (`+0x5875A0`). Blood as for any cut. **No piece flies** (there is no head model to fling);
+the head is gone and the neck capped. Fail safe: his sorted group index must read back whole
+(every record in his table), his removed bits must read, at least one head group must still show,
+and at most 64 groups (DISMEMBER's own limit; 35 on a swordsman, 62 on the largest, the 422-group Japanese
+definition); a fault in a worker
+turns the cut off until the game restarts. No slot is used, so his slots armed by the game do not
+refuse it.
+
+**Verified:** the names (the game's own rows hide exactly these hashes; the selftest checks
+them); the head set of every class in the package; the piece model of the arm row (the package);
+the workers and their arguments (disassembly, DISMEMBER's own calls; selftest on the pinned exe).
+**Not verified (one live run):** that the workers called from the camera update after his death
+look right (the head gone, the stump shown, no floating helmet), and whether any group without a
+name in the table carries a head mesh on a class not in the package.
+
+**One live run (`groups` and the cut):**
+
+1. Put `groups` in dismember.txt (beside `power 0.8`). Start the game from the launcher.
+2. Fight a basic swordsman, a spearman and a bandit; kill each with a flat swing at the neck that
+   the game turns into its finisher.
+3. Look for: his head gone at his death in the finisher, a neck stump, no helmet or mask left
+   floating; the arms still come off in the game's own finishers.
+4. Send the lines `dismember: groups`, `dismember: HEAD off` and `head not cut`. Each enemy kind's
+   first hit logs his groups (`HEAD`, `hair`, `gear`, `STUMP` marked, `hidden` for those the game
+   hid), what his own head would hide and show, and each row's hide>show pairs and joint.
+5. Then take `groups` out again.
+
+**Logs:** `dismember: the group workers found (from DISMEMBER's calls: is-removed +0x589160,
+remove +0x58EFF0, add +0x5875A0)` at the start; `dismember: HEAD off <person> (<archetype>) by
+swing N in the game's finisher: the mod's own head (no game head row): hid H of G head group(s)
+(heads h, hair a, gear g), 0 head(s) still shown after (reads back), showed 1 neck stump(s) of 1;
+no flying piece; ...`; refusals `head not cut: ...: none of his groups is a head by name` or `his
+head groups are all hidden already`; at the finisher `...: the mod's own head: G head group(s),
+1 shown, 1 stump(s) (the mod's own head: his head groups by name), slot -1 (none: the game's group
+workers)`.
+
+**Next (a flying head):** a head piece needs an entity template whose model holds his head
+meshes. Leads: the template's resource array (`[data+0x10]`, 0x20-byte entries, count
+`[data+0x18]`) and how +0x5A3B10 builds the piece's model from it; the Halberdman's head
+template (only where his definition is loaded).
 
 ## dismember.txt
 
@@ -151,8 +251,10 @@ On **without the file** (probe and cut, following the game's Blood option). Word
 | `max <n>` | 6 | pieces at once |
 | `parts head arms legs` | all | which may be cut |
 | `row <hex> <part>` | | that row is that part: `head`, `arm`, `arm_l`, `arm_r`, `leg`, `leg_l`, `leg_r` |
-| `head_row <i>` | -1 | with no row named head, a neck cut takes his row i (an A/B) |
-| `head on\|off` | on | a neck cut takes the head (where he has a head row) |
+| `head_row own\|game\|off` | own | own: the game's head row where he has one (its groups are a head by name), else the mod's own head (below); game: his own rows only, guesses included; off: no head cut |
+| `head_row <i>` | -1 | with no row named head, a neck cut takes his row i (an A/B; means `game`) |
+| `groups` | off | log every group of each enemy kind once, on its first hit (read only) |
+| `head on\|off` | on | a neck cut takes the head |
 | `skip_brutes on\|off` | on | brutes keep their heads |
 | `finisher keep\|replace` | keep | keep: the game's finisher plays and the head comes off in it; replace: the cut kills instead of the finisher |
 

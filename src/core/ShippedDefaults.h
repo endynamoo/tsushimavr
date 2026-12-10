@@ -87,7 +87,7 @@ inline const std::vector<Default>& All() {
         {L"fake_events.txt", ""},
         {L"enemy_dodge.txt", "1 1200 0\n"},
         {L"enemy_weapons.txt", "take\n"},
-        {L"dismember.txt", "row 218BEF2E38174589 head\npower 0.8\n"},
+        {L"dismember.txt", "power 0.8\n"},  // no `row ... head`: that was an arm
         {L"ragdoll.txt", "probe live\n"},
         {L"mushin.txt", ""},
         // Kage-Kubi (KageKubi.h; 2026-12-10, the owner tapped R3 among enemies and nothing came:
