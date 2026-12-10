@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.26, the Samurai update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.27, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -353,7 +353,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ The left stick steers, and the view turns with your head
 - ✅ Walk or jump into the saddle to mount (RT works too), and the horse comes to a thumb at your mouth or D-pad left
 - ✅ The sword drawn from the saddle, and leaping from it onto an enemy
-- 🟡 Room scale in the saddle, with no sliding after you get off
+- ✅ Room scale in the saddle, with no sliding after you get off
 - 🟡 Free reins: grab either rein anywhere, with either hand; the rope runs through your fist and slides
 - 🟡 The horse call, healing and assassinations now ask the game directly, with no pretend button press
 - 🟡 Riding by the reins: push to go, pull to slow and stop, move them to turn, and whip them to speed up a step at a
@@ -367,14 +367,14 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   fades to black, the prologue is completed for you, and you wake on the shore after the bridge as the spirit of
   Jin, an adult and alone, with your katana, tanto and armour. Iki Island's opening stays closed, and the game's
   tutorials are completed under the black. The stamp's gifts (stances and techniques) are off by default.
-- 🔧 Skipping the cutscene before the ride starts it at once: needs bug fixing (planned tomorrow); the skip ships off in 0.2
+- 🔧 Skipping the cutscene before the ride starts it at once: backlogged, low priority for now; the skip ships off in 0.2
 - ✅ The red sky and the sun override stay off during the intro and every cutscene, which have their own lighting
 
 ### The launcher, menus and safety
 
 - ✅ Straight to the title menu (the boot movie is skipped), cut down to Start, Load Game and Quit Game
 - ✅ A VR menu with a pointer from your index finger, and a first-open guide to the controls
-- 🟡 A VR main menu: a red, Legends-style realm on start instead of black, and a panel with a laser from either hand
+- ✅ A VR main menu: a red, Legends-style realm on start instead of black, and a panel with a laser from either hand
   (Continue, Load, New game, Settings, Quit), with an Auto load box in the launcher
 - ✅ New: picking New game, Continue or Load hands the headset to the game as soon as it has a picture
 - ✅ New: the controller's menu button opens the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit)
