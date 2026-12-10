@@ -57,6 +57,7 @@
 #include "game/JutsuGame.h"
 #include "game/GrassDetail.h"
 #include "game/FoliageLayers.h"
+#include "game/RideFoliage.h"
 #include "debug/DebugTools.h"
 #include "game/ArrowAssist.h"
 #include "game/AutoCalibrate.h"
@@ -279,6 +280,16 @@ std::atomic<float> g_foliageEdge{1.0f};                            // foliage.tx
 std::atomic<bool> g_foliageMarkWanted{false};  // an L3 mark while riding (FoliageMark)
 std::atomic<float> g_foliageLodAdjust{NAN};  // LOD_ADJUST before the bushes layer, the last blend
 std::atomic<uint64_t> g_foliageBlendWrites{0};
+// Riding (RideFoliage.h, docs/RIDE-POPIN.md): the control thread's speed and travel heading,
+// and the grass tile census the tile hook takes every kRideCensusMs while the probe wants it.
+std::atomic<bool> g_rideCensusOn{false};
+std::atomic<float> g_rideDirX{1.0f}, g_rideDirY{0.0f};
+std::atomic<uint64_t> g_rideCensusTick{0};
+constexpr uint64_t kRideCensusMs = 250;
+std::mutex g_rideCensusMutex;
+foliage::ride::Census g_rideCensus;        // the last one, under g_rideCensusMutex
+foliage::ride::Census g_rideCensusWorst;   // the nearest missing ahead since the last log
+uint64_t g_rideCensusCount = 0;            // under g_rideCensusMutex
 
 // Main module image range (set in Start).
 uintptr_t g_mainImageBase = 0;
@@ -20675,6 +20686,36 @@ void OnSwordTimer(SafetyHookContext& ctx) {
     }
 }
 
+// The grass tile census (RideFoliage.h): every tile the pass is given, whether it is loaded,
+// and how near the nearest one that is not lies, ahead of the rider. Read only.
+void RideCensus(uintptr_t begin, uintptr_t end, const float camera[3]) {
+    namespace rd = foliage::ride;
+    if (end < begin || (end - begin) % rd::kTileBytes != 0) return;
+    const uint64_t n = (end - begin) / rd::kTileBytes;
+    const float cam[2] = {camera[0], camera[1]};
+    const float travel[2] = {g_rideDirX.load(std::memory_order_relaxed),
+                             g_rideDirY.load(std::memory_order_relaxed)};
+    rd::Census c;
+    uint8_t bytes[rd::kTileBytes];
+    for (uint64_t i = 0; i < n && i < static_cast<uint64_t>(rd::kMostTiles); ++i) {
+        const uintptr_t e = begin + i * rd::kTileBytes;
+        if (!ReadBytes(e, bytes, sizeof(bytes))) return;
+        uintptr_t resource = 0;
+        std::memcpy(&resource, bytes + rd::kTileResource, sizeof(resource));
+        int32_t loaded = 0;
+        if (!resource || !ReadBytes(resource + rd::kResourceLoaded, &loaded, 4)) loaded = 0;
+        rd::Count(c, rd::ReadTile(bytes, loaded), cam, travel);
+    }
+    std::lock_guard lock(g_rideCensusMutex);
+    g_rideCensus = c;
+    ++g_rideCensusCount;
+    if (c.nearestMissingAhead >= 0.0f &&
+        (g_rideCensusWorst.nearestMissingAhead < 0.0f ||
+         c.nearestMissingAhead < g_rideCensusWorst.nearestMissingAhead)) {
+        g_rideCensusWorst = c;
+    }
+}
+
 // The grass tile pass (GrassDetail.h kTileOffset, FoliageLayers.h TileRules): xmm15 is the
 // view's LOD scale s, xmm13 the ring's 1250^2, xmm11 (and [rsp+0x40]) the camera it measures
 // from, r14 to [rsp+0x28] the tiles (0x48 bytes each).
@@ -20686,6 +20727,14 @@ void OnGrassTiles(SafetyHookContext& ctx) {
         g_grassTiles.fetch_add((end - ctx.r14) / 0x48, std::memory_order_relaxed);
     }
     foliage::TileRules(ctx.xmm15.f32, ctx.xmm13.f32[0], FoliageLatched());
+    if (g_rideCensusOn.load(std::memory_order_relaxed) && end) {
+        const uint64_t tick = GetTickCount64();
+        uint64_t last = g_rideCensusTick.load(std::memory_order_relaxed);
+        if (tick - last >= kRideCensusMs && g_rideCensusTick.compare_exchange_strong(last, tick)) {
+            const float camera[3] = {ctx.xmm11.f32[0], ctx.xmm11.f32[1], ctx.xmm11.f32[2]};
+            RideCensus(static_cast<uintptr_t>(ctx.r14), end, camera);
+        }
+    }
     if (!g_foliageCentre.load(std::memory_order_relaxed)) {
         return;
     }
@@ -22545,6 +22594,46 @@ void FoliageProbe() {
         mark ? " (at an L3 mark while riding)" : "", turn, pace, cuts, moving[0] ? moving : " none");
 }
 
+// The ride probe (foliage.txt `probe`, on by default; RideFoliage.h, docs/RIDE-POPIN.md): once
+// a second in the saddle, the horse's speed, the distances in effect, the shadow distance and
+// the grass tile census (the nearest tile not loaded yet ahead of him, the worst since the last
+// line), so a pop seen while riding can be matched to one of them.
+void RideProbe(bool on, float speed, bool tune) {
+    static uint64_t lastLog = 0;
+    const uint64_t tick = GetTickCount64();
+    if (!on || tick - lastLog < 1000) return;
+    lastLog = tick;
+    float lens[9] = {};
+    const uintptr_t view = g_lockedView.load(std::memory_order_relaxed);
+    if (!view || !ReadFloats(view + 0x670, lens, 9)) {
+        lens[5] = lens[6] = 0.0f;
+    }
+    const foliage::Latched l = FoliageLatched();
+    const foliage::Distances d = foliage::Measure(lens[6], lens[5], l);
+    float shadow = 0.0f;
+    ReadFloats(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + shadows::kDistanceOffset,
+               &shadow, 1);
+    foliage::ride::Census c, worst;
+    uint64_t count = 0;
+    {
+        std::lock_guard lock(g_rideCensusMutex);
+        c = g_rideCensus;
+        worst = g_rideCensusWorst;
+        count = g_rideCensusCount;
+        g_rideCensusWorst = foliage::ride::Census{};
+        g_rideCensusCount = 0;
+    }
+    Log("foliage: ride probe: %.1f m/s, tune %s; s %.3f, LOD_ADJUST %.2f, far x%.2f bushes x%.2f "
+        "(ring %.1f m, flowers end %.1f m, far end %.0f m), sun shadows %.0f m; tiles: %d listed, "
+        "%d looked at, %d loaded, %d not loaded (%d ahead), nearest not loaded %.1f m, ahead %.1f m "
+        "(worst ahead this second %.1f m), loaded reach %.0f m, nearest %.1f m; %llu censuses",
+        speed, tune ? "ON" : "off", lens[6], g_foliageLodAdjust.load(std::memory_order_relaxed),
+        l.farScale, l.bushes, d.ring, d.second, d.farEnd, shadow / 100.0f, c.listed, c.looked,
+        c.loaded, c.missing, c.missingAhead, c.nearestMissing, c.nearestMissingAhead,
+        worst.nearestMissingAhead, c.farthestLoaded, c.nearestListed,
+        static_cast<unsigned long long>(count));
+}
+
 void ControlThread() {
     const std::wstring targetPath = g_dir + L"camera_target.txt";
     const std::wstring yawPath = g_dir + L"camera_yaw.txt";
@@ -22684,6 +22773,9 @@ void ControlThread() {
             foliageNow = g_foliageClock.value();
         }
         float foliageBlend = foliage::kDefaultBlend;
+        // Riding (RideFoliage.h, docs/RIDE-POPIN.md): set below, read by the shadows too.
+        static foliage::Settings foliageSettings;
+        static bool rideTune = false;
         {
             float detail = NAN;
             {
@@ -22709,8 +22801,39 @@ void ControlThread() {
             g_foliageBlendSeconds.store(settings.blend, std::memory_order_relaxed);
             g_foliageStill.store(settings.off ? 0.0f : settings.still, std::memory_order_relaxed);
             const float cap = std::isnan(settings.battle) ? steadyCaps.grass : settings.battle;
+            foliageSettings = settings;
+            // In the saddle at ride_speed or more: far, bushes (and shadows below) reach
+            // further; on foot exactly as set. The horse's root gives the speed.
+            {
+                static foliage::ride::SpeedMeter meter;
+                static foliage::ride::Gate gate;
+                const double real = FoliageNow();
+                const bool mounted = HeroRiding() == 1;
+                float horse[3] = {};
+                float speed = 0.0f;
+                if (mounted && ReadMountPosition(horse)) {
+                    speed = meter.Update(real, horse);
+                    g_rideDirX.store(meter.dir()[0], std::memory_order_relaxed);
+                    g_rideDirY.store(meter.dir()[1], std::memory_order_relaxed);
+                } else {
+                    meter.Reset();
+                }
+                const bool was = rideTune;
+                rideTune = gate.Update(mounted, speed, settings.rideSpeed, real) && settings.ride &&
+                           !settings.off;
+                if (rideTune != was) {
+                    Log("foliage: ride: %s at %.1f m/s (ride_speed %.1f): far x%.2f, bushes x%.2f, "
+                        "shadows x%.2f %s",
+                        rideTune ? "the riding distances ON" : "the walking distances back",
+                        speed, settings.rideSpeed, settings.rideFar, settings.rideBushes,
+                        settings.rideShadows, rideTune ? "(ramped at the view's pace)" : "");
+                }
+                g_rideCensusOn.store(mounted && settings.probe, std::memory_order_relaxed);
+                RideProbe(mounted && settings.probe, speed, rideTune);
+            }
             const foliage::Targets targets = foliage::Cap(
-                foliage::Resolve(settings, detail, 1.0f), foliageBig, cap, foliage::kMost[foliage::kShadows]);
+                foliage::ride::Apply(foliage::Resolve(settings, detail, 1.0f), settings, rideTune),
+                foliageBig, cap, foliage::kMost[foliage::kShadows]);
             g_foliageEdge.store(targets.edge, std::memory_order_relaxed);
             static std::string lastText = "?";
             static bool lastHave = false;
@@ -22728,6 +22851,11 @@ void ControlThread() {
                     targets.align ? "on" : "off", targets.centre ? "on" : "off",
                     g_grassTileHook && g_grassDrawHook ? 1 : 0,
                     g_foliageShaderK.load() ? "as known" : "NOT as known: no align");
+                Log("foliage: riding: %s; at %.1f m/s or more in the saddle: far x%.2f, bushes "
+                    "x%.2f, shadows x%.2f; ride probe %s (docs/RIDE-POPIN.md)",
+                    settings.ride && !settings.off ? "ON" : "off (as on foot)", settings.rideSpeed,
+                    settings.rideFar, settings.rideBushes, settings.rideShadows,
+                    settings.probe ? "on (once a second in the saddle)" : "off");
             }
             for (int l = foliage::kGrass; l <= foliage::kBushes; ++l) {
                 float from = 0.0f;
@@ -22910,7 +23038,9 @@ void ControlThread() {
                 scale = shadows::kDefaultScale;
             }
             // steady_render.txt, held as the foliage's is (FoliageLayers.h BattleHold).
-            const float target = steady::CapScale(scale, foliageBig, steadyCaps.shadow);
+            const float target = steady::CapScale(
+                foliage::ride::Shadows(scale, foliageSettings, rideTune), foliageBig,
+                steadyCaps.shadow);
             // Ramped over foliage.txt's blend (FoliageLayers.h), in this thread's steps.
             {
                 static foliage::Ramp& ramp = g_foliageRamps[foliage::kShadows];

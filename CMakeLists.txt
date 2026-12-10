@@ -2209,6 +2209,17 @@ set_target_properties(foliage_layers_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the riding tune and the grass tile census (header only). Run:
+#   build\bin\ride_foliage_selftest.exe
+add_executable(ride_foliage_selftest tests/ride_foliage_selftest.cpp)
+target_include_directories(ride_foliage_selftest PRIVATE src)
+target_compile_options(ride_foliage_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ride_foliage_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for steady render (header only). Run:
 #   build\bin\steady_render_selftest.exe
 add_executable(steady_render_selftest tests/steady_render_selftest.cpp)

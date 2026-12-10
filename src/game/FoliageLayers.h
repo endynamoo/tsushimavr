@@ -101,7 +101,20 @@ struct Settings {
     bool centre = true;
     float still = kDefaultStill;  // s, a change's length while the view holds still
     float edge = 1.0f;            // the morph's end, as a share of the ring
+    // Riding (RideFoliage.h, docs/RIDE-POPIN.md): above `rideSpeed` on a horse the far end,
+    // the meshes' LOD and the shadows reach further, by these factors on top of the above.
+    bool ride = true;             // `ride on|off`
+    float rideFar = 1.33f;        // `ride_far <1..2>`
+    float rideBushes = 1.5f;      // `ride_bushes <1..2>`
+    float rideShadows = 1.0f;     // `ride_shadows <1..2>`
+    float rideSpeed = 4.0f;       // `ride_speed <2..30>`, m/s
+    bool probe = true;            // `probe on|off`: the ride line once a second in the saddle
 };
+
+inline constexpr float kRideLeast = 1.0f;
+inline constexpr float kRideMost = 2.0f;
+inline constexpr float kRideSpeedLeast = 2.0f;
+inline constexpr float kRideSpeedMost = 30.0f;
 
 inline bool ReadNumber(const std::string& text, size_t& at, float& out) {
     while (at < text.size() && (text[at] == ' ' || text[at] == '\t')) ++at;
@@ -151,14 +164,25 @@ inline Settings Parse(const std::string& text, bool file = true) {
             if (ReadNumber(text, at, v) && InRange(v, 0.0f, kMostStill)) s.still = v;
         } else if (word == "edge") {
             if (ReadNumber(text, at, v) && InRange(v, kLeastEdge, 1.0f)) s.edge = v;
+        } else if (word == "ride_far" || word == "ride_bushes" || word == "ride_shadows") {
+            if (ReadNumber(text, at, v) && InRange(v, kRideLeast, kRideMost)) {
+                (word == "ride_far" ? s.rideFar : word == "ride_bushes" ? s.rideBushes
+                                                                        : s.rideShadows) = v;
+            }
+        } else if (word == "ride_speed") {
+            if (ReadNumber(text, at, v) && InRange(v, kRideSpeedLeast, kRideSpeedMost)) {
+                s.rideSpeed = v;
+            }
         } else if (word == "off") {
             s.off = true;
-        } else if (word == "align" || word == "centre" || word == "center") {
+        } else if (word == "align" || word == "centre" || word == "center" || word == "ride" ||
+                   word == "probe") {
             size_t look = at;
             while (look < text.size() && (text[look] == ' ' || text[look] == '\t')) ++look;
             const bool no = text.compare(look, 3, "off") == 0;
             if (no || text.compare(look, 2, "on") == 0) at = look + (no ? 3 : 2);
-            (word == "align" ? s.align : s.centre) = !no;
+            (word == "align" ? s.align : word == "ride" ? s.ride : word == "probe" ? s.probe
+                                                                            : s.centre) = !no;
         }
     }
     return s;
