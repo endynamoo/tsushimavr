@@ -685,7 +685,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"weapon_physics.txt", Kind::Choice, L"Weapon physics: a thrown or dropped katana, tanto or scabbard spins, bounces off walls and the ground by what they are, slides and settles, and sticks point first in earth and wood", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &WeaponPhysicsChoices()},
         {Tab::Sword, L"physical_sword.txt", Kind::On, L"The drawn katana stops at solid things", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet (docs/BLADE-WIPE.md).
-        {Tab::Sword, L"blade_wipe.txt", Kind::On, L"Wipe the blade: the left trigger pinches the drawn blade; the blood comes off where the hand slides, and the last stroke cleans the whole blade", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Sword, L"blade_wipe.txt", Kind::On, L"Clean the blade: flick it (the tip snapping down) to fling the blood off; the free hand's trigger, or the spine drawn along the other arm, wipes the blade and the hilt", 0, {}, {}, {}, Rule::None, false, true},
         // The tanto (docs/TANTO.md): on by default (the owner's rule); not headset-tested yet.
         // Its words ("reach 12", "neck 20", "damage 0.5", ...) are in Tanto.h.
         {Tab::Sword, L"tanto.txt", Kind::On, L"The tanto by hand: crouch and grip it at the waist, hold it to an unaware enemy's neck to assassinate", 0, {}, {}, {}, Rule::None, false, true},

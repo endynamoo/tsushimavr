@@ -23,6 +23,7 @@
 #include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
 #include "game/BladeWipe.h"
+#include "game/BladeCleaningGame.h"
 #include "game/GameMove.h"
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
@@ -9436,6 +9437,18 @@ bool TantoHeldNow(heldblade::Spec* spec = nullptr, float* sheath = nullptr,
     return held;
 }
 
+// An enemy's weapon held this image, for the blade cleaning system (CleanBlades, below): set by
+// PoseForeign once it is in the hand, on the pose's thread.
+struct ForeignClean {
+    bool known = false;
+    int side = -1;
+    uintptr_t weapon = 0;
+    const char* name = "";
+    float model[16] = {};
+    float guardZ = 0.0f, tipZ = 0.0f;
+};
+ForeignClean g_foreignClean;
+
 // enemy_weapons.txt `take` (ForeignWeapon.h, E3), once an image at the end of the pose, after
 // PoseTanto: a taken enemy weapon glides into the hand (the snap, or the force pull's law) and
 // is then held at the hand by its def's grip (Weapon.h FrameFromHand, as the katana and the
@@ -9445,6 +9458,7 @@ bool TantoHeldNow(heldblade::Spec* spec = nullptr, float* sheath = nullptr,
 // real motion, ThrowRelease.h W4), when the katana or the tanto comes into it, on Jin's death
 // and riding (ForeignWeapon.h MustLetGo).
 void PoseForeign(uintptr_t job, bool katanaHeld) {
+    g_foreignClean.known = false;
     static uint32_t gliding = 0;  // the take whose glide runs
     static attach::Blend blend;
     static LARGE_INTEGER lastTime{};
@@ -9518,6 +9532,13 @@ void PoseForeign(uintptr_t job, bool katanaHeld) {
         foreignweapon::Arrived(now.take);
     }
     foreignweapon::Place(now.take, world);
+    g_foreignClean.known = true;
+    g_foreignClean.side = side;
+    g_foreignClean.weapon = now.weapon;
+    g_foreignClean.name = def.name;
+    std::memcpy(g_foreignClean.model, model, sizeof(g_foreignClean.model));
+    g_foreignClean.guardZ = foreignweapon::SwingZ(now.foreign, 0);
+    g_foreignClean.tipZ = foreignweapon::SwingZ(now.foreign, swing::kPoints - 1);
     // Its blade: real hits (its share of the katana's) and blocks, along its own length.
     float points[swing::kPoints][3], pointsWorld[swing::kPoints][3];
     for (int i = 0; i < swing::kPoints; ++i) {
@@ -9530,6 +9551,75 @@ void PoseForeign(uintptr_t job, bool katanaHeld) {
     } else {
         realhit::SetBlade(points, pointsWorld, false, now.foreign.damage);
     }
+}
+
+// blade_wipe.txt's blade cleaning system (BladeCleaning.h, BladeCleaningGame.h), once an image
+// after every weapon is placed (PoseForeign): each weapon in a hand (the katana on joint 637, the
+// tanto as shown, an enemy's from PoseForeign) and both arms as drawn (the arm wipe's bicep and
+// forearm), all in Jin's model space. `katanaHeld`: the katana drawn in a hand, not at the
+// scabbard.
+void CleanBlades(uintptr_t joints, uint32_t count, bool katanaHeld) {
+    bladeclean::HeldWeapon held[3];
+    int n = 0;
+    const bool gameMove = HeroInFinisher() || realhit::Finishing() || realhit::JinIsDead();
+    const auto allowedFor = [&](int side) {
+        const float c = side == 0 ? g_leftControl.load(std::memory_order_relaxed)
+                                  : g_control.load(std::memory_order_relaxed);
+        return !gameMove && c >= 1.0f;
+    };
+    const auto add = [&](int side, weapon::BladeId id, uintptr_t instance, const char* name,
+                         const float frame[16], float guardZ, float tipZ, bool twoHanded) {
+        if (n >= 3 || side < 0 || side > 1 || !nativesword::Rigid(frame)) return;
+        bladeclean::HeldWeapon& h = held[n++];
+        h.side = side;
+        h.id = id;
+        h.instance = instance;
+        h.name = name;
+        std::memcpy(h.frame, frame, sizeof(h.frame));
+        h.guardZ = guardZ;
+        h.tipZ = tipZ;
+        h.allowed = allowedFor(side);
+        h.wiping = WipeHoldsBlade(static_cast<int>(id));
+        h.twoHanded = twoHanded;
+    };
+    const weapon::BloodTable& table = weapon::Blood();
+    if (katanaHeld) {
+        float frame[16];
+        const weapon::BloodProfile* p = table.Of(weapon::BladeId::Katana);
+        if (p && ReadFloats(joints + nativesword::kProps[0] * 0x40, frame, 16)) {
+            add(g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed), weapon::BladeId::Katana, 0,
+                p->name, frame, p->guardZ, p->tipZ,
+                g_twoHandShare[0].load(std::memory_order_relaxed) > 0.0f ||
+                    g_leftShare.load(std::memory_order_relaxed) > 0.0f);
+        }
+    }
+    if (TantoHeldNow()) {
+        float frame[16];
+        bool known = false;
+        {
+            std::lock_guard pose(g_tantoPoseMutex);
+            known = g_tantoHeldKnown;
+            std::memcpy(frame, g_tantoHeld, sizeof(frame));
+        }
+        const weapon::BloodProfile* p = table.Of(weapon::BladeId::Tanto);
+        if (known && p) {
+            add(g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed), weapon::BladeId::Tanto, 0,
+                p->name, frame, p->guardZ, p->tipZ,
+                g_twoHandShare[1].load(std::memory_order_relaxed) > 0.0f);
+        }
+    }
+    if (g_foreignClean.known) {
+        add(g_foreignClean.side, weapon::BladeId::Foreign, g_foreignClean.weapon, g_foreignClean.name,
+            g_foreignClean.model, g_foreignClean.guardZ, g_foreignClean.tipZ, false);
+    }
+    bladeclean::ArmPoints arms[2];
+    for (int side = 0; side < 2 && count > nativearms::kArms[1].last; ++side) {
+        const nativearms::ArmJoints& arm = nativearms::kArms[side];
+        arms[side].known = ReadPlace(joints, arm.upper, arms[side].shoulder) &&
+                           ReadPlace(joints, arm.forearm, arms[side].elbow) &&
+                           ReadPlace(joints, arm.hand, arms[side].wrist);
+    }
+    bladeclean::Step(held, n, arms);
 }
 
 // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md), once an image in PoseJinArms before the
@@ -10386,9 +10476,9 @@ WipeHand RunWipe(int side, weapon::BladeId id, const float* frame, bool allowed,
     }
     if (event == bladewipe::Event::Finished) {
         g_wipeDoneTick.store(now, std::memory_order_relaxed);
-        if (bladewipe::Cleans(config.trigger)) {
-            gash::QueueClean(id);
-        }
+        // The blade cleaning system (BladeCleaningGame.h): the hilt too, then the game's clean of
+        // the whole model (twice) when the trigger asks for it.
+        bladeclean::Wiped(id, side, bladewipe::Cleans(config.trigger));
         if (config.trigger == bladewipe::Trigger::Gesture) {
             input::SheatheGesture(config.holdMs, config.stickMs);
         } else if (config.trigger == bladewipe::Trigger::Stow) {
@@ -13891,6 +13981,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     PoseTanto(job, joints, count, frame.turn, late.recoil,
               bladeHeld);  // tanto.txt: after ShowBlade, its blade instead (or the second)
     PoseForeign(job, bladeHeld);  // enemy_weapons.txt take: an enemy's weapon in a hand (E3)
+    CleanBlades(joints, count, bladeHeld && !(draw.place > 0.0f) && !bowOut);  // blade_wipe.txt: the flick and the arm wipe
     if (tantoOut && !bladeHeld) {
         // Its push as the katana's: on the joint it hangs on while out (only when it is that
         // joint's own place, tanto.txt `attach`), round the hand on its handle.
@@ -23497,6 +23588,8 @@ void ControlThread() {
                 }
             }
             g_wipeConfig = wipe;
+            // The blade cleaning system's words in the same file (BladeCleaning.h).
+            bladeclean::SetConfig(bladeclean::Parse(exists, text));
         }
         // scabbard.txt: a held scabbard or sheath blocks and hits (Scabbard.h); on by default.
         {

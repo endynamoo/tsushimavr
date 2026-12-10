@@ -57,11 +57,18 @@ struct BloodProfile {
     // Along its own Z (cm): realhit's first and last blade points (the hit's `hilt` and
     // `hilt + blade`), its guard and its tip.
     float fromZ = 0.0f, toZ = 0.0f, guardZ = 0.0f, tipZ = 0.0f;
+    // The hilt's far end (the pommel) along its Z: a wipe cleans the hilt from here to the guard
+    // (BladeCleaning.h HiltStrips).
+    float hiltZ = 0.0f;
     // The measured blade (the hit's first to last point) sets toZ and tipZ when it is within
     // [0.6, 1.6] of the profile's (the tanto's tip comes from its box, live: Tanto.h TipOf).
     bool fitLength = false;
     // The edge's side in its own frame (a unit vector square to Z), and how far off the axis
     // toward it the spots go. 0: on the axis, as built and seen in the headset (bout 234).
+    // The edge is also what the arm wipe keeps off the arm (BladeCleaning.h SpineFacing): -Y on
+    // the katana (2026-12-10, [static]: its curve bends the tip to +Y, NativeDraw.h CurveY and
+    // the boxes ending at +5.6 cm on Y, and the right hand's palm sits on +Y with the fingers
+    // curling to -Y, HiltAnchor.h; a katana's back is the inside of its curve, the palm's side).
     float edge[3] = {0.0f, 0.0f, 0.0f};
     float edgeOff = 0.0f;
     int spots = 0;            // a hit that does not kill
@@ -90,6 +97,8 @@ inline BloodProfile KatanaBlood() {
     p.toZ = 85.0f;
     p.guardZ = 9.0f;
     p.tipZ = 85.6f;
+    p.hiltZ = -20.0f;  // HiltAnchor.h kBottom
+    p.edge[1] = -1.0f;
     p.fitLength = false;
     p.spots = 6;
     p.killSpots = 8;
@@ -119,6 +128,8 @@ inline BloodProfile TantoBlood() {
     p.toZ = 26.0f;
     p.guardZ = 0.0f;
     p.tipZ = 26.0f;
+    p.hiltZ = -10.0f;  // Tanto.h kHandleEnd (a guess when its box is not read)
+    p.edge[1] = -1.0f; // [guess] as the katana's: its held frame is the katana's grip frame
     p.fitLength = true;
     p.spots = 4;
     p.killSpots = 6;

@@ -68,6 +68,7 @@ add_library(tsushimavr SHARED
     src/game/BloodGame.cpp
     src/game/PadInjectGame.cpp
     src/game/GashGame.cpp
+    src/game/BladeCleaningGame.cpp
     src/game/HeadwearGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
@@ -3194,3 +3195,5 @@ tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # observer (PadPressArbiter.h).
 tsv_selftest(fade_arbiter_selftest)
 tsv_selftest(pad_press_arbiter_selftest)
+# The blade cleaning system (BladeCleaning.h): the flick, the arm wipe's spine rule, the state.
+tsv_selftest(blade_cleaning_selftest)
