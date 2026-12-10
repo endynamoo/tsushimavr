@@ -393,7 +393,7 @@ second, with no restart. Delete a file to return to the default.
 | `main_menu.txt` | The title menu cut down; `vr on/off`: the VR main menu in the boot's realm (shipped `vr on`); `yard on`: the practice yard ([VR-MAIN-MENU.md](VR-MAIN-MENU.md)) |
 | `equipment.txt` | Jin's weapons recorded beside each game save and applied when it loads: on with no file (shipped `on`); `off`, `probe` ([EQUIPMENT-PERSISTENCE.md](EQUIPMENT-PERSISTENCE.md)) |
 | `map_scroll.txt` | The map on a scroll on Jin's right forearm: grip it with the left hand to open the map, let go to close it; `quiver`: the right thumb on its rest at the quiver instead; off with no file and **not shipped** (until it is seen in the headset) |
-| `story.txt` | The story stamp and the spirit start: `stamp` (with `dry`, `nogifts`, `noshore`), `at_grant` (the spirit start, the default with `stamp`), `at_start`, `probe`, `voices`; gifts off unless `gifts`. Off with no file, and **not in the mod's shipped defaults** ([STORY-STAMP.md](STORY-STAMP.md)) |
+| `story.txt` | The story stamp and the spirit start: `stamp` (with `dry`, `nogifts`, `noshore`), `at_grant` (the spirit start, the default with `stamp`), `at_start`, `probe`, `voices`; gifts off unless `gifts`. Shipped as `stamp` (the spirit start on for players); off with no file ([STORY-STAMP.md](STORY-STAMP.md)) |
 | `battlefield.txt` | The game's pool of roadside dead opened up: `dead_spacing <m>`, `dead_cap <n>` (shipped `dead_spacing 30 dead_cap 16`), `nodead`, `probe` ([BATTLEFIELD-DEAD.md](BATTLEFIELD-DEAD.md)) |
 | `overrun.txt` | Everything overrun: `camps` (occupied, into the mod's save only), `towns` (garrisoned), `no_friendlies`; shipped with all three ([OVERRUN-MAP.md](OVERRUN-MAP.md)) |
 | `gear.txt` | Legends gear: drops, body slots and the hip satchel (shipped `on`) ([LEGENDS-GEAR.md](LEGENDS-GEAR.md)) |
@@ -412,11 +412,11 @@ The launcher, `TsushimaVR.exe`, changes the settings in this table, and those in
 | Gate | Meaning | Status |
 |---|---|---|
 | **G0** | Probe DLL loads, camera found and overridable in flat mode | ✅ |
-| **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | 🟡 6DoF and stereo work (eyes one frame apart); no VR HUD |
-| **G2** | Embodiment: body, hands, holsters, crouch, climb | 🟡 Jin's real arms and body follow the player, and climbs are left to the game. The scabbard is on a holster. Room scale works, with stepping legs; no foot tracking |
-| **G3** | Sword combat: swing intent, block/parry/intercept, duels | 🟡 the katana is drawn, thrown and put away by hand. Real swings do damage, and the real blade blocks and parries (off by default). Enemies do not guard or react yet |
-| **G4** | Bow + ghost tools physically controlled | 🟡 draw/ballistics prototype |
-| **G5** | VR-first redesign: styles, encounters, progression vertical slice | ⬜ |
+| **G1** | **In-game VR**: stereo + 6DoF, HUD, cutscenes, playable | ✅ 0.2 (v0.2.13): stereo by alternate eye rendering (one eye per game frame) and 6DoF with recentering; the HUD on floating panels, menus, maps and loading on a floating screen; a VR main menu, the menu button opens the mod's VR menu, and seamless boot. 🔜 native stereo (both eyes in one frame) is planned for the next update |
+| **G2** | Embodiment: body, hands, holsters, crouch, climb | ✅ Jin's arms, spine and body follow the player, fingers bend round what they hold, hands stop at solid things, crouching sneaks, room scale with stepping legs, and his head hidden in the view only. Holsters: the katana's scabbard, the tanto's sheath and gadgets on his body. 🟡 squeezing through gaps, running by swinging the arms, the head following the headset in his shadow. Climbs are left to the game; no foot tracking |
+| **G3** | Sword combat: swing intent, block/parry/intercept, duels | ✅ real hits by power and place, the game's blocks, parries, perfect parries and counters from the real blade, enemies that block, sidestep and parry, sparks and clashes, finishers, the challenge (chain-slash) and Mushin. 🟡 hits to kill, backstabs, dismemberment, spear parries, arrow swats, hand-to-hand and the jutsu signs |
+| **G4** | Bow + ghost tools physically controlled | ✅ the VR bow (pinch, nock, draw, loose) and gadgets on Jin's body with the game's models; 🟡 gadgets leaving along the hand's line, the quiver's arrow count, and loot (drops, equipping on the body, the hip satchel) |
+| **G5** | VR-first redesign: styles, encounters, progression vertical slice | 🟡 0.2, the Samurai update: the spirit start (a New game plays the intro ride, then wakes Jin's spirit on the shore), the flat game's story and progression cards being stamped out, an overrun Tsushima, Legends Oni beside the Mongols, bigger groups, loot, and the skills and jutsu |
 
 Milestone-level detail with acceptance evidence:
 [docs/CYBERPUNK-PARITY-PLAN.md](CYBERPUNK-PARITY-PLAN.md).

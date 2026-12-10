@@ -278,8 +278,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ **Mushin**, the focus: with the left grip on the scabbard, click the left stick. The world slows to a tenth while
   Jin keeps his speed. Hard swings dash him into the nearest enemy, and each strike chains to the enemy you look at.
   A storm rolls in with lightning, and clears when you sheathe. Click again, or sheathe, to end it.
-  - 🟡 New: Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it runs
-    (1 every 3 s, and a little more per cut), and Mushin ends when it runs out
+  - 🟡 New: Jin runs at twice his sprint in the slowed world; Resolve drains while it runs (1 every 3 s, and a little
+    more per cut), and Mushin ends when it runs out. By default his steps use the mod's own layered movement; for the
+    game's own movement at normal speed, put `locomotion native` in `mushin.txt`
 - 🟡 **Iai Flash:** draw the katana at an enemy within about 2.5 m in front, and your own cut lands (`iai.txt`)
 - 🟡 **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
   For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
