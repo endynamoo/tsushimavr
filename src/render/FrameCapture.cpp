@@ -81,6 +81,10 @@ struct State {
     // The hit tint guard (render/HudTint.h): what the rows said, held; and room for one reading.
     hudtint::Guard tint;
     bool tintLogged = false;  // the episode's start was logged (its end is then logged too)
+    // A red image under the HUD (HudTint.h Survey), for the log: when it was last logged.
+    bool redLogged = false;
+    uint64_t redLog = 0;
+    bool neutralUi = false;  // the last image's frame.neutralUi, for that line
     hudtint::Sample tintSamples[kTintMost];
     bool tintUse[kTintMost];
 };
@@ -395,6 +399,26 @@ void ReadTints(State& s, uint64_t completed) {
         const hudtint::Verdict v = hudtint::Classify(s.tintSamples, n, s.tintUse);
         const uint64_t now = GetTickCount64();
         NoteTintChange(s, s.tint.Update(v, now), &v, slot.tintFrame, now);
+        // A red world under the HUD (the hit's flash): which image it is in, what the guard read,
+        // and what the see-through grey UI over it put on the quads (render/HudTint.h Survey).
+        // At most every hudtint::kLogGapMs.
+        const hudtint::RedWorld red = hudtint::Survey(s.tintSamples, n);
+        if (red.red() && (!s.redLogged || now - s.redLog >= hudtint::kLogGapMs)) {
+            s.redLogged = true;
+            s.redLog = now;
+            Log("hud: a red image (frame %llu): %.0f%% of the points red before the UI pass, %.0f%% "
+                "after it (%s); the UI pass changed %.0f%%, as a tint %.0f%% (%.0f%% on its lines, "
+                "colour %.2f %.2f %.2f: %s); see-through grey UI over it at %.1f%% of the points, "
+                "red on the quads up to %.2f without the fit, %.2f with it (%s; xr/HudLayout.h "
+                "NeutralUi)",
+                static_cast<unsigned long long>(slot.tintFrame), red.pre * 100.0f,
+                red.post * 100.0f,
+                red.pre >= hudtint::kRedShare ? "in the world, before the UI pass"
+                                              : "only in the UI pass",
+                v.changed * 100.0f, v.share * 100.0f, v.coherent * 100.0f, v.colour[0],
+                v.colour[1], v.colour[2], v.tint ? "a tint" : "no tint", red.seeThrough * 100.0f,
+                red.redBefore, red.redAfter, s.neutralUi ? "the fit on" : "the fit off");
+        }
     }
 }
 
@@ -917,6 +941,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.clean = cleanWorld;
     for (int c = 0; c < 3; ++c) slot.frame.tint[c] = tintKept ? s.tint.colour()[c] : 0.0f;
     slot.frame.tint[3] = tintKept ? 1.0f : 0.0f;
+    slot.frame.neutralUi = tintGuard;
+    s.neutralUi = tintGuard;
     slot.frame.depth = depthCopied;
     slot.frame.view = view;
     ++s.stats.submitted;

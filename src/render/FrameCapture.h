@@ -60,6 +60,9 @@ struct Frame {
     // The hit tint guard (render/HudTint.h) for this image's HUD: the tint's colour, and 1 while
     // a tint the game draws in its UI pass (the low-health vignette) is kept out of the quads.
     float tint[4] = {};
+    // With the hit tint guard on: a see-through grey UI over a coloured world (the hit's red
+    // flash, drawn before the UI pass) is kept grey on the quads (xr/HudLayout.h NeutralUi).
+    bool neutralUi = false;
     bool depth = false;  // the game's main depth of the same frame is in SlotDepth (native stereo)
     RenderedView view;
 };

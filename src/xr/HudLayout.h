@@ -949,12 +949,92 @@ inline float TintKeep(const float post[3], const float pre[3], const float colou
     return 1.0f - tinted * guard;
 }
 
-// MaskPixel under the wash at (u, v): what the shader gives each pixel of the quads.
+// --- See-through grey UI over a coloured world: the world kept off the quads (2026-12-10) ---
+//
+// README "HUD stays clean when Jin is hit": the red flash of a hit still showed on the HUD's
+// panels. The flash is drawn before the UI pass (it is in the eyes, which show the image from
+// before it; the tint guard above found no tint in the UI pass in any log since 2026-12-07:
+// "0 had a tint kept out of the UI" in every line, hits included). The red reached the quads
+// through MaskPixel's own formula: its alpha comes from how much a pixel changed, not from how
+// opaque the UI is, and its colour is post - (1 - a) pre. A see-through grey UI element (the dark
+// panel behind the health and resolve, the bars' tracks) drawn at alpha k over the world gives
+// post = pre + k (g - pre): over a dark scene it changes little (a near 0, invisible), but over a
+// bright red flash it changes a lot (a = 1), and the quad shows post itself: (1 - k) of the red
+// world, opaque. The quads float elsewhere, so that red is the flash's, on the HUD.
+//
+// The game's HUD is mostly grey (white text, dark panels, grey icons): such a change fits
+//     post - pre = s - alpha pre   (s = alpha g, the same in each channel)
+// which is solvable when pre is coloured (its channels spread). Where it fits (what is left under
+// kNeutralOff0 to kNeutralOff1 of the change, alpha in (0, kNeutralMost], g in [0, 1]), the pixel
+// is that grey at that alpha (never above MaskPixel's): the world under it is not baked into the
+// quad. Coloured UI (the red health bar, gold icons) does not fit and keeps MaskPixel's; over a
+// grey world (no spread) nothing changes. Only on the quads (the eyes show the world under the UI
+// anyway). On with the hit tint guard (no_hud_tint_guard.txt turns both off). The shader
+// (shaders/hud.hlsl) does the same.
+inline constexpr float kNeutralSpread0 = 0.01f;  // pre's spread: sum of (channel - mean)^2
+inline constexpr float kNeutralSpread1 = 0.04f;
+inline constexpr float kNeutralOff0 = 0.15f;
+inline constexpr float kNeutralOff1 = 0.30f;
+inline constexpr float kNeutralLeast = 0.02f;  // alpha under this: no fit
+inline constexpr float kNeutralMost = 1.1f;    // alpha over this: no fit
+inline constexpr float kNeutralSlack = 0.02f;  // g's room outside 0 to 1 (8-bit copies)
+
+struct Neutral {
+    float alpha = 0.0f;   // the UI's alpha, 0 to 1
+    float grey = 0.0f;    // its grey g, 0 to 1
+    float weight = 0.0f;  // 0: no fit (MaskPixel's stays), 1: the fit
+    float off = 1.0f;     // what is left off the fit, as a part of the change
+};
+
+inline Neutral FitNeutral(const float post[3], const float pre[3]) {
+    Neutral n;
+    float sumP = 0.0f, sumPP = 0.0f, sumD = 0.0f, sumPD = 0.0f, dd = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float d = post[i] - pre[i];
+        sumP += pre[i];
+        sumPP += pre[i] * pre[i];
+        sumD += d;
+        sumPD += pre[i] * d;
+        dd += d * d;
+    }
+    const float spread = sumPP - sumP * sumP / 3.0f;
+    if (!(spread >= kNeutralSpread0) || !(dd > 1.0e-6f)) return n;
+    // Least squares over (s, alpha): 3 s - alpha P = D and s P - alpha Q = PD.
+    const float alpha = (sumD * sumP / 3.0f - sumPD) / spread;
+    const float s = (alpha * sumP + sumD) / 3.0f;
+    float off = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float e = s - alpha * pre[i] - (post[i] - pre[i]);
+        off += e * e;
+    }
+    n.off = std::sqrt(off) / std::sqrt(dd);
+    const bool valid = alpha >= kNeutralLeast && alpha <= kNeutralMost && s >= -kNeutralSlack &&
+                       s <= alpha + kNeutralSlack;
+    if (!valid) return n;
+    n.alpha = Clamp(alpha, 0.0f, 1.0f);
+    n.grey = Clamp(s / alpha, 0.0f, 1.0f);
+    n.weight = Smooth(kNeutralSpread0, kNeutralSpread1, spread) *
+               (1.0f - Smooth(kNeutralOff0, kNeutralOff1, n.off));
+    return n;
+}
+
+// MaskPixel's colour (premultiplied) and alpha a, with a fit grey UI's in their place.
+inline float NeutralUi(const float post[3], const float pre[3], float a, float out[3]) {
+    const Neutral n = FitNeutral(post, pre);
+    if (!(n.weight > 0.0f)) return a;
+    const float least = std::fmin(a, n.alpha);
+    for (int i = 0; i < 3; ++i) out[i] += (n.grey * least - out[i]) * n.weight;
+    return a + (least - a) * n.weight;
+}
+
+// MaskPixel under the wash at (u, v): what the shader gives each pixel of the quads. neutral:
+// NeutralUi on (the quads, with the hit tint guard).
 inline float MaskPixelWash(const float post[3], const float pre[3], float mask, const Wash& wash,
-                           float u, float v, float out[3]) {
+                           float u, float v, float out[3], bool neutral = false) {
     float under[3];
     WashPre(wash, PixelStrength(wash, WashStrength(wash, u, v), post, pre), pre, under);
-    const float a = MaskPixel(post, under, mask, out);
+    float a = MaskPixel(post, under, mask, out);
+    if (neutral) a = NeutralUi(post, under, a, out);
     const float keep = WashKeep(wash) * TintKeep(post, pre, wash.colour, wash.guard);
     for (int i = 0; i < 3; ++i) out[i] *= keep;
     return a * keep;

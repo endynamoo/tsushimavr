@@ -415,6 +415,46 @@ game folder at start turns the guard off (the launcher's development list; the u
 removes it). Checked offline: `hud_tint_selftest` (the readings, the hold, the pixels, and a
 synthetic vignette with the HUD over it: red left on the quads without the guard, none with it).
 
+### The hit's flash through see-through grey UI (2026-12-10)
+
+README "HUD stays clean when Jin is hit" was still open: the red flash of a hit showed on the HUD's
+panels. Evidence: every `hud split` line in the logs since the guard went in says `0 had a tint
+kept out of the UI`, hits included (game log 2026-12-09 20:24:02 and 20:24:04, health 150 to 103
+to 56, the UI binds exactly 3 per UI depth clear, no fourth bind); `hud_tint_selftest` shows a red
+flash drawn in the UI pass is read as a tint. So the flash is drawn before the UI pass (as the
+owner sees it in the eyes, which show that image) and the guard has nothing to remove. Bout 263
+(part1, 449 s, the bear) shows the game's own image: a dark see-through panel behind the health
+and resolve, red under it while the flash is up.
+
+The way in is MaskPixel's formula. Its alpha is how much a pixel changed (3 % to 12 %), not how
+opaque the UI is, and its colour is `post - (1 - a) pre`. A grey UI element of alpha k drawn over
+the world changes a dark scene little (a near 0: not on the quads) but a bright red one a lot
+(a = 1), and then the quad shows `post` itself: (1 - k) of the red world, opaque. In numbers, a
+panel of grey 0.15 at 50 % over the flash (0.70, 0.10, 0.08) gave (0.43, 0.13, 0.12) at alpha 1.
+
+*The fix* (`HudLayout.h FitNeutral`, `NeutralUi`, `shaders/hud.hlsl`): the HUD is mostly grey,
+and a grey UI fits `post - pre = s - alpha pre` (s = alpha g) per pixel, by least squares, where
+pre's channels spread (a coloured world). Where it fits (alpha 0.02 to 1.1, g 0 to 1, what is left
+under 15 to 30 % of the change), the quad gets that grey at that alpha (never above MaskPixel's):
+the panel above becomes grey 0.075 at 50 %, no red. White text, grey icons and opaque UI are as
+before; coloured UI (the red health bar, gold icons) does not fit and keeps MaskPixel's; over a
+grey world nothing changes. Only the quads (the eyes show the world under the UI anyway). On with
+the hit tint guard: `no_hud_tint_guard.txt` turns both off. Side effect: see-through grey panels
+over other coloured scenes (a blue sky) are see-through on the quads too, instead of carrying the
+sky's colour.
+
+*Log* (FrameCapture.cpp, `HudTint.h Survey`), at most every 5 s while a reading has 15 % of its
+points red: `hud: a red image (frame F): X% of the points red before the UI pass, Y% after it (in
+the world, before the UI pass | only in the UI pass); the UI pass changed C%, as a tint S% ...;
+see-through grey UI over it at P% of the points, red on the quads up to R0 without the fit, R1
+with it (the fit on)`. It says which image the red is in, and what the fit took off.
+
+*Confidence:* the mechanism, high offline (the selftest's numbers, the frames); that it is all of
+the red the owner sees, medium until the headset: if `red before the UI pass` is low and `only in
+the UI pass` shows, the red is a UI-pass tint the guard's thresholds missed instead.
+Checked offline: `hud_tint_selftest` (the fit's numbers, coloured UI untouched, the quads with the
+vignette and the fit on, the survey, the shader's lines).
+
 ### Prompts in the world, out of a fight (bout 174, 2026-12-04)
 
 The owner, bout 174: "You can't see quest objectives, and you can't see where the interact

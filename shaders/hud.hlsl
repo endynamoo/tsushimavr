@@ -28,6 +28,8 @@ cbuffer Hud : register(b0) {
                    // pop-ups, 4 a card) plus 8 with the card's own quad (CardPart)
     float4 tint;   // the hit tint guard (render/HudTint.h): its colour, and 1 as long as it
                    // holds a tint up (0 for the eyes, and with no_hud_tint_guard.txt)
+    float4 fit;    // x: 1 to keep a see-through grey UI's world off the quads (HudLayout.h
+                   // NeutralUi; the quads with the hit tint guard on, 0 for the eyes); yzw: 0
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -470,8 +472,32 @@ float4 PSMain(VSOut input) : SV_Target {
                            PartAlpha(uv, float4(0.32, 0.14, 0.68, 0.32))),
                        max(PartAlpha(uv, float4(0.35, 0.55, 0.65, 0.66)), cardAlpha));
     tintKeep = tintKeep * (1.0 - reddish * middle * (1.0 - step(0.5, mask.w)));
-    maskAlpha = maskAlpha * keepLight * input.keep * tintKeep;
-    maskColor = maskColor * keepLight * input.keep * tintKeep;
+    maskAlpha = maskAlpha * keepLight;
+    maskColor = maskColor * keepLight;
+    // A see-through grey UI over a coloured world (HudLayout.h FitNeutral, NeutralUi): the hit's
+    // red flash is drawn before the UI pass, and a dark panel over it changed enough to be kept
+    // whole, with the red world under it. post - pre = s - alpha pre, least squares where pre's
+    // channels spread; where it fits, that grey at that alpha (never above the mask's).
+    float3 nd = post - pre;
+    float nP = pre.r + pre.g + pre.b;
+    float nQ = dot(pre, pre);
+    float nD = nd.r + nd.g + nd.b;
+    float nE = dot(pre, nd);
+    float spread = nQ - nP * nP / 3.0;
+    float nAlpha = (nD * nP / 3.0 - nE) / max(spread, 0.000001);
+    float nS = (nAlpha * nP + nD) / 3.0;
+    float3 nLeft = nS - nAlpha * pre - nd;
+    float nOff = length(nLeft) / max(length(nd), 0.001);
+    float nValid = step(0.02, nAlpha) * step(nAlpha, 1.1) * step(-0.02, nS) *
+                   step(nS, nAlpha + 0.02) * step(0.01, spread) * step(0.000001, dot(nd, nd));
+    float nWeight = nValid * smoothstep(0.01, 0.04, spread) * (1.0 - smoothstep(0.15, 0.30, nOff)) *
+                    saturate(fit.x) * (1.0 - step(0.5, mask.w));
+    float nGrey = saturate(nS / max(nAlpha, 0.02));
+    float nLeast = min(maskAlpha, saturate(nAlpha));
+    maskColor = lerp(maskColor, nGrey * nLeast, nWeight);
+    maskAlpha = lerp(maskAlpha, nLeast, nWeight);
+    maskAlpha = maskAlpha * input.keep * tintKeep;
+    maskColor = maskColor * input.keep * tintKeep;
 
     float useMask = saturate(mask.x);
     float a = lerp(keyAlpha, maskAlpha, useMask);
