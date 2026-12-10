@@ -364,10 +364,12 @@ int main() {
         namespace en = tsv::enemies;
         const en::Settings none = en::Parse("");
         Check("enemies: defaults", none.often == en::kDefaultOften && none.many == en::kDefaultMany);
-        Check("enemies: the mod's defaults are the war scale (96 48 24 size 9 garrison 9 animals 3)",
-              en::kDefaultOften == 96.0f && en::kDefaultMany == 48.0f &&
-                  en::kDefaultGroups == 24.0f && none.groups == en::kDefaultGroups &&
-                  none.size == 9.0f && none.garrison == 9.0f && none.animals == 3.0f);
+        Check("enemies: the mod's defaults are the tested triple (48 24 12 size 3 garrison 3; the "
+              "war scale rolled back, fix/crash-2025)",
+              en::kDefaultOften == 48.0f && en::kDefaultMany == 24.0f &&
+                  en::kDefaultGroups == 12.0f && none.groups == en::kDefaultGroups &&
+                  none.size == 3.0f && none.garrison == 3.0f && none.animals == 1.0f &&
+                  none.cap == 48);
         const auto same = [](const en::Settings& a, const en::Settings& b) {
             return a.often == b.often && a.many == b.many && a.groups == b.groups &&
                    a.size == b.size && a.garrison == b.garrison && a.animals == b.animals &&
@@ -378,6 +380,15 @@ int main() {
         Check("war: the 2026-12-08 shipped text is read as today's",
               same(en::ParseFile("48 24 12 size 3 garrison 3\n"), none) &&
                   same(en::ParseFile("  48 24 12\r\nsize 3  garrison 3"), none));
+        Check("crash-2025: the war text the mod wrote this evening is read as the tested triple",
+              same(en::ParseFile("96 48 24 size 9 garrison 9 animals 3\n"), none) &&
+                  same(en::ParseFile(" 96 48 24\r\nsize 9 garrison 9  animals 3"), none) &&
+                  en::ParseFile("96 48 24 size 9 garrison 9 animals 3\n").size == 3.0f);
+        Check("crash-2025: a player's own war text stays his",
+              en::ParseFile("96 48 24 size 9 garrison 9 animals 3 cap 150").size == 9.0f &&
+                  en::ParseFile("96 48 24 size 9 garrison 9 animals 3 cap 150").cap == 150 &&
+                  en::ParseFile("96 48 24 size 9 garrison 9 animals 3 cap 150").animals == 3.0f &&
+                  en::ParseFile("96 48 24 size 9 garrison 9").groups == 24.0f);
         Check("war: any other text stays the player's own",
               en::ParseFile("48 24 12 size 3 garrison 2").garrison == 2.0f &&
                   en::ParseFile("48 24 12 size 3 garrison 3 cap 30").size == 3.0f &&
@@ -392,7 +403,7 @@ int main() {
                                                  en::Parse("animals nan").animals == en::kDefaultAnimals);
         Check("war: the limits raised", en::kMostSize == 12.0f && en::kMostOften == 100.0f &&
                                             en::kMostMany == 50.0f && en::kMostGroups == 24.0f &&
-                                            en::kMostLive == 192 && en::kDefaultGroupCap == 150 &&
+                                            en::kMostLive == 192 && en::kDefaultGroupCap == 48 &&
                                             en::kMostGroupCap == 300 &&
                                             en::groups::kMostAddedPerGroup == 60);
         Check("war: the cap fits the spawn registry",
@@ -455,9 +466,9 @@ int main() {
         Check("triple: size and garrison 3", triple.size == 3.0f && triple.garrison == 3.0f);
         Check("triple: cap and fps their defaults",
               triple.cap == en::kDefaultGroupCap && triple.fps == en::kDefaultGroupFps);
-        Check("groups: x9 by default", none.size == 9.0f && none.garrison == 9.0f);
-        Check("groups: the old 16 8 4 keeps its numbers, groups x9",
-              en::Parse("16 8 4").size == 9.0f && en::Parse("16 8 4").groups == 4.0f);
+        Check("groups: x3 by default", none.size == 3.0f && none.garrison == 3.0f);
+        Check("groups: the old 16 8 4 keeps its numbers, groups x3",
+              en::Parse("16 8 4").size == 3.0f && en::Parse("16 8 4").groups == 4.0f);
         Check("groups: size 1 is the game's own", en::Parse("size 1 garrison 1").size == 1.0f &&
                                                      en::Parse("size 1 garrison 1").garrison == 1.0f);
         Check("groups: the frame rate guard is 50", en::kDefaultGroupFps == 50.0f);
@@ -499,8 +510,8 @@ int main() {
         Check("war: a bear at x3 gets 2, a pack of 3 wolves 6",
               gr::Wanted(1, 3.0f) == 2 && gr::Wanted(3, 3.0f) == 6);
         Check("wanted: not a number is none", gr::Wanted(4, NAN) == 0);
-        Check("batch: what is missing, at most a batch", gr::Batch(8, 0, 0, 48, gr::kBatch) == 4 &&
-                                                              gr::kBatch == 4 && gr::kGapMs == 500);
+        Check("batch: what is missing, at most a batch (2 every 0.75 s again, fix/crash-2025)",
+              gr::Batch(8, 0, 0, 48, gr::kBatch) == 2 && gr::kBatch == 2 && gr::kGapMs == 750);
         Check("batch: the last one", gr::Batch(8, 7, 0, 48, 2) == 1);
         Check("batch: done", gr::Batch(8, 8, 0, 48, 2) == 0 && gr::Batch(8, 9, 0, 48, 2) == 0);
         Check("batch: the cap", gr::Batch(8, 0, 47, 48, 2) == 1 && gr::Batch(8, 0, 48, 48, 2) == 0);

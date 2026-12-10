@@ -1182,8 +1182,8 @@ void TestShipped() {
                                                 names.count("more_enemies.txt") && names.count("ghost_host.txt"));
     for (const sh::Default& d : sh::All()) {
         if (sh::Narrow(d.file) == "more_enemies.txt") {
-            Check("shipped: more_enemies.txt is the war scale (2026-12-09 evening)",
-                  std::string(d.text) == "96 48 24 size 9 garrison 9 animals 3\n");
+            Check("shipped: more_enemies.txt is the tested triple (the war scale rolled back)",
+                  std::string(d.text) == "48 24 12 size 3 garrison 3\n");
         }
         if (sh::Narrow(d.file) == "fortress.txt") {
             Check("shipped: the fortress is retaken (being built: on)",

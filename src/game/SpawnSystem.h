@@ -141,10 +141,16 @@ inline Policy PolicyOf(Caller c) {
 // bigger groups alone made at most 2 a batch every 0.75 s (2.7 a second); the Oni groups and the
 // horde now share it.
 
-// Doubled 2026-12-09 (war scale: groups x9, a batch of 4 every half second); the frame-rate
-// guard still holds every background caller.
-inline constexpr float kBudgetBurst = 12.0f;
-inline constexpr float kBudgetPerSecond = 8.0f;
+// Doubled for the war scale (2026-12-09), back to the tested 6 and 4 with it (fix/crash-2025).
+inline constexpr float kBudgetBurst = 6.0f;
+inline constexpr float kBudgetPerSecond = 4.0f;
+
+// Members that never appeared are retired (the game's defeat) at most this many a look (four
+// looks a second), the rest at the next looks (Step keeps answering NeverAppeared until it is
+// done): bout 267 crashed with the game's heap corrupted in the same frame as a look that
+// retired four never-appeared members of one roster at once (fix/crash-2025).
+inline constexpr int kMostRetiresPerLook = 1;
+inline bool MayRetire(int retiredThisLook) { return retiredThisLook < kMostRetiresPerLook; }
 
 class Budget {
 public:
