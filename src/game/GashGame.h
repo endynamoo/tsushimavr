@@ -36,6 +36,11 @@ void QueueClean(weapon::BladeId blade, bool again = false);
 // The camera update only: sends what the wipe queued (a few strips at a time), with a line for
 // each run of strips and one for the clean (the blade's level before and after).
 void Step();
+// The camera update only: the thing that is `blade` now (the tanto shown, CameraProbe's carried
+// thing of its type). Its model, once it takes blood, goes to blood.txt as another blade's
+// (BloodGame NoteBladeModel), before its first hit: the hand's blood on its hilt is then scaled
+// as the katana's (x`katana_hand`), not as Jin's own.
+void NoteBladeThing(weapon::BladeId blade, uintptr_t thing);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();

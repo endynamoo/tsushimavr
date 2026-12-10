@@ -477,19 +477,21 @@ void BloodyBlade(const Config& c, const dismember::Blow& blow) {
     const auto ofBlade = [&b](float z) { return (z - b.guardZ) / (b.tipZ - b.guardZ) * 100.0f; };
     float most = 0.0f;
     for (int i = 0; i < plan.count; ++i) most = std::fmax(most, spots[i].amount);
-    Log("%s: %s's blood: %d spot(s) on its model %llX by swing %u (%s; %s%s, power %.2f, on "
-        "%s), met at %.0f%% of the blade from the guard; spread from %.0f%% to %.0f%% of it "
-        "(Z %.0f to %.0f cm along it, guard %.0f, tip %.1f), gathered at %.0f%%: amount %.2f to "
+    Log("%s: %s's blood: %d spot(s) at Z %.0f to %.0f cm (blade %.0f..%.1f, hilt %.0f..%.0f: "
+        "%s) on its model %llX by swing %u (%s; %s%s, power %.2f, on "
+        "%s), met at %.0f%% of the blade from the guard; spread from %.0f%% to %.0f%% of it, "
+        "gathered at %.0f%%: amount %.2f to "
         "%.2f (the most there), limit %.2f, "
         "radius %.1f cm (then blood.txt's katana factors); placed in %s (entity %llX, the ends "
         "%.1f cm from its own frame: Z %.1f %.1f %.1f and %.1f %.1f %.1f); its level %.3f "
         "-> %.3f%s, %d spot(s) waiting (%d before); hit %u on it since its last clean; its level "
         "was %s",
-        kName, prof->name, placed, static_cast<unsigned long long>(model), blow.swing, hand,
+        kName, prof->name, placed, plan.z[0], plan.z[plan.count - 1], b.guardZ, b.tipZ, b.hiltZ,
+        b.guardZ, weapon::OnBlade(b, plan.z, plan.count) ? "all on the blade" : "NOT all on the blade",
+        static_cast<unsigned long long>(model), blow.swing, hand,
         blow.thrust ? "a thrust" : "a cut", blow.killed ? ", KILLING" : "", blow.power,
         blow.animal ? "an animal" : "a person", plan.share * 100.0f, ofBlade(plan.z[0]),
-        ofBlade(plan.z[plan.count - 1]), plan.z[0], plan.z[plan.count - 1], b.guardZ, b.tipZ,
-        plan.focus * 100.0f, spots[0].amount, most, spots[0].limit, spots[0].radius,
+        ofBlade(plan.z[plan.count - 1]), plan.focus * 100.0f, spots[0].amount, most, spots[0].limit, spots[0].radius,
         FrameName(local.kind), static_cast<unsigned long long>(entity), local.off, local.from[0],
         local.from[1], local.from[2], local.to[0], local.to[1], local.to[2], before.level,
         after.level, took, after.spots, before.spots, st.hits, since);
@@ -833,6 +835,21 @@ void WipeBlade(const BloodProfile& prof, const WipeOrder* orders, int count, boo
 }
 
 }  // namespace
+
+void NoteBladeThing(BladeId blade, uintptr_t thing) {
+    static uintptr_t noted[weapon::kBloodBlades] = {};  // the camera update only
+    const int i = static_cast<int>(blade);
+    if (!g_installed.load(std::memory_order_acquire) || i < 0 || i >= weapon::kBloodBlades ||
+        !thing || noted[i] == thing) {
+        return;
+    }
+    const BloodProfile* p = weapon::Blood().Of(blade);
+    if (!p || p->hitWeapon) return;  // the katana's is the game's weapon (blood.txt finds it)
+    const uintptr_t model = BladeModel(thing);
+    if (!model) return;  // not (yet) a model that takes blood: asked again next image
+    noted[i] = thing;
+    blood::NoteBladeModel(model);
+}
 
 void QueueWipe(BladeId blade, float z, float strength) {
     if (!std::isfinite(z) || !(strength > 0.0f)) return;

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "game/BladeCleaning.h"
 #include "game/Gash.h"
 #include "game/Tanto.h"
 #include "game/WeaponBlood.h"
@@ -207,9 +208,89 @@ void TestWhichBlade() {
                                              g::JudgeBlade(g::Config{}, v) == g::Why::Gash);
 }
 
+// Whether every Z from `from` to `to` (each cm) is within a strip's radius of one of `z`.
+bool Covers(const float* z, int n, float from, float to) {
+    for (float at = from; at <= to + 1.0e-3f; at += 0.5f) {
+        bool near = false;
+        for (int i = 0; i < n && !near; ++i) near = std::fabs(z[i] - at) <= g::kStripRadius;
+        if (!near) return false;
+    }
+    return true;
+}
+
+// The owner, 2026-12-10: "The tanto also doesn't get bloody. The actual blade, the hilt does ...
+// the same issue that we're running into with the katana blade and being able to clean that."
+// Each blade (the katana, the tanto as built, the tanto as shown: its box's tip 36.1, bout 152):
+// a hit at 50% of its blade puts every spot on the blade (past the guard, not past the tip, none
+// on the hilt); the flick's strips and a full wipe's (the hilt's, then the blade's) take off
+// exactly the blade's and the hilt's range, from the profile the hits use (LiveProfile).
+void TestBloodAndCleaningRange() {
+    const w::BloodProfile shown = w::FitTip(w::TantoBlood(), 36.1f);
+    Check("live: the tanto fitted to its box's tip", Near(shown.tipZ, 36.1f) && Near(shown.toZ, 36.1f) &&
+                                                         Near(shown.guardZ, 0.0f) && Near(shown.fromZ, 1.0f));
+    Check("live: no tip keeps the profile", Near(w::FitTip(w::TantoBlood(), NAN).tipZ, 26.0f));
+    Check("live: the katana is not fitted", Near(w::FitTip(w::KatanaBlood(), 60.0f).tipZ, 85.6f));
+    const w::BloodProfile blades[3] = {w::KatanaBlood(), w::TantoBlood(), shown};
+    const char* names[3] = {"katana", "tanto (26)", "tanto (shown, 36.1)"};
+    for (int b = 0; b < 3; ++b) {
+        const w::BloodProfile& p = blades[b];
+        char line[160];
+        const float half = w::BladeZ(p, 0.5f);
+        g::Spot s[g::kMostBladeSpots];
+        const g::BladePlan plan = g::PlanBlade(g::Config{}, CutOn(p, half), s, p);
+        std::snprintf(line, sizeof(line), "range %s: a hit at 50%% meets at 50%%", names[b]);
+        Check(line, plan.count > 0 && Near(plan.share, 0.5f, 0.01f) && Near(plan.blade.tipZ, p.tipZ, 0.01f));
+        std::snprintf(line, sizeof(line), "range %s: every spot on the blade (guard %.1f to tip %.1f)",
+                      names[b], p.guardZ, p.tipZ);
+        Check(line, w::OnBlade(p, plan.z, plan.count));
+        bool hilt = false;
+        for (int i = 0; i < plan.count; ++i) hilt = hilt || (plan.z[i] >= p.hiltZ && plan.z[i] < p.guardZ);
+        std::snprintf(line, sizeof(line), "range %s: none on the hilt", names[b]);
+        Check(line, !hilt);
+        // The flick: strips from 7 cm past the guard to the tip, covering every spot and the whole
+        // blade, never the hilt's end.
+        float z[64];
+        const int f = bladeclean::FlickStrips(p.guardZ, p.tipZ, z, 64);
+        std::snprintf(line, sizeof(line), "range %s: the flick covers the blade to its tip", names[b]);
+        Check(line, f > 0 && Near(z[f - 1], p.tipZ) && Covers(z, f, p.guardZ, p.tipZ) &&
+                        Covers(z, f, plan.z[0], plan.z[plan.count - 1]));
+        bool flickOff = false;
+        for (int i = 0; i < f; ++i) flickOff = flickOff || z[i] < p.guardZ || z[i] > p.tipZ + 1.0e-3f;
+        std::snprintf(line, sizeof(line), "range %s: the flick's strips all on the blade", names[b]);
+        Check(line, !flickOff);
+        // A full wipe at wipe_amount below 1: the hilt's strips, then the blade's (ApplyWipe).
+        float all[64];
+        const int h = bladeclean::HiltStrips(p.hiltZ, p.guardZ, all, 32);
+        const int k = bladeclean::FlickStrips(p.guardZ - bladeclean::kClearOfHilt, p.tipZ, all + h, 32);
+        bool off = false;
+        for (int i = 0; i < h + k; ++i) off = off || all[i] < p.hiltZ - 1.0e-3f || all[i] > p.tipZ + 1.0e-3f;
+        std::snprintf(line, sizeof(line), "range %s: a wipe covers the hilt's end to the tip, nothing past",
+                      names[b]);
+        Check(line, h > 0 && k > 0 && Covers(all, h + k, p.hiltZ, p.tipZ) && !off);
+    }
+    // The bug: the cleaning on the profile's 26 cm while its hits fit it to its box's 36.1.
+    float z[64];
+    const w::BloodProfile built = w::TantoBlood();
+    const int f = bladeclean::FlickStrips(built.guardZ, built.tipZ, z, 64);
+    Check("range: the tanto's 26 cm strips miss its shown tip (why LiveProfile)",
+          !Covers(z, f, shown.guardZ, shown.tipZ));
+    // The live table: the pose notes the tip, the cleaning reads it.
+    w::BloodProfile live;
+    w::NoteLiveTip(w::BladeId::Tanto, 36.1f);
+    Check("live: the tanto as shown", w::LiveProfile(w::Blood(), w::BladeId::Tanto, &live) &&
+                                          Near(live.tipZ, 36.1f));
+    Check("live: the katana as built", w::LiveProfile(w::Blood(), w::BladeId::Katana, &live) &&
+                                           Near(live.tipZ, 85.6f));
+    Check("live: an enemy's weapon has none", !w::LiveProfile(w::Blood(), w::BladeId::Foreign, &live));
+    w::NoteLiveTip(w::BladeId::Tanto, NAN);
+    Check("live: no tip, the profile", w::LiveProfile(w::Blood(), w::BladeId::Tanto, &live) &&
+                                           Near(live.tipZ, 26.0f));
+}
+
 }  // namespace
 
 int main() {
+    TestBloodAndCleaningRange();
     TestTable();
     TestPlacement();
     TestWhichBlade();

@@ -198,11 +198,21 @@ Kind KindOf(uintptr_t request, uintptr_t model, float* above, float* nearBlade,
             return Kind::Katana;
         }
     }
-    // Another blade (the tanto, WeaponBlood.h): its own requests, as the katana's.
-    if (const uintptr_t other = g_otherBladeModel.load(std::memory_order_relaxed);
-        other && model == other && actor == 0 && (onJoint || spot)) {
-        *nearBlade = 0.0f;
-        return Kind::Katana;
+    // Another blade (the tanto, WeaponBlood.h): its own requests, as the katana's; and, as on the
+    // katana, a body's passed on to it (Jin's hand's blood on its hilt) x`katana_hand`
+    // (BladeRequestKind). Until 2026-12-10 those fell through to Jin's own, x`body` (2.5): ten
+    // times the katana's hilt blood, so the tanto's hilt was the bloodiest part of it.
+    if (const uintptr_t other = g_otherBladeModel.load(std::memory_order_relaxed); other) {
+        switch (BladeRequestKind(model == other, actor >= 0x10000, actor == 0, onJoint || spot)) {
+            case BladeRequest::Hand:
+                *nearBlade = -1.0f;
+                return Kind::KatanaHand;
+            case BladeRequest::Own:
+                *nearBlade = 0.0f;
+                return Kind::Katana;
+            default:
+                break;
+        }
     }
     const float reach = g_katanaNear.load(std::memory_order_relaxed);
     // The game's blood on a blade (+0x781B70) and ADD_BLOOD_AT_FIXED_POS (+0x586B80, the gash's
