@@ -18,7 +18,7 @@ namespace tsv::dodgewindow {
 void Set(float x);
 // dodge_counter.txt's `parry_window` (ParryWindow.h): the game's perfect-parry window (hooked
 // here) and the mod's own perfect-parry thresholds (parrywindow::X(), read where they grade).
-void SetParry(float x);
+void SetParry(float x, float perfectSpeed);
 
 // The feature table's row (src/feature/Features.cpp): the install and the removal.
 feature::Feature& TableRow();

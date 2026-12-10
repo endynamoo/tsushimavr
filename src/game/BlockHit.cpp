@@ -155,6 +155,8 @@ std::atomic<uint32_t> g_pendingNext{0};
 std::atomic<bool> g_gameParry{false};
 constexpr float kNearJin = 600.0f;  // cm: the attacker is no further than this
 constexpr unsigned kTapMs = 150;    // a parry
+constexpr float kPerfectAfterMs = 150.0f;  // a perfect's guard, after the blades meet
+constexpr float kPerfectMostMs = 700.0f;
 constexpr unsigned kHoldMs = 1600;  // a block: held through the hit, so not a parry
 constexpr float kComing = 150.0f;   // cm: an attack this near, closing in, is about to land
 // recoil.txt: when the game's guard lands, for the push. The game's block makes a hit on Jin
@@ -229,10 +231,11 @@ constexpr double kTooLate = 0.06;   // s: a hit this soon after the press, the g
 std::atomic<float> g_lead[3] = {0.10f, 0.25f, 1.20f};
 // parry_swing.txt: <soft> <perfect>, the swing speeds in cm/s.
 std::atomic<float> g_swing[2] = {blade::kSoftSwing, blade::kPerfectSwing};
-// The perfect parry's swing, eased by parry_window (ParryWindow.h), never below the soft one's.
+// The perfect parry's swing: perfect_speed (ParryWindow.h, the owner's 100 cm/s), else
+// parry_swing.txt's eased by parry_window, never below the soft one's.
 float PerfectSwing() {
-    return parrywindow::Speed(g_swing[1].load(std::memory_order_relaxed), parrywindow::X(),
-                              g_swing[0].load(std::memory_order_relaxed));
+    return parrywindow::PerfectSpeedOr(g_swing[1].load(std::memory_order_relaxed), parrywindow::X(),
+                                       g_swing[0].load(std::memory_order_relaxed));
 }
 // pole_parry.txt (PoleParry.h): how a pole's thrust is parried.
 std::mutex g_poleLock;
@@ -573,6 +576,11 @@ bool HasBlade() { return g_bladeTick != 0 && GetTickCount64() - g_bladeTick <= k
 
 void NoteGuard(const Weapon* weapon, uintptr_t owner, blade::Guard guard, bool byMod,
                double now) {
+    // A perfect the mod judged: the game's grade of this attack makes it the game's perfect
+    // (ParryWindow.h ForcedStart, DodgeWindowGame.cpp), its slow motion and counter window.
+    if (guard == blade::Guard::Perfect && weapon && weapon->weapon) {
+        parrywindow::PerfectIntents().Note(weapon->weapon, GetTickCount64());
+    }
     g_lastGuard.at = now;
     g_lastGuard.owner = owner;
     g_lastGuard.weapon = weapon ? weapon->weapon : 0;
@@ -835,6 +843,14 @@ bool DodgedSince(const Weapon* weapon) {
 // Mushin's focus: LB is not pressed for the game (Press), said at most every 2 s.
 double g_mushinNoPressLog = -10.0;
 
+// A perfect's guard is held through the hit (the game grades it then: live 2026-12-10, LB
+// 263 ms before the hit and let go after 150 ms gave no perfect), and let go soon after for the
+// counter: the blades' meeting (`eta` s) plus kPerfectAfterMs, kTapMs to kPerfectMostMs.
+unsigned PerfectHoldMs(float eta) {
+    const float ms = std::isfinite(eta) ? eta * 1000.0f + kPerfectAfterMs : 0.0f;
+    return static_cast<unsigned>(std::fmin(std::fmax(ms, static_cast<float>(kTapMs)), kPerfectMostMs));
+}
+
 // game_parry.txt: the blade is set to meet this weapon's open attack, so press LB once for it.
 void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (!g_gameParry.load(std::memory_order_relaxed)) {
@@ -978,9 +994,12 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     // one: LB is let go for the game's slow-motion counter, as before. By key (DirectBlock.h):
     // the guard asked again, a new start, the same hold.
     const bool byKey =
-        upgrade ? GuardForGame(kTapMs, true, kGapMs, guard == blade::Guard::Soft, blade::Name(guard))
-                : GuardForGame(guard == blade::Guard::Block ? kHoldMs : kTapMs, false, 0, false,
-                               blade::Name(guard));
+        upgrade ? GuardForGame(guard == blade::Guard::Perfect ? PerfectHoldMs(eta) : kTapMs, true, kGapMs,
+                               guard == blade::Guard::Soft, blade::Name(guard))
+                : GuardForGame(guard == blade::Guard::Block     ? kHoldMs
+                               : guard == blade::Guard::Perfect ? PerfectHoldMs(eta)
+                                                                : kTapMs,
+                               false, 0, false, blade::Name(guard));
     NoteGuard(weapon, owner, guard, false, now);
     if (!g_recoil.load(std::memory_order_relaxed)) {
         // With recoil.txt, when it lands (Land).
@@ -1053,7 +1072,7 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
         // in, it is graded before it is in reach (PressArm times LB by `coming`).
         const weapon::BlockSurface forearm =
             unarmed::ForearmsOf(g_arms.reach, g_arms.soft,
-                                parrywindow::Speed(g_arms.perfect, parrywindow::X(), g_arms.soft));
+                                parrywindow::PerfectSpeedOr(g_arms.perfect, parrywindow::X(), g_arms.soft));
         grade[side] = weapon::GuardGrade(forearm, crossed[side], move, g_arms.mayParry[side],
                                          closing ? 1.0e6f : ReachOf(*weapon), &swings[side]);
         hit.met = grade[side] != blade::Guard::None;

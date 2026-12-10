@@ -126,3 +126,34 @@ as expected (...)" (then only the mod's own grades are eased).
 for a perfect). They say how early LB goes down, and the game's perfect needs the guard to start
 LATE (at or after win[1]); a longer lead presses earlier and would lose perfects. The wider game
 window is the timing's 20%.
+
+## Live 2026-12-10 17:16: no perfect parries; the mod's perfect made the game's
+
+The owner: "I can't perfect parry anything right now." The mod judged perfects; the game gave
+none, and none of the grade lines (`+0x86F308`/`+0x86F316`) came: the game's grade never reached
+its window test with Jin's guard inside the window. Two cases in the log: the guard by key went
+down 263 ms before the hit and was let go after 150 ms (kTapMs), so no guard was up when the
+attack was graded; and "the mod meets it" (no guard of the game's at all, the hit dropped).
+
+The permission list (the exe's names, from `+0x17BCBB8` index 0x1D07): 0x29 Reversal, 0x2A
+PerfectReversal, 0x2B PerfectDodge: the parry, perfect parry and perfect dodge skills.
+
+Changes:
+- `perfect_speed <cm/s>` (dodge_counter.txt, default 100, the owner's; 0 each file's own): the
+  swing of a perfect parry for the katana/tanto/enemy weapons in the hand (BlockHit
+  PerfectSwing), a pole's flick and the arm guards. The arrow swat keeps arrow_deflect.txt's.
+  parry_window now scales the game's window and the mod's angles and turns only.
+- A perfect's guard is held through the hit: the mod's predicted meeting plus 150 ms (150 to
+  700 ms), then let go for the counter.
+- A perfect the mod judged is noted for that attacker's weapon (NoteGuard, 1.5 s). A mid hook at
+  `+0x86F2DA` (the window test, `cmp ebx, [rbp-0x11]; jl`; ebx the guard's start) puts the
+  guard's start inside [win[1], win[4]] for that weapon, once: the game's own PerfectReversed, its
+  slow motion and counter window, whenever the game's guard is up as it grades.
+- Probes, one line per weapon, step and second (at most 300): `parry grade: the attack of weapon
+  <w> on Jin: graded` (`+0x86F0F0`), `his guard is up and the attack blockable` (`+0x86F21A`), `a
+  block only: he may not parry (no Reversal permission)` (`+0x86F27B`), `a block only: no parry
+  window` (`+0x86F2D1`), `the window test (step 3): his guard started X s before the strike (parry
+  from, perfect from, now) ...` (`+0x86F2DA`). They show where a parry stops.
+- Not done: the mod's own meeting ("the rest of it is the mod's") drops the hit before the game
+  sees it, so it cannot become the game's perfect yet; the probes will show whether the game
+  grades those attacks at all.
