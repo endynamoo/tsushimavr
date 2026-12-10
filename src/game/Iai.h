@@ -44,6 +44,23 @@
 //   The speed is 300 by default (over every casual draw, under every meant one) and the reach
 //   2.5 m; the cooldown stays.
 //
+// Reach and the dash (2026-12-10, fix/iai-reach-dash). The owner: "sometimes I do it and
+// sometimes I don't ... see when I'm trying to do it and I can't, and just make it so I can do it
+// at those times". The day's log (test/combined-2026-12-10b): 19 draws that were not flashes, 18 of
+// them "no enemy within 2.5 m in front" (three with one or two enemies near: 13:36:37, 13:48:14,
+// 13:48:29), one "pulled straight along the scabbard ... 16 deg; needs 30" (14:13:58), one inside
+// Mushin (kept: Mushin takes the draw). The challenge's first flash, which DASHES in, always
+// worked. So now:
+//   - `dash` (on by default): with no enemy in the near cut's reach, the nearest living enemy
+//     within `dash_reach` (8 m) and `dash_cone` (60 degrees either side of the gaze) gets the
+//     dash and cut (Mushin's own dash, as the challenge's first flash: Jin pulled to him in real
+//     time, the own hit as he arrives, `damage` times the weapon's, through his guard). Within
+//     `reach` (now 3 m by default) it is today's own cut with no dash.
+//   - `across` is 10 degrees by default (was 30: the 16-degree draw of 14:13:58 counts).
+//   - `reach` may go to 10 m; `#` starts a comment to the end of its line (iai.txt's comment
+//     "needs the dash (queued)" was read as the old word `dash`).
+//   - every draw that is not a flash logs the nearest living enemy's distance and angle.
+//
 // Inside Mushin it is nothing of its own: the draw is its draw-cut, and the log says so. In a
 // challenge (Challenge.h, which replaced the scripted standoff on 2026-12-08) every draw or pull
 // is the challenge's flash, whatever its speed: the challenge sends this same own cut itself.
@@ -74,14 +91,22 @@ inline constexpr float kSpeedLeast = 10.0f;
 inline constexpr float kSpeedMost = 4000.0f;
 // Degrees off the draw line (the scabbard's axis) the hand must move: a pull straight along it
 // is about 0, a sweeping cut 40 to 90.
-inline constexpr float kAcrossDefault = 30.0f;
+inline constexpr float kAcrossDefault = 10.0f;  // 2026-12-10 (was 30): the owner's live tune
 // cm on the ground: how far the enemy may be. The counter covers no distance, and real parries
 // were 0.8 to 1.3 m apart; 1 to 3 m.
-inline constexpr float kReachDefault = 250.0f;  // rework 2: "within about 2.5 m"
+inline constexpr float kReachDefault = 300.0f;  // 2026-12-10 (was 2.5 m): the owner's live tune
 // The own cut after an ask that started nothing: up to this much past `reach` (he moved).
 inline constexpr float kReachSlack = 50.0f;
 inline constexpr float kReachLeast = 100.0f;
-inline constexpr float kReachMost = 300.0f;
+inline constexpr float kReachMost = 1000.0f;  // 2026-12-10: up to 10 m (was 3)
+// The dash (2026-12-10): beyond `reach`, the nearest enemy within `dash_reach` cm and `dash_cone`
+// degrees either side of the gaze gets Mushin's own dash and cut.
+inline constexpr float kDashReachDefault = 800.0f;
+inline constexpr float kDashReachLeast = 200.0f;
+inline constexpr float kDashReachMost = 2000.0f;  // the census lists 20 m (AllFoes.h)
+inline constexpr float kDashConeDefault = 60.0f;
+inline constexpr float kDashConeLeast = 10.0f;
+inline constexpr float kDashConeMost = 90.0f;
 // The fallback hit: only this near (the blade's reach, OwnDash.h kArrive), never a pull.
 inline constexpr float kBladeReach = owndash::kArrive;
 // The fallback hit: times the weapon's damage.
@@ -148,6 +173,9 @@ struct Settings {
     bool probe = false;             // "probe": the time scale and the rest every 100 ms
     uint32_t removed = 0;           // Removed bits: old words seen (ignored)
     bool badKey = false;            // "key" with a bad or 0 number (the default kept)
+    bool dash = true;               // "dash on|off": beyond `reach`, the dash and cut
+    float dashReach = kDashReachDefault;  // "dash_reach <m>" (or "dash <m>")
+    float dashCone = kDashConeDefault;    // "dash_cone <deg>": either side of the gaze
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
@@ -155,15 +183,17 @@ inline bool operator==(const Settings& a, const Settings& b) {
            a.cooldownMs == b.cooldownMs && a.cost == b.cost && a.key == b.key &&
            a.strike == b.strike && a.keySet == b.keySet &&
            a.kill == b.kill && a.fallback == b.fallback && a.damage == b.damage &&
-           a.probe == b.probe && a.removed == b.removed && a.badKey == b.badKey;
+           a.probe == b.probe && a.removed == b.removed && a.badKey == b.badKey &&
+           a.dash == b.dash && a.dashReach == b.dashReach && a.dashCone == b.dashCone;
 }
 
-// Words on any line: "off", "speed 300" (cm/s), "across 30" (deg), "reach 2.5" (m, 1 to 3),
+// Words on any line: "off", "speed 300" (cm/s), "across 10" (deg), "reach 3" (m, 1 to 10),
+// "dash on|off", "dash_reach 8" (m, 2 to 20; "dash 8" too), "dash_cone 60" (deg, 10 to 90),
 // "strike own|dive|counter",
 // "cooldown 6" (s), "cost 1" (Resolve), "key C35806AF769BB7FF" (hex, not 0), "kill",
 // "fallback own|none", "damage 4" (the fallback hit, times the weapon's), "probe". A number out of
-// range leaves the default. The old words (dash, hitch, slow, perfect, aim, strong, nodash) are
-// ignored, and their numbers with them.
+// range leaves the default. The old words (hitch, slow, perfect, aim, strong, nodash) are
+// ignored, and their numbers with them. `#` starts a comment to the end of the line.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     (void)exists;  // on with no file
@@ -171,8 +201,12 @@ inline Settings Parse(bool exists, const std::string& text) {
     std::string words[kMostWords];
     int count = 0;
     std::string word;
+    bool comment = false;
     for (size_t i = 0; i <= text.size() && count < kMostWords; ++i) {
-        const char ch = i < text.size() ? text[i] : ' ';
+        char ch = i < text.size() ? text[i] : ' ';
+        if (ch == '#') comment = true;
+        if (ch == '\n' || ch == '\r') comment = false;
+        if (comment) ch = ' ';
         if (!mushin::Spacing(ch)) {
             word += ch;
         } else if (!word.empty()) {
@@ -189,8 +223,35 @@ inline Settings Parse(bool exists, const std::string& text) {
             ++i;
             return v >= least && v <= most;
         };
+        // "dash" is a word again (2026-12-10): before the old words' list.
+        if (w == "dash") {
+            if (next && (words[i + 1] == "on" || words[i + 1] == "off")) {
+                s.dash = words[i + 1] == "on";
+                ++i;
+            } else if (next && mushin::Number(words[i + 1], &v)) {
+                ++i;
+                if (v >= kDashReachLeast / 100.0 && v <= kDashReachMost / 100.0) {
+                    s.dash = true;
+                    s.dashReach = static_cast<float>(v * 100.0);
+                }
+            } else {
+                s.dash = true;
+            }
+            continue;
+        }
+        if (w == "dash_reach") {
+            if (number(kDashReachLeast / 100.0, kDashReachMost / 100.0)) {
+                s.dashReach = static_cast<float>(v * 100.0);
+            }
+            continue;
+        }
+        if (w == "dash_cone") {
+            if (number(kDashConeLeast, kDashConeMost)) s.dashCone = static_cast<float>(v);
+            continue;
+        }
         bool old = false;
         for (int k = 0; k < kRemovedCount; ++k) {
+            if (k == 0) continue;  // "dash": a word again (above)
             if (w == kRemovedWords[k]) {
                 s.removed |= 1u << k;
                 old = true;
@@ -523,7 +584,7 @@ struct Foe {
 // any way with no heading, as Mushin.h PickDashTarget), the nearest one who is attacking, else
 // the nearest; -1 for none (a plain draw).
 inline int PickTarget(const Foe* foes, int n, bool headingKnown, float heading, float reach,
-                      float* apart = nullptr) {
+                      float* apart = nullptr, float coneCos = mushin::kConeCos) {
     const float fx = std::cos(heading), fy = std::sin(heading);
     int best = -1;
     float bestCm = 0.0f;
@@ -534,7 +595,7 @@ inline int PickTarget(const Foe* foes, int n, bool headingKnown, float heading, 
             continue;
         }
         if (headingKnown && cm > 1.0f &&
-            (foes[i].dx * fx + foes[i].dy * fy) / cm < mushin::kConeCos) {
+            (foes[i].dx * fx + foes[i].dy * fy) / cm < coneCos) {
             continue;
         }
         const bool better = best < 0 || (foes[i].attacking && !bestAttacking) ||
@@ -551,6 +612,98 @@ inline int PickTarget(const Foe* foes, int n, bool headingKnown, float heading, 
     return best;
 }
 
+// The cosine of `deg` either side (the dash's cone).
+inline float ConeCos(float deg) { return std::cos(deg / 57.2957795f); }
+
+// What a flash does (2026-12-10): cut him where he is (within `reach`, 45 degrees), dash in and
+// cut (beyond it, within `dashReach` and `dashCone`), or nothing (a plain draw).
+enum class Reach : uint8_t { None, Cut, Dash };
+
+inline const char* ReachName(Reach r) {
+    switch (r) {
+        case Reach::None: return "none";
+        case Reach::Cut: return "the own cut where he stands";
+        case Reach::Dash: return "the dash and cut (Mushin's own dash, real time)";
+    }
+    return "?";
+}
+
+struct Choice {
+    Reach reach = Reach::None;
+    int pick = -1;
+    float apart = 0.0f;  // cm on the ground
+};
+
+// The near cut first (PickTarget: `reach`, 45 degrees, one who is attacking first); else, with
+// `dash`, the nearest within `dashReach` and `dashCone`: a cut if he is within `reach` after all
+// (wider than 45 degrees), the dash beyond it.
+inline Choice Choose(const Foe* foes, int n, bool headingKnown, float heading, const Settings& s) {
+    Choice c;
+    float apart = 0.0f;
+    int pick = PickTarget(foes, n, headingKnown, heading, s.reach, &apart);
+    if (pick >= 0) {
+        c.reach = Reach::Cut;
+        c.pick = pick;
+        c.apart = apart;
+        return c;
+    }
+    if (!s.dash) return c;
+    // The nearest in the dash's cone: none of them attacking counts more (he is to be reached).
+    const float fx = std::cos(heading), fy = std::sin(heading);
+    const float cone = ConeCos(s.dashCone);
+    float best = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
+        if (!std::isfinite(cm) || cm > s.dashReach) continue;
+        if (headingKnown && cm > 1.0f && (foes[i].dx * fx + foes[i].dy * fy) / cm < cone) continue;
+        if (pick < 0 || cm < best) {
+            pick = i;
+            best = cm;
+        }
+    }
+    if (pick < 0) return c;
+    c.pick = pick;
+    c.apart = best;
+    c.reach = best <= s.reach ? Reach::Cut : Reach::Dash;
+    return c;
+}
+
+// The nearest of `foes` any way and at any distance (for the log of a draw that is not a flash),
+// -1 for none; `apart` cm and `aim` degrees off the gaze (0 with no gaze).
+inline int Nearest(const Foe* foes, int n, bool headingKnown, float heading, float* apart,
+                   float* aim) {
+    int best = -1;
+    float bestCm = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
+        if (!std::isfinite(cm)) continue;
+        if (best < 0 || cm < bestCm) {
+            best = i;
+            bestCm = cm;
+        }
+    }
+    if (best >= 0) {
+        if (apart) *apart = bestCm;
+        if (aim) *aim = AimDeg(foes[best].dx, foes[best].dy, headingKnown, heading);
+    }
+    return best;
+}
+
+// "the nearest alive: 4.2 m, 35 deg off the gaze" / "no enemy alive on the flat within 20 m".
+inline int DescribeNearest(int pick, float apart, float aim, bool headingKnown, float radius,
+                           char* out, size_t size) {
+    if (pick < 0) {
+        return std::snprintf(out, size, "no enemy alive on the flat within %.0f m",
+                             radius / 100.0f);
+    }
+    if (!headingKnown) {
+        return std::snprintf(out, size, "the nearest alive: %.1f m (the gaze not known)",
+                             apart / 100.0f);
+    }
+    return std::snprintf(out, size, "the nearest alive: %.1f m, %.0f deg off the gaze",
+                         apart / 100.0f, aim);
+}
+
 // --- After the ask --------------------------------------------------------------------------
 
 enum class Route : uint8_t {
@@ -558,6 +711,7 @@ enum class Route : uint8_t {
     Fallback,  // it started nothing: the mod's own hit, he is within reach
     Nothing,   // it started nothing, and no hit: the cooldown is given back
     Own,       // `strike own`: the mod's own cut at once, no game move asked
+    Dash,      // the dash and cut (2026-12-10): Mushin's own dash on him, and its hit
 };
 
 inline const char* RouteName(Route r) {
@@ -566,6 +720,7 @@ inline const char* RouteName(Route r) {
         case Route::Fallback: return "the fallback hit";
         case Route::Nothing: return "nothing";
         case Route::Own: return "the own cut";
+        case Route::Dash: return "the dash and cut";
     }
     return "?";
 }
