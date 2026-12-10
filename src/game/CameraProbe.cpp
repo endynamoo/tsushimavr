@@ -16,6 +16,7 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "feature/Features.h"
 #include "core/SwitchFiles.h"
 #include "game/JinArms.h"
 #include "game/AnchorBubble.h"
@@ -19960,6 +19961,19 @@ void OnSetPose(SafetyHookContext& ctx) {
     gamesound::Tick();
     // combat_fx_probe.txt (dev, read only): the picture around a fight's start (CombatFxProbe.h).
     combatfxprobe::NoteImage(kind == CameraKind::Player);
+    // The feature table (src/feature/Features.cpp): one snapshot of this image for every row.
+    {
+        feature::ImageCtx image;
+        image.view = kind == CameraKind::Player ? feature::View::Player
+                     : site == kMenuReturn      ? feature::View::Menu
+                                                : feature::View::Scripted;
+        image.site = site;
+        image.gameplay = image.view == feature::View::Player;
+        image.menu = image.view == feature::View::Menu;
+        image.cutscene = image.view == feature::View::Scripted;
+        image.nowMs = GetTickCount64();
+        feature::Table().Image(image);
+    }
     g_lastView.store(view, std::memory_order_relaxed);
 
     const uint64_t frame = probe::FrameIndex();
@@ -20867,6 +20881,16 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
     chihomura::GameTick();
     // Grass touch (GrassTouchGame.h): the displacement effects on Jin's body, forearms and hands.
     grasstouch::GameTick();
+    // The feature table's blend hooks (src/feature/Features.cpp), after the hub's own.
+    {
+        feature::BlendCtx blend;
+        blend.owner = owner;
+        blend.set = set;
+        blend.cutscene = cutscene;
+        blend.xrActive = xr::Active();
+        blend.nowMs = GetTickCount64();
+        feature::Table().Blend(blend);
+    }
     const bool inEyes = cutscene && CutscenePovActive();
     if (steady::ForceEye(g_cutsceneDof.load(std::memory_order_relaxed), cutscene, inEyes)) {
         const steady::Applied eye = steady::ApplyPins(set, steady::kEyePins, steady::kEyePinCount);
@@ -25116,6 +25140,8 @@ void ControlThread() {
         placejin::ReadSwitch(g_dir);
         // combat_fx_probe.txt: the picture around a fight's start (dev, read only, CombatFxProbe.h)
         combatfxprobe::ReadSwitch(g_dir);
+        // The feature table's switches (src/feature/Features.cpp), each row its own file.
+        feature::Table().ReadSwitches(g_dir);
         // cutscene_arms.txt: "<share> [<calm cm/s> <busy cm/s>]", the player's share of Jin's
         // calm arms in a cutscene from his eyes (0 is off). No file: the defaults (0.5).
         {
@@ -25480,6 +25506,20 @@ void Start(const std::wstring& moduleDir) {
         Log("camera: legacy palette hooks INSTALLED (they write instance data)");
     }
 
+    // The feature table (src/feature/Features.cpp, docs/FEATURE-BASE.md): its rows' hooks, after
+    // the hand-wired ones above; removed in reverse at Stop.
+    {
+        feature::Registry& table = feature::Table();
+        for (const std::string& e : table.Validate()) Log("features: ORDER: %s", e.c_str());
+        feature::InstallCtx install;
+        install.base = reinterpret_cast<uintptr_t>(base);
+        install.dir = g_dir;
+        const int installed = table.InstallAll(install);
+        std::string names;
+        for (const std::string& n : table.OrderNames()) names += (names.empty() ? "" : ", ") + n;
+        Log("features: %d of %zu installed from the table%s%s", installed, table.Size(),
+            names.empty() ? "" : ": ", names.c_str());
+    }
     g_controlRunning.store(true);
     g_controlThread = std::thread(ControlThread);
     autocal::Start(moduleDir);
@@ -25546,6 +25586,7 @@ void Stop() {
     jinbuffs::Remove();
     systemicdump::Remove();
     combatfxprobe::Remove();
+    feature::Table().RemoveAll();
 }
 
 bool TopUpGadget(int item) {

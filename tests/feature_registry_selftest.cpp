@@ -1,0 +1,186 @@
+// Offline checks for the feature base (src/feature/Feature.h, Registry.h): the table's order,
+// `after` validation, install and reverse removal, hooks only for installed features, switch
+// views, and health.
+//   build\bin\feature_registry_selftest.exe
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "feature/Registry.h"
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+using namespace tsv::feature;
+
+std::vector<std::string> g_calls;
+
+class Probe : public Feature {
+public:
+    Probe(std::string name, bool installs = true, std::wstring file = L"")
+        : name_(std::move(name)), installs_(installs), file_(std::move(file)) {}
+    std::string_view Name() const override { return name_; }
+    std::wstring_view Switch() const override { return file_; }
+    bool Install(const InstallCtx& ctx) override {
+        g_calls.push_back("install " + name_);
+        base = ctx.base;
+        return installs_;
+    }
+    void Remove() override { g_calls.push_back("remove " + name_); }
+    void ReadSwitch(const SwitchView& v) override {
+        g_calls.push_back("switch " + name_);
+        on = v.On();
+        loud = v.Has("loud");
+    }
+    void OnImage(const ImageCtx& ctx) override {
+        g_calls.push_back("image " + name_);
+        lastGameplay = ctx.gameplay;
+    }
+    void OnBlend(const BlendCtx&) override { g_calls.push_back("blend " + name_); }
+    void OnXr(const XrCtx&) override { g_calls.push_back("xr " + name_); }
+    FeatureHealth Health() const override {
+        FeatureHealth h;
+        h.active = on;
+        h.lastError = installs_ ? "" : "bytes differ";
+        return h;
+    }
+
+    uintptr_t base = 0;
+    bool on = false, loud = false, lastGameplay = false;
+
+private:
+    std::string name_;
+    bool installs_;
+    std::wstring file_;
+};
+
+// A feature with no overrides but its name: every default is safe.
+class Bare : public Feature {
+public:
+    std::string_view Name() const override { return "bare"; }
+};
+
+void TestOrderAndAfter() {
+    Probe a("a"), b("b"), c("c");
+    Registry r;
+    Check("add: a", r.Add(&a));
+    Check("add: b after a", r.Add(&b, {{"a"}}));
+    Check("add: c after a, b", r.Add(&c, {{"a", "b"}}));
+    Check("add: duplicate refused", !r.Add(&a));
+    Check("add: null refused", !r.Add(nullptr));
+    Check("order: table order", r.OrderNames() == std::vector<std::string>{"a", "b", "c"});
+    Check("after: valid", r.Validate().empty());
+
+    Probe d("d"), e("e");
+    Registry bad;
+    bad.Add(&d, {{"e"}});      // e comes later
+    bad.Add(&e, {{"ghost"}});  // not in the table
+    const std::vector<std::string> errors = bad.Validate();
+    Check("after: two errors", errors.size() == 2);
+    Check("after: later named", errors.size() == 2 && errors[0].find("comes before") != std::string::npos);
+    Check("after: unknown named", errors.size() == 2 && errors[1].find("not in the table") != std::string::npos);
+}
+
+void TestInstallRemove() {
+    g_calls.clear();
+    Probe a("a"), b("b", false), c("c");
+    Registry r;
+    r.Add(&a);
+    r.Add(&b);
+    r.Add(&c);
+    InstallCtx ctx;
+    ctx.base = 0x1000;
+    Check("install: two of three", r.InstallAll(ctx) == 2);
+    Check("install: base passed", a.base == 0x1000 && c.base == 0x1000);
+    Check("install: again installs nothing new", r.InstallAll(ctx) == 0 /* b asked again, still no */);
+    g_calls.clear();
+    r.RemoveAll();
+    Check("remove: reverse, installed only",
+          g_calls == std::vector<std::string>{"remove c", "remove a"});
+    g_calls.clear();
+    r.RemoveAll();
+    Check("remove: twice removes nothing", g_calls.empty());
+}
+
+void TestHooks() {
+    g_calls.clear();
+    Probe a("a"), b("b", false), c("c");
+    Bare bare;
+    Registry r;
+    r.Add(&a);
+    r.Add(&b);
+    r.Add(&c);
+    r.Add(&bare);
+    ImageCtx img;
+    r.Image(img);
+    Check("hooks: none before install", g_calls.empty());
+    r.InstallAll({});
+    g_calls.clear();
+    img.gameplay = true;
+    r.Image(img);
+    r.Blend({});
+    r.Xr({});
+    Check("hooks: installed only, in order",
+          g_calls == std::vector<std::string>{"image a", "image c", "blend a", "blend c", "xr a", "xr c"});
+    Check("hooks: the snapshot reaches the feature", a.lastGameplay && c.lastGameplay);
+}
+
+void TestSwitches() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "tsv_feature_registry_selftest";
+    fs::create_directories(dir);
+    { std::ofstream(dir / "probe_a.txt") << "quiet loud\n"; }
+    fs::remove(dir / "probe_c.txt");
+    tsv::switches::SetRunForTest({});
+    Probe a("a", true, L"probe_a.txt"), c("c", true, L"probe_c.txt"), n("n");
+    Registry r;
+    r.Add(&a);
+    r.Add(&c);
+    r.Add(&n);
+    r.InstallAll({});
+    std::wstring d = dir.wstring() + L"\\";
+    r.ReadSwitches(d);
+    Check("switch: present is on", a.on);
+    Check("switch: word found", a.loud);
+    Check("switch: absent is off", !c.on);
+    Check("switch: no file name is off", !n.on);
+    Check("switch: words", SwitchView::HasWord("a b  c\r\n", "c") && !SwitchView::HasWord("abc", "b"));
+
+    const std::vector<Registry::HealthRow> h = r.Healths();
+    Check("health: one row each", h.size() == 3);
+    Check("health: installed and active", h.size() == 3 && h[0].health.installed && h[0].health.active);
+    Check("health: inactive", h.size() == 3 && !h[1].health.active);
+
+    Probe broken("broken", false);
+    Registry r2;
+    r2.Add(&broken);
+    r2.InstallAll({});
+    const std::vector<Registry::HealthRow> h2 = r2.Healths();
+    Check("health: not installed, with its error",
+          h2.size() == 1 && !h2[0].health.installed && h2[0].health.lastError == "bytes differ");
+    fs::remove_all(dir);
+}
+
+}  // namespace
+
+int main() {
+    TestOrderAndAfter();
+    TestInstallRemove();
+    TestHooks();
+    TestSwitches();
+    std::printf("feature_registry_selftest: %d checks, %d failed\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

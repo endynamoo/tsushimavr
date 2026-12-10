@@ -1,0 +1,128 @@
+#pragma once
+
+// The feature base (docs/FEATURE-BASE.md): one shape for every feature. A feature overrides
+// only the hooks it uses; every hook has an empty default. The hub builds each context once
+// per call and hands the same read-only snapshot to every feature (Registry.h runs them in
+// the table's fixed order).
+//
+// Threads: ReadSwitch runs on the control thread (every 500 ms), OnImage and OnBlend on the
+// game's thread, OnXr on the XR thread. ReadSwitch writes atomics or a mutex-guarded config;
+// the other hooks read them.
+//
+// No game or Windows code here, so selftests can build features of their own.
+
+#include <cstdint>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+#include "core/SwitchFiles.h"
+
+namespace tsv::feature {
+
+// What started the mod: the game module's base and the game folder (the switch files' home).
+struct InstallCtx {
+    uintptr_t base = 0;
+    std::wstring dir;
+};
+
+// The main view's camera for this image (the hub's CameraKind, as the features need it).
+enum class View : uint8_t {
+    Player,    // Jin's own camera: play
+    Scripted,  // a cutscene's camera
+    Menu,      // the title menu's camera (the scripted camera at the menu's site)
+};
+
+// Once per image of the main view, on the game's thread (OnSetPose). `gameplay`, `menu` and
+// `cutscene` are the three answers about 15 features each worked out for themselves.
+struct ImageCtx {
+    View view = View::Player;
+    uint32_t site = 0;       // the SetPose caller's offset in the game's image
+    bool gameplay = false;   // view == Player
+    bool menu = false;       // view == Menu
+    bool cutscene = false;   // view == Scripted
+    uintptr_t jin = 0;       // 0 when not known to the hub
+    uint64_t nowMs = 0;
+};
+
+// The volume blend (OnSteadyBlend), on the game's thread: the set the game just blended.
+struct BlendCtx {
+    uintptr_t owner = 0;
+    uint8_t* set = nullptr;
+    bool cutscene = false;
+    bool xrActive = false;
+    uint64_t nowMs = 0;
+};
+
+// Once per XR frame, on the XR thread.
+struct XrCtx {
+    bool active = false;
+    uint64_t frame = 0;
+    uint64_t nowMs = 0;
+};
+
+// One feature's switch file, through the one reader (core/SwitchFiles.h): the launcher's run
+// override first, then the file. An empty name is always off.
+class SwitchView {
+public:
+    SwitchView(std::wstring dir, std::wstring name) : dir_(std::move(dir)), name_(std::move(name)) {}
+
+    const std::wstring& Dir() const { return dir_; }
+    const std::wstring& Name() const { return name_; }
+    bool On() const { return !name_.empty() && switches::SwitchOn(dir_, name_); }
+    // The file's text (empty when off). `on`: On()'s answer, from the same read.
+    std::string Text(bool* on = nullptr) const {
+        if (name_.empty()) {
+            if (on) *on = false;
+            return std::string();
+        }
+        return switches::SwitchText(dir_, name_, on);
+    }
+    // The text holds `word` as a whole word (blank-separated, case as written).
+    bool Has(std::string_view word) const { return HasWord(Text(), word); }
+
+    static bool HasWord(const std::string& text, std::string_view word) {
+        std::istringstream in(text);
+        std::string w;
+        while (in >> w) {
+            if (w == word) return true;
+        }
+        return false;
+    }
+
+private:
+    std::wstring dir_;
+    std::wstring name_;
+};
+
+// Whether a feature ran, for the log and the debug panel.
+struct FeatureHealth {
+    bool installed = false;  // Install said yes (the Registry fills this in)
+    bool active = false;     // the feature's own answer: doing something now
+    std::string lastError;   // empty: none
+};
+
+class Feature {
+public:
+    virtual ~Feature() = default;
+
+    // The name in the table, the log and the golden order test. Unique.
+    virtual std::string_view Name() const = 0;
+    // The switch file ReadSwitch gets a view of (empty: none).
+    virtual std::wstring_view Switch() const { return {}; }
+
+    // Hooks and byte checks. False: not installed, and no other hook of it runs.
+    virtual bool Install(const InstallCtx&) { return true; }
+    // Called for every feature whose Install said yes, in reverse order.
+    virtual void Remove() {}
+
+    virtual void ReadSwitch(const SwitchView&) {}
+    virtual void OnImage(const ImageCtx&) {}
+    virtual void OnBlend(const BlendCtx&) {}
+    virtual void OnXr(const XrCtx&) {}
+
+    // `active` and `lastError`; `installed` is the Registry's.
+    virtual FeatureHealth Health() const { return {}; }
+};
+
+}  // namespace tsv::feature

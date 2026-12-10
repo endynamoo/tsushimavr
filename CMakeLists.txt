@@ -19,6 +19,8 @@ add_library(tsushimavr SHARED
     src/game/AudioProbe.cpp
     src/game/GameSound.cpp
     src/game/CameraProbe.cpp
+    src/feature/Registry.cpp
+    src/feature/Features.cpp
     src/game/CutsceneSkipGame.cpp
     src/game/PromptStopGame.cpp
     src/game/GameMenuGame.cpp
@@ -282,6 +284,25 @@ set_target_properties(tsushimavr PROPERTIES
 )
 
 set(OUTPUT_DIR "${CMAKE_BINARY_DIR}/bin")
+
+# One selftest: tsv_selftest(<name> [SOURCES extra.cpp ...] [SOURCE_DIR]). Builds
+# tests/<name>.cpp (plus any extra sources) into build/bin/<name>.exe with the usual flags;
+# SOURCE_DIR passes TSUSHIMAVR_SOURCE_DIR for tests that read the repository.
+function(tsv_selftest name)
+    cmake_parse_arguments(TSV "SOURCE_DIR" "" "SOURCES" ${ARGN})
+    add_executable(${name} tests/${name}.cpp ${TSV_SOURCES})
+    target_include_directories(${name} PRIVATE src)
+    target_compile_options(${name} PRIVATE /permissive- /utf-8 /W3)
+    if(TSV_SOURCE_DIR)
+        target_compile_definitions(${name} PRIVATE _CRT_SECURE_NO_WARNINGS
+            TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    endif()
+    set_target_properties(${name} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+    )
+endfunction()
 set_target_properties(tsushimavr PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
@@ -1672,14 +1693,7 @@ set_target_properties(self_touch_selftest PROPERTIES
 
 # Offline checks for swings of the drawn blade. Run:
 #   build\bin\swing_selftest.exe
-add_executable(swing_selftest tests/swing_selftest.cpp)
-target_include_directories(swing_selftest PRIVATE src)
-target_compile_options(swing_selftest PRIVATE /permissive- /utf-8 /W3)
-set_target_properties(swing_selftest PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
-)
+tsv_selftest(swing_selftest)
 
 # Offline checks for which way a swing goes, seen from Jin. Run:
 #   build\bin\swing_aim_selftest.exe
@@ -1801,14 +1815,7 @@ set_target_properties(exit_guard_selftest PROPERTIES
 
 # Offline checks for physical blocks. Run:
 #   build\bin\block_selftest.exe
-add_executable(block_selftest tests/block_selftest.cpp)
-target_include_directories(block_selftest PRIVATE src)
-target_compile_options(block_selftest PRIVATE /permissive- /utf-8 /W3)
-set_target_properties(block_selftest PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
-)
+tsv_selftest(block_selftest)
 
 # Offline checks for deflecting arrows with the blade (src/game/ArrowPath.h). Run:
 #   build\bin\arrow_selftest.exe
@@ -3165,3 +3172,9 @@ set_target_properties(rein_grab_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# The feature base (docs/FEATURE-BASE.md): the table, the one-owner lease, and the golden order
+# of the hub's calls (it reads src/game/CameraProbe.cpp).
+tsv_selftest(feature_registry_selftest SOURCES src/feature/Registry.cpp)
+tsv_selftest(arbiter_selftest)
+tsv_selftest(feature_order_selftest SOURCE_DIR)
