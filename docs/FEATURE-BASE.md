@@ -1,8 +1,8 @@
 # The feature base: one shape for every feature
 
 **Status:** P0 and P1 built, 2026-12-10, branch `feat/feature-base`; P2 built the same day on
-`feat/feature-base-p2`; P4 and then P3 the same day on `feat/feature-base-p34`. All selftested, not
-yet tested in the headset. P5 to P8 are not started.
+`feat/feature-base-p2`; P4 and then P3 the same day on `feat/feature-base-p34`; P5 the same day on
+`feat/feature-base-p5`. All selftested, not yet tested in the headset. P6 to P8 are not started.
 What changed from the design while building is under "As built" below.
 
 **Goal:** new code inherits a base, or is registered into it. It is never wired into the hub by hand.
@@ -46,6 +46,7 @@ classDiagram
         +ReadSwitch(SwitchView)
         +OnImage(ImageCtx)
         +OnBlend(BlendCtx)
+        +OnBody(BodyCtx)
         +OnXr(XrCtx)
         +Health() FeatureHealth
     }
@@ -57,6 +58,7 @@ classDiagram
         +ReadSwitches(dir)
         +Image(ImageCtx)
         +Blend(BlendCtx)
+        +Body(BodyCtx, BodyPoint)
         +Xr(XrCtx)
         +OrderNames() list
     }
@@ -327,6 +329,72 @@ classDiagram
   - The same binary, run on the pre-P3 tree, passes the start check and the same-set check. It
     fails only the pinned new removal order.
 
+## As built (P5)
+
+- **OnSetPose's combat and body steps moved into rows**: `seamless::GameTick`, the hit log's
+  `Sample`/`WatchTags`/`AimScan`, `arbiter::Update`, `realhit::Update`, `dismember::Step`,
+  `gash::Step`, `deathprobe::Step`, `ragdoll::Step`, `enemyweapons::Step`, `foreignweapon::Step`,
+  `blockhit::LogSparks`, `enemies::HordeTick` and `legends::Tick`. Each is the row's `OnBody`,
+  with the same arguments. The nested ticks inside RealHit, MoreEnemies and HitLog stay where
+  they are (they are inside the features).
+- **A new hook, `Feature::OnBody(const BodyCtx&)`, at four points.** The hub's own body code
+  sits between the steps, so one table call could not keep the order (as P4's `BlendFirst`).
+  `Order::body` (`Feature.h BodyPoint`) names the point, and the hub calls
+  `feature::Table().Body(body, point)` at each one; within a point, table order.
+
+  | Point | Where in OnSetPose | Rows |
+  |---|---|---|
+  | `AfterJin` | after `ReadJin` | seamless+mainmenu (`seamless::GameTick`) |
+  | `AfterDash` | after the hub's `DashGround` | hitlogsample, arbiter, realhit |
+  | `AfterGadgets` | after the hub's `ThrowReleasedGadgets` | dismember, gashwipe, deathprobe, ragdoll, enemyweapons, foreignweapon, blockhit |
+  | `AfterGaze` | after the hub's `FollowSteps` and `GazeHeading` | enemies, legends |
+
+- **What stays in the hub:** `ReadJin`, `DashGround`, `ThrowReleasedGadgets`, `FollowSteps`,
+  the gaze heading and the horse's steer. They are the hub's own body code, not features. The
+  values the steps take are still worked out by the hub.
+- **The `BodyCtx` carries exactly what the hub passed:** `jin` (`jinKnown ? jin : 0`), `ignore`
+  (as is), `onFoot`, `twoHands`, `tickMs`, `bodyHero`, `eye` (`centre + 12`) and `gaze`. Each is
+  set just before the first point that uses it. `tickMs` is `GetTickCount64()` read after
+  `ThrowReleasedGadgets`, where dismember's call read it. `twoHands` is read after `DashGround`,
+  as before, but now before the hit log's and the arbiter's steps instead of after them (a few
+  microseconds). Its atomics are written only by the hub's pose code, never by those steps.
+- **New rows.** The table order is the run order of every hook, so three steps needed a place
+  of their own (as P3's Mushin rows):
+  - `hitlogsample` (`hitlog::SampleRow`, HitLog.cpp): the hit log's install row comes after
+    fakeattack's, but its samples run before the arbiter and realhit.
+  - `gashwipe` (`gash::WipeRow`, GashGame.cpp): gash's install row comes after blood's, but its
+    step runs right after dismember's.
+  - `arbiter` (`arbiter::TableRow`, CombatArbiter.cpp): the arbiter had no row.
+
+  These three have only `OnBody` and no install stage (`BeforeHooks`), so no other hook's order
+  changes.
+- **The legends row moved** down the table, after enemies: the horde's step runs before the
+  Legends enemies'. Its install stage is `AfterGadgetCounts`, where it stays last, so its install
+  and removal order are unchanged. It has no other hook.
+- **`after` fields:** realhit after arbiter (the arbiter decides who has Jin's body before the
+  swing path asks it), foreignweapon after enemyweapons (its step reads enemyweapons' `take`, as
+  well as the P3 removal reason), and legends after enemies.
+- **When a step starts running.** A row runs only once installed. realhit, dismember,
+  deathprobe, ragdoll, the weapons, blockhit, enemies (AfterSwordTimer) and legends
+  (AfterGadgetCounts) are installed after the SetPose hook goes in. Before P5 their steps ran
+  from the first image the hook saw. `Start()` runs in the probe's setup, before the game's
+  first frame (`Probe.cpp`, with the splash skip), so no image falls in between. Also, all but
+  `realhit::Update` and `blockhit::LogSparks` return at once before their own install (their
+  installed or ready flags, or nothing pending).
+- **Proof.** The golden test pins the hub's body region (the four `Body` calls, `DashGround`,
+  `ThrowReleasedGadgets`, `FollowSteps`, `GazeHeading`). It also checks that each `BodyCtx` field
+  is written once, before its point and after the hub code it was read after.
+  - `TestEffective` expands each `Body` call into its point's rows' `OnBody` calls. It checks the
+    pre-P5 sequence: all 19 calls with every argument, normalised to the same words
+    (`jinKnown ? jin : 0` and `c.jin` as `jin`, and so on).
+  - A row's class can be named in the test's file map (`HitLog#SampleRowFeature`) when its file
+    holds two rows.
+  - The same binary, run on the pre-P5 tree, passes every `effective:` check, the body included.
+    It fails only the new pins: the hub's body calls, the snapshot's writes, the table's rows and
+    `BodyPoint`.
+  - `feature_registry_selftest` checks `Registry::Body`: only that point's installed rows run, in
+    table order, and a later-stage row waits for its install.
+
 ## Migration phases
 
 **Rules for every phase:**
@@ -343,7 +411,7 @@ classDiagram
 | P2 | The ~15 `ReadSwitch` + `NoteImage` features (story, menus, world look, battlefield…) become `Feature`s | They already have the right shape, so the risk is lowest |
 | P3 | `Install`/`Remove` (about 45) moves into the Registry, and `Stop()`'s hand list goes away (built, after P4) | Nothing can be left un-removed |
 | P4 | The `OnSteadyBlend` features (fightblur, worldlook, sunshine, mushin, legendsworld, chihomura, grasstouch) (built, before P3) | A small, self-contained block |
-| P5 | The combat steps in `OnSetPose` (realhit, dismember, gash, ragdoll, weapons, horde…) | Ordering matters, so the `after` fields go in here |
+| P5 | The combat steps in `OnSetPose` (realhit, dismember, gash, ragdoll, weapons, horde…) (built) | Ordering matters, so the `after` fields go in here |
 | P6 | The XR-thread hub in HeadTracking (seamless, menus, fade, debug panel), plus `FadeArbiter` and `PadPressArbiter` | A second thread and a second hub |
 | P7 | Switches the hub parses for features (tanto, dualwield, sneak, finder, eyeanchor…) move into each feature's `ReadSwitch` | The control thread shrinks by its largest share |
 | P8 | Glue that exists only as a header inside the hub (reins, bow grips, lean body…) gets its own `FooGame.cpp` + Feature | The hub ends as a thin driver |
