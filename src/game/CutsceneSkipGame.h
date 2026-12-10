@@ -83,6 +83,9 @@ namespace tsv::clockslot {
 void WantFocus(mushin::Owner who, float scale);
 // WantFocus(Owner::Standoff, scale).
 void WantStandoff(float scale);
+// Kage-Kubi's slowdown (KageKubi.h SlowScale), on Mushin's side of the focus slot (the least of
+// the two), Jin at his real speed in it as in Mushin's. Any thread, each image (1: none).
+void WantKage(float scale);
 // The in-game VR menu's pause (InGameMenuGame.cpp, menu_button.txt `pause`): while on, the focus
 // slot holds 0 (the game's time stopped, as its own pause does with slot 9), over the standoff's
 // and Mushin's wants; off, theirs again. If the game's thread is quiet for a second, the 1 is

@@ -49,6 +49,9 @@ void BlinkBegan(uintptr_t jin);
 void Finished(uintptr_t target, bool killed, const float* place, const char* why);
 // Any thread: a Kage-Kubi runs (from the click to its end).
 bool Running();
+// Any thread: Kage-Kubi's slowdown has the world now (KageKubi.h SlowScale): no game moves then,
+// as in Mushin's focus (their times would run short in the slowed time).
+bool Slowed();
 
 // The headset's vignette pass: how dark the view is now (0 to 1), and whether the pass is
 // needed (the switch on with a fade: made at the start, not at the first blink).

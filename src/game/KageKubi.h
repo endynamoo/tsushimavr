@@ -42,10 +42,27 @@ inline constexpr float kCostDefault = 1.0f;  // the game's Resolve unit (free wh
 inline constexpr float kCostMost = 10.0f;
 // The black-out: in over kFadeOutMs, held `fade` (long enough for an 8 m pull at the dash's
 // speed, StandoffDash.h kDashFastest), back over kFadeInMs. 0 turns it off.
-inline constexpr uint64_t kFadeDefaultMs = 350;
+// 2026-12-10, the owner: "The blink should be instant": the pull is the blink's own (kBlinkSpeed,
+// 8 m in about 0.1 s), so the black-out is short too.
+inline constexpr uint64_t kFadeDefaultMs = 150;
 inline constexpr uint64_t kFadeMostMs = 1500;
-inline constexpr uint64_t kFadeOutMs = 60;
-inline constexpr uint64_t kFadeInMs = 180;
+inline constexpr uint64_t kFadeOutMs = 40;
+inline constexpr uint64_t kFadeInMs = 150;
+// The blink's pull (OwnDash.h DashPull with these): at most `blink speed` (m/s), most of the gap
+// closed in kBlinkPullTime. The dash's own is 22 m/s and 0.05 s.
+inline constexpr float kBlinkSpeedDefault = 8000.0f;  // cm/s
+inline constexpr float kBlinkSpeedLeast = 2000.0f;
+inline constexpr float kBlinkSpeedMost = 20000.0f;
+inline constexpr float kBlinkPullTime = 0.012f;  // s
+// The slowdown (2026-12-10, the owner: "when you do this R3 click, you should get 3 seconds of
+// time slowdown so that you can aim your hit and hit it. And that way it drops smoke in slow
+// motion"): the world at `slow` from the tap for `slow_time`, Jin at his real speed (Mushin's
+// jin layer, the focus slot), then eased back over kSlowEaseMs. `slow 1` or `slow_time 0`: none.
+inline constexpr float kSlowDefault = 0.1f;
+inline constexpr float kSlowLeast = 0.05f;
+inline constexpr uint64_t kSlowTimeDefaultMs = 3000;
+inline constexpr uint64_t kSlowTimeMostMs = 10000;
+inline constexpr uint64_t kSlowEaseMs = 500;
 // The smoke chain: the smoke counts as live this long after it is dropped (the game's smoke
 // cloud lasts about that), within `smoke radius` of where it was dropped; meanwhile the next
 // Kage-Kubi waits `chain` instead of `cooldown`.
@@ -145,7 +162,27 @@ struct Settings {
     bool smokeKatana = true;  // "smoke katana 0": only the tanto assassinates in the smoke
     float smokeNeck = kSmokeNeckDefault;
     float smokeCone = kSmokeConeDefault;
+    float blinkSpeed = kBlinkSpeedDefault;
+    float slow = kSlowDefault;            // the world's scale in the slowdown (1: none)
+    uint64_t slowMs = kSlowTimeDefaultMs;  // how long, from the tap
 };
+
+// Whether the tap slows the world.
+inline bool Slows(const Settings& s) { return s.slow < 1.0f && s.slowMs > 0; }
+
+// The world's scale `ms` after the tap: `slow` through `slow_time`, then back to 1 over
+// kSlowEaseMs; 1 with no slowdown.
+inline float SlowScale(uint64_t ms, const Settings& s) {
+    if (!Slows(s)) return 1.0f;
+    if (ms < s.slowMs) return s.slow;
+    const uint64_t eased = ms - s.slowMs;
+    if (eased >= kSlowEaseMs) return 1.0f;
+    const float t = static_cast<float>(eased) / static_cast<float>(kSlowEaseMs);
+    return s.slow + (1.0f - s.slow) * t;
+}
+
+// The slowdown's whole length (the hold and the ease), 0 with none.
+inline uint64_t SlowAllMs(const Settings& s) { return Slows(s) ? s.slowMs + kSlowEaseMs : 0; }
 
 // Which of his `n` fragment rows (their keys) the head cut takes, or -1: none asked, or he has
 // no such row.
@@ -164,7 +201,8 @@ inline int PickHeadRow(const uint64_t* keys, int n, const Settings& s) {
 // (s, 0 none), "pair finisher|heavy", "smoke 0|1", "smoke cost 0|1", "smoke time 10" (s),
 // "smoke radius 4" (m), "chain 1.5" (s), "head key <hex>", "head row <n>", "head off",
 // "autodraw 0|1", "smoke kill neck|back|both|off", "smoke katana 0|1", "smoke neck 30" (cm),
-// "smoke cone 80" (deg). A number out of range leaves the default.
+// "smoke cone 80" (deg), "blink speed 80" (m/s), "slow 0.1" (the world's scale, 1 none),
+// "slow_time 3" (s, 0 none). A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
@@ -245,6 +283,18 @@ inline Settings Parse(bool exists, const std::string& text) {
                 s.headRow = static_cast<int>(v);
             }
             i += 2;
+        } else if (w == "blink" && next && words[i + 1] == "speed" && i + 2 < count) {
+            if (mushin::Number(words[i + 2], &v) && v * 100.0 >= kBlinkSpeedLeast &&
+                v * 100.0 <= kBlinkSpeedMost) {
+                s.blinkSpeed = static_cast<float>(v * 100.0);
+            }
+            i += 2;
+        } else if (w == "slow" && next && mushin::Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= kSlowLeast && v <= 1.0) s.slow = static_cast<float>(v);
+        } else if ((w == "slow_time" || w == "slowtime") && next && mushin::Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= 0.0 && v * 1000.0 <= kSlowTimeMostMs) s.slowMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
         } else if (w == "autodraw" && next && (words[i + 1] == "0" || words[i + 1] == "1")) {
             s.autoDraw = words[i + 1] == "1";
             ++i;
@@ -510,9 +560,10 @@ public:
     }
     // The stab's window: `struck` the player's own stab landed on him (or he is dead already).
     // Kill: the cut is now (the caller makes the killing hit if he still lives).
-    Event Strike(uint64_t now, bool struck) {
+    // `stabMs`: the player's window (StabWindowMs: longer in the slowdown, to aim the hit).
+    Event Strike(uint64_t now, bool struck, uint64_t stabMs = kStabMs) {
         if (step_ != Step::Strike) return Event::Nothing;
-        if (!struck && now - pairAt_ < kStabMs) return Event::Nothing;
+        if (!struck && now - pairAt_ < stabMs) return Event::Nothing;
         ToDeath(now);
         return Event::Kill;
     }
@@ -567,6 +618,15 @@ private:
     uint64_t retryAt_ = 0;
     uint64_t target_ = 0;
 };
+
+// The player's window for his own stab, from the arrival (`tapToArrival` ms after the tap):
+// kStabMs, or in the slowdown what is left of its hold, at least kStabMs ("3 seconds ... so that
+// you can aim your hit and hit it"). After it, the mod's killing hit.
+inline uint64_t StabWindowMs(const Settings& s, uint64_t tapToArrival) {
+    if (!Slows(s) || tapToArrival >= s.slowMs) return kStabMs;
+    const uint64_t left = s.slowMs - tapToArrival;
+    return left > kStabMs ? left : kStabMs;
+}
 
 // --- The smoke bomb (the pad, HeadTracking.cpp) ------------------------------------------------
 //

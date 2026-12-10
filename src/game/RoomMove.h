@@ -65,7 +65,8 @@ bool DashAim(float at[3], float* way);
 void SetDashGround(float z);
 // The mod's own dash (OwnDash.h DashPull): Jin alone is pulled to `foe` fast, in real time,
 // until they meet; 0 ends it. RealHit's camera update.
-void SetDash(uintptr_t foe);
+// `fastest` (cm/s, 0: the dash's own) and `pullTime` (s, 0: the dash's): Kage-Kubi's blink.
+void SetDash(uintptr_t foe, float fastest = 0.0f, float pullTime = 0.0f);
 // The combat arbiter, each camera update: a pair it follows holds Jin (a pair of ours, or the
 // game's own block or parry). Then, as while he is in any pair of the game's himself (read in
 // the hook), the game's steps are left as they are: no pace and no room scale, which catches
