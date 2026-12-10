@@ -492,9 +492,9 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 ***The invasion has begun.*** *(2026-12-09, bout 268)*
 
-![On a shaded forest path, Jin draws on the nearest Mongol and cuts him down, then one more slash dashes him to the next and cuts him down too](assets/chain-slash.gif)
+![In a green forest, Jin draws and cuts down the nearest Mongol, then slash after slash dashes him from one enemy to the next until five are down](assets/chain-slash-five.gif)
 
-*The challenge's chain-slash: the first draw is a sure flash on the nearest enemy, and a slash right after a kill dashes Jin to the next one, Mushin's own dash, in real time (2026-12-09, bout 266).*
+*The challenge's chain-slash: five kills in under five seconds. The first draw dashes Jin to the nearest enemy, and each slash right after a kill dashes him to the next, in real time (2026-12-09, bout 268).*
 
 ![At night on the burning beach, the horse goes down in an explosion, the screen fades to black, and Jin wakes on the grey shore, his hands in the sand and his katana at his hip](assets/spirit-start.gif)
 
