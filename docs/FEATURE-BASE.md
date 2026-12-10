@@ -553,7 +553,7 @@ classDiagram
   tree, passes that check; it fails only the new pins: the hub's 25 points, the `SwitchPoint`
   names, and who reads what at each point (`kControlWho`, "<point> <row>: <files>").
   `feature_registry_selftest` checks `ReadSwitches` by point.
-- **The hub:** `CameraProbe.cpp` 25,681 → 25,159 lines; the control thread 2,580 → 2,058 lines,
+- **The hub:** `CameraProbe.cpp` 25,681 → 25,160 lines; the control thread 2,580 → 2,058 lines,
   and its `switches::` calls 192 → 122.
 
 ## Migration phases
