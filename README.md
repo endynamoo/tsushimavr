@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.1.465** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.466** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -444,6 +444,22 @@ gadgets, and in menus.
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![In a sunlit forest, a Mongol leader in red armour trades blows with Jin; a parry throws sparks, the katana cuts him down in a spray of blood, and the game's finisher ends him](assets/invasion-boss-fight.gif)
+
+***The invasion has begun.*** *(2026-12-09, bout 268)*
+
+![On a shaded forest path, Jin draws on the nearest Mongol and cuts him down, then one more slash dashes him to the next and cuts him down too](assets/chain-slash.gif)
+
+*The challenge's chain-slash: the first draw is a sure flash on the nearest enemy, and a slash right after a kill dashes Jin to the next one, Mushin's own dash, in real time (2026-12-09, bout 266).*
+
+![At night on the burning beach, the horse goes down in an explosion, the screen fades to black, and Jin wakes on the grey shore, his hands in the sand and his katana at his hip](assets/spirit-start.gif)
+
+*The spirit start: a New game plays the intro ride in VR; when the horse goes down the screen fades, and Jin wakes on the shore with his gear (2026-12-09, bout 262).*
+
+![In a sunny meadow, a dual-sword Mongol attacks; the katana meets his blade in a perfect parry and the next cut kills him in a burst of blood](assets/duel-perfect-parry.gif)
+
+*A dual-sword Mongol in the open: a perfect parry, then the killing cut, with the gashes and blood where the blade lands (2026-12-09, bout 263).*
 
 ![Under a blood-red sky, Jin raises his hands toward a burning sun over a red field and forest](assets/legends-never-die.gif)
 
