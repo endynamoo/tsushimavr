@@ -88,6 +88,7 @@
 #include "game/VrMenu.h"
 #include "game/VrMainMenuGame.h"
 #include "game/InGameMenuGame.h"
+#include "xr/MenuGrip.h"
 #include "game/MainMenuGame.h"
 #include "game/HandSigns.h"
 #include "game/MapScroll.h"
@@ -4661,6 +4662,8 @@ void PollActions(XrTime time) {
     const bool rawShoulder[2] = {pad.leftShoulder, pad.rightShoulder};
     ingamemenu::XrOut inGame;
     vrmenu::Output menu;
+    // A menu has the pad (menugrip::Keep, below): the mod's grips stay as they were before it.
+    bool menuHoldsGrips = false;
     {
         const float grip[2] = {FloatState(g_gripAction, g_handPaths[0]),
                                FloatState(g_gripAction, g_handPaths[1])};
@@ -4763,6 +4766,8 @@ void PollActions(XrTime time) {
             pad = input::GamepadState{};
             menu.blockPad = true;
         }
+        menuHoldsGrips = menu.blockHands || menu.blockPad || bootMenu.shown || inGame.shown ||
+                         inGame.holdPad;
     }
     // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate): a free fist's grip takes
     // nothing and its trigger stays off the game's pad; an empty hand closing trigger-first takes
@@ -4786,8 +4791,23 @@ void PollActions(XrTime time) {
     sources.Note("the fist gate", pad);
     TakeReins(&pad);  // reins.txt: a grip that holds the reins reaches nothing else (Reins.h)
     sources.Note("the reins", pad);
-    g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
-    g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
+    // A menu never takes a weapon out of a hand (xr/MenuGrip.h; 2026-12-10, the VR menu dropped
+    // the held tanto at 14:31:09.746): the mod's grips are kept through it. The game's pad is not.
+    {
+        static menugrip::Keep keep;
+        const bool player[2] = {pad.leftShoulder, pad.rightShoulder};
+        bool held[2] = {};
+        const bool keptBefore[2] = {keep.kept(0), keep.kept(1)};
+        keep.Update(menuHoldsGrips, player, held);
+        for (int side = 0; side < 2; ++side) {
+            if (keptBefore[side] && !keep.kept(side) && !menuHoldsGrips) {
+                Log("input: the %s grip is the player's again after a menu (kept through it)",
+                    side == 0 ? "left" : "right");
+            }
+        }
+        g_gripTick[0].store(held[0] ? GetTickCount64() : 0, std::memory_order_relaxed);
+        g_gripTick[1].store(held[1] ? GetTickCount64() : 0, std::memory_order_relaxed);
+    }
     for (int side = 0; side < 2; ++side) {
         const bool fistGrip = (side == 0 ? pad.leftShoulder : pad.rightShoulder) ||
                               (gate.suppress[side] && ownGrip[side]);
