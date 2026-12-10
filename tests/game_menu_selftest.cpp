@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "game/GameMenu.h"
+#include "game/Progression.h"
 
 using namespace tsv::gamemenu;
 
@@ -205,6 +206,96 @@ void Describing() {
     Check("clean utf-8", Clean(accents, 3) == "\xC3\xA9...");
 }
 
+void Cards() {
+    namespace pg = tsv::progression;
+    Check("progression: no file stamps out", pg::Parse("").mode == pg::Mode::StampOut);
+    Check("progression: on", pg::Parse("on").mode == pg::Mode::Game);
+    Check("progression: probe", pg::Parse("# x\nprobe").mode == pg::Mode::Probe);
+    Check("progression: off", pg::Parse("on off").mode == pg::Mode::StampOut);
+    Check("progression: unknown", pg::Parse("what").unknown);
+
+    // Bout 266: 85 up as a pausing menu counts as a game menu now.
+    Screen card;
+    card.present = card.shown = card.active = card.menu = card.menuActive = card.options = true;
+    card.object = 0x1000;
+    Check("card 85 is a menu up", MenuScreenUp(85, card));
+    Screen toast;
+    toast.present = toast.shown = toast.active = true;
+    Check("card 83 not pausing is not a menu", !MenuScreenUp(83, toast));
+
+    Screen screens[kScreenCount];
+    for (auto& s : screens) s.present = true;
+    screens[85] = card;
+    pg::Watch w;
+    pg::Decision d = w.Update(screens, kScreenCount, 1000, pg::Mode::StampOut);
+    Check("card seen", d.seen == 85 && d.tapFor < 0);
+    int taps = 0, hides = 0, offs = 0;
+    for (uint64_t t = 1100; t <= 6000; t += 100) {
+        d = w.Update(screens, kScreenCount, t, pg::Mode::StampOut);
+        if (d.tapFor == 85) ++taps;
+        if (d.hide == 85) {
+            ++hides;
+            screens[85].shown = false;  // Hide cleared it; the menu stays active
+            Check("hidden after the taps", t >= 1000 + pg::kHideMs);
+        }
+        if (d.deactivate == 85) {
+            ++offs;
+            screens[85].menuActive = false;
+            screens[85].active = false;
+        }
+    }
+    Check("five taps", taps == pg::kMostTaps);
+    Check("one hide", hides == 1);
+    Check("then SetActive(0)", offs == 1);
+    d = w.Update(screens, kScreenCount, 6100, pg::Mode::StampOut);
+    Check("gone", !w.Tracking(85));
+
+    // The game's own: nothing done.
+    pg::Watch g;
+    Screen s2[kScreenCount];
+    s2[85] = card;
+    g.Update(s2, kScreenCount, 1000, pg::Mode::Game);
+    bool acted = false;
+    for (uint64_t t = 1100; t <= 6000; t += 100) {
+        const pg::Decision e = g.Update(s2, kScreenCount, t, pg::Mode::Game);
+        acted = acted || e.tapFor >= 0 || e.hide >= 0 || e.deactivate >= 0;
+    }
+    Check("on: the game's card left", !acted);
+
+    // 56 inside the game menu is the player's Techniques tab; alone it is a card, never tapped.
+    Screen s3[kScreenCount];
+    s3[56] = card;
+    s3[31] = card;
+    pg::Watch h;
+    bool any = false;
+    for (uint64_t t = 1000; t <= 6000; t += 100) {
+        const pg::Decision e = h.Update(s3, kScreenCount, t, pg::Mode::StampOut);
+        any = any || e.seen >= 0;
+    }
+    Check("techniques tab left alone", !any);
+    s3[31] = Screen{};
+    bool tapped = false, hid = false;
+    for (uint64_t t = 7000; t <= 12000; t += 100) {
+        const pg::Decision e = h.Update(s3, kScreenCount, t, pg::Mode::StampOut);
+        tapped = tapped || e.tapFor >= 0;
+        hid = hid || e.hide == 56;
+    }
+    Check("techniques card: no A, hidden", !tapped && hid);
+
+    // A card that will not close: given up after kMostCloses, once.
+    Screen s4[kScreenCount];
+    s4[85] = card;
+    pg::Watch k;
+    int closes = 0, given = 0;
+    for (uint64_t t = 1000; t <= 20000; t += 100) {
+        const pg::Decision e = k.Update(s4, kScreenCount, t, pg::Mode::StampOut);
+        closes += (e.hide >= 0 || e.deactivate >= 0) ? 1 : 0;
+        given += e.givenUp >= 0 ? 1 : 0;
+    }
+    Check("closes capped", closes == pg::kMostCloses);
+    Check("given up once", given == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -214,6 +305,7 @@ int main() {
     Focusing();
     Describing();
     Deciding();
+    Cards();
     std::printf("game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

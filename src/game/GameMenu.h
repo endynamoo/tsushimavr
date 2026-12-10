@@ -233,8 +233,17 @@ inline bool IsMenuScreen(int id) {
 
 // One screen counts as a game menu up: a menu screen shown and active, or its menu active (the
 // pause menu is "hidden, active, menu ACTIVE" while it is up: bout 254, 16:11:59).
+//
+// The full-screen cards (83 RewardCelebration, 85 ToolUnlockFullscreen, 86, 87) count too while
+// their menu is active (they pause the game and take input: bout 266, 19:07:52, the owner stuck
+// behind 85 for two minutes): the floating screen shows them and the player's buttons go to the
+// game. Progression.h closes them for the player (progression.txt).
+inline bool IsCardMenuScreen(int id) { return id == 83 || id == 85 || id == 86 || id == 87; }
+
 inline bool MenuScreenUp(int id, const Screen& s) {
-    return s.present && IsMenuScreen(id) && ((s.shown && s.active) || (s.menu && s.menuActive));
+    if (!s.present) return false;
+    if (IsCardMenuScreen(id)) return s.menu && s.menuActive;
+    return IsMenuScreen(id) && ((s.shown && s.active) || (s.menu && s.menuActive));
 }
 
 // Whether a game menu is up (mainmenu::GameMenuUp, bout 254). The screens decide when they can

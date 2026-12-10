@@ -630,7 +630,7 @@ same byte-checked `+0x6C2520` / `+0x6C5B80` as `crunch_occupy`).
 |---|---|
 | `stamp` | Turn the stamp on |
 | `dry` | Log the guard and the plan, write nothing (no backup, no request) |
-| `nogifts` / `gifts` | Leave out / keep the give list (on with `stamp`) |
+| `nogifts` / `gifts` | Leave out / keep the give list (off by default for 0.2: their unlocks put up the flat game's cards) |
 | `noshore` / `shore` | Leave Jin where he is / move him to the shore spawn after the read-back (on with `stamp`; [PLACE-JIN.md](PLACE-JIN.md)) |
 | `at_grant` / `at_start` | When it stamps: at the beach ride's gear grant, inside a fade to black (the spirit start, below; **the default**) / as soon as the new game settled (the first version, no fade) |
 | `off` | Everything in the file off |

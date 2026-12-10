@@ -120,6 +120,10 @@ inline const std::vector<Default>& All() {
         // The game's tutorial pop-ups off (Tutorials.h; the owner, 2026-12-09: "We don't need
         // them"). The same with no file; `on` brings the game's own back.
         {L"tutorials.txt", "off\n"},
+        // The flat game's progression cards stamped out (Progression.h; the owner, 2026-12-09,
+        // bout 266: "Stamp out experience, leveling up and the skill menu"; everything from the
+        // flat game is rebuilt for VR). The same with no file; `on` the game's own cards.
+        {L"progression.txt", "off\n"},
         // The held-A cutscene skip OFF for 0.2 (the owner, 2026-12-09: ship it off; its spirit-start
         // path needs more testing). "on" or an empty file turns it back on.
         {L"cutscene_skip.txt", "off\n"},
