@@ -8754,6 +8754,11 @@ public:
     void Remove() override {
         realhit::Remove();
     }
+    // The image's body block, after the arbiter's row (P5): `twoHands`, the left hand on the
+    // hilt too, not only its grip held from further off.
+    void OnBody(const feature::BodyCtx& c) override {
+        realhit::Update(c.jin, c.ignore, c.twoHands);
+    }
 };
 TableRowFeature g_tableRow;
 

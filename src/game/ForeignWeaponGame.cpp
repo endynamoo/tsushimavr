@@ -508,6 +508,10 @@ public:
     void Remove() override {
         foreignweapon::Remove();
     }
+    // The image's body block (P5): a taken enemy weapon's game calls, after enemyweapons'.
+    void OnBody(const feature::BodyCtx& c) override {
+        foreignweapon::Step(c.jin);
+    }
 };
 TableRowFeature g_tableRow;
 

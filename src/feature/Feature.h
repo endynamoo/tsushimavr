@@ -6,7 +6,7 @@
 // the table's fixed order).
 //
 // Threads: ReadSwitch runs on the control thread (every 500 ms), OnImage and OnBlend on the
-// game's thread, OnXr on the XR thread. ReadSwitch writes atomics or a mutex-guarded config;
+// game's thread (OnBody too), OnXr on the XR thread. ReadSwitch writes atomics or a mutex-guarded config;
 // the other hooks read them.
 //
 // No game or Windows code here, so selftests can build features of their own.
@@ -65,6 +65,30 @@ struct BlendCtx {
     bool cutscene = false;
     bool xrActive = false;
     uint64_t nowMs = 0;
+};
+
+// The points in OnSetPose's body block where the table runs rows' OnBody (P5): the hub's own
+// body code still sits between the combat and body steps, so each row runs at the point its
+// call was made before, named for the hub's code just before it. In this order, each image.
+enum class BodyPoint : uint8_t {
+    AfterJin,      // after Jin is read (ReadJin)
+    AfterDash,     // after the hub's DashGround
+    AfterGadgets,  // after the hub's ThrowReleasedGadgets
+    AfterGaze,     // after the hub's FollowSteps and the view's gaze heading
+};
+
+// The body block of an image of the main view (OnSetPose), on the game's thread: exactly the
+// values the hub passed the steps before. The hub fills each field before the first point that
+// uses it, read where it was read before (BodyPoint says which).
+struct BodyCtx {
+    uintptr_t jin = 0;        // Jin, 0 when the hub does not know him (jinKnown ? jin : 0)
+    uintptr_t ignore = 0;     // ReadJin's ignore list, as is (realhit, ragdoll)
+    bool onFoot = false;      // not riding and not airborne (AfterJin)
+    bool twoHands = false;    // both hands on the hilt (AfterDash)
+    uint64_t tickMs = 0;      // GetTickCount64() read at AfterGadgets
+    bool bodyHero = false;    // the view is on Jin's own body (not the flashback rig)
+    const float* eye = nullptr;  // the view's centre eye, xyz (AfterGaze)
+    float gaze = 0.0f;           // the view's gaze heading (AfterGaze)
 };
 
 // Once per XR frame, on the XR thread.
@@ -136,6 +160,9 @@ public:
     // hub's own diagnosis and foliage writes), then OnBlend after them (P4).
     virtual void OnBlendFirst(const BlendCtx&) {}
     virtual void OnBlend(const BlendCtx&) {}
+    // The image's body block, at the row's point (Order::body), each image of the main view
+    // that reaches it (P5).
+    virtual void OnBody(const BodyCtx&) {}
     virtual void OnXr(const XrCtx&) {}
 
     // `active` and `lastError`; `installed` is the Registry's.

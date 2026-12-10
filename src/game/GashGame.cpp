@@ -918,8 +918,19 @@ public:
 };
 TableRowFeature g_tableRow;
 
+// The body row (P5): blade_wipe.txt, the wipe's strips and its clean, on the katana's blood.
+class WipeRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "gashwipe"; }
+    void OnBody(const feature::BodyCtx&) override {
+        gash::Step();
+    }
+};
+WipeRowFeature g_wipeRow;
+
 }  // namespace
 
 feature::Feature& TableRow() { return g_tableRow; }
+feature::Feature& WipeRow() { return g_wipeRow; }
 
 }  // namespace tsv::gash

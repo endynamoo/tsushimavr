@@ -1507,8 +1507,21 @@ public:
 };
 TableRowFeature g_tableRow;
 
+// The body row (P5): the hub's three calls, unchanged, before the arbiter and realhit.
+class SampleRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "hitlogsample"; }
+    void OnBody(const feature::BodyCtx& c) override {
+        hitlog::Sample(c.jin);
+        hitlog::WatchTags();
+        hitlog::AimScan(c.jin);
+    }
+};
+SampleRowFeature g_sampleRow;
+
 }  // namespace
 
 feature::Feature& TableRow() { return g_tableRow; }
+feature::Feature& SampleRow() { return g_sampleRow; }
 
 }  // namespace tsv::hitlog

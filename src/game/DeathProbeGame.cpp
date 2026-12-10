@@ -1045,6 +1045,10 @@ public:
     void Remove() override {
         deathprobe::Remove();
     }
+    // The image's body block (P5): enemies dying near Jin, traced.
+    void OnBody(const feature::BodyCtx& c) override {
+        deathprobe::Step(c.jin);
+    }
 };
 TableRowFeature g_tableRow;
 

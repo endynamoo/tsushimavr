@@ -959,6 +959,10 @@ public:
     void Remove() override {
         ragdoll::Remove();
     }
+    // The image's body block (P5): deaths near Jin get the ragdoll.
+    void OnBody(const feature::BodyCtx& c) override {
+        ragdoll::Step(c.jin, c.ignore);
+    }
 };
 TableRowFeature g_tableRow;
 

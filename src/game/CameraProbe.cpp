@@ -20240,46 +20240,42 @@ void OnSetPose(SafetyHookContext& ctx) {
         TouchSwordWorld<kTantoSlot>(bodyHero ? view : 0, centre, now);  // the weapon system
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(bodyHero ? view : 0, &jin, &ignore);
+        // The body block's feature steps (docs/FEATURE-BASE.md P5): the table runs them at four
+        // points among the hub's own body code below, each row at the point its call was made
+        // before (Feature.h BodyPoint). The snapshot carries what the hub passed them, each value
+        // read where it was read before.
+        feature::BodyCtx body;
+        body.jin = jinKnown ? jin : 0;
+        body.ignore = ignore;
+        body.bodyHero = bodyHero;
         // seamless_boot.txt "arrival" (S2): the game's get-up started on Jin in the black, and
         // followed while it plays (SeamlessBoot.h).
-        seamless::GameTick(jinKnown ? jin : 0, HeroRiding() == 0 && !HeroAirborne());
+        body.onFoot = HeroRiding() == 0 && !HeroAirborne();
+        feature::Table().Body(body, feature::BodyPoint::AfterJin);
         DashGround(jinKnown ? ignore : 0);
-        hitlog::Sample(jinKnown ? jin : 0);
-        hitlog::WatchTags();
-        hitlog::AimScan(jinKnown ? jin : 0);
-        // The combat arbiter first: who has Jin's body now (it may end a pair of ours at its
-        // limit, or at the player's new swing), before the swing path asks it.
-        arbiter::Update();
-        // Both hands: the left one holds the hilt, and the player's real left hand is on it
-        // too, not only its grip held from further off (one hand would swing it then).
-        realhit::Update(jinKnown ? jin : 0, ignore,
-                        (g_leftOnHilt.load(std::memory_order_relaxed) &&
+        // The hit log's samples, then the combat arbiter first: who has Jin's body now (it may
+        // end a pair of ours at its limit, or at the player's new swing), before the swing path
+        // asks it. Both hands: the left one holds the hilt, and the player's real left hand is
+        // on it too, not only its grip held from further off (one hand would swing it then).
+        body.twoHands = (g_leftOnHilt.load(std::memory_order_relaxed) &&
                          g_leftToHilt.load(std::memory_order_relaxed) <= kBothHandsCm) ||
-                            g_twoHandShare[0].load(std::memory_order_relaxed) >= 1.0f ||
-                            g_twoHandShare[1].load(std::memory_order_relaxed) >= 1.0f);
+                        g_twoHandShare[0].load(std::memory_order_relaxed) >= 1.0f ||
+                        g_twoHandShare[1].load(std::memory_order_relaxed) >= 1.0f;
+        feature::Table().Body(body, feature::BodyPoint::AfterDash);
         // The torso gadgets let go since the last frame, made at the hand now.
         ThrowReleasedGadgets(jinKnown ? jin : 0);
-        // dismember.txt: a killing cut waits for his death, then the part comes off.
-        dismember::Step(GetTickCount64());
-        // blade_wipe.txt: the wipe's strips and its clean, on the katana's blood (GashGame.h).
-        gash::Step();
-        // death_probe.txt: enemies dying near Jin, traced (DeathProbeGame.h).
-        deathprobe::Step(jinKnown ? jin : 0);
-        // ragdoll.txt: deaths near Jin get the ragdoll (RagdollGame.h).
-        ragdoll::Step(jinKnown ? jin : 0, ignore);
-        // enemy_weapons.txt: dead enemies' weapons followed (EnemyWeaponProbeGame.h).
-        enemyweapons::Step(jinKnown ? jin : 0);
-        // enemy_weapons.txt `take`: a taken enemy weapon's game calls (ForeignWeaponGame.h).
-        foreignweapon::Step(jinKnown ? jin : 0);
-        blockhit::LogSparks();
+        // dismember.txt, blade_wipe.txt, death_probe.txt, ragdoll.txt, enemy_weapons.txt (and
+        // its `take`), and the sparks' log line.
+        body.tickMs = GetTickCount64();
+        feature::Table().Body(body, feature::BodyPoint::AfterGadgets);
         FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
         const float gaze = nativespine::GazeHeading(centre);
         // intro_horde.txt: more Mongols in the big story battles, where the head does not look
-        // (MoreEnemies.cpp).
-        enemies::HordeTick(centre + 12, gaze, bodyHero);
-        // legends_enemies.txt: the game's enemies swapped to their Oni archetypes, and back
-        // (LegendsEnemiesGame.h).
-        legends::Tick(jinKnown ? jin : 0, bodyHero);
+        // (MoreEnemies.cpp); legends_enemies.txt: the game's enemies swapped to their Oni
+        // archetypes, and back (LegendsEnemiesGame.h).
+        body.eye = centre + 12;
+        body.gaze = gaze;
+        feature::Table().Body(body, feature::BodyPoint::AfterGaze);
         {
             // The left stick steers the horse from its own heading, not from the view.
             const uint64_t horseTick = g_horseHeadingTick.load(std::memory_order_acquire);

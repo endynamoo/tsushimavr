@@ -550,6 +550,10 @@ public:
     void Remove() override {
         enemyweapons::Remove();
     }
+    // The image's body block (P5): dead enemies' weapons followed.
+    void OnBody(const feature::BodyCtx& c) override {
+        enemyweapons::Step(c.jin);
+    }
 };
 TableRowFeature g_tableRow;
 

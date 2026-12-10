@@ -42,5 +42,9 @@ void Sample(uintptr_t jin);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();
+// Its body row (P5): Sample, WatchTags and AimScan at the image's body point after the hub's
+// DashGround, before the arbiter's and realhit's rows (a row of its own: the install row comes
+// after fakeattack's).
+feature::Feature& SampleRow();
 
 }  // namespace tsv::hitlog

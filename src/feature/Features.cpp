@@ -6,6 +6,7 @@
 #include "game/BloodGame.h"
 #include "game/ChallengeGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/CombatArbiter.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DamagePowerGame.h"
@@ -70,13 +71,16 @@
 //
 // The order is the hub's old hand-written order, for every hook at once: the control thread's
 // switch reads and OnSetPose's per-image calls (P2), OnSteadyBlend's blend calls (P4), and
-// Start()'s installs (P3). A row with no hook of a kind does not change that kind's order.
+// Start()'s installs (P3), and OnSetPose's body steps (P5). A row with no hook of a kind does
+// not change that kind's order.
 //
 // Installs go by stage first (`.stage`, Feature.h InstallStage: the point in Start() among the
 // hub's own hooks where the feature's Install was called before), then table order; the
 // removal at Stop() is the reverse of the install order. A row names no stage when it installs
-// nothing of its own (BeforeHooks). tests/feature_order_selftest.cpp pins these rows and shows
-// the calls they make are the same calls in the same order.
+// nothing of its own (BeforeHooks). The body steps go by point (`.body`, Feature.h BodyPoint:
+// the place among the hub's own body code where the call was made before), then table order.
+// tests/feature_order_selftest.cpp pins these rows and shows the calls they make are the same
+// calls in the same order.
 
 namespace tsv::feature {
 
@@ -87,14 +91,19 @@ void Build(Registry& r) {
     constexpr InstallStage kGadgetCounts = InstallStage::AfterGadgetCounts;
     constexpr InstallStage kBlendHook = InstallStage::AfterBlendHook;
     constexpr InstallStage kSwordTimer = InstallStage::AfterSwordTimer;
+    constexpr BodyPoint kJin = BodyPoint::AfterJin;
+    constexpr BodyPoint kDash = BodyPoint::AfterDash;
+    constexpr BodyPoint kGadgets = BodyPoint::AfterGadgets;
+    constexpr BodyPoint kGaze = BodyPoint::AfterGaze;
     // The story task graph's gate (TaskGraphGateGame.h): its health only; the writers call it.
     r.Add(&taskgate::TableRow());
     // The held A that skips a cutscene: the first switch read and the first image call.
     r.Add(&cutsceneskip::TableRow());
     r.Add(&skipseek::TableRow());
     r.Add(&skipprobe::TableRow());  // its NoteImage runs inside cutsceneskip's
-    // The seamless boot and the title menu: one row (MainMenuGame.cpp says why).
-    r.Add(&mainmenu::TableRow());
+    // The seamless boot and the title menu: one row (MainMenuGame.cpp says why). The seamless
+    // boot's arrival is the body block's first step.
+    r.Add(&mainmenu::TableRow(), {.body = kJin});
     // The Big Crunch: occupation's funnel first, then the parts that use it.
     r.Add(&occupation::TableRow());
     r.Add(&fortress::TableRow(), {{"occupation"}});
@@ -115,11 +124,11 @@ void Build(Registry& r) {
     r.Add(&upscale::TableRow(), {.stage = kBlendHook});
     r.Add(&legendsworld::TableRow(), {{"worldlook", "mushin"}});
     // Chi-Homura's and grass touch's effects: the blend's last calls (P4); installed with the
-    // smoke bomb and the Legends enemies, before the blend's hook goes in.
+    // smoke bomb and the Legends enemies (whose row is after the horde's, below), before the
+    // blend's hook goes in.
     r.Add(&smokeatpoint::TableRow(), {.stage = kGadgetCounts});
     r.Add(&chihomura::TableRow(), {.stage = kGadgetCounts});
     r.Add(&grasstouch::TableRow(), {.stage = kGadgetCounts});
-    r.Add(&legends::TableRow(), {.stage = kGadgetCounts});
     // The fight-start blur: the blend's first call (OnBlendFirst), before the hub's own.
     r.Add(&fightblur::TableRow());
     r.Add(&challenge::TableRow());
@@ -131,18 +140,27 @@ void Build(Registry& r) {
     // here reads a switch).
     r.Add(&groundray::TableRow(), {.stage = kSwordTimer});
     r.Add(&roommove::TableRow(), {.stage = kSwordTimer});
-    r.Add(&realhit::TableRow(), {.stage = kSwordTimer});
+    // The body block after the hub's DashGround (P5): the hit log's samples, then the combat
+    // arbiter (who has Jin's body now) before the swing path asks it, then the swing path.
+    r.Add(&hitlog::SampleRow(), {.body = kDash});
+    r.Add(&arbiter::TableRow(), {.body = kDash});
+    r.Add(&realhit::TableRow(), {.after = {"arbiter"}, .stage = kSwordTimer, .body = kDash});
     r.Add(&damagepower::TableRow(), {.stage = kSwordTimer});
     r.Add(&hitskill::TableRow(), {.stage = kSwordTimer});
     r.Add(&gear::TableRow(), {.stage = kSwordTimer});
     r.Add(&equipment::TableRow(), {.stage = kSwordTimer});
-    r.Add(&dismember::TableRow(), {.stage = kSwordTimer});
-    r.Add(&deathprobe::TableRow(), {.stage = kSwordTimer});
+    // The body block after the hub's ThrowReleasedGadgets (P5): dismember, the blade wipe (a
+    // row of its own: gash's install comes after blood's), the death probe, the ragdoll, the
+    // enemies' weapons, a taken one, and the sparks' log (blockhit's row).
+    r.Add(&dismember::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
+    r.Add(&gash::WipeRow(), {.body = kGadgets});
+    r.Add(&deathprobe::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
     r.Add(&handinteract::TableRow(), {.stage = kSwordTimer});
-    r.Add(&ragdoll::TableRow(), {.stage = kSwordTimer});
-    r.Add(&enemyweapons::TableRow(), {.stage = kSwordTimer});
-    // foreignweapon's removal gives a taken weapon back through enemyweapons: so after it.
-    r.Add(&foreignweapon::TableRow(), {.after = {"enemyweapons"}, .stage = kSwordTimer});
+    r.Add(&ragdoll::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
+    r.Add(&enemyweapons::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
+    // foreignweapon's removal gives a taken weapon back through enemyweapons, and its step
+    // follows enemyweapons' (it reads its `take`): so after it.
+    r.Add(&foreignweapon::TableRow(), {.after = {"enemyweapons"}, .stage = kSwordTimer, .body = kGadgets});
     r.Add(&blood::TableRow(), {.stage = kSwordTimer});
     r.Add(&gash::TableRow(), {.stage = kSwordTimer});
     r.Add(&headwear::TableRow(), {.stage = kSwordTimer});
@@ -150,7 +168,7 @@ void Build(Registry& r) {
     // enemydefend watches enemydodge's nodes (and lets go of them in its removal).
     r.Add(&enemydefend::TableRow(), {.after = {"enemydodge"}, .stage = kSwordTimer});
     r.Add(&enemyreaction::TableRow(), {.stage = kSwordTimer});
-    r.Add(&blockhit::TableRow(), {.stage = kSwordTimer});
+    r.Add(&blockhit::TableRow(), {.stage = kSwordTimer, .body = kGadgets});
     r.Add(&arrows::TableRow(), {.stage = kSwordTimer});
     // enemydefend before fakeattack: plan_probe.txt's hook takes the start of the same
     // function; fakeattack before the hit log: its probes patch the start of +0xB164A0, which
@@ -159,7 +177,10 @@ void Build(Registry& r) {
     r.Add(&hitlog::TableRow(), {.after = {"fakeattack"}, .stage = kSwordTimer});
     r.Add(&standoff::TableRow(), {.stage = kSwordTimer});
     r.Add(&attackers::TableRow(), {.stage = kSwordTimer});
-    r.Add(&enemies::TableRow(), {.stage = kSwordTimer});
+    // The body block after the gaze (P5): the horde, then the Legends enemies (installed at
+    // the gadget counts, above; nothing else of theirs runs in table order).
+    r.Add(&enemies::TableRow(), {.stage = kSwordTimer, .body = kGaze});
+    r.Add(&legends::TableRow(), {.after = {"enemies"}, .stage = kGadgetCounts, .body = kGaze});
     r.Add(&ghostclones::TableRow(), {.stage = kSwordTimer});
     r.Add(&jutsu::TableRow(), {.stage = kSwordTimer});
     r.Add(&sneak::TableRow(), {.stage = kSwordTimer});

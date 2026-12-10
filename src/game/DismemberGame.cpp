@@ -1005,6 +1005,10 @@ public:
         dismember::Install(c.base);
         return true;
     }
+    // The image's body block (P5): a killing cut waits for his death, then the part comes off.
+    void OnBody(const feature::BodyCtx& c) override {
+        dismember::Step(c.tickMs);
+    }
 };
 TableRowFeature g_tableRow;
 

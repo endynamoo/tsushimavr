@@ -23,6 +23,9 @@ struct Order {
     // Which of the hub's Start() points installs the row (Feature.h InstallStage). Install order
     // is by stage, then table order; every other hook runs in table order.
     InstallStage stage = InstallStage::BeforeHooks;
+    // Which of OnSetPose's body points runs the row's OnBody (Feature.h BodyPoint); in table
+    // order within a point. Only rows with an OnBody name one.
+    BodyPoint body = BodyPoint::AfterJin;
 };
 
 class Registry {
@@ -45,6 +48,8 @@ public:
     void Image(const ImageCtx& ctx);
     void BlendFirst(const BlendCtx& ctx);
     void Blend(const BlendCtx& ctx);
+    // Game thread: OnBody of each installed row of `point`, in table order.
+    void Body(const BodyCtx& ctx, BodyPoint point);
     void Xr(const XrCtx& ctx);
 
     // The table's names in run order (the golden order test pins this).

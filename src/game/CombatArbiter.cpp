@@ -6,6 +6,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/FakeAttack.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
@@ -374,5 +375,23 @@ bool BodyTraceDue(Owner* owner) {
 }
 
 float HandSpeed() { return g_handSpeed.load(std::memory_order_relaxed); }
+
+// The feature table's row (docs/FEATURE-BASE.md P5): the hub's call, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "arbiter"; }
+    // Who has Jin's body now (it may end a pair of ours at its limit, or at the player's new
+    // swing), before the swing path (realhit's row) asks it.
+    void OnBody(const feature::BodyCtx&) override {
+        arbiter::Update();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::arbiter

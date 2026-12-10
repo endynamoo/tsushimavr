@@ -1191,6 +1191,11 @@ public:
     void Remove() override {
         legends::Remove();
     }
+    // The image's body block, after the horde (P5): legends_enemies.txt, the game's enemies
+    // swapped to their Oni archetypes, and back.
+    void OnBody(const feature::BodyCtx& c) override {
+        legends::Tick(c.jin, c.bodyHero);
+    }
 };
 TableRowFeature g_tableRow;
 

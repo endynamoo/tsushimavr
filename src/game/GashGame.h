@@ -36,5 +36,8 @@ void Step();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();
+// Its body row (P5): Step at the image's body point after the hub's ThrowReleasedGadgets, right
+// after dismember's (a row of its own: the install row comes after blood's).
+feature::Feature& WipeRow();
 
 }  // namespace tsv::gash

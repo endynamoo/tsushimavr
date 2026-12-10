@@ -1890,6 +1890,11 @@ public:
     void Remove() override {
         enemies::Remove();
     }
+    // The image's body block, after the gaze (P5): intro_horde.txt, more Mongols in the big
+    // story battles, where the head does not look.
+    void OnBody(const feature::BodyCtx& c) override {
+        enemies::HordeTick(c.eye, c.gaze, c.bodyHero);
+    }
 };
 TableRowFeature g_tableRow;
 

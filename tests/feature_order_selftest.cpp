@@ -31,6 +31,19 @@
 //     table (no row had a blend hook).
 //   after: feature::Table().BlendFirst(blend) (fightblur's OnBlendFirst), SteadyDiagnose,
 //     FoliageBlend, feature::Table().Blend(blend), whose rows make the rest in that order.
+//
+// P5 moved OnSetPose's combat and body steps into rows. Before (hub), with the hub's own body
+// code between, which stays:
+//     seamless::GameTick(jin, onFoot), DashGround, hitlog::Sample(jin), hitlog::WatchTags(),
+//     hitlog::AimScan(jin), arbiter::Update(), realhit::Update(jin, ignore, twoHands),
+//     ThrowReleasedGadgets, dismember::Step(GetTickCount64()), gash::Step(),
+//     deathprobe::Step(jin), ragdoll::Step(jin, ignore), enemyweapons::Step(jin),
+//     foreignweapon::Step(jin), blockhit::LogSparks(), FollowSteps, nativespine::GazeHeading,
+//     enemies::HordeTick(centre + 12, gaze, bodyHero), legends::Tick(jin, bodyHero)
+//     (`jin` is `jinKnown ? jin : 0` throughout).
+//   after: feature::Table().Body(body, point) at four points (AfterJin, AfterDash,
+//     AfterGadgets, AfterGaze) between the hub's own calls; each expands into the OnBody calls
+//     of that point's rows, in table order.
 //   build\bin\feature_order_selftest.exe [repo root]
 
 #include <algorithm>
@@ -109,6 +122,23 @@ std::string Normalise(std::string args) {
         {"c.xrActive", "xr::Active()"},
         {"v.Dir()", "dir"},
         {"g_dir", "dir"},
+        // The body block (P5): the hub's old arguments and the BodyCtx fields.
+        {"jinKnown ? jin : 0", "jin"},
+        {"HeroRiding() == 0 && !HeroAirborne()", "onFoot"},
+        {"(g_leftOnHilt.load(std::memory_order_relaxed) && g_leftToHilt.load(std::memory_order_relaxed) <= "
+         "kBothHandsCm) || g_twoHandShare[0].load(std::memory_order_relaxed) >= 1.0f || "
+         "g_twoHandShare[1].load(std::memory_order_relaxed) >= 1.0f",
+         "twoHands"},
+        {"GetTickCount64()", "tick"},
+        {"centre + 12", "eye"},
+        {"c.jin", "jin"},
+        {"c.ignore", "ignore"},
+        {"c.onFoot", "onFoot"},
+        {"c.twoHands", "twoHands"},
+        {"c.tickMs", "tick"},
+        {"c.bodyHero", "bodyHero"},
+        {"c.eye", "eye"},
+        {"c.gaze", "gaze"},
     };
     std::string flat;
     for (char ch : args) {
@@ -172,8 +202,13 @@ std::vector<std::string> Tokens(const std::string& text, const std::vector<std::
         if (name == "feature::Table") {
             std::smatch m;
             const std::string rest = code.substr(close, 64);
-            if (std::regex_search(rest, m, std::regex(R"(^\.([A-Za-z]+)\()"))) {
-                out.push_back("feature::Table()." + m[1].str());
+            if (std::regex_search(rest, m, std::regex(R"(^\.([A-Za-z]+)\(([^)]*)\))"))) {
+                std::string token = "feature::Table()." + m[1].str();
+                // The body's calls name their point (P5): "feature::Table().Body:AfterJin".
+                std::smatch p;
+                const std::string args = m[2].str();
+                if (std::regex_search(args, p, std::regex(R"(BodyPoint::(\w+))"))) token += ":" + p[1].str();
+                out.push_back(token);
                 continue;
             }
         }
@@ -199,6 +234,12 @@ const std::vector<std::string> kSkip = {"std", "safetyhook", "switches", "shippe
 // Start() keeps the hub's own hooks (safetyhook::create_mid) in its sequence: the table's
 // installs must stay at the same points among them.
 const std::vector<std::string> kStartSkip = {"std", "switches", "shipped", "runoverride"};
+
+// OnSetPose's body block (P5): from Jin's read to the horse's steer, the hub's own calls named
+// here kept in the sequence between the steps.
+const char* const kBodyFrom = "const bool jinKnown = ReadJin(";
+const char* const kBodyTo = "const uint64_t horseTick";
+const std::vector<std::string> kBodyBare = {"DashGround", "ThrowReleasedGadgets", "FollowSteps"};
 
 void TestHub(const std::string& root) {
     const std::string hub = ReadAll(root + "/src/game/CameraProbe.cpp");
@@ -268,6 +309,44 @@ void TestHub(const std::string& root) {
     Check("blend: set", blend.find("blend.set = set;") != std::string::npos);
     Check("blend: cutscene", blend.find("blend.cutscene = cutscene;") != std::string::npos);
     Check("blend: xr", blend.find("blend.xrActive = xr::Active();") != std::string::npos);
+
+    // OnSetPose's body block: since P5, four table calls among the hub's own body code
+    // (TestEffective expands them).
+    const std::string bodyText = Region(hub, kBodyFrom, kBodyTo);
+    Same("body: calls", Tokens(bodyText, kSkip, kBodyBare),
+         {"feature::Table().Body:AfterJin", "DashGround(jinKnown ? ignore : 0)", "feature::Table().Body:AfterDash",
+          "ThrowReleasedGadgets(jin)", "feature::Table().Body:AfterGadgets",
+          "FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen)",
+          "nativespine::GazeHeading(centre)", "feature::Table().Body:AfterGaze"});
+    // The body's snapshot gives the rows what the hub passed them, each value set before the
+    // point that first uses it, and read where the hub read it before: onFoot just before the
+    // first point, twoHands after DashGround, the tick after ThrowReleasedGadgets, the eye and
+    // gaze after the gaze heading.
+    const std::string flat = Normalise(std::regex_replace(bodyText, std::regex("//[^\n]*"), ""));
+    auto at = [&](const std::string& t) { return flat.find(t); };
+    const size_t jinRead = at("body.jin = jin;"), ignoreRead = at("body.ignore = ignore;"),
+                 heroRead = at("body.bodyHero = bodyHero;"), footRead = at("body.onFoot = onFoot;"),
+                 handsRead = at("body.twoHands = twoHands;"), tickRead = at("body.tickMs = tick;"),
+                 eyeRead = at("body.eye = eye;"), gazeRead = at("body.gaze = gaze;");
+    const size_t p1 = at("feature::Table().Body(body, feature::BodyPoint::AfterJin);"),
+                 dash = at("DashGround("),
+                 p2 = at("feature::Table().Body(body, feature::BodyPoint::AfterDash);"),
+                 gadgets = at("ThrowReleasedGadgets("),
+                 p3 = at("feature::Table().Body(body, feature::BodyPoint::AfterGadgets);"),
+                 gazeHeading = at("nativespine::GazeHeading(centre)"),
+                 p4 = at("feature::Table().Body(body, feature::BodyPoint::AfterGaze);");
+    const size_t npos = std::string::npos;
+    Check("body: four points found", p1 != npos && p2 != npos && p3 != npos && p4 != npos);
+    Check("body: jin, ignore, bodyHero before the first point",
+          jinRead < p1 && ignoreRead < p1 && heroRead < p1);
+    Check("body: onFoot just before the first point", footRead < p1 && footRead > heroRead);
+    Check("body: twoHands after DashGround, before its point", dash < handsRead && handsRead < p2);
+    Check("body: the tick after ThrowReleasedGadgets, before its point", gadgets < tickRead && tickRead < p3);
+    Check("body: eye and gaze after the gaze heading, before their point",
+          gazeHeading < eyeRead && gazeHeading < gazeRead && eyeRead < p4 && gazeRead < p4);
+    const std::regex write(R"(\bbody\.\w+ =)");
+    Check("body: the snapshot's eight fields, each written once",
+          std::distance(std::sregex_iterator(flat.begin(), flat.end(), write), std::sregex_iterator()) == 8);
 }
 
 // The table's rows, in order (src/feature/Features.cpp: its r.Add(&...) lines).
@@ -324,20 +403,49 @@ std::vector<std::string> InstallOrder(const std::string& root) {
     return out;
 }
 
+// OnSetPose's body points, in order (src/feature/Feature.h BodyPoint); a row's is in its r.Add
+// line (`.body = X`, X a BodyPoint or one of Build's `constexpr BodyPoint k... =` names for one),
+// AfterJin when it names none (only rows with an OnBody run there).
+const std::vector<std::string> kBodyPoints = {"AfterJin", "AfterDash", "AfterGadgets", "AfterGaze"};
+
+std::vector<std::pair<std::string, std::string>> RowBodies(const std::string& root) {
+    const std::string table = ReadAll(root + "/src/feature/Features.cpp");
+    std::vector<std::pair<std::string, std::string>> aliases;
+    const std::regex alias(R"(constexpr BodyPoint (\w+) = BodyPoint::(\w+);)");
+    for (auto it = std::sregex_iterator(table.begin(), table.end(), alias); it != std::sregex_iterator(); ++it) {
+        aliases.emplace_back((*it)[1].str(), (*it)[2].str());
+    }
+    std::vector<std::pair<std::string, std::string>> rows;
+    const std::regex add(R"(\br\.Add\(\s*&([A-Za-z0-9_:]+)\(\)([^;]*);)");
+    for (auto it = std::sregex_iterator(table.begin(), table.end(), add); it != std::sregex_iterator(); ++it) {
+        std::smatch m;
+        const std::string rest = (*it)[2].str();
+        std::string point = "AfterJin";
+        if (std::regex_search(rest, m, std::regex(R"(\.body = (?:BodyPoint::)?(\w+))"))) {
+            point = m[1].str();
+            for (const auto& [k, v] : aliases) {
+                if (point == k) point = v;
+            }
+        }
+        rows.emplace_back((*it)[1].str(), point);
+    }
+    return rows;
+}
+
 const std::vector<std::string> kRows = {
     "taskgate::TableRow", "cutsceneskip::TableRow", "skipseek::TableRow", "skipprobe::TableRow",
     "mainmenu::TableRow", "occupation::TableRow", "fortress::TableRow", "overrun::TableRow",
     "battlefield::TableRow", "worldlook::TableRow", "mushin::LayersRow", "movesolve::TableRow",
     "mushinloco::TableRow", "mushin::StormRow", "sunshine::TableRow", "mushin::TableRow",
     "syncstereo::TableRow", "upscale::TableRow", "legendsworld::TableRow", "smokeatpoint::TableRow",
-    "chihomura::TableRow", "grasstouch::TableRow", "legends::TableRow", "fightblur::TableRow",
+    "chihomura::TableRow", "grasstouch::TableRow", "fightblur::TableRow",
     "challenge::TableRow", "infiniteresolve::TableRow", "noglints::TableRow", "groundray::TableRow",
-    "roommove::TableRow", "realhit::TableRow", "damagepower::TableRow", "hitskill::TableRow", "gear::TableRow",
-    "equipment::TableRow", "dismember::TableRow", "deathprobe::TableRow", "handinteract::TableRow",
+    "roommove::TableRow", "hitlog::SampleRow", "arbiter::TableRow", "realhit::TableRow", "damagepower::TableRow", "hitskill::TableRow", "gear::TableRow",
+    "equipment::TableRow", "dismember::TableRow", "gash::WipeRow", "deathprobe::TableRow", "handinteract::TableRow",
     "ragdoll::TableRow", "enemyweapons::TableRow", "foreignweapon::TableRow", "blood::TableRow",
     "gash::TableRow", "headwear::TableRow", "enemydodge::TableRow", "enemydefend::TableRow",
     "enemyreaction::TableRow", "blockhit::TableRow", "arrows::TableRow", "fakeattack::TableRow",
-    "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow",
+    "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow", "legends::TableRow",
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
     "jinbuffs::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
     "placejin::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow"};
@@ -358,6 +466,18 @@ void TestTable(const std::string& root) {
         bool known = false;
         for (const std::string& k : kStages) known = known || s == k;
         Check(("stage of " + row).c_str(), known);
+    }
+    // Every body point a row names is one of Feature.h's, in Feature.h's order (P5).
+    at = feature.find("enum class BodyPoint");
+    for (const std::string& s : kBodyPoints) {
+        const size_t next = feature.find(" " + s + ",", at == std::string::npos ? 0 : at);
+        Check(("body point: " + s + " in Feature.h, in order").c_str(), at != std::string::npos && next != std::string::npos);
+        at = next;
+    }
+    for (const auto& [row, s] : RowBodies(root)) {
+        bool known = false;
+        for (const std::string& k : kBodyPoints) known = known || s == k;
+        Check(("body point of " + row).c_str(), known);
     }
 }
 
@@ -393,6 +513,8 @@ std::string RowFile(const std::string& row) {
         {"noglints::TableRow", "game/NoGlintsGame"},
         {"groundray::TableRow", "game/GroundRay"},
         {"roommove::TableRow", "game/RoomMove"},
+        {"hitlog::SampleRow", "game/HitLog#SampleRowFeature"},
+        {"arbiter::TableRow", "game/CombatArbiter"},
         {"realhit::TableRow", "game/RealHit"},
         {"damagepower::TableRow", "game/DamagePowerGame"},
         {"hitskill::TableRow", "game/HitsToKillGame"},
@@ -405,7 +527,8 @@ std::string RowFile(const std::string& row) {
         {"enemyweapons::TableRow", "game/EnemyWeaponProbeGame"},
         {"foreignweapon::TableRow", "game/ForeignWeaponGame"},
         {"blood::TableRow", "game/BloodGame"},
-        {"gash::TableRow", "game/GashGame"},
+        {"gash::TableRow", "game/GashGame#TableRowFeature"},
+        {"gash::WipeRow", "game/GashGame#WipeRowFeature"},
         {"headwear::TableRow", "game/HeadwearGame"},
         {"enemydodge::TableRow", "game/EnemyDodge"},
         {"enemydefend::TableRow", "game/EnemyDefend"},
@@ -413,7 +536,7 @@ std::string RowFile(const std::string& row) {
         {"blockhit::TableRow", "game/BlockHit"},
         {"arrows::TableRow", "game/ArrowDeflect"},
         {"fakeattack::TableRow", "game/FakeAttack"},
-        {"hitlog::TableRow", "game/HitLog"},
+        {"hitlog::TableRow", "game/HitLog#TableRowFeature"},
         {"standoff::TableRow", "game/StandoffProbe"},
         {"attackers::TableRow", "game/MoreAttackers"},
         {"enemies::TableRow", "game/MoreEnemies"},
@@ -430,20 +553,34 @@ std::string RowFile(const std::string& row) {
         {"combatfxprobe::TableRow", "game/CombatFxProbeGame"},
     };
     for (const auto& [n, f] : kFiles) {
-        if (row == n) return std::string("/src/") + f + ".cpp";
+        if (row != n) continue;
+        // "file#Class": a file with more than one row's class (P5), and the row's own.
+        const std::string entry = f;
+        const size_t hash = entry.find('#');
+        if (hash == std::string::npos) return "/src/" + entry + ".cpp";
+        return "/src/" + entry.substr(0, hash) + ".cpp#" + entry.substr(hash + 1);
     }
     return {};
 }
 
 // The calls one row's hook makes: the body of `hook` in the row's class (empty: no such hook).
 std::vector<std::string> RowCalls(const std::string& root, const std::string& row, const std::string& hook) {
-    const std::string file = RowFile(row);
-    Check(("row: file of " + row).c_str(), !file.empty());
+    const std::string entry = RowFile(row);
+    Check(("row: file of " + row).c_str(), !entry.empty());
+    const size_t hash = entry.find('#');
+    const std::string file = entry.substr(0, hash);
     const std::string text = ReadAll(root + file);
-    const size_t cls = text.find(": public feature::Feature {");
-    Check(("row: class in " + file).c_str(), cls != std::string::npos);
+    // The row's class: the file's only one, or the one named after '#'.
+    const std::string named = hash == std::string::npos
+                                  ? std::string()
+                                  : "class " + entry.substr(hash + 1) + " final : public feature::Feature {";
+    const size_t cls = named.empty() ? text.find(": public feature::Feature {") : text.find(named);
+    Check(("row: class in " + entry).c_str(), cls != std::string::npos);
     if (cls == std::string::npos) return {};
-    Check(("row: one class in " + file).c_str(), text.find(": public feature::Feature {", cls + 1) == std::string::npos);
+    if (named.empty()) {
+        Check(("row: one class in " + file).c_str(),
+              text.find(": public feature::Feature {", cls + 1) == std::string::npos);
+    }
     const size_t end = text.find("\n};", cls);
     const std::string body = text.substr(cls, end - cls);
     size_t at = body.find("void " + hook + "(");
@@ -477,6 +614,14 @@ std::vector<std::string> Effective(const std::string& root, const std::vector<st
             const std::vector<std::string> order = InstallOrder(root);
             for (auto it = order.rbegin(); it != order.rend(); ++it) {
                 for (const std::string& r : RowCalls(root, *it, "Remove")) out.push_back(r);
+            }
+            continue;
+        }
+        if (c.rfind("feature::Table().Body:", 0) == 0) {
+            const std::string point = c.substr(std::string("feature::Table().Body:").size());
+            for (const auto& [row, p] : RowBodies(root)) {
+                if (p != point) continue;
+                for (const std::string& r : RowCalls(root, row, "OnBody")) out.push_back(r);
             }
             continue;
         }
@@ -627,8 +772,39 @@ const std::vector<std::string> kStopAfter = {
     "systemicdump::Remove()",
 };
 
+// OnSetPose's body block before P5: the hub's sequence, from Jin's read to the horse's steer, the
+// hub's own body code (DashGround, ThrowReleasedGadgets, FollowSteps, the gaze heading) included.
+const std::vector<std::string> kBodyBefore = {
+    "seamless::GameTick(jin, onFoot)",
+    "DashGround(jinKnown ? ignore : 0)",
+    "hitlog::Sample(jin)",
+    "hitlog::WatchTags()",
+    "hitlog::AimScan(jin)",
+    "arbiter::Update()",
+    "realhit::Update(jin, ignore, twoHands)",
+    "ThrowReleasedGadgets(jin)",
+    "dismember::Step(tick)",
+    "gash::Step()",
+    "deathprobe::Step(jin)",
+    "ragdoll::Step(jin, ignore)",
+    "enemyweapons::Step(jin)",
+    "foreignweapon::Step(jin)",
+    "blockhit::LogSparks()",
+    "FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen)",
+    "nativespine::GazeHeading(centre)",
+    "enemies::HordeTick(eye, gaze, bodyHero)",
+    "legends::Tick(jin, bodyHero)",
+};
+
 void TestEffective(const std::string& root) {
     const std::string hub = ReadAll(root + "/src/game/CameraProbe.cpp");
+
+    // The body block: before P5, the hub's own lines (arguments as the hub wrote them,
+    // normalised: `jinKnown ? jin : 0` as jin, the riding test as onFoot, the hands' test as
+    // twoHands, GetTickCount64() as tick, `centre + 12` as eye); after, the four points expanded
+    // into their rows' OnBody calls with the BodyCtx fields under the same words.
+    Same("effective: body calls",
+         Effective(root, Tokens(Region(hub, kBodyFrom, kBodyTo), kSkip, kBodyBare), "OnBody"), kBodyBefore);
 
     // The control thread: before P2, the hub's own lines (arguments as the hub wrote them,
     // normalised); the table's one row then (taskgraphgate) had no switch.

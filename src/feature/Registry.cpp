@@ -85,6 +85,12 @@ void Registry::Blend(const BlendCtx& ctx) {
     }
 }
 
+void Registry::Body(const BodyCtx& ctx, BodyPoint point) {
+    for (Entry& e : entries_) {
+        if (e.order.body == point && e.installed.load(std::memory_order_acquire)) e.feature->OnBody(ctx);
+    }
+}
+
 void Registry::Xr(const XrCtx& ctx) {
     for (Entry& e : entries_) {
         if (e.installed.load(std::memory_order_acquire)) e.feature->OnXr(ctx);

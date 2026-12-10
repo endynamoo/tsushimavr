@@ -2425,6 +2425,11 @@ public:
         mainmenu::NoteImage(c.gameplay, c.menu);  // first: it takes the seamless boot's load
         seamless::NoteImage(c.gameplay, c.cutscene, c.menu);
     }
+    // The image's body block, after Jin is read (P5): seamless_boot.txt "arrival" (S2), the
+    // game's get-up started on Jin in the black, and followed while it plays.
+    void OnBody(const feature::BodyCtx& c) override {
+        seamless::GameTick(c.jin, c.onFoot);
+    }
 };
 TableRowFeature g_tableRow;
 

@@ -1999,6 +1999,10 @@ public:
     void Remove() override {
         blockhit::Remove();
     }
+    // The image's body block (P5): the sparks' log line.
+    void OnBody(const feature::BodyCtx&) override {
+        blockhit::LogSparks();
+    }
 };
 TableRowFeature g_tableRow;
 

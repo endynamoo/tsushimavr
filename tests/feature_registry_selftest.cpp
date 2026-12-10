@@ -51,6 +51,10 @@ public:
     }
     void OnBlendFirst(const BlendCtx&) override { g_calls.push_back("blendfirst " + name_); }
     void OnBlend(const BlendCtx&) override { g_calls.push_back("blend " + name_); }
+    void OnBody(const BodyCtx& ctx) override {
+        g_calls.push_back("body " + name_);
+        lastJin = ctx.jin;
+    }
     void OnXr(const XrCtx&) override { g_calls.push_back("xr " + name_); }
     FeatureHealth Health() const override {
         FeatureHealth h;
@@ -59,7 +63,7 @@ public:
         return h;
     }
 
-    uintptr_t base = 0;
+    uintptr_t base = 0, lastJin = 0;
     bool on = false, loud = false, lastGameplay = false;
 
 private:
@@ -168,6 +172,36 @@ void TestHooks() {
     Check("hooks: the snapshot reaches the feature", a.lastGameplay && c.lastGameplay);
 }
 
+// Body points (P5): each Body call runs only its point's installed rows, in table order; a row
+// with an install stage of its own runs at its point only once installed.
+void TestBody() {
+    g_calls.clear();
+    Probe a("a"), b("b"), c("c", false), d("d");
+    Registry r;
+    r.Add(&a, {.body = BodyPoint::AfterDash});
+    r.Add(&b, {.stage = InstallStage::AfterSwordTimer, .body = BodyPoint::AfterDash});
+    r.Add(&c, {.body = BodyPoint::AfterGaze});
+    r.Add(&d, {.body = BodyPoint::AfterGaze});
+    Check("body: valid", r.Validate().empty());
+    r.InstallAll({});
+    BodyCtx ctx;
+    ctx.jin = 0x5000;
+    g_calls.clear();
+    r.Body(ctx, BodyPoint::AfterJin);
+    Check("body: a point with no rows runs none", g_calls.empty());
+    r.Body(ctx, BodyPoint::AfterDash);
+    Check("body: a later stage's row waits for its install", g_calls == std::vector<std::string>{"body a"});
+    InstallCtx late;
+    late.stage = InstallStage::AfterSwordTimer;
+    r.InstallAll(late);
+    g_calls.clear();
+    r.Body(ctx, BodyPoint::AfterDash);
+    r.Body(ctx, BodyPoint::AfterGaze);
+    Check("body: each point's installed rows, in table order",
+          g_calls == std::vector<std::string>{"body a", "body b", "body d"});
+    Check("body: the snapshot reaches the feature", a.lastJin == 0x5000 && d.lastJin == 0x5000 && c.lastJin == 0);
+}
+
 void TestSwitches() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / "tsv_feature_registry_selftest";
@@ -211,6 +245,7 @@ int main() {
     TestInstallRemove();
     TestStages();
     TestHooks();
+    TestBody();
     TestSwitches();
     std::printf("feature_registry_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
