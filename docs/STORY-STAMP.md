@@ -716,11 +716,18 @@ boot's black quad, held while a reason is (let go after 120 s whatever holds it)
    (`guptask_traveler_upgrade_00`, the bonus set) complete; or m_gp_invasion no longer Active
    (stamp now, said loudly). The prompt-stop fallback is gone (a tutorial card could fire it).
    **A held-A cutscene skip that ends at the ride** is a trigger too (`Trigger::Skip`, bouts 260
-   and 261): within **10 s** of the skip (`kSkipLatchMs`), with **25 or more** of m_gp_invasion's
-   rows complete (`kRideRows`; the skips before the ride end at 13 to 16 rows). The skipped ride
-   can fail with the game's MissionFail before any dismount, so without it no spirit start came.
-   (The skip itself ships off in 0.2: `cutscene_skip.txt` `off`, [CUTSCENE-SKIP.md](CUTSCENE-SKIP.md).
-   TODO after 0.2: read the ride's own row instead of a count.)
+   and 261): within **10 s** of the skip (`kSkipLatchMs`), with **the ride begun**: one of
+   m_gp_invasion's ride rows active or complete (`kRideMarkers`: word 2545
+   `t_ride_through_cavalry_first_beachhead` `0xB0C0BF04FDD3D607`, then the beach charge's
+   `t_REFORM_cavalry_on_beach`, `t_beach_charge_sequence`, `t_beachcharge_one_third_trigger`,
+   `t_beachcharge_two_thirds_trigger`, `t_beachcharge_final_events`). In the four probe runs of
+   2026-12-09 (story_probe_7, _12, _14, _16) word 2545 went active the moment the ride began, skipped
+   or played; MissionFail's checkpoint put it back to none and the replayed ride set it again. The
+   skips before the ride leave it none. (It replaced a row count, 29 then 25 complete, which
+   varied per run: 28 in bout 261.) The skipped ride can fail with the game's MissionFail before
+   any dismount, so without it no spirit start came; Jin, still riding, is taken off by step 4.
+   (The skip itself ships off in 0.2 until the owner has tested this: `cutscene_skip.txt` `off`,
+   [CUTSCENE-SKIP.md](CUTSCENE-SKIP.md).)
    With `dry`: the plan is logged, nothing fades or moves.
 3. **Fade to black** (1 s); the save folder's backup starts with the fade (files only); once
    black + 0.3 s the cutscenes are fast-forwarded and the requests start: one queue run every

@@ -61,7 +61,7 @@ std::atomic<bool> g_hold{false};
 // The spirit start's summary logged in this world (SpiritStartDone); cleared at the title.
 std::atomic<bool> g_spiritDone{false};
 // The last image a held-A skip ran on (NoteImage; 0: none since the title): the spirit start's
-// skip trigger (SpiritStart.h kRideRows). The stamp's own fast-forward is not counted.
+// skip trigger (SpiritStart.h kRideMarkers). The stamp's own fast-forward is not counted.
 std::atomic<uint64_t> g_lastSkipAt{0};
 
 std::mutex g_mutex;
