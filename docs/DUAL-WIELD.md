@@ -238,3 +238,18 @@ Record it (`record-every-test`). Start on foot, katana sheathed, tanto on the be
   tanto.
 - The game's own finishers with the left hand's blade (it cuts only).
 - The left hand picking the katana up from the ground (it catches it in the air only).
+
+### The pinch's fingers (2026-12-10, UNTESTED IN GAME)
+
+The owner: "pinch the tanto with the trigger needs help with the hand pose when the blade floats
+in. The blade should be held by the index and second finger, or the ring and pinky finger,
+depending on which way it's grabbed."
+
+By the tanto's grip (the pinch takes the other grip from the katana's, Weapon.h DecideGrip):
+forward, its blade up out of the top of the fist, between the index and middle fingers (the index
+lifts over it, 22 degrees less bent at its first joint, the middle tucks under it, 10 more);
+reverse, its blade down out of the bottom, between the ring and little fingers (the little finger
+lifts, the ring tucks). It eases in with the blade's turn into the fist (FingerPose.h
+`PinchBend`, on top of the hilt's grip, where the two-hand interlock goes). Log:
+`fingers: the right hand PINCHES the tanto between the index and middle fingers (its forward
+grip), the katana in the same fist`.

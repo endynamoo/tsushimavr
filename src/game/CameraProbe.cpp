@@ -13007,9 +13007,39 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         const float lock = g_interlock.load(std::memory_order_relaxed);
         const int lockReal = g_interlockReal.load(std::memory_order_relaxed);
         float interlock[fingers::kFingers] = {};
-        const bool locks = holds[side] && lock > 0.0f && lockReal >= 0;
+        bool locks = holds[side] && lock > 0.0f && lockReal >= 0;
         for (int f = 0; f < fingers::kFingers; ++f) {
             interlock[f] = locks ? fingers::InterlockBend(side != lockReal, f) * std::fmin(1.0f, lock) : 0.0f;
+        }
+        // The pinch (FingerPose.h PinchBend, 2026-12-10): the tanto beside the katana in this
+        // fist sits between the index and middle fingers (its forward grip) or the ring and
+        // little ones (reverse), eased in as it turns into the hand.
+        {
+            static int pinchSaid[2] = {-1, -1};
+            TantoPose p;
+            {
+                std::lock_guard pose(g_tantoPoseMutex);
+                p = g_tantoPose;
+            }
+            const bool pinched = holds[side] && p.pinch && p.side == side && p.tick != 0 &&
+                                 GetTickCount64() - p.tick <= 100;
+            const bool reverse = static_cast<dualwield::Grip>(g_weapons[kTantoSlot].grip.load(
+                                     std::memory_order_relaxed)) == dualwield::Grip::Reverse;
+            const fingers::PinchPair pair = fingers::PinchPairFor(reverse);
+            const float in = pinched ? std::fmax(0.0f, std::fmin(1.0f, p.turn)) : 0.0f;
+            for (int f = 0; pinched && f < fingers::kThumb; ++f) {
+                interlock[f] += fingers::PinchBend(pair, f, in);
+            }
+            locks = locks || pinched;
+            const int now = pinched ? static_cast<int>(pair) : -1;
+            if (now != pinchSaid[side]) {
+                pinchSaid[side] = now;
+                if (pinched) {
+                    Log("fingers: the %s hand PINCHES the tanto between %s (its %s grip), the katana in the "
+                        "same fist", side == 0 ? "left" : "right", fingers::PinchPairName(pair),
+                        reverse ? "reverse" : "forward");
+                }
+            }
         }
         if (!wanted ||
             !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16) ||
