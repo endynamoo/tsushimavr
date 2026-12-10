@@ -206,6 +206,7 @@ removes all of these files.
 | `input_probe.txt` | on | The game's pad object: its bits per frame, the moves' presses, the sticks, the devices and main pad, the virtual pad's lag in frames, and who reads input directly (read at start) | - |
 | `draw_trace.txt` | on | The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start) | - |
 | `hud_trace.txt` | on | L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start) | - |
+| `crash_dump.txt` | on | How much the crash handler's minidump holds: small, indirect (no file: the memory near every stack and register pointer) or full; to D:\TsushimaVR-recordings\crash_dumps when that folder is there (the last 10) | - |
 | `dred.txt` | on | D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash | - |
 | `debug_overlay.txt` | on | The body's debug lines over the view in the headset | - |
 | `debug_panel.txt` | on | A see-through panel lower left in the headset: the stereo (native pairs, alternating eyes, mono), frame generation, upscaling, the frame rates and a graph of frame times; words: on, off, hidden, left, right, low, high, alpha <0..1>, scale <x>, distance <m>; both stick clicks together (within 50 ms) show or hide it (xr/DebugPanelLayer.h) | `on` |
