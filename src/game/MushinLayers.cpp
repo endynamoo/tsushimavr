@@ -14,6 +14,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/MushinLayers.h"
@@ -359,5 +360,24 @@ void LayersTime(float focusScale) {
     }
     was = focus;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class LayersRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "mushinlayers"; }
+    // Optional (MushinLayers.h): the systems' time steps that keep real time in Mushin's focus.
+    // Each site's bytes are checked; they do nothing outside the focus.
+    bool Install(const feature::InstallCtx& c) override {
+        mushin::InstallLayers(c.base);
+        return true;
+    }
+};
+LayersRowFeature g_layersRow;
+
+}  // namespace
+
+feature::Feature& LayersRow() { return g_layersRow; }
 
 }  // namespace tsv::mushin

@@ -1,7 +1,8 @@
 # The feature base: one shape for every feature
 
 **Status:** P0 and P1 built, 2026-12-10, branch `feat/feature-base`; P2 built the same day on
-`feat/feature-base-p2`. All selftested, not yet tested in the headset. P3 to P8 are not started.
+`feat/feature-base-p2`; P4 and then P3 the same day on `feat/feature-base-p34`. All selftested, not
+yet tested in the headset. P5 to P8 are not started.
 What changed from the design while building is under "As built" below.
 
 **Goal:** new code inherits a base, or is registered into it. It is never wired into the hub by hand.
@@ -226,8 +227,8 @@ classDiagram
   The snapshot is now built before the first row instead of after the last call.
 - **The table is installed before the SetPose hook goes in, no longer after the hand installs.** A
   row runs only once it is installed. The calls it carries ran from the first image the hook saw,
-  so they must not skip the images in between. The installs P3 moves in will need their own place
-  in this order.
+  so they must not skip the images in between. P3 gives the installs it moved in their own places
+  (install stages, below).
 - **`after` fields:** fortress and overrun come after occupation (its funnel), legendsworld after
   worldlook (its gate), storystamp after storyprobe, and tutorials and placejin after storystamp
   (the stamp drives them).
@@ -239,6 +240,92 @@ classDiagram
     words.
   - It checks the result against the pre-P2 sequence, call for call. The same binary, run on the
     pre-P2 tree, passes the same `effective:` checks.
+
+## As built (P4)
+
+- **OnSteadyBlend's seven feature calls moved into rows.** fightblur, worldlook and legendsworld
+  reuse their P2 rows; sunshine, mushin (wind, then storm), chihomura and grasstouch are new rows
+  with only `OnBlend`.
+- **The blend has two table calls, `BlendFirst` and `Blend`.** fightblur's watch ran first, while
+  the set was still the game's own, before the hub's `SteadyDiagnose` and `FoliageBlend`. Those two
+  stay in the hub (they are the hub's, not features). A new hook, `Feature::OnBlendFirst`, runs in
+  the first call; fightblur is its only row. Everything else runs in `Blend`, after the foliage.
+- **The `BlendCtx` carries exactly what the hub passed:** `owner`, `set`, `cutscene`, and
+  `xrActive` (fightblur's `xr::Active()`). It is built once, before the first call. `xr::Active()`
+  is now read once per blend, not twice; it is an atomic load.
+- **Table order.** sunshine and mushin sit between worldlook and legendsworld; chihomura and
+  grasstouch after legendsworld. `after`: sunshine after worldlook, mushin after sunshine,
+  legendsworld after mushin. No new row has a switch or image hook, so those orders are unchanged.
+- **Proof.** The golden test pins the hub's blend region (`LooksLikeSet`, `xr::Active`,
+  `BlendFirst`, `SteadyDiagnose`, `FoliageBlend`, `Blend`). `TestEffective` expands each table
+  call into the rows' calls for its hook and checks the pre-P4 sequence, with the hub's own two
+  calls in their place and every argument. The same test binary passes that check on the pre-P4
+  tree.
+
+## As built (P3)
+
+- **All 42 installs in `Start()` and all 26 removals in `Stop()` moved into rows.** 38 new rows;
+  gear, sunshine, chihomura and grasstouch gained `Install`; chihomura, grasstouch, jinbuffs,
+  systemicdump and combatfxprobe gained `Remove` (the last three never had an install in `Start()`).
+  `Stop()` is now one `feature::Table().RemoveAll()`. Every `Install` today returns void, so
+  every row's `Install` returns true. A row that says no is logged by name
+  (`features: X: NOT installed`) and its other hooks do not run.
+- **Features with no `Remove` before have none now.** No removal was added: smokeatpoint, movesolve,
+  mushinloco, Mushin's layers and storm, sunshine, syncstereo, upscale, damagepower, hitskill, gear,
+  equipment, dismember, blood, gash, headwear, arrows, ghostclones, jutsu.
+- **Install stages.** The hub's own hooks sit between the installs, so one table call could not
+  keep every install at its place. `Order::stage` (`Feature.h InstallStage`) names the point, and
+  the hub calls `InstallTable(base, stage)` at each one:
+
+  | Stage | Where in `Start()` | Rows |
+  |---|---|---|
+  | `BeforeHooks` | before the SetPose hook (P2's place) | every row with no install of its own |
+  | `AfterArrowCounts` | after the bow's arrow-count hooks | infiniteresolve, noglints |
+  | `AfterGadgetCounts` | after `CountPath()`, before the grass and blend hooks | smokeatpoint, chihomura, grasstouch, legends |
+  | `AfterBlendHook` | after the grass and volume-blend hooks | mushinlayers, movesolve, mushinloco, mushinstorm, sunshine, syncstereo, upscale |
+  | `AfterSwordTimer` | after the near-plane and sword-timer hooks | groundray … sneaknotice (29 rows) |
+
+  Install order is by stage, then table order. Every other hook still runs in table order.
+- **Mushin has three rows.** The hub installed Mushin's layers, then movesolve and mushinloco,
+  then Mushin's storm, then sunshine. The blend runs sunshine before Mushin's wind and storm. One
+  row per feature cannot keep both orders, as with P2's seamless+mainmenu. So `mushinlayers`
+  (`MushinLayers.cpp`) and `mushinstorm` (`MushinStormGame.cpp`) are install-only rows before
+  sunshine, and `mushin` (`Mushin.cpp`) is the blend row after it.
+- **Rows that gained a later stage keep their timing.**
+  - gear's switch read runs on the control thread, which starts after the last stage.
+  - chihomura and grasstouch are installed before the blend hook goes in.
+  - sunshine is installed after the blend hook, so the table skips its `Tick` until then. Its
+    `Tick` returned at once with no base before its `Install`, so nothing is lost.
+  - gear moved down the table to the combat block. No row between overrun and it reads a switch,
+    so the switch order is unchanged (the golden test checks this).
+- **`after` fields** from the hub's comments: enemydefend before fakeattack, and fakeattack before
+  hitlog. Two more record dependencies the removals rely on: foreignweapon after enemyweapons, and
+  enemydefend after enemydodge.
+- **The removal order changed, on purpose.** The old hand list ran roughly in install order. The
+  table removes in the reverse of the install order, as `Feature.h` promised. The set is the same
+  26, none added and none lost. Why the new order is safe:
+  - **Shared hook sites.** Among these features only one site is hooked by two: +0xA7B0D0,
+    realhit's solo fire and fakeattack's react-ability probe. fakeattack checks the bytes first, so
+    the two are never installed together. enemydefend and fakeattack's response hook share a
+    function, at different addresses (+0xA7DD5B, +0xA7DD30). Unhooking order cannot matter for any
+    of them, and last-in-first-out is the safe order for stacked hooks anyway.
+  - **Removals that call each other.** foreignweapon's removal gives a taken weapon back through
+    `enemyweapons::SetTaken`: it still runs before enemyweapons' removal, as before. enemydefend's
+    removal clears its watcher in enemydodge: it now runs before enemydodge's removal, so the
+    watcher goes before the hook that calls it (before, it went after).
+  - **Threads.** standoff and combatfxprobe join their own threads, and nothing else waits on them.
+  - **Everything else** only drops its own hooks and flags. `Stop()` runs only at shutdown, after
+    the control and rig threads have stopped, as before.
+- **Proof.** The golden test pins the five `InstallTable` calls in order, and pins that the hub has
+  no install of its own left.
+  - `TestEffective` expands each call into its stage's rows' `Install` calls. It checks the result
+    against the pre-P3 sequence of `Start()`: all 62 calls, including every `safetyhook::create_mid`
+    with its site, `CountPath()`, and every install with its arguments (fakeattack's and standoff's
+    switch reads included).
+  - `RemoveAll` expands into the rows' `Remove` calls in reverse install order, pinned. A second
+    check shows the set equals the old hand list.
+  - The same binary, run on the pre-P3 tree, passes the start check and the same-set check. It
+    fails only the pinned new removal order.
 
 ## Migration phases
 
@@ -254,8 +341,8 @@ classDiagram
 | P0 | `Feature`, `Registry`, `Arbiter`, the contexts, the golden order test, a `tsv_selftest()` CMake helper | The base, with nothing migrated yet |
 | P1 | **TaskGraphGate**, and the 5 task-graph writers ask through it | Yesterday's bug class, and the highest value |
 | P2 | The ~15 `ReadSwitch` + `NoteImage` features (story, menus, world look, battlefield…) become `Feature`s | They already have the right shape, so the risk is lowest |
-| P3 | `Install`/`Remove` (about 45) moves into the Registry, and `Stop()`'s hand list goes away | Nothing can be left un-removed |
-| P4 | The `OnSteadyBlend` features (fightblur, worldlook, sunshine, mushin, legendsworld, chihomura, grasstouch) | A small, self-contained block |
+| P3 | `Install`/`Remove` (about 45) moves into the Registry, and `Stop()`'s hand list goes away (built, after P4) | Nothing can be left un-removed |
+| P4 | The `OnSteadyBlend` features (fightblur, worldlook, sunshine, mushin, legendsworld, chihomura, grasstouch) (built, before P3) | A small, self-contained block |
 | P5 | The combat steps in `OnSetPose` (realhit, dismember, gash, ragdoll, weapons, horde…) | Ordering matters, so the `after` fields go in here |
 | P6 | The XR-thread hub in HeadTracking (seamless, menus, fade, debug panel), plus `FadeArbiter` and `PadPressArbiter` | A second thread and a second hub |
 | P7 | Switches the hub parses for features (tanto, dualwield, sneak, finder, eyeanchor…) move into each feature's `ReadSwitch` | The control thread shrinks by its largest share |

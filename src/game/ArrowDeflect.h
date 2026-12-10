@@ -11,6 +11,10 @@
 
 #include "game/ArrowPath.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::arrows {
 
 // base: the game's image. If the game's code is not as expected, nothing is followed.
@@ -21,5 +25,8 @@ bool On();
 // The camera update only (the thread of the game's hits), after blockhit::Update. `hilt`
 // and `tip` are the drawn blade's ends in the world (cm), or null.
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::arrows

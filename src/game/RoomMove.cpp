@@ -11,6 +11,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/ArmSprint.h"
 #include "game/CombatPace.h"
 #include "game/GhostHost.h"
@@ -1129,5 +1130,26 @@ void Unlead(uintptr_t person) {
     }
     g_leading.store(CountLed(), std::memory_order_relaxed);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "roommove"; }
+    // Optional: without it, Jin does not follow the player's steps.
+    bool Install(const feature::InstallCtx& c) override {
+        roommove::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        roommove::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::roommove

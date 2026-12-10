@@ -8,6 +8,10 @@
 
 #include "game/SyncStereo.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::syncstereo {
 
 // From the camera's start (CameraProbe.cpp), on the thread that installs the camera hooks.
@@ -69,5 +73,8 @@ struct UpscaleMarks {
     bool ownPrev[2] = {false, false};
 };
 UpscaleMarks Marks();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::syncstereo

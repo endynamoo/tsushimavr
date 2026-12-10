@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "core/Signatures.h"
+#include "feature/Feature.h"
 
 // Jin's hair, mask and helmet in the view only (Headwear.h has the rules and the static notes).
 namespace tsv::headwear {
@@ -646,5 +647,23 @@ void NoteFirstPerson() {
     const uint64_t last = g_firstPersonTick.exchange(now, std::memory_order_relaxed);
     if (now - last > kFirstPersonMs) g_firstPersonSince.store(now, std::memory_order_relaxed);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "headwear"; }
+    // Jin's hair, mask and helmet in the view only: the empty-mesh skips.
+    bool Install(const feature::InstallCtx& c) override {
+        headwear::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::headwear

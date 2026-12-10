@@ -34,8 +34,8 @@ void Remove();
 bool FindPieces();
 uintptr_t ManagerNow();
 
-// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
-// systemic_dump.txt's read, and every image.
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
+// P3): systemic_dump.txt's read, every image, and its removal.
 feature::Feature& TableRow();
 
 }  // namespace tsv::systemicdump

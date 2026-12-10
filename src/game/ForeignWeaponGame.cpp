@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "feature/Feature.h"
 #include "game/Dismember.h"  // Matches, PatternSize
 
 namespace tsv::foreignweapon {
@@ -492,5 +493,26 @@ void Step(uintptr_t jin) {
         g_followWindow.Clear();
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "foreignweapon"; }
+    // Its `take` (E3).
+    bool Install(const feature::InstallCtx& c) override {
+        foreignweapon::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        foreignweapon::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::foreignweapon

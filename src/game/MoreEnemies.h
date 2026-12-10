@@ -274,6 +274,10 @@ bool DeadCapHookReady();
 #include "game/IntroHorde.h"
 #include "game/SpawnSystem.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::enemies {
 
 // More enemies in the big story battles (intro_horde.txt, IntroHorde.h). Install() also
@@ -469,4 +473,7 @@ inline bool WildFighter(int32_t archetype) {
 }
 
 }  // namespace groups
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
+
 }  // namespace tsv::enemies

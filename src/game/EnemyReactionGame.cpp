@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 
 namespace tsv::enemyreaction {
 namespace {
@@ -478,5 +479,26 @@ bool OnKicked(uintptr_t person, uintptr_t jin, int code) {
     }
     return Play(person, jin, code, "the parry kick");
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemyreaction"; }
+    // Optional: without it, a guarded swing shows only the sparks.
+    bool Install(const feature::InstallCtx& c) override {
+        enemyreaction::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemyreaction::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemyreaction

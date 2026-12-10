@@ -6,6 +6,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::movesolve {
 
 // Once at start (CameraProbe, beside mushin::InstallLayers): every site's bytes and the callers'
@@ -44,5 +48,8 @@ bool Ready();
 // and as mushin.txt's "grip" made it (cm/s^2, the last seen), how many of his walk/run solves
 // were given the grip, and how many turns `turn` (both counts since the start).
 void GripSeen(float* accelGame, float* accelMade, uint32_t* gripped, uint32_t* turned);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::movesolve

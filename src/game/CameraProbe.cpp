@@ -20809,43 +20809,24 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
         return;
     }
     const bool cutscene = g_povRunActive.load(std::memory_order_relaxed);
-    // The game's fight-start blur (FightBlur.h): first, while the set is the game's own; the watch
-    // reads it, then RADIAL_BLUR_STRENGTH and _MAX are held at 0 in VR play.
-    fightblur::OnBlend(owner, set, cutscene, xr::Active());
+    // The feature table's blend hooks (src/feature/Features.cpp, docs/FEATURE-BASE.md P4), in
+    // two calls around the hub's own: first the fight-start blur (FightBlur.h), while the set is
+    // the game's own; then, after the foliage writes, the world look's gate, sunshine, Mushin's
+    // wind and storm, legends_world's red, Chi-Homura's and grass touch's effects.
+    feature::BlendCtx blend;
+    blend.owner = owner;
+    blend.set = set;
+    blend.cutscene = cutscene;
+    blend.xrActive = xr::Active();
+    blend.nowMs = GetTickCount64();
+    feature::Table().BlendFirst(blend);
     SteadyDiagnose(owner, set, cutscene);
     // Foliage (FoliageLayers.h): the bushes layer multiplies LOD_ADJUST (every mesh's LOD; the
     // grass hooks take it back out), and the far layer moves the terrain's grass sheen fade with
     // the grass's far end ("scaled by LODAdjust so that it can match the distance at which
     // grass is drawn"). The blend writes the set afresh each time, so once per blend.
     FoliageBlend(set);
-    // The world look's gate (WorldLook.h): closed in the prologue (until the spirit start is
-    // done), the title, any cutscene and a load; sunshine and legends_world act only while open.
-    worldlook::Update(cutscene);
-    // sunshine.txt (Sunshine.h): the world's clock held in daytime and the weather asked Clear,
-    // before Mushin's storm and night (they still win while the focus lasts).
-    sunshine::Tick();
-    // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs.
-    mushin::ApplyWind(set);
-    // Mushin's storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
-    mushin::ApplyStorm(set);
-    // legends_world.txt (LegendsWorldGame.h): the probe logs the look's parameters, then the
-    // Legends red is written near Oni-held camps (none in a cutscene, a menu, or while the storm
-    // writes); after the storm's writes, before steady render's pins.
-    legendsworld::OnBlend(set, cutscene);
-    // Chi-Homura's effects (ChiHomuraGame.h): spawned, kept and stopped on the game's thread.
-    chihomura::GameTick();
-    // Grass touch (GrassTouchGame.h): the displacement effects on Jin's body, forearms and hands.
-    grasstouch::GameTick();
-    // The feature table's blend hooks (src/feature/Features.cpp), after the hub's own.
-    {
-        feature::BlendCtx blend;
-        blend.owner = owner;
-        blend.set = set;
-        blend.cutscene = cutscene;
-        blend.xrActive = xr::Active();
-        blend.nowMs = GetTickCount64();
-        feature::Table().Blend(blend);
-    }
+    feature::Table().Blend(blend);
     const bool inEyes = cutscene && CutscenePovActive();
     if (steady::ForceEye(g_cutsceneDof.load(std::memory_order_relaxed), cutscene, inEyes)) {
         const steady::Applied eye = steady::ApplyPins(set, steady::kEyePins, steady::kEyePinCount);
@@ -25171,6 +25152,35 @@ bool CalibrationJin(autocal::JinBody* jin, autocal::Chase* chase) {
     return true;
 }
 
+namespace {
+
+// The feature table's rows of one of Start()'s points (docs/FEATURE-BASE.md P3, Feature.h
+// InstallStage); the first point also checks the table's order. Logged; a row whose Install
+// says no is named (its other hooks do not run).
+void InstallTable(const uint8_t* base, feature::InstallStage stage) {
+    feature::Registry& table = feature::Table();
+    if (stage == feature::InstallStage::BeforeHooks) {
+        for (const std::string& e : table.Validate()) Log("features: ORDER: %s", e.c_str());
+    }
+    feature::InstallCtx install;
+    install.base = reinterpret_cast<uintptr_t>(base);
+    install.dir = g_dir;
+    install.stage = stage;
+    std::vector<std::string> refused;
+    const int installed = table.InstallAll(install, &refused);
+    for (const std::string& n : refused) Log("features: %s: NOT installed (its Install said no)", n.c_str());
+    if (stage == feature::InstallStage::BeforeHooks) {
+        std::string names;
+        for (const std::string& n : table.OrderNames()) names += (names.empty() ? "" : ", ") + n;
+        Log("features: %d of %zu installed from the table before the hooks%s%s", installed, table.Size(),
+            names.empty() ? "" : ": ", names.c_str());
+    } else {
+        Log("features: %d more installed from the table (stage %d)", installed, static_cast<int>(stage));
+    }
+}
+
+}  // namespace
+
 void Start(const std::wstring& moduleDir) {
     if (g_installed.load()) {
         return;
@@ -25219,21 +25229,12 @@ void Start(const std::wstring& moduleDir) {
         g_mainImageEnd = g_mainImageBase + 0x2000000;  // fallback: 32 MB image
     }
 
-    // The feature table (src/feature/Features.cpp, docs/FEATURE-BASE.md): its rows' hooks,
-    // removed in reverse at Stop. Before the SetPose hook goes in: the rows carry calls that
-    // ran from the first image the hook saw (P2), and a row runs only once installed.
-    {
-        feature::Registry& table = feature::Table();
-        for (const std::string& e : table.Validate()) Log("features: ORDER: %s", e.c_str());
-        feature::InstallCtx install;
-        install.base = reinterpret_cast<uintptr_t>(base);
-        install.dir = g_dir;
-        const int installed = table.InstallAll(install);
-        std::string names;
-        for (const std::string& n : table.OrderNames()) names += (names.empty() ? "" : ", ") + n;
-        Log("features: %d of %zu installed from the table%s%s", installed, table.Size(),
-            names.empty() ? "" : ": ", names.c_str());
-    }
+    // The feature table (src/feature/Features.cpp, docs/FEATURE-BASE.md): its rows, installed at
+    // five points of Start() (P3), and removed in reverse at Stop. The first is before the SetPose
+    // hook goes in: the rows carry calls that ran from the first image the hook saw (P2), and a
+    // row runs only once installed. The other four are where the features' own installs were,
+    // among the hub's hooks.
+    InstallTable(base, feature::InstallStage::BeforeHooks);
 
     g_viewHook = safetyhook::create_mid(base + kSetPose, &OnSetPose);
     g_fovSetHook = safetyhook::create_mid(base + kSetFov, &OnSetFov);
@@ -25313,20 +25314,15 @@ void Start(const std::wstring& moduleDir) {
         g_arrowSpilledHook = {};
         Log("bow: the arrow counts NOT hooked (other bytes); infinite_arrows.txt does nothing");
     }
-    // Optional (infinite_resolve.txt): the game's Resolve setter (InfiniteResolveGame.h).
-    infiniteresolve::Install(reinterpret_cast<uintptr_t>(base));
-    // The glints (no_glints.txt) and their haptic tell (attack_tell.txt), NoGlintsGame.h.
-    noglints::Install(reinterpret_cast<uintptr_t>(base));
+    // The table's rows after the arrow counts: infinite_resolve.txt's Resolve setter
+    // (InfiniteResolveGame.h), the glints and their haptic tell (NoGlintsGame.h).
+    InstallTable(base, feature::InstallStage::AfterArrowCounts);
     // Jin's gadget counts (torso_gadgets.txt): found now, so the log says it at the start.
     CountPath();
-    // Kage-Kubi's smoke bomb made at a point (SmokeAtPointGame.h): found now, logged.
-    smokeatpoint::Install(reinterpret_cast<uintptr_t>(base));
-    // Chi-Homura's effects (ChiHomuraGame.h): the game's particle code, found now, logged.
-    chihomura::Install(reinterpret_cast<uintptr_t>(base));
-    // Grass touch (GrassTouchGame.h): the same particle code, checked and logged.
-    grasstouch::Install(reinterpret_cast<uintptr_t>(base));
-    // Legends enemies in normal fights (LegendsEnemiesGame.h): SetArchetype checked, logged.
-    legends::Install(reinterpret_cast<uintptr_t>(base));
+    // The table's rows after the gadget counts, before the blend's hook: Kage-Kubi's smoke bomb
+    // (SmokeAtPointGame.h), Chi-Homura's and grass touch's particle code (ChiHomuraGame.h,
+    // GrassTouchGame.h), the Legends enemies (LegendsEnemiesGame.h).
+    InstallTable(base, feature::InstallStage::AfterGadgetCounts);
 
     // Optional. Both or neither: one without the other would look wrong.
     if (std::memcmp(base + grass::kTileOffset, grass::kTileBytes, sizeof(grass::kTileBytes)) ==
@@ -25341,23 +25337,10 @@ void Start(const std::wstring& moduleDir) {
                     sizeof(steady::kBlendDoneBytes)) == 0) {
         g_steadyHook = safetyhook::create_mid(base + steady::kBlendDoneOffset, &OnSteadyBlend);
     }
-    // Optional (MushinLayers.h): the systems' time steps that keep real time in Mushin's focus.
-    // Each site's bytes are checked; they do nothing outside the focus.
-    mushin::InstallLayers(reinterpret_cast<uintptr_t>(base));
-    // Optional (MoveSolve.h): Jin's moves on his own clock in the move solve, and its probe.
-    movesolve::Install(reinterpret_cast<uintptr_t>(base));
-    // Optional (MushinLoco.h): Jin's whole walk/run on his own clock in Mushin's focus
-    // (mushin.txt "locomotion native"); every site checked by its bytes.
-    mushinloco::Install(reinterpret_cast<uintptr_t>(base));
-    mushin::InstallStorm(reinterpret_cast<uintptr_t>(base));
-    // Optional (Sunshine.h): sunshine.txt's clock, sun and weather, each checked by its bytes.
-    sunshine::Install(reinterpret_cast<uintptr_t>(base));
-    // Optional (SyncStereo.h): native stereo's probe and second render, only with a word in
-    // native_stereo.txt at start; every place checked by its bytes first.
-    syncstereo::Install(reinterpret_cast<uintptr_t>(base), g_dir);
-    // upscale.txt (render/UpscaleGame.h, docs/UPSCALE.md): with `fsr`, a watch on the game's
-    // FidelityFX calls through its import table (logs only; nothing is changed in them).
-    upscale::Install(reinterpret_cast<uintptr_t>(base), g_dir);
+    // The table's rows after the blend's hook: Mushin's layers (MushinLayers.h), the move solve
+    // (MoveSolve.h), Mushin's walk (MushinLoco.h) and storm (MushinStormGame.h), sunshine.txt
+    // (Sunshine.h), native stereo (SyncStereo.h), upscale.txt (render/UpscaleGame.h).
+    InstallTable(base, feature::InstallStage::AfterBlendHook);
     // Optional (ViewNear.h): the near plane of the mod's views.
     if (std::memcmp(base + viewnear::kSetNearOffset, viewnear::kSetNearBytes,
                     sizeof(viewnear::kSetNearBytes)) == 0) {
@@ -25390,57 +25373,9 @@ void Start(const std::wstring& moduleDir) {
     Log("draw: put-away timer hook %s",
         g_swordTimerHook ? "installed" : "NOT installed; the game still puts the sword away");
 
-    // Optional: without it, dropped items land at the height of Jin's feet.
-    groundray::Install(reinterpret_cast<uintptr_t>(base));
-
-    // Optional: without it, Jin does not follow the player's steps.
-    roommove::Install(reinterpret_cast<uintptr_t>(base));
-    realhit::Install(reinterpret_cast<uintptr_t>(base));
-    // damage_power.txt: Jin's MeleeDamage, if the stat getter is as expected (DamagePowerGame.h).
-    damagepower::Install(reinterpret_cast<uintptr_t>(base));
-    // damage.txt: the game's difficulty for hits to kill (HitsToKillGame.h).
-    hitskill::Install(reinterpret_cast<uintptr_t>(base));
-    gear::Install(reinterpret_cast<uintptr_t>(base));
-    // equipment.txt: NxSave's slot write and read, for the records (EquipmentGame.h).
-    equipment::Install(reinterpret_cast<uintptr_t>(base), g_dir);
-    // dismember.txt: the game's dismemberment and the piece's hook (DismemberGame.h).
-    dismember::Install(reinterpret_cast<uintptr_t>(base));
-    // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook (DeathProbeGame.h).
-    deathprobe::Install(reinterpret_cast<uintptr_t>(base), g_dir);
-    // hand_interact.txt: the game's interact notifier, followed (HandInteractGame.h).
-    handinteract::Install(reinterpret_cast<uintptr_t>(base));
-    // ragdoll.txt and enemy_weapons.txt (RagdollGame.h, EnemyWeaponProbeGame.h).
-    ragdoll::Install(reinterpret_cast<uintptr_t>(base));
-    enemyweapons::Install(reinterpret_cast<uintptr_t>(base));
-    foreignweapon::Install(reinterpret_cast<uintptr_t>(base));  // its `take` (E3)
-    // blood.txt: more blood, through the game's blood scale's readers (BloodGame.h).
-    blood::Install(reinterpret_cast<uintptr_t>(base));
-    // gash.txt: the game's ADD_BLOOD_AT_FIXED_POS for spots along a cut (GashGame.h).
-    gash::Install(reinterpret_cast<uintptr_t>(base));
-    // Jin's hair, mask and helmet in the view only: the empty-mesh skips (HeadwearGame.h).
-    headwear::Install(reinterpret_cast<uintptr_t>(base));
-    enemydodge::Install(reinterpret_cast<uintptr_t>(base));
-    // Before fakeattack: plan_probe.txt's hook takes the start of the same function.
-    enemydefend::Install(reinterpret_cast<uintptr_t>(base));
-    // Optional: without it, a guarded swing shows only the sparks (EnemyReactionGame.h).
-    enemyreaction::Install(reinterpret_cast<uintptr_t>(base));
-    blockhit::Install(reinterpret_cast<uintptr_t>(base));
-    arrows::Install(reinterpret_cast<uintptr_t>(base));
-    // Before the hit log: its probes patch the start of +0xB164A0, which this checks.
-    fakeattack::Install(reinterpret_cast<uintptr_t>(base),
-                        switches::SwitchOn(g_dir, L"fake_attack.txt") ||
-                            switches::SwitchOn(g_dir, L"plan_probe.txt") ||
-                            switches::SwitchOn(g_dir, L"fake_guard.txt"));
-    hitlog::Install(reinterpret_cast<uintptr_t>(base));
-    // Logging only: the standoff probe (docs/STANDOFF-PLAN.md step 1).
-    standoff::Install(reinterpret_cast<uintptr_t>(base),
-                      switches::SwitchOn(g_dir, L"standoff_probe.txt"));
-    attackers::Install(reinterpret_cast<uintptr_t>(base));
-    enemies::Install(reinterpret_cast<uintptr_t>(base));
-    ghostclones::Install(reinterpret_cast<uintptr_t>(base));
-    jutsu::Install(reinterpret_cast<uintptr_t>(base));  // the hand-sign spells (JutsuGame.h)
-    // The enemies' noticing while Jin is crouched (sneak.txt notice, docs/SNEAK.md).
-    sneak::InstallNotice(reinterpret_cast<uintptr_t>(base));
+    // The table's rows after the sword's timer: combat, the body and the enemies, from the
+    // ground ray to the enemies' noticing (src/feature/Features.cpp says the order and why).
+    InstallTable(base, feature::InstallStage::AfterSwordTimer);
 
     // The palette hooks predate the camera lock. Their entries are per-object
     // instance data (commit b949fee), so two of them moved objects, not the
@@ -25492,32 +25427,7 @@ void Stop() {
     g_nearHook = {};
     g_swordTimerHook = {};
     g_ammoLaunchHook = {};
-    groundray::Remove();
-    roommove::Remove();
-    realhit::Remove();
-    deathprobe::Remove();
-    handinteract::Remove();
-    ragdoll::Remove();
-    foreignweapon::Remove();
-    enemyweapons::Remove();
-    enemydodge::Remove();
-    enemydefend::Remove();
-    enemyreaction::Remove();
-    blockhit::Remove();
-    hitlog::Remove();
-    chihomura::Remove();
-    grasstouch::Remove();
-    legends::Remove();
-    fakeattack::Remove();
-    standoff::Remove();
-    attackers::Remove();
-    enemies::Remove();
-    sneak::RemoveNotice();
-    infiniteresolve::Remove();
-    noglints::Remove();
-    jinbuffs::Remove();
-    systemicdump::Remove();
-    combatfxprobe::Remove();
+    // Every feature the table installed, in the reverse of the install order (P3).
     feature::Table().RemoveAll();
 }
 

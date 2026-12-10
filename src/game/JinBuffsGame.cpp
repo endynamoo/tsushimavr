@@ -230,6 +230,9 @@ public:
     void ReadSwitch(const feature::SwitchView& v) override {
         jinbuffs::ReadSwitch(v.Dir());
     }
+    void Remove() override {
+        jinbuffs::Remove();
+    }
 };
 TableRowFeature g_tableRow;
 

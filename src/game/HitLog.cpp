@@ -12,6 +12,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/BlockHit.h"
 #include "game/DirectBlock.h"
 #include "game/ChiHomuraGame.h"
@@ -1489,5 +1490,25 @@ void SetOn(bool on) {
     g_on.store(on);
     Log("hitlog: hits are logged: %s", on ? "ON" : "off");
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "hitlog"; }
+    bool Install(const feature::InstallCtx& c) override {
+        hitlog::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        hitlog::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::hitlog

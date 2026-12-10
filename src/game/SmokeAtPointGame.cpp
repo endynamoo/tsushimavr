@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "feature/Feature.h"
 #include "game/SmokeAtPoint.h"
 #include "game/TorsoGadgets.h"
 
@@ -585,5 +586,23 @@ bool Adjust(uintptr_t jin, int kind, int delta) {
     }
     return true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "smokeatpoint"; }
+    // Kage-Kubi's smoke bomb made at a point: found now, logged.
+    bool Install(const feature::InstallCtx& c) override {
+        smokeatpoint::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::smokeatpoint

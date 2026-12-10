@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/BladeBlock.h"
 #include "game/BlockHit.h"
 #include "game/SlowMotion.h"
@@ -659,5 +660,22 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "arrows"; }
+    bool Install(const feature::InstallCtx& c) override {
+        arrows::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::arrows

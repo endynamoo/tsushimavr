@@ -20,8 +20,8 @@ void ReadSwitch(const std::wstring& dir);
 
 void Remove();
 
-// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
-// jin_buffs.txt's read.
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
+// P3): jin_buffs.txt's read, and its removal.
 feature::Feature& TableRow();
 
 }  // namespace tsv::jinbuffs

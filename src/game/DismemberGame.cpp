@@ -12,6 +12,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 
 namespace tsv::dismember {
 namespace {
@@ -992,5 +993,23 @@ void Step(uint64_t now) {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "dismember"; }
+    // dismember.txt: the game's dismemberment and the piece's hook.
+    bool Install(const feature::InstallCtx& c) override {
+        dismember::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::dismember

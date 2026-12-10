@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/DeathProbe.h"
 
 namespace tsv::enemyweapons {
@@ -534,5 +535,26 @@ bool NearestLoose(const float wrist[3], Loose* out) {
     *out = g_loose[best];
     return true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemyweapons"; }
+    // enemy_weapons.txt.
+    bool Install(const feature::InstallCtx& c) override {
+        enemyweapons::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemyweapons::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemyweapons

@@ -7,6 +7,10 @@
 
 #include "game/EnemyDefend.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::enemydefend {
 
 // base: the game's image. A mid hook in the response picker (+0xA7DD5B, after it has checked
@@ -28,5 +32,8 @@ uint64_t HitTag(uintptr_t weapon, uint64_t key);
 // (Raised), once; for kEndedMs his responses to Jin's attack ending (0x99) are raised too; and
 // his node watcher counts it toward the fallback (Decide). Logged per enemy with its route.
 void NoteRealHit(uintptr_t target);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::enemydefend

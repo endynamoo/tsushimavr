@@ -1,41 +1,92 @@
 #include "feature/Features.h"
 
+#include "game/ArrowDeflect.h"
 #include "game/BattlefieldDeadGame.h"
+#include "game/BlockHit.h"
+#include "game/BloodGame.h"
 #include "game/ChallengeGame.h"
+#include "game/ChiHomuraGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/DamagePowerGame.h"
+#include "game/DeathProbeGame.h"
+#include "game/DismemberGame.h"
+#include "game/EnemyDefendGame.h"
+#include "game/EnemyDodge.h"
+#include "game/EnemyReactionGame.h"
+#include "game/EnemyWeaponProbeGame.h"
+#include "game/EquipmentGame.h"
+#include "game/FakeAttack.h"
 #include "game/FightBlurGame.h"
+#include "game/ForeignWeaponGame.h"
 #include "game/FortressGame.h"
 #include "game/GameSound.h"
+#include "game/GashGame.h"
 #include "game/GearGame.h"
+#include "game/GhostClones.h"
+#include "game/GrassTouchGame.h"
+#include "game/GroundRay.h"
+#include "game/HandInteractGame.h"
+#include "game/HeadwearGame.h"
+#include "game/HitLog.h"
+#include "game/HitsToKillGame.h"
+#include "game/InfiniteResolveGame.h"
 #include "game/JinBuffsGame.h"
+#include "game/JutsuGame.h"
+#include "game/LegendsEnemiesGame.h"
 #include "game/LegendsWorldGame.h"
 #include "game/MainMenuGame.h"
+#include "game/MoreAttackers.h"
+#include "game/MoreEnemies.h"
+#include "game/MoveSolveGame.h"
+#include "game/MushinGame.h"
+#include "game/MushinLocoGame.h"
+#include "game/MushinStormGame.h"
+#include "game/NoGlintsGame.h"
 #include "game/OccupationGame.h"
 #include "game/OverrunGame.h"
 #include "game/PlaceJinGame.h"
+#include "game/RagdollGame.h"
+#include "game/RealHit.h"
+#include "game/RoomMove.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
+#include "game/SmokeAtPointGame.h"
+#include "game/SneakNotice.h"
+#include "game/StandoffProbe.h"
 #include "game/StoryProbeGame.h"
 #include "game/StoryStampGame.h"
+#include "game/SunshineGame.h"
+#include "game/SyncStereoGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/TaskGraphGateGame.h"
 #include "game/TutorialsGame.h"
 #include "game/WorldLookGame.h"
+#include "render/UpscaleGame.h"
 
 // The table (docs/FEATURE-BASE.md "Registry"): one line per feature, in run order. A feature
 // added later is one class plus one row here; the hub is not touched. `after` holds what an
 // ordering comment in the hub used to say; Registry::Validate checks it at the start.
 //
-// The order is the hub's old hand-written order, on both threads at once (P2): the control
-// thread's switch reads and OnSetPose's per-image calls. tests/feature_order_selftest.cpp
-// pins these rows and shows the calls they make are the same calls in the same order.
+// The order is the hub's old hand-written order, for every hook at once: the control thread's
+// switch reads and OnSetPose's per-image calls (P2), OnSteadyBlend's blend calls (P4), and
+// Start()'s installs (P3). A row with no hook of a kind does not change that kind's order.
+//
+// Installs go by stage first (`.stage`, Feature.h InstallStage: the point in Start() among the
+// hub's own hooks where the feature's Install was called before), then table order; the
+// removal at Stop() is the reverse of the install order. A row names no stage when it installs
+// nothing of its own (BeforeHooks). tests/feature_order_selftest.cpp pins these rows and shows
+// the calls they make are the same calls in the same order.
 
 namespace tsv::feature {
 
 namespace {
 
 void Build(Registry& r) {
+    constexpr InstallStage kArrowCounts = InstallStage::AfterArrowCounts;
+    constexpr InstallStage kGadgetCounts = InstallStage::AfterGadgetCounts;
+    constexpr InstallStage kBlendHook = InstallStage::AfterBlendHook;
+    constexpr InstallStage kSwordTimer = InstallStage::AfterSwordTimer;
     // The story task graph's gate (TaskGraphGateGame.h): its health only; the writers call it.
     r.Add(&taskgate::TableRow());
     // The held A that skips a cutscene: the first switch read and the first image call.
@@ -48,13 +99,70 @@ void Build(Registry& r) {
     r.Add(&occupation::TableRow());
     r.Add(&fortress::TableRow(), {{"occupation"}});
     r.Add(&overrun::TableRow(), {{"occupation"}});
-    r.Add(&gear::TableRow());
     r.Add(&battlefield::TableRow());
-    // The world look's gate, then what it gates (legends_world.txt's red).
+    // The world look's gate, then what it gates: sunshine's clock and weather, before Mushin's
+    // wind and storm (they win while the focus lasts), then legends_world.txt's red, after the
+    // storm's writes. The blend runs them in this order (P4). Mushin's installs are rows of
+    // their own: they go before sunshine's at Start(), but the blend runs sunshine first.
     r.Add(&worldlook::TableRow());
-    r.Add(&legendsworld::TableRow(), {{"worldlook"}});
+    r.Add(&mushin::LayersRow(), {.stage = kBlendHook});
+    r.Add(&movesolve::TableRow(), {.stage = kBlendHook});
+    r.Add(&mushinloco::TableRow(), {.stage = kBlendHook});
+    r.Add(&mushin::StormRow(), {.stage = kBlendHook});
+    r.Add(&sunshine::TableRow(), {.after = {"worldlook"}, .stage = kBlendHook});
+    r.Add(&mushin::TableRow(), {{"sunshine"}});
+    r.Add(&syncstereo::TableRow(), {.stage = kBlendHook});
+    r.Add(&upscale::TableRow(), {.stage = kBlendHook});
+    r.Add(&legendsworld::TableRow(), {{"worldlook", "mushin"}});
+    // Chi-Homura's and grass touch's effects: the blend's last calls (P4); installed with the
+    // smoke bomb and the Legends enemies, before the blend's hook goes in.
+    r.Add(&smokeatpoint::TableRow(), {.stage = kGadgetCounts});
+    r.Add(&chihomura::TableRow(), {.stage = kGadgetCounts});
+    r.Add(&grasstouch::TableRow(), {.stage = kGadgetCounts});
+    r.Add(&legends::TableRow(), {.stage = kGadgetCounts});
+    // The fight-start blur: the blend's first call (OnBlendFirst), before the hub's own.
     r.Add(&fightblur::TableRow());
     r.Add(&challenge::TableRow());
+    // Resolve and the glints: installed after the bow's arrow counts.
+    r.Add(&infiniteresolve::TableRow(), {.stage = kArrowCounts});
+    r.Add(&noglints::TableRow(), {.stage = kArrowCounts});
+    // Combat, the body and the enemies: installed after the sword's timer, in this order. gear
+    // sits here for its install; its switch read keeps its place (no row between overrun and
+    // here reads a switch).
+    r.Add(&groundray::TableRow(), {.stage = kSwordTimer});
+    r.Add(&roommove::TableRow(), {.stage = kSwordTimer});
+    r.Add(&realhit::TableRow(), {.stage = kSwordTimer});
+    r.Add(&damagepower::TableRow(), {.stage = kSwordTimer});
+    r.Add(&hitskill::TableRow(), {.stage = kSwordTimer});
+    r.Add(&gear::TableRow(), {.stage = kSwordTimer});
+    r.Add(&equipment::TableRow(), {.stage = kSwordTimer});
+    r.Add(&dismember::TableRow(), {.stage = kSwordTimer});
+    r.Add(&deathprobe::TableRow(), {.stage = kSwordTimer});
+    r.Add(&handinteract::TableRow(), {.stage = kSwordTimer});
+    r.Add(&ragdoll::TableRow(), {.stage = kSwordTimer});
+    r.Add(&enemyweapons::TableRow(), {.stage = kSwordTimer});
+    // foreignweapon's removal gives a taken weapon back through enemyweapons: so after it.
+    r.Add(&foreignweapon::TableRow(), {.after = {"enemyweapons"}, .stage = kSwordTimer});
+    r.Add(&blood::TableRow(), {.stage = kSwordTimer});
+    r.Add(&gash::TableRow(), {.stage = kSwordTimer});
+    r.Add(&headwear::TableRow(), {.stage = kSwordTimer});
+    r.Add(&enemydodge::TableRow(), {.stage = kSwordTimer});
+    // enemydefend watches enemydodge's nodes (and lets go of them in its removal).
+    r.Add(&enemydefend::TableRow(), {.after = {"enemydodge"}, .stage = kSwordTimer});
+    r.Add(&enemyreaction::TableRow(), {.stage = kSwordTimer});
+    r.Add(&blockhit::TableRow(), {.stage = kSwordTimer});
+    r.Add(&arrows::TableRow(), {.stage = kSwordTimer});
+    // enemydefend before fakeattack: plan_probe.txt's hook takes the start of the same
+    // function; fakeattack before the hit log: its probes patch the start of +0xB164A0, which
+    // fakeattack checks.
+    r.Add(&fakeattack::TableRow(), {.after = {"enemydefend"}, .stage = kSwordTimer});
+    r.Add(&hitlog::TableRow(), {.after = {"fakeattack"}, .stage = kSwordTimer});
+    r.Add(&standoff::TableRow(), {.stage = kSwordTimer});
+    r.Add(&attackers::TableRow(), {.stage = kSwordTimer});
+    r.Add(&enemies::TableRow(), {.stage = kSwordTimer});
+    r.Add(&ghostclones::TableRow(), {.stage = kSwordTimer});
+    r.Add(&jutsu::TableRow(), {.stage = kSwordTimer});
+    r.Add(&sneak::TableRow(), {.stage = kSwordTimer});
     r.Add(&systemicdump::TableRow());
     r.Add(&jinbuffs::TableRow());
     // The story: the probe, the stamp, then what the stamp drives (tutorials, Jin's place).

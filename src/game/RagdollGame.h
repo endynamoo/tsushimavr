@@ -6,6 +6,10 @@
 #include "game/DismemberGame.h"  // Blow
 #include "game/RagdollDrive.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // ragdoll.txt (RagdollDrive.h, docs/RAGDOLL.md phase B3): the game's side. Off without the file.
 // The camera update watches the enemies near Jin; at a death (life 0 -> 3, or 2 with the mod's
 // killing hit) it maps his rig by Jin's joint hashes, casts a 3x3 ground grid and hands the
@@ -34,5 +38,8 @@ const char* StartLive(uintptr_t person, uintptr_t jin, const float atCm[3], cons
 // The pose hook, for every job but Jin's and a known horse's (any worker thread): one atomic
 // load unless a ragdoll's corpse.
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::ragdoll

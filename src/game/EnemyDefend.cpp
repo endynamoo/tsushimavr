@@ -10,6 +10,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/EnemyDodge.h"
 
@@ -879,5 +880,27 @@ void NoteRealHit(uintptr_t target) {
     ++f->hits;
     f->lastMs = now;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemydefend"; }
+    // Before fakeattack (the table's `after`): plan_probe.txt's hook takes the start of the
+    // same function.
+    bool Install(const feature::InstallCtx& c) override {
+        enemydefend::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemydefend::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemydefend

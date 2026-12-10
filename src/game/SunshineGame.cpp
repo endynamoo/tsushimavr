@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/MushinStorm.h"
 #include "game/MushinStormGame.h"
 #include "game/Sunshine.h"
@@ -539,5 +540,28 @@ bool HoldsSun(float* hour) {
     *hour = g_sunHourShared.load(std::memory_order_relaxed);
     return true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "sunshine"; }
+    // The world's clock held in daytime and the weather asked Clear, before Mushin's storm and
+    // night (they still win while the focus lasts).
+    void OnBlend(const feature::BlendCtx&) override {
+        sunshine::Tick();
+    }
+    // Optional: sunshine.txt's clock, sun and weather, each checked by its bytes.
+    bool Install(const feature::InstallCtx& c) override {
+        sunshine::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::sunshine

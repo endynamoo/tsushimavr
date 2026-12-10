@@ -12,6 +12,10 @@
 #include "game/Swing.h"
 #include "render/SparkMath.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::blockhit {
 
 // base: the game's image. If the game's code is not as expected, nothing is ever blocked.
@@ -195,5 +199,8 @@ void Contact(const sparks::Burst* burst, int surface, bool person);
 int ContactBursts(sparks::Burst out[2], float age[2]);
 // The camera update: once a second, logs what the blade met and the sparks that it made.
 void LogSparks();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::blockhit

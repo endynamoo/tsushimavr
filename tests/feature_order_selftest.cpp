@@ -22,8 +22,18 @@
 //
 // The one row with two features, seamless+mainmenu, is why: their switches are read seamless
 // first and their images run the menu first, so no single table position for two rows keeps both.
+//
+// P4 moved OnSteadyBlend's feature calls into rows. Before (hub), with the hub's own two calls
+// between, which stay:
+//     fightblur::OnBlend(owner, set, cutscene, xr::Active()), SteadyDiagnose, FoliageBlend,
+//     worldlook::Update(cutscene), sunshine::Tick, mushin::ApplyWind(set), mushin::ApplyStorm(set),
+//     legendsworld::OnBlend(set, cutscene), chihomura::GameTick, grasstouch::GameTick, then the
+//     table (no row had a blend hook).
+//   after: feature::Table().BlendFirst(blend) (fightblur's OnBlendFirst), SteadyDiagnose,
+//     FoliageBlend, feature::Table().Blend(blend), whose rows make the rest in that order.
 //   build\bin\feature_order_selftest.exe [repo root]
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -91,6 +101,12 @@ std::string Normalise(std::string args) {
         {"c.cutscene", "cutscene"},
         {"c.gameplay", "gameplay"},
         {"c.menu", "menu"},
+        {"reinterpret_cast<uintptr_t>(base)", "base"},
+        {"c.base", "base"},
+        {"c.dir", "dir"},
+        {"c.owner", "owner"},
+        {"c.set", "set"},
+        {"c.xrActive", "xr::Active()"},
         {"v.Dir()", "dir"},
         {"g_dir", "dir"},
     };
@@ -129,6 +145,43 @@ std::vector<std::string> CallsWithArgs(const std::string& text, const std::vecto
     return out;
 }
 
+// As CallsWithArgs, and also: the hub's own unqualified calls named in `bare` ("Name(args)"),
+// and each table call as "feature::Table().Method" (Effective expands it into the rows' calls
+// of that method's hook).
+std::vector<std::string> Tokens(const std::string& text, const std::vector<std::string>& skip,
+                                const std::vector<std::string>& bare = {}) {
+    const std::string code = std::regex_replace(text, std::regex("//[^\n]*"), "");
+    std::vector<std::string> out;
+    const std::regex call(R"(\b(?:([a-z_][A-Za-z0-9_]*)::)?([A-Za-z_][A-Za-z0-9_]*)\s*\()");
+    for (auto it = std::sregex_iterator(code.begin(), code.end(), call); it != std::sregex_iterator(); ++it) {
+        const std::string ns = (*it)[1].str(), fn = (*it)[2].str();
+        if (ns.empty()) {
+            bool listed = false;
+            for (const std::string& b : bare) listed = listed || fn == b;
+            if (!listed) continue;
+        }
+        bool skipped = false;
+        for (const std::string& k : skip) skipped = skipped || ns == k;
+        if (skipped) continue;
+        const size_t open = static_cast<size_t>(it->position(0) + it->length(0));
+        size_t close = open;
+        for (int depth = 1; close < code.size() && depth > 0; ++close) {
+            depth += code[close] == '(' ? 1 : code[close] == ')' ? -1 : 0;
+        }
+        const std::string name = ns.empty() ? fn : ns + "::" + fn;
+        if (name == "feature::Table") {
+            std::smatch m;
+            const std::string rest = code.substr(close, 64);
+            if (std::regex_search(rest, m, std::regex(R"(^\.([A-Za-z]+)\()"))) {
+                out.push_back("feature::Table()." + m[1].str());
+                continue;
+            }
+        }
+        out.push_back(name + "(" + Normalise(code.substr(open, close - open - 1)) + ")");
+    }
+    return out;
+}
+
 void Same(const char* name, const std::vector<std::string>& got, const std::vector<std::string>& want) {
     const bool ok = got == want;
     Check(name, ok);
@@ -143,37 +196,34 @@ void Same(const char* name, const std::vector<std::string>& got, const std::vect
 }
 
 const std::vector<std::string> kSkip = {"std", "safetyhook", "switches", "shipped", "runoverride"};
+// Start() keeps the hub's own hooks (safetyhook::create_mid) in its sequence: the table's
+// installs must stay at the same points among them.
+const std::vector<std::string> kStartSkip = {"std", "switches", "shipped", "runoverride"};
 
 void TestHub(const std::string& root) {
     const std::string hub = ReadAll(root + "/src/game/CameraProbe.cpp");
     Check("hub: read", hub.size() > 100000);
 
-    // Start(): every Install, in order (ordering that matters: enemydefend before fakeattack,
-    // fakeattack before hitlog), then the table's own.
-    Same("start: installs",
-         Calls(Region(hub, "\nvoid Start(const std::wstring& moduleDir) {", "\nvoid Stop() {"), "Install", kSkip),
-         {"infiniteresolve::Install", "noglints::Install", "smokeatpoint::Install", "chihomura::Install",
-          "grasstouch::Install", "legends::Install", "mushin::InstallLayers", "movesolve::Install",
-          "mushinloco::Install", "mushin::InstallStorm", "sunshine::Install", "syncstereo::Install",
-          "upscale::Install", "groundray::Install", "roommove::Install", "realhit::Install",
-          "damagepower::Install", "hitskill::Install", "gear::Install", "equipment::Install",
-          "dismember::Install", "deathprobe::Install", "handinteract::Install", "ragdoll::Install",
-          "enemyweapons::Install", "foreignweapon::Install", "blood::Install", "gash::Install",
-          "headwear::Install", "enemydodge::Install", "enemydefend::Install", "enemyreaction::Install",
-          "blockhit::Install", "arrows::Install", "fakeattack::Install", "hitlog::Install",
-          "standoff::Install", "attackers::Install", "enemies::Install", "ghostclones::Install",
-          "jutsu::Install", "sneak::InstallNotice"});
+    // Start(): since P3, no feature's Install of its own: five table calls, one at each point of
+    // the hub's own hooks where installs were (TestEffective expands them).
+    std::vector<std::string> stages;
+    for (const std::string& t : Tokens(Region(hub, "\nvoid Start(const std::wstring& moduleDir) {", "\nvoid Stop() {"),
+                                       kStartSkip, {"CountPath", "InstallTable"})) {
+        if (t.rfind("InstallTable(", 0) == 0) stages.push_back(t);
+    }
+    Same("start: table installs", stages,
+         {"InstallTable(base, feature::InstallStage::BeforeHooks)",
+          "InstallTable(base, feature::InstallStage::AfterArrowCounts)",
+          "InstallTable(base, feature::InstallStage::AfterGadgetCounts)",
+          "InstallTable(base, feature::InstallStage::AfterBlendHook)",
+          "InstallTable(base, feature::InstallStage::AfterSwordTimer)"});
+    Same("start: no install of the hub's own",
+         Calls(Region(hub, "\nvoid Start(const std::wstring& moduleDir) {", "\nvoid Stop() {"), "Install", kSkip), {});
 
-    // Stop(): the hand list of removals, in order, then the table's (reverse of its installs).
+    // Stop(): since P3, the table removes everything (the reverse of its installs).
     Same("stop: removes",
-         Calls(Region(hub, "\nvoid Stop() {", "\nbool TopUpGadget("), "", kSkip),
-         {"autocal::Stop", "groundray::Remove", "roommove::Remove", "realhit::Remove", "deathprobe::Remove",
-          "handinteract::Remove", "ragdoll::Remove", "foreignweapon::Remove", "enemyweapons::Remove",
-          "enemydodge::Remove", "enemydefend::Remove", "enemyreaction::Remove", "blockhit::Remove",
-          "hitlog::Remove", "chihomura::Remove", "grasstouch::Remove", "legends::Remove",
-          "fakeattack::Remove", "standoff::Remove", "attackers::Remove", "enemies::Remove",
-          "sneak::RemoveNotice", "infiniteresolve::Remove", "noglints::Remove", "jinbuffs::Remove",
-          "systemicdump::Remove", "combatfxprobe::Remove", "feature::Table"});
+         Tokens(Region(hub, "\nvoid Stop() {", "\nbool TopUpGadget("), kSkip),
+         {"autocal::Stop()", "feature::Table().RemoveAll"});
 
     // The control thread's switch block: since P2, one table call (its rows: TestEffective).
     Same("control: switch reads",
@@ -200,18 +250,24 @@ void TestHub(const std::string& root) {
     // The table is installed before the SetPose hook goes in, so its rows run from the first image
     // (the calls they carry did), and before the control thread starts.
     const std::string start = Region(hub, "\nvoid Start(const std::wstring& moduleDir) {", "\nvoid Stop() {");
-    const size_t install = start.find("table.InstallAll(install)");
+    const size_t install = start.find("InstallTable(base, feature::InstallStage::BeforeHooks);");
     Check("start: table installed before the SetPose hook",
           install != std::string::npos && install < start.find("create_mid(base + kSetPose, &OnSetPose)"));
     Check("start: table installed before the control thread",
           install != std::string::npos && install < start.find("std::thread(ControlThread)"));
 
-    // OnSteadyBlend: the volume blend, in order, then the table's.
+    // OnSteadyBlend: since P4, two table calls around the hub's own (TestEffective).
     Same("blend: calls",
-         Calls(Region(hub, "\nvoid OnSteadyBlend(SafetyHookContext& ctx) {", "const bool inEyes"), "", kSkip),
-         {"steady::LooksLikeSet", "fightblur::OnBlend", "xr::Active", "worldlook::Update", "sunshine::Tick",
-          "mushin::ApplyWind", "mushin::ApplyStorm", "legendsworld::OnBlend", "chihomura::GameTick",
-          "grasstouch::GameTick", "xr::Active", "feature::Table"});
+         Tokens(Region(hub, "\nvoid OnSteadyBlend(SafetyHookContext& ctx) {", "const bool inEyes"), kSkip,
+                {"SteadyDiagnose", "FoliageBlend"}),
+         {"steady::LooksLikeSet(set)", "xr::Active()", "feature::Table().BlendFirst",
+          "SteadyDiagnose(owner, set, cutscene)", "FoliageBlend(set)", "feature::Table().Blend"});
+    // The blend's snapshot gives the rows what the hub passed them before.
+    const std::string blend = Region(hub, "feature::BlendCtx blend;", "feature::Table().BlendFirst(blend);");
+    Check("blend: owner", blend.find("blend.owner = owner;") != std::string::npos);
+    Check("blend: set", blend.find("blend.set = set;") != std::string::npos);
+    Check("blend: cutscene", blend.find("blend.cutscene = cutscene;") != std::string::npos);
+    Check("blend: xr", blend.find("blend.xrActive = xr::Active();") != std::string::npos);
 }
 
 // The table's rows, in order (src/feature/Features.cpp: its r.Add(&...) lines).
@@ -225,74 +281,351 @@ std::vector<std::string> Rows(const std::string& root) {
     return rows;
 }
 
+// Start()'s points, in order (src/feature/Feature.h InstallStage); a row's is in its r.Add line
+// (`.stage = X`, X an InstallStage or one of Build's `constexpr InstallStage k... =` names for
+// one), BeforeHooks when it names none.
+const std::vector<std::string> kStages = {"BeforeHooks", "AfterArrowCounts", "AfterGadgetCounts", "AfterBlendHook",
+                                          "AfterSwordTimer"};
+
+std::vector<std::pair<std::string, std::string>> RowStages(const std::string& root) {
+    const std::string table = ReadAll(root + "/src/feature/Features.cpp");
+    std::vector<std::pair<std::string, std::string>> aliases;
+    const std::regex alias(R"(constexpr InstallStage (\w+) = InstallStage::(\w+);)");
+    for (auto it = std::sregex_iterator(table.begin(), table.end(), alias); it != std::sregex_iterator(); ++it) {
+        aliases.emplace_back((*it)[1].str(), (*it)[2].str());
+    }
+    std::vector<std::pair<std::string, std::string>> rows;
+    const std::regex add(R"(\br\.Add\(\s*&([A-Za-z0-9_:]+)\(\)([^;]*);)");
+    for (auto it = std::sregex_iterator(table.begin(), table.end(), add); it != std::sregex_iterator(); ++it) {
+        std::smatch m;
+        const std::string rest = (*it)[2].str();
+        std::string stage = "BeforeHooks";
+        if (std::regex_search(rest, m, std::regex(R"(\.stage = (?:InstallStage::)?(\w+))"))) {
+            stage = m[1].str();
+            for (const auto& [k, v] : aliases) {
+                if (stage == k) stage = v;
+            }
+        }
+        rows.emplace_back((*it)[1].str(), stage);
+    }
+    return rows;
+}
+
+// The rows in the order Registry::InstallAll installs them over Start()'s five calls: by
+// stage, then table order.
+std::vector<std::string> InstallOrder(const std::string& root) {
+    const auto rows = RowStages(root);
+    std::vector<std::string> out;
+    for (const std::string& stage : kStages) {
+        for (const auto& [row, s] : rows) {
+            if (s == stage) out.push_back(row);
+        }
+    }
+    return out;
+}
+
 const std::vector<std::string> kRows = {
-    "taskgate::TableRow",     "cutsceneskip::TableRow", "skipseek::TableRow",     "skipprobe::TableRow",
-    "mainmenu::TableRow",     "occupation::TableRow",   "fortress::TableRow",     "overrun::TableRow",
-    "gear::TableRow",         "battlefield::TableRow",  "worldlook::TableRow",    "legendsworld::TableRow",
-    "fightblur::TableRow",    "challenge::TableRow",    "systemicdump::TableRow", "jinbuffs::TableRow",
-    "storyprobe::TableRow",   "storystamp::TableRow",   "tutorials::TableRow",    "placejin::TableRow",
-    "gamesound::TableRow",    "combatfxprobe::TableRow"};
+    "taskgate::TableRow", "cutsceneskip::TableRow", "skipseek::TableRow", "skipprobe::TableRow",
+    "mainmenu::TableRow", "occupation::TableRow", "fortress::TableRow", "overrun::TableRow",
+    "battlefield::TableRow", "worldlook::TableRow", "mushin::LayersRow", "movesolve::TableRow",
+    "mushinloco::TableRow", "mushin::StormRow", "sunshine::TableRow", "mushin::TableRow",
+    "syncstereo::TableRow", "upscale::TableRow", "legendsworld::TableRow", "smokeatpoint::TableRow",
+    "chihomura::TableRow", "grasstouch::TableRow", "legends::TableRow", "fightblur::TableRow",
+    "challenge::TableRow", "infiniteresolve::TableRow", "noglints::TableRow", "groundray::TableRow",
+    "roommove::TableRow", "realhit::TableRow", "damagepower::TableRow", "hitskill::TableRow", "gear::TableRow",
+    "equipment::TableRow", "dismember::TableRow", "deathprobe::TableRow", "handinteract::TableRow",
+    "ragdoll::TableRow", "enemyweapons::TableRow", "foreignweapon::TableRow", "blood::TableRow",
+    "gash::TableRow", "headwear::TableRow", "enemydodge::TableRow", "enemydefend::TableRow",
+    "enemyreaction::TableRow", "blockhit::TableRow", "arrows::TableRow", "fakeattack::TableRow",
+    "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow",
+    "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
+    "jinbuffs::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
+    "placejin::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow"};
 
 void TestTable(const std::string& root) {
     const std::vector<std::string> rows = Rows(root);
     Check("table: read", !rows.empty());
     Same("table: rows", rows, kRows);
+    // Every stage a row names is one of Feature.h's, in Feature.h's order.
+    const std::string feature = ReadAll(root + "/src/feature/Feature.h");
+    size_t at = feature.find("enum class InstallStage");
+    for (const std::string& s : kStages) {
+        const size_t next = feature.find(" " + s + ",", at == std::string::npos ? 0 : at);
+        Check(("stage: " + s + " in Feature.h, in order").c_str(), at != std::string::npos && next != std::string::npos);
+        at = next;
+    }
+    for (const auto& [row, s] : RowStages(root)) {
+        bool known = false;
+        for (const std::string& k : kStages) known = known || s == k;
+        Check(("stage of " + row).c_str(), known);
+    }
 }
 
-// Each row's class: the file it lives in (its namespace's FooGame.cpp).
-std::string RowFile(const std::string& ns) {
+// Each row's class: the file it lives in (its feature's FooGame.cpp), by the row's accessor.
+std::string RowFile(const std::string& row) {
     static const std::pair<const char*, const char*> kFiles[] = {
-        {"taskgate", "TaskGraphGateGame"},   {"cutsceneskip", "CutsceneSkipGame"},
-        {"skipseek", "SkipSeekProbe"},       {"skipprobe", "SkipProbeGame"},
-        {"mainmenu", "MainMenuGame"},        {"occupation", "OccupationGame"},
-        {"fortress", "FortressGame"},        {"overrun", "OverrunGame"},
-        {"gear", "GearGame"},                {"battlefield", "BattlefieldDeadGame"},
-        {"worldlook", "WorldLookGame"},      {"legendsworld", "LegendsWorldGame"},
-        {"fightblur", "FightBlurGame"},      {"challenge", "ChallengeGame"},
-        {"systemicdump", "SystemicDumpGame"}, {"jinbuffs", "JinBuffsGame"},
-        {"storyprobe", "StoryProbeGame"},    {"storystamp", "StoryStampGame"},
-        {"tutorials", "TutorialsGame"},      {"placejin", "PlaceJinGame"},
-        {"gamesound", "GameSound"},          {"combatfxprobe", "CombatFxProbeGame"},
+        {"taskgate::TableRow", "game/TaskGraphGateGame"},
+        {"cutsceneskip::TableRow", "game/CutsceneSkipGame"},
+        {"skipseek::TableRow", "game/SkipSeekProbe"},
+        {"skipprobe::TableRow", "game/SkipProbeGame"},
+        {"mainmenu::TableRow", "game/MainMenuGame"},
+        {"occupation::TableRow", "game/OccupationGame"},
+        {"fortress::TableRow", "game/FortressGame"},
+        {"overrun::TableRow", "game/OverrunGame"},
+        {"battlefield::TableRow", "game/BattlefieldDeadGame"},
+        {"worldlook::TableRow", "game/WorldLookGame"},
+        {"mushin::LayersRow", "game/MushinLayers"},
+        {"movesolve::TableRow", "game/MoveSolveGame"},
+        {"mushinloco::TableRow", "game/MushinLocoGame"},
+        {"mushin::StormRow", "game/MushinStormGame"},
+        {"sunshine::TableRow", "game/SunshineGame"},
+        {"mushin::TableRow", "game/Mushin"},
+        {"syncstereo::TableRow", "game/SyncStereoGame"},
+        {"upscale::TableRow", "render/UpscaleGame"},
+        {"legendsworld::TableRow", "game/LegendsWorldGame"},
+        {"smokeatpoint::TableRow", "game/SmokeAtPointGame"},
+        {"chihomura::TableRow", "game/ChiHomuraGame"},
+        {"grasstouch::TableRow", "game/GrassTouchGame"},
+        {"legends::TableRow", "game/LegendsEnemiesGame"},
+        {"fightblur::TableRow", "game/FightBlurGame"},
+        {"challenge::TableRow", "game/ChallengeGame"},
+        {"infiniteresolve::TableRow", "game/InfiniteResolveGame"},
+        {"noglints::TableRow", "game/NoGlintsGame"},
+        {"groundray::TableRow", "game/GroundRay"},
+        {"roommove::TableRow", "game/RoomMove"},
+        {"realhit::TableRow", "game/RealHit"},
+        {"damagepower::TableRow", "game/DamagePowerGame"},
+        {"hitskill::TableRow", "game/HitsToKillGame"},
+        {"gear::TableRow", "game/GearGame"},
+        {"equipment::TableRow", "game/EquipmentGame"},
+        {"dismember::TableRow", "game/DismemberGame"},
+        {"deathprobe::TableRow", "game/DeathProbeGame"},
+        {"handinteract::TableRow", "game/HandInteractGame"},
+        {"ragdoll::TableRow", "game/RagdollGame"},
+        {"enemyweapons::TableRow", "game/EnemyWeaponProbeGame"},
+        {"foreignweapon::TableRow", "game/ForeignWeaponGame"},
+        {"blood::TableRow", "game/BloodGame"},
+        {"gash::TableRow", "game/GashGame"},
+        {"headwear::TableRow", "game/HeadwearGame"},
+        {"enemydodge::TableRow", "game/EnemyDodge"},
+        {"enemydefend::TableRow", "game/EnemyDefend"},
+        {"enemyreaction::TableRow", "game/EnemyReactionGame"},
+        {"blockhit::TableRow", "game/BlockHit"},
+        {"arrows::TableRow", "game/ArrowDeflect"},
+        {"fakeattack::TableRow", "game/FakeAttack"},
+        {"hitlog::TableRow", "game/HitLog"},
+        {"standoff::TableRow", "game/StandoffProbe"},
+        {"attackers::TableRow", "game/MoreAttackers"},
+        {"enemies::TableRow", "game/MoreEnemies"},
+        {"ghostclones::TableRow", "game/GhostClones"},
+        {"jutsu::TableRow", "game/JutsuGame"},
+        {"sneak::TableRow", "game/SneakNotice"},
+        {"systemicdump::TableRow", "game/SystemicDumpGame"},
+        {"jinbuffs::TableRow", "game/JinBuffsGame"},
+        {"storyprobe::TableRow", "game/StoryProbeGame"},
+        {"storystamp::TableRow", "game/StoryStampGame"},
+        {"tutorials::TableRow", "game/TutorialsGame"},
+        {"placejin::TableRow", "game/PlaceJinGame"},
+        {"gamesound::TableRow", "game/GameSound"},
+        {"combatfxprobe::TableRow", "game/CombatFxProbeGame"},
     };
     for (const auto& [n, f] : kFiles) {
-        if (ns == n) return std::string("/src/game/") + f + ".cpp";
+        if (row == n) return std::string("/src/") + f + ".cpp";
     }
     return {};
 }
 
 // The calls one row's hook makes: the body of `hook` in the row's class (empty: no such hook).
 std::vector<std::string> RowCalls(const std::string& root, const std::string& row, const std::string& hook) {
-    const std::string ns = row.substr(0, row.find("::"));
-    const std::string file = RowFile(ns);
-    Check(("row: file of " + ns).c_str(), !file.empty());
+    const std::string file = RowFile(row);
+    Check(("row: file of " + row).c_str(), !file.empty());
     const std::string text = ReadAll(root + file);
     const size_t cls = text.find(": public feature::Feature {");
     Check(("row: class in " + file).c_str(), cls != std::string::npos);
     if (cls == std::string::npos) return {};
+    Check(("row: one class in " + file).c_str(), text.find(": public feature::Feature {", cls + 1) == std::string::npos);
     const size_t end = text.find("\n};", cls);
     const std::string body = text.substr(cls, end - cls);
-    const size_t at = body.find("void " + hook + "(");
+    size_t at = body.find("void " + hook + "(");
+    if (at == std::string::npos) at = body.find("bool " + hook + "(");
     if (at == std::string::npos) return {};
     const size_t open = body.find('{', at);
     const size_t close = body.find("\n    }", open);
     return CallsWithArgs(body.substr(open, close - open), kSkip);
 }
 
-// The hub's calls with the table call expanded into its rows' calls, in table order.
+// The hub's calls with each table call expanded into its rows' calls: a hook in table order,
+// Start()'s InstallTable(base, stage) as that stage's rows' Install in table order, and
+// RemoveAll as every row's Remove in the reverse of the install order.
 std::vector<std::string> Effective(const std::string& root, const std::vector<std::string>& hubCalls,
                                    const std::string& hook) {
+    static const std::pair<const char*, const char*> kHooks[] = {
+        {"feature::Table().ReadSwitches", "ReadSwitch"}, {"feature::Table().Image", "OnImage"},
+        {"feature::Table().BlendFirst", "OnBlendFirst"}, {"feature::Table().Blend", "OnBlend"},
+    };
     std::vector<std::string> out;
     for (const std::string& c : hubCalls) {
+        if (c.rfind("InstallTable(", 0) == 0) {
+            const std::string stage = c.substr(c.rfind("::") + 2, c.size() - c.rfind("::") - 3);
+            for (const auto& [row, s] : RowStages(root)) {
+                if (s != stage) continue;
+                for (const std::string& r : RowCalls(root, row, "Install")) out.push_back(r);
+            }
+            continue;
+        }
+        if (c == "feature::Table().RemoveAll") {
+            const std::vector<std::string> order = InstallOrder(root);
+            for (auto it = order.rbegin(); it != order.rend(); ++it) {
+                for (const std::string& r : RowCalls(root, *it, "Remove")) out.push_back(r);
+            }
+            continue;
+        }
         if (c.rfind("feature::Table(", 0) != 0) {
             out.push_back(c);
             continue;
         }
+        std::string runs = hook;
+        for (const auto& [method, h] : kHooks) {
+            if (c == method) runs = h;
+        }
         for (const std::string& row : Rows(root)) {
-            for (const std::string& r : RowCalls(root, row, hook)) out.push_back(r);
+            for (const std::string& r : RowCalls(root, row, runs)) out.push_back(r);
         }
     }
     return out;
 }
+
+// Start() before P3: every namespaced call (the hub's own hooks with their sites, the features'
+// installs with their arguments) and CountPath, in order, read from the pre-P3 hub.
+const std::vector<std::string> kStartBefore = {
+    "safetyhook::create_mid(base + kSetPose, &OnSetPose)",
+    "safetyhook::create_mid(base + kSetFov, &OnSetFov)",
+    "safetyhook::create_mid(base + kRebuildProjection, &OnRebuildProjection)",
+    "safetyhook::create_mid(base + kModelPoseDone, &OnModelPoseDone)",
+    "safetyhook::create_mid(base + kArrowTurn, &OnArrowTurn)",
+    "safetyhook::create_mid(base + kArrowLaunch, &OnArrowLaunch)",
+    "xr::SetBowLaunchWatched(static_cast<bool>(g_arrowLaunchHook))",
+    "safetyhook::create_mid(base + kAmmoLaunch, &OnAmmoLaunch)",
+    "safetyhook::create_mid(base + infinitearrows::kCountHook, &OnArrowCount)",
+    "safetyhook::create_mid(base + infinitearrows::kSpilledHook, &OnArrowSpilled)",
+    "infiniteresolve::Install(base)",
+    "noglints::Install(base)",
+    "CountPath()",
+    "smokeatpoint::Install(base)",
+    "chihomura::Install(base)",
+    "grasstouch::Install(base)",
+    "legends::Install(base)",
+    "safetyhook::create_mid(base + grass::kTileOffset, &OnGrassTiles)",
+    "safetyhook::create_mid(base + grass::kDrawOffset, &OnGrassDraw)",
+    "safetyhook::create_mid(base + steady::kBlendDoneOffset, &OnSteadyBlend)",
+    "mushin::InstallLayers(base)",
+    "movesolve::Install(base)",
+    "mushinloco::Install(base)",
+    "mushin::InstallStorm(base)",
+    "sunshine::Install(base)",
+    "syncstereo::Install(base, dir)",
+    "upscale::Install(base, dir)",
+    "safetyhook::create_mid(base + viewnear::kSetNearOffset, &OnSetNear)",
+    "safetyhook::create_mid(base + nativedraw::kTimerOffset, &OnSwordTimer)",
+    "groundray::Install(base)",
+    "roommove::Install(base)",
+    "realhit::Install(base)",
+    "damagepower::Install(base)",
+    "hitskill::Install(base)",
+    "gear::Install(base)",
+    "equipment::Install(base, dir)",
+    "dismember::Install(base)",
+    "deathprobe::Install(base, dir)",
+    "handinteract::Install(base)",
+    "ragdoll::Install(base)",
+    "enemyweapons::Install(base)",
+    "foreignweapon::Install(base)",
+    "blood::Install(base)",
+    "gash::Install(base)",
+    "headwear::Install(base)",
+    "enemydodge::Install(base)",
+    "enemydefend::Install(base)",
+    "enemyreaction::Install(base)",
+    "blockhit::Install(base)",
+    "arrows::Install(base)",
+    "fakeattack::Install(base, switches::SwitchOn(dir, L\"fake_attack.txt\") || switches::SwitchOn(dir, L\"plan_probe.txt\") || switches::SwitchOn(dir, L\"fake_guard.txt\"))",
+    "hitlog::Install(base)",
+    "standoff::Install(base, switches::SwitchOn(dir, L\"standoff_probe.txt\"))",
+    "attackers::Install(base)",
+    "enemies::Install(base)",
+    "ghostclones::Install(base)",
+    "jutsu::Install(base)",
+    "sneak::InstallNotice(base)",
+    "safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry)",
+    "safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn)",
+    "safetyhook::create_mid(base + 0xAB412E, &OnRenderCamera)",
+    "autocal::Start(moduleDir)",
+};
+
+// Stop() before P3: the hand list, in order (then the table's RemoveAll, whose rows then had no
+// Remove).
+const std::vector<std::string> kStopBefore = {
+    "autocal::Stop()",
+    "groundray::Remove()",
+    "roommove::Remove()",
+    "realhit::Remove()",
+    "deathprobe::Remove()",
+    "handinteract::Remove()",
+    "ragdoll::Remove()",
+    "foreignweapon::Remove()",
+    "enemyweapons::Remove()",
+    "enemydodge::Remove()",
+    "enemydefend::Remove()",
+    "enemyreaction::Remove()",
+    "blockhit::Remove()",
+    "hitlog::Remove()",
+    "chihomura::Remove()",
+    "grasstouch::Remove()",
+    "legends::Remove()",
+    "fakeattack::Remove()",
+    "standoff::Remove()",
+    "attackers::Remove()",
+    "enemies::Remove()",
+    "sneak::RemoveNotice()",
+    "infiniteresolve::Remove()",
+    "noglints::Remove()",
+    "jinbuffs::Remove()",
+    "systemicdump::Remove()",
+    "combatfxprobe::Remove()",
+};
+
+// Stop() since P3: the reverse of the install order (by stage, then table order). The same 26
+// removals; their order changed from the old list, which was roughly the install order itself.
+// Why that is safe, pair by pair: docs/FEATURE-BASE.md "As built (P3)".
+const std::vector<std::string> kStopAfter = {
+    "autocal::Stop()",
+    "sneak::RemoveNotice()",
+    "enemies::Remove()",
+    "attackers::Remove()",
+    "standoff::Remove()",
+    "hitlog::Remove()",
+    "fakeattack::Remove()",
+    "blockhit::Remove()",
+    "enemyreaction::Remove()",
+    "enemydefend::Remove()",
+    "enemydodge::Remove()",
+    "foreignweapon::Remove()",
+    "enemyweapons::Remove()",
+    "ragdoll::Remove()",
+    "handinteract::Remove()",
+    "deathprobe::Remove()",
+    "realhit::Remove()",
+    "roommove::Remove()",
+    "groundray::Remove()",
+    "legends::Remove()",
+    "grasstouch::Remove()",
+    "chihomura::Remove()",
+    "noglints::Remove()",
+    "infiniteresolve::Remove()",
+    "combatfxprobe::Remove()",
+    "jinbuffs::Remove()",
+    "systemicdump::Remove()",
+};
 
 void TestEffective(const std::string& root) {
     const std::string hub = ReadAll(root + "/src/game/CameraProbe.cpp");
@@ -325,6 +658,43 @@ void TestEffective(const std::string& root) {
           "challenge::GameThreadStep()", "systemicdump::NoteImage(gameplay, menu)", "storyprobe::NoteImage()",
           "storystamp::NoteImage()", "tutorials::NoteImage()", "placejin::NoteImage(gameplay)", "gamesound::Tick()",
           "combatfxprobe::NoteImage(gameplay)"});
+
+    // The blend: before P4, the hub's own lines in order, with its own two calls between (they
+    // stay); the table's call after them had no blend row. `xr::Active()` and `steady::` are the
+    // hub's reads, checked in TestHub, so they are left out here.
+    std::vector<std::string> blendSkip = kSkip;
+    blendSkip.push_back("xr");
+    blendSkip.push_back("steady");
+    Same("effective: blend calls",
+         Effective(root,
+                   Tokens(Region(hub, "\nvoid OnSteadyBlend(SafetyHookContext& ctx) {", "const bool inEyes"),
+                          blendSkip, {"SteadyDiagnose", "FoliageBlend"}),
+                   "OnBlend"),
+         {"fightblur::OnBlend(owner, set, cutscene, xr::Active())", "SteadyDiagnose(owner, set, cutscene)",
+          "FoliageBlend(set)", "worldlook::Update(cutscene)", "sunshine::Tick()", "mushin::ApplyWind(set)",
+          "mushin::ApplyStorm(set)", "legendsworld::OnBlend(set, cutscene)", "chihomura::GameTick()",
+          "grasstouch::GameTick()"});
+
+    // Start(): the five table calls, each expanded into its stage's rows' Install calls in table
+    // order, give back the pre-P3 sequence exactly: every install with its arguments, at the same
+    // place among the hub's own hooks (safetyhook::create_mid with its site) and CountPath.
+    Same("effective: start",
+         Effective(root,
+                   Tokens(Region(hub, "\nvoid Start(const std::wstring& moduleDir) {", "\nvoid Stop() {"), kStartSkip,
+                          {"CountPath", "InstallTable"}),
+                   "Install"),
+         kStartBefore);
+
+    // Stop(): RemoveAll, expanded into the rows' Remove calls in the reverse of the install
+    // order. The same set of removals as the old hand list (none added, none lost); the order is
+    // the reverse of the installs, pinned here (kStopAfter).
+    const std::vector<std::string> removes =
+        Effective(root, Tokens(Region(hub, "\nvoid Stop() {", "\nbool TopUpGadget("), kSkip), "Remove");
+    Same("effective: stop", removes, kStopAfter);
+    std::vector<std::string> got = removes, old = kStopBefore;
+    std::sort(got.begin(), got.end());
+    std::sort(old.begin(), old.end());
+    Same("effective: stop removes what it removed before, no more, no less", got, old);
 }
 
 }  // namespace

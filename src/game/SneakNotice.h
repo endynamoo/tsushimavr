@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The enemies' noticing while Jin is crouched (sneak.txt `notice`, docs/SNEAK.md). Two mid
 // hooks where the game fills an onlooker's awareness meter (aware.cpp, +0x9541DA and
 // +0x959461: meter + rate * dt): while the crouch keeper reads Jin crouched, the rate for Jin
@@ -31,5 +35,8 @@ float HipsRead();
 // sneak.txt `run_crouch` (Sneak.h RunCrouch): the control thread sets it, the input reads it.
 void SetRunCrouch(bool on);
 bool RunCrouchOn();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): the noticing's install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::sneak

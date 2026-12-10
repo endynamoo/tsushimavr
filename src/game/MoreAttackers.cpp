@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/WaveTrace.h"
 
 namespace tsv::attackers {
@@ -1194,5 +1195,25 @@ void Set(bool on, const Settings& settings) {
         !g_rangedHook ? "NOT ready" : (settings.ranged ? "ON" : "off"),
         settings.atOnce > kGameAtOnce ? settings.atOnce : kGameAtOnce);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "attackers"; }
+    bool Install(const feature::InstallCtx& c) override {
+        attackers::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        attackers::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::attackers

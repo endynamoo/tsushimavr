@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
 #include "game/Backstab.h"
@@ -8739,5 +8740,25 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
 }
 
 void SetCrouched(bool crouched) { g_crouched.store(crouched, std::memory_order_relaxed); }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "realhit"; }
+    bool Install(const feature::InstallCtx& c) override {
+        realhit::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        realhit::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::realhit

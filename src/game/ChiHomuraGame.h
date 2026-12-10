@@ -5,6 +5,10 @@
 
 #include "game/ChiHomura.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Chi-Homura, the game's side (docs/CHI-HOMURA.md). The rules are in ChiHomura.h. chi_homura.txt
 // is a development switch: on with no file, "off" in it turns it off, its words tune it.
 //
@@ -59,5 +63,9 @@ void OnDamage(uintptr_t target, uintptr_t hit);
 
 // Any thread: it burns now.
 bool Active();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4,
+// P3): its install and removal, and the blend's GameTick.
+feature::Feature& TableRow();
 
 }  // namespace tsv::chihomura

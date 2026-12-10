@@ -1527,6 +1527,10 @@ public:
     void ReadSwitch(const feature::SwitchView& v) override {
         gear::ReadSwitch(v.Dir());
     }
+    bool Install(const feature::InstallCtx& c) override {
+        gear::Install(c.base);
+        return true;
+    }
 };
 TableRowFeature g_tableRow;
 

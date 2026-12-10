@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 
 namespace tsv::damagepower {
 namespace {
@@ -86,5 +87,23 @@ void ReadMelee(uintptr_t jin, float* damage, float* scale) {
         *scale = value;
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "damagepower"; }
+    // damage_power.txt: Jin's MeleeDamage, if the stat getter is as expected.
+    bool Install(const feature::InstallCtx& c) override {
+        damagepower::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::damagepower

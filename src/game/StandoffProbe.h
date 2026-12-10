@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // standoff_probe.txt: logging only (docs/STANDOFF-PLAN.md, implementation step 1). It never
 // writes game memory and never changes an input.
 //   - CStandoffHelper (+0x34983C0) phase, phase start, state and the fields beside them,
@@ -25,5 +29,8 @@ bool On();
 void NoteCamera(uint32_t site, bool scripted);
 // Y as the player asks for it, and after SwordButtons, with the sword state then.
 void NoteY(bool asked, bool passed, bool stored, bool moving);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::standoff

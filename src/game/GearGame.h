@@ -121,8 +121,8 @@ void HideMenuSamurai(uintptr_t actor);
 // item `kind` becomes when the game wants `wanted` over `was`. Lock-free.
 int ClampCount(int kind, int was, int wanted);
 
-// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
-// gear.txt's read.
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
+// P3): gear.txt's read, and its install.
 feature::Feature& TableRow();
 
 }  // namespace tsv::gear

@@ -5,6 +5,10 @@
 
 #include "game/GhostHost.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Ghost Host's visible clones (ghost_host.txt "visible" and "visible probe"; GhostHost.h has
 // the rules, build/housekeeping/captures/GHOST-HOST-VISIBLE-RESEARCH-2026-12-08.md the
 // research). Each ghosted enemy gets a real person of the game's: a new member of a roster the
@@ -46,5 +50,8 @@ bool TurnToJin(uintptr_t person, char* said, size_t size);
 // Any thread (BlockHit's hit request): `attacker` swung `weapon` at Jin. Its current ability's
 // key is learned for his archetype (GhostHost.h AttackKeys).
 void NoteAttack(uintptr_t attacker, uintptr_t weapon);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::ghostclones

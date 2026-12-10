@@ -11,6 +11,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/GameSound.h"
 #include "game/IntroHorde.h"
 #include "game/NoGlints.h"
@@ -208,5 +209,26 @@ void SetFiles(bool glintsExists, const std::string& glintsText, bool tellExists,
             tell.red.size(), tell.blue.size(), tell.errors ? "; some words not understood" : "");
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "noglints"; }
+    // The glints (no_glints.txt) and their haptic tell (attack_tell.txt).
+    bool Install(const feature::InstallCtx& c) override {
+        noglints::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        noglints::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::noglints

@@ -26,8 +26,8 @@ void OnL3();
 
 void Remove();
 
-// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
-// combat_fx_probe.txt's read, and every image.
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
+// P3): combat_fx_probe.txt's read, every image, and its removal.
 feature::Feature& TableRow();
 
 }  // namespace tsv::combatfxprobe

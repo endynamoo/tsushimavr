@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 
 namespace tsv::hitskill {
 namespace {
@@ -177,5 +178,23 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
     const float out = Floored(target, (flags & kModHitFlag) != 0, amount);
     if (out != amount) WriteAmount(hit, out);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "hitskill"; }
+    // damage.txt: the game's difficulty for hits to kill.
+    bool Install(const feature::InstallCtx& c) override {
+        hitskill::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::hitskill

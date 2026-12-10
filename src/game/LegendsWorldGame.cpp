@@ -434,6 +434,12 @@ public:
     void OnImage(const feature::ImageCtx& c) override {
         legendsworld::NoteImage(c.gameplay, c.menu);
     }
+    // The probe logs the look's parameters, then the Legends red is written near Oni-held
+    // camps (none in a cutscene, a menu, or while the storm writes); after the storm's writes,
+    // before steady render's pins.
+    void OnBlend(const feature::BlendCtx& c) override {
+        legendsworld::OnBlend(c.set, c.cutscene);
+    }
 };
 TableRowFeature g_tableRow;
 

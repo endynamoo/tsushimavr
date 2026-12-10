@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/EffectCatalogue.h"
 #include "game/PsysLookupGame.h"
 
@@ -675,5 +676,30 @@ void GameTick() {
         Start(base, jin, sp, now);
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "grasstouch"; }
+    // The displacement effects on Jin's body, forearms and hands.
+    void OnBlend(const feature::BlendCtx&) override {
+        grasstouch::GameTick();
+    }
+    // The same particle code, checked and logged.
+    bool Install(const feature::InstallCtx& c) override {
+        grasstouch::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        grasstouch::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::grasstouch

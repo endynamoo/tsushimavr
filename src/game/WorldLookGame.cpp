@@ -144,6 +144,11 @@ public:
     void OnImage(const feature::ImageCtx& c) override {
         worldlook::NoteImage(c.gameplay, c.cutscene, c.menu);
     }
+    // The gate: closed in the prologue (until the spirit start is done), the title, any
+    // cutscene and a load; sunshine and legends_world act only while open.
+    void OnBlend(const feature::BlendCtx& c) override {
+        worldlook::Update(c.cutscene);
+    }
 };
 TableRowFeature g_tableRow;
 
