@@ -552,38 +552,82 @@ private:
     uint64_t full_ = 0;
 };
 
-// --- Keeping an encounter's roster lists without nulls (crash 7b, 17:37:43, 4bc354fb) --------
+// No list of the game's is edited by the mod (2026-12-10, "The game's bookkeeping"): 861c8cdb
+// took ended rosters and nulls out of encounters' lists (+0x740/+0x758) the way a member list is
+// compacted, but the game never removes a roster from a live encounter's lists (only the
+// encounter's destructor, +0x893249, takes them down). The nulls came from our persons keeping an
+// encounter going past its group's unload; they now end with their group (MadePeople).
+
+// --- The persons the mod made end with their group (crashes 8 and 10, 17:16:47 and 18:11:40) ---
 //
-// With no defeat and no Oni, a roster entry of an encounter's list still went null under its
-// director while our people kept that encounter going: the game ends and frees rosters by itself
-// (their own people killed, the pools' streaming), and the list's weak slot is cleared when the
-// roster dies; the director's walks (+0xA4B5A0, +0xA49CE0 and ~40 more) have no null test. The
-// game's own way to take an entry out of such a weak list (seen at +0x8CCF70..+0x8CD00D) shifts
-// the later entries down one slot at a time, moving each one's registration with it (+0x842890
-// takes a slot out of an object's weak list at +0x10, +0x8427A0 puts one in), then takes the last
-// slot's registration out and lowers the count. The mod does the same, on the game's thread, for
-// an encounter that has people of ours: the roster that ends (its end hook, before it can die) is
-// taken out of both lists (+0x740/+0x748 and +0x758/+0x760), and any null left is taken out at
-// the next look.
-//
-// `unreg(object, slot)` / `reg(object, slot)` are the game's two calls. Returns whether `index`
-// was taken out.
-template <typename Unreg, typename Reg>
-inline bool WeakRemoveAt(uintptr_t* list, int32_t* count, int index, Unreg unreg, Reg reg) {
-    if (!list || !count || index < 0 || index >= *count) return false;
-    const int n = *count;
-    for (int j = index; j < n - 1; ++j) {
-        const uintptr_t old = list[j], next = list[j + 1];
-        if (old == next) continue;
-        if (old) unreg(old, &list[j]);
-        list[j] = next;
-        if (next) reg(next, &list[j]);
+// Both in the world's teardown after Jin's death (+0x9A0AA9 ending the world's root entities with
+// +0x849E30, its loop +0x84A150 calling each entity's end, vtable +0x130), each reading an object
+// freed before its end ran ([...] = 0x...00000252, the allocator's own words). The game's own
+// people belong to their group's spawn request and go with it; the mod's are instantiated by
+// +0xB941B0 from the kind's template with no owner and outlived what they were made from. So the
+// mod ends its persons itself with the game's own end of an entity tree (+0x849E30: nothing if
+// already ended, flag 8 at +0xE2; it unlinks the root from the world's list, which the teardown
+// loop relies on): (1) when their roster ends (the end hook runs before the roster lets anything
+// go), and (2) when calm play stops (Jin down or dead, out of play, a warp), before the teardown.
+class MadePeople {
+public:
+    static constexpr int kSize = 128;
+    struct Entry {
+        uintptr_t person = 0;
+        uintptr_t roster = 0;
+        uintptr_t encounter = 0;  // its roster's encounter when it was made (its group)
+    };
+    bool Add(uintptr_t person, uintptr_t roster, uintptr_t encounter = 0) {
+        if (!person) return false;
+        for (const Entry& e : at_) {
+            if (e.person == person) return false;
+        }
+        for (Entry& e : at_) {
+            if (!e.person) {
+                e = {person, roster, encounter};
+                return true;
+            }
+        }
+        ++full_;
+        return false;
     }
-    if (list[n - 1]) unreg(list[n - 1], &list[n - 1]);
-    list[n - 1] = 0;
-    *count = n - 1;
-    return true;
-}
+    // Takes out (into `out`, at most `most`) the persons of `roster` or of `encounter` (its group:
+    // any roster of it ending), or all with both 0.
+    int Take(uintptr_t roster, uintptr_t encounter, uintptr_t* out, int most) {
+        int n = 0;
+        for (Entry& e : at_) {
+            const bool all = !roster && !encounter;
+            const bool mine = (roster && e.roster == roster) || (encounter && e.encounter == encounter);
+            if (e.person && (all || mine) && n < most) {
+                out[n++] = e.person;
+                e = Entry{};
+            }
+        }
+        return n;
+    }
+    bool Remove(uintptr_t person) {
+        for (Entry& e : at_) {
+            if (person && e.person == person) {
+                e = Entry{};
+                return true;
+            }
+        }
+        return false;
+    }
+    int count() const {
+        int n = 0;
+        for (const Entry& e : at_) n += e.person ? 1 : 0;
+        return n;
+    }
+    uint64_t full() const { return full_; }
+
+private:
+    Entry at_[kSize] = {};
+    uint64_t full_ = 0;
+};
+
+// Calm play stopped since the last look (it was on, it is off): end all the mod's persons now.
+inline bool CalmEnded(bool wasCalm, bool calm) { return wasCalm && !calm; }
 
 // A person is asked only once its encounter has been whole for kStableMs without a break.
 inline constexpr uint64_t kStableMs = 3000;
@@ -1068,8 +1112,8 @@ const char* Release(uintptr_t member, const char* who);
 // forgotten. Under Lock().
 void ForgetRoster(uintptr_t roster);
 // The game ended `roster` (its end hook only): the members the mod left in it go with it (the
-// cleanup's (a), LeftMembers), and if its encounter has people of ours it is taken out of that
-// encounter's lists (WeakRemoveAt). The game's thread.
+// cleanup's (a), LeftMembers), and our persons of its encounter (its group) are ended with it
+// (MadePeople). The game's thread.
 void RosterEnded(uintptr_t roster);
 
 // The game's MaySpawn for a kind (read only). False when not ready.
