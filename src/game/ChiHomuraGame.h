@@ -4,6 +4,7 @@
 #include <string>
 
 #include "game/ChiHomura.h"
+#include "render/FlameMath.h"
 
 namespace tsv::feature {
 class Feature;
@@ -63,6 +64,17 @@ void OnDamage(uintptr_t target, uintptr_t hit);
 
 // Any thread: it burns now.
 bool Active();
+
+// The pose job, each image the game has Jin's body (a pair, a finisher: the draw is not posed
+// then, so Drive is not called): the burn is not taken for a stalled pose job. Before
+// 2026-12-10 every kill move ended it after 1 s ("ENDS (the pose job stalled)", 32 times in
+// the log of 2026-12-10).
+void PoseJobAlive();
+
+// The pose job, each image (CameraProbe.cpp, beside the sparks): our own fire (`fx own|both`, or
+// `fx game` while no game psys burns on the blade) in the world: tongues along the drawn blade
+// and round Jin, the flare as it lights and the fade as it goes out. False: nothing to draw.
+bool FlameScene(uint64_t now, flame::Scene* out);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4,
 // P3): its install and removal, and the blend's GameTick.

@@ -10445,6 +10445,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             PoseOneArm(joints, count, 0, leftControl, torso, targets[0], &error, &lift);
         }
         mushin::Drive(g_mainImageBase, mushin::Hands{});  // the focus goes on (see above)
+        chihomura::PoseJobAlive();  // a kill move is no stall: the burn goes on through it
         return {};
     }
     // The left hand as it will be drawn, like joint 513: X along the fingers, Z away from
@@ -20494,6 +20495,19 @@ void OnSetPose(SafetyHookContext& ctx) {
             forPair.Update(rendered.pair, two[0], twoAges[0], two[1], twoAges[1]);
             sparks::Project(forPair.burst(), forPair.age(), forPair.older(), forPair.olderAge(),
                             t_pose, tangents[0], tangents[1], &rendered.sparks);
+            // Chi-Homura's own fire (ChiHomuraGame.h FlameScene): one scene and one time for
+            // both images of a pair.
+            {
+                const uint64_t flameNow = GetTickCount64();
+                flame::Scene flameScene;
+                chihomura::FlameScene(flameNow, &flameScene);
+                static std::mutex flameMutex;
+                static flame::ForPair flamePair;
+                std::lock_guard flameLock(flameMutex);
+                flamePair.Update(rendered.pair, flameScene, flame::ShaderTime(flameNow));
+                flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
+                               tangents[1], &rendered.flame);
+            }
         }
         rendered.aspect = viewAspect;
         g_lockTick.store(now, std::memory_order_relaxed);

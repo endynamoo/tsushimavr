@@ -560,6 +560,40 @@ void TestActivation() {
 
 }  // namespace
 
+// Our own fire (2026-12-10): where it comes from, and its words.
+void TestOwnFire() {
+    Settings s = Parse(false, "");
+    Check("fx: both by default, our fire at its size", s.fx == FxSource::Both && s.fxSize == 1.0f &&
+                                                           s.fxIntensity == 1.0f && s.fxKey == 0 &&
+                                                           s.fxPoints == kFxPointsDefault &&
+                                                           s.fxAura == kFxAuraDefault);
+    Check("fx: game", Parse(true, "fx game").fx == FxSource::Game);
+    Check("fx: own", Parse(true, "FX OWN").fx == FxSource::Own);
+    Check("fx: both", Parse(true, "fx own fx both").fx == FxSource::Both);
+    s = Parse(true, "fx size 2 fx intensity 1.5 fx points 6 fx aura 0");
+    Check("fx: size, intensity, points, aura", Near(s.fxSize, 2.0f) && Near(s.fxIntensity, 1.5f) &&
+                                                   s.fxPoints == 6 && s.fxAura == 0);
+    s = Parse(true, "fx_size 0.5 fx_intensity 3");
+    Check("fx: fx_size, fx_intensity", Near(s.fxSize, 0.5f) && Near(s.fxIntensity, 3.0f));
+    s = Parse(true, "fx size 9 fx intensity -1 fx points 0 fx points 15 fx aura 7 fx_size 0.1");
+    Check("fx: out of range leaves the defaults", s.fxSize == 1.0f && s.fxIntensity == 1.0f &&
+                                                      s.fxPoints == kFxPointsDefault &&
+                                                      s.fxAura == kFxAuraDefault);
+    Check("fx: aura off", Parse(true, "fx aura off").fxAura == 0);
+    Check("fx: the words after it still read", Parse(true, "fx size 2 time 20").timeMs == 20000);
+    Check("fx_key: hex", Parse(true, "fx_key 1C1967A7C7053839").fxKey == 0x1C1967A7C7053839ull);
+    Check("fx_key: a name is hashed", Parse(true, "fx_key fire_blade").fxKey == tsv::fxcat::NameHash("fire_blade"));
+    Check("fx_key: nothing readable, none", Parse(true, "fx_key").fxKey == 0);
+    // Which fire shows.
+    Check("source: own draws ours, never the game's", OwnFx(FxSource::Own, true) && !GameFx(FxSource::Own));
+    Check("source: both draws both", OwnFx(FxSource::Both, true) && GameFx(FxSource::Both));
+    Check("source: game, and ours only while the game's does not burn on the blade",
+          GameFx(FxSource::Game) && OwnFx(FxSource::Game, false) && !OwnFx(FxSource::Game, true));
+    Check("source: names", std::strcmp(FxSourceName(FxSource::Both), "both") == 0 &&
+                               std::strcmp(FxSourceName(FxSource::Game), "game") == 0 &&
+                               std::strcmp(FxSourceName(FxSource::Own), "own") == 0);
+}
+
 int main() {
     TestName();
     TestSettings();
@@ -573,6 +607,7 @@ int main() {
     TestNames();
     TestLibrary();
     TestActivation();
+    TestOwnFire();
     std::printf("chi_homura_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

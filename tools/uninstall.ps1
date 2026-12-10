@@ -84,7 +84,7 @@ $names = @(
     # where the game's saves are (game/ModSave.h): the switch only; the saves in 'TsushimaVR Save' stay (below)
     'save.txt', 'tutorials.txt', 'progression.txt',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
-    'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
+    'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_flame_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt', 'no_title_grade_pipeline.txt',
     'no_controller_overlay_pipeline.txt', 'no_vr_menu_pipeline.txt', 'no_stereo_reproject_pipeline.txt', 'no_sharpen_pipeline.txt', 'no_menu_realm_pipeline.txt',
     # native_stereo.txt `on`'s crash guard (its first stretch; game/SyncStereoGame.cpp), and why

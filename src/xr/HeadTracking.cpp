@@ -104,6 +104,7 @@
 #include "render/NativeStereo.h"
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
+#include "render/Flame.h"
 #include "render/Sparks.h"
 #include "render/TitleGrade.h"
 #include "render/UpscaleGame.h"
@@ -5765,6 +5766,17 @@ bool MakeSparks() {
     return false;
 }
 
+bool MakeFlame() {
+    flame::Error error;  // Chi-Homura's own fire (render/FlameMath.h): only it needs this
+    if (flame::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("flame: ready (Chi-Homura's own fire)");
+        return true;
+    }
+    Log("flame: NOT available, %s failed (0x%08X): Chi-Homura shows no fire of ours", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
 bool MakeGadgetMeshes() {
     gadgetmesh::Error error;  // the torso gadgets' meshes (torso_gadgets.txt)
     int fromGame = 0;
@@ -5863,6 +5875,7 @@ constexpr Overlay kOverlays[] = {
     {"stereo_reproject", MakeStereoReproject},  // only with native_stereo.txt at start
     {"highlight", MakeHighlight},
     {"sparks", MakeSparks},
+    {"flame", MakeFlame},
     {"gadget_meshes", MakeGadgetMeshes},
     {"hud", MakeHud},
     {"skip_ring", MakeSkipRing},
@@ -7619,6 +7632,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                                  capture::SlotTexture(meshFrame.slot),
                                  meshDepthTexture ? &meshDepthInput : nullptr);
                 sparks::Draw(g_list, shown.sparks);
+                flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.
