@@ -813,55 +813,27 @@ void TestPerson() {
 
     Check("holds: none any more, a full table never refuses", !WantsPerson(Ask::NoHold));
 
-    // The game's way out of a weak list (WeakRemoveAt): each slot's registration moves with it.
+    // Our persons end with their group (crashes 8 and 10).
     {
-        // A fake of the game's weak lists: which slot each object has registered.
-        struct Reg {
-            uintptr_t object;
-            uintptr_t* slot;
-        };
-        static Reg regs[64];
-        static int nregs;
-        nregs = 0;
-        const auto reg = [](uintptr_t o, uintptr_t* s) { regs[nregs++] = {o, s}; };
-        const auto unreg = [](uintptr_t o, uintptr_t* s) {
-            for (int i = 0; i < nregs; ++i) {
-                if (regs[i].object == o && regs[i].slot == s) {
-                    regs[i] = regs[--nregs];
-                    return;
-                }
-            }
-            regs[nregs++] = {0, nullptr};  // an unregister of a slot never registered: a mismatch
-        };
-        uintptr_t list[5] = {0xA, 0xB, 0, 0xC, 0xD};
-        int32_t count = 5;
-        for (int i = 0; i < 5; ++i) {
-            if (list[i]) reg(list[i], &list[i]);
-        }
-        const auto consistent = [&]() {
-            int live = 0;
-            for (int i = 0; i < count; ++i) {
-                if (!list[i]) continue;
-                ++live;
-                bool found = false;
-                for (int r = 0; r < nregs; ++r) found = found || (regs[r].object == list[i] && regs[r].slot == &list[i]);
-                if (!found) return false;
-            }
-            return live == nregs;
-        };
-        Check("weak: consistent to start", consistent());
-        Check("weak: take out B", WeakRemoveAt(list, &count, 1, unreg, reg) && count == 4 && list[0] == 0xA &&
-                                      list[1] == 0 && list[2] == 0xC && list[3] == 0xD && consistent());
-        Check("weak: take out the null", WeakRemoveAt(list, &count, 1, unreg, reg) && count == 3 &&
-                                             list[1] == 0xC && list[2] == 0xD && consistent());
-        Check("weak: take out the last", WeakRemoveAt(list, &count, 2, unreg, reg) && count == 2 &&
-                                             list[1] == 0xC && consistent());
-        Check("weak: not an index", !WeakRemoveAt(list, &count, 2, unreg, reg) &&
-                                        !WeakRemoveAt(list, &count, -1, unreg, reg) &&
-                                        !WeakRemoveAt(nullptr, &count, 0, unreg, reg) && count == 2);
-        Check("weak: down to none", WeakRemoveAt(list, &count, 0, unreg, reg) &&
-                                        WeakRemoveAt(list, &count, 0, unreg, reg) && count == 0 && nregs == 0);
+        static MadePeople p;
+        p = MadePeople();
+        Check("people: kept once", p.Add(0x100, 0xA0, 0xE1) && !p.Add(0x100, 0xA0, 0xE1) && !p.Add(0, 0xA0) &&
+                                       p.Add(0x200, 0xA0, 0xE1) && p.Add(0x300, 0xB0, 0xE1) &&
+                                       p.Add(0x350, 0xB5, 0xE2) && p.count() == 4);
+        uintptr_t out[4] = {};
+        Check("people: a roster of their group ends: all of that group go",
+              p.Take(0xC0, 0xE1, out, 4) == 3 && p.count() == 1);
+        Check("people: a roster of no group of ours", p.Take(0xC0, 0xE9, out, 4) == 0);
+        Check("people: by roster alone", p.Take(0xB5, 0, out, 4) == 1 && out[0] == 0x350 && p.count() == 0);
+        p.Add(0x400, 0xC0);
+        p.Add(0x410, 0xC1, 0xE3);
+        Check("people: all at once", p.Take(0, 0, out, 4) == 2 && p.count() == 0);
+        p.Add(0x500, 0xC0);
+        Check("people: remove", p.Remove(0x500) && !p.Remove(0x500) && !p.Remove(0) && p.count() == 0);
+        Check("people: calm ended", CalmEnded(true, false) && !CalmEnded(false, false) &&
+                                        !CalmEnded(true, true) && !CalmEnded(false, true));
     }
+
 }
 
 int main() {

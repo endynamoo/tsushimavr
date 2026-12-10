@@ -449,3 +449,93 @@ The fix (`WeakRemoveAt`, the same steps; both calls' bytes checked, persons off 
   (people of ours): N null roster(s) taken out`, and the 10 s `spawn: encounter lists: ...` line.
 - Not covered: a roster that dies without an end and is walked by the director within the same
   250 ms look (the backstop at `+0xA4B5F5` covers one of the walks).
+
+## The game's bookkeeping (2026-12-10 evening, from the exe; the owner: "research how bookkeeping is done")
+
+All [static], read from the player's exe (v1053.9.1110.1020), our own disassembly.
+
+### Counted objects and weak slots
+
+- Rosters, encounters, members, requests and entities share one base (`+0x7E03F0`): a count at
+  `+8` (the holder adds 1, `add [obj+8],-1` and, at 0, `+0x7E0560` = vtable `+0x10` with 1:
+  destroy and free), a magic at `+0xC`, and a **weak-slot holder at `+0x10`**.
+- `+0x8427A0(obj+0x10, &slot)` registers a pointer slot with the object (the holder keeps one
+  slot at `[+0x10]`, more in an array at `[+0x18]`); `+0x842890(obj+0x10, &slot)` takes it out.
+  When the object dies, every slot still registered with it is set to 0. A weak pointer is
+  therefore valid or null, never stale, as long as every move of a slot is re-registered.
+- Weak, not counted: an encounter's roster lists, `roster+0x250` (its encounter), `member+0x28`
+  (its roster), `member+0x70` (its person), a request's `+0x28` (its roster).
+  Counted (strong): a roster's member list `+0x220` (each member +1), `person+0x3E90` (its
+  member, +1 in `+0x6A01B0`), `roster+0x208` (its request), `encounter+0x710` (its director).
+
+### A roster's life
+
+1. Made with its group (constructor around `+0xB49100`: list `+0x220`, count `+0x228`; only the
+   constructor `+0xB4918C` and the end `+0xB4AF06` ever write the count).
+2. Started (vtable `+0x60`, `+0xB4A890`): one member per entry of its data that MaySpawn allows
+   (`+0xB93BC0`, `+0x5F5970`), then **one spawn request** (0xA0 bytes, vtable `+0x126E408`) kept at
+   `+0x208` and linked into the roster's request list (`+0xB4D0B0`: `roster+0xF8`, count
+   `+0x100`).
+3. Its people: when the request's people exist, the roster's callback `+0xB4A530` binds person i
+   to member i (`+0x6A01B0`), then tells the encounter (`+0x8B9430`, "rosters spawned and ready",
+   which tests its lists for nulls).
+4. Ended (vtable `+0x130` = `+0xB4AE80`): only through the end of an entity tree (`+0x849E30` and
+   its loop `+0x84A150`, flag 8 at `+0xE2`), which the world's unload runs for each root entity
+   (`+0x9A0AA0`). It lets its members go, empties its list, lets its request go (whose destructor
+   `+0xB49A40` unlinks it with `+0xB4D0B0` -> `+0xB4BC10`), then the base end `+0x848450`.
+   A member's defeat (`+0x9455A0` -> `+0xB4AB10`, state 3, recount `+0xB4DBF0` and its events) is
+   not an end.
+5. Freed when its count reaches 0: its destructor (around `+0xB496F0`) unregisters its own slots;
+   its death nulls the slots registered with it (an encounter's list entries).
+
+### An encounter's lists and director
+
+- Adding: `+0x897020(encounter, rosters)` -> `+0x89BF30` for `+0x740` and `+0x758` (append if not
+  there, `+0x6C3000` to grow, register the slot with `+0x8427A0`). 13 callers (script and mission
+  code); `+0x897070` adds to `+0x948` and `+0x758` the same way.
+- Removing: **never while the encounter lives**. The only code that takes the lists down is the
+  encounter's destructor (`+0x893249..+0x8932A0`: unregister every slot, free the arrays; release
+  the director `+0x710`). No compaction exists for these lists (the one the mod copied,
+  `+0x8CCF70..+0x8CD00D`, is a different list).
+- Readers: the ready test `+0x8B9430` checks for nulls; the director's walks (`+0xA4B5A0`,
+  `+0xA49CE0` and the ~40 other `[+0x740]` readers) do not. The game's invariant is therefore
+  that a roster of an encounter whose director runs does not die: an encounter and its rosters
+  go together (the group's unload ends them all), and the director runs only for an encounter in
+  play (`+0x8CD4E4`, from the walk of all encounters `+0x8CCBC8`: list `+0x34D8D50`, next `+0x670`).
+
+### A person's ties
+
+- `person+0x3E90` -> member (strong), `member+0x70` -> person (weak), `member+0x28` -> roster
+  (weak), `roster+0x250` -> encounter (weak).
+- The game's own people are made by their group's request and are part of the group's prefab
+  instance: they end with the group's entity tree, at the same time as its rosters and encounter.
+- `+0xB941B0(manager, member, 1, 1)` (behind `+0xB4BA50`) instantiates a person from the kind's
+  template with no owner (`+0x5A3760(template, 0xE, no transform)`), adds it to the world as a
+  root entity (`+0x8465D0`) and binds it. The game calls it for script actors (`+0x89FF0E`) and to
+  refresh members that have a person (`+0x8C1057`); a script's actor is its mission's to end.
+
+### The world's unload
+
+`+0x9A0AA0`: while the world's root list (`[world+0x110]`) has an entry, end its tree with
+`+0x849E30` (which unlinks it); a group's tree ends its rosters (`+0xB4AE80`), its people and its
+encounter; objects are freed as their counts fall. A root entity outside any group is ended in
+list order, whenever its turn comes.
+
+### Our actions against it, and where we diverged (the crashes)
+
+| Our action | The game at the same step | Divergence | Crashes |
+|---|---|---|---|
+| MakeMember + AddToList after the start | only in the start, before the request | the member is in no request: no person (harmless alone) | none (360 retirements, 0 crash) |
+| The game's defeat of a never-appeared member | defeat is for members of a fight, not an unload | ended a roster (last undefeated) while our people kept its encounter's director going | 1-7 |
+| `+0xB4BA50` person for a member | only script actors (owned by their mission) or refreshes | **our person has no owner group**: it outlives its group's unload, keeps its encounter (and director) going after the encounter's rosters died, and at the world's unload is ended in root order after what it was made from | 7b, 9 (director, nulls), 8 and 10 (unload, freed objects) |
+| Placement (SetWorldMatrix, velocity, spin) | the warp's own calls | none found | - |
+| Holds (+8 on rosters) | nobody holds a group's rosters past its unload | kept rosters past their owners' end | 8 |
+| List compaction (WeakRemoveAt) | the game never removes from a live encounter's lists | writes the game never makes | (none seen; removed for compliance) |
+| LeftMembers cleanup | - | bookkeeping only, no write | - |
+
+**The compliant rule**: our person must leave with its group, as the game's own people do. When
+the game ends any roster of the encounter our person stands in (the end hook runs at the start of
+the roster's end, before anything is let go), our person is ended with the game's own end of an
+entity tree (`+0x849E30`), and so is every one of ours when calm play stops (Jin down or dead, a
+warp, out of play), before the world's unload can reach them in root order. The mod no longer
+writes an encounter's lists, holds no roster and defeats no member.
