@@ -250,6 +250,35 @@ was Kage-Kubi's only with the tanto already drawn. **UNTESTED IN THE HEADSET.**
 | `smoke neck <cm>` (how near his neck) | 30 | 5 to 60 |
 | `smoke cone <deg>` (how far round from the middle of his back) | 80 | 10 to 180 |
 
+## The instant blink and the slowdown (2026-12-10, after the first headset look)
+
+The owner: "The blink should be instant. When I click R3 right now there's a delay." and "when you
+do this R3 click, you should get 3 seconds of time slowdown so that you can aim your hit and hit
+it. And that way it drops smoke in slow motion." **UNTESTED IN THE HEADSET.**
+
+- **Where the delay was:** the tap is decided by the pose job (one image after the pad), which
+  only stored the target for RealHit's camera update to start the pull (another image); then the
+  dash's own pull (22 m/s, about 0.35 s for 8 m) inside a 0.06 + 0.35 + 0.18 s black-out. The tap
+  itself still comes on the click's release (StickShift.h: a hold is the recenter).
+- **Now:** the pose job starts the mover's pull on the image that decides the tap
+  (`roommove::SetDash(target, blink speed, 0.012 s)`), at the blink's own speed (`blink speed`,
+  80 m/s: 8 m in about 0.1 s, OwnDash.h DashPull's new speed arguments), inside a 0.04 + 0.15 +
+  0.15 s black-out. The tanto's snatch from the hip is asked on the same image, so it is never
+  before the blink.
+- **The slowdown:** from the same image the world goes to `slow` (x0.1) for `slow_time` (3 s),
+  then eases back over 0.5 s, through the focus slot on Mushin's side (`clockslot::WantKage`, the
+  least of Mushin's and Kage-Kubi's wants), so Jin keeps his real speed (Mushin's jin layer and
+  dilation). The blink, the stab and the smoke happen in it; the player's stab window is the rest
+  of the slowdown (at least 0.4 s) before the mod's killing hit. No game moves while it slows (as
+  in Mushin's focus). Never with Mushin on (Kage-Kubi's gate refuses), ended at once by a
+  cutscene, a menu, Jin's death, Mushin or a challenge. No extra Resolve.
+
+| Word | Default | Range |
+|---|---|---|
+| `blink speed <m/s>` | 80 | 20 to 200 |
+| `slow <x>` (the world's scale; 1: none) | 0.1 | 0.05 to 1 |
+| `slow_time <s>` (0: none) | 3 | 0 to 10 |
+
 ## Settings: `kage_kubi.txt`
 
 A development switch (LauncherCore.h `DevSwitches`, removed by `tools/uninstall.ps1`): **off
@@ -262,7 +291,7 @@ turns it on. Words on any line; a number out of range keeps the default.
 | `range <m>` (the target's distance) | 8 | 2 to 15 |
 | `cooldown <s>` | 8 | 0 to 120 |
 | `cost <n>` (Resolve, when it can be read) | 1 | 0 to 10 |
-| `fade <s>` (the black-out's hold, 0: none) | 0.35 | 0 to 1.5 |
+| `fade <s>` (the black-out's hold, 0: none) | 0.15 | 0 to 1.5 |
 | `pair stab` / `pair assassinate` / `pair finisher` / `pair heavy` (the cut) | stab | |
 | `smoke 0` / `smoke 1` (drop the smoke on him) | 1 | |
 | `smoke cost 0` / `smoke cost 1` (one of Jin's) | 0 | |

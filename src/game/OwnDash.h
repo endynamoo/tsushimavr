@@ -58,8 +58,10 @@ inline constexpr float kDashContact = 110.0f;   // cm between them: he arrived (
 inline constexpr float kDashPullTime = 0.05f;   // s
 inline constexpr float kDashFastest = kPullSpeed;  // cm/s
 
-// How far Jin moves this frame toward `foe` (X and Y, cm); he alone moves.
-inline void DashPull(const float jin[2], const float foe[2], float dt, float out[2]) {
+// How far Jin moves this frame toward `foe` (X and Y, cm); he alone moves. `fastest` (cm/s) and
+// `pullTime` (s) are the dash's by default; Kage-Kubi's blink is faster (KageKubi.h kBlinkSpeed).
+inline void DashPull(const float jin[2], const float foe[2], float dt, float out[2],
+                     float fastest = kDashFastest, float pullTime = kDashPullTime) {
     out[0] = out[1] = 0.0f;
     const float dx = foe[0] - jin[0];
     const float dy = foe[1] - jin[1];
@@ -68,9 +70,11 @@ inline void DashPull(const float jin[2], const float foe[2], float dt, float out
         return;
     }
     const float gap = apart - kDashContact;
-    float move = gap * (1.0f - std::exp(-dt / kDashPullTime));
-    if (move > kDashFastest * dt) {
-        move = kDashFastest * dt;
+    if (!(fastest > 0.0f) || !std::isfinite(fastest)) fastest = kDashFastest;
+    if (!(pullTime > 0.0f) || !std::isfinite(pullTime)) pullTime = kDashPullTime;
+    float move = gap * (1.0f - std::exp(-dt / pullTime));
+    if (move > fastest * dt) {
+        move = fastest * dt;
     }
     out[0] = dx / apart * move;
     out[1] = dy / apart * move;

@@ -3685,7 +3685,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In Mushin's focus after its strike, the game's moves would time out in the slowed time
     // (GameMove.h counts real ms): the player's own hit, at the focus's damage, instead. The same
     // in a challenge's slow beat after a flash (ChallengeGame.h Slowed).
-    const bool inFocus = (mushin::Active() || challenge::Slowed()) && !suffering;
+    const bool inFocus =
+        (mushin::Active() || challenge::Slowed() || kagekubi::Slowed()) && !suffering;
     // An enemy who is not fighting Jin (unaware): the game turns X on him into its assassination,
     // which is the tanto's alone (the owner, bout 156: a heavy katana hit assassinated). The
     // player's own hit instead.
@@ -5460,7 +5461,8 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         g_kage.Start(now, target, kagekubi::GameMovePair(s.pair));
         g_kageHeadDone = false;
         roommove::NoteFoe(target);
-        roommove::SetDash(target);  // the dash's mover: to him, fast, in the black-out
+        // The blink's mover (the pose job set it on the tap's image already): to him, at once.
+        roommove::SetDash(target, s.blinkSpeed, kagekubi::kBlinkPullTime);
         kagekubi::BlinkBegan(jin);  // `smoke at start`: the smoke where Jin leaves
         Log("%s: BLINK to %llX, %.1f m: Jin pulled to him at the dash's speed; the cut: %s",
             kagekubi::kName, static_cast<unsigned long long>(target),
@@ -5480,10 +5482,12 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
                 g_kageHealthAtArrival = Health(target);
                 xr::TickPulse(0.7f);  // arrived: stab now
                 Log("%s: ARRIVED at %llX %.1f m away, %u ms after the click: the tanto stays in "
-                    "the hand; a stab on him in %llu ms is the cut, else the mod's",
+                    "the hand; a stab on him in %llu ms is the cut, else the mod's%s",
                     kagekubi::kName, static_cast<unsigned long long>(target), apart / 100.0f,
                     static_cast<unsigned>(now - g_kage.startedAt()),
-                    static_cast<unsigned long long>(kagekubi::kStabMs));
+                    static_cast<unsigned long long>(kagekubi::StabWindowMs(
+                        kagekubi::Current(), now - g_kage.startedAt())),
+                    kagekubi::Slowed() ? " (the world slowed: aim it)" : "");
                 return;
             }
             if (!g_moving.load(std::memory_order_relaxed)) {
@@ -5503,7 +5507,9 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         bool downed = false;
         const bool gone = KageDead(target, &downed);
         const bool struck = gone || Health(target) < g_kageHealthAtArrival - 0.01f;
-        if (g_kage.Strike(now, struck) != kagekubi::Event::Kill) {
+        const uint64_t window = kagekubi::StabWindowMs(kagekubi::Current(),
+                                                       g_kage.pairAt() - g_kage.startedAt());
+        if (g_kage.Strike(now, struck, window) != kagekubi::Event::Kill) {
             return;
         }
         if (gone) {
@@ -5560,9 +5566,10 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     }
     // A challenge's slow beat (ChallengeGame.h Slowed): no game move, whose real-ms times would
     // run short in the slowed time; the fallback hit, if any, instead.
-    if (challenge::Slowed()) {
+    if (challenge::Slowed() || kagekubi::Slowed()) {
         const bool made = fallback && MakeHit(*fallback);
-        Log("finisher: no game %s on %llX in the challenge's slow beat (Jin keeps his body)%s",
+        Log("finisher: no game %s on %llX in the slow beat (a challenge's or Kage-Kubi's; Jin keeps "
+            "his body)%s",
             gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target),
             !fallback ? "" : made ? "; the mod's own hit instead" : "; the mod's own hit FAILED");
         if (made) {

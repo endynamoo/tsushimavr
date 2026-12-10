@@ -57,6 +57,8 @@ std::atomic<ULONGLONG> g_stickTick{0};
 std::atomic<bool> g_free{false};
 std::atomic<bool> g_onFoot{false};  // not riding or climbing (Mushin's travel, SetOnFoot)
 std::atomic<uintptr_t> g_foe{0};          // in a finisher, the enemy
+std::atomic<float> g_dashFastest{0.0f};  // SetDash's: 0 the dash's own
+std::atomic<float> g_dashPullTime{0.0f};
 std::atomic<uintptr_t> g_dash{0};         // the mod's own dash (Mushin's, Kage-Kubi's): Jin to him, fast
 std::atomic<ULONGLONG> g_foeSeenTick{0};  // the enemy goes through this hook too
 std::atomic<float> g_foeAdd[2] = {};      // his share of the pull, for his next turn
@@ -973,7 +975,11 @@ void OnCopy(SafetyHookContext& ctx) {
     float dashPlace[2];
     if (!foe && dash && ReadPlace(dash, dashPlace)) {
         float jinMove[2];
-        owndash::DashPull(now, dashPlace, dt, jinMove);
+        const float fastest = g_dashFastest.load(std::memory_order_relaxed);
+        const float pullTime = g_dashPullTime.load(std::memory_order_relaxed);
+        owndash::DashPull(now, dashPlace, dt, jinMove,
+                          fastest > 0.0f ? fastest : owndash::kDashFastest,
+                          pullTime > 0.0f ? pullTime : owndash::kDashPullTime);
         add[0] += jinMove[0];
         add[1] += jinMove[1];
         pullMoved[0] += jinMove[0];
@@ -1217,9 +1223,12 @@ bool PairMoves() {
            g_pairMoves.load(std::memory_order_relaxed);
 }
 
-void SetDash(uintptr_t foe) {
+void SetDash(uintptr_t foe, float fastest, float pullTime) {
+    g_dashFastest.store(foe ? fastest : 0.0f, std::memory_order_relaxed);
+    g_dashPullTime.store(foe ? pullTime : 0.0f, std::memory_order_relaxed);
     if (g_dash.exchange(foe, std::memory_order_relaxed) != foe && foe) {
-        Log("pull: Jin dashes to %llX (the standoff chain)", static_cast<unsigned long long>(foe));
+        Log("pull: Jin dashes to %llX (%s)", static_cast<unsigned long long>(foe),
+            fastest > 0.0f ? "Kage-Kubi's blink" : "the standoff chain");
     }
 }
 
