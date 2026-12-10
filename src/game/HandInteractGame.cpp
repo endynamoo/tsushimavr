@@ -241,6 +241,14 @@ void Learn(Info& info, uintptr_t object) {
     info = Info{};
     info.object = object;
     info.classId = ClassOf(object, &info.vtable);
+    if (info.classId < 0) {
+        // No class id read (its vtable's slot 8 not `mov eax, id; ret`): its vtable alone tells
+        // it is still the same object, so the game's CURRENT one still reaches the scene (the
+        // interaction system's prompts; 2026-12-10: no prompt ever reached it, the cause not yet
+        // known: docs/INTERACTION.md section 3).
+        uintptr_t vtable = 0;
+        if (ReadValue(object, &vtable) && InImage(vtable)) info.vtable = vtable;
+    }
     char name[48];
     ClassName(info.classId, name, sizeof(name));
     size_t used = static_cast<size_t>(std::snprintf(info.label, sizeof(info.label), "%s", name));
@@ -289,6 +297,11 @@ tr::Facts ReadFacts(const Info& info) {
     }
     if (ReadValue(info.object + tr::game::kActionIcon, &icon)) f.icon = icon;
     if (ReadValue(info.object + tr::game::kDefaultText, &text)) f.text = text;
+    float hold = 0.0f;
+    if (ReadValue(info.object + tr::game::kHoldTime, &hold) && std::isfinite(hold) && hold > 0.0f &&
+        hold <= 10.0f) {
+        f.hold = hold;
+    }
     return f;
 }
 
@@ -421,11 +434,12 @@ void Traverse(const tr::Config& traverse, Info& info, uintptr_t object, int stat
         ReadValue(object + tr::game::kPrompt, &prompt);
         ReadValue(object + tr::game::kHidden, &hidden);
         Log("%s: a prompt: interact %llX (%s): navigation %d, icon %d, text %llX, crawlspace %d, "
-            "door %d, container %d, hidden %d, ui prompt %llX; %s; %s: %s; auto interact kind: %s",
+            "door %d, container %d, hold %.2f s, hidden %d, ui prompt %llX; %s; %s: %s; auto "
+            "interact kind: %s",
             tr::kName,
             static_cast<unsigned long long>(object), info.label, t.facts.navigation, t.facts.icon,
             static_cast<unsigned long long>(t.facts.text), t.facts.crawlspace ? 1 : 0,
-            t.facts.door ? 1 : 0, t.facts.container ? 1 : 0, hidden,
+            t.facts.door ? 1 : 0, t.facts.container ? 1 : 0, t.facts.hold, hidden,
             static_cast<unsigned long long>(prompt),
             places > 0 ? "placed" : "NO place readable",
             kind == tr::Kind::Traversal ? "A TRAVERSAL" : "not a traversal", tr::ReasonText(why),
@@ -605,6 +619,21 @@ void Measure(const float root[16], const float grips[2][3], const bool valid[2])
         const bool same = readable && ReadValue(object, &vtable) && vtable == info.vtable &&
                           info.vtable != 0;
         if (!same || state == -1 || s.state.load(std::memory_order_acquire) == -1) {
+            // The game's CURRENT one dropped: why, once a 5 s per object at most (the scene had
+            // never kept one until 2026-12-10: this says where they went).
+            static uintptr_t droppedWas = 0;
+            static uint64_t droppedAt = 0;
+            if (readable && state == 1 && (object != droppedWas || now - droppedAt >= 5000)) {
+                droppedWas = object;
+                droppedAt = now;
+                Log("%s: interact %llX is CURRENT but left out of the scene: %s (class %d, vtable "
+                    "%llX, learned %llX, the hook's state %d)",
+                    kName, static_cast<unsigned long long>(object),
+                    !same ? "its vtable is not the one learned" : "its state reads off",
+                    info.classId, static_cast<unsigned long long>(vtable),
+                    static_cast<unsigned long long>(info.vtable),
+                    s.state.load(std::memory_order_acquire));
+            }
             if (config.probe && config.on && info.said) {
                 Log("%s: interact %llX off (%s)", kName, static_cast<unsigned long long>(object),
                     !same ? "gone or reused" : "state off");

@@ -56,6 +56,14 @@ int main() {
           SpecOf(Action::Heal).thing == 23 && SpecOf(Action::Heal).keys[0] == 0xD0B59EE13A332E10ull);
     Check("assassination: the hidden tanto (5)", SpecOf(Action::Assassinate).thing == 5);
     Check("reason 123 first, then the game's own 117", kReasons[0] == 123 && kReasons[1] == 117);
+    Check("horse mount: the type-25 thing, 000000F72E79D0C9, the game's 117 first, RT after",
+          SpecOf(Action::Mount).thing == 25 && SpecOf(Action::Mount).keys[0] == 0xF72E79D0C9ull &&
+              ReasonAt(SpecOf(Action::Mount), 0) == 117 && ReasonAt(SpecOf(Action::Mount), 1) == 123 &&
+              ReasonAt(SpecOf(Action::Heal), 0) == 123 &&
+              std::string(SpecOf(Action::Mount).button) == "RT");
+    Check("horse mount: mount_direct is its word, on with no file",
+          Parse("").on[static_cast<int>(Action::Mount)] &&
+              !Parse("mount_direct off").on[static_cast<int>(Action::Mount)]);
 
     // The decision: what falls back to the button.
     Check("a yes presses nothing", !FallsBack(Answer::Yes));

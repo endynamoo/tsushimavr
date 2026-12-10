@@ -1,5 +1,8 @@
 # Auto interactions: research and design (2026-12-08)
 
+> **2026-12-10:** grown into the interaction system (`src/game/Interaction.h`, the right trigger
+> and the overtuned defaults): [INTERACTION.md](INTERACTION.md). This page is its history.
+
 The owner, 2026-12-08: "Check that the auto mount with the horse is on. I've been trying to use it
 and it's not working that well. Maybe increase the radius and decrease the threshold it takes to get
 on the horse. Also, the other right-trigger events (getting through a fence, getting through a

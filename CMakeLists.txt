@@ -2523,6 +2523,11 @@ set_target_properties(auto_interact_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the interaction system (Interaction.h): the tune block, the right trigger,
+# the new kinds and words, the call alternating with the button. Run:
+#   build\bin\interaction_selftest.exe
+tsv_selftest(interaction_selftest)
+
 # Offline checks for the walk-through traversals (AutoTraverse.h): the file's words, which
 # interacts are traversals, the gates, walking into it, once per approach; with the game's exe,
 # the fields and functions it reads and calls. Run:

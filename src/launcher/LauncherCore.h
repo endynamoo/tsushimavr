@@ -430,7 +430,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray (HandInteract.h); probe logs them
         L"auto_traverse.txt",  // walking into a squeeze-through (or a crawl) takes it, on without it; off, probe (logs only), setstate, hide (AutoTraverse.h)
-        L"auto_interact.txt",  // the auto interactions' rules per kind: horse, squeeze, crawl, door (AutoInteract.h, docs/AUTO-INTERACT.md)
+        L"auto_interact.txt",  // the interaction system's rules per kind: horse, squeeze, crawl, door, loot, talk, prompt; walking in and the right trigger (Interaction.h, docs/INTERACTION.md)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
         L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)
@@ -544,7 +544,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
         // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md); and the moves
         // asked of the game by key, on with no word: `horse_call_direct`, `heal_direct`,
-        // `assassinate_direct` on|off (game/DirectAsk.h, docs/OPENXR-ONLY.md step 3), and the
+        // `assassinate_direct`, `mount_direct` on|off (game/DirectAsk.h, docs/OPENXR-ONLY.md step 3), and the
         // mod's own X and Y: `finisher_direct`, `counter_direct`, `dodge_counter_direct`,
         // `execution_direct`, `end_suffering_direct`, `mushin_x_direct`, `heavy_direct` (step 4);
         // the game's block and parry: `block_direct` (step 5, game/DirectBlock.h).
