@@ -395,6 +395,15 @@ int main() {
                   en::ParseFile("48 24 12 size 3").size == 3.0f &&
                   en::ParseFile("16 8 4").often == 16.0f && same(en::ParseFile(""), none) &&
                   same(en::ParseFile(nullptr), none));
+        Check("person: on by default and in the shipped text (docs/SPAWN-NEVER-APPEARS.md)",
+              none.person && en::Parse(en::kShippedText).person && en::ParseFile("").person);
+        Check("person: `person 0` turns it off, any other number keeps it on, a bare word does nothing",
+              !en::Parse("48 24 12 size 3 garrison 3 person 0").person &&
+                  !en::Parse("PERSON=0").person && en::Parse("person 1").person &&
+                  en::Parse("person 2").person && en::Parse("person").person &&
+                  !en::ParseFile("48 24 12 person 0").person &&
+                  en::Parse("48 24 12 size 3 garrison 3 person 0").size == 3.0f &&
+                  en::Parse("person 0 48 24 12").often == 48.0f);
         Check("war: same words", en::SameWords("a b", " a\tb\n") && !en::SameWords("a b", "a bc") &&
                                      !en::SameWords("a b", "a") && !en::SameWords("ab", "a b"));
         Check("war: animals, held to 1..12", en::Parse("animals 5").animals == 5.0f &&

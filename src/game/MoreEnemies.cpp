@@ -1004,8 +1004,9 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
             continue;
         }
         if (batchLeft <= 0) continue;
-        // In view, or nearer than horde::kNearestCm (the place first seen; the game spawns the
-        // copies at the entry's own spawn): waits kWaitInViewMs, too near twice that. Before
+        // In view, or nearer than horde::kNearestCm (the place first seen; the spawn system puts
+        // each copy's person beside a living member of the group, SpawnSystem.h PersonSpot):
+        // waits kWaitInViewMs, too near twice that. Before
         // 2026-12-09 a group first seen within 12 m of the eye never got any.
         const float score = horde::SpotScore(g->at, eye, yaw);
         const uint64_t waited = now - g->firstMs;
@@ -1844,6 +1845,8 @@ void Set(bool on, const Settings& settings) {
     const float oldFps = g_groupFps.exchange(settings.fps);
     // The one cap and frame-rate guard of every caller's members (SpawnSystem.h).
     spawnsys::SetLimits(settings.cap, settings.fps);
+    // `person`: each new member's person asked of the game (docs/SPAWN-NEVER-APPEARS.md).
+    spawnsys::SetPersonMode(settings.person);
     if (was == on && oldOften == often && oldMany == many && oldGroups == groups &&
         oldSize == size && oldGarrison == garrison && oldAnimals == animals &&
         oldCap == settings.cap &&

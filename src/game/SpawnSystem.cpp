@@ -23,6 +23,35 @@ namespace {
 // none, the roster's member state setter (state 3). The member stays in the roster's list.
 constexpr uintptr_t kDefeatMemberAt = 0x9455A0;
 
+// The member's person (docs/SPAWN-NEVER-APPEARS.md): the roster's "make member i's person"
+// (+0xB4BA50: +0xB941B0(manager, list[i], 1, 1), then [person+0x1670]+0x29C = -1), the person
+// maker it calls, and the warp's placing calls (PLACE-JIN.md): SetWorldMatrix and the velocity
+// and spin setters (vtable +0x178 / +0x180 of CStep, CStepSwap and CHero alike). Each checked
+// byte for byte at SetGame.
+constexpr uintptr_t kMemberPersonAt = 0xB4BA50;
+constexpr uint8_t kMemberPersonCode[] = {
+    0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x81, 0x20, 0x02, 0x00, 0x00, 0x41, 0xB9, 0x01, 0x00, 0x00,
+    0x00, 0x48, 0x8B, 0x0D, 0x28, 0x90, 0x9B, 0x02, 0x45, 0x8B, 0xC1, 0x48, 0x63, 0xD2, 0x48, 0x8B,
+    0x14, 0xD0, 0xE8, 0x39, 0x87, 0x04, 0x00, 0x48, 0x8B, 0xC8, 0x48, 0x85, 0xC0, 0x75, 0x05, 0x48,
+    0x83, 0xC4, 0x28, 0xC3, 0x48, 0x8B, 0x80, 0x70, 0x16, 0x00, 0x00, 0x48, 0xC7, 0x80, 0x9C, 0x02,
+    0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0x8B, 0xC1, 0x48, 0x83, 0xC4, 0x28, 0xC3};
+constexpr uintptr_t kPersonMakerAt = 0xB941B0;
+constexpr uint8_t kPersonMakerCode[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57,
+    0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x72, 0x40,
+    0x4C, 0x8B, 0xF2, 0x48, 0x8B, 0x6A, 0x70};
+constexpr uintptr_t kSetWorldMatrixAt = 0x93F2E0;
+constexpr uint8_t kSetWorldMatrixCode[] = {0x40, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00,
+                                           0x00, 0x00, 0x48, 0x8B, 0x05};
+constexpr uintptr_t kSetVelocityAt = 0x591F50, kSetSpinAt = 0x591F80;
+constexpr uint8_t kSetterCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8};
+constexpr uintptr_t kSlotVelocity = 0x178, kSlotSpin = 0x180;
+constexpr uintptr_t kWorldMatrix = 0x150;  // an entity's world matrix (16 floats, rows)
+
+using MemberPersonFn = uintptr_t (*)(uintptr_t roster, int32_t index);
+using SetMatrixFn = void (*)(uintptr_t entity, const float* matrix);
+using SetVectorFn = void (*)(uintptr_t entity, const float* vector);
+
 using DefeatMemberFn = void (*)(uintptr_t member);
 using MaySpawnFn = bool (*)(uintptr_t manager, uint64_t kind);
 using MakeMemberFn = uintptr_t* (*)(uintptr_t manager, uintptr_t* member, uintptr_t roster,
@@ -42,6 +71,10 @@ std::atomic<uintptr_t> g_base{0};
 std::atomic<bool> g_ready{false};
 std::atomic<int> g_cap{48};
 std::atomic<float> g_fps{50.0f};
+std::atomic<bool> g_personOn{true};     // more_enemies.txt `person`
+std::atomic<bool> g_personReady{false}; // the person code's bytes are as expected
+LineGate g_madeLines, g_endLines;       // under g_lock
+uint64_t g_asked[static_cast<int>(Ask::Count)] = {};  // under g_lock: by what was asked
 
 std::recursive_mutex g_lock;
 Registry g_registry;          // under g_lock
@@ -131,6 +164,130 @@ bool CallDefeat(uintptr_t member) {
     }
 }
 
+// The roster's own "make member `index`'s person" (+0xB4BA50). 0: none made; `faulted` set if
+// the call faulted.
+uintptr_t CallMemberPerson(uintptr_t roster, int32_t index, bool* faulted) {
+    *faulted = false;
+    __try {
+        return reinterpret_cast<MemberPersonFn>(Base() + kMemberPersonAt)(roster, index);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *faulted = true;
+        return 0;
+    }
+}
+
+// The warp's placing calls for a person: SetWorldMatrix, then no velocity and no spin when its
+// vtable's slots are the entity's own setters (PlaceJinGame.cpp CallPlaceMount).
+bool CallPlacePerson(uintptr_t person, const float* matrix) {
+    alignas(16) const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    __try {
+        const uintptr_t base = Base();
+        const uintptr_t vtable = *reinterpret_cast<const uintptr_t*>(person);
+        reinterpret_cast<SetMatrixFn>(base + kSetWorldMatrixAt)(person, matrix);
+        if (*reinterpret_cast<const uintptr_t*>(vtable + kSlotVelocity) == base + kSetVelocityAt) {
+            reinterpret_cast<SetVectorFn>(base + kSetVelocityAt)(person, zero);
+        }
+        if (*reinterpret_cast<const uintptr_t*>(vtable + kSlotSpin) == base + kSetSpinAt) {
+            reinterpret_cast<SetVectorFn>(base + kSetSpinAt)(person, zero);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CodeMatches(uintptr_t offset, const uint8_t* bytes, size_t size) {
+    uint8_t here[96] = {};
+    if (size > sizeof(here) || !Read(Base() + offset, here, size)) return false;
+    return std::memcmp(here, bytes, size) == 0;
+}
+
+int32_t IndexInRoster(uintptr_t roster, uintptr_t member) {
+    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+    const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
+    for (int32_t i = n - 1; list && member && i >= 0 && i < 4096; --i) {  // ours is the last
+        if (Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0) == member) return i;
+    }
+    return -1;
+}
+
+bool PersonAlive(uintptr_t who);
+bool IsPerson(uintptr_t object);
+
+// A living member of `roster` other than `member`, his place and world matrix (the donor). 0 none.
+uintptr_t Donor(uintptr_t roster, uintptr_t member, float at[3], float matrix[16], bool* matrixOk) {
+    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+    const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
+    for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
+        const uintptr_t other = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+        if (!other || other == member) continue;
+        const uintptr_t who = Get<uintptr_t>(other + horde::kMemberPerson, 0);
+        if (!who || !IsPerson(who) || !PersonAlive(who)) continue;
+        if (!Read(who + horde::kPlace, at, sizeof(float) * 3) || !PlaceOk(at)) continue;
+        *matrixOk = Read(who + kWorldMatrix, matrix, sizeof(float) * 16);
+        return who;
+    }
+    return 0;
+}
+
+// The member's person, asked of the game and placed beside its donor (docs/SPAWN-NEVER-APPEARS.md).
+// Under g_lock, right after the member was made and kept.
+void AskPerson(Member& m, int k) {
+    const uint64_t now = GetTickCount64();
+    auto done = [&](Ask a) { m.ask = a; ++g_asked[static_cast<int>(a)]; };
+    if (!g_personOn.load(std::memory_order_relaxed)) return done(Ask::Off);
+    if (!g_personReady.load(std::memory_order_relaxed)) return done(Ask::NotReady);
+    float donorAt[3] = {}, donorM[16] = {};
+    bool donorMOk = false;
+    const uintptr_t donor = Donor(m.roster, m.member, donorAt, donorM, &donorMOk);
+    if (!donor) {
+        done(Ask::NoDonor);
+        if (g_madeLines.Allow(now)) {
+            Log("spawn: member %p (%s, roster %p): %s", reinterpret_cast<void*>(m.member),
+                CallerName(m.caller), reinterpret_cast<void*>(m.roster), AskName(m.ask));
+        }
+        return;
+    }
+    const int32_t index = IndexInRoster(m.roster, m.member);
+    if (index < 0) return done(Ask::NoIndex);
+    bool faulted = false;
+    const uintptr_t person = CallMemberPerson(m.roster, index, &faulted);
+    if (faulted || !person) {
+        done(faulted ? Ask::Faulted : Ask::NoPerson);
+        if (g_madeLines.Allow(now)) {
+            Log("spawn: member %p (%s, roster %p, index %d): %s", reinterpret_cast<void*>(m.member),
+                CallerName(m.caller), reinterpret_cast<void*>(m.roster), index, AskName(m.ask));
+        }
+        return;
+    }
+    done(Ask::Made);
+    m.madePerson = person;
+    float gameAt[3] = {};
+    const bool gameAtOk = Read(person + horde::kPlace, gameAt, sizeof(gameAt));
+    float jin[3] = {};
+    const uintptr_t hero = Get<uintptr_t>(Base() + horde::kLocalHero, 0);
+    const bool jinOk = hero && Read(hero + horde::kPlace, jin, sizeof(jin)) && PlaceOk(jin);
+    float spot[3] = {};
+    if (IsPerson(person) && PersonSpot(donorAt, jinOk ? jin : nullptr, k, spot)) {
+        float matrix[16] = {};
+        PersonMatrix(donorMOk ? donorM : nullptr, spot, matrix);
+        m.placed = CallPlacePerson(person, matrix);
+    }
+    if (g_madeLines.Allow(now)) {
+        const float dx = spot[0] - jin[0], dy = spot[1] - jin[1];
+        Log("spawn: the game made person %p for member %p (%s, roster %p, index %d) at (%.0f %.0f "
+            "%.0f); %s (%.0f %.0f %.0f) beside person %p, %.1f m from Jin",
+            reinterpret_cast<void*>(person), reinterpret_cast<void*>(m.member), CallerName(m.caller),
+            reinterpret_cast<void*>(m.roster), index, gameAtOk ? static_cast<double>(gameAt[0]) : 0.0,
+            gameAtOk ? static_cast<double>(gameAt[1]) : 0.0,
+            gameAtOk ? static_cast<double>(gameAt[2]) : 0.0,
+            m.placed ? "placed at" : "NOT placed (not a person, or the call faulted); meant for",
+            static_cast<double>(spot[0]), static_cast<double>(spot[1]), static_cast<double>(spot[2]),
+            reinterpret_cast<void*>(donor),
+            jinOk ? std::sqrt(static_cast<double>(dx * dx + dy * dy)) / 100.0 : -1.0);
+    }
+}
+
 bool InRosterList(uintptr_t roster, uintptr_t member) {
     const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
     const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
@@ -191,7 +348,7 @@ void LogWhyUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
 const char* RetireUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
     if (!IsRoster(roster)) return "its roster went";
     const bool listed = InRosterList(roster, member);
-    if (listed) LogWhyUnspawned(who, roster, member);
+    if (listed && who) LogWhyUnspawned(who, roster, member);  // who null: the line gate is shut
     const uintptr_t person = listed ? Get<uintptr_t>(member + horde::kMemberPerson, 0) : 0;
     const int32_t state = Get<int32_t>(member + horde::kMemberState, -99);
     if (horde::WhatOfUnspawned(listed, person != 0, state) == horde::Unspawned::Leave) {
@@ -243,6 +400,22 @@ Note NoteOf(Event e, const Member& m, uint64_t now) {
     return n;
 }
 
+// The persons of the members made since the last look, at most kMostPersonsPerLook (each makes
+// a character in the game: paced as the retirements are, bout 267). Under g_lock.
+void AskPersons() {
+    int asked = 0;
+    g_registry.ForEach([&](Member& m) {
+        if (m.ask != Ask::NotAsked || m.life != Life::Waiting || !MayAskPerson(asked)) return;
+        ++asked;
+        // Its number among ours in this roster spreads the people around their donor.
+        int k = 0;
+        g_registry.ForEach([&](const Member& o) {
+            k += o.roster == m.roster && o.member != m.member && o.ask != Ask::NotAsked ? 1 : 0;
+        });
+        AskPerson(m, k);
+    });
+}
+
 // Every member's step: appeared, died, retired, its roster gone. Under g_lock.
 void StepMembers(uint64_t now) {
     int retired = 0;
@@ -255,6 +428,13 @@ void StepMembers(uint64_t now) {
         g_inbox[c].Push(NoteOf(e, m, now));
         if (e == Event::Appeared) {
             ++g_tally.appeared[c];
+            if (g_endLines.Allow(now)) {
+                Log("spawn: member %p (%s) appeared: person %p%s, %llu ms after it was made",
+                    reinterpret_cast<void*>(m.member), CallerName(m.caller),
+                    reinterpret_cast<void*>(m.person),
+                    m.madePerson && m.madePerson != m.person ? " (not the one the mod asked for)" : "",
+                    static_cast<unsigned long long>(now >= m.madeMs ? now - m.madeMs : 0));
+            }
             return;
         }
         if (e == Event::Died && !Hostile(m.faction)) {
@@ -279,10 +459,14 @@ void StepMembers(uint64_t now) {
             g_watch.Drop(m.person);
         } else if (e == Event::NeverAppeared) {
             ++g_tally.never[c];
-            const char* done = RetireUnspawned(CallerName(m.caller), m.roster, m.member);
-            Log("spawn: a %s member (%s, roster %p) did not appear in %.0f s: %s", CallerName(m.caller),
-                FactionName(m.faction), reinterpret_cast<void*>(m.roster),
-                static_cast<double>(kAppearMs) / 1000.0, done);
+            const bool line = g_endLines.Allow(now);
+            const char* done = RetireUnspawned(line ? CallerName(m.caller) : nullptr, m.roster, m.member);
+            if (line) {
+                Log("spawn: a %s member %p (%s, roster %p) did not appear in %.0f s (%s): %s",
+                    CallerName(m.caller), reinterpret_cast<void*>(m.member), FactionName(m.faction),
+                    reinterpret_cast<void*>(m.roster), static_cast<double>(kAppearMs) / 1000.0,
+                    NeverReason(m), done);
+            }
         }
         m = Member{};
     });
@@ -368,6 +552,20 @@ void Summary(uint64_t now) {
     }
     const Filter mongol = ByFaction(Faction::Mongol), oni = ByFaction(Faction::Oni),
                  ally = ByFaction(Faction::Ally);
+    Log("spawn: persons %s: %llu made by the game, %llu made none, %llu faulted, %llu with no donor, "
+        "%llu not in their roster, %llu off, %llu not ready; %llu member lines and %llu end lines not "
+        "written (at most %d each in %llu s)",
+        g_personOn.load() ? (g_personReady.load() ? "on" : "on, NOT ready") : "off (person 0)",
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Made)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoPerson)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Faulted)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoDonor)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoIndex)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Off)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NotReady)]),
+        static_cast<unsigned long long>(g_madeLines.skipped()),
+        static_cast<unsigned long long>(g_endLines.skipped()), kMemberLines,
+        static_cast<unsigned long long>(kMemberLineMs / 1000));
     Log("spawn: %d of the mod's members (cap %d), budget %.1f, %.0f fps (guard %.0f); Mongol %d "
         "alive %d waiting, made %llu, deaths seen %llu; Oni %d alive %d waiting, made %llu, deaths "
         "seen %llu; Ally %d alive %d waiting, made %llu, down %llu; by caller: %s",
@@ -393,6 +591,27 @@ void SetGame(uintptr_t base, bool ready) {
     Log("spawn: the spawn system %s (one path for the groups, the horde, legends, the Oni groups, "
         "the fortress and the clones)",
         ready ? "ready" : "NOT ready (the roster code is not as expected: nothing is made)");
+    const bool member = ready && CodeMatches(kMemberPersonAt, kMemberPersonCode, sizeof(kMemberPersonCode));
+    const bool maker = ready && CodeMatches(kPersonMakerAt, kPersonMakerCode, sizeof(kPersonMakerCode));
+    const bool matrix =
+        ready && CodeMatches(kSetWorldMatrixAt, kSetWorldMatrixCode, sizeof(kSetWorldMatrixCode));
+    const bool setters = ready && CodeMatches(kSetVelocityAt, kSetterCode, sizeof(kSetterCode)) &&
+                         CodeMatches(kSetSpinAt, kSetterCode, sizeof(kSetterCode));
+    g_personReady.store(member && maker && matrix && setters);
+    Log("spawn: the person path is %s (the roster's member person +0xB4BA50 %s, the person maker "
+        "+0xB941B0 %s, SetWorldMatrix +0x93F2E0 %s, the velocity and spin setters %s); more_enemies.txt "
+        "person %s",
+        g_personReady.load() ? "ready" : "NOT ready (members only, as before)", member ? "ok" : "NOT as expected",
+        maker ? "ok" : "NOT as expected", matrix ? "ok" : "NOT as expected", setters ? "ok" : "NOT as expected",
+        g_personOn.load() ? "on" : "off");
+}
+
+void SetPersonMode(bool on) {
+    if (g_personOn.exchange(on) != on) {
+        Log("spawn: more_enemies.txt person %s: %s", on ? "on" : "off",
+            on ? "each new member's person is asked of the game and placed beside its group"
+               : "members only (their people are never made; docs/SPAWN-NEVER-APPEARS.md)");
+    }
 }
 
 bool Ready() { return g_ready.load(std::memory_order_relaxed); }
@@ -454,9 +673,15 @@ uintptr_t Spawn(const Request& r, const char** why, Refusal* refusal) {
     m.faction = r.faction;
     m.group = r.group;
     m.madeMs = now;
-    g_registry.Add(m);  // room was checked (Admit's Full)
+    Member* kept = g_registry.Add(m);  // room was checked (Admit's Full)
     ++g_tally.made[c];
     ++g_tally.madeBy[static_cast<int>(r.faction)];
+    if (g_madeLines.Allow(now)) {
+        Log("spawn: made member %p (%s, %s, roster %p, index %d, kind %llX)",
+            reinterpret_cast<void*>(member), CallerName(r.caller), FactionName(r.faction),
+            reinterpret_cast<void*>(r.roster), index, static_cast<unsigned long long>(kind));
+    }
+    (void)kept;  // its person is asked at the next looks, a few a look (AskPersons)
     out = Refusal::None;
     reason = "";
     return member;
@@ -483,6 +708,7 @@ void Tick(bool playing) {
     g_lastLook = now;
     std::lock_guard lock(g_lock);
     g_budget.Refill(now);
+    AskPersons();  // any caller's, in play or not (the menu's practice yard)
     StepMembers(now);
     if (playing) Census(now);
     PublishOniWaiting();
