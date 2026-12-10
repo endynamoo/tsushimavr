@@ -124,7 +124,9 @@ inline const std::vector<Default>& All() {
         {L"tutorials.txt", "off\n"},
         // The flat game's progression cards stamped out (Progression.h; the owner, 2026-12-09,
         // bout 266: "Stamp out experience, leveling up and the skill menu"; everything from the
-        // flat game is rebuilt for VR). The same with no file; `on` the game's own cards.
+        // flat game is rebuilt for VR). The same with no file; `on` the game's own cards. `off`
+        // also stops the experience itself (ProgressionXp.h, 2026-12-10, untested): no Legend
+        // level or technique point from play; `xp` lets it add up again.
         {L"progression.txt", "off\n"},
         // The held-A cutscene skip OFF for 0.2 (the owner, 2026-12-09: ship it off; its spirit-start
         // path needs more testing). "on" or an empty file turns it back on.

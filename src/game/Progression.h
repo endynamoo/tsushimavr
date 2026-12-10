@@ -28,11 +28,17 @@
 // progression.txt: no file (or `off`, the default for 0.2): as above, the flat game's
 // progression cards are stamped out. `on`: the game's own cards stay (shown on the floating
 // screen, the player's buttons to the game). `probe`: the cards are logged only.
+//
+// The experience itself (ProgressionXp.h, ProgressionXpGame.cpp) follows the cards' word: `off`
+// stops it (no Legend level, no technique point from play), `on` leaves the game's, `probe` logs
+// every change. A word of its own overrides that: `noxp` stops it, `xp` leaves the game's,
+// `xpprobe` logs (so `on noxp` is the game's cards without the experience).
 
 #include <cstdint>
 #include <string>
 
 #include "game/GameMenu.h"
+#include "game/ProgressionXp.h"
 
 namespace tsv::progression {
 
@@ -40,8 +46,21 @@ enum class Mode { StampOut, Game, Probe };
 
 struct Config {
     Mode mode = Mode::StampOut;
+    bool xpGiven = false;  // a word of the experience's own
+    progressionxp::Mode xp = progressionxp::Mode::Block;
     bool unknown = false;
 };
+
+// The experience's mode: its own word, else the cards'.
+inline progressionxp::Mode XpMode(const Config& c) {
+    if (c.xpGiven) return c.xp;
+    switch (c.mode) {
+        case Mode::StampOut: return progressionxp::Mode::Block;
+        case Mode::Game: return progressionxp::Mode::Allow;
+        case Mode::Probe: return progressionxp::Mode::Probe;
+    }
+    return progressionxp::Mode::Block;
+}
 
 inline const char* ModeName(Mode m) {
     switch (m) {
@@ -57,11 +76,18 @@ inline Config Parse(const std::string& text) {
     Config c;
     std::string word;
     bool comment = false;
+    const auto Xp = [&](progressionxp::Mode m) {
+        c.xp = m;
+        c.xpGiven = true;
+    };
     const auto take = [&]() {
         if (word.empty()) return;
         if (word == "off" || word == "stamp" || word == "stampout") c.mode = Mode::StampOut;
         else if (word == "on" || word == "game") c.mode = Mode::Game;
         else if (word == "probe") c.mode = Mode::Probe;
+        else if (word == "noxp" || word == "xpoff") Xp(progressionxp::Mode::Block);
+        else if (word == "xp" || word == "xpon") Xp(progressionxp::Mode::Allow);
+        else if (word == "xpprobe") Xp(progressionxp::Mode::Probe);
         else c.unknown = true;
         word.clear();
     };

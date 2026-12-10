@@ -298,6 +298,78 @@ void Cards() {
 
 }  // namespace
 
+// The experience stopped (ProgressionXp.h): the words, the decision and the log's rate.
+void Experience() {
+    namespace pg = tsv::progression;
+    namespace px = tsv::progressionxp;
+    Check("xp: no file stops it", pg::XpMode(pg::Parse("")) == px::Mode::Block);
+    Check("xp: off stops it", pg::XpMode(pg::Parse("off")) == px::Mode::Block);
+    Check("xp: on is the game's", pg::XpMode(pg::Parse("on")) == px::Mode::Allow);
+    Check("xp: probe logs", pg::XpMode(pg::Parse("probe")) == px::Mode::Probe);
+    Check("xp: on noxp", pg::XpMode(pg::Parse("on noxp")) == px::Mode::Block &&
+                             pg::Parse("on noxp").mode == pg::Mode::Game);
+    Check("xp: off xp", pg::XpMode(pg::Parse("off, XP")) == px::Mode::Allow &&
+                            pg::Parse("off xp").mode == pg::Mode::StampOut);
+    Check("xp: xpprobe", pg::XpMode(pg::Parse("xpprobe # note")) == px::Mode::Probe);
+    Check("xp: words known", !pg::Parse("noxp xpoff xpon xp xpprobe").unknown);
+    Check("xp: last word wins", pg::XpMode(pg::Parse("noxp\nxp")) == px::Mode::Allow);
+
+    Check("xp: sources", px::SourceOf(0x6BCB5F, true) == px::Source::RewardItem &&
+                             px::SourceOf(0x9712C6, true) == px::Source::Table &&
+                             px::SourceOf(0x97148F, true) == px::Source::Loadout &&
+                             px::SourceOf(0x97148F, false) == px::Source::Unknown &&
+                             px::SourceOf(0x123, true) == px::Source::Unknown);
+    Check("xp: source names", std::string(px::SourceName(px::Source::Unknown)) == "another caller" &&
+                                  std::string(px::SourceName(px::Source::Table)) == "the XP table");
+
+    px::Write grant;
+    grant.track = 0;
+    grant.delta = 150;
+    grant.source = px::Source::RewardItem;
+    Check("xp: a grant is blocked", px::Decide(px::Mode::Block, grant) == px::Verdict::Block);
+    Check("xp: allowed", px::Decide(px::Mode::Allow, grant) == px::Verdict::Pass);
+    Check("xp: probe logs it", px::Decide(px::Mode::Probe, grant) == px::Verdict::Log);
+    px::Write iki = grant;
+    iki.track = 1;
+    iki.source = px::Source::Unknown;
+    Check("xp: track 1, any caller, blocked", px::Decide(px::Mode::Block, iki) == px::Verdict::Block);
+    px::Write spend = grant;
+    spend.delta = -40;
+    Check("xp: a spend passes", px::Decide(px::Mode::Block, spend) == px::Verdict::Pass);
+    Check("xp: probe logs a spend", px::Decide(px::Mode::Probe, spend) == px::Verdict::Log);
+    px::Write zero = grant;
+    zero.delta = 0;
+    Check("xp: zero passes", px::Decide(px::Mode::Probe, zero) == px::Verdict::Pass);
+    px::Write counter = grant;
+    counter.track = 8;
+    counter.delta = 1;
+    counter.source = px::Source::CountA;
+    Check("xp: a counter track passes", px::Decide(px::Mode::Block, counter) == px::Verdict::Pass);
+    px::Write loadout = grant;
+    loadout.source = px::Source::Loadout;
+    Check("xp: the loadout passes", px::Decide(px::Mode::Block, loadout) == px::Verdict::Pass);
+    px::Write loadoutElsewhere = grant;
+    loadoutElsewhere.source = px::Source::Unknown;
+    loadoutElsewhere.flag = 1;
+    loadoutElsewhere.context = ~0ull;
+    Check("xp: a loadout by its flags passes",
+          px::Decide(px::Mode::Block, loadoutElsewhere) == px::Verdict::Pass);
+    loadoutElsewhere.context = 0x6A2ACA8;
+    Check("xp: flag 1 alone is a grant",
+          px::Decide(px::Mode::Block, loadoutElsewhere) == px::Verdict::Block);
+
+    px::LogGate gate;
+    uint32_t quiet = 99;
+    int taken = 0;
+    for (int i = 0; i < px::kFree; ++i) taken += gate.Take(1000, &quiet) ? 1 : 0;
+    Check("xp log: the first lines all", taken == px::kFree && quiet == 0);
+    Check("xp log: then one a second", !gate.Take(1500, &quiet));
+    Check("xp log: with the quiet count", gate.Take(2000, &quiet) && quiet == 1);
+    int more = 0;
+    for (uint64_t t = 3000; t < 3000 + 1000ull * px::kMost; t += 1000) more += gate.Take(t, &quiet) ? 1 : 0;
+    Check("xp log: a session's most", gate.Lines() == px::kMost && more == px::kMost - px::kFree - 1);
+}
+
 int main() {
     Parsing();
     Screens();
@@ -306,6 +378,7 @@ int main() {
     Describing();
     Deciding();
     Cards();
+    Experience();
     std::printf("game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

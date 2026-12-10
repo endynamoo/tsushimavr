@@ -207,6 +207,8 @@ inline constexpr Signature kSignatures[] = {
     {"ResolveSetStore", 0x8FB6AD, "F3 0F 11 89 A4 43 00 00 48 39 0D ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
     {"ResolveAdjust", 0x8E28E0, "48 8B C4 48 89 58 10 48 89 68 18 56 48 81 EC 80 00 00 00", 0, Resolve::Direct, 0, 0},
     {"ResolveCurrent", 0x8EB250, "48 89 5C 24 08 57 48 83 EC 20 80 B9 70 40 00 00 00 48 8B D9 74 ?? 48 8B 89 78 40 00 00 48 85 C9 74 ?? BA 8F 00 00 00", 0, Resolve::Direct, 0, 0},
+    {"XpAdjust", 0x519030, "45 85 C0 0F 84 ?? ?? ?? ?? 48 8B C4 44 88 48 20", 0, Resolve::Direct, 0, 0},
+    {"XpAdjustHook", 0x519039, "48 8B C4 44 88 48 20 89 50 10 55 56", 0, Resolve::Direct, 0, 0},
     {"ResolveMax", 0x8EB310, "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? F3 0F 10 83 44 46 00 00", 0, Resolve::Direct, 0, 0},
     {"ReviveCost", 0x8E6E60, "40 53 48 83 EC 30 48 8B D9 0F 29 74 24 20 48 8D 0D ?? ?? ?? ??", 0, Resolve::Direct, 0, 0},
     {"QuickFireChoiceGet", 0x8E2C10, "48 83 EC 28 48 8B 49 38 80 B9 70 40 00 00 00 75 ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 84 C0 0F 45 0D ?? ?? ?? ?? 8B C1 48 83 C4 28 C3 B8 FF FF FF FF 48 83 C4 28 C3 CC CC CC CC CC CC CC CC CC CC 48 63 C2", 0, Resolve::Direct, 0, 0},

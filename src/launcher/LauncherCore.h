@@ -478,7 +478,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"tutorials.txt",
         // The flat game's progression cards (new tool, new item, the techniques screen a level-up
         // puts up): off with no file, confirmed and closed for the player; `on` the game's own,
-        // `probe` logs (Progression.h).
+        // `probe` logs (Progression.h). `off` also stops the experience (ProgressionXp.h); `xp`,
+        // `noxp` and `xpprobe` set that alone.
         L"progression.txt",
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
