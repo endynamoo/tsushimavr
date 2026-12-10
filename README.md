@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.1.467** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.1.468** · Total working hours: **116** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -449,7 +449,7 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 ***The invasion has begun.*** *(2026-12-09, bout 268)*
 
-![In a green forest, Jin draws and cuts down the nearest Mongol, then slash after slash dashes him from one enemy to the next until five are down](assets/chain-slash.gif)
+![In a green forest, Jin draws and cuts down the nearest Mongol, then slash after slash dashes him from one enemy to the next until five are down](assets/chain-slash-five.gif)
 
 *The challenge's chain-slash: five kills in under five seconds. The first draw dashes Jin to the nearest enemy, and each slash right after a kill dashes him to the next, in real time (2026-12-09, bout 268).*
 
