@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 
 #include "game/SwordBody.h"
@@ -387,6 +388,149 @@ void TestLimbMoves() {
     Check("limb: to the front", drawn[kSamples - 1][0] > 20.5f);
 }
 
+// His armour (2026-12-10): the capsules stand out by the pads, the shoulder guards and the
+// skirt are there, bare is as before, and the arm exemptions carry to the guards.
+Joints WithArms() {
+    Joints j = Standing();
+    j.upperArm[0] = j.upperArm[1] = true;
+    j.forearm[0] = true;
+    for (int side = 0; side < 2; ++side) {
+        const float y = side == 0 ? 20.0f : -20.0f;
+        const float shoulder[3] = {0, y, 145}, elbow[3] = {0, y, 115}, wrist[3] = {20, y, 105};
+        const float fingers[3] = {1, 0, 0};
+        std::memcpy(j.shoulder[side], shoulder, sizeof(shoulder));
+        std::memcpy(j.elbow[side], elbow, sizeof(elbow));
+        std::memcpy(j.wrist[side], wrist, sizeof(wrist));
+        std::memcpy(j.fingers[side], fingers, sizeof(fingers));
+    }
+    return j;
+}
+
+void TestArmourBuild() {
+    const Armour armour;
+    Capsule bare[kMostCapsules], worn[kMostCapsules];
+    Build(WithArms(), bare);
+    Build(WithArms(), worn, armour);
+    Check("armour: bare has no guards", !Present(bare[kShoulderLeft]) && !Present(bare[kSkirtLeft]) &&
+                                            !Present(bare[kShoulderRight]) && !Present(bare[kSkirtRight]));
+    Check("armour: bare radii as before", bare[kTorsoLeft].radius == kTorso && bare[kThighLeft].radius == kThigh &&
+                                              bare[kForearmLeft].radius == kForearm);
+    Check("armour: torso padded", std::fabs(worn[kTorsoLeft].radius - (kTorso + armour.Pad(kRegionTorso))) < 1e-4f);
+    Check("armour: breastplate forward",
+          std::fabs(worn[kTorsoLeft].a[0] - (kTorsoForward + armour.Pad(kRegionChest))) < 1e-4f);
+    // The front of him is where the gadgets were measured on the armour (19 to 21 cm).
+    const float front = worn[kTorsoLeft].b[0] + worn[kTorsoLeft].radius;
+    Check("armour: the front at the measured armour", front >= 19.0f && front <= 22.0f);
+    Check("armour: bracer measured", std::fabs(worn[kForearmLeft].radius - 6.5f) < 1e-4f);
+    Check("armour: limbs padded", worn[kThighLeft].radius > kThigh && worn[kShinRight].radius > kShin &&
+                                      worn[kUpperArmRight].radius > kUpperArm);
+    Check("armour: palm not padded", worn[kPalmLeft].radius == kPalm);
+    Check("armour: shoulder guards", Present(worn[kShoulderLeft]) && Present(worn[kShoulderRight]) &&
+                                         worn[kShoulderLeft].radius > worn[kUpperArmLeft].radius &&
+                                         std::fabs(worn[kShoulderLeft].a[2] - (145 - kShoulderFrom)) < 1e-3f &&
+                                         std::fabs(worn[kShoulderLeft].b[2] - (145 - kShoulderTo)) < 1e-3f);
+    Check("armour: skirt round the hips", Present(worn[kSkirtLeft]) && Present(worn[kSkirtRight]) &&
+                                              worn[kSkirtLeft].radius > worn[kThighLeft].radius &&
+                                              worn[kSkirtLeft].a[2] == 95.0f &&
+                                              worn[kSkirtLeft].b[2] < 95.0f && worn[kSkirtLeft].b[2] > 50.0f);
+    // An arm that is no stop (the hand's own in reverse, ArmStopsFor) has no guard either.
+    Joints j = WithArms();
+    j.upperArm[1] = false;
+    Build(j, worn, armour);
+    Check("armour: no guard on an exempt arm", !Present(worn[kUpperArmRight]) && !Present(worn[kShoulderRight]) &&
+                                                   Present(worn[kShoulderLeft]));
+    j.forearm[1] = false;
+    Check("armour: no forearm for the hand on it", !Present(worn[kForearmRight]) && !Present(worn[kPalmRight]));
+    Armour off = armour;
+    off.on = false;
+    Build(WithArms(), worn, off);
+    bool same = true;
+    for (int c = 0; c < kMostCapsules; ++c) {
+        same = same && worn[c].radius == bare[c].radius;
+    }
+    Check("armour: off is bare", same && Same(off, Armour::Bare()) && !Same(armour, Armour::Bare()) && off.Pad(kRegionTorso) == 0.0f);
+    Armour wild = armour;
+    wild.pad[kRegionThigh] = 500.0f;
+    wild.pad[kRegionShin] = std::numeric_limits<float>::quiet_NaN();
+    wild.pad[kRegionArm] = -4.0f;
+    Check("armour: pads held in range", wild.Pad(kRegionThigh) == kMostPad && wild.Pad(kRegionShin) == 0.0f &&
+                                            wild.Pad(kRegionArm) == 0.0f);
+    Check("armour: names", RegionOf("skirt") == kRegionSkirt && RegionOf("nope") < 0 &&
+                               RegionOfPart(kShoulderLeft) == kRegionShoulder && RegionOfPart(kPalmLeft) < 0 &&
+                               std::strcmp(PartName(kShoulderLeft), "his left shoulder guard") == 0);
+}
+
+// The owner's report: a blade that passed into his bare body's margin (inside the armour)
+// now stops at the armour's surface, not 6 cm inside it.
+void TestArmourStops() {
+    const Armour armour;
+    Capsule caps[kMostCapsules];
+    Build(Standing(), caps, armour);
+    const Shape shape = Straight(kHandZ);
+    Stopper stopper;
+    // Level across his front, at chest height, moved back toward him.
+    const float way[3] = {0, 1, 0};
+    float sword[16];
+    Correction fix;
+    float worst = 0.0f, nearest = 1.0e9f;
+    for (int step = 0; step <= 40; ++step) {
+        const float hand[3] = {45.0f - step, -35.0f, 125.0f};
+        MakeSword(hand, way, sword);
+        fix = stopper.Update(sword, shape, caps, kMostCapsules, nullptr, 0, true, kDt, bt::kTurnLength);
+        float drawn[kSamples][3];
+        Drawn(sword, shape, fix, drawn);
+        worst = std::fmax(worst, Into(drawn, shape, caps, kMostCapsules));
+        for (int i = 0; i < kSamples; ++i) {
+            if (std::fabs(drawn[i][1]) < 5.0f) {
+                nearest = std::fmin(nearest, drawn[i][0]);
+            }
+        }
+    }
+    Check("armour stop: touched", stopper.touching());
+    Check("armour stop: never in the armour", worst < 0.2f);
+    // The blade's middle stays outside the breastplate (19 cm and more in front of the spine),
+    // where the bare body let it come to 14.5 + its own radius.
+    Check("armour stop: held at the breastplate", nearest > 19.0f);
+    // A blade along his side, moved in onto his left shoulder guard from outside.
+    Build(WithArms(), caps, armour);
+    stopper.Reset();
+    const float down[3] = {1, 0, 0};
+    worst = 0.0f;
+    bool guard = false;
+    for (int step = 0; step <= 30; ++step) {
+        const float hand[3] = {-20.0f, 50.0f - step, 140.0f};
+        MakeSword(hand, down, sword);
+        fix = stopper.Update(sword, shape, caps, kMostCapsules, nullptr, 0, true, kDt, bt::kTurnLength);
+        float drawn[kSamples][3];
+        Drawn(sword, shape, fix, drawn);
+        worst = std::fmax(worst, Into(drawn, shape, caps, kMostCapsules));
+        guard = guard || (stopper.met() & (1u << kShoulderLeft)) != 0;
+    }
+    Check("armour stop: the shoulder guard stops it", guard && worst < 0.2f);
+}
+
+// Two hands on the hilt (the left on it: no forearm), the blade held up in front: the armour
+// does not lock it, and it is not stopped where it starts.
+void TestArmourTwoHands() {
+    const Armour armour;
+    Joints j = WithArms();
+    j.forearm[0] = false;  // the second hand on the hilt
+    Capsule caps[kMostCapsules];
+    Build(j, caps, armour);
+    const Shape shape = Straight(kHandZ);
+    Stopper stopper;
+    const float up[3] = {0.6f, 0.0f, 0.8f};
+    float sword[16];
+    Correction fix;
+    for (int step = 0; step <= 30; ++step) {
+        const float hand[3] = {35.0f, -5.0f + 0.3f * step, 110.0f};
+        MakeSword(hand, up, sword);
+        fix = stopper.Update(sword, shape, caps, kMostCapsules, nullptr, 0, true, kDt, bt::kTurnLength);
+    }
+    Check("armour two hands: free in front of him", !stopper.touching() && Size(fix) < 1e-3f &&
+                                                        stopper.started() == 0);
+}
+
 void TestMoveHand() {
     Correction fix;
     fix.turn[2] = 0.5f;
@@ -415,6 +559,9 @@ int main() {
     TestThrough();
     TestLimbMoves();
     TestMoveHand();
+    TestArmourBuild();
+    TestArmourStops();
+    TestArmourTwoHands();
     std::printf("sword_body_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

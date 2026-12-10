@@ -21,12 +21,18 @@
 //   skip 0x604             never met by the second ray: 0x400 foliage, 0x200 grass, 0x4 water
 //   soft 1 6 8 10 13 21    surface types that `extra` does not stop at
 //   probe on               the bladeprobe: log lines (off: none)
+// and what a held blade stops at on Jin himself (SwordBody.h Armour, docs/SWORD-BODY.md):
+//   body armour on         his armour's extent round his bare body (off: the bare capsules)
+//   body_pad chest 3       cm his armour stands out, by region: torso chest shoulder arm
+//                          forearm skirt thigh shin, or `all` (0 to 30)
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+
+#include "game/SwordBody.h"
 
 namespace tsv::bladelayers {
 
@@ -53,6 +59,7 @@ struct Layers {
     uint32_t skip = kSkip;
     uint32_t soft = kSoft;
     bool probe = true;
+    swordbody::Armour armour;  // the held blades' stop at Jin himself
 };
 
 // The rule of the second ray. All zero: as before 2026-12-04 (the hands use that).
@@ -188,6 +195,29 @@ inline Layers Parse(const std::string& text, int* bad) {
                 continue;
             }
             layers.probe = std::strcmp(words[1], "on") == 0;
+        } else if (std::strcmp(name, "body") == 0) {
+            if (count != 3 ||
+                (std::strcmp(words[1], "armour") != 0 && std::strcmp(words[1], "armor") != 0) ||
+                (std::strcmp(words[2], "on") != 0 && std::strcmp(words[2], "off") != 0)) {
+                ++wrong;
+                continue;
+            }
+            layers.armour.on = std::strcmp(words[2], "on") == 0;
+        } else if (std::strcmp(name, "body_pad") == 0) {
+            const bool all = count == 3 && std::strcmp(words[1], "all") == 0;
+            const int region = count == 3 ? swordbody::RegionOf(words[1]) : -1;
+            char* end = nullptr;
+            const float cm = count == 3 ? std::strtof(words[2], &end) : -1.0f;
+            if ((!all && region < 0) || !end || end == words[2] || *end || !(cm >= 0.0f) ||
+                !(cm <= swordbody::kMostPad)) {
+                ++wrong;
+                continue;
+            }
+            for (int r = 0; r < swordbody::kRegions; ++r) {
+                if (all || r == region) {
+                    layers.armour.pad[r] = cm;
+                }
+            }
         } else {
             ++wrong;
         }
@@ -196,6 +226,23 @@ inline Layers Parse(const std::string& text, int* bad) {
         *bad = wrong;
     }
     return layers;
+}
+
+// "torso 3, chest 3, ..." for the log: the armour's pads, or "off (his bare body)".
+inline void ArmourText(const swordbody::Armour& armour, char* out, size_t size) {
+    if (!armour.on) {
+        std::snprintf(out, size, "off (his bare body)");
+        return;
+    }
+    size_t used = 0;
+    for (int r = 0; r < swordbody::kRegions && used < size; ++r) {
+        const int n = std::snprintf(out + used, size - used, "%s%s %.1f", r ? ", " : "",
+                                    swordbody::RegionName(r), static_cast<double>(armour.Pad(r)));
+        if (n < 0) {
+            break;
+        }
+        used += static_cast<size_t>(n);
+    }
 }
 
 // Which objects have already been told in the log: one line per object (its entry).
