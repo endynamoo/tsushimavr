@@ -337,7 +337,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Gadgets on Jin's body, using the game's own models (new: the kunai throws the moment you let go): a kunai on the left forearm, the healing gourd on the right
   hip, a sticky bomb on the chest and a smoke bomb over the shoulder; one you have none of is hidden
 - 🟡 Jin's quiver shows as many arrows as you have
-- 🟡 Gadgets leave your hand the moment you let go, along your hand's line
+- 🧪 Gadgets leave your hand the moment you let go, along your hand's line
 - 🟡 New: getting new items no longer pauses the game
 - 🧪 The map scroll (`map_scroll.txt`): a scroll on the right forearm; grab it and the map opens
 
