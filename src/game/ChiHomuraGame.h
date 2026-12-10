@@ -88,6 +88,12 @@ int PsysPlayOnce(uintptr_t jin, uintptr_t entity, uint64_t hash, uintptr_t* obje
 // out). False when it could not be.
 bool PsysLetGo(uintptr_t object, bool kept);
 
+// The game's thread: the game's audio cue `id` (its 64-bit name hash, as `sound <hex>`) played
+// once at `at` (the world, cm) with `owner` (Jin) as its owner, through the audio spawn
+// +0x5B4600; a looping one is stopped at once. -1 the audio code not found (another build), 0
+// the game made nothing (an unknown cue, or its code faulted), 1 played.
+int SoundPlayOnce(uintptr_t owner, uint64_t id, const float at[3]);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4,
 // P3): its install and removal, and the blend's GameTick.
 feature::Feature& TableRow();

@@ -162,8 +162,9 @@ inline const std::vector<Default>& All() {
         {L"story.txt", "stamp\n"},
         // The vengeful spirit (Spirit.h, docs/SPIRIT-RESPAWN.md; the owner, 2026-12-10; untested in
         // the headset): after the spirit start, the Legends spawn smoke at each spawn (the game's
-        // smoke bomb when the psys is not found), death final (no revive); hard mode off.
-        {L"spirit.txt", "on\nsmoke auto\nfinal_death on\nhard off\n"},
+        // smoke bomb when the psys is not found) with the Legends spawn-in sound instead of the
+        // bomb's, death final (no revive); hard mode off.
+        {L"spirit.txt", "on\nsmoke auto\nsound legends\nfinal_death on\nhard off\n"},
         // Movement and riding
         {L"room_scale.txt", ""},
         {L"reins.txt", ""},

@@ -310,6 +310,39 @@ void TestAfter() {
     Check("after: the call failed: the bomb (auto)", AfterPsys(SmokeWay::Auto, PsysResult::Failed, 0) == After::Bomb);
 }
 
+void TestSound() {
+    Settings s = Parse(true, "");
+    Check("sound: legends by default", s.sound == SoundWay::Legends && s.soundEvent == 0);
+    Check("sound: the Legends spawn-in's cue", SpawnSound(s) == 0xF55643D1C0466E41ull);
+    int bad = -1;
+    s = Parse(true, "sound bomb", &bad);
+    Check("sound: bomb", s.sound == SoundWay::Bomb && bad == 0);
+    s = Parse(true, "sound off");
+    Check("sound: off", s.sound == SoundWay::Off);
+    s = Parse(true, "sound legends");
+    Check("sound: legends", s.sound == SoundWay::Legends);
+    s = Parse(true, "sound loud", &bad);
+    Check("sound: an unknown way counted, legends kept", s.sound == SoundWay::Legends && bad == 1);
+    s = Parse(true, "sound", &bad);
+    Check("sound: no way counted", bad == 1);
+    s = Parse(true, "sound_event fx_legends_warp_player", &bad);
+    Check("sound_event: by name", SpawnSound(s) == 0xC27FF682353088D0ull && bad == 0 &&
+                                      s.soundEventName == "fx_legends_warp_player");
+    s = Parse(true, "sound_event 0x1234567890AB");
+    Check("sound_event: by hex", SpawnSound(s) == 0x1234567890ABull);
+    s = Parse(true, "sound_event", &bad);
+    Check("sound_event: none given", s.soundEvent == 0 && bad == 1);
+    // The drop: only the spirit's own bomb, only within its window, never with `sound bomb`.
+    Check("drop: the bomb's own sound", DropAudio(0xB0B, 0xB0B, 10, SoundWay::Legends));
+    Check("drop: off drops it too", DropAudio(0xB0B, 0xB0B, 10, SoundWay::Off));
+    Check("drop: bomb keeps it", !DropAudio(0xB0B, 0xB0B, 10, SoundWay::Bomb));
+    Check("drop: another owner (the player's bomb, Jin) kept", !DropAudio(0xA11, 0xB0B, 10, SoundWay::Legends));
+    Check("drop: after the window kept", !DropAudio(0xB0B, 0xB0B, kBombSoundWindowMs + 1, SoundWay::Legends));
+    Check("drop: no spirit bomb, nothing dropped", !DropAudio(0, 0, 0, SoundWay::Legends));
+    Check("play: legends plays", PlaysLegendsSound(SoundWay::Legends) && !PlaysLegendsSound(SoundWay::Off) &&
+                                     !PlaysLegendsSound(SoundWay::Bomb));
+}
+
 void TestShipped() {
     bool found = false;
     for (const auto& d : tsv::shipped::All()) {
@@ -318,7 +351,8 @@ void TestShipped() {
         int bad = -1;
         const Settings s = Parse(true, d.text, &bad);
         Check("shipped: spirit.txt on, smoke auto, final death on, hard off",
-              s.on && s.smoke == SmokeWay::Auto && s.finalDeath && !s.hard && bad == 0);
+              s.on && s.smoke == SmokeWay::Auto && s.sound == SoundWay::Legends && s.finalDeath && !s.hard &&
+                  bad == 0);
     }
     Check("shipped: spirit.txt is shipped", found);
 }
@@ -334,6 +368,7 @@ int main() {
     TestHard();
     TestSpawns();
     TestAfter();
+    TestSound();
     TestShipped();
     std::printf("spirit_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

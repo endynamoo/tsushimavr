@@ -58,6 +58,29 @@ constexpr float kBombLift = 30.0f;          // cm above his feet
 uintptr_t g_base = 0;
 pieces::Found g_found[kPieceCount];
 safetyhook::InlineHook g_costHook;
+
+// The sound (docs/SPIRIT-RESPAWN.md section 7): the game's audio spawn +0x5B4600(out, owner, tag,
+// cue, entity, joint, pos) returns at once with nothing made when its cue is -1 (+0x5B4615: `cmp
+// r9, -1`). The hook there turns the cue of an audio spawn OWNED by the spirit's own bomb (rdx)
+// into -1: the bomb's impact (+0xBADBAE posts it with the bomb as the owner) and any other sound
+// it owns, for kBombSoundWindowMs after it is made. A bomb the player throws is never the owner.
+constexpr uintptr_t kAudioCheck = 0x5B4609;
+constexpr uint8_t kAudioBytes[] = {0x33, 0xFF, 0x49, 0x8B, 0xE9, 0x89, 0x7C, 0x24, 0x68, 0x4C, 0x8B, 0xF1,
+                                   0x49, 0x83, 0xF9, 0xFF, 0x75, 0x0F, 0x48, 0x89, 0x39, 0x48, 0x8B, 0xC1};
+constexpr uintptr_t kAudioHook = 0x5B4615;
+safetyhook::MidHook g_audioHook;
+std::atomic<uint64_t> g_bomb{0};      // the spirit's last bomb (the ammo object)
+std::atomic<uint64_t> g_bombAt{0};    // when it was made (ms)
+std::atomic<int> g_soundWay{0};       // SoundWay, for the hook
+std::atomic<uint32_t> g_bombDrops{0};
+std::atomic<uint64_t> g_bombDropFirst{0};  // the first cue dropped (64-bit)
+std::atomic<uint64_t> g_bombSaidAt{0};     // the bomb whose sound was summed up
+// The first audio spawns of the window that were not the bomb's (the log: whose they were).
+constexpr int kSeenMost = 6;
+std::atomic<uint64_t> g_seenOwner[kSeenMost] = {}, g_seenCue[kSeenMost] = {};
+std::atomic<int> g_seen{0};
+uint64_t g_soundPlayed = 0;        // the cue played on Jin with the last bomb (the game's thread)
+int g_soundResult = 0;             // SoundPlayOnce's answer
 std::atomic<bool> g_hooked{false};
 
 std::mutex g_lock;
@@ -129,6 +152,80 @@ float OnReviveCost(uintptr_t hero) {
     return ReviveCost(cost, true);
 }
 
+void OnAudioSpawn(SafetyHookContext& ctx) {
+    const uint64_t bomb = g_bomb.load(std::memory_order_relaxed);
+    if (!bomb) return;
+    const uint64_t since = GetTickCount64() - g_bombAt.load(std::memory_order_relaxed);
+    if (since > kBombSoundWindowMs) return;
+    const SoundWay way = static_cast<SoundWay>(g_soundWay.load(std::memory_order_relaxed));
+    if (DropAudio(ctx.rdx, bomb, since, way)) {
+        uint64_t none = 0;
+        g_bombDropFirst.compare_exchange_strong(none, ctx.r9, std::memory_order_relaxed);
+        g_bombDrops.fetch_add(1, std::memory_order_relaxed);
+        ctx.r9 = ~0ull;  // the game's own "no cue": returns with nothing made
+        return;
+    }
+    if (since <= 500) {
+        const int i = g_seen.fetch_add(1, std::memory_order_relaxed);
+        if (i < kSeenMost) {
+            g_seenOwner[i].store(ctx.rdx, std::memory_order_relaxed);
+            g_seenCue[i].store(ctx.r9, std::memory_order_relaxed);
+        }
+    }
+}
+
+void InstallAudio(uintptr_t base) {
+    uint8_t bytes[sizeof(kAudioBytes)] = {};
+    const bool same = Read(base + kAudioCheck, bytes, sizeof(bytes)) &&
+                      std::memcmp(bytes, kAudioBytes, sizeof(kAudioBytes)) == 0;
+    if (same) g_audioHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kAudioHook), &OnAudioSpawn);
+    Log("%s: the game's audio spawn +0x5B4600 %s", kName,
+        !same         ? "NOT found (other bytes at +0x5B4609): the spirit's smoke bomb keeps its own sound"
+        : g_audioHook ? "hooked at +0x5B4615: the spirit's own smoke bomb's sounds can be dropped (`sound`)"
+                      : "found, but the hook FAILED: the bomb keeps its own sound");
+}
+
+// After the window: what the spirit's bomb sounded like (the game's thread).
+void SaySound(uint64_t now) {
+    const uint64_t bomb = g_bomb.load(std::memory_order_relaxed);
+    if (!bomb || g_bombSaidAt.load(std::memory_order_relaxed) == bomb) return;
+    if (now - g_bombAt.load(std::memory_order_relaxed) <= kBombSoundWindowMs) return;
+    g_bombSaidAt.store(bomb, std::memory_order_relaxed);
+    const SoundWay way = static_cast<SoundWay>(g_soundWay.load(std::memory_order_relaxed));
+    const uint32_t drops = g_bombDrops.load(std::memory_order_relaxed);
+    char played[160] = "nothing played";
+    if (PlaysLegendsSound(way)) {
+        std::snprintf(played, sizeof(played), "Legends spawn-in %016llX (%s) %s on Jin",
+                      static_cast<unsigned long long>(g_soundPlayed),
+                      g_soundPlayed == fxcat::NameHash(kSpawnSoundName) ? kSpawnSoundName : "spirit.txt's sound_event",
+                      g_soundResult == 1    ? "played"
+                      : g_soundResult == -1 ? "NOT played (the game's audio code not found)"
+                                            : "NOT played (the game made nothing: an unknown cue?)");
+    }
+    if (!DropsBombSound(way)) {
+        Log("%s: sound: the smoke bomb's own sound kept (`sound bomb`)", kName);
+        return;
+    }
+    if (drops) {
+        Log("%s: sound: the bomb's %016llX dropped (%u of its sound(s)), %s", kName,
+            static_cast<unsigned long long>(g_bombDropFirst.load(std::memory_order_relaxed)), drops, played);
+        return;
+    }
+    char seen[400] = "";
+    const int n = g_seen.load(std::memory_order_relaxed);
+    for (int i = 0; i < n && i < kSeenMost; ++i) {
+        char one[64];
+        std::snprintf(one, sizeof(one), "%s%016llX by %llX", i ? ", " : "",
+                      static_cast<unsigned long long>(g_seenCue[i].load(std::memory_order_relaxed)),
+                      static_cast<unsigned long long>(g_seenOwner[i].load(std::memory_order_relaxed)));
+        std::strncat(seen, one, sizeof(seen) - std::strlen(seen) - 1);
+    }
+    Log("%s: sound: NO audio spawn owned by the bomb %llX in %llu ms (%s; the first others: %s): its "
+        "sound went another way, %s",
+        kName, static_cast<unsigned long long>(bomb), static_cast<unsigned long long>(kBombSoundWindowMs),
+        g_audioHook ? "the hook was in" : "no hook", n ? seen : "none", played);
+}
+
 void Publish(DeathEvent e, uintptr_t jin) {
     for (auto& slot : g_listeners) {
         const DeathListener l = slot.load(std::memory_order_acquire);
@@ -184,6 +281,7 @@ void AskSmoke(const Settings& s, Why why, uint64_t now) {
 
 void Install(uintptr_t base) {
     g_base = base;
+    InstallAudio(base);
     const bool all = pieces::FindAll(kName, kPieces, kPieceCount, g_found);
     if (!all) {
         Log("%s: the revive's code NOT found (another build?): death is not made final (the game's "
@@ -210,6 +308,7 @@ void Remove() {
     g_final.store(false, std::memory_order_relaxed);
     g_keep.store(false, std::memory_order_relaxed);
     g_costHook = {};
+    g_audioHook = {};
     g_hooked.store(false, std::memory_order_relaxed);
 }
 
@@ -225,6 +324,7 @@ void ReadSwitch(const std::wstring& dir) {
         g_settings = s;
     }
     g_on.store(s.on, std::memory_order_relaxed);
+    g_soundWay.store(static_cast<int>(s.sound), std::memory_order_relaxed);
     if (!s.on) {
         g_final.store(false, std::memory_order_relaxed);
         g_keep.store(false, std::memory_order_relaxed);
@@ -238,6 +338,12 @@ void ReadSwitch(const std::wstring& dir) {
             s.finalDeath && !g_hooked.load(std::memory_order_relaxed) ? " (but the revive's code was not hooked)" : "",
             s.hard ? "ON" : "off", s.hard ? "stay where they fell" : "are given back",
             s.delayMs, s.wake ? "; the wake on the shore too" : "", s.anytime ? "; ANYTIME: no gate (tests)" : "");
+        Log("%s: spirit.txt: sound %s (%s; the cue %016llX%s%s)", kName, SoundWayName(s.sound),
+            s.sound == SoundWay::Legends ? "the spirit's smoke bomb's own sound dropped, the Legends spawn-in played on Jin"
+            : s.sound == SoundWay::Off   ? "the spirit's smoke bomb's own sound dropped, nothing played"
+                                         : "the smoke bomb's own sound",
+            static_cast<unsigned long long>(SpawnSound(s)), s.soundEvent ? ", sound_event " : "",
+            s.soundEvent ? s.soundEventName.c_str() : "");
         if (bad) Log("%s: spirit.txt: %d word(s) not known (ignored)", kName, bad);
     }
 }
@@ -254,6 +360,7 @@ void NoteImage(const feature::ImageCtx& image) {
         g_keep.store(false, std::memory_order_relaxed);
         return;
     }
+    SaySound(now);
     const Settings s = Current();
     const uintptr_t jin = JinNow(image.jin);
     // The hook compares the cost's hero with the game's own local hero (+0x34DBC30), as read.
@@ -403,6 +510,13 @@ void GameTick() {
             }
             if (object) chihomura::PsysLetGo(object, kept);  // no room: let go now
             result = PsysResult::Started;
+            if (PlaysLegendsSound(s.sound)) {
+                float place[3] = {};
+                const int played = Read(jin + kPlace, place, sizeof(place))
+                                       ? chihomura::SoundPlayOnce(jin, SpawnSound(s), place) : 0;
+                Log("%s: sound: Legends spawn-in %016llX %s on Jin (with the psys)", kName,
+                    static_cast<unsigned long long>(SpawnSound(s)), played == 1 ? "played" : "NOT played");
+            }
             break;
         }
         if (r == 2) result = PsysResult::Scanning;
@@ -439,8 +553,23 @@ void Step(uintptr_t jin) {
             WhyName(why));
         return;
     }
+    const Settings s = Current();
+    // The window opens before the spawn: its own sounds may come in the same call.
+    g_bombDrops.store(0, std::memory_order_relaxed);
+    g_bombDropFirst.store(0, std::memory_order_relaxed);
+    g_seen.store(0, std::memory_order_relaxed);
+    g_bombAt.store(GetTickCount64(), std::memory_order_relaxed);
+    g_bomb.store(0, std::memory_order_relaxed);
     const uintptr_t made =
         smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, place, kBombLift, 0.0f, "spirit.txt's spawn smoke");
+    g_bombAt.store(GetTickCount64(), std::memory_order_relaxed);
+    g_bomb.store(made, std::memory_order_relaxed);
+    g_soundPlayed = 0;
+    g_soundResult = 0;
+    if (made && PlaysLegendsSound(s.sound)) {
+        g_soundPlayed = SpawnSound(s);
+        g_soundResult = chihomura::SoundPlayOnce(who, g_soundPlayed, place);
+    }
     Log("%s: smoke on Jin (the game's smoke bomb, ammo %d) at %s: %s at his feet (%.0f %.0f %.0f)%s%s", kName,
         smokeatpoint::kAmmoSmoke, WhyName(why), made ? "MADE" : "NOT made", place[0], place[1], place[2],
         g_bombAfter[0] ? "; the Legends psys: " : "", g_bombAfter);

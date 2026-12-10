@@ -47,6 +47,40 @@ inline const char* SmokeWayName(SmokeWay w) {
     return "?";
 }
 
+// --- The sound (the owner, 2026-12-10: "the smoke effect is good", its sound should be the
+// Legends spawn-in's): the game's audio cues are named by the same 64-bit hash (they are posted
+// through the audio spawn +0x5B4600, Chi-Homura's `sound`). common_sound.sprig (always loaded)
+// lists `fx_legends_player_spawn_in` and `fx_legends_warp_player` among its cue IDs (file
+// +0x398A2BCC, +0x398A2B4C; docs/SPIRIT-RESPAWN.md section 7).
+inline constexpr char kSpawnSoundName[] = "fx_legends_player_spawn_in";
+
+enum class SoundWay : uint8_t {
+    Legends,  // the spirit's bomb's own sounds dropped, the Legends spawn-in cue played on Jin
+    Bomb,     // the smoke bomb's own sound (as before)
+    Off,      // the bomb's own sounds dropped, nothing played
+};
+
+inline const char* SoundWayName(SoundWay w) {
+    switch (w) {
+        case SoundWay::Legends: return "legends";
+        case SoundWay::Bomb: return "bomb";
+        case SoundWay::Off: return "off";
+    }
+    return "?";
+}
+
+// The spirit's bomb's own sounds (the audio spawns it owns: +0xBADBAE posts its impact with the
+// bomb as the owner) are dropped this long after it is made; never a bomb the player throws.
+inline constexpr uint64_t kBombSoundWindowMs = 3000;
+
+inline bool DropsBombSound(SoundWay w) { return w != SoundWay::Bomb; }
+inline bool PlaysLegendsSound(SoundWay w) { return w == SoundWay::Legends; }
+
+// An audio spawn `owner` asked `sinceMs` after the spirit made `bomb` (0: none made): dropped?
+inline bool DropAudio(uint64_t owner, uint64_t bomb, uint64_t sinceMs, SoundWay w) {
+    return bomb && owner == bomb && sinceMs <= kBombSoundWindowMs && DropsBombSound(w);
+}
+
 // --- spirit.txt ----------------------------------------------------------------------------------
 struct Settings {
     bool on = false;
@@ -58,6 +92,9 @@ struct Settings {
     bool wake = true;        // the spirit start's wake on the shore is a spawn
     int delayMs = 600;       // the smoke this long after play settles
     bool anytime = false;    // no gate (tests)
+    SoundWay sound = SoundWay::Legends;  // `sound legends|bomb|off`
+    uint64_t soundEvent = 0;             // `sound_event <hex|name>` (0: the Legends spawn-in's)
+    std::string soundEventName;
     bool operator==(const Settings&) const = default;
 };
 inline constexpr int kMostDelayMs = 10000;
@@ -168,6 +205,25 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
             flag(&s.wake);
         } else if (w == "nowake" || w == "no_wake") {
             s.wake = false;
+        } else if (w == "sound") {
+            std::string v;
+            if (!next(&v)) {
+                if (bad) ++*bad;
+                continue;
+            }
+            v = Lower(v);
+            if (v == "legends" || v == "on") s.sound = SoundWay::Legends;
+            else if (v == "bomb") s.sound = SoundWay::Bomb;
+            else if (v == "off" || v == "none") s.sound = SoundWay::Off;
+            else if (bad) ++*bad;
+        } else if (w == "sound_event") {
+            std::string v;
+            if (next(&v)) {
+                s.soundEvent = KeyOf(v);
+                s.soundEventName = v;
+            } else if (bad) {
+                ++*bad;
+            }
         } else if (w == "anytime") {
             s.anytime = true;
         } else if (w == "delay") {
@@ -204,6 +260,11 @@ inline int SmokeKeys(const Settings& s, uint64_t* out, const char** names, int m
         ++n;
     }
     return n;
+}
+
+// The cue played on Jin: the file's `sound_event`, else the Legends spawn-in's.
+inline uint64_t SpawnSound(const Settings& s) {
+    return s.soundEvent ? s.soundEvent : fxcat::NameHash(kSpawnSoundName);
 }
 
 // --- The gate: after the spirit start, never in the intro ---------------------------------------
