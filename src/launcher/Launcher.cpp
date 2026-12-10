@@ -41,7 +41,6 @@ using std::min;
 #include "core/LaunchProgress.h"
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
-#include "game/VrMainMenu.h"
 #include "launcher/Installer.h"
 #include "launcher/ControlArt.h"
 #include "launcher/ControlClips.h"
@@ -97,9 +96,7 @@ constexpr UINT_PTR kStereoTimer = 3;          // once, after the window shows: O
 enum : int {
     kIdPlay = 100,
     kIdSave,
-    kIdDefault,
     kIdUninstall,
-    kIdAdvanced,
     kIdBrowse,
     kIdRecheck,
     kIdOpenLog,
@@ -120,7 +117,7 @@ enum : int {
     kIdFrameGen,
     kIdLens,
     kIdHeadsetTable,  // Graphics: the headset's preview (resolution.txt, docs/HEADSET-RESOLUTION.md)
-    kIdResolutionPick,  // Graphics: the headset's Resolution list (ResolutionPicker.h), writes resolution.txt
+    kIdResolutionPick,  // Graphics: the headset's Resolution list (ResolutionPicker.h): what resolution.txt holds, read only
     kIdRestore,
     kIdCalibrate,
     kIdGetViGEmBus,
@@ -140,14 +137,14 @@ enum : int {
     kIdGotIt,         // Controls, the first view only: home
     kIdDontShow,      // Controls, the first view only: Don't show again (controls_seen)
     kIdSystemDetails, // System: show or hide the three cards (the summary by default)
-    kIdSaveChoice,    // home: Your save (save.txt, docs/MOD-SAVE.md)
+    kIdSaveChoice,    // home: Your save (save.txt, docs/MOD-SAVE.md), read only
     kIdOpenSaves,     // home: open the save folder in use
-    kIdAutoLoad,      // home: the VR main menu's Auto load (menu_auto_load= in tsushimavr_state.txt)
+    kIdDeveloper,     // Help: Developer (the Mod page's read-only list), in tsushimavr_launcher.ini
+    kIdSwitchList,    // Mod: the list of the mod's switch files
+    kIdOpenSwitch,    // Mod: open the picked file in Notepad
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
-    kIdPresetBase = 360,  // the Debug page's presets
     kIdContextBase = 400, // the Controls page's tabs (controls::Context)
-    kIdSettingBase = 1000,  // a setting's check box; its number boxes are +1 and +2
 };
 
 // --- Text and files ------------------------------------------------------------------
@@ -180,13 +177,26 @@ std::string ReadText(const std::wstring& path) {
                 : std::string{};
 }
 
+// Writes a file. Never one of the mod's switch files (LauncherCore.h LauncherMayWrite, the
+// owner 2026-12-10: "the launcher should not have any access to any of the mod settings"):
+// such a write is refused, logged, and false.
+void RefusedWrite(const std::wstring& path);  // logs it, below
 bool WriteText(const std::wstring& path, const std::string& text) {
+    if (!LauncherMayWrite(path)) {
+        RefusedWrite(path);
+        return false;
+    }
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     file << text;
     return static_cast<bool>(file);
 }
 
+// Removes a file (true if it is gone). Never one of the mod's switch files, as WriteText.
 bool Remove(const std::wstring& path) {
+    if (!LauncherMayWrite(path)) {
+        RefusedWrite(path);
+        return false;
+    }
     return !Exists(path) || DeleteFileW(path.c_str()) != 0;
 }
 
@@ -498,12 +508,13 @@ progress::Progress LastStart(const std::wstring& game, bool* found) {
     return progress::Parse(ReadText(game + progress::kProgressFile), found);
 }
 
-// Puts back the switches that safe mode set aside, and removes safe_mode.txt. When the
-// launcher opens, and before it reads the settings, so that they show as the player had
-// them. Not while the game runs: the mod reads some switches again as it plays.
+// Removes safe_mode.txt when the launcher opens (not while the game runs). A launcher before
+// 2026-12-10 set the switches aside as <name>.off for the start: those are put back here, the
+// player's own files as they were (the one rename of a mod file left, for those folders only).
 void EndSafeMode(const std::wstring& game) {
     const std::wstring marker = game + progress::kSafeModeFile;
     if (game.empty() || !Exists(marker) || GameRunning()) return;
+    Remove(game + runoverride::kRunFile);  // a safe start that never reached the mod
     for (const std::wstring& file : SafeModeList(ReadText(marker))) {
         const std::wstring path = game + file;
         if (!Exists(path) && Exists(path + L".off")) MoveFileExW((path + L".off").c_str(), path.c_str(), 0);
@@ -511,16 +522,18 @@ void EndSafeMode(const std::wstring& game) {
     DeleteFileW(marker.c_str());
 }
 
-// For one start: every extra switch is set aside as .off, and safe_mode.txt lists them.
+// For one start: every extra switch off for this run only, in launcher_run.txt (the mod reads
+// it through core/SwitchFiles.h and takes it away), and safe_mode.txt as the marker. The
+// switch files themselves are never touched (2026-12-10).
 bool BeginSafeMode(const std::wstring& game) {
-    std::vector<std::wstring> aside;
+    std::vector<runoverride::Line> lines;
     for (const std::wstring& file : SafeModeAside()) {
-        const std::wstring path = game + file;
-        if (Exists(path) && MoveFileExW(path.c_str(), (path + L".off").c_str(), MOVEFILE_REPLACE_EXISTING)) {
-            aside.push_back(file);
-        }
+        std::string name;
+        for (const wchar_t c : file) name += static_cast<char>(c);  // the names are ASCII
+        lines.push_back({name, runoverride::Say::Off});
     }
-    return WriteText(game + progress::kSafeModeFile, SafeModeText(aside));
+    return WriteText(game + runoverride::kRunFile, runoverride::Text(lines)) &&
+           WriteText(game + progress::kSafeModeFile, SafeModeText({}));
 }
 
 
@@ -539,6 +552,10 @@ struct State {
     bool controlsSeen = false;  // Don't show again was ticked on the Controls page (ControlsTable.h ShowOnStart)
     bool autoUpdate = false;    // Auto update: install a newer release by itself (Installer.h DecideAuto)
     int savesWarned = 0;        // the save-breaking warning shown and accepted (kSavesWarning)
+    bool developer = false;     // Developer (Help): the Mod page's read-only list of the mod's switch files
+    // The `known=` line of a launcher before 2026-12-10 (the settings it offered), kept as it was:
+    // the mod's ShippedDefaults.h reads it so that a default the player removed stays removed.
+    std::string knownLine;
 };
 
 // The owner (2026-12-05): from 0.2 on the mod changes the game's progress and keeps its own save,
@@ -549,6 +566,7 @@ void LoadState(State* s) {
     s->flat = Exists(s->game + modswitch::kFlatFile);
     s->runtime = Wide(modswitch::RuntimePath(ReadText(s->game + modswitch::kRuntimeFile)));
     s->originals.clear();
+    s->knownLine.clear();
     std::string text = ReadText(s->game + kStateFile);
     size_t start = 0;
     while (start < text.size()) {
@@ -567,6 +585,8 @@ void LoadState(State* s) {
         else if (key == "advanced") s->advanced = value == L"1";
         else if (key == "skip_launcher") s->skipLauncher = value == L"1";
         else if (key == "saves_warning") s->savesWarned = _wtoi(value.c_str());
+        else if (key == "developer") s->developer = value == L"1";
+        else if (key == "known") s->knownLine = line + "\n";
         else if (key == "update_seen") s->updateSeen = value;
         else if (key == controls::kSeenKey) s->controlsSeen = controls::SeenFromLine(line.c_str());
         else if (key.rfind("original.", 0) == 0) {
@@ -585,7 +605,8 @@ bool SaveState(const State& s) {
     text += installer::AutoUpdateLine(s.autoUpdate);
     if (!s.updateSeen.empty()) text += "update_seen=" + Utf8(s.updateSeen) + "\n";
     text += controls::SeenLine(s.controlsSeen);
-    text += KnownLine(Settings());
+    if (s.developer) text += "developer=1\n";
+    text += s.knownLine;
     for (const auto& [name, value] : s.originals) {
         text += "original." + Utf8(name) + "=" + std::to_string(value) + "\n";
     }
@@ -598,50 +619,15 @@ bool SaveState(const State& s) {
 // `error` set, if nothing could be written.
 System g_system;  // this PC: its GPUs, clashing programs, other D3D hooks in the game folder
 
-// launcher_dev.txt next to the launcher: the Mod settings and Debug pages are shown. Without
-// it (players), they are not (the owner, 2026-12-03: "I don't want users to access mod
-// settings right now; give them the vision"). LauncherCore.h PageShown.
+// launcher_dev.txt next to the launcher: the Mod page (the read-only list of the mod's switch
+// files) is shown, as with the Developer box on Help. Without either (players), it is not
+// (the owner, 2026-12-03: "I don't want users to access mod settings right now"). LauncherCore.h PageShown.
 bool DevLauncher() {
     return Exists(ExeDir() + L"launcher_dev.txt");
 }
 
-// A first start in a game folder with none of the mod's settings: the tested ones (the
-// owner's own). A folder with any of them keeps them all as they are: nothing is forced.
-void FirstStart(const std::wstring& game) {
-    if (game.empty()) return;
-    for (const Setting& s : Settings()) {
-        if (Exists(game + s.file)) return;
-    }
-    WriteTested(game);
-}
-
-// Settings new to this folder since its launcher last saved (LauncherCore.h NewDefaults): their
-// default files, if missing. True when the launcher's file should be saved to know them now.
-bool OfferNewDefaults(const std::wstring& game) {
-    if (game.empty()) return false;
-    std::string value;
-    bool listed = false;
-    const std::string text = ReadText(game + kStateFile);
-    size_t start = 0;
-    while (start < text.size()) {
-        size_t end = text.find('\n', start);
-        if (end == std::string::npos) end = text.size();
-        std::string line = text.substr(start, end - start);
-        start = end + 1;
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        const std::string key = std::string(kKnownKey) + "=";
-        if (line.rfind(key, 0) == 0) {
-            value = line.substr(key.size());
-            listed = true;
-        }
-    }
-    const std::vector<size_t> fresh = NewDefaults(Settings(), value);
-    for (size_t i : fresh) {
-        const Setting& s = Settings()[i];
-        if (!Exists(game + s.file)) WriteText(game + s.file, FileText(s, Default(s)));
-    }
-    return !listed || !fresh.empty();
-}
+// No first-start settings and no new defaults from the launcher (2026-12-10): the mod writes
+// its own shipped defaults, once each (core/ShippedDefaults.h).
 
 bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
     HKEY key = nullptr;
@@ -727,24 +713,11 @@ constexpr int kGraphicsPage = static_cast<int>(Page::Graphics);
 constexpr int kModPage = static_cast<int>(Page::Mod);
 constexpr int kHelpPage = static_cast<int>(Page::Help);
 constexpr int kSystemPage = static_cast<int>(Page::System);
-constexpr int kDebugPage = static_cast<int>(Page::Debug);
-constexpr int kComfortPage = static_cast<int>(Page::Comfort);
 constexpr int kControlsPage = static_cast<int>(Page::Controls);
 constexpr int kBeforeRows = 6;
 // Home: Play, and the row of buttons under its status line.
 constexpr int kHomeNoBannerLift = 56;
 constexpr int kHomePlayTop = 232, kHomePlayHeight = 64, kHomeButtonsTop = kHomePlayTop + kHomePlayHeight + 92;  // the System page's "Before Play" card
-
-// A setting's controls. A setting may have two rows (Comfort's are on the Comfort page and on
-// Mod settings): they show the same value (MirrorRow).
-struct Row {
-    size_t setting = 0;
-    HWND check = nullptr, label = nullptr, range = nullptr;
-    HWND edit[2] = {};
-    HWND combo = nullptr;  // a Choice
-    std::string own;       // a Choice's file that holds none of its lines, kept as it is
-    bool comfort = false;  // on the Comfort page, not laid out with Mod settings
-};
 
 HINSTANCE g_instance = nullptr;
 HWND g_window = nullptr;
@@ -752,15 +725,14 @@ HFONT g_font = nullptr, g_bold = nullptr, g_title = nullptr, g_small = nullptr, 
 HBRUSH g_inkBrush = nullptr, g_sideBrush = nullptr, g_fieldBrush = nullptr;
 int g_dpi = 96;
 int g_page = 0;
-bool g_dev = false;  // launcher_dev.txt: Mod settings and Debug are shown
+bool g_dev = false;  // launcher_dev.txt: the Mod page is shown (as with Developer ticked)
 State g_state;
 Runtimes g_runtimes;
 Build g_build = Build::Checking;
 std::vector<StatusCheck> g_checks;
 Preset g_preset = Preset::Recommended;
-std::vector<HWND> g_pages, g_nav, g_cards, g_settingsBar;
+std::vector<HWND> g_pages, g_nav, g_cards;
 std::vector<HWND> g_settingsChrome;  // the side bar and bottom bar of Settings (hidden at home)
-std::vector<Row> g_rows;
 // Home: the one status line and its fix, the mode line, the Install/Update banner.
 HWND g_homeStatus = nullptr, g_homeFix = nullptr, g_homeRecheck = nullptr, g_modeLine = nullptr;
 HWND g_banner = nullptr, g_bannerText = nullptr, g_bannerButton = nullptr, g_versionText = nullptr;
@@ -769,7 +741,6 @@ HWND g_playButton = nullptr;
 int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_autoUpdate = nullptr;  // home: Auto update (Installer.h DecideAuto)
 HWND g_saveChoice = nullptr;  // home: Your save (save.txt)
-HWND g_autoLoad = nullptr;    // home: the VR main menu's Auto load (game/VrMainMenu.h)
 HWND g_skipHome = nullptr, g_skipSettings = nullptr, g_cancelSkip = nullptr, g_safeStart = nullptr, g_playFlat = nullptr;
 int g_countdown = -1;     // Skip launcher: seconds left, or -1 when not counting down
 int g_countdownWaits = 0; // seconds waited for the checks after the countdown
@@ -790,10 +761,19 @@ std::string g_autoTried;    // the release Auto update tried in this run (once a
 std::wstring g_autoNote;    // Auto update's line: why it waits, or why it failed (empty: none)
 std::wstring g_updatedNote; // "Updated to <tag>": this start came from a self-update (--updated)
 installer::FileLog* g_log = nullptr;
+
+void RefusedWrite(const std::wstring& path) {
+    if (g_log) g_log->Line("refused: " + Utf8(path) + " is the mod's switch file; the launcher never writes one");
+}
+
+// The Mod page and its nav button: with Developer ticked or launcher_dev.txt.
+bool DevView() { return g_dev || g_state.developer; }
 std::vector<std::pair<uint32_t, uint32_t>> g_resolutions;
 std::map<HWND, COLORREF> g_textColors;  // statics that are not in the paper color
 bool g_editingFlat = false;  // which profile the Graphics page shows
-HWND g_gamePath, g_headset, g_advanced, g_report;
+HWND g_gamePath, g_headset, g_report;
+HWND g_developer = nullptr;  // Help: Developer (the Mod page's read-only list)
+HWND g_switchList = nullptr, g_switchNote = nullptr;  // the Mod page: the mod's switch files
 HWND g_headsetTable = nullptr, g_headsetInfo = nullptr, g_guardNote = nullptr;
 HWND g_resolutionPick = nullptr;  // the headset's Resolution list (ResolutionPicker.h)
 std::vector<tsv::launcher::ResolutionEntry> g_resolutionEntries;  // what g_resolutionPick lists
@@ -1144,31 +1124,12 @@ std::wstring SaveFolder() {
     return SaveFolderFor(SaveChoiceNow(), g_state.game, DocumentsSaveFolder());
 }
 
+// Your save shows what save.txt holds, read only: save.txt is the mod's (a shipped default,
+// core/ShippedDefaults.h), changed by editing it (docs/MOD-SAVE.md), never by the launcher (2026-12-10).
 void ShowSaveChoice() {
     if (!g_saveChoice) return;
     Pick(g_saveChoice, SaveChoiceNow());
-    EnableWindow(g_saveChoice, !g_state.game.empty());
-}
-
-// The player changed Your save: written at once (the player's own setting, read by the mod
-// at the game's next start).
-void ChooseSave() {
-    const int index = Picked(g_saveChoice);
-    const auto& choices = SaveChoices();
-    if (g_state.game.empty() || index < 0 || index >= static_cast<int>(choices.size())) return;
-    const bool ok = WriteText(g_state.game + kSaveFile, choices[static_cast<size_t>(index)].text);
-    if (g_log) {
-        g_log->Line(std::string("save: save.txt set to ") + modsave::ChoiceName(static_cast<modsave::Choice>(index)) +
-                    (ok ? " (the game's next start)" : " (could not be written)"));
-    }
-    if (!ok) {
-        Message(L"save.txt could not be written in the game folder.", MB_ICONWARNING);
-        ShowSaveChoice();
-        return;
-    }
-    if (GameRunning()) {
-        Message(L"The game is running: the save choice takes effect at its next start.", MB_ICONINFORMATION);
-    }
+    EnableWindow(g_saveChoice, FALSE);
 }
 
 void OpenSaveFolder() {
@@ -1259,11 +1220,6 @@ void ShowStatus() {
     for (HWND b : {g_safeStart, g_playFlat}) ShowWindow(b, g_startMode.safe && !counting ? SW_SHOW : SW_HIDE);
     Check(g_skipHome, g_state.skipLauncher);
     Check(g_autoUpdate, g_state.autoUpdate);
-    // The VR main menu's Auto load: the same key the headset's box writes.
-    Check(g_autoLoad, !g_state.game.empty() &&
-                          tsv::vrmainmenu::AutoLoadFromText(ReadText(g_state.game + tsv::vrmainmenu::kStateFile)) ==
-                              tsv::vrmainmenu::AutoLoad::On);
-    EnableWindow(g_autoLoad, !g_state.game.empty());
     Check(g_skipSettings, g_state.skipLauncher);
 
     // The banner: only when there is something to install, or an install is running.
@@ -1324,402 +1280,79 @@ void CheckGame() {
     ShowSystem();
 }
 
-// --- The Mod settings and Debug pages ----------------------------------------------------
+// --- The Mod page: the mod's switch files, read only (developers) ------------------------------
 //
-// Mod settings: one page with every setting, in groups (Sword, Combat, ...). Debug: the
-// diagnostics, in groups, with presets above them. On both, the rows are in a content window
-// that moves inside a view with a scroll bar.
-
-struct Scroller {
-    HWND view = nullptr, content = nullptr;
-    int scroll = 0;  // pixels
-    int height = 0;  // the content's, in pixels
-};
-Scroller g_mod, g_debug;
-std::vector<HWND> g_groupTitles, g_groupHints;  // one of each per Tab (none for Debug)
-
-Scroller* ScrollerOf(HWND window) {
-    for (Scroller* s : {&g_mod, &g_debug}) {
-        if (s->view && (s->view == window || s->content == window)) return s;
-    }
-    return nullptr;
-}
-
-void ScrollTo(Scroller& s, int to) {
-    RECT view;
-    GetClientRect(s.view, &view);
-    const int most = std::max(0, s.height - static_cast<int>(view.bottom));
-    s.scroll = std::clamp(to, 0, most);
-    SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
-    info.nMin = 0;
-    info.nMax = std::max(0, s.height - 1);
-    info.nPage = static_cast<UINT>(view.bottom);
-    info.nPos = s.scroll;
-    SetScrollInfo(s.view, SB_VERT, &info, TRUE);
-    SetWindowPos(s.content, nullptr, 0, -s.scroll, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-}
-
-// The content's height, once its rows are placed.
-void SetContentHeight(Scroller& s, int height) {
-    s.height = height;
-    RECT view;
-    GetClientRect(s.view, &view);
-    SetWindowPos(s.content, nullptr, 0, 0, view.right, s.height, SWP_NOMOVE | SWP_NOZORDER);
-    ScrollTo(s, s.scroll);
-}
-
-// Puts the groups and rows one under the other, without the advanced ones unless asked.
-// The Debug tab's rows are on the Debug page.
-void LayoutRows() {
-    int at = 8;
-    bool first = true;
-    for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
-        if (static_cast<Tab>(t) == Tab::Debug) continue;
-        at += first ? 0 : 20;
-        first = false;
-        SetWindowPos(g_groupTitles[static_cast<size_t>(t)], nullptr, S(24), S(at), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-        SetWindowPos(g_groupHints[static_cast<size_t>(t)], nullptr, S(24), S(at + 26), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-        at += 56;
-        for (Row& row : g_rows) {
-            const Setting& s = Settings()[row.setting];
-            if (static_cast<int>(s.tab) != t || row.comfort) continue;
-            const bool show = !s.advanced || g_state.advanced;
-            for (HWND control : {row.check, row.label, row.range, row.edit[0], row.edit[1], row.combo}) {
-                if (!control) continue;
-                ShowWindow(control, show ? SW_SHOW : SW_HIDE);
-                if (!show) continue;
-                RECT rect;
-                GetWindowRect(control, &rect);
-                MapWindowPoints(nullptr, GetParent(control), reinterpret_cast<POINT*>(&rect), 2);
-                const bool top = control == row.check || control == row.combo;
-                SetWindowPos(control, nullptr, rect.left, S(at) + (top ? 0 : S(2)), 0, 0,
-                             SWP_NOSIZE | SWP_NOZORDER);
-            }
-            if (show) at += 32;
-        }
-    }
-    SetContentHeight(g_mod, S(at + 16));
-}
-
-LRESULT CALLBACK ViewProc(HWND window, UINT message, WPARAM w, LPARAM l) {
-    Scroller* s = ScrollerOf(window);
-    switch (message) {
-        case WM_VSCROLL: {
-            if (!s) return 0;
-            SCROLLINFO info{sizeof(info), SIF_ALL};
-            GetScrollInfo(window, SB_VERT, &info);
-            int to = s->scroll;
-            switch (LOWORD(w)) {
-                case SB_LINEUP: to -= S(32); break;
-                case SB_LINEDOWN: to += S(32); break;
-                case SB_PAGEUP: to -= static_cast<int>(info.nPage); break;
-                case SB_PAGEDOWN: to += static_cast<int>(info.nPage); break;
-                case SB_THUMBTRACK:
-                case SB_THUMBPOSITION: to = info.nTrackPos; break;
-                case SB_TOP: to = 0; break;
-                case SB_BOTTOM: to = s->height; break;
-                default: break;
-            }
-            ScrollTo(*s, to);
-            return 0;
-        }
-        case WM_MOUSEWHEEL:
-            if (s) ScrollTo(*s, s->scroll - GET_WHEEL_DELTA_WPARAM(w) * S(96) / WHEEL_DELTA);
-            return 0;
-        case WM_ERASEBKGND: {
-            RECT rect;
-            GetClientRect(window, &rect);
-            Fill(reinterpret_cast<HDC>(w), rect, color::kInk);
-            return 1;
-        }
-        default:
-            return DefWindowProcW(window, message, w, l);
-    }
-}
-
-// Keeps the row that the keyboard moves to in view.
-void ShowFocused(HWND control) {
-    Scroller* s = ScrollerOf(GetParent(control));
-    if (!s || GetParent(control) != s->content) return;
-    RECT rect, view;
-    GetWindowRect(control, &rect);
-    MapWindowPoints(nullptr, s->content, reinterpret_cast<POINT*>(&rect), 2);
-    GetClientRect(s->view, &view);
-    if (rect.top < s->scroll) ScrollTo(*s, rect.top - S(64));
-    else if (rect.bottom > s->scroll + view.bottom) ScrollTo(*s, rect.bottom - view.bottom + S(16));
-}
-
-// A Choice's line, for the item that keeps a file the launcher did not write.
-std::wstring OwnLine(const std::string& own) {
-    std::wstring line;
-    for (const char c : ChoiceKey(own)) line += static_cast<wchar_t>(static_cast<unsigned char>(c));
-    return L"As in the file: " + line;
-}
-
-void ShowValue(Row& row, const Value& v) {
-    const Setting& s = Settings()[row.setting];
-    if (s.kind == Kind::Choice) {
-        // The choices, and the player's own line after them when the file holds another.
-        SendMessageW(row.combo, CB_RESETCONTENT, 0, 0);
-        const size_t count = s.choices ? s.choices->size() : 0;
-        for (size_t i = 0; i < count; ++i) {
-            SendMessageW(row.combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>((*s.choices)[i].label));
-        }
-        row.own = v.choice < 0 ? v.own : std::string();
-        if (v.choice < 0) {
-            const std::wstring line = OwnLine(row.own);
-            SendMessageW(row.combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
-        }
-        Pick(row.combo, v.choice < 0 ? static_cast<int>(count) : v.choice);
-        return;
-    }
-    if (s.kind != Kind::Numbers) {
-        Check(row.check, v.on);
-        InvalidateRect(row.check, nullptr, TRUE);
-        return;
-    }
-    for (int i = 0; i < s.count; ++i) {
-        wchar_t text[32];
-        std::swprintf(text, 32, L"%g", v.numbers[i]);
-        SetWindowTextW(row.edit[i], text);
-    }
-}
-
-// What a row of a switch or a Choice shows (numbers are read in CollectSettings).
-Value ReadRow(const Row& row) {
-    const Setting& s = Settings()[row.setting];
-    Value v = Default(s);
-    if (s.kind == Kind::Choice) {
-        const int count = s.choices ? static_cast<int>(s.choices->size()) : 0;
-        const int picked = Picked(row.combo);
-        if (picked >= count && !row.own.empty()) {
-            v.choice = -1;
-            v.own = row.own;
-        } else {
-            v.choice = std::clamp(picked, 0, std::max(0, count - 1));
-        }
-    } else if (s.kind != Kind::Numbers) {
-        v.on = Checked(row.check);
-    }
-    return v;
-}
-
-void ShowDebugNote();
-void ShowComfort();
-
-// The setting's other row shows what this control now says (Comfort's are on two pages).
-void MirrorRow(HWND control) {
-    const Row* from = nullptr;
-    for (const Row& row : g_rows) {
-        if (control && (row.check == control || row.combo == control)) from = &row;
-    }
-    if (!from || Settings()[from->setting].kind == Kind::Numbers) return;
-    const Value v = ReadRow(*from);
-    for (Row& row : g_rows) {
-        if (&row != from && row.setting == from->setting) ShowValue(row, v);
-    }
-    ShowComfort();
-}
-
-// What the files say. Before the launcher has ever saved in this folder (no
-// tsushimavr_launcher.ini), the defaults, so that every player starts the same.
-void LoadSettings() {
-    const bool fresh = g_state.game.empty() || !Exists(g_state.game + kStateFile);
-    for (Row& row : g_rows) {
-        const Setting& s = Settings()[row.setting];
-        const std::wstring path = g_state.game + s.file;
-        ShowValue(row, fresh ? Default(s) : FromFile(s, Exists(path), ReadText(path)));
-    }
-    ShowDebugNote();
-    ShowComfort();
-}
-
-// A view with a scroll bar from `top` to the page's bottom, and the content in it.
-void MakeScroller(HWND page, int top, Scroller* s) {
-    RECT area;
-    GetClientRect(page, &area);
-    s->view = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvView", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN,
-                              0, S(top), area.right, area.bottom - S(top), page, nullptr, g_instance, nullptr);
-    SetWindowTheme(s->view, L"DarkMode_Explorer", nullptr);
-    RECT view;
-    GetClientRect(s->view, &view);
-    s->content = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvPage", L"", WS_CHILD | WS_VISIBLE, 0, 0, view.right,
-                                 S(2000), s->view, nullptr, g_instance, nullptr);
-}
+// The owner (2026-12-10): "The launcher should not have any access to any of the mod settings.
+// That should be more of a developer toggle thing, or we tell them where to find it." With
+// Developer ticked (Help) or launcher_dev.txt, this page lists every switch file of the mod
+// (LauncherCore.h Settings()): what it does and what its file says now. Nothing here writes:
+// its buttons open the game folder, or a file in Notepad (docs/MOD-SETTINGS.md).
+std::vector<size_t> g_switchRows;  // the list's lines: an index in Settings() each
 
 void BuildModPage(HWND page) {
-    Text(page, L"Mod settings", 24, 18, 600, 28, g_title);
+    Text(page, L"Mod switches", 24, 18, 600, 28, g_title);
     Text(page,
-         L"Defaults are the tested settings.",
-         24, 50, 728, 20, nullptr, color::kDim);
-    MakeScroller(page, 80, &g_mod);
-    HWND content = g_mod.content;
-    for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
-        const bool debug = static_cast<Tab>(t) == Tab::Debug;
-        g_groupTitles.push_back(debug ? nullptr : Text(content, TabName(static_cast<Tab>(t)), 24, 0, 600, 24, g_bold));
-        g_groupHints.push_back(debug ? nullptr
-                                     : Text(content, TabHint(static_cast<Tab>(t)), 24, 0, 700, 20, nullptr, color::kDim));
-    }
-    const auto& all = Settings();
-    for (size_t i = 0; i < all.size(); ++i) {
-        const Setting& s = all[i];
-        if (s.tab == Tab::Debug) continue;  // the Debug page's
-        Row row;
-        row.setting = i;
-        const int id = kIdSettingBase + static_cast<int>(i) * 4;
-        const std::wstring label = std::wstring(s.label) + (s.advanced ? L"  (advanced)" : L"");
-        if (s.kind == Kind::Numbers) {
-            row.label = Text(content, label.c_str(), 40, 0, 360);
-            for (int k = 0; k < s.count; ++k) {
-                row.edit[k] = Make(content, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP,
-                                   410 + k * 76, 0, 68, 22, id + 1 + k);
-            }
-            wchar_t range[80];
-            if (s.count == 1) std::swprintf(range, 80, L"%g to %g", s.low[0], s.high[0]);
-            else std::swprintf(range, 80, L"%g to %g, %g to %g", s.low[0], s.high[0], s.low[1], s.high[1]);
-            row.range = Text(content, range, 566, 0, 180, 20, nullptr, color::kDim);
-        } else if (s.kind == Kind::Choice) {
-            row.label = Text(content, label.c_str(), 40, 0, 360);
-            row.combo = Combo(content, id, 410, 0, 336, {});
-        } else {
-            row.check = Make(content, L"BUTTON", label.c_str(), BS_AUTOCHECKBOX | BS_NOTIFY | WS_TABSTOP, 40, 0,
-                             700, 24, id);
-        }
-        g_rows.push_back(row);
-    }
-}
-
-// The Debug page (launcher_dev.txt only): the diagnostics by group, each a check box with
-// what it logs beside it, and presets above them that set the whole list (LauncherCore.h
-// DebugSwitches, DebugPresets). Save or Play writes the files, as on Mod settings.
-HWND g_debugNote = nullptr;
-
-bool DebugOn(const wchar_t* file) {
-    for (const Row& row : g_rows) {
-        const Setting& s = Settings()[row.setting];
-        if (s.tab == Tab::Debug && std::wcscmp(s.file, file) == 0) return Checked(row.check);
-    }
-    return false;
-}
-
-// Which preset the boxes match, under the presets.
-void ShowDebugNote() {
-    if (!g_debugNote) return;
-    const int preset = MatchDebugPreset(DebugOn);
-    int on = 0;
-    for (const DebugSwitch& d : DebugSwitches()) on += DebugOn(d.file) ? 1 : 0;
-    std::wstring text;
-    if (preset >= 0) {
-        const DebugPreset& p = DebugPresets()[static_cast<size_t>(preset)];
-        text = std::wstring(p.name) + L": " + p.what + L".";
-    } else {
-        text = std::to_wstring(on) + (on == 1 ? L" diagnostic" : L" diagnostics") + L" on, as ticked below.";
-    }
-    SetText(g_debugNote, text + L" Save or Play writes the files.", color::kDim);
-}
-
-// A preset's files on, every other debug file off (written at Save or Play).
-void ApplyDebugPreset(size_t index) {
-    const DebugPreset& preset = DebugPresets()[index];
-    for (Row& row : g_rows) {
-        const Setting& s = Settings()[row.setting];
-        if (s.tab != Tab::Debug) continue;
-        Value v = Default(s);
-        v.on = PresetHas(preset, s.file);
-        ShowValue(row, v);
-    }
-    ShowDebugNote();
-}
-
-void BuildDebugPage(HWND page) {
-    Text(page, L"Debug", 24, 18, 600, 28, g_title);
-    Text(page,
-         L"Logging only, and fallbacks to old code (last). See docs/DEBUG-TOOLS.md.",
+         L"The mod's settings are the .txt files in the game folder. The launcher never changes them: "
+         L"edit a file to change it, and the mod reads it again (docs/MOD-SETTINGS.md).",
          24, 50, 728, 40, nullptr, color::kDim);
-    const auto& presets = DebugPresets();
-    for (size_t i = 0; i < presets.size(); ++i) {
-        Button(page, presets[i].name, 24 + static_cast<int>(i) * 124, 96, 116, 28,
-               kIdPresetBase + static_cast<int>(i));
-    }
-    g_debugNote = Text(page, L"", 24, 132, 728, 20, nullptr, color::kDim);
-    MakeScroller(page, 160, &g_debug);
-    HWND content = g_debug.content;
+    Tip(Button(page, L"Open the game folder", 24, 96, 200, 32, kIdOpenFolder), L"Where the mod's switch files are.");
+    Tip(Button(page, L"Open the file", 232, 96, 150, 32, kIdOpenSwitch),
+        L"The picked file in Notepad. Saving it there changes the setting; the launcher does not.");
+    g_switchNote = Text(page, L"", 392, 102, 360, 22, nullptr, color::kDim);
+    g_switchList = Make(page, L"LISTBOX", L"",
+                        WS_VSCROLL | WS_BORDER | WS_TABSTOP | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_USETABSTOPS,
+                        24, 138, 728, 440, kIdSwitchList, g_small);
+    SetWindowTheme(g_switchList, L"DarkMode_Explorer", nullptr);
+    int stops[2] = {44, 140};  // dialog units: the state, the file, then what it does
+    SendMessageW(g_switchList, LB_SETTABSTOPS, 2, reinterpret_cast<LPARAM>(stops));
+}
+
+// The list as the files are now (each time the page shows).
+void ShowSwitches() {
+    if (!g_switchList) return;
+    const int top = static_cast<int>(SendMessageW(g_switchList, LB_GETTOPINDEX, 0, 0));
+    SendMessageW(g_switchList, LB_RESETCONTENT, 0, 0);
+    g_switchRows.clear();
     const auto& all = Settings();
-    int at = 4;
-    for (int g = 0; g < static_cast<int>(DebugGroup::Count); ++g) {
-        at += g ? 14 : 0;
-        Text(content, DebugGroupName(static_cast<DebugGroup>(g)), 24, at, 600, 24, g_bold);
-        at += 30;
+    int there = 0;
+    for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
         for (size_t i = 0; i < all.size(); ++i) {
             const Setting& s = all[i];
-            const DebugSwitch* d = s.tab == Tab::Debug ? FindDebug(s.file) : nullptr;
-            if (!d || static_cast<int>(d->group) != g) continue;
-            Row row;
-            row.setting = i;
-            row.check = Make(content, L"BUTTON", s.file, BS_AUTOCHECKBOX | BS_NOTIFY | WS_TABSTOP, 40, at, 230, 24,
-                             kIdSettingBase + static_cast<int>(i) * 4);
-            row.label = Text(content, d->what, 280, at + 3, 460, 36, g_small, color::kDim);
-            g_rows.push_back(row);
-            at += 38;
+            if (static_cast<int>(s.tab) != t) continue;
+            const std::wstring path = g_state.game + s.file;
+            const bool exists = !g_state.game.empty() && Exists(path);
+            there += exists ? 1 : 0;
+            const std::wstring line = SwitchState(s, exists, exists ? ReadText(path) : std::string()) + L"\t" +
+                                      s.file + L"\t" + TabName(s.tab) + L": " + s.label;
+            SendMessageW(g_switchList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
+            g_switchRows.push_back(i);
         }
     }
-    SetContentHeight(g_debug, S(at + 8));
+    SendMessageW(g_switchList, LB_SETTOPINDEX, std::max(0, top), 0);
+    SetText(g_switchNote,
+            std::to_wstring(all.size()) + L" switches, " + std::to_wstring(there) + L" files in the game folder.",
+            color::kDim);
 }
 
-// --- Comfort page ----------------------------------------------------------------------------
-//
-// Turning and the vignette (docs/COMFORT.md). Players see this page: comfort is accessibility,
-// not a mod setting. Its rows are the Movement tab's own settings (turn_mode.txt, snap_fade.txt,
-// comfort_vignette.txt), shown here too; Save or Play writes them, as on Mod settings.
-HWND g_comfortFade = nullptr;  // the snap's fade: only with snap turn
-size_t g_turnSetting = 0;
-
-// A row of the Comfort page for the setting in `file`, at (x, y).
-Row* ComfortRow(HWND page, const wchar_t* file, const wchar_t* check, int x, int y, int w) {
-    const auto& all = Settings();
-    for (size_t i = 0; i < all.size(); ++i) {
-        if (std::wcscmp(all[i].file, file) != 0) continue;
-        Row row;
-        row.setting = i;
-        row.comfort = true;
-        const int id = kIdSettingBase + static_cast<int>(i) * 4;
-        if (all[i].kind == Kind::Choice) {
-            row.combo = Combo(page, id, x, y, w, {});
-        } else {
-            row.check = Make(page, L"BUTTON", check, BS_AUTOCHECKBOX | BS_NOTIFY | WS_TABSTOP, x, y, w, 24, id);
-        }
-        g_rows.push_back(row);
-        return &g_rows.back();
+// Opens the picked switch file in Notepad, or says how to make it.
+void OpenSwitch() {
+    const int picked = static_cast<int>(SendMessageW(g_switchList, LB_GETCURSEL, 0, 0));
+    if (picked < 0 || picked >= static_cast<int>(g_switchRows.size())) {
+        Message(L"Pick a file in the list first.", MB_ICONINFORMATION);
+        return;
     }
-    return nullptr;
-}
-
-// Settings, Comfort (after Mod settings: its rows mirror the ones there).
-void BuildComfortPage(HWND page) {
-    Text(page, L"Comfort", 32, 24, 600, 36, g_title);
-    Text(page, L"Easier moving in VR.", 32, 64, 720, 22, nullptr, color::kDim);
-    Tip(Text(page, L"Turning", 32, 117, 160, 22),
-        L"Smooth: the right stick turns you, as in the game. Snap: each flick turns you by a fixed step. Your head always "
-        L"turns you freely; on the horse the left stick still steers.");
-    if (Row* row = ComfortRow(page, L"turn_mode.txt", nullptr, 200, 112, 300)) g_turnSetting = row->setting;
-    if (Row* row = ComfortRow(page, L"snap_fade.txt", L"Snap fade", 200, 160, 300)) {
-        g_comfortFade = row->check;
-        Tip(g_comfortFade, L"A quick fade to black at each snap turn.");
+    if (g_state.game.empty()) return;
+    const Setting& s = Settings()[g_switchRows[static_cast<size_t>(picked)]];
+    const std::wstring path = g_state.game + s.file;
+    if (!Exists(path)) {
+        Message(std::wstring(s.file) + L" is not in the game folder, so it is " +
+                SwitchState(s, false, std::string()) +
+                L".\n\nTo change it, make the file in the game folder (Open the game folder): docs/MOD-SETTINGS.md "
+                L"says what it can hold. The launcher does not make it for you.",
+                MB_ICONINFORMATION);
+        return;
     }
-    Tip(Text(page, L"Vignette", 32, 217, 160, 22),
-        L"Darkens the edges of the view while the sticks move or turn you; on the horse it follows its speed. Moving "
-        L"your head never darkens it.");
-    ComfortRow(page, L"comfort_vignette.txt", nullptr, 200, 212, 300);
-}
-// The fade only means something with snap turn.
-void ShowComfort() {
-    if (!g_comfortFade) return;
-    bool snap = false;
-    for (const Row& row : g_rows) {
-        if (row.comfort && row.setting == g_turnSetting && row.combo) snap = ReadRow(row).choice != 0;
-    }
-    EnableWindow(g_comfortFade, snap);
-    InvalidateRect(g_comfortFade, nullptr, TRUE);
+    ShellExecuteW(g_window, L"open", L"notepad.exe", (L"\"" + path + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
 }
 
 // --- Controls page ---------------------------------------------------------------------------
@@ -2221,29 +1854,6 @@ void BuildControlsPage(HWND page) {
     ScrollControls(0);
 }
 
-// Reads every row. False, with the problems listed, if a number is not right.
-bool CollectSettings(std::vector<Value>* values, std::wstring* problems) {
-    values->assign(Settings().size(), Value{});
-    for (const Row& row : g_rows) {
-        const Setting& s = Settings()[row.setting];
-        Value& v = (*values)[row.setting];
-        v = Default(s);
-        if (s.kind != Kind::Numbers) {
-            v = ReadRow(row);
-            continue;
-        }
-        for (int i = 0; i < s.count; ++i) {
-            const std::wstring text = WindowString(row.edit[i]);
-            wchar_t* end = nullptr;
-            v.numbers[i] = std::wcstof(text.c_str(), &end);
-            if (text.empty() || end == text.c_str() || *end != L'\0') v.numbers[i] = NAN;
-        }
-        const std::wstring problem = Problem(s, v.numbers);
-        if (!problem.empty()) *problems += L"• " + problem + L"\n";
-    }
-    return problems->empty();
-}
-
 // --- Play and Graphics pages -----------------------------------------------------------
 
 // The Headset list: plain names (LauncherCore.h HeadsetList); the player's choice or Windows'
@@ -2330,14 +1940,10 @@ void BuildHomePage(HWND page) {
                       BS_AUTOCHECKBOX | WS_TABSTOP, 16, 76, footerWidth - 24, 24, kIdSkipHome);
     g_autoUpdate = Make(footer, L"BUTTON", L"Auto update (recommended)",
                         BS_AUTOCHECKBOX | WS_TABSTOP, 16, 102, footerWidth - 24, 24, kIdAutoUpdate);
-    g_autoLoad = Make(footer, L"BUTTON", L"Auto load newest save",
-                      BS_AUTOCHECKBOX | WS_TABSTOP, 16, 128, footerWidth - 24, 24, kIdAutoLoad);
     SetWindowTheme(g_headset, L"DarkMode_CFD", nullptr);
     Tip(g_skipHome, L"Next time, start the game right away after a 3 s countdown. Hold Shift while opening to see the launcher.");
     Tip(g_autoUpdate, L"Join the rolling alpha: get the newest bug fixes and features as they ship. A newer release is "
                       L"downloaded, checked and installed by itself, and the launcher starts again.");
-    Tip(g_autoLoad, L"Skip the VR main menu: the game loads your newest save straight away in the headset. "
-                    L"Hold B while it loads to see the menu. The same box as the menu's own.");
     Tip(g_safeStart, L"Play once with the mod's extras off.");
 
     // Your save (save.txt, docs/MOD-SAVE.md): a quiet card left of the footer, as wide.
@@ -2357,7 +1963,8 @@ void BuildHomePage(HWND page) {
         L"Carry my save over: play from TsushimaVR Save in the game folder; the first time, your saves are copied "
         L"into it (the originals are only read).\nStart fresh: the same folder, empty the first time: a new game.\n"
         L"Use my original save: the game's own save folder in Documents (the mod can change it).\n"
-        L"Takes effect at the game's next start.");
+        L"Read only: save.txt in the game folder holds it (carry, fresh or original); edit it to change it "
+        L"(docs/MOD-SAVE.md).");
     Tip(Button(saves, L"Open save folder", 16, 84, footerWidth - 8, 34, kIdOpenSaves),
         L"Open the folder your saves are in with this choice.");
     Tip(g_cancelSkip, L"Stop the countdown and stay in the launcher.");
@@ -2403,16 +2010,9 @@ void ShowProfile() {
     ShowHeadset();
 }
 
-// A setting file's text as the Mod page has it now (not saved yet), else as it is on disk.
+// A mod file's text as it is on disk, with a space after it (so that an empty file that is
+// there is not empty); empty when there is no file. Only read: the launcher never writes it.
 std::string SettingText(const wchar_t* file) {
-    for (const Row& row : g_rows) {
-        const Setting& setting = Settings()[row.setting];
-        if (std::wcscmp(setting.file, file) == 0) {
-            const Value v = ReadRow(row);
-            if (setting.kind == Kind::On) return v.on ? std::string("on") : std::string();
-            return FileText(setting, v);
-        }
-    }
     return g_state.game.empty() || !Exists(g_state.game + file) ? std::string()
                                                                 : ReadText(g_state.game + file) + " ";
 }
@@ -2437,25 +2037,9 @@ void ShowResolutionList(const tsv::headsetres::Known& known, int pick) {
         index = static_cast<int>(g_resolutionEntries.size());
     }
     Pick(g_resolutionPick, index);
-    EnableWindow(g_resolutionPick, !g_state.game.empty());
-}
-
-// The player picked a size: resolution.txt now (the player's own setting, kept on Play), with
-// the file's other words, and the Mod page's Picture row shows the same.
-void PickResolution() {
-    const int index = Picked(g_resolutionPick);
-    if (g_state.game.empty() || index < 0 || index >= static_cast<int>(g_resolutionEntries.size())) return;
-    const std::wstring path = g_state.game + L"resolution.txt";
-    const std::string text =
-        ResolutionFileText(Exists(path) ? ReadText(path) : std::string(), g_resolutionEntries[index].words);
-    if (!WriteText(path, text)) {
-        MessageBoxW(g_window, L"Could not write resolution.txt in the game's folder.", kProductName,
-                    MB_OK | MB_ICONWARNING);
-    }
-    for (Row& row : g_rows) {
-        const Setting& setting = Settings()[row.setting];
-        if (std::wcscmp(setting.file, L"resolution.txt") == 0) ShowValue(row, FromFile(setting, true, text));
-    }
+    // Read only (2026-12-10): it shows what resolution.txt holds; the file is the mod's, changed
+    // by editing it (docs/MOD-SETTINGS.md), never from here.
+    EnableWindow(g_resolutionPick, FALSE);
 }
 
 // The headset's preview and the anti-aliasing note (Graphics page).
@@ -2582,8 +2166,8 @@ void BuildGraphicsPage(HWND page) {
     Tip(g_headsetTable, L"Experimental: your headset's eye, as the mod found it at the last start, or a common "
                         L"headset's. Its sizes are in the list beside it.");
     Tip(g_resolutionPick, L"Experimental: the size the game draws at, in your headset eye's shape instead of 16:9 "
-                          L"(Borderless or Window). Picking one saves it now. 100% is one game pixel for each of "
-                          L"the eye's; the fps is a rough guide against 2560 x 1440.");
+                          L"(Borderless or Window), as resolution.txt in the game folder holds it. Read only: edit "
+                          L"resolution.txt to change it (docs/MOD-SETTINGS.md).");
     Tip(g_own, L"Leave the game's graphics as you had them before the mod.");
     Tip(g_vsync, L"Flat only: always off in VR.");
     Tip(g_frameGen, L"Flat only: always off in VR.");
@@ -2955,6 +2539,11 @@ void BuildHelpPage(HWND page) {
                     32, y + 52, 720, 528 - y - 52, 0, g_small);
     SetWindowTheme(g_report, L"DarkMode_Explorer", nullptr);
     Tip(Button(page, L"Uninstall", 32, 540, 150, 34, kIdUninstall), L"Remove the mod and put back your own graphics.");
+    g_developer = Make(page, L"BUTTON", L"Developer: list the mod's switch files (read only)",
+                       BS_AUTOCHECKBOX | WS_TABSTOP, 200, 545, 420, 24, kIdDeveloper);
+    Tip(g_developer, L"Adds the Mod page: every .txt switch the mod reads, what it does and what its file says, with "
+                     L"buttons that open the game folder or a file. The launcher never changes them: the mod owns its "
+                     L"settings (docs/MOD-SETTINGS.md).");
 }
 
 // --- Actions ---------------------------------------------------------------------------
@@ -2967,43 +2556,19 @@ void Open(const std::wstring& what) {
     ShellExecuteW(g_window, L"open", what.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-// The run-only switches' boxes (Setting::runOnly), from the last Save: what Play sends in
-// launcher_run.txt in developer mode.
-std::vector<runoverride::Line> g_runLines;
-
-// Writes everything. False if something could not be.
+// Writes the launcher's own choices: its settings file, Play flat or VR, the headset software,
+// and the game's graphics. Never a mod switch file (2026-12-10: the mod owns its settings; before,
+// this wrote every setting's file at each Save and Play). False if something could not be.
 bool Save(bool quiet) {
     if (g_state.game.empty()) {
         Message(L"Choose the game folder first.", MB_ICONWARNING);
         return false;
     }
-    std::vector<Value> values;
-    std::wstring problems;
-    if (!CollectSettings(&values, &problems)) {
-        Message(L"Some numbers are not right, so nothing was saved:\n\n" + problems, MB_ICONWARNING);
-        return false;
-    }
     ReadProfile();
     g_state.flat = g_preset == Preset::Flat;
     g_state.runtime = ChosenRuntime();
-    g_state.advanced = Checked(g_advanced);
 
     std::wstring failed;
-    const auto& all = Settings();
-    g_runLines.clear();
-    for (size_t i = 0; i < all.size(); ++i) {
-        if (all[i].runOnly) {  // the mod's file: never written here (core/RunOverride.h)
-            std::string name;
-            for (const wchar_t* c = all[i].file; *c; ++c) name += static_cast<char>(*c);
-            g_runLines.push_back({name, FileWanted(all[i], values[i]) ? runoverride::Say::On : runoverride::Say::Off});
-            continue;
-        }
-        const std::wstring path = g_state.game + all[i].file;
-        const bool ok = FileWanted(all[i], values[i])
-                            ? WriteText(path, SaveText(all[i], values[i], Exists(path), ReadText(path)))
-                            : Remove(path);
-        if (!ok) failed += std::wstring(L"• ") + all[i].file + L"\n";
-    }
     const std::wstring flatPath = g_state.game + modswitch::kFlatFile;
     if (!(g_state.flat ? WriteText(flatPath, "") : Remove(flatPath))) failed += L"• flat_mode.txt\n";
     const std::wstring runtimePath = g_state.game + modswitch::kRuntimeFile;
@@ -3102,13 +2667,9 @@ void Play(bool forceSafe = false) {
         safe = answer == IDYES;
     }
     if (!Save(true)) return;
-    // Developer mode: the run-only switches for this run (the mod reads and removes the file).
-    // Otherwise nothing is sent: the mod's own files.
-    {
-        const std::wstring run = g_state.game + runoverride::kRunFile;
-        if (g_dev) WriteText(run, runoverride::Text(g_runLines));
-        else Remove(run);
-    }
+    // No choices for the run (2026-12-10): the mod's own files, unless safe mode turns the
+    // extras off for this one start (BeginSafeMode). A stale run file never carries over.
+    Remove(g_state.game + runoverride::kRunFile);
     if (safe && !BeginSafeMode(g_state.game)) {
         Message(L"Safe mode could not be written in the game folder; the game starts as set.", MB_ICONWARNING);
     }
@@ -3136,16 +2697,6 @@ void AskCalibration() {
             L"(about 2 seconds; a short tick each second).\n\n"
             L"Your reach and the view's fallback are written as your own settings. Anything you had "
             L"set by hand is kept next to it as <file>.before_calibration.");
-}
-
-// Default: every mod setting as it was tested for the release. Graphics are not changed,
-// nor the Debug page's switches (its own "All debug off" preset clears them).
-void ResetSettings() {
-    for (Row& row : g_rows) {
-        const Setting& s = Settings()[row.setting];
-        if (s.tab != Tab::Debug) ShowValue(row, Default(s));
-    }
-    ShowComfort();
 }
 
 void Uninstall() {
@@ -3186,11 +2737,9 @@ void ShowPage(int index);
 
 void LoadGame() {
     EndSafeMode(g_state.game);
-    FirstStart(g_state.game);
-    const bool offered = OfferNewDefaults(g_state.game);
     LoadState(&g_state);
-    if (offered) SaveState(g_state);
-    LoadSettings();
+    Check(g_developer, g_state.developer);
+    ShowSwitches();
     g_preset = MatchPreset(g_state.vr, g_state.flat);
     FillHeadsets();
     g_editingFlat = g_state.flat;
@@ -3228,13 +2777,11 @@ installer::Request MakeRequest(const std::wstring& game, const installer::Releas
     req.tag = release.tag;
     req.asset = release.zip.name;
     req.stamp = Stamp();
-    for (const wchar_t* dev : DevSwitches()) {
-        // The mod's shipped switches stay (core/ShippedDefaults.h: on by default, 2026-12-09).
-        bool kept = false;
-        for (const shipped::Default& d : shipped::All()) kept = kept || std::wcscmp(d.file, dev) == 0;
-        if (std::wcscmp(dev, L"launcher_dev.txt") != 0 && !kept) req.oldFiles.push_back(dev);
-    }
+    // The mod's switch files are never moved, written or set aside by an install or update
+    // (2026-12-10): every setting, every shipped default and every development switch is kept.
     for (const Setting& s : Settings()) req.keep.push_back(s.file);
+    for (const shipped::Default& d : shipped::All()) req.keep.push_back(d.file);
+    for (const wchar_t* dev : DevSwitches()) req.keep.push_back(dev);
     for (const wchar_t* own : {modswitch::kFlatFile, modswitch::kRuntimeFile, kStateFile, L"launcher_dev.txt",
                                shipped::kKnownFile}) {
         req.keep.push_back(own);
@@ -3705,20 +3252,14 @@ void OfferStereoOff() {
     f.seen = true;
     WriteText(g_state.game + syncstereo::kFailedFile, syncstereo::FailureText(f));
     const int answer = MessageBoxW(g_window, StereoFailureBox(f).c_str(), kProductName, MB_YESNO | MB_ICONWARNING);
-    if (answer != IDYES) {
-        g_log->Line("native stereo: kept on (the next start tries again)");
-        return;
-    }
-    const std::wstring path = g_state.game + L"native_stereo.txt";
-    if (MoveFileExW(path.c_str(), (path + L".off").c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        g_log->Line("native stereo: off (native_stereo.txt set aside as native_stereo.txt.off)");
+    // The launcher never changes the mod's files (2026-12-10): Yes opens the game folder, where
+    // the player renames native_stereo.txt.
+    if (answer == IDYES) {
+        g_log->Line("native stereo: the game folder opened (native_stereo.txt is the player's to rename)");
+        Open(g_state.game);
     } else {
-        g_log->Line("native stereo: native_stereo.txt could NOT be set aside");
-        MessageBoxW(g_window, L"Could not turn Native stereo off (native_stereo.txt in the game's folder).",
-                    kProductName, MB_OK | MB_ICONERROR);
+        g_log->Line("native stereo: left as it is (the next start tries again)");
     }
-    LoadSettings();
-    ShowHeadset();
 }
 
 // What Skip launcher decides from (LauncherCore.h DecideSkip).
@@ -3784,7 +3325,7 @@ void CancelSkip() {
 // with the side bar (Back, the sections) and the bottom bar (Save).
 void ShowPage(int index) {
     index = std::clamp(index, 0, kPageCount - 1);
-    if (!PageShown(static_cast<Page>(index), g_dev)) index = kPlayPage;  // players: never Mod settings or Debug
+    if (!PageShown(static_cast<Page>(index), DevView())) index = kPlayPage;  // players: never the Mod page
     if (g_page == kGraphicsPage && index != kGraphicsPage) {
         ReadProfile();
         if (g_preset != Preset::Flat) g_preset = MatchPreset(g_state.vr, false);
@@ -3794,14 +3335,14 @@ void ShowPage(int index) {
     for (HWND control : g_settingsChrome) ShowWindow(control, home ? SW_HIDE : SW_SHOW);
     for (size_t i = 0; i < g_nav.size(); ++i) {  // System's children only under an open System
         if (g_nav[i] && !home) {
-            ShowWindow(g_nav[i], NavShown(static_cast<Page>(i), static_cast<Page>(index)) ? SW_SHOW : SW_HIDE);
+            const Page item = static_cast<Page>(i);
+            ShowWindow(g_nav[i], PageShown(item, DevView()) && NavShown(item, static_cast<Page>(index)) ? SW_SHOW : SW_HIDE);
         }
     }
     for (size_t i = 0; i < g_pages.size(); ++i) {
         ShowWindow(g_pages[i], static_cast<int>(i) == index ? SW_SHOW : SW_HIDE);
     }
-    const bool mod = index == kModPage;
-    for (HWND control : g_settingsBar) ShowWindow(control, mod ? SW_SHOW : SW_HIDE);
+    if (index == kModPage) ShowSwitches();
     for (HWND nav : g_nav) {
         if (nav) InvalidateRect(nav, nullptr, FALSE);
     }
@@ -3826,13 +3367,13 @@ void BuildWindow(HWND window) {
     DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
     g_dev = DevLauncher();
 
-    // Settings' side bar: Back, the title, and the sections (SettingsPages: players never see
-    // Mod settings or Debug). g_nav is by page number, as the ids are.
+    // Settings' side bar: Back, the title, and the sections (SettingsPages; Mod, the developer's
+    // read-only list, is made for everyone and shown with DevView). g_nav is by page number.
     g_settingsChrome.push_back(Button(window, L"‹  Back", 0, 20, kSideWidth, 40, kIdBack));
     g_settingsChrome.push_back(Text(window, L"Settings", 24, 76, kSideWidth - 30, 36, g_title));
     g_nav.assign(kPageCount, nullptr);
     int y = 128;
-    for (Page page : SettingsPages(g_dev)) {
+    for (Page page : SettingsPages(true)) {
         const size_t i = static_cast<size_t>(page);
         g_nav[i] = Button(window, PageName(page), 0, y, kSideWidth, 40, kIdNavBase + static_cast<int>(i));
         g_settingsChrome.push_back(g_nav[i]);
@@ -3851,16 +3392,10 @@ void BuildWindow(HWND window) {
     BuildModPage(g_pages[kModPage]);
     BuildHelpPage(g_pages[kHelpPage]);
     BuildSystemPage(g_pages[kSystemPage]);
-    BuildDebugPage(g_pages[kDebugPage]);  // built for players too: Save writes its switches as they are
-    BuildComfortPage(g_pages[kComfortPage]);  // players see it: turning and the vignette
     BuildControlsPage(g_pages[kControlsPage]);  // players see it, and once by itself
 
     // Settings' bottom bar.
     const int bar = kHeight - kBarHeight + 10;
-    g_advanced = Make(window, L"BUTTON", L"Advanced", BS_AUTOCHECKBOX | WS_TABSTOP, kSideWidth + 32, bar + 6,
-                      150, 24, kIdAdvanced);
-    g_settingsBar = {g_advanced, Button(window, L"Defaults", kSideWidth + 192, bar, 100, 36, kIdDefault)};
-    for (HWND control : g_settingsBar) g_settingsChrome.push_back(control);
     g_skipSettings = Make(window, L"BUTTON", L"Skip launcher", BS_AUTOCHECKBOX | WS_TABSTOP, kSideWidth + 320, bar + 6,
                           200, 24, kIdSkipSettings);
     g_settingsChrome.push_back(g_skipSettings);
@@ -3869,19 +3404,14 @@ void BuildWindow(HWND window) {
 
     g_runtimes = FindRuntimes();
     g_state.game = FindGame();
-    EndSafeMode(g_state.game);  // before the settings are read: they show as the player set them
-    FirstStart(g_state.game);
+    EndSafeMode(g_state.game);
     if (!g_state.game.empty()) {
-        const bool offered = OfferNewDefaults(g_state.game);
         LoadState(&g_state);
-        if (offered) SaveState(g_state);
         installer::WinFiles files;  // what an interrupted install left (never anything else)
         files.RemoveTree(g_state.game + installer::kStagingDir);
     }
     g_system = FindSystem(g_state.game);
-    Check(g_advanced, g_state.advanced);
-    LayoutRows();
-    LoadSettings();
+    Check(g_developer, g_state.developer);
     g_preset = MatchPreset(g_state.vr, g_state.flat);
     FillHeadsets();
     g_editingFlat = g_state.flat;
@@ -3924,12 +3454,12 @@ void BuildWindow(HWND window) {
         }
         ShowStatus();
     }
-    // TsushimaVR.exe --page N opens on that page (0 home, 1 Graphics, 2 Mod settings, 3 Help,
-    // 4 System, 5 Debug, 6 Comfort, 7 Controls), as for pictures of each (--controls-tab N picks
-    // the Controls page's tab). Players get home for 2 and 5. Without --page, the Controls page
-    // the first time (ControlsTable.h ShowOnStart): before the first Play, not while Skip
-    // launcher counts down.
-    int open = static_cast<int>(OpenPage(first, g_dev));
+    // TsushimaVR.exe --page N opens on that page (0 home, 1 Graphics, 2 Mod switches, 3 Help,
+    // 4 System, 7 Controls), as for pictures of each (--controls-tab N picks the Controls page's
+    // tab). Home for 2 without Developer, and for 5 and 6 (Debug and Comfort are gone). Without
+    // --page, the Controls page the first time (ControlsTable.h ShowOnStart): before the first
+    // Play, not while Skip launcher counts down.
+    int open = static_cast<int>(OpenPage(first, DevView()));
     if (!asked && controls::ShowOnStart(g_state.controlsSeen, false, g_countdown >= 0)) {
         open = kControlsPage;
         g_controlsByItself = true;
@@ -3978,19 +3508,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 ShowContext(id - kIdContextBase);
                 return 0;
             }
-            if (id >= kIdSettingBase && (code == BN_SETFOCUS || code == EN_SETFOCUS || code == CBN_SETFOCUS)) {
-                ShowFocused(reinterpret_cast<HWND>(l));
-                return 0;
-            }
-            if (id >= kIdSettingBase && (code == BN_CLICKED || code == CBN_SELCHANGE)) {
-                MirrorRow(reinterpret_cast<HWND>(l));  // Comfort's rows are on two pages
-                ShowDebugNote();  // a Debug box may now match a preset, or no longer
-                return 0;
-            }
-            if (id >= kIdPresetBase && id < kIdPresetBase + static_cast<int>(DebugPresets().size())) {
-                ApplyDebugPreset(static_cast<size_t>(id - kIdPresetBase));
-                return 0;
-            }
             switch (id) {
                 case kIdPlay: Play(); break;
                 case kIdSettings: ShowPage(kGraphicsPage); break;
@@ -4021,17 +3538,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                         ShowStatus();
                     }
                     break;
-                case kIdAutoLoad:
-                    if (code == BN_CLICKED && !g_state.game.empty()) {
-                        const bool on = Checked(reinterpret_cast<HWND>(l));
-                        const std::wstring path = g_state.game + tsv::vrmainmenu::kStateFile;
-                        const bool written = WriteText(path, tsv::vrmainmenu::WithAutoLoad(ReadText(path), on));
-                        g_log->Line(std::string("vr main menu: Auto load ") + (on ? "ticked" : "unticked") +
-                                    " (menu_auto_load=" + (on ? "1" : "0") + " in tsushimavr_state.txt" +
-                                    (written ? ")" : "; NOT written)"));
-                        ShowStatus();
-                    }
-                    break;
                 case kIdAutoUpdate:
                     if (code == BN_CLICKED) {
                         g_state.autoUpdate = Checked(reinterpret_cast<HWND>(l));
@@ -4048,12 +3554,21 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     ShowStatus();
                     break;
                 case kIdSave: Save(false); break;
-                case kIdDefault: ResetSettings(); break;
+                case kIdDeveloper:
+                    if (code == BN_CLICKED) {
+                        g_state.developer = Checked(g_developer);
+                        if (!g_state.game.empty()) SaveState(g_state);
+                        g_log->Line(std::string("developer: the mod's switch list ") +
+                                    (g_state.developer ? "shown (read only)" : "hidden"));
+                        ShowPage(g_page);  // the Mod button comes or goes
+                    }
+                    break;
+                case kIdOpenSwitch: OpenSwitch(); break;
+                case kIdSwitchList:
+                    if (code == LBN_DBLCLK) OpenSwitch();
+                    break;
                 case kIdUninstall: Uninstall(); break;
                 case kIdBrowse: Browse(); break;
-                case kIdSaveChoice:
-                    if (code == CBN_SELCHANGE) ChooseSave();
-                    break;
                 case kIdOpenSaves: OpenSaveFolder(); break;
                 case kIdSystemDetails:
                     g_systemDetails = !g_systemDetails;
@@ -4085,10 +3600,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdGuide: RunFix(Fix::InstallGuide); break;
                 case kIdCopyReport: CopyReport(); break;
                 case kIdCalibrate: AskCalibration(); break;
-                case kIdAdvanced:
-                    g_state.advanced = Checked(g_advanced);
-                    LayoutRows();
-                    break;
                 case kIdProfileVr:
                 case kIdProfileFlat:
                     if (code == BN_CLICKED && g_editingFlat != (id == kIdProfileFlat)) {
@@ -4099,12 +3610,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     break;
                 case kIdHeadsetTable:
                     if (code == CBN_SELCHANGE) ShowHeadset();
-                    break;
-                case kIdResolutionPick:
-                    if (code == CBN_SELCHANGE) {
-                        PickResolution();
-                        ShowHeadset();
-                    }
                     break;
                 case kIdOwn:
                 case kIdResolution:
@@ -4263,20 +3768,23 @@ int CommandLineInstall(int count, wchar_t** args, bool* handled) {
     ReleaseMutex(lock);
     CloseHandle(lock);
     if (!r.ok) return 1;
-    FirstStart(game);
     log.Line("command line: done");
     return 0;
 }
 }  // namespace
 
-// TsushimaVR.exe --write-tested-settings <folder>: the files of the defaults (the tested
-// settings), for a release zip (tools/dev_release.ps1), so that the launcher's list is the only one.
+// TsushimaVR.exe --write-tested-settings <folder>: a developer's check (tools/dev_release.ps1)
+// that the table's tested defaults can be written, into a scratch folder only: never a game
+// folder (2026-12-10: the mod writes its own defaults there, core/ShippedDefaults.h).
 int WriteTested(const std::wstring& folder) {
     const std::wstring dir = WithSlash(folder);
+    if (Exists(dir + kGameExe)) return 1;
     for (const Setting& s : Settings()) {
-        if (s.runOnly) continue;  // the mod ships its own (LauncherCore.h ReadPerRun)
         const Value v = Default(s);
-        if (FileWanted(s, v) && !WriteText(dir + s.file, FileText(s, v))) return 1;
+        if (!FileWanted(s, v)) continue;
+        std::ofstream file(dir + s.file, std::ios::binary | std::ios::trunc);
+        file << FileText(s, v);
+        if (!file) return 1;
     }
     return 0;
 }
@@ -4349,10 +3857,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     page.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     page.lpszClassName = L"TsvPage";
     RegisterClassExW(&page);
-    WNDCLASSEXW view = page;
-    view.lpfnWndProc = ViewProc;
-    view.lpszClassName = L"TsvView";
-    RegisterClassExW(&view);
     WNDCLASSEXW card = page;
     card.lpfnWndProc = CardProc;
     card.lpszClassName = L"TsvCard";
