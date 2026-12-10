@@ -15,6 +15,7 @@
 #include "game/GameSound.h"
 #include "game/IaiGame.h"
 #include "game/RealHit.h"
+#include "game/SneakNotice.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::challenge {
@@ -337,6 +338,7 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
                 char sources[256];
                 SourcesText(nearby, sources, sizeof(sources));
                 Log("%s: START (%s)", kName, sources);
+                sneak::ForceNoticeUntil(GetTickCount64() + 8000);  // HOTFIX 2026-12-09: loose enemies come too
                 Log("%s: START: %d enemies within %.0f m %s (%d in front, %d near in all) are "
                     "alerted and come at Jin; the FIRST draw or pull is a sure flash on the "
                     "nearest within %.0f m (any speed, any way, any weapon%s), later ones within "
