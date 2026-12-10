@@ -116,8 +116,8 @@ auto NoGates = [](Frame&) {};
 
 void TestParse() {
     Config c = Parse(false, "");
-    Check("no file: on, max 2, curve 1, head", c.on && !c.probe && c.max == 2.0f &&
-                                                    c.curve == 1.0f &&
+    Check("no file: on, max 3, curve 1.6, head", c.on && !c.probe && c.max == 3.0f &&
+                                                    std::fabs(c.curve - 1.6f) < 1e-6f &&
                                                     c.direction == Direction::Head && c.Acts());
     c = Parse(true, "");
     Check("an empty file: on", c.on && c.Acts());
@@ -139,6 +139,11 @@ void TestParse() {
     c = Parse(true, "curve 0.1 max 0.5");
     Check("curve and max clamped low", c.curve == kCurveLeast && c.max == kMaxLeast);
     Check("a curve changes the config", Parse(true, "curve 2") != Parse(false, ""));
+    // The live file of 2026-12-10 (the owner's target) is the default now.
+    c = Parse(true, "# owner 2026-12-10\non\nmax 3.0\ncurve 1.6\nsensitivity 1.3\n");
+    Check("the live file's words still read (max 3, curve 1.6, sensitivity 1.3)",
+          c.Acts() && c.max == 3.0f && std::fabs(c.curve - 1.6f) < 1e-6f &&
+              std::fabs(c.sensitivity - 1.3f) < 1e-6f);
     c = Parse(true, "max probe");
     Check("a word where a number should be is read as a word", c.probe && c.max == kMaxDefault);
     char text[256];
@@ -180,8 +185,10 @@ void TestCadences() {
     {
         Detector d;
         const Run r = RunArms(d, c, 2.6f, 0.3f, 4.0f, NoGates);
-        Check("all-out arms: the sprint, up to max x2 (the default)",
-              r.sprint && r.mostStretch > 1.85f && r.mostStretch <= 2.0f + 1e-4f);
+        char text[160];
+        std::snprintf(text, sizeof(text), "all-out arms: the sprint, near max x3 (the default): x%.2f",
+                      r.mostStretch);
+        Check(text, r.sprint && r.mostStretch > 2.6f && r.mostStretch <= 3.0f + 1e-4f);
     }
     {
         Detector d;
@@ -384,8 +391,8 @@ void TestMap() {
                                                                  s.stretch == 1.0f);
     s = Map(1.0f, true, false, 1.25f);
     Check("map: full effort: x1.25", s.sprint && std::fabs(s.stretch - 1.25f) < 1e-4f);
-    s = Map(0.65f, true, false, 1.25f);
-    Check("map: half way between, about x1.125", std::fabs(s.stretch - 1.125f) < 0.01f);
+    s = Map(kFirmEffort, true, false, 1.25f);
+    Check("map: firm swings, 3/4 of the way to max", std::fabs(s.stretch - 1.1875f) < 1e-4f);
     Check("map: the sprint holds down to its lower edge", Map(0.25f, true, true, 1.25f).sprint &&
                                                               !Map(0.25f, true, false, 1.25f).sprint &&
                                                               !Map(0.15f, true, true, 1.25f).sprint);
@@ -406,47 +413,118 @@ void TestMap() {
 }
 
 // The owner's rule (2026-12-09): past the sprint's threshold, his ground speed follows the arms'
-// speed (a mapping, not a bonus); below it nothing changes.
+// speed (a mapping, not a bonus); below it nothing changes. 2026-12-10: "2.5 times faster, up to 3
+// times faster if you swing your arms, but you have to swing them pretty fast to get up to that 3".
 void TestSprintMapping() {
-    Check("mapping: below the threshold, x1", SprintMultiple(0.0f, 2.0f, 1.0f) == 1.0f &&
-                                                  SprintMultiple(0.2f, 2.0f, 1.0f) == 1.0f);
-    Check("mapping: at the threshold, the game's sprint (x1)",
-          SprintMultiple(kSprintEffort, 2.0f, 1.0f) == 1.0f);
-    Check("mapping: full effort, the cap (x2)",
-          std::fabs(SprintMultiple(1.0f, 2.0f, 1.0f) - 2.0f) < 1e-5f);
-    Check("mapping: past full effort, still the cap",
-          std::fabs(SprintMultiple(5.0f, 2.0f, 1.0f) - 2.0f) < 1e-5f);
-    Check("mapping: half way, x1.5 (in line with the arms)",
-          std::fabs(SprintMultiple(0.65f, 2.0f, 1.0f) - 1.5f) < 1e-4f);
-    Check("mapping: curve 2, half way x1.25 (the top end later)",
-          std::fabs(SprintMultiple(0.65f, 2.0f, 2.0f) - 1.25f) < 1e-4f);
-    Check("mapping: curve 0.5, half way above x1.5 (sooner)",
-          SprintMultiple(0.65f, 2.0f, 0.5f) > 1.65f);
-    Check("mapping: max 3 at full effort", std::fabs(SprintMultiple(1.0f, 3.0f, 1.0f) - 3.0f) < 1e-5f);
-    Check("mapping: max clamped to kMaxMost", SprintMultiple(1.0f, 50.0f, 1.0f) == kMaxMost);
-    Check("mapping: not a number", SprintMultiple(NAN, 2.0f, 1.0f) == 1.0f &&
-                                       std::isfinite(SprintMultiple(1.0f, NAN, NAN)));
-    // The arms' speed (m/s) -> effort -> ground speed: linear between the threshold's arm speed
-    // and full effort's, and never less with faster arms.
-    const float at = EnergyOf(kSprintEffort), full = kFullEnergy;
+    const float max = kMaxDefault, curve = kCurveDefault;
+    Check("mapping: below the threshold, x1", SprintMultiple(0.0f, max, curve) == 1.0f &&
+                                                  SprintMultiple(0.2f, max, curve) == 1.0f);
+    Check("mapping: at the threshold, x1", SprintMultiple(kSprintEffort, max, curve) == 1.0f);
     char name[160];
+    const float firm = SprintMultiple(kFirmEffort, max, curve);
+    std::snprintf(name, sizeof(name), "mapping: firm swings (effort %.2f, arms %.2f m/s): x2.5 (x%.3f)",
+                  kFirmEffort, EnergyOf(kFirmEffort), firm);
+    Check(name, std::fabs(firm - 2.5f) < 1e-4f);
+    Check("mapping: full effort, x3", std::fabs(SprintMultiple(1.0f, max, curve) - 3.0f) < 1e-5f);
+    Check("mapping: past full effort, still x3",
+          std::fabs(SprintMultiple(5.0f, max, curve) - 3.0f) < 1e-5f);
+    const float e7 = SprintMultiple(0.7f, max, curve), e8 = SprintMultiple(0.8f, max, curve),
+                e9 = SprintMultiple(0.9f, max, curve);
+    std::snprintf(name, sizeof(name),
+                  "mapping: x3 is hard to reach: effort 0.7 x%.2f, 0.8 x%.2f, 0.9 x%.2f", e7, e8, e9);
+    Check(name, std::fabs(e7 - 2.59f) < 0.01f && std::fabs(e8 - 2.70f) < 0.01f &&
+                    std::fabs(e9 - 2.83f) < 0.01f && e9 < 2.9f);
+    std::snprintf(name, sizeof(name), "mapping: a fast rise: effort 0.425 x%.2f",
+                  SprintMultiple(0.425f, max, curve));
+    Check(name, std::fabs(SprintMultiple(0.425f, max, curve) - 1.75f) < 1e-3f);
+    Check("mapping: curve 1, the top end in line (0.775 half way from 2.5 to 3)",
+          std::fabs(SprintMultiple(0.775f, 3.0f, 1.0f) - 2.75f) < 1e-4f);
+    Check("mapping: curve 0.5, the top end sooner",
+          SprintMultiple(0.775f, 3.0f, 0.5f) > SprintMultiple(0.775f, 3.0f, 1.0f));
+    Check("mapping: max 2: firm x1.75, full x2",
+          std::fabs(SprintMultiple(kFirmEffort, 2.0f, 1.0f) - 1.75f) < 1e-4f &&
+              std::fabs(SprintMultiple(1.0f, 2.0f, 1.0f) - 2.0f) < 1e-5f);
+    Check("mapping: max 1 is x1", SprintMultiple(1.0f, 1.0f, 1.0f) == 1.0f &&
+                                      SprintMultiple(0.5f, 1.0f, 1.0f) == 1.0f);
+    Check("mapping: max clamped to kMaxMost", SprintMultiple(1.0f, 50.0f, 1.0f) == kMaxMost);
+    Check("mapping: not a number", SprintMultiple(NAN, max, curve) == 1.0f &&
+                                       std::isfinite(SprintMultiple(1.0f, NAN, NAN)));
+    // The arms' speed (m/s) -> effort -> ground speed: never less with faster arms, continuous at
+    // the firm knee.
+    const float at = EnergyOf(kSprintEffort), full = kFullEnergy;
     std::snprintf(name, sizeof(name), "mapping: the sprint's arm speed %.2f m/s, full %.2f m/s",
                   at, full);
     Check(name, std::fabs(Detector::EffortOf(at) - kSprintEffort) < 1e-5f && at < full);
-    bool mono = true, linear = true;
-    float last = 0.0f;
-    for (int i = 0; i <= 40; ++i) {
-        const float e = at + (full - at) * static_cast<float>(i) / 40.0f;
-        const float m = SprintMultiple(Detector::EffortOf(e), 2.0f, 1.0f);
-        mono = mono && m >= last;
-        linear = linear && std::fabs(m - (1.0f + static_cast<float>(i) / 40.0f)) < 1e-3f;
+    bool mono = true, smooth = true;
+    float last = 1.0f;
+    for (int i = 0; i <= 200; ++i) {
+        const float e = at + (full - at) * static_cast<float>(i) / 200.0f;
+        const float m = SprintMultiple(Detector::EffortOf(e), max, curve);
+        mono = mono && m >= last - 1e-6f;
+        smooth = smooth && m - last < 0.05f;
         last = m;
     }
     Check("mapping: arm speed -> ground speed rises with the arms", mono);
-    Check("mapping: curve 1 is linear in the arms' speed", linear);
+    Check("mapping: no jump anywhere (the knee is continuous)", smooth);
     Check("mapping: Map uses it past the sprint",
-          std::fabs(Map(0.65f, true, false, 2.0f, 2.0f).stretch - 1.25f) < 1e-4f &&
-              Map(0.65f, false, true, 2.0f).stretch == 1.0f);
+          std::fabs(Map(kFirmEffort, true, false, 3.0f, 1.6f).stretch - 2.5f) < 1e-4f &&
+              Map(0.65f, false, true, 3.0f).stretch == 1.0f);
+}
+
+// The boost and the dash burst (the owner, 2026-12-10: "sprint your arms real quick, and it'll
+// keep you active").
+void TestBoost() {
+    Boost b;
+    float t = 0.0f, v = 1.0f;
+    while (t < 0.4f) {
+        v = b.Update(true, 2.5f, false, kDt);
+        t += kDt;
+    }
+    char name[160];
+    std::snprintf(name, sizeof(name), "boost: a burst rises fast (x%.2f after 0.4 s toward x2.5)", v);
+    Check(name, v > 2.4f && v <= 2.5f && !b.dashing());
+    // The arms stop: a dash, x1 after kDashDecay.
+    v = b.Update(false, 1.0f, false, kDt);
+    Check("boost: the arms stop: the dash begins (said once)", b.burst() && b.dashing() &&
+                                                                    b.keepsStick() && v < 2.5f &&
+                                                                    v > 2.4f);
+    b.Update(false, 1.0f, false, kDt);
+    Check("boost: the burst is said once", !b.burst());
+    t = 2.0f * kDt;
+    float half = 0.0f;
+    while (b.dashing() && t < 3.0f) {
+        v = b.Update(false, 1.0f, false, kDt);
+        t += kDt;
+        if (half == 0.0f && t >= 0.5f) half = v;
+    }
+    std::snprintf(name, sizeof(name), "boost: the dash runs down over ~1 s (x%.2f at 0.5 s, x1 at %.2f s)",
+                  half, t);
+    Check(name, half > 1.6f && half < 1.9f && t > 0.95f && t < 1.1f && v == 1.0f &&
+                    !b.keepsStick());
+    // Swinging again during the dash picks it up from where it is.
+    Boost c;
+    for (int i = 0; i < 45; ++i) c.Update(true, 3.0f, false, kDt);
+    for (int i = 0; i < 30; ++i) c.Update(false, 1.0f, false, kDt);
+    const float mid = c.value();
+    v = c.Update(true, 3.0f, false, kDt);
+    Check("boost: swinging again in the dash: no drop, the dash ends", v >= mid && !c.dashing());
+    // A hard gate ends it at once.
+    v = c.Update(false, 1.0f, true, kDt);
+    Check("boost: a hard gate (riding, a strike, a menu): x1 at once", v == 1.0f && !c.dashing());
+    // The arms slowing while still running: eased down, no dash.
+    Boost d;
+    for (int i = 0; i < 90; ++i) d.Update(true, 3.0f, false, kDt);
+    v = d.Update(true, 1.5f, false, kDt);
+    Check("boost: the arms slow: eased down, no dash", v < 3.0f && v > 2.9f && !d.dashing());
+    Boost e;
+    Check("boost: below the threshold: x1, no dash",
+          e.Update(true, 1.0f, false, kDt) == 1.0f && e.Update(false, 1.0f, false, kDt) == 1.0f &&
+              !e.dashing() && !e.burst());
+    Check("boost: not a number: x1", e.Update(true, NAN, false, kDt) == 1.0f);
+    Check("hard gates: riding, Mushin, a strike, a menu; not idle or no cadence",
+          HardGate(Gate::NotFoot) && HardGate(Gate::Mushin) && HardGate(Gate::Strike) &&
+              HardGate(Gate::Menu) && HardGate(Gate::Off) && !HardGate(Gate::Idle) &&
+              !HardGate(Gate::Cadence) && !HardGate(Gate::Sprinting));
 }
 
 void TestMerge() {
@@ -500,9 +578,34 @@ void TestClicker() {
     for (int i = 0; i < 200; ++i) t.Update(true, kDt, 0.0f, 450.0f, 650.0f);
     Check("clicker: standing still: no second click", t.clicks() == 1);
     t.Update(false, kDt, 0.0f, 450.0f, 650.0f);
-    for (int i = 0; i < 30; ++i) t.Update(false, kDt, 0.0f, 450.0f, 650.0f);
+    for (int i = 0; i < 70; ++i) t.Update(false, kDt, 0.0f, 450.0f, 650.0f);
     t.Update(true, kDt, 0.0f, 450.0f, 650.0f);
     Check("clicker: asked again later: a new click", t.clicks() == 2);
+    // 2026-12-10's log: the ask flickered and every flicker clicked ("clicks 29"); a toggling
+    // click never held the game's sprint.
+    Clicker f;
+    for (int i = 0; i < 300; ++i) f.Update(i % 6 < 3, kDt, 599.0f, 599.0f, 0.0f);
+    Check("clicker: a flickering ask clicks once", f.clicks() == 1);
+}
+
+void TestStepBase() {
+    BaseSpeed b = StepBase(599.0f, 0.0f, 0.0f);
+    Check("base: the run read, no sprint: the run", b.kind == Base::Run && b.speed == 599.0f);
+    b = StepBase(599.0f, 800.0f, 0.0f);
+    Check("base: a sprint read over the run: the sprint", b.kind == Base::Sprint && b.speed == 800.0f);
+    b = StepBase(0.0f, 425.0f, 425.0f);
+    Check("base: the sprint slot alone (\"run 0 / sprint 425\"): not a sprint, the ground",
+          b.kind == Base::Ground && b.speed == 425.0f);
+    b = StepBase(193.0f, 193.0f, 0.0f);
+    Check("base: a walk's read (193 / 193): the default run", b.kind == Base::Constant &&
+                                                               b.speed == kRunDefault);
+    b = StepBase(0.0f, 0.0f, 0.0f);
+    Check("base: nothing known: the default run 599", b.kind == Base::Constant &&
+                                                        b.speed == kRunDefault);
+    b = StepBase(NAN, INFINITY, NAN);
+    Check("base: not numbers: the default run", b.kind == Base::Constant);
+    b = StepBase(599.0f, 610.0f, 0.0f);
+    Check("base: a sprint barely over the run is not trusted: the run", b.kind == Base::Run);
 }
 
 void TestStretch() {
@@ -510,20 +613,36 @@ void TestStretch() {
     in.want = 1.25f;
     in.onFoot = true;
     in.walkGround = true;
-    in.sprint = 650.0f;
+    in.run = 599.0f;
+    in.sprint = 0.0f;  // as the game reads it while he runs (2026-12-10)
     in.dt = kDt;
     Stretch st;
     float scale = 1.0f;
     for (int i = 0; i < 180; ++i) {
-        float step[2] = {650.0f * kDt, 0.0f};
+        float step[2] = {599.0f * kDt, 0.0f};
         scale = st.Update(step, in);
     }
-    Check("stretch: his sprint made x1.25 (eased in)", std::fabs(scale - 1.25f) < 0.01f &&
-                                                           st.gate() == StepGate::Scaled);
-    Check("stretch: the ground speed wanted", std::fabs(st.target() - 1.25f * 650.0f) < 0.5f);
+    Check("stretch: his run made x1.25 (no game sprint needed)",
+          std::fabs(scale - 1.25f) < 0.01f && st.gate() == StepGate::Scaled &&
+              st.base().kind == Base::Run);
+    Check("stretch: the ground speed wanted", std::fabs(st.target() - 1.25f * 599.0f) < 0.5f);
     {
-        // Not additive: the game moves him at 560 (its sprint not quite reached); x1.25 of the
-        // sprint still means 812 cm/s on the ground.
+        // The regression of 2026-12-10: "step x1.64 asked: 0 updates scaled ..., 101 no gait
+        // speeds; 599 -> 599 cm/s (sprint 0 cm/s)".
+        Stretch s;
+        StepIn k = in;
+        k.want = 1.64f;
+        float got = 1.0f;
+        for (int i = 0; i < 90; ++i) {
+            float step[2] = {599.0f * kDt, 0.0f};
+            got = s.Update(step, k);
+        }
+        Check("stretch: the log's case (x1.64, run 599, sprint 0) is scaled now",
+              std::fabs(got - 1.64f) < 0.01f && s.gate() == StepGate::Scaled);
+    }
+    {
+        // Not additive: the game moves him at 560 (his run not quite reached); x1.25 still means
+        // 749 cm/s on the ground.
         Stretch s;
         float got = 1.0f;
         for (int i = 0; i < 180; ++i) {
@@ -531,32 +650,79 @@ void TestStretch() {
             got = s.Update(step, in);
         }
         Check("stretch: the arms set the ground speed, not a bonus on the game's",
-              std::fabs(560.0f * got - 1.25f * 650.0f) < 5.0f);
+              std::fabs(560.0f * got - 1.25f * 599.0f) < 5.0f);
     }
     {
         Stretch s;
-        StepIn two = in;
-        two.want = 2.0f;
+        StepIn three = in;
+        three.want = 3.0f;
         float got = 1.0f;
         for (int i = 0; i < 180; ++i) {
-            float step[2] = {650.0f * kDt, 0.0f};
-            got = s.Update(step, two);
+            float step[2] = {599.0f * kDt, 0.0f};
+            got = s.Update(step, three);
         }
-        Check("stretch: x2 the sprint (the default cap)", std::fabs(got - 2.0f) < 0.02f);
+        Check("stretch: x3 his run (the default cap): 1797 cm/s",
+              std::fabs(got - 3.0f) < 0.02f && std::fabs(s.target() - 1797.0f) < 1.0f);
         // The arms slow: back down, eased (no jump).
         StepIn slow = in;
         slow.want = 1.2f;
-        float step[2] = {650.0f * kDt, 0.0f};
+        float step[2] = {599.0f * kDt, 0.0f};
         const float next = s.Update(step, slow);
-        Check("stretch: the arms slow, eased back down", next < got && next > 1.9f);
+        Check("stretch: the arms slow, eased back down", next < got && next > 2.8f);
     }
     {
-        float step[2] = {650.0f * kDt, 0.0f};
+        // No gait speed read at all: his own ground speed is the base (held while stretched, so
+        // a stretched step never raises it).
+        Stretch s;
+        StepIn k = in;
+        k.run = 0.0f;
+        k.want = 2.0f;
+        float got = 1.0f, own = 599.0f;
+        for (int i = 0; i < 180; ++i) {
+            float step[2] = {own * kDt, 0.0f};
+            got = s.Update(step, k);
+            own = 599.0f * std::min(got, 1.3f);  // the game's step follows a little (feedback)
+        }
+        Check("stretch: no gait speeds: his own speed is the base, held (no runaway)",
+              s.gate() == StepGate::Scaled && s.base().kind == Base::Ground &&
+                  std::fabs(s.base().speed - 599.0f) < 1.0f &&
+                  std::fabs(s.target() - 1198.0f) < 2.0f);
+    }
+    {
+        // Only the sprint's slot read (as when the game's sprint slot is live): the ground base.
+        Stretch s;
+        StepIn k = in;
+        k.run = 0.0f;
+        k.sprint = 425.0f;
+        k.want = 2.0f;
+        for (int i = 0; i < 90; ++i) {
+            float step[2] = {599.0f * kDt, 0.0f};
+            s.Update(step, k);
+        }
+        Check("stretch: a lone sprint slot is not trusted", s.gate() == StepGate::Scaled &&
+                                                              s.base().kind == Base::Ground);
+    }
+    {
+        // A real sprint read over the run: the multiple is of the sprint.
+        Stretch s;
+        StepIn k = in;
+        k.sprint = 800.0f;
+        k.want = 1.5f;
+        for (int i = 0; i < 180; ++i) {
+            float step[2] = {800.0f * kDt, 0.0f};
+            s.Update(step, k);
+        }
+        Check("stretch: a sprint read: x1.5 of 800", s.base().kind == Base::Sprint &&
+                                                       std::fabs(s.target() - 1200.0f) < 0.5f &&
+                                                       std::fabs(s.scale() - 1.5f) < 0.01f);
+    }
+    {
+        float step[2] = {599.0f * kDt, 0.0f};
         StepIn jump = in;
         jump.walkGround = false;
         Check("stretch: a jump, a dodge, a roll: left as it is",
               st.Update(step, jump) == 1.0f && st.gate() == StepGate::NotWalk &&
-                  step[0] == 650.0f * kDt);
+                  step[0] == 599.0f * kDt);
     }
     struct Case {
         const char* name;
@@ -569,25 +735,23 @@ void TestStretch() {
          [](StepIn& s) { s.onFoot = false; }},
         {"stretch: a pair: none", StepGate::Pair, [](StepIn& s) { s.pair = true; }},
         {"stretch: the dash: none", StepGate::Dash, [](StepIn& s) { s.dash = true; }},
-        {"stretch: no gait speeds: none", StepGate::NoGait, [](StepIn& s) { s.sprint = 0.0f; }},
         {"stretch: no arms: none", StepGate::Off, [](StepIn& s) { s.want = 1.0f; }},
     };
     for (const Case& c : cases) {
         Stretch s;
         StepIn k = in;
         c.set(k);
-        float step[2] = {650.0f * kDt, 0.0f};
+        float step[2] = {599.0f * kDt, 0.0f};
         Check(c.name, s.Update(step, k) == 1.0f && s.gate() == c.gate);
     }
     {
         Stretch s;
         float got = 1.0f;
         for (int i = 0; i < 90; ++i) {
-            float step[2] = {450.0f * kDt, 0.0f};  // his run, the sprint not reached yet
+            float step[2] = {193.0f * kDt, 0.0f};  // a walk
             got = s.Update(step, in);
         }
-        Check("stretch: a run (the game's sprint not reached yet): none",
-              got == 1.0f && s.gate() == StepGate::NotSprint);
+        Check("stretch: a walk: none", got == 1.0f && s.gate() == StepGate::NotRunning);
     }
     {
         Stretch s;
@@ -618,8 +782,10 @@ int main() {
     TestSwingWay();
     TestMap();
     TestSprintMapping();
+    TestBoost();
     TestMerge();
     TestClicker();
+    TestStepBase();
     TestStretch();
     std::printf("\n%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

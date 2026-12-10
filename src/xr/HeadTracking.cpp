@@ -2441,6 +2441,8 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
     static armsprint::Config config;
     static armsprint::Detector detector;
     static armsprint::Clicker clicker;
+    static armsprint::Boost boost;  // the multiple sent, and the dash after a burst
+    static uint64_t burstSaid = 0;
     static bool wasSprint = false;
     static bool wasActive = false;
     static LARGE_INTEGER last{};
@@ -2493,6 +2495,17 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
     const armsprint::Speed speed = armsprint::Map(effort, r.active, wasSprint, config.max,
                                                     config.curve);
     wasSprint = speed.sprint;
+    // The multiple: what the arms' speed asks now (not the eased effort: a burst must rise fast),
+    // followed by the boost, which also carries a dash on after the arms stop (ArmSprint.h Boost).
+    const bool hard = armsprint::HardGate(r.gate) || !config.Acts();
+    const float asked = r.active ? armsprint::SprintMultiple(
+                                       armsprint::Detector::EffortOf(r.energy), config.max,
+                                       config.curve)
+                                 : 1.0f;
+    const float boosted = boost.Update(r.active, asked, hard, dt);
+    // Past the sprint's threshold, and through the dash, the arms push the stick all the way.
+    const float armsPush =
+        boost.keepsStick() || (r.active && boosted > 1.0f) ? 1.0f : speed.stick;
     float run = 0.0f, sprint = 0.0f;
     mushinloco::GaitSpeeds(&run, &sprint);
     const float jinSpeed = roommove::JinSpeed();
@@ -2500,24 +2513,40 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
     bool moved = false, click = false;
     if (acts) {
         float x = pad->leftStickX, y = pad->leftStickY;
-        moved = armsprint::Merge(&x, &y, speed.stick, config.direction, r.swingWay);
+        const float playerPush = std::sqrt(x * x + y * y);
+        moved = armsprint::Merge(&x, &y, armsPush, config.direction, r.swingWay);
         if (moved) {
             pad->leftStickX = x;
             pad->leftStickY = y;
             roommove::SetStick(std::sqrt(x * x + y * y));  // the combat pace sees the arms' push
         }
-        click = clicker.Update(speed.sprint && moved, dt, jinSpeed, run, sprint);
+        // The arms drive him whether they pushed the stick or the player's own push was already
+        // more (2026-12-10: a full stick plus arms counted as "not moved", so the multiple and the
+        // L3 click flickered off and on: "69 of 72 frames pushed the stick ... clicks 29").
+        const bool driving = moved || (armsPush > 0.0f && std::isfinite(playerPush) &&
+                                       playerPush >= armsprint::kStickDead);
+        click = clicker.Update(speed.sprint && driving, dt, jinSpeed, run, sprint);
         if (click) pad->leftThumb = true;  // the game's sprint (after the player's L3 was read)
-        // From the sprint's threshold up, his ground speed is the arms' (x the game's sprint).
-        roommove::SetArmSprint(speed.sprint && moved ? speed.stretch : 1.0f,
-                               speed.sprint && moved ? std::fmax(r.energy, 0.01f) : 0.0f);
+        // From the sprint's threshold up, his ground speed is the arms' (x the base: RoomMove.cpp
+        // ArmSprintStep, ArmSprint.h StepBase), whether the game sprints or not.
+        const bool boosting = driving && boosted > 1.0f;
+        roommove::SetArmSprint(boosting ? boosted : 1.0f,
+                               boosting ? std::fmax(r.energy, 0.01f) : 0.0f);
+        if (boost.burst() && (burstSaid == 0 || now - burstSaid >= 1000)) {
+            burstSaid = now;
+            Log("armsprint: dash burst: x%.2f as the arms stopped (most x%.2f, after %.1f s of "
+                "arms); it runs down to x1 over %.1f s, the stick kept pushed above x%.2f",
+                boost.from(), boost.peak(), boost.ranFor(), armsprint::kDashDecay,
+                armsprint::kDashKeep);
+        }
     } else {
         clicker.Update(false, dt, jinSpeed, run, sprint);
+        boost.Reset();
         roommove::SetArmSprint(1.0f);
     }
     // A light buzz in both hands as the sprint starts.
     static bool buzzed = false;
-    const bool sprinting = acts && speed.sprint && moved;
+    const bool sprinting = acts && speed.sprint && (moved || boosted > 1.0f);
     if (sprinting && !buzzed) {
         PulseHand(0, 0.25f, 30000000);
         PulseHand(1, 0.25f, 30000000);
@@ -2530,7 +2559,7 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
         pushed += moved ? 1 : 0;
         clicked += click ? 1 : 0;
         mostEffort = std::fmax(mostEffort, r.effort);
-        mostStretch = std::fmax(mostStretch, speed.sprint ? speed.stretch : 1.0f);
+        mostStretch = std::fmax(mostStretch, boosted);
     }
     if (config.Runs() && r.active != wasActive) {
         Log("armsprint: %s%s (energy %.2f m/s, opposite phase %.2f, balance %.2f, cadence %.2f "
@@ -2540,7 +2569,8 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
             run, sprint, jinSpeed);
     }
     wasActive = r.active;
-    const bool busy = r.active || r.energy > armsprint::kStopEnergy || effort > 0.0f;
+    const bool busy = r.active || r.energy > armsprint::kStopEnergy || effort > 0.0f ||
+                      boost.dashing();
     if (config.Runs() && (busy || config.probe) && now - lastLog >= 1000) {
         lastLog = now;
         char spread[400];
@@ -2554,14 +2584,15 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
         }
         if (at == 0) spread[0] = '\0';
         Log("armsprint%s: %s; energy %.2f m/s (x%.2f), opposite phase %.2f, balance %.2f, cadence "
-            "%.2f Hz, way %.0f deg; effort %.2f (most %.2f) -> stick %.2f%s, sprint %s, x%.2f "
+            "%.2f Hz, way %.0f deg; effort %.2f (most %.2f) -> stick %.2f%s, sprint %s, x%.2f%s "
             "(most x%.2f); %u of %u frames pushed the stick, %u with L3 (clicks %d); run %.0f / "
             "sprint %.0f cm/s%s, Jin %.0f cm/s; frames: %s",
             config.probe ? " PROBE (nothing sent)" : "", armsprint::GateName(r.gate), r.energy,
             config.sensitivity, r.anti, r.balance, r.cadence, r.swingWay * 57.2957795f, r.effort,
-            mostEffort, speed.stick, moved ? " (sent)" : "", speed.sprint ? "asked" : "no",
-            speed.stretch, mostStretch, pushed, frames, clicked, clicker.clicks(), run, sprint,
-            run > 0.0f ? "" : " (not read: no step past the sprint)", jinSpeed, spread);
+            mostEffort, armsPush, moved ? " (sent)" : "", speed.sprint ? "asked" : "no",
+            boosted, boost.dashing() ? " (dash)" : "", mostStretch, pushed, frames, clicked,
+            clicker.clicks(), run, sprint,
+            run > 0.0f ? "" : " (run not read: the step's base falls back)", jinSpeed, spread);
         for (uint32_t& g : gates) g = 0;
         frames = pushed = clicked = 0;
         mostEffort = 0.0f;
