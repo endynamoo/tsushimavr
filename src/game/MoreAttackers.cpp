@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/RescueGame.h"
 #include "game/WaveTrace.h"
 
 namespace tsv::attackers {
@@ -914,6 +915,15 @@ void OnSetArrowWave(uintptr_t director, const ListView* archers, const ListView*
 
 }  // namespace
 
+bool RescueWave(uintptr_t director, const uintptr_t* actors, int count) {
+    if (!g_hook || !actors || count < 1 || count > kMostCrowd) {
+        return false;
+    }
+    const ListView view{actors, count, 0};
+    OnSetMeleeWave(director, &view);
+    return true;
+}
+
 void Install(uintptr_t base) {
     g_base = base;
     wavetrace::Install(base);
@@ -1050,9 +1060,12 @@ void Install(uintptr_t base) {
         g_atOnceReady ? "ready" : "NOT ready (not as expected)",
         g_gapsReady ? "ready" : "NOT ready (not as expected)",
         g_staggerReady ? "ready" : "NOT ready (not as expected)");
+    // The rescue's hooks patch code checked above (+0xCCD40D): after the checks.
+    rescue::Install(base, static_cast<bool>(g_hook));
 }
 
 void Remove() {
+    rescue::Remove();
     wavetrace::Remove();
     g_together.store(false);
     g_free.store(false);
@@ -1232,8 +1245,13 @@ public:
                 text.assign(std::istreambuf_iterator<char>(file), {});
             }
             attackers::Set(on, attackers::Parse(text.c_str()));
+            // The rescue's words (`rescue on|off`, `rescue_count`, `rescue_range`, `rescue_alarm`;
+            // Rescue.h, docs/RESCUE-AGGRESSION.md).
+            rescue::SetSettings(on, rescue::Parse(text.c_str()));
         }
     }
+    // The rescue: Jin's kills and their rescuers, on the game's thread.
+    void OnImage(const feature::ImageCtx& ctx) override { rescue::OnImage(ctx); }
 };
 TableRowFeature g_tableRow;
 

@@ -147,6 +147,9 @@ float TipSpeed();
 const char* MoveName();
 // The enemy of the game's move that runs, if the two float together for it, or 0.
 uintptr_t FinishTarget();
+// Any thread: the game's move that has Jin's body now (Finishing): its kind and the enemy it
+// was started on (0: none known). False when none runs. For the rescue (Rescue.h).
+bool CurrentMove(gamemove::Kind* kind, uintptr_t* target);
 // Hands Jin to one of the game's own attack moves on `target` (GameMove.h): X is pressed,
 // and the game has his body until it lands and plays out, or misses. For a standoff's
 // strike, for example.

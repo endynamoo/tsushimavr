@@ -6359,6 +6359,16 @@ float TipSpeed() {
                                                    : -1.0f;
 }
 
+bool CurrentMove(gamemove::Kind* kind, uintptr_t* target) {
+    if (!Finishing()) {
+        return false;
+    }
+    std::lock_guard guard(g_moveLock);
+    *kind = g_move.kind();
+    *target = g_finishTarget.load(std::memory_order_relaxed);
+    return true;
+}
+
 const char* MoveName() {
     std::lock_guard guard(g_moveLock);
     return g_move.profile().name;
