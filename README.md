@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.22, the Samurai update** · Total working hours: **136** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.23, the Samurai update** · Total working hours: **137** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -214,6 +214,8 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Jin's arms and body follow yours, with a spine that leans and a body that turns to your view
 - ✅ Fingers that bend round what you hold, and hands that stop at solid things and buzz when they touch
 - ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half speed
+- ✅ New: a small push toward your target with every melee swing or punch, never with the bow (`lunge.txt`)
+- 🟡 New: **Onryō's Leap**: Jin jumps about 2.5 times higher, leaps once more in mid-air, and takes no fall damage (`jump.txt`)
 - 🟡 Squeeze gaps and crawlspaces taken by walking into them, with no button (loot, doors and shrines are left alone)
 - 🟡 Run by swinging your arms: walk, run and sprint by how fast you swing; new: past a sprint, faster arms take Jin
   up to twice his sprint speed
@@ -255,8 +257,11 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ The tanto's perfect parry, then a stab: the game's own impale, with the tanto kept in your hand
 - 🟡 A set number of hits to kill: 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for Oni
   brutes (a head hit counts double); open-world fights no longer cut your damage to a third
-- 🟡 Backstabs: a tanto stab at the neck kills from any side, aware or not, bosses included; tanto stabs hit as hard as
+- ✅ Backstabs: a tanto stab at the neck kills from any side, aware or not, bosses included; tanto stabs hit as hard as
   the katana
+- ✅ New: hold the trigger with the tanto out to make a neck or head stab the game's assassination, from either hand; without it the stab still kills
+- 🟡 New: enemies rush in to save their friend during your finishers and assassinations, and a hit can break your kill
+- 🟡 New: perfect parries twice as easy and perfect dodges 15% easier, with the mod's perfect counted as the game's
 - 🟡 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
 - 🟡 Spears: a still blade across the shaft parries, a small flick into it is a perfect parry, and a met block
   never leaks damage
@@ -285,9 +290,10 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   - ✅ New: Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it runs
     (1 every 3 s, and a little more per cut), and Mushin ends when it runs out
 - 🟡 **Iai Flash:** draw the katana at an enemy within about 2.5 m in front, and your own cut lands (`iai.txt`)
-- 🟡 **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
+- ✅ **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
   For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
   game's own fire (the fire is new and untested)
+  - 🟡 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
 - 🟡 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front, kill him and drop smoke for a chain of assassinations
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
@@ -312,9 +318,10 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Several melee enemies attack at once, and archers shoot in turns
 - 🟡 Legends Oni in single player (`legends_enemies.txt`): Oni members with Oni rules and their Oni masks; the
   Mongols stay the game's own
-- 🟡 Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger. The file can ask
+- ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger. The file can ask
   for more (up to `size 12`, `animals` for wildlife), but nine times crashed the game in testing. Use a spare save
   slot: a camp may keep its extras in your save
+- 🟡 New: Legends Oni in groups of their own, made by the game itself
 - 🟡 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype; new: it follows the Oni
   that are still alive, and fades when they're dead
 - 🟡 Mongols and Oni as two separate sides: two Oni groups of three appear beside the game's Mongol groups
