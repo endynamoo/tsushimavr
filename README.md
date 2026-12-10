@@ -6,9 +6,11 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.14, the Samurai update** · Total working hours: **129** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.15, the Samurai update** · Total working hours: **129** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
+
+> **Jin buffs incoming.** Combat is tough right now. The plan is to buff both sides each update, Jin and the enemies, until it gets truly wild, and only then think about nerfing anything.
 
 A **VR-first total conversion built on Ghost of Tsushima: Director's Cut** (PC). You play in
 first person in a headset. Jin's body follows yours, and you fight with your own hands: draw,
@@ -498,7 +500,7 @@ gadgets, and in menus.
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
-![In a village yard, Jin fights with the katana in one hand and the tanto pinched in the same fist; thrusts and cuts land on Mongols in bursts of blood](assets/katana-tanto-dual-fight.gif)
+![In a sunny village yard, Jin fights a group of Mongols with the katana and the tanto pinched in the same fist, cutting them down one after another](assets/katana-tanto-dual-fight.gif)
 
 *Katana and tanto in one fist: the tanto pinched with the trigger beside the katana, each blade with its own swings and cuts (2026-12-10, bout 270).*
 
