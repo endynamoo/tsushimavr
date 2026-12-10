@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.11, the Samurai update** · Total working hours: **125** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.12, the Samurai update** · Total working hours: **125** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -33,7 +33,7 @@ forearms, shoot the bow and throw gadgets.
 >
 > **YouTubers:** I'm watching, and I've been loving the clips. Please send me your feedback.
 >
-> **Hotfixes ship as they're made:** the last number of the version counts them (v0.2.11 has 11 since 0.2 was put
+> **Hotfixes ship as they're made:** the last number of the version counts them (v0.2.12 has 12 since 0.2 was put
 > together). Update from the launcher.
 >
 > **Test the combat, and break it.** Things are broken, and I want you to find more. If you see an issue that isn't
@@ -52,8 +52,9 @@ forearms, shoot the bow and throw gadgets.
 >   and the game's screen shows on the floating screen behind it, with the button to leave it. Sometimes you have to
 >   hold A or press B to get out. Smoothing this out is the next priority; 0.2 ships now so you can start
 >   testing the combat and sending feedback.
-> - **War scale:** enemy groups and camps are nine times bigger, animals three times, and four Oni groups of six roam
->   beside the Mongols. Big fights can cost frame rate: put `cap 80` in `more_enemies.txt` to tone it down.
+> - **Enemies:** groups and camps are three times bigger, with two Oni groups of three. A bigger "war scale" (nine
+>   times) was tried tonight and crashed the game in long fights, so it's back to triple; we'll fill the world back
+>   up little by little.
 > - **Rendering:** 0.2 renders with alternate eye rendering (one eye per game frame). Native stereo is being worked on,
 >   planned for the next update.
 >   **Picture settings:** I recommend upscaling with SMAA, and experimenting with the different anti-aliasing options
@@ -145,8 +146,8 @@ version you're on is shown under the launcher's name.
 - **The spirit start:** a New game plays the intro ride in VR, then you wake on the shore as adult Jin, alone, with
   your gear. Iki Island's opening stays shut. The flat game's tutorials and its unlock, reward and level-up cards are
   stamped out (XP itself isn't stopped yet).
-- **War scale:** enemy groups and camps x9, animals x3, and four Oni groups of six (`cap 80` in `more_enemies.txt`
-  tones it down if your frame rate suffers).
+- **Bigger groups:** enemy groups and camps x3, two Oni groups of three; enemies that never show up are retired one
+  at a time (the faster retiring crashed the game).
 - **Enemies die in a set number of hits:** 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for
   Oni brutes (a head hit counts double). Open-world fights no longer cut your damage to a third.
 - **The tanto hits harder,** and a stab at the neck kills from any side, bosses included.
@@ -306,12 +307,12 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Several melee enemies attack at once, and archers shoot in turns
 - 🟡 Legends Oni in single player (`legends_enemies.txt`): Oni members with Oni rules and their Oni masks; the
   Mongols stay the game's own
-- 🟡 New, war scale (`more_enemies.txt`): every hostile group and camp nearby is nine times bigger, and animals three
-  times. It can cost frame rate: `cap 80` in the file tones it down. Use a spare save slot: a camp may keep its
-  extras in your save
+- 🟡 Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger. The file can ask
+  for more (up to `size 12`, `animals` for wildlife), but nine times crashed the game in testing. Use a spare save
+  slot: a camp may keep its extras in your save
 - 🟡 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype; new: it follows the Oni
   that are still alive, and fades when they're dead
-- 🟡 Mongols and Oni as two separate sides: four Oni groups of six appear beside the game's Mongol groups
+- 🟡 Mongols and Oni as two separate sides: two Oni groups of three appear beside the game's Mongol groups
 - 🟡 One spawn system behind every enemy and ally the mod adds
 - 🟡 New: more of the dead along the roads: up to 16 bodies, 30 m apart, instead of the game's two
 - 🔜 In progress: Mongols dressed in their tribes' costumes, picked per spawn
