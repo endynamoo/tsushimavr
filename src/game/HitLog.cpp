@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 
@@ -1503,6 +1505,16 @@ public:
     }
     void Remove() override {
         hitlog::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // hit_log.txt: a diagnostic that logs every hit (HitLog.h).
+        hitlog::SetOn(switches::SwitchOn(v.Dir(), L"hit_log.txt"));
+        hitlog::SetPairTrace(switches::SwitchOn(v.Dir(), L"pair_trace.txt"));
+        hitlog::SetStateLog(switches::SwitchOn(v.Dir(), L"melee_tags.txt"));
+        // record_states.txt: Jin and the last enemy, 20 times a second (HitLog.h).
+        hitlog::SetRecording(switches::SwitchOn(v.Dir(), L"record_states.txt"));
     }
 };
 TableRowFeature g_tableRow;

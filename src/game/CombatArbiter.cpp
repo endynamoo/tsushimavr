@@ -3,7 +3,10 @@
 #include <windows.h>
 
 #include <atomic>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "feature/Feature.h"
@@ -386,6 +389,12 @@ public:
     // swing), before the swing path (realhit's row) asks it.
     void OnBody(const feature::BodyCtx&) override {
         arbiter::Update();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // combat_trace.txt: the combat arbiter's 'body:' trace with no limit (CombatArbiter.h).
+        arbiter::SetTrace(switches::SwitchOn(v.Dir(), L"combat_trace.txt"));
     }
 };
 TableRowFeature g_tableRow;

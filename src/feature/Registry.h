@@ -29,6 +29,9 @@ struct Order {
     // Which of the XR frame's points runs the row's OnXr (Feature.h XrPoint); in table order
     // within a point. Only rows with an OnXr name one.
     XrPoint xr = XrPoint::AfterViews;
+    // Which of the control thread's points run the row's ReadSwitch (Feature.h SwitchPoint), in
+    // table order within a point; SwitchView::Point() says which. AfterViewNear when none named.
+    std::vector<SwitchPoint> reads = {SwitchPoint::AfterViewNear};
 };
 
 class Registry {
@@ -45,8 +48,9 @@ public:
     // Remove every installed feature, in the reverse of the order they were installed.
     void RemoveAll();
 
-    // Control thread: each installed feature's switch view (its own file in `dir`).
-    void ReadSwitches(const std::wstring& dir);
+    // Control thread: the switch view (its own file in `dir`, and `point`) of each installed row
+    // that reads at `point`, in table order.
+    void ReadSwitches(const std::wstring& dir, SwitchPoint point);
     // Game thread: each installed feature, in table order.
     void Image(const ImageCtx& ctx);
     void BlendFirst(const BlendCtx& ctx);

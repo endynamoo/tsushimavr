@@ -10,7 +10,10 @@
 #include <utility>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -23,6 +26,7 @@
 #include "game/DirectAsk.h"
 #include "game/DirectBlock.h"
 #include "game/GhostClones.h"
+#include "game/HitLog.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/NativeDrop.h"
@@ -2002,6 +2006,87 @@ public:
     // The image's body block (P5): the sparks' log line.
     void OnBody(const feature::BodyCtx&) override {
         blockhit::LogSparks();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        switch (v.Point()) {
+            case feature::SwitchPoint::AfterBlockEffects: {
+                // sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h).
+                blockhit::SetContactSparks(switches::SwitchOn(v.Dir(), L"sparks.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterHaptics: {
+                // physical_blocks.txt makes the real blade block.
+                blockhit::SetOn(switches::SwitchOn(v.Dir(), L"physical_blocks.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterHorde: {
+                // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
+                {
+                    float lead[3] = {0.10f, 0.25f, 1.20f};
+                    switches::Stream file(v.Dir(), L"parry_timing.txt");
+                    float in[3];
+                    if (file >> in[0] >> in[1] >> in[2]) {
+                        std::memcpy(lead, in, sizeof(lead));
+                    }
+                    blockhit::SetParryLeads(lead[0], lead[1], lead[2]);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterFirstPersonCameras: {
+                // parry_swing.txt: <soft> <perfect> swing speeds, cm/s.
+                {
+                    float in[2] = {blade::kSoftSwing, blade::kPerfectSwing};
+                    switches::Stream file(v.Dir(), L"parry_swing.txt");
+                    float read[2];
+                    if (file >> read[0] >> read[1]) {
+                        in[0] = read[0];
+                        in[1] = read[1];
+                    }
+                    blockhit::SetParrySwing(in[0], in[1]);
+                }
+                // pole_parry.txt: how a pole's thrust is parried, "name value" lines (PoleParry.h);
+                // the defaults without it.
+                {
+                    switches::Stream file(v.Dir(), L"pole_parry.txt");
+                    std::string text;
+                    if (file) {
+                        text.assign(std::istreambuf_iterator<char>(file), {});
+                    }
+                    blockhit::SetPoleParry(blade::ParsePoleParry(text));
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterTantoImpale: {
+                // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
+                // parries push the blade and the hand by the weapon, its speed and the guard.
+                {
+                    const bool on = switches::SwitchOn(v.Dir(), L"recoil.txt");
+                    float strength = 1.0f, settle = recoil::kSettle;
+                    if (on) {
+                        switches::Stream file(v.Dir(), L"recoil.txt");
+                        float read = 0.0f;
+                        if (file >> read) {
+                            strength = read;
+                            if (file >> read) {
+                                settle = read;
+                            }
+                        }
+                    }
+                    blockhit::SetRecoil(on, strength, settle);
+                    hitlog::WatchBlocks(on);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterArrowDeflect: {
+                // game_parry.txt: the blade presses LB, and the game makes its own parry.
+                blockhit::SetGameParry(switches::SwitchOn(v.Dir(), L"game_parry.txt"));
+                break;
+            }
+            default:
+                break;
+        }
     }
 };
 TableRowFeature g_tableRow;

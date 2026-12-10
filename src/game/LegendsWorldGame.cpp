@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 
@@ -439,6 +441,24 @@ public:
     // before steady render's pins.
     void OnBlend(const feature::BlendCtx& c) override {
         legendsworld::OnBlend(c.set, c.cutscene);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // legends_world.txt: Legends' world look (LegendsWorld.h): "probe" (read only) and "red"
+        // (the Legends red near Oni-held camps).
+        {
+            switches::Stream file(v.Dir(), L"legends_world.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            legendsworld::SetSettings(exists, text);
+        }
     }
 };
 TableRowFeature g_tableRow;

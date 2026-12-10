@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 
@@ -213,6 +215,26 @@ public:
     // and _MAX are held at 0 in VR play.
     void OnBlendFirst(const feature::BlendCtx& c) override {
         fightblur::OnBlend(c.owner, c.set, c.cutscene, c.xrActive);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // combat_fx.txt, no_combat_fx.txt: the game's fight-start blur held at 0 in VR play
+        // unless "keep_blur" (FightBlur.h); the pulse itself is the XR thread's (CombatFx.h).
+        {
+            std::ifstream file(v.Dir() + L"combat_fx.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            const bool noFx = GetFileAttributesW((v.Dir() + L"no_combat_fx.txt").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES;
+            fightblur::SetSettings(combatfx::Parse(exists, text, noFx));
+        }
     }
 };
 TableRowFeature g_tableRow;

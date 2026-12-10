@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -593,6 +595,13 @@ public:
     bool Install(const feature::InstallCtx& c) override {
         equipment::Install(c.base, c.dir);
         return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // equipment.txt (EquipmentGame.h, docs/EQUIPMENT-PERSISTENCE.md): the records beside the
+        // saves, and live.equip on its timer. Then the kit: no_katana.txt AND the loaded record.
+        equipment::ReadSwitch(v.Dir());
     }
 };
 TableRowFeature g_tableRow;

@@ -60,10 +60,12 @@ void Registry::RemoveAll() {
     installOrder_.clear();
 }
 
-void Registry::ReadSwitches(const std::wstring& dir) {
+void Registry::ReadSwitches(const std::wstring& dir, SwitchPoint point) {
     for (Entry& e : entries_) {
-        if (!e.installed.load(std::memory_order_acquire)) continue;
-        e.feature->ReadSwitch(SwitchView(dir, std::wstring(e.feature->Switch())));
+        bool reads = false;
+        for (SwitchPoint p : e.order.reads) reads = reads || p == point;
+        if (!reads || !e.installed.load(std::memory_order_acquire)) continue;
+        e.feature->ReadSwitch(SwitchView(dir, std::wstring(e.feature->Switch()), point));
     }
 }
 

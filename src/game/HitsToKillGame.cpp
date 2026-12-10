@@ -5,7 +5,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "feature/Feature.h"
@@ -189,6 +192,24 @@ public:
     bool Install(const feature::InstallCtx& c) override {
         hitskill::Install(c.base);
         return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // damage.txt: on without it, `hits off` in it turns it off, and its words set how many
+        // strikes kill each class (HitsToKill.h).
+        {
+            switches::Stream file(v.Dir(), L"damage.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            hitskill::SetFile(exists, text);
+        }
     }
 };
 TableRowFeature g_tableRow;

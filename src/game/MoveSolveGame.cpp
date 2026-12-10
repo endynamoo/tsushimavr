@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -796,6 +798,13 @@ public:
     bool Install(const feature::InstallCtx& c) override {
         movesolve::Install(c.base);
         return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // movement_probe.txt: one CSV line per move solve of Jin's (MoveSolveGame.h), read only.
+        movesolve::SetProbe(switches::SwitchOn(v.Dir(), L"movement_probe.txt"),
+                            v.Dir());
     }
 };
 TableRowFeature g_tableRow;

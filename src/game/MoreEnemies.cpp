@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstring>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 
@@ -1894,6 +1896,48 @@ public:
     // story battles, where the head does not look.
     void OnBody(const feature::BodyCtx& c) override {
         enemies::HordeTick(c.eye, c.gaze, c.bodyHero);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // more_enemies.txt: "<how often> <how many> <groups>", each optional. The open
+        // world's wandering groups and ambushes spawn more often, more of them, and more
+        // of each pool at once (MoreEnemies.h).
+        // The launcher's developer mode may turn it on or off for this run (launcher_run.txt):
+        // on with no file is the mod's own numbers (MoreEnemies.h).
+        {
+            std::ifstream file(v.Dir() + L"more_enemies.txt");
+            const bool own = static_cast<bool>(file);
+            std::string text;
+            if (own) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            const runoverride::Say say = runoverride::Find(switches::Load(v.Dir()), "more_enemies.txt");
+            const bool on = say == runoverride::Say::None ? own : say == runoverride::Say::On;
+            static std::string logged;
+            std::string mine = own ? "on \"" + text + "\"" : std::string("off (no file)");
+            for (char& c : mine) if (c == '\r' || c == '\n') c = ' ';
+            const std::string line = mine + "|" + runoverride::Name(say);
+            if (line != logged) {
+                logged = line;
+                Log("settings: more_enemies.txt: the mod's own %s, the launcher's override for this run %s",
+                    mine.c_str(), say == runoverride::Say::None ? "none" : runoverride::Name(say));
+            }
+            enemies::Set(on, enemies::ParseFile(on ? text.c_str() : ""));
+        }
+        // intro_horde.txt: "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most>
+        // <ally harm> <keep>", each optional. In a story battle with samurai allies, such as
+        // the intro's beach, the Mongol rosters get more members, in waves, out of view, and
+        // the Mongols' hits on the allies do more damage: no ally is added (IntroHorde.h).
+        {
+            switches::Stream file(v.Dir(), L"intro_horde.txt");
+            const bool on = static_cast<bool>(file);
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            enemies::SetHorde(on, horde::Parse(text.c_str()));
+        }
     }
 };
 TableRowFeature g_tableRow;

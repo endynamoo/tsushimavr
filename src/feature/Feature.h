@@ -5,7 +5,7 @@
 // per call and hands the same read-only snapshot to every feature (Registry.h runs them in
 // the table's fixed order).
 //
-// Threads: ReadSwitch runs on the control thread (every 500 ms), OnImage and OnBlend on the
+// Threads: ReadSwitch runs on the control thread (every 500 ms, at the row's SwitchPoints), OnImage and OnBlend on the
 // game's thread (OnBody too), OnXr on the XR thread and nowhere else (HeadTracking.cpp's
 // ThreadMain; a row with OnXr must not touch the XR session from any other hook). ReadSwitch
 // writes atomics or a mutex-guarded config; the other hooks read them.
@@ -127,14 +127,51 @@ struct XrCtx {
     uint32_t eyeWidth = 0, eyeHeight = 0;
 };
 
+// The points in the control thread (CameraProbe.cpp ControlThread, every 500 ms) where the table
+// runs rows' ReadSwitch (P7): the hub's own switch reads still sit between the features' reads,
+// so each row reads at the point its reads were made before. A point is named for the hub's
+// code just before it; where the hub has none between two points (the next feature's reads
+// came first in the old order, but later in the table), for the reads just before it. In this
+// order, each pass. AfterViewNear is P2's place, the point of every row that names none.
+enum class SwitchPoint : uint8_t {
+    AfterBlockEffects,        // no_block_effects.txt: blockhit's sparks.txt
+    AfterHaptics,             // haptics.txt: blockhit's physical_blocks.txt
+    AfterPhysicalBlocks,      // realhit's guards, finishers, feel and guard break
+    AfterGuardBreak,          // roommove's combat_pace.txt
+    AfterCombatPace,          // realhit's damage_by_hit.txt, the hits' files (damage ... gash), headwear
+    AfterArrowAssist,         // no_arrow_assist.txt: realhit's swing files, the enemies' dodge, defence, reactions
+    AfterReactions,           // realhit's react files, fakeattack's
+    AfterFakeAttack,          // the arbiter's trace, standoff's probe
+    AfterHandToHand,          // hand_to_hand.txt: realhit's parry_kick.txt
+    AfterTanto,               // tanto.txt and the grabs: challenge.txt
+    AfterChallenge,           // mushin.txt
+    AfterMushin,              // sunshine, legends_world.txt, combat_fx.txt
+    AfterFightBlur,           // mushin_wind.txt, mushin_layers.txt
+    AfterMushinLayers,        // movement_probe.txt
+    AfterKageKubi,            // kage_kubi.txt: realhit's ghost_host.txt
+    AfterIai,                 // iai.txt: chi_homura, grass_touch, legends_enemies
+    AfterMushinLock,          // the Mushin lock: no_guard_cut, real_hits, more attackers and enemies, the horde
+    AfterHorde,               // blockhit's parry_timing.txt
+    AfterFirstPersonCameras,  // first_person_cameras.txt: blockhit's parry_swing, pole_parry
+    AfterPoleParry,           // realhit's dodge_counter, tanto_impale
+    AfterTantoImpale,         // blockhit's recoil.txt
+    AfterInfiniteArrows,      // infinite_arrows.txt: infinite_resolve, no_glints/attack_tell, arrow_deflect
+    AfterArrowDeflect,        // blockhit's game_parry.txt, the hit log's files
+    AfterNoKatana,            // no_katana.txt: equipment.txt (then the hub's ApplyKit)
+    AfterViewNear,            // view_near.txt: the P2 rows' own files (cutscene skip ... combat_fx_probe)
+};
+
 // One feature's switch file, through the one reader (core/SwitchFiles.h): the launcher's run
-// override first, then the file. An empty name is always off.
+// override first, then the file. An empty name is always off. `Point()`: which of the control
+// thread's points is reading (a row that reads at more than one does each point's part).
 class SwitchView {
 public:
-    SwitchView(std::wstring dir, std::wstring name) : dir_(std::move(dir)), name_(std::move(name)) {}
+    SwitchView(std::wstring dir, std::wstring name, SwitchPoint point = SwitchPoint::AfterViewNear)
+        : dir_(std::move(dir)), name_(std::move(name)), point_(point) {}
 
     const std::wstring& Dir() const { return dir_; }
     const std::wstring& Name() const { return name_; }
+    SwitchPoint Point() const { return point_; }
     bool On() const { return !name_.empty() && switches::SwitchOn(dir_, name_); }
     // The file's text (empty when off). `on`: On()'s answer, from the same read.
     std::string Text(bool* on = nullptr) const {
@@ -159,6 +196,7 @@ public:
 private:
     std::wstring dir_;
     std::wstring name_;
+    SwitchPoint point_;
 };
 
 // Whether a feature ran, for the log and the debug panel.

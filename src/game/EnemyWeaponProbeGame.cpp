@@ -6,7 +6,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
@@ -553,6 +556,24 @@ public:
     // The image's body block (P5): dead enemies' weapons followed.
     void OnBody(const feature::BodyCtx& c) override {
         enemyweapons::Step(c.jin);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // enemy_weapons.txt (off without it); the hub read it in one loop with ragdoll.txt,
+        // after it.
+        {
+            switches::Stream file(v.Dir(), L"enemy_weapons.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            enemyweapons::SetFile(exists, text);
+        }
     }
 };
 TableRowFeature g_tableRow;

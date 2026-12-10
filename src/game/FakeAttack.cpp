@@ -5,7 +5,9 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iterator>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -2267,6 +2269,14 @@ public:
     }
     void Remove() override {
         fakeattack::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        fakeattack::SetOn(switches::SwitchOn(v.Dir(), L"fake_attack.txt"));
+        fakeattack::SetProbe(switches::SwitchOn(v.Dir(), L"plan_probe.txt"));
+        fakeattack::SetGuard(switches::SwitchOn(v.Dir(), L"fake_guard.txt"));
+        fakeattack::SetEvents(switches::SwitchOn(v.Dir(), L"fake_events.txt"));
     }
 };
 TableRowFeature g_tableRow;

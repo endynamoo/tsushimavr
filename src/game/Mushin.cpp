@@ -6,7 +6,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "debug/AllFoes.h"
@@ -1366,6 +1369,67 @@ public:
     void OnBlend(const feature::BlendCtx& c) override {
         mushin::ApplyWind(c.set);
         mushin::ApplyStorm(c.set);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        switch (v.Point()) {
+            case feature::SwitchPoint::AfterChallenge: {
+                // mushin.txt: Mushin, the focus (MushinGame.h, docs/MUSHIN.md); its words on any line.
+                {
+                    switches::Stream file(v.Dir(), L"mushin.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    mushin::SetSettings(exists, text);
+                    mushin::SetStormSettings(exists, text);  // its "storm" and "bolts" words
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterFightBlur: {
+                // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
+                // on without it, "off" or its words on any line.
+                {
+                    switches::Stream file(v.Dir(), L"mushin_wind.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    mushin::SetWindSettings(exists, text);
+                }
+                // mushin_layers.txt: which systems keep real time in Mushin's focus (MushinLayers.h);
+                // the defaults without it (Jin, the wind and the leaves real, the rest slowed).
+                {
+                    switches::Stream file(v.Dir(), L"mushin_layers.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    mushin::SetLayers(exists, text);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterMushinLock: {
+                // no_guard_cut.txt: real hits no longer cut through enemies' guards (still in Mushin).
+                mushin::SetGuardCut(!switches::SwitchOn(v.Dir(), L"no_guard_cut.txt"));
+                break;
+            }
+            default:
+                break;
+        }
     }
 };
 TableRowFeature g_tableRow;

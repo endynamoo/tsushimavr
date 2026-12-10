@@ -4,6 +4,9 @@
 
 #include <atomic>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -174,11 +177,32 @@ public:
     // Optional (infinite_resolve.txt): the game's Resolve setter.
     bool Install(const feature::InstallCtx& c) override {
         infiniteresolve::Install(c.base);
+        base_ = c.base;
         return true;
     }
     void Remove() override {
         infiniteresolve::Remove();
     }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // infinite_resolve.txt: Jin's Resolve stays at its maximum (InfiniteResolve.h): the
+        // setter's hook refuses every spend, and the top-up fills it after a load. Removed, it
+        // is spent again.
+        {
+            switches::Stream file(v.Dir(), L"infinite_resolve.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                std::getline(file, text, '\0');
+            }
+            infiniteresolve::SetFile(exists, text);
+            infiniteresolve::TopUp(base_);
+        }
+    }
+
+private:
+    uintptr_t base_ = 0;  // the game's base, for TopUp (the hub's g_mainImageBase)
 };
 TableRowFeature g_tableRow;
 

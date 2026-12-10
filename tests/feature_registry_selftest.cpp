@@ -44,6 +44,7 @@ public:
         g_calls.push_back("switch " + name_);
         on = v.On();
         loud = v.Has("loud");
+        point = v.Point();
     }
     void OnImage(const ImageCtx& ctx) override {
         g_calls.push_back("image " + name_);
@@ -68,6 +69,7 @@ public:
 
     uintptr_t base = 0, lastJin = 0;
     bool on = false, loud = false, lastGameplay = false;
+    SwitchPoint point = SwitchPoint::AfterBlockEffects;
 
 private:
     std::string name_;
@@ -250,12 +252,36 @@ void TestSwitches() {
     r.Add(&n);
     r.InstallAll({});
     std::wstring d = dir.wstring() + L"\\";
-    r.ReadSwitches(d);
+    r.ReadSwitches(d, SwitchPoint::AfterViewNear);
     Check("switch: present is on", a.on);
     Check("switch: word found", a.loud);
     Check("switch: absent is off", !c.on);
     Check("switch: no file name is off", !n.on);
     Check("switch: words", SwitchView::HasWord("a b  c\r\n", "c") && !SwitchView::HasWord("abc", "b"));
+
+    // The control thread's points (P7): a row reads only at the points it names (P2's place when
+    // it names none), in table order within a point, and its view says which point.
+    Probe p1("p1"), p2("p2"), p3("p3");
+    Registry rp;
+    rp.Add(&p1, {.reads = {SwitchPoint::AfterHaptics, SwitchPoint::AfterNoKatana}});
+    rp.Add(&p2);
+    rp.Add(&p3, {.reads = {SwitchPoint::AfterHaptics}});
+    g_calls.clear();
+    rp.ReadSwitches(d, SwitchPoint::AfterHaptics);
+    Check("switch points: none before the install", g_calls.empty());
+    rp.InstallAll({});
+    g_calls.clear();
+    rp.ReadSwitches(d, SwitchPoint::AfterHaptics);
+    Check("switch points: that point's rows, in table order",
+          g_calls == std::vector<std::string>{"switch p1", "switch p3"});
+    Check("switch points: the view says the point", p1.point == SwitchPoint::AfterHaptics);
+    g_calls.clear();
+    rp.ReadSwitches(d, SwitchPoint::AfterViewNear);
+    Check("switch points: a row naming none reads at P2's place", g_calls == std::vector<std::string>{"switch p2"});
+    g_calls.clear();
+    rp.ReadSwitches(d, SwitchPoint::AfterNoKatana);
+    Check("switch points: a row's second point", g_calls == std::vector<std::string>{"switch p1"} &&
+                                                     p1.point == SwitchPoint::AfterNoKatana);
 
     const std::vector<Registry::HealthRow> h = r.Healths();
     Check("health: one row each", h.size() == 3);

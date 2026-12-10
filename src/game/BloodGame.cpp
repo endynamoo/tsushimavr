@@ -6,7 +6,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -566,6 +569,24 @@ public:
     bool Install(const feature::InstallCtx& c) override {
         blood::Install(c.base);
         return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
+        // `blood <x>` in it (Blood.h).
+        {
+            switches::Stream file(v.Dir(), L"blood.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            blood::SetFile(exists, text);
+        }
     }
 };
 TableRowFeature g_tableRow;
