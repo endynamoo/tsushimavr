@@ -30,6 +30,8 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstddef>
+#include <cstdio>
 #include <cstring>
 
 #include "game/WeaponPhysics.h"
@@ -280,6 +282,54 @@ inline Launch LaunchFrom(const float v[3], const float w[3], const float hand[3]
     AtPoint(sv, sw, hand, origin, l.origin);
     AtPoint(sv, sw, hand, com, l.com);
     return l;
+}
+
+// --- Death release (the owner, 2026-12-10, 13:37) ----------------------------------------------
+// "When Jin dies, every held weapon is let go at once like released grips": the katana, the tanto
+// and an enemy's weapon leave his hands as a release of the grip does, with the hand's own
+// velocity and spin (Launch above), not stopped where they were. The death is the game's life
+// state 3 (RealHit.cpp g_dead; at 13:37:30.625 today, 1.2 s before the MissionFail screen 77 at
+// 13:37:31.842; "downed", life 2 at 13:37:26.288, is not death: the game may still revive him).
+// Today the katana stayed in his hand: its release waited for a grip release seen with the hand
+// known (NativeDraw.h State::Held), and his arms were the game's.
+class DeathEdge {
+public:
+    // True once, as he dies.
+    bool Update(bool dead) {
+        const bool edge = dead && !was_;
+        was_ = dead;
+        return edge;
+    }
+
+private:
+    bool was_ = false;
+};
+
+// "the katana (right hand), the tanto (left hand), an enemy's saber (right hand)", or "nothing".
+// A hand of -1 is not held.
+inline void DeathList(int katanaHand, int tantoHand, const char* foreign, int foreignHand, char* out,
+                      size_t size) {
+    if (!out || size == 0) {
+        return;
+    }
+    out[0] = '\0';
+    size_t at = 0;
+    const auto add = [&](const char* name, int hand) {
+        if (hand < 0 || hand > 1) {
+            return;
+        }
+        const int n = std::snprintf(out + at, size - at, "%s%s (%s hand)", at ? ", " : "", name,
+                                    hand == 0 ? "left" : "right");
+        if (n > 0 && static_cast<size_t>(n) < size - at) {
+            at += static_cast<size_t>(n);
+        }
+    };
+    add("the katana", katanaHand);
+    add("the tanto", tantoHand);
+    add(foreign && foreign[0] ? foreign : "an enemy's weapon", foreignHand);
+    if (at == 0) {
+        std::snprintf(out, size, "nothing");
+    }
 }
 
 }  // namespace tsv::weapon

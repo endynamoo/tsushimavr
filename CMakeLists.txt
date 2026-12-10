@@ -1333,6 +1333,18 @@ set_target_properties(kage_kubi_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the right stick click's tap: Chi-Homura, Kage-Kubi or the crouch (header
+# only). Run:
+#   build\bin\r3_tap_selftest.exe
+add_executable(r3_tap_selftest tests/r3_tap_selftest.cpp)
+target_include_directories(r3_tap_selftest PRIVATE src)
+target_compile_options(r3_tap_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(r3_tap_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the Iai Flash, the draw that is a cut (header only). Run:
 #   build\bin\iai_selftest.exe
 add_executable(iai_selftest tests/iai_selftest.cpp)

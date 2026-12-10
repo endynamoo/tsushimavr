@@ -322,13 +322,13 @@ bool Busy(int side) {
 }
 
 bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Grip grip,
-             const enemyweapons::Switch& sw) {
+             const enemyweapons::Switch& sw, float holdAt) {
     if (!Ready()) {
         Log("%s: the %s grip would take %llX, but the game's code is not as expected: nothing taken", kName,
             SideName(side), static_cast<unsigned long long>(l.weapon));
         return false;
     }
-    const Foreign f = Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage);
+    const Foreign f = Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage, holdAt);
     if (!f.ok) {
         Log("%s: the %s grip at %llX (type %d, %s, box %.0f..%.0f): not taken: %s", kName, SideName(side),
             static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type), l.low, l.high, f.why);

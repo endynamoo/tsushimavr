@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 
 #include "game/EnemyWeaponProbeGame.h"
@@ -25,8 +26,10 @@ bool Ready();
 bool Busy(int side);
 // A take of `l` by the hand of `side`, from `distance` cm, held `grip`, as enemy_weapons.txt
 // has it (`turn`, `slide`, `damage`). False (and logged) when it cannot be.
+// `holdAt`: the fingers' middle along its Z, from the take's grab anchor (Weapon.h PickAnchor);
+// NAN: its authored place.
 bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Grip grip,
-             const enemyweapons::Switch& sw);
+             const enemyweapons::Switch& sw, float holdAt = NAN);
 
 // What is taken now, for the pose.
 struct Now {

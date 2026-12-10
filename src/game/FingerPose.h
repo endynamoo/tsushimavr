@@ -561,6 +561,34 @@ inline float InterlockBend(bool second, int finger) {
     return kInterlockDeg * (std::fabs(wave) < 1.0e-6f ? 0.0f : wave);
 }
 
+// The pinch (DualWield.h: the tanto snatched into the fist that holds the katana, one blade up
+// and one down). The owner, 2026-12-10: "pinch the tanto with the trigger needs help with the
+// hand pose when the blade floats in. The blade should be held by the index and second finger, or
+// the ring and pinky finger, depending on which way it's grabbed." By the tanto's grip as the
+// weapon system decided it (Weapon.h DecideGrip; the pinch takes the other grip from the
+// katana's): FORWARD, its blade up out of the top of the fist, between the index and the middle
+// finger; REVERSE, its blade down out of the bottom, between the ring and the little finger. The
+// pair's outer finger lifts over the blade (its first joint kPinchLiftDeg less bent) and the inner
+// one tucks under it (kPinchTuckDeg more), the others as on the hilt; eased in with the blade's
+// turn into the hand (0 on its way, 1 in the fist). Added where the interlock is (PoseHand).
+enum class PinchPair : uint8_t { IndexMiddle, RingLittle };
+inline PinchPair PinchPairFor(bool tantoReverse) {
+    return tantoReverse ? PinchPair::RingLittle : PinchPair::IndexMiddle;
+}
+inline const char* PinchPairName(PinchPair p) {
+    return p == PinchPair::RingLittle ? "the ring and little fingers" : "the index and middle fingers";
+}
+inline constexpr float kPinchLiftDeg = 22.0f;
+inline constexpr float kPinchTuckDeg = 10.0f;
+inline constexpr int kIndex = 0, kMiddle = 1, kRing = 2, kLittle = 3;
+// Degrees on `finger`'s first joint (+ closes), at `share` of the way in.
+inline float PinchBend(PinchPair pair, int finger, float share) {
+    const float s = share > 0.0f ? std::fmin(1.0f, share) : 0.0f;  // not NAN
+    const int lifts = pair == PinchPair::IndexMiddle ? kIndex : kLittle;
+    const int tucks = pair == PinchPair::IndexMiddle ? kMiddle : kRing;
+    return finger == lifts ? -kPinchLiftDeg * s : finger == tucks ? kPinchTuckDeg * s : 0.0f;
+}
+
 // `interlock` (degrees a finger, its first joint; null: none) is added under the grips.
 inline bool PoseHand(float* joints, int side, float open, const float grip[kGripCount],
                      float thumb = 0.0f, float fist = 0.0f, bool pointing = false,

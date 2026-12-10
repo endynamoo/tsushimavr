@@ -261,9 +261,10 @@ void TestScabbards() {
                         !sheath.curved);
         // Its grip (bout 240): where each hand holds the katana's hilt, end for end, the fist
         // right up under the guard (the hilt's fingers' top kGuardRoom below the mouth).
-        std::snprintf(name, sizeof(name), "sheath %.0f: gripped right under the guard", length);
+        // 2026-12-10 ("the scabbard grab anchor ... right at the mouth"): no room under the guard.
+        std::snprintf(name, sizeof(name), "sheath %.0f: gripped right at the mouth", length);
         Check(name, sheath.gripKind == w::GripKind::LikeHilt &&
-                        std::fabs(sheath.gripAt - (w::kHiltFingerHalf + w::kGuardRoom)) < 1e-4f &&
+                        std::fabs(sheath.gripAt - (w::kHiltFingerHalf + w::kTantoSheathMouthRoom)) < 1e-4f &&
                         std::fabs(w::kHiltFingerHalf - (hilt::kRightHigh - 0.8f - hilt::Middle(0.0f))) < 1e-4f);
         for (int side = 0; side < 2; ++side) {
             float in[16], g[16];

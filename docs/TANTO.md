@@ -391,3 +391,53 @@ with the katana in its scabbard, near a wall, a tree, a fence or crates, and lat
     a poke straight at him; never a finisher, no cuts.
 
 Report for each step: works / does not / looks wrong, with the time in the recording.
+
+## A more magnetic sheathe (2026-12-10, UNTESTED IN GAME)
+
+The owner, in the headset: "make the tanto a little bit easier to put in [the sheath] when you're
+holding it upright. Right now it's a little bit weird, and the wrist twist, and that's fine
+because you do have to twist the blade ... It just needs to be a little bit more magnetic."
+
+- The catch is wider: the tip within 8 cm of the mouth's line (was 6), 14 with the sheath in a
+  hand (was 12).
+- The line is looser: within 45 degrees of the sheath's (was 35); 60 degrees off is still refused,
+  so the blade must still be turned in.
+- Once caught it is drawn on in at 30 cm/s while the grip holds it (DrawSheathe.h `pullIn`): held
+  still at the mouth, it goes all the way in in about a second; pulling out against it still
+  takes it back out. The katana has no magnet (its own machine).
+- tanto.txt, read live: `sheathe_mouth <cm>` (2 to 20; the held sheath's is 6 more),
+  `sheathe_align <deg>` (5 to 85), `sheathe_pull <cm/s>` (0 to 200; 0 is the hand alone).
+
+**Log:** `tanto: sheathe: the mouth catches its tip within 8.0 cm of its line (14.0 with the sheath
+in a hand), lined up within 45 deg, then drawn in at 30 cm/s ...` when the numbers change, and
+each catch: `tanto: sheathe caught at 3.2 cm off the mouth's line, 28 deg off it (mouth 8.0 cm,
+align 45 deg): going into its sheath, drawn in at 30 cm/s`.
+
+## The sheath's anchors in a two-handed draw, and record the spot (2026-12-10, UNTESTED IN GAME)
+
+The owner: "it's really janky to pull the tanto out of the scabbard when you two-hand it, and the
+grab anchors aren't correct ... we need the scabbard grab anchor to be right at the mouth, and if
+you want we could do the same thing and measure it in game ... And the hilt grab anchor needed to
+be tightened up as well. And then the actual animation, when you're pulling out [of] the scabbard,
+the grab anchor for the offhand that's holding the scabbard currently floats up to the hilt when it
+should be at the top of the scabbard under the guard."
+
+- **At the mouth:** the sheath held like the katana's hilt now has the fist's top finger right at
+  its mouth (the fingers' middle 3.6 cm below it, was 4.1: ScabbardDef.h `kTantoSheathMouthRoom`
+  0, was `kGuardRoom` 0.5). tanto.txt `sheath_grip <cm>` (1 to 15) sets it live.
+- **The hilt tightened:** the drawing hand locks onto the tanto's handle as it slides in 0.06 s
+  (was the katana's 0.12: DrawSheathe.h `anchorIn`). Its place on the handle (tanto.txt `grip`)
+  is unchanged: the right hand's forward and reverse grips were verified today.
+- **The off hand never floats:** while the other hand draws (from the take until the tanto has
+  turned into the drawing hand, and while putting it back), the hand that holds the sheath is
+  pinned to its own grip on the sheath, the last word on its pose (DrawSheathe.h
+  `HolderPinned`). The cause of the float was not found in the log; if anything had moved that
+  hand more than 2 cm it says so once a draw:
+  `grab: the left hand kept on the tanto's sheath, anchor mouth at 3.6 cm below it, while the right hand draws (it had been moved 6.3 cm off its grip by an anchor this image)`.
+- **Record the spot** (tanto.txt `spot`): hold a hand where it should be (on the sheath at its
+  mouth, or on the tanto's hilt) and click the RIGHT stick (R3) while holding BOTH triggers. Each
+  hand is logged in the sheath's frame (its mouth at 0, +Z toward its end) and in the tanto's
+  (its guard at 0, +Z to its tip; in its sheath that is the sheath's frame):
+  `spot: the left hand in the tanto's sheath (...): wrist (1.2, -3.4, 5.6) cm, fingers (...), thumb (...) | the left hand in the tanto (...): ... | the sheath's grip now: the fingers' middle 3.6 cm below its mouth`.
+  Paste those into the defs next build. The chord is free: the jank mark is both sticks, R3 alone
+  is the game's, and the triggers alone take nothing.

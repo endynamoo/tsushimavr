@@ -470,6 +470,101 @@ inline void ChooseBoth(const PullItem (&items)[2][kMostItems], int count, const 
     out[loser] = v;
 }
 
+// Both hands, with who PRESSES this image (2026-12-10, the owner: "Force pull needs to be as
+// good in the right hand as it is in the left hand ... there are some angles where it'll still
+// fight with you"). The log (13:30:12 to 13:30:20): six right presses at an enemy's saber 108 to
+// 157 cm away, each "the other hand takes it": the LEFT hand, not pressing, pointed at it a
+// little better, so the plain contest gave it the left and the right press took nothing. A hand
+// that does not press never takes anything, so it must never beat one that does:
+//   - exactly one hand presses: it keeps its target; the other chooses again without it;
+//   - neither presses: each keeps its own best (a shared claim is harmless: no press takes it,
+//     and the next press is the presser's, so a claim read one image late is the right one);
+//   - both press: the plain contest (ChooseBoth).
+// `pressing` null: the plain contest, as before.
+inline void ChooseBoth(const PullItem (&items)[2][kMostItems], int count, const PullGate (&gates)[2],
+                       PullVerdict (&out)[2], const bool* pressing) {
+    if (!pressing || (pressing[0] && pressing[1])) {
+        ChooseBoth(items, count, gates, out);
+        return;
+    }
+    out[0] = Choose(items[0], count, gates[0]);
+    out[1] = Choose(items[1], count, gates[1]);
+    if (!pressing[0] && !pressing[1]) {
+        return;
+    }
+    const int presser = pressing[0] ? 0 : 1, other = 1 - presser;
+    const int t = out[presser].target;
+    if (t < 0 || out[other].target != t) {
+        return;
+    }
+    PullItem again[kMostItems];
+    for (int i = 0; i < count && i < kMostItems; ++i) {
+        again[i] = items[other][i];
+    }
+    again[t].loose = false;
+    PullVerdict v = Choose(again, count, gates[other]);
+    v.why[t] = Why::OtherHand;
+    v.score[t] = out[other].score[t];
+    v.offDeg[t] = out[other].offDeg[t];
+    v.pointDeg[t] = out[other].pointDeg[t];
+    v.reachDeg[t] = out[other].reachDeg[t];
+    out[other] = v;
+}
+
+// The nearest handle on Jin's body a hand could take there (AtBodyRegrip), from that hand's
+// distances (below 0: not there). One list for both hands, so neither hand is "at his body"
+// near handles the other hand never counts (before: the right hand counted the katana's hilt,
+// the tanto's handle, its sheath and the gadgets; the left only its scabbard, the sheath and
+// the gadgets).
+inline float NearestOnBody(const float* distances, int count) {
+    float best = -1.0f;
+    for (int i = 0; distances && i < count; ++i) {
+        const float d = distances[i];
+        if (std::isfinite(d) && d >= 0.0f && (best < 0.0f || d < best)) {
+            best = d;
+        }
+    }
+    return best;
+}
+
+// Where a press FIGHTS the player (the owner, 2026-12-10: "log a line with the hand, the angle
+// and the decision when a pull is refused"): a press that pulled nothing while some loose thing
+// in reach was refused for the aim, the body, or the other hand. One part per such thing:
+// "an enemy's saber: aim too wide (154 cm; pointing 52, reach 48, best 48 over 45)". False when
+// the press pulled something or nothing near was refused that way.
+inline bool Fights(const PullItem* items, int count, const PullVerdict& v, char* out, size_t size) {
+    if (!out || size == 0) {
+        return false;
+    }
+    out[0] = '\0';
+    if (v.target >= 0) {
+        return false;
+    }
+    size_t at = 0;
+    bool any = false;
+    for (int i = 0; i < count && i < kMostItems; ++i) {
+        const Why w = v.why[i];
+        if (w != Why::AimWide && w != Why::AimUnknown && w != Why::AtBody && w != Why::OtherHand) {
+            continue;
+        }
+        const PullItem& t = items[i];
+        char part[200];
+        std::snprintf(part, sizeof(part), "%s%s: %s (%.0f cm; pointing %.0f, reach %.0f, best %.0f over %.0f)",
+                      any ? " | " : "", t.name, WhyName(w), t.distance,
+                      std::isfinite(v.pointDeg[i]) ? v.pointDeg[i] : -1.0f,
+                      std::isfinite(v.reachDeg[i]) ? v.reachDeg[i] : -1.0f,
+                      std::isfinite(v.offDeg[i]) ? v.offDeg[i] : -1.0f, ConeDegrees(t));
+        const size_t n = std::strlen(part);
+        if (at + n + 1 > size) {
+            break;
+        }
+        std::memcpy(out + at, part, n + 1);
+        at += n;
+        any = true;
+    }
+    return any;
+}
+
 // The wrist's distance to a handle from `from` to `to` (world points), and the cosine from
 // the fingers' way (unit; null: not known) to the nearest point of it.
 inline void Measure(const float wrist[3], const float fingers[3], const float from[3],

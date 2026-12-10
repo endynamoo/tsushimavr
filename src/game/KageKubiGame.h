@@ -4,6 +4,7 @@
 #include <string>
 
 #include "game/KageKubi.h"
+#include "game/R3Tap.h"
 
 // Kage-Kubi, the game's side (docs/KAGE-KUBI.md). The rules are in KageKubi.h. kage_kubi.txt is a
 // development switch: on with no file, "off" in it turns it off, its words tune it.
@@ -19,9 +20,19 @@ namespace tsv::kagekubi {
 void SetSettings(bool exists, const std::string& text);
 Settings Current();
 
-// The pad's thread, as the right stick click's tap (R3) begins: whether it is Kage-Kubi's (the
-// switch on, the tanto in the hand). Then the game gets no R3 for it, and the pose job checks it.
-bool TakeClick();
+// The pad's thread, as the right stick click's tap (R3) begins, after Chi-Homura's (R3Tap.h
+// AtPad): Ask (the switch on, the tanto in the right hand or at the hip with `autodraw`: the pose
+// job checks it and picks the target on its next image) or Crouch (`why` says why).
+r3tap::Owner TakeClick(r3tap::Why* why);
+// The pad's thread, each update: the pose job gave an asked tap back to the crouch (no target,
+// or a state where Kage-Kubi never goes; R3Tap.h AtJob), once.
+bool TakeCrouchBack();
+// The tanto's draw (CameraProbe.cpp): a Kage-Kubi from the hip wants the tanto snatched into the
+// right hand now (until kAutoDrawMs after its start). AutoDrawn: done (or given up), for the log.
+bool AutoDrawWanted();
+void AutoDrawn(const char* how);
+// RealHit's hit path: a smoke assassination landed; the n-th of this smoke's chain.
+int NoteSmokeKill();
 
 // The pose job, each image: a click waiting is checked (KageKubi.h Gate) and, if nothing refuses
 // it, the nearest enemy in front is the target, the cost is spent, the black-out starts.

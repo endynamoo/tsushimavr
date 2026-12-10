@@ -203,6 +203,53 @@ the smoke bomb gives Jin Vanish is not known: the mod's tanto now presses the as
 aware enemies in the smoke, and the game decides (the log says `tanto: ASSASSINATE` and then
 whether the game's assassination landed).
 
+## The tap, the hip and the smoke assassinations (2026-12-10, `feat/kage-kubi-flow`)
+
+The owner, 2026-12-10: "I hear the haptic feedback, but I was in range of plenty of enemies and I
+didn't teleport and assassinate any of them ... it should teleport, assassinate the first person
+it targets, and then when it drops a smoke bomb, that's when you would do VR assassinations."
+
+The log of that bout: `Kage-Kubi: kage_kubi.txt not there (off until it has its animation): off`,
+`equipment: ... the tanto at the hip`, and the tap's only line `crouch: R3 tap toggles crouch ON`
+(the haptic he felt). Two causes: the switch was not shipped (so Kage-Kubi was off), and the tap
+was Kage-Kubi's only with the tanto already drawn. **UNTESTED IN THE HEADSET.**
+
+- **Shipped on.** `kage_kubi.txt` (empty) is now in `core/ShippedDefaults.h`, written once into a
+  folder that has not had it.
+- **One arbitration for R3** (`src/game/R3Tap.h`, `r3_tap_selftest`), as `ThumbPress.h` is for
+  L3. In order: Chi-Homura's grip; the crouch at once when Kage-Kubi is off or the tanto is
+  neither in the right hand nor at the hip; otherwise the pose job runs Kage-Kubi's checks and
+  looks for its target, and gives the tap back to the crouch when it can never go now (dead,
+  downed, a cutscene, a menu, the horse, a standoff or Mushin) or there is no enemy in front
+  within `range`. With a target it is Kage-Kubi's: refused with a light buzz (no crouch) while
+  it cools down, a game move has Jin, or Resolve is short; otherwise the blink. Every tap logs one
+  `r3:` line: `r3: crouch (Kage-Kubi is off (kage_kubi.txt))`, `r3: crouch (no target within
+  8.0 m in front: ...)`, `r3: the tap goes to Kage-Kubi (target <addr> 6.2 m, the tanto drawn
+  from the hip: close the right grip to hold it)`.
+- **From the hip** (`autodraw`, on): the tanto in its sheath on the belt counts; during the blink
+  (up to 2 s) it is snatched into the right hand as soon as the right grip is down (the pinch's
+  snatch: no slide), never into a hand holding the katana or a gadget. The grip open, it stays in
+  its sheath and the cut is the mod's killing hit as before (`Kage-Kubi: the tanto SNATCHED ...`
+  or nothing).
+- **Smoke assassinations** (`KageKubi.h JudgeSmoke`, RealHit's hit path): while the smoke lives
+  (`smoke time`, `smoke radius`), an enemy whose feet are in it is blinded: his guard does not
+  stop the blade, and the player's own stab (a thrust, or a short hard cut) of the tanto, or the
+  katana (`smoke katana 1`), at his neck from any side (within `smoke neck` cm) or into his back
+  from behind (within `smoke cone` degrees of its middle, 80 to 175 cm up) kills him at once: the
+  mod's killing hit through his guard, never a game move (Jin's body and the blade stay the
+  player's). One after the other while the smoke lives (`Kage-Kubi: smoke: ASSASSINATION 2 of
+  this smoke ...`); near misses in the smoke say why. The next Kage-Kubi from the smoke still
+  waits only `chain`. The game's own "blinded" status on enemies (KnockDown.h names it) is not
+  read yet: the smoke's place and time stand for it.
+
+| Word | Default | Range |
+|---|---|---|
+| `autodraw 0` / `autodraw 1` (the tanto at the hip counts) | 1 | |
+| `smoke kill neck` / `back` / `both` / `off` | both | |
+| `smoke katana 0` / `smoke katana 1` (the katana assassinates in the smoke too) | 1 | |
+| `smoke neck <cm>` (how near his neck) | 30 | 5 to 60 |
+| `smoke cone <deg>` (how far round from the middle of his back) | 80 | 10 to 180 |
+
 ## Settings: `kage_kubi.txt`
 
 A development switch (LauncherCore.h `DevSwitches`, removed by `tools/uninstall.ps1`): **off

@@ -964,6 +964,18 @@ void TestDrop() {
         Check("drop: the grip is never the game's", p->out.inReach[1]);
     };
     {
+        // His death (2026-12-10): let go at once, the grip still held and the hand not known
+        // (his arms the game's), where a lost hand alone never drops it.
+        Player p;
+        drawn(&p);
+        p.in.valid[1] = false;
+        p.Run(20);
+        Check("death: a lost hand alone keeps it", p.out.state == State::Held);
+        p.in.death = true;
+        p.Once();
+        Check("death: let go at once, grip held, hand lost", p.out.state == State::Dropped && !p.out.hold[1]);
+    }
+    {
         Player p;
         drawn(&p);
         p.in.grip[1] = false;
