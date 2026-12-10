@@ -20,6 +20,7 @@
 #include "core/SwitchFiles.h"
 #include "game/JinArms.h"
 #include "game/AnchorBubble.h"
+#include "game/BodyViewGame.h"
 #include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
 #include "game/BladeWipe.h"
@@ -20231,6 +20232,18 @@ void OnSetPose(SafetyHookContext& ctx) {
         if (PlaceInBubble(bodyHero, centre, restView, heroRoot, facing, eye, now) > 0.0f) {
             cameramath::ComposeView(eye, facing, head, origin, centre);
             cameramath::ComposeView(eye, facing, restHead, origin, restView);
+        }
+        // Other people's bodies (BodyView.h, head_view.txt `bodies`): the view pushed out of a
+        // body it comes into, on foot in free play; who is hidden from the view in a pair move.
+        // The view only (the rest view with it, so the lean is not changed), never Jin.
+        {
+            uintptr_t bodyJin = 0, bodyIgnore = 0;
+            const bool known = ReadJin(onHero ? view : 0, &bodyJin, &bodyIgnore);
+            if (bodyview::PushView(known ? bodyJin : 0, bodyHero && HeroRiding() == 0, centre,
+                                   eye, now)) {
+                cameramath::ComposeView(eye, facing, head, origin, centre);
+                cameramath::ComposeView(eye, facing, restHead, origin, restView);
+            }
         }
         nativespine::NeckLean(centre, restView, lean,
                               g_neckBack.load(std::memory_order_relaxed),

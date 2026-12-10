@@ -472,6 +472,8 @@ inline bool Skip(const Config& c, const Draw& d) {
 //                 with the headset, so his shadow's head nods and turns with the player's
 //                 (HeadFollow.h, CameraProbe FollowHead); only while `on`
 //   neck_limit <deg>  how far the head may turn from the game's own head (5 to 90; default 60)
+//   bodies, body_margin, body_hide, body_push_most  other people's bodies against the view
+//                 (BodyView.h, 2026-12-10), each with its value; read there, skipped here
 inline constexpr float kDefaultRadiusCm = 52.0f;  // was 45; owner 2026-12-09: the crest showed at some angles, +15%
 inline constexpr float kDefaultNeckLimitDeg = 60.0f;
 inline constexpr float kMinNeckLimitDeg = 5.0f;
@@ -528,6 +530,9 @@ inline HeadView ParseHeadView(const std::string& text) {
             h.on = false;
         } else if (w == "probe") {
             h.probe = true;
+        } else if (w == "bodies" || w == "body_margin" || w == "body_hide" ||
+                   w == "body_push_most") {
+            ++i;  // other people's bodies against the view (BodyView.h Parse): its own words
         } else if (w == "radius" && i + 1 < words.size()) {
             char* end = nullptr;
             const float cm = std::strtof(words[i + 1].c_str(), &end);
