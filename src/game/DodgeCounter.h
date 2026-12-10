@@ -44,16 +44,21 @@ struct Config {
     // The game's perfect-dodge window times this (DodgeWindow.h, docs/DODGE-WINDOW.md): 1 the
     // game's own. Not tied to "off": that is the dash strike's.
     float window = 1.15f;
+    // Perfect parries, easier by this (ParryWindow.h): the game's perfect-parry window times it,
+    // the mod's perfect-parry speeds and turns divided by it, its angles times it. 1: as before.
+    float parryWindow = 1.2f;
     bool operator==(const Config& o) const {
         return on == o.on && speed == o.speed && reach == o.reach && cone == o.cone &&
-               slashKey == o.slashKey && thrustKey == o.thrustKey && window == o.window;
+               slashKey == o.slashKey && thrustKey == o.thrustKey && window == o.window &&
+               parryWindow == o.parryWindow;
     }
 };
 
 // dodge_counter.txt: words on any line, each optional: "off"; "on"; "speed <cm/s>" (100 to
 // 5000); "reach <cm>" (100 to 1000); "cone <deg>" (10 to 180); "slash_key <hex>" and
 // "thrust_key <hex>"; "dodge_window <x>" (0.5 to 3, the game's perfect-dodge window times x;
-// 1 the game's own). No file: the defaults (on, dodge_window 1.15).
+// 1 the game's own); "parry_window <x>" (0.5 to 3, perfect parries easier by x: ParryWindow.h).
+// No file: the defaults (on, dodge_window 1.15, parry_window 1.2).
 inline Config Parse(const std::string& text) {
     Config c;
     std::string words[32];
@@ -96,6 +101,7 @@ inline Config Parse(const std::string& text) {
         else if (w == "slash_key") key(i + 1, &c.slashKey);
         else if (w == "thrust_key") key(i + 1, &c.thrustKey);
         else if (w == "dodge_window") number(i + 1, 0.5f, 3.0f, &c.window);
+        else if (w == "parry_window") number(i + 1, 0.5f, 3.0f, &c.parryWindow);
     }
     return c;
 }
@@ -173,17 +179,17 @@ inline int Describe(const Config& c, char* out, size_t size) {
     if (!c.on) {
         return std::snprintf(out, size,
                              "OFF: a swing in a dodge's window must meet him; the game's "
-                             "perfect-dodge window x%.2f",
-                             c.window);
+                             "perfect-dodge window x%.2f; perfect parries x%.2f easier",
+                             c.window, c.parryWindow);
     }
     return std::snprintf(out, size,
                          "ON: in a perfect dodge's counter window a swing of %.0f cm/s or more asks "
                          "the dash strike at once, at the nearest enemy within %.1f m and %.0f deg "
                          "of the view; a cut asks %016llX, a thrust %016llX (0: the dive's own); "
-                         "the game's perfect-dodge window x%.2f",
+                         "the game's perfect-dodge window x%.2f; perfect parries x%.2f easier",
                          c.speed, c.reach / 100.0f, c.cone,
                          static_cast<unsigned long long>(c.slashKey),
-                         static_cast<unsigned long long>(c.thrustKey), c.window);
+                         static_cast<unsigned long long>(c.thrustKey), c.window, c.parryWindow);
 }
 
 }  // namespace tsv::dodgecounter

@@ -14,6 +14,7 @@
 #include "feature/Feature.h"
 #include "game/BladeBlock.h"
 #include "game/BlockHit.h"
+#include "game/ParryWindow.h"
 #include "game/SlowMotion.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -532,7 +533,9 @@ void Follow(Arrow& arrow, double now, const float chest[3], const float* hilt, c
     if (judged.why == Why::Crossed && arrow.swat > swing) {
         swing = arrow.swat;
     }
-    const Grade grade = GradeOf(judged.why, swing, config.swat, config.perfect);
+    // parry_window (ParryWindow.h): the perfect swat's speed divided by it, never below a swat.
+    const Grade grade = GradeOf(judged.why, swing, config.swat,
+                                parrywindow::Speed(config.perfect, parrywindow::X(), config.swat));
     if (grade == Grade::None || !PressNow(in.eta, LeadOf(grade, config)) || !MayPress()) {
         return;
     }

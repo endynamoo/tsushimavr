@@ -1,12 +1,16 @@
 // Offline checks for the perfect dodge's window, widened (src/game/DodgeWindow.h,
 // dodge_counter.txt `dodge_window`, docs/DODGE-WINDOW.md).
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 
 #include "game/DodgeCounter.h"
+#include "game/BladeBlock.h"
 #include "game/DodgeWindow.h"
+#include "game/ParryWindow.h"
+#include "game/PoleParry.h"
 
 using namespace tsv::dodgewindow;
 
@@ -112,6 +116,67 @@ void TestFile() {
                                Clamp(std::numeric_limits<float>::infinity()) == kDefault);
 }
 
+void TestParry() {
+    namespace pw = tsv::parrywindow;
+    namespace bl = tsv::blade;
+    using tsv::dodgecounter::Parse;
+    Check("parry: default 1.2", Parse("").parryWindow == 1.2f && pw::X() == 1.2f);
+    Check("parry: parry_window 1.5", Parse("parry_window 1.5").parryWindow == 1.5f);
+    Check("parry: clamped", Parse("parry_window 0").parryWindow == 0.5f && Parse("parry_window 7").parryWindow == 3.0f);
+    Check("parry: both windows on one line", Parse("dodge_window 1.1 parry_window 1.3").window == 1.1f &&
+                                                Parse("dodge_window 1.1 parry_window 1.3").parryWindow == 1.3f);
+    Check("parry: changes the config", !(Parse("parry_window 1.3") == Parse("")));
+    char text[512];
+    tsv::dodgecounter::Describe(Parse("parry_window 1.3"), text, sizeof(text));
+    Check("parry: described", std::strstr(text, "perfect parries x1.30 easier") != nullptr);
+    // The game's window: Normal's 0.0833 s (120 ticks) x1.2 = 144.
+    Check("parry: the game's window x1.2", Widen(100000 - 120, 100000, 1.2f) == 100000 - 144);
+    // The mod's thresholds.
+    Check("parry: speed /1.2", std::fabs(pw::Speed(1680.0f, 1.2f) - 1400.0f) < 0.01f);
+    Check("parry: speed never below the soft one", pw::Speed(900.0f, 1.2f, 840.0f) == 840.0f);
+    Check("parry: speed x1 unchanged", pw::Speed(1680.0f, 1.0f) == 1680.0f);
+    Check("parry: turn /1.2", std::fabs(pw::Turn(31.5f, 1.2f) - 26.25f) < 0.01f);
+    Check("parry: angle x1.2, at most the block's", std::fabs(pw::Angle(35.0f, 1.2f, 45.0f) - 42.0f) < 0.01f &&
+                                                          pw::Angle(40.0f, 1.2f, 45.0f) == 45.0f);
+    Check("parry: a NaN factor is the default", std::fabs(pw::Speed(1200.0f, NAN) - 1000.0f) < 0.01f);
+    // The katana: a swing of 1500 cm/s is not perfect at 1680, perfect at 1680 / 1.2 = 1400.
+    Check("parry: 1500 cm/s was soft", bl::ClassifySwing(5.0f, 1500.0f, false, bl::kSoftSwing, bl::kPerfectSwing, 90.0f) ==
+                                         bl::Guard::Soft);
+    Check("parry: 1500 cm/s is perfect now", bl::ClassifySwing(5.0f, 1500.0f, false, bl::kSoftSwing,
+                                                               pw::Speed(bl::kPerfectSwing, 1.2f, bl::kSoftSwing),
+                                                               90.0f, 1.2f) == bl::Guard::Perfect);
+    // Its angle: 40 degrees off was past 35*1.3... kPerfectOff = 45.5 already caps at kBlock 45.
+    Check("parry: the angle eased stays inside the block", bl::ClassifySwing(44.0f, 3000.0f, false, bl::kSoftSwing,
+                                                                             bl::kPerfectSwing, 90.0f, 1.2f) ==
+                                                           bl::Guard::Perfect);
+    // Its turn: 28 degrees was short of 31.5, enough for 26.25.
+    Check("parry: a 28 degree turn was not perfect", bl::ClassifySwing(5.0f, 3000.0f, false, bl::kSoftSwing,
+                                                                       bl::kPerfectSwing, 28.0f) == bl::Guard::Soft);
+    Check("parry: a 28 degree turn is perfect now", bl::ClassifySwing(5.0f, 3000.0f, false, bl::kSoftSwing,
+                                                                      bl::kPerfectSwing, 28.0f, 1.2f) ==
+                                                        bl::Guard::Perfect);
+    Check("parry: a bad ease is 1", bl::ClassifySwing(5.0f, 3000.0f, false, bl::kSoftSwing, bl::kPerfectSwing,
+                                                      28.0f, NAN) == bl::Guard::Soft);
+    // A pole.
+    bl::PoleParry p;
+    const bl::PoleParry e = pw::Pole(p, 1.2f);
+    Check("parry: a pole's flick /1.2", std::fabs(e.perfectSwing - 375.0f) < 0.01f &&
+                                            std::fabs(e.perfectTurn - 8.0f / 1.2f) < 0.01f);
+    Check("parry: a pole's angle stays inside its widest guard", e.perfectOff == p.blockOff);
+    Check("parry: a pole's leads are left", e.perfectLead == p.perfectLead && e.softLead == p.softLead &&
+                                                e.softSwing == p.softSwing);
+    // The log: a perfect by the attack's tag, before even the widened start, is not "by the widening".
+    Grade g;
+    g.perfect = true;
+    g.impact = 1000;
+    g.gameStart = 880;
+    g.widenedStart = 856;
+    g.time = 800;
+    Check("parry: a tag's perfect is not by the widening", !ByWidening(g));
+    g.time = 860;
+    Check("parry: inside the widening is", ByWidening(g));
+}
+
 }  // namespace
 
 int main() {
@@ -119,6 +184,7 @@ int main() {
     TestGrade();
     TestSeen();
     TestFile();
+    TestParry();
     std::printf("dodge_window_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

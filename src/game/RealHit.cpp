@@ -6636,6 +6636,7 @@ void SetDodgeCounter(const dodgecounter::Config& c) {
         g_dodgeCounter = c;
     }
     dodgewindow::Set(c.window);
+    dodgewindow::SetParry(c.parryWindow);
     char words[512];
     dodgecounter::Describe(c, words, sizeof(words));
     Log("%s: %s", dodgecounter::kName, words);

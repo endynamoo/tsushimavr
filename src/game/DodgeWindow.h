@@ -50,13 +50,16 @@ struct Grade {
     float x = 1.0f;
 };
 
-// Whether the game's own window would have said no and the widened one said yes.
+// Whether the game's own window would have said no and the widened one said yes (not a perfect
+// the game gave for another reason, an attack's or Jin's tag, before even the widened start).
 inline bool ByWidening(const Grade& g) {
     if (!g.perfect || g.gameStart == kNone || g.time == kNone) return false;
+    if (g.widenedStart != kNone && g.time < g.widenedStart) return false;
     return g.time < g.gameStart;
 }
 
-// "perfect (0.090 s before the strike; window x1.15: 0.096 s, the game's 0.083; by the widening)"
+// "perfect (0.090 s before the strike; window x1.15: 0.096 s, the game's 0.083; by the widening)";
+// for a dodge, the dodge's time; for a parry, the guard's start.
 inline int Describe(const Grade& g, char* out, size_t size) {
     const bool known = g.impact != kNone && g.time != kNone;
     const float before = known ? Seconds(static_cast<long long>(g.impact) - g.time) : 0.0f;

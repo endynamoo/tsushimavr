@@ -30,6 +30,7 @@
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/NativeDrop.h"
+#include "game/ParryWindow.h"
 #include "game/PoleParry.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
@@ -228,12 +229,18 @@ constexpr double kTooLate = 0.06;   // s: a hit this soon after the press, the g
 std::atomic<float> g_lead[3] = {0.10f, 0.25f, 1.20f};
 // parry_swing.txt: <soft> <perfect>, the swing speeds in cm/s.
 std::atomic<float> g_swing[2] = {blade::kSoftSwing, blade::kPerfectSwing};
+// The perfect parry's swing, eased by parry_window (ParryWindow.h), never below the soft one's.
+float PerfectSwing() {
+    return parrywindow::Speed(g_swing[1].load(std::memory_order_relaxed), parrywindow::X(),
+                              g_swing[0].load(std::memory_order_relaxed));
+}
 // pole_parry.txt (PoleParry.h): how a pole's thrust is parried.
 std::mutex g_poleLock;
 blade::PoleParry g_pole;
+// Eased by parry_window (ParryWindow.h): every grade of a pole's parry reads it here.
 blade::PoleParry Pole() {
     std::lock_guard lock(g_poleLock);
-    return g_pole;
+    return parrywindow::Pole(g_pole, parrywindow::X());
 }
 
 // Where the player's blade tip was just now, from its hilt, for how fast it turns. A push
@@ -911,8 +918,8 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         const float gSwing = defense::GradeSwing(rules, swing);
         const float gTurned = defense::GradeTurn(rules, turned);
         guard = blade::ClassifySwing(gOff, gSwing, g_twoHands && !second,
-                                     g_swing[0].load(std::memory_order_relaxed),
-                                     g_swing[1].load(std::memory_order_relaxed), gTurned);
+                                     g_swing[0].load(std::memory_order_relaxed), PerfectSwing(),
+                                     gTurned, parrywindow::X());
         MineAt(reverse, at.mine, mine);
         guard = pole ? blade::ClassifyPoleThrust(gOff, gSwing, gTurned, mine, at.move, poleParry)
                      : blade::Against(guard, mine, at.move);
@@ -1045,7 +1052,8 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
         // The bare hands' block surface (HandWeapon.h), hand_to_hand.txt's numbers. Closing
         // in, it is graded before it is in reach (PressArm times LB by `coming`).
         const weapon::BlockSurface forearm =
-            unarmed::ForearmsOf(g_arms.reach, g_arms.soft, g_arms.perfect);
+            unarmed::ForearmsOf(g_arms.reach, g_arms.soft,
+                                parrywindow::Speed(g_arms.perfect, parrywindow::X(), g_arms.soft));
         grade[side] = weapon::GuardGrade(forearm, crossed[side], move, g_arms.mayParry[side],
                                          closing ? 1.0e6f : ReachOf(*weapon), &swings[side]);
         hit.met = grade[side] != blade::Guard::None;
@@ -1334,8 +1342,8 @@ bool Meets(uintptr_t request) {
             const float gSwing = defense::GradeSwing(rules, swing);
             const float gTurned = defense::GradeTurn(rules, turned);
             guard = blade::ClassifySwing(gOff, gSwing, g_twoHands && !second,
-                                         g_swing[0].load(std::memory_order_relaxed),
-                                         g_swing[1].load(std::memory_order_relaxed), gTurned);
+                                         g_swing[0].load(std::memory_order_relaxed), PerfectSwing(),
+                                         gTurned, parrywindow::X());
             float mine[3];
             MineAt(reverse, at.mine, mine);
             guard = weapon->length > kPoleLength
