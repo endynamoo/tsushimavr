@@ -68,7 +68,7 @@ mod's Oni groups (`oni.txt`, 4 of 6), and the battlefield dead (docs/BATTLEFIELD
 | Step | What | Done when |
 |---|---|---|
 | **0.2a** | Strip the story; a stable start at the coastal village; the mod's save | A new game starts at the village with the map open, no story NPCs, and survives save/load |
-| **0.2b** | Clear and free | Every territory starts occupied; clearing a zone's camps frees its village; the state persists |
+| **0.2b** | Clear and free ([LIBERATION.md](LIBERATION.md), built 2026-12-10, untested) | Every territory starts occupied; clearing a zone's camps frees its village; the state persists |
 | **0.2c** | Raids and retaking | Freed villages are raided on a timer; losing a defence retakes the village |
 | **0.2d** | Management and the war table | The war map and village board in VR; upgrades from freed villages; Legends loadouts if the spike allows |
 | Later | A third faction | Legends enemies and Legends-class samurai fight in the open world beside the Mongols (below) |
@@ -88,6 +88,7 @@ Each step ships on its own.
 | The systemic probe (`systemic_dump.txt`, read only) and Jin's buffs (`jin_buffs.txt`) | Built 2026-12-07 on `feat/title-and-crunch`, not run yet (below) |
 | A third faction | **Planned** (below), not before 0.2d |
 | The mod's own save | Built (`feat/crunch-save`), off by default, waits for a live session |
+| **0.2b clear and free** (2026-12-10, pre-beta) | **Built, not run** (`feat/crunch-liberation`, [LIBERATION.md](LIBERATION.md)), switch `liberation.txt`, shipped on. The territory book (`Territory.h`, `territory::Global()`) is filled from the map each load and kept per game slot beside the saves. A camp or fortress goes from occupied to clearing to freed by the game's liberation or by its garrison dying. A region's village is freed once its camps are. Freed places are not put back by fortress/overrun, and the game's villagers may start near a freed village. Nothing is written to the task graph |
 | Fortresses: take, hold, spread (2026-12-08, beta gate) | **Built, not run** (`feat/fortress`, [FORTRESS.md](FORTRESS.md)): `fortress.txt` logs every fortress near Jin, its garrison and alarm (`probe`), and counter-attacks a fortress just liberated (`counter`) |
 
 **0.2b's first step:** a read-only dump of every map location's occupation and every roster
