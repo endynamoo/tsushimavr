@@ -69,7 +69,7 @@ removes all of these files.
 | `prop_hits.txt` | on | Real cuts break crates, pots and lanterns | empty file |
 | `arrow_deflect.txt` | on | Swat arrows away with the blade | empty file |
 | `no_block_effects.txt` | off | Sparks and a push when the blade blocks | - |
-| `sparks.txt` | on | Sparks where the blade meets something solid | empty file |
+| `sparks.txt` | on | Sparks where the blade meets something solid. Words for their look: glow, bright, flash, embers, size | empty file |
 | `recoil.txt` | on | Blocks push the blade and hand back by the enemy's weapon | empty file |
 | `more_attackers.txt` | on | More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers) | `8 8 0 1 8 3 6 4` |
 | `more_enemies.txt` | on | More enemies in the open world, groups tripled | `48 24 12 size 3 garrison 3` |

@@ -192,6 +192,10 @@ void NoteSwordLeft(const char* why);
 // armour of people it cuts.
 void SetContactSparks(bool on);
 bool ContactSparks();
+// sparks.txt's words (render/SparkLook.h): how all of the mod's sparks look, the block's and
+// the contact ones. Read live; any thread. Logs the look when it changes.
+void SetSparksLook(const sparks::Look& look);
+sparks::Look SparksLook();
 // Any thread. What the blade met, with the game's surface type (-1 if not known), for the
 // log; `burst` is the sparks made there, or null for none. `person`: a part of somebody.
 void Contact(const sparks::Burst* burst, int surface, bool person);

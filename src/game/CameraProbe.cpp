@@ -21185,7 +21185,8 @@ void OnSetPose(SafetyHookContext& ctx) {
             std::lock_guard sparksLock(sparksMutex);
             forPair.Update(rendered.pair, two[0], twoAges[0], two[1], twoAges[1]);
             sparks::Project(forPair.burst(), forPair.age(), forPair.older(), forPair.olderAge(),
-                            t_pose, tangents[0], tangents[1], &rendered.sparks);
+                            t_pose, tangents[0], tangents[1], &rendered.sparks,
+                            blockhit::SparksLook());
             // Chi-Homura's own fire (ChiHomuraGame.h FlameScene): one scene and one time for
             // both images of a pair.
             {
