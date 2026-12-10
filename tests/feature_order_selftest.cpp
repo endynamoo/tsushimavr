@@ -580,7 +580,7 @@ const std::vector<std::string> kRows = {
     "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow", "legends::TableRow",
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
     "jinbuffs::TableRow", "bigjump::TableRow", "wartable::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
-    "placejin::TableRow", "spirit::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow", "itembanner::TableRow",
+    "placejin::TableRow", "spirit::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow", "itembanner::TableRow", "attacklunge::TableRow",
     "seamless::XrRow", "fade::TableRow", "xr::debugpanellayer::TableRow"};
 
 void TestTable(const std::string& root) {
@@ -702,6 +702,7 @@ std::string RowFile(const std::string& row) {
         {"gamesound::TableRow", "game/GameSound"},
         {"combatfxprobe::TableRow", "game/CombatFxProbeGame"},
         {"itembanner::TableRow", "game/ItemBannerGame"},
+        {"attacklunge::TableRow", "game/LungeGame"},
         {"seamless::XrRow", "game/SeamlessBootGame"},
         {"fade::TableRow", "xr/Fade"},
         {"xr::debugpanellayer::TableRow", "xr/DebugPanelLayer"},
@@ -1089,7 +1090,7 @@ void TestEffective(const std::string& root) {
           "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
           "storyprobe::ReadSwitch(dir)",
           "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
-          "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)"});
+          "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)"});
 
     // Each image: before P2, the hub's own lines, with `kind == CameraKind::Player` as gameplay,
     // `Scripted && site == kMenuReturn` as menu and `Scripted && site != kMenuReturn` as
@@ -1330,7 +1331,7 @@ const std::vector<std::string> kControlBefore = {
     "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
     "storyprobe::ReadSwitch(dir)",
     "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
-    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
+    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
 };
 
 // Since P7: each point's rows and the files they read there (P2's rows read their own files
@@ -1405,6 +1406,7 @@ const std::vector<std::string> kControlWho = {
     "AfterViewNear spirit::TableRow: spirit::ReadSwitch(dir)",
     "AfterViewNear combatfxprobe::TableRow: combatfxprobe::ReadSwitch(dir)",
     "AfterViewNear itembanner::TableRow: itembanner::ReadSwitch(dir)",
+    "AfterViewNear attacklunge::TableRow: attacklunge::ReadSwitch(dir)",
 };
 
 void TestControl(const std::string& root, bool print) {

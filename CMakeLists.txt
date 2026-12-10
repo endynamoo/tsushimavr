@@ -57,6 +57,7 @@ add_library(tsushimavr SHARED
     src/game/WarTableGame.cpp
     src/game/ItemBannerGame.cpp
     src/game/SpiritGame.cpp
+    src/game/LungeGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -3263,6 +3264,10 @@ tsv_selftest(territory_selftest)
 # Big Crunch 0.2d: the war table, its upgrades and loadouts (src/game/WarTable.h, WarUpgrades.h).
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)
+# The attack lunge (src/game/Lunge.h, docs/ATTACK-LUNGE.md): words, strength, one per swing,
+# the target, the push and its stops.
+#   build\bin\lunge_selftest.exe
+tsv_selftest(lunge_selftest)
 tsv_selftest(raids_selftest)
 # The vengeful spirit (src/game/Spirit.h, docs/SPIRIT-RESPAWN.md): spirit.txt, the gate, the
 # spawns, final death's cost, hard mode's memory.

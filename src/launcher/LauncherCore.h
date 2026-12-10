@@ -715,6 +715,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"damage_by_hit.txt", Kind::On, L"Damage by how hard and where a swing hits", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"finishers.txt", Kind::On, L"Killing swings become the game's finishers and executions", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"combat_pace.txt", Kind::On, L"Keep Jin's own pace in a fight", 0, {}, {}, {}, Rule::None, false, true},
+        // The attack lunge (game/Lunge.h, docs/ATTACK-LUNGE.md): the mod ships it on; not
+        // headset-tested yet. Its words (distance, time, min_speed, stop_short, ...) are in Lunge.h.
+        {Tab::Combat, L"lunge.txt", Kind::On, L"Attack lunge: each sword swing or punch pushes Jin a little toward the enemy you fight (never with the bow)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"animal_hits.txt", Kind::On, L"Real cuts and stabs hit animals", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"prop_hits.txt", Kind::On, L"Real cuts break crates, pots and lanterns", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"arrow_deflect.txt", Kind::On, L"Swat arrows away with the blade", 0, {}, {}, {}, Rule::None, false, true},

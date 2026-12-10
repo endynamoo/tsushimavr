@@ -73,6 +73,8 @@
 #include "game/ChallengeGame.h"
 #include "game/RayBatch.h"
 #include "game/Launch.h"
+#include "game/Lunge.h"
+#include "game/LungeGame.h"
 #include "game/SwingGate.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
@@ -1574,6 +1576,173 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
             toward[0].chest, toward[0].cm, told, HeavyNow() ? "heavy" : "light");
     }
 }
+// The attack lunge (lunge.txt, Lunge.h): each melee swing of the player's (the held blade's main
+// track, each fist's punch, the held scabbard's blow) asks RoomMove for a soft push of Jin
+// toward the enemy he is engaged with: his attack target (the census's TARGET, which Aim also
+// sets), else the nearest foe in the gaze cone, else along the gaze. Never with the bow in the
+// hand, nor within lunge::kAfterGuardMs of a guard press. One ray ahead for a wall (CastSolid
+// here, or a deferred one an image later as the launch's). The camera update only.
+lunge::Trigger g_lungeTrigger;
+uint32_t g_lungeRayPosted = 0;
+uint32_t g_lungeRayNext = 0;
+ULONGLONG g_lungeRayTick = 0;
+lunge::Source g_lungeRaySource = lunge::Source::Blade;
+uint32_t g_lungeRayNumber = 0;
+uint64_t g_lungeRayTarget = 0;
+float g_lungeRayTargetAt[2] = {};
+
+// A living enemy (not an ally) and his place, or false.
+bool LungeFoe(uintptr_t foe, float at[3]) {
+    uintptr_t vt = 0;
+    float health[2] = {};
+    return foe && ReadValue(foe, &vt) && vt == g_base + kPersonVtable && Read(foe + 0x180, at, 12) &&
+           Read(foe + 0x1970, health, sizeof(health)) && health[1] > 0.0f && !IsAlly(foe);
+}
+
+// The deferred wall ray's answer, when it has come: a hit on the target himself is no wall.
+void LungeTakeRay() {
+    static raybatch::Answer<groundray::BladeHit> answer;
+    if (!g_lungeRayPosted) {
+        return;
+    }
+    if (!groundray::TakeBlade(g_lungeRayPosted, &answer)) {
+        if (GetTickCount64() - g_lungeRayTick > 500) {
+            g_lungeRayPosted = 0;  // never answered (RayBatch.h drops the oldest)
+        }
+        return;
+    }
+    g_lungeRayPosted = 0;
+    if (answer.count > 0 && answer.hit[0]) {
+        const float* at = answer.blade[0].at;
+        const float d[2] = {at[0] - g_lungeRayTargetAt[0], at[1] - g_lungeRayTargetAt[1]};
+        if (!g_lungeRayTarget || std::hypot(d[0], d[1]) > 70.0f) {
+            roommove::LungeWall(g_lungeRaySource, g_lungeRayNumber, at);
+        }
+    }
+}
+
+void LungeSwing(uintptr_t jin, uintptr_t ignore, lunge::Source source, uint32_t number, bool active,
+                float peak) {
+    LungeTakeRay();
+    if (!jin) {
+        return;
+    }
+    const lunge::Config c = attacklunge::Settings();
+    if (!c.on || xr::BowGripHeld()) {
+        return;
+    }
+    const ULONGLONG nowTick = GetTickCount64();
+    const unsigned long long guarded = input::LastGuardPress();
+    if (active && guarded && nowTick - guarded < lunge::kAfterGuardMs) {
+        return;  // the blade or the arm on its way to a block
+    }
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const double now = static_cast<double>(time.QuadPart) / static_cast<double>(frequency.QuadPart);
+    const lunge::Ask ask = g_lungeTrigger.Update(source, number, active, peak, now, c);
+    if (ask.act == lunge::Act::Raise) {
+        roommove::LungeRaise(source, number, ask.distance, ask.seconds, ask.speed);
+        return;
+    }
+    if (ask.act != lunge::Act::Begin) {
+        return;
+    }
+    float at[3] = {};
+    if (!Read(jin + 0x180, at, sizeof(at))) {
+        return;
+    }
+    // His attack target, and the foes near (FeedFoes).
+    uintptr_t holder = 0, engaged = 0;
+    float engagedAt[3] = {};
+    if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+        ReadValue(holder + kAttackTarget, &engaged);
+    }
+    if (engaged && !LungeFoe(engaged, engagedAt)) {
+        engaged = 0;
+    }
+    lunge::Foe foes[kFoes];
+    int n = 0;
+    for (auto& f : g_foes) {
+        const uintptr_t foe = f.load(std::memory_order_relaxed);
+        float there[3];
+        bool twice = false;
+        for (int i = 0; i < n; ++i) twice = twice || foes[i].who == foe;
+        if (twice || foe == engaged || !LungeFoe(foe, there)) {
+            continue;
+        }
+        foes[n].who = foe;
+        foes[n].at[0] = there[0];
+        foes[n].at[1] = there[1];
+        ++n;
+    }
+    float gaze = 0.0f;
+    const bool gazeKnown = Gaze(&gaze);
+    const lunge::Aim aim = lunge::Choose(at, gazeKnown, gaze, engaged, engaged ? engagedAt : nullptr,
+                                         foes, n, c);
+    static int logged = 0;
+    if (aim.toward == lunge::Toward::None) {
+        if (logged++ < 200) {
+            Log("lunge: %s %u (%.0f cm/s) -> none: no target and no gaze", lunge::SourceName(source),
+                number, peak);
+        }
+        return;
+    }
+    if (aim.who && aim.gap <= c.stopShort) {
+        if (logged++ < 200) {
+            Log("lunge: %s %u (%.0f cm/s) -> none: %llX is already %.2f m away (stop_short %.2f m)",
+                lunge::SourceName(source), number, peak, static_cast<unsigned long long>(aim.who),
+                aim.gap / 100.0f, c.stopShort / 100.0f);
+        }
+        return;
+    }
+    lunge::Request r;
+    r.aim = aim;
+    r.source = source;
+    r.number = number;
+    r.speed = peak;
+    r.distance = ask.distance;
+    r.seconds = ask.seconds;
+    r.stopShort = c.stopShort;
+    roommove::Lunge(r);
+    // The wall ahead: the whole push's length (c.most) at once, so that a raise is covered too.
+    float from[3], to[3];
+    lunge::WallRay(at, aim.way, c.most, from, to);
+    if (groundray::CanCast()) {
+        float hit[3], normal[3];
+        int surface = -1;
+        if (groundray::CastSolid(from, to, ignore, groundray::kSolidFlag, hit, normal, &surface)) {
+            roommove::LungeWall(source, number, hit);
+        }
+    } else if (!g_lungeRayPosted && groundray::CanDefer() && ignore) {
+        constexpr float kSkin = 45.0f;  // cm: a deferred ray starts out of his own body
+        raybatch::Ask ray;
+        ray.id = g_lungeRayPosted = 0x10000000u | (++g_lungeRayNext & 0x0FFFFFFFu);
+        ray.count = 1;
+        ray.ignore = ignore;
+        for (int k = 0; k < 3; ++k) {
+            ray.from[0][k] = from[k];
+            ray.to[0][k] = to[k];
+        }
+        ray.from[0][0] += aim.way[0] * kSkin;
+        ray.from[0][1] += aim.way[1] * kSkin;
+        ray.use[0] = true;
+        g_lungeRaySource = source;
+        g_lungeRayNumber = number;
+        g_lungeRayTarget = aim.who;
+        g_lungeRayTargetAt[0] = aim.who ? (aim.who == engaged ? engagedAt[0] : 0.0f) : 0.0f;
+        g_lungeRayTargetAt[1] = aim.who ? (aim.who == engaged ? engagedAt[1] : 0.0f) : 0.0f;
+        for (int i = 0; i < n; ++i) {
+            if (foes[i].who == aim.who) {
+                g_lungeRayTargetAt[0] = foes[i].at[0];
+                g_lungeRayTargetAt[1] = foes[i].at[1];
+            }
+        }
+        g_lungeRayTick = GetTickCount64();
+        groundray::PostBlade(ray);
+    }
+}
+
 float g_last[swing::kPoints][3] = {};  // in the world
 bool g_lastKnown = false;
 float g_since = 0.0f;  // s since g_last
@@ -6951,6 +7120,13 @@ void BluntUpdate(uintptr_t jin, uintptr_t ignore, bool may, float dt) {
     }
     std::memcpy(velocity[kPlaces], velocity[kPlaces - 1], sizeof(velocity[kPlaces]));
     swing.Update(lastKnown && !jump ? fastest : 0.0f, feed.config);
+    {
+        // The attack lunge (Lunge.h): each blow of the scabbard, at the blade's speeds.
+        static lunge::Episode blows;
+        const bool going = blows.Update(lastKnown && !jump ? fastest : 0.0f,
+                                        attacklunge::Settings().bladeMin);
+        LungeSwing(jin, ignore, lunge::Source::Blunt, blows.number(), going, blows.peak());
+    }
     if (lastKnown && !jump && swing.fast()) {
         const bool poke = scabbard::IsPoke(velocity[kPlaces - 1], feed.from, feed.to);
         float from[kRaysMade][3], to[kRaysMade][3];
@@ -7789,6 +7965,14 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         }
         std::memcpy(v[kPlaces], v[kPlaces - 1], sizeof(v[kPlaces]));
         swings[side].Update(known && !jump ? fastest : 0.0f, feed.config);
+        {
+            // The attack lunge (Lunge.h): each punch, its own number on each side.
+            static lunge::Episode punches[2];
+            const bool going = punches[side].Update(known && !jump ? fastest : 0.0f,
+                                                    attacklunge::Settings().fistMin);
+            LungeSwing(jin, ignore, side == 1 ? lunge::Source::Fist : lunge::Source::LeftFist,
+                       punches[side].number(), going, punches[side].peak());
+        }
         if (known && !jump && swings[side].fast()) {
             jab[side] = unarmed::IsJab(v[kPlaces - 1], a, b);
             for (int i = 0; i < kEach; ++i) {
@@ -7946,6 +8130,8 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
         SayRefused();
         FeedFoes(now);
         Aim(jin, now, twoHands, world[swing::kPoints - 1]);
+        LungeSwing(jin, ignore, lunge::Source::Blade, g_swing.number(), g_swing.active(),
+                   g_swing.peak());
         DodgeCounter(jin);
         TantoImpale(jin, ignore);
     }
