@@ -15,10 +15,11 @@
 // the swapped Oni's `hits` 2.5 and the game's own share of a hit on him (1/3, legends).
 //
 // The rule: a strike's amount is at least `floor` = most health / N, N by the enemy's class:
-//   normal 4; brute 5 (the game's heavy body: Brute, HeavyShieldman(2), HeavyAxeman,
-//   FireLancer); oni 6 (the Oni tribe: OniBerserker, OniShieldman, OniArcher, UnaThrall);
-//   oni_brute 7 (Oni and heavy: OniBrute); elite 6, or the class's own if more (OniBruteElite
-//   7); boss 5 (the duelists, warlords and Legends bosses: they guard, so a strike is hard won).
+//   normal 5; brute 6 (the game's heavy body: Brute, HeavyShieldman(2), HeavyAxeman,
+//   FireLancer); oni 8 (the Oni tribe: OniBerserker, OniShieldman, OniArcher, UnaThrall);
+//   oni_brute 9 (Oni and heavy: OniBrute); elite 8, or the class's own if more (OniBruteElite
+//   9); boss 6 (the duelists, warlords and Legends bosses: they guard, so a strike is hard won).
+//   (0.2: x1.25 of 4 5 6 7 6 5, halves rounded up.)
 // Shieldmen without the heavy body count as normal. Swapped Oni are judged by their new
 // archetype. Stronger strikes do more: the floor times the strike's power and part (DamagePower
 // factor: a heavy swing, the neck, the head), up to `bonus` (2: never fewer than half of N); a

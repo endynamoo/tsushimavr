@@ -339,7 +339,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 ### Cutscenes and the story
 
-- 🟡 Being stamped out
+- 🟡 **Being stamped out, in progress:** the intro stamped, the skills, level-up and experience pop-ups stamped, and
+  much more to be rebuilt for VR (experience still adds up quietly in the background for now)
 - ✅ New in 0.2, **the spirit start:** a New game plays the intro ride in VR. When the horse goes down, the screen
   fades to black, the prologue is completed for you, and you wake on the shore after the bridge as the spirit of
   Jin, an adult and alone, with your katana, tanto and armour. Iki Island's opening stays closed, and the game's

@@ -128,6 +128,10 @@ inline const std::vector<Default>& All() {
         // The held-A cutscene skip OFF for 0.2 (the owner, 2026-12-09: ship it off; its spirit-start
         // path needs more testing). "on" or an empty file turns it back on.
         {L"cutscene_skip.txt", "off\n"},
+        // The spirit start ON for 0.2 (StoryStamp.h; docs/STORY-STAMP.md): a New game plays the
+        // intro ride, then fades, completes the prologue and wakes Jin on the shore. Only on a new
+        // game in the mod's save folder; never on a carried or original save.
+        {L"story.txt", "stamp\n"},
         // Movement and riding
         {L"room_scale.txt", ""},
         {L"reins.txt", ""},
