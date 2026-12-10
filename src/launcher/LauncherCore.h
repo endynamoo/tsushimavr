@@ -625,6 +625,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes
         // (off with no file; chance, only, probe; docs/LEGENDS-ENEMIES.md).
         L"legends_enemies.txt",
+        // Jin's appearance (docs/JIN-APPEARANCE.md): `probe` logs his rig's joints by name, the
+        // Legends gender and his head, hair and body groups, read only; off with no file.
+        L"appearance.txt",
         // Oni groups beside the game's Mongols, through the spawn system (off with no file; the
         // mod ships it on: groups, size, every, near, far, kind; OniGroups.h).
         L"oni.txt",

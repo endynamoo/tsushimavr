@@ -58,6 +58,7 @@ add_library(tsushimavr SHARED
     src/game/ItemBannerGame.cpp
     src/game/SpiritGame.cpp
     src/game/LungeGame.cpp
+    src/game/AppearanceGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -509,6 +510,19 @@ add_executable(tutorials_selftest tests/tutorials_selftest.cpp)
 target_include_directories(tutorials_selftest PRIVATE src)
 target_compile_options(tutorials_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(tutorials_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Jin's appearance (src/game/Appearance.h, header only;
+# docs/JIN-APPEARANCE.md): the VR body's joints by name on Jin's and the Legends heroine's rigs,
+# appearance.txt's words. Run:
+#   build\bin\appearance_selftest.exe
+add_executable(appearance_selftest tests/appearance_selftest.cpp)
+target_include_directories(appearance_selftest PRIVATE src)
+target_compile_options(appearance_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(appearance_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

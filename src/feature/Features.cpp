@@ -41,6 +41,7 @@
 #include "game/LegendsEnemiesGame.h"
 #include "game/LegendsWorldGame.h"
 #include "game/LungeGame.h"
+#include "game/AppearanceGame.h"
 #include "game/MainMenuGame.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
@@ -242,6 +243,8 @@ void Build(Registry& r) {
     r.Add(&itembanner::TableRow());
     // The attack lunge (Lunge.h): lunge.txt only; realhit asks, roommove pushes.
     r.Add(&attacklunge::TableRow());
+    // Jin's appearance (Appearance.h, docs/JIN-APPEARANCE.md): appearance.txt's read-only probe.
+    r.Add(&appearance::TableRow());
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.
