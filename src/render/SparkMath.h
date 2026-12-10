@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "render/SparkLook.h"
+
 namespace tsv::sparks {
 
 inline constexpr int kSparks = 48;
@@ -25,6 +27,14 @@ inline constexpr float kFlash = 30.0f;      // cm: the flash of the strongest bu
 inline constexpr float kFlashFade = 0.06f;  // s
 inline constexpr float kFlashEnd = 0.25f;   // s
 inline constexpr float kNearest = 5.0f;     // cm in front of the eye
+// The pop: a white star where the blades met, for the first few ms (sparks.txt `flash`).
+inline constexpr float kPopFade = 0.012f;   // s
+inline constexpr float kPopEnd = 0.05f;     // s
+// Embers (sparks.txt `embers`): every kEmberEvery-th spark. They keep more of their light
+// (they linger), are thinner, and their streak is shorter: a glowing drop, not a line.
+inline constexpr int kEmberEvery = 3;
+inline constexpr float kEmberRadius = 0.7f;
+inline constexpr float kEmberTrail = 0.5f;
 
 struct Burst {
     float at[3] = {};    // in the world (cm)
@@ -44,7 +54,11 @@ struct Shown {
     float aspect = 1.0f;
     float flash[4] = {};             // X, Y, radius and brightness
     float streak[kSparks][4] = {};   // its tail, and then its head
-    float look[kSparks][2] = {};     // radius and brightness; 0 is not shown
+    // Radius and brightness (0 is not shown), heat (0 just made, 1 at the end of its life:
+    // white-hot to gold to orange), and 1 for an ember (orange to red as it cools).
+    float look[kSparks][4] = {};
+    // sparks.txt: glow, bright, the pop (0: none), and nothing.
+    float style[4] = {kGlowDefault, kBrightDefault, 0.0f, 0.0f};
 };
 
 // The same number for the same three, from 0 up to 1.
@@ -106,8 +120,10 @@ inline bool ToImage(const float world[3], const float camera[16], float tanV, fl
 
 // False when there is nothing to show.
 inline bool Project(const Burst& burst, float age, const float camera[16], float tanH,
-                    float tanV, Shown* out) {
+                    float tanV, Shown* out, const Look& look = Look()) {
     *out = Shown();
+    out->style[0] = look.glow;
+    out->style[1] = look.bright;
     if (!(burst.power > 0.0f && burst.power <= 1.0f) || !(age >= 0.0f && age < kLongest) ||
         !(tanH > 0.01f) || !(tanV > 0.01f)) {
         return false;
@@ -116,10 +132,11 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
     bool any = false;
     float scale = 0.0f;
     const float size = std::fmin(1.0f, std::fmax(0.1f, burst.size));
-    if (size >= 1.0f && age < kFlashEnd &&
+    if (look.flash && size >= 1.0f && age < kFlashEnd &&
         ToImage(burst.at, camera, tanV, &out->flash[0], &out->flash[1], &scale)) {
-        out->flash[2] = kFlash * bright * scale;
+        out->flash[2] = kFlash * bright * scale * look.size;
         out->flash[3] = bright * std::exp(-age / kFlashFade);
+        out->style[2] = age < kPopEnd ? bright * std::exp(-age / kPopFade) : 0.0f;
         any = true;
     }
     for (int i = 0; i < kSparks; ++i) {
@@ -127,11 +144,21 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
         float head[3], tail[3], tailScale = 0.0f;
         Place(burst, i, age, head);
         Place(burst, i, std::fmax(0.0f, age - kStreak), tail);
+        const bool ember = look.embers && i % kEmberEvery == kEmberEvery - 1;
         if (left > 0.0f &&
             ToImage(tail, camera, tanV, &out->streak[i][0], &out->streak[i][1], &tailScale) &&
             ToImage(head, camera, tanV, &out->streak[i][2], &out->streak[i][3], &scale)) {
-            out->look[i][0] = kRadius * scale * size;
-            out->look[i][1] = bright * left * left;
+            out->look[i][0] = kRadius * scale * size * look.size * (ember ? kEmberRadius : 1.0f);
+            // An ember fades as `left`, not its square: it lingers, dimmer at first.
+            out->look[i][1] = ember ? 0.9f * bright * left : bright * left * left;
+            out->look[i][2] = 1.0f - left;
+            out->look[i][3] = ember ? 1.0f : 0.0f;
+            if (ember) {  // a short trail behind it
+                for (int k = 0; k < 2; ++k) {
+                    out->streak[i][k] = out->streak[i][k + 2] +
+                                        kEmberTrail * (out->streak[i][k] - out->streak[i][k + 2]);
+                }
+            }
             any = true;
         }
     }
@@ -145,12 +172,13 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
 // that the older one does not vanish when the newer one starts. `older` is left out when it
 // cannot be shown.
 inline bool Project(const Burst& burst, float age, const Burst& older, float olderAge,
-                    const float camera[16], float tanH, float tanV, Shown* out) {
+                    const float camera[16], float tanH, float tanV, Shown* out,
+                    const Look& look = Look()) {
     Shown other;
-    if (!Project(older, olderAge, camera, tanH, tanV, &other)) {
-        return Project(burst, age, camera, tanH, tanV, out);
+    if (!Project(older, olderAge, camera, tanH, tanV, &other, look)) {
+        return Project(burst, age, camera, tanH, tanV, out, look);
     }
-    if (!Project(burst, age, camera, tanH, tanV, out) &&
+    if (!Project(burst, age, camera, tanH, tanV, out, look) &&
         !(burst.power > 0.0f && burst.power <= 1.0f && age >= 0.0f && age < kLongest)) {
         *out = other;  // only the older one can be shown
         return true;
@@ -159,13 +187,15 @@ inline bool Project(const Burst& burst, float age, const Burst& older, float old
         for (int k = 0; k < 4; ++k) {
             out->streak[i][k] = other.streak[i][k];
         }
-        out->look[i][0] = other.look[i][0];
-        out->look[i][1] = other.look[i][1];
+        for (int k = 0; k < 4; ++k) {
+            out->look[i][k] = other.look[i][k];
+        }
     }
     if (!(out->flash[3] > 0.0f)) {
         for (int k = 0; k < 4; ++k) {
             out->flash[k] = other.flash[k];
         }
+        out->style[2] = other.style[2];
     }
     bool any = out->flash[3] > 0.0f;
     for (int i = 0; i < kSparks; ++i) {
@@ -176,8 +206,11 @@ inline bool Project(const Burst& burst, float age, const Burst& older, float old
     return any;
 }
 
-// How far the light of a streak and of the flash can be seen, in their own radiuses.
+// How far the light of a streak and of the flash can be seen, in their own radiuses: the
+// streak's own glow, and with sparks.txt `glow` above 0 its halo (shaders/sparks.hlsl
+// 0.3 * glow * exp(-d / 40): about 1/255 of the light by 15 radiuses at glow 4).
 inline constexpr float kStreakReach = 8.5f;
+inline constexpr float kHaloReach = 15.0f;
 inline constexpr float kFlashReach = 1.7f;
 inline constexpr float kThinnest = 0.0012f;  // about a pixel, so that far ones do not flicker
 
@@ -204,7 +237,8 @@ inline bool Box(const Shown& shown, int first, int count, bool flash, float out[
     }
     for (int i = first; i < first + count && i < kSparks; ++i) {
         if (shown.look[i][1] > 0.0f) {
-            const float reach = kStreakReach * std::fmax(shown.look[i][0], kThinnest);
+            const float reach = (shown.style[0] > 0.0f ? kHaloReach : kStreakReach) *
+                                std::fmax(shown.look[i][0], kThinnest);
             add(shown.streak[i][0], shown.streak[i][1], reach);
             add(shown.streak[i][2], shown.streak[i][3], reach);
         }

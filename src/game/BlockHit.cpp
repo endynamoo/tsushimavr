@@ -1944,6 +1944,30 @@ void SetContactSparks(bool on) {
 
 bool ContactSparks() { return g_contactSparks.load(std::memory_order_relaxed); }
 
+namespace {
+std::mutex g_sparksLookMutex;
+sparks::Look g_sparksLook;
+bool g_sparksLookLogged = false;
+}  // namespace
+
+void SetSparksLook(const sparks::Look& look) {
+    bool changed = false;
+    {
+        std::lock_guard lock(g_sparksLookMutex);
+        changed = !g_sparksLookLogged || g_sparksLook != look;
+        g_sparksLook = look;
+        g_sparksLookLogged = true;
+    }
+    if (changed) {
+        Log("sparks: %s", sparks::LookText(look).c_str());
+    }
+}
+
+sparks::Look SparksLook() {
+    std::lock_guard lock(g_sparksLookMutex);
+    return g_sparksLook;
+}
+
 void Contact(const sparks::Burst* burst, int surface, bool person) {
     const int kind = surface >= 0 && surface < nativedrop::kSurfaceCount
                          ? surface
@@ -2040,7 +2064,11 @@ public:
         switch (v.Point()) {
             case feature::SwitchPoint::AfterBlockEffects: {
                 // sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h).
-                blockhit::SetContactSparks(switches::SwitchOn(v.Dir(), L"sparks.txt"));
+                // Its words (glow, bright, flash, embers, size) are how all sparks look.
+                bool sparksOn = false;
+                const std::string sparksText = switches::SwitchText(v.Dir(), L"sparks.txt", &sparksOn);
+                blockhit::SetContactSparks(sparksOn);
+                blockhit::SetSparksLook(sparks::ParseLook(sparksText));
                 break;
             }
             case feature::SwitchPoint::AfterHaptics: {

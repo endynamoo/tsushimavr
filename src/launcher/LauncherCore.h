@@ -704,7 +704,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"prop_hits.txt", Kind::On, L"Real cuts break crates, pots and lanterns", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"arrow_deflect.txt", Kind::On, L"Swat arrows away with the blade", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"no_block_effects.txt", Kind::Off, L"Sparks and a push when the blade blocks", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Combat, L"sparks.txt", Kind::On, L"Sparks where the blade meets something solid", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"sparks.txt", Kind::On, L"Sparks where the blade meets something solid. Words for their look: glow, bright, flash, embers, size", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"recoil.txt", Kind::On, L"Blocks push the blade and hand back by the enemy's weapon", 0, {}, {}, {}, Rule::None, true, true},
         // Owner, 2026-12-03: six melee enemies may swing at once (the game's cap is 1), and the
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.

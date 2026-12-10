@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -126,10 +127,13 @@ void TestProject() {
         Check("project: its head is where it is",
               std::fabs(shown.streak[i][2] + p[1] / p[0]) < 1e-4f &&
                   std::fabs(shown.streak[i][3] - p[2] / p[0]) < 1e-4f);
+        float head[2] = {-p[1] / p[0], p[2] / p[0]};
         sparks::Place(burst, i, 0.05f - sparks::kStreak, p);
+        // An ember's trail is shorter: part of the way back to where it was.
+        const float trail = shown.look[i][3] > 0.0f ? sparks::kEmberTrail : 1.0f;
         Check("project: and its tail is where it was",
-              std::fabs(shown.streak[i][0] + p[1] / p[0]) < 1e-4f &&
-                  std::fabs(shown.streak[i][1] - p[2] / p[0]) < 1e-4f);
+              std::fabs(shown.streak[i][0] - (head[0] + trail * (-p[1] / p[0] - head[0]))) < 1e-4f &&
+                  std::fabs(shown.streak[i][1] - (head[1] + trail * (p[2] / p[0] - head[1]))) < 1e-4f);
     }
     Check("project: all of them", seen == sparks::kSparks);
     sparks::Project(At(200.0f, 1.0f, 7), 0.05f, kCamera, 1.2f, 1.0f, &far_);
@@ -139,8 +143,10 @@ void TestProject() {
     Check("project: weaker with less power",
           far_.flash[2] < shown.flash[2] && far_.look[3][1] < shown.look[3][1]);
     sparks::Shown young, older;
-    sparks::Project(burst, 0.02f, kCamera, 1.2f, 1.0f, &young);
-    sparks::Project(burst, 0.12f, kCamera, 1.2f, 1.0f, &older);
+    sparks::Look plain;
+    plain.embers = false;
+    sparks::Project(burst, 0.02f, kCamera, 1.2f, 1.0f, &young, plain);
+    sparks::Project(burst, 0.12f, kCamera, 1.2f, 1.0f, &older, plain);
     int both = 0;
     bool dims = true;
     for (int i = 0; i < sparks::kSparks; ++i) {
@@ -209,6 +215,7 @@ void TestBox() {
     shown.streak[9][2] = 0.3f;
     shown.streak[9][3] = -0.1f;
     shown.look[9][0] = 0.01f;
+    shown.style[0] = 0.0f;  // no halo: the streak's own reach
     Check("box: one that is not shown", !sparks::Box(shown, 8, 8, false, box));
     shown.look[9][1] = 0.5f;
     const float reach = 0.01f * sparks::kStreakReach;
@@ -219,6 +226,12 @@ void TestBox() {
               std::fabs(box[3] - 0.4f - reach) < 1e-5f);
     Check("box: only of its own draw", !sparks::Box(shown, 0, 8, false, box) &&
                                            !sparks::Box(shown, 16, 8, false, box));
+    shown.style[0] = 1.0f;
+    const float halo = 0.01f * sparks::kHaloReach;
+    Check("box: wider with a halo",
+          sparks::Box(shown, 8, 8, false, box) && std::fabs(box[0] + 0.2f + halo) < 1e-5f &&
+              std::fabs(box[3] - 0.4f - halo) < 1e-5f);
+    shown.style[0] = 0.0f;
     shown.look[9][0] = 0.0f;
     Check("box: a thin one is still about a pixel wide",
           sparks::Box(shown, 8, 8, false, box) &&
@@ -394,6 +407,9 @@ void TestAgainstHeadset() {
 }
 
 constexpr UINT kWidth = 256, kHeight = 256;
+// What Render clears to: blue, so that light that is added shows in red and green, and a
+// wrong alpha or blue shows too. SPARKS_DUMP uses a night sky.
+float g_clear[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 
 // Draws on the software device, over a plain blue image, and reads the result back.
 bool Render(DXGI_FORMAT format, const sparks::Shown& shown, std::vector<uint8_t>* out) {
@@ -431,8 +447,8 @@ bool Render(DXGI_FORMAT format, const sparks::Shown& shown, std::vector<uint8_t>
     image.Format = format;
     image.SampleDesc = {1, 0};
     image.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-    const float blue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
-    D3D12_CLEAR_VALUE clear{format, {0.0f, 0.0f, 1.0f, 1.0f}};
+    const float* blue = g_clear;
+    D3D12_CLEAR_VALUE clear{format, {g_clear[0], g_clear[1], g_clear[2], g_clear[3]}};
     D3D12_RESOURCE_DESC buffer{};
     buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     buffer.Width = static_cast<UINT64>(kWidth) * 4 * kHeight;  // 1024 bytes a row is aligned
@@ -543,9 +559,11 @@ void TestDraw() {
                                                  plain(at(-0.4f, -0.4f)));
         Check("draw: not past its ends", plain(at(0.75f, 0.75f)) && plain(at(0.05f, 0.05f)));
         const uint8_t* edge = at(0.43f, 0.40f);
-        // White and steel round it (green as high as red), not orange. The background is blue.
+        // Still white round a new spark (bout 2026-12-01: "sparks white"), with a hint of gold
+        // from its halo: green nearly as high as red, not orange. The background is blue.
         std::printf("  draw: red %d and green %d round it\n", edge[0], edge[1]);
-        Check("draw: steel round it, not orange", edge[0] > 8 && edge[1] + 6 >= edge[0]);
+        Check("draw: warm white round it, not orange",
+              edge[0] > 8 && edge[0] >= edge[1] && edge[1] * 10 >= edge[0] * 8);
         int changed = 0, wrong = 0;
         for (int y = 0; y < static_cast<int>(kHeight); ++y) {
             for (int x = 0; x < static_cast<int>(kWidth); ++x) {
@@ -555,7 +573,8 @@ void TestDraw() {
             }
         }
         std::printf("  draw: %d pixels changed, %d of them wrong\n", changed, wrong);
-        Check("draw: a thin streak", changed > 150 && changed < 3500);
+        // Its halo (glow 1) reaches about twice as far as its own glow.
+        Check("draw: a thin streak", changed > 150 && changed < 7000);
         Check("draw: light is only added, and it stays opaque", wrong == 0);
 
         Check("draw: the flash works", Render(format, flash, &image));
@@ -618,6 +637,198 @@ void TestDraw() {
               error.step[0] != 0 && FAILED(error.result));
 }
 
+// sparks.txt's words (render/SparkLook.h).
+void TestLook() {
+    const sparks::Look none = sparks::ParseLook("");
+    Check("look: an empty file is the defaults",
+          none.glow == 1.0f && none.bright == 1.3f && none.size == 1.0f && none.flash &&
+              none.embers && none == sparks::Look());
+    Check("look: the log's words",
+          sparks::LookText(none) == "glow 1.0, bright 1.3, flash on, embers on, size 1.0");
+    const sparks::Look all =
+        sparks::ParseLook("glow 2.5\r\nBright 2\nflash off\nembers OFF\nsize 1.5\n");
+    Check("look: all of the words", all.glow == 2.5f && all.bright == 2.0f && !all.flash &&
+                                        !all.embers && all.size == 1.5f);
+    Check("look: and they are logged",
+          sparks::LookText(all) == "glow 2.5, bright 2.0, flash off, embers off, size 1.5");
+    const sparks::Look odd = sparks::ParseLook(
+        "# my sparks\nglow=0 # no halo\nbright lots\nnonsense 3 flash on\nembers maybe\n");
+    Check("look: comments, '=', and words that are not known or not read",
+          odd.glow == 0.0f && odd.bright == 1.3f && odd.flash && odd.embers);
+    const sparks::Look wide = sparks::ParseLook("glow 99 bright -1 size 0");
+    Check("look: kept within bounds", wide.glow == sparks::kGlowMost &&
+                                          wide.bright == sparks::kBrightLeast &&
+                                          wide.size == sparks::kLookSizeLeast);
+    Check("look: not a number", sparks::ParseLook("glow nan size inf bright 2x").glow == 1.0f &&
+                                    sparks::ParseLook("size inf").size == 1.0f &&
+                                    sparks::ParseLook("bright 2x").bright == 1.3f);
+}
+
+// What the look does to a burst: the same places, another light.
+void TestFancy() {
+    const sparks::Burst burst = At(100.0f, 1.0f, 7);
+    sparks::Look plain;
+    plain.embers = false;
+    sparks::Shown fancy, flat;
+    sparks::Project(burst, 0.2f, kCamera, 1.2f, 1.0f, &fancy);
+    sparks::Project(burst, 0.2f, kCamera, 1.2f, 1.0f, &flat, plain);
+    int embers = 0, lingers = 0, hot = 0, same = 0;
+    for (int i = 0; i < sparks::kSparks; ++i) {
+        const bool ember = i % sparks::kEmberEvery == sparks::kEmberEvery - 1;
+        embers += fancy.look[i][3] == 1.0f;
+        same += fancy.streak[i][2] == flat.streak[i][2] && fancy.streak[i][3] == flat.streak[i][3];
+        if (fancy.look[i][1] > 0.0f) {
+            hot += fancy.look[i][2] > 0.0f && fancy.look[i][2] < 1.0f;
+            lingers += ember && fancy.look[i][1] > flat.look[i][1] &&
+                       fancy.look[i][0] < flat.look[i][0];
+        }
+    }
+    Check("fancy: embers among them", embers > 0);
+    Check("fancy: none without them", [&] {
+        for (const auto& look : flat.look) {
+            if (look[3] != 0.0f) return false;
+        }
+        return true;
+    }());
+    Check("fancy: they go to the same places", same == sparks::kSparks);
+    Check("fancy: embers linger, thinner", lingers > 4);
+    Check("fancy: each one cools as it ages", hot > 10);
+    sparks::Shown early;
+    sparks::Project(burst, 0.0f, kCamera, 1.2f, 1.0f, &early);
+    embers = 0;
+    for (const auto& look : early.look) {
+        embers += look[3] == 1.0f;
+    }
+    Check("fancy: a third are embers", embers == sparks::kSparks / sparks::kEmberEvery);
+    Check("fancy: they start white-hot", early.look[0][2] == 0.0f && early.look[5][2] == 0.0f);
+    Check("fancy: the pop at first",
+          early.style[2] > 0.99f && std::fabs(fancy.style[2]) == 0.0f);
+    sparks::Shown later;
+    sparks::Project(burst, 0.03f, kCamera, 1.2f, 1.0f, &later);
+    Check("fancy: and only for a few ms",
+          later.style[2] > 0.0f && later.style[2] < 0.15f && later.flash[3] > 0.5f);
+    sparks::Look noFlash;
+    noFlash.flash = false;
+    Check("fancy: flash off", sparks::Project(burst, 0.0f, kCamera, 1.2f, 1.0f, &later, noFlash) &&
+                                  later.flash[3] == 0.0f && later.style[2] == 0.0f &&
+                                  later.look[0][1] > 0.0f);
+    sparks::Look big;
+    big.size = 2.0f;
+    big.glow = 3.0f;
+    big.bright = 2.0f;
+    sparks::Project(burst, 0.0f, kCamera, 1.2f, 1.0f, &later, big);
+    Check("fancy: size, glow and bright",
+          std::fabs(later.look[0][0] - 2.0f * early.look[0][0]) < 1e-6f &&
+              std::fabs(later.flash[2] - 2.0f * early.flash[2]) < 1e-6f &&
+              later.style[0] == 3.0f && later.style[1] == 2.0f && early.style[0] == 1.0f &&
+              early.style[1] == 1.3f);
+    // Two bursts: the look goes with both, and the older one's pop with its flash.
+    sparks::Shown two;
+    sparks::Project(At(100.0f, 0.0f, 8), 0.0f, burst, 0.0f, kCamera, 1.2f, 1.0f, &two, big);
+    Check("fancy: two bursts keep the look", two.style[0] == 3.0f && two.style[2] > 0.99f);
+}
+
+// The new look on the software device: the halo, embers, and the pop.
+void TestDrawFancy() {
+    const DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    const auto at = [](const std::vector<uint8_t>& image, float x, float y) {
+        return &image[(static_cast<int>(128.0f - y * 128.0f) * kWidth +
+                       static_cast<int>(128.0f + x * 128.0f)) * 4];
+    };
+    const auto changed = [](const std::vector<uint8_t>& image) {
+        int n = 0;
+        for (size_t i = 0; i + 3 < image.size(); i += 4) {
+            n += image[i] != 0 || image[i + 1] != 0;
+        }
+        return n;
+    };
+    // One streak, flat (no halo) and with the halo.
+    sparks::Shown one;
+    one.strength = 1.0f;
+    one.streak[41][0] = one.streak[41][1] = 0.2f;
+    one.streak[41][2] = one.streak[41][3] = 0.6f;
+    one.look[41][0] = 0.01f;
+    one.look[41][1] = 1.0f;
+    sparks::Shown flat = one;
+    flat.style[0] = 0.0f;
+    std::vector<uint8_t> glow, none;
+    Check("fancy draw: with and without the halo",
+          Render(format, one, &glow) && Render(format, flat, &none));
+    if (glow.empty() || none.empty()) {
+        return;
+    }
+    // 0.1 to the side of its head is 7 of its radiuses: only the halo reaches there.
+    const uint8_t* side = at(glow, 0.53f, 0.67f);
+    const uint8_t* bare = at(none, 0.53f, 0.67f);
+    std::printf("  fancy draw: %d and %d pixels lit; red %d green %d in the halo, %d without\n",
+                changed(glow), changed(none), side[0], side[1], bare[0]);
+    Check("fancy draw: the halo is wider", changed(glow) > changed(none) * 3 / 2);
+    Check("fancy draw: and gold", side[0] > bare[0] + 4 && side[0] > side[1]);
+    // An ember near its end: red, not white.
+    sparks::Shown ember = one;
+    ember.look[41][2] = 0.8f;
+    ember.look[41][3] = 1.0f;
+    std::vector<uint8_t> image;
+    Check("fancy draw: an ember", Render(format, ember, &image));
+    const uint8_t* coal = at(image, 0.59f, 0.59f);
+    std::printf("  fancy draw: an ember's head is red %d green %d\n", coal[0], coal[1]);
+    Check("fancy draw: an ember is red as it cools", coal[0] > 120 && coal[1] * 2 < coal[0]);
+    // The pop: a star, brighter along its points than between them.
+    sparks::Shown pop;
+    pop.strength = 1.0f;
+    pop.flash[2] = 0.3f;
+    pop.flash[3] = 0.05f;
+    pop.style[2] = 1.0f;
+    Check("fancy draw: the pop", Render(format, pop, &image));
+    const int point = at(image, 0.24f, 0.0f)[0], between = at(image, 0.17f, 0.17f)[0];
+    std::printf("  fancy draw: the pop's star: red %d on a point, %d between\n", point, between);
+    Check("fancy draw: the pop is a star", point > between + 20);
+    pop.style[2] = 0.0f;
+    Check("fancy draw: and without it", Render(format, pop, &image));
+    Check("fancy draw: no star without the pop", at(image, 0.24f, 0.0f)[0] < point / 2);
+}
+
+// SPARKS_DUMP=<folder>: a burst 80 cm away at some ages, as PPMs over a night sky, to look at.
+void Dump() {
+    const char* folder = std::getenv("SPARKS_DUMP");
+    if (!folder) {
+        return;
+    }
+    const float saved[4] = {g_clear[0], g_clear[1], g_clear[2], g_clear[3]};
+    g_clear[0] = 0.02f;
+    g_clear[1] = 0.03f;
+    g_clear[2] = 0.06f;
+    struct Shot {
+        const char* name;
+        float age;
+        const char* words;
+    } shots[] = {{"a_pop", 0.004f, ""},          {"b_early", 0.03f, ""},
+                 {"c_mid", 0.12f, ""},           {"d_late", 0.3f, ""},
+                 {"e_embers", 0.45f, ""},        {"f_old_look", 0.03f, "glow 0 bright 1 embers off"},
+                 {"g_old_mid", 0.12f, "glow 0 bright 1 embers off"},
+                 {"h_glow3", 0.12f, "glow 3"}};
+    for (const Shot& shot : shots) {
+        sparks::Shown shown;
+        sparks::Project(At(80.0f, 1.0f, 3), shot.age, kCamera, 1.0f, 1.0f, &shown,
+                        sparks::ParseLook(shot.words));
+        std::vector<uint8_t> image;
+        if (!Render(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, shown, &image)) {
+            continue;
+        }
+        char path[512];
+        std::snprintf(path, sizeof(path), "%s/%s.ppm", folder, shot.name);
+        if (FILE* f = std::fopen(path, "wb")) {
+            std::fprintf(f, "P6\n%u %u\n255\n", kWidth, kHeight);
+            for (size_t i = 0; i + 3 < image.size(); i += 4) {
+                std::fwrite(&image[i], 1, 3, f);
+            }
+            std::fclose(f);
+            std::printf("  dump: %s\n", path);
+        }
+    }
+    std::memcpy(g_clear, saved, sizeof(g_clear));
+}
+
 // The window's painter has its own pipeline, for its own format. Using one, or stopping it,
 // must not change the other one.
 void TestTwoPainters() {
@@ -673,8 +884,12 @@ int main() {
     TestRegion();
     TestPair();
     TestTwo();
+    TestLook();
+    TestFancy();
     TestAgainstHeadset();
     TestDraw();
+    TestDrawFancy();
+    Dump();
     TestTwoPainters();
     std::printf("sparks: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

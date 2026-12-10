@@ -1243,7 +1243,10 @@ const std::vector<std::string> kControlBefore = {
     "stereo_toe.txt", "stereo_ipd.txt", "cutscene_hold.txt", "camera_boom.txt", "first_person.txt",
     "camera_eye.txt", "steady_render.txt", "no_steady_render.txt", "steady_render.txt", "enemies::HordeBigBattle()",
     "grass_detail.txt", "foliage.txt", "weapon_finder.txt", "sword_curve.txt", "sword_weight.txt",
-    "no_block_effects.txt", "blockhit::SetContactSparks(switches::SwitchOn(dir, L\"sparks.txt\"))", "sparks.txt",
+    "no_block_effects.txt",
+    // sparks.txt's words (2026-12-10, render/SparkLook.h): the same file, read for its text too.
+    "sparks.txt", "blockhit::SetContactSparks(sparksOn)",
+    "blockhit::SetSparksLook(sparks::ParseLook(sparksText))",
     "eye_tag.txt", "controller_overlay.txt", "window_sparks.txt", "bow_bend.txt", "no_gadget_meshes.txt",
     "no_highlight.txt", "no_sword_turn.txt", "force_pull_speed.txt", "auto_center.txt", "ride_camera.txt",
     "shadow_distance.txt", "camera_legacy.txt", "eye_sphere_hide.txt", "eye_anchor.txt", "sneak.txt",
