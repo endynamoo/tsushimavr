@@ -183,7 +183,7 @@ private:
 
 // Why a request made nothing: the system's limits (Admit), then the game's answers (Spawn).
 enum class Refusal : uint8_t {
-    None, NotReady, Cap, Fps, Budget, Full,          // the system's
+    None, NotReady, Cap, Fps, Budget, Full, Paused, RosterBusy,  // the system's
     RosterGone, NoEntry, MayNot, MakeFailed, Count,  // the game's
 };
 
@@ -195,6 +195,8 @@ inline const char* RefusalName(Refusal r) {
         case Refusal::Fps: return "the frame rate is under the guard (more_enemies.txt fps)";
         case Refusal::Budget: return "the spawn budget is spent for now";
         case Refusal::Full: return "the spawn registry is full";
+        case Refusal::Paused: return "the game is not in play or Jin is down (waits)";
+        case Refusal::RosterBusy: return "a member of this roster was just retired (waits)";
         case Refusal::RosterGone: return "the roster is gone";
         case Refusal::NoEntry: return "the member's roster entry was not found";
         case Refusal::MayNot: return "the game's spawn manager refused the kind (MaySpawn)";
@@ -205,7 +207,8 @@ inline const char* RefusalName(Refusal r) {
 
 // Whether the refusal is one of the system's limits (a wait), not the game's answer.
 inline bool Limit(Refusal r) {
-    return r == Refusal::Cap || r == Refusal::Fps || r == Refusal::Budget || r == Refusal::Full;
+    return r == Refusal::Cap || r == Refusal::Fps || r == Refusal::Budget || r == Refusal::Full ||
+           r == Refusal::Paused || r == Refusal::RosterBusy;
 }
 
 // Whether a request of `caller` may be made now. `ours`: the mod's members alive or waiting
@@ -471,6 +474,62 @@ inline Ask PersonAllowed(bool ownKind, bool kindBanned, bool rosterBanned, int f
     if (!ownKind) return Ask::NotOwnKind;
     return Ask::NotAsked;  // allowed
 }
+
+// Crash 6 (16:24:43.109, e95a2c05, +0x8CCC1B): the game's walk of all its encounters (the list
+// at +0x34D8D50, next +0x670, calling vtable +0x270 or +0x268 by state +0x5A8) met an encounter
+// whose vtable was 0: one destroyed while still listed. Jin was down (`death is final`, the world
+// map screen going), and in that same look the mod made two persons, defeated a member and added
+// two more to the same roster. The spawn system now touches the game (persons, defeats, members,
+// letting rosters go) only while the game is in play and Jin lives, and kCalmMs after that came
+// back (Calm).
+inline constexpr uint64_t kCalmMs = 3000;
+
+class Calm {
+public:
+    void Update(bool ok, uint64_t nowMs) {
+        if (!ok) {
+            since_ = 0;
+        } else if (!since_) {
+            since_ = nowMs ? nowMs : 1;
+        }
+    }
+    bool Ok(uint64_t nowMs) const { return since_ && nowMs >= since_ && nowMs - since_ >= kCalmMs; }
+
+private:
+    uint64_t since_ = 0;
+};
+
+// The rosters a member of ours was just retired from (or let go of): no member is added to one of
+// them for kBusyMs (crash 6: a defeat and two additions in one roster in one look).
+inline constexpr uint64_t kBusyMs = 2000;
+
+class BusyRosters {
+public:
+    static constexpr int kSize = 32;
+    void Add(uintptr_t roster, uint64_t nowMs) {
+        if (!roster) return;
+        at_[next_] = {roster, nowMs};
+        next_ = (next_ + 1) % kSize;
+    }
+    bool Busy(uintptr_t roster, uint64_t nowMs) const {
+        for (const Entry& e : at_) {
+            if (roster && e.roster == roster && nowMs >= e.ms && nowMs - e.ms < kBusyMs) return true;
+        }
+        return false;
+    }
+
+private:
+    struct Entry {
+        uintptr_t roster = 0;
+        uint64_t ms = 0;
+    };
+    Entry at_[kSize] = {};
+    int next_ = 0;
+};
+
+// A never-appeared member of a held roster (an encounter with our people) is never defeated by the
+// game's code: forgotten, left in its roster as it is.
+inline bool DefeatUnappeared(bool rosterHeld) { return !rosterHeld; }
 
 // A person is asked only once its encounter has been whole for kStableMs without a break.
 inline constexpr uint64_t kStableMs = 3000;

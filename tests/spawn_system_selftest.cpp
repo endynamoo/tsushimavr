@@ -691,6 +691,28 @@ void TestPerson() {
     for (uint64_t v = 1; v <= 4; ++v) bans.Add(0x100 + v);
     Check("bans: the oldest goes", !bans.Has(0x11) && bans.Has(0x101) && bans.Has(0x104));
 
+    // Crash 6 (16:24:43): calm, busy rosters, no defeat in a held roster.
+    Calm calm;
+    Check("calm: not before anything", !calm.Ok(1000));
+    calm.Update(true, 1000);
+    Check("calm: kCalmMs after play came back", !calm.Ok(1000 + kCalmMs - 1) && calm.Ok(1000 + kCalmMs));
+    calm.Update(true, 9000);
+    Check("calm: stays", calm.Ok(9000));
+    calm.Update(false, 9250);
+    Check("calm: Jin down, at once not", !calm.Ok(9250) && !calm.Ok(99999));
+    calm.Update(true, 10000);
+    Check("calm: again only after kCalmMs", !calm.Ok(10000 + kCalmMs - 1) && calm.Ok(10000 + kCalmMs));
+    static BusyRosters busy;
+    busy.Add(0xA0, 5000);
+    busy.Add(0, 5000);
+    Check("busy: just retired", busy.Busy(0xA0, 5000) && busy.Busy(0xA0, 5000 + kBusyMs - 1) &&
+                                    !busy.Busy(0xA0, 5000 + kBusyMs) && !busy.Busy(0xB0, 5000) &&
+                                    !busy.Busy(0, 5000));
+    Check("busy: waits are the system's limits", Limit(Refusal::Paused) && Limit(Refusal::RosterBusy) &&
+                                                     std::strcmp(RefusalName(Refusal::Paused), "?") != 0 &&
+                                                     std::strcmp(RefusalName(Refusal::RosterBusy), "?") != 0);
+    Check("held: never defeated", !DefeatUnappeared(true) && DefeatUnappeared(false));
+
     // Holding the rosters our persons stand in (the crash of 15:59:39).
     static RosterHolds h;
     h = RosterHolds();

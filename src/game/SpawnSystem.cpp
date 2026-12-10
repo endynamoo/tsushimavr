@@ -110,6 +110,9 @@ uint64_t g_holdsTaken = 0, g_holdsLet = 0, g_holdsFailed = 0;  // under g_lock
 uint64_t g_lastRetireMs = 0;            // under g_lock: the last never-appeared retirement
 Bans<64> g_kindBans, g_rosterBans;      // under g_lock: no person again for these
 int g_personFaults = 0;                 // under g_lock: the person call faulted this often
+Calm g_calm;                            // under g_lock: in play, Jin alive, for kCalmMs
+BusyRosters g_busy;                     // under g_lock: rosters a member was just retired from
+uint64_t g_leftUnappeared = 0;          // under g_lock: never-appeared members forgotten, not defeated
 std::atomic<uint64_t> g_nullRosters{0}; // null rosters the backstop passed over
 
 std::recursive_mutex g_lock;
@@ -685,11 +688,29 @@ void AskPersons() {
 }
 
 // Every member's step: appeared, died, retired, its roster gone. Under g_lock.
-void StepMembers(uint64_t now) {
+void StepMembers(uint64_t now, bool calm) {
     int retired = 0;
     g_registry.ForEach([&](Member& m) {
         const Event e = Step(m, LookAt(m), now);
         if (e == Event::None) return;
+        // Not in play or Jin down: a never-appeared member waits (no defeat now).
+        if (e == Event::NeverAppeared && !calm) return;
+        // One of a held roster (an encounter with our people): forgotten, never defeated.
+        if (e == Event::NeverAppeared && !DefeatUnappeared(g_holds.Has(m.roster))) {
+            ++g_tally.never[static_cast<int>(m.caller)];
+            ++g_leftUnappeared;
+            g_busy.Add(m.roster, now);
+            g_inbox[static_cast<int>(m.caller)].Push(NoteOf(e, m, now));
+            if (g_endLines.Allow(now)) {
+                Log("spawn: a %s member %p (roster %p) did not appear in %.0f s (%s): its roster is held "
+                    "(our people's encounter), so it is left in it as it is (not defeated)",
+                    CallerName(m.caller), reinterpret_cast<void*>(m.member),
+                    reinterpret_cast<void*>(m.roster), static_cast<double>(kAppearMs) / 1000.0,
+                    NeverReason(m));
+            }
+            m = Member{};
+            return;
+        }
         if (e == Event::Unsound) {
             // Told once and kept: never the game's defeat while its encounter is half loaded
             // (16:00:54, 16:02:18: seven defeats at once, the crash 105 ms later).
@@ -727,6 +748,7 @@ void StepMembers(uint64_t now) {
         if (e == Event::NeverAppeared) {
             ++retired;
             g_lastRetireMs = now;
+            g_busy.Add(m.roster, now);
         }
         const int c = static_cast<int>(m.caller);
         g_inbox[c].Push(NoteOf(e, m, now));
@@ -858,7 +880,8 @@ void Summary(uint64_t now) {
                  ally = ByFaction(Faction::Ally);
     Log("spawn: persons %s: %llu made by the game, %llu made none, %llu faulted, %llu with no donor, "
         "%llu not in their roster, %llu off, %llu not ready, %llu waited for their encounter, %llu "
-        "unsound (kept), %llu with no room to hold, %llu not their roster's own kind, %llu with no "
+        "unsound (kept), %llu never-appeared left (not defeated), %s; %llu with no room to hold, %llu not "
+        "their roster's own kind, %llu with no "
         "template, %llu banned (%d faults); rosters held %d (%llu taken, %llu let go, %llu "
         "NOT held); the director's backstop passed %llu null rosters (%s); %llu member lines "
         "and %llu end lines not written (at most %d each in %llu s)",
@@ -871,7 +894,8 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Off)]),
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NotReady)]),
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::EncounterWait)]),
-        static_cast<unsigned long long>(g_unsound),
+        static_cast<unsigned long long>(g_unsound), static_cast<unsigned long long>(g_leftUnappeared),
+        g_calm.Ok(now) ? "in play" : "PAUSED (not in play, or Jin down)",
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoHold)]),
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NotOwnKind)]),
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoTemplate)]),
@@ -978,6 +1002,9 @@ uintptr_t Spawn(const Request& r, const char** why, Refusal* refusal) {
     const Refusal limit = Admit(r.caller, g_registry.ForCap(), g_cap.load(std::memory_order_relaxed),
                                 g_rate.Room(fps), g_budget, g_registry.Full());
     if (limit != Refusal::None) return refuse(limit);
+    // The background callers wait; event-driven ones (a wave, a cast, the yard) are as before.
+    if (PolicyOf(r.caller).budget && !g_calm.Ok(now)) return refuse(Refusal::Paused);
+    if (g_busy.Busy(r.roster, now)) return refuse(Refusal::RosterBusy);
     if (!IsRoster(r.roster)) return refuse(Refusal::RosterGone);
     const uintptr_t manager = Get<uintptr_t>(Base() + horde::kSpawnManager, 0);
     if (!manager) return refuse(Refusal::NotReady);
@@ -1038,9 +1065,15 @@ void Tick(bool playing) {
     g_lastLook = now;
     std::lock_guard lock(g_lock);
     g_budget.Refill(now);
-    AskPersons();  // any caller's, in play or not (the menu's practice yard)
-    LetGoHolds(now);
-    StepMembers(now);
+    // Crash 6: nothing that calls into the game while it is not in play or Jin is down.
+    const uintptr_t jin = Get<uintptr_t>(base + horde::kLocalHero, 0);
+    g_calm.Update(playing && jin && PersonAlive(jin), now);
+    const bool calm = g_calm.Ok(now);
+    if (calm) {
+        AskPersons();
+        LetGoHolds(now);
+    }
+    StepMembers(now, calm);
     if (playing) Census(now);
     PublishOniWaiting();
     if (now - g_lastSummary >= kSummaryMs) {
