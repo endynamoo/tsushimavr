@@ -134,15 +134,15 @@ void TestHub(const std::string& root) {
 }
 
 void TestTable(const std::string& root) {
-    // The table's rows, in order (src/feature/Features.cpp: r.Add(&g_x, ...) lines).
+    // The table's rows, in order (src/feature/Features.cpp: its r.Add(&...) lines).
     const std::string table = ReadAll(root + "/src/feature/Features.cpp");
     Check("table: read", !table.empty());
     std::vector<std::string> rows;
-    const std::regex add(R"(\br\.Add\(\s*&([A-Za-z0-9_]+))");
+    const std::regex add(R"(\br\.Add\(\s*&([A-Za-z0-9_:]+))");
     for (auto it = std::sregex_iterator(table.begin(), table.end(), add); it != std::sregex_iterator(); ++it) {
         rows.push_back((*it)[1].str());
     }
-    Same("table: rows", rows, {});
+    Same("table: rows", rows, {"taskgate::TableRow"});
 }
 
 }  // namespace
