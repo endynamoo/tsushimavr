@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.30, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.31, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -322,12 +322,12 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger. The file can ask
   for more (up to `size 12`, `animals` for wildlife), but nine times crashed the game in testing. Use a spare save
   slot: a camp may keep its extras in your save
-- 🟡 New: Legends Oni in groups of their own, made by the game itself
-- 🟡 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype; new: it follows the Oni
+- 🧪 New: Legends Oni in groups of their own, made by the game itself
+- 🧪 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype; new: it follows the Oni
   that are still alive, and fades when they're dead
-- 🟡 Mongols and Oni as two separate sides: two Oni groups of three appear beside the game's Mongol groups
-- 🟡 One spawn system behind every enemy and ally the mod adds
-- 🟡 New: more of the dead along the roads: up to 16 bodies, 30 m apart, instead of the game's two
+- 🧪 Mongols and Oni as two separate sides: two Oni groups of three appear beside the game's Mongol groups
+- 🧪 One spawn system behind every enemy and ally the mod adds
+- 🧪 New: more of the dead along the roads: up to 16 bodies, 30 m apart, instead of the game's two
 - 🔜 In progress: Mongols dressed in their tribes' costumes, picked per spawn
 
 ### Weapons and gadgets
