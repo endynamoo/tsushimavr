@@ -23327,6 +23327,19 @@ void ControlThread() {
                     next.soft, next.perfect, next.always ? "anywhere" : "in front of him");
                 said = true;
             }
+            // The head punch launch (HeadLaunch.h): its own line, when it changes.
+            static bool saidLaunch = false;
+            const headlaunch::Settings& hl = next.headLaunch;
+            if (!saidLaunch || was.headLaunch.on != hl.on || was.headLaunch.speed != hl.speed ||
+                was.headLaunch.distance != hl.distance || was.headLaunch.seconds != hl.seconds ||
+                was.headLaunch.quietMs != hl.quietMs) {
+                Log("hand-to-hand: head punch launch %s (a head punch from %.0f cm/s launches a normal "
+                    "enemy %.1f m in %.2f s, an elite half with his guard broken, a boss only "
+                    "staggers; one a person each %u ms; softer head punches knock down from %.0f)",
+                    hl.on ? "ON" : "off (head_launch off)", hl.speed, hl.distance / 100.0f,
+                    hl.seconds, hl.quietMs, next.head.speed);
+                saidLaunch = true;
+            }
             g_handToHand = next;
             g_handToHandOn.store(next.on, std::memory_order_relaxed);
         }

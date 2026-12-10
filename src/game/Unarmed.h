@@ -37,6 +37,7 @@
 #include "game/Damage.h"
 #include "game/FistGate.h"
 #include "game/HeadKnock.h"
+#include "game/HeadLaunch.h"
 #include "game/HandWeapon.h"
 #include "game/Weapon.h"
 
@@ -87,6 +88,14 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //                        an elite stumbles); stun: his Stun and a knock-back only (down)
 //   head_knock <m>       how far the Stun knocks a normal enemy back (0 to 10; 1.5; an elite
 //                        half), when the game's knock-down cannot be asked
+// The head punch launch (HeadLaunch.h, the owner 2026-12-10: "punch them in the head, they go
+// flying"): a HARD head punch launches him as the parry kick does (an elite half, a boss only
+// the heavy stagger); a softer one keeps the knock-down above.
+//   head_launch on|off   (on)
+//   head_launch <m> [<s>] how far a normal enemy flies (0 to 30; 4) and in how long (0.1 to 3;
+//                        0.5); a number also turns it on
+//   head_launch_speed <cm/s> the slowest head punch that launches (100 to 3000; 700)
+//   head_launch_quiet <ms>   one launch a person this often at most (0 to 10000; 2000)
 // 0.5 since bout 229 (was 0.15, the scabbard's: 2.5 to 7 of a bandit's 120 read as nothing).
 // With the katana's plain 25: a firm punch to the body 12.5, so about 10 solid punches fell a
 // 120-health enemy (the owner: 8 to 12), a light one 7.5, a hard one 18.75.
@@ -123,6 +132,7 @@ struct Config {
     charge::Settings charge;
     handtohand::Settings gate;  // fist_gate, fist_form (FistGate.h)
     headknock::Settings head;   // head_ragdoll, head_knock (HeadKnock.h)
+    headlaunch::Settings headLaunch;  // head_launch (HeadLaunch.h)
 };
 
 // `exists`: the file is in the game folder; `text`, what is in it.
@@ -203,6 +213,25 @@ inline Config Parse(bool exists, const std::string& text) {
             } else {
                 number(i + 1, 0.0f, 10.0f, &c.head.knock);
             }
+        } else if (w == "head_launch") {
+            if (i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {
+                c.headLaunch.on = words[i + 1] == "on";
+                ++i;  // "off" here is the switch's, not the file's
+            } else {
+                float m = NAN;
+                number(i + 1, 0.0f, 30.0f, &m);
+                if (std::isfinite(m)) {
+                    c.headLaunch.on = true;
+                    c.headLaunch.distance = m * 100.0f;
+                    number(i + 2, 0.1f, 3.0f, &c.headLaunch.seconds);
+                }
+            }
+        } else if (w == "head_launch_speed") {
+            number(i + 1, 100.0f, 3000.0f, &c.headLaunch.speed);
+        } else if (w == "head_launch_quiet") {
+            float ms = NAN;
+            number(i + 1, 0.0f, 10000.0f, &ms);
+            if (std::isfinite(ms)) c.headLaunch.quietMs = static_cast<uint32_t>(ms);
         } else if (w == "fist_gate" || w == "fist_form" || w == "head_ragdoll") {
             bool* flag = w == "fist_gate" ? &c.gate.on : w == "fist_form" ? &c.gate.form : &c.head.on;
             if (i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {

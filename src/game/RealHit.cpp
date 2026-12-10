@@ -6949,6 +6949,87 @@ bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, fl
     return took;
 }
 
+// The head punch launch (HeadLaunch.h, hand_to_hand.txt head_launch; the owner 2026-12-10: "when
+// you punch them in the head, they go flying"): a hard head punch launches him as the parry kick
+// does (ParryKick.h EffectFor): a normal enemy his Stun and the full launch, an elite his guard
+// break (carried by the punch's hit) and half of it; a boss is left to the head knock's stagger.
+struct HeadLaunchPlan {
+    headlaunch::Result result = headlaunch::Result::Off;
+    headlaunch::Effect effect;
+    eliteboss::Rank rank = eliteboss::Rank::Normal;
+    int32_t archetype = -1;
+};
+
+headlaunch::Quiet g_headLaunchQuiet;  // the camera update only (PunchMeet)
+
+HeadLaunchPlan PlanHeadLaunch(uintptr_t target, float height, float speed, float before, bool beast,
+                              const unarmed::Config& config) {
+    HeadLaunchPlan plan;
+    const headlaunch::Settings& s = config.headLaunch;
+    headlaunch::Punch p;
+    p.fist = true;  // the punch rays only follow a closed fist (FistGate.h, FistUpdate)
+    p.speed = speed;
+    p.height = height;
+    p.beast = beast;
+    p.ally = false;  // BluntTarget refuses an ally before a punch gets here
+    p.alive = before > 0.0f;
+    p.busy = mushin::Active() || challenge::Slowed() || g_moving.load(std::memory_order_relaxed) ||
+             blockhit::SlowMotion();
+    const uint64_t now = GetTickCount64();
+    p.quiet = !g_headLaunchQuiet.Ready(target, now, s.quietMs);
+    if (s.on && !beast && damage::PartAt(height) == damage::Part::Head) {
+        uint32_t flags = 0;
+        float most = NAN;
+        ChargeClass(target, &plan.archetype, &flags, &most);
+        p.rank = eliteboss::RankOf(flags, plan.archetype);
+    }
+    plan.rank = p.rank;
+    plan.result = headlaunch::Decide(s, p);
+    plan.effect = headlaunch::EffectFor(s, p.rank);
+    if (headlaunch::Tells(plan.result)) {
+        static uint64_t said = 0;
+        static headlaunch::Result saidWhy = headlaunch::Result::Off;
+        if (plan.result != saidWhy || now - said >= 1000) {
+            said = now;
+            saidWhy = plan.result;
+            Log("hand-to-hand: head punch on %llX at %.0f cm/s (head_launch_speed %.0f): NO launch: %s",
+                static_cast<unsigned long long>(target), speed, s.speed, headlaunch::Name(plan.result));
+        }
+    }
+    return plan;
+}
+
+// After the punch's hit was made: his reaction and the launch. Returns what to log as the punch's
+// stagger.
+const char* HeadLaunch(uintptr_t jin, uintptr_t target, const HeadLaunchPlan& plan,
+                       const float velocity[3], float speed, bool killed, int side,
+                       const unarmed::Config& config) {
+    g_headLaunchQuiet.Note(target, GetTickCount64());
+    const headlaunch::Effect& e = plan.effect;
+    const char* reaction = "no reaction (the punch killed him)";
+    if (!killed && e.kick.reaction != parrykick::kReactionNone) {
+        reaction = enemyreaction::OnKicked(target, jin, e.kick.reaction) ? parrykick::ReactionName(e.kick.reaction)
+                                                                         : "his reaction did NOT start";
+    }
+    char what[64];
+    std::snprintf(what, sizeof(what), "%s %s (a head punch)", eliteboss::RankName(plan.rank),
+                  animal::Name(plan.archetype));
+    bool launched = false;
+    if (e.distance > 0.0f) {
+        const float way[2] = {velocity[0], velocity[1]};  // if he stands on Jin
+        launched = roommove::Launch(target, jin, way, e.distance, e.seconds, what, killed);
+    }
+    xr::CuePulse(0.6f, 120);
+    Log("hand-to-hand: head punch LAUNCH %llX %s (%.0f cm/s, %s, the %s fist, head_launch_speed "
+        "%.0f): %.0f cm over %.2f s, %s%s; %s%s",
+        static_cast<unsigned long long>(target), animal::Name(plan.archetype), speed,
+        eliteboss::RankName(plan.rank), unarmed::HandName(side), config.headLaunch.speed, e.distance,
+        e.seconds, e.distance > 0.0f ? (launched ? "launched" : "NOT launched (his place could not be read)")
+                                     : "no launch (head_launch 0)",
+        e.kick.guardBreak ? ", his guard BROKEN" : "", reaction, killed ? "; KILLED" : "");
+    return launched ? "LAUNCHED (a hard head punch)" : "the head punch launch FAILED";
+}
+
 // A ray of a fist met something: through the held scabbard's blunt path (BluntTarget), a person
 // takes the katana's hit by the fist's own scale. The fist is the bare hands' hand weapon
 // (unarmed::BareHands, HandWeapon.h): its knuckles' strike, its speed band, its wear, its
@@ -7002,8 +7083,18 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         const float wear = !beast && was.left > broken::kEmpty
                                ? weapon::StrikeWear(hands, was.most, speed)
                                : 0.0f;
-        const bool breaks = wear > 0.0f && broken::Breaks(was, wear);
-        hit.block = breaks ? broken::BreakingBlock(was, wear) : wear;
+        // The head punch launch (HeadLaunch.h), decided before the hit so that an elite's
+        // guard break rides on it.
+        const HeadLaunchPlan launchPlan = PlanHeadLaunch(target, height, speed, before, beast, config);
+        const bool launches = launchPlan.result == headlaunch::Result::Launch;
+        const bool breaks = launches ? launchPlan.effect.kick.guardBreak
+                                     : wear > 0.0f && broken::Breaks(was, wear);
+        hit.block = launches && breaks ? charge::kGuardBreak
+                    : breaks           ? broken::BreakingBlock(was, wear)
+                                       : wear;
+        if (launches) {
+            hit.throughGuard = true;  // as the parry kick's: the launch lands through his guard
+        }
         if (!MakeHit(hit)) {
             Log("punch: %s hit %llX at %.0f cm/s FAILED", unarmed::HandName(side),
                 static_cast<unsigned long long>(target), speed);
@@ -7016,7 +7107,11 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         static weapon::StaggerQuiet quiet;
         const char* stagger = "no stagger (nostagger, or slower than stagger)";
         const char* head = nullptr;  // the head punch's knock-down (HeadKnock.h)
-        if (HeadPunch(jin, target, hit, height, speed, velocity, beast, killed, side, config, &head)) {
+        if (launches) {
+            stagger = HeadLaunch(jin, target, launchPlan, velocity, speed, killed, side, config);
+        } else if (launchPlan.result == headlaunch::Result::Quiet) {
+            stagger = "no knock-down (he was launched just now)";
+        } else if (HeadPunch(jin, target, hit, height, speed, velocity, beast, killed, side, config, &head)) {
             stagger = head;
         } else if (killed) {
             stagger = "no stagger (the punch killed him)";

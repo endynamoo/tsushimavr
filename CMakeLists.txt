@@ -3089,6 +3089,11 @@ set_target_properties(parry_kick_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Hand-to-hand: the head punch launch (HeadLaunch.h, hand_to_hand.txt head_launch): a hard head
+# punch launches him as the parry kick does (an elite half, a boss a stagger). Run:
+#   build/bin/head_launch_selftest.exe
+tsv_selftest(head_launch_selftest)
+
 # Hand-to-hand H3 and H4: the charged launch punch (Charge.h: the gesture, the zone round the
 # gourd, the buzz, the cancels, the rule for elites and bosses) and the launch (Launch.h: the
 # push's path, its wall stop, four at once). Run:
