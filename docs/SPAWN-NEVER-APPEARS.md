@@ -146,3 +146,74 @@ Logs: `waits for its encounter`, `retired unsound after N settled looks: ...`, a
 `spawn: persons` line now counts the encounter waits, the unsound retirements and the
 backstop's null rosters (`the director's backstop passed N null rosters (on)`). If the
 backstop's count is ever above 0, the state of 14:49 came back and was passed over.
+
+## Live run 2 (15:56-15:59:39, test/combined-2026-12-10c) and the root cause
+
+[live] `tsushimavr.1.log`: the person path ran for 3.5 minutes. By 15:59:34.867: 22 persons made
+by the game, 1 made none (an Oni kind), **0 waited for their encounter, 0 retired unsound, the
+backstop passed 0 null rosters**: every encounter was whole when its person was asked and while
+it settled. From 15:59:18 to 15:59:39 the groups added +2 to a new systemic roster every 0.75 s
+(rosters `...4100`, `...4D80`, `...5000`, ... `...7F80`, each "2 of 2 added to the game's 1"):
+the pools (`more_enemies.txt` 48: a try every half second) start and drop one-member systemic
+groups all the time. Then `0xC0000005 at +0xA49D23, reading 0x220`, stack `+0xA49D23 <-
++0xA47238 <- +0xA627A4 <- +0xA60DBE <- +0x8CD4E9`: the same director, another walk
+(`+0xA49CE0`) of `[[director+0x28]+0x740]` with no null test.
+
+[static] What nulls an entry: the encounter's roster lists are **weak pointers**. `+0x8427A0(obj+0x10,
+&slot)` registers a slot in the object's list, `+0x842890` takes it out, and the object's end of
+life clears every registered slot (the encounter's list, `roster+0x250` back to the encounter,
+`member+0x28` to its roster: all such slots). Rosters are counted objects (`+0x7E03F0`: count
+`+8`, slots `+0x10`; the last release goes through vtable `+0x10`, `+0x7E0560`). The roster's end
+(`+0xB4AE80`) lets its members and its spawn request (`+0x208`) go; its destructor (`+0xB496F0`)
+unregisters its own slots.
+
+Root cause [inferred, high: it fits both crashes, the 0 counts above and the weak lists]: a group
+the pools drop takes its own people with its spawn request, and its rosters die. The mod's persons
+are not the request's: they stay, and with them the encounter and its combat director (the game's
+own people never outlive their rosters, so the director never meets a dead roster). The director
+then walks slots its dead rosters left null. Any of the ~40 walks can be the one, so no single-site
+backstop is enough.
+
+The fix: **the spawn system holds a reference on every roster it made a person in**
+(`RosterHolds`, 128 at most; full: no person asked, `Ask::NoHold`). A held roster can end (its
+members and request let go, its list emptied) but does not die, so the encounter's slots stay
+valid and the director's walks read an empty roster. It is let go (`MayLetGo`) once no member of
+ours is in it and its encounter no longer lists it, or is gone (`roster+0x250` is itself a weak
+slot, cleared when the encounter dies). The 10 s line: `rosters held N (T taken, L let go, F NOT
+held)`; each let-go is logged.
+
+Not done yet: the mod's persons whose group was dropped stay in the world (alive, fighting, and
+holding their encounter) until they are killed. A follow-up can defeat those far from Jin.
+
+## Crashes 3 and 4 (16:00:54, 16:02:18; 022d0082, persons on) and the design change
+
+[live] Both times, in one look: first `a oni member ... did not appear in 12 s (the game's person
+call made NO person): defeated in its roster by the game's code`, then 1-3 ms later SEVEN `a
+groups member ... retired unsound after 2 settled looks: its encounter has a roster not loaded`
+(seven different rosters: one shared encounter), each defeated with `+0x9455A0`, then the crash at
+`+0xA49D23` 105 ms and 97 ms later. Crash 1 (14:49:18.544 Oni retire, crash 18.864) and crash 2
+(15:59:34.867 Oni retire, crash 39.824) had the same Oni retirement before them.
+
+[static] `+0x9455A0` on a member with no person goes to `+0xB4AB00` -> `+0xB4AB10(roster,
+member, 3)`: the member's state 3, then the roster's recount `+0xB4DBF0` (it counts its members'
+states, `+0x945730`, and sends the roster's events, `+0x4E5580`). [inferred, high] The Oni host
+roster's last undefeated member was ours: the defeat made the roster defeated, the game ended it
+and it died, its slot in the shared encounter's list went null in the same look (the seven saw
+it), the seven defeats kept the director busy, and its next walk read the null. Before the person
+path (360 retirements, no crash) no person of ours kept that encounter's director walking.
+
+The design now:
+
+1. **Hold the whole encounter.** When a person is made, the spawn system takes a reference on its
+   roster and on every roster its encounter lists (both lists), and each look on any roster such
+   an encounter lists later. A roster of an encounter with our people can end but not die, so no
+   slot goes null. Let go when no member of ours is in it and no encounter lists it (or its
+   encounter is gone). 256 at most; no room: no person.
+2. **Never the game's defeat while the encounter is half loaded.** An unsound person is told once
+   and kept (no defeat). A never-appeared member whose encounter is half loaded is not retired; it
+   waits, and after 60 s it is left to the game as it is (forgotten, not defeated).
+3. **One retirement a second at most** over all callers (`RetireDue`), besides one a look.
+4. **Ask into a stable encounter only.** A person is asked only once its encounter has been whole
+   for 3 s without a break (`StableFor`); members are still made as before (no person: harmless,
+   the 360 of the first runs).
+5. The backstop at `+0xA4B5F5` stays (one site only; the holds are the fix).
