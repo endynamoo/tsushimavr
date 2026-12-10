@@ -38,6 +38,7 @@
 #include "game/FistGate.h"
 #include "game/HeadKnock.h"
 #include "game/HeadLaunch.h"
+#include "game/PunchHead.h"
 #include "game/HandWeapon.h"
 #include "game/Weapon.h"
 
@@ -96,6 +97,12 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //                        0.5); a number also turns it on
 //   head_launch_speed <cm/s> the slowest head punch that launches (100 to 3000; 700)
 //   head_launch_quiet <ms>   one launch a person this often at most (0 to 10000; 2000)
+// Where a punch met him (PunchHead.h, the live test of 2026-12-10: head punches read as the body):
+//   head_joint on|off    his neck joint decides the head first (on)
+//   head_reach <cm>      a fist this close to his neck joint, or above it, is on his head (5 to
+//                        40; 18)
+//   head_at <cm>         without his joint: the head from this height over his feet (100 to 200;
+//                        140)
 // 0.5 since bout 229 (was 0.15, the scabbard's: 2.5 to 7 of a bandit's 120 read as nothing).
 // With the katana's plain 25: a firm punch to the body 12.5, so about 10 solid punches fell a
 // 120-health enemy (the owner: 8 to 12), a light one 7.5, a hard one 18.75.
@@ -133,6 +140,7 @@ struct Config {
     handtohand::Settings gate;  // fist_gate, fist_form (FistGate.h)
     headknock::Settings head;   // head_ragdoll, head_knock (HeadKnock.h)
     headlaunch::Settings headLaunch;  // head_launch (HeadLaunch.h)
+    punchhead::Settings headPart;     // head_joint, head_reach, head_at (PunchHead.h)
 };
 
 // `exists`: the file is in the game folder; `text`, what is in it.
@@ -225,6 +233,15 @@ inline Config Parse(bool exists, const std::string& text) {
                     c.headLaunch.distance = m * 100.0f;
                     number(i + 2, 0.1f, 3.0f, &c.headLaunch.seconds);
                 }
+            }
+        } else if (w == "head_at") {
+            number(i + 1, 100.0f, 200.0f, &c.headPart.at);
+        } else if (w == "head_reach") {
+            number(i + 1, 5.0f, 40.0f, &c.headPart.reach);
+        } else if (w == "head_joint") {
+            if (i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {
+                c.headPart.joint = words[i + 1] == "on";
+                ++i;  // "off" here is the switch's, not the file's
             }
         } else if (w == "head_launch_speed") {
             number(i + 1, 100.0f, 3000.0f, &c.headLaunch.speed);

@@ -16,8 +16,8 @@
 //     ragdoll (ragdoll.txt `live` writes nothing yet) and not the game's kick by key (probe K2 is
 //     not measured).
 //   - Only a HARD punch: a closed fist (a punch is only ever a free fist's, FistGate.h) at
-//     `speed` cm/s or more (700, hand_to_hand.txt's `firm`) to the head (Damage.h PartAt, the rule
-//     every hit uses). A softer head punch keeps the head knock-down (HeadKnock.h, from 35 cm/s);
+//     `speed` cm/s or more (700, hand_to_hand.txt's `firm`) to the head (PunchHead.h: his neck joint,
+//     else head_at; handed on as a height Damage.h PartAt reads as the head). A softer head punch keeps the head knock-down (HeadKnock.h, from 35 cm/s);
 //     a punch below the head keeps the punch's own stagger.
 //   - Not while busy (Mushin, a standoff, a game move, the slow motion after a blade parry; Jin
 //     down or finishing stops the punches themselves), and once a person each `quietMs`.

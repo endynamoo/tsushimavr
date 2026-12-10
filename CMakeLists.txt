@@ -3094,6 +3094,11 @@ set_target_properties(parry_kick_selftest PROPERTIES
 #   build/bin/head_launch_selftest.exe
 tsv_selftest(head_launch_selftest)
 
+# Where a punch met him (PunchHead.h, hand_to_hand.txt head_joint/head_reach/head_at): his
+# neck joint first, else a lower height line. Run:
+#   build/bin/punch_head_selftest.exe
+tsv_selftest(punch_head_selftest)
+
 # Hand-to-hand H3 and H4: the charged launch punch (Charge.h: the gesture, the zone round the
 # gourd, the buzz, the cancels, the rule for elites and bosses) and the launch (Launch.h: the
 # push's path, its wall stop, four at once). Run:

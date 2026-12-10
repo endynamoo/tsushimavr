@@ -7063,7 +7063,25 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         return false;
     }
     float feet[3] = {};
-    const float height = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
+    const float measured = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
+    // His head or not by his own neck joint, else head_at (PunchHead.h; the fixed 160 cm missed
+    // most head punches). The rest of the pipeline reads the part as a height (PipelineHeight).
+    float neck[3] = {NAN, NAN, NAN};
+    int neckJoint = -1;
+    const bool neckKnown =
+        !beast && config.headPart.joint && dismember::NeckPoint(jin, target, neck, &neckJoint);
+    const punchhead::Where where = punchhead::Decide(config.headPart, measured, ray.at, neck, neckKnown);
+    const float height = punchhead::PipelineHeight(where.part, measured);
+    char part[64];
+    if (where.rule == punchhead::Rule::Joint) {
+        std::snprintf(part, sizeof(part), "%s (joint %d, %.0f cm)",
+                      where.part == damage::Part::Head ? "HEAD" : damage::Name(where.part), neckJoint,
+                      where.distance);
+    } else {
+        std::snprintf(part, sizeof(part), "%s (by height, head_at %.0f)",
+                      where.part == damage::Part::Head ? "HEAD" : damage::Name(where.part),
+                      config.headPart.at);
+    }
     const float plain = hit.amount;
     const weapon::HandWeaponDef hands = unarmed::BareHands(config);
     const weapon::StrikeSurface& knuckles = hands.strikes[0];
@@ -7139,7 +7157,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
             "the katana's %.1f times %.2f, the fist's scale %.2f); guard %.1f of %.1f, wear %.1f%s; "
             "%s%s",
             unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
-            jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
+            jab ? "jab" : "hook", part, measured, before, plain,
             knuckles.damage, weapon::ScaleAt(hands.speed, speed), was.left, was.most, hit.block,
             breaks ? ": BREAKS it (the game's guard break, a stun)" : "", stagger,
             killed ? "; KILLED" : "");
@@ -7148,7 +7166,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     Log("punch: %s hit %llX at %.0f cm/s, amount %.1f (a %s to the %s at %.0f cm, %.2f health; "
         "the katana's %.1f times %.2f, the fist's scale %.2f): the CHARGED punch",
         unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
-        jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
+        jab ? "jab" : "hook", part, measured, before, plain,
         knuckles.damage, weapon::ScaleAt(hands.speed, speed));
     int32_t archetype = -1;
     uint32_t flags = 0;
