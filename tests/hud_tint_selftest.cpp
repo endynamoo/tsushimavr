@@ -309,7 +309,7 @@ struct Quads {
     int hud = 0;         // HUD pixels with alpha 1 in the game
 };
 
-Quads Render(float level, bool guardOn, const hudtint::Verdict& v) {
+Quads Render(float level, bool guardOn, const hudtint::Verdict& v, bool neutral = false) {
     float pre[hud::kWashProbes][3], post[hud::kWashProbes][3];
     const hud::WashProbe* probes = hud::WashProbes();
     for (int p = 0; p < hud::kWashProbes; ++p) Pixel(probes[p].u, probes[p].v, level, true, pre[p], post[p]);
@@ -322,7 +322,7 @@ Quads Render(float level, bool guardOn, const hudtint::Verdict& v) {
             for (float vv = parts[k].v0 + 0.004f; vv < parts[k].v1; vv += 0.006f) {
                 float a0[3], a1[3], out[3], c[3], alpha = 0.0f;
                 Pixel(u, vv, level, true, a0, a1);
-                const float a = hud::MaskPixelWash(a1, a0, mask, wash, u, vv, out);
+                const float a = hud::MaskPixelWash(a1, a0, mask, wash, u, vv, out, neutral);
                 const bool isHud = Hud(u, vv, c, &alpha);
                 if (isHud && alpha >= 1.0f) {
                     ++q.hud;
@@ -392,6 +392,13 @@ void TestQuads() {
         Check("quads: no vignette, no red", q.red == 0, q.worst);
         Check("quads: no vignette, the HUD all there", q.hudKept == q.hud && q.hud > 50);
     }
+    // With NeutralUi on as well (the quads in the game): the same, no red and the HUD kept.
+    for (float level : {1.0f, 0.6f, 0.35f, 0.2f, 0.0f}) {
+        const Quads q = Render(level, level > 0.0f, held, true);
+        Check("quads: with the fit, no red", q.red == 0, q.worst);
+        Check("quads: with the fit, the HUD stays", q.hud > 50 && q.hudKept >= q.hud * 95 / 100,
+              static_cast<float>(q.hudKept));
+    }
 }
 
 // ---------------------------------------------------------------- the shader and the pipeline
@@ -422,18 +429,163 @@ void TestShader() {
                                                std::string::npos);
     Check("shader: what is left", text.find("float3 left = moved - towards * to - both * black * dark;") !=
                                       std::string::npos);
-    Check("shader: kept by it", text.find("maskAlpha = maskAlpha * keepLight * input.keep * tintKeep;") !=
+    Check("shader: kept by it", text.find("maskAlpha = maskAlpha * input.keep * tintKeep;") !=
                                     std::string::npos);
+    // NeutralUi (HudLayout.h): the same fit, after keepLight and before the guard, quads only.
+    Check("shader: the fit's constants", text.find("float4 fit;") != std::string::npos);
+    Check("shader: keepLight before the fit",
+          text.find("maskAlpha = maskAlpha * keepLight;") < text.find("float nAlpha"));
+    Check("shader: the fit's alpha",
+          text.find("float nAlpha = (nD * nP / 3.0 - nE) / max(spread, 0.000001);") != std::string::npos);
+    Check("shader: the fit's grey", text.find("float nS = (nAlpha * nP + nD) / 3.0;") != std::string::npos);
+    std::snprintf(line, sizeof(line), "step(%.2f, nAlpha) * step(nAlpha, %.1f) * step(-%.2f, nS)",
+                  hud::kNeutralLeast, hud::kNeutralMost, hud::kNeutralSlack);
+    Check("shader: the fit's limits", text.find(line) != std::string::npos);
+    std::snprintf(line, sizeof(line), "step(nS, nAlpha + %.2f) * step(%.2f, spread)", hud::kNeutralSlack,
+                  hud::kNeutralSpread0);
+    Check("shader: the fit's spread", text.find(line) != std::string::npos);
+    std::snprintf(line, sizeof(line), "smoothstep(%.2f, %.2f, spread) * (1.0 - smoothstep(%.2f, %.2f, nOff))",
+                  hud::kNeutralSpread0, hud::kNeutralSpread1, hud::kNeutralOff0, hud::kNeutralOff1);
+    Check("shader: the fit's weight", text.find(line) != std::string::npos);
+    Check("shader: the fit on the quads only, by fit.x",
+          text.find("saturate(fit.x) * (1.0 - step(0.5, mask.w));") != std::string::npos);
+    Check("shader: the fit's colour and alpha",
+          text.find("maskColor = lerp(maskColor, nGrey * nLeast, nWeight);") != std::string::npos &&
+              text.find("maskAlpha = lerp(maskAlpha, nLeast, nWeight);") != std::string::npos);
     Check("shader: no branches", text.find("if (") == std::string::npos);
     const std::string layer = ReadAll(std::string(TSUSHIMAVR_SOURCE_DIR) + "/src/xr/HudLayer.cpp");
-    Check("pipeline: 16 numbers for b0", layer.find("Num32BitValues = 16;") != std::string::npos);
-    Check("pipeline: both draws give 16", layer.find("SetGraphicsRoot32BitConstants(1, 12") == std::string::npos &&
-                                              layer.find("SetGraphicsRoot32BitConstants(1, 16") != std::string::npos);
+    Check("pipeline: 20 numbers for b0", layer.find("Num32BitValues = 20;") != std::string::npos);
+    Check("pipeline: every draw gives 20", layer.find("SetGraphicsRoot32BitConstants(1, 12") == std::string::npos &&
+                                               layer.find("SetGraphicsRoot32BitConstants(1, 16") == std::string::npos &&
+                                               layer.find("SetGraphicsRoot32BitConstants(1, 20") != std::string::npos);
+    Check("pipeline: no 16-number arrays left", layer.find("[16]") == std::string::npos);
+    Check("pipeline: the fit on the quads with the pair",
+          layer.find("haveBeforeUi && neutralUi ? 1.0f : 0.0f") != std::string::npos);
 }
 
 }  // namespace
 
+// ---------------------------------------------------------------- NeutralUi (2026-12-10)
+
+// A UI of grey g at alpha k over pre, as the game blends it.
+void Over(const float pre[3], float g, float k, float post[3]) {
+    for (int i = 0; i < 3; ++i) post[i] = pre[i] + k * (g - pre[i]);
+}
+
+float RedLead(const float c[3]) { return c[0] - std::fmax(c[1], c[2]); }
+
+void TestNeutral() {
+    const float flash[3] = {0.70f, 0.10f, 0.08f};  // the hit's red, drawn before the UI pass
+    const float grass[3] = {0.08f, 0.12f, 0.06f};
+    const float grey[3] = {0.40f, 0.40f, 0.40f};
+    const float m = 0.03f;
+    float post[3], out[3];
+    // The dark panel behind the health (grey 0.15 at 50 %) over the flash: MaskPixel alone keeps
+    // it whole, red; the fit makes it the panel's grey at its alpha.
+    Over(flash, 0.15f, 0.5f, post);
+    hud::Neutral n = hud::FitNeutral(post, flash);
+    Check("neutral: the panel's alpha", std::fabs(n.alpha - 0.5f) < 0.01f, n.alpha);
+    Check("neutral: the panel's grey", std::fabs(n.grey - 0.15f) < 0.01f, n.grey);
+    Check("neutral: the panel fits", n.weight > 0.99f, n.weight);
+    float a = hud::MaskPixel(post, flash, m, out);
+    Check("neutral: without the fit the panel is red and whole", a > 0.99f && RedLead(out) > 0.25f, RedLead(out));
+    a = hud::NeutralUi(post, flash, a, out);
+    Check("neutral: with it no red", std::fabs(RedLead(out)) < 0.01f, RedLead(out));
+    Check("neutral: with it the panel's alpha", std::fabs(a - 0.5f) < 0.01f, a);
+    Check("neutral: with it the panel's colour", std::fabs(out[1] - 0.075f) < 0.01f, out[1]);
+    // The same panel over the grass (dark, nearly grey): MaskPixel keeps little, and the fit
+    // leaves that as it is.
+    Over(grass, 0.15f, 0.5f, post);
+    a = hud::MaskPixel(post, grass, m, out);
+    const float grassA = hud::NeutralUi(post, grass, a, out);
+    Check("neutral: the panel over the grass, little", grassA < 0.1f, grassA);
+    Check("neutral: the panel over the grass, as MaskPixel", grassA == a, grassA - a);
+    // Opaque UI over the flash: white text, a grey icon: as before.
+    const float white[3] = {1.0f, 1.0f, 1.0f};
+    a = hud::MaskPixel(white, flash, m, out);
+    a = hud::NeutralUi(white, flash, a, out);
+    Check("neutral: white text over the flash stays white", a > 0.99f && out[0] > 0.99f && out[1] > 0.99f, out[1]);
+    a = hud::MaskPixel(grey, flash, m, out);
+    a = hud::NeutralUi(grey, flash, a, out);
+    Check("neutral: a grey icon over the flash stays grey and whole",
+          a > 0.99f && std::fabs(out[0] - 0.4f) < 0.01f && std::fabs(out[1] - 0.4f) < 0.01f, out[0]);
+    // White text at 60 % (its soft edge) over the flash: no red in it.
+    Over(flash, 1.0f, 0.6f, post);
+    a = hud::MaskPixel(post, flash, m, out);
+    a = hud::NeutralUi(post, flash, a, out);
+    Check("neutral: a soft edge over the flash, no red", std::fabs(RedLead(out)) < 0.01f, RedLead(out));
+    Check("neutral: a soft edge keeps its alpha", std::fabs(a - 0.6f) < 0.01f, a);
+    // Coloured UI does not fit: the red health bar and a gold icon keep MaskPixel's.
+    const float bar[3] = {0.80f, 0.10f, 0.10f}, gold[3] = {1.0f, 0.80f, 0.30f};
+    const float* const coloured[2] = {bar, gold};
+    const float* const worlds[3] = {flash, grass, grey};
+    for (const float* c : coloured) {
+        for (const float* w : worlds) {
+            float before[3];
+            const float a0 = hud::MaskPixel(c, w, m, before);
+            for (int i = 0; i < 3; ++i) out[i] = before[i];
+            const float a1 = hud::NeutralUi(c, w, a0, out);
+            float most = std::fabs(a1 - a0);
+            for (int i = 0; i < 3; ++i) most = std::fmax(most, std::fabs(out[i] - before[i]));
+            Check("neutral: coloured UI keeps MaskPixel's", most < 0.01f, most);
+        }
+    }
+    // Over a grey world nothing changes (no spread: the fit cannot tell).
+    Over(grey, 0.15f, 0.5f, post);
+    n = hud::FitNeutral(post, grey);
+    Check("neutral: a grey world, no fit", n.weight == 0.0f, n.weight);
+    // Nothing changed: no fit.
+    n = hud::FitNeutral(flash, flash);
+    Check("neutral: nothing changed, no fit", n.weight == 0.0f, n.weight);
+    // The quads' pixel: off by default (MaskPixelWash as before), on with neutral.
+    hud::Wash none;
+    Over(flash, 0.15f, 0.5f, post);
+    float offOut[3], onOut[3];
+    const float off = hud::MaskPixelWash(post, flash, m, none, 0.1f, 0.9f, offOut);
+    const float on = hud::MaskPixelWash(post, flash, m, none, 0.1f, 0.9f, onOut, true);
+    Check("neutral: MaskPixelWash off, red", off > 0.99f && RedLead(offOut) > 0.25f, RedLead(offOut));
+    Check("neutral: MaskPixelWash on, grey", std::fabs(on - 0.5f) < 0.01f && std::fabs(RedLead(onOut)) < 0.01f,
+          RedLead(onOut));
+
+    // The log's survey: a flash in the world under the HUD, read as the present thread reads it.
+    std::vector<hudtint::Sample> rows(13 * 160);
+    for (size_t p = 0; p < rows.size(); ++p) {
+        hudtint::Sample& s = rows[p];
+        const bool panel = p % 20 == 0;  // 5 %: the dark panel over it
+        for (int i = 0; i < 3; ++i) s.pre[i] = std::round(flash[i] * 255.0f) / 255.0f;
+        if (panel) {
+            Over(s.pre, 0.15f, 0.5f, s.post);
+            for (int i = 0; i < 3; ++i) s.post[i] = std::round(s.post[i] * 255.0f) / 255.0f;
+        } else {
+            for (int i = 0; i < 3; ++i) s.post[i] = s.pre[i];
+        }
+    }
+    hudtint::RedWorld r = hudtint::Survey(rows.data(), static_cast<int>(rows.size()));
+    Check("survey: red before the UI pass", r.pre > 0.99f, r.pre);
+    Check("survey: and after it (the panels darker, still red)", r.post > 0.99f, r.post);
+    Check("survey: a red image", r.red());
+    Check("survey: the panels are see-through grey", std::fabs(r.seeThrough - 0.05f) < 0.005f, r.seeThrough);
+    Check("survey: red on the quads without the fit", r.redBefore > 0.25f, r.redBefore);
+    Check("survey: none with it", r.redAfter < 0.02f, r.redAfter);
+    // A red tint drawn in the UI pass only: red after, not before.
+    for (hudtint::Sample& s : rows) {
+        for (int i = 0; i < 3; ++i) s.pre[i] = grass[i];
+        Over(s.pre, 0.0f, 0.0f, s.post);
+        for (int i = 0; i < 3; ++i) s.post[i] = s.pre[i] + 0.8f * (kRed[i] - s.pre[i]);
+    }
+    r = hudtint::Survey(rows.data(), static_cast<int>(rows.size()));
+    Check("survey: a UI-pass tint is red after only", r.pre == 0.0f && r.post > 0.99f, r.post);
+    // The grass alone: nothing.
+    for (hudtint::Sample& s : rows) {
+        for (int i = 0; i < 3; ++i) s.pre[i] = s.post[i] = grass[i];
+    }
+    r = hudtint::Survey(rows.data(), static_cast<int>(rows.size()));
+    Check("survey: the grass, no red", !r.red() && r.seeThrough == 0.0f, r.post);
+    Check("survey: no points", !hudtint::Survey(nullptr, 0).red());
+}
+
 int main() {
+    TestNeutral();
     TestClassify();
     TestRows();
     TestGuard();
