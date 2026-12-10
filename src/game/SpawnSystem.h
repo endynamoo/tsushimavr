@@ -375,64 +375,14 @@ inline bool EncounterClean(const uintptr_t* entries, int count, IsRoster isRoste
     return true;
 }
 
-// Holding the rosters the mod's persons stand in (2026-12-10, the crash of 15:59:39 at
-// +0xA49D23, the same director walk at another place). The encounter's lists hold its rosters as
-// weak pointers (+0x8427A0 registers the slot in the roster's +0x10 list; the roster's end of life
-// nulls every slot). A person the mod asks for is not one of its group's spawn request, so when
-// the group goes (the pools churn them) its people go and its rosters die, but ours stay, with
-// the encounter and its director, which walks the now null slots. So the spawn system takes a
-// reference on each roster it made a person in (the game's own count, +8; the last one lets it go
-// through its vtable +0x10, +0x7E0560) and lets it go only when no member of ours is in it and its
-// encounter no longer lists it (or is gone: [roster+0x250] is itself a weak slot).
-class RosterHolds {
-public:
-    static constexpr int kSize = 256;
-    bool Has(uintptr_t roster) const {
-        if (!roster) return false;
-        for (uintptr_t r : at_) {
-            if (r == roster) return true;
-        }
-        return false;
-    }
-    bool Room(int n = 1) const { return count() + n <= kSize; }
-    // Kept (false if already held, none, or no room).
-    bool Add(uintptr_t roster) {
-        if (!roster || Has(roster)) return false;
-        for (uintptr_t& r : at_) {
-            if (!r) {
-                r = roster;
-                return true;
-            }
-        }
-        return false;
-    }
-    bool Remove(uintptr_t roster) {
-        for (uintptr_t& r : at_) {
-            if (roster && r == roster) {
-                r = 0;
-                return true;
-            }
-        }
-        return false;
-    }
-    int count() const {
-        int n = 0;
-        for (uintptr_t r : at_) n += r ? 1 : 0;
-        return n;
-    }
-    template <typename F>
-    void ForEach(F f) const {
-        for (uintptr_t r : at_) {
-            if (r) f(r);
-        }
-    }
-
-private:
-    uintptr_t at_[kSize] = {};
-};
-
-// A held roster is let go when no member of ours is in it and no encounter lists it.
-inline bool MayLetGo(bool oursIn, bool listed) { return !oursIn && !listed; }
+// No roster is held by the mod (2026-12-10, crash 8 at +0xB4C089, 17:16:47): e4720deb took a
+// reference on every roster of an encounter with our people (`RosterHolds`) so that none could
+// die while listed. But a roster the game tears down with its world (Jin dead, the world
+// unloading) has parts that go with their owners whatever its count; kept alive by our reference,
+// its own end later read them freed ([roster+0xF0] garbage, in its request's release,
+// +0xB4AF1E -> +0xB49A40 -> +0xB4D0B0 -> +0xB4BC10). The rosters went null under the director
+// only after the game's defeat of a member of ours (crashes 1 to 7), which the mod no longer
+// calls (LeaveMember), so the holds are gone.
 
 // A never-appeared member whose encounter stays half loaded is not defeated; after kLeaveMs from
 // its making it is left to the game as it is (forgotten).

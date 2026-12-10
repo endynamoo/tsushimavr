@@ -397,3 +397,29 @@ so the Oni now get rosters of their own, made by the game.
   rosters' snapshot component is not known to cover them).
 - Oni and Mongols are both the hostile side: separate rosters and encounters, but they do not
   fight each other.
+
+## Crash 8 (17:16:47.366, efa5fcc3 + feat/oni-own-groups): +0xB4C089, and the holds removed
+
+[static] The stack is the roster's own end: `+0xB4AF1E` lets the roster's spawn request
+(`roster+0x208`) go; its destructor (`+0xB49A40`) unlinks it from its roster with `+0xB4D0B0`
+(`r10 = [request+0x28]` the roster, its requests at `roster+0xF8`, count `+0x100`), which calls
+`+0xB4BC10(roster+0xF0)`; at its end `+0xB4C07F` reads `rax = [roster+0xF0]` and `+0xB4C089`
+reads `[rax+0x228]` (a roster's member count). `rax` was `0x2BA00000252`: the roster's own
+`+0xF0` was garbage: the roster's memory was not a roster's any more while its end ran. The world
+was unloading (Jin dead, `death is final ... asked 225 time(s)`).
+
+(2) The mod's hook at `+0xB4AE80` runs before the game's own end and only drops bookkeeping under
+the spawn system's lock (`RosterEnded`, `Forget`); it reads and frees nothing of the game's.
+(3) A member the mod left keeps no pointer of the mod's: MakeMember's constructor copies the 0x30
+bytes of its entry into the member (`+0x40..+0x70`), so the mod's entry copies (`g_copies`) are
+not referred to; `+0x68` is a value; `+0x70` is a person the game made. The Oni conversion of
+feat/oni-own-groups is not in this branch (not checked here).
+
+[inferred, medium-high] The one thing the mod did to rosters' lives: since e4720deb it took a
+reference (`+8`) on every roster of an encounter with our people and kept it until the encounter
+let the roster go. A roster the game tears down with its world loses parts with their owners
+whatever its count; kept alive by our reference, its end later read them freed. The holds were
+there only because rosters went null under the director, and they went null only after the
+game's defeat of a member of ours (crashes 1 to 7), which the mod no longer calls. So **the
+holds are removed**: the mod takes no reference on any roster. Kept: no defeat (`LeaveMember`),
+the calm gate, the own-kind rule, the 3 s stable encounter, the settle, the backstop.

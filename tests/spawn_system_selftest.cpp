@@ -811,22 +811,7 @@ void TestPerson() {
     Check("kind: a foreign kind is the game's answer, not a wait",
           !Limit(Refusal::ForeignKind) && std::strcmp(RefusalName(Refusal::ForeignKind), "?") != 0);
 
-    // Holding the rosters our persons stand in (the crash of 15:59:39).
-    static RosterHolds h;
-    h = RosterHolds();
-    Check("holds: none", h.count() == 0 && !h.Has(0x100) && h.Room() && !h.Has(0));
-    Check("holds: add once", h.Add(0x100) && !h.Add(0x100) && !h.Add(0) && h.Has(0x100) && h.count() == 1);
-    for (uintptr_t r = 1; r < RosterHolds::kSize; ++r) h.Add(0x1000 + r);
-    Check("holds: full", h.count() == RosterHolds::kSize && !h.Room() && !h.Add(0x9999) && h.Room(0));
-    Check("holds: remove", h.Remove(0x100) && !h.Remove(0x100) && !h.Has(0x100) && h.Room() && !h.Room(2) &&
-                               !h.Remove(0));
-    int seen = 0;
-    h.ForEach([&](uintptr_t) { ++seen; });
-    Check("holds: each", seen == RosterHolds::kSize - 1);
-    Check("holds: let go only when no member of ours is in it and no encounter lists it",
-          MayLetGo(false, false) && !MayLetGo(true, false) && !MayLetGo(false, true) && !MayLetGo(true, true));
-    Check("holds: a full table asks no person", std::strstr(AskName(Ask::NoHold), "hold") != nullptr &&
-                                                    !WantsPerson(Ask::NoHold));
+    Check("holds: none any more, a full table never refuses", !WantsPerson(Ask::NoHold));
 }
 
 int main() {
