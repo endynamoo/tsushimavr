@@ -12,8 +12,12 @@
 
 #include "common/Log.h"
 #include "feature/Feature.h"
+#include "game/ChiHomuraGame.h"
 #include "game/InfiniteResolve.h"
 #include "game/IntroHorde.h"
+#include "game/MushinGame.h"
+#include "game/ResolveHud.h"
+#include "xr/DebugPanelLayer.h"
 
 namespace tsv::infiniteresolve {
 namespace {
@@ -29,6 +33,19 @@ std::atomic<bool> g_file{false};
 std::atomic<int> g_changeLines{0};
 std::atomic<uint32_t> g_keptSince{0};
 std::atomic<uint64_t> g_keptLogged{0};
+
+// Resolve shown in real time (ResolveHud.h). What the setter last stored on Jin (its float's
+// bits), seen by the hook (the game's thread); the mod's change is the difference.
+constexpr uint32_t kSetter = 0x8FB680;  // the setter itself (docs/SIGNATURES.md ResolveSet)
+constexpr uint8_t kSetterBytes[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48,
+                                    0x89, 0x70, 0x18, 0x4C, 0x89, 0x70, 0x20};
+using SetterFn = void(__fastcall*)(uintptr_t hero, float value, uint64_t reason, uint8_t flag,
+                                   float delta);
+SetterFn g_setter = nullptr;               // the bytes matched (Install)
+std::atomic<uint32_t> g_storedBits{0};
+std::atomic<uintptr_t> g_storedJin{0};     // the hero the stored value is of (0: none yet)
+std::atomic<uint8_t> g_hudMode{static_cast<uint8_t>(resolvehud::Mode::Both)};
+bool g_replaying = false;                  // the game's thread: our own setter call runs
 
 template <typename T>
 bool ReadValue(uintptr_t address, T* out) {
@@ -70,6 +87,17 @@ void OnResolveSet(SafetyHookContext& ctx) {
     const bool on = g_file.load(std::memory_order_relaxed);
     const float max = MaxOf(jin);
     const float keep = Keep(on, true, was, wanted, max);
+    {
+        const float stored = on ? keep : wanted;
+        uint32_t bits = 0;
+        std::memcpy(&bits, &stored, sizeof(bits));
+        g_storedBits.store(bits, std::memory_order_relaxed);
+        g_storedJin.store(jin, std::memory_order_relaxed);
+    }
+    if (g_replaying) {
+        if (on) ctx.xmm1.f32[0] = keep;
+        return;  // the mod's own change, played for the HUD: SyncHud logs it
+    }
     if (on && std::memcmp(&keep, &wanted, sizeof(keep)) != 0) {
         ctx.xmm1.f32[0] = keep;
         const uint32_t since = g_keptSince.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -89,6 +117,38 @@ void OnResolveSet(SafetyHookContext& ctx) {
     }
 }
 
+// The game's thread: the setter, as a game spend calls it (+0x8E2A97: hero, new, reason, flag,
+// delta); false if it faulted.
+bool CallSetter(uintptr_t jin, float value, float delta) {
+    __try {
+        g_setter(jin, value, 0, 0, delta);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The game's thread: put `old` back only if Jin's Resolve is still `current` (a pose job's spend
+// in between is not lost), as one compare-and-swap of the float's bits.
+bool PutBack(uintptr_t jin, float current, float old) {
+    LONG want = 0, put = 0;
+    std::memcpy(&want, &current, sizeof(want));
+    std::memcpy(&put, &old, sizeof(put));
+    __try {
+        return InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(jin + kResolveAt), put,
+                                          want) == want;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void WriteResolve(uintptr_t jin, float value) {
+    __try {
+        *reinterpret_cast<volatile float*>(jin + kResolveAt) = value;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 }  // namespace
 
 void Install(uintptr_t base) {
@@ -101,6 +161,13 @@ void Install(uintptr_t base) {
         g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSetHook), &OnResolveSet);
     }
     g_known.store(same, std::memory_order_relaxed);
+    if (same && g_hook && Matches(kSetter, kSetterBytes, sizeof(kSetterBytes))) {
+        g_setter = reinterpret_cast<SetterFn>(base + kSetter);
+    }
+    Log("%s: the game's Resolve setter (+0x%X) %s: the mod's Resolve changes %s", resolvehud::kName,
+        kSetter, g_setter ? "matched" : "NOT matched",
+        g_setter ? "can be played through it (the HUD's meter told at once)"
+                 : "stay silent to the HUD's meter (the mod's pips still work)");
     if (g_hook) {
         Log("resolve: Jin's Resolve is +0x%X (most: %.0f + his +0x%X), its setter hooked "
             "(+0x%X); infinite_resolve.txt keeps it full",
@@ -166,6 +233,92 @@ void TopUp(uintptr_t base) {
 
 bool On() { return g_file.load(std::memory_order_relaxed) && static_cast<bool>(g_hook); }
 
+void SetHudMode(uint8_t mode, bool bad) {
+    const uint8_t was = g_hudMode.exchange(mode, std::memory_order_relaxed);
+    static bool said = false;
+    if (said && was == mode && !bad) return;
+    said = true;
+    Log("%s: mushin.txt: resolve_hud %s%s", resolvehud::kName,
+        resolvehud::ModeName(static_cast<resolvehud::Mode>(mode)),
+        bad ? " (`resolve_hud` takes on, off, game or pips: the rest kept)" : "");
+}
+
+void SyncHud(uintptr_t jin) {
+    static resolvehud::Readout readout;
+    static uint64_t lastSync = 0;
+    static uint64_t lastLog = 0;
+    static int played = 0;       // since the last line
+    static int playedAll = 0;
+    static float firstFrom = 0.0f;
+    const auto mode = static_cast<resolvehud::Mode>(g_hudMode.load(std::memory_order_relaxed));
+    if (mode == resolvehud::Mode::Off || !g_base || !jin) return;
+    uintptr_t vtable = 0;
+    if (jin != Jin(g_base) || !ReadValue(jin, &vtable) || vtable != g_base + kHeroVtable) return;
+    const uint64_t now = GetTickCount64();
+    float current = 0.0f;
+    const bool known = ReadValue(jin + kResolveAt, &current) && resolvehud::Sane(current);
+    const bool storedKnown = g_storedJin.load(std::memory_order_relaxed) == jin;
+    float stored = 0.0f;
+    {
+        const uint32_t bits = g_storedBits.load(std::memory_order_relaxed);
+        std::memcpy(&stored, &bits, sizeof(stored));
+    }
+    const bool modChange =
+        known && storedKnown && std::fabs(current - stored) > resolvehud::kSame;
+    // The game's meter: the mod's change played through the game's own setter.
+    if (g_setter && resolvehud::SyncOn(mode) && known &&
+        resolvehud::SyncDue(now, current, stored, storedKnown, lastSync)) {
+        lastSync = now;
+        bool made = false;
+        if (PutBack(jin, current, stored)) {
+            g_replaying = true;
+            made = CallSetter(jin, current, current - stored);
+            g_replaying = false;
+            if (!made) {
+                // It faulted: the mod's value back, and no more calls this session.
+                WriteResolve(jin, current);
+                g_setter = nullptr;
+                Log("%s: the game's Resolve setter FAULTED: Resolve %.2f kept, no more calls this "
+                    "session (the pips still work)",
+                    resolvehud::kName, current);
+            }
+        }
+        if (made) {
+            if (played == 0) firstFrom = stored;
+            ++played;
+            ++playedAll;
+            if (now - lastLog >= 2000) {
+                Log("%s: the mod's Resolve change played through the game's setter: %.2f -> %.2f "
+                    "(the HUD's meter told; %d call(s) since the last line, %d this start)",
+                    resolvehud::kName, firstFrom, current, played, playedAll);
+                lastLog = now;
+                played = 0;
+            }
+        }
+    }
+    // The mod's own pips.
+    if (!resolvehud::PipsOn(mode)) return;
+    resolvehud::ReadoutIn in;
+    in.now = now;
+    in.running = mushin::Active() || chihomura::Active();
+    in.modChange = modChange;
+    in.known = known;
+    in.resolve = current;
+    in.most = MaxOf(jin);
+    char text[48];
+    const resolvehud::ReadoutOut out = readout.Update(in, text, sizeof(text));
+    if (out.show && out.redraw) {
+        xr::debugpanellayer::UpdateBanner(text, resolvehud::kBannerMs, resolvehud::kYawDeg,
+                                          resolvehud::kPitchDeg);
+    }
+    if (out.began) {
+        Log("%s: the pips up (%s): %s", resolvehud::kName,
+            in.running ? "Mushin or Chi-Homura runs" : "the mod changed Resolve", text);
+    } else if (out.ended) {
+        Log("%s: the pips down", resolvehud::kName);
+    }
+}
+
 bool PlaceKnown() { return g_known.load(std::memory_order_relaxed); }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
@@ -182,6 +335,10 @@ public:
     }
     void Remove() override {
         infiniteresolve::Remove();
+    }
+    // The image's body block (game thread): Resolve shown in real time (ResolveHud.h).
+    void OnBody(const feature::BodyCtx& c) override {
+        infiniteresolve::SyncHud(c.jin);
     }
     // The control thread's reads of this feature's files (P7), at its points (Features.cpp
     // `.reads`), moved from the hub as they were.

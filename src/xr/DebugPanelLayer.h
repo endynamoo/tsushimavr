@@ -71,6 +71,12 @@ void ShowAlert(const std::string& title, const std::string& body, uint64_t ms);
 // safe mode (no layer).
 void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg);
 
+// Any thread: the same strip as a running readout (game/ResolveHud.h: Resolve in real time): a
+// new text, its place kept while it is up (no jump), `ms` more of it from now; the old text stays
+// in the headset until the new one is drawn. False (nothing done) while a ShowBanner banner (a
+// new item) is in its time: the item's banner is never replaced by it.
+bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg);
+
 // The banner's quad for this frame, while it is in its time (as Layer). XR thread.
 bool BannerLayer(XrSpace space, const float head[3], const float headOrientation[4],
                  XrCompositionLayerQuad* quad);

@@ -1029,6 +1029,8 @@ const std::vector<std::string> kBodyBefore = {
     "blockhit::LogSparks()",
     "FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen)",
     "nativespine::GazeHeading(centre)",
+    // Resolve shown in real time (ResolveHud.h, 2026-12-10): a row of its own, after the gaze.
+    "infiniteresolve::SyncHud(jin)",
     "enemies::HordeTick(eye, gaze, bodyHero)",
     "legends::Tick(jin, bodyHero)",
 };

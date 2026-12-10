@@ -3193,6 +3193,11 @@ tsv_selftest(liberation_selftest)
 # pairing of a time stop, a reward screen and the HUD's card.
 #   build\bin\item_banner_selftest.exe
 tsv_selftest(item_banner_selftest)
+
+# Resolve shown in real time (src/game/ResolveHud.h): mushin.txt's `resolve_hud`, when the
+# mod's change is played through the game's setter, and the pips' text and time.
+#   build\bin\resolve_hud_selftest.exe
+tsv_selftest(resolve_hud_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'

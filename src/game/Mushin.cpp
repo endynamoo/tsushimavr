@@ -20,6 +20,7 @@
 #include "game/CameraProbe.h"
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/ResolveHud.h"
 #include "game/Mushin.h"
 #include "game/MushinHilt.h"
 #include "game/MushinLayers.h"
@@ -495,6 +496,12 @@ void SetUnlocked(bool unlocked) { g_unlocked.store(unlocked, std::memory_order_r
 
 void SetSettings(bool exists, const std::string& text) {
     const Settings s = Parse(exists, text);
+    {
+        // Resolve shown in real time (ResolveHud.h): `resolve_hud on|off|game|pips`.
+        bool bad = false;
+        const resolvehud::Mode mode = resolvehud::ParseMode(text, &bad);
+        infiniteresolve::SetHudMode(static_cast<uint8_t>(mode), bad);
+    }
     Settings was;
     {
         std::lock_guard lock(g_settingsLock);
