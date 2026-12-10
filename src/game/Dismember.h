@@ -40,6 +40,18 @@
 // 217's basic swordsman: rows 218BEF2E38174589 and 3D1DB7463D0B575C); whether enemies share
 // Jin's 655-joint rig (BONE-MAP.md: the probe compares the joint hashes); whether the struck
 // entry lies in a row's physics ranges. None of the calls has been run in the game yet.
+//
+// 2026-12-10 (the owner: "The head doesn't come off, but the arms come off with the finisher";
+// docs/DISMEMBER.md "The head, 2026-12-10"): the two rows every basic class has are the LEFT and
+// RIGHT ARM, not a head. Their first groups' hashes differ by exactly 6 * 101^4, which is the
+// game's name hash (h = h * 101 + c) with 'l' against 'r' five letters from the end; the game
+// arms them in his slots 0 and 1 at his spawn and its own finisher cuts them (the arms the owner
+// saw). dismember.txt's `row 218BEF2E38174589 head` named the left arm the head, so a neck cut
+// could only have taken an arm. Every group's physics range is 0-0 (no collider is in a row) and
+// the struck entry 4 of 17/18 is the chest (struck from 88 to 177 cm), so the neck is now told by
+// his own joints, found by name: "c_head" (0xF49650839C) and "c_neck*". The head comes off only
+// where his definition has a head row (only the Halberdman had a third row, 0F7FD04893972489,
+// piece kind 14, seen so far): an unnamed row is taken on a neck cut as a guess and logged.
 
 #include <cctype>
 #include <cmath>
@@ -213,6 +225,7 @@ struct RowEntry {
     uint64_t key = 0;
     Part part = Part::None;
     Side side = Side::Any;
+    bool verified = false;  // kKnownRows: proven from the game's data; dismember.txt cannot rename it
 };
 
 struct Config {
@@ -233,6 +246,13 @@ struct Config {
     // `head_row <i>`: with no row named head, a neck cut takes his row i (an A/B: bout 227's
     // enemies all had the two rows 218BEF2E38174589 and 3D1DB7463D0B575C). -1: none.
     int headRow = -1;
+    // `skip_brutes on|off`: no head cut on a brute (his archetype's name has "Brute": Brute,
+    // OniBrute, OniBruteElite, BloodBrute; the owner: "the brute's kind of too tall").
+    bool skipBrutes = true;
+    // `finisher keep|replace`: keep (the default, 2026-12-10) leaves the game's finisher where it
+    // plays and a qualifying neck cut takes the head off when he dies in it; replace is bout 227's
+    // way (a qualifying cut kills by the player's own hit and there is no finisher).
+    bool keepFinisher = true;
     bool said = false;  // a word was given (for the log)
 };
 
@@ -248,7 +268,8 @@ inline bool operator==(const Config& a, const Config& b) {
            a.push == b.push && a.pushMost == b.pushMost && a.lift == b.lift &&
            a.blood == b.blood && a.spot == b.spot && a.ignoreBloodOption == b.ignoreBloodOption &&
            a.most == b.most && a.head == b.head && a.arms == b.arms && a.legs == b.legs &&
-           a.headRow == b.headRow;
+           a.headRow == b.headRow && a.skipBrutes == b.skipBrutes &&
+           a.keepFinisher == b.keepFinisher;
 }
 
 inline bool ParsePart(const std::string& w, Part* part, Side* side) {
@@ -341,6 +362,14 @@ inline Config Parse(const std::string& text) {
                 else if (words[k] == "legs") c.legs = true;
                 else break;
             }
+        } else if ((w == "head" || w == "skip_brutes") && i + 1 < count &&
+                   (words[i + 1] == "on" || words[i + 1] == "off")) {
+            (w == "head" ? c.head : c.skipBrutes) = words[i + 1] == "on";
+            ++i;
+        } else if (w == "finisher" && i + 1 < count &&
+                   (words[i + 1] == "keep" || words[i + 1] == "replace")) {
+            c.keepFinisher = words[i + 1] == "keep";
+            ++i;
         } else if (w == "head_row") {
             float v = static_cast<float>(c.headRow);
             number(i + 1, -1.0f, static_cast<float>(kMostRows - 1), &v);
@@ -360,12 +389,53 @@ inline bool PartAllowed(const Config& c, Part p) {
     return (p == Part::Head && c.head) || (p == Part::Arm && c.arms) || (p == Part::Leg && c.legs);
 }
 
-// Rows known from the probe's logs, by their key (a row key is the class's own fragment row;
-// the same key on another class is the same part). Empty until a bout tells: bout 217's basic
-// swordsman has 218BEF2E38174589 and 3D1DB7463D0B575C, and which is the head is not known.
+// Rows known from the probe's logs, by their key (the same key on another class is the same
+// part). 2026-12-10: every basic class (swordsmen, spearmen, the Halberdman; model F496EF4DCE)
+// has 218BEF2E38174589 (piece kind 538) and 3D1DB7463D0B575C (kind 573), each hiding four groups:
+// two of the class's own whose hashes differ between the rows by exactly 6 * 101^4 (the game's
+// name hash, 'l' against 'r' five letters from the end: "...l_xxxx" and "...r_xxxx") and two
+// shared by every class (C60389A33098BD01 and 8B24E4F8810B0E94 against 2114D7672729799F and
+// 6321E1D9CCA24B7A). The left and right arm, which the game's own finisher cuts.
 inline constexpr RowEntry kKnownRows[] = {
-    {0, Part::None, Side::Any},  // none yet
+    {0x218BEF2E38174589ULL, Part::Arm, Side::Left, true},
+    {0x3D1DB7463D0B575CULL, Part::Arm, Side::Right, true},
 };
+inline constexpr int kKnownRowCount = static_cast<int>(sizeof(kKnownRows) / sizeof(kKnownRows[0]));
+
+// dismember.txt's `row` that a verified row overrules (it names a known arm something else).
+inline const RowEntry* Overruled(const RowEntry& e) {
+    for (const RowEntry& k : kKnownRows) {
+        if (k.verified && k.key == e.key && (k.part != e.part || (e.side != Side::Any &&
+                                                                  e.side != k.side))) {
+            return &k;
+        }
+    }
+    return nullptr;
+}
+
+// --- The game's names ----------------------------------------------------------------------------
+// The game's string hash (+0x4E0870, EffectCatalogue.h): h = h * 101 + lower(c), 64 bits. His
+// joints are named by it: enemies' joint 14 was 0xF49650839C = "c_head" in the probe's logs.
+inline constexpr uint64_t GameHash(const char* s) {
+    uint64_t h = 0;
+    for (; *s; ++s) {
+        const char c = *s >= 'A' && *s <= 'Z' ? static_cast<char>(*s - 'A' + 'a') : *s;
+        h = h * 101 + static_cast<uint8_t>(c);
+    }
+    return h;
+}
+inline constexpr uint64_t kHeadJoint = GameHash("c_head");
+// The neck's base first: the first of these a rig has is the bottom of the neck.
+inline constexpr uint64_t kNeckJoints[] = {GameHash("c_neck1"), GameHash("c_neck"),
+                                           GameHash("c_neck2"), GameHash("c_neck3"),
+                                           GameHash("c_neck4")};
+inline constexpr int kNeckJointCount = static_cast<int>(sizeof(kNeckJoints) / sizeof(kNeckJoints[0]));
+
+// A brute (the owner: "except for maybe the brute, because the brute's kind of too tall"): his
+// archetype's name (AnimalKind.h, the game's table) has "Brute" in it.
+inline bool IsBrute(const char* archetype) {
+    return archetype && std::strstr(archetype, "Brute") != nullptr;
+}
 
 // --- Geometry ------------------------------------------------------------------------------------
 inline float Dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -463,6 +533,8 @@ enum class Why : uint8_t {
     Lived,
     Faulted,
     NotLimb,
+    Brute,
+    NoHeadRow,
 };
 
 inline const char* WhyText(Why w) {
@@ -495,6 +567,9 @@ inline const char* WhyText(Why w) {
         case Why::Lived: return "he did not die in time";
         case Why::Faulted: return "the game's code faulted earlier: off until the game restarts";
         case Why::NotLimb: return "not the neck or a limb (by bone or height)";
+        case Why::Brute: return "a brute (`skip_brutes on`): his head stays";
+        case Why::NoHeadRow: return "he has no head row: his rows are his arms (the game has no "
+                                    "head piece for him)";
     }
     return "?";
 }
@@ -519,6 +594,8 @@ struct Victim {
     bool horse = false;
     bool kageKubi = false;
     int rows = 0;
+    bool brute = false;     // IsBrute: his archetype's name
+    bool rowArmed = false;  // the row to cut is in one of his slots already (the game's setup)
     int freeSlots = kSlots;
     bool alreadyCut = false;
     int piecesAlive = 0;
@@ -541,7 +618,7 @@ inline Why JudgeVictim(const Config& c, const Victim& v) {
     }
     if (v.rows <= 0) return v.animal ? Why::AnimalNoRows : Why::NoRows;
     if (v.alreadyCut) return Why::AlreadyCut;
-    if (v.freeSlots <= 0) return Why::SlotsFull;
+    if (v.freeSlots <= 0 && !v.rowArmed) return Why::SlotsFull;
     if (v.piecesAlive >= c.most) return Why::TooMany;
     return Why::Cut;
 }
@@ -555,11 +632,12 @@ struct RowInfo {
     uint16_t lo[kMostRanges] = {}, hi[kMostRanges] = {};
 };
 
-enum class How : uint8_t { None, Table, Collider, HeadRow };
+enum class How : uint8_t { None, Table, Collider, HeadRow, Unnamed };
 inline const char* HowName(How h) {
     return h == How::Table      ? "the row table"
            : h == How::Collider ? "learned: its groups hold the struck collider"
            : h == How::HeadRow  ? "`head_row` in dismember.txt, a guess"
+           : h == How::Unnamed  ? "his row the table does not name: taken for the head, a guess"
                                 : "none";
 }
 
@@ -578,8 +656,15 @@ inline bool HoldsCollider(const RowInfo& r, int collider) {
     return false;
 }
 
-// The table's part for a row key: dismember.txt's `row` first, then kKnownRows.
+// The table's part for a row key: a verified kKnownRows row first (dismember.txt cannot rename
+// it: Overruled), then dismember.txt's `row`, then the rest of kKnownRows.
 inline bool TablePart(const Config& c, uint64_t key, RowEntry* out) {
+    for (const RowEntry& e : kKnownRows) {
+        if (e.verified && e.key != 0 && e.key == key) {
+            *out = e;
+            return true;
+        }
+    }
     for (int i = 0; i < c.rowCount; ++i) {
         if (c.rows[i].key == key) {
             *out = c.rows[i];
@@ -627,18 +712,35 @@ inline RowPick ChooseRow(const Config& c, const RowInfo* rows, int n, Part part,
             return pick;
         }
     }
-    // `head_row`: no row named head and none learned, a neck cut takes the row it gives.
+    // `head_row`: no row named head and none learned, a neck cut takes the row it gives (not a
+    // row the table names a limb).
     if (part == Part::Head && c.headRow >= 0 && c.headRow < n) {
         bool named = false;
         for (int i = 0; i < n; ++i) {
             RowEntry e;
             named |= TablePart(c, rows[i].key, &e) && e.part == Part::Head;
         }
-        if (!named) {
+        RowEntry limb;
+        if (!named && !TablePart(c, rows[c.headRow].key, &limb)) {
             pick.index = c.headRow;
             pick.how = How::HeadRow;
             pick.part = Part::Head;
             pick.side = Side::Any;
+            return pick;
+        }
+    }
+    // A neck cut with no row named head (and no `head_row`): his first row the table does not
+    // name at all (the Halberdman's 0F7FD04893972489 beside his two arms), a guess the log names.
+    if (part == Part::Head) {
+        for (int i = 0; i < n; ++i) {
+            RowEntry e;
+            if (!TablePart(c, rows[i].key, &e)) {
+                pick.index = i;
+                pick.how = How::Unnamed;
+                pick.part = Part::Head;
+                pick.side = Side::Any;
+                return pick;
+            }
         }
     }
     return pick;
@@ -652,11 +754,63 @@ inline Why JudgeFinisherCut(const Config& c, const Swing& s, const Victim& v, Pa
                             const RowPick& pick) {
     if (const Why why = JudgeSwing(c, s); why != Why::Cut) return why;
     if (const Why why = JudgeVictim(c, v); why != Why::Cut) return why;
-    if (pick.index < 0) return Why::NoRow;
+    if (struck == Part::Head && v.brute && c.skipBrutes && c.head) return Why::Brute;
+    if (pick.index < 0) return struck == Part::Head ? (c.head ? Why::NoHeadRow : Why::PartOff)
+                                                    : Why::NoRow;
     const Part part = pick.part != Part::None && pick.part != Part::Body ? pick.part : struck;
     if (part != Part::Head && part != Part::Arm && part != Part::Leg) return Why::NotLimb;
     if (!PartAllowed(c, part)) return Why::PartOff;
     return Why::Cut;
+}
+
+// The slot to cut from: the one that holds the row's data already (the game arms its rows at his
+// spawn: the Halberdman's three slots are all taken), else the first free one with SETUP first.
+struct SlotPick {
+    int slot = -1;
+    bool setup = false;  // SETUP_DISMEMBERMENT first (the slot was free)
+};
+inline SlotPick PickSlot(const uint64_t slots[kSlots], uint64_t rowData) {
+    SlotPick s;
+    for (int k = 0; k < kSlots; ++k) {
+        if (rowData != 0 && slots[k] == rowData) {
+            s.slot = k;
+            return s;
+        }
+    }
+    for (int k = 0; k < kSlots; ++k) {
+        if (slots[k] == 0) {
+            s.slot = k;
+            s.setup = true;
+            return s;
+        }
+    }
+    return s;
+}
+
+// The neck by his own joints (any rig: "c_head" and the neck's base by name): the blade met him
+// within kNeckRadius of the line from the neck's base up through the head joint (to kNeckOver of
+// the neck's length past it, the top of the head). Without the neck's base, within kHeadRadius
+// of the head joint. `axis` gets the neck's direction (up without the base).
+inline constexpr float kNeckRadius = 14.0f;
+inline constexpr float kHeadRadius = 18.0f;
+inline constexpr float kNeckOver = 0.6f;
+inline bool AtNeck(const float at[3], const float* neck, const float head[3], float* distance,
+                   float axis[3]) {
+    if (neck) {
+        float top[3];
+        for (int k = 0; k < 3; ++k) {
+            axis[k] = head[k] - neck[k];
+            top[k] = head[k] + axis[k] * kNeckOver;
+        }
+        *distance = SegmentDistance(at, neck, top, nullptr);
+        return std::isfinite(*distance) && *distance <= kNeckRadius;
+    }
+    axis[0] = 0.0f;
+    axis[1] = 0.0f;
+    axis[2] = 1.0f;
+    const float d[3] = {at[0] - head[0], at[1] - head[1], at[2] - head[2]};
+    *distance = Length(d);
+    return std::isfinite(*distance) && *distance <= kHeadRadius;
 }
 
 // --- The push ----------------------------------------------------------------------------------
@@ -747,8 +901,8 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
         out, size,
         "%s%s; a killing cut with power %.2f or more, %.0f deg or more across the limb; parts%s%s%s; "
         "the piece pushed %.2f of the blade's speed (at most %.0f cm/s) and %.0f cm/s up; blood "
-        "level %.2f%s; %s; at most %d pieces; %d row(s) in the table; head_row %d; a killing cut "
-        "that qualifies takes the part off instead of the game's finisher",
+        "level %.2f%s; %s; at most %d pieces; %d row(s) in the table (and %d built in: the two "
+        "arms); head_row %d; the head %s, %s; %s",
         c.cut ? "the cut ON" : "the cut off", c.probe ? ", the probe ON" : ", the probe off",
         c.power, c.across, c.head ? " head" : "", c.arms ? " arms" : "", c.legs ? " legs" : "",
         c.push, c.pushMost, c.lift, c.blood,
@@ -756,7 +910,13 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
                : ", no blood spot at the cut (ADD_BLOOD_AT_POS_JOINT's amounts are not known: "
                  "`spot` tries it)",
         c.ignoreBloodOption ? "the game's Blood option IGNORED" : "follows the game's Blood option",
-        c.most, c.rowCount, c.headRow);
+        c.most, c.rowCount, kKnownRowCount, c.headRow,
+        c.head ? "on (a neck cut by his c_head and c_neck joints, or by height)" : "OFF",
+        c.skipBrutes ? "never on a brute" : "brutes too",
+        c.keepFinisher ? "the game's finisher kept: a qualifying neck cut takes the head off when "
+                         "he dies in it"
+                       : "a killing cut that qualifies takes the part off instead of the game's "
+                         "finisher");
 }
 
 }  // namespace tsv::dismember
