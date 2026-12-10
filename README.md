@@ -488,6 +488,22 @@ gadgets, and in menus.
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![In a sunlit forest, a Mongol leader in red armour trades blows with Jin; a parry throws sparks, the katana cuts him down in a spray of blood, and the game's finisher ends him](assets/invasion-boss-fight.gif)
+
+***The invasion has begun.*** *(2026-12-09, bout 268)*
+
+![On a shaded forest path, Jin draws on the nearest Mongol and cuts him down, then one more slash dashes him to the next and cuts him down too](assets/chain-slash.gif)
+
+*The challenge's chain-slash: the first draw is a sure flash on the nearest enemy, and a slash right after a kill dashes Jin to the next one, Mushin's own dash, in real time (2026-12-09, bout 266).*
+
+![At night on the burning beach, the horse goes down in an explosion, the screen fades to black, and Jin wakes on the grey shore, his hands in the sand and his katana at his hip](assets/spirit-start.gif)
+
+*The spirit start: a New game plays the intro ride in VR; when the horse goes down the screen fades, and Jin wakes on the shore with his gear (2026-12-09, bout 262).*
+
+![In a sunny meadow, a dual-sword Mongol attacks; the katana meets his blade in a perfect parry and the next cut kills him in a burst of blood](assets/duel-perfect-parry.gif)
+
+*A dual-sword Mongol in the open: a perfect parry, then the killing cut, with the gashes and blood where the blade lands (2026-12-09, bout 263).*
+
 ![Under a blood-red sky, Jin raises his hands toward a burning sun over a red field and forest](assets/legends-never-die.gif)
 
 ***Legends never die.*** *The sky turns red: a first look at the Legends tone coming to the open world, drawn through the game's own lighting and fog (2026-12-09, bout 245, recorded in the early native stereo test mode).*
