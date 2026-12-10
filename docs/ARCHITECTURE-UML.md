@@ -362,6 +362,53 @@ classDiagram
         +int waitMs
     }
 
+    class Feature {
+        <<feature abstract>>
+        +Name() string_view
+        +Switch() wstring_view
+        +Install(InstallCtx) bool
+        +Remove()
+        +ReadSwitch(SwitchView)
+        +OnImage(ImageCtx)
+        +OnBlend(BlendCtx)
+        +OnXr(XrCtx)
+        +Health() FeatureHealth
+    }
+    class FeatureRegistry {
+        <<feature Registry>>
+        +Add(Feature*, Order) bool
+        +Validate() list
+        +InstallAll(InstallCtx) int
+        +RemoveAll()
+        +ReadSwitches(dir)
+        +Image(ImageCtx)
+        +Blend(BlendCtx)
+        +OrderNames() list
+    }
+    class ImageCtx {
+        <<feature snapshot>>
+        +View view
+        +bool gameplay
+        +bool menu
+        +bool cutscene
+        +uint64 nowMs
+    }
+    class Arbiter~Owner~ {
+        <<feature template>>
+        +Ask(owner, priority, nowMs, untilMs) Lease
+        +Release(Lease) bool
+        +Owner(nowMs) Owner
+        +Allows(owner, nowMs) bool
+    }
+    class TaskGraphGate {
+        <<taskgraph Gate>>
+        +Hold(writer, nowMs, untilMs) Lease
+        +Allows(writer, nowMs) bool
+        +Request(writer, task, state, nowMs, wait) Decision
+        +RequestRun(writer, nowMs, wait) Decision
+        +TakeQueued(nowMs, epoch) list
+    }
+
     ObjectTable "1" *-- "many" ObjectDef
     WeaponObjectsFns ..> ObjectTable : reads
     WeaponObjectsFns ..> PullItem : builds
@@ -378,6 +425,9 @@ classDiagram
     FistGate ..> FistStance : published as
     LauncherSetting ..> RunOverrideLine : runOnly writes
     ShippedDefault ..> LauncherSetting : known lists kept apart
+    FeatureRegistry o-- Feature : runs in table order
+    FeatureRegistry ..> ImageCtx : hands each row
+    TaskGraphGate *-- Arbiter : the story stamp's hold
 ```
 
 Notes on the diagram:
@@ -389,6 +439,11 @@ Notes on the diagram:
 - The weapon table's first four entries are the katana, its scabbard, the tanto and its
   sheath; loose enemy weapons are dynamic entries after them (`WithDynamic`).
 - `FistStance` is what the XR thread publishes for the rest of the mod (`xr::FistGateNow()`).
+- The feature base (docs/FEATURE-BASE.md): `Feature` is `tsv::feature::Feature`, `FeatureRegistry`
+  is `tsv::feature::Registry` (the hub's one table is `feature::Table()` in `Features.cpp`), and
+  `TaskGraphGate` is `tsv::feature::taskgraph::Gate`. Every write to the story task graph (story
+  stamp, tutorials, fortress, overrun, crunch_occupy) goes through it (`tsv::taskgate`,
+  `TaskGraphGateGame.cpp`); the story stamp holds it through the spirit start.
 
 ## 3. Sequences
 

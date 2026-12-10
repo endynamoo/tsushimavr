@@ -1,6 +1,7 @@
 # The feature base: one shape for every feature
 
-**Status:** design, 2026-12-10. Nothing is built yet. Branch `feat/feature-base`.
+**Status:** P0 and P1 built, 2026-12-10, branch `feat/feature-base`: selftested, not yet tested in the headset.
+P2 to P8 are not started. What changed from the design while building is under "As built" below.
 
 **Goal:** new code inherits a base, or is registered into it. It is never wired into the hub by hand.
 Decoupled, modular OOP, done in phases that each change no behaviour.
@@ -150,6 +151,45 @@ classDiagram
 - Switch files, ShippedDefaults, the launcher and `uninstall.ps1` registration are unchanged.
 - **Layer rule:** the `feature/` layer may depend on `core/` and `platform/`, and features depend on `feature/`.
   The hub depends only on the Registry. Nothing in `Foo.h` depends on `feature/`.
+
+## As built (P0 and P1)
+
+- **Files.** `src/feature/Feature.h` (the base and the contexts), `Registry.h/.cpp`, `Arbiter.h`,
+  `TaskGraphGate.h` (pure decisions), `Features.h/.cpp` (the hub's one table, `feature::Table()`).
+  The gate's game side is `src/game/TaskGraphGateGame.h/.cpp` (`tsv::taskgate`), so `feature/` stays
+  free of game code, as the `Foo.h` / `FooGame.cpp` split elsewhere.
+- **The hub calls the table after its own hand-wired calls** in each place: `Start()` (after the last
+  `Install`, before the threads), `Stop()` (last), the control thread's switch block, `OnSetPose`'s
+  per-image block, and `OnSteadyBlend`. `OnXr` is not called yet: the XR hub moves in P6.
+- **The table has one row in P1:** `taskgraphgate`, for its health. No feature logic moved.
+- **The golden order test** (`feature_order_selftest`) reads `CameraProbe.cpp` and pins today's
+  installs, removes, switch reads, per-image calls and blend calls, and the table's rows.
+  A phase that moves a call updates that list and the table together.
+- **Arbiter** takes the clock as an argument (`Ask(owner, priority, nowMs, untilMs)`). A lease is
+  renewed by asking again, and lapses at `untilMs`.
+- **TaskGraphGate: where the hold begins and ends.** The story stamp holds the gate on exactly the
+  condition `HoldsWorldRequests()` already had, so nothing waits longer or shorter than before:
+  - **begins** when the spirit start is armed (a new game in the mod's save, settled), or when a
+    stamp starts (`at_start`);
+  - **ends** when the spirit start's sequence is done (after the fade back in and its summary) and
+    the stamp is done, at the title, or when `story.txt` drops `stamp`.
+  - It is renewed each image and lapses 60 s after the last renewal (`taskgate::kHoldLeaseMs`).
+- **Two checks, both through the gate.**
+  - `taskgate::Allows(writer)` is the pre-check before a batch. It replaces the hand-written
+    `HoldsWorldRequests()` checks in Fortress, Overrun and Tutorials, and is new for Occupation's
+    `crunch_occupy`, which now stays due after a load until the gate is free.
+  - `taskgate::RequestState/RunRequests(writer, ...)` gate every single write, including
+    Occupation's own `CallRequest`/`CallProcess` path (`taskgate::Admit/AdmitRun`). A write by
+    another writer during a hold is refused and logged once per kind and hold. This is the fix: a
+    batch already under way when the hold starts can no longer slip into the stamp's queue run.
+  - The stamp's tutorials pass under the black (`tutorials::PassNow`) writes as the stamp.
+- **Queued is built and selftested, but no writer uses it yet.** A queued write keeps a runtime task
+  pointer that belongs to one load, so replaying it after the hold could land in another world. The
+  pure gate tags each queued write with an epoch and drops other epochs at `TakeQueued`; the game
+  side needs a trusted load counter before any writer opts in.
+- **`HoldsWorldRequests()` stays** as a query: the world look's gate reads it, with `SpiritStartDone()`.
+- **`tsv_selftest(name [SOURCES ...] [SOURCE_DIR])`** builds the new tests; `block_selftest` and
+  `swing_selftest` use it too. The other blocks are unchanged.
 
 ## Migration phases
 
