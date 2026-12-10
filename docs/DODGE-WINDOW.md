@@ -92,3 +92,37 @@ window code NOT as expected ...". When found: "dodge window: the game's perfect-
 2. Dodge a few attacks late and early; each gives a `dodge: perfect` / `dodge: not perfect` line.
    A "by the widening" line followed by the slow motion is the change working.
 3. `dodge_window 1` in dodge_counter.txt (live): no "by the widening" lines.
+
+## Parries (parry_window, 2026-12-10)
+
+The owner: "Let's also make perfect parries 20% easier." `parry_window <x>` in dodge_counter.txt
+(0.5 to 3, default 1.2; `src/game/ParryWindow.h`).
+
+**The game's own** [static]: the parry grade `+0x86F0F0` (and `+0x87AE20`) takes the guard's start
+(the time under `0x1B556B413945E72F` in Jin's animation state) against the same `+0xB119E0`
+windows: a parry (Reversed, 10) inside [win[0], win[4]], **perfect** (PerfectReversed, 11) at or
+after win[1] (or with the tag `0xCE3075532C30CC0D` on Jin). win[1] = the impact minus 0.183 /
+0.083 / 0.050 / 0.050 s (float 1 of the same table rows) minus Jin's stat 0x87
+PerfectParryWindowMod, minus a charm's stat 0x1E times float 5 (`+0xB11CBF`..`+0xB11D45`).
+A mid hook at `+0xB11D4E` (where both paths join, before the clamp to now) multiplies win[1]'s
+length by x when the defender (r13) is the player (`[+0x34DBC30]`). Log hooks at `+0x86F308`
+(perfect) and `+0x86F316` (in the window, not perfect):
+
+    parry: perfect (0.090 s before the strike; window x1.20: 0.100 s, the game's 0.083; by the widening); the guard's start, the attacker's weapon <ptr>
+
+Boot: "parry window: the game's perfect-parry window found (+0xB119E0, win[1]); x1.20", or "NOT
+as expected (...)" (then only the mod's own grades are eased).
+
+**The mod's own grades** of a physical parry, eased at the place they grade:
+- the katana (BlockHit.cpp, BladeBlock.h ClassifySwing): the perfect swing (parry_swing.txt,
+  1680 cm/s) / x, never below the soft one; the wrist's turn (31.5 deg) / x; the angle (45.5 deg,
+  already capped by the block's 45) times x;
+- a pole (pole_parry.txt): its flick's speed and turn / x, its angle times x (at most its
+  widest guard);
+- the arm guards (hand_to_hand.txt, perfect 600 cm/s) / x, never below the soft one;
+- the arrow swat (arrow_deflect.txt, perfect 1500 cm/s) / x, never below a swat.
+
+**Not scaled: the lead times** (parry_timing.txt's 100 ms, a pole's 120 ms, the arrow's 100 ms
+for a perfect). They say how early LB goes down, and the game's perfect needs the guard to start
+LATE (at or after win[1]); a longer lead presses earlier and would lose perfects. The wider game
+window is the timing's 20%.

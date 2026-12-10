@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/DodgeWindow.h"
+#include "game/ParryWindow.h"
 
 namespace tsv::dodgewindow {
 namespace {
@@ -37,12 +38,29 @@ constexpr int kRetInGrade = 0xC8;    // the return address at rsp + 0xC8 there (
 constexpr uintptr_t kAnnounceRet = 0xB14EE0;  // +0xB14F90's ask: Jin's dodge announced
 constexpr uintptr_t kCheckRet = 0x8EA7B2;     // the game's "was it perfect" check
 constexpr int kMostLines = 400;
+// Parries. +0xB119E0 after both paths join: `xor r13d, r13d` (the non-player path) then
+// `cmp dword [rbx+0x166C], 0`, hooked: ebp win[1]'s start (with Jin's PerfectParryWindowMod
+// and the charm's share), r15d the impact, r13 the defender (0 on the other path).
+constexpr Code kParryWiden{"the perfect-parry window", 0xB11D4B, 10, {0x45, 0x33, 0xED, 0x83, 0xBB, 0x6C, 0x16, 0x00, 0x00, 0x00}};
+constexpr uintptr_t kParryWidenAt = 0xB11D4E;
+constexpr uintptr_t kPlayer = 0x34DBC30;  // the player's person (+0x8E8A30 compares it)
+// The parry grade +0x86F0F0, the guard's start (ebx) inside [win[0], win[4]]: perfect
+// (`mov r12d, [rbp-0x41]; mov esi, 1`) or not (`mov r12d, [rbp-0x41]; xor ebx, ebx`). win[0] at
+// rbp - 0x11 (win[1] - 0xD, win[4] - 0x1); r13 the attacker's weapon.
+constexpr Code kParryPerfect{"the perfect parry grade", 0x86F308, 9, {0x44, 0x8B, 0x65, 0xBF, 0xBE, 0x01, 0x00, 0x00, 0x00}};
+constexpr Code kParryPlain{"the plain parry grade", 0x86F316, 8, {0x44, 0x8B, 0x65, 0xBF, 0x33, 0xDB, 0x8B, 0xF3}};
+constexpr int kParryWinFrom = 0x11;
+constexpr int kMostParryLines = 400;
 
 uintptr_t g_base = 0;
 std::atomic<float> g_x{kDefault};
 std::atomic<bool> g_ready{false};
+std::atomic<bool> g_parryReady{false};
 std::atomic<int> g_lines{0};
 safetyhook::MidHook g_widenHook, g_readHook, g_perfectHook, g_plainHook;
+safetyhook::MidHook g_parryWidenHook, g_parryPerfectHook, g_parryPlainHook;
+std::atomic<int> g_parryLines{0};
+Seen g_parrySeen;  // under g_seenLock
 std::mutex g_seenLock;
 Seen g_seen;
 
@@ -51,6 +69,7 @@ struct Last {
     int impact = kNone, gameStart = kNone, widenedStart = kNone;
 };
 thread_local Last t_last;
+thread_local Last t_lastParry;
 struct Pending {
     bool set = false;
     int kind = -1, time = kNone, start = kNone, impact = kNone;
@@ -119,6 +138,49 @@ void OnGrade(SafetyHookContext& ctx, bool perfect) {
     }
 }
 
+void OnParryWiden(SafetyHookContext& ctx) {
+    const uintptr_t defender = ctx.r13;
+    if (!defender || defender != *reinterpret_cast<const uintptr_t*>(g_base + kPlayer)) return;
+    const int start = static_cast<int>(static_cast<uint32_t>(ctx.rbp));
+    const int impact = static_cast<int>(static_cast<uint32_t>(ctx.r15));
+    const int widened = Widen(start, impact, parrywindow::X());
+    t_lastParry = Last{impact, start, widened};
+    if (widened != start) {
+        ctx.rbp = (ctx.rbp & 0xFFFFFFFF00000000ull) | static_cast<uint32_t>(widened);
+    }
+}
+
+void OnParryGrade(SafetyHookContext& ctx, bool perfect) {
+    // The grade's own frame: win[] the game just read at this place.
+    int w[5];
+    std::memcpy(w, reinterpret_cast<const void*>(ctx.rbp - kParryWinFrom), sizeof(w));
+    if (w[1] == kNone) return;  // no perfect parry for him (no permission 0x2A)
+    if (g_parryLines.load(std::memory_order_relaxed) >= kMostParryLines) return;
+    const int time = static_cast<int>(static_cast<uint32_t>(ctx.rbx));
+    {
+        std::lock_guard lock(g_seenLock);
+        if (!g_parrySeen.First(ctx.r13, time, 0)) return;
+    }
+    if (g_parryLines.fetch_add(1, std::memory_order_relaxed) >= kMostParryLines) return;
+    Grade g;
+    g.perfect = perfect;
+    g.time = time;
+    g.start = w[1];
+    g.impact = w[4];
+    g.x = parrywindow::X();
+    if (t_lastParry.impact == w[4]) {
+        g.gameStart = t_lastParry.gameStart;
+        g.widenedStart = t_lastParry.widenedStart;
+    }
+    char words[200];
+    Describe(g, words, sizeof(words));
+    Log("parry: %s; the guard's start, the attacker's weapon %llX", words,
+        static_cast<unsigned long long>(ctx.r13));
+}
+
+void OnParryPerfect(SafetyHookContext& ctx) { OnParryGrade(ctx, true); }
+void OnParryPlain(SafetyHookContext& ctx) { OnParryGrade(ctx, false); }
+
 void OnPerfect(SafetyHookContext& ctx) { OnGrade(ctx, true); }
 void OnPlain(SafetyHookContext& ctx) { OnGrade(ctx, false); }
 
@@ -144,6 +206,33 @@ void Install(uintptr_t base) {
         }
     }
     g_ready.store(!wrong);
+    // Parries: their own hooks, their own check (a dodge's still work without them).
+    const char* parryWrong = nullptr;
+    for (const Code* c : {&kParryWiden, &kParryPerfect, &kParryPlain}) {
+        if (!parryWrong && std::memcmp(reinterpret_cast<const void*>(base + c->offset), c->bytes, c->size) != 0) {
+            parryWrong = c->name;
+        }
+    }
+    if (!parryWrong) {
+        g_parryWidenHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kParryWidenAt), &OnParryWiden);
+        g_parryPerfectHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kParryPerfect.offset), &OnParryPerfect);
+        g_parryPlainHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kParryPlain.offset), &OnParryPlain);
+        if (!g_parryWidenHook || !g_parryPerfectHook || !g_parryPlainHook) {
+            parryWrong = "a hook";
+            g_parryWidenHook = {};
+            g_parryPerfectHook = {};
+            g_parryPlainHook = {};
+        }
+    }
+    g_parryReady.store(!parryWrong);
+    if (parryWrong) {
+        Log("parry window: the game's perfect-parry window code NOT as expected (%s): parry_window "
+            "eases the mod's own grades only",
+            parryWrong);
+    } else {
+        Log("parry window: the game's perfect-parry window found (+0xB119E0, win[1]); x%.2f",
+            parrywindow::X());
+    }
     if (wrong) {
         Log("dodge window: the game's perfect-dodge window code NOT as expected (%s): dodge_window "
             "does nothing",
@@ -156,6 +245,10 @@ void Install(uintptr_t base) {
 
 void Remove() {
     g_ready.store(false);
+    g_parryReady.store(false);
+    g_parryWidenHook = {};
+    g_parryPerfectHook = {};
+    g_parryPlainHook = {};
     g_widenHook = {};
     g_readHook = {};
     g_perfectHook = {};
@@ -181,6 +274,16 @@ void Set(float x) {
     if (was != x) {
         Log("dodge window: the game's perfect-dodge window x%.2f%s", x,
             g_ready.load() ? "" : " (NOT hooked: does nothing)");
+    }
+}
+
+void SetParry(float x) {
+    x = parrywindow::Clamp(x);
+    const float was = parrywindow::Factor().exchange(x);
+    if (was != x) {
+        Log("parry window: perfect parries x%.2f easier (the game's window%s; the mod's perfect "
+            "swing speeds and turns /%.2f, angles x%.2f; leads as they are)",
+            x, g_parryReady.load() ? "" : " NOT hooked", x, x);
     }
 }
 
