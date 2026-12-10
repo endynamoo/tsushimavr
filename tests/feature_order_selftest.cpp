@@ -1111,7 +1111,7 @@ void TestEffective(const std::string& root) {
           "overrun::NoteImage(gameplay, menu)", "territory::NoteImage(gameplay, menu)",
           "battlefield::NoteImage(gameplay, menu)", "worldlook::NoteImage(gameplay, cutscene, menu)",
           "legendsworld::NoteImage(gameplay, menu)", "fightblur::NoteImage(gameplay, menu)",
-          "challenge::GameThreadStep()", "rescue::OnImage(ctx)", "systemicdump::NoteImage(gameplay, menu)", "storyprobe::NoteImage()",
+          "challenge::GameThreadStep()", "rescue::OnImage(ctx)", "systemicdump::NoteImage(gameplay, menu)", "bigjump::NoteImage(jin, gameplay)", "storyprobe::NoteImage()",
           "storystamp::NoteImage()", "tutorials::NoteImage()", "placejin::NoteImage(gameplay)", "spirit::NoteImage(c)", "gamesound::Tick()",
           "combatfxprobe::NoteImage(gameplay)"});
 

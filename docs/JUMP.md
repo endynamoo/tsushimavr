@@ -113,3 +113,26 @@ What happened, in order (tsushimavr.log, 2026-12-10):
 3. Jump off something high (over 15 m): no death; `jump: fall of N m ... (fall_damage off)`.
 4. The tanto (and the katana) in hand: jump, double jump, open and close the VR menu: never dropped.
 5. Near a wall with a ledge: the second A is the double jump, not the game's ledge grab.
+
+## Speed through the jump (2026-12-10, after the first live test)
+
+The owner: "It feels like you lose speed when you jump, when you should gain speed since you're
+jumping so high ... physics-wise correct." [static] The flight's step (+0xC1B450) has a curve
+branch (skill +0xB0) that pulls the horizontal velocity toward the skill's air-steer velocity
+(+0x370) with an exponential: that is the bleed-off. The mod now measures his ground speed from
+his place each image (so the arm sprint's stretch counts), and at a running take-off (over 150
+cm/s) holds the flight's forward speed at max(ground x `carry`, the launch's) x `boost` (1, 1.25),
+put back before each flight update, along the way he flies (the game's steering stays). A wall
+(the game's contacts cut it under 30 %) lowers the hold to what is left. The double jump adds
+`boost` again. Logs: `jump: carried N cm/s forward (+M boost; ...)`.
+
+Falls: each landing of a jump logs `jump: landed N m below the top of the jump (fall_damage off)`,
+and every fall-damage ask the game makes for Jin logs `jump: fall of N m, no damage`.
+
+## The double jump's timing (17:53 bouts)
+
+The double jump went 61 ms and 111 ms after take-off (the jump's own press or a bounce), so the
+later presses got nothing. A press now counts only `double_after` (0.2 s) after the take-off,
+after A was let go since it, and with him rising under `double_rise` (250 cm/s): near the top or
+falling. A press that does not count is kept from the game and leaves the double jump for later;
+`jump: double jump not yet (...)` once a jump. The flight also refuses an ask older than its take-off.

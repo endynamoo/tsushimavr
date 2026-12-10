@@ -87,12 +87,17 @@ inline constexpr int kDeadlyLevel = 3;
 // `on` (or an empty file): the shipped jump. `off`: the game's own jump, double jump and fall
 // damage. Words: `height <x>` (how many times the game's height, 2.5), `double on|off`,
 // `double_height <x>` (the double jump's height, times a plain game jump's, 1), `fall_damage
-// on|off` (off: no damage or death from a fall). No file: off.
+// on|off` (off: no damage or death from a fall), `carry <x>` (how much of his ground speed the
+// flight keeps, 1: all of it, 0: the game's own), `boost <x>` (a running jump's forward speed
+// times this, 1.25; the double jump adds it again). No file: off.
 
 inline constexpr float kHeight = 2.5f;
 inline constexpr float kDoubleHeight = 1.0f;
 inline constexpr float kMostHeight = 10.0f;
 inline constexpr float kLeastHeight = 0.1f;
+inline constexpr float kCarry = 1.0f;
+inline constexpr float kBoost = 1.25f;
+inline constexpr float kMostBoost = 3.0f;
 
 struct Settings {
     bool on = false;
@@ -100,7 +105,13 @@ struct Settings {
     bool dbl = true;
     float doubleHeight = kDoubleHeight;
     bool fallDamage = false;
-    bool Changes() const { return on && (height != 1.0f || dbl || !fallDamage); }
+    float carry = kCarry;
+    float boost = kBoost;
+    float doubleAfter = 0.2f;    // BigJump.h kDoubleAfter
+    float doubleRise = 250.0f;   // kDoubleRise
+    bool Changes() const {
+        return on && (height != 1.0f || dbl || !fallDamage || carry > 0.0f || boost != 1.0f);
+    }
 };
 
 inline float ClampHeight(float x) {
@@ -144,6 +155,30 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
                 in.clear();
                 fail();
             }
+        } else if (w == "double_after" || w == "double_rise") {
+            float x = 0.0f;
+            if (in >> x && std::isfinite(x) && x >= 0.0f) {
+                if (w == "double_after") {
+                    s.doubleAfter = x > 2.0f ? 2.0f : x;
+                } else {
+                    s.doubleRise = x > 5000.0f ? 5000.0f : x;
+                }
+            } else {
+                in.clear();
+                fail();
+            }
+        } else if (w == "carry" || w == "boost") {
+            float x = 0.0f;
+            if (in >> x && std::isfinite(x) && x >= 0.0f) {
+                if (w == "carry") {
+                    s.carry = x > 1.0f ? 1.0f : x;
+                } else {
+                    s.boost = x < 1.0f ? 1.0f : x > kMostBoost ? kMostBoost : x;
+                }
+            } else {
+                in.clear();
+                fail();
+            }
         } else if (w == "double" || w == "fall_damage") {
             std::string v;
             bool b = false;
@@ -165,9 +200,12 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
 inline std::string Describe(const Settings& s) {
     if (!s.on) return "off (the game's jump and fall damage)";
     char line[200];
-    std::snprintf(line, sizeof(line), "on: x%.2f height, double jump %s (x%.2f a game jump), fall damage %s",
+    std::snprintf(line, sizeof(line),
+                  "on: x%.2f height, double jump %s (x%.2f a game jump), fall damage %s, carry %.2f, "
+                  "boost x%.2f",
                   static_cast<double>(s.height), s.dbl ? "on" : "off",
-                  static_cast<double>(s.doubleHeight), s.fallDamage ? "on" : "OFF");
+                  static_cast<double>(s.doubleHeight), s.fallDamage ? "on" : "OFF",
+                  static_cast<double>(s.carry), static_cast<double>(s.boost));
     return line;
 }
 
@@ -197,6 +235,93 @@ inline float Apex(float vz, float g) {
     return vz * vz / (2.0f * g);
 }
 
+// --- The speed (the owner, 2026-12-10: "It feels like you lose speed when you jump, when you
+// should gain speed since you're jumping so high ... physics-wise correct.") ---------------------
+//
+// Jin's ground speed is measured from his place (so the arm sprint's stretch, which moves him
+// after the game's own step, counts). At the launch the flight's forward speed is held at least at
+// that speed x carry, x boost on a running jump; each update of the flight puts it back if the
+// game's air step bled it off. Against a wall (the game's contacts cut it to under kWallShare of
+// the hold) the hold drops to what is left. The double jump adds the boost again.
+
+inline constexpr float kRunning = 150.0f;    // cm/s on the ground: a running jump
+inline constexpr float kWallShare = 0.3f;    // under this share of the hold: a wall stopped him
+inline constexpr float kMostSpeed = 3000.0f; // cm/s, the most the hold ever asks
+
+inline float Horizontal(const float v[2]) { return std::hypot(v[0], v[1]); }
+
+// The forward speed to hold from the launch: `ground` the measured ground speed, `launch` the
+// launch's own horizontal speed. 0: nothing held (the game's own).
+inline float LaunchHold(float ground, float launch, float carry, float boost) {
+    if (!std::isfinite(ground) || ground < 0.0f) ground = 0.0f;
+    if (!std::isfinite(launch) || launch < 0.0f) launch = 0.0f;
+    if (!(carry > 0.0f)) return 0.0f;
+    float base = ground * carry;
+    if (launch > base) base = launch;
+    if (ground < kRunning) return 0.0f;  // a standing jump: the game's
+    const float out = base * (boost >= 1.0f ? boost : 1.0f);
+    return out > kMostSpeed ? kMostSpeed : out;
+}
+
+// The double jump's hold: the speed now (or the hold, if higher) x boost.
+inline float DoubleHold(float now, float hold, float boost) {
+    float base = now > hold ? now : hold;
+    if (!std::isfinite(base) || base < kRunning) return hold;
+    const float out = base * (boost >= 1.0f ? boost : 1.0f);
+    return out > kMostSpeed ? kMostSpeed : out;
+}
+
+// One update of the flight: `v` his horizontal velocity (changed in place), `hold` the speed
+// held (lowered at a wall). True if `v` was changed.
+inline bool HoldSpeed(float v[2], float* hold) {
+    if (!(*hold > 0.0f)) return false;
+    const float now = Horizontal(v);
+    if (!std::isfinite(now)) return false;
+    if (now < *hold * kWallShare) {
+        *hold = now;  // a wall: he keeps what the game left him
+        return false;
+    }
+    if (now >= *hold) return false;
+    const float k = *hold / now;
+    v[0] *= k;
+    v[1] *= k;
+    return true;
+}
+
+// The ground speed, smoothed over about a tenth of a second, from his place each image.
+class SpeedMeter {
+public:
+    // `x`, `y` his place (cm), `t` seconds; `ground` he is on the ground (not in a flight).
+    void Note(float x, float y, double t, bool ground) {
+        if (!have_ || !ground || t <= t_ || t - t_ > 0.5) {
+            if (!ground) speed_ = held_;  // the speed of his last ground step stays
+            x_ = x;
+            y_ = y;
+            t_ = t;
+            have_ = true;
+            return;
+        }
+        const float dt = static_cast<float>(t - t_);
+        const float v = std::hypot(x - x_, y - y_) / dt;
+        if (std::isfinite(v) && v < 5000.0f) {
+            const float a = dt / (dt + 0.1f);
+            speed_ += (v - speed_) * a;
+            held_ = speed_;
+        }
+        x_ = x;
+        y_ = y;
+        t_ = t;
+    }
+    float speed() const { return speed_; }
+
+private:
+    bool have_ = false;
+    float x_ = 0.0f, y_ = 0.0f;
+    double t_ = 0.0;
+    float speed_ = 0.0f;
+    float held_ = 0.0f;
+};
+
 // --- The double jump's gate (the XR thread) -----------------------------------------------------
 //
 // A press of A while Jin is in the air in a jump (the jump skill's flight ran within kAirFreshMs)
@@ -207,30 +332,71 @@ inline float Apex(float vz, float g) {
 inline constexpr uint64_t kAirFreshMs = 150;  // the flight's last update, for "in the air"
 inline constexpr uint64_t kAskFreshMs = 250;  // an ask not taken by the flight in this long lapses
 
+// When a press counts (the owner, 2026-12-10 17:53: "I feel like I should have got an extra jump
+// there and I didn't get it": the double jump went 61 and 111 ms after take-off, on the jump's own
+// press or a bounce, and every later press got nothing). A press counts only (1) kDoubleAfter s or
+// more after the take-off, (2) after A was let go since the take-off, and (3) near the top or
+// falling (his vertical speed under kDoubleRise). A press that does not count is kept from the
+// game (no ledge grab) and leaves the double jump there for a later one.
+inline constexpr float kDoubleAfter = 0.2f;   // s after the take-off (`double_after <s>`)
+inline constexpr float kDoubleRise = 250.0f;  // cm/s up, at most (`double_rise <cm/s>`)
+
+enum class NotYet : uint8_t { None, TooSoon, NotLetGo, Rising };
+
+inline const char* NotYetName(NotYet n) {
+    switch (n) {
+        case NotYet::None: return "";
+        case NotYet::TooSoon: return "too soon after the take-off";
+        case NotYet::NotLetGo: return "A not let go since the take-off";
+        case NotYet::Rising: return "still rising fast";
+    }
+    return "?";
+}
+
 struct GateIn {
-    bool a = false;         // A as the player holds it (already off in a menu)
-    bool allowed = false;   // jump.txt on with `double`, not in Mushin or a game move
-    bool inAir = false;     // the jump's flight updated within kAirFreshMs
-    uint32_t jumpId = 0;    // the launch this flight belongs to (0: none seen)
+    bool a = false;          // A as the player holds it (already off in a menu)
+    bool allowed = false;    // jump.txt on with `double`, not in Mushin or a game move
+    bool inAir = false;      // the jump's flight updated within kAirFreshMs
+    uint32_t jumpId = 0;     // the launch this flight belongs to (0: none seen)
+    float sinceLaunch = 0.0f;  // s since that launch
+    float vz = 0.0f;           // his vertical speed in the flight, cm/s (up +)
+    float after = kDoubleAfter;
+    float rise = kDoubleRise;
 };
 
 struct GateOut {
     bool aToGame = false;  // A for the game this frame
     bool ask = false;      // a double jump asked now (once, on the press)
+    NotYet notYet = NotYet::None;  // a press in the air that did not count, and why
 };
 
 class DoubleGate {
 public:
     GateOut Update(const GateIn& in) {
         GateOut out;
+        if (in.jumpId != seenId_) {
+            // A new take-off: A must be let go after it before a press counts.
+            seenId_ = in.jumpId;
+            letGo_ = !in.a;
+        }
         const bool pressed = in.a && !wasA_;
+        const bool wasLetGo = letGo_;  // let go in a frame before this one, since the take-off
         wasA_ = in.a;
         if (pressed && in.allowed && in.inAir && in.jumpId != 0 && in.jumpId != usedId_) {
-            usedId_ = in.jumpId;
-            taking_ = true;
-            out.ask = true;
+            out.notYet = in.sinceLaunch < in.after ? NotYet::TooSoon
+                         : !wasLetGo               ? NotYet::NotLetGo
+                         : in.vz > in.rise         ? NotYet::Rising
+                                                   : NotYet::None;
+            taking_ = true;  // counted or not, this press is not the game's
+            if (out.notYet == NotYet::None) {
+                usedId_ = in.jumpId;
+                out.ask = true;
+            }
         }
-        if (!in.a) taking_ = false;
+        if (!in.a) {
+            taking_ = false;
+            letGo_ = true;
+        }
         out.aToGame = in.a && !taking_;
         return out;
     }
@@ -239,6 +405,8 @@ public:
 private:
     bool wasA_ = false;
     bool taking_ = false;
+    bool letGo_ = false;
+    uint32_t seenId_ = 0;
     uint32_t usedId_ = 0;
 };
 

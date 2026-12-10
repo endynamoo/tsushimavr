@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace tsv::feature {
@@ -14,6 +15,10 @@ namespace tsv::bigjump {
 // jump.txt in `dir` (the game folder), live; puts the hooks in the first time it is on.
 // Control thread, twice a second.
 void ReadSwitch(const std::wstring& dir);
+
+// Each image of the main view, on the game's thread: his ground speed (for the carry) and each
+// jump's landing height, logged.
+void NoteImage(uintptr_t jin, bool gameplay);
 
 // The XR thread, each frame, with the A the game would get (already off in a menu): the A the
 // game gets. A press in the air in a jump asks the double jump and is kept from the game.

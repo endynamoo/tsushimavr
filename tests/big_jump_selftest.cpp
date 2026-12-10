@@ -47,7 +47,7 @@ void TestFile() {
     s = Parse("height x double maybe fall_damage\njump\n", true, &bad);
     Check("file: words not understood are counted", s.on && Near(s.height, 2.5f) && s.dbl &&
                                                         !s.fallDamage && bad == 4);
-    s = Parse("height 1 double off fall_damage on\n", true, &bad);
+    s = Parse("height 1 double off fall_damage on carry 0 boost 1\n", true, &bad);
     Check("file: the game's own, on", s.on && !s.Changes());
     Check("describe: off", Describe(Parse("", false, nullptr)).find("off") == 0);
     Check("describe: on", Describe(Parse("on", true, nullptr)).find("fall damage OFF") != std::string::npos);
@@ -71,12 +71,46 @@ void TestArithmetic() {
     Check("apex: none for a fall", Apex(-50.0f, g) == 0.0f && Apex(100.0f, 0.0f) == 0.0f);
 }
 
+void TestSpeed() {
+    Settings s = Parse("on carry 0.5 boost 2\n", true, nullptr);
+    Check("speed: words", Near(s.carry, 0.5f) && Near(s.boost, 2.0f));
+    s = Parse("carry 3 boost 0.2 carry -1\n", true, nullptr);
+    Check("speed: held to 0..1 and 1..3", Near(s.carry, 1.0f) && Near(s.boost, 1.0f));
+    s = Parse("on", true, nullptr);
+    Check("speed: shipped carry 1, boost 1.25", Near(s.carry, 1.0f) && Near(s.boost, 1.25f));
+    // A run at 600 (the log's), the game's launch at 450: held at 600 x1.25.
+    Check("hold: a running jump", Near(LaunchHold(600.0f, 450.0f, 1.0f, 1.25f), 750.0f));
+    Check("hold: the launch faster than the ground", Near(LaunchHold(600.0f, 800.0f, 1.0f, 1.25f), 1000.0f));
+    Check("hold: the arm sprint's stretch carried", Near(LaunchHold(900.0f, 450.0f, 1.0f, 1.25f), 1125.0f));
+    Check("hold: a standing jump is the game's", LaunchHold(50.0f, 30.0f, 1.0f, 1.25f) == 0.0f);
+    Check("hold: carry 0 is the game's", LaunchHold(600.0f, 450.0f, 0.0f, 1.25f) == 0.0f);
+    Check("hold: capped", LaunchHold(5000.0f, 0.0f, 1.0f, 3.0f) == kMostSpeed);
+    float v[2] = {300.0f, 400.0f};  // 500 cm/s
+    float hold = 750.0f;
+    Check("hold: bled-off speed put back along the way he flies",
+          HoldSpeed(v, &hold) && Near(Horizontal(v), 750.0f, 0.1f) && Near(v[0] / v[1], 0.75f));
+    float fast[2] = {800.0f, 0.0f};
+    hold = 750.0f;
+    Check("hold: faster than the hold: left", !HoldSpeed(fast, &hold) && fast[0] == 800.0f);
+    float wall[2] = {100.0f, 0.0f};
+    hold = 750.0f;
+    Check("hold: a wall lowers the hold", !HoldSpeed(wall, &hold) && Near(hold, 100.0f) && wall[0] == 100.0f);
+    Check("double: adds the boost again", Near(DoubleHold(700.0f, 750.0f, 1.25f), 937.5f));
+    Check("double: standing still keeps the hold", DoubleHold(20.0f, 0.0f, 1.25f) == 0.0f);
+    SpeedMeter m;
+    for (int i = 0; i <= 60; ++i) m.Note(6.0f * i, 0.0f, i / 100.0, true);  // 600 cm/s
+    Check("meter: the ground speed", Near(m.speed(), 600.0f, 5.0f));
+    for (int i = 61; i <= 90; ++i) m.Note(6.0f * 60, 0.0f, i / 100.0, false);
+    Check("meter: kept through the flight", Near(m.speed(), 600.0f, 5.0f));
+}
+
 void TestGate() {
     DoubleGate gate;
     GateIn in;
     in.allowed = true;
     in.inAir = false;
     in.jumpId = 0;
+    in.sinceLaunch = 1.0f;  // well after the take-off, near the top (TestDoubleTiming: the timing)
     // The first press starts the game's jump: on the ground, it goes to the game.
     in.a = true;
     GateOut out = gate.Update(in);
@@ -86,6 +120,7 @@ void TestGate() {
     // In the air in jump 1: the press is the double jump, kept from the game while held.
     in.inAir = true;
     in.jumpId = 1;
+    gate.Update(in);  // the take-off, A up
     in.a = true;
     out = gate.Update(in);
     Check("gate: a press in the air asks the double jump", out.ask && !out.aToGame);
@@ -102,6 +137,7 @@ void TestGate() {
     gate.Update(in);
     // The next jump: again.
     in.jumpId = 2;
+    gate.Update(in);
     in.a = true;
     out = gate.Update(in);
     Check("gate: a new jump, a new double jump", out.ask && !out.aToGame);
@@ -120,6 +156,7 @@ void TestGate() {
     GateIn none;
     none.allowed = true;
     none.inAir = true;
+    none.sinceLaunch = 1.0f;
     none.a = true;
     out = fresh.Update(none);
     Check("gate: no launch seen: the game's", !out.ask && out.aToGame);
@@ -131,6 +168,7 @@ void TestGate() {
     held.Update(h);
     h.inAir = true;
     h.jumpId = 5;
+    h.sinceLaunch = 1.0f;
     out = held.Update(h);
     Check("gate: the jump's own press held into the air asks nothing", !out.ask && out.aToGame);
 }
@@ -145,6 +183,67 @@ int Table(float drop) {
 
 // One that skips a level: 0, then 4 (kills) from 10 m.
 int Skipping(float drop) { return drop >= 1000.0f ? 4 : 0; }
+
+// The owner's bouts of 17:53 (the coordinator's read of the log): one frame of the gate at `t` s
+// after the take-off of jump `id`, A as held, rising at `vz`.
+GateOut At(DoubleGate& g, uint32_t id, float t, bool a, float vz) {
+    GateIn in;
+    in.allowed = true;
+    in.inAir = true;
+    in.jumpId = id;
+    in.sinceLaunch = t;
+    in.a = a;
+    in.vz = vz;
+    return g.Update(in);
+}
+
+void TestDoubleTiming() {
+    // 17:53:37.570 take-off, a press 61 ms after (the jump's own press bounced): not yet; the
+    // later presses get it.
+    DoubleGate g;
+    At(g, 7, 0.00f, true, 700.0f);   // the jump's own press, held into the air
+    At(g, 7, 0.03f, false, 690.0f);  // a bounce
+    GateOut o = At(g, 7, 0.061f, true, 660.0f);
+    Check("timing: 61 ms after take-off: not yet, not the game's", !o.ask && !o.aToGame &&
+                                                                     o.notYet == NotYet::TooSoon);
+    At(g, 7, 0.10f, false, 600.0f);
+    o = At(g, 7, 0.224f, true, 150.0f);  // 37.794: a fresh press near the top
+    Check("timing: the next press near the top gets it", o.ask && o.notYet == NotYet::None);
+    // 17:53:17.534, a press 111 ms after: not yet; the one at 18.279 (0.745 s, falling) gets it.
+    DoubleGate h;
+    At(h, 9, 0.0f, false, 750.0f);
+    o = At(h, 9, 0.111f, true, 560.0f);
+    Check("timing: 111 ms after take-off: not yet", !o.ask && o.notYet == NotYet::TooSoon);
+    At(h, 9, 0.2f, false, 400.0f);
+    o = At(h, 9, 0.745f, true, -400.0f);
+    Check("timing: falling at 0.745 s: the double jump", o.ask);
+    // 17:53:21.158 take-off, the press at 21.664 (0.506 s), near the top (180 cm up): good.
+    DoubleGate k;
+    At(k, 11, 0.0f, true, 780.0f);
+    At(k, 11, 0.2f, false, 400.0f);
+    o = At(k, 11, 0.506f, true, 60.0f);
+    Check("timing: near the top at 0.506 s: the double jump", o.ask);
+    // Held from the take-off and never let go: no press, no ask.
+    DoubleGate n;
+    At(n, 12, 0.0f, true, 780.0f);
+    o = At(n, 12, 0.5f, true, 50.0f);
+    Check("timing: the jump's own press held: nothing", !o.ask);
+    // A press when the take-off happens in the same frame (the id changes with A down).
+    DoubleGate m;
+    At(m, 13, 0.4f, false, -100.0f);
+    o = At(m, 14, 0.4f, true, -100.0f);
+    Check("timing: a press on a new take-off's frame is not let go", !o.ask && o.notYet == NotYet::NotLetGo);
+    // Late but still rising fast: not yet, then near the top it counts.
+    DoubleGate r;
+    At(r, 15, 0.0f, false, 900.0f);
+    o = At(r, 15, 0.25f, true, 400.0f);
+    Check("timing: rising fast: not yet", !o.ask && o.notYet == NotYet::Rising);
+    At(r, 15, 0.3f, false, 300.0f);
+    o = At(r, 15, 0.4f, true, 200.0f);
+    Check("timing: then near the top: yes", o.ask);
+    Settings s = Parse("double_after 0.3 double_rise 100\n", true, nullptr);
+    Check("timing: words", Near(s.doubleAfter, 0.3f) && Near(s.doubleRise, 100.0f));
+}
 
 void TestFallLevel() {
     Check("fall: a small drop as it is", SafeFallLevel(Table, 300.0f) == 0);
@@ -181,7 +280,9 @@ void TestPlaces() {
 int main() {
     TestFile();
     TestArithmetic();
+    TestSpeed();
     TestGate();
+    TestDoubleTiming();
     TestFallLevel();
     TestPlaces();
     std::printf("big_jump_selftest: %d checks, %d failures\n", g_checks, g_failures);

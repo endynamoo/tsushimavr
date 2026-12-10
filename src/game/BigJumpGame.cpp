@@ -57,6 +57,13 @@ std::atomic<uint32_t> g_airJump{0};
 std::atomic<uint32_t> g_askId{0};
 std::atomic<uint64_t> g_askTick{0};
 std::atomic<uint32_t> g_doneId{0};
+std::atomic<uint64_t> g_launchTick{0};  // Jin's last take-off
+std::atomic<float> g_airVz{0.0f};       // his vertical speed in the flight's last update
+// The forward speed the flight holds (BigJump.h HoldSpeed), for this jump id; his ground speed
+// (OnImage, from his place: the arm sprint's stretch counts).
+std::atomic<float> g_hold{0.0f};
+std::atomic<uint32_t> g_holdId{0};
+std::atomic<float> g_groundSpeed{0.0f};
 // A game jump's launch when none was seen yet (bout of 14:31:05: about 89 cm under the skill's
 // gravity; replaced by the first plain launch seen).
 constexpr float kFallbackVz = 600.0f;
@@ -112,22 +119,39 @@ void OnLaunch(safetyhook::Context& ctx) {
     float vel[3] = {};
     if (!ReadVec(velAt, vel)) return;
     const uint32_t id = g_jumpId.fetch_add(1, std::memory_order_relaxed) + 1;
+    g_launchTick.store(GetTickCount64(), std::memory_order_relaxed);
     float pos[3] = {};
     // [rbp-0x40]: his place, read at the state's start (+0xC1E01E).
     g_launchZ.store(ReadVec(ctx.rbp - 0x40, pos) ? pos[2] : NAN, std::memory_order_relaxed);
     g_gameVz.store(vel[2], std::memory_order_relaxed);
     if (plain && vel[2] > 0.0f) g_lastPlainVz.store(vel[2], std::memory_order_relaxed);
+    g_hold.store(0.0f, std::memory_order_relaxed);
+    g_holdId.store(id, std::memory_order_relaxed);
     const Settings* s = g_live.load(std::memory_order_acquire);
-    if (!s->on || !plain || s->height == 1.0f) return;
+    if (!s->on || !plain) return;
     if (!Free()) {
         Log("jump: #%u the game's launch %.0f cm/s kept (Mushin or a game move)", id,
             static_cast<double>(vel[2]));
         return;
     }
     const float vz = ScaleLaunch(vel[2], s->height);
-    if (vz == vel[2] || !WriteFloat(velAt + 8, vz)) return;
-    Log("jump: x%.1f launch %.0f cm/s (game's %.0f)", static_cast<double>(s->height),
-        static_cast<double>(vz), static_cast<double>(vel[2]));
+    if (vz != vel[2] && WriteFloat(velAt + 8, vz)) {
+        Log("jump: x%.1f launch %.0f cm/s (game's %.0f)", static_cast<double>(s->height),
+            static_cast<double>(vz), static_cast<double>(vel[2]));
+    }
+    // The forward speed: his ground speed carried (and boosted) into the flight.
+    const float ground = g_groundSpeed.load(std::memory_order_relaxed);
+    const float launchH = Horizontal(vel);
+    const float hold = LaunchHold(ground, launchH, s->carry, s->boost);
+    if (!(hold > 0.0f)) return;
+    g_hold.store(hold, std::memory_order_relaxed);
+    float h[2] = {vel[0], vel[1]};
+    float held = hold;
+    const bool raised = HoldSpeed(h, &held) && WriteFloat(velAt, h[0]) && WriteFloat(velAt + 4, h[1]);
+    const float base = std::fmax(ground * s->carry, launchH);
+    Log("jump: carried %.0f cm/s forward (+%.0f boost; ground %.0f, the game's launch %.0f%s)",
+        static_cast<double>(base), static_cast<double>(hold - base), static_cast<double>(ground),
+        static_cast<double>(launchH), raised ? "" : ", held from the next update");
 }
 
 // +0xC214C6, the jump's flight (state 2), before +0xC1B450 integrates it: r9 his velocity (a
@@ -140,10 +164,32 @@ void OnAir(safetyhook::Context& ctx) {
     const uint64_t now = GetTickCount64();
     g_airJump.store(id, std::memory_order_relaxed);
     g_airTick.store(now, std::memory_order_relaxed);
+    {
+        float v[3] = {};
+        if (ReadVec(ctx.r9, v)) g_airVz.store(v[2], std::memory_order_relaxed);
+    }
+    // No bleed-off: the flight's forward speed held (BigJump.h HoldSpeed; a wall lowers it).
+    if (g_holdId.load(std::memory_order_relaxed) == id) {
+        float hold = g_hold.load(std::memory_order_relaxed);
+        float h[3] = {};
+        if (hold > 0.0f && ReadVec(ctx.r9, h)) {
+            const float was = hold;
+            if (HoldSpeed(h, &hold)) {
+                WriteFloat(ctx.r9, h[0]);
+                WriteFloat(ctx.r9 + 4, h[1]);
+            }
+            if (hold != was) {
+                g_hold.store(hold, std::memory_order_relaxed);
+                Log("jump: forward speed %.0f -> %.0f cm/s (the game's contacts: a wall)",
+                    static_cast<double>(was), static_cast<double>(hold));
+            }
+        }
+    }
     if (g_askId.load(std::memory_order_relaxed) != id || g_doneId.load(std::memory_order_relaxed) == id)
         return;
     g_doneId.store(id, std::memory_order_relaxed);
-    if (now - g_askTick.load(std::memory_order_relaxed) > kAskFreshMs) return;
+    const uint64_t askedAt = g_askTick.load(std::memory_order_relaxed);
+    if (now - askedAt > kAskFreshMs || askedAt < g_launchTick.load(std::memory_order_relaxed)) return;
     const Settings* s = g_live.load(std::memory_order_acquire);
     if (!s->on || !s->dbl || !Free()) return;
     float vel[3] = {}, pos[3] = {};
@@ -152,6 +198,24 @@ void OnAir(safetyhook::Context& ctx) {
     const float vz = DoubleSpeed(g_lastPlainVz.load(std::memory_order_relaxed), s->doubleHeight,
                                  kFallbackVz);
     if (!WriteFloat(ctx.r9 + 8, vz)) return;
+    // It keeps his forward speed and adds the boost again, along the way he flies (the game's air
+    // steer follows the stick).
+    const float speedNow = Horizontal(vel);
+    float hold = DoubleHold(speedNow, g_holdId.load(std::memory_order_relaxed) == id
+                                          ? g_hold.load(std::memory_order_relaxed)
+                                          : 0.0f,
+                            s->boost);
+    if (hold > 0.0f) {
+        g_holdId.store(id, std::memory_order_relaxed);
+        g_hold.store(hold, std::memory_order_relaxed);
+        float h[2] = {vel[0], vel[1]};
+        if (HoldSpeed(h, &hold)) {
+            WriteFloat(ctx.r9, h[0]);
+            WriteFloat(ctx.r9 + 4, h[1]);
+        }
+        Log("jump: carried %.0f cm/s forward (+%.0f boost) into the double jump",
+            static_cast<double>(speedNow), static_cast<double>(hold - speedNow));
+    }
     const float launchZ = g_launchZ.load(std::memory_order_relaxed);
     const float g = std::fabs(ReadFloat(ctx.rdi + 0x88));
     Log("jump: double jump at %.0f cm (above the take-off; going %.0f cm/s, now %.0f up; %.0f cm "
@@ -184,10 +248,11 @@ bool __fastcall DamageDetour(uintptr_t person, float drop, void* out, uint8_t fl
     if (!s->on || s->fallDamage || person != Jin()) {
         return g_damageHook.unsafe_call<bool>(person, drop, out, flag);
     }
-    // Every landing may ask: said for a drop of a metre and a half or more, once a second.
+    // Each landing that asks is said (owner, 2026-12-10: falls need testing); two asks of one
+    // landing within 300 ms once.
     static std::atomic<uint64_t> said{0};
     const uint64_t now = GetTickCount64();
-    if (drop >= 150.0f && now - said.load(std::memory_order_relaxed) >= 1000) {
+    if (now - said.load(std::memory_order_relaxed) >= 300) {
         said.store(now, std::memory_order_relaxed);
         Log("jump: fall of %.1f m, no damage (fall_damage off)", static_cast<double>(drop) / 100.0);
     }
@@ -249,6 +314,34 @@ void ReadSwitch(const std::wstring& dir) {
     g_kept.push_back(std::move(s));
 }
 
+// Each image of the main view, on the game's thread: his ground speed from his place, and each
+// jump's landing (the flight's end) with the drop from its top.
+void NoteImage(uintptr_t jin, bool gameplay) {
+    static SpeedMeter meter;
+    static bool flying = false;
+    static float top = 0.0f;
+    if (!jin) jin = Jin();
+    if (!jin || !gameplay) return;
+    float pos[3] = {};
+    if (!ReadVec(jin + 0x120, pos)) return;
+    const uint64_t now = GetTickCount64();
+    const uint64_t air = g_airTick.load(std::memory_order_relaxed);
+    const bool inFlight = air != 0 && now - air <= kAirFreshMs;
+    meter.Note(pos[0], pos[1], static_cast<double>(now) / 1000.0, !inFlight);
+    g_groundSpeed.store(meter.speed(), std::memory_order_relaxed);
+    if (inFlight) {
+        if (!flying || pos[2] > top) top = pos[2];
+        flying = true;
+    } else if (flying) {
+        flying = false;
+        const Settings* s = g_live.load(std::memory_order_acquire);
+        if (s->on) {
+            Log("jump: landed %.1f m below the top of the jump (fall_damage %s)",
+                static_cast<double>(top - pos[2]) / 100.0, s->fallDamage ? "on" : "off");
+        }
+    }
+}
+
 bool XrA(bool a) {
     static DoubleGate gate;  // the XR thread only
     const Settings* s = g_live.load(std::memory_order_acquire);
@@ -258,10 +351,23 @@ bool XrA(bool a) {
     const uint64_t now = GetTickCount64();
     const uint64_t air = g_airTick.load(std::memory_order_relaxed);
     in.inAir = air != 0 && now - air <= kAirFreshMs;
+    const uint64_t launch = g_launchTick.load(std::memory_order_relaxed);
+    in.sinceLaunch = launch && now >= launch ? static_cast<float>(now - launch) / 1000.0f : 0.0f;
+    in.vz = g_airVz.load(std::memory_order_relaxed);
+    in.after = s->doubleAfter;
+    in.rise = s->doubleRise;
     // Only on the press (Free() reads the arbiter and Mushin): a press anywhere else goes as is.
     in.allowed = s->on && s->dbl && g_installed.load(std::memory_order_acquire) && in.inAir &&
                  a && !gate.taking() && Free();
     const GateOut out = gate.Update(in);
+    static uint32_t saidFor = 0;  // a press that did not count: said once a jump
+    if (out.notYet != NotYet::None && saidFor != in.jumpId) {
+        saidFor = in.jumpId;
+        Log("jump: double jump not yet (%.2f s after take-off; wait %.2f; going up %.0f cm/s, at most "
+            "%.0f; %s): still there for a later press",
+            static_cast<double>(in.sinceLaunch), static_cast<double>(in.after),
+            static_cast<double>(in.vz), static_cast<double>(in.rise), NotYetName(out.notYet));
+    }
     if (out.ask) {
         g_askTick.store(now, std::memory_order_relaxed);
         g_askId.store(in.jumpId, std::memory_order_relaxed);
@@ -278,6 +384,7 @@ public:
     void ReadSwitch(const feature::SwitchView& v) override {
         bigjump::ReadSwitch(v.Dir());
     }
+    void OnImage(const feature::ImageCtx& c) override { bigjump::NoteImage(c.jin, c.gameplay); }
 };
 TableRowFeature g_tableRow;
 
