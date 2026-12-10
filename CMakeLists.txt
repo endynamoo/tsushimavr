@@ -71,6 +71,7 @@ add_library(tsushimavr SHARED
     src/game/BloodGame.cpp
     src/game/PadInjectGame.cpp
     src/game/GashGame.cpp
+    src/game/BladeCleaningGame.cpp
     src/game/HeadwearGame.cpp
     src/game/BodyViewGame.cpp
     src/game/CombatArbiter.cpp
@@ -3287,3 +3288,5 @@ tsv_selftest(fade_arbiter_selftest)
 tsv_selftest(pad_press_arbiter_selftest)
 # The people section of battlefield.txt's probe (src/game/NpcTrace.h, docs/NPC-SPAWN-TRACE.md).
 tsv_selftest(npc_trace_selftest)
+# The blade cleaning system (BladeCleaning.h): the flick, the arm wipe's spine rule, the state.
+tsv_selftest(blade_cleaning_selftest)

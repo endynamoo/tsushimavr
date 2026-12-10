@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "feature/Feature.h"
+#include "game/BladeCleaningGame.h"
 #include "game/BloodGame.h"
 #include "game/RealHit.h"
 
@@ -498,6 +499,9 @@ void BloodyBlade(const Config& c, const dismember::Blow& blow) {
 }
 
 int NoteHit(const dismember::Blow& blow) {
+    // The blade cleaning system's count, and its flick never taken from a swing that met something
+    // (BladeCleaning.h), whatever gash.txt says.
+    if (blow.target) bladeclean::NoteHit(static_cast<BladeId>(blow.bladeId), blow.killed);
     if (!g_installed.load(std::memory_order_acquire) || !blow.target) {
         return 0;
     }
@@ -674,7 +678,7 @@ struct WipeOrder {
     float strength = 0.0f;
 };
 
-constexpr int kMostWipeOrders = 32;
+constexpr int kMostWipeOrders = 64;  // a wipe's sweep, the hilt's strips and a flick's together
 constexpr int kStripsPerStep = 4;        // at most this many a camera update (16 per model a frame)
 constexpr uint64_t kWipeLineQuietMs = 400;  // a strips line once they stop this long
 
@@ -682,6 +686,10 @@ std::mutex g_wipeLock;
 WipeOrder g_wipeOrders[kMostWipeOrders];  // g_wipeLock
 int g_wipeCount = 0;                      // g_wipeLock
 bool g_cleanWanted[weapon::kBloodBlades] = {};  // g_wipeLock
+// BladeCleaning.h: a second clean this long after the first (the hand's blood the game passes on
+// to the hilt, and spots the renderer had not taken yet, come back after the first).
+constexpr uint64_t kRecleanMs = 300;
+uint64_t g_recleanAt[weapon::kBloodBlades] = {};  // g_wipeLock; 0: none
 uint32_t g_wipeDropped = 0;               // g_wipeLock
 
 // The camera update's own: the strips since the last line.
@@ -836,11 +844,12 @@ void QueueWipe(BladeId blade, float z, float strength) {
     g_wipeOrders[g_wipeCount++] = WipeOrder{blade, z, strength};
 }
 
-void QueueClean(BladeId blade) {
+void QueueClean(BladeId blade, bool again) {
     const int i = static_cast<int>(blade);
     if (i < 0 || i >= weapon::kBloodBlades) return;
     std::lock_guard guard(g_wipeLock);
     g_cleanWanted[i] = true;
+    g_recleanAt[i] = again ? GetTickCount64() + kRecleanMs : 0;
 }
 
 void Step() {
@@ -849,6 +858,7 @@ void Step() {
     int count = 0;
     bool clean[weapon::kBloodBlades] = {};
     uint32_t dropped = 0;
+    const uint64_t now = GetTickCount64();
     {
         std::lock_guard guard(g_wipeLock);
         // The orders on one blade at a time: the first's, in a row.
@@ -868,12 +878,15 @@ void Step() {
             if (g_cleanWanted[b] && !waiting) {
                 clean[b] = true;
                 g_cleanWanted[b] = false;
+            } else if (g_recleanAt[b] != 0 && now >= g_recleanAt[b] && !g_cleanWanted[b] &&
+                       !waiting) {
+                clean[b] = true;  // the second clean (BladeCleaning.h)
+                g_recleanAt[b] = 0;
             }
         }
         dropped = g_wipeDropped;
         g_wipeDropped = 0;
     }
-    const uint64_t now = GetTickCount64();
     bool anyClean = false;
     for (bool c : clean) anyClean = anyClean || c;
     if (count == 0 && !anyClean) {
