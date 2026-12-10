@@ -84,14 +84,89 @@ void TestAura() {
     Check("aura: at most kAuraMost", flame::AuraTongues(feet, 50, 1.0f, 0.0f, t) == flame::kAuraMost);
 }
 
-void TestStrength() {
-    Check("strength: flares at the start", flame::Strength(0.1f, -1.0f) > 1.3f);
-    Check("strength: settles to 1", Near(flame::Strength(2.0f, -1.0f), 1.0f, 1e-5f));
-    Check("strength: no pop on the first image", flame::Strength(0.0f, -1.0f) == 0.0f);
-    Check("strength: fades at the end", Near(flame::Strength(5.0f, flame::kFadeS * 0.5f), 0.5f, 1e-4f));
-    Check("strength: gone after the fade", flame::Strength(5.0f, flame::kFadeS + 0.01f) == 0.0f);
-    Check("strength: not lit, nothing", flame::Strength(-1.0f, -1.0f) == 0.0f && flame::Strength(kNan, -1.0f) == 0.0f);
+void TestFronts() {
+    const float I = 0.4f, D = 0.6f;
+    // Up the blade.
+    Check("ignite: nothing before it lit", flame::FrontAt(0.5f, -1.0f, -1.0f, I, D).strength == 0.0f &&
+                                               flame::FrontAt(0.5f, kNan, -1.0f, I, D).strength == 0.0f);
+    Check("ignite: no woof: at first only the guard", flame::FrontAt(0.0f, 0.05f, -1.0f, I, D).strength > 0.0f &&
+                                                          flame::FrontAt(0.5f, 0.05f, -1.0f, I, D).strength == 0.0f &&
+                                                          flame::FrontAt(1.0f, 0.05f, -1.0f, I, D).strength == 0.0f);
+    Check("ignite: halfway, the guard's half lit and the tip not",
+          flame::FrontAt(0.2f, 0.2f, -1.0f, I, D).strength == 1.0f &&
+              flame::FrontAt(0.9f, 0.2f, -1.0f, I, D).strength == 0.0f);
+    bool rises = true;
+    for (int k = 1; k <= 40; ++k) {
+        const float t = 0.01f * k;
+        rises = rises && flame::FrontAt(0.6f, t, -1.0f, I, D).strength >=
+                             flame::FrontAt(0.6f, t - 0.01f, -1.0f, I, D).strength;
+    }
+    Check("ignite: a tongue only grows while the front passes", rises);
+    Check("ignite: all lit once it is up", flame::FrontAt(1.0f, I * 1.01f, -1.0f, I, D).strength == 1.0f &&
+                                               flame::FrontAt(0.0f, 5.0f, -1.0f, I, D).strength == 1.0f);
+    float most = 1.0f;
+    for (int k = 0; k <= 40; ++k) most = std::fmax(most, flame::FrontAt(0.5f, 0.01f * k, -1.0f, I, D).lead);
+    Check("ignite: a brighter leading edge", most > 2.0f && most <= 1.0f + flame::kLead + 1e-4f);
+    Check("ignite: no lead once lit", flame::FrontAt(0.5f, 3.0f, -1.0f, I, D).lead == 1.0f);
+    Check("ignite 0: at once", flame::FrontAt(1.0f, 0.0f, -1.0f, 0.0f, D).strength == 1.0f);
+    // Down the blade.
+    Check("die: at first the tip goes, the guard stays",
+          flame::FrontAt(1.0f, 5.0f, 0.15f, I, D).strength < 1.0f &&
+              flame::FrontAt(0.0f, 5.0f, 0.15f, I, D).strength == 1.0f);
+    Check("die: at the end all gone", flame::FrontAt(0.0f, 5.0f, D, I, D).strength == 0.0f &&
+                                          flame::FrontAt(1.0f, 5.0f, D, I, D).strength == 0.0f);
+    bool falls = true;
+    for (int k = 1; k <= 60; ++k) {
+        const float t = 0.01f * k;
+        falls = falls && flame::FrontAt(0.4f, 5.0f, t, I, D).strength <=
+                             flame::FrontAt(0.4f, 5.0f, t - 0.01f, I, D).strength;
+    }
+    Check("die: a tongue only shrinks", falls);
+    const flame::Front tipDead = flame::FrontAt(1.0f, 5.0f, 0.3f, I, D);
+    Check("die: the dead tip's embers stay a moment", tipDead.strength == 0.0f && tipDead.ember > 0.0f);
+    Check("die: then they are gone", flame::FrontAt(1.0f, 5.0f, D + flame::kEmbersS + 0.01f, I, D).ember == 0.0f);
+    Check("die: no embers where it never lit", flame::FrontAt(1.0f, 0.05f, 0.3f, I, D).ember == 0.0f);
+    Check("showing: until the embers are out", flame::Showing(-1.0f, D) && flame::Showing(D + 0.1f, D) &&
+                                                   !flame::Showing(D + flame::kEmbersS + 0.01f, D));
+    Check("core: up with the front, down at the end",
+          Near(flame::CoreReach(0.2f, -1.0f, I, D), 0.5f, 1e-4f) && flame::CoreReach(9.0f, -1.0f, I, D) == 1.0f &&
+              Near(flame::CoreReach(9.0f, 0.3f, I, D), 0.5f, 1e-4f) && flame::CoreReach(9.0f, D, I, D) == 0.0f);
+    // On a scene.
+    flame::Scene scene;
+    const float guard[3] = {100.0f, 0.0f, 0.0f}, tip[3] = {100.0f, -80.0f, 0.0f};
+    scene.count = flame::BladeTongues(guard, tip, 8, 1.0f, scene.tongue);
+    const float full = scene.tongue[7].height;
+    float since[flame::kTongues];
+    for (float& v : since) v = 0.2f;
+    flame::ApplyFronts(&scene, since, -1.0f, I, D);
+    Check("apply: the guard's tongues lit, the tip's not yet",
+          scene.tongue[0].bright > 0.0f && scene.tongue[7].bright == 0.0f && scene.tongue[7].height < full);
     Check("time: wraps", flame::ShaderTime(600000) == 0.0f && Near(flame::ShaderTime(601500), 1.5f, 1e-4f));
+}
+
+void TestRamps() {
+    Check("ramps: seven", flame::kRampCount == 7);
+    Check("ramps: the owner's default is black-red",
+          std::strcmp(flame::kRamps[flame::kRampDefault].name, "black-red") == 0 &&
+              flame::kRamps[flame::kRampDefault].dark > 0.5f && flame::kRamps[flame::kRampDefault].rim > 0.5f);
+    Check("ramps: crimson is today's", flame::RampIndex("crimson") == flame::kRampCrimson &&
+                                           flame::kRamps[flame::kRampCrimson].dark == 0.0f);
+    Check("ramps: by name", flame::RampIndex("blue") == 1 && flame::RampIndex("violet") == 2 &&
+                                flame::RampIndex("white-gold") == 3 && flame::RampIndex("whitegold") == 3 &&
+                                flame::RampIndex("green") == 4 && flame::RampIndex("black-red") == 5 &&
+                                flame::RampIndex("blackred") == 5 && flame::RampIndex("spirit") == 6);
+    Check("ramps: no such", flame::RampIndex("pink") == -1 && flame::RampIndex(nullptr) == -1 &&
+                                flame::RampIndex("") == -1 && flame::RampIndex("black-") == -1);
+    // The hot middle of black-red is near black, its edge red.
+    const flame::Ramp& br = flame::kRamps[5];
+    float hot[3];
+    for (int k = 0; k < 3; ++k) hot[k] = br.color[0][k] + br.color[1][k] + br.color[2][k];
+    Check("black-red: a dark heart, a red edge", hot[0] < 0.1f && hot[1] < 0.1f && br.color[2][0] > 0.9f &&
+                                                     br.color[2][1] < 0.1f);
+    float own[3][3];
+    const float rgb[3] = {0.2f, 0.4f, 1.0f};
+    flame::RampFrom(rgb, own);
+    Check("ramp from one colour: it at the edge", own[2][0] == 0.2f && own[2][2] == 1.0f && own[0][0] > 0.3f);
 }
 
 flame::Scene Ahead() {
@@ -153,6 +228,8 @@ void TestPair() {
     Check("pair: no pair, always new", pair.time() == 2.0f);
 }
 
+bool g_white = false;  // TestDarkCore: a bright sky behind
+
 constexpr UINT kWidth = 256, kHeight = 256;
 
 // Draws on the software device, over a plain blue image, and reads the result back.
@@ -192,8 +269,9 @@ bool Render(DXGI_FORMAT format, const flame::Shown& shown, std::vector<uint8_t>*
     image.SampleDesc = {1, 0};
     image.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     const bool black = std::getenv("FLAME_DUMP") != nullptr;  // to look at it, not to test
-    const float blue[4] = {0.0f, 0.0f, black ? 0.0f : 1.0f, 1.0f};
-    D3D12_CLEAR_VALUE clear{format, {0.0f, 0.0f, blue[2], 1.0f}};
+    const float sky = g_white ? 1.0f : 0.0f;
+    const float blue[4] = {sky, sky, black && !g_white ? 0.0f : 1.0f, 1.0f};
+    D3D12_CLEAR_VALUE clear{format, {blue[0], blue[1], blue[2], 1.0f}};
     D3D12_RESOURCE_DESC buffer{};
     buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     buffer.Width = static_cast<UINT64>(kWidth) * 4 * kHeight;  // 1024 bytes a row is aligned
@@ -301,15 +379,52 @@ void TestDraw() {
     }
 }
 
+void TestDarkCore() {
+    // Black-red over a bright sky (white): the core hides it, the rim is red.
+    flame::Scene scene = Ahead();
+    const flame::Ramp& br = flame::kRamps[flame::kRampDefault];
+    std::memcpy(scene.color, br.color, sizeof(scene.color));
+    scene.dark = br.dark;
+    scene.rim = br.rim;
+    flame::Shown shown;
+    flame::Project(scene, 1.25f, kCamera, 1.0f, 1.0f, &shown);
+    std::vector<uint8_t> image;
+    g_white = true;
+    const bool drawn = Render(DXGI_FORMAT_R8G8B8A8_UNORM, shown, &image);
+    g_white = false;
+    Check("dark core: drawn", drawn);
+    if (!drawn) return;
+    if (const char* dump = std::getenv("FLAME_DUMP_DARK")) {
+        if (FILE* f = std::fopen(dump, "wb")) {
+            std::fprintf(f, "P6 %u %u 255\n", kWidth, kHeight);
+            for (size_t i = 0; i < image.size(); i += 4) std::fwrite(&image[i], 1, 3, f);
+            std::fclose(f);
+        }
+    }
+    int dark = 0, reddish = 0, alphaKept = 0;
+    for (size_t i = 0; i < image.size(); i += 4) {
+        const uint8_t* p = &image[i];
+        dark += p[0] < 140 && p[1] < 100 && p[2] < 100;
+        reddish += p[0] > 200 && p[1] < 200 && p[2] < 200;
+        alphaKept += p[3] == 255;
+    }
+    std::printf("  dark core: %d dark pixels, %d red ones over white\n", dark, reddish);
+    Check("dark core: black shows against a bright sky", dark > 50);
+    Check("dark core: a red rim round it", reddish > 100);
+    Check("dark core: the image's alpha stays", alphaKept == static_cast<int>(image.size() / 4));
+}
+
 }  // namespace
 
 int main() {
     TestBlade();
     TestAura();
-    TestStrength();
+    TestFronts();
+    TestRamps();
     TestProject();
     TestPair();
     TestDraw();
+    TestDarkCore();
     std::printf("flame: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

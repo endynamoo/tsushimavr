@@ -6,6 +6,7 @@
 
 #include "game/EffectCatalogue.h"
 #include "game/Mushin.h"
+#include "render/FlameMath.h"
 
 // Chi-Homura (血焔, "blood blaze"), a life-stealing fire on Jin's katana (docs/CHI-HOMURA.md, the
 // owner's design of 2026-12-06). Pure logic, no game code, tested in
@@ -175,6 +176,12 @@ struct Settings {
     int fxPoints = kFxPointsDefault;  // "fx points <n>": its tongues along the blade, 1 to 14
     int fxAura = kFxAuraDefault;      // "fx aura <n>": its tongues round Jin, 0 (none) to 6
     uint64_t fxKey = 0;            // "fx_key <hex|name>": a game psys for the blade, before all else
+    // "fx color <name|r g b>": a preset of flame::kRamps (black-red by default, the owner's pick of
+    // 2026-12-10), or -1 with fxRgb (0..1, or 0..255) for one colour of the player's.
+    int fxColor = flame::kRampDefault;
+    float fxRgb[3] = {1.0f, 0.1f, 0.04f};
+    float fxIgnite = flame::kIgniteDefault;  // "fx ignite <s>": the fire runs up the blade
+    float fxDie = flame::kDieDefault;        // "fx die <s>": it dies down the blade
 };
 
 namespace detail {
@@ -234,7 +241,8 @@ inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_
 // "list sounds", "cycle", "cycle <n>", "test" / "always" (lit whenever the katana is drawn),
 // "gesture hold|click|both" (hold: the pose and the right trigger; click: the old R3 tap), "hold
 // 0.5" (s), "fx game|own|both", "fx size <x>" / "fx_size", "fx intensity <x>" / "fx_intensity",
-// "fx points <n>", "fx aura <n>|off", "fx_key <hex|name>". A number out of range leaves the default.
+// "fx points <n>", "fx aura <n>|off", "fx_key <hex|name>", "fx color <name|r g b>", "fx ignite
+// <s>", "fx die <s>". A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
@@ -306,8 +314,29 @@ inline Settings Parse(bool exists, const std::string& text) {
                 (size ? s.fxSize : s.fxIntensity) = static_cast<float>(v);
             }
             ++i;
+        } else if (w == "fx" && next && next2 && (n1 == "color" || n1 == "colour")) {
+            const std::string& n2 = words[i + 2];
+            const int preset = flame::RampIndex(n2.c_str());
+            double rgb[3] = {};
+            if (preset >= 0) {
+                s.fxColor = preset;
+                i += 2;
+            } else if (i + 4 < count && mushin::Number(n2, &rgb[0]) &&
+                       mushin::Number(words[i + 3], &rgb[1]) && mushin::Number(words[i + 4], &rgb[2])) {
+                const bool bytes = rgb[0] > 1.0 || rgb[1] > 1.0 || rgb[2] > 1.0;
+                bool ok = true;
+                for (int k = 0; k < 3; ++k) ok = ok && rgb[k] >= 0.0 && rgb[k] <= (bytes ? 255.0 : 1.0);
+                if (ok) {
+                    s.fxColor = -1;
+                    for (int k = 0; k < 3; ++k) s.fxRgb[k] = static_cast<float>(bytes ? rgb[k] / 255.0 : rgb[k]);
+                }
+                i += 4;
+            } else {
+                i += 2;
+            }
         } else if (w == "fx" && next && next2 &&
-                   (n1 == "size" || n1 == "intensity" || n1 == "points" || n1 == "aura")) {
+                   (n1 == "size" || n1 == "intensity" || n1 == "points" || n1 == "aura" ||
+                    n1 == "ignite" || n1 == "die")) {
             const std::string& n2 = words[i + 2];
             if (mushin::Number(n2, &v)) {
                 if (n1 == "size" && v >= kFxSizeLeast && v <= kFxSizeMost) {
@@ -318,6 +347,10 @@ inline Settings Parse(bool exists, const std::string& text) {
                     s.fxPoints = static_cast<int>(v);
                 } else if (n1 == "aura" && v == std::floor(v) && v >= 0.0 && v <= kFxAuraMost) {
                     s.fxAura = static_cast<int>(v);
+                } else if (n1 == "ignite" && v >= 0.0 && v <= flame::kIgniteMost) {
+                    s.fxIgnite = static_cast<float>(v);
+                } else if (n1 == "die" && v >= 0.0 && v <= flame::kDieMost) {
+                    s.fxDie = static_cast<float>(v);
                 }
             } else if (n1 == "aura" && (n2 == "off" || n2 == "none")) {
                 s.fxAura = 0;
@@ -401,6 +434,24 @@ inline Settings Parse(bool exists, const std::string& text) {
         }
     }
     return s;
+}
+
+// The colours `fx color` chose (flame::Ramp): the heart, the middle and the edge, the darkness and
+// the rim; its name for the log.
+inline const char* FxColor(const Settings& s, float color[3][3], float* dark, float* rim) {
+    if (s.fxColor >= 0 && s.fxColor < flame::kRampCount) {
+        const flame::Ramp& r = flame::kRamps[s.fxColor];
+        for (int c = 0; c < 3; ++c) {
+            for (int k = 0; k < 3; ++k) color[c][k] = r.color[c][k];
+        }
+        *dark = r.dark;
+        *rim = r.rim;
+        return r.name;
+    }
+    flame::RampFrom(s.fxRgb, color);
+    *dark = 0.0f;
+    *rim = 0.0f;
+    return "your own (r g b)";
 }
 
 // --- The weapon's class -------------------------------------------------------------------------

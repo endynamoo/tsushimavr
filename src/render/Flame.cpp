@@ -12,7 +12,7 @@ Painter g_headset;
 
 std::atomic<bool> g_ready{false};
 
-// A root signature has room for 64 values, so each draw has 5 of the tongues.
+// A root signature has room for 64 values, so each draw has 4 of the tongues.
 struct Constants {
     float tongue[kEach][4];
     float look[kEach][4];
@@ -20,9 +20,10 @@ struct Constants {
     float coreLook[4];  // only in the first draw, as light is added
     float info[4];      // the aspect, the thinnest, the time, the intensity
     float box[4];       // what to draw: left, bottom, right, top
+    float color[3][4];  // the ramp: the heart, the middle, the edge (FlameMath.h Ramp)
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
-static_assert(kValues == 56);
+static_assert(kValues == 60);
 
 // The shaders: shaders/flame.hlsl (render/ShaderSet.h).
 
@@ -66,11 +67,12 @@ bool Painter::Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error)
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = root_;
-    // Light is added. The image's own alpha stays.
+    // Light is added, and the world behind dimmed by the shader's alpha (0 for all but a dark
+    // core: black-red). The image's own alpha stays.
     D3D12_RENDER_TARGET_BLEND_DESC& blend = pso.BlendState.RenderTarget[0];
     blend.BlendEnable = TRUE;
     blend.SrcBlend = D3D12_BLEND_ONE;
-    blend.DestBlend = D3D12_BLEND_ONE;
+    blend.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
     blend.BlendOp = D3D12_BLEND_OP_ADD;
     blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
     blend.DestBlendAlpha = D3D12_BLEND_ONE;
@@ -115,6 +117,11 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown) const {
         constants.info[1] = kThinnest;
         constants.info[2] = shown.time;
         constants.info[3] = shown.intensity;
+        for (int c = 0; c < 3; ++c) {
+            for (int k = 0; k < 3; ++k) constants.color[c][k] = shown.color[c][k];
+        }
+        constants.color[0][3] = shown.dark;
+        constants.color[2][3] = shown.rim;
         if (shown.aspect > 0.01f && Box(shown, first, kEach, first == 0, constants.box)) {
             list->SetGraphicsRoot32BitConstants(0, kValues, &constants, 0);
             list->DrawInstanced(4, 1, 0, 0);
