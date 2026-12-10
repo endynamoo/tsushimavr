@@ -1,0 +1,94 @@
+# The perfect dodge's window (dodge_window, 2026-12-10)
+
+The owner: "Can you make dodges 15% easier to be able to do more perfect dodges?"
+
+Static RE of the game build on disk (GhostOfTsushima.exe size 29413840, v1053.9.1110.1020), our
+own disassembly of the game we own. Nothing here is live-verified yet.
+
+## Who presses B
+
+The player presses B (the mod's emulated pad, or the game's own button); the mod does not time
+the dodge, unlike the arrow parry (`ArrowPath.h kDeflectLead`, LB 200 ms before an arrow lands).
+The game grades the dodge itself, and the mod only reacts to the result (the slow motion,
+`SlowMotion.h`; the dash strike, `DodgeCounter.h`). So the place to make perfect dodges easier is
+the game's own grade.
+
+## Where "perfect" is decided
+
+1. **Jin's dodge is announced to his attackers.** A dodge animation fires the event
+   `0xDE152D7E7785D189` (the person's handler `+0x693F30`, kind 3; RE-NOTES "Announce"). `+0xB14F90`
+   puts it in Jin's ring with a time (from his animation, `+0xA22750`) and asks every enemy
+   attacking him, `+0xB14EDB -> +0xB20F30(attackerComp, jin, event)`. A second caller,
+   `+0x8EA7AD`, asks the same question with kind 3 and the time at Jin `+0x1684` and wants a 5
+   from any attacker (a "was it perfect" check); two more callers at `+0xB2124E`, `+0xB2243C`.
+2. **`+0xB20F30` grades it** (answers -1, 4 dodged, 5 perfectly dodged): the attacker's move
+   state must be 0 to 2 and aimed at Jin; then `+0xB119E0(attackerComp, jin, &win)` gives the
+   attack's windows. The dodge counts at all if `event.time >= win[2]`; it is **perfect** (5) if
+   it is kind 3, `win[3]` is set, and `event.time >= win[3]` (or the attacker's animation has the
+   tag `0xAA150691F2E79884`: always perfect). Otherwise 4. With 5 the attacker's move gets
+   PerfectMiss (8) (`+0x86F135`: the target's comp `+0x508 == 5`), which is the slow motion and
+   the counter window.
+3. **`+0xB119E0` builds the windows** (game time in 1/1440 s, `+0x149EDF4`). From the impact
+   (`+0xB20D00`), minus seconds from a table of 4 rows by difficulty (`+0x51F3A0`), 6 floats each,
+   one of two tables by a flag (`+0x51F120`): `+0x126B6D0` or `+0x126B730`:
+
+   | win | what | from the impact, s (table 6D0, rows 0..3) | table 730 | Jin's stat added |
+   |---|---|---|---|---|
+   | 0 | parry | 0.683 0.483 0.283 0.183 | 0.617 0.383 0.217 0.150 | 0x85 ParryWindowMod |
+   | 1 | perfect parry | 0.183 0.083 0.050 0.050 | same | 0x87 PerfectParryWindowMod |
+   | 2 | dodge | 1.517 1.017 0.683 0.517 | 1.350 0.917 0.617 0.450 | - |
+   | 3 | **perfect dodge** | **0.183 0.083 0.050 0.050** | same | **0x8D PerfectDodgeWindowMod** |
+   | 4 | the impact itself | | | |
+
+   (Floats 4 and 5, 0.05 and 0.01, scale a charm's stat 0x1E against the parry windows.) The
+   stats are added only when the defender is the player (`+0x8E8A30`: person == `[+0x34DBC30]`),
+   through the stat getter `+0x8EB220` (the names at `+0x17C57A0`, JinBuffs.h). Each start is
+   clamped to "now" (`+0xB11DB7`); win[1] needs permission 0x2A and win[3] permission 0x2B
+   (`+0x8E87A0`), else -14400 (none).
+4. **Who reads the windows:** only `+0xB119E0` reads the two tables (one xref each). Its four
+   callers: the parry grade `+0x86F0F0` and `+0x87AE20` (win 0, 1, 4), the dodge grade
+   `+0xB20F30` (win 2, 3, 4) and `+0xB17C07`, which hands all five to the script (key
+   `F67CE92AECCBFF7B`). So win[3] is the perfect dodge's and nothing else's.
+
+So the game's perfect-dodge window is the last 0.183 / 0.083 / 0.050 / 0.050 s before the strike
+lands (by difficulty), plus PerfectDodgeWindowMod seconds from Jin's skills and charms.
+
+## The change
+
+`dodge_window <x>` in dodge_counter.txt (0.5 to 3; default 1.15; 1 = the game's own). A mid hook
+at `+0xB11C94` (`mov edx, 0x20`, 5 bytes, just after win[3] is computed, in the branch that runs
+only for the player) multiplies win[3]'s length: `start = impact - round((impact - start) * x)`,
+with r14d the start and r15d the impact, both in 1/1440 s, before the clamp to now. Skills and
+charms are inside the multiplied length, so they grow by the same 15%. Enemies, the parry windows
+and the dodge window are untouched. No game data is written; with dodge_window 1 the hook does
+nothing.
+
+The log: a mid hook at `+0xB21114` (just after `+0xB119E0` answered) keeps the event's kind and
+time and win[3], win[4] (the grade later writes a key over win[4], `+0xB21148`), and two at
+`+0xB21181` (`mov eax, 5`) and `+0xB2118B` (`mov eax, 4`), the two ends of `+0xB20F30`, write the
+line, for kind 3 with win[3] set, once per attacker, event time and caller (at most 400 a run).
+The game's own length comes from the widening hook on the same thread (same impact):
+
+    dodge: perfect (0.090 s before the strike; window x1.15: 0.096 s, the game's 0.083; by the widening); Jin's dodge announced; attacker <comp>
+    dodge: not perfect (0.310 s before the strike; window x1.15: 0.096 s, the game's 0.083); Jin's dodge announced; attacker <comp>
+
+"by the widening": the game's own window would have said no. The caller is named ("Jin's dodge
+announced" `+0xB14EE0`, "the game's perfect-dodge check" `+0x8EA7B2`, or the address).
+
+The fallback the brief allowed (the mod triggers the outcome itself) is not needed: the window is
+a computed value in one function, and changing it for that call alone is safe.
+
+## Checks at the start
+
+Every hook's bytes are compared first (`+0xB11C8F` `F2 44 0F 2C F7 BA 20 00 00 00`, `+0xB21181`
+`B8 05 00 00 00 E9`, `+0xB2118B` `B8 04 00 00 00 E9`, `+0xB21114` `8B 45 D7 39 47 08 7C A5 83 3F 03 75`); with any one
+different, nothing is hooked and the boot line says so: "dodge window: the game's perfect-dodge
+window code NOT as expected ...". When found: "dodge window: the game's perfect-dodge window found
+(+0xB119E0, win[3]); x1.15".
+
+## Live test (untested)
+
+1. Boot: "dodge window: ... found" and "dodge counter: ... perfect-dodge window x1.15".
+2. Dodge a few attacks late and early; each gives a `dodge: perfect` / `dodge: not perfect` line.
+   A "by the widening" line followed by the slow motion is the change working.
+3. `dodge_window 1` in dodge_counter.txt (live): no "by the widening" lines.

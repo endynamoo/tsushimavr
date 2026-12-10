@@ -35,6 +35,7 @@
 #include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
 #include "game/DodgeCounter.h"
+#include "game/DodgeWindowGame.h"
 #include "game/EliteBoss.h"
 #include "game/TantoImpale.h"
 #include "game/FakeAttack.h"
@@ -6286,7 +6287,8 @@ void SetDodgeCounter(const dodgecounter::Config& c) {
         said = true;
         g_dodgeCounter = c;
     }
-    char words[400];
+    dodgewindow::Set(c.window);
+    char words[512];
     dodgecounter::Describe(c, words, sizeof(words));
     Log("%s: %s", dodgecounter::kName, words);
 }

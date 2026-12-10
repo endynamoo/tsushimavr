@@ -71,6 +71,7 @@ add_library(tsushimavr SHARED
     src/game/HeadwearGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
+    src/game/DodgeWindowGame.cpp
     src/game/EnemyDefend.cpp
     src/game/EnemyReactionGame.cpp
     src/game/KnockDownGame.cpp
@@ -1821,6 +1822,10 @@ set_target_properties(exit_guard_selftest PROPERTIES
 # Offline checks for physical blocks. Run:
 #   build\bin\block_selftest.exe
 tsv_selftest(block_selftest)
+
+# Offline checks for the perfect dodge's window, widened (src/game/DodgeWindow.h,
+# docs/DODGE-WINDOW.md). Run: build\bin\dodge_window_selftest.exe
+tsv_selftest(dodge_window_selftest)
 
 # Offline checks for deflecting arrows with the blade (src/game/ArrowPath.h). Run:
 #   build\bin\arrow_selftest.exe
