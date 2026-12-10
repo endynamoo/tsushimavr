@@ -570,7 +570,7 @@ const std::vector<std::string> kRows = {
     "enemyreaction::TableRow", "blockhit::TableRow", "arrows::TableRow", "fakeattack::TableRow",
     "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow", "legends::TableRow",
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
-    "jinbuffs::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
+    "jinbuffs::TableRow", "wartable::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
     "placejin::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow",
     "seamless::XrRow", "fade::TableRow", "xr::debugpanellayer::TableRow"};
 
@@ -681,6 +681,7 @@ std::string RowFile(const std::string& row) {
         {"sneak::TableRow", "game/SneakNotice"},
         {"systemicdump::TableRow", "game/SystemicDumpGame"},
         {"jinbuffs::TableRow", "game/JinBuffsGame"},
+        {"wartable::TableRow", "game/WarTableGame"},
         {"storyprobe::TableRow", "game/StoryProbeGame"},
         {"storystamp::TableRow", "game/StoryStampGame"},
         {"tutorials::TableRow", "game/TutorialsGame"},
@@ -986,7 +987,8 @@ void TestEffective(const std::string& root) {
          {"cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
           "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
           "fortress::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "gear::ReadSwitch(dir)",
-          "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "storyprobe::ReadSwitch(dir)",
+          "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
+          "storyprobe::ReadSwitch(dir)",
           "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)",
           "combatfxprobe::ReadSwitch(dir)"});
 

@@ -63,6 +63,7 @@
 #include "game/SystemicDumpGame.h"
 #include "game/TaskGraphGateGame.h"
 #include "game/TutorialsGame.h"
+#include "game/WarTableGame.h"
 #include "game/WorldLookGame.h"
 #include "render/UpscaleGame.h"
 #include "xr/DebugPanelLayer.h"
@@ -194,6 +195,8 @@ void Build(Registry& r) {
     r.Add(&sneak::TableRow(), {.stage = kSwordTimer});
     r.Add(&systemicdump::TableRow());
     r.Add(&jinbuffs::TableRow());
+    // The war table (0.2d): reads the territory book, hands its buffs to jinbuffs (next read).
+    r.Add(&wartable::TableRow());
     // The story: the probe, the stamp, then what the stamp drives (tutorials, Jin's place).
     r.Add(&storyprobe::TableRow());
     r.Add(&storystamp::TableRow(), {{"storyprobe"}});

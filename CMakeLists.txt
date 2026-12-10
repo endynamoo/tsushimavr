@@ -51,6 +51,7 @@ add_library(tsushimavr SHARED
     src/game/BattlefieldDeadGame.cpp
     src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
+    src/game/WarTableGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -3180,6 +3181,9 @@ set_target_properties(rein_grab_selftest PROPERTIES
 tsv_selftest(feature_registry_selftest SOURCES src/feature/Registry.cpp)
 tsv_selftest(arbiter_selftest)
 tsv_selftest(territory_selftest)
+# Big Crunch 0.2d: the war table, its upgrades and loadouts (src/game/WarTable.h, WarUpgrades.h).
+#   build\bin\war_table_selftest.exe
+tsv_selftest(war_table_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'

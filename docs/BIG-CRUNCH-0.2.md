@@ -88,6 +88,7 @@ Each step ships on its own.
 | The systemic probe (`systemic_dump.txt`, read only) and Jin's buffs (`jin_buffs.txt`) | Built 2026-12-07 on `feat/title-and-crunch`, not run yet (below) |
 | A third faction | **Planned** (below), not before 0.2d |
 | The mod's own save | Built (`feat/crunch-save`), off by default, waits for a live session |
+| 0.2d the war table, MVP (2026-12-10) | **Built, not run** (`feat/crunch-wartable`, [WAR-TABLE.md](WAR-TABLE.md)): a War table page in the in-game VR menu (counts, dot map, raids, upgrades, loadout), upgrades from villages held and raids held, four Legends-style loadouts through Jin's buffs (no Legends look for Jin yet); `wartable.txt`, shipped on |
 | Fortresses: take, hold, spread (2026-12-08, beta gate) | **Built, not run** (`feat/fortress`, [FORTRESS.md](FORTRESS.md)): `fortress.txt` logs every fortress near Jin, its garrison and alarm (`probe`), and counter-attacks a fortress just liberated (`counter`) |
 
 **0.2b's first step:** a read-only dump of every map location's occupation and every roster

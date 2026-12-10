@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "game/JinBuffs.h"
+
 namespace tsv::feature {
 class Feature;
 }  // namespace tsv::feature
@@ -19,6 +21,12 @@ void Start(const std::wstring& dir, bool safeMode);
 void ReadSwitch(const std::wstring& dir);
 
 void Remove();
+
+// Another part's buffs on top of jin_buffs.txt's (JinBuffs.h Combine; `who` names it in the log):
+// the war table's upgrades and loadout (WarTableGame.cpp). Any thread; applied at the next
+// ReadSwitch, which puts the hooks in the first time anything changes (never in safe mode).
+// `extra.on` false: the file's alone again.
+void SetExtra(const Settings& extra, const std::string& who);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
 // P3): jin_buffs.txt's read, and its removal.
