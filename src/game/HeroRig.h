@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstddef>
 
 // Jin's skeleton when it is not the grown man's (docs/FLASHBACK.md). Pure logic, tested in
 // tests/hero_rig_selftest.cpp.
@@ -79,5 +80,144 @@ inline Verdict Check(uint32_t count, const float (*chain)[3]) {
     const bool over = std::hypot(head[0] - hips[0], head[1] - hips[1]) <= kOverHipsCm;
     return high && atTop && over ? Verdict::Head : Verdict::NotAHead;
 }
+
+// --- Which pose jobs are Jin's (the ping-pong of 2026-12-10) -----------------------------------
+//
+// The owner, 2026-12-10: "something is causing Jin to ping pong in the headset, like his mesh is
+// Z fighting". The log from the fifth world load on (13:49:09): `hero: Jin's skeleton has 650
+// joints` and `... 655 joints` every ~10 ms, and the bubble flipping in and out of use several
+// times a second. The pose hook takes a job as Jin's by its output (one of his palettes + 0x40).
+// The palettes were kept in a ring of four that was never emptied, so after four loads the ring
+// held three palettes of worlds gone, and the game's allocator gave one of those addresses to an
+// enemy's palette (650 joints): his pose job was taken for Jin's, as "another rig".
+//
+// Two guards:
+//  - PaletteRing: the palettes belong to the pawn they were read from. Another pawn empties the
+//    ring; a palette not seen for kPaletteStaleMs is forgotten when a new one comes (two buffers
+//    the game alternates are both seen every image, so they stay).
+//  - RigFilter: a job of another rig on his palette counts as him (the view on its head) only
+//    if it is a known young Jin's rig, the flashback can still be ahead (the spirit start has not
+//    stamped the prologue), no grown Jin's job came for kGrownHoldMs, and it came kForeignJobs
+//    times in a row. A grown Jin's job always wins at once.
+
+inline constexpr size_t kPaletteSlots = 4;
+inline constexpr uint64_t kPaletteStaleMs = 1000;
+
+struct PaletteRing {
+    uintptr_t pawn = 0;
+    uintptr_t palette[kPaletteSlots] = {};
+    uint64_t seen[kPaletteSlots] = {};
+    size_t next = 0;
+
+    enum class Change : uint8_t {
+        Known,    // already in the ring: only its time is new
+        Added,    // a new palette for the same pawn
+        NewPawn,  // another pawn: the ring was emptied for it
+    };
+
+    // The palette `palette` was read from Jin's pawn `pawn` at `nowMs`. `forgotten`, if given,
+    // gets how many palettes were dropped.
+    Change Remember(uintptr_t newPawn, uintptr_t newPalette, uint64_t nowMs,
+                    int* forgotten = nullptr) {
+        int dropped = 0;
+        Change change = Change::Added;
+        if (newPawn != pawn) {
+            for (size_t i = 0; i < kPaletteSlots; ++i) {
+                dropped += palette[i] != 0;
+                palette[i] = 0;
+                seen[i] = 0;
+            }
+            pawn = newPawn;
+            next = 0;
+            change = Change::NewPawn;
+        } else {
+            for (size_t i = 0; i < kPaletteSlots; ++i) {
+                if (palette[i] == newPalette) {
+                    seen[i] = nowMs;
+                    if (forgotten) *forgotten = 0;
+                    return Change::Known;
+                }
+            }
+            for (size_t i = 0; i < kPaletteSlots; ++i) {
+                if (palette[i] && nowMs - seen[i] >= kPaletteStaleMs) {
+                    palette[i] = 0;
+                    seen[i] = 0;
+                    ++dropped;
+                }
+            }
+        }
+        size_t slot = kPaletteSlots;
+        for (size_t i = 0; i < kPaletteSlots && slot == kPaletteSlots; ++i) {
+            if (!palette[(next + i) % kPaletteSlots]) slot = (next + i) % kPaletteSlots;
+        }
+        if (slot == kPaletteSlots) slot = next % kPaletteSlots;  // four fresh ones: the oldest
+        palette[slot] = newPalette;
+        seen[slot] = nowMs;
+        next = (slot + 1) % kPaletteSlots;
+        if (forgotten) *forgotten = dropped;
+        return change;
+    }
+
+    bool Holds(uintptr_t p) const {
+        if (!p) return false;
+        for (const uintptr_t known : palette) {
+            if (known == p) return true;
+        }
+        return false;
+    }
+};
+
+inline constexpr uint32_t kYoungJoints = 634;  // young Jin in the training flashback (bout 253)
+inline constexpr uint64_t kGrownHoldMs = 500;
+inline constexpr int kForeignJobs = 10;
+
+enum class Use : uint8_t {
+    Grown,    // the grown Jin's job: the mod's whole body path
+    Foreign,  // young Jin's: the view on his head only (Check decides if it is a head)
+    Ignore,   // not taken as Jin's: nothing published, nothing edited
+};
+
+inline const char* UseName(Use use) {
+    switch (use) {
+    case Use::Grown: return "the grown Jin";
+    case Use::Foreign: return "young Jin (the view only)";
+    case Use::Ignore: return "ignored";
+    }
+    return "?";
+}
+
+struct RigFilter {
+    uint64_t lastGrownMs = 0;
+    bool grownSeen = false;
+    int foreignRun = 0;
+    Use state = Use::Grown;  // what the view goes by, Grown or Foreign
+    uint64_t ignored = 0;    // jobs ignored since the last change of `state`
+
+    // One pose job on Jin's palette: `count` joints, at `nowMs`. `flashbackAhead`: the training
+    // flashback can still be played in this world. Returns what to do with this job; `changed`,
+    // if given, is set when the state changed with it.
+    Use Note(uint32_t count, uint64_t nowMs, bool flashbackAhead, bool* changed = nullptr) {
+        const Use before = state;
+        Use use = Use::Ignore;
+        if (count == kGrownJoints) {
+            lastGrownMs = nowMs;
+            grownSeen = true;
+            foreignRun = 0;
+            state = Use::Grown;
+            use = Use::Grown;
+        } else if (!flashbackAhead || count != kYoungJoints ||
+                   (grownSeen && nowMs - lastGrownMs < kGrownHoldMs)) {
+            foreignRun = 0;
+        } else if (state == Use::Foreign || ++foreignRun >= kForeignJobs) {
+            state = Use::Foreign;
+            use = Use::Foreign;
+        }
+        if (use == Use::Ignore) ++ignored;
+        const bool change = state != before;
+        if (change) ignored = 0;
+        if (changed) *changed = change;
+        return use;
+    }
+};
 
 }  // namespace tsv::herorig

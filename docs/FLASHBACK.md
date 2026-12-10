@@ -110,3 +110,23 @@ the flashback): play the flashback and the beach.
 2. On the beach, at "Point L to target enemies with your sword attacks": point the left stick
    at an enemy and swing (or press X). The game should go on.
 3. The standoff tutorial, when it comes: hold Y, let go on the enemy's attack.
+
+## The ping-pong of 2026-12-10: an enemy taken for Jin (fixed, untested in the headset)
+
+The owner: "something is causing Jin to ping pong in the headset, like his mesh is Z fighting".
+From the fifth world load of the session on (13:49:09) the log had `hero: Jin's skeleton has 650
+joints` and `... 655 joints` every ~10 ms (24,867 lines), and `anchor: bubble NOT USED` /
+`bubble IN USE` flipping several times a second. The cause: the pose hook takes a job as Jin's
+by its output (one of his palettes + 0x40), and his palettes were kept in a ring of four that was
+never emptied. Each load adds a palette (`camlock: jin palette ... (slot 0..3)`, one per load), so
+after four loads the ring held three palettes of worlds gone; the allocator gave one of those
+addresses to an enemy's palette (650 joints is an enemy rig, as in `ragdoll: ... the 650-joint
+rig`), and his job was taken for "another rig" of Jin's. The first 650 came 7 ms before the new
+palette was even read (13:49:09.633 vs .640), and at the next load no new palette was logged at
+all (its address was already in the ring).
+
+The fix (`HeroRig.h`): `PaletteRing` ties the palettes to the pawn they were read from (another
+pawn empties the ring) and forgets a palette not seen for 1 s when a new one comes; `RigFilter`
+lets a non-655 job be Jin only if it is young Jin's 634, the flashback can still be ahead (not
+after the spirit start's stamp), no 655 job came for 0.5 s, and it came 10 times in a row. A 655
+job always wins at once. Ignored jobs publish nothing and are logged at most every 10 s, with a count.
