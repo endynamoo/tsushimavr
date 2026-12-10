@@ -11,17 +11,20 @@
 // (between `near` and `far`), made of the Legends kinds the game's spawn manager may spawn
 // (brute_oni, oni_berserker, shieldman_oni, oni_archer by default; `kind` words choose).
 //
-// How a group is started. The mod knows no safe way to start a roster or an encounter of its own
-// (docs/RE-NOTES.md "Group members": a roster's start makes one member per entry of its data, and
-// only the game starts rosters). So an Oni group is hosted: a live hostile roster of the game's
-// near Jin (one with a living Mongol of its own between `near` and `far`, not already hosting an
-// Oni group, out of the head's view where possible) gets `size` new members, each a copy of one
-// of its entries with the kind set to an Oni kind (as legends `spawn` does), made through the
-// spawn system (caller oni, faction Oni, the group's number). They appear where the game spawns
-// that entry, and fight as members of that roster: hostile to Jin, never to the Mongols (one
-// side). The registry keeps them apart (their faction and group): the red (LegendsWorld.h), the
-// loot drops and the log tell them from the Mongols. A group ends when its members are all dead
-// or gone, or its roster ends; then, after `every`, the next may start.
+// How a group is started (2026-12-10, feat/oni-own-groups; docs/SPAWN-NEVER-APPEARS.md "Oni
+// groups of their own"). Until then an Oni group was hosted: Oni members added to a Mongol roster
+// of the game's. The game never puts another kind's character in a roster, and all five crashes
+// of 2026-12-10 came right after such an Oni member; so now each Oni group has its OWN roster:
+// while a group is due, the next roster the systemic pools spawn (a wandering group, within `near`
+// to `far` of Jin, of plain Mongols only) is made Oni at its start: each entry's kind becomes an
+// Oni kind (its Oni counterpart where one is loaded) in the copy the start gives MakeMember, so
+// the game's own start makes Oni members, its own spawn request makes their people, and their
+// encounter asks for the Oni characters' assets from its members' kinds. Hostile to Jin; apart
+// from the Mongols (their own roster and encounter). If the group has fewer entries than `size`,
+// the mod adds the rest through the spawn system once the game made a person of its own (the
+// same kinds only). Only kinds whose character the spawn manager has loaded are used, and a kind
+// whose members got no person is not used again. A group ends when its roster ends or its Oni
+// are all down.
 //
 // No game or Windows code here (spawn_system_selftest); the game side is OniGroupsGame.cpp.
 
@@ -30,6 +33,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "game/LegendsEnemies.h"
 #include "game/LegendsLooks.h"
 
 namespace tsv::onigroups {
@@ -43,8 +47,8 @@ inline constexpr const char* kName = "oni";
 //   groups <n>     how many Oni groups live at once (2; 0..6)
 //   size <n>       Oni in a group (3; 1..8)
 //   every <s>      seconds from one group's start to the next (45; 5..1800)
-//   near <m>       no group starts nearer Jin than this (40; 0..500)
-//   far <m>        nor farther (150; near+10..1000)
+//   near <m>       no group is made of a spawn nearer Jin than this (40; 0..500)
+//   far <m>        nor farther (150; near+10..1000; the pools spawn 120 to 150 m out)
 //   kind <name|hex>  an Oni kind (a prefab) to make, in turn; the first `kind` replaces the
 //                  defaults (at most 6). A kind the spawn manager may not spawn is skipped.
 
@@ -183,42 +187,173 @@ inline Settings ParseFile(bool exists, const char* text, int* bad = nullptr) {
     return s;
 }
 
-// --- Where a group starts ---------------------------------------------------------------------
+// --- Where a group starts: its own roster (2026-12-10, docs/SPAWN-NEVER-APPEARS.md "Oni groups
+// of their own") ---------------------------------------------------------------------------------
+//
+// An Oni group is a roster of the game's systemic pools (a wandering group the pools spawn 120 to
+// 150 m from Jin) whose start the mod catches: while a group is due, the first such roster that
+// starts with only plain Mongol entries has each entry's kind replaced by an Oni kind in the
+// start's own loop (the copy MakeMember takes), so the game makes Oni members, its own request
+// makes their people, and the encounter asks for the Oni characters' assets from its members'
+// kinds (+0x8AD420). The roster then holds only Oni of its own: the state the game itself makes.
 
-// A live hostile roster near Jin that could host a group: its nearest living Mongol of its own
-// (`donor`, his roster member) at `distM`, `hostile` of them living, `hosting` an Oni group
-// already, `view` the place's score for the head (IntroHorde.h SpotScore: 2 out of view, 1 far
-// in view, less nearer; -1000 too near the eyes).
-struct Host {
-    uintptr_t roster = 0;
-    uintptr_t donor = 0;
-    float distM = -1.0f;
-    int hostile = 0;
-    bool hosting = false;
-    float view = 0.0f;
-    float at[3] = {};
+inline constexpr int kMostEntries = 8;               // a roster converted has at most this many
+inline constexpr uint64_t kSpawnKeepMs = 300000;     // a systemic spawn's instance kept this long
+inline constexpr uint64_t kPersonWaitMs = 20000;     // a member with no person by then: kind banned
+inline constexpr uint64_t kNoneGiveUpMs = 60000;     // no person at all by then: the group ends
+inline constexpr int kMostBook = 256;
+
+// The Oni archetype the shipped kinds make (live 2026-12-10: brute_oni an OniBrute, shieldman_oni
+// an OniShieldman, oni_archer an OniArcher; oni_berserker by its name). -1 for another kind.
+inline int32_t DefaultOniArchetype(uint64_t kind) {
+    if (kind == legends::NameHash("brute_oni")) return legends::kOniBrute;
+    if (kind == legends::NameHash("shieldman_oni")) return legends::kOniShieldman;
+    if (kind == legends::NameHash("oni_archer")) return legends::kOniArcher;
+    if (kind == legends::NameHash("oni_berserker")) return legends::kOniBerserker;
+    return -1;
+}
+
+// What each kind spawns (its person's archetype), learned from the rosters' members.
+class KindBook {
+public:
+    void Learn(uint64_t kind, int32_t archetype) {
+        if (!kind || archetype < 0) return;
+        for (Row& r : at_) {
+            if (r.kind == kind) {
+                r.archetype = archetype;
+                return;
+            }
+        }
+        at_[next_] = Row{kind, archetype};
+        next_ = (next_ + 1) % kMostBook;
+    }
+    int32_t Archetype(uint64_t kind) const {
+        if (!kind) return -1;
+        for (const Row& r : at_) {
+            if (r.kind == kind) return r.archetype;
+        }
+        return -1;
+    }
+    int count() const {
+        int n = 0;
+        for (const Row& r : at_) n += r.kind ? 1 : 0;
+        return n;
+    }
+    void Clear() { *this = KindBook(); }
+
+private:
+    struct Row {
+        uint64_t kind = 0;
+        int32_t archetype = -1;
+    };
+    Row at_[kMostBook] = {};
+    int next_ = 0;
 };
 
-// The host for a new group, or -1: one not hosting, with a donor, between near and far; the one
-// most out of view, then the nearest.
-inline int ChooseHost(const Host* h, int n, float nearM, float farM) {
-    int best = -1;
-    for (int i = 0; i < n; ++i) {
-        const Host& c = h[i];
-        if (!c.roster || !c.donor || c.hosting || c.hostile <= 0 || !(c.distM >= nearM) ||
-            !(c.distM <= farM) || c.view <= -1000.0f) {
-            continue;
-        }
-        if (best < 0) {
-            best = i;
-            continue;
-        }
-        const Host& b = h[best];
-        const int cv = c.view >= 2.0f ? 2 : (c.view >= 1.0f ? 1 : 0);
-        const int bv = b.view >= 2.0f ? 2 : (b.view >= 1.0f ? 1 : 0);
-        if (cv > bv || (cv == bv && c.distM < b.distM)) best = i;
+// The systemic pools' recent spawns: the instance record (`[root+0x38]`, an object's package
+// instance; every object made with it, its rosters too, has the same) and where it was put.
+class SystemicSpawns {
+public:
+    static constexpr int kSize = 64;
+    void Add(uintptr_t instance, uint64_t nowMs, const float at[3]) {
+        if (!instance) return;
+        Spawn& s = at_[next_];
+        s = Spawn{instance, nowMs ? nowMs : 1, {}};
+        if (at) std::memcpy(s.at, at, sizeof(s.at));
+        next_ = (next_ + 1) % kSize;
     }
-    return best;
+    // Whether `instance` was spawned by the pools within kSpawnKeepMs; its place in `at`.
+    bool Find(uintptr_t instance, uint64_t nowMs, float at[3]) const {
+        if (!instance) return false;
+        for (const Spawn& s : at_) {
+            if (s.instance != instance || nowMs < s.ms || nowMs - s.ms > kSpawnKeepMs) continue;
+            if (at) std::memcpy(at, s.at, sizeof(s.at));
+            return true;
+        }
+        return false;
+    }
+    void Clear() { *this = SystemicSpawns(); }
+
+private:
+    struct Spawn {
+        uintptr_t instance = 0;
+        uint64_t ms = 0;
+        float at[3] = {};
+    };
+    Spawn at_[kSize] = {};
+    int next_ = 0;
+};
+
+// Why a roster that starts is (or is not) made an Oni group.
+enum class ClaimWhy : uint8_t {
+    Claimed, Off, NotDue, NotSystemic, NoEntries, TooMany, UnknownKind, NotPlain, NoKind, Near, Far,
+    Count
+};
+
+inline const char* ClaimWhyName(ClaimWhy w) {
+    switch (w) {
+        case ClaimWhy::Claimed: return "made an Oni group";
+        case ClaimWhy::Off: return "oni.txt off";
+        case ClaimWhy::NotDue: return "no group due";
+        case ClaimWhy::NotSystemic: return "not a roster of the systemic pools";
+        case ClaimWhy::NoEntries: return "no entries";
+        case ClaimWhy::TooMany: return "too many entries";
+        case ClaimWhy::UnknownKind: return "an entry of a kind not seen yet (what it spawns unknown)";
+        case ClaimWhy::NotPlain: return "an entry that is no plain Mongol (an elite, a villager, an animal...)";
+        case ClaimWhy::NoKind: return "no Oni kind is loaded and allowed now";
+        case ClaimWhy::Near: return "the spawn is nearer Jin than `near`";
+        case ClaimWhy::Far: return "the spawn is farther from Jin than `far`";
+        default: return "?";
+    }
+}
+
+struct ClaimInput {
+    bool on = false;
+    bool due = false;           // Groups::StartDue
+    bool systemic = false;      // started in a pool's spawn, or of a pool's recent instance
+    bool placeKnown = false;    // the spawn's place and Jin's are known
+    float distM = 0.0f;         // flat, the spawn from Jin
+    float nearM = 0.0f, farM = 0.0f;
+    int entries = 0;
+    int unknown = 0;            // entries whose kind's archetype is not known yet
+    int notPlain = 0;           // entries whose archetype has no Oni swap (legends::TargetFor)
+    uint32_t usable = 0;        // bit i: kind i loaded, allowed and not banned now
+};
+
+inline ClaimWhy Judge(const ClaimInput& c) {
+    if (!c.on) return ClaimWhy::Off;
+    if (!c.due) return ClaimWhy::NotDue;
+    if (!c.systemic) return ClaimWhy::NotSystemic;
+    if (c.entries <= 0) return ClaimWhy::NoEntries;
+    if (c.entries > kMostEntries) return ClaimWhy::TooMany;
+    if (c.unknown > 0) return ClaimWhy::UnknownKind;
+    if (c.notPlain > 0) return ClaimWhy::NotPlain;
+    if (!c.usable) return ClaimWhy::NoKind;
+    if (c.placeKnown && c.distM < c.nearM) return ClaimWhy::Near;
+    if (c.placeKnown && c.distM > c.farM) return ClaimWhy::Far;
+    return ClaimWhy::Claimed;
+}
+
+// The Oni kind (an index into the settings' kinds) for an entry that spawns `entryArchetype`: the
+// usable kind that makes its Oni counterpart (legends::TargetFor: a brute an OniBrute, an archer
+// an OniArcher ...), else the next usable kind in turn. `kindArchetype[i]` is what kind i makes
+// (-1 unknown). -1 if no kind is usable.
+inline int PlanKind(int32_t entryArchetype, const int32_t* kindArchetype, int kindCount,
+                    uint32_t usable, int* next) {
+    if (kindCount <= 0 || !usable) return -1;
+    const int32_t want = entryArchetype >= 0 ? legends::TargetFor(entryArchetype) : -1;
+    for (int i = 0; want >= 0 && kindArchetype && i < kindCount; ++i) {
+        if ((usable & (1u << i)) && kindArchetype[i] == want) return i;
+    }
+    int start = next ? *next : 0;
+    for (int k = 0; k < kindCount; ++k) {
+        const int i = (start + k) % kindCount;
+        if (usable & (1u << i)) {
+            if (next) *next = i + 1;
+            return i;
+        }
+    }
+    return -1;
 }
 
 // --- The groups -------------------------------------------------------------------------------
@@ -230,25 +365,38 @@ inline constexpr uint64_t kFillGiveUpMs = 30000; // still not full after this: n
 
 struct Group {
     uint32_t id = 0;          // 0: a free slot
-    uintptr_t roster = 0;
-    uintptr_t donor = 0;      // the host's member whose entry the Oni are copied from
-    int wanted = 0;
-    int made = 0;
-    int appeared = 0;
-    int died = 0;
-    int failures = 0;
+    uintptr_t roster = 0;     // its own roster (a systemic roster converted at its start)
+    int wanted = 0;           // members the mod adds once the game's are there (`size` - entries)
+    int made = 0;             // of those, made
+    int appeared = 0;         // the mod's members that appeared
+    int died = 0;             // the mod's members down
+    int failures = 0;         // the mod's members that never appeared
     int nextKind = 0;
-    bool stopped = false;     // no more will be made for it
-    uint64_t startMs = 0;
+    bool stopped = false;     // the mod adds no more
+    uint64_t startMs = 0;     // the roster's start
+    uint64_t fillFromMs = 0;  // the first person of its own (the mod adds only after it)
     uint64_t lastMakeMs = 0;
-    float at[3] = {};         // the host's donor when it started
-    float distM = 0.0f;
+    float at[3] = {};         // the pools' spawn place (0 0 0 not known)
+    float distM = -1.0f;      // from Jin then
+    // The roster's entries and the Oni kind each was given (an index into the settings' kinds).
+    int entries = 0;
+    int8_t kindOf[kMostEntries] = {};
+    // What the game made of them (each look): members, persons, persons alive.
+    int members = 0;
+    int persons = 0;
+    int alive = 0;
+    uint32_t proven = 0;      // bit i: the game made a person of kind i in it (the mod may add those)
+    bool rosterGone = false;  // its roster ended (the roster end hook)
+    bool announced = false;   // the "own roster" line written
+    bool bannedSaid = false;  // the members with no person told (and their kinds banned)
+    char evidence = 0;        // 's' started in a pool's spawn, 'i' of a pool's recent instance
 };
 
-// Whether a group still wants members now.
+// Whether a group still wants members of the mod now: only once the game made a person of its
+// own (its kinds are loaded and the encounter asked for them).
 inline bool Filling(const Group& g, uint64_t nowMs) {
-    return g.id && !g.stopped && g.made < g.wanted && g.failures < kMostFailures &&
-           nowMs - g.startMs < kFillGiveUpMs;
+    return g.id && !g.stopped && g.fillFromMs && g.made < g.wanted &&
+           g.failures < kMostFailures && nowMs - g.fillFromMs < kFillGiveUpMs;
 }
 
 // Whether a batch for it is due.
@@ -256,12 +404,14 @@ inline bool FillDue(const Group& g, uint64_t nowMs) {
     return Filling(g, nowMs) && (g.lastMakeMs == 0 || nowMs >= g.lastMakeMs + kFillGapMs);
 }
 
-// Whether a group has ended: its roster went, or it makes no more and has none alive or waiting
-// (`ours`: its members in the registry).
+// Whether a group has ended: its roster went; or no person of its own came in kNoneGiveUpMs; or
+// it makes no more and has none alive or waiting (`ours`: the mod's members of it, alive or
+// waiting; g.alive the game's own Oni alive).
 inline bool Ended(const Group& g, bool rosterLive, int ours, uint64_t nowMs) {
     if (!g.id) return false;
     if (!rosterLive) return true;
-    return !Filling(g, nowMs) && ours <= 0;
+    if (g.persons <= 0) return nowMs >= g.startMs && nowMs - g.startMs >= kNoneGiveUpMs;
+    return !Filling(g, nowMs) && ours <= 0 && g.alive <= 0;
 }
 
 class Groups {
@@ -277,20 +427,28 @@ public:
         if (!s.on || s.groups <= 0 || s.kindCount <= 0 || Live() >= s.groups) return false;
         return lastStartMs_ == 0 || nowMs - lastStartMs_ >= s.everyMs;
     }
-    Group* Start(const Host& h, int wanted, uint64_t nowMs) {
+    // A group of `roster` (its own, converted at its start) with `entries` entries.
+    Group* Start(uintptr_t roster, int entries, int size, uint64_t nowMs) {
+        if (!roster || Of(roster)) return nullptr;
         for (Group& g : at_) {
             if (g.id) continue;
             g = Group{};
             g.id = nextId_++;
             if (nextId_ == 0) nextId_ = 1;
-            g.roster = h.roster;
-            g.donor = h.donor;
-            g.wanted = wanted;
+            g.roster = roster;
+            g.entries = entries;
+            g.wanted = size > entries ? size - entries : 0;
             g.startMs = nowMs;
-            std::memcpy(g.at, h.at, sizeof(g.at));
-            g.distM = h.distM;
+            for (int8_t& k : g.kindOf) k = -1;
             lastStartMs_ = nowMs;
             return &g;
+        }
+        return nullptr;
+    }
+    Group* Of(uintptr_t roster) {
+        if (!roster) return nullptr;
+        for (Group& g : at_) {
+            if (g.id && g.roster == roster) return &g;
         }
         return nullptr;
     }
@@ -300,12 +458,6 @@ public:
             if (g.id == id) return &g;
         }
         return nullptr;
-    }
-    bool Hosting(uintptr_t roster) const {
-        for (const Group& g : at_) {
-            if (g.id && g.roster == roster) return true;
-        }
-        return false;
     }
     void End(uint32_t id) {
         if (Group* g = Find(id)) *g = Group{};
@@ -328,19 +480,5 @@ private:
     uint32_t nextId_ = 1;
     uint64_t lastStartMs_ = 0;
 };
-
-// The next kind of a group to make, skipping those refused (bit i of `refused`: kind i is not
-// spawnable now); -1 if every kind is refused. Moves `next` past the one returned.
-inline int NextKind(int* next, int kindCount, uint32_t refused) {
-    if (!next || kindCount <= 0) return -1;
-    for (int k = 0; k < kindCount; ++k) {
-        const int i = (*next + k) % kindCount;
-        if (!(refused & (1u << i))) {
-            *next = i + 1;
-            return i;
-        }
-    }
-    return -1;
-}
 
 }  // namespace tsv::onigroups

@@ -334,44 +334,118 @@ void TestOniSettings() {
                            !oni::Same(oni::Parse(true, "groups 1"), oni::Parse(true, "")));
 }
 
-void TestOniHosts() {
-    oni::Host h[5];
-    // 0: too near; 1: in the band, in view; 2: in the band, out of view, far; 3: hosting;
-    // 4: beyond far.
-    h[0] = oni::Host{0xA0, 0x10, 20.0f, 3, false, 2.0f};
-    h[1] = oni::Host{0xA1, 0x11, 60.0f, 3, false, 0.5f};
-    h[2] = oni::Host{0xA2, 0x12, 120.0f, 2, false, 2.0f};
-    h[3] = oni::Host{0xA3, 0x13, 50.0f, 4, true, 2.0f};
-    h[4] = oni::Host{0xA4, 0x14, 300.0f, 4, false, 2.0f};
-    Check("host: out of view first", oni::ChooseHost(h, 5, 40.0f, 150.0f) == 2);
-    h[2].view = 0.5f;
-    Check("host: then the nearest", oni::ChooseHost(h, 5, 40.0f, 150.0f) == 1);
-    h[1].donor = 0;
-    Check("host: needs a donor", oni::ChooseHost(h, 5, 40.0f, 150.0f) == 2);
-    h[2].hostile = 0;
-    Check("host: needs a living Mongol", oni::ChooseHost(h, 5, 40.0f, 150.0f) == -1);
-    h[0].distM = 45.0f;
-    h[0].view = -1000.0f;
-    Check("host: never too near the eyes", oni::ChooseHost(h, 5, 40.0f, 150.0f) == -1);
-    Check("host: none", oni::ChooseHost(h, 0, 40.0f, 150.0f) == -1);
+void TestOniClaim() {
+    oni::ClaimInput c;
+    c.on = true;
+    c.due = true;
+    c.systemic = true;
+    c.placeKnown = true;
+    c.distM = 130.0f;
+    c.nearM = 40.0f;
+    c.farM = 150.0f;
+    c.entries = 3;
+    c.usable = 0x5;
+    Check("claim: a plain systemic roster in the band", oni::Judge(c) == oni::ClaimWhy::Claimed);
+    oni::ClaimInput d = c;
+    d.on = false;
+    Check("claim: off", oni::Judge(d) == oni::ClaimWhy::Off);
+    d = c;
+    d.due = false;
+    Check("claim: not due", oni::Judge(d) == oni::ClaimWhy::NotDue);
+    d = c;
+    d.systemic = false;
+    Check("claim: never a story or camp roster", oni::Judge(d) == oni::ClaimWhy::NotSystemic);
+    d = c;
+    d.entries = 0;
+    Check("claim: no entries", oni::Judge(d) == oni::ClaimWhy::NoEntries);
+    d.entries = oni::kMostEntries + 1;
+    Check("claim: too many", oni::Judge(d) == oni::ClaimWhy::TooMany);
+    d = c;
+    d.unknown = 1;
+    Check("claim: a kind not seen yet", oni::Judge(d) == oni::ClaimWhy::UnknownKind);
+    d = c;
+    d.notPlain = 1;
+    Check("claim: an elite, villager or animal entry", oni::Judge(d) == oni::ClaimWhy::NotPlain);
+    d = c;
+    d.usable = 0;
+    Check("claim: no Oni kind loaded", oni::Judge(d) == oni::ClaimWhy::NoKind);
+    d = c;
+    d.distM = 20.0f;
+    Check("claim: too near", oni::Judge(d) == oni::ClaimWhy::Near);
+    d.distM = 300.0f;
+    Check("claim: too far", oni::Judge(d) == oni::ClaimWhy::Far);
+    d.placeKnown = false;
+    Check("claim: a place not known is no refusal", oni::Judge(d) == oni::ClaimWhy::Claimed);
+    for (int w = 0; w < static_cast<int>(oni::ClaimWhy::Count); ++w) {
+        Check("claim: every reason named",
+              std::strcmp(oni::ClaimWhyName(static_cast<oni::ClaimWhy>(w)), "?") != 0);
+    }
+}
+
+void TestOniPlan() {
+    namespace lg = tsv::legends;
+    // The shipped kinds: brute_oni, oni_berserker, shieldman_oni, oni_archer.
+    const oni::Settings s = oni::Parse(true, "");
+    int32_t made[oni::kMostKinds] = {};
+    for (int i = 0; i < s.kindCount; ++i) made[i] = oni::DefaultOniArchetype(s.kinds[i]);
+    Check("plan: the shipped kinds' Oni", made[0] == lg::kOniBrute && made[1] == lg::kOniBerserker &&
+                                              made[2] == lg::kOniShieldman && made[3] == lg::kOniArcher);
+    Check("plan: another kind unknown", oni::DefaultOniArchetype(0x1234) == -1);
+    int next = 0;
+    const uint32_t all = 0xF;
+    Check("plan: a brute becomes the brute Oni", oni::PlanKind(lg::kBrute, made, 4, all, &next) == 0);
+    Check("plan: an archer the archer Oni", oni::PlanKind(lg::kArcher, made, 4, all, &next) == 3);
+    Check("plan: a shieldman the shield Oni", oni::PlanKind(lg::kShieldman, made, 4, all, &next) == 2);
+    // oni_berserker not loaded (live 2026-12-10: its person call made none): a sword gets the next
+    // usable kind in turn instead.
+    const uint32_t noBerserker = all & ~(1u << 1);
+    next = 0;
+    Check("plan: a sword, the berserker not loaded: in turn",
+          oni::PlanKind(lg::kSkirmisher, made, 4, noBerserker, &next) == 0 && next == 1);
+    Check("plan: in turn again", oni::PlanKind(lg::kSkirmisher, made, 4, noBerserker, &next) == 2);
+    Check("plan: unknown archetype, in turn", oni::PlanKind(-1, made, 4, noBerserker, &next) == 3);
+    Check("plan: none usable", oni::PlanKind(lg::kBrute, made, 4, 0, &next) == -1);
+    Check("plan: no kinds", oni::PlanKind(lg::kBrute, made, 0, all, &next) == -1);
+}
+
+void TestOniBooks() {
+    oni::KindBook b;
+    Check("book: empty", b.Archetype(0x10) == -1 && b.count() == 0);
+    b.Learn(0x10, 10);
+    b.Learn(0x11, -1);  // nothing spawned seen: not learned
+    b.Learn(0, 3);
+    Check("book: learned", b.Archetype(0x10) == 10 && b.Archetype(0x11) == -1 && b.count() == 1);
+    b.Learn(0x10, 51);
+    Check("book: relearned", b.Archetype(0x10) == 51 && b.count() == 1);
+    for (int i = 0; i < oni::kMostBook + 5; ++i) b.Learn(0x1000 + static_cast<uint64_t>(i), 1);
+    Check("book: full, the oldest go", b.count() == oni::kMostBook);
+    oni::SystemicSpawns sp;
+    const float at[3] = {100.0f, 200.0f, 300.0f};
+    sp.Add(0xA000, 1000, at);
+    sp.Add(0, 1000, at);
+    float got[3] = {};
+    Check("spawns: found, with its place", sp.Find(0xA000, 5000, got) && got[1] == 200.0f);
+    Check("spawns: another not", !sp.Find(0xB000, 5000, got) && !sp.Find(0, 5000, got));
+    Check("spawns: forgotten in time", !sp.Find(0xA000, 1000 + oni::kSpawnKeepMs + 1, got));
+    Check("spawns: not before it", !sp.Find(0xA000, 500, got));
 }
 
 void TestOniCadence() {
     oni::Settings s = oni::Parse(true, "groups 2 size 3 every 45");
     oni::Groups g;
     Check("cadence: the first at once", g.StartDue(s, 1000));
-    oni::Host h{0xB0, 0x20, 80.0f, 3, false, 2.0f};
-    oni::Group* a = g.Start(h, s.size, 1000);
-    Check("cadence: started", a && a->id == 1 && a->wanted == 3 && g.Live() == 1 && g.Hosting(0xB0));
+    oni::Group* a = g.Start(0xB0, 2, s.size, 1000);
+    Check("cadence: started", a && a->id == 1 && a->wanted == 1 && a->entries == 2 && g.Live() == 1 &&
+                                  g.Of(0xB0) == a && a->kindOf[0] == -1);
+    Check("cadence: one roster, one group", !g.Start(0xB0, 2, s.size, 1000) && !g.Start(0, 2, 3, 1000));
     Check("cadence: not before every", !g.StartDue(s, 1000 + 44999));
     Check("cadence: after every", g.StartDue(s, 1000 + 45000));
-    h.roster = 0xB1;
-    oni::Group* b = g.Start(h, s.size, 46000);
-    Check("cadence: a second", b && b->id == 2 && g.Live() == 2);
+    oni::Group* b = g.Start(0xB1, 5, s.size, 46000);
+    Check("cadence: a second, as big as its roster", b && b->id == 2 && b->wanted == 0 && g.Live() == 2);
     Check("cadence: no more than groups", !g.StartDue(s, 46000 + 100000));
     g.End(1);
     Check("cadence: one ended, room again", g.Live() == 1 && g.StartDue(s, 46000 + 45000) &&
-                                                !g.Hosting(0xB0) && !g.Find(1) && g.Find(2));
+                                                !g.Of(0xB0) && !g.Find(1) && g.Find(2));
     oni::Settings off = s;
     off.on = false;
     Check("cadence: off starts none", !g.StartDue(off, 999999));
@@ -385,38 +459,43 @@ void TestOniCadence() {
 void TestOniFill() {
     oni::Group g;
     g.id = 1;
-    g.wanted = 3;
+    g.wanted = 2;
     g.startMs = 1000;
-    Check("fill: due at once", oni::FillDue(g, 1000));
-    g.lastMakeMs = 1000;
+    Check("fill: never before a person of the game's", !oni::FillDue(g, 1000));
+    g.fillFromMs = 2000;
+    Check("fill: due once one came", oni::FillDue(g, 2000));
+    g.lastMakeMs = 2000;
+    g.made = 1;
+    Check("fill: not before the gap", !oni::FillDue(g, 2000 + oni::kFillGapMs - 1));
+    Check("fill: after the gap", oni::FillDue(g, 2000 + oni::kFillGapMs));
     g.made = 2;
-    Check("fill: not before the gap", !oni::FillDue(g, 1000 + oni::kFillGapMs - 1));
-    Check("fill: after the gap", oni::FillDue(g, 1000 + oni::kFillGapMs));
-    g.made = 3;
     Check("fill: full", !oni::Filling(g, 3000));
     g.made = 1;
     g.failures = oni::kMostFailures;
     Check("fill: failures stop it", !oni::Filling(g, 3000));
     g.failures = 0;
-    Check("fill: gives up in time", !oni::Filling(g, 1000 + oni::kFillGiveUpMs));
+    Check("fill: gives up in time", !oni::Filling(g, 2000 + oni::kFillGiveUpMs));
     g.stopped = true;
     Check("fill: stopped", !oni::Filling(g, 3000));
     g.stopped = false;
     // The end.
+    oni::Group w;
+    w.id = 2;
+    w.startMs = 1000;
+    Check("end: waits for the game's persons", !oni::Ended(w, true, 0, 1000 + oni::kNoneGiveUpMs - 1));
+    Check("end: none in time", oni::Ended(w, true, 0, 1000 + oni::kNoneGiveUpMs));
+    g.persons = 2;
+    g.alive = 0;
     Check("end: filling is not the end", !oni::Ended(g, true, 0, 3000));
-    g.made = 3;
-    Check("end: full with Oni alive", !oni::Ended(g, true, 2, 3000));
-    Check("end: full, none left", oni::Ended(g, true, 0, 3000));
+    g.made = 2;
+    g.alive = 2;
+    Check("end: the game's Oni alive", !oni::Ended(g, true, 0, 3000));
+    g.alive = 0;
+    Check("end: ours alive", !oni::Ended(g, true, 1, 3000));
+    Check("end: all down", oni::Ended(g, true, 0, 3000));
     Check("end: its roster went", oni::Ended(g, false, 2, 3000));
     oni::Group free;
     Check("end: a free slot", !oni::Ended(free, false, 0, 3000));
-    // The kinds, in turn, refused skipped.
-    int next = 0;
-    Check("kind: first", oni::NextKind(&next, 3, 0) == 0 && next == 1);
-    Check("kind: second", oni::NextKind(&next, 3, 0) == 1);
-    Check("kind: refused skipped", oni::NextKind(&next, 3, 1u << 2) == 0);
-    Check("kind: all refused", oni::NextKind(&next, 3, 7u) == -1);
-    Check("kind: none", oni::NextKind(&next, 0, 0) == -1);
 }
 
 void TestShipped() {
@@ -722,7 +801,9 @@ int main() {
     TestDeaths();
     TestWatch();
     TestOniSettings();
-    TestOniHosts();
+    TestOniClaim();
+    TestOniPlan();
+    TestOniBooks();
     TestOniCadence();
     TestOniFill();
     TestShipped();

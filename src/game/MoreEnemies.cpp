@@ -436,6 +436,7 @@ void OnRosterStart(SafetyHookContext& ctx) {
     if (evicted || g_rosterList.count() != was) {
         ++g_rostersSeen;
     }
+    onigroups::AtRosterStart(roster);  // a systemic roster may become an Oni group's own
 }
 
 void Forget(uintptr_t roster) {
@@ -444,8 +445,23 @@ void Forget(uintptr_t roster) {
 }
 
 // The roster's start asked MaySpawn for an entry's kind ([r14]) and has the answer in al.
+// An Oni group's own roster (OniGroupsGame.cpp): the entry MakeMember is given (r9 = r14 next)
+// is a copy with an Oni kind, and the answer the spawn manager's for that kind. rbp is the roster,
+// ebx the entry's index (the start's loop).
 void OnMayStart(SafetyHookContext& ctx) {
     if (!(ctx.rax & 0xFF)) return;
+    uintptr_t oniEntry = 0;
+    bool oniMay = false;
+    if (onigroups::EntryAtStart(static_cast<uintptr_t>(ctx.rbp),
+                                static_cast<int>(static_cast<uint32_t>(ctx.rbx)),
+                                static_cast<uintptr_t>(ctx.r14), &oniEntry, &oniMay)) {
+        if (oniMay && oniEntry) {
+            ctx.r14 = oniEntry;
+        } else {
+            ctx.rax &= ~static_cast<uintptr_t>(0xFF);  // no Oni kind for it: no member
+        }
+        return;
+    }
     const uint64_t kind = *reinterpret_cast<const uint64_t*>(ctx.r14);  // the game just read it
     if (overrun::RefuseStart(kind)) ctx.rax &= ~static_cast<uintptr_t>(0xFF);
 }
@@ -453,6 +469,7 @@ void OnMayStart(SafetyHookContext& ctx) {
 void OnRosterEnd(SafetyHookContext& ctx) {
     std::lock_guard lock(g_hordeLock);
     Forget(static_cast<uintptr_t>(ctx.rcx));
+    onigroups::AtRosterEnd(static_cast<uintptr_t>(ctx.rcx));
 }
 
 bool IsOursAny(uintptr_t member) { return spawnsys::IsOurs(member); }
@@ -896,7 +913,8 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
     int madeNow = 0, wanting = 0, nearCount = 0, systemic = 0, wildlife = 0;
     for (int r = 0; r < g_rosterList.count(); ++r) {
         const uintptr_t roster = g_rosterList.at(r);
-        if (!IsRoster(roster)) continue;
+        // An Oni group's own roster is not made bigger with copies of its Mongol data entries.
+        if (!IsRoster(roster) || onigroups::OwnsRoster(roster)) continue;
         const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
         const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
         int hostile = 0, donors = 0, beasts = 0, beastDonors = 0;
@@ -1263,7 +1281,7 @@ int HostileRostersNear(const float jinAt[3], float farCm, HostileRoster* out, in
     int n = 0;
     for (int r = 0; r < g_rosterList.count() && n < most; ++r) {
         const uintptr_t roster = g_rosterList.at(r);
-        if (!IsRoster(roster)) continue;
+        if (!IsRoster(roster) || onigroups::OwnsRoster(roster)) continue;  // an Oni group's own
         const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
         const int32_t members = Get<int32_t>(roster + horde::kMemberCount, 0);
         HostileRoster h;
@@ -1798,10 +1816,11 @@ void Install(uintptr_t base) {
         } else {
             g_mayStartHook = safetyhook::create_mid(
                 reinterpret_cast<void*>(base + horde::kStartLoop + kMayAnswerAt), &OnMayStart);
-            Log("horde: the roster start's spawn answer hook %s (overrun.txt peds)",
+            Log("horde: the roster start's spawn answer hook %s (overrun.txt peds, Oni groups)",
                 g_mayStartHook ? "ready" : "NOT ready (hook failed)");
         }
     }
+    onigroups::Install(g_hordeReady && static_cast<bool>(g_mayStartHook));
     Log("horde: story roster hooks %s (intro_horde.txt turns it on)",
         g_hordeReady ? "ready" : (code ? "NOT ready (hook failed)" : "NOT ready (code differs)"));
     // The spawn system makes every member through the calls checked above.
@@ -1814,6 +1833,7 @@ void Remove() {
     g_harmBig.store(false);
     g_hordeReady = false;
     spawnsys::SetGame(g_base, false);
+    onigroups::Remove();
     g_cooldownHook = {};
     g_suppressHook = {};
     g_unspawnHook = {};

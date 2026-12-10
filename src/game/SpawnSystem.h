@@ -957,6 +957,10 @@ void ForgetRoster(uintptr_t roster);
 
 // The game's MaySpawn for a kind (read only). False when not ready.
 bool MaySpawn(uint64_t kind, bool* answer);
+// Whether the spawn manager has `kind`'s character loaded: its record (+0xB93AD0(manager, kind, 1),
+// a lookup) has a template (+8, or +0x10 for a member whose +0x68 is 1). False when the lookup's
+// bytes are not as expected (nothing asked). The game's thread.
+bool KindLoaded(uint64_t kind, bool* loaded);
 // The entry of `roster`'s data that `member` was made from (the same 0x28 bytes, or the first
 // of the same kind); 0 if none.
 uintptr_t EntryOf(uintptr_t roster, uintptr_t member);

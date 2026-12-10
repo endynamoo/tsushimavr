@@ -250,3 +250,83 @@ The rule now (`PersonAllowed`, `Bans`):
 (OniGroups.h) and never touch an encounter's lists. Their members were what was retired before
 crashes 1 to 4 and made before crash 5; with the rule above they get no person, and their
 retirement cannot null a slot of an encounter with our people (the holds).
+
+## Oni groups of their own (feat/oni-own-groups, 2026-12-10)
+
+The rule of e95a2c05 (persons only of a roster's own kinds) left the Oni groups invisible again:
+their members were Mongol entries with an Oni kind in a Mongol host roster. The owner wants them on,
+so the Oni now get rosters of their own, made by the game.
+
+### What the game does [static, from the exe; the live run settles the parts marked]
+
+- **Who a roster's people are is decided by its members' kinds.** A member keeps a copy of its
+  entry (0x30 bytes, `member+0x40`, the kind first: the constructor `+0x945020` copies it;
+  MakeMember `+0xB93BC0` keeps no pointer to the entry). The encounter computes which character
+  assets it needs from its rosters' **members'** kinds: `+0x8AD420` walks `[enc+0x740]`, each
+  roster's `+0x220`, takes `member+0x40`, the kind's spawnable (`+0xB93AB0`) and sets the bits of
+  its two asset names (spawnable `+0x48`, `+0x50`, resolved in the global table at `+0x14B1EF8`;
+  `+0x76FD70`) in `enc+0x778` (and `+0x6C0` from the encounter's own data, `+0x8ACD80`). That is
+  the game's residency path: an encounter streams what its members are. A person made outside it
+  (the mod's `+0xB941B0` for a late member) needs the kind's assets to be there already: true for
+  brute_oni, shieldman_oni and oni_archer in the open world [live: they were made], not for
+  oni_berserker [live: "made NO person"].
+- **A kind's character record** (`+0xB93AD0`, the spawn manager's hash, built once by `+0xB935A0`
+  -> `+0xB931E0` from every spawnable): `+0` the spawnable, `+8` its template, `+0x10` an alternate
+  (both weak slots: they empty when the template's package goes), `+0x18` a pool index. MaySpawn
+  is "a record exists", not "loaded"; `spawnsys::KindLoaded` reads the template too.
+- **The systemic pools' spawn** (`+0x9FA9F0`) puts the proxy at its place (`+0x93B990`) and
+  instantiates it (`+0x5A3AB0` -> the template's vtable `+0x1C0`), getting the root object. Every
+  game object (the roster is one: class 0x1AD, the same base as CStep) has its instance record at
+  `+0x38` (`+0x9D4F40`, `+0x9D4D00`), the same for all objects one instantiate made.
+
+### The design (OniGroups.h, OniGroupsGame.cpp)
+
+1. **Hooks around the pools' instantiate** (`+0x9FAA79` before, `+0x9FAA83` after; 28 bytes from
+   `+0x9FAA6F` checked): a thread flag while the instantiate runs, the spawn's place (`[rsp+0x70]`,
+   row 3 of its 4x4), and after it the root's instance record, kept 5 minutes.
+2. **The roster start's hook** (`+0xB4A890`, MoreEnemies.cpp): while an Oni group is due, a
+   roster that starts inside a pools' spawn, or whose `+0x38` is a recent spawn's instance, whose
+   entries (1 to 8) are all plain Mongols (each kind seen to spawn an archetype with an Oni swap,
+   `legends::TargetFor`; learned from the rosters' members, `enemies::RosterKinds`), with an Oni
+   kind loaded and allowed, `near` to `far` from Jin, becomes the group's own roster (`Judge`).
+   Each entry gets an Oni kind: its counterpart (a brute brute_oni, an archer oni_archer, a shield
+   shieldman_oni, a sword oni_berserker) if that one is usable, else the next usable (`PlanKind`).
+3. **The start's MaySpawn answer** (`+0xB4A982`, the existing hook): for that roster, the entry
+   MakeMember is given (`r14`, taken as `r9` next) is a copy with the Oni kind, and the answer is
+   MaySpawn's for that kind (no: no member). The game's start then makes Oni members, its request
+   their people, its encounter asks for their assets. Story rosters, camps and missions are never
+   touched (not a pools' spawn).
+4. **After the start** the mod only reads: members, persons, the living. A group with fewer
+   entries than `size` gets the rest through the spawn system once the game made a person of its
+   own, of the kinds proven there (OwnKind now also accepts a kind the game made a member with a
+   person of in that roster). Members of a kind with no person after 20 s: that kind is not used
+   again this run. No person at all in 60 s, its roster's end, or all its Oni down: the group ends.
+   Nothing is ever defeated or retired by the Oni groups; the game owns the roster.
+5. The bigger groups (`size`) and the hosts (`HostileRostersNear`, Overrun) leave a converted
+   roster alone (`OwnsRoster`) until it ends.
+
+### Logs
+
+- `oni: own rosters ready (...)` at start, else why not (then no Oni groups).
+- `oni: group N starts: systemic roster R (started in a systemic spawn | of a recent systemic
+  spawn, instance I), E entries made Oni at its start (kinds ...), D m from Jin`.
+- `oni: group N: own roster R (kinds ...): E member(s) made by the game's start, P person(s) so far`.
+- `oni: group N: own roster R (kinds ...), P person(s) made by the game of E member(s): OniBrute,
+  OniArcher; the first living D m from Jin` each time P rises.
+- `oni: group N: own roster R: members of <kinds> still have no person after 20 s: those kinds are
+  not used again this run`.
+- `oni: a systemic roster R started (...), not made an Oni group: <reason>` (one in 10 s), and the
+  10 s summary: groups, persons, the kinds (ready / not loaded / banned), the systemic spawns seen,
+  rosters started in one or of a recent one, and the refusals by reason.
+
+### Untested (the live run)
+
+- Whether the pools' rosters start inside the instantiate or later (the summary's "rosters started
+  in one N, of a recent one M"; both 0 with spawns seen means `+0x38` is not what links them: no
+  Oni groups, nothing else changes).
+- Whether the game's request makes the Oni people of an Oni roster, and the encounter streams
+  oni_berserker's assets (its kind is banned if not).
+- Whether converted systemic rosters reach the save (systemic groups respawn after a load; the
+  rosters' snapshot component is not known to cover them).
+- Oni and Mongols are both the hostile side: separate rosters and encounters, but they do not
+  fight each other.
