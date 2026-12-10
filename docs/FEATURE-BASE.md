@@ -2,8 +2,8 @@
 
 **Status:** P0 and P1 built, 2026-12-10, branch `feat/feature-base`; P2 built the same day on
 `feat/feature-base-p2`; P4 and then P3 the same day on `feat/feature-base-p34`; P5 the same day on
-`feat/feature-base-p5`; P6 the same day on `feat/feature-base-p6`. All selftested, not yet tested
-in the headset. P7 and P8 are not started.
+`feat/feature-base-p5`; P6 the same day on `feat/feature-base-p6`; P7 the same day on
+`feat/feature-base-p7`. All selftested, not yet tested in the headset. P8 is not started.
 What changed from the design while building is under "As built" below.
 
 **Goal:** new code inherits a base, or is registered into it. It is never wired into the hub by hand.
@@ -488,6 +488,74 @@ classDiagram
 - **Next:** if the headset logs show real overlaps, turn the observer's `wouldRefuse` into a
   refusal for that pair only.
 
+## As built (P7)
+
+- **The control thread's reads on behalf of features moved into 34 rows' `ReadSwitch`.** Every
+  `foo::SetX(switches::SwitchOn(g_dir, L"x.txt"))` and `foo::SetFile(exists, text)` block (and
+  the like) whose feature has a row: blockhit, realhit, roommove, damagepower, hitskill,
+  dismember, deathprobe, ragdoll, enemyweapons, blood, gash, headwear (`Poll`), enemydodge,
+  enemydefend, enemyreaction, fakeattack, arbiter, standoff, challenge, mushin, sunshine,
+  legendsworld, fightblur, movesolve, chihomura, grasstouch, legends, attackers, enemies,
+  infiniteresolve, noglints, arrows, hitlog and equipment (`ReadSwitch`). The code moved as it
+  was, `g_dir` now `v.Dir()`: the same files, the same values, the same thread.
+- **24 new points, `SwitchPoint`** (`Feature.h`), as P5's body points: the hub's own reads sit
+  between the features' reads. `Order::reads` lists a row's points (P2's place, `AfterViewNear`,
+  when it names none); `Registry::ReadSwitches(dir, point)` runs that point's rows in table
+  order, and `SwitchView::Point()` tells a row with several points which one it is (a `switch`
+  over the point, one `case` each). Where the hub had no code of its own between two features'
+  reads but the next feature's row comes earlier in the table (realhit, then roommove, then
+  realhit again), the next read gets a point of its own, so the order of every read is exactly
+  the old one. realhit reads at 8 points, blockhit at 6, mushin at 3.
+- **The hub now makes 25 table calls on the control thread**, in `SwitchPoint` order, each with a
+  comment naming the files and rows it reads.
+- **Special cases, all in the old order:**
+  - ragdoll.txt and enemy_weapons.txt were one loop in the hub; each row now reads its own file
+    (ragdoll's row first, as the loop did). death_probe.txt and death_anims.txt stay one loop,
+    in deathprobe's row.
+  - recoil.txt is blockhit's, and its row still tells the hit log (`hitlog::WatchBlocks(on)`), as
+    the hub did with the same read.
+  - infinite_resolve.txt's `TopUp` takes the game's base, which the row keeps from its `Install`
+    (the same value as the hub's `g_mainImageBase`).
+  - The parry kick's log and its `static` last value moved with it into realhit's row; challenge's
+    once-only note about the retired standoffs.txt moved into challenge's row.
+- **When a read starts running.** A row runs only once installed. Every row is installed before
+  `Start()` starts the control thread, and `Start()` returns before the thread when the camera
+  hooks fail, as before; the rows are removed only at `Stop()`, after the thread has stopped.
+- **What stays in the hub (the P8 list).** The hub's own code reads these, so they move with
+  their glue in P8, not here:
+  - configs parsed into hub globals that the hub's body code reads: steady_render.txt,
+    foliage.txt and grass_detail.txt, weapon_finder.txt (`g_finderConfig`), sword_curve.txt,
+    sword_weight.txt, force_pull_speed.txt, auto_center.txt, ride_camera.txt,
+    shadow_distance.txt, camera_legacy.txt, eye_sphere_hide.txt, eye_anchor.txt, sneak.txt
+    (`g_sneak`; `sneak::SetNotice`/`SetRunCrouch` ride on the hub's parse), lean_body.txt,
+    anchor_bubble.txt, collar.txt, body_cull.txt, eye_offset.txt, blade_wipe.txt, scabbard.txt,
+    hand_to_hand.txt, tanto.txt with dual_wield.txt, grab_prefer.txt, grab_system.txt and
+    tanto_probe.txt, first_person_cameras.txt, infinite_arrows.txt (the hub's count hooks),
+    no_katana.txt and `ApplyKit`, room_scale.txt (`roommove::SetStrict` rides on the hub's
+    parse), cutscene_pov.txt, view_near.txt, cutscene_arms.txt, and the hub's on/off flags
+    (no_block_effects, bow_bend, the reins, fingers, the body and horse toggles, and so on);
+  - reads for code with no row yet: the recorder (`capture::`: eye_tag, controller_overlay,
+    window_sparks), kage_kubi.txt, iai.txt, oni.txt (`onigroups`), and the XR thread's settings
+    the hub hands over (`xr::`: stereo toe and IPD, haptics.txt, the bow's files, map_scroll,
+    torso_gadgets, ride_steer, reach);
+  - `mushin::SetUnlocked(true)`: not a read.
+- **HeadTracking.cpp's 18 reads all stay.** They run on the XR thread, each behind its own 1 or
+  2 s timer (xr_game_queue, horse_call, reins, rein_mount, the auto- and sprint files,
+  hand_interact, the turn and comfort files, combat_fx for the pulse, no_vr_menu, prayer_pose,
+  jutsu and hand_signs, proj_test, proj_slice1, debug_overlay, training_mode, no_floating_ui).
+  `ReadSwitch` runs on the control thread, so moving any would change its thread and timing,
+  and none belongs to the three XR rows (seamlessxr, fade, debugpanel).
+- **Proof.** `feature_order_selftest`'s `TestControl` reads the whole `ControlThread`: every
+  switch file it names (`L"x.txt"`) and every call into a feature with a row, with its normalised
+  arguments, in order. Each `ReadSwitches(g_dir, point)` expands into that point's rows'
+  `case`s in table order, and the two read loops are unrolled into their run order. The result
+  is the P6 tree's sequence, all 314 entries (`kControlBefore`). The same binary, run on the P6
+  tree, passes that check; it fails only the new pins: the hub's 25 points, the `SwitchPoint`
+  names, and who reads what at each point (`kControlWho`, "<point> <row>: <files>").
+  `feature_registry_selftest` checks `ReadSwitches` by point.
+- **The hub:** `CameraProbe.cpp` 25,681 → 25,159 lines; the control thread 2,580 → 2,058 lines,
+  and its `switches::` calls 192 → 122.
+
 ## Migration phases
 
 **Rules for every phase:**
@@ -506,7 +574,7 @@ classDiagram
 | P4 | The `OnSteadyBlend` features (fightblur, worldlook, sunshine, mushin, legendsworld, chihomura, grasstouch) (built, before P3) | A small, self-contained block |
 | P5 | The combat steps in `OnSetPose` (realhit, dismember, gash, ragdoll, weapons, horde…) (built) | Ordering matters, so the `after` fields go in here |
 | P6 | The XR-thread hub in HeadTracking (seamless, fade, debug panel), plus `FadeArbiter` and `PadPressArbiter` (built; the pad's as an observer) | A second thread and a second hub |
-| P7 | Switches the hub parses for features (tanto, dualwield, sneak, finder, eyeanchor…) move into each feature's `ReadSwitch` | The control thread shrinks by its largest share |
+| P7 | The control thread's reads on behalf of features move into each feature's `ReadSwitch` (built; the configs the hub itself reads — tanto, dualwield, sneak, finder, eyeanchor… — wait for P8) | The control thread shrinks by its largest share |
 | P8 | Glue that exists only as a header inside the hub (reins, bow grips, lean body…) gets its own `FooGame.cpp` + Feature | The hub ends as a thin driver |
 
 **Order of the next phases:** P0 and P1 come first. After them, a new feature already plugs into the base, and the
