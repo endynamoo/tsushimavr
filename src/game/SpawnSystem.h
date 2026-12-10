@@ -223,6 +223,141 @@ inline constexpr uint64_t kAppearMs = 12000;
 
 enum class Life : uint8_t { Waiting, Alive };
 
+// --- The member's person (docs/SPAWN-NEVER-APPEARS.md, 2026-12-10) ----------------------------
+//
+// Making a member does not make its person: the game makes a roster's people once, from one
+// spawn request its start makes for the members it has then, and gives person i to member i
+// (+0xB4A530). A member added later never gets one (0 of 138 appeared, 2026-12-10 13:42). So
+// Spawn asks the roster's own "make member i's person" (+0xB4BA50 -> +0xB941B0(manager, member,
+// 1, 1)), which instantiates the kind's character with no transform, and places it beside a
+// living member of the same roster (the donor), as the warp places Jin (PLACE-JIN.md).
+
+// What was asked for a member's person, for the log and the timeout's reason.
+enum class Ask : uint8_t {
+    NotAsked,  // not asked yet
+    Off,       // more_enemies.txt `person 0`: members only (the old way)
+    NotReady,  // the game's code for it is not as expected (checked at install)
+    NoDonor,   // no member of its roster has a living person to stand beside
+    NoIndex,   // the member was not found in its roster's list
+    Faulted,   // the game's call faulted
+    NoPerson,  // the game's call made no person (its kind's character not loaded?)
+    Made,      // the game made a person for it
+    Count,
+};
+
+inline const char* AskName(Ask a) {
+    switch (a) {
+        case Ask::NotAsked: return "no person was asked";
+        case Ask::Off: return "no person asked (more_enemies.txt person 0: members only)";
+        case Ask::NotReady: return "no person asked (the game's person code is not as expected)";
+        case Ask::NoDonor: return "no person asked (no member of its roster has a living person)";
+        case Ask::NoIndex: return "no person asked (the member is not in its roster's list)";
+        case Ask::Faulted: return "the game's person call faulted";
+        case Ask::NoPerson: return "the game's person call made NO person";
+        case Ask::Made: return "the game made a person";
+        default: return "?";
+    }
+}
+
+// The new person's spot: beside the donor (a living member of the same roster), on the side away
+// from Jin, kPersonNearCm to kPersonFarCm off it, spread by `k` (the member's number) over the
+// half circle away from Jin so that several do not stand in one place. A little above the donor's
+// place (its feet): the game lets him settle. False if a place is not a place.
+inline constexpr float kPersonNearCm = 150.0f;
+inline constexpr float kPersonFarCm = 300.0f;
+inline constexpr float kPersonAboveCm = 10.0f;
+inline constexpr float kMostWorldCm = 2000000.0f;  // |x|, |y| (PlaceJin.h kMostAcross)
+inline constexpr float kMostHeightCm = 200000.0f;  // |z|
+
+inline bool PlaceOk(const float p[3]) {
+    return p && std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) &&
+           std::fabs(p[0]) <= kMostWorldCm && std::fabs(p[1]) <= kMostWorldCm &&
+           std::fabs(p[2]) <= kMostHeightCm && !(p[0] == 0.0f && p[1] == 0.0f && p[2] == 0.0f);
+}
+
+inline bool PersonSpot(const float donor[3], const float jin[3], int k, float out[3]) {
+    if (!out || !PlaceOk(donor)) return false;
+    float dx = 1.0f, dy = 0.0f;  // away from Jin; any way if Jin is not known or on the donor
+    if (jin && PlaceOk(jin)) {
+        const float ax = donor[0] - jin[0], ay = donor[1] - jin[1];
+        const float len = std::sqrt(ax * ax + ay * ay);
+        if (len > 1.0f) {
+            dx = ax / len;
+            dy = ay / len;
+        }
+    }
+    // 0, +45, -45, +90, -90 degrees from "away", then again further out.
+    static constexpr float kTurns[5] = {0.0f, 0.785398f, -0.785398f, 1.570796f, -1.570796f};
+    const int i = k < 0 ? 0 : k;
+    const float turn = kTurns[i % 5];
+    const float steps = static_cast<float>((i / 5) % 4);  // 0..3
+    const float dist = kPersonNearCm + (kPersonFarCm - kPersonNearCm) * steps / 3.0f;
+    const float c = std::cos(turn), s = std::sin(turn);
+    const float ux = dx * c - dy * s, uy = dx * s + dy * c;
+    out[0] = donor[0] + ux * dist;
+    out[1] = donor[1] + uy * dist;
+    out[2] = donor[2] + kPersonAboveCm;
+    return PlaceOk(out);
+}
+
+// The matrix SetWorldMatrix takes (16 floats, rows: the x, y, z axes, then the place): the
+// donor's axes (he faces as his group does) if they are axes, else upright facing +x.
+inline void PersonMatrix(const float* donor, const float at[3], float m[16]) {
+    bool axes = donor != nullptr;
+    for (int r = 0; axes && r < 3; ++r) {
+        const float* a = donor + r * 4;
+        const float len = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        axes = std::isfinite(len) && len > 0.9f && len < 1.1f;
+    }
+    for (int i = 0; i < 16; ++i) m[i] = 0.0f;
+    if (axes) {
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) m[r * 4 + c] = donor[r * 4 + c];
+        }
+    } else {
+        m[0] = m[5] = m[10] = 1.0f;
+    }
+    m[12] = at[0];
+    m[13] = at[1];
+    m[14] = at[2];
+    m[15] = 1.0f;
+}
+
+// The persons asked of the game at most this many a look (four looks a second), the rest at the
+// next looks: each makes a character, so they are paced as the retirements are (bout 267). 8 a
+// second is twice the budget's 4, so the waiting ones do not pile up.
+inline constexpr int kMostPersonsPerLook = 2;
+inline bool MayAskPerson(int askedThisLook) { return askedThisLook < kMostPersonsPerLook; }
+
+// A gate for the per-member lines: at most kMemberLines in a kMemberLineMs window; the rest are
+// counted (the summary says how many were not written).
+inline constexpr int kMemberLines = 12;
+inline constexpr uint64_t kMemberLineMs = 10000;
+
+class LineGate {
+public:
+    bool Allow(uint64_t nowMs) {
+        if (!started_ || nowMs < from_ || nowMs - from_ >= kMemberLineMs) {
+            started_ = true;
+            from_ = nowMs;
+            used_ = 0;
+        }
+        if (used_ < kMemberLines) {
+            ++used_;
+            return true;
+        }
+        ++skipped_;
+        return false;
+    }
+    uint64_t skipped() const { return skipped_; }
+
+private:
+    bool started_ = false;
+    uint64_t from_ = 0;
+    int used_ = 0;
+    uint64_t skipped_ = 0;
+};
+
 struct Member {
     uintptr_t member = 0;   // the game's roster member (0: a free slot)
     uintptr_t roster = 0;
@@ -235,7 +370,19 @@ struct Member {
     Life life = Life::Waiting;
     float at[3] = {};       // where its person was last seen
     bool atKnown = false;
+    Ask ask = Ask::NotAsked;  // what was asked for its person (Spawn)
+    uintptr_t madePerson = 0; // the person the game's call returned (Ask::Made)
+    bool placed = false;      // that person was placed beside its donor
 };
+
+// Why a member had no person when its time ran out: what was asked, and what came of it.
+inline const char* NeverReason(const Member& m) {
+    if (m.ask == Ask::Made) {
+        return m.placed ? "the game made a person and it was placed, but the member lost it"
+                        : "the game made a person (NOT placed), but the member lost it";
+    }
+    return AskName(m.ask);
+}
 
 // What is read of a member now.
 struct Look {
@@ -576,6 +723,10 @@ bool Ready();
 
 // The one cap and the frame-rate guard (more_enemies.txt `cap`, `fps`), from enemies::Set.
 void SetLimits(int cap, float fps);
+
+// more_enemies.txt `person` (on unless `person 0`): Spawn asks the game for each new member's
+// person and places it (docs/SPAWN-NEVER-APPEARS.md). Off: members only, as before 2026-12-10.
+void SetPersonMode(bool on);
 
 // A request to make one member of `roster` from `entry` (an entry of its data, or of the mod's
 // own copy). `kind`, if not 0, replaces the entry's kind (its first 8 bytes) in a copy the

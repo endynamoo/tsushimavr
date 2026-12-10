@@ -9,6 +9,7 @@
 //
 //   build\bin\spawn_system_selftest.exe
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -503,7 +504,111 @@ void TestAlly() {
     Check("released: cleared", !rel.Has(0x10001));
 }
 
+float Flat(const float a[3], const float b[3]) {
+    const float dx = a[0] - b[0], dy = a[1] - b[1];
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+// The member's person (docs/SPAWN-NEVER-APPEARS.md): the spot beside the donor, the matrix, the
+// line gate and the timeout's reason.
+void TestPerson() {
+    const float donor[3] = {10000.0f, 20000.0f, 500.0f};
+    const float jin[3] = {10000.0f, 10000.0f, 480.0f};  // 100 m south of the donor
+    float at[3] = {};
+    Check("person: a spot beside the donor", PersonSpot(donor, jin, 0, at));
+    Check("person: the first spot is straight away from Jin, kPersonNearCm off",
+          std::fabs(at[0] - 10000.0f) < 1.0f && std::fabs(at[1] - (20000.0f + kPersonNearCm)) < 1.0f &&
+              std::fabs(at[2] - (500.0f + kPersonAboveCm)) < 0.01f);
+    bool allAway = true, allNear = true, distinct = true;
+    float prev[3] = {};
+    for (int k = 0; k < 40; ++k) {
+        float p[3] = {};
+        if (!PersonSpot(donor, jin, k, p)) {
+            allNear = false;
+            continue;
+        }
+        const float d = Flat(p, donor);
+        if (d < kPersonNearCm - 1.0f || d > kPersonFarCm + 1.0f) allNear = false;
+        // Never nearer Jin than the donor (the half circle away from him).
+        if (Flat(p, jin) < Flat(donor, jin) - 1.0f) allAway = false;
+        if (k > 0 && Flat(p, prev) < 1.0f) distinct = false;
+        std::memcpy(prev, p, sizeof(prev));
+    }
+    Check("person: every spot kPersonNearCm..kPersonFarCm from the donor", allNear);
+    Check("person: no spot nearer Jin than the donor", allAway);
+    Check("person: one spot after another differ", distinct);
+    float noJin[3] = {};
+    Check("person: Jin unknown still gives a spot", PersonSpot(donor, nullptr, 3, noJin) &&
+                                                        std::fabs(Flat(noJin, donor) - kPersonNearCm) < 1.0f);
+    Check("person: Jin on the donor still gives a spot", PersonSpot(donor, donor, 0, at));
+    const float origin[3] = {0.0f, 0.0f, 0.0f};
+    const float nan[3] = {std::nanf(""), 0.0f, 0.0f};
+    const float far[3] = {3000000.0f, 0.0f, 0.0f};
+    Check("person: no spot beside a donor at no place",
+          !PersonSpot(origin, jin, 0, at) && !PersonSpot(nan, jin, 0, at) && !PersonSpot(far, jin, 0, at) &&
+              !PersonSpot(donor, jin, 0, nullptr));
+    Check("person: places", PlaceOk(donor) && !PlaceOk(origin) && !PlaceOk(nan) && !PlaceOk(far) &&
+                                !PlaceOk(nullptr));
+
+    // The matrix: the donor's axes, our place.
+    float dm[16] = {0.0f, 1.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+                    1.0f, 2.0f, 3.0f, 1.0f};
+    float m[16] = {};
+    const float spot[3] = {5.0f, 6.0f, 7.0f};
+    PersonMatrix(dm, spot, m);
+    Check("person: the donor's axes", m[1] == 1.0f && m[4] == -1.0f && m[10] == 1.0f && m[3] == 0.0f);
+    Check("person: our place", m[12] == 5.0f && m[13] == 6.0f && m[14] == 7.0f && m[15] == 1.0f);
+    float bad[16] = {};
+    PersonMatrix(bad, spot, m);
+    Check("person: no axes, upright", m[0] == 1.0f && m[5] == 1.0f && m[10] == 1.0f && m[1] == 0.0f &&
+                                          m[12] == 5.0f);
+    PersonMatrix(nullptr, spot, m);
+    Check("person: no donor matrix, upright", m[0] == 1.0f && m[5] == 1.0f && m[14] == 7.0f);
+
+    // The pacing: a few persons a look, more a second than the budget lets members be made.
+    Check("person: paced a look", MayAskPerson(0) && MayAskPerson(kMostPersonsPerLook - 1) &&
+                                      !MayAskPerson(kMostPersonsPerLook));
+    Check("person: the asks keep up with the budget",
+          static_cast<float>(kMostPersonsPerLook) * 4.0f >= kBudgetPerSecond);
+
+    // The line gate.
+    LineGate g;
+    int allowed = 0;
+    for (int i = 0; i < 30; ++i) allowed += g.Allow(1000 + static_cast<uint64_t>(i)) ? 1 : 0;
+    Check("person: at most kMemberLines in a window", allowed == kMemberLines &&
+                                                          g.skipped() == 30u - kMemberLines);
+    Check("person: the next window opens", g.Allow(1000 + kMemberLineMs) && g.skipped() == 30u - kMemberLines);
+    Check("person: a clock that went back opens a window", g.Allow(10));
+
+    // The timeout's reason.
+    Member n = Made(0x1000, 0x2000, Caller::Groups, Faction::Mongol, 10000);
+    Check("person: a new member asked nothing", n.ask == Ask::NotAsked && !n.placed && !n.madePerson);
+    Check("person: reasons", std::strcmp(NeverReason(n), AskName(Ask::NotAsked)) == 0);
+    n.ask = Ask::NoPerson;
+    Check("person: no person made", std::strstr(NeverReason(n), "NO person") != nullptr);
+    n.ask = Ask::Made;
+    n.madePerson = 0x5000;
+    Check("person: made but lost, not placed", std::strstr(NeverReason(n), "NOT placed") != nullptr);
+    n.placed = true;
+    Check("person: made, placed, lost", std::strstr(NeverReason(n), "was placed") != nullptr);
+    bool named = true;
+    for (int a = 0; a < static_cast<int>(Ask::Count); ++a) {
+        if (std::strcmp(AskName(static_cast<Ask>(a)), "?") == 0) named = false;
+    }
+    Check("person: every ask has a name", named && std::strcmp(AskName(Ask::Count), "?") == 0);
+    // A made member steps as before: its person appears at the next look.
+    Member s = Made(0x1500, 0x2000, Caller::Groups, Faction::Mongol, 10000);
+    s.ask = Ask::Made;
+    s.madePerson = 0x5500;
+    Look l;
+    l.person = 0x5500;
+    l.alive = true;
+    Check("person: a made person appears at the next look", Step(s, l, 10250) == Event::Appeared &&
+                                                                 s.person == s.madePerson);
+}
+
 int main() {
+    TestPerson();
     TestFactions();
     TestAlly();
     TestPolicy();
