@@ -3,7 +3,22 @@
 OpenXR actions drive a virtual Xbox 360 pad through ViGEmBus, so the game sees
 ordinary gamepad input.
 
-## Mappings
+**Out of date as a control list (2026-11-29).** The table below is the first pad mapping. The
+current controls are in [CONTROLS.md](CONTROLS.md) (the launcher's Controls page). What has
+changed since, in short:
+
+- The **left menu button** (`/user/hand/left/input/menu/click`) is bound: in play it opens the
+  mod's VR menu and never sends START (`menu_button.txt` `vr`, shipped in 0.2; `game` makes it
+  START again); its Game menu row sends START once ([VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6).
+  The note below that the system menu button is not exposed is no longer true for this button.
+- The **right stick click's tap** is the crouch (R3 no longer reaches the game, 2026-12-06);
+  both stick clicks together (L3+R3) show or hide the debug panel.
+- The **grips** no longer press LB in play (only the physical guard guards); an empty right grip
+  is still RB (the chosen tool). The left trigger is kept from the game in play.
+- Several game actions are asked of the game by key instead of a button press
+  (`vr_input.txt`, `game/DirectAsk.h`, `game/DirectBlock.h`).
+
+## Mappings (the first version)
 
 | OpenXR input | Gamepad |
 |---|---|

@@ -1,5 +1,8 @@
 # Test list (bout 154 onward, 2026-12-04)
 
+> *A record of the 2026-12-04 bouts, not the current list. What to test in 0.2 is in the
+> README ("New and untested") and [CHANGELOG.md](../CHANGELOG.md).*
+
 Press L3 at anything janky. Say "check notes" when you jump out.
 
 ## Easy checks first
@@ -48,5 +51,6 @@ Press L3 at anything janky. Say "check notes" when you jump out.
 - Unaware enemies are invisible to the mod (standoffs, assassinations).
 - Dismemberment not found yet. Resolve found statically (Jin `+0x43A4`, 2026-12-06): confirm it
   in the game (a heal logs `resolve: Jin's Resolve a -> b`), then `infinite_resolve.txt`.
-- Native stereo and game depth: researched, not merged.
+- Native stereo and game depth: researched, not merged. (2026-12-09: both merged; native stereo
+  is an early test, off by default, and 0.2 renders with alternate eyes.)
 - Head and helmet check (the RC1 note).

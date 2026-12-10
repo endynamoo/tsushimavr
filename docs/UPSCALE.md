@@ -1,5 +1,12 @@
 # Sharper picture: `upscale.txt` (sharpening, the game's FSR, FSR 4)
 
+> **0.2 (2026-12-09):** 0.2 renders with alternate eye rendering (AER, `stereo_on.txt`), so the
+> launcher's automatic choice is **SMAA** and sharpening (`upscale.txt` `sharpen 0.6`, shipped).
+> Everything below that needs native stereo (the GPU's upscaler in stereo, **FSR 4 per eye**)
+> rides on `native_stereo.txt` `on`, which is an early same-frame test, not true native stereo
+> yet, and off by default (docs/NATIVE-STEREO.md, status). It comes with true native stereo,
+> planned next.
+
 Written 2026-12-08. **Not tried in the headset.** Research and sources:
 `build/housekeeping/captures/FSR4-VR-2026-12-08.md` (outside the repository); the older plan
 is `docs/FSR4.md` on the unmerged branch `feat/fsr4` (2026-12-03).
@@ -72,7 +79,7 @@ docs/HEADSET-RESOLUTION.md.
 5. **Best with mono** (untick "Stereo in matched pairs"), where FSR's one history is right. With
    matched pairs it shares one history between the eyes (above); compare it with A.
 
-## FSR 4 per eye (`fsr per_eye`, 2026-12-09, built, not headset-tested)
+## FSR 4 per eye (`fsr per_eye`, 2026-12-09, built, not headset-tested; needs native stereo's test mode)
 
 Native stereo (`native_stereo.txt` `on`) renders the left eye and then the right in each tick,
 but the game makes **one** FSR context, and an FSR context owns its history: so far FSR blended

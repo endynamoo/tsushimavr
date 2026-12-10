@@ -12,6 +12,14 @@ hardest VR problems for more of the best one.
 
 **The start (the owner, 2026-12-05):** a new game's Start begins at the fallen katana on Komoda beach, after Lord Shimura is taken: Jin wakes among the dead, his sword in the sand. The prologue before it is skipped (completed through the task graph, see docs/CRUNCH-START-RESEARCH.md). The title menu's background is that same scene, so Start flows from the menu into play at that spot with no hard cut. With a save to load, the title menu is skipped and the game goes straight into it.
 
+**How 0.2 shipped it (2026-12-09, the Samurai update):** the start became the **spirit start**
+(docs/STORY-STAMP.md, docs/PLACE-JIN.md): a new game plays the intro's beach ride in VR, and when the
+archer's shot throws Jin off his horse, the view fades to black, the prologue is stamped complete,
+the grown Jin is placed on the shore after the bridge, and the view fades back in. The title-menu
+scene above is not built. The overrun parts in 0.2: `overrun.txt` (camps occupied, towns garrisoned,
+friendlies out), the war scale (`more_enemies.txt` `96 48 24 size 9 garrison 9 animals 3`), the
+mod's Oni groups (`oni.txt`, 4 of 6), and the battlefield dead (docs/BATTLEFIELD-DEAD.md).
+
 ## Holes to close first
 
 1. **The other open source project** (story-mode research, dropping 2026-12-06). Check its license

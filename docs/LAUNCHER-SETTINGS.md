@@ -8,6 +8,16 @@ launcher's list, or if the uninstall script does not remove it. The defaults and
 come from the code. The **Default** column is the mod's own, without a file; the launcher's
 Default button also turns on the switches marked `tested` (see "The launcher's own").
 
+**Since 2026-12-09 the mod ships its own defaults** (`src/core/ShippedDefaults.h`): at its
+start it writes each shipped switch into the game folder once, if the file is missing; a file
+that is there is never touched, and one the player removed stays removed (the names offered are
+kept in `tsushimavr_shipped.txt`). The launcher no longer overwrites the mod: in developer mode
+it changes a setting for one run only (`launcher_run.txt`, `src/core/RunOverride.h`), and
+`more_enemies.txt` is run-only (the launcher never writes its file). Switches with no row here
+(the 0.2 switches such as `tutorials.txt`, `progression.txt`, `menu_button.txt`,
+`equipment.txt`, `head_view.txt`, `story.txt`, `battlefield.txt`, `cutscene_skip.txt`) are in
+[STATUS.md](STATUS.md), "Live settings", with what ships.
+
 A setting is a file in the game folder, next to `tsushimavr.asi`. Most are read again
 while playing. An "off" file only has to exist, and can be empty. Files that are only for
 tests and development are not listed.
@@ -152,7 +162,7 @@ setting:
 | Standoffs in VR, played as a quick-time event in Jin's eyes: the left grip on the scabbard with the left thumb resting on the thumb rest (touch, not a click; the left stick's touch on controllers without one) for 0.4 s, facing enemies who allow it, starts the game's standoff (D-pad up); the left stick click never does; its cameras stay in the headset; while it waits, the right hand held still on the sheathed hilt (or a still drawn blade) holds Y, the controllers buzz on its steps and on the enemy's attack, and a real fast draw-cut (or a fast swing of the drawn blade) lets Y go: the game's own strike, judged by the game; then, after a perfect kick's kill, each hard swing of the right hand (a cut, not a thrust) is a dash strike to the next nearest enemy within 8 m in front, always killing, in the slowed time (the dash chain, docs/STANDOFF-STATUS.md) | `standoffs.txt`, words on any line: "phases <n> ..." (0 to 5) for only those phases as the wait, "screen" to keep the standoff's camera on the virtual screen, "any" to start on any thumb beat with the sword in the scabbard, "stick" to start with the stick's touch even with a thumb rest, "chain <n>" (0 to 5, default 5) dash strikes, "gamechain" for the game's own chain by Y taps ("hold" for its hold-and-release), "dismember <p>" (0 to 1, default 0.35) the chance a chain kill dismembers (a logged hook for now), "slowonly" to count chained swings only in the game's slow motion | off (on in the launcher's defaults) | on or off, phases 0 to 5; not tested in the game yet |
 | Mushin (無心, Jin's first ability): with the left grip on the scabbard and the sword in it, L3 or a firm push up of the left stick pushes the hilt up and slows the world for a few real seconds (the player's hands and view stay real time); the first draw-cut in it is the Mushin strike, the game's dash strike on the nearest enemy in front, always landing, through his guard, `damage` times the weapon's; every real hit in it cuts through guards and does `damage` times too; time comes back at its end, on sheathing, a cutscene, a menu or death; a deep pulse at the start, a light tick at the end; outside standoffs it spends Resolve once Resolve can be read (docs/MUSHIN.md) | `mushin.txt`, words on any line: "slow <x>" (0.05 to 1, default 0.3), "time <s>" (0.5 to 10, default 3), "cooldown <s>" (0 to 120, default 8), "damage <x>" (1 to 100, default 6), "resolve <n>" (0 to 10, default 1), "resolve at <hex>" (Jin's offset of Resolve, not known yet: free until set), "resolve int", "resolve probe" (logs what a heal changes, to find Resolve), "reach <m>" (1 to 20, default 8), "nodash" (the strike is the player's own hit), "tag <hex>" (one more tag on the strike's hit: the dismemberment experiment) | off (on in the launcher's defaults) | on or off; not tested in the game yet |
 | More enemies attack at once: melee budget, archers, archers with melee | `more_attackers.txt` with "<melee> <archers> <together>" | off (3, 2, 1 when on) | 0 to 20, 0 to 6, 0 or 1; not tested in the game |
-| More enemies in the open world: how often, how many | `more_enemies.txt` with "<how often> <how many>" | off (4, 2 when on) | 1 to 20, 1 to 10; not tested in the game |
+| More enemies in the open world, war scale (this run only: the launcher never writes the file) | `more_enemies.txt` with "<how often> <how many> <groups>" and `size`, `garrison`, `animals` | shipped `96 48 24 size 9 garrison 9 animals 3` (groups x9, animals x3, 2026-12-09); the same with an empty file | see [STATUS.md](STATUS.md) |
 | VR archery: the right hand nocks and draws the game's bow, and the arrows aim along the hands | `vr_bow.txt` with "<mode> <aim distance m> <full stick degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3> <reticle 0-2>"; mode 0 only the draw, 1 the arrows launched along the hands, 2 that and the stick on the game camera (Jin's upper body follows; the view may shake), 3 the stick only. The distance and stick numbers are for the stick. With the grips (the default) LG takes the bow from Jin's back and RG an arrow from his quiver; with the triggers LT raises it and RT draws, as before. The line: 0 between the controllers, 1 along Jin's index knuckles, 2 that and the arrow starts at the left knuckle, 3 (the default) the arrow locks in at the nock: from the right index knuckle through the rest between the left index and middle fingers, pivoting at most `bow_grips.txt`'s 9th number off the bow's line, laid on that line, the bow bent as far as the string is pulled, and launched from the rest along it. The reticle: 0 shown, 1 the bow's hidden, 2 also the general one | off (1, 20, 12, 0, 1, 1, 3, 2 when on) | 0 to 3, 2 to 200, 2 to 90, 0 or 1, 0 or 1, 0 or 1, 0 to 3, 0 to 2; line 3 not yet tested; the line and the reticle not yet tested; the draw and the stick tested in bouts 17 and 19, the launch and the bow in the hand in bout 20; the grips not yet |
 | The bow with the grips: where the quiver is, how near the hands must be, the string | `bow_grips.txt` with "<quiver 0 hip / 1 shoulder / 2 none> <bow reach cm> <quiver reach cm> <string joint -1 off / 0 found / N> <max draw cm> <arrow in the quiver 0/1> <player's LT 0 kept / 1 passes> <with the sword 1 takes / 0 not> <pivot degrees>"; with no quiver, RG at the string nocks at once. The string joint is in the bow's own skeleton; 0 takes the one that the game's own draw moves the most. The player's LT is kept from the game while Jin's arms are posed, so only LG brings the bow out; with the sword out the grips still take the bow and an arrow, and the game puts the sword away. The pivot is how far the nocked arrow may turn about its rest, off the bow's line, with `vr_bow.txt`'s line 3: 12 degrees lets the draw hand move about 13 cm to the side at a 60 cm draw; 0 keeps the arrow on the bow's line, 90 lets it go anywhere | 0, 30, 25, 0, 70, 1, 0, 1, 12 | 0 to 2, 5 to 80, 5 to 80, -1 to 255, 10 to 120, 0 or 1, 0 or 1, 0 or 1, 0 to 90; nothing taken in bout 22 (the sword was out); not tested since; the pivot not yet tested |
 | Where the bow and the quiver are on the body, for the grips | `kBowSpot`, `kHipQuiver` and `kShoulderQuiver` in `BowGrips.h`, cm forward, left, up from the chest (joint 10, its axes) or the hips (joint 3, the chest's heading made level), as the gadgets; and the game's own bow (on joint 5) and quiver (type 13) | the bow -3 16 18 and the shoulder quiver -3 -16 18 from the chest, the hip quiver -2 -22 3 from the hips (where -12 16 -22, -12 -16 -22 and -10 -22 -68 from the eye put them at rest) | estimates |
@@ -242,12 +252,15 @@ built: taking the mask off by hand (HEADWEAR.md part 3).
 
 | Setting | File | Default | Range |
 |---|---|---|---|
-| Stereo in matched pairs | `stereo_on.txt` turns it on | off | on or off |
+| Stereo in matched pairs (alternate eye rendering, how 0.2 renders) | `stereo_on.txt` turns it on | off (shipped on) | on or off |
+| Both eyes in each frame: an early test, **not true native stereo yet** (leaf shadows flicker; [NATIVE-STEREO.md](NATIVE-STEREO.md)) | `native_stereo.txt` | Off (no file) | Off; On (`on`: if it fails, the game says why and closes); On, alternating eyes if it fails (`on fallback`) |
+| EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 ([HEADSET-RESOLUTION.md](HEADSET-RESOLUTION.md)) | `resolution.txt` | no file (16:9) | the launcher's picker per headset |
+| The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD) | `no_clean_world.txt` turns it off | on | on or off |
 | Sun shadow distance (times the game's own) | `shadow_distance.txt` | 2 | 0.5 to 4 |
 | Detailed grass distance (times the game's own) | `grass_detail.txt` | 4 | 1 to 4 |
 | Grass and flower distances in the headset ([FOLIAGE-LOD.md](FOLIAGE-LOD.md)) | `foliage.txt` | layered and aligned (no file) | layered and aligned; detailed grass only, as before 2026-12-07; the game's own (`off`); other words are kept |
 | Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 ([UPSCALE.md](UPSCALE.md)) | `upscale.txt` | off (no file) | off; sharpen light (`sharpen 0.3`), medium (`sharpen 0.6`), strong (`sharpen 1`); the game's FSR checked in the log, sharpened lightly (`fsr sharpen 0.3`); other words are kept |
-| VR anti-aliasing and upscaler over the automatic choice (developers; [UPSCALE.md](UPSCALE.md)) | `vr_aa.txt` | automatic (no file): the game's FSR / DLSS / XeSS by GPU with native stereo `on`, SMAA while the eyes alternate | `smaa`, `fsr`, `dlss`, `dlaa`, `xess` |
+| VR anti-aliasing and upscaler over the automatic choice (developers; [UPSCALE.md](UPSCALE.md)) | `vr_aa.txt` | automatic (no file): SMAA in stereo (0.2's alternate eyes, and native stereo's test mode), as the game keeps one history for both eyes; the game's FSR only with native stereo `on` and Sharpness's FSR per eye; the profile's own in mono | `smaa`, `fsr`, `dlss`, `dlaa`, `xess` |
 | Steady performance: gameplay graphics in Jin's eyes during cutscenes ([STEADY-RENDER.md](STEADY-RENDER.md)) | `steady_render.txt` turns it on (on in the tested settings); `no_steady_render.txt` turns it off | on (tested settings) | its text: the shadow and grass caps in big story battles, `1 3` (each 1 to 4) |
 | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you (`docs/FLOATING-UI.md`) | `no_floating_ui.txt` turns it off | on | on or off; the screen's numbers in `floating_screen.txt` |
 | The HUD shows only its own pixels, copied before the game's UI pass (advanced; read at start) | `no_hud_split.txt` turns it off | on | on or off |
@@ -263,6 +276,35 @@ The launcher's Graphics page changes the game's own graphics settings, as
 game's upscaling quality (`UpscaleQuality`) are the order of its name table in
 `GhostOfTsushima.exe` (Quality is 3; checked 2026-12-09, docs/HEADSET-RESOLUTION.md), not
 yet seen in the game's menu.**
+
+## On the launcher's other pages (2026-12-09)
+
+The rows of the Sword, Combat, Hands and Movement pages that the tables above do not have yet.
+"Shipped" is in the mod's own defaults (`ShippedDefaults.h`); "on with no file" needs no file.
+
+| Setting (the launcher's words) | File | Default |
+|---|---|---|
+| The drawn katana stops at solid things | `physical_sword.txt` | shipped |
+| A big, hard swing is Jin's heavy attack (Y) | `no_heavy_swing.txt` turns it off | on |
+| The blade makes the game's own blocks and parries (it presses LB) | `game_parry.txt` | shipped |
+| Damage by how hard and where a swing hits | `damage_by_hit.txt` | shipped |
+| Killing swings become the game's finishers and executions | `finishers.txt` | shipped |
+| Keep Jin's own pace in a fight | `combat_pace.txt` | shipped |
+| Real cuts and stabs hit animals | `animal_hits.txt` | shipped |
+| Real cuts break crates, pots and lanterns | `prop_hits.txt` | shipped |
+| Swat arrows away with the blade | `arrow_deflect.txt` | shipped |
+| An arrow near an enemy is helped onto him a little | `no_arrow_assist.txt` turns it off | on |
+| Story battles: more enemies, the allies fall ([INTRO-HORDE.md](INTRO-HORDE.md)) | `intro_horde.txt` | shipped `10 14 1 72 3 2 8 20 100 1` |
+| The challenge: the thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then a draw or pull is an Iai Flash, and a slash after each kill dashes to the next enemy, in real time ([CHALLENGE.md](CHALLENGE.md); the chain's window is 2.0 s since 2026-12-09, the launcher's text still says 1.2 s) | `challenge.txt` | on with no file; `off` |
+| Arrows and other ammunition are never used up | `infinite_arrows.txt` (`all`) | off |
+| Enemies react to VR swings as to Jin's own attacks; take them in their paired reactions; answer the end of each swing | `fake_attack.txt`, `fake_guard.txt`, `fake_events.txt` | shipped |
+| Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep | `enemy_dodge.txt` | shipped `1 1200 0` |
+| Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it; or the right thumb alone on its rest at the quiver | `map_scroll.txt`: `forearm` or `quiver` | off, **not shipped** (until seen in the headset) |
+| Show the gourd, kunai and bombs on Jin and in his hand | `no_gadget_meshes.txt` turns it off | on |
+| While the motion controls guide is open, Jin's hands are held together in prayer | `no_prayer_pose.txt` turns it off | on |
+| Get on the horse by walking or jumping to it ([AUTO-INTERACT.md](AUTO-INTERACT.md)) | `auto_mount.txt` | on with no file; `probe`, `off` |
+| Arm-swing sprint: past his sprint, the faster your arms the faster he runs, up to 2x ([ARM-SWING-SPRINT.md](ARM-SWING-SPRINT.md)) | `arm_sprint.txt` | on with no file; `direction stick`, `probe`, `off` |
+| Draw the katana by hand in the saddle; in the air, jumping off the horse | `horse_sword.txt`, `dismount_draw.txt` | shipped |
 
 ## Debug
 

@@ -299,6 +299,19 @@ was not reproduced and may have been user error, so nothing was changed.
   traces with the filter `+0xBA94A0` [static]. The mod's hooks are at `+0x873679` (the turn)
   and `+0x8737A5` (the velocity) [static; not yet seen live].
 
+## The vendored safetyhook is modified (2026-12-09)
+
+`externals/safetyhook` (BSL-1.0, cursey; THIRD_PARTY_NOTICES.md) carries one fix of ours (commit
+fe84d8b7). Upstream, `MidHook::setup` wrote the jump to its stub first and stored the stub's
+return address (the trampoline) only after; a game thread that ran the hooked code in between
+ran our destination and then returned to address 0. Bout 264 died that way about 3 s after start,
+while `MoreEnemies.cpp` made its mid hooks (Windows: BEX64, execute at 0, no CRASH line of ours).
+Now `InlineHook` hands `MidHook` the finished trampoline before it patches the target, so the stub
+is complete before any thread can reach it. It covers every mid hook of the mod. Test:
+`mid_hook_race_selftest` (four threads run each target while it is hooked; the old code fails 5
+of 5 runs). The license does not ask for a modification note; this is it, for whoever updates
+safetyhook: carry the fix over or check upstream has its own.
+
 ## Probe (tsushimavr.asi) — what it observes
 
 - `D3D12CreateDevice` export hook (safetyhook inline), then vtable hooks per

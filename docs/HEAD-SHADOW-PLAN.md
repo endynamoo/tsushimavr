@@ -1,6 +1,8 @@
 # Jin's head in his shadow, but not in the view: plan
 
-**Built 2026-12-09: section 6** (`head_view.txt`, on by default). Sections 1-5 are the plan of
+**Built 2026-12-09: section 6** (`head_view.txt`, on by default), **confirmed in the headset**: the
+view-only head is the system in 0.2 (hide radius 52 cm). Section 7 (his head follows the
+headset, `follow`, on) is built, not yet confirmed. Sections 1-5 are the plan of
 2026-12-02, kept for its reasoning; where they disagree, section 6 is right.
 
 Written 2026-12-02 from static reading only (source, docs, and the exe with capstone).
@@ -173,7 +175,7 @@ first, then in the headset with the list in section 4.
 
 The owner (2026-12-09, headset): with `show_head.txt` his face, eyes and hair were in his own
 view again; the view-only hide is the system now, the joint collapse only a fail-safe. Built on
-`feat/head-view-only`; **not run in the game yet**. Code: `src/game/Headwear.h` (pure: the
+`feat/head-view-only`; **confirmed in the headset** on 2026-12-09 (0.2). Code: `src/game/Headwear.h` (pure: the
 sites, `HeadView`, the state and the collapse decision; `tests/headwear_selftest.cpp`),
 `src/game/HeadwearGame.cpp` (the hooks and the log), `src/game/CameraProbe.cpp`
 (`CollapseHeadNow`, `NoteEyeToSkull`).
@@ -228,7 +230,7 @@ whole head, and his pose keeps it for everything else.
 | `on` | (the default) his head, hair, mask and helmet out of the main view only |
 | `off` | not hidden by the view; `show_head.txt` then decides, as before |
 | `probe` | the headwear probe's lines (as `headwear_probe.txt`), now with the cameras and the sites |
-| `radius <cm>` | only while the main camera is within this of his skull joint (10 to 300, 0 = any distance; default 45): a view that has left his body (room scale) sees his head again |
+| `radius <cm>` | only while the main camera is within this of his skull joint (10 to 300, 0 = any distance; default 52, 45 until 2026-12-09: the helmet's crest showed at some angles): a view that has left his body (room scale) sees his head again |
 
 `show_head.txt` stays the opt-out of the old collapse. The collapse (`CollapseHead`, and the
 `body_cull.txt`/`eye_sphere_hide.txt` ways in its place) now runs only when
@@ -276,7 +278,7 @@ In the headset:
 ## 7. His head on the camera (2026-12-09): `head_view.txt` `follow`
 
 The owner (2026-12-09): "Make the camera Jin's head, basically ... the helmet and hair move with
-it. Then cull his head completely." Built on `feat/head-on-camera`; **not run in the game yet**.
+it. Then cull his head completely." Built on `feat/head-on-camera`, in 0.2 on by default; **not confirmed in the headset yet**.
 Code: `src/game/HeadFollow.h` (pure maths, `tests/head_follow_selftest.cpp`),
 `src/game/CameraProbe.cpp` (`FollowHead`, in the pose hook after every edit but the hides).
 

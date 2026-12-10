@@ -222,7 +222,7 @@ and rename). The toast queue and "seen" set: memory only, rebuilt from the game'
 
 | Phase | What | State |
 |---|---|---|
-| 1 | No pause on a grant: A for the card, then take the stop off the list; the slot-22 write gone; the story stamp's hook | **built** (`prompt_stop.txt`), not run in the headset |
+| 1 | No pause on a grant: A for the card, then take the stop off the list; the slot-22 write gone; the story stamp's hook | **built** (`prompt_stop.txt`), shipped on in 0.2 (on with no file); it ran in the spirit-start headset bouts (bout 262: it lifted a tutorial card's pause, see 5) |
 | 2 | VR toasts from the task graph and gear records (4.2, 4.3); the card answered underneath | design |
 | 3 | VR inventory panel, equip through the game's menu, physical pickups for game loot | design |
 
@@ -247,7 +247,15 @@ and rename). The toast queue and "seen" set: memory only, rebuilt from the game'
   batches) and then fade to black and move Jin (`placejin::Request` on `feat/place-jin`). A fade
   of the mod's exists for the eyes (`g_cutsceneFadeWanted` and the black quad in
   `xr/HeadTracking.cpp`, the seamless boot's black in `SeamlessBoot.h`); none is exposed as a
-  call yet: the stamp's agent should add one there.
+  call yet: the stamp's agent should add one there. **Since built:** the spirit start does not
+  use this hook (a tutorial card could fire it); its trigger is the dismount, and its fade is
+  `src/xr/Fade.h` (`fade::ToBlack` / `FromBlack`; [STORY-STAMP.md](STORY-STAMP.md)).
+- **Bout 262 (2026-12-09):** after the spirit start's fade a tutorial card stopped time;
+  prompt_stop lifted the pause, but the card's lock on Jin's moves stayed (no sword, no
+  movement) because the tutorials pass came 0.7 s later. The fix is on the tutorials' side: the
+  spirit start runs the tutorials pass under the black (`tutorials::PassNow`), so the trainers
+  are complete before a card can show (`tutorials.txt` `off`, shipped; it acts only once the
+  prologue's missions are all Complete).
 - Risks: an A in a stop that is not a card (a tutorial that wants an attack) does nothing in a
   stopped world [guess], and after 3 s the stop is taken away anyway (the owner's bout-177 rule:
   the fight goes on). A perfect-parry tuning row at 0 (data, not seen) would be taken away after

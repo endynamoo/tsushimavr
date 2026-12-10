@@ -16,6 +16,13 @@ the Legends Hunter (archer) look.**
 
 Lore (STORY-STAMP): the player is the spirit of Jin; Jin died on the bridge; Tsushima is overrun.
 
+**Where it stands at 0.2 (2026-12-09 evening):** this page is still a beta design; nothing of it
+is built except the read-only `story.txt voices` log (3). What 0.2 has instead is the **spirit
+start** (STORY-STAMP.md, `story.txt` `stamp`): at the beach ride's dismount the whole prologue,
+Yuna's village (`m_gp_occupation`) included, is stamped Complete under the black, and the grown
+Jin wakes on the shore after the bridge. A story from Yuna's bed would need stamp list B (1, "From
+the 2026-12-09 flat run") in place of that.
+
 Tags:
 
 - **[live]**: the owner's flat run today, `story_probe_1.log` and `story_tasks_1..3.csv` (title,

@@ -6,6 +6,75 @@ has releases.
 
 ## [Unreleased]
 
+### v0.2.0: the Samurai update (2026-12-09)
+
+The first release numbered 0.2, covering the work since v0.1.430 (2026-12-07 evening to 2026-12-09,
+about 250 commits). **Start a New game in VR:** the intro ride plays in the headset, and when the
+horse goes down you wake on the shore as the spirit of Jin, with your gear. Much of it is new and
+untested; most features have an off switch.
+
+#### ✅ Confirmed in the headset
+- **Jin's head is hidden only in your view** (`head_view.txt`, on): his shadow keeps its head and
+  helmet. The hide radius is now 52 cm, so the helmet's crest stays hidden.
+- **No tutorial pop-ups** (`tutorials.txt` off); the game's pop-ups and its banner are smaller and
+  closer to the middle, each on its own panel.
+- **The VR main menu hands the headset to the game** as soon as the game has a picture after
+  New game, Continue or Load.
+- **The spirit start** (see below) ran end to end in the release candidate's bouts.
+
+#### 🧪 New in this build (built and self-tested, not all tried in the headset)
+- **Rendering:** 0.2 renders with **alternate eye rendering** (one eye per game frame). The
+  launcher's "Both eyes in each frame" mode is an early same-frame test, **not true native
+  stereo**: its second render refits the sun's shadows, so leaf shadows flicker. It is off by
+  default, and when it fails it now says why and closes the game instead of silently falling
+  back. True native stereo is planned for the next update (docs/NATIVE-STEREO.md).
+- **The spirit start** (`story.txt` `stamp`; docs/STORY-STAMP.md): at the dismount of the beach
+  ride (or a held-A skip that ends at it), the screen goes black; the mod checks it is the grown
+  Jin, takes him off the horse, stamps the prologue's tasks as done, completes the tutorials
+  under the black, places Jin on the shore with the game's own warp, lets go of the game's held
+  fade, and keeps Iki Island's opening shut. Gifts (stances, techniques, tools) are off by
+  default in 0.2. The held-A skip trigger needs 25 task rows, with a 10 s latch.
+- **The cutscene skip ships off** (`cutscene_skip.txt` `off`): it broke the new start. Turn it
+  back on in the launcher or the file.
+- **The flat game's progression stamped out:** new tool, new item and level-up cards are closed
+  for you (`progression.txt` off), and a new item no longer pauses the game (`prompt_stop.txt`).
+  The level-up card that shows anyway is held on a small quad of its own, with no flicker.
+- **Menus:** the controller's menu button opens the mod's VR menu (Resume, Game menu, Map,
+  Equipment, Settings, Quit), never the game's START (`menu_button.txt`). A game menu is decided
+  by the game's own screens, and shows on the floating screen.
+- **Equipment persistence** (`equipment.txt`, on): what Jin carries is recorded with each save and
+  put back when it loads; a tanto left in the world stays where it lay.
+- **The mod's saves** in `<game>\TsushimaVR Save` (`save.txt`: carry, fresh, original).
+- **The map scroll** (`map_scroll.txt`, not shipped yet): grab a scroll on Jin's right forearm to
+  open the map.
+- **Head follow:** Jin's head turns with your headset, so his shadow nods with you.
+- **The challenge:** the first flash dashes in when the enemy is past 2 m; the chain-slash's
+  window is 2.0 s (was 1.2) and a slash counts from 200 cm/s; enemies spot Jin for 8 s when a
+  challenge starts. Chain-slash: slash again after a kill to dash to the next enemy, no slow motion.
+- **Hits to kill x1.25:** normal 5, brute 6, Oni 8, Oni brute 9, elite 8, boss 6 (`damage.txt`).
+- **War scale:** `more_enemies.txt` ships `96 48 24 size 9 garrison 9 animals 3` (groups x9,
+  hostile animals x3), and `oni.txt` four Oni groups of six beside the Mongols. Overrun: camps
+  occupied, towns garrisoned, friendlies out (`overrun.txt`). More dead along the roads
+  (`battlefield.txt`: up to 16, 30 m apart).
+- **The world look gate:** the Legends red and Eternal Sunshine stay off in the prologue,
+  cutscenes and loads; the red follows live Oni, at 0.7.
+- **Arm sprint:** past a sprint, faster arms take Jin up to twice his sprint speed.
+- **Also:** jutsu spells (Ghost Host, Chi-Homura, Kemuri, Guide, Hachiman's Fury, Spirit Dog),
+  Legends gear and armour as loot, the VR main menu and practice yard, the debug panel (L3+R3),
+  headset-shaped resolution (experimental), the headset on its own GPU queue, FSR per eye (with
+  the same-frame test only), knock-downs, free reins, weapon pulls for enemies' swords, the
+  game's moves asked by key, and the mod shipping its own defaults (it writes each switch once,
+  never over yours).
+- **Fixes:** a rare crash at start (a hook made while the game ran that code could return to
+  address 0; the vendored safetyhook is patched, docs/RE-NOTES.md), the shadow frame of the
+  same-frame test, and the sun held still by Eternal Sunshine.
+
+#### 🛠️ Known issues
+- Getting back out of a game menu sometimes needs A held or B pressed.
+- If Jin can't move on the shore, restart the game.
+- Soft-shadow flicker and pop-in are still being looked at; the eyes are one game frame apart
+  until native stereo.
+
 ### The new name: Genkō: Fallen Tsushima (2026-12-09)
 
 The project is now called **Genkō: Fallen Tsushima** (formerly TsushimaVR). The launcher, its dialogs, the VR main menu and the docs show the new name. The repository, `TsushimaVR.exe`, the mod's files, the `TsushimaVR Save` folder and the update check stay as they were: nothing to reinstall, and saves carry on.

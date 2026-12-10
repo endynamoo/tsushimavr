@@ -5,8 +5,14 @@ before. Set a flag or something that will let you skip even the 3D parts that we
 back and forth through, so it goes straight to the action. Press A (hold it down) for 2
 seconds, and you see a little circle that fills in and says 'Skipping cutscene'."
 
-**Status: built and tested offline only (`cutscene_skip_selftest`, 95 checks). Not seen in
-the game or the headset yet.** The skip is the game's own fast-forward, not the game's own
+**Status (2026-12-09, 0.2): used in the headset** (the owner's skip runs, bouts 253 to 261:
+held A fast-forwards the intro's cutscenes), and **shipped OFF in 0.2**: the mod writes
+`cutscene_skip.txt` with `off` (`src/core/ShippedDefaults.h`), because its path into the spirit
+start (a skip that ends at the beach ride, [STORY-STAMP.md](STORY-STAMP.md)) needs more testing.
+`on` or an empty file turns it back on. The spirit start asks the same fast-forward under its
+black (`cutsceneskip::ForceSkip`, no A needed).
+
+First built and tested offline (`cutscene_skip_selftest`, 95 checks). The skip is the game's own fast-forward, not the game's own
 skip: see [What the game has](#what-the-game-has) for why. The true skip (a jump to the scene's
 end) waits for one live capture of the game's own skip:
 [the skip probe](#the-skip-probe-skip_probetxt-2026-12-04) and its
@@ -59,7 +65,8 @@ the ring in [`src/render/SkipRing.cpp`](../src/render/SkipRing.cpp) and
 
 ## Settings: `cutscene_skip.txt`
 
-On with no file (the owner's rule: every gameplay feature ships on). Read live, twice a
+On with no file, but **0.2 ships the file with `off`** (the mod writes it once into the game
+folder, `ShippedDefaults.h`; a file already there is never touched). Read live, twice a
 second. A development switch (`DevSwitches()` in `LauncherCore.h`; the uninstaller removes it).
 
 ```

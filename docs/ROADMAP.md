@@ -103,6 +103,9 @@ roughly **2–3 months** if the camera/render investigation goes well.
   - **(b) Engine second view**: if the engine exposes a render-to-texture/second camera
     (photo mode is evidence it can render from a free camera), drive it per eye.
   Choose based on measured pass/RT counts, not hope. Keep AER as the fallback mode.
+  *Status (2026-12-09, 0.2):* (b) was built as SyncStereo (the tick's render half run twice,
+  docs/NATIVE-STEREO.md part B). It runs, but its second render makes the sun's shadows flicker,
+  so it is an early test, off by default; 0.2 ships AER and true native stereo is next.
 - **P1.5 — UI and cinematics.** Final-frame capture → HUD on a head-locked quad with
   adjustable scale/depth; menus and map as a flat panel; cutscenes and dialogue in
   theater mode (single eye, 2D screen, letterbox disabled — reuse GoTFix's letterbox

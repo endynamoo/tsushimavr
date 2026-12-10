@@ -27,6 +27,19 @@ The prayer clap is now the **seal stance**'s (`game/HandSigns.h`, `hand_signs.tx
   Controls page's line, the Settings row of `no_vr_menu.txt`, and the first opening's strip
   ("This guide opens by itself once. The launcher's Controls page has it any time.").
 
+- **The quick clap opens it again** (shipped `hand_signs.txt` has `menutap 1`): a clap let go
+  within 1 s with no sign made opens the guide (`hand signs: the clap let go after ... the VR
+  menu opens`).
+
+## Since 0.2 (2026-12-09): the menu button opens the mod's in-game VR menu
+
+The controller's menu button no longer reaches the game as START in play: it opens the mod's
+in-game VR menu (Resume, Game menu, Map, Equipment, Settings, Quit game), and that menu's
+**Game menu** row is the way to the game's own pause menu (`menu_button.txt`: `vr`, `pause on`,
+`screen on` shipped; `game` gives the old START). Its Settings page opens this controls guide.
+See [VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6. So "the menu button still reaches the game" below
+(the pause, test step 9) holds only with `menu_button.txt` `game`.
+
 What follows is v1 as it was built; read "the clap opens it" as history.
 
 ## What v1 does

@@ -211,7 +211,7 @@ them itself through the same code).
 ### The prototype, built (feat/legends-red)
 
 `legends_world.txt` words: `red` (or `red on`; `red off`; `red 0.6` = on at strength 0.6),
-`near <m>` (80), `far <m>` (250), `strength <0..1>` (1), `ease <s>` (2), `everywhere` (ignore the
+`near <m>` (80), `far <m>` (250), `strength <0..1>` (1; 0.7 since 2026-12-09), `ease <s>` (2), `everywhere` (ignore the
 camps), `set <PARAM> <v> [g b]` (any of the probe's 43 names; a colour takes three values or one
 for all three; replaces the preset's entry), `set <PARAM> off` (drop it from the preset), `probe`
 as before (it now logs the game's values **before** the red is written).
@@ -242,6 +242,22 @@ None in a menu or a load (eased), none in a cutscene (at once), none while Mushi
 
 Owner test: `legends_world.txt` with `red` and `everywhere` for a first look anywhere; then only
 `red` and ride to and from a Mongol-held camp.
+
+### Since 2026-12-09: the red follows the live Oni (shipped on)
+
+The owner: "Instead of everywhere, place it when we run into Oni enemies, and at Mongol camps
+that have Oni", "lighten the red by 30%", and "When Oni are defeated, the red should shoot down to
+0". The mod ships `legends_world.txt` as `red` + `strength 0.7`. The weight above (an occupied
+camp) is replaced: it comes from the nearest **live Oni** (the spawn system's Oni members, or any
+person of an Oni archetype near Jin), full within `near` or when an Oni is ahead of the head (a
+45-degree cone up to `far`), or from an occupied camp with a live Oni within `camp` metres (120).
+When the last Oni near is down it falls to 0 in `fall` seconds (0.5) and comes back over `ease`
+(2). `strength` defaults to 0.7. `everywhere` and `camps` (any occupied camp) stay as test words.
+
+The world look gate (`WorldLook.h`, 2026-12-09, after the intro's cutscene went white): the red
+drops at once in a prologue mission, while the spirit start runs, on the title, in any cutscene
+and in a load, and comes back 1 s after the gate opens. `sunshine.txt` acts as off there too and
+gives the game its own clock and weather back.
 
 ### What to check in the prototype's first test (later)
 

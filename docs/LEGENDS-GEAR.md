@@ -421,7 +421,7 @@ dismantle.
 
 Smallest playable: **enemies drop a kunai pouch, a smoke-bomb pouch or a katana with a rarity and
 one perk; pick it up into its body slot and the old one drops; a hip satchel holds 6; all saved.**
-Off without `gear.txt` (a development switch, in the launcher list and `tools/uninstall.ps1`).
+Off without `gear.txt` (a development switch, in the launcher list and `tools/uninstall.ps1`). (Planned so; as built, section 8: on with no file, and shipped `on`.)
 
 | Step | What | Where | Est. |
 |---|---|---|---|

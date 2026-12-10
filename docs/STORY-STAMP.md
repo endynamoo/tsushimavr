@@ -617,7 +617,11 @@ rooftops, and the walk to the bridge.
 
 ## Built: stamp A (`story.txt` word `stamp`, 2026-12-09, `feat/story-stamp`)
 
-**Off by default** until the owner's headset test. Code: `src/game/StoryStamp.h` (the lists, the
+**Off by default** (`story.txt` is a developer switch: off with no file, and not in the mod's
+shipped defaults, `src/core/ShippedDefaults.h`). Status at 0.2 (2026-12-09): the spirit start
+was tried in headset bouts 253 to 262, and these fixes came from them (the dismount trigger, the
+grown-Jin check, the game's held black let go, Iki kept shut, the dismount after a skip, the
+tutorials under the black); the gifts are off unless `gifts` is written. Code: `src/game/StoryStamp.h` (the lists, the
 guard, the plan, the read-back, the backup's name; `story_stamp_selftest`) and
 `src/game/StoryStampGame.cpp` (the game's thread through the camera hook, the control thread for
 the backup and the log). It reads the graph with the probe's pieces (`StoryProbeGame.h`) and
@@ -711,16 +715,31 @@ boot's black quad, held while a reason is (let go after 120 s whatever holds it)
    once) stops at the ride (2545) and cannot reach them. Fallbacks: a grant marker
    (`guptask_traveler_upgrade_00`, the bonus set) complete; or m_gp_invasion no longer Active
    (stamp now, said loudly). The prompt-stop fallback is gone (a tutorial card could fire it).
+   **A held-A cutscene skip that ends at the ride** is a trigger too (`Trigger::Skip`, bouts 260
+   and 261): within **10 s** of the skip (`kSkipLatchMs`), with **25 or more** of m_gp_invasion's
+   rows complete (`kRideRows`; the skips before the ride end at 13 to 16 rows). The skipped ride
+   can fail with the game's MissionFail before any dismount, so without it no spirit start came.
+   (The skip itself ships off in 0.2: `cutscene_skip.txt` `off`, [CUTSCENE-SKIP.md](CUTSCENE-SKIP.md).
+   TODO after 0.2: read the ride's own row instead of a count.)
    With `dry`: the plan is logged, nothing fades or moves.
 3. **Fade to black** (1 s); the save folder's backup starts with the fade (files only); once
    black + 0.3 s the cutscenes are fast-forwarded and the requests start: one queue run every
    0.15 s (groups with nothing to ask are passed over), the second look 1 s after, the read-back
    1 s after that (45 s at most).
+   Right after the read-back, still under the black, **the tutorials pass runs**
+   (`tutorials::PassNow`, bout 262, `tutorials.txt` off): the trainers are complete before any
+   tutorial card can show. Before, a card came after the fade, `prompt_stop` lifted its pause, and
+   the card's lock on Jin's moves stayed (no sword, no movement).
    At the stamp's end the **game's own held black is let go** (bout 256, below): `spirit start:
    the game's own fade held the view black (...): its covering layers let go, as a warp's start
    does (...)`.
-4. **Jin to the shore** (`placejin::Request`, the ground found; 60 s at most). Not if the stamp
-   took nothing or with `noshore`. If he rides, his horse is put there with him (PLACE-JIN.md).
+4. **Off the horse, then Jin to the shore.** If he still rides (`[Jin + 0xAE8]` set, as after a
+   skip trigger; bout 260), the game's own dismount button (Y) is held 250 ms under the black,
+   again every 1.5 s (4 presses at most), until he reads on foot for 1.2 s (`Step::Dismount`);
+   he is then placed alone and the horse stays where it is. Still riding after 8 s: placed with
+   the horse, loudly (the old way). On foot already (the archer's throw): placed at once.
+   The place: `placejin::Request`, the ground found; 60 s at most. Not if the stamp took nothing
+   or with `noshore` (PLACE-JIN.md).
    **Then he must stay there** (`Stay`, bout 256): within 15 m of the shore for 2.5 s
    (`Jin stayed on the shore (N m from it) for 2.5 s`); moved away, he is **placed again**
    (`the game moved Jin N m away from the shore: placing him again (1 of 3)`), 3 times at most,
@@ -821,6 +840,8 @@ in (`GameView`) and during it.
 he was placed, and the saddle put him back on his horse. **The fix:** the horse he rides
 (`[Jin + 0xAE8]`) is placed at the spot with him at the last place; the sequence then watches
 him stay on the shore 2.5 s, placing him again (3 times at most) if the game moves him away.
+(Since bout 260 he is first taken off the horse under the black and placed alone; the horse
+goes with him only if the dismount fails: step 4 above.)
 
 **Iki** (`src/game/IkiGate.h`): asking Iki's roadblocks Available made the rules complete what
 they stand on, the Iki story's start. **The fix:** overrun (`CampWhy::Iki`) and fortress
@@ -846,7 +867,7 @@ Kamiagata's camps stand on them): the Act 2 story is marked done in a spirit-sta
    shoots the horse and Jin falls: `spirit start: the trigger: the dismount at the ride: ...`, the
    view fades to black, then the backup path, `the plan: ...` (about 290 requests), the queue
    runs, `the second look: ...`, `read back: ...` (no `m_gp_omi_training ... NOT Complete`), the
-   `place jin:` lines (`he rides: his horse moved to the spot with him` if he rode), `Jin stayed
+   `place jin:` lines (after a skip trigger, the dismount presses first if he still rode), `Jin stayed
    on the shore ...`, `the game's own fade held the view black (...): its covering layers let
    go`, `... the grown Jin (655 joints): fading back in`, the `step "..." took N s` lines and
    the summary `spirit start: done in N s (...)`. **The view must come back** (3 s fade) on the
