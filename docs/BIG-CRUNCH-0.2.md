@@ -90,6 +90,7 @@ Each step ships on its own.
 | The mod's own save | Built (`feat/crunch-save`), off by default, waits for a live session |
 | 0.2d the war table, MVP (2026-12-10) | **Built, not run** (`feat/crunch-wartable`, [WAR-TABLE.md](WAR-TABLE.md)): a War table page in the in-game VR menu (counts, dot map, raids, upgrades, loadout), upgrades from villages held and raids held, four Legends-style loadouts through Jin's buffs (no Legends look for Jin yet); `wartable.txt`, shipped on |
 | Fortresses: take, hold, spread (2026-12-08, beta gate) | **Built, not run** (`feat/fortress`, [FORTRESS.md](FORTRESS.md)): `fortress.txt` logs every fortress near Jin, its garrison and alarm (`probe`), and counter-attacks a fortress just liberated (`counter`) |
+| 0.2c Raids and retaking (2026-12-10, pre-beta) | **Built, not run** (`feat/crunch-raids`, [RAIDS.md](RAIDS.md)): `raids.txt` (shipped `on`) raids a freed place rarely (one at a time, ~25 min of play, never in a fight, 250 m to 1.5 km from Jin), warns with a headset message and a smoke column, fights with the fortress loop's counter-attack, and retakes a lost camp on the map (mod save only); moves the territory book Freed -> Raided -> Freed or Lost |
 
 **0.2b's first step:** a read-only dump of every map location's occupation and every roster
 (`occupation_dump.txt`), and the owner's test of liberation, `crunch_occupy.txt`: on each load,

@@ -101,6 +101,13 @@ game completes the mission again at once, and whether a story mission that waite
 liberation is locked again until it is freed (or restored). Restoring completes the liberation
 again, which may hand out its reward again.
 
+## Raids (0.2c)
+
+Raids ([RAIDS.md](RAIDS.md), `raids.txt`) reuse this loop: a raid's counter-attack starts on the
+raided place with its own numbers and for real whatever this file says (`StartRaid`), and a lost
+raid's camp is re-occupied as above (`RetakeForRaid`), through the task graph's gate. With
+fortress.txt off, the reader still runs for a raid, and only the raid's lines are written.
+
 ## Safety
 
 Every place in the game's code it relies on is checked byte for byte against the supported build

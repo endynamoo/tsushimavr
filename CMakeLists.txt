@@ -36,6 +36,7 @@ add_library(tsushimavr SHARED
     src/game/OccupationGame.cpp
     src/game/TaskGraphGateGame.cpp
     src/game/FortressGame.cpp
+    src/game/RaidsGame.cpp
     src/game/OverrunGame.cpp
     src/game/GearGame.cpp
     src/game/EquipmentGame.cpp
@@ -3184,6 +3185,7 @@ tsv_selftest(territory_selftest)
 # Big Crunch 0.2d: the war table, its upgrades and loadouts (src/game/WarTable.h, WarUpgrades.h).
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)
+tsv_selftest(raids_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'
