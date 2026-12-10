@@ -452,6 +452,8 @@ void OnMayStart(SafetyHookContext& ctx) {
 
 void OnRosterEnd(SafetyHookContext& ctx) {
     std::lock_guard lock(g_hordeLock);
+    // The members the spawn system left in it go with it (its cleanup).
+    spawnsys::RosterEnded(static_cast<uintptr_t>(ctx.rcx));
     Forget(static_cast<uintptr_t>(ctx.rcx));
 }
 

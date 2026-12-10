@@ -110,6 +110,8 @@ Bans<64> g_kindBans, g_rosterBans;      // under g_lock: no person again for the
 int g_personFaults = 0;                 // under g_lock: the person call faulted this often
 Calm g_calm;                            // under g_lock: in play, Jin alive, for kCalmMs
 BusyRosters g_busy;                     // under g_lock: rosters a member was just retired from
+LeftMembers g_left;                     // under g_lock: members left in rosters (the cleanup)
+uint64_t g_leftCleared = 0;             // under g_lock: of those, gone with their roster's end
 uint64_t g_leftUnappeared = 0;          // under g_lock: never-appeared members forgotten, not defeated
 std::atomic<uint64_t> g_nullRosters{0}; // null rosters the backstop passed over
 
@@ -610,6 +612,7 @@ const char* LeaveMember(const char* who, uintptr_t roster, uintptr_t member) {
     if (listed && who) LogWhyUnspawned(who, roster, member);
     Log("spawn: member %p left in roster %p (never defeated through the game)",
         reinterpret_cast<void*>(member), reinterpret_cast<void*>(roster));
+    if (listed) g_left.Add(member, roster);  // cleared when the game ends the roster
     return listed ? "left in its roster as it is (never defeated through the game)"
                   : "NOT found in its roster (left to the game)";
 }
@@ -892,6 +895,11 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_madeLines.skipped()),
         static_cast<unsigned long long>(g_endLines.skipped()), kMemberLines,
         static_cast<unsigned long long>(kMemberLineMs / 1000));
+    Log("spawn: cleanup: %llu forgotten members cleared (%d left for the game to unload%s; a removal "
+        "from a roster's list: %s)",
+        static_cast<unsigned long long>(g_leftCleared), g_left.count(),
+        g_left.full() ? ", some NOT tracked: the table was full" : "",
+        kHaveMemberRemove ? "on" : "none in the game's roster code, so only at the roster's end");
     Log("spawn: %d of the mod's members (cap %d), budget %.1f, %.0f fps (guard %.0f); Mongol %d "
         "alive %d waiting, made %llu, deaths seen %llu; Oni %d alive %d waiting, made %llu, deaths "
         "seen %llu; Ally %d alive %d waiting, made %llu, down %llu; by caller: %s",
@@ -1129,6 +1137,11 @@ const char* Release(uintptr_t member, const char* who) {
     }
     g_registry.Remove(member);
     return done;
+}
+
+void RosterEnded(uintptr_t roster) {
+    std::lock_guard lock(g_lock);
+    g_leftCleared += static_cast<uint64_t>(g_left.RosterEnded(roster));
 }
 
 void ForgetRoster(uintptr_t roster) {

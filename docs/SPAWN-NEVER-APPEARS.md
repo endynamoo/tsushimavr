@@ -301,3 +301,20 @@ The rules now:
   any caller (`DefeatUnappeared` is false; `Release` of a member with no person forgets it). It
   is left in its roster as it is. Cost: a roster with such a member may not count as defeated (a
   camp's "rosters defeated" could wait on it); with persons on, most members get their person.
+
+## No defeat at all, and the cleanup of the members let go (the owner, 2026-12-10)
+
+- **One way to let a member go: `LeaveMember`.** No member is retired through the game's defeat
+  (`+0x9455A0`, or `+0xB4AB10` with state 3) by any caller: never-appeared ones, a clone sent away,
+  the spirit dog, the yard. The member is forgotten and left in its roster's list; the log says
+  `spawn: member M left in roster R (never defeated through the game)`. No other code of the mod
+  calls the defeat (MoreEnemies.cpp only checks its bytes).
+- **The cleanup** (`LeftMembers`, `ClearFromList`): (a) when the game ends a roster (its end
+  `+0xB4AE80` lets every member of its list go, ours too; the mod's end hook calls
+  `spawnsys::RosterEnded`), the members the mod left in it are counted as cleared and dropped from
+  the bookkeeping. (b) a removal from a roster's list (Jin over 250 m away, no person of ours in
+  it, its encounter gone or idle, calm) needs a call of the game's that takes one member out
+  without recounting or ending the roster: the roster's code has none (only its constructor
+  `+0xB4918C` and its end `+0xB4AF06` write the member count `+0x228`), so `kHaveMemberRemove`
+  is false and (b) never runs. The 10 s line: `spawn: cleanup: N forgotten members cleared (M left
+  for the game to unload; ...)`.

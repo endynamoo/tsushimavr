@@ -539,6 +539,69 @@ inline bool DefeatUnappeared(bool /*rosterHeld*/) { return false; }
 // at all (Refusal::ForeignKind): the game never makes such a member.
 inline bool KindAllowed(uint64_t replaced, bool ownKind) { return !replaced || ownKind; }
 
+// --- The cleanup of the members the mod let go (the owner, 2026-12-10) ------------------------
+//
+// A member LeaveMember forgot stays in its roster's list. It is cleared only when that is
+// provably safe:
+// (a) the game ends the roster itself (its end, +0xB4AE80, lets every member of its list go:
+//     ours with it): the bookkeeping is dropped and the game frees them with the roster;
+// (b) a removal from the list while Jin is far (kCleanupFarCm), no person of ours is in the
+//     roster, its encounter is gone or idle and the game is calm. (b) needs a call of the game's
+//     that takes one member out of a roster's list without recounting or ending it; the roster's
+//     code has none (only its constructor +0xB4918C and its end +0xB4AF06 write the count
+//     +0x228), so kHaveMemberRemove is false and (b) never runs: (a) only.
+inline constexpr float kCleanupFarCm = 25000.0f;
+inline constexpr bool kHaveMemberRemove = false;
+
+inline bool ClearFromList(bool haveRemove, float jinCm, bool oursIn, bool encounterIdle, bool calm) {
+    return haveRemove && calm && jinCm > kCleanupFarCm && !oursIn && encounterIdle;
+}
+
+class LeftMembers {
+public:
+    static constexpr int kSize = 512;
+    struct Entry {
+        uintptr_t member = 0;
+        uintptr_t roster = 0;
+    };
+    // Kept (false: none, already kept, or full; `full()` counts those not kept).
+    bool Add(uintptr_t member, uintptr_t roster) {
+        if (!member || !roster) return false;
+        for (const Entry& e : at_) {
+            if (e.member == member) return false;
+        }
+        for (Entry& e : at_) {
+            if (!e.member) {
+                e = {member, roster};
+                return true;
+            }
+        }
+        ++full_;
+        return false;
+    }
+    // The game ended `roster`: its members (ours among them) went with it. How many of ours.
+    int RosterEnded(uintptr_t roster) {
+        int n = 0;
+        for (Entry& e : at_) {
+            if (roster && e.roster == roster) {
+                e = Entry{};
+                ++n;
+            }
+        }
+        return n;
+    }
+    int count() const {
+        int n = 0;
+        for (const Entry& e : at_) n += e.member ? 1 : 0;
+        return n;
+    }
+    uint64_t full() const { return full_; }
+
+private:
+    Entry at_[kSize] = {};
+    uint64_t full_ = 0;
+};
+
 // A person is asked only once its encounter has been whole for kStableMs without a break.
 inline constexpr uint64_t kStableMs = 3000;
 inline bool StableFor(uint64_t cleanSinceMs, uint64_t nowMs) {
@@ -1021,6 +1084,9 @@ const char* Release(uintptr_t member, const char* who);
 // A roster went (MoreEnemies.cpp's roster end hook, or its tracker let it go): its members are
 // forgotten. Under Lock().
 void ForgetRoster(uintptr_t roster);
+// The game ended `roster` (its end hook only): the members the mod left in it go with it (the
+// cleanup's (a), LeftMembers).
+void RosterEnded(uintptr_t roster);
 
 // The game's MaySpawn for a kind (read only). False when not ready.
 bool MaySpawn(uint64_t kind, bool* answer);
