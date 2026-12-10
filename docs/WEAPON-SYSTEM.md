@@ -813,3 +813,30 @@ the class numbers were three switch statements.
 anchor; DecideGrip forward, reverse and the pull's last grip on each; PickAnchor on the handle,
 under the guard, never met; the held def slid to the anchor; LastGripFor and LentGrips).
 **Headset:** untested.
+
+## Death release: every held weapon let go at once (2026-12-10)
+
+**Why (the owner, 13:37):** when Jin dies, every held weapon (the katana, the tanto, an enemy's
+weapon) is let go at once like released grips, flying out with the hand's velocity and spin.
+
+**Evidence** (tsushimavr.log): `13:37:26.288 real hit: Jin is DOWNED` (life state 2: the game may
+still revive him; nothing changes), `13:37:30.625 real hit: Jin is dead: no hits, and his right
+hand lets go` (life state 3), `13:37:31.842 game menu: screen 77 MissionFail: SHOWN`. No `drop:`
+line followed: the katana stayed in his hand (`sword: 637 hand=1` at 13:37:31.014). Its machine
+(NativeDraw.h State::Held) only drops on a grip release seen with the hand known, and the death
+cleared the grip while his arms were the game's. W4 also skipped the death on purpose for every
+weapon (no hand motion, the old fling only).
+
+**Now:** at the death (life state 3, RealHit.cpp's `g_dead`, 1.2 s before the MissionFail
+screen):
+
+- the katana: `SwordDraw::Input::death` drops a held sword at once, whichever hand, known or not;
+  its launch is W4's (the hand's fitted velocity and spin), with the bout-203 fling on top;
+- the tanto: as before it falls on `dead`, now launched by W4 too;
+- an enemy's weapon: `MustLetGo` lets it go on the death (as before), now launched by W4;
+- one line as he dies (`ThrowRelease.h DeathEdge`, `DeathList`):
+  `death: Jin died: let go of the katana (right hand), an enemy's saber (left hand) at once, each with its hand's own motion (W4)`,
+  then each weapon's own `throw:` and `drop:`/`LET GO` lines.
+
+**Tests:** native_draw_selftest (a lost hand alone keeps the sword; the death drops it, the grip
+held and the hand lost), throw_release_selftest TestDeath. **Headset:** untested.

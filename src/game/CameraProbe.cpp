@@ -3096,6 +3096,27 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     {
         static bool wasDead = false;
         const bool dead = realhit::JinIsDead();
+        // His death lets every held weapon go at once, as a release of the grip, with the hand's
+        // own motion (ThrowRelease.h DeathEdge, 2026-12-10): the katana here (NativeDraw.h
+        // Input::death), the tanto in DriveTanto, an enemy's weapon in PoseForeign.
+        in.death = dead;
+        static weapon::DeathEdge deathEdge;
+        if (deathEdge.Update(dead)) {
+            const int katanaHand = g_swordOut.load(std::memory_order_relaxed)
+                                       ? g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed)
+                                       : -1;
+            const int tantoHand = g_tantoOut.load(std::memory_order_relaxed)       ? 1
+                                  : g_tantoOutLeft.load(std::memory_order_relaxed) ? 0
+                                                                                   : -1;
+            foreignweapon::Now taken;
+            const bool lent = foreignweapon::NowTaken(&taken) &&
+                              (taken.phase == foreignweapon::Phase::Held ||
+                               taken.phase == foreignweapon::Phase::Coming);
+            char list[200];
+            weapon::DeathList(katanaHand, tantoHand, lent ? taken.foreign.def.name : "", lent ? taken.side : -1,
+                              list, sizeof(list));
+            Log("death: Jin died: let go of %s at once, each with its hand's own motion (W4)", list);
+        }
         if (wasDead && !dead) {
             Log("drop: Jin is alive again%s: the sword is given back",
                 fallen.active() ? ", with the sword dropped" : "");
@@ -3552,10 +3573,10 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         nativedraw::Compose(in.blade, scabbard, model);
         nativedraw::Compose(model, root, place);
         const float* v = katanaSide == 0 ? leftSpeed.velocity() : speed.velocity();
-        // W4 (ThrowRelease.h): the hand's real motion, at its centre of mass, not on his death.
+        // W4 (ThrowRelease.h): the hand's real motion, at its centre of mass; on his death too
+        // (2026-12-10: "let go at once like released grips"), the fling below on top of it.
         float real[3], realSpin[3];
-        const bool fromHand = !realhit::JinIsDead() &&
-                              ThrowLaunch("the katana", katanaSide, place, nativedrop::kKatana.balance,
+        const bool fromHand = ThrowLaunch("the katana", katanaSide, place, nativedrop::kKatana.balance,
                                           weapon::KatanaDef().throwScale, real, realSpin);
         if (fromHand) {
             v = real;
@@ -8312,9 +8333,10 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         nativedraw::Compose(model, root, place);
         const float* v = speed.velocity();
         const float* turning = spin.spin();
-        // W4 (ThrowRelease.h): the hand's real motion, at its centre of mass, not on his death.
+        // W4 (ThrowRelease.h): the hand's real motion, at its centre of mass; on his death too
+        // (2026-12-10: every held weapon let go at once like a released grip).
         float real[3], realSpin[3];
-        if (shownKnown && !in.dead &&
+        if (shownKnown &&
             ThrowLaunch("the tanto", side, place, spec.balance,
                         weapon::TantoDef(handle, length, cfg.grip, cfg.weight).throwScale, real, realSpin)) {
             v = real;
@@ -9469,7 +9491,8 @@ void PoseForeign(uintptr_t job, bool katanaHeld) {
     hands.gripHeld[side] = !(gripHold.Update(now.take, xr::GripHeld(side), known) && known);
     if (const char* why = foreignweapon::MustLetGo(hands, side)) {
         float v[3] = {}, spin[3] = {};
-        const bool launched = known && now.phase == foreignweapon::Phase::Held && !hands.dead &&
+        // On his death too, as a release of the grip (ThrowRelease.h DeathEdge, 2026-12-10).
+        const bool launched = known && now.phase == foreignweapon::Phase::Held &&
                               ThrowLaunch(def.name, side, world, def.spec.balance, def.throwScale, v, spin);
         foreignweapon::Let(now.take, launched ? v : nullptr, launched ? spin : nullptr, why);
         gliding = 0;
