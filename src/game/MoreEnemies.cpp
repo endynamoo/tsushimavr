@@ -130,7 +130,8 @@ void SetEax(SafetyHookContext& ctx, int32_t value) {
     ctx.rax = (ctx.rax & ~uintptr_t{0xFFFFFFFF}) | static_cast<uint32_t>(value);
 }
 
-// A pool has spawned: its cooldown is shortened. At most one line a second in the log.
+// A pool's cooldown is rolled (every try, spawned or not): it is shortened. At most one line a
+// second in the log.
 void OnCooldown(SafetyHookContext& ctx) {
     if (!g_on.load(std::memory_order_relaxed)) {
         return;
@@ -154,8 +155,11 @@ void OnCooldown(SafetyHookContext& ctx) {
     Read(pool + kPoolLive, &live, 4);
     int32_t pawns = 0;
     Read(g_base + kPawnCount, &pawns, 4);
-    Log("enemies: pool %p spawned (%llu): next in %.1f s, not %.1f (its cooldown %.1f..%.1f s; "
-        "%d of %d live; %d pawns)",
+    // Not a spawn: the manager rolls a pool's cooldown on every try (state 3, +0x9FCFB2), before
+    // it knows whether the pool has room or the place is masked (RE-NOTES "Open-world spawns"),
+    // so the count is of tries, all pools together (docs/NPC-SPAWN-TRACE.md).
+    Log("enemies: pool %p tried (%llu tries in all, spawned or not): next in %.1f s, not %.1f "
+        "(its cooldown %.1f..%.1f s; %d of %d live; %d pawns)",
         reinterpret_cast<void*>(pool), static_cast<unsigned long long>(n),
         static_cast<double>(static_cast<int64_t>(shorter) - now) / kTicksPerSecond,
         static_cast<double>(static_cast<int64_t>(until) - now) / kTicksPerSecond, least, most,

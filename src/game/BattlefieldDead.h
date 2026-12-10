@@ -24,7 +24,12 @@
 //     place from Jin, a person's life state, and whether the prefab or its resource table holds
 //     a name of the catalogue below (the corpse props, the blood decals, crows, pikes, pyres);
 //   - the same objects grouped by prefab, with a count, so a scene (the prologue beach) reads as
-//     "12 x corpse_samurai_a_face_up_b".
+//     "12 x corpse_samurai_a_face_up_b";
+//   - every systemic pool (with its address) and the people within `radius`: each person's
+//     address, class, archetype, life, health, and its owner: roster, encounter, systemic pool
+//     (verified by a pointer, or guessed by a near live slot), the mod's spawn system, the stack
+//     at "add to the world", and the pointers it holds to other registry objects (NpcTrace.h,
+//     docs/NPC-SPAWN-TRACE.md). One summary line a pass goes to tsushimavr.log.
 // Nothing is ever written to the game, and no game code is called but the object's place
 // (+0x93C070, a leaf that only reads; the story probe calls it off the game's thread already).
 //
@@ -397,6 +402,7 @@ struct Seen {
     std::string className;   // "" when the game's table did not read
     uint64_t prefabHash = 0; // [data+0x18], 0 not read
     uintptr_t data = 0;      // [object+0x28]
+    uintptr_t object = 0;    // the object itself
     std::string match;       // a catalogue name it holds ("" none)
     bool matchIsPrefab = false;  // the prefab's own name (not a row of its table)
     int life = -1;           // a person's life state (0 alive, 2 downed, 3 dead), -1 not a person
