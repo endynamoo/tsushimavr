@@ -423,7 +423,12 @@ void NoteImage(const feature::ImageCtx& image) {
         Publish(e, jin);
     }
     const uint32_t refused = g_refused.load(std::memory_order_relaxed);
-    if (refused != g_refusedSaid && lifeNow != Life::Alive) {
+    // At most once every 2 s while he is down (it was asked about every 8 ms: one line each).
+    static uint64_t refusedLogTick = 0;
+    const uint64_t refusedNow = GetTickCount64();
+    if (refused != g_refusedSaid && lifeNow != Life::Alive &&
+        (refusedLogTick == 0 || refusedNow - refusedLogTick >= 2000)) {
+        refusedLogTick = refusedNow;
         float resolve = 0.0f;
         const bool known = jin && Read(jin + kResolve, &resolve, sizeof(resolve));
         Log("%s: death is final: the game's revive refused (it costs %.1f Resolve, Jin has %.1f%s; asked "
