@@ -97,6 +97,9 @@ LineGate g_madeLines, g_endLines;       // under g_lock
 uint64_t g_asked[static_cast<int>(Ask::Count)] = {};  // under g_lock: by what was asked
 uint64_t g_unsound = 0;                 // under g_lock: persons retired unsound
 SafetyHookMid g_directorGuard;          // the backstop (kDirectorRosterAt)
+RosterHolds g_holds;                    // under g_lock: rosters held for our persons
+uint64_t g_holdsTaken = 0, g_holdsLet = 0, g_holdsFailed = 0;  // under g_lock
+uint64_t g_lastRetireMs = 0;            // under g_lock: the last never-appeared retirement
 std::atomic<uint64_t> g_nullRosters{0}; // null rosters the backstop passed over
 
 std::recursive_mutex g_lock;
@@ -256,6 +259,127 @@ bool EncounterOk(uintptr_t roster) {
            ListClean(encounter, kEncounterReady, kEncounterReadyCount);
 }
 
+// A reference on a roster (the game's own count at +8), and its letting go: the last one goes
+// through the game's release (+0x7E0560, the roster's vtable +0x10). SEH only.
+bool CallHold(uintptr_t roster) {
+    __try {
+        int32_t* refs = reinterpret_cast<int32_t*>(roster + horde::kRefs);
+        if (*refs <= 0) return false;  // already on its way out
+        ++*refs;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallLetGo(uintptr_t roster, bool* last) {
+    *last = false;
+    __try {
+        int32_t* refs = reinterpret_cast<int32_t*>(roster + horde::kRefs);
+        if (--*refs == 0) {
+            *last = true;
+            reinterpret_cast<ReleaseFn>(Base() + horde::kRelease)(roster);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Whether `roster` is in one of `encounter`'s two lists.
+bool Listed(uintptr_t encounter, uintptr_t roster) {
+    const uintptr_t lists[2][2] = {{kEncounterRosters, kEncounterRosterCount},
+                                   {kEncounterReady, kEncounterReadyCount}};
+    for (const auto& l : lists) {
+        const int32_t n = Get<int32_t>(encounter + l[1], 0);
+        const uintptr_t list = Get<uintptr_t>(encounter + l[0], 0);
+        for (int32_t i = 0; list && i < n && i < kMostEncounterRosters; ++i) {
+            if (Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0) == roster) return true;
+        }
+    }
+    return false;
+}
+
+// `roster` and every roster its encounter lists (both lists), at most `most`; 0 entries skipped.
+int EncounterRosters(uintptr_t roster, uintptr_t* out, int most) {
+    int n = 0;
+    auto add = [&](uintptr_t r) {
+        if (!r || n >= most || !RosterLive(r)) return;
+        for (int i = 0; i < n; ++i) {
+            if (out[i] == r) return;
+        }
+        out[n++] = r;
+    };
+    add(roster);
+    const uintptr_t encounter = Get<uintptr_t>(roster + kRosterEncounter, 0);
+    if (!encounter) return n;
+    const uintptr_t lists[2][2] = {{kEncounterRosters, kEncounterRosterCount},
+                                   {kEncounterReady, kEncounterReadyCount}};
+    for (const auto& l : lists) {
+        const int32_t c = Get<int32_t>(encounter + l[1], 0);
+        const uintptr_t list = Get<uintptr_t>(encounter + l[0], 0);
+        for (int32_t i = 0; list && i < c && i < kMostEncounterRosters; ++i) {
+            add(Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0));
+        }
+    }
+    return n;
+}
+
+// How many of `roster`'s encounter's rosters are not held yet.
+int NewToHold(uintptr_t roster) {
+    uintptr_t rs[kMostEncounterRosters + 1] = {};
+    const int n = EncounterRosters(roster, rs, kMostEncounterRosters + 1);
+    int k = 0;
+    for (int i = 0; i < n; ++i) k += g_holds.Has(rs[i]) ? 0 : 1;
+    return k;
+}
+
+// Holds `roster` and every roster of its encounter (the crashes of 16:00:54 and 16:02:18: a
+// roster of the same encounter that had none of ours died, and the director walked its null).
+void HoldEncounterOf(uintptr_t roster) {
+    uintptr_t rs[kMostEncounterRosters + 1] = {};
+    const int n = EncounterRosters(roster, rs, kMostEncounterRosters + 1);
+    for (int i = 0; i < n; ++i) {
+        if (g_holds.Has(rs[i])) continue;
+        if (g_holds.Room() && CallHold(rs[i]) && g_holds.Add(rs[i])) {
+            ++g_holdsTaken;
+        } else {
+            ++g_holdsFailed;
+        }
+    }
+}
+
+// The held rosters let go once no member of ours is in them and their encounter no longer lists
+// them (or is gone). Under g_lock, each look.
+void LetGoHolds(uint64_t now) {
+    // Rosters an encounter of ours listed since: held too.
+    uintptr_t held[RosterHolds::kSize] = {};
+    int h = 0;
+    g_holds.ForEach([&](uintptr_t r) { held[h++] = r; });
+    for (int i = 0; i < h; ++i) {
+        if (Get<uintptr_t>(held[i] + kRosterEncounter, 0)) HoldEncounterOf(held[i]);
+    }
+    uintptr_t go[RosterHolds::kSize] = {};
+    int n = 0;
+    g_holds.ForEach([&](uintptr_t r) {
+        bool oursIn = false;
+        g_registry.ForEach([&](const Member& m) { oursIn = oursIn || m.roster == r; });
+        const uintptr_t encounter = Get<uintptr_t>(r + kRosterEncounter, 0);
+        if (MayLetGo(oursIn, encounter && Listed(encounter, r))) go[n++] = r;
+    });
+    for (int i = 0; i < n; ++i) {
+        bool last = false;
+        const bool ok = CallLetGo(go[i], &last);
+        g_holds.Remove(go[i]);
+        ++g_holdsLet;
+        if (g_endLines.Allow(now)) {
+            Log("spawn: roster %p let go (no member of ours in it, no encounter lists it)%s",
+                reinterpret_cast<void*>(go[i]),
+                !ok ? ": the letting go FAULTED" : (last ? ": it was the last reference" : ""));
+        }
+    }
+}
+
 // The backstop at +0xA4B5F5 (the game's thread): a null roster is passed over, not read.
 void OnDirectorRoster(SafetyHookContext& ctx) {
     if (!g_personOn.load(std::memory_order_relaxed)) return;
@@ -301,20 +425,29 @@ void AskPerson(Member& m, int k) {
     }
     const int32_t index = IndexInRoster(m.roster, m.member);
     if (index < 0) return done(Ask::NoIndex);
-    if (!EncounterOk(m.roster)) {
+    const bool whole = EncounterOk(m.roster);
+    if (!whole) {
+        m.cleanSinceMs = 0;
+    } else if (!m.cleanSinceMs) {
+        m.cleanSinceMs = now;
+    }
+    if (!whole || !StableFor(m.cleanSinceMs, now)) {
         // Not counted each look: once a member, the first time it waits.
         if (m.ask != Ask::EncounterWait) {
             done(Ask::EncounterWait);
             if (g_madeLines.Allow(now)) {
-                Log("spawn: member %p (%s, roster %p): its encounter %p has a roster not loaded; its "
-                    "person waits (asked again at the next looks)",
+                Log("spawn: member %p (%s, roster %p): its encounter %p %s; its person waits (asked "
+                    "again at the next looks)",
                     reinterpret_cast<void*>(m.member), CallerName(m.caller),
                     reinterpret_cast<void*>(m.roster),
-                    reinterpret_cast<void*>(Get<uintptr_t>(m.roster + kRosterEncounter, 0)));
+                    reinterpret_cast<void*>(Get<uintptr_t>(m.roster + kRosterEncounter, 0)),
+                    whole ? "is whole, not yet for 3 s" : "has a roster not loaded");
             }
         }
         return;
     }
+    // The roster is held while our person stands in it (RosterHolds): no room, no person.
+    if (!g_holds.Room(NewToHold(m.roster))) return done(Ask::NoHold);
     bool faulted = false;
     const uintptr_t person = CallMemberPerson(m.roster, index, &faulted);
     if (faulted || !person) {
@@ -327,6 +460,7 @@ void AskPerson(Member& m, int k) {
     }
     done(Ask::Made);
     m.madePerson = person;
+    HoldEncounterOf(m.roster);
     float gameAt[3] = {};
     const bool gameAtOk = Read(person + horde::kPlace, gameAt, sizeof(gameAt));
     float jin[3] = {};
@@ -490,8 +624,44 @@ void StepMembers(uint64_t now) {
     g_registry.ForEach([&](Member& m) {
         const Event e = Step(m, LookAt(m), now);
         if (e == Event::None) return;
+        if (e == Event::Unsound) {
+            // Told once and kept: never the game's defeat while its encounter is half loaded
+            // (16:00:54, 16:02:18: seven defeats at once, the crash 105 ms later).
+            ++g_unsound;
+            if (g_endLines.Allow(now)) {
+                const uintptr_t who = Get<uintptr_t>(m.member + horde::kMemberPerson, 0);
+                Log("spawn: a %s member %p (person %p) is unsound: %s; kept as it is (no defeat)",
+                    CallerName(m.caller), reinterpret_cast<void*>(m.member), reinterpret_cast<void*>(who),
+                    Get<uintptr_t>(who + kPersonMember, 0) != m.member
+                        ? "the person is not bound to it"
+                        : (EncounterOk(m.roster) ? "its encounter's rosters all there now"
+                                                 : "its encounter has a roster not loaded"));
+            }
+            return;
+        }
+        // Never the game's defeat while its encounter is half loaded: it waits, and after
+        // kLeaveMs it is left to the game as it is (forgotten, not defeated).
+        if (e == Event::NeverAppeared && !EncounterOk(m.roster)) {
+            if (!LeaveUnretired(m.madeMs, now)) return;
+            ++g_tally.never[static_cast<int>(m.caller)];
+            if (g_endLines.Allow(now)) {
+                Log("spawn: a %s member %p (roster %p) never appeared; its encounter has a roster not "
+                    "loaded, so it is left to the game as it is (not defeated)",
+                    CallerName(m.caller), reinterpret_cast<void*>(m.member),
+                    reinterpret_cast<void*>(m.roster));
+            }
+            m = Member{};
+            return;
+        }
         // Retirements spread over the looks (MayRetire): this one waits for the next look.
-        if (e == Event::NeverAppeared && !MayRetire(retired++)) return;
+        if (e == Event::NeverAppeared &&
+            (!MayRetire(retired) || !RetireDue(g_lastRetireMs, now))) {
+            return;  // the next looks (one a second at most)
+        }
+        if (e == Event::NeverAppeared) {
+            ++retired;
+            g_lastRetireMs = now;
+        }
         const int c = static_cast<int>(m.caller);
         g_inbox[c].Push(NoteOf(e, m, now));
         if (e == Event::Appeared) {
@@ -503,31 +673,6 @@ void StepMembers(uint64_t now) {
                     m.madePerson && m.madePerson != m.person ? " (not the one the mod asked for)" : "",
                     static_cast<unsigned long long>(now >= m.madeMs ? now - m.madeMs : 0));
             }
-            return;
-        }
-        if (e == Event::Unsound) {
-            ++g_unsound;
-            ++g_tally.never[c];
-            const uintptr_t who = Get<uintptr_t>(m.member + horde::kMemberPerson, 0);
-            const bool mine = Get<uintptr_t>(who + kPersonMember, 0) == m.member;
-            const bool encounterOk = EncounterOk(m.roster);
-            // The game's own defeat (its person falls; nothing freed): only for a person that is
-            // its; else the member's state, as a member that never appeared.
-            const char* done = who && IsPerson(who) && mine && PersonAlive(who)
-                                   ? (CallDefeat(m.member) ? "defeated by the game's own code"
-                                                           : "the game's defeat FAILED")
-                                   : RetireUnspawned(nullptr, m.roster, m.member);
-            if (!Hostile(m.faction)) g_releasedAllies.Add(m.person ? m.person : who);
-            g_watch.Drop(who);
-            if (g_endLines.Allow(now)) {
-                Log("spawn: a %s member %p (person %p) retired unsound after %d settled looks: %s%s; %s",
-                    CallerName(m.caller), reinterpret_cast<void*>(m.member), reinterpret_cast<void*>(who),
-                    m.settled, mine ? "" : "the person is not bound to it, ",
-                    encounterOk ? "its encounter's rosters all there"
-                                : "its encounter has a roster not loaded (the 14:49 crash's state)",
-                    done);
-            }
-            m = Member{};
             return;
         }
         if (e == Event::Died && !Hostile(m.faction)) {
@@ -647,7 +792,8 @@ void Summary(uint64_t now) {
                  ally = ByFaction(Faction::Ally);
     Log("spawn: persons %s: %llu made by the game, %llu made none, %llu faulted, %llu with no donor, "
         "%llu not in their roster, %llu off, %llu not ready, %llu waited for their encounter, %llu "
-        "retired unsound; the director's backstop passed %llu null rosters (%s); %llu member lines "
+        "unsound (kept), %llu with no room to hold; rosters held %d (%llu taken, %llu let go, %llu "
+        "NOT held); the director's backstop passed %llu null rosters (%s); %llu member lines "
         "and %llu end lines not written (at most %d each in %llu s)",
         g_personOn.load() ? (g_personReady.load() ? "on" : "on, NOT ready") : "off (person 0)",
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Made)]),
@@ -659,6 +805,9 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NotReady)]),
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::EncounterWait)]),
         static_cast<unsigned long long>(g_unsound),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoHold)]), g_holds.count(),
+        static_cast<unsigned long long>(g_holdsTaken), static_cast<unsigned long long>(g_holdsLet),
+        static_cast<unsigned long long>(g_holdsFailed),
         static_cast<unsigned long long>(g_nullRosters.load()),
         g_directorGuard ? "on" : "NOT installed",
         static_cast<unsigned long long>(g_madeLines.skipped()),
@@ -818,6 +967,7 @@ void Tick(bool playing) {
     std::lock_guard lock(g_lock);
     g_budget.Refill(now);
     AskPersons();  // any caller's, in play or not (the menu's practice yard)
+    LetGoHolds(now);
     StepMembers(now);
     if (playing) Census(now);
     PublishOniWaiting();

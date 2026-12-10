@@ -619,14 +619,31 @@ void TestPerson() {
     unsound.person = 0x5600;
     unsound.alive = true;
     unsound.sound = false;
-    Check("person: unsound while settling is retired", Step(u, unsound, 10250) == Event::Unsound);
+    Check("person: unsound while settling is told once, then kept (no defeat)",
+          Step(u, unsound, 10250) == Event::Unsound && u.unsound && u.settled == 0 &&
+              Step(u, unsound, 10500) == Event::None && u.member == 0x1600);
+    Check("person: an unsound one still waiting goes the never-appeared way at its time",
+          Step(u, unsound, 10000 + kAppearMs) == Event::NeverAppeared);
     Member v = Made(0x1700, 0x2000, Caller::Groups, Faction::Mongol, 10000);
     Look good = unsound;
     good.sound = true;
     Step(v, good, 10250);
     Step(v, good, 10500);
-    Check("person: unsound after it appeared is retired",
-          v.life == Life::Alive && Step(v, unsound, 10750) == Event::Unsound);
+    Check("person: unsound after it appeared is told once and kept alive",
+          v.life == Life::Alive && Step(v, unsound, 10750) == Event::Unsound &&
+              Step(v, unsound, 11000) == Event::None && v.life == Life::Alive);
+    Look unsoundDead = unsound;
+    unsoundDead.alive = false;
+    Check("person: an unsound one that falls is a death", Step(v, unsoundDead, 11250) == Event::Died);
+    Check("person: sound again, it goes on", Step(v, good, 11500) == Event::None);
+
+    // Pacing and stability (the crashes of 16:00:54 and 16:02:18).
+    Check("retire: one a second", RetireDue(0, 5000) && !RetireDue(5000, 5999) && RetireDue(5000, 6000) &&
+                                      RetireDue(5000, 4000));
+    Check("stable: 3 s whole", !StableFor(0, 99999) && !StableFor(1000, 3999) && StableFor(1000, 4000) &&
+                                   !StableFor(5000, 4000));
+    Check("leave: after a minute, not defeated", !LeaveUnretired(1000, 60999) && LeaveUnretired(1000, 61000) &&
+                                                     !LeaveUnretired(5000, 4000));
     Member w = Made(0x1800, 0x2000, Caller::Groups, Faction::Mongol, 10000);
     Look gone;
     Step(w, good, 10250);
@@ -655,6 +672,23 @@ void TestPerson() {
                                                         !EncounterClean(nullptr, 2, live));
     Check("encounter: waits are asked again", WantsPerson(Ask::NotAsked) && WantsPerson(Ask::EncounterWait) &&
                                                   !WantsPerson(Ask::Made) && !WantsPerson(Ask::NoDonor));
+
+    // Holding the rosters our persons stand in (the crash of 15:59:39).
+    static RosterHolds h;
+    h = RosterHolds();
+    Check("holds: none", h.count() == 0 && !h.Has(0x100) && h.Room() && !h.Has(0));
+    Check("holds: add once", h.Add(0x100) && !h.Add(0x100) && !h.Add(0) && h.Has(0x100) && h.count() == 1);
+    for (uintptr_t r = 1; r < RosterHolds::kSize; ++r) h.Add(0x1000 + r);
+    Check("holds: full", h.count() == RosterHolds::kSize && !h.Room() && !h.Add(0x9999) && h.Room(0));
+    Check("holds: remove", h.Remove(0x100) && !h.Remove(0x100) && !h.Has(0x100) && h.Room() && !h.Room(2) &&
+                               !h.Remove(0));
+    int seen = 0;
+    h.ForEach([&](uintptr_t) { ++seen; });
+    Check("holds: each", seen == RosterHolds::kSize - 1);
+    Check("holds: let go only when no member of ours is in it and no encounter lists it",
+          MayLetGo(false, false) && !MayLetGo(true, false) && !MayLetGo(false, true) && !MayLetGo(true, true));
+    Check("holds: a full table asks no person", std::strstr(AskName(Ask::NoHold), "hold") != nullptr &&
+                                                    !WantsPerson(Ask::NoHold));
 }
 
 int main() {

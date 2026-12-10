@@ -151,6 +151,11 @@ inline constexpr float kBudgetPerSecond = 4.0f;
 // retired four never-appeared members of one roster at once (fix/crash-2025).
 inline constexpr int kMostRetiresPerLook = 1;
 inline bool MayRetire(int retiredThisLook) { return retiredThisLook < kMostRetiresPerLook; }
+// And at most one a second over all (2026-12-10: seven at once, then the crash of 16:00:54).
+inline constexpr uint64_t kRetireGapMs = 1000;
+inline bool RetireDue(uint64_t lastMs, uint64_t nowMs) {
+    return lastMs == 0 || nowMs < lastMs || nowMs - lastMs >= kRetireGapMs;
+}
 
 class Budget {
 public:
@@ -243,6 +248,7 @@ enum class Ask : uint8_t {
     NoPerson,  // the game's call made no person (its kind's character not loaded?)
     Made,      // the game made a person for it
     EncounterWait,  // its encounter has a roster not loaded: waits (asked again at the next looks)
+    NoHold,    // no room to hold its roster (RosterHolds full): no person asked
     Count,
 };
 
@@ -256,6 +262,7 @@ inline const char* AskName(Ask a) {
         case Ask::Faulted: return "the game's person call faulted";
         case Ask::NoPerson: return "the game's person call made NO person";
         case Ask::Made: return "the game made a person";
+        case Ask::NoHold: return "no person asked (no room to hold its roster)";
         case Ask::EncounterWait:
             return "no person asked (its encounter had a roster not loaded all the while)";
         default: return "?";
@@ -354,6 +361,78 @@ inline bool EncounterClean(const uintptr_t* entries, int count, IsRoster isRoste
     return true;
 }
 
+// Holding the rosters the mod's persons stand in (2026-12-10, the crash of 15:59:39 at
+// +0xA49D23, the same director walk at another place). The encounter's lists hold its rosters as
+// weak pointers (+0x8427A0 registers the slot in the roster's +0x10 list; the roster's end of life
+// nulls every slot). A person the mod asks for is not one of its group's spawn request, so when
+// the group goes (the pools churn them) its people go and its rosters die, but ours stay, with
+// the encounter and its director, which walks the now null slots. So the spawn system takes a
+// reference on each roster it made a person in (the game's own count, +8; the last one lets it go
+// through its vtable +0x10, +0x7E0560) and lets it go only when no member of ours is in it and its
+// encounter no longer lists it (or is gone: [roster+0x250] is itself a weak slot).
+class RosterHolds {
+public:
+    static constexpr int kSize = 256;
+    bool Has(uintptr_t roster) const {
+        if (!roster) return false;
+        for (uintptr_t r : at_) {
+            if (r == roster) return true;
+        }
+        return false;
+    }
+    bool Room(int n = 1) const { return count() + n <= kSize; }
+    // Kept (false if already held, none, or no room).
+    bool Add(uintptr_t roster) {
+        if (!roster || Has(roster)) return false;
+        for (uintptr_t& r : at_) {
+            if (!r) {
+                r = roster;
+                return true;
+            }
+        }
+        return false;
+    }
+    bool Remove(uintptr_t roster) {
+        for (uintptr_t& r : at_) {
+            if (roster && r == roster) {
+                r = 0;
+                return true;
+            }
+        }
+        return false;
+    }
+    int count() const {
+        int n = 0;
+        for (uintptr_t r : at_) n += r ? 1 : 0;
+        return n;
+    }
+    template <typename F>
+    void ForEach(F f) const {
+        for (uintptr_t r : at_) {
+            if (r) f(r);
+        }
+    }
+
+private:
+    uintptr_t at_[kSize] = {};
+};
+
+// A held roster is let go when no member of ours is in it and no encounter lists it.
+inline bool MayLetGo(bool oursIn, bool listed) { return !oursIn && !listed; }
+
+// A never-appeared member whose encounter stays half loaded is not defeated; after kLeaveMs from
+// its making it is left to the game as it is (forgotten).
+inline constexpr uint64_t kLeaveMs = 60000;
+inline bool LeaveUnretired(uint64_t madeMs, uint64_t nowMs) {
+    return nowMs >= madeMs && nowMs - madeMs >= kLeaveMs;
+}
+
+// A person is asked only once its encounter has been whole for kStableMs without a break.
+inline constexpr uint64_t kStableMs = 3000;
+inline bool StableFor(uint64_t cleanSinceMs, uint64_t nowMs) {
+    return cleanSinceMs && nowMs >= cleanSinceMs && nowMs - cleanSinceMs >= kStableMs;
+}
+
 // A person the game made is "appeared" only after kSettleLooks looks in a row with everything it
 // needs sound (its vtable a person's, bound to its member, its encounter's rosters all there);
 // unsound before or after, it is retired by the game's own defeat (Event::Unsound).
@@ -404,6 +483,8 @@ struct Member {
     uintptr_t madePerson = 0; // the person the game's call returned (Ask::Made)
     bool placed = false;      // that person was placed beside its donor
     int settled = 0;          // looks in a row its person was sound, before it appeared
+    bool unsound = false;     // its person was seen unsound (told once, never defeated for it)
+    uint64_t cleanSinceMs = 0;  // its encounter whole since (0: not now); a person waits kStableMs
 };
 
 // Why a member had no person when its time ran out: what was asked, and what came of it.
@@ -451,7 +532,19 @@ inline Event Step(Member& m, const Look& l, uint64_t nowMs) {
         std::memcpy(m.at, l.at, sizeof(m.at));
         m.atKnown = true;
     }
-    if (!l.sound) return Event::Unsound;
+    if (!l.sound) {
+        // Never retired by the game's defeat while its encounter is half loaded (the crashes of
+        // 16:00:54 and 16:02:18): told once, then kept; one still waiting goes the never-appeared
+        // way at its time (its person is there, so it is left to the game, not defeated).
+        m.settled = 0;
+        const bool first = !m.unsound;
+        m.unsound = true;
+        if (m.life == Life::Alive && (!l.person || !l.alive)) return Event::Died;
+        if (m.life == Life::Waiting && nowMs >= m.madeMs && nowMs - m.madeMs >= kAppearMs) {
+            return Event::NeverAppeared;
+        }
+        return first ? Event::Unsound : Event::None;
+    }
     if (m.life == Life::Waiting) {
         if (l.person) {
             if (l.alive && ++m.settled < kSettleLooks) return Event::None;  // settling
