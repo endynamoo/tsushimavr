@@ -31,7 +31,8 @@ forearms, shoot the bow and throw gadgets.
 > **This update is for testing the intro and heading out into the open world.** Tell me where you crash, and tell me
 > what looks weird. Little by little, from today to next week, we'll fill the world back up with enemies.
 >
-> **YouTubers:** I'm watching, and I've been loving the clips. Please send me your feedback.
+> **YouTubers:** I'm watching, and I've been loving the clips. Please send me your feedback. Grab the
+> **[📦 press kit](https://www.dropbox.com/scl/fo/lax977dgt0i2qx08sm2ch/AAohovW8rDmciLlz7dDF3AM?rlkey=b1u7g9phl7t4e9vhw0pxox9e6&dl=0)**: 8 horizontal 1080p action clips, silent or with game audio only, plus optional SEO.
 >
 > **Hotfixes ship as they're made:** the last number of the version counts them (v0.2.12 has 12 since 0.2 was put
 > together). Update from the launcher.
@@ -666,6 +667,10 @@ sites that want to list the mod are welcome too.
 
 **YouTubers and press:** feel free to use any GIF or clip from this page or the
 [assets](assets) folder in your videos and articles. A link back to the repo is appreciated.
+
+**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/lax977dgt0i2qx08sm2ch/AAohovW8rDmciLlz7dDF3AM?rlkey=b1u7g9phl7t4e9vhw0pxox9e6&dl=0)**: 8 horizontal 1080p action clips from the 0.2 tests, in two zips
+(silent, and with only the game's own audio), plus an optional SEO sheet with titles, a description, tags and
+clip captions.
 
 
 <!-- CHANGELOG:BEGIN -->
