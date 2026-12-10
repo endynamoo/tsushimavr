@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.24, the Samurai update** · Total working hours: **137** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.25, the Samurai update** · Total working hours: **137** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -62,7 +62,8 @@ forearms, shoot the bow and throw gadgets.
 >   planned for the next update.
 >   **Picture settings:** turn on upscaling for your graphics card in the game's graphics menu: **FSR 4** (AMD),
 >   **DLSS** (NVIDIA) or **XeSS** (Intel). With upscaling on, the game turns its own anti-aliasing off, so there's no
->   anti-aliasing setting to pick. Leave **frame generation off** for now: it's broken in VR (see Known issues).
+>   anti-aliasing setting to pick. On a strong PC that runs without upscaling, anti-aliasing is fine to use instead.
+>   Leave **frame generation off** for now: it's broken in VR (see Known issues).
 >
 > **Testers, now is the time.** I have time right now to fix things fast, and I won't have this much time later, so
 > reports sent now get fixed now.
