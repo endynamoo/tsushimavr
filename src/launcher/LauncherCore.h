@@ -815,7 +815,7 @@ inline const std::vector<Setting>& Settings() {
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // Native stereo (docs/NATIVE-STEREO.md): no silent fall-back (the owner, 2026-12-09).
-        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"Native stereo: both eyes rendered in each frame (testing)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
+        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"Both eyes in each frame (early test, not true native stereo yet)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},

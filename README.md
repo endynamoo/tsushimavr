@@ -152,10 +152,11 @@ off by default (turn it on in the launcher or with its settings file).
 - 🟡 Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
   (tune it on the launcher's Picture page)
 - 🧪 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness)
-- 🧪 Native stereo (the launcher's Picture page): both eyes rendered in the same game frame, with SMAA. New: if it
-  can't run, it tells you in the headset and closes the game instead of quietly falling back (or picks alternating
-  eyes, if you chose that)
-- 🧪 FSR per eye (Picture → Sharpness, testing): the game's FSR with its own history for each eye, under native stereo
+- ✅ **Alternate eye rendering (AER)** is how 0.2 renders: one eye per game frame.
+- 🔜 **Native stereo** (both eyes rendered at the same moment, every headset refresh) is being worked on and is planned
+  for the next update. The launcher's Picture page has an early "both eyes in each frame" test mode; it isn't true
+  native stereo yet, and it makes sun shadows on leaves flicker
+- 🧪 FSR per eye (Picture → Sharpness, testing): the game's FSR with its own history for each eye, with that test mode
 - 🧪 Headset-shaped resolution, **experimental**: the game renders at your eye's own size and shape (2880p on the
   owner's Quest), and the launcher has a picker per headset
 - 🟡 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
@@ -365,9 +366,8 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **Animation locks and crashes** can still happen on enemy moves we haven't found yet.
 - **Cutscenes:** the game moves its actors for each shot, so the view can jump between cuts. The skip fast-forwards;
   it isn't the game's own skip.
-- **The two eyes are one game frame apart**, so fast things can look slightly different in each eye. A smooth 72
-  pairs a second needs about 144 fps. Native stereo, the fix, now draws both eyes with SMAA; it's still off by
-  default while it's tested.
+- **The two eyes are one game frame apart** (alternate eye rendering), so fast things can look slightly different in
+  each eye. A smooth 72 pairs a second needs about 144 fps. Native stereo, the fix, is planned for the next update.
 - **Hands and surfaces:** big rocks can stop your hands in empty air, metal ornaments don't, and hands sink a little
   into flat things.
 - **Jin's head in his shadow** is back (it's hidden only from your view now), but it doesn't follow your own head
