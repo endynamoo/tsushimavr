@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "game/Koiguchi.h"
 #include "game/NativeSword.h"
 #include "game/ScabbardDef.h"
 
@@ -50,21 +51,18 @@ inline constexpr float kGrab[2][3] = {{8.0f, -10.0f, 10.0f}, {-3.0f, -6.0f, 1.0f
 inline constexpr float kReach[2] = {24.2f, 19.8f};
 inline constexpr float kClear = 86.0f;      // the blade's length past the mouth
 inline constexpr float kFree = 0.6f * kClear;       // the pull that frees it
-inline constexpr float kFreeThumb = 0.5f * kClear;  // after the thumb push
+inline constexpr float kFreeThumb = koiguchi::kFreeShare * kClear;  // after the thumb push
 inline constexpr float kStartHeld = 2.7f;   // pull that starts a draw, scabbard held
 inline constexpr float kStartAlone = 9.0f;
 // With Input::restOnHilt, the pull must also be moving out this fast (cm/s, over kPullRateTime)
 // to start a draw: a draw by hand is 100 cm/s or more; a resting hand's bob a few cm/s.
 inline constexpr float kDeliberatePull = 30.0f;
 inline constexpr float kPullRateTime = 0.08f;  // s
-// How far the thumb pushes the hilt up (the koiguchi), eased in and out (0.08 s). 8 cm until
-// 2026-12-06; a real thumb pushes the guard 2 to 4 cm, and the owner asked for "a few cm".
-inline constexpr float kThumb = 4.0f;
-// The push lasts while the stick is clicked: let go, the hilt goes back down (unless the right
-// hand holds it, or a standoff runs). A kick sent once (StandoffKick.h, Mushin's stick push)
-// still shows for at least this long.
-inline constexpr uint64_t kThumbShowMs = 250;
-inline constexpr float kPushFree = 2.0f;    // pushed down this far, the hilt goes back in
+// The thumb's koiguchi (the slide-up) is its own system: Koiguchi.h, docs/KOIGUCHI.md. These
+// are its numbers, by their old names here.
+inline constexpr float kThumb = koiguchi::kLift;
+inline constexpr uint64_t kThumbShowMs = koiguchi::kShowMs;
+inline constexpr float kPushFree = koiguchi::kPushFree;
 // Let go further away than this, the scabbard falls. 25 until the alpha (the owner,
 // 2026-12-03: "tweak scabbard back to holster a bit higher so new players don't drop it").
 inline constexpr float kHip = 35.0f;
@@ -519,13 +517,11 @@ public:
         anchorsOn_ = in.anchors;
         Hands(in);
         scabDropped_ = scabDropped_ && !in.giveBack;
-        // Only a sword in the scabbard can be pushed up. A click with it out used to wait, and
-        // then kept the next one 8 cm from all the way in.
+        // The koiguchi (Koiguchi.h): only a sword in the scabbard can be pushed up.
         const bool inside = state_ == State::Stored || state_ == State::Sheathed ||
                             state_ == State::Drawing ||
                             (state_ == State::Sliding && !inserting_);
-        const bool thumbed = in.thumb && !thumbWas_ && hold_[0] && inside;
-        thumbWas_ = in.thumb;
+        const bool thumbed = koi_.Edge(in.thumb, hold_[0], inside);
         const bool wasInserting = inserting_;
         const bool letGo = hold_[1] && was_[1] && !in.grip[1];
         const bool pressed0 = in.grip[0] && !was_[0];
@@ -555,24 +551,9 @@ public:
             TakeScabbard();
         }
         inserting_ = inserting_ && hold_[1];
-        thumb_ = hold_[0] && (thumb_ || thumbed);
-        if (thumbed) {
-            thumbAt_ = in.now;
-        }
-        // Let go of the stick, a hilt the thumb holds up in the scabbard goes back down: not
-        // while the right hand holds it (a draw or a push down goes on from there), and not in
-        // a standoff, whose kick holds it up for the draw-cut.
-        if (thumb_ && !in.thumb && !in.standoff && !hold_[1] &&
-            (state_ == State::Stored || state_ == State::Sheathed) &&
-            in.now - thumbAt_ >= kThumbShowMs) {
-            thumb_ = false;
-        }
-        loose_ = loose_ || thumbed;  // for the rest of this draw
+        koi_.Step(thumbed, hold_[0], in.thumb, in.standoff, hold_[1],
+                  state_ == State::Stored || state_ == State::Sheathed, in.now);
         const bool pushedAgain = thumbed && !inserting_ && Seated();
-        if (thumbed) {
-            lift_ = liftFrom_ = kThumb;
-            peak_ = -1.0e6f;  // from where the hand is now
-        }
 
         const float back = std::exp(-in.dt / 0.08f);
         MoveScabbard(in.dt, back);
@@ -598,8 +579,9 @@ public:
         }
 
         const bool slides = state_ == State::Sliding;
-        PushDown();
-        const float floor = thumb_ ? lift_ : 0.0f;
+        koi_.PushDown(anchorsOn_ && (Seated() || state_ == State::Drawing) && !inserting_,
+                      hold_[1], start_[2] - right_[2]);
+        const float floor = koi_.Floor();
         const bool again = pushedAgain && anchorsOn_ && state_ == stateWas && Seated();
         // The blade goes with a hand on the handle from the moment it takes hold, also while
         // the game is asked to draw it. It used to wait in the scabbard until the game had
@@ -646,24 +628,22 @@ public:
                 }
             } else {
                 lag_ = rate_ = 0.0f;
-                travel_ = floor + (travel_ - floor) * back;
+                travel_ = koi_.Settle(travel_, back);
             }
         } else if (state_ == State::Held && leave_ < 1.0f) {
             Leave(in.dt);
-        } else if (before && thumb_) {
+        } else if (before && koi_.Up()) {
             // The koiguchi: the thumb holds the hilt up out of the mouth, with no draw behind
             // it, while the left hand holds the scabbard and the click is held (in a standoff
             // until the scabbard is let go), in a standoff and since bout 208 everywhere: see Step.
-            travel_ = floor + (travel_ - floor) * back;
+            travel_ = koi_.Settle(travel_, back);
             rate_ = 0.0f;
         } else {
             travel_ = travel_ * back < 0.01f ? 0.0f : travel_ * back;
             rate_ = 0.0f;
         }
         drove_ = drives;
-        if ((slides && pushedIn_ && travel_ < 0.5f) || (before && !thumb_ && travel_ < 0.5f)) {
-            pushedIn_ = loose_ = false;  // all the way in: it needs the thumb again
-        }
+        koi_.Seat(slides, before, travel_);  // all the way in: it needs the thumb again
         Pose();
 
         if (slides) {
@@ -710,10 +690,9 @@ public:
         out.leftGap = out.leftShare > 0.0f ? Length(gap) : 0.0f;
         // With the guard, and not once the blade is further out than a thumb can reach.
         out.pushed = thumbed;
-        out.lift = thumb_ ? lift_ : 0.0f;
-        out.thumbUp = (slides || before || state_ == State::Drawing) && thumb_ && !inserting_
-                          ? std::fmax(0.0f, std::fmin(1.0f, travel_ / kThumb)) *
-                                (1.0f - SmoothStep(kThumb + 2.0f, kThumb + 8.0f, travel_))
+        out.lift = koi_.Floor();
+        out.thumbUp = (slides || before || state_ == State::Drawing) && koi_.Up() && !inserting_
+                          ? koiguchi::GuardUp(travel_)
                           : 0.0f;
         for (int i = 0; i < 3; ++i) {
             out.leftWrist[i] =
@@ -794,7 +773,7 @@ private:
         for (int side = 0; side < 2; ++side) {
             next.was_[side] = in.grip[side];  // a grip already held takes nothing
         }
-        next.thumbWas_ = in.thumb;
+        next.koi_.Restart(in.thumb);
         if (in.drawn >= 0) {
             next.state_ = After(before, in.drawn, next.scabDropped_);
         }
@@ -889,28 +868,6 @@ private:
     bool Seated() const {
         return state_ == State::Stored || state_ == State::Sheathed ||
                (state_ == State::Sliding && !inserting_);
-    }
-
-    // The right hand can push a hilt that the thumb has raised back down. The thumb goes
-    // with it, and has let go once it is all the way in. A hand that comes back out takes it
-    // up again. Pushes are measured from the furthest out, so a small one does nothing.
-    void PushDown() {
-        const bool seated = Seated() || state_ == State::Drawing;
-        if (!anchorsOn_ || !thumb_ || !seated || inserting_) {
-            return;
-        }
-        if (!hold_[1]) {
-            liftFrom_ = lift_;  // it stays where it was pushed to
-            peak_ = -1.0e6f;
-            return;
-        }
-        const float out = start_[2] - right_[2];
-        peak_ = std::fmax(peak_, out);
-        lift_ = std::fmax(0.0f, liftFrom_ - std::fmax(0.0f, peak_ - out - kPushFree));
-        if (lift_ <= 0.0f) {
-            thumb_ = false;
-            pushedIn_ = true;
-        }
     }
 
     // First his hand goes to the scabbard, and then both go to the player's hand. Not
@@ -1113,7 +1070,7 @@ private:
                                  right_[2] - offset_[2]};
         return lined_ >= 1.0f && Outward(back) >= kPullBack &&
                -back[2] >= 0.3f * Length(back) &&
-               Outward(pulled) >= (loose_ ? kFreeThumb : kFree);
+               Outward(pulled) >= (koi_.Loose() ? kFreeThumb : kFree);
     }
 
     static float Outward(const float pulled[3]) {
@@ -1324,7 +1281,7 @@ private:
         // too, refused or not, had the game draw, the hilt waiting 8 cm up for seconds with the
         // game's timer held off; a hand that came for the chest's gadgets then took it, pushed
         // it in and let go: "auto sheathes", with the game's sword left drawn).
-        const float lifted = thumb_ ? lift_ : 0.0f;
+        const float lifted = koi_.Floor();
         const bool starts =
             !in.standoff && hold_[1] &&
             (in.early || pull >= lifted + (hold_[0] ? kStartHeld : kStartAlone)) &&
@@ -1379,9 +1336,9 @@ private:
                     letGo_ = letGo;
                 }
             } else if (hold_[1] && (inserting_ ? pull >= kClear + 8.0f || PulledBack()
-                                               : pull >= (loose_ ? kFreeThumb : kFree))) {
+                                               : pull >= (koi_.Loose() ? kFreeThumb : kFree))) {
                 Hold();
-            } else if (!hold_[1] && !thumb_ && travel_ < 0.5f) {
+            } else if (!hold_[1] && !koi_.Up() && travel_ < 0.5f) {
                 state_ = State::Sheathed;  // let go before it was out
                 Let();
             }
@@ -1491,7 +1448,7 @@ private:
     // kProgress cm of travel.
     void Watch(const Input& in) {
         const bool between = state_ == State::Drawing || state_ == State::Sliding;
-        const bool koiguchi = state_ == State::Sliding && !hold_[1] && thumb_ && !inserting_;
+        const bool koiguchi = state_ == State::Sliding && !hold_[1] && koi_.Up() && !inserting_;
         const bool moved = state_ != markState_ || hold_[0] != markHold_[0] ||
                            hold_[1] != markHold_[1] || inserting_ != markInserting_ ||
                            in.drawn != markDrawn_ ||
@@ -1526,7 +1483,7 @@ private:
     // Starts as far out as the sword is (`blade_`), on the scabbard's line.
     void Insert() {
         state_ = State::Sliding;
-        thumb_ = loose_ = pushedIn_ = false;  // nothing may hold it up on its way in
+        koi_.Release();  // nothing may hold it up on its way in
         inserting_ = hold_[1] = true;
         entered_ = std::fmax(0.0f, std::fmin(kClear - 1.0f, -blade_[14]));
         from_ = right_[2];
@@ -1602,7 +1559,8 @@ private:
 
     // Lets go of the handle. The left hand keeps the scabbard while its grip is held.
     void Let() {
-        hold_[1] = thumb_ = loose_ = inserting_ = letGo_ = pushedIn_ = stickyInsert_ = false;
+        hold_[1] = inserting_ = letGo_ = stickyInsert_ = false;
+        koi_.Release();
     }
 
     State state_ = State::Unknown;
@@ -1611,21 +1569,14 @@ private:
     uint64_t redrawn_ = 0;  // when the mod last drew it again
     bool redrawing_ = false;
     bool was_[2] = {};
-    bool thumbWas_ = false;
-    uint64_t thumbAt_ = 0;    // when the thumb last pushed the hilt up (ms)
     bool known_[2] = {};
     bool inReach_[2] = {};
     float reach_[2] = {-1.0f, -1.0f};
     bool hold_[2] = {};
-    bool thumb_ = false;      // the thumb has pushed the hilt up
-    bool loose_ = false;      // it has been pushed up in this draw
-    bool pushedIn_ = false;   // and the right hand has pushed it down again
-    float lift_ = 0.0f;       // how far the thumb holds it up (cm)
+    koiguchi::Thumb koi_;     // the thumb's koiguchi (Koiguchi.h): all of its state
     float pullRate_ = 0.0f;   // cm/s the pull grows, over kPullRateTime (Input::restOnHilt)
     float lastPull_ = 0.0f;
     bool pullKnown_ = false;
-    float liftFrom_ = 0.0f;   // and how far it did before this push down
-    float peak_ = 0.0f;       // the furthest out that the hand was since then
     bool inserting_ = false;  // sliding in from his hand
     bool letGo_ = false;      // the right grip was let go, and it has to fall
     bool scabDropped_ = false;

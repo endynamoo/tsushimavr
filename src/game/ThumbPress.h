@@ -9,8 +9,8 @@
 // things, it broke the L3 katana slide-up. ... decouple it and couple it to katana-class
 // weapons as we develop our weapon system."
 //
-// The slide-up (the koiguchi: NativeDraw.h kThumb, the hilt pushed up a few cm by the thumb
-// while the left grip holds the scabbard) is a feature of the weapon's CLASS (WeaponClass
+// The slide-up (the koiguchi, its own system in Koiguchi.h, docs/KOIGUCHI.md: the hilt pushed up
+// a few cm by the thumb while the left grip holds the scabbard) is a feature of the weapon's CLASS (WeaponClass
 // `thumbSlideUp`): every katana-class weapon has it, the tanto does not. Every user of an L3
 // press is in kConsumers below, with its priority and what it shadows. A new skill that wants
 // L3 adds a row there; it can only keep the slide-up from a press through its `blocksSlideUp`,

@@ -117,6 +117,9 @@ moment later with the gesture: it goes in. `no_sheathe_guard.txt`: as before.
 
 ## L3: one arbitration point, the katana class's slide-up
 
+(The slide-up's own machine, since 2026-12-10: `src/game/Koiguchi.h`, docs/KOIGUCHI.md, pinned
+frame by frame by `koiguchi_selftest`. This section is the routing of L3 to it.)
+
 **Why (the owner, 2026-12-07):** "The L3 katana slide-up was verified. Let's make sure that when
 we add new skills or anything, it doesn't break this, because I noticed when we started doing
 other things, it broke the L3 katana slide-up. ... decouple it and couple it to katana-class

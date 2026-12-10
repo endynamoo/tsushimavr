@@ -2962,6 +2962,10 @@ set_target_properties(thumb_press_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# The koiguchi (L3 slide-up) frame by frame against tests/golden/koiguchi.txt (Koiguchi.h;
+# docs/KOIGUCHI.md). Run: build/bin/koiguchi_selftest.exe (--write only for an intended change)
+tsv_selftest(koiguchi_selftest SOURCE_DIR)
+
 # Weapon system: a release from the real hand motion (ThrowRelease.h; docs/WEAPON-SYSTEM.md). Run:
 #   build/bin/throw_release_selftest.exe
 add_executable(throw_release_selftest tests/throw_release_selftest.cpp)
