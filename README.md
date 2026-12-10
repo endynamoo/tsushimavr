@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.16, the Samurai update** · Total working hours: **130** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.17, the Samurai update** · Total working hours: **133** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -383,6 +383,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
+- **Frame generation is broken in VR: leave it OFF.** Turning on the game's Frame Generation (Settings → Graphics) breaks the mod in the headset. A fix is planned for next week. If you already turned it on, set it back to Off before you start.
 - **Known bugs I'm still investigating:** soft shadows, pop-in, and a black screen at boot that can last a while
   (possibly the game compiling its shaders).
 - **Finishers** can cause a slight stutter.
