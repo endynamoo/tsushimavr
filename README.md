@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.19, the Samurai update** · Total working hours: **134** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.20, the Samurai update** · Total working hours: **135** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -511,9 +511,9 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 ***Onryō's Leap.*** *Jin died on the bridge, and what walks Tsushima now is an onryō, a vengeful spirit: he leaps about 2.5 times higher, leaps once more in mid-air, and no fall can hurt him (2026-12-10, bout 280).*
 
-![In a sunny village yard, Jin swings a katana wreathed in fire; the flames trail the blade through each cut](assets/chi-homura-wip.gif)
+![In a sunny village yard, Jin fights with a katana wrapped in coiling black and red flame; the fire trails the blade through each cut and kill](assets/chi-homura-wip.gif)
 
-*Chi-Homura, the blood blaze: grip the scabbard and the hilt, hold the right trigger, and the blade burns for 12 s while each hit heals Jin. **Work in progress:** the colour (black and red next) and a flame that runs up the blade and dies back down are coming (2026-12-10, bout 280).*
+*Chi-Homura, the blood blaze: grip the scabbard and the hilt, hold the right trigger, and the blade burns black and red for 12 s while each hit heals Jin. **Work in progress:** the fire now runs up the blade as it lights and dies back down as it ends (2026-12-10, bout 281).*
 
 ![In a sunny village yard, Jin fights a group of Mongols with the katana and the tanto pinched in the same fist, cutting them down one after another](assets/katana-tanto-dual-fight.gif)
 
