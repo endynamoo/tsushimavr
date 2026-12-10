@@ -76,8 +76,9 @@ powershell -File tools\check_formats.ps1
 - **Research first.** For anything more than a small fix, write findings in `docs/` before writing code.
   Every research hand-back gets a follow-up build task.
 - **The mod owns its settings.** Shipped defaults (`ShippedDefaults.h`) match the maintainer's current
-  setup, with features on. The launcher never overwrites the mod's files; its choices apply to one run,
-  in developer mode only.
+  setup, with features on. The launcher never writes, removes or renames a mod switch file, on Save, Play,
+  install or update (LauncherCore.h `LauncherMayWrite`, launcher_selftest); its Developer box only lists
+  them, read only. Players edit the .txt files ([docs/MOD-SETTINGS.md](docs/MOD-SETTINGS.md)).
 - **OpenXR, not a fake gamepad.** Move features off emulated pad presses to direct game calls driven by
   OpenXR input (docs/OPENXR-ONLY.md), one feature at a time, behind a switch until verified in the headset.
 - **Physical first.** VR actions should be what the player's body does: hands, grips, swings,

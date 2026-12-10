@@ -6,7 +6,9 @@
 // checks mean and how each is fixed, and the text of a bug report. No Windows code here,
 // so it can be tested on its own (launcher_selftest). docs/LAUNCHER-DESIGN.md has the plan.
 //
-// Every setting here is one of the mod's files in the game folder (docs/LAUNCHER-SETTINGS.md).
+// Every setting here is one of the mod's files in the game folder (docs/MOD-SETTINGS.md). The
+// launcher only describes them: it never writes, removes or rewrites one (2026-12-10, the owner:
+// "the launcher doesn't need to have any access to the mod settings"; LauncherMayWrite below).
 
 #include <algorithm>
 #include <cctype>
@@ -79,18 +81,12 @@ struct Setting {
     Rule rule;
     bool advanced;  // only shown with "Show advanced settings"
     bool tested;    // on in the tested settings for the alpha
-    // An On file's text when the launcher makes it: the tested numbers (more_attackers.txt).
-    // A file that is already there keeps the player's own.
+    // An On file's text in the tested settings (--write-tested-settings, docs/MOD-SETTINGS.md).
     const char* content = nullptr;
-    // Auto calibration writes its numbers (docs/AUTO-CALIBRATION.md): saving keeps them.
+    // Auto calibration writes its numbers (docs/AUTO-CALIBRATION.md).
     bool calibrated = false;
     // A Choice setting's choices, the first one with no file.
     const std::vector<Choice>* choices = nullptr;
-    // The mod's own switch, set by the launcher for one run only (core/RunOverride.h): the
-    // launcher never writes or removes its file; in developer mode its box goes into
-    // launcher_run.txt when the game starts, and without developer mode nothing is sent
-    // (2026-12-09, the owner: "the launcher should just change the mod settings for that run").
-    bool runOnly = false;
 };
 
 // --- The save (docs/MOD-SAVE.md, game/ModSave.h) -------------------------------------------
@@ -273,7 +269,8 @@ inline std::wstring StereoFailureBox(const syncstereo::Failure& f) {
            L":\n\n" + WideAscii(f.reason) + L"\n\n" +
            (f.fallback ? L"The game went on with the eyes alternating (Native stereo: On, alternating eyes if it fails)."
                        : L"The game was closed, so that you would not play without it.") +
-           L"\n\nTurn Native stereo off now?\n(Yes: off. No: keep it on; the next start tries again.)";
+           L"\n\nTo turn Native stereo off, rename native_stereo.txt in the game folder to "
+           L"native_stereo.txt.off (the launcher does not change the mod's files). Open the game folder now?";
 }
 
 inline std::wstring StereoFailureLine(const syncstereo::Failure& f) {
@@ -663,25 +660,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
     return all;
 }
 
-// The order is the order on the screen. The Debug tab's rows come last, from DebugSwitches().
-// The mod reads every on/off switch through its one reader (core/SwitchFiles.h, 2026-12-09),
-// so the launcher's developer mode sets them for one run (launcher_run.txt) and never writes
-// their files. Not: a file with the launcher's own text or calibrated numbers (on/off cannot
-// carry them), a default-on switch the mod does not ship itself (the launcher's tested files
-// would lose it), and the triggers the mod takes away when it has acted (enemy_scan.txt,
-// pose_trace.txt: "on" for a run would act again and again).
-inline bool ReadPerRun(const Setting& s) {
-    if (s.kind != Kind::On && s.kind != Kind::Off) return false;
-    if (s.content != nullptr || s.calibrated || s.choices != nullptr) return false;
-    if (std::wcscmp(s.file, L"enemy_scan.txt") == 0 || std::wcscmp(s.file, L"pose_trace.txt") == 0) return false;
-    const bool defaultFile = s.kind == Kind::On && s.tested;  // FileWanted(s, Default(s))
-    if (!defaultFile) return true;
-    for (const shipped::Default& d : shipped::All()) {
-        if (std::wcscmp(d.file, s.file) == 0) return true;
-    }
-    return false;
-}
-
+// The mod's switch files, for the developer's read-only list and docs/MOD-SETTINGS.md (the
+// launcher never writes them: the mod owns its settings, 2026-12-10). The Debug tab's rows
+// come last, from DebugSwitches().
 inline const std::vector<Setting>& Settings() {
     static const std::vector<Setting> all = [] {
     std::vector<Setting> list = {
@@ -727,7 +708,7 @@ inline const std::vector<Setting>& Settings() {
         // Owner, 2026-12-03: six melee enemies may swing at once (the game's cap is 1), and the
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
         {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 4\n"},
-        {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, groups tripled (this run only; the mod's file keeps its own)", 0, {}, {}, {}, Rule::None, false, true, nullptr, false, nullptr, true},
+        {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, groups tripled", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet
         // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
         // enemies, no extra allies, the allies there dying, the player outnumbered.
@@ -870,7 +851,6 @@ inline const std::vector<Setting>& Settings() {
     for (const DebugSwitch& d : DebugSwitches()) {
         list.push_back({Tab::Debug, d.file, Kind::On, d.what, 0, {}, {}, {}, Rule::None, false, false});
     }
-    for (Setting& s : list) s.runOnly = s.runOnly || ReadPerRun(s);  // core/SwitchFiles.h
     return list;
     }();
     return all;
@@ -983,68 +963,222 @@ inline std::string FileText(const Setting& s, const Value& v) {
     return text + "\n";
 }
 
-// The settings a launcher has already offered in a game folder, kept in its own file as
-// `known=<file>,<file>,...` (2026-12-04, a tester on an older build: features added since
-// never came on, because the defaults were only written into a folder with no settings at
-// all). A setting not in the list is new to this folder: its default file is written once
-// if it is missing (nothing is ever removed, and a file already there is the player's).
-inline constexpr const char* kKnownKey = "known";
+// The launcher's "Calibrate my body": the mod waits for the T-pose, measures, and removes it.
+inline constexpr const wchar_t* kCalibrateFile = L"calibrate_now.txt";
 
-inline std::string KnownLine(const std::vector<Setting>& all) {
-    std::string line = std::string(kKnownKey) + "=";
-    bool first = true;
-    for (const Setting& s : all) {
-        if (!first) line += ',';
-        first = false;
-        for (const wchar_t* c = s.file; *c; ++c) line += static_cast<char>(*c < 128 ? *c : '?');
-    }
-    return line + "\n";
+// --- The mod's switch files: described here, never written (2026-12-10) -------------------
+//
+// The owner (2026-12-10): "The launcher should not have any access to any of the mod settings."
+// That day an installed launcher of 2026-12-06 wrote its tested "16 8 4" over more_enemies.txt at
+// every Play, taking the `person 0` line away three starts running. Since then Save, Play,
+// installs and updates never write, remove or rename a mod switch file: the mod writes its own
+// defaults once (core/ShippedDefaults.h), and the player edits the .txt files
+// (docs/MOD-SETTINGS.md). The launcher's Developer box shows them, read only.
+
+// A file name (no folder) as lower case ASCII, for comparing names.
+inline std::wstring LowerName(const std::wstring& name) {
+    std::wstring out = name;
+    for (wchar_t& c : out) c = static_cast<wchar_t>(c >= L'A' && c <= L'Z' ? c - L'A' + L'a' : c);
+    return out;
 }
 
-// Whether `file` is in a `known=` value (the text after the '=').
-inline bool IsKnown(const std::string& value, const wchar_t* file) {
-    std::string name;
-    for (const wchar_t* c = file; *c; ++c) name += static_cast<char>(*c < 128 ? *c : '?');
-    size_t start = 0;
-    while (start <= value.size()) {
-        size_t end = value.find(',', start);
-        if (end == std::string::npos) end = value.size();
-        if (value.compare(start, end - start, name) == 0) return true;
-        start = end + 1;
+// The name after the last slash.
+inline std::wstring FileNameOf(const std::wstring& path) {
+    const size_t slash = path.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+// Whether `name` is one of the mod's switch files, or one set aside as <name>.off: a setting
+// (Settings()), a default the mod ships (shipped::All()), or a development switch (DevSwitches()).
+inline bool IsModSwitch(const std::wstring& name) {
+    std::wstring n = LowerName(FileNameOf(name));
+    if (n.size() > 4 && n.compare(n.size() - 4, 4, L".off") == 0) n.resize(n.size() - 4);
+    for (const Setting& s : Settings()) {
+        if (n == LowerName(s.file)) return true;
+    }
+    for (const shipped::Default& d : shipped::All()) {
+        if (n == LowerName(d.file)) return true;
+    }
+    for (const wchar_t* dev : DevSwitches()) {
+        if (n == LowerName(dev)) return true;
     }
     return false;
 }
 
-// The settings new to a folder whose launcher file says `known=<value>` (empty: an older
-// launcher, which knew none) and whose default wants a file: those to write if missing.
-// The Debug page's switches are never written by default.
-inline std::vector<size_t> NewDefaults(const std::vector<Setting>& all, const std::string& value) {
-    std::vector<size_t> out;
-    for (size_t i = 0; i < all.size(); ++i) {
-        const Setting& s = all[i];
-        if (s.tab == Tab::Debug || s.runOnly || IsKnown(value, s.file)) continue;
-        if (FileWanted(s, Default(s))) out.push_back(i);
+// One file the launcher may write in the game folder, and why.
+struct LauncherFile {
+    const wchar_t* file;
+    const char* why;
+};
+
+// Everything the launcher writes in the game folder, apart from the mod's own binaries at an
+// install or update. None of them is a mod setting: they are the launcher's own choices, or
+// commands and records that the mod takes away or only reads once.
+inline const std::vector<LauncherFile>& LauncherFiles() {
+    static const std::vector<LauncherFile> all = {
+        {shipped::kLauncherFile, "the launcher's own settings: graphics profiles, Skip launcher, Auto update, Developer"},
+        {L"flat_mode.txt", "Play flat or Play in VR: how the launcher starts the game (core/ModSwitches.h)"},
+        {L"xr_runtime.txt", "the headset software picked on the Graphics page (core/ModSwitches.h)"},
+        {L"launcher_run.txt", "safe mode's switches off for one start; the mod reads it and takes it away (core/RunOverride.h)"},
+        {L"safe_mode.txt", "this start is in safe mode; removed when the launcher opens again (core/LaunchProgress.h)"},
+        {kCalibrateFile, "Calibrate (Help): a command, the T-pose panel once more; the mod takes it away"},
+        {syncstereo::kFailedFile, "native stereo's failure seen (a record the mod writes; the launcher marks it seen)"},
+    };
+    return all;
+}
+
+// Whether the launcher may write or remove a file of this name: its own (LauncherFiles, two of
+// them commands and records the development list names too), and never another mod switch file.
+inline bool LauncherMayWrite(const std::wstring& path) {
+    const std::wstring name = LowerName(FileNameOf(path));
+    for (const LauncherFile& f : LauncherFiles()) {
+        if (name == LowerName(f.file)) return true;
+    }
+    return !IsModSwitch(name);
+}
+
+// What the developer's list says a switch is now, from its file.
+inline std::wstring SwitchState(const Setting& s, bool exists, const std::string& text) {
+    if (s.kind == Kind::On) return exists ? L"on" : L"off";
+    if (s.kind == Kind::Off) return exists ? L"off" : L"on";
+    if (!exists) return L"default";
+    std::wstring words;
+    for (const char c : ChoiceKey(text)) {
+        if (words.size() >= 40) {
+            words += L"...";
+            break;
+        }
+        words += static_cast<wchar_t>(static_cast<unsigned char>(c));
+    }
+    return words.empty() ? std::wstring(L"set (empty)") : L"set: " + words;
+}
+
+// A UTF-8 copy of a label (the labels are in the Basic Multilingual Plane).
+inline std::string Utf8Of(const wchar_t* text) {
+    std::string out;
+    for (const wchar_t* p = text; p && *p; ++p) {
+        const unsigned c = static_cast<unsigned>(*p);
+        if (c < 0x80) {
+            out += static_cast<char>(c);
+        } else if (c < 0x800) {
+            out += static_cast<char>(0xC0 | (c >> 6));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            out += static_cast<char>(0xE0 | (c >> 12));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        }
     }
     return out;
 }
 
-
-// What saving writes when the file is wanted: FileText, except that an On switch already there
-// keeps what is in it. The file is the mod's: the launcher only makes it (with its tested
-// text) when it is missing, and takes it away when the box is cleared. Before 2026-12-09 every
-// launch wrote the tested text over the file's own: more_enemies.txt's "48 24 12 size 3
-// garrison 3" became "16 8 4" at each start (bout 243: no extra enemies). A switch whose numbers
-// auto calibration writes gets its tested number when its file is empty.
-inline std::string SaveText(const Setting& s, const Value& v, bool exists, const std::string& current) {
-    if (s.kind == Kind::On && exists) {
-        const bool blank = current.find_first_not_of(" \t\r\n") == std::string::npos;
-        if (!(s.calibrated && blank)) return current;
+// The text a shipped default writes, or nullptr when the mod ships no such file.
+inline const char* ShippedText(const wchar_t* file) {
+    for (const shipped::Default& d : shipped::All()) {
+        if (LowerName(d.file) == LowerName(file)) return d.text;
     }
-    return FileText(s, v);
+    return nullptr;
 }
 
-// The launcher's "Calibrate my body": the mod waits for the T-pose, measures, and removes it.
-inline constexpr const wchar_t* kCalibrateFile = L"calibrate_now.txt";
+// A file's text as one line of a Markdown table cell.
+inline std::string CellText(const std::string& text) {
+    std::string out;
+    for (const char c : text) {
+        if (c == '\r') continue;
+        if (c == '\n') {
+            out += "; ";
+        } else if (c == '|') {
+            out += "\\|";
+        } else if (c == '`') {
+            out += '\'';
+        } else {
+            out += c;
+        }
+    }
+    while (out.size() >= 2 && out.compare(out.size() - 2, 2, "; ") == 0) out.resize(out.size() - 2);
+    return out;
+}
+
+// docs/MOD-SETTINGS.md, from the table above (launcher_selftest --write-mod-settings <file>
+// writes it; the selftest checks the committed one is this text).
+inline std::string ModSettingsDoc() {
+    std::string doc =
+        "# Mod settings\n\n"
+        "<!-- Generated from src/launcher/LauncherCore.h Settings() by\n"
+        "     build/bin/launcher_selftest.exe --write-mod-settings docs/MOD-SETTINGS.md\n"
+        "     (launcher_selftest fails while this file is out of date). Do not edit by hand. -->\n\n"
+        "The mod's settings are small text files in the game folder, next to `GhostOfTsushima.exe`\n"
+        "(for Steam, usually `C:\\Program Files (x86)\\Steam\\steamapps\\common\\Ghost of Tsushima DIRECTOR'S CUT`).\n"
+        "The mod owns them. The launcher (`TsushimaVR.exe`) never writes, removes or rewrites one;\n"
+        "its Developer box (on Help) lists them, read only, with buttons that open the folder or a file.\n\n"
+        "## How to change one\n\n"
+        "- **On/off switch** (kind `on`): the file being there turns it on, whatever it holds. Create an\n"
+        "  empty `<name>.txt` to turn it on; delete it (or rename it to `<name>.txt.off`) to turn it off.\n"
+        "- **Off switch** (kind `off`, the `no_...` files): the feature is on without the file; the file turns it off.\n"
+        "- **Numbers** (kind `numbers`): the file holds one or two numbers; no file is the default.\n"
+        "- **Choice** (kind `choice`): the file holds one of the lines listed; no file is the first choice.\n"
+        "  Many files also take more words; their docs say which.\n\n"
+        "Save the file and the mod picks it up: most are read again while you play; a few only when the\n"
+        "game starts, so restart the game if a change does not show. A file the mod does not understand\n"
+        "is the default, and the log (`tsushimavr.log`) says what it read.\n\n"
+        "## Defaults\n\n"
+        "The mod writes its shipped defaults (`src/core/ShippedDefaults.h`) once, the first time it meets\n"
+        "the folder or the switch, and lists them in `tsushimavr_shipped.txt`. A file you change or delete\n"
+        "stays as you left it. The **Shipped** column below gives the text the mod writes; `-` means it\n"
+        "ships no file (the default is the feature's own).\n\n"
+        "To undo every change: uninstall from the launcher (Help) and install again; the uninstaller\n"
+        "removes all of these files.\n";
+    for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
+        const Tab tab = static_cast<Tab>(t);
+        doc += std::string("\n## ") + Utf8Of(TabName(tab)) + "\n\n";
+        doc += "| File | Kind | What it does | Shipped |\n|---|---|---|---|\n";
+        for (const Setting& s : Settings()) {
+            if (s.tab != tab) continue;
+            const char* kind = s.kind == Kind::On ? "on" : s.kind == Kind::Off ? "off" : s.kind == Kind::Numbers ? "numbers" : "choice";
+            std::string what = CellText(Utf8Of(s.label));
+            if (s.kind == Kind::Numbers) {
+                char range[96];
+                if (s.count == 1) {
+                    std::snprintf(range, sizeof(range), " (%g to %g; default %g)", s.low[0], s.high[0], s.def[0]);
+                } else {
+                    std::snprintf(range, sizeof(range), " (%g to %g, %g to %g; default %g %g)", s.low[0], s.high[0],
+                                  s.low[1], s.high[1], s.def[0], s.def[1]);
+                }
+                what += range;
+            }
+            if (s.kind == Kind::Choice && s.choices) {
+                what += ". No file: " + CellText(Utf8Of((*s.choices)[0].label));
+                for (size_t i = 1; i < s.choices->size(); ++i) {
+                    const Choice& c = (*s.choices)[i];
+                    what += "; `" + CellText(c.text ? c.text : "") + "`: " + CellText(Utf8Of(c.label));
+                }
+            }
+            const char* shipped = ShippedText(s.file);
+            const std::string ship = !shipped ? std::string("-")
+                                     : CellText(shipped).empty() ? std::string("empty file")
+                                                                 : "`" + CellText(shipped) + "`";
+            doc += "| `" + Utf8Of(s.file) + "` | " + kind + " | " + what + " | " + ship + " |\n";
+        }
+    }
+    doc += "\n## Shipped by the mod, not in the tables above\n\n| File | Shipped |\n|---|---|\n";
+    for (const shipped::Default& d : shipped::All()) {
+        bool listed = false;
+        for (const Setting& s : Settings()) listed = listed || LowerName(s.file) == LowerName(d.file);
+        if (listed) continue;
+        const std::string text = CellText(d.text);
+        doc += "| `" + Utf8Of(d.file) + "` | " + (text.empty() ? std::string("empty file") : "`" + text + "`") + " |\n";
+    }
+    doc += "\n## The launcher's own files\n\n"
+           "The only files the launcher writes in the game folder (besides the mod's binaries when it\n"
+           "installs or updates). None of them is a mod setting. One exception, by your own action: when\n"
+           "you hold the T-pose in the headset before the game starts (docs/AUTO-CALIBRATION.md), that\n"
+           "calibration writes your body's measurements (`camera_*.txt`, `reach.txt` and the like) the same\n"
+           "way the mod's calibration in the game does.\n\n| File | Why |\n|---|---|\n";
+    for (const LauncherFile& f : LauncherFiles()) {
+        doc += "| `" + Utf8Of(f.file) + "` | " + CellText(f.why) + " |\n";
+    }
+    return doc;
+}
 
 // Checks typed numbers. Empty if they are fine, or what is wrong.
 inline std::wstring Problem(const Setting& s, const float numbers[2]) {
@@ -1697,8 +1831,10 @@ inline const wchar_t* TabHint(Tab tab) {
 
 // The launcher's views: Play is the home screen (the big Play button); every other page is a
 // section of Settings. The numbers are TsushimaVR.exe --page N's, and stay as they were
-// (System and Debug came after, then Comfort, then Controls). Players (no launcher_dev.txt)
-// never see Mod settings or Debug.
+// (System and Debug came after, then Comfort, then Controls). Mod is the developer's read-only
+// list of the mod's switch files (Developer, on Help, or launcher_dev.txt). Debug (its rows are
+// in that list now) and Comfort (turn_mode.txt and the vignette are mod files) are no longer
+// shown (2026-12-10): the launcher edits none of the mod's settings.
 enum class Page { Play, Graphics, Mod, Help, System, Debug, Comfort, Controls, Count };
 
 inline const wchar_t* PageName(Page page) {
@@ -1715,16 +1851,17 @@ inline const wchar_t* PageName(Page page) {
     }
 }
 
+// `dev`: the launcher's Developer box (or launcher_dev.txt).
 inline bool PageShown(Page page, bool dev) {
-    if (page == Page::Count) return false;
-    return dev || (page != Page::Mod && page != Page::Debug);
+    if (page == Page::Count || page == Page::Debug || page == Page::Comfort) return false;
+    return dev || page != Page::Mod;
 }
 
 // The sections of Settings, in the order of its side bar: what players change first, then
-// what helps when something is wrong, then the developers' pages.
+// what helps when something is wrong, then the developer's list.
 inline std::vector<Page> SettingsPages(bool dev) {
     std::vector<Page> pages;
-    for (Page p : {Page::Controls, Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug}) {
+    for (Page p : {Page::Controls, Page::Graphics, Page::System, Page::Help, Page::Mod}) {
         if (PageShown(p, dev)) pages.push_back(p);
     }
     return pages;
@@ -1734,8 +1871,7 @@ inline bool InSettings(Page page) { return page != Page::Play && page != Page::C
 
 // The side bar as a tree (the owner, 2026-12-04: "combine them all into System, and make
 // Help, Mod and Debug children that you click into once you are in System"): Controls,
-// Graphics, Comfort, System; System's children show, indented, only while System or one
-// of them is open.
+// Graphics, System; System's children show, indented, only while System or one of them is open.
 inline bool SystemChild(Page page) {
     return page == Page::Help || page == Page::Mod || page == Page::Debug;
 }
@@ -1749,24 +1885,6 @@ inline Page OpenPage(int asked, bool dev) {
     if (asked < 0 || asked >= static_cast<int>(Page::Count)) return Page::Play;
     const Page page = static_cast<Page>(asked);
     return PageShown(page, dev) ? page : Page::Play;
-}
-
-// The Debug page's preset that the switches match (`on(file)`: whether its box is ticked),
-// or -1 when they match none.
-template <typename IsOn>
-int MatchDebugPreset(IsOn on) {
-    const auto& presets = DebugPresets();
-    for (size_t p = 0; p < presets.size(); ++p) {
-        bool same = true;
-        for (const DebugSwitch& d : DebugSwitches()) {
-            if (static_cast<bool>(on(d.file)) != PresetHas(presets[p], d.file)) {
-                same = false;
-                break;
-            }
-        }
-        if (same) return static_cast<int>(p);
-    }
-    return -1;
 }
 
 // --- Presets: the cards on the Play page ------------------------------------------------

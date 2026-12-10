@@ -99,6 +99,9 @@ inline const std::vector<Default>& All() {
         // The tested "triple everything" (MoreEnemies.h kShippedText): the war scale was rolled
         // back for 0.2 (fix/crash-2025) and its text is read as this one.
         {L"more_enemies.txt", "48 24 12 size 3 garrison 3\n"},
+        // The challenge (docs/CHALLENGE.md): on in the launcher's tested settings, which wrote it
+        // into a new folder until 2026-12-10; the mod ships it now that the launcher writes none.
+        {L"challenge.txt", ""},
         {L"intro_horde.txt", "10 14 1 72 3 2 8 20 100 1\n"},
         // The Mongols stay the game's (2026-12-09, the owner: "I still want Mongols"): no swaps
         // (no `chance`), the Oni looks for the mod's Oni members only (LegendsEnemies.h
