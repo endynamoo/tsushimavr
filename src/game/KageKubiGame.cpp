@@ -17,6 +17,7 @@
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/MushinGame.h"
+#include "game/R3Tap.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
 #include "game/SmokeAtPoint.h"
@@ -54,6 +55,10 @@ std::atomic<uintptr_t> g_target{0};     // for RealHit, once
 std::atomic<uint64_t> g_startedAt{0};   // the run's start, 0 none
 std::atomic<uint64_t> g_fadeAt{0};      // the black-out's start
 std::atomic<bool> g_running{false};
+std::atomic<bool> g_autoDraw{true};       // kage_kubi.txt `autodraw`
+std::atomic<uint64_t> g_crouchBack{0};   // the pose job gave the tap back to the crouch: when
+std::atomic<uint64_t> g_drawUntil{0};    // the tanto is snatched from the hip until then, 0 none
+SmokeChain g_chain;                        // g_lock
 
 std::atomic<bool> g_smokeAsk{false};
 std::atomic<uint64_t> g_windowUntil{0};
@@ -180,12 +185,16 @@ void SetSettings(bool exists, const std::string& text) {
             plan.fuse);
     }
     g_on.store(s.on, std::memory_order_relaxed);
+    g_autoDraw.store(s.autoDraw, std::memory_order_relaxed);
     g_fadeMs.store(s.fadeMs, std::memory_order_relaxed);
     static bool told = false;
     if (!told || was.on != s.on || was.range != s.range || was.cooldownMs != s.cooldownMs ||
         was.cost != s.cost || was.fadeMs != s.fadeMs || was.pair != s.pair ||
         was.smoke != s.smoke || was.smokeCost != s.smokeCost || was.chainMs != s.chainMs ||
-        was.smokeMs != s.smokeMs || was.smokeRadius != s.smokeRadius) {
+        was.smokeMs != s.smokeMs || was.smokeRadius != s.smokeRadius ||
+        was.autoDraw != s.autoDraw || was.smokeKill != s.smokeKill ||
+        was.smokeKatana != s.smokeKatana || was.smokeNeck != s.smokeNeck ||
+        was.smokeCone != s.smokeCone) {
         told = true;
         Log("%s: kage_kubi.txt %s: %s; the tanto in the hand and a tap of the right stick click "
             "blink Jin to the nearest enemy in front within %.1f m (a %.2f s black-out) for the "
@@ -196,6 +205,15 @@ void SetSettings(bool exists, const std::string& text) {
             s.cost, s.smoke ? "dropped on him" : "NOT dropped (smoke 0)",
             s.smoke ? (s.smokeCost ? ", one of Jin's smoke bombs" : ", free") : "",
             s.smokeMs / 1000.0, s.smokeRadius / 100.0f, s.chainMs / 1000.0);
+        Log("%s: the tanto %s; in the smoke a stab of the tanto%s at %s (the neck within %.0f cm, "
+            "the back within %.0f deg of its middle) kills at once (kage_kubi.txt `autodraw 0|1`, "
+            "`smoke kill neck|back|both|off`, `smoke katana 0|1`, `smoke neck <cm>`, `smoke cone "
+            "<deg>`)",
+            kName,
+            s.autoDraw ? "in the right hand or at the hip (snatched into the hand in the blink)"
+                       : "in the right hand only (autodraw 0)",
+            s.smokeKatana ? " or the katana" : "", SmokeKillName(s.smokeKill),
+            static_cast<double>(s.smokeNeck), static_cast<double>(s.smokeCone));
     }
 }
 
@@ -204,13 +222,35 @@ Settings Current() {
     return g_settings;
 }
 
-bool TakeClick() {
-    const bool tanto = realhit::TantoInHand();
-    if (!TakesClick(g_on.load(std::memory_order_relaxed), tanto)) {
-        return false;
+r3tap::Owner TakeClick(r3tap::Why* why) {
+    r3tap::PadIn in;
+    in.kageOn = g_on.load(std::memory_order_relaxed);
+    in.tantoInHand = realhit::TantoInHand();
+    in.tantoAtHip = camera::TantoAtHip();
+    in.autoDraw = g_autoDraw.load(std::memory_order_relaxed);
+    const r3tap::Owner owner = r3tap::AtPad(in, why);
+    if (owner == r3tap::Owner::Ask) {
+        g_click.store(GetTickCount64(), std::memory_order_relaxed);
     }
-    g_click.store(GetTickCount64(), std::memory_order_relaxed);
-    return true;
+    return owner;
+}
+
+bool TakeCrouchBack() { return g_crouchBack.exchange(0, std::memory_order_relaxed) != 0; }
+
+bool AutoDrawWanted() {
+    const uint64_t until = g_drawUntil.load(std::memory_order_relaxed);
+    return until != 0 && GetTickCount64() < until;
+}
+
+void AutoDrawn(const char* how) {
+    if (g_drawUntil.exchange(0, std::memory_order_relaxed) != 0) {
+        Log("%s: the tanto %s", kName, how);
+    }
+}
+
+int NoteSmokeKill() {
+    std::lock_guard lock(g_lock);
+    return g_chain.Note(g_gate.smoke().at);
 }
 
 void Drive(uintptr_t base, bool riding) {
@@ -230,7 +270,9 @@ void Drive(uintptr_t base, bool riding) {
         return;
     }
     if (now - click > kClickFreshMs) {
-        Log("%s: a click %llu ms old: not taken", kName, static_cast<unsigned long long>(now - click));
+        g_crouchBack.store(now, std::memory_order_relaxed);
+        Log("r3: crouch (the tap waited %llu ms for Kage-Kubi's checks: the pose job stalled)",
+            static_cast<unsigned long long>(now - click));
         return;
     }
     const Settings s = Current();
@@ -239,7 +281,9 @@ void Drive(uintptr_t base, bool riding) {
     in.now = now;
     // The blink needs the room's mover (its bytes checked), and Jin.
     in.ready = base != 0 && jin != 0 && roommove::Ready();
-    in.tantoHeld = realhit::TantoInHand();
+    const bool inHand = realhit::TantoInHand();
+    const bool atHip = camera::TantoAtHip();
+    in.tantoHeld = inHand || (atHip && s.autoDraw);
     in.dead = realhit::JinIsDead();
     in.downed = !in.dead && (realhit::JinIsDowned() || Downed(jin));
     in.cutscene = clockslot::CutsceneNow(now);
@@ -265,7 +309,9 @@ void Drive(uintptr_t base, bool riding) {
     debugtools::FoeCount counted;
     int dashable = 0;
     bool gazeKnown = false;
-    if (refused == Refuse::None) {
+    // The target is looked for unless Kage-Kubi can never go now (R3Tap.h): a wait (the
+    // cooldown, a game move, Resolve) still looks, since a target keeps the tap Kage-Kubi's.
+    if (refused == Refuse::None || r3tap::Waits(refused)) {
         static debugtools::NearFoe listed[kMostFoes];
         static mushin::Foe foes[kMostFoes];
         static uintptr_t who[kMostFoes];
@@ -282,9 +328,29 @@ void Drive(uintptr_t base, bool riding) {
         const int pick = PickTarget(foes, dashable, gazeKnown, gaze, s, &apart);
         if (pick >= 0 && who[pick]) {
             target = who[pick];
-        } else {
+        } else if (refused == Refuse::None) {
             refused = Refuse::NoEnemy;
         }
+    }
+    // The tap's owner (R3Tap.h): no target, or a state where Kage-Kubi never goes, and it is the
+    // crouch's after all (the pad's thread toggles it on its next update).
+    r3tap::Why why = r3tap::Why::Ask;
+    const r3tap::Owner owner = r3tap::AtJob(refused, target != 0, &why);
+    if (owner == r3tap::Owner::Crouch) {
+        g_crouchBack.store(now, std::memory_order_relaxed);
+        if (why == r3tap::Why::NoTarget) {
+            Log("r3: crouch (no target within %.1f m in front: %d near, %d on the flat; %d aware, "
+                "%d unaware; %d in the world%s)",
+                s.range / 100.0f, counted.listed, dashable, counted.aware, counted.unaware,
+                counted.world, gazeKnown ? "" : "; the gaze not known: any way");
+        } else {
+            Log("r3: crouch (%s: %s)", r3tap::WhyText(why), RefuseName(refused));
+        }
+        return;
+    }
+    if (owner == r3tap::Owner::KageRefused) {
+        Log("r3: the tap goes to %s (target %llX %.1f m), refused: no crouch", kName,
+            static_cast<unsigned long long>(target), apart / 100.0f);
     }
     if (refused != Refuse::None) {
         xr::CuePulse(0.25f, 60);  // a light buzz: not now
@@ -309,6 +375,14 @@ void Drive(uintptr_t base, bool riding) {
         std::lock_guard lock(g_lock);
         g_gate.Started(now);
     }
+    // The tanto at the hip: snatched into the right hand during the blink (CameraProbe.cpp, the
+    // tanto's draw), as soon as the right grip is down.
+    const bool draw = !inHand;
+    g_drawUntil.store(draw ? now + kAutoDrawMs : 0, std::memory_order_relaxed);
+    Log("r3: the tap goes to %s (target %llX %.1f m, %s)", kName,
+        static_cast<unsigned long long>(target), apart / 100.0f,
+        draw ? "the tanto drawn from the hip: close the right grip to hold it"
+             : "the tanto in the right hand");
     char cost[96] = "free (Resolve not known: mushin.txt's `resolve at`)";
     if (infinite) {
         std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");

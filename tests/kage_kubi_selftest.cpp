@@ -110,6 +110,98 @@ void TestTrigger() {
     Check("trigger: no tanto: the click is the game's R3", !TakesClick(true, false));
     Check("trigger: off: the click is the game's R3", !TakesClick(false, true));
     Check("trigger: neither", !TakesClick(false, false));
+    Check("trigger: the tanto at the hip with autodraw may take it", TakesClick(true, false, true, true));
+    Check("trigger: at the hip, autodraw 0: not", !TakesClick(true, false, true, false));
+    Check("trigger: at the hip, off: not", !TakesClick(false, false, true, true));
+}
+
+void TestSmokeWords() {
+    Settings s = Parse(true, "");
+    Check("smoke words: defaults", s.autoDraw && s.smokeKill == SmokeKill::Both && s.smokeKatana &&
+                                       Near(s.smokeNeck, 30.0f) && Near(s.smokeCone, 80.0f));
+    s = Parse(true, "autodraw 0\nsmoke kill neck\nsmoke katana 0\nsmoke neck 20\nsmoke cone 45");
+    Check("smoke words: all set", !s.autoDraw && s.smokeKill == SmokeKill::Neck && !s.smokeKatana &&
+                                      Near(s.smokeNeck, 20.0f) && Near(s.smokeCone, 45.0f));
+    s = Parse(true, "smoke kill back smoke neck 200 smoke cone 2");
+    Check("smoke words: out of range keeps the defaults",
+          s.smokeKill == SmokeKill::Back && Near(s.smokeNeck, 30.0f) && Near(s.smokeCone, 80.0f));
+    s = Parse(true, "smoke kill off smoke 0 smoke time 5");
+    Check("smoke words: beside the old smoke words",
+          s.smokeKill == SmokeKill::Off && !s.smoke && s.smokeMs == 5000);
+    s = Parse(true, "smoke kill both range 10 cooldown 4 cost 2 fade 0.2 pair stab smoke 1 smoke "
+                    "cost 1 smoke time 12 smoke radius 5 chain 1 head row 3 autodraw 1 smoke "
+                    "katana 1 smoke neck 25 smoke cone 90");
+    Check("smoke words: a long file is read to its end",
+          Near(s.range, 1000.0f) && s.head == Head::Row && s.headRow == 3 && Near(s.smokeNeck, 25.0f) &&
+              Near(s.smokeCone, 90.0f));
+}
+
+SmokeHit Blinded() {
+    SmokeHit in;
+    in.inSmoke = true;
+    in.blade = Blade::Tanto;
+    in.stab = true;
+    in.neck = 15.0f;
+    in.backAngle = 160.0f;  // from his front
+    in.height = 150.0f;
+    return in;
+}
+
+void TestSmokeKill() {
+    const Settings s = Parse(true, "");
+    SmokePart part = SmokePart::None;
+    SmokeHit in = Blinded();
+    Check("smoke kill: the tanto at his neck from his front, in the smoke",
+          JudgeSmoke(s, in, &part) == SmokeWhy::Yes && part == SmokePart::Neck);
+    in.inSmoke = false;
+    Check("smoke kill: not in the smoke", JudgeSmoke(s, in) == SmokeWhy::NoSmoke);
+    in = Blinded();
+    in.blade = Blade::Katana;
+    Check("smoke kill: the katana too", JudgeSmoke(s, in) == SmokeWhy::Yes);
+    Check("smoke kill: not with `smoke katana 0`",
+          JudgeSmoke(Parse(true, "smoke katana 0"), in) == SmokeWhy::Blade);
+    in.blade = Blade::Other;
+    Check("smoke kill: never an enemy's weapon", JudgeSmoke(s, in) == SmokeWhy::Blade);
+    in = Blinded();
+    in.stab = false;
+    Check("smoke kill: a long cut is not", JudgeSmoke(s, in) == SmokeWhy::NotStab);
+    in = Blinded();
+    in.downed = true;
+    Check("smoke kill: not a downed enemy", JudgeSmoke(s, in) == SmokeWhy::Downed);
+    in = Blinded();
+    in.neck = 50.0f;
+    Check("smoke kill: away from his neck, from his front: no", JudgeSmoke(s, in) == SmokeWhy::NotThere);
+    in.backAngle = 30.0f;
+    in.height = 120.0f;
+    Check("smoke kill: into his back from behind",
+          JudgeSmoke(s, in, &part) == SmokeWhy::Yes && part == SmokePart::Back);
+    in.height = 40.0f;
+    Check("smoke kill: his legs from behind are not his back", JudgeSmoke(s, in) == SmokeWhy::NotThere);
+    in.height = 120.0f;
+    in.backAngle = 100.0f;
+    Check("smoke kill: from his side is not behind", JudgeSmoke(s, in) == SmokeWhy::NotThere);
+    in.backAngle = NAN;
+    Check("smoke kill: his facing unknown: no back", JudgeSmoke(s, in) == SmokeWhy::NotThere);
+    in = Blinded();
+    Check("smoke kill: `smoke kill back` takes no neck from the front",
+          JudgeSmoke(Parse(true, "smoke kill back"), in) == SmokeWhy::NotThere);
+    in.backAngle = 20.0f;
+    in.neck = 80.0f;
+    in.height = 130.0f;
+    Check("smoke kill: `smoke kill neck` takes no back",
+          JudgeSmoke(Parse(true, "smoke kill neck"), in) == SmokeWhy::NotThere);
+    Check("smoke kill: `smoke kill off`", JudgeSmoke(Parse(true, "smoke kill off"), Blinded()) == SmokeWhy::Off);
+    Check("smoke kill: kage_kubi.txt off", JudgeSmoke(Parse(false, ""), Blinded()) == SmokeWhy::Off);
+    in = Blinded();
+    in.neck = NAN;
+    in.backAngle = 10.0f;
+    in.height = 100.0f;
+    Check("smoke kill: no neck read, the back still counts", JudgeSmoke(s, in) == SmokeWhy::Yes);
+
+    SmokeChain chain;
+    Check("smoke chain: the first", chain.Note(1000) == 1);
+    Check("smoke chain: the second in the same smoke", chain.Note(1000) == 2);
+    Check("smoke chain: a new smoke starts again", chain.Note(5000) == 1);
 }
 
 Situation Ready(uint64_t now) {
@@ -395,6 +487,8 @@ int main() {
     TestSettings();
     TestHead();
     TestTrigger();
+    TestSmokeWords();
+    TestSmokeKill();
     TestRefusals();
     TestTarget();
     TestFade();

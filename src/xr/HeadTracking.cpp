@@ -18,6 +18,7 @@
 #include "xr/RideSteer.h"
 #include "xr/StickChord.h"
 #include "xr/StickShift.h"
+#include "game/R3Tap.h"
 #include "xr/FreezePrompt.h"
 #include "xr/WorldUi.h"
 #include "debug/DebugTools.h"
@@ -4987,35 +4988,41 @@ void PollActions(XrTime time) {
         }
     }
     // The right stick click's tap (the owner, 2026-12-06): the game's crouch, toggled through
-    // the game's own pad object (input::ToggleCrouch), never R3. Chi-Homura first
-    // (ChiHomuraGame.h): a tap with the left grip on the scabbard and the right on the hilt is
-    // its; then Kage-Kubi (KageKubiGame.h): a tap with the tanto in the hand is the ability's.
-    // The hold (recenter) and the hold with the left stick (the D-pad) are StickShift's, as
-    // before.
+    // the game's own pad object (input::ToggleCrouch), never R3. Whose the tap is, is decided in
+    // one place (R3Tap.h): Chi-Homura's grip first (ChiHomuraGame.h); then Kage-Kubi may take it
+    // (the tanto in the right hand or at the hip): the pose job looks for its target and gives it
+    // back to the crouch when there is none (kagekubi::TakeCrouchBack, the next update); else
+    // the crouch at once. The hold (recenter) and the hold with the left stick (the D-pad) are
+    // StickShift's, as before.
     {
         static bool r3Was = false;
-        if (shift.r3 && !r3Was) {
-            if (chihomura::TakeClick()) {
-                Log("input: the right stick click's tap is %s's (the scabbard and the hilt "
-                    "gripped, on or near): no crouch",
-                    chihomura::kName);
-            } else if (kagekubi::TakeClick()) {
-                Log("input: the right stick click's tap is %s's (the tanto in the hand): no crouch",
-                    kagekubi::kName);
+        const auto crouchTap = [&]() {
+            const float speed = roommove::JinSpeed();
+            const int crouched = sneak::CrouchRead();
+            const sneak::RunCrouchEvent e = g_runCrouch.Tap(sneak::RunCrouchOn(), speed, crouched);
+            if (e == sneak::RunCrouchEvent::PressNow) {
+                input::ToggleCrouch();
             } else {
-                const float speed = roommove::JinSpeed();
-                const int crouched = sneak::CrouchRead();
-                const sneak::RunCrouchEvent e =
-                    g_runCrouch.Tap(sneak::RunCrouchOn(), speed, crouched);
-                if (e == sneak::RunCrouchEvent::PressNow) {
-                    input::ToggleCrouch();
-                } else {
-                    // Bout 230 (Sneak.h RunCrouch): at a run the game makes the crouch press a
-                    // quick dip and runs on; the run ends first, with the stick let go.
-                    Log("crouch: %s (%.0f cm/s, the stick %.2f, the crouch read %d)",
-                        sneak::RunCrouchName(e), speed, std::hypot(left.x, left.y), crouched);
-                }
+                // Bout 230 (Sneak.h RunCrouch): at a run the game makes the crouch press a
+                // quick dip and runs on; the run ends first, with the stick let go.
+                Log("crouch: %s (%.0f cm/s, the stick %.2f, the crouch read %d)",
+                    sneak::RunCrouchName(e), speed, std::hypot(left.x, left.y), crouched);
             }
+        };
+        if (shift.r3 && !r3Was) {
+            r3tap::Why why = r3tap::Why::Ask;
+            if (chihomura::TakeClick()) {
+                Log("r3: the tap goes to %s (%s): no crouch", chihomura::kName,
+                    r3tap::WhyText(r3tap::Why::ChiGrip));
+            } else if (kagekubi::TakeClick(&why) == r3tap::Owner::Ask) {
+                Log("r3: %s: decided on the next image", r3tap::WhyText(why));
+            } else {
+                Log("r3: crouch (%s)", r3tap::WhyText(why));
+                crouchTap();
+            }
+        }
+        if (kagekubi::TakeCrouchBack()) {
+            crouchTap();  // the pose job's "r3: crouch (...)" says why
         }
         r3Was = shift.r3;
         {
