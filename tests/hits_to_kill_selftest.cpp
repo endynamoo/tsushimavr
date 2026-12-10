@@ -178,15 +178,15 @@ void TestDifficulty() {
     Check("not known: 0", DifficultyStep(Difficulty::On, -1) == 0);
     const hitskill::Config c;
     const int a = Find("Skirmisher");
-    Check("easy normal 3", hitskill::HitsFor(c, FlagsOf(a), a, 0) == 3);
-    Check("lethal normal 4 by default", hitskill::HitsFor(c, FlagsOf(a), a, 3) == 4);
+    Check("easy normal 4", hitskill::HitsFor(c, FlagsOf(a), a, 0) == 4);
+    Check("lethal normal 5 by default", hitskill::HitsFor(c, FlagsOf(a), a, 3) == 5);
     hitskill::Config on;
     on.difficulty = Difficulty::On;
-    Check("lethal normal 5 with difficulty on", hitskill::HitsFor(on, FlagsOf(a), a, 3) == 5);
+    Check("lethal normal 6 with difficulty on", hitskill::HitsFor(on, FlagsOf(a), a, 3) == 6);
     hitskill::Config one;
     one.hits[0] = 1;
     Check("never under 1", hitskill::HitsFor(one, FlagsOf(a), a, 0) == 1);
-    Check("easy: 3 strikes kill a normal", StrikesToKill(c, "Skirmisher", 138.0f, 2.0f, 1.0f, 0) == 3);
+    Check("easy: 4 strikes kill a normal", StrikesToKill(c, "Skirmisher", 138.0f, 2.0f, 1.0f, 0) == 4);
 }
 
 void TestParse() {
@@ -207,13 +207,13 @@ void TestParse() {
     Check("difficulty on", c.difficulty == hitskill::Difficulty::On);
     Check("on still", c.on);
     Check("difficulty off", Parse("difficulty off").difficulty == hitskill::Difficulty::Off);
-    Check("out of range kept", Parse("hits normal 0 hits brute 99").hits[0] == 4 &&
-                                   Parse("hits brute 99").hits[1] == 5);
-    Check("not a number kept", Parse("hits oni six").hits[2] == 6);
+    Check("out of range kept", Parse("hits normal 0 hits brute 99").hits[0] == 5 &&
+                                   Parse("hits brute 99").hits[1] == 6);
+    Check("not a number kept", Parse("hits oni six").hits[2] == 8);
     Check("unknown class ignored", Parse("hits dragon 2") == hitskill::Config{});
     Check("bonus out of range kept", Parse("bonus 9").bonus == hitskill::kDefaultBonus);
-    Check("defaults", hitskill::Config{}.hits[5] == 5 && hitskill::Config{}.hits[0] == 4 &&
-                          hitskill::Config{}.hits[3] == 7);
+    Check("defaults", hitskill::Config{}.hits[5] == 6 && hitskill::Config{}.hits[0] == 5 &&
+                          hitskill::Config{}.hits[3] == 9);
 }
 
 }  // namespace

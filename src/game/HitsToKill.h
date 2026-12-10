@@ -63,7 +63,7 @@ inline const char* Name(Kind k) {
 inline constexpr uint32_t kBodyHeavy = 0x10;
 inline constexpr uint32_t kTribeOni = 0x8000;
 
-inline constexpr int kDefaultHits[kKinds] = {4, 5, 6, 7, 6, 5};
+inline constexpr int kDefaultHits[kKinds] = {5, 6, 8, 9, 8, 6};  // x1.25, half up (owner 2026-12-09): was 4 5 6 7 6 5
 inline constexpr int kLeastHits = 1, kMostHits = 20;
 inline constexpr float kDefaultBonus = 2.0f;
 
