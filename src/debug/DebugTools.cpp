@@ -69,7 +69,79 @@ allfoes::Registry g_world;
 safetyhook::MidHook g_addHook, g_takeHook;
 std::atomic<bool> g_worldHooked{false};
 
-void OnAddToWorld(safetyhook::Context& ctx) { g_world.Add(ctx.rcx); }
+// battlefield.txt `probe` (game/NpcTrace.h): the game's stack at each add, while on.
+std::atomic<bool> g_traceAdds{false};
+npctrace::AddLog g_adds;
+
+// A function's start: a chunk's entry (UNW_FLAG_CHAININFO) leads to its primary's, so the start
+// matches the function's own address (npctrace::kKnown). The chained entry sits after the
+// unwind codes (their count rounded up to even, 2 bytes each).
+uint32_t PrimaryStart(DWORD64 imageBase, PRUNTIME_FUNCTION f) {
+    for (int i = 0; i < 8 && f; ++i) {
+        const auto* ui = reinterpret_cast<const uint8_t*>(imageBase + f->UnwindData);
+        if (!((ui[0] >> 3) & UNW_FLAG_CHAININFO)) break;
+        const uint32_t codes = (ui[2] + 1u) & ~1u;
+        f = reinterpret_cast<PRUNTIME_FUNCTION>(const_cast<uint8_t*>(ui) + 4 + codes * 2);
+    }
+    return f ? f->BeginAddress : 0;
+}
+
+// The hook sits at the function's first instruction: [rsp] is the return address. Each frame
+// after is unwound with the game's own unwind data (RtlVirtualUnwind), from the registers the
+// hook saw; it stops at the first frame outside the game's image. Read only, under SEH.
+int UnwindFrom(const safetyhook::Context& ctx, uint32_t* ret, uint32_t* fn, int most) {
+    const uintptr_t base = g_base;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    const uintptr_t end = base + nt->OptionalHeader.SizeOfImage;
+    CONTEXT c = {};
+    c.ContextFlags = CONTEXT_FULL;
+    c.Rsp = ctx.rsp;
+    c.Rbp = ctx.rbp;
+    c.Rbx = ctx.rbx;
+    c.Rsi = ctx.rsi;
+    c.Rdi = ctx.rdi;
+    c.R12 = ctx.r12;
+    c.R13 = ctx.r13;
+    c.R14 = ctx.r14;
+    c.R15 = ctx.r15;
+    int n = 0;
+    __try {
+        c.Rip = *reinterpret_cast<const uintptr_t*>(c.Rsp);  // the caller of add-to-world
+        c.Rsp += 8;
+        while (n < most && c.Rip >= base && c.Rip < end) {
+            DWORD64 imageBase = 0;
+            PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &imageBase, nullptr);
+            ret[n] = static_cast<uint32_t>(c.Rip - base);
+            fn[n] = f && imageBase == base ? PrimaryStart(imageBase, f) : 0;
+            ++n;
+            if (!f) {  // a leaf: its return address is on top
+                c.Rip = *reinterpret_cast<const uintptr_t*>(c.Rsp);
+                c.Rsp += 8;
+                continue;
+            }
+            void* handlerData = nullptr;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, c.Rip, f, &c, &handlerData, &establisher, nullptr);
+            if (!c.Rip) break;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return n;
+}
+
+void NoteAdd(const safetyhook::Context& ctx) {
+    npctrace::Added a;
+    a.person = ctx.rcx;
+    a.tickMs = GetTickCount64();
+    a.frames = UnwindFrom(ctx, a.ret, a.fn, npctrace::kFrames);
+    g_adds.Note(a);
+}
+
+void OnAddToWorld(safetyhook::Context& ctx) {
+    g_world.Add(ctx.rcx);
+    if (g_traceAdds.load(std::memory_order_relaxed)) NoteAdd(ctx);
+}
 void OnTakeFromWorld(safetyhook::Context& ctx) { g_world.Remove(ctx.rcx); }
 
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -854,6 +926,18 @@ int AlliesNear(NearFoe* out, int most, float radius, FoeCount* count) {
 bool InWorld(uintptr_t who) {
     return g_worldHooked.load(std::memory_order_relaxed) && g_world.Has(who);
 }
+
+void TraceAdds(bool on) { g_traceAdds.store(on, std::memory_order_relaxed); }
+
+bool AddedBy(uintptr_t person, npctrace::Added* out, uint64_t* total) {
+    if (total) *total = g_adds.Total();
+    npctrace::Added a;
+    if (!g_adds.Find(person, &a)) return false;
+    if (out) *out = a;
+    return true;
+}
+
+bool WorldHooked() { return g_worldHooked.load(std::memory_order_relaxed); }
 
 uintptr_t HeroHorseInWorld(const float around[3], float radius) {
     static uintptr_t world[allfoes::Registry::kSize];

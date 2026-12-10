@@ -3199,3 +3199,5 @@ tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # observer (PadPressArbiter.h).
 tsv_selftest(fade_arbiter_selftest)
 tsv_selftest(pad_press_arbiter_selftest)
+# The people section of battlefield.txt's probe (src/game/NpcTrace.h, docs/NPC-SPAWN-TRACE.md).
+tsv_selftest(npc_trace_selftest)
