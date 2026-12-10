@@ -22,6 +22,7 @@
 #include "render/HeadsetResolutionGame.h"
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
+#include "render/Flame.h"
 #include "render/Sparks.h"
 
 namespace tsv::capture {
@@ -74,6 +75,10 @@ struct State {
     gadgetmesh::Painter meshes;
     DXGI_FORMAT meshesFormat = DXGI_FORMAT_UNKNOWN;
     bool meshesReady = false;
+    // Chi-Homura's own fire in the window too (with the sparks' switch).
+    flame::Painter flames;
+    DXGI_FORMAT flamesFormat = DXGI_FORMAT_UNKNOWN;
+    bool flamesReady = false;
     // The controller overlay (controller_overlay.txt), in the window only.
     controlleroverlay::Painter controllers;
     DXGI_FORMAT controllersFormat = DXGI_FORMAT_UNKNOWN;
@@ -550,6 +555,32 @@ std::wstring ExeDirectory() {
     return cut == std::wstring::npos ? std::wstring() : dir.substr(0, cut + 1);
 }
 
+// Chi-Homura's own fire, for this format (once, as the sparks' painter).
+bool PrepareFlames(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines, as the sparks' painter
+    }
+    if (s.flamesFormat == DXGI_FORMAT_UNKNOWN && s.targets) {
+        s.flamesFormat = format;
+        // The same shaders as the headset's fire, so the same switches (CrashGuard.h).
+        if (!crash::PipelineAllowed("flame")) {
+            return false;
+        }
+        flame::Error error;
+        Log("pipeline: making window_flame");
+        crash::BeginPipeline("window_flame");
+        s.flamesReady = s.flames.Initialize(device, format, &error);
+        crash::EndPipeline("window_flame");
+        if (s.flamesReady) {
+            Log("flame: also in the window (format %d)", static_cast<int>(format));
+        } else {
+            Log("flame: NOT in the window, %s failed (0x%08X)", error.step,
+                static_cast<unsigned>(error.result));
+        }
+    }
+    return s.flamesReady && s.flamesFormat == format;
+}
+
 // The gadgets' meshes, for this format (once, as the sparks' painter).
 bool PrepareMeshes(State& s, ID3D12Device* device, DXGI_FORMAT format) {
     if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
@@ -840,6 +871,36 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             slotState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(shown.Width),
                           static_cast<uint32_t>(shown.Height), slot.texture.Get());
+        }
+    }
+    // Chi-Homura's own fire, where the 3D view is (recordings: window_sparks.txt).
+    if (g_windowSparks.load(std::memory_order_relaxed) && view.vr && view.flame.strength > 0.0f &&
+        source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
+        const float width = static_cast<float>(shown.Width);
+        const float height = static_cast<float>(shown.Height);
+        float tanH = 0.0f, tanV = 0.0f;
+        cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, width, height, &tanH, &tanV);
+        float place[4];
+        if (sparks::Region(view.tanH, view.tanV, tanH, tanV, width, height, place) &&
+            PreparePainter(s, device.Get(), source.Format) &&
+            PrepareFlames(s, device.Get(), source.Format)) {
+            if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+                const D3D12_RESOURCE_BARRIER target =
+                    Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                slot.list->ResourceBarrier(1, &target);
+                last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            }
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = s.targets->GetCPUDescriptorHandleForHeapStart();
+            device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+            const D3D12_VIEWPORT viewport{place[0], place[1], place[2], place[3], 0.0f, 1.0f};
+            const D3D12_RECT scissor{static_cast<LONG>(std::floor(place[0])),
+                                     static_cast<LONG>(std::floor(place[1])),
+                                     static_cast<LONG>(std::ceil(place[0] + place[2])),
+                                     static_cast<LONG>(std::ceil(place[1] + place[3]))};
+            slot.list->RSSetViewports(1, &viewport);
+            slot.list->RSSetScissorRects(1, &scissor);
+            slot.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+            s.flames.Draw(slot.list.Get(), view.flame);
         }
     }
     // controller_overlay.txt: the Touch controllers in the lower corners, the same on every

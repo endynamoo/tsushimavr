@@ -7,6 +7,7 @@
 #include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
 #include "render/PairPick.h"
+#include "render/FlameMath.h"
 #include "render/SparkMath.h"
 #include "xr/FloatingUi.h"
 
@@ -40,6 +41,7 @@ struct RenderedView {
     glow::Glow mount;     // his horse's reins at the saddle, on foot: grab there to get on
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
+    flame::Shown flame;    // Chi-Homura's own fire (render/FlameMath.h), in this image
 };
 
 struct Frame {

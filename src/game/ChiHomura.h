@@ -105,6 +105,35 @@ inline constexpr uint64_t kHoldDefaultMs = 500;
 inline constexpr uint64_t kHoldLeastMs = 100;
 inline constexpr uint64_t kHoldMostMs = 3000;
 
+// Where the fire comes from (2026-12-10, the owner: "There's no visual feedback right now ... We
+// need some sort of crazy looking flame"): `fx game` the game's own particle systems (EffectCatalogue.h)
+// and ours only when none of them started on the blade; `fx own` only ours (render/FlameMath.h,
+// shaders/flame.hlsl: tongues of fire along the drawn blade and round Jin); `fx both` (the default)
+// both at once. Ours is always there: it needs nothing from the game but the blade's place.
+enum class FxSource : uint8_t { Game, Own, Both };
+
+inline const char* FxSourceName(FxSource f) {
+    switch (f) {
+        case FxSource::Game: return "game";
+        case FxSource::Own: return "own";
+        case FxSource::Both: return "both";
+    }
+    return "?";
+}
+
+// Whether the game's particle systems are looked up and started at all.
+inline bool GameFx(FxSource f) { return f != FxSource::Own; }
+// Whether our own fire is drawn: always with `own` and `both`; with `game` while no game psys
+// burns on the blade (the guaranteed fallback).
+inline bool OwnFx(FxSource f, bool gameBladeRuns) { return f != FxSource::Game || !gameBladeRuns; }
+
+// Our fire's tuning (`fx size`, `fx intensity`, `fx points`, `fx aura`); FlameMath.h keeps the
+// same ranges (checked in ChiHomuraGame.cpp).
+inline constexpr float kFxSizeLeast = 0.25f, kFxSizeMost = 4.0f;
+inline constexpr float kFxIntensityMost = 4.0f;
+inline constexpr int kFxPointsDefault = 12, kFxPointsMost = 14;
+inline constexpr int kFxAuraDefault = 6, kFxAuraMost = 6;
+
 struct Settings {
     bool on = true;  // on with no file; "off" in it turns it off
     // "test" / "always": it lights by itself whenever the katana is drawn in the hand (free, no
@@ -140,6 +169,12 @@ struct Settings {
     bool cycle = false;   // "cycle": each R3 tap while it burns puts the next particle system of
                           // that list on the blade, its hash logged (no cooldown, the clock restarts)
     int cycleFrom = -1;   // "cycle <n>": start at the list's n-th (from 0)
+    FxSource fx = FxSource::Both;  // "fx game|own|both"
+    float fxSize = 1.0f;           // "fx size <x>" (fx_size): our fire's tongues, 0.25 to 4
+    float fxIntensity = 1.0f;      // "fx intensity <x>" (fx_intensity): its light, 0 to 4
+    int fxPoints = kFxPointsDefault;  // "fx points <n>": its tongues along the blade, 1 to 14
+    int fxAura = kFxAuraDefault;      // "fx aura <n>": its tongues round Jin, 0 (none) to 6
+    uint64_t fxKey = 0;            // "fx_key <hex|name>": a game psys for the blade, before all else
 };
 
 namespace detail {
@@ -198,7 +233,8 @@ inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_
 // "aura joint <n>", "every 0.4" (s), "fade 0.4" (s), "probe", "probe radius 5" (m), "list",
 // "list sounds", "cycle", "cycle <n>", "test" / "always" (lit whenever the katana is drawn),
 // "gesture hold|click|both" (hold: the pose and the right trigger; click: the old R3 tap), "hold
-// 0.5" (s). A number out of range leaves the default.
+// 0.5" (s), "fx game|own|both", "fx size <x>" / "fx_size", "fx intensity <x>" / "fx_intensity",
+// "fx points <n>", "fx aura <n>|off", "fx_key <hex|name>". A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
@@ -260,6 +296,36 @@ inline Settings Parse(bool exists, const std::string& text) {
                 s.cycleFrom = static_cast<int>(v);
                 ++i;
             }
+        } else if (w == "fx" && next && (n1 == "game" || n1 == "own" || n1 == "both")) {
+            s.fx = n1 == "game" ? FxSource::Game : n1 == "own" ? FxSource::Own : FxSource::Both;
+            ++i;
+        } else if ((w == "fx_size" || w == "fx_intensity") && next) {
+            const bool size = w == "fx_size";
+            if (mushin::Number(n1, &v) && v >= (size ? kFxSizeLeast : 0.0) &&
+                v <= (size ? kFxSizeMost : kFxIntensityMost)) {
+                (size ? s.fxSize : s.fxIntensity) = static_cast<float>(v);
+            }
+            ++i;
+        } else if (w == "fx" && next && next2 &&
+                   (n1 == "size" || n1 == "intensity" || n1 == "points" || n1 == "aura")) {
+            const std::string& n2 = words[i + 2];
+            if (mushin::Number(n2, &v)) {
+                if (n1 == "size" && v >= kFxSizeLeast && v <= kFxSizeMost) {
+                    s.fxSize = static_cast<float>(v);
+                } else if (n1 == "intensity" && v >= 0.0 && v <= kFxIntensityMost) {
+                    s.fxIntensity = static_cast<float>(v);
+                } else if (n1 == "points" && v == std::floor(v) && v >= 1.0 && v <= kFxPointsMost) {
+                    s.fxPoints = static_cast<int>(v);
+                } else if (n1 == "aura" && v == std::floor(v) && v >= 0.0 && v <= kFxAuraMost) {
+                    s.fxAura = static_cast<int>(v);
+                }
+            } else if (n1 == "aura" && (n2 == "off" || n2 == "none")) {
+                s.fxAura = 0;
+            }
+            i += 2;
+        } else if ((w == "fx_key" || w == "fxkey") && next) {
+            if (detail::PsysId(n1, &id) && id != ~0ull) s.fxKey = id;
+            ++i;
         } else if (w == "time" && next) {
             detail::Seconds(n1, kTimeLeastMs, kTimeMostMs, &s.timeMs);
             ++i;

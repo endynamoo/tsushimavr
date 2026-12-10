@@ -157,6 +157,7 @@ struct OverlayPipeline {
 inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"highlight", L"no_highlight_pipeline.txt"},  // the scabbard's highlight
     {"sparks", L"no_sparks_pipeline.txt"},        // the sparks of a block
+    {"flame", L"no_flame_pipeline.txt"},          // Chi-Homura's own fire (render/FlameMath.h)
     {"panel", L"no_panel_pipeline.txt"},          // the old world-space menu (not drawn now)
     {"gadget_meshes", L"no_gadget_meshes_pipeline.txt"},  // the torso gadgets' meshes
     {"hud", L"no_hud_pipeline.txt"},              // the HUD's quads (the floating UI, hud.txt)

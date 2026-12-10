@@ -25,6 +25,7 @@
 #include "game/PsysIndexGame.h"
 #include "game/PsysLookupGame.h"
 #include "game/RealHit.h"
+#include "render/Flame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::chihomura {
@@ -178,6 +179,18 @@ std::atomic<uint64_t> g_activeTick{0};  // the pose job's last look while it bur
 constexpr uint64_t kPoseFreshMs = 250;
 constexpr uint64_t kClickFreshMs = 500;
 constexpr uint64_t kActiveFreshMs = 1000;  // the pose job stalled: no drain, effects stopped
+
+// Our own fire (FlameMath.h, `fx`): the same ranges as the settings'.
+static_assert(kFxPointsMost == flame::kBladeMost && kFxAuraMost == flame::kAuraMost &&
+              kFxSizeLeast == flame::kSizeLeast && kFxSizeMost == flame::kSizeMost &&
+              kFxIntensityMost == flame::kIntensityMost, "chi_homura.txt's fx words and FlameMath.h");
+// A game psys started on the blade this burn (`fx game` then draws none of ours).
+std::atomic<bool> g_gameBladeRuns{false};
+// Jin's feet, from the game's thread (GameTick), for the aura.
+std::mutex g_feetLock;
+float g_feet[3] = {};
+uint64_t g_feetTick = 0;
+constexpr uint64_t kFeetFreshMs = 500;
 
 // The game's thread: 1 start asked, 2 stop asked (the pose job asks; GameTick does).
 std::atomic<int> g_ask{0};
@@ -418,6 +431,7 @@ void StopAll(uintptr_t base, float fade, const char* why) {
     g_psysCount = 0;
     g_burning = false;
     g_bladeOn = 0;
+    g_gameBladeRuns.store(false, std::memory_order_relaxed);
 }
 
 // --- The particle systems the katana and Jin carry (`list`, `cycle`) --------------------------
@@ -568,7 +582,12 @@ void Begin(uintptr_t base, const Settings& s) {
     StopAll(base, 0.0f, "a new burn");
     const uintptr_t jin = Jin(base);
     const uintptr_t katana = jin ? FindKatana(base, jin) : 0;
-    const bool psys = g_psysReady.load(std::memory_order_relaxed) == 1;
+    const bool psysCode = g_psysReady.load(std::memory_order_relaxed) == 1;
+    // `fx own`: the game's particle systems are not looked up (our fire only).
+    const bool psys = psysCode && GameFx(s.fx);
+    if (psysCode && !psys) {
+        Log("%s: fx own: the game's particle systems are not looked up (our own fire only)", kName);
+    }
     ReadRows(jin, katana);
     if (s.list) LogRows("`list`");
     if (psys && s.cycle) {
@@ -586,6 +605,17 @@ void Begin(uintptr_t base, const Settings& s) {
                 "puts the next one on", kName, g_cycleAt, g_rowCount,
                 static_cast<unsigned long long>(r.hash), RowName(r.hash), fxcat::SourceName(r.source));
             AddPsys(r.hash, true);
+        }
+    } else if (psys && s.fxKey) {
+        // `fx_key`: this psys on the blade before all else.
+        Where where;
+        const bool found = FindPsys(jin, katana, s.fxKey, true, &where) != 0;
+        Log("%s: fx_key %016llX (%s) %s%s", kName, static_cast<unsigned long long>(s.fxKey),
+            RowName(s.fxKey), found ? "found in " : "NOT a psys near Jin or in memory: ", where.text);
+        if (found) {
+            AddPsys(s.fxKey, true);
+        } else if (!AddEntry(jin, katana, fxcat::At(s.bladeFx), true) && s.bladeFx >= 0) {
+            LogRows("the blade's entry is not there");
         }
     } else if (psys && s.blade.count > 0) {
         for (int k = 0; k < s.blade.count; ++k) {
@@ -612,7 +642,7 @@ void Begin(uintptr_t base, const Settings& s) {
     } else if (psys) {
         AddEntry(jin, katana, fxcat::At(s.auraFx), false);
     }
-    if (!psys) {
+    if (!psysCode) {
         Log("%s: effect: NO particle systems (the game's psys code not found: another build?)", kName);
     }
     // The sounds on the katana (`sound <hex>`), each checked against the audio bank first.
@@ -738,6 +768,18 @@ void KeepBurning(uintptr_t base, const Settings& s, uint64_t now) {
                 static_cast<unsigned long long>(entity),
                 !object ? "" : kept ? " (kept: stopped at the end)" : " (not counted by its kind: left to end by itself)",
                 where.text);
+        }
+        if (object && slot.blade) {
+            // Only a kept (looping) one stands in for ours under `fx game`: a one-shot ends.
+            const bool was = kept ? g_gameBladeRuns.exchange(true, std::memory_order_relaxed) : true;
+            if (!was || !kept) {
+                Log("%s: fx game %016llX (%s) spawned at 1 point along the blade (the katana's "
+                    "origin: the psys places itself)%s", kName,
+                    static_cast<unsigned long long>(slot.hash), slot.name ? slot.name : "no name known",
+                    s.fx == FxSource::Both ? "; our own fire too (fx both)"
+                    : kept                 ? "; ours not drawn (fx game)"
+                                           : "; a one-shot: ours still drawn");
+            }
         }
         if (object && kept) {
             slot.object = object;
@@ -1256,6 +1298,16 @@ void GameTick() {
     const uint64_t now = GetTickCount64();
     const int ask = g_ask.exchange(0, std::memory_order_relaxed);
     const Settings s = Current();
+    // Jin's feet for our fire's aura (FlameScene), while it burns or fades.
+    if (g_active.load(std::memory_order_relaxed) || g_burning) {
+        float feet[3] = {};
+        const uintptr_t jin = Jin(base);
+        if (jin && ReadValue(jin + kPlace, &feet) && std::isfinite(feet[0] + feet[1] + feet[2])) {
+            std::lock_guard lock(g_feetLock);
+            std::memcpy(g_feet, feet, sizeof(g_feet));
+            g_feetTick = now;
+        }
+    }
     if (ask == 2 || (g_burning && !g_active.load(std::memory_order_relaxed))) {
         if (effects) StopAll(base, s.fade, "the burn is over");
         g_burning = false;
@@ -1415,6 +1467,86 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
 }
 
 bool Active() { return g_active.load(std::memory_order_relaxed); }
+
+void PoseJobAlive() {
+    if (g_active.load(std::memory_order_relaxed)) {
+        g_activeTick.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+}
+
+bool FlameScene(uint64_t now, flame::Scene* out) {
+    *out = flame::Scene();
+    const Settings s = Current();
+    const bool active = g_active.load(std::memory_order_relaxed);
+    // When it lit and when it went out, as this thread sees it (the flare and the fade).
+    static std::mutex lock;
+    static bool was = false;
+    static uint64_t litAt = 0, outAt = 0;
+    static bool toldBlade = false, toldSheathed = false, toldOff = false;
+    std::lock_guard held(lock);
+    if (active && !was) {
+        litAt = now ? now : 1;
+        outAt = 0;
+        toldBlade = toldSheathed = toldOff = false;
+    } else if (!active && was) {
+        outAt = now ? now : 1;
+    }
+    was = active;
+    if (!s.on || !litAt) return false;
+    const float since = static_cast<float>(now - litAt) / 1000.0f;
+    const float after = active ? -1.0f : static_cast<float>(now - outAt) / 1000.0f;
+    out->strength = flame::Strength(since, after);
+    if (!(out->strength > 0.0f)) return false;
+    const bool gameRuns = g_gameBladeRuns.load(std::memory_order_relaxed);
+    if (!OwnFx(s.fx, gameRuns)) {
+        if (!toldOff) {
+            toldOff = true;
+            Log("%s: fx %s: the game's psys burns on the blade: our own fire not drawn", kName,
+                FxSourceName(s.fx));
+        }
+        out->strength = 0.0f;
+        return false;
+    }
+    out->intensity = s.fxIntensity;
+    // The blade, guard to tip, wherever the hand has it this image (RealHit.h: either hand).
+    float guard[3], tip[3];
+    const bool blade = realhit::HeldBladeEnds(false, guard, tip);
+    if (blade) {
+        out->count = flame::BladeTongues(guard, tip, s.fxPoints, s.fxSize, out->tongue);
+        out->core = out->count > 0;
+        std::memcpy(out->coreFrom, guard, sizeof(guard));
+        std::memcpy(out->coreTo, tip, sizeof(tip));
+        out->coreRadius = flame::kCoreRadius * s.fxSize;
+    }
+    int aura = 0;
+    float feet[3] = {};
+    bool feetKnown = false;
+    {
+        std::lock_guard feetGuard(g_feetLock);
+        feetKnown = g_feetTick != 0 && now - g_feetTick <= kFeetFreshMs;
+        std::memcpy(feet, g_feet, sizeof(feet));
+    }
+    if (feetKnown && s.fxAura > 0) {
+        const float turn = flame::kAuraTurn * flame::ShaderTime(now);
+        aura = flame::AuraTongues(feet, s.fxAura, s.fxSize, turn, out->tongue + out->count);
+        out->count += aura;
+    }
+    if (blade && out->count > aura && !toldBlade) {
+        toldBlade = true;
+        Log("%s: fx own `blood blaze` (our shader, shaders/flame.hlsl) spawned at %d points along the "
+            "blade (guard to tip, following it each image) and %d round Jin; size %.2f, intensity "
+            "%.2f (fx %s%s)%s", kName, out->count - aura, aura, s.fxSize, s.fxIntensity,
+            FxSourceName(s.fx), gameRuns ? ", the game's psys too" : ", no game psys",
+            flame::Ready() ? "" : ": BUT its pipeline is NOT made (safe mode, no_flame_pipeline.txt, "
+                                  "or a failure: `pipeline:` lines): nothing shows");
+    } else if (!blade && since > 0.3f && !toldSheathed && active) {
+        toldSheathed = true;
+        Log("%s: fx own: the blade is not in a hand (sheathed): %d flame(s) round Jin now%s, the "
+            "blade's when it is drawn", kName, aura, feetKnown ? "" : " (his feet not read yet)");
+    }
+    if (out->count <= 0 && !out->core) out->strength = 0.0f;
+    return out->strength > 0.0f;
+}
 
 // The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.
 namespace {
