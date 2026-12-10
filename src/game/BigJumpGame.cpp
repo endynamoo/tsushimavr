@@ -25,6 +25,7 @@
 #include "game/BigJump.h"
 #include "game/CombatArbiter.h"
 #include "game/MushinGame.h"
+#include "game/RealHit.h"
 
 namespace tsv::bigjump {
 namespace {
@@ -64,6 +65,12 @@ std::atomic<float> g_airVz{0.0f};       // his vertical speed in the flight's la
 std::atomic<float> g_hold{0.0f};
 std::atomic<uint32_t> g_holdId{0};
 std::atomic<float> g_groundSpeed{0.0f};
+// The double jump's turn to the gaze (BigJump.h AimDirection): for this jump id, from this tick,
+// from the way he flew, to this heading. The flight's thread only.
+uint32_t g_aimId = 0;
+uint64_t g_aimStart = 0;
+float g_aimFrom[2] = {};
+float g_aimHeading = 0.0f;
 // A game jump's launch when none was seen yet (bout of 14:31:05: about 89 cm under the skill's
 // gravity; replaced by the first plain launch seen).
 constexpr float kFallbackVz = 600.0f;
@@ -185,6 +192,21 @@ void OnAir(safetyhook::Context& ctx) {
             }
         }
     }
+    // The double jump's turn toward the gaze, over kAimTime s.
+    if (g_aimId == id) {
+        const float f = static_cast<float>(now - g_aimStart) / (kAimTime * 1000.0f);
+        float v[3] = {};
+        float dir[2] = {};
+        if (ReadVec(ctx.r9, v) && AimDirection(g_aimFrom, g_aimHeading, f, dir)) {
+            const float hold = g_holdId.load(std::memory_order_relaxed) == id
+                                   ? g_hold.load(std::memory_order_relaxed)
+                                   : 0.0f;
+            const float speed = std::fmax(Horizontal(v), hold);
+            WriteFloat(ctx.r9, dir[0] * speed);
+            WriteFloat(ctx.r9 + 4, dir[1] * speed);
+        }
+        if (f >= 1.0f) g_aimId = 0;  // turned: the game's steering from here
+    }
     if (g_askId.load(std::memory_order_relaxed) != id || g_doneId.load(std::memory_order_relaxed) == id)
         return;
     g_doneId.store(id, std::memory_order_relaxed);
@@ -215,6 +237,22 @@ void OnAir(safetyhook::Context& ctx) {
         }
         Log("jump: carried %.0f cm/s forward (+%.0f boost) into the double jump",
             static_cast<double>(speedNow), static_cast<double>(hold - speedNow));
+    }
+    // double_aim gaze: it turns toward where the player looks, over kAimTime s.
+    float heading = 0.0f;
+    if (s->aimGaze && realhit::Gaze(&heading)) {
+        g_aimId = id;
+        g_aimStart = now;
+        g_aimFrom[0] = vel[0];
+        g_aimFrom[1] = vel[1];
+        g_aimHeading = heading;
+        float to[2];
+        GazeForward(heading, to);
+        const float turn = std::fabs(std::remainder(
+            std::atan2(to[1], to[0]) - std::atan2(vel[1], vel[0]), 6.2831853f));
+        Log("jump: the double jump turns %.0f deg to the gaze over %.1f s",
+            static_cast<double>(Horizontal(vel) > 1.0f ? turn * 57.29578f : 0.0f),
+            static_cast<double>(kAimTime));
     }
     const float launchZ = g_launchZ.load(std::memory_order_relaxed);
     const float g = std::fabs(ReadFloat(ctx.rdi + 0x88));

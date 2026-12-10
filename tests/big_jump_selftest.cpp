@@ -204,8 +204,8 @@ void TestDoubleTiming() {
     At(g, 7, 0.00f, true, 700.0f);   // the jump's own press, held into the air
     At(g, 7, 0.03f, false, 690.0f);  // a bounce
     GateOut o = At(g, 7, 0.061f, true, 660.0f);
-    Check("timing: 61 ms after take-off: not yet, not the game's", !o.ask && !o.aToGame &&
-                                                                     o.notYet == NotYet::TooSoon);
+    Check("timing: 61 ms after take-off: not yet, the game's (a ledge grab)",
+          !o.ask && o.aToGame && o.notYet == NotYet::TooSoon);
     At(g, 7, 0.10f, false, 600.0f);
     o = At(g, 7, 0.224f, true, 150.0f);  // 37.794: a fresh press near the top
     Check("timing: the next press near the top gets it", o.ask && o.notYet == NotYet::None);
@@ -243,6 +243,28 @@ void TestDoubleTiming() {
     Check("timing: then near the top: yes", o.ask);
     Settings s = Parse("double_after 0.3 double_rise 100\n", true, nullptr);
     Check("timing: words", Near(s.doubleAfter, 0.3f) && Near(s.doubleRise, 100.0f));
+}
+
+void TestAim() {
+    Check("aim: double_aim words", Parse("on", true, nullptr).aimGaze &&
+                                       !Parse("double_aim flight", true, nullptr).aimGaze);
+    float f[2];
+    GazeForward(0.0f, f);
+    Check("aim: heading 0 is +y", Near(f[0], 0.0f) && Near(f[1], 1.0f));
+    const float from[2] = {600.0f, 0.0f};  // flying along +x
+    float out[2];
+    AimDirection(from, 0.0f, 0.0f, out);
+    Check("aim: the start is the way he flew", Near(out[0], 1.0f) && Near(out[1], 0.0f));
+    AimDirection(from, 0.0f, 1.0f, out);
+    Check("aim: the end is the gaze", Near(out[0], 0.0f) && Near(out[1], 1.0f));
+    AimDirection(from, 0.0f, 0.5f, out);
+    Check("aim: half way, 45 degrees", Near(out[0], std::sqrt(0.5f)) && Near(out[1], std::sqrt(0.5f)));
+    const float back[2] = {0.0f, -600.0f};  // straight away from the gaze: turns, no zero
+    AimDirection(back, 0.0f, 0.5f, out);
+    Check("aim: turning round never passes through nothing", Near(Horizontal(out), 1.0f));
+    const float still[2] = {0.0f, 0.0f};
+    AimDirection(still, 3.14159265f / 2.0f, 0.2f, out);
+    Check("aim: standing: the gaze at once", Near(out[0], -1.0f) && Near(out[1], 0.0f, 1e-3f));
 }
 
 void TestFallLevel() {
@@ -283,6 +305,7 @@ int main() {
     TestSpeed();
     TestGate();
     TestDoubleTiming();
+    TestAim();
     TestFallLevel();
     TestPlaces();
     std::printf("big_jump_selftest: %d checks, %d failures\n", g_checks, g_failures);
