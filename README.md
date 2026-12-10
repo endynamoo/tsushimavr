@@ -10,6 +10,8 @@
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
+> **Jin buffs incoming.** Combat is tough right now. The plan is to buff both sides each update, Jin and the enemies, until it gets truly wild, and only then think about nerfing anything.
+
 A **VR-first total conversion built on Ghost of Tsushima: Director's Cut** (PC). You play in
 first person in a headset. Jin's body follows yours, and you fight with your own hands: draw,
 swing, block, parry, throw and pull back the katana and the tanto, punch and block with your
