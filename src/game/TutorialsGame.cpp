@@ -11,7 +11,7 @@
 #include "game/OccupationGame.h"
 #include "game/StoryProbe.h"
 #include "game/StoryProbeGame.h"
-#include "game/StoryStampGame.h"
+#include "game/TaskGraphGateGame.h"
 #include "game/Tutorials.h"
 #include "platform/CrashGuard.h"
 
@@ -41,8 +41,8 @@ void NoteImage() { Pass(false); }
 // tutorial card that stops its time, prompt_stop pressed A and lifted the pause, and this pass
 // ran 0.7 s later: the card's lock on Jin's moves stayed (no sword, no game movement, only room
 // scale). So the stamp calls this right after its read-back, still under the black, so the
-// trainers are complete before any card can show. TODO after 0.2: one shared gate for every
-// system that writes to the task graph, with the stamp running its follow-ups in order.
+// trainers are complete before any card can show. It writes as the stamp, through the task
+// graph's gate the stamp holds (TaskGraphGateGame.h).
 void PassNow() { Pass(true); }
 
 namespace {
@@ -53,7 +53,10 @@ void Pass(bool fromStamp) {
     if (!fromStamp && now < g_next) return;
     g_next = now + kPassEveryMs;
     if (!storyprobe::ReadsAllowed() || !storyprobe::GraphFound() || storyprobe::InTitleWorld()) return;
-    if (!fromStamp && storystamp::HoldsWorldRequests()) {
+    // The stamp's own pass (PassNow, under its hold) writes as the stamp; any other pass waits
+    // while another part holds the task graph's gate (TaskGraphGateGame.h).
+    const taskgate::Writer writer = fromStamp ? taskgate::Writer::StoryStamp : taskgate::Writer::Tutorials;
+    if (!taskgate::Allows(writer)) {
         if (!g_saidHeld) {
             g_saidHeld = true;
             Log("tutorials: waiting (the story stamp holds the world's requests: the spirit start)");
@@ -118,13 +121,13 @@ void Pass(bool fromStamp) {
     for (uint32_t w : picks) {
         g_asked[w] = 1;
         const uintptr_t task = storyprobe::RuntimeTask(w, tasks[w].id);
-        if (!task || !occupation::RequestState(task, kAskComplete)) {
+        if (!task || !taskgate::RequestState(writer, task, kAskComplete)) {
             ++refused;
             continue;
         }
         ++asked;
     }
-    if (asked > 0) occupation::RunRequests();
+    if (asked > 0) taskgate::RunRequests(writer);
     g_askedTotal += asked;
     const uint32_t first = picks.front();
     Log("tutorials: %d of the game's tutorial pop-ups (trainers) asked complete so they never show "

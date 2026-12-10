@@ -23,7 +23,7 @@
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
 #include "game/RealHit.h"
-#include "game/StoryStampGame.h"
+#include "game/TaskGraphGateGame.h"
 
 namespace tsv::fortress {
 namespace {
@@ -656,7 +656,7 @@ void StartReoccupy(const Settings& s, const std::set<uint64_t>& only, const char
             Say("fortress:   left: " + where + ": " + ReWhyText(ReWhy::NoGraphTask));
             continue;
         }
-        const bool queued = occupation::RequestState(occTask, kReqAvailable);
+        const bool queued = taskgate::RequestState(taskgate::Writer::Fortress, occTask, kReqAvailable);
         Record(ChangeLine(true, p.c.occ.id, p.c.occ.state, kReqAvailable, p.c.key, p.c.kind, p.c.pos));
         Say("fortress:   re-occupy: " + where + ": liberation mission requested Available" +
             (queued ? "" : " (NOT queued: the graph is not ready or an exception)"));
@@ -675,7 +675,7 @@ void StartReoccupy(const Settings& s, const std::set<uint64_t>& only, const char
     }
     Say(line);
     if (!real || jobs.empty()) return;
-    const bool ran = occupation::RunRequests();
+    const bool ran = taskgate::RunRequests(taskgate::Writer::Fortress);
     Say(std::string("fortress: re-occupy: the graph's queue ") + (ran ? "ran" : "FAILED to run") +
         "; checked in 2 s, then the NotOccupied missions");
     g_jobs = std::move(jobs);
@@ -739,7 +739,7 @@ void StartRestore(const Settings& s, uint64_t now) {
             continue;
         }
         const uintptr_t task = occupation::GraphTask(*node);
-        if (!task || !occupation::RequestState(task, item.request)) {
+        if (!task || !taskgate::RequestState(taskgate::Writer::Fortress, task, item.request)) {
             Say(std::string(head) + ": NOT queued (its graph task, or the graph not ready)");
             continue;
         }
@@ -752,7 +752,7 @@ void StartRestore(const Settings& s, uint64_t now) {
     Say("fortress: restore: " + std::to_string(items.size()) + " change(s) to put back, " +
         std::to_string(jobs.size()) + " requested" + (real ? "" : " (probe: logged only)"));
     if (jobs.empty()) return;
-    const bool ran = occupation::RunRequests();
+    const bool ran = taskgate::RunRequests(taskgate::Writer::Fortress);
     Say(std::string("fortress: restore: the graph's queue ") + (ran ? "ran" : "FAILED to run") + "; checked in 2 s");
     g_restoreJobs = std::move(jobs);
     g_phase = Phase::CheckRestore;
@@ -769,7 +769,7 @@ void RunPhase(const Settings& s, uint64_t now) {
             std::string line = "fortress:   " + PlaceName(j.c) + ": liberation mission Complete -> " +
                                TaskStateName(st) + (j.occTook ? "" : " (REFUSED by the game: the camp stays free)");
             if (j.occTook && j.wantNotOcc) {
-                if (occupation::RequestState(j.notOccTask, kReqUnavailable)) {
+                if (taskgate::RequestState(taskgate::Writer::Fortress, j.notOccTask, kReqUnavailable)) {
                     Record(ChangeLine(false, j.c.notOcc.id, j.c.notOcc.state, kReqUnavailable, j.c.key, j.c.kind,
                                       j.c.pos));
                     line += std::string("; its NotOccupied mission (") + TaskStateName(j.c.notOcc.state) +
@@ -782,7 +782,7 @@ void RunPhase(const Settings& s, uint64_t now) {
             Say(line);
         }
         if (lowered) {
-            const bool ran = occupation::RunRequests();
+            const bool ran = taskgate::RunRequests(taskgate::Writer::Fortress);
             Say(std::string("fortress: re-occupy: the graph's queue ") + (ran ? "ran" : "FAILED to run") +
                 " for " + std::to_string(lowered) + " NotOccupied mission(s)");
         }
@@ -884,10 +884,10 @@ void NoteImage(bool gameplay, bool menu) {
         g_nextRead = 0;
     }
     if (play && jin) RunPhase(s, now);
-    // Not while the spirit start is armed or a story stamp runs (StoryStampGame.h): the requests
-    // wait, still due.
+    // Not while another part holds the task graph's gate (the story stamp, through the spirit
+    // start: TaskGraphGateGame.h): the requests wait, still due.
     if (play && jin && g_phase == Phase::Idle && (g_restoreDue || g_reoccupyDue) &&
-        !storystamp::HoldsWorldRequests()) {
+        taskgate::Allows(taskgate::Writer::Fortress)) {
         if (g_restoreDue) {
             StartRestore(s, now);
         } else {

@@ -18,9 +18,11 @@ void ReadSwitch(const std::wstring& dir);
 // Every image of the main view: the watch, the stamp and the check, on the game's thread.
 void NoteImage();
 
-// While the spirit start is armed and not over, or a stamp runs: other parts' graph requests
-// (overrun's camps, fortress re-occupation) wait. Their queue runs let the missions' rules
-// complete the whole prologue at once mid-ride (bout 253: the early trigger). Any thread.
+// While the spirit start is armed and not over, or a stamp runs: the stamp holds the task
+// graph's gate (TaskGraphGateGame.h), so other parts' graph requests (overrun's camps, fortress
+// re-occupation, tutorials, crunch_occupy) wait or are refused. Their queue runs let the
+// missions' rules complete the whole prologue at once mid-ride (bout 253: the early trigger).
+// The world look's gate reads this (WorldLookGame.cpp). Any thread.
 bool HoldsWorldRequests();
 
 // The spirit start's summary ("spirit start: done ...") was logged in this world (until the

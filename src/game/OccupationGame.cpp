@@ -1,4 +1,5 @@
 #include "game/OccupationGame.h"
+#include "game/TaskGraphGateGame.h"
 #include "core/SwitchFiles.h"
 
 #include <windows.h>
@@ -465,6 +466,10 @@ bool g_keyWas = false;
 uint64_t g_dumpAt = 0;          // a dump is due at this tick (0 none)
 const char* g_dumpWhy = "";
 uint64_t g_lastManual = 0;
+// crunch_occupy's request after a load, waiting while another part holds the task graph's gate
+// (the story stamp, through the spirit start: TaskGraphGateGame.h).
+bool g_occupyDue = false;
+bool g_saidOccupyHeld = false;
 
 struct Requested {
     uintptr_t task = 0;
@@ -528,13 +533,18 @@ void Occupy(const Settings& s, uint64_t now) {
             continue;
         }
         if (!s.dry) {
+            // Through the task graph's gate (TaskGraphGateGame.h), as every other writer.
+            if (!taskgate::Admit(taskgate::Writer::Occupation, graphTask, kRequestAvailable)) {
+                Say(line + ": NOT requested (the task graph's gate: another part holds it)");
+                continue;
+            }
             if (!CallRequest(graphTask, kRequestAvailable)) line += " FAILED (an exception)";
             g_requested.push_back({graphTask, c.id, t.slot, c.from});
         }
         Say(line);
     }
     if (!s.dry && !g_requested.empty()) {
-        const bool ran = CallProcess();
+        const bool ran = taskgate::AdmitRun(taskgate::Writer::Occupation) && CallProcess();
         Say(std::string("occupation: the queue ") + (ran ? "ran" : "FAILED to run (an exception)") +
             "; the states are checked in 2 s");
         g_verifyAt = now + 2000;
@@ -606,10 +616,21 @@ void NoteImage(bool gameplay, bool menu) {
     if (g_watch.Update(now, Jin(), ready, play, settle)) {
         Say("occupation: load " + std::to_string(g_watch.loads) + ": the world has settled");
         if (occupyOn) {
-            Occupy(s, now);
-            if (dumpOn) ScheduleDump(now + 4000, "load, after crunch_occupy");
+            g_occupyDue = true;
         } else if (dumpOn) {
             ScheduleDump(now, "load");
+        }
+    }
+    if (g_occupyDue && (!occupyOn || TitleWorld())) g_occupyDue = false;
+    if (g_occupyDue && ready) {
+        if (taskgate::Allows(taskgate::Writer::Occupation)) {
+            g_occupyDue = false;
+            g_saidOccupyHeld = false;
+            Occupy(s, now);
+            if (dumpOn) ScheduleDump(now + 4000, "load, after crunch_occupy");
+        } else if (!g_saidOccupyHeld) {
+            g_saidOccupyHeld = true;
+            Say("occupation: occupy waits: another part holds the task graph (the spirit start)");
         }
     }
     if (g_verifyAt && now >= g_verifyAt) {

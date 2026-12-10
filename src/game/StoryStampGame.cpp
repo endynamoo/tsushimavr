@@ -25,6 +25,7 @@
 #include "game/SpiritStart.h"
 #include "game/StoryProbe.h"
 #include "game/StoryProbeGame.h"
+#include "game/TaskGraphGateGame.h"
 #include "game/StoryStamp.h"
 #include "platform/CrashGuard.h"
 #include "xr/Fade.h"
@@ -174,7 +175,7 @@ void Ask(const Request& q, std::vector<Request>* asked = &g_asked) {
              q.word, Hex(q.id).c_str(), q.name);
         return;
     }
-    if (!occupation::RequestState(task, q.code)) {
+    if (!taskgate::RequestState(taskgate::Writer::StoryStamp, task, q.code)) {
         ++g_refused;
         Sayf("%s: the request was NOT queued: %s word %u %s %s", kTag, KindName(q.kind), q.word,
              Hex(q.id).c_str(), q.name);
@@ -194,7 +195,7 @@ size_t AskAll(const Plan& p, std::vector<Request>* asked) {
             Ask(q, asked);
             ++n;
         }
-        if (n > 0) occupation::RunRequests();
+        if (n > 0) taskgate::RunRequests(taskgate::Writer::StoryStamp);
     }
     return asked->size() - before;
 }
@@ -499,9 +500,12 @@ void NoteImage() {
     const bool seqRuns =
         g_seq.step() != spiritstart::Step::Watch && g_seq.step() != spiritstart::Step::Done;
     const bool stamping = g_phase != Phase::Watch && g_phase != Phase::Done;
-    g_hold.store(on && !g_dry.load(std::memory_order_relaxed) &&
-                     (seqRuns || stamping || (g_armed && g_phase == Phase::Watch)),
-                 std::memory_order_relaxed);
+    const bool hold = on && !g_dry.load(std::memory_order_relaxed) &&
+                      (seqRuns || stamping || (g_armed && g_phase == Phase::Watch));
+    g_hold.store(hold, std::memory_order_relaxed);
+    // The task graph's gate (TaskGraphGateGame.h): every other part's writes wait or are refused
+    // while this holds; renewed each image.
+    taskgate::Hold(hold);
     const bool busy = seqRuns || stamping;
     if (now - g_lastPass < (busy ? kBusyPassMs : kPassMs)) return;
     g_lastPass = now;
@@ -649,7 +653,7 @@ void NoteImage() {
                 }
                 if (n > 0) break;
             }
-            const bool ran = n > 0 && occupation::RunRequests();
+            const bool ran = n > 0 && taskgate::RunRequests(taskgate::Writer::StoryStamp);
             if (n > 0) {
                 Sayf("%s: queue run %d: %zu of %d asked, %s", kTag, g_group, g_asked.size() - before,
                      n, ran ? "the queue ran" : "the queue did NOT run");

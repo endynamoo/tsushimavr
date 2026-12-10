@@ -25,7 +25,7 @@
 #include "game/OniGroups.h"
 #include "game/Overrun.h"
 #include "game/SpawnSystem.h"
-#include "game/StoryStampGame.h"
+#include "game/TaskGraphGateGame.h"
 #include "game/SystemicDump.h"
 #include "game/SystemicDumpGame.h"
 
@@ -296,7 +296,7 @@ void RunCamps(const std::vector<occupation::Location>& locations, uint64_t now) 
             Say("overrun:   camp left: " + PlaceName(r.c) + ": " + CampWhyText(CampWhy::NoGraphTask));
             continue;
         }
-        const bool queued = occupation::RequestState(occTask, fortress::kReqAvailable);
+        const bool queued = taskgate::RequestState(taskgate::Writer::Overrun, occTask, fortress::kReqAvailable);
         Record(fortress::ChangeLine(true, r.c.occ.id, r.c.occ.state, fortress::kReqAvailable, r.c.key, r.c.kind,
                                     r.c.pos));
         Say(std::string("overrun:   camp occupied (") + what + "): " + PlaceName(r.c) + ": liberation " +
@@ -327,7 +327,7 @@ void RunCamps(const std::vector<occupation::Location>& locations, uint64_t now) 
         if (g_state.retaken.insert(key).second) g_stateDirty = true;
     }
     if (jobs.empty()) return;
-    const bool ran = occupation::RunRequests();
+    const bool ran = taskgate::RunRequests(taskgate::Writer::Overrun);
     Say(std::string("overrun: camps: the graph's queue ") + (ran ? "ran" : "FAILED to run") + "; checked in 2 s");
     g_campJobs = std::move(jobs);
     g_campPhase = CampPhase::CheckOcc;
@@ -348,7 +348,8 @@ void CampPhaseStep(uint64_t now) {
                 continue;
             }
             ++took;
-            if (j.wantNotOcc && occupation::RequestState(j.notOccTask, fortress::kReqUnavailable)) {
+            if (j.wantNotOcc &&
+                taskgate::RequestState(taskgate::Writer::Overrun, j.notOccTask, fortress::kReqUnavailable)) {
                 Record(fortress::ChangeLine(false, j.c.notOcc.id, j.notOccFrom, fortress::kReqUnavailable, j.c.key,
                                             j.c.kind, j.c.pos));
                 ++lowered;
@@ -357,7 +358,7 @@ void CampPhaseStep(uint64_t now) {
         Say("overrun: camps: " + std::to_string(took) + " liberation(s) took, " + std::to_string(not_) +
             " did not; " + std::to_string(lowered) + " Ambient mission(s) requested Unavailable");
         if (lowered) {
-            occupation::RunRequests();
+            taskgate::RunRequests(taskgate::Writer::Overrun);
             g_campPhase = CampPhase::CheckNotOcc;
             g_campAt = now + 2000;
             return;
@@ -972,10 +973,11 @@ void NoteImage(bool gameplay, bool menu) {
         g_campJobs.clear();
         g_campPhase = CampPhase::Idle;
     }
-    // The spirit start armed or a story stamp running (StoryStampGame.h): the camps' requests
-    // wait (their queue run let the missions' rules complete the whole prologue mid-ride, bout
-    // 253). The load stays due: the camps run once it is over.
-    const bool held = storystamp::HoldsWorldRequests();
+    // Another part holds the task graph's gate (the story stamp, through the spirit start:
+    // TaskGraphGateGame.h): the camps' requests wait (their queue run let the missions' rules
+    // complete the whole prologue mid-ride, bout 253). The load stays due: the camps run once
+    // it is over.
+    const bool held = !taskgate::Allows(taskgate::Writer::Overrun);
     if (g_loadDue && held && !g_saidHeld) {
         g_saidHeld = true;
         Say("overrun: the camps wait: the spirit start (story.txt stamp) is armed or running");

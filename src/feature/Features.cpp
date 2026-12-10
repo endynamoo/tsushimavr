@@ -1,5 +1,7 @@
 #include "feature/Features.h"
 
+#include "game/TaskGraphGateGame.h"
+
 // The table (docs/FEATURE-BASE.md "Registry"): one line per feature, in run order. A feature
 // added later is one class plus one row here; the hub is not touched. `after` holds what an
 // ordering comment in the hub used to say; Registry::Validate checks it at the start.
@@ -9,7 +11,8 @@ namespace tsv::feature {
 namespace {
 
 void Build(Registry& r) {
-    (void)r;  // P0: the base only, nothing migrated yet
+    // The story task graph's gate (TaskGraphGateGame.h): its health only; the writers call it.
+    r.Add(&taskgate::TableRow());
 }
 
 }  // namespace
