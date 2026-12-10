@@ -1,0 +1,192 @@
+# The feature base: one shape for every feature
+
+**Status:** design, 2026-12-10. Nothing is built yet. Branch `feat/feature-base`.
+
+**Goal:** new code inherits a base, or is registered into it. It is never wired into the hub by hand.
+Decoupled, modular OOP, done in phases that each change no behaviour.
+
+## Why
+
+Today's numbers (main at 0.2.12):
+
+- **The hub, `src/game/CameraProbe.cpp`, is 25,802 lines.** It drives about 110 features by hand:
+  - about 45 `Install` calls in `Start()`, plus a separate hand-kept list of about 26 `Remove` calls in `Stop()`;
+  - a 2,600-line control thread that reads 210 switch files;
+  - the per-image block in `OnSetPose`, and the blend block in `OnSteadyBlend`.
+- **`src/xr/HeadTracking.cpp` (9,170 lines) is a second hub,** on the XR thread.
+- **No base class and no `virtual` anywhere.** Each feature is free functions plus static state.
+  They hook in through four ad-hoc shapes: `Install/Remove`, `ReadSwitch(dir)` or `SetX/SetFile`,
+  `NoteImage(...)` / `Step` / `Tick`, and `GameTick`.
+- **Shared game state has several writers and no owner.** This caused yesterday's bugs:
+  - **Story task graph:** written by StoryStamp, Overrun, Fortress, Tutorials and Occupation. Three of them check
+    `storystamp::HoldsWorldRequests()` themselves. Occupation's own path doesn't check it.
+  - **Fades:** written by StoryStamp and HeadTracking.
+  - **One-shot pad presses:** about 10 writers.
+  - **Time dilation:** this one already has a working arbiter, `clockslot` (Challenge, Mushin, InGameMenu).
+    It is the model for the others.
+
+The seams already exist. Almost every feature is split into `Foo.h`, logic with no game code that is
+self-tested, and `FooGame.cpp`, the game side. The base class formalises the game side and leaves `Foo.h` alone.
+
+## The design
+
+```mermaid
+classDiagram
+    direction LR
+
+    class Feature {
+        <<abstract>>
+        +Name() string_view
+        +Switch() wstring_view
+        +Install(InstallCtx) bool
+        +Remove()
+        +ReadSwitch(SwitchView)
+        +OnImage(ImageCtx)
+        +OnBlend(BlendCtx)
+        +OnXr(XrCtx)
+        +Health() FeatureHealth
+    }
+    class Registry {
+        -Entry entries[]
+        +Add(Feature*, Order)
+        +InstallAll(InstallCtx)
+        +RemoveAll()
+        +ReadSwitches(dir)
+        +Image(ImageCtx)
+        +Blend(BlendCtx)
+        +Xr(XrCtx)
+        +OrderNames() list
+    }
+    class ImageCtx {
+        <<snapshot>>
+        +bool gameplay
+        +bool menu
+        +bool cutscene
+        +CameraKind kind
+        +uintptr_t jin
+        +uint64 nowMs
+    }
+    class Arbiter~Resource~ {
+        <<template, pure, self-tested>>
+        +Ask(owner, priority, untilMs) Lease
+        +Release(Lease)
+        +Owner() Owner
+        +Allows(owner) bool
+    }
+    class TaskGraphGate {
+        +Request(owner, task, state) Verdict
+        +Hold(owner, untilMs) Lease
+    }
+    class FadeArbiter
+    class PadPressArbiter
+    class ClockSlot {
+        <<exists: clockslot>>
+    }
+
+    Feature <|-- StoryStampFeature
+    Feature <|-- TutorialsFeature
+    Feature <|-- OverrunFeature
+    Feature <|-- FortressFeature
+    Feature <|-- HeadwearFeature
+    Feature <|-- MoreFeatures : about 110 more
+    Registry o-- Feature : runs in fixed order
+    Registry ..> ImageCtx : builds once per image
+    Arbiter <|-- TaskGraphGate
+    Arbiter <|-- FadeArbiter
+    Arbiter <|-- PadPressArbiter
+    Arbiter <|-- ClockSlot
+    StoryStampFeature ..> TaskGraphGate : Hold during the spirit start
+    TutorialsFeature ..> TaskGraphGate : Request
+    OverrunFeature ..> TaskGraphGate : Request
+    FortressFeature ..> TaskGraphGate : Request
+    TaskGraphGate ..> Occupation : the one call to the game
+```
+
+### `Feature`: the base class (`src/feature/Feature.h`)
+
+- **Every hook is a virtual with an empty default.** A feature overrides only the hooks it uses.
+  - `Install(ctx)` / `Remove()`: hooks and byte checks. `Remove` is called for everything `Install` installed,
+    so no list is kept by hand.
+  - `ReadSwitch(view)`: on the control thread every 500 ms. `SwitchView` wraps `switches::` for this feature's
+    file: present, on, text, and word lookups.
+  - `OnImage(ctx)`: on the game thread, once per main-view image. It replaces `NoteImage`, `Step` and `Tick`.
+  - `OnBlend(ctx)`: on the game thread, the volume-blend hook. It replaces `GameTick`.
+  - `OnXr(ctx)`: on the XR thread.
+  - `Health()`: whether it is installed and active, with its last error. The debug panel lists these, so the logs
+    can show why a feature didn't run.
+- **The contexts are read-only snapshots, built once per call by the hub.**
+  - Features stop working out `gameplay`, `menu` and `cutscene` for themselves.
+  - Today about 15 features each take their own mix of `NoteImage(gameplay, menu, cutscene)`.
+- **Threading rule:** `ReadSwitch` writes to atomics or a mutex-guarded config, and `OnImage`/`OnBlend` read them.
+  That is the pattern today, now in one place.
+
+### `Registry`: one ordered table (`src/feature/Features.cpp`)
+
+- **One line per feature, in an explicit table. No static self-registration.** This matches AGENTS.md:
+  "per-item data in one table". The order is deterministic, with no static-initialisation-order surprises.
+- **Ordering is data:** the table's order is the run order. Today's comments, such as "enemydefend before
+  fakeattack, fakeattack before hitlog", become `after` fields, and a selftest checks them.
+- **`OrderNames()` and a golden test:** a selftest pins today's exact call order. Every migration phase must keep
+  it identical. That is how each phase is proven to change no behaviour.
+- **A feature added later is one class plus one table row.** The hub isn't touched.
+
+### `Arbiter<Resource>`: one owner per shared thing (`src/feature/Arbiter.h`)
+
+- **Pure logic, header-only, self-tested.** It generalises `clockslot`: an owner asks with a priority and an
+  expiry, gets a lease, and releases it.
+- **`TaskGraphGate` wraps `occupation::RequestState`/`RunRequests`, the single funnel to the game.**
+  - StoryStamp holds the gate for the whole spirit start.
+  - Every other writer asks through the gate and gets `Granted`, `Queued` or `Refused(reason)`, logged.
+  - The four `HoldsWorldRequests()` checks go away. Occupation's own path gets gated too.
+  - This closes the class of bug that pushed the story forward during the prologue and rolled Jin back to his
+    teens.
+- **`FadeArbiter` and `PadPressArbiter` come later.** They follow the same pattern for fades and one-shot presses.
+
+### What stays the same
+
+- `Foo.h` logic files and their selftests are unchanged.
+- `FooGame.cpp` keeps its free functions during migration. The `FooFeature` class calls them, and then they are
+  folded in.
+- Switch files, ShippedDefaults, the launcher and `uninstall.ps1` registration are unchanged.
+- **Layer rule:** the `feature/` layer may depend on `core/` and `platform/`, and features depend on `feature/`.
+  The hub depends only on the Registry. Nothing in `Foo.h` depends on `feature/`.
+
+## Migration phases
+
+**Rules for every phase:**
+- No behaviour change.
+- The golden order test passes.
+- All selftests pass.
+- A flat boot smoke check: the log's feature list matches the previous build's.
+- One PR per phase or two, merged through Sentinel.
+
+| Phase | What moves | Why this order |
+|---|---|---|
+| P0 | `Feature`, `Registry`, `Arbiter`, the contexts, the golden order test, a `tsv_selftest()` CMake helper | The base, with nothing migrated yet |
+| P1 | **TaskGraphGate**, and the 5 task-graph writers ask through it | Yesterday's bug class, and the highest value |
+| P2 | The ~15 `ReadSwitch` + `NoteImage` features (story, menus, world look, battlefield…) become `Feature`s | They already have the right shape, so the risk is lowest |
+| P3 | `Install`/`Remove` (about 45) moves into the Registry, and `Stop()`'s hand list goes away | Nothing can be left un-removed |
+| P4 | The `OnSteadyBlend` features (fightblur, worldlook, sunshine, mushin, legendsworld, chihomura, grasstouch) | A small, self-contained block |
+| P5 | The combat steps in `OnSetPose` (realhit, dismember, gash, ragdoll, weapons, horde…) | Ordering matters, so the `after` fields go in here |
+| P6 | The XR-thread hub in HeadTracking (seamless, menus, fade, debug panel), plus `FadeArbiter` and `PadPressArbiter` | A second thread and a second hub |
+| P7 | Switches the hub parses for features (tanto, dualwield, sneak, finder, eyeanchor…) move into each feature's `ReadSwitch` | The control thread shrinks by its largest share |
+| P8 | Glue that exists only as a header inside the hub (reins, bow grips, lean body…) gets its own `FooGame.cpp` + Feature | The hub ends as a thin driver |
+
+**Order of the next phases:** P0 and P1 come first. After them, a new feature already plugs into the base, and the
+gate fixes the known bug class. P2 to P8 then go one at a time, without blocking feature work.
+
+## Today: yellow to green
+
+The README has **61 🟡, 1 🔧 and 51 ✅**. Because the refactor changes no behaviour, the green pass and the
+refactor can run side by side.
+
+1. **Fix what we already know is wrong before the test:**
+   - the 🔧 cutscene skip into the spirit start: read the ride task;
+   - the HUD red flash;
+   - the Mushin README wording, which doesn't match the code's default mode;
+   - STATUS.md's stale roadmap ("no VR HUD");
+   - the UML section 4 out-of-date items: war scale x9 and Oni 4x6.
+2. **One test sheet, grouped by area, for one exhaustive headset run at the end of the day:**
+   view/HUD, body and movement, weapons, combat, hand-to-hand, skills and Jutsu, world and enemies, gadgets and
+   loot, riding and input, story and menus.
+3. **Turn each item green from the recording and the log.** Anything that fails becomes a fix, not a yellow.
