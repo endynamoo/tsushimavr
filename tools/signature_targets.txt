@@ -214,6 +214,9 @@ ResolveSet            0x8FB680  code  docs/RE-NOTES.md          sets Resolve (he
 ResolveSetStore       0x8FB6AD  code  src/game/InfiniteResolve.h hook: rcx = the hero, xmm1 = the new Resolve, xmm6 = the old one, r8 = the reason
 ResolveAdjust         0x8E28E0  code  docs/RE-NOTES.md          ADJUST_ULTIMATE_CHARGES's native (hero, delta, reason, flag): a spend is 0 with ability 0x8F, a gain is scaled by stat 217
 ResolveCurrent        0x8EB250  code  docs/RE-NOTES.md          ULTIMATE_CHARGES_CUR's getter: hero +0x43A4 (his most with ability 0x8F, InfiniteUltimate)
+# The flat game's experience (progression.txt noxp: ProgressionXp.h, docs/RE-NOTES.md "Experience")
+XpAdjust              0x519030  code  docs/RE-NOTES.md          adds experience (save 0x1CF52B0, track, delta, flag, context): the one writer of the profile's XP; tracks 0/1 give the technique points
+XpAdjustHook          0x519039  code  src/game/ProgressionXp.h  hook: past the zero test; edx = the track, r8d = the delta, r9b = the flag, [rsp] = the caller
 ResolveMax            0x8EB310  code  src/game/InfiniteResolve.h ULTIMATE_CHARGES_MAX's getter: 3 + the hero's stat 167 (+0x4644)
 ReviveCost            0x8E6E60  code  docs/RE-NOTES.md          the wounded revive's Resolve cost: {1, 2, 3, 3}[difficulty], times stat 98 when set
 # Thrown gadgets (torso_gadgets.txt, gadget_probe.txt)

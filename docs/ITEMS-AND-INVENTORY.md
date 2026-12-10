@@ -292,7 +292,9 @@ shows it and the player's buttons go to the game. `on` leaves the game's own car
 only logs them. The story stamp's gifts are off by default for 0.2 (`gifts` in story.txt asks
 for them).
 
-**Not done tonight: the gain itself.** The XP and Legend rank are not found in the exe yet. The
+**The gain itself (found 2026-12-10, untested):** the one experience writer `+0x519030` is hooked and
+stopped with `off` or `noxp` (docs/RE-NOTES.md "Experience and technique points"). The earlier plan, before it was
+found: the XP and Legend rank were not found in the exe yet. The
 way in: the HUD's XP / rank bar is a HUD screen, so watch which task or native fills it when an
 enemy dies (story.txt `probe` shows the task rows that complete; a level-up is a `huptask_*` /
 legend-rank row). Then either hook the native that adds XP and zero it for Jin, or complete the

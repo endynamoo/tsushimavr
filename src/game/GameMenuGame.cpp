@@ -14,6 +14,7 @@
 #include "core/SwitchFiles.h"
 #include "game/GameMenu.h"
 #include "game/Progression.h"
+#include "game/ProgressionXpGame.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::gamemenu {
@@ -693,6 +694,8 @@ void ReadSettings(const std::wstring& dir) {
             Log("progression: %s (progression.txt)%s", progression::ModeName(c.mode),
                 c.unknown ? "; words not understood in it" : "");
         }
+        // The experience itself (ProgressionXp.h): `off` stops it, `noxp` / `xp` / `xpprobe` own.
+        progressionxp::SetMode(progression::XpMode(c));
     }
     static const wchar_t* kFile = L"game_menu.txt";
     bool there = false;

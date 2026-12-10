@@ -24,6 +24,7 @@ add_library(tsushimavr SHARED
     src/game/CutsceneSkipGame.cpp
     src/game/PromptStopGame.cpp
     src/game/GameMenuGame.cpp
+    src/game/ProgressionXpGame.cpp
     src/game/FlatFastForwardGame.cpp
     src/game/SkipSeekProbe.cpp
     src/game/SkipProbeGame.cpp
