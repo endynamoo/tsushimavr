@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/EnemyDefendGame.h"
 #include "game/HeavySwing.h"
 
@@ -1029,5 +1030,26 @@ void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output) {
     }
     if (g_hunts.load(std::memory_order_relaxed) > 0) Hunt(job, output);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "deathprobe"; }
+    // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook.
+    bool Install(const feature::InstallCtx& c) override {
+        deathprobe::Install(c.base, c.dir);
+        return true;
+    }
+    void Remove() override {
+        deathprobe::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::deathprobe

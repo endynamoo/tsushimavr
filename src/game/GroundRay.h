@@ -13,6 +13,10 @@
 #include "game/NativeDrop.h"
 #include "game/RayBatch.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::groundray {
 
 inline constexpr int kItems = 4;  // 0 the katana, 1 the scabbard, 2 the tanto, 3 its sheath
@@ -136,5 +140,8 @@ struct Census {
     float along[kCrossed] = {};
 };
 bool Look(const float from[3], const float to[3], uintptr_t ignore, Census* out);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::groundray

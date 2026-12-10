@@ -64,8 +64,8 @@ void OnDamage(uintptr_t target, uintptr_t hit);
 // Any thread: it burns now.
 bool Active();
 
-// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4): the
-// blend's GameTick.
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4,
+// P3): its install and removal, and the blend's GameTick.
 feature::Feature& TableRow();
 
 }  // namespace tsv::chihomura

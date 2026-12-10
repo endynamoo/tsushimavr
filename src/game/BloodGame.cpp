@@ -12,6 +12,7 @@
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "feature/Feature.h"
 
 // More blood (Blood.h has the rules and the static notes). The owner, 2026-12-06: "Can we
 // increase all blood effects by like 150%".
@@ -554,5 +555,23 @@ float SpotRadiusFactor() {
     // ScaleRadius leaves the radius alone for a factor of 0 or less (or not a number).
     return k > 0.0f && std::isfinite(k) ? k : 1.0f;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "blood"; }
+    // blood.txt: more blood, through the game's blood scale's readers.
+    bool Install(const feature::InstallCtx& c) override {
+        blood::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::blood

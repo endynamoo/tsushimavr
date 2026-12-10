@@ -6,6 +6,10 @@
 #include "game/DismemberGame.h"
 #include "game/Gash.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // gash.txt (Gash.h): the game's side. Install checks the game's ADD_BLOOD_AT_FIXED_POS worker,
 // the hub it calls and the model's request (each byte-checked, or found by its signature and
 // checked again) and logs each as found or NOT found: with any missing there are no gashes.
@@ -29,5 +33,8 @@ void QueueClean(weapon::BladeId blade);
 // The camera update only: sends what the wipe queued (a few strips at a time), with a line for
 // each run of strips and one for the clean (the blade's level before and after).
 void Step();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::gash

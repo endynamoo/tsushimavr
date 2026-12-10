@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/BlockHit.h"  // GameTimeScale
 #include "game/DeathProbe.h"
 #include "game/GroundRay.h"
@@ -943,5 +944,26 @@ void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output) {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "ragdoll"; }
+    // ragdoll.txt.
+    bool Install(const feature::InstallCtx& c) override {
+        ragdoll::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        ragdoll::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::ragdoll

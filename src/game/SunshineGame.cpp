@@ -552,6 +552,11 @@ public:
     void OnBlend(const feature::BlendCtx&) override {
         sunshine::Tick();
     }
+    // Optional: sunshine.txt's clock, sun and weather, each checked by its bytes.
+    bool Install(const feature::InstallCtx& c) override {
+        sunshine::Install(c.base);
+        return true;
+    }
 };
 TableRowFeature g_tableRow;
 

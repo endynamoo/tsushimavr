@@ -5,6 +5,10 @@
 
 #include "game/EnemyWeaponProbe.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // enemy_weapons.txt (EnemyWeaponProbe.h; captures/ENEMY-WEAPONS-RESEARCH-2026-12-07.md, E0/P2):
 // the game's side. It only reads the game.
 namespace tsv::enemyweapons {
@@ -48,5 +52,8 @@ int AllFollowed(FollowedBlade* out, int most);
 // any more (false). A taken one is never published as loose, and its life is not followed
 // while it is taken.
 void SetTaken(uintptr_t weapon, bool taken);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::enemyweapons

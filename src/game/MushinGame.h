@@ -172,4 +172,7 @@ bool SpendJinResolve(uintptr_t base, float amount);
 // blend's wind and storm.
 feature::Feature& TableRow();
 
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): Mushin's layers' install (MushinLayers.cpp).
+feature::Feature& LayersRow();
+
 }  // namespace tsv::mushin

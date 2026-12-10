@@ -20,6 +20,9 @@ namespace tsv::feature {
 
 struct Order {
     std::vector<std::string> after;  // names of rows that must come earlier in the table
+    // Which of the hub's Start() points installs the row (Feature.h InstallStage). Install order
+    // is by stage, then table order; every other hook runs in table order.
+    InstallStage stage = InstallStage::BeforeHooks;
 };
 
 class Registry {
@@ -30,8 +33,9 @@ public:
     // Every broken `after` (unknown, or not earlier in the table), one line each; empty: fine.
     std::vector<std::string> Validate() const;
 
-    // Install in table order; the count that said yes.
-    int InstallAll(const InstallCtx& ctx);
+    // Install the rows of ctx.stage, in table order; the count that said yes. `refused`, if
+    // given, gets the names whose Install said no.
+    int InstallAll(const InstallCtx& ctx, std::vector<std::string>* refused = nullptr);
     // Remove every installed feature, in the reverse of the order they were installed.
     void RemoveAll();
 

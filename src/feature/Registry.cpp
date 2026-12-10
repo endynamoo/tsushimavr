@@ -34,12 +34,16 @@ std::vector<std::string> Registry::Validate() const {
     return errors;
 }
 
-int Registry::InstallAll(const InstallCtx& ctx) {
+int Registry::InstallAll(const InstallCtx& ctx, std::vector<std::string>* refused) {
     int n = 0;
     for (size_t i = 0; i < entries_.size(); ++i) {
         Entry& e = entries_[i];
+        if (e.order.stage != ctx.stage) continue;
         if (e.installed.load(std::memory_order_acquire)) continue;
-        if (!e.feature->Install(ctx)) continue;
+        if (!e.feature->Install(ctx)) {
+            if (refused) refused->push_back(e.name);
+            continue;
+        }
         e.installed.store(true, std::memory_order_release);
         installOrder_.push_back(i);
         ++n;

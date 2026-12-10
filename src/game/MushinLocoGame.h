@@ -5,6 +5,10 @@
 
 #include <cstdint>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::mushinloco {
 
 // Once at start (CameraProbe, after movesolve::Install): the two walks of the skill manager and
@@ -35,5 +39,8 @@ bool GaitSpeeds(float* run, float* sprint);
 // Any thread: the calling thread is inside Jin's own skill manager (its think or move walk) while
 // native is on. The move solve's turn sites use it (MoveSolveGame.cpp).
 bool InJinsScope();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::mushinloco

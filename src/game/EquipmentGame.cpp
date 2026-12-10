@@ -15,6 +15,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/ModSaveGame.h"
 
 namespace tsv::equipment {
@@ -581,5 +582,23 @@ void NoteRestored(const char* kind, bool ok, const char* why) {
             why ? why : "?");
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "equipment"; }
+    // equipment.txt: NxSave's slot write and read, for the records.
+    bool Install(const feature::InstallCtx& c) override {
+        equipment::Install(c.base, c.dir);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::equipment

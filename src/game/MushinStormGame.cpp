@@ -1,4 +1,5 @@
 #include "game/MushinStormGame.h"
+#include "feature/Feature.h"
 #include "game/Mushin.h"
 
 #include <windows.h>
@@ -749,5 +750,23 @@ void ApplyStorm(uint8_t* set) {
     }
     g_writing = true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class StormRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "mushinstorm"; }
+    // The storm's looks and the weather maker, checked by name and bytes.
+    bool Install(const feature::InstallCtx& c) override {
+        mushin::InstallStorm(c.base);
+        return true;
+    }
+};
+StormRowFeature g_stormRow;
+
+}  // namespace
+
+feature::Feature& StormRow() { return g_stormRow; }
 
 }  // namespace tsv::mushin

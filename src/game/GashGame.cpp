@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "feature/Feature.h"
 #include "game/BloodGame.h"
 #include "game/RealHit.h"
 
@@ -902,5 +903,23 @@ void Step() {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "gash"; }
+    // gash.txt: the game's ADD_BLOOD_AT_FIXED_POS for spots along a cut.
+    bool Install(const feature::InstallCtx& c) override {
+        gash::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::gash

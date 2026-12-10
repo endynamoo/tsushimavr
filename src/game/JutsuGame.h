@@ -5,6 +5,10 @@
 
 #include "game/Jutsu.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Jutsu, the game's side (Jutsu.h has the rules, docs/JUTSU.md the design). The hand signs
 // (xr/HeadTracking.cpp, the XR thread) ask for a spell by its effect id; this checks the
 // cooldown and the cost, logs the answer, and starts the effect: Ghost Host and Chi-Homura
@@ -37,5 +41,8 @@ bool IsSpiritDog(uintptr_t person);
 // The game's thread (RealHit's camera update): Kemuri's smoke asked by a cast, and the Spirit
 // Dog's life (made, turned, let go).
 void GameStep(uintptr_t jin, bool dead, uint64_t now);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::jutsu

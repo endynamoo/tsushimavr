@@ -1,4 +1,5 @@
 #include "game/BlockHit.h"
+#include "feature/Feature.h"
 #include "game/JinArms.h"
 #include "game/SlowMotion.h"
 
@@ -1984,5 +1985,25 @@ void LogSparks() {
         made[0] + made[1], ContactSparks() ? "" : " (sparks.txt is off, only counted)",
         met[0] ? text[0] : "nothing", met[1] ? text[1] : "nothing");
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "blockhit"; }
+    bool Install(const feature::InstallCtx& c) override {
+        blockhit::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        blockhit::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::blockhit

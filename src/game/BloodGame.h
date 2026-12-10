@@ -5,6 +5,10 @@
 
 #include "game/Blood.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // blood.txt (Blood.h): the game's side. Install finds the game's blood scale getter and the
 // places that use what it gives (each byte-checked, or found by its signature and checked
 // again), logs each as found or NOT found, and puts a mid hook on each found one: a place
@@ -46,5 +50,8 @@ float SpotRadiusFactor();
 // What blood.txt multiplies a request's limits by on anyone but Jin (Blood.h LimitScale of
 // `limits`: 1 by default), so that gash.txt can send a face's spots at the game's own.
 float OthersLimitScale();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::blood

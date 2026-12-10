@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // infinite_resolve.txt (InfiniteResolve.h, docs/RE-NOTES.md "Jin's Resolve"): one mid hook on
 // the store of the game's Resolve setter (+0x8FB6AD), made at the start whether the file is
 // there or not, only if the game's bytes there and in the maximum's getter are as expected.
@@ -22,5 +26,8 @@ void TopUp(uintptr_t base);
 bool On();
 // The game's code matched: Jin + kResolveAt is his Resolve on this build.
 bool PlaceKnown();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::infiniteresolve

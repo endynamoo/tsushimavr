@@ -14,6 +14,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/LegendsWorldGame.h"
 #include "game/OniGroupsGame.h"
@@ -1875,5 +1876,25 @@ void Set(bool on, const Settings& settings) {
             g_hordeReady ? "" : " (NOT ready: the roster code is not as expected, nothing is added)");
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemies"; }
+    bool Install(const feature::InstallCtx& c) override {
+        enemies::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemies::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemies

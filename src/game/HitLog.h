@@ -8,6 +8,10 @@
 
 #include <cstdint>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::hitlog {
 
 void Install(uintptr_t base);
@@ -35,5 +39,8 @@ void AimScan(uintptr_t jin);
 // when his active weapon's move or his pair move changes ("move: ..."), to find his guard.
 void SetRecording(bool on);
 void Sample(uintptr_t jin);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::hitlog

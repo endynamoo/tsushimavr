@@ -5,6 +5,10 @@
 
 #include "game/Equipment.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // equipment.txt (Equipment.h, docs/EQUIPMENT-PERSISTENCE.md): the game's side of equipment
 // persistence. NxSave's slot write (+0x473F90, vtable slot 9) and read (+0x4731E0, slot 10) are
 // hooked: each save of a slot writes a record of what Jin had and where, keyed by the save's
@@ -48,5 +52,8 @@ struct PutBack {
 };
 bool TakePutBack(const char* kind, PutBack* out);
 void NoteRestored(const char* kind, bool ok, const char* why);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::equipment

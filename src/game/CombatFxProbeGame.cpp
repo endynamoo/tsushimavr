@@ -636,6 +636,9 @@ public:
     void OnImage(const feature::ImageCtx& c) override {
         combatfxprobe::NoteImage(c.gameplay);
     }
+    void Remove() override {
+        combatfxprobe::Remove();
+    }
 };
 TableRowFeature g_tableRow;
 

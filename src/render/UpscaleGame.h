@@ -21,6 +21,10 @@
 
 #include "render/Upscale.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::upscale {
 
 // From the camera's start (CameraProbe.cpp). Reads upscale.txt and the game's graphics
@@ -46,5 +50,8 @@ struct GameView {
     char twinProvider[64] = "";   // its provider (FSR 4 from the driver, like the game's)
 };
 GameView Game();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::upscale

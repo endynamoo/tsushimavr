@@ -12,6 +12,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::legends {
 
 // At start: the game's code checked by its bytes (logged ready / NOT ready).
@@ -35,5 +39,8 @@ void NoteSent(uintptr_t target, float amount);
 
 // Any thread: whether `target` is a swapped enemy now (his own `hits` make him tougher).
 bool Swapped(uintptr_t target);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::legends

@@ -116,6 +116,33 @@ void TestInstallRemove() {
     Check("remove: twice removes nothing", g_calls.empty());
 }
 
+// Install stages (P3): each InstallAll installs only its stage's rows, in table order; the
+// removal is the reverse of the install order across the stages, not of the table's.
+void TestStages() {
+    g_calls.clear();
+    Probe a("a"), b("b"), c("c", false), d("d");
+    Registry r;
+    r.Add(&a, {.stage = InstallStage::AfterSwordTimer});
+    r.Add(&b);
+    r.Add(&c, {.stage = InstallStage::AfterArrowCounts});
+    r.Add(&d, {.after = {"b"}, .stage = InstallStage::AfterArrowCounts});
+    Check("stages: valid", r.Validate().empty());
+    std::vector<std::string> refused;
+    InstallCtx ctx;
+    Check("stages: before hooks: b", r.InstallAll(ctx, &refused) == 1 && refused.empty());
+    r.Image({});
+    Check("stages: a later row's hooks wait for its stage", g_calls == std::vector<std::string>{"install b", "image b"});
+    ctx.stage = InstallStage::AfterArrowCounts;
+    Check("stages: arrow counts: d (c says no)", r.InstallAll(ctx, &refused) == 1);
+    Check("stages: the refusal is named", refused == std::vector<std::string>{"c"});
+    ctx.stage = InstallStage::AfterSwordTimer;
+    Check("stages: sword timer: a", r.InstallAll(ctx) == 1);
+    g_calls.clear();
+    r.RemoveAll();
+    Check("stages: removed in reverse of install order",
+          g_calls == std::vector<std::string>{"remove a", "remove d", "remove b"});
+}
+
 void TestHooks() {
     g_calls.clear();
     Probe a("a"), b("b", false), c("c");
@@ -182,6 +209,7 @@ void TestSwitches() {
 int main() {
     TestOrderAndAfter();
     TestInstallRemove();
+    TestStages();
     TestHooks();
     TestSwitches();
     std::printf("feature_registry_selftest: %d checks, %d failed\n", g_checks, g_failures);

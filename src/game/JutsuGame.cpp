@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/CameraProbe.h"
 #include "game/ChiHomuraGame.h"
 #include "game/GhostClones.h"
@@ -369,5 +370,23 @@ void GameStep(uintptr_t jin, bool dead, uint64_t now) {
         "the sign; the cost: %s",
         kName, feet[0], feet[1], feet[2], (now > ask ? now - ask : 0) / 1000.0, paid);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "jutsu"; }
+    // The hand-sign spells.
+    bool Install(const feature::InstallCtx& c) override {
+        jutsu::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::jutsu

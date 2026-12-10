@@ -10,6 +10,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/EnemySidestep.h"
 
 namespace tsv::enemydodge {
@@ -827,5 +828,25 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const
     }
     return true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemydodge"; }
+    bool Install(const feature::InstallCtx& c) override {
+        enemydodge::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemydodge::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemydodge

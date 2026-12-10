@@ -21,6 +21,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/MushinLoco.h"
 
 namespace tsv::mushinloco {
@@ -348,5 +349,24 @@ void Frame(bool focus, float real) {
         snapshotCounts();
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "mushinloco"; }
+    // Optional (MushinLoco.h): Jin's whole walk/run on his own clock in Mushin's focus
+    // (mushin.txt "locomotion native"); every site checked by its bytes.
+    bool Install(const feature::InstallCtx& c) override {
+        mushinloco::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::mushinloco

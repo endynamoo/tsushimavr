@@ -5,6 +5,10 @@
 
 #include "game/Headwear.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Jin's head, hair, mask and helmet in the view only (Headwear.h, docs/HEADWEAR.md,
 // docs/HEAD-SHADOW-PLAN.md 6): the game's side. Install finds the places where the game's draw
 // lists skip a draw whose mesh is empty (A and B, and D and E when found), the palette binder A
@@ -41,5 +45,8 @@ bool HeadFollow(float* neckLimitDeg);
 // From Jin's pose hook through his eyes: the distance from the main camera to his skull, cm
 // (head_view.txt's radius).
 void NoteEyeToHead(float cm);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::headwear

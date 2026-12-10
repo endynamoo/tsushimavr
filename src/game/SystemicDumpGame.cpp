@@ -890,6 +890,9 @@ public:
     void OnImage(const feature::ImageCtx& c) override {
         systemicdump::NoteImage(c.gameplay, c.menu);
     }
+    void Remove() override {
+        systemicdump::Remove();
+    }
 };
 TableRowFeature g_tableRow;
 

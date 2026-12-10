@@ -24,8 +24,8 @@ void Tick();
 // holds the game's sun override, so the night takes it from there and gives it back so.
 bool HoldsSun(float* hour);
 
-// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4): the
-// blend's Tick.
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4,
+// P3): its install, and the blend's Tick.
 feature::Feature& TableRow();
 
 }  // namespace tsv::sunshine

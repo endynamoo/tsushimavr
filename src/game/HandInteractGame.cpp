@@ -13,6 +13,7 @@
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "feature/Feature.h"
 
 namespace tsv::handinteract {
 namespace {
@@ -741,5 +742,26 @@ bool RequestSetState(uintptr_t interact) {
 void NoteTaken(uintptr_t interact) {
     g_takenNote.store(interact, std::memory_order_release);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "handinteract"; }
+    // hand_interact.txt: the game's interact notifier, followed.
+    bool Install(const feature::InstallCtx& c) override {
+        handinteract::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        handinteract::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::handinteract

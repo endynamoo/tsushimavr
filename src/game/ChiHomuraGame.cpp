@@ -1423,6 +1423,14 @@ public:
     void OnBlend(const feature::BlendCtx&) override {
         chihomura::GameTick();
     }
+    // The game's particle code, found now, logged.
+    bool Install(const feature::InstallCtx& c) override {
+        chihomura::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        chihomura::Remove();
+    }
 };
 TableRowFeature g_tableRow;
 

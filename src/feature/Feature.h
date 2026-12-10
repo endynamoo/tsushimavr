@@ -20,10 +20,23 @@
 
 namespace tsv::feature {
 
-// What started the mod: the game module's base and the game folder (the switch files' home).
+// The points in the hub's Start() where the table installs rows (P3): the hub's own hooks
+// still sit between the features' installs, so each row is installed at the point its Install
+// was called before, named for the hub's hook just before it. In this order.
+enum class InstallStage : uint8_t {
+    BeforeHooks,        // before the SetPose hook: rows whose other hooks run from the first image
+    AfterArrowCounts,   // after the bow's arrow-count hooks
+    AfterGadgetCounts,  // after Jin's gadget counts are found (CountPath)
+    AfterBlendHook,     // after the grass and the volume-blend (OnSteadyBlend) hooks
+    AfterSwordTimer,    // after the near-plane and the sword's put-away timer hooks
+};
+
+// What started the mod: the game module's base and the game folder (the switch files' home),
+// and which of Start()'s points this is (Registry::InstallAll installs that stage's rows).
 struct InstallCtx {
     uintptr_t base = 0;
     std::wstring dir;
+    InstallStage stage = InstallStage::BeforeHooks;
 };
 
 // The main view's camera for this image (the hub's CameraKind, as the features need it).
@@ -111,9 +124,10 @@ public:
     // The switch file ReadSwitch gets a view of (empty: none).
     virtual std::wstring_view Switch() const { return {}; }
 
-    // Hooks and byte checks. False: not installed, and no other hook of it runs.
+    // Hooks and byte checks, at the row's stage (Order::stage). False: not installed, and no
+    // other hook of it runs (the hub logs it).
     virtual bool Install(const InstallCtx&) { return true; }
-    // Called for every feature whose Install said yes, in reverse order.
+    // Called for every feature whose Install said yes, in the reverse of the install order.
     virtual void Remove() {}
 
     virtual void ReadSwitch(const SwitchView&) {}

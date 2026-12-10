@@ -687,6 +687,14 @@ public:
     void OnBlend(const feature::BlendCtx&) override {
         grasstouch::GameTick();
     }
+    // The same particle code, checked and logged.
+    bool Install(const feature::InstallCtx& c) override {
+        grasstouch::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        grasstouch::Remove();
+    }
 };
 TableRowFeature g_tableRow;
 

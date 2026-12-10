@@ -12,6 +12,10 @@
 #include <cstdio>
 #include <cstdlib>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::attackers {
 
 // .rdata, floats. Each has only the users named, so a change affects nothing else.
@@ -534,5 +538,8 @@ void Install(uintptr_t base);
 void Remove();  // gives the game its own tables back
 // From the control thread: whether more_attackers.txt is there, and what it asks for.
 void Set(bool on, const Settings& settings);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::attackers

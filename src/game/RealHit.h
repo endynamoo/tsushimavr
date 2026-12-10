@@ -18,6 +18,10 @@
 #include "game/Tanto.h"
 #include "game/Unarmed.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::realhit {
 
 // base: the game's image. If any of the game's code is not as expected, nothing is ever hit.
@@ -264,5 +268,8 @@ bool IsEnemy(uintptr_t person);
 // For debugtools::AllFoesNear (AllFoes.h).
 int SideOfPerson(uintptr_t person);
 int HostileSide();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::realhit

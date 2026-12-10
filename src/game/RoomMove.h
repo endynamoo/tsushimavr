@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Room scale: moves Jin's real position. The logic is in RoomFollow.h.
 //
 // The game works out his next position (+0x220), and +0x93FA80 copies it over his current
@@ -115,5 +119,8 @@ State Read();
 inline constexpr int kMostLed = 8;
 void Lead(uintptr_t person, const float to[2]);
 void Unlead(uintptr_t person);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::roommove
