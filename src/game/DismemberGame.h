@@ -44,6 +44,7 @@ struct Blow {
     bool animal = false;
     bool horse = false;
     bool kageKubi = false;  // Kage-Kubi's target: it cuts the head itself (RealHit KageHead)
+    const char* archetype = "unknown";  // his archetype's name (AnimalKind.h): brutes keep heads
 };
 
 // base: the game's image.
@@ -54,9 +55,11 @@ Config Current();
 // The camera update only (the game's thread, where every hit is made).
 void NoteHit(const Blow& blow);
 // Whether this killing blow, as it lands, would take a part off (JudgeFinisherCut: the cut's
-// own tests, his state before his death, a row for the neck or limb struck): RealHit then makes
-// it the player's own killing hit instead of the game's finisher. `text` gets the reason, for
-// the log. Changes nothing. The camera update only.
+// own tests, his state before his death, a row for the neck or limb struck) AND replace the
+// game's finisher (`finisher replace`): RealHit then makes it the player's own killing hit.
+// With `finisher keep` (the default) it is always false: the finisher plays, and a qualifying
+// neck cut is queued so that his head comes off when he dies in it. `text` gets the reason, for
+// the log. The camera update only.
 bool Qualifies(const Blow& blow, char* text, size_t size);
 void Step(uint64_t now);
 // The backstab (Backstab.h): his neck in the world, the joint of his rig that has the name of Jin's

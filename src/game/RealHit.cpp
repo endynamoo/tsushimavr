@@ -4967,6 +4967,9 @@ dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, fl
     b.horse = horse;
     b.kageKubi = g_kage.target() == hit.target && g_kage.step() != kagekubi::Step::Off &&
                  g_kage.step() != kagekubi::Step::Done;
+    int32_t archetype = -1;
+    b.archetype = ReadValue(hit.target + animal::kArchetype, &archetype) ? animal::Name(archetype)
+                                                                         : "unknown";
     return b;
 }
 
