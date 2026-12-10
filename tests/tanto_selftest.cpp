@@ -249,7 +249,9 @@ void TestDraw() {
                                                            out.nearMouth);
     in = Step(true, false, -30.0f + 20.0f);
     out = d.Update(in);
-    Check("sheathe: slides in with the hand", out.state == State::Inserting && out.travel == 6.0f);
+    // With the hand and the magnet (2026-12-10: DrawSheathe.h pullIn, one image of it).
+    Check("sheathe: slides in with the hand", out.state == State::Inserting &&
+                                                  std::fabs(out.travel - (6.0f - kSheathe.pullIn / 72.0f)) < 1e-3f);
     in = Step(false, false, -10.0f);
     out = d.Update(in);
     Check("sheathe: let go deep: put away", out.state == State::Returning && out.event == Event::Sheathed);
@@ -877,7 +879,80 @@ void TestSnatch() {
     Check("snatch: not without the grip", e.Update(in).state == State::Stored);
 }
 
+// The magnetic sheathe (2026-12-10: "a little bit more magnetic" when held upright): wider catch,
+// a looser line (still some twist), drawn in once caught; and tanto.txt's words.
+void TestMagnet() {
+    const auto drawn = [](Draw& d) {
+        d.Update(Step(true, true, 0.0f));
+        d.Update(Step(true, false, -20.0f));
+        for (int i = 0; i < 20; ++i) {
+            d.Update(Step(true, false, -30.0f));
+        }
+    };
+    const auto at = [](float radial, float deg) {
+        Draw::Input in = Step(true, false, -30.0f);
+        in.bladeKnown = true;
+        in.tip[0] = radial;
+        in.tip[2] = 0.5f;
+        in.along[2] = std::cos(deg * 3.14159265f / 180.0f);
+        in.along[0] = std::sin(deg * 3.14159265f / 180.0f);
+        return in;
+    };
+    {
+        Draw d;
+        drawn(d);
+        Check("magnet: 7 cm off the line and 40 deg turned: caught now", d.Update(at(7.0f, 40.0f)).state == State::Inserting);
+        Check("magnet: the catch is told", std::fabs(d.caughtMouth() - 7.0f) < 1e-3f && std::fabs(d.caughtAlign() - 40.0f) < 0.1f);
+    }
+    {
+        Draw d(tsv::weapon::TuneSheathe(kSheathe, 6.0f, 35.0f, 0.0f));  // the old numbers
+        drawn(d);
+        Check("magnet: the old catch refused that", d.Update(at(7.0f, 40.0f)).state == State::Held);
+    }
+    {
+        Draw d;
+        drawn(d);
+        Check("magnet: still some twist: 60 deg off is refused", d.Update(at(2.0f, 60.0f)).state == State::Held);
+    }
+    {
+        // Caught, the hand held still at the mouth: drawn all the way in by itself.
+        Draw d;
+        drawn(d);
+        d.Update(at(1.0f, 10.0f));
+        Draw::Output out{};
+        bool home = false;
+        for (int i = 0; i < 72 * 2 && !home; ++i) {
+            out = d.Update(Step(true, false, -30.0f));
+            home = out.event == Event::Sheathed;
+        }
+        Check("magnet: held still at the mouth, it is drawn in", home);
+        // Pulled back out against it, it comes out.
+        Draw e;
+        drawn(e);
+        e.Update(at(1.0f, 10.0f));
+        out = e.Update(Step(true, false, -30.0f - 12.0f));
+        Check("magnet: pulled out against it, it comes out", out.state == State::Held);
+    }
+    {
+        Draw d(tsv::weapon::TuneSheathe(kSheathe, NAN, NAN, 0.0f));
+        drawn(d);
+        d.Update(at(1.0f, 10.0f));
+        const Draw::Output out = d.Update(Step(true, false, -30.0f));
+        Check("magnet: sheathe_pull 0: the hand alone", out.state == State::Inserting && std::fabs(out.travel - 26.0f) < 1e-3f);
+    }
+    const Config c = Parse(true, "sheathe_mouth 10 sheathe_align 50 sheathe_pull 45 spot");
+    Check("config: the sheathe words", c.sheatheMouth == 10.0f && c.sheatheAlign == 50.0f && c.sheathePull == 45.0f && c.spot);
+    const Config bad = Parse(true, "sheathe_mouth 99 sheathe_align 1 sheathe_pull -3");
+    Check("config: out of range keeps the defaults", std::isnan(bad.sheatheMouth) && std::isnan(bad.sheatheAlign) &&
+                                                         std::isnan(bad.sheathePull) && !bad.spot);
+    const tsv::weapon::SheatheDef t = tsv::weapon::TuneSheathe(kSheathe, c.sheatheMouth, c.sheatheAlign, c.sheathePull);
+    Check("config: tuned", t.mouth == 10.0f && t.mouthHeld == 16.0f && std::fabs(t.align - std::cos(50.0f * 0.0174532925f)) < 1e-5f &&
+                               t.pullIn == 45.0f);
+    Check("defaults: looser than before", kSheathe.mouth == 8.0f && kSheathe.align < 0.82f && kSheathe.pullIn == 30.0f);
+}
+
 int main() {
+    TestMagnet();
     TestConfig();
     TestForcePull();
     TestPriority();

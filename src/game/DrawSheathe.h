@@ -54,6 +54,10 @@ struct SheatheDef {
     float escapeReach = 10.0f;  // cm: the tip this near the mouth counts for the escape
     float dropFrom = 35.0f;   // cm: its scabbard let go further than this from the belt falls
     float anchorIn = 0.12f;   // s to ease the drawing hand onto the handle (KeptOnHandle)
+    // The magnet (2026-12-10): once its tip has gone in at the mouth, it is drawn on in by
+    // itself this fast (cm/s) while the hand still holds it; the hand pulling out against it
+    // still takes it back out. 0: the hand alone (the katana's).
+    float pullIn = 0.0f;
 };
 
 // The katana's numbers (NativeDraw.h: kFree / kClear, kDeep / kClear, kTurn, kEscapeMs,
@@ -74,10 +78,39 @@ inline constexpr SheatheDef KatanaSheathe() {
 }
 
 // The tanto's (Tanto.h, bouts 152 to 230): the katana's shares and times, a short blade's mouth.
+// 2026-12-10 (the owner, in the headset: "make the tanto a little bit easier to put in when
+// you're holding it upright ... and the wrist twist, and that's fine because you do have to twist
+// the blade ... It just needs to be a little bit more magnetic"): the mouth's catch wider (6 to 8
+// cm on the belt, 12 to 14 held), the line it must keep looser (35 to 45 degrees: still some
+// twist), and once in, drawn on in at 30 cm/s. tanto.txt `sheathe_mouth`, `sheathe_align` and
+// `sheathe_pull` set them live (TuneSheathe).
+inline constexpr float kTantoSheatheMouth = 8.0f;     // cm (was 6)
+inline constexpr float kTantoSheatheAlign = 0.7071f;  // cos 45 degrees (was cos 35)
+inline constexpr float kTantoSheathePull = 30.0f;     // cm/s (was none)
 inline constexpr SheatheDef TantoSheathe() {
     SheatheDef d;
     d.name = "the tanto's";
-    return d;  // the defaults are the tanto's numbers
+    d.mouth = kTantoSheatheMouth;
+    d.mouthHeld = 14.0f;  // was 12
+    d.align = kTantoSheatheAlign;
+    d.pullIn = kTantoSheathePull;
+    return d;
+}
+
+// tanto.txt's words over a def: the mouth's catch (cm; the held sheath's grows with it, 6 cm
+// wider), the line (degrees off the sheath's), the magnet (cm/s). NAN or out of range: kept.
+inline SheatheDef TuneSheathe(SheatheDef d, float mouthCm, float alignDeg, float pullCmS) {
+    if (std::isfinite(mouthCm) && mouthCm >= 2.0f && mouthCm <= 20.0f) {
+        d.mouth = mouthCm;
+        d.mouthHeld = mouthCm + 6.0f;
+    }
+    if (std::isfinite(alignDeg) && alignDeg >= 5.0f && alignDeg <= 85.0f) {
+        d.align = std::cos(alignDeg * 0.0174532925f);
+    }
+    if (std::isfinite(pullCmS) && pullCmS >= 0.0f && pullCmS <= 200.0f) {
+        d.pullIn = pullCmS;
+    }
+    return d;
 }
 
 // --- The rules (one for every weapon with a scabbard) ----------------------------------------

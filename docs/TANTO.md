@@ -391,3 +391,24 @@ with the katana in its scabbard, near a wall, a tree, a fence or crates, and lat
     a poke straight at him; never a finisher, no cuts.
 
 Report for each step: works / does not / looks wrong, with the time in the recording.
+
+## A more magnetic sheathe (2026-12-10, UNTESTED IN GAME)
+
+The owner, in the headset: "make the tanto a little bit easier to put in [the sheath] when you're
+holding it upright. Right now it's a little bit weird, and the wrist twist, and that's fine
+because you do have to twist the blade ... It just needs to be a little bit more magnetic."
+
+- The catch is wider: the tip within 8 cm of the mouth's line (was 6), 14 with the sheath in a
+  hand (was 12).
+- The line is looser: within 45 degrees of the sheath's (was 35); 60 degrees off is still refused,
+  so the blade must still be turned in.
+- Once caught it is drawn on in at 30 cm/s while the grip holds it (DrawSheathe.h `pullIn`): held
+  still at the mouth, it goes all the way in in about a second; pulling out against it still
+  takes it back out. The katana has no magnet (its own machine).
+- tanto.txt, read live: `sheathe_mouth <cm>` (2 to 20; the held sheath's is 6 more),
+  `sheathe_align <deg>` (5 to 85), `sheathe_pull <cm/s>` (0 to 200; 0 is the hand alone).
+
+**Log:** `tanto: sheathe: the mouth catches its tip within 8.0 cm of its line (14.0 with the sheath
+in a hand), lined up within 45 deg, then drawn in at 30 cm/s ...` when the numbers change, and
+each catch: `tanto: sheathe caught at 3.2 cm off the mouth's line, 28 deg off it (mouth 8.0 cm,
+align 45 deg): going into its sheath, drawn in at 30 cm/s`.

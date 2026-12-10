@@ -185,12 +185,16 @@ void TestTanto() {
     Check("tanto: the hand on its handle is HeldBlade.h's, bit for bit", same);
 
     const w::SheatheDef s = w::TantoSheathe();
-    Check("tanto: its draw numbers as before (0.6, 0.4, 6, 14, cos 35, 0.16 s, 120 cm/s, 4 cm)",
-          s.freeShare == 0.6f && s.deepShare == 0.4f && s.mouth == 6.0f && s.nearMouth == 14.0f &&
-              s.align == 0.82f && s.turnTime == 0.16f && s.backSpeed == 120.0f && s.outPast == 4.0f);
-    Check("tanto: its escape and held-sheath numbers as before (10 cm, 1 s, cos 90, 20 cm, 0.7 s, 12, 8)",
+    // 2026-12-10, "a little bit more magnetic": the mouth 6 to 8 cm, the line cos 35 to cos 45,
+    // drawn in at 30 cm/s once caught (DrawSheathe.h TantoSheathe).
+    Check("tanto: its draw numbers (0.6, 0.4, 8, 14, cos 45, 0.16 s, 120 cm/s, 4 cm, in at 30 cm/s)",
+          s.freeShare == 0.6f && s.deepShare == 0.4f && s.mouth == 8.0f && s.nearMouth == 14.0f &&
+              s.align == w::kTantoSheatheAlign && s.turnTime == 0.16f && s.backSpeed == 120.0f &&
+              s.outPast == 4.0f && s.pullIn == 30.0f);
+    Check("tanto: its escape and held-sheath numbers (10 cm, 1 s, cos 90, 20 cm, 0.7 s, 14, 8)",
           s.escapeReach == 10.0f && s.escapeTime == 1.0f && s.alignHeld == 0.0f && s.armAway == 20.0f &&
-              s.armTime == 0.7f && s.mouthHeld == 12.0f && s.mouthHeldDepth == 8.0f);
+              s.armTime == 0.7f && s.mouthHeld == 14.0f && s.mouthHeldDepth == 8.0f);
+    Check("katana: no magnet (its own machine)", w::KatanaSheathe().pullIn == 0.0f);
     Check("tanto: the katana's shares and times, a short blade's mouth",
           s.freeShare == w::KatanaSheathe().freeShare && s.deepShare == w::KatanaSheathe().deepShare &&
               s.turnTime == w::KatanaSheathe().turnTime && s.escapeTime == w::KatanaSheathe().escapeTime &&

@@ -8271,6 +8271,23 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         }
     }
     const State before = blade.state();
+    // tanto.txt's sheathe words (DrawSheathe.h TuneSheathe), live; said when they change.
+    {
+        const weapon::SheatheDef tuned =
+            weapon::TuneSheathe(tanto::kSheathe, cfg.sheatheMouth, cfg.sheatheAlign, cfg.sheathePull);
+        static float saidMouth = -1.0f, saidAlign = -1.0f, saidPull = -1.0f;
+        if (tuned.mouth != saidMouth || tuned.align != saidAlign || tuned.pullIn != saidPull) {
+            saidMouth = tuned.mouth;
+            saidAlign = tuned.align;
+            saidPull = tuned.pullIn;
+            Log("tanto: sheathe: the mouth catches its tip within %.1f cm of its line (%.1f with the sheath "
+                "in a hand), lined up within %.0f deg, then drawn in at %.0f cm/s (tanto.txt sheathe_mouth, "
+                "sheathe_align, sheathe_pull)",
+                tuned.mouth, tuned.mouthHeld, std::acos(std::fmax(-1.0f, std::fmin(1.0f, tuned.align))) * 57.29578f,
+                tuned.pullIn);
+        }
+        blade.SetDef(tuned);
+    }
     const tanto::Draw::Output out = blade.Update(in);
     if (g_tantoPinch.load(std::memory_order_relaxed) && out.state != State::Held &&
         out.state != State::Inserting) {
@@ -8491,7 +8508,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             xr::TickPulse(0.6f);
             challenge::NoteDraw(challenge::Source::Tanto, side);
             break;
-        case Event::Inserting: Log("tanto: its tip in the mouth: going into its sheath"); break;
+        case Event::Inserting:
+            Log("tanto: sheathe caught at %.1f cm off the mouth's line, %.0f deg off it (mouth %.1f cm, "
+                "align %.0f deg%s): going into its sheath, drawn in at %.0f cm/s",
+                blade.caughtMouth(), blade.caughtAlign(), held.held ? blade.def().mouthHeld : blade.def().mouth,
+                std::acos(std::fmax(-1.0f, std::fmin(1.0f, held.held ? blade.def().alignHeld : blade.def().align))) *
+                    57.29578f,
+                held.held ? ", the sheath in a hand" : "", blade.def().pullIn);
+            break;
         case Event::Sheathed:
             if (out.escaped) {
                 Log("tanto: ESCAPE: its tip held at the mouth for %.1f s, put away whatever "
