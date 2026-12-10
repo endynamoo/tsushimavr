@@ -399,6 +399,25 @@ set_target_properties(driver_stack_hook_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# safetyhook's mid hooks made while other threads run the hooked code (the vendored
+# externals/safetyhook, patched: bout 264's crash at start, 2026-12-09). Run:
+#   build\bin\mid_hook_race_selftest.exe
+add_executable(mid_hook_race_selftest
+    tests/mid_hook_race_selftest.cpp
+    externals/safetyhook/safetyhook.cpp
+    externals/safetyhook/Zydis.c
+)
+target_include_directories(mid_hook_race_selftest PRIVATE externals/safetyhook)
+target_compile_definitions(mid_hook_race_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(mid_hook_race_selftest PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:/permissive- /utf-8 /W3>
+)
+set_target_properties(mid_hook_race_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the VR camera math (header only, no game or headset). Run:
 #   build\bin\camera_math_selftest.exe
 add_executable(camera_math_selftest tests/camera_math_selftest.cpp)

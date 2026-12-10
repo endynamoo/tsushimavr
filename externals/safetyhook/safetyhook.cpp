@@ -652,6 +652,10 @@ std::expected<void, InlineHook::Error> InlineHook::e9_hook(const std::shared_ptr
     }
 #endif
 
+    if (m_before_patch) {
+        m_before_patch(m_before_patch_context, m_trampoline.data());
+    }
+
     std::optional<Error> error;
 
     // jmp from original to trampoline.
@@ -718,6 +722,10 @@ std::expected<void, InlineHook::Error> InlineHook::ff_hook(const std::shared_ptr
 
     if (auto result = emit_jmp_ff(src, dst, data); !result) {
         return std::unexpected{result.error()};
+    }
+
+    if (m_before_patch) {
+        m_before_patch(m_before_patch_context, m_trampoline.data());
     }
 
     std::optional<Error> error;
@@ -876,14 +884,27 @@ std::expected<void, MidHook::Error> MidHook::setup(
     store(m_stub.data() + 0x59, m_stub.data() + m_stub.size() - 8);
 #endif
 
-    auto hook_result = InlineHook::create(allocator, m_target, m_stub.data());
+    // TsushimaVR patch: the stub's return slot gets the trampoline BEFORE the jump to the stub
+    // is written (upstream stored it after, below: a thread in the hooked code in between ran
+    // the stub and returned to address 0). The store after setup stays, the same value.
+    InlineHook hook{};
+    hook.m_before_patch = [](void* stub, uint8_t* trampoline) {
+#ifdef _M_X64
+        store(static_cast<uint8_t*>(stub) + sizeof(asm_data) - 8, trampoline);
+#else
+        store(static_cast<uint8_t*>(stub) + sizeof(asm_data) - 4, trampoline);
+#endif
+    };
+    hook.m_before_patch_context = m_stub.data();
 
-    if (!hook_result) {
+    if (const auto setup_result = hook.setup(allocator, m_target, m_stub.data()); !setup_result) {
         m_stub.free();
-        return std::unexpected{Error::bad_inline_hook(hook_result.error())};
+        return std::unexpected{Error::bad_inline_hook(setup_result.error())};
     }
 
-    m_hook = std::move(*hook_result);
+    hook.m_before_patch = nullptr;
+    hook.m_before_patch_context = nullptr;
+    m_hook = std::move(hook);
 
 #ifdef _M_X64
     store(m_stub.data() + sizeof(asm_data) - 8, m_hook.trampoline().data());
