@@ -100,3 +100,49 @@ Deploy, start from the launcher, ride the open world near a camp or a wandering 
 - Crash risk: a new call into the game, made from the camera update's thread (the thread the
   mod's members, hits and Jin's placing already use; the game's script natives make the same
   call from their own). If it crashes at the first person, `person 0` is the way back.
+
+## Live run 1 (2026-12-10 14:49, test/combined-2026-12-10b) and the crash
+
+[live] The person path worked: `the person path is ready`, 28 persons made by the game, 26 of the
+groups' members appeared (`appeared ... 250 ms after it was made`), all made at (0 0 0) and placed
+beside their group. One Oni member: `the game's person call made NO person`. Then the game
+crashed 67 ms after two more appeared: `0xC0000005 at +0xA4B5F8, reading 0x220`, stack
+`+0xA4B5F8 <- +0xA628A7 <- +0xA60DBE <- +0x8CD4E9 <- +0x8CCC21 <- ... <- +0x408780` (the main
+update). The minidump holds the stacks only (no heap).
+
+What it reads [static]:
+
+- `+0x8CD4E4` is an encounter's update (rbp = the encounter): it takes the encounter's combat
+  director (`[encounter+0x710]`, whose `+0x28` is the encounter) and calls `+0xA60DB0` ->
+  `+0xA62500` -> `+0xA4B5A0`.
+- `+0xA4B5A0` walks `[[director+0x28]+0x740]` (count `+0x748`): the encounter's rosters, and for
+  each reads `[roster+0x220]` (its members) with **no null test**. The crash: a null roster.
+- The encounter's "rosters spawned and ready" (`+0x8B9430`) does test both its lists (`+0x740`,
+  `+0x758`) for null entries and is not ready while one is null: null entries are the game's own
+  state for an encounter whose rosters are not all loaded. The game starts the director's walk
+  only after that.
+
+Most likely [inferred, medium]: a person made outside the group's own request (and bound with
+`+0x6A01B0`, which runs the roster-side init `+0xB4A6F0`) brings its encounter's combat director
+into play while one of the encounter's rosters is not loaded (or is unloaded under it while the
+mod's people keep the fight going). The game's own request never binds people before the
+encounter is ready (`+0xB4A530` ends with `+0x8B9430`).
+
+The fix (fix/spawns-never-appear, second commit):
+
+1. **Ask only into a whole encounter.** A member's person is asked only while every roster of its
+   encounter (`roster+0x250`, both lists) is there and is a roster (`EncounterClean`). Otherwise it
+   waits (`Ask::EncounterWait`, asked again at the next looks, its 12 s still running).
+2. **Settle, then appear; retire when unsound.** A made person counts as appeared only after
+   `kSettleLooks` (2) looks in a row in which it is sound: bound to its member
+   (`person+0x3E90`) and its encounter whole. Unsound before or after (`Event::Unsound`), it is
+   retired by the game's own defeat (`+0x9455A0`; its person falls, nothing freed).
+3. **The backstop.** A mid hook at `+0xA4B5F5` (bytes checked, with the continue site
+   `+0xA4BA08`): a null roster in the director's walk is passed over (the walk's next roster)
+   instead of read. On only with `person` on. The game has about 40 other walks of `+0x740`, so
+   the backstop covers the one seen; 1 and 2 are the fix.
+
+Logs: `waits for its encounter`, `retired unsound after N settled looks: ...`, and the 10 s
+`spawn: persons` line now counts the encounter waits, the unsound retirements and the
+backstop's null rosters (`the director's backstop passed N null rosters (on)`). If the
+backstop's count is ever above 0, the state of 14:49 came back and was passed over.
