@@ -56,6 +56,7 @@
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/SmokeAtPointGame.h"
+#include "game/SpiritGame.h"
 #include "game/SneakNotice.h"
 #include "game/StandoffProbe.h"
 #include "game/StoryProbeGame.h"
@@ -221,6 +222,11 @@ void Build(Registry& r) {
     r.Add(&storystamp::TableRow(), {{"storyprobe"}});
     r.Add(&tutorials::TableRow(), {{"storystamp"}});
     r.Add(&placejin::TableRow(), {{"storystamp"}});
+    // The vengeful spirit (spirit.txt, SpiritGame.h): gated on the spirit start (the stamp's), the
+    // Legends spawn smoke (Chi-Homura's psys, smokeatpoint's bomb), final death, hard mode.
+    r.Add(&spirit::TableRow(), {.after = {"storystamp", "chihomura", "smokeatpoint"},
+                                .stage = kSwordTimer,
+                                .body = kGaze});
     r.Add(&gamesound::TableRow());
     r.Add(&combatfxprobe::TableRow());
     // A new item without a stop (item_banner.txt, ItemBanner.h): its switch only; prompt stop,

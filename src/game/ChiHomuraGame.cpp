@@ -1546,6 +1546,34 @@ bool FlameScene(uint64_t now, flame::Scene* out) {
     }
     if (out->count <= 0 && !out->core) out->strength = 0.0f;
     return out->strength > 0.0f;
+int PsysPlayOnce(uintptr_t jin, uintptr_t entity, uint64_t hash, uintptr_t* object, bool* kept,
+                 char* where, size_t whereSize) {
+    *object = 0;
+    *kept = false;
+    if (where && whereSize) where[0] = 0;
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    if (!base || g_psysReady.load(std::memory_order_relaxed) != 1) return -1;
+    psysindex::Want(hash);
+    psyslookup::Found f;
+    const uintptr_t res = psyslookup::Find(jin, 0, false, hash, &f);
+    if (where && whereSize) psyslookup::Describe(f, where, whereSize);
+    if (!res) {
+        if (f.scanning || psysindex::Now() != psysindex::State::Done) {
+            if (psysindex::Now() == psysindex::State::Idle) psysindex::Request("spirit.txt's smoke");
+            return 2;
+        }
+        return 0;
+    }
+    const uintptr_t made = CallPsys(base, res, entity ? entity : jin, kept);
+    if (!made) return -2;
+    *object = made;
+    return 1;
+}
+
+bool PsysLetGo(uintptr_t object, bool kept) {
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    if (!base || !object) return false;
+    return kept ? LetPsys(base, object, false) : true;
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.

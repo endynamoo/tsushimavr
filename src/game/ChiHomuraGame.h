@@ -75,6 +75,18 @@ void PoseJobAlive();
 // `fx game` while no game psys burns on the blade) in the world: tongues along the drawn blade
 // and round Jin, the flare as it lights and the fade as it goes out. False: nothing to draw.
 bool FlameScene(uint64_t now, flame::Scene* out);
+// --- A particle system started once, for other features (spirit.txt's spawn smoke) -------------
+// The game's thread (a blend): the psys named `hash` found as the aura's is (Jin's tables, then
+// the katana's, his things, a live one, then the global scan: PsysLookupGame.h) and started on
+// `entity` with the game's TriggerPsys (+0x747E30). `where` gets the log's text (where it was
+// found, or why not). Returns 1 started (`*object` and `*kept` for PsysLetGo), 0 not found, 2 not
+// found while the global scan runs or was just asked (try again), -1 the psys code not found
+// (another build), -2 the game's call failed.
+int PsysPlayOnce(uintptr_t jin, uintptr_t entity, uint64_t hash, uintptr_t* object, bool* kept,
+                 char* where, size_t whereSize);
+// The game's thread: a psys PsysPlayOnce started given back (its count; never stopped: it plays
+// out). False when it could not be.
+bool PsysLetGo(uintptr_t object, bool kept);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4,
 // P3): its install and removal, and the blend's GameTick.

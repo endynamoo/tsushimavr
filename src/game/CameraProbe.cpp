@@ -151,6 +151,7 @@
 #include "game/OniGroupsGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
+#include "game/SpiritGame.h"
 #include "game/HorseSword.h"
 #include "game/IaiGame.h"
 #include "game/GadgetCounts.h"
@@ -3111,8 +3112,11 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                 start ? static_cast<double>(in.now - start) / 1000.0 : 0.0,
                 y ? static_cast<double>(in.now - y) / 1000.0 : 0.0,
                 fallen.active() ? ", with the sword dropped" : "");
-            in.giveBack = true;  // for now. Later, harder difficulties may not (the player)
-            g_giveBacks.fetch_add(1, std::memory_order_relaxed);  // and the tanto (DriveTanto)
+            // spirit.txt `hard` (SpiritGame.h): after a death the weapons stay where they fell.
+            if (!spirit::KeepWeaponsAtDeath("the reload's clock restart")) {
+                in.giveBack = true;
+                g_giveBacks.fetch_add(1, std::memory_order_relaxed);  // and the tanto (DriveTanto)
+            }
         }
     }
     // Brought back to life where he fell (bout 88: dead, his sword dropped, revived without a
@@ -3121,6 +3125,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     {
         static bool wasDead = false;
         const bool dead = realhit::JinIsDead();
+<<<<<<< HEAD
         // His death lets every held weapon go at once, as a release of the grip, with the hand's
         // own motion (ThrowRelease.h DeathEdge, 2026-12-10): the katana here (NativeDraw.h
         // Input::death), the tanto in DriveTanto, an enemy's weapon in PoseForeign.
@@ -3143,6 +3148,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             Log("death: Jin died: let go of %s at once, each with its hand's own motion (W4)", list);
         }
         if (wasDead && !dead) {
+=======
+        if (wasDead && !dead && !spirit::KeepWeaponsAtDeath("Jin alive again")) {
+>>>>>>> feat/spirit-respawn
             Log("drop: Jin is alive again%s: the sword is given back",
                 fallen.active() ? ", with the sword dropped" : "");
             in.giveBack = true;
