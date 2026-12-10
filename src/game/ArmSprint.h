@@ -64,6 +64,10 @@ inline const char* DirectionName(Direction d) {
 }
 
 inline constexpr float kMaxDefault = 2.0f;  // x the game's sprint at full effort (the owner)
+// The log's proof for the test sheet (2026-12-10): a step scaled this far past the sprint is
+// "twice the sprint reached" (a little under 2: the stretch eases in).
+inline constexpr float kTwiceSeen = 1.9f;
+inline bool ReachedTwice(float scale) { return scale >= kTwiceSeen; }
 inline constexpr float kMaxLeast = 1.0f;
 inline constexpr float kMaxMost = 3.0f;
 inline constexpr float kCurveDefault = 1.0f;  // 1: in line with the arms; > 1 the top end later

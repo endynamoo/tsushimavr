@@ -604,8 +604,14 @@ void TestStretch() {
 
 }  // namespace
 
+void TestTwiceSeen() {
+    Check("twice the sprint: 2 and 1.9 count, 1.5 and the sprint do not",
+          ReachedTwice(2.0f) && ReachedTwice(1.9f) && !ReachedTwice(1.5f) && !ReachedTwice(1.0f));
+}
+
 int main() {
     TestParse();
+    TestTwiceSeen();
     TestCadences();
     TestStops();
     TestFalsePositives();

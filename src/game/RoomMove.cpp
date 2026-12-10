@@ -228,6 +228,13 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
     if (on) {
         ++gates[static_cast<int>(g_armSpeed.gate())];
         most = std::fmax(most, scale);
+        // The test sheet's proof: one line when his steps reach twice the sprint (30 s apart).
+        static ULONGLONG twiceSaid = 0;
+        if (armsprint::ReachedTwice(scale) && (twiceSaid == 0 || tick - twiceSaid >= 30000)) {
+            twiceSaid = tick;
+            Log("armsprint: x2 reached: his step x%.2f the sprint (%.0f cm/s sprint, arms %.2f m/s)",
+                scale, in.sprint, energy);
+        }
         if (dt > 0.0f && dt <= 0.25f && std::isfinite(length)) {
             before += length;
             after += length * scale;
