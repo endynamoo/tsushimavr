@@ -96,6 +96,9 @@ int QuickFireTool(int want);
 bool TopUpGadget(int item);
 // Kage-Kubi's smoke (KageKubi.h, `smoke cost 0`): Jin's smoke bombs (-1 not readable), and one
 // given when he has none, so that RB throws it (the throw spends that one). Any thread.
+// The tanto in its sheath on Jin's belt, his to draw, seen in the last 200 ms (Kage-Kubi's tap,
+// R3Tap.h: from the hip it is snatched into the right hand in the blink).
+bool TantoAtHip();
 int SmokeBombCount();
 bool GiveSmokeBomb();
 // A weapon in either of Jin's hands now (the katana, the tanto, a pulled weapon), from the

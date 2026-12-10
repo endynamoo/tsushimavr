@@ -87,6 +87,9 @@ inline const std::vector<Default>& All() {
         {L"dismember.txt", "row 218BEF2E38174589 head\npower 0.8\n"},
         {L"ragdoll.txt", "probe live\n"},
         {L"mushin.txt", ""},
+        // Kage-Kubi (KageKubi.h; 2026-12-10, the owner tapped R3 among enemies and nothing came:
+        // the log said "kage_kubi.txt not there ... off"). Empty: on, with its defaults.
+        {L"kage_kubi.txt", ""},
         {L"vr_bow.txt", ""},
         {L"more_attackers.txt", "8 8 0 1 8 3 6 4\n"},
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).

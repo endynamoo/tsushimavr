@@ -2815,6 +2815,72 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
     return BackstabResult::OwnHit;
 }
 
+// Kage-Kubi's smoke (KageKubi.h JudgeSmoke): an enemy in its live smoke is blinded, and a stab
+// of the tanto (or the katana) at his neck, or into his back from behind, is an assassination:
+// `hit` made the mod's killing hit through his guard (no game move: Jin's body and the blade stay
+// the player's). True if it was one. Near misses in the smoke are logged once a swing.
+bool SmokeAssassinate(uintptr_t jin, uintptr_t target, bool blinded, Hit* hit,
+                      damage::Landed* landed, bool thrust, float before, bool suffering) {
+    const kagekubi::Settings s = kagekubi::Current();
+    if (!blinded || !s.on || s.smokeKill == kagekubi::SmokeKill::Off) {
+        return false;
+    }
+    kagekubi::SmokeHit in;
+    in.inSmoke = blinded;
+    in.blade = g_trackForeign > 0.0f ? kagekubi::Blade::Other
+               : g_trackTanto        ? kagekubi::Blade::Tanto
+                                     : kagekubi::Blade::Katana;
+    in.stab = backstab::Stab(thrust, landed->speed, g_swing.swept(), backstab::kCutDefault);
+    in.downed = suffering;
+    float forward[3] = {}, him[3] = {}, me[3] = {};
+    const bool placed = Read(target + 0x150, forward, sizeof(forward)) &&
+                        Read(target + 0x180, him, sizeof(him)) && Read(jin + 0x180, me, sizeof(me));
+    if (placed) {
+        in.backAngle = backstab::BackAngle(forward, him, me);
+        in.height = landed->at[2] - him[2];
+    }
+    float neck[3] = {NAN, NAN, NAN};
+    int joint = -1;
+    const bool byJoint = dismember::NeckPoint(jin, target, neck, &joint);
+    if (!byJoint && placed) {
+        backstab::NeckByHeight(him, neck);
+    }
+    in.neck = backstab::Distance(landed->at, neck);
+    kagekubi::SmokePart part = kagekubi::SmokePart::None;
+    const kagekubi::SmokeWhy why = kagekubi::JudgeSmoke(s, in, &part);
+    const char* bladeName = in.blade == kagekubi::Blade::Tanto    ? "tanto"
+                            : in.blade == kagekubi::Blade::Katana ? "katana"
+                                                                  : "other blade";
+    if (why != kagekubi::SmokeWhy::Yes) {
+        static uint32_t told = 0;
+        if (told != g_swing.number()) {
+            told = g_swing.number();
+            Log("%s: smoke: swing %u (%s, a %s at %.0f cm/s) at %llX in the smoke: no "
+                "assassination, %s (the blade %.0f cm from his neck%s, within %.0f; Jin %.0f deg "
+                "from the middle of his back, within %.0f; %.0f cm up)",
+                kagekubi::kName, g_swing.number(), bladeName, thrust ? "thrust" : "cut",
+                landed->speed, static_cast<unsigned long long>(target), kagekubi::SmokeWhyText(why),
+                in.neck, byJoint ? " joint" : " by height", static_cast<double>(s.smokeNeck),
+                in.backAngle, static_cast<double>(s.smokeCone), in.height);
+        }
+        return false;
+    }
+    Hit own = *hit;
+    own.throughGuard = true;
+    own.amount = backstab::KillAmount(hit->amount, before);
+    const int nth = kagekubi::NoteSmokeKill();
+    Log("%s: smoke: ASSASSINATION %d of this smoke: swing %u (%s, a %s at %.0f cm/s) at %llX's "
+        "%s (the blade %.0f cm from his neck%s; Jin %.0f deg from the middle of his back; %.0f cm "
+        "up): the mod's killing hit, %.1f into %.2f health through his guard, no game move",
+        kagekubi::kName, nth, g_swing.number(), bladeName, thrust ? "thrust" : "short cut",
+        landed->speed, static_cast<unsigned long long>(target), kagekubi::SmokePartName(part),
+        in.neck, byJoint ? " joint" : " by height", in.backAngle, in.height, own.amount, before);
+    *hit = own;
+    landed->amount = own.amount;
+    landed->killed = true;
+    return true;
+}
+
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
@@ -2973,7 +3039,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In the game's slow motion the enemy is open: no guard of his stops the swing. Nor
     // when the game has broken his guard (Broken.h).
     const bool guardBroken = Broken(target);
-    const bool mayGuard = !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken;
+    // In Kage-Kubi's live smoke he is blinded (KageKubi.h InSmoke): no guard of his either.
+    bool smokeBlind = false;
+    if (!isAnimal) {
+        float feet[3] = {};
+        smokeBlind = Read(target + 0x180, feet, sizeof(feet)) && kagekubi::InSmoke(feet);
+    }
+    const bool mayGuard =
+        !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken && !smokeBlind;
     // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
     // On by default (no_guard_cut.txt turns it off), and always in Mushin (Mushin.h).
     const mushin::GuardCut guardCut =
@@ -3357,12 +3430,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         MushinStrike(target, &hit, plain, "the blade's own hit");
         return true;
     }
+    // Kage-Kubi's smoke (KageKubi.h JudgeSmoke): a stab at the neck or into the back of a blinded
+    // enemy kills him at once, the mod's own hit (never a game move: `smokeKill` below).
+    const bool smokeKill = !mushin::Active() && !challenge::Slowed() &&
+                           SmokeAssassinate(jin, target, smokeBlind, &hit, &landed, thrust,
+                                            g_before, suffering);
     // tanto.txt `backstab` (Backstab.h): the tanto at his neck from behind, aware or not. Not in
     // a counter window (the tanto impale's), Mushin's focus, a challenge's slow beat, or on a
     // downed enemy.
     bool backstabStagger = false;
-    if (g_trackTanto && !g_secondTrack && !suffering && !mushin::Active() && !challenge::Slowed() &&
-        !blockhit::CounterWindow()) {
+    if (!smokeKill && g_trackTanto && !g_secondTrack && !suffering && !mushin::Active() &&
+        !challenge::Slowed() && !blockhit::CounterWindow()) {
         const BackstabResult stab =
             Backstab(jin, target, &hit, &landed, thrust, g_before, &backstabStagger);
         if (stab == BackstabResult::GameMove) {
@@ -3436,7 +3514,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Log("finisher: swing %u would kill %llX, but Jin owns no katana: the player's own hit",
             g_swingNumber, static_cast<unsigned long long>(target));
     }
-    bool chosen = !inFocus && !mushinOwn && !unaware && !g_secondTrack && katanaOwned &&
+    bool chosen = !smokeKill && !inFocus && !mushinOwn && !unaware && !g_secondTrack && katanaOwned &&
                   !(g_trackForeign > 0.0f) && g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),

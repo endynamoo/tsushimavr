@@ -791,6 +791,7 @@ std::atomic<bool> g_tantoGrip{false};     // the right hand holds the tanto: its
 std::atomic<bool> g_tantoClaim{false};    // a right grip pressed now is the tanto's, not the katana's
 std::atomic<bool> g_tantoOut{false};      // the tanto is out of its sheath (the right hand is its)
 // dual_wield.txt: the same for the left hand (the tanto drawn or taken over by it).
+std::atomic<uint64_t> g_tantoAtHip{0};   // the tanto in its sheath on the belt, his to draw: when seen
 std::atomic<bool> g_tantoOutLeft{false};   // out of its sheath, in the left hand's care
 std::atomic<bool> g_tantoClaimLeft{false};  // a left grip pressed now is the tanto's
 // A toss in the air within that hand's catch reach (ForcePull.h CatchTakesPress): a press is
@@ -8316,6 +8317,28 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             }
         }
     }
+    // Kage-Kubi from the hip (KageKubiGame.h AutoDrawWanted, R3Tap.h): the tanto snatched from
+    // its sheath into the right hand during the blink, once the right grip is down, as the pinch's
+    // snatch (no slide); never into a hand that holds the katana or a gadget, or its sheath.
+    bool kageDraw = false;
+    if (kagekubi::AutoDrawWanted()) {
+        if (blade.state() != State::Stored) {
+            kagekubi::AutoDrawn(blade.state() == State::Held ? "is in the hand already"
+                                                             : "left its sheath another way");
+        } else if (known && tracked[1] && grip && katanaBy != 1 && !held.held &&
+                   xr::GadgetHeld(1) == torsogadgets::Item::None && !in.take && !in.pickUp) {
+            kageDraw = true;
+            side = 1;
+            g_weapons[kTantoSlot].hand.store(side, std::memory_order_relaxed);
+            in.snatch = true;
+            in.grip = true;
+            in.handValid = nativedraw::ToLocal(wrists[1], sheath, in.hand);
+            g_weapons[kTantoSlot].grip.store(
+                static_cast<int>(GripAtTake(heldblade::Kind::Tanto, 1, sheath, 0.0f,
+                                            "snatched by Kage-Kubi")),
+                std::memory_order_relaxed);
+        }
+    }
     const State before = blade.state();
     // tanto.txt's sheathe words (DrawSheathe.h TuneSheathe), live; said when they change.
     {
@@ -8335,6 +8358,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         blade.SetDef(tuned);
     }
     const tanto::Draw::Output out = blade.Update(in);
+    if (kageDraw) {
+        kagekubi::AutoDrawn(out.event == Event::Snatched
+                                ? "SNATCHED from the hip into the right hand (the right grip down)"
+                                : "NOT snatched: its draw did not take it");
+    }
     if (g_tantoPinch.load(std::memory_order_relaxed) && out.state != State::Held &&
         out.state != State::Inserting) {
         g_tantoPinch.store(false, std::memory_order_relaxed);
@@ -8550,8 +8578,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                 g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed));
             break;
         case Event::Snatched:
-            Log("tanto: SNATCHED from its sheath into the %s hand, beside the katana",
-                dualwield::SideName(side));
+            Log("tanto: SNATCHED from its sheath into the %s hand, %s", dualwield::SideName(side),
+                kageDraw ? "by Kage-Kubi's blink" : "beside the katana");
             xr::TickPulse(0.6f);
             challenge::NoteDraw(challenge::Source::Tanto, side);
             break;
@@ -9062,6 +9090,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                      std::memory_order_relaxed);
     g_tantoOutLeft.store(out.state != State::Stored && out.state != State::Dropped && side == 0,
                          std::memory_order_relaxed);
+    // Kage-Kubi's tap (R3Tap.h): the tanto in its sheath on his belt (not a sheath in a hand),
+    // his to draw (no_katana.txt), off the horse.
+    g_tantoAtHip.store(known && cfg.on && out.state == State::Stored && !held.held &&
+                               HeroRiding() == 0 &&
+                               arms::MayDrawFromHip(arms::Global().Get().kit, arms::Item::Tanto)
+                           ? GetTickCount64()
+                           : 0,
+                       std::memory_order_relaxed);
     {
         // For the grab system (GrabShadow): the tanto and its sheath as this image has them.
         std::lock_guard grabLock(g_grabSysMutex);
@@ -25370,6 +25406,11 @@ bool WeaponInHand() {
     if (at == 0 || GetTickCount64() - at > 300) return false;  // not known: no weapon seen
     return g_handWeapon[0].load(std::memory_order_relaxed) ||
            g_handWeapon[1].load(std::memory_order_relaxed);
+}
+
+bool TantoAtHip() {
+    const uint64_t at = g_tantoAtHip.load(std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= 200;
 }
 
 int SmokeBombCount() {
