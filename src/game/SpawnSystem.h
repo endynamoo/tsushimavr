@@ -249,6 +249,9 @@ enum class Ask : uint8_t {
     Made,      // the game made a person for it
     EncounterWait,  // its encounter has a roster not loaded: waits (asked again at the next looks)
     NoHold,    // no room to hold its roster (RosterHolds full): no person asked
+    NotOwnKind,  // its kind is none of its roster's own entries' (an Oni in a Mongol host)
+    NoTemplate,  // its kind's character is not loaded (the game's record has no template)
+    Banned,    // its kind or roster made no person or faulted before, or the call faulted twice
     Count,
 };
 
@@ -263,6 +266,12 @@ inline const char* AskName(Ask a) {
         case Ask::NoPerson: return "the game's person call made NO person";
         case Ask::Made: return "the game made a person";
         case Ask::NoHold: return "no person asked (no room to hold its roster)";
+        case Ask::NotOwnKind:
+            return "no person asked (its kind is none of its roster's own: the game's request never "
+                   "makes such a one)";
+        case Ask::NoTemplate: return "no person asked (its kind's character is not loaded)";
+        case Ask::Banned:
+            return "no person asked (its kind or roster failed before, or the person call faulted)";
         case Ask::EncounterWait:
             return "no person asked (its encounter had a roster not loaded all the while)";
         default: return "?";
@@ -425,6 +434,42 @@ inline bool MayLetGo(bool oursIn, bool listed) { return !oursIn && !listed; }
 inline constexpr uint64_t kLeaveMs = 60000;
 inline bool LeaveUnretired(uint64_t madeMs, uint64_t nowMs) {
     return nowMs >= madeMs && nowMs - madeMs >= kLeaveMs;
+}
+
+// Crash 5 (16:14:53, e4720deb): 20 ms after an Oni person was made in a Mongol host roster and
+// its sibling's call made NO person. Every crash so far had an Oni member of a host roster just
+// before it. The game's own request only makes people of its roster's own entries, from
+// characters it has loaded; so does the mod now: a person is asked only for a kind that is one of
+// its roster's own entries' (PersonAllowed), whose character record has a template, and never
+// again for a kind or a roster whose call made none or faulted; two faults turn persons off.
+template <int N>
+class Bans {
+public:
+    void Add(uint64_t v) {
+        if (!v || Has(v)) return;
+        at_[next_] = v;
+        next_ = (next_ + 1) % N;
+    }
+    bool Has(uint64_t v) const {
+        if (!v) return false;
+        for (uint64_t x : at_) {
+            if (x == v) return true;
+        }
+        return false;
+    }
+
+private:
+    uint64_t at_[N] = {};
+    int next_ = 0;
+};
+
+inline constexpr int kMostPersonFaults = 2;
+
+// Whether a person may be asked: its kind one of its roster's own, not banned, faults under the most.
+inline Ask PersonAllowed(bool ownKind, bool kindBanned, bool rosterBanned, int faults) {
+    if (faults >= kMostPersonFaults || kindBanned || rosterBanned) return Ask::Banned;
+    if (!ownKind) return Ask::NotOwnKind;
+    return Ask::NotAsked;  // allowed
 }
 
 // A person is asked only once its encounter has been whole for kStableMs without a break.

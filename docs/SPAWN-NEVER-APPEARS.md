@@ -217,3 +217,36 @@ The design now:
    for 3 s without a break (`StableFor`); members are still made as before (no person: harmless,
    the 360 of the first runs).
 5. The backstop at `+0xA4B5F5` stays (one site only; the holds are the fix).
+
+## Crash 5 (16:14:53, e4720deb) and the Oni kinds
+
+[live] The holds worked (`rosters held 11 (11 taken, 0 let go, 0 NOT held)`, 0 unsound, the
+backstop 0). 20 ms before the crash, in one look: a person made for an Oni member (`oni, roster
+...CB900, index 3`, an OniBrute, the red sky starting) and its sibling's call `made NO person`.
+Earlier, at 16:13:57, a groups member's call `faulted` (2 faults in the run). Every one of the
+five crashes had an Oni member of a host roster just before it.
+
+[static] The person maker's failure paths (`+0xB941B0`) look clean: no record (`+0xB93AD0`
+returns 0) returns before anything is made; an instance the template cannot make is destroyed
+by `+0x5A37D5` (`+0x9D5FD0`) and nothing is bound. A fault, though, leaves whatever it had done
+half done, and the SEH around the call only hides it.
+
+What differs for the Oni is what the game's own request never does: an Oni group's member is a
+Mongol entry with its kind replaced (OniGroups.h, `Request::kind`), made in a Mongol host roster
+of the game's. The game makes people only of a roster's own entries. [inferred, medium] An Oni
+character in a Mongol roster and encounter is a state the game never makes.
+
+The rule now (`PersonAllowed`, `Bans`):
+
+- A person is asked only for a kind that is one of its roster's own entries' kinds (`OwnKind`,
+  `[roster+0x28]` entries); an Oni member of a host roster gets none (`Ask::NotOwnKind`): the
+  Oni groups' members are members only again, as before the person path.
+- Only for a kind whose character record (`+0xB93AD0(manager, kind, 1)`, bytes checked) has the
+  template the maker would use (`+8`, or `+0x10` when `member+0x68` is 1); else `NoTemplate`.
+- A kind or a roster whose call made none or faulted is never asked again (`Bans`); two faults
+  turn persons off for the run.
+
+(4) The Oni groups have no rosters of their own: they use host rosters of the game's
+(OniGroups.h) and never touch an encounter's lists. Their members were what was retired before
+crashes 1 to 4 and made before crash 5; with the rule above they get no person, and their
+retirement cannot null a slot of an encounter with our people (the holds).

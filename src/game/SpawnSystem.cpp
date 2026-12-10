@@ -68,6 +68,13 @@ constexpr uintptr_t kDirectorNextAt = 0xA4BA08;
 constexpr uint8_t kDirectorNextCode[] = {0x48, 0x83, 0xC6, 0x08, 0x48, 0x89, 0x74, 0x24, 0x28,
                                          0x48, 0x3B, 0xF5, 0x0F, 0x85};
 
+// The kind's character record (+0xB93AD0(manager, kind, 1): a lookup, the person maker's first
+// step): its template at +8, or +0x10 for a member whose +0x68 is 1 (+0x945630).
+constexpr uintptr_t kKindRecordAt = 0xB93AD0;
+constexpr uint8_t kKindRecordCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B,
+                                       0xDA, 0x48, 0x8B, 0xF9, 0x48, 0x83, 0xFA, 0xFF, 0x0F, 0x84};
+using KindRecordFn = uintptr_t (*)(uintptr_t manager, uint64_t kind, int32_t flag);
+
 using MemberPersonFn = uintptr_t (*)(uintptr_t roster, int32_t index);
 using SetMatrixFn = void (*)(uintptr_t entity, const float* matrix);
 using SetVectorFn = void (*)(uintptr_t entity, const float* vector);
@@ -93,6 +100,7 @@ std::atomic<int> g_cap{48};
 std::atomic<float> g_fps{50.0f};
 std::atomic<bool> g_personOn{true};     // more_enemies.txt `person`
 std::atomic<bool> g_personReady{false}; // the person code's bytes are as expected
+std::atomic<bool> g_recordReady{false}; // the kind record lookup's bytes are as expected
 LineGate g_madeLines, g_endLines;       // under g_lock
 uint64_t g_asked[static_cast<int>(Ask::Count)] = {};  // under g_lock: by what was asked
 uint64_t g_unsound = 0;                 // under g_lock: persons retired unsound
@@ -100,6 +108,8 @@ SafetyHookMid g_directorGuard;          // the backstop (kDirectorRosterAt)
 RosterHolds g_holds;                    // under g_lock: rosters held for our persons
 uint64_t g_holdsTaken = 0, g_holdsLet = 0, g_holdsFailed = 0;  // under g_lock
 uint64_t g_lastRetireMs = 0;            // under g_lock: the last never-appeared retirement
+Bans<64> g_kindBans, g_rosterBans;      // under g_lock: no person again for these
+int g_personFaults = 0;                 // under g_lock: the person call faulted this often
 std::atomic<uint64_t> g_nullRosters{0}; // null rosters the backstop passed over
 
 std::recursive_mutex g_lock;
@@ -190,6 +200,14 @@ bool CallDefeat(uintptr_t member) {
     }
 }
 
+uintptr_t CallKindRecord(uintptr_t manager, uint64_t kind) {
+    __try {
+        return reinterpret_cast<KindRecordFn>(Base() + kKindRecordAt)(manager, kind, 1);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 // The roster's own "make member `index`'s person" (+0xB4BA50). 0: none made; `faulted` set if
 // the call faulted.
 uintptr_t CallMemberPerson(uintptr_t roster, int32_t index, bool* faulted) {
@@ -239,6 +257,18 @@ int32_t IndexInRoster(uintptr_t roster, uintptr_t member) {
 
 bool PersonAlive(uintptr_t who);
 bool IsPerson(uintptr_t object);
+
+// Whether `kind` is one of `roster`'s own entries' kinds (its data, [roster+0x28]: entries +0x50,
+// count +0x58): the only kinds the game's own request makes people of.
+bool OwnKind(uintptr_t roster, uint64_t kind) {
+    const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
+    const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
+    const int32_t n = Get<int32_t>(data + horde::kEntryCount, 0);
+    for (int32_t i = 0; kind && entries && i < n && i < kMostEntriesRead; ++i) {
+        if (Get<uint64_t>(entries + static_cast<uintptr_t>(i) * horde::kEntryStride, 0) == kind) return true;
+    }
+    return false;
+}
 bool RosterLive(uintptr_t roster) { return roster && VtableRva(roster) == horde::kRosterVtable; }
 
 // One of an encounter's roster lists, read: every entry there and a roster.
@@ -425,6 +455,20 @@ void AskPerson(Member& m, int k) {
     }
     const int32_t index = IndexInRoster(m.roster, m.member);
     if (index < 0) return done(Ask::NoIndex);
+    // Only what the game's own request would make (crash 5): the roster's own kind, a loaded
+    // character, nothing that failed before.
+    const uint64_t kind = Get<uint64_t>(m.member + horde::kMemberKind, 0);
+    const Ask allowed = PersonAllowed(OwnKind(m.roster, kind), g_kindBans.Has(kind),
+                                      g_rosterBans.Has(m.roster), g_personFaults);
+    if (allowed != Ask::NotAsked) {
+        done(allowed);
+        if (g_madeLines.Allow(now)) {
+            Log("spawn: member %p (%s, roster %p, kind %llX): %s", reinterpret_cast<void*>(m.member),
+                CallerName(m.caller), reinterpret_cast<void*>(m.roster),
+                static_cast<unsigned long long>(kind), AskName(m.ask));
+        }
+        return;
+    }
     const bool whole = EncounterOk(m.roster);
     if (!whole) {
         m.cleanSinceMs = 0;
@@ -448,10 +492,32 @@ void AskPerson(Member& m, int k) {
     }
     // The roster is held while our person stands in it (RosterHolds): no room, no person.
     if (!g_holds.Room(NewToHold(m.roster))) return done(Ask::NoHold);
+    {
+        const uintptr_t manager = Get<uintptr_t>(Base() + horde::kSpawnManager, 0);
+        const uintptr_t record = manager && g_recordReady.load() ? CallKindRecord(manager, kind) : 0;
+        const uintptr_t at = Get<int32_t>(m.member + 0x68, -1) == 1 ? 0x10 : 0x8;
+        if (!record || !Get<uintptr_t>(record + at, 0)) {
+            done(Ask::NoTemplate);
+            g_kindBans.Add(kind);
+            if (g_madeLines.Allow(now)) {
+                Log("spawn: member %p (%s, roster %p, kind %llX): %s (record %p)",
+                    reinterpret_cast<void*>(m.member), CallerName(m.caller),
+                    reinterpret_cast<void*>(m.roster), static_cast<unsigned long long>(kind),
+                    AskName(m.ask), reinterpret_cast<void*>(record));
+            }
+            return;
+        }
+    }
     bool faulted = false;
     const uintptr_t person = CallMemberPerson(m.roster, index, &faulted);
     if (faulted || !person) {
         done(faulted ? Ask::Faulted : Ask::NoPerson);
+        // Never again for this kind or this roster; two faults turn persons off for the run.
+        g_kindBans.Add(kind);
+        g_rosterBans.Add(m.roster);
+        if (faulted && ++g_personFaults >= kMostPersonFaults) {
+            Log("spawn: the person call faulted %d times: persons OFF for this run", g_personFaults);
+        }
         if (g_madeLines.Allow(now)) {
             Log("spawn: member %p (%s, roster %p, index %d): %s", reinterpret_cast<void*>(m.member),
                 CallerName(m.caller), reinterpret_cast<void*>(m.roster), index, AskName(m.ask));
@@ -792,7 +858,8 @@ void Summary(uint64_t now) {
                  ally = ByFaction(Faction::Ally);
     Log("spawn: persons %s: %llu made by the game, %llu made none, %llu faulted, %llu with no donor, "
         "%llu not in their roster, %llu off, %llu not ready, %llu waited for their encounter, %llu "
-        "unsound (kept), %llu with no room to hold; rosters held %d (%llu taken, %llu let go, %llu "
+        "unsound (kept), %llu with no room to hold, %llu not their roster's own kind, %llu with no "
+        "template, %llu banned (%d faults); rosters held %d (%llu taken, %llu let go, %llu "
         "NOT held); the director's backstop passed %llu null rosters (%s); %llu member lines "
         "and %llu end lines not written (at most %d each in %llu s)",
         g_personOn.load() ? (g_personReady.load() ? "on" : "on, NOT ready") : "off (person 0)",
@@ -805,7 +872,11 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NotReady)]),
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::EncounterWait)]),
         static_cast<unsigned long long>(g_unsound),
-        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoHold)]), g_holds.count(),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoHold)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NotOwnKind)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoTemplate)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Banned)]), g_personFaults,
+        g_holds.count(),
         static_cast<unsigned long long>(g_holdsTaken), static_cast<unsigned long long>(g_holdsLet),
         static_cast<unsigned long long>(g_holdsFailed),
         static_cast<unsigned long long>(g_nullRosters.load()),
@@ -844,7 +915,8 @@ void SetGame(uintptr_t base, bool ready) {
         ready && CodeMatches(kSetWorldMatrixAt, kSetWorldMatrixCode, sizeof(kSetWorldMatrixCode));
     const bool setters = ready && CodeMatches(kSetVelocityAt, kSetterCode, sizeof(kSetterCode)) &&
                          CodeMatches(kSetSpinAt, kSetterCode, sizeof(kSetterCode));
-    g_personReady.store(member && maker && matrix && setters);
+    g_recordReady.store(ready && CodeMatches(kKindRecordAt, kKindRecordCode, sizeof(kKindRecordCode)));
+    g_personReady.store(member && maker && matrix && setters && g_recordReady.load());
     // The backstop: installed with the person path, removed with the system.
     if (!ready) {
         g_directorGuard = {};
