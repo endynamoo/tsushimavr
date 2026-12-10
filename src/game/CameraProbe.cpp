@@ -23940,6 +23940,7 @@ void ControlThread() {
         // The feature table's reads here (P7, src/feature/Features.cpp `.reads`): equipment.txt
         // (equipment).
         feature::Table().ReadSwitches(g_dir, feature::SwitchPoint::AfterNoKatana);
+        // Then the kit: no_katana.txt AND the loaded record.
         ApplyKit("no_katana.txt / equipment.txt");
         // no_two_hand.txt: only the katana's left hand as its second, as before (TwoHand.h).
         const bool twoHand = !switches::SwitchOn(g_dir, L"no_two_hand.txt");
