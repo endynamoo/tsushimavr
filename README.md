@@ -48,6 +48,9 @@ forearms, shoot the bow and throw gadgets.
 >   beside the Mongols. Big fights can cost frame rate: put `cap 80` in `more_enemies.txt` to tone it down.
 > - **Rendering:** 0.2 renders with alternate eye rendering (one eye per game frame). Native stereo is being worked on,
 >   planned for the next update.
+>   **Picture settings:** I recommend upscaling with SMAA, and experimenting with the different anti-aliasing options
+>   in the game's graphics menu. Frame generation isn't tested yet; it's built into the game, so I don't see why it
+>   shouldn't work, and I'll test it next, after this release.
 >
 > **Testers, now is the time.** I have time right now to fix things fast, and I won't have this much time later, so
 > reports sent now get fixed now.
