@@ -88,6 +88,11 @@ struct Settings {
     float cardScale = 0.55f;
     float cardHold = 1.0f;
     int cardFrames = 2;
+    // The stall guard (xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md): when the runtime's
+    // xrEndFrame stalls for seconds in play with many layers, the parts go on one band quad for a
+    // while (fewer layers), then come back; it stops for the session if the stalls go on without
+    // them. `stall_guard = 0` keeps the parts always.
+    bool stallGuard = true;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -171,6 +176,7 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "popup_min")) s.popupMin = value;
         else if (!std::strcmp(name, "card_scale")) s.cardScale = value;
         else if (!std::strcmp(name, "card_hold")) s.cardHold = value;
+        else if (!std::strcmp(name, "stall_guard")) s.stallGuard = value != 0.0f;
         else if (!std::strcmp(name, "card_frames"))
             s.cardFrames = value == value ? static_cast<int>(Clamp(value, 1.0f, 30.0f) + 0.5f) : 1;
     }
