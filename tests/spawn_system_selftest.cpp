@@ -131,6 +131,8 @@ void TestSteps() {
     l.alive = true;
     l.atKnown = true;
     l.at[0] = 100.0f;
+    Check("step: a person settles first (kSettleLooks)",
+          Step(m, l, 15750) == Event::None && m.life == Life::Waiting && m.settled == 1 && !m.person);
     Check("step: appeared", Step(m, l, 16000) == Event::Appeared && m.life == Life::Alive &&
                                 m.person == 0x3000 && m.appearedMs == 16000 && m.atKnown &&
                                 m.at[0] == 100.0f);
@@ -157,6 +159,7 @@ void TestSteps() {
     Look up;
     up.person = 0x3400;
     up.alive = true;
+    Step(a, up, 10750);
     Step(a, up, 11000);
     Look away;
     Check("step: person gone is a death", Step(a, away, 12000) == Event::Died);
@@ -190,6 +193,7 @@ void TestRegistry() {
     Look l;
     l.person = 0x920;
     l.alive = true;
+    Step(*m, l, 1);
     Step(*m, l, 2);
     Check("registry: alive and waiting", r.Alive(ByFaction(Faction::Oni)) == 1 &&
                                              r.Waiting(ByFaction(Faction::Oni)) == 2);
@@ -487,6 +491,7 @@ void TestAlly() {
     Look l;
     l.person = 0x9000;
     l.alive = true;
+    Step(m, l, 1750);
     Check("ally: appears", Step(m, l, 2000) == Event::Appeared && m.person == 0x9000);
     l.alive = false;
     Check("ally: falls", Step(m, l, 3000) == Event::Died);
@@ -603,8 +608,53 @@ void TestPerson() {
     Look l;
     l.person = 0x5500;
     l.alive = true;
-    Check("person: a made person appears at the next look", Step(s, l, 10250) == Event::Appeared &&
-                                                                 s.person == s.madePerson);
+    Check("person: a made person settles, then appears", Step(s, l, 10250) == Event::None &&
+                                                             Step(s, l, 10500) == Event::Appeared &&
+                                                             s.person == s.madePerson);
+
+    // Unsound (the crash of 14:49: an encounter with a roster not loaded): retired, settling or
+    // alive; a settling person that goes away starts again.
+    Member u = Made(0x1600, 0x2000, Caller::Groups, Faction::Mongol, 10000);
+    Look unsound;
+    unsound.person = 0x5600;
+    unsound.alive = true;
+    unsound.sound = false;
+    Check("person: unsound while settling is retired", Step(u, unsound, 10250) == Event::Unsound);
+    Member v = Made(0x1700, 0x2000, Caller::Groups, Faction::Mongol, 10000);
+    Look good = unsound;
+    good.sound = true;
+    Step(v, good, 10250);
+    Step(v, good, 10500);
+    Check("person: unsound after it appeared is retired",
+          v.life == Life::Alive && Step(v, unsound, 10750) == Event::Unsound);
+    Member w = Made(0x1800, 0x2000, Caller::Groups, Faction::Mongol, 10000);
+    Look gone;
+    Step(w, good, 10250);
+    Check("person: a settling person that went starts again",
+          Step(w, gone, 10500) == Event::None && w.settled == 0 && Step(w, good, 10750) == Event::None &&
+              Step(w, good, 11000) == Event::Appeared);
+    Member x = Made(0x1900, 0x2000, Caller::Groups, Faction::Mongol, 10000);
+    Look deadNow = good;
+    deadNow.alive = false;
+    Check("person: one that comes dead is a death at once", Step(x, deadNow, 10250) == Event::Died);
+    Look noRoster = unsound;
+    noRoster.rosterLive = false;
+    Member y = Made(0x1A00, 0x2000, Caller::Groups, Faction::Mongol, 10000);
+    Check("person: a roster gone wins over unsound", Step(y, noRoster, 10250) == Event::RosterGone);
+
+    // The encounter's rosters (EncounterClean).
+    const auto live = [](uintptr_t r) { return r >= 0x100; };
+    const uintptr_t full[3] = {0x100, 0x200, 0x300};
+    const uintptr_t holed[3] = {0x100, 0, 0x300};
+    const uintptr_t odd[2] = {0x100, 0x50};
+    Check("encounter: all there", EncounterClean(full, 3, live) && EncounterClean(nullptr, 0, live));
+    Check("encounter: a null roster (the 14:49 crash)", !EncounterClean(holed, 3, live));
+    Check("encounter: not a roster", !EncounterClean(odd, 2, live));
+    Check("encounter: a count that is not a count", !EncounterClean(full, -1, live) &&
+                                                        !EncounterClean(full, kMostEncounterRosters + 1, live) &&
+                                                        !EncounterClean(nullptr, 2, live));
+    Check("encounter: waits are asked again", WantsPerson(Ask::NotAsked) && WantsPerson(Ask::EncounterWait) &&
+                                                  !WantsPerson(Ask::Made) && !WantsPerson(Ask::NoDonor));
 }
 
 int main() {

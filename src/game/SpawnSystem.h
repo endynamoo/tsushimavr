@@ -242,6 +242,7 @@ enum class Ask : uint8_t {
     Faulted,   // the game's call faulted
     NoPerson,  // the game's call made no person (its kind's character not loaded?)
     Made,      // the game made a person for it
+    EncounterWait,  // its encounter has a roster not loaded: waits (asked again at the next looks)
     Count,
 };
 
@@ -255,6 +256,8 @@ inline const char* AskName(Ask a) {
         case Ask::Faulted: return "the game's person call faulted";
         case Ask::NoPerson: return "the game's person call made NO person";
         case Ask::Made: return "the game made a person";
+        case Ask::EncounterWait:
+            return "no person asked (its encounter had a roster not loaded all the while)";
         default: return "?";
     }
 }
@@ -329,6 +332,33 @@ inline void PersonMatrix(const float* donor, const float at[3], float m[16]) {
 inline constexpr int kMostPersonsPerLook = 2;
 inline bool MayAskPerson(int askedThisLook) { return askedThisLook < kMostPersonsPerLook; }
 
+// Whether a member's person may be asked now: never asked, or waiting for its encounter.
+inline bool WantsPerson(Ask a) { return a == Ask::NotAsked || a == Ask::EncounterWait; }
+
+// The crash of 2026-12-10 14:49:18 (test/combined-2026-12-10b): the encounter's combat director
+// (+0xA60DB0 -> +0xA62500 -> +0xA4B5A0) walks its encounter's rosters ([encounter+0x740], count
+// +0x748) and reads each one's members (+0x220) with no null test; one entry was null (a roster
+// not loaded: the encounter's "spawned and ready" +0x8B9430 does test for null, so such entries
+// are the game's own before it is ready). So a person is asked only while every roster of its
+// encounter is there (both lists, +0x740 and +0x758), and a person that appeared is kept only
+// while that stays so. `isRoster` says whether an entry is a live roster.
+inline constexpr int kMostEncounterRosters = 256;
+
+template <typename IsRoster>
+inline bool EncounterClean(const uintptr_t* entries, int count, IsRoster isRoster) {
+    if (count < 0 || count > kMostEncounterRosters) return false;
+    if (count > 0 && !entries) return false;
+    for (int i = 0; i < count; ++i) {
+        if (!entries[i] || !isRoster(entries[i])) return false;
+    }
+    return true;
+}
+
+// A person the game made is "appeared" only after kSettleLooks looks in a row with everything it
+// needs sound (its vtable a person's, bound to its member, its encounter's rosters all there);
+// unsound before or after, it is retired by the game's own defeat (Event::Unsound).
+inline constexpr int kSettleLooks = 2;
+
 // A gate for the per-member lines: at most kMemberLines in a kMemberLineMs window; the rest are
 // counted (the summary says how many were not written).
 inline constexpr int kMemberLines = 12;
@@ -373,10 +403,14 @@ struct Member {
     Ask ask = Ask::NotAsked;  // what was asked for its person (Spawn)
     uintptr_t madePerson = 0; // the person the game's call returned (Ask::Made)
     bool placed = false;      // that person was placed beside its donor
+    int settled = 0;          // looks in a row its person was sound, before it appeared
 };
 
 // Why a member had no person when its time ran out: what was asked, and what came of it.
 inline const char* NeverReason(const Member& m) {
+    if (m.ask == Ask::Made && m.settled > 0) {
+        return "the game made a person; it was settling and then lost";
+    }
     if (m.ask == Ask::Made) {
         return m.placed ? "the game made a person and it was placed, but the member lost it"
                         : "the game made a person (NOT placed), but the member lost it";
@@ -391,9 +425,10 @@ struct Look {
     bool alive = false;      // that person lives (life 0, health above 0)
     float at[3] = {};
     bool atKnown = false;
+    bool sound = true;       // its person and its encounter are as the game needs (kSettleLooks)
 };
 
-enum class Event : uint8_t { None, Appeared, Died, RosterGone, NeverAppeared, Count };
+enum class Event : uint8_t { None, Appeared, Died, RosterGone, NeverAppeared, Unsound, Count };
 
 inline const char* EventName(Event e) {
     switch (e) {
@@ -402,6 +437,7 @@ inline const char* EventName(Event e) {
         case Event::Died: return "died";
         case Event::RosterGone: return "its roster went";
         case Event::NeverAppeared: return "never appeared";
+        case Event::Unsound: return "retired unsound";
         default: return "?";
     }
 }
@@ -415,13 +451,16 @@ inline Event Step(Member& m, const Look& l, uint64_t nowMs) {
         std::memcpy(m.at, l.at, sizeof(m.at));
         m.atKnown = true;
     }
+    if (!l.sound) return Event::Unsound;
     if (m.life == Life::Waiting) {
         if (l.person) {
+            if (l.alive && ++m.settled < kSettleLooks) return Event::None;  // settling
             m.person = l.person;
             m.appearedMs = nowMs ? nowMs : 1;
             m.life = Life::Alive;
             return l.alive ? Event::Appeared : Event::Died;
         }
+        m.settled = 0;
         return nowMs >= m.madeMs && nowMs - m.madeMs >= kAppearMs ? Event::NeverAppeared
                                                                    : Event::None;
     }

@@ -6,6 +6,8 @@
 
 #include <windows.h>
 
+#include <safetyhook.hpp>
+
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -48,6 +50,24 @@ constexpr uint8_t kSetterCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8
 constexpr uintptr_t kSlotVelocity = 0x178, kSlotSpin = 0x180;
 constexpr uintptr_t kWorldMatrix = 0x150;  // an entity's world matrix (16 floats, rows)
 
+// The encounter's rosters (docs/SPAWN-NEVER-APPEARS.md "The crash of 14:49"): [enc+0x740] with
+// count +0x748, and [enc+0x758] with count +0x760 (+0x8B9430 tests both for null entries).
+constexpr uintptr_t kRosterEncounter = 0x250;
+constexpr uintptr_t kEncounterRosters = 0x740, kEncounterRosterCount = 0x748;
+constexpr uintptr_t kEncounterReady = 0x758, kEncounterReadyCount = 0x760;
+// A person's member (+0x6A01B0 sets it).
+constexpr uintptr_t kPersonMember = 0x3E90;
+// The backstop: the combat director's walk of its encounter's rosters (+0xA4B5A0) at its read of
+// one roster (+0xA4B5F5 `mov rax,[rsi]; mov rbx,[rax+0x220]; movsxd rax,[rax+0x228]; lea
+// rdi,[rbx+rax*8]`); a null roster goes on to the walk's next one (+0xA4BA08 `add rsi,8; mov
+// [rsp+0x28],rsi; cmp rsi,rbp; jne`), where it would have crashed.
+constexpr uintptr_t kDirectorRosterAt = 0xA4B5F5;
+constexpr uint8_t kDirectorRosterCode[] = {0x48, 0x8B, 0x06, 0x48, 0x8B, 0x98, 0x20, 0x02, 0x00, 0x00, 0x48,
+                                           0x63, 0x80, 0x28, 0x02, 0x00, 0x00, 0x48, 0x8D, 0x3C, 0xC3};
+constexpr uintptr_t kDirectorNextAt = 0xA4BA08;
+constexpr uint8_t kDirectorNextCode[] = {0x48, 0x83, 0xC6, 0x08, 0x48, 0x89, 0x74, 0x24, 0x28,
+                                         0x48, 0x3B, 0xF5, 0x0F, 0x85};
+
 using MemberPersonFn = uintptr_t (*)(uintptr_t roster, int32_t index);
 using SetMatrixFn = void (*)(uintptr_t entity, const float* matrix);
 using SetVectorFn = void (*)(uintptr_t entity, const float* vector);
@@ -75,6 +95,9 @@ std::atomic<bool> g_personOn{true};     // more_enemies.txt `person`
 std::atomic<bool> g_personReady{false}; // the person code's bytes are as expected
 LineGate g_madeLines, g_endLines;       // under g_lock
 uint64_t g_asked[static_cast<int>(Ask::Count)] = {};  // under g_lock: by what was asked
+uint64_t g_unsound = 0;                 // under g_lock: persons retired unsound
+SafetyHookMid g_directorGuard;          // the backstop (kDirectorRosterAt)
+std::atomic<uint64_t> g_nullRosters{0}; // null rosters the backstop passed over
 
 std::recursive_mutex g_lock;
 Registry g_registry;          // under g_lock
@@ -213,6 +236,34 @@ int32_t IndexInRoster(uintptr_t roster, uintptr_t member) {
 
 bool PersonAlive(uintptr_t who);
 bool IsPerson(uintptr_t object);
+bool RosterLive(uintptr_t roster) { return roster && VtableRva(roster) == horde::kRosterVtable; }
+
+// One of an encounter's roster lists, read: every entry there and a roster.
+bool ListClean(uintptr_t encounter, uintptr_t listAt, uintptr_t countAt) {
+    const int32_t n = Get<int32_t>(encounter + countAt, -1);
+    if (n < 0 || n > kMostEncounterRosters) return false;
+    uintptr_t entries[kMostEncounterRosters] = {};
+    const uintptr_t list = Get<uintptr_t>(encounter + listAt, 0);
+    if (n > 0 && (!list || !Read(list, entries, sizeof(uintptr_t) * static_cast<size_t>(n)))) return false;
+    return EncounterClean(entries, n, [](uintptr_t r) { return RosterLive(r); });
+}
+
+// Every roster of `roster`'s encounter is there (no encounter: nothing to walk).
+bool EncounterOk(uintptr_t roster) {
+    const uintptr_t encounter = Get<uintptr_t>(roster + kRosterEncounter, 0);
+    if (!encounter) return true;
+    return ListClean(encounter, kEncounterRosters, kEncounterRosterCount) &&
+           ListClean(encounter, kEncounterReady, kEncounterReadyCount);
+}
+
+// The backstop at +0xA4B5F5 (the game's thread): a null roster is passed over, not read.
+void OnDirectorRoster(SafetyHookContext& ctx) {
+    if (!g_personOn.load(std::memory_order_relaxed)) return;
+    uintptr_t roster = 1;
+    if (!Read(static_cast<uintptr_t>(ctx.rsi), &roster, sizeof(roster)) || roster) return;
+    ctx.rip = Base() + kDirectorNextAt;
+    g_nullRosters.fetch_add(1, std::memory_order_relaxed);
+}
 
 // A living member of `roster` other than `member`, his place and world matrix (the donor). 0 none.
 uintptr_t Donor(uintptr_t roster, uintptr_t member, float at[3], float matrix[16], bool* matrixOk) {
@@ -250,6 +301,20 @@ void AskPerson(Member& m, int k) {
     }
     const int32_t index = IndexInRoster(m.roster, m.member);
     if (index < 0) return done(Ask::NoIndex);
+    if (!EncounterOk(m.roster)) {
+        // Not counted each look: once a member, the first time it waits.
+        if (m.ask != Ask::EncounterWait) {
+            done(Ask::EncounterWait);
+            if (g_madeLines.Allow(now)) {
+                Log("spawn: member %p (%s, roster %p): its encounter %p has a roster not loaded; its "
+                    "person waits (asked again at the next looks)",
+                    reinterpret_cast<void*>(m.member), CallerName(m.caller),
+                    reinterpret_cast<void*>(m.roster),
+                    reinterpret_cast<void*>(Get<uintptr_t>(m.roster + kRosterEncounter, 0)));
+            }
+        }
+        return;
+    }
     bool faulted = false;
     const uintptr_t person = CallMemberPerson(m.roster, index, &faulted);
     if (faulted || !person) {
@@ -382,6 +447,9 @@ Look LookAt(const Member& m) {
         l.person = who;
         l.alive = PersonAlive(who);
         l.atKnown = Read(who + horde::kPlace, l.at, sizeof(l.at)) && std::isfinite(l.at[0]);
+        // Sound: bound to this member, and its encounter's rosters all there (the crash of
+        // 14:49: the director walks them with no null test).
+        l.sound = Get<uintptr_t>(who + kPersonMember, 0) == m.member && EncounterOk(m.roster);
     }
     return l;
 }
@@ -405,12 +473,12 @@ Note NoteOf(Event e, const Member& m, uint64_t now) {
 void AskPersons() {
     int asked = 0;
     g_registry.ForEach([&](Member& m) {
-        if (m.ask != Ask::NotAsked || m.life != Life::Waiting || !MayAskPerson(asked)) return;
+        if (!WantsPerson(m.ask) || m.life != Life::Waiting || !MayAskPerson(asked)) return;
         ++asked;
         // Its number among ours in this roster spreads the people around their donor.
         int k = 0;
         g_registry.ForEach([&](const Member& o) {
-            k += o.roster == m.roster && o.member != m.member && o.ask != Ask::NotAsked ? 1 : 0;
+            k += o.roster == m.roster && o.member != m.member && !WantsPerson(o.ask) ? 1 : 0;
         });
         AskPerson(m, k);
     });
@@ -435,6 +503,31 @@ void StepMembers(uint64_t now) {
                     m.madePerson && m.madePerson != m.person ? " (not the one the mod asked for)" : "",
                     static_cast<unsigned long long>(now >= m.madeMs ? now - m.madeMs : 0));
             }
+            return;
+        }
+        if (e == Event::Unsound) {
+            ++g_unsound;
+            ++g_tally.never[c];
+            const uintptr_t who = Get<uintptr_t>(m.member + horde::kMemberPerson, 0);
+            const bool mine = Get<uintptr_t>(who + kPersonMember, 0) == m.member;
+            const bool encounterOk = EncounterOk(m.roster);
+            // The game's own defeat (its person falls; nothing freed): only for a person that is
+            // its; else the member's state, as a member that never appeared.
+            const char* done = who && IsPerson(who) && mine && PersonAlive(who)
+                                   ? (CallDefeat(m.member) ? "defeated by the game's own code"
+                                                           : "the game's defeat FAILED")
+                                   : RetireUnspawned(nullptr, m.roster, m.member);
+            if (!Hostile(m.faction)) g_releasedAllies.Add(m.person ? m.person : who);
+            g_watch.Drop(who);
+            if (g_endLines.Allow(now)) {
+                Log("spawn: a %s member %p (person %p) retired unsound after %d settled looks: %s%s; %s",
+                    CallerName(m.caller), reinterpret_cast<void*>(m.member), reinterpret_cast<void*>(who),
+                    m.settled, mine ? "" : "the person is not bound to it, ",
+                    encounterOk ? "its encounter's rosters all there"
+                                : "its encounter has a roster not loaded (the 14:49 crash's state)",
+                    done);
+            }
+            m = Member{};
             return;
         }
         if (e == Event::Died && !Hostile(m.faction)) {
@@ -553,8 +646,9 @@ void Summary(uint64_t now) {
     const Filter mongol = ByFaction(Faction::Mongol), oni = ByFaction(Faction::Oni),
                  ally = ByFaction(Faction::Ally);
     Log("spawn: persons %s: %llu made by the game, %llu made none, %llu faulted, %llu with no donor, "
-        "%llu not in their roster, %llu off, %llu not ready; %llu member lines and %llu end lines not "
-        "written (at most %d each in %llu s)",
+        "%llu not in their roster, %llu off, %llu not ready, %llu waited for their encounter, %llu "
+        "retired unsound; the director's backstop passed %llu null rosters (%s); %llu member lines "
+        "and %llu end lines not written (at most %d each in %llu s)",
         g_personOn.load() ? (g_personReady.load() ? "on" : "on, NOT ready") : "off (person 0)",
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Made)]),
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoPerson)]),
@@ -563,6 +657,10 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoIndex)]),
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Off)]),
         static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NotReady)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::EncounterWait)]),
+        static_cast<unsigned long long>(g_unsound),
+        static_cast<unsigned long long>(g_nullRosters.load()),
+        g_directorGuard ? "on" : "NOT installed",
         static_cast<unsigned long long>(g_madeLines.skipped()),
         static_cast<unsigned long long>(g_endLines.skipped()), kMemberLines,
         static_cast<unsigned long long>(kMemberLineMs / 1000));
@@ -598,6 +696,17 @@ void SetGame(uintptr_t base, bool ready) {
     const bool setters = ready && CodeMatches(kSetVelocityAt, kSetterCode, sizeof(kSetterCode)) &&
                          CodeMatches(kSetSpinAt, kSetterCode, sizeof(kSetterCode));
     g_personReady.store(member && maker && matrix && setters);
+    // The backstop: installed with the person path, removed with the system.
+    if (!ready) {
+        g_directorGuard = {};
+    } else if (g_personReady.load() && !g_directorGuard &&
+               CodeMatches(kDirectorRosterAt, kDirectorRosterCode, sizeof(kDirectorRosterCode)) &&
+               CodeMatches(kDirectorNextAt, kDirectorNextCode, sizeof(kDirectorNextCode))) {
+        g_directorGuard =
+            safetyhook::create_mid(reinterpret_cast<void*>(base + kDirectorRosterAt), &OnDirectorRoster);
+    }
+    Log("spawn: the encounter director's backstop (+0xA4B5F5: a null roster is passed over) %s",
+        g_directorGuard ? "installed" : "NOT installed");
     Log("spawn: the person path is %s (the roster's member person +0xB4BA50 %s, the person maker "
         "+0xB941B0 %s, SetWorldMatrix +0x93F2E0 %s, the velocity and spin setters %s); more_enemies.txt "
         "person %s",
