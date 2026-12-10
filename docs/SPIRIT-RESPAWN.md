@@ -156,3 +156,36 @@ On with no file? No: shipped on (`ShippedDefaults.h`: `on`, `smoke auto`, `final
 4. Fast travel: smoke at the arrival.
 5. A new game: no smoke and the revive is the game's during the intro ride; the first smoke when the
    spirit start fades in on the shore.
+
+## 7. The sound (2026-12-10, the owner after the first test)
+
+"The smoke effect is good" (the smoke-bomb fallback), but its sound should be "the sound of when
+the multiplayer Legends spawn in".
+
+- **The game's audio cues are named by the same 64-bit hash as the effects** and posted through
+  the audio spawn `+0x5B4600(out, owner, tag, cue, entity, joint, pos)` (Chi-Homura's `sound`;
+  EFFECT-CATALOGUE-2026-12-08: it is the game's audio layer, resolved to Wwise through the
+  registry `[+0x20B6810]`). [data] common_sound.sprig (always loaded) holds a sorted list of 90
+  cue IDs at file `+0x398A2A94` that contains **`fx_legends_player_spawn_in`**
+  (`0xF55643D1C0466E41`, `+0x398A2BCC`) and **`fx_legends_warp_player`** (`0xC27FF682353088D0`,
+  `+0x398A2B4C`): the spawn-in's name is a sound cue as well as an effect. The Wwise layer had no
+  match: 11 286 candidate event names (FNV-1 32) against the 4 155 events of common_sound's banks,
+  none; legends_mode_sound.sprig (gapack_misc_l) holds no Wwise bank (no BKHD/HIRC).
+- **The bomb's own sound** [static]: the bomb's set-off (`+0xBAD500`) posts its impact at
+  `+0xBADBAE` through `+0x5B4600` with **the bomb as the owner** (rdx = rdi, the ammo object;
+  the cue `[bomb+0x6E8]` or `[[bomb+0x28]+0x340]`). A def with `[+0x34C]` set goes through
+  `+0x6B47E0` instead (not covered: logged as "went another way").
+- **The fix**: a mid hook at `+0x5B4615` (`cmp r9, -1`, the audio spawn's own "no cue" return;
+  bytes `+0x5B4609..+0x5B4620` checked; outside Chi-Homura's 16-byte check of the entry). An
+  audio spawn **owned by the spirit's own bomb**, within 3 s of it being made, gets cue -1:
+  nothing is made. A bomb the player throws is never that owner. Then `fx_legends_player_spawn_in`
+  is played at Jin's feet with Jin as the owner (`chihomura::SoundPlayOnce`, a looping one
+  stopped at once), and with the psys too when that starts.
+- spirit.txt: `sound legends` (the default), `sound bomb` (the bomb's own), `sound off` (the
+  bomb's dropped, nothing played); `sound_event <hex|name>` another cue.
+- Log: `spirit: sound: the bomb's <cue> dropped (N of its sound(s)), Legends spawn-in <cue>
+  (fx_legends_player_spawn_in) played on Jin`; with nothing dropped, the first other audio spawns
+  of the window and their owners (to find the bomb's other way).
+- **Untested**: whether the cue resolves in single player (an ID outside the loaded bank is queued
+  and resolved by the registry; 129 of 138 such IDs played in an earlier probe); whether the ammo
+  object Spawn returns is the owner at `+0xBADBAE`.

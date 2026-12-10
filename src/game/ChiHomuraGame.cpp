@@ -1572,6 +1572,16 @@ int PsysPlayOnce(uintptr_t jin, uintptr_t entity, uint64_t hash, uintptr_t* obje
     return 1;
 }
 
+int SoundPlayOnce(uintptr_t owner, uint64_t id, const float at[3]) {
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    if (!base || g_ready.load(std::memory_order_relaxed) != 1) return -1;
+    alignas(16) float where[4] = {at[0], at[1], at[2], 1.0f};
+    const uintptr_t handle = CallSpawn(base, owner, id, 0, -1, where);
+    if (!handle) return 0;
+    Let(base, handle, Loops(handle), 0.0f);
+    return 1;
+}
+
 bool PsysLetGo(uintptr_t object, bool kept) {
     const uintptr_t base = g_base.load(std::memory_order_relaxed);
     if (!base || !object) return false;
