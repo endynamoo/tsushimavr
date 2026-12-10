@@ -356,7 +356,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Room scale in the saddle, with no sliding after you get off
 - 🟡 Free reins: grab either rein anywhere, with either hand; the rope runs through your fist and slides
 - ✅ The horse call, healing and assassinations now ask the game directly, with no pretend button press
-- 🟡 Riding by the reins: push to go, pull to slow and stop, move them to turn, and whip them to speed up a step at a
+- 🧪 Riding by the reins: push to go, pull to slow and stop, move them to turn, and whip them to speed up a step at a
   time
 
 ### Cutscenes and the story
