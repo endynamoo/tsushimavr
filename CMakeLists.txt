@@ -70,6 +70,7 @@ add_library(tsushimavr SHARED
     src/game/PadInjectGame.cpp
     src/game/GashGame.cpp
     src/game/HeadwearGame.cpp
+    src/game/BodyViewGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/EnemyDefend.cpp
@@ -2122,6 +2123,18 @@ add_executable(headwear_selftest tests/headwear_selftest.cpp)
 target_include_directories(headwear_selftest PRIVATE src)
 target_compile_options(headwear_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(headwear_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for other people's bodies against the view (head_view.txt bodies; header only:
+# src/game/BodyView.h). Run:
+#   build\bin\body_view_selftest.exe
+add_executable(body_view_selftest tests/body_view_selftest.cpp)
+target_include_directories(body_view_selftest PRIVATE src)
+target_compile_options(body_view_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(body_view_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
