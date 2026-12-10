@@ -93,7 +93,10 @@ ISteamRemoteStorage calls of its own for saves.
   save is the same however the game is started.
 - **Fresh and the intro.** The owner wants "fresh" to skip the intro and spawn in the open
   world. That is a separate, queued task. `modsave::StartedFresh()` is its hook, and the log
-  says "fresh start".
+  says "fresh start". Since built (2026-12-09): the story stamp's spirit start
+  ([STORY-STAMP.md](STORY-STAMP.md), `story.txt` `stamp`) runs on a New game in the mod's folder
+  under any `save.txt` choice but `original`, and backs the player's folder up first to
+  `TsushimaVR Save\backup-<time>\<steam id>\` (kept by the uninstaller).
 - **The launcher.** Home's "Your save" card offers "Carry my save over", "Start fresh" and
   "Use my original save". It writes save.txt as soon as it changes; it is the player's own
   setting, not touched by Save, Default or presets. "Open save folder" opens the folder for

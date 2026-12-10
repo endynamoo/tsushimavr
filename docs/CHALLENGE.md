@@ -1,7 +1,9 @@
 # The challenge
 
 2026-12-08, branch `feat/challenge` (from `test/rolling-11`). It replaces the scripted standoff.
-Not tested in the headset yet.
+In 0.2 (2026-12-09) with the bout 265 and 266 hotfixes: the first flash dashes in past 2 m, a
+2.0 s chain window, a 200 cm/s slash, and the enemies watching Jin spot him at the start. Not
+confirmed in the headset yet.
 
 ## Why
 
@@ -22,7 +24,10 @@ The owner, bout 232 (13:02), after a standoff in the headset:
    `radius` (any way since bout 237; in front only with `front`), the challenge starts: a short
    buzz, and the enemies in front (or, with none in front, everyone near) are alerted the game's
    own way (their encounter's alarm is raised), so they come at Jin and
-   fight as they normally would. No camera, no walk-up, no kick, no held Y, and the game's own
+   fight as they normally would. For 8 s after the start, every awareness meter filling for Jin
+   fills at once (the sneak notice hook, `sneak::ForceNoticeUntil`; hotfix 2026-12-09, bout 265:
+   an enemy in no encounter the mod can alarm stayed put), so loose enemies come too. It is not
+   limited to the challenge's enemies yet. No camera, no walk-up, no kick, no held Y, and the game's own
    standoff is never started. With nobody near, a long weak buzz: nothing starts.
 2. **Flash.** While the challenge lasts, any weapon coming into your hand is an Iai Flash,
    however fast or slow: the katana drawn from the scabbard, the tanto drawn from its sheath,
@@ -31,13 +36,16 @@ The owner, bout 232 (13:02), after a standoff in the headset:
    have not cut yet in this challenge first. A sharp buzz in both hands. **The first flash**
    (until a cut lands) always goes: the nearest enemy within `first` (the whole `radius`), 90
    degrees either side of your gaze first, else the nearest any way, and it is never refused
-   for a game move. The cuts kill (enough damage for his health, up to 40x the weapon's; a boss
+   for a game move. When that enemy is more than 2 m away (and within `dash`), the first flash is
+   the chain's own dash and cut: Jin flies in, as a chain link does (hotfix 2026-12-09, bout 266:
+   a first draw cut an enemy 3.5 m away without moving Jin); closer, Iai's cut where he stands.
+   The cuts kill (enough damage for his health, up to 40x the weapon's; a boss
    is heavily hurt); `nokill` gives Iai's own damage instead.
-3. **Chain-slash (2026-12-09).** When a cut lands, slash again within `window` (1.2 s) and Jin
+3. **Chain-slash (2026-12-09).** When a cut lands, slash again within `window` (2.0 s) and Jin
    dashes to the next enemy and cuts him: Mushin's own dash (pulled to him at up to 22 m/s, the
    mod's own hit as he arrives, through his guard), in real time: **no slow motion**. Then slash
    again for the next, and the next, up to `max` cuts. The slash is lenient: a moderate new swing
-   of the right hand (the wrist about 250 cm/s against Jin's body; the last cut's follow-through
+   of the right hand (the wrist about 200 cm/s against Jin's body; the last cut's follow-through
    never counts: the hand must slow first). The next enemy: the nearest within `dash` (8 m), 90
    degrees either side of your gaze, one not cut yet. No slash in the window, a slash with nobody
    to go to, or a link that misses, and the chain ends; the fight goes on normally.
@@ -59,10 +67,10 @@ On with no file. Words on any line:
 | `off` | | Turns it off |
 | `radius 40` | 40 m (3 to 60) | Who is alerted at the start, and who keeps the fight going |
 | `chain on` / `chain off` | on | The chain-slash |
-| `window 1.2` | 1.2 s (0.2 to 5) | A slash this soon after a cut lands chains to the next enemy |
+| `window 2` | 2.0 s (0.2 to 5; 1.2 until 2026-12-09) | A slash this soon after a cut lands chains to the next enemy |
 | `max 5` | 5 (1 to 20) | The most cuts in one challenge (`chain 5` still works) |
 | `dash 8` | 8 m (2 to 20) | How far a chain link reaches |
-| `slash 250` | 250 cm/s (100 to 2000) | The right wrist's speed against Jin's body that is a slash |
+| `slash 200` | 200 cm/s (100 to 2000; 250 until 2026-12-09) | The right wrist's speed against Jin's body that is a slash |
 | `slow 0.2` | 1: none (0.05 to 1) | A slow beat after each cut, at this time scale |
 | `beat 1.5` | 1.5 s (0.2 to 6) | The slow beat's length (`window` until 2026-12-09) |
 | `time 30` | 30 s (5 to 600) | No flash this long ends it |
@@ -103,7 +111,7 @@ gesture moved to `src/game/ThumbRest.h`, the dash pull (still Mushin's and Kage-
 Each link: `challenge: CHAIN LINK n of max: a slash (cm/s) s after the last cut landed (s since the
 last link's slash): the dash to <who>, m away`, then `chain-slash: the dash to ...` and the strike
 line (`STRIKE on ... as he arrived`), then `the chain-slash's cut LANDED`. Its end: `no slash
-within 1.2 s`, `nobody to go to`, or `the link's cut did not land`.
+within 2.0 s`, `nobody to go to`, or `the link's cut did not land`.
 
 Why not the game's own standoff chain (its upgrade chains 2 to 4 kills by Y taps): it needs the
 game's standoff running, which the challenge never starts (it was removed with the scripted
@@ -111,7 +119,7 @@ standoff), and its kills play the game's slowed animations. Mushin's own dash is
 
 ## Not known yet
 
-- How the chain feels at real time: whether 1.2 s and 250 cm/s are right (`window`, `slash`).
+- How the chain feels at real time: whether 2.0 s and 200 cm/s are right (`window`, `slash`).
 
 - Whether raising the encounter's alarm sends every enemy in front at Jin, or only puts them on
   guard. Enemies in no encounter the mod reads are not alerted; they come as they would.

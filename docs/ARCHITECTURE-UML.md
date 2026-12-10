@@ -1,6 +1,6 @@
 # Architecture in UML
 
-**As of v0.1.445 + rolling-22, 2026-12-09.** The diagrams below are kept current with each
+**As of v0.2.0, the Samurai update, 2026-12-09** (sections 1 to 3 as of v0.1.445 + rolling-22; section 4 adds 0.2). The diagrams below are kept current with each
 release (see [How to update this diagram](#how-to-update-this-diagram-with-each-release)).
 The written design is in [ARCHITECTURE.md](ARCHITECTURE.md); the feature docs are listed in
 [STATUS.md](STATUS.md#documentation). GitHub draws the Mermaid blocks below as pictures.
@@ -10,7 +10,8 @@ Contents:
 1. [Components](#1-components): the processes, the mod's subsystems and how they depend on each other
 2. [Key types](#2-key-types): the decoupled, self-tested types that the features are built on
 3. [Sequences](#3-sequences): one frame, a sword strike, a force pull, and starting the game from the launcher
-4. [How to update this diagram with each release](#how-to-update-this-diagram-with-each-release)
+4. [Added in 0.2](#4-added-in-02-the-samurai-update-2026-12-09): the spirit start, the world look, the view, menus and items, combat
+5. [How to update this diagram with each release](#how-to-update-this-diagram-with-each-release)
 
 A word on layout: almost every feature is split in two. `src/game/Foo.h` is the logic, with
 no game or Windows code, tested by `tests/foo_selftest.cpp`; `src/game/FooGame.cpp` (or a part
@@ -47,7 +48,7 @@ flowchart TB
                 subgraph RenderXr["render + xr"]
                     Capture["FrameCapture<br/>game image + depth into slots"]
                     XrLoop["HeadTracking: OpenXR session,<br/>actions, frame loop, headset queue"]
-                    Stereo["Native stereo<br/>StereoReproject (depth warp),<br/>SyncStereo (second render)"]
+                    Stereo["Native stereo (off; 0.2 renders AER)<br/>StereoReproject (depth warp),<br/>SyncStereo (second render, early test)"]
                     Overlays["HUD layer, VR menu, Highlight,<br/>Sparks, Vignette, Upscale,<br/>Headset resolution"]
                     Input["Input: GamepadState,<br/>ViGEmGamepad, PadInject,<br/>Haptics, Comfort"]
                 end
@@ -395,7 +396,8 @@ Notes on the diagram:
 
 The game renders and presents on its own threads; the headset has its own thread and its own
 high-priority D3D12 queue (`HeadsetQueue`, or the game's with `xr_game_queue.txt`), so neither
-waits for the other. With native stereo's `on`, the game's tick renders twice: the second
+waits for the other. 0.2 renders with alternate eyes (one eye per tick). With native stereo's
+`on` (an early test, off by default), the game's tick renders twice: the second
 render, with the clock frozen and the camera posed for the other eye, runs right after the
 tick's frame end.
 
@@ -561,6 +563,7 @@ flowchart LR
         SPS --> GF[GameFade: the game's own black let go]
         SS --> TU[Tutorials: trainers complete under the black]
         SS --> IK[IkiGate: Iki's start kept shut]
+        PR[Progression: the flat game's cards stamped out]
     end
     subgraph Look["World look"]
         WL[WorldLook gate] --> SUN[Sunshine]
@@ -569,7 +572,8 @@ flowchart LR
     subgraph View["The view"]
         HV[Headwear head_view: per-pass draw skip] --> HF[HeadFollow: the head turns with the headset]
         HUD[HudLayout: banner and pop-up quads] --> HL[HudLayer]
-        NS[SyncStereo: no silent fallback] --> DP[DebugPanel alert]
+        HL --> CHD[CrossHold: regions the UI crosses held; the level-up card on its own quad]
+        NS[SyncStereo: early same-frame test, off; 0.2 ships AER] --> DP[DebugPanel alert]
         UP[Upscale: FSR per eye]
     end
     subgraph Menus["Menus and items"]
@@ -583,6 +587,9 @@ flowchart LR
         CH[Challenge: chain-slash] --> RH[RealHit dash]
         AS[ArmSprint: speed by the arms]
         BD[BattlefieldDead: the dead pools]
+        HK[HitsToKill: 5 6 8 9 8 6]
+        ME[MoreEnemies: war scale x9] --> SPW[SpawnSystem]
+        ONI[OniGroups: 4 groups of 6] --> SPW
     end
 ```
 

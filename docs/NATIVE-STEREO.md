@@ -1,11 +1,21 @@
 # Native (synchronous) stereo: research, the chosen path, and the first step
 
+> **Status for 0.2, the Samurai update (2026-12-09):** 0.2 renders with **alternate eye
+> rendering (AER)**, one eye per game frame (`stereo_on.txt`). Part B's `on` mode (SyncStereo,
+> the tick's render half run twice) is an **early same-frame test, not true native stereo**: its
+> second render re-fits the sun's shadow cascades from the right eye's own camera, so leaf and
+> soft shadows flicker (B9's `shadow_frame=left` did not end it). It stays **off by default** (no `native_stereo.txt`; not in the shipped defaults,
+> `src/core/ShippedDefaults.h`), and the launcher's Picture page names it "Both eyes in each
+> frame (early test, not true native stereo yet)". True native stereo (both eyes from one
+> moment, each with its own shadow and history state) is planned for the next update. What
+> depends on it today (FSR per eye, docs/UPSCALE.md) is a test with it, not a 0.2 feature.
+
 Two ways, one switch file: **part A** (sections 1-7) makes both eyes from one rendered view and
 its depth; **part B** (2026-12-06, after section 7) renders both eyes in one game tick, the
 engine running its render half twice. Part B's places are all checked in our exe.
 
 Written 2026-12-03; brought onto main 2026-12-05 (branch `feat/depth-stereo`, section 4b).
-Nothing here has been run in the game or the headset yet. Tags as in
+Part B's `on` has since run in the headset (B7 to B9). Tags as in
 RE-NOTES: **[static]** read in code or the exe, **[live]/[screen]** measured before (cited),
 **[trace]** read from `draw_trace_1.log` (2026-12-03 19:48, 4 frames), **[offline]** checked by
 a self-test on the software device, **[web]** a public source (listed at the end; treated as
@@ -747,8 +757,9 @@ stays is not native stereo's.
 
 ## B6. What remains (in order)
 
-- **Not run in the game at all yet** (2026-12-08: `on` is both eyes now, B7; the first gate is
-  `eyes=0`). The first gate decides whether the call list is complete:
+- **Run in the headset** (2026-12-09, the 0.2 release candidate): both eyes render, but the
+  sun's shadows flicker (B9), so 0.2 ships on AER and this list is the road to true native
+  stereo. (Before: the first gate was `eyes=0`.) The first gate decided whether the call list is complete:
   the spec's order of findings says hangs and crashes came first from repeating the wrong calls.
   The prep block's role is our reading of the tick (the spec names it but does not list it).
 - **Shared CPU-written buffers** [spec, not verified by us]: the AA object's instance streams

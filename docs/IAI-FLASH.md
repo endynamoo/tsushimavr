@@ -1,5 +1,7 @@
 # Iai Flash (居合): the draw that is the cut
 
+In a challenge every draw is a flash, whatever its speed: [CHALLENGE.md](CHALLENGE.md).
+
 **Reworked 2026-12-07** on branch `feat/iai-rework` (from main e940c00): phase 1 of
 `build/housekeeping/captures/IAI-REWORK-RESEARCH-2026-12-07.md`. **UNTESTED IN GAME**: built
 and checked offline (`iai_selftest`, `native_climb_selftest`).
@@ -29,7 +31,8 @@ Jin's chest). Now:
 - **`strike dive`:** the perfect dodge's dash strike (`C35806AF2D079700`, as Mushin's dive, the
   dodge counter and the tanto impale ask it) at him first, the own cut if it starts nothing.
 - **`strike counter`:** the rework-1 way: the parry counter, the own cut if it starts nothing.
-- **Speed 300** by default: bout 230's casual draws left the scabbard at 30 to 252 cm/s, the
+- **Speed 300** by default then (35 cm/s since 2026-12-08, the owner: "bring that all the way
+  down"; `Iai.h` `kSpeedDefault`): bout 230's casual draws left the scabbard at 30 to 252 cm/s, the
   meant ones at 411 to 794. **Reach 2.5 m**; the own cut after an ask goes to the reach + 0.5 m.
   The 6 s cooldown stays.
 - The log: `Iai: FLASH by ...: the mod's own cut at once (no game move); cooldown 6.0 s, ...`,
@@ -106,7 +109,7 @@ A development switch: on with no file; `off` in it turns it off. Words on any li
 
 | Word | Default | Range | What |
 |---|---|---|---|
-| `speed` | 300 | 200 to 4000 cm/s | the drawing hand's speed at the exit |
+| `speed` | 35 (300 until 2026-12-08) | 10 to 4000 cm/s | the drawing hand's speed at the exit |
 | `across` | 30 | 0 to 90 deg | off the draw line |
 | `reach` | 2.5 | 1 to 3 m | how far the enemy may be |
 | `strike` | own | own, dive, counter | the own cut at once; or the dash strike, or the parry counter, asked first |

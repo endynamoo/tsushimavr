@@ -18,9 +18,16 @@ build v1053.9.1110.1020) and has a signature (`tools/signature_targets.txt`).
 
 ## 1. What the player gets
 
+**Since 2026-12-09 (0.2), confirmed in the headset:** `head_view.txt` (on, shipped as `on`) leaves his
+whole head, hair, mask and helmet out of the main view only, within 52 cm of his skull, and his
+shadow keeps them; with `follow` (on) his head turns with the headset, so the shadow nods and turns
+with you. The joint collapse below is only its fail-safe (and the way with `head_view.txt` `off`).
+Details: docs/HEAD-SHADOW-PLAN.md sections 6 and 7. The table and text below are the 2026-12-06
+design, kept for the part toggles.
+
 | Launcher (Body, advanced) | File | Default |
 |---|---|---|
-| Show his head (as before) | `show_head.txt` | hidden (collapsed, his shadow has no head) |
+| Show his head (as before) | `show_head.txt` | hidden (from the view only by `head_view.txt`; collapsed, his shadow without a head, only as its fail-safe or with `head_view.txt` `off`) |
 | With his head shown: hide his hair from your view (his shadow keeps it) | `hide_hair.txt` | shown |
 | With his head shown: hide his mask from your view (his shadow keeps it) | `hide_mask.txt` | shown |
 | With his head shown: hide his helmet or hat from your view (his shadow keeps it) | `hide_helmet.txt` | shown |

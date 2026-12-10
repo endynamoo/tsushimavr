@@ -242,6 +242,12 @@ use (MAIN-MENU.md "The game's load, called directly"; SeamlessBootGame.cpp).
   pillar while the load runs. The seamless fade then reveals Jin, with the arrival move
   (`SeamlessArrivalGame`) as today. The load's cap (120 s) and the "never stuck" rule stay:
   past the cap the realm lifts onto whatever the game shows.
+- **The hand-off after a pick's load (built, bout 249, `SeamlessBoot.h`):** a New game opens on
+  a cutscene posed from the title's camera site, so neither Jin nor a cutscene image is seen and
+  the realm held 40 s on a running game. Now after a pick's load (New game, Continue, Load), once
+  its warp has run and the world is up again with no Jin, the realm lifts 1.5 s after the game's
+  fade is done (3 s if the fade is not known), and 60 s after the pick whatever happens. It holds
+  through the load screen; Jin's ready path is unchanged; each hand-over is logged with its reason.
 
 ### 3.5 Where "Auto load" is stored
 
@@ -398,7 +404,7 @@ waits for a headset test; off, the menu is as before). Code: `src/game/PracticeY
   made (the log says so every 10 s); an enemy's own reactions (a counter, a kick) may attack
   without a 3 (logged as "ATTACKED anyway"); the dummies still circle and guard while held back.
 
-### 4.6 Built: the menu button opens our VR menu in play (2026-12-09, `feat/menu-button-vr`, untested in the headset)
+### 4.6 Built: the menu button opens our VR menu in play (2026-12-09, `feat/menu-button-vr`; shipped in 0.2, used in the headset)
 
 The owner (2026-12-09): "Right now the Oculus Touch menu button opens the game's menu. Switch it
 to open our VR menu, and keep it from opening the game menu ... we rework the equipment system and
@@ -437,17 +443,23 @@ wire it into our VR menu so it opens how we want."
   are held. Either way the game gets a neutral pad while the panel is up, and after it closes
   until every button, trigger and grip is let go (`LetGo`: Resume never swings the sword). The
   hand signs get nothing while it is up.
-- **A game menu screen (bout 251):** the owner's Skills tab was up while the headset still showed
+- **A game menu screen (bout 251; decided by the screens since bout 254):** the owner's Skills tab was up while the headset still showed
   Jin's eyes, and could not be left. Now a game menu screen is known by the game's own signs
   (`mainmenu::GameMenuUp`: its options pause count at game +0x80F40 above 0, or its menu camera),
   logged as `game menu: OPEN` / `CLOSED` (with the count and the time scale); while it is up the
   headset shows the floating screen, never Jin's eyes, and the player's own A, B, X, Y, grips,
   triggers and sticks go straight to the game past the mod's blocks (logged once a second as
-  "game menu: the player's B straight to the game"). If bout 251's menu never moved the count
-  (the log has no `game menu: OPEN` then), the next sign to try is the game's time scale at 0.
+  "game menu: the player's B straight to the game"). **Since bout 254** (`0df0a161`) the menu
+  camera and the pause count are not the sign: the New game's opening cutscene poses from the
+  title menu's camera site (the whole intro ran flat on the floating screen), and the count reads
+  1 through the intro. A game menu is up only when one of the game's menu screens (the pause menu
+  and its pages, map, journal, gear, skills, shops, photo mode, confirmation, meditation, title)
+  is shown and active, read on the game's thread ([GAME-MENU.md](GAME-MENU.md)); the pause count
+  only when the screens cannot be read; never the camera or the time scale.
 - **Switch:** `menu_button.txt`: `vr` (the default and shipped) or `game` (the old way: the button
   is START); `pause on|off`; `screen on|off` (the game menu screen's floating screen and buttons).
-  If the panel's swapchain cannot be made, the button goes back to START for that start.
+  Shipped as `vr`, `pause on`, `screen on` (`ShippedDefaults.h`); re-read every second, so a
+  change takes effect live. If the panel's swapchain cannot be made, the button goes back to START for that start.
 - **Tests:** `in_game_menu_selftest` (the switch, the routing, the let-go, the game menu watch,
   the pages, the Equipment page, the picture).
 - **Log:** `vr menu (in game): ...` for every press, opening, page, click and close.

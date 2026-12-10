@@ -100,8 +100,8 @@ So **a corpse prop never has to be streamed in**: what is needed is a way to pla
 - **`overrun.txt` `pools` caps `JapaneseDead` to 0** (`Overrun.h` `FriendlyMask` has bit 2): the
   overrun world currently has *fewer* dead than the game. Done (step A): the dead kinds are out
   of that mask for good.
-- `more_enemies.txt` multiplies every pool's cap at its constructor (x12, at most 32), the dead
-  pool's too, but its spacing still keeps it at two.
+- `more_enemies.txt` multiplies every pool's cap at its constructor (x12, at most 32, when this was
+  written; x24, at most 192 since the war scale of 2026-12-09), the dead pool's too, but its spacing still keeps it at two.
 
 ---
 
@@ -138,7 +138,7 @@ Removal: past a far radius (200 m), and at a load.
   (`+0x9F2107 mov [rdi+0x34], r15` with r15 = 0 zeroes the site and encounter masks: the doc's
   first guess was wrong) [static], so the constructor hook (`+0x9F2086`, MoreEnemies.cpp) knows
   the JapaneseDead pool by its name (rdx there, kept at pool+0x8: `0x357716F7A827ED1D` in all 28
-  dumps) and gives it `dead_cap` slots, with more_enemies.txt on or off (its x12 is for the
+  dumps) and gives it `dead_cap` slots, with more_enemies.txt on or off (its groups multiplier is for the
   fighting pools). The game's own count is 2 (the log's "8 groups may live at once, not 2 (kind
   0)" under more_enemies "16 8 4"): the dumps' "cap 8" was more_enemies'.
 - overrun: `pools` never caps a dead encounter (`Overrun.h` `kDeadKinds`: JapaneseDead,

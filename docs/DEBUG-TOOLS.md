@@ -239,8 +239,10 @@ Each returns at once while `miss_mark.txt` is off.
   `recenter`, `training_mode`, `unsupported_build`, `view_patch`, `no_driver_stack_fix`
   (the NVIDIA driver's threads keep the 64 KB stacks it asks for;
   `src/platform/DriverStack.h`), `no_steady_render` (steady render off even with
-  `steady_render.txt`; [STEADY-RENDER.md](STEADY-RENDER.md)), `native_stereo` (both eyes made
-  from one middle view and its depth, or with `on` both eyes rendered in one tick; read at
+  `steady_render.txt`; [STEADY-RENDER.md](STEADY-RENDER.md)), `native_stereo` (since
+  2026-12-09 a setting on the launcher's Picture page, "Both eyes in each frame (early test, not
+  true native stereo yet)"; off with no file, and 0.2 renders with alternate eyes: `on` renders
+  both eyes in one tick but makes leaf shadows flicker; read at
   start; [NATIVE-STEREO.md](NATIVE-STEREO.md); `native_stereo_try` is written by the mod, its
   crash guard for `on`'s first stretch, and `native_stereo_failed` says why `on` failed (the game
   closed; `on fallback` keeps playing in AER), shown once by the launcher),
@@ -278,7 +280,7 @@ tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
 | File | List | Default (no file) | What it does | Tested |
 |---|---|---|---|---|
 | `skip_splash.txt` | Dev | **On**: the boot movie is skipped | `off` plays the splash again (safe mode plays it too). Each boot's states are logged with the seconds since the launch ([MAIN-MENU.md](MAIN-MENU.md) "Straight to the title") | Yes (PR #49) |
-| `main_menu.txt` | Dev | Off | The title menu cut down to Start, Load Game and Quit Game, with Options in the corner, and the cursor skip; `probe`, `skip` and rule lines ([MAIN-MENU.md](MAIN-MENU.md)) | Yes (bouts 193 to 198) |
+| `main_menu.txt` | Dev | Off (shipped `vr on` since 2026-12-09) | The title menu cut down to Start, Load Game and Quit Game, with Options in the corner, and the cursor skip; `probe`, `skip` and rule lines ([MAIN-MENU.md](MAIN-MENU.md)) | Yes (bouts 193 to 198) |
 | `auto_continue.txt` | Dev | Off | Loads the newest save from the title by itself, through the game's own load; `delay`, `presses` | Yes (bout 191) |
 | `title_background.txt` | Dev | Off: the game's own title (the katana in the grass) | `legends` draws the title in the Legends red in the headset; empty or `game` is the game's. With `no_title_grade_pipeline.txt` the grade's pipeline is not made ([MAIN-MENU.md](MAIN-MENU.md) "The Legends background") | Not yet |
 | `quiver_mesh.txt` | Combat | **On** | Jin's quiver moved onto the grab spot, the mod's arrows in its mouth as many as he has (at most 6); none left, a grip takes nothing. `off 1`, `move 0`, `mouth <cm>`, `arrows <n>`, `lift <cm>` ([LAUNCHER-SETTINGS.md](LAUNCHER-SETTINGS.md)) | Not yet |
@@ -300,7 +302,28 @@ tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
 | `legends_enemies.txt` | Dev | Off | Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes through SetArchetype +0x69DE50, and back on the killing blow or when the file goes; `chance <0..1>`, `only <archetype>`, `probe`, `off` ([LEGENDS-ENEMIES.md](LEGENDS-ENEMIES.md)) | Not yet |
 | `no_hud_tint_guard.txt` | Dev | **On**: the hit tint guard (2026-12-07) | Read at start: turns off the guard that keeps a coloured tint the game draws in its UI pass (the low-health vignette after a hit) off the HUD's quads ([FLOATING-UI.md](FLOATING-UI.md) "Jin hurt: the red kept off the HUD") | Not yet |
 | `no_title_grade_pipeline.txt` | - | Off | The title grade's pipeline is not made (as the other overlays' `no_*_pipeline.txt`) | - |
-| `boot_menu.txt` | - | - | Not read by any code on `test/rolling-3` yet | - |
+| `boot_menu.txt` | - | - | Retired 2026-12-07: ignored (the mod logs it) | - |
+
+Since 2026-12-09 several of these ship on in the mod's own defaults (`src/core/ShippedDefaults.h`):
+`main_menu.txt` as `vr on` (the VR main menu), `legends_enemies.txt` (the Oni looks on the mod's
+Oni only), `hand_signs.txt`, `ghost_host.txt`, `debug_panel.txt` and more.
+
+### New switches (2026-12-09, 0.2)
+
+Development switches (`DevSwitches()`) that change play; what each ships with and its words are
+in [STATUS.md](STATUS.md), "Live settings". Their logs and probes:
+
+| File | Default | Probe or log |
+|---|---|---|
+| `story.txt` | Off | `probe`: every task's state change once a second (`story_probe_N.log`, `story_tasks_N.csv`); `voices`: each voice line the game loads, once ([STORY-STAMP.md](STORY-STAMP.md), [OWN-STORY.md](OWN-STORY.md)) |
+| `battlefield.txt` | Shipped (`dead_spacing 30 dead_cap 16`) | `probe`: the dead pools and the objects near Jin, read only, in VR and flat (`battlefield_probe_N.log`; [BATTLEFIELD-DEAD.md](BATTLEFIELD-DEAD.md)) |
+| `tutorials.txt`, `progression.txt` | Shipped `off` | `probe` logs the game's tutorial pop-ups / progression cards instead of acting |
+| `prompt_stop.txt` | On with no file | `probe`: a prompt's time stop logged only ([ITEMS-AND-INVENTORY.md](ITEMS-AND-INVENTORY.md)) |
+| `equipment.txt` | Shipped `on` | `probe`: the record logged, nothing applied ([EQUIPMENT-PERSISTENCE.md](EQUIPMENT-PERSISTENCE.md)) |
+| `head_view.txt` | Shipped `on` | `probe` ([HEAD-SHADOW-PLAN.md](HEAD-SHADOW-PLAN.md)) |
+| `menu_button.txt` | Shipped `vr`, `pause on`, `screen on` | the in-game menu's state in the log ([VR-MAIN-MENU.md](VR-MAIN-MENU.md)) |
+| `flat_ff.txt` | `auto` with an empty file; read only with `flat_mode.txt` | the flat cutscene fast-forward (`flat_ff_selftest`) |
+| `place.txt` | Off | `x y z [yaw]` moves Jin there once each time the text changes ([PLACE-JIN.md](PLACE-JIN.md)) |
 
 **Recordings (2026-12-06):** the bout recordings now take the sound of every audio device, so
 the game's sound is there whichever device it plays to (the session's recording setup;

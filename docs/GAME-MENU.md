@@ -4,8 +4,31 @@ The owner (2026-12-09): "Research how to make the game menu compliant with our V
 to know how to get into every single tab, open it, close it, and everything inside each tab too."
 
 Branch `research/game-menu-vr` (from `test/rolling-25`). This page is the research and a
-**read-only probe** (`game_menu.txt` with the word `probe`). The probe has **not run in the game
-yet**: section 5 says what one run must do to fill the gaps.
+**read-only probe** (`game_menu.txt` with the word `probe`); section 5 says what one run must do
+to fill the gaps.
+
+**Built since (2026-12-09, shipped in 0.2):**
+
+- **Which menu is up is decided by the screens** (`GameMenu.h` `IsMenuScreen`, `MenuScreenUp`,
+  `GameMenuDecision`; bout 254, `0df0a161`). The 88 screens of section 1 are read on the game's
+  thread every image, probe or not. A game menu is up when one of the menu screens (31 GameMenu,
+  32 ItemsPage, 33 GearUpgrades, 34 Journal, 35 Settings, 36 WorldMap, 37 and 49 the Legends
+  menus, 55 MeditationMenu, 56 HeroUpgrades, 57 PauseMenu, 58 SimplePauseMenu, 59 to 62 the
+  shops, 63 StartupMenu, 64 TitleMenu, 79 PhotoMode, 82 ConfirmationPopup) is shown and active,
+  or its menu is active. The options pause count is the sign only when the screens cannot be
+  read; never the menu camera (the New game's opening cutscene poses from its site) or the time
+  scale. While a menu is up the headset shows the floating screen and the player's buttons go to
+  the game ([VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6).
+- **The full-screen cards count too** (83 RewardCelebration, 85 ToolUnlockFullscreen, 86, 87)
+  while their menu is active: they pause the game and take input (bout 266: the owner stuck
+  behind 85 for two minutes).
+- **The flat game's progression cards are stamped out** (`progression.txt`, `off` by default
+  and shipped; `src/game/Progression.h`): when such a card is up the mod confirms it (A) if it
+  pauses, then closes it with the game's own Hide (`+0x6F9220`) and, if its menu is still
+  active, the menu's `SetActive(menu, 0)` (`+0x7D7D10`). `on` keeps the game's cards (on the
+  floating screen, the buttons to the game); `probe` only logs them.
+- **The menu button** opens the mod's VR menu, whose **Game menu** row sends START for the
+  game's own menus (`menu_button.txt`, VR-MAIN-MENU.md 4.6).
 
 Build: v1053.9.1110.1020 (`GhostOfTsushima.exe`, 29,413,840 bytes). Static work used pefile and
 capstone on a copy of the exe; names of script properties come from replaying the registrar

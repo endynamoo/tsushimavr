@@ -14,13 +14,20 @@ the horde's) and the damage hook in `src/game/HitLog.cpp`. Built on build v1053.
 
 ## The switch: `legends_enemies.txt` (a development switch, off without the file)
 
+**Since 2026-12-09** (the owner: "I still want Mongols, and I want an ADDITIONAL enemy spawn that
+spawns Oni"): the Oni are their own faction, spawned as their own groups (`oni.txt`,
+`OniGroups.h`: 4 groups of 6 in 0.2), and the game's Mongols are no longer swapped (`chance` 0 by
+default). The mod ships the file with the Oni looks for its own Oni members (`looks ...`), no
+`chance`. Enemies die in a set number of hits (`damage.txt`, `HitsToKill.h`), which sets a floor
+under the `hits` divisor below.
+
 The file in the game folder turns it on; an empty file is enough. It is in the launcher's
 development list and `tools/uninstall.ps1` removes it. It is read live: delete it and every living
 swapped enemy gets his own archetype back within a quarter of a second.
 
 | Word | Default | What it does |
 |---|---|---|
-| `chance <0..1>` | `0.5` | the share of the game's enemies swapped, decided once per person |
+| `chance <0..1>` | `0` (`0.5` until 2026-12-09) | the share of the game's enemies swapped, decided once per person |
 | `only <archetype>` | any | only this swap: a name (`Brute`, `OniBrute`, any case) or a number, on either side of the swap |
 | `hits <x>` | `2.5` | a swapped enemy takes x times the hits of the plain enemy he was (1 to 8): each hit does 1/x of the mod's amount for it (the game's own hits: 1/x of what they would do to a plain enemy). A blow that kills him still kills. `tough <x>` is read as `hits` |
 | `probe` | off | the research probes P1, P2 and P4 (below), logging only |

@@ -1,6 +1,7 @@
 # Placing Jin (`place.txt`, and the story stamp's shore; 2026-12-09)
 
-Branch `feat/place-jin`, from `test/rolling-25`. **Not run in the game yet.** It answers
+Branch `feat/place-jin`, from `test/rolling-25`. **Run in the game** by the spirit start (headset
+bouts 253 to 262, 2026-12-09: Jin placed on the shore under the black; STORY-STAMP.md). It answers
 [STORY-STAMP.md](STORY-STAMP.md) unknown 8: the mod had no way to set Jin's place.
 
 Tags: **[static]** read from the player's own exe (build v1053.9.1110.1020), read only.
@@ -145,7 +146,11 @@ moves Jin at the next load. To go to the same spot again, change anything (add a
   same spot, facing as it does, with the same `SetWorldMatrix` (and no velocity or spin when its
   vtable's slots are the entity's own setters): `place jin: he rides: his horse moved to the spot
   with him (...)`. The warp's own horse step (`+0x9CA320`, `+0x8465D0`, beside him) is still not
-  done. Jin under a parent (attached) is still refused.
+  done. Jin under a parent (attached) is still refused. Since bout 260 the request says whether
+  the horse goes too (`Request(..., withMount)`): the spirit start takes Jin off the horse first
+  (the game's dismount button under the black) and asks with `withMount` false, so the horse stays
+  where it is (`place jin: he still rides horse ...: the horse NOT moved`); `place.txt` keeps the
+  default (the horse moved with him).
 - **The game's own scripts** may move him back (a mission's warp, a cutscene). The stamp asks
   only after the read-back. The fast-forward then still runs, and the request waits for the
   gameplay camera.

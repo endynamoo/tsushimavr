@@ -127,6 +127,13 @@ eye keeps its own, with **native stereo** (`native_stereo.txt` `on`: both eyes r
 tick). With alternating eyes (`stereo_on.txt`, AER) one history mixes the eyes. So the
 launcher writes, in VR (also over "Keep my graphics"):
 
+> **Later on 2026-12-09 (bout 244, `kPerEyeHistory` false in `LauncherCore.h` `ChooseVrAa`):**
+> the game keeps one history even under native stereo, so the launcher now writes **SMAA in
+> any stereo**, native or alternating; the rows below with native stereo `on` apply only once
+> each eye has its own history. The one exception: native stereo `on` with Sharpness's
+> **FSR per eye** (`upscale.txt` `fsr per_eye`) gets FSR (docs/UPSCALE.md). 0.2 renders with
+> alternate eyes; native stereo's `on` is an early test (docs/NATIVE-STEREO.md, status).
+
 | Native stereo `on` | Alternating eyes | GPU (DXGI vendor id, name) | The game's VR graphics |
 |---|---|---|---|
 | yes | any | AMD (0x1002) | FSR at Quality, AA FSR (`UpscaleMethod 2`, `UpscaleQuality 3`, `AA 5`) |
@@ -153,7 +160,8 @@ launcher writes, in VR (also over "Keep my graphics"):
   the game's AA cannot be changed while it runs.
 - `upscale.txt` `fsr` (Picture, Sharpness, "The game's FSR") still watches the game's
   FidelityFX calls and logs whether the driver really runs FSR 4.
-- Native stereo has no launcher switch yet (a developer file); its default `eye_history` is off,
+- Native stereo is on the launcher's Picture page since 2026-12-09 ("Both eyes in each frame
+  (early test, not true native stereo yet)", off by default); its default `eye_history` is off,
   so how the game's history is kept per eye under it is to be checked in the headset
   (docs/NATIVE-STEREO.md B5). DLSS loads NVIDIA Streamline, which the mod has not been run
   with (the launcher turns Reflex off in VR for that reason): untested.
