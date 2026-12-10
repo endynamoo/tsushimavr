@@ -766,4 +766,48 @@ inline void DrawAlert(Canvas* c, const std::string& title, const std::string& bo
     }
 }
 
+// --- A banner ----------------------------------------------------------------------------------
+//
+// A short line at the lower left (a new item, game/ItemBanner.h: "Got: new item"), on a strip of
+// its own under the panel's rows in the same swapchain image (xr/DebugPanelLayer.h ShowBanner),
+// so the panel stays as it is. Shown whether debug_panel.txt is on or not.
+
+inline constexpr int kBannerH = 40;                 // pixels, under the panel's kHeight rows
+inline constexpr int kBannerTextScale = 3;          // 24-pixel letters
+inline constexpr float kBannerWidthM = 0.26f;       // the strip's width in the headset
+inline constexpr float kBannerHeightM = kBannerWidthM * kBannerH / kWidth;
+inline constexpr int kBannerColumns = (kWidth - 2 * kMargin - 8) / (kCellW * kBannerTextScale);  // 27
+
+// Its place: `yawDeg` left of the view's centre, `pitchDeg` up (negative: down), lazily followed.
+inline Settings BannerSettings(float yawDeg, float pitchDeg) {
+    Settings s;
+    s.there = s.on = true;
+    s.yawDeg = yawDeg;
+    s.pitchDeg = pitchDeg;
+    s.alpha = 0.78f;
+    s.scale = 1.0f;
+    s.distance = 0.9f;
+    s.follow = 0.35f;
+    return s;
+}
+
+// The banner's pose: Place's, at the strip's size.
+inline Pose PlaceBanner(const float head[3], float yaw, float pitch, const Settings& s) {
+    Pose p = Place(head, yaw, pitch, s);
+    p.width = kBannerWidthM;
+    p.height = kBannerHeightM;
+    return p;
+}
+
+// Into a kWidth x kBannerH canvas: a dark see-through strip, a gold bar at its left, the text
+// (one line, cut to fit).
+inline void DrawBanner(Canvas* c, const std::string& text) {
+    const uint32_t bg = c->Pack({14, 12, 10, 255}, 0.78f);
+    c->Fill(0, 0, c->width, c->height, bg);
+    c->Fill(0, 0, 6, c->height, c->Pack({235, 190, 90, 255}));
+    const int y = (c->height - kGlyphH * kBannerTextScale) / 2;
+    c->Text(kMargin + 8, y, text.substr(0, static_cast<size_t>(kBannerColumns)), c->Pack(kWhite),
+            kBannerTextScale, c->width - kMargin);
+}
+
 }  // namespace tsv::debugpanel

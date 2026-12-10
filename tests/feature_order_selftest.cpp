@@ -283,7 +283,7 @@ void TestXrHub(const std::string& root) {
     // Since P6: two table calls among the hub's own frame code (TestEffective expands them).
     Same("xr: calls", Tokens(frame, kSkip, kXrBare),
          {"vignette::Ready()", "feature::Table().Xr:AfterViews", "MakeBlackCover()",
-          "RenderTestPattern(drawViews, viewCount)", "debugpanellayer::Layer(g_space, head, orientation, &panelQuad)",
+          "RenderTestPattern(drawViews, viewCount)", "debugpanellayer::Layer(g_space, head, orientation, &panelQuad)", "debugpanellayer::BannerLayer(g_space, head, orientation, &bannerQuad)",
           "mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))",
           "mainmenuxr::Layers(views, g_space, FloorHeightMetres(), cover ? BlackCoverLayer(&coverQuad) : nullptr, "
           "menuLayers, std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))",
@@ -580,7 +580,7 @@ const std::vector<std::string> kRows = {
     "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow", "legends::TableRow",
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
     "jinbuffs::TableRow", "wartable::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
-    "placejin::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow",
+    "placejin::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow", "itembanner::TableRow",
     "seamless::XrRow", "fade::TableRow", "xr::debugpanellayer::TableRow"};
 
 void TestTable(const std::string& root) {
@@ -699,6 +699,7 @@ std::string RowFile(const std::string& row) {
         {"placejin::TableRow", "game/PlaceJinGame"},
         {"gamesound::TableRow", "game/GameSound"},
         {"combatfxprobe::TableRow", "game/CombatFxProbeGame"},
+        {"itembanner::TableRow", "game/ItemBannerGame"},
         {"seamless::XrRow", "game/SeamlessBootGame"},
         {"fade::TableRow", "xr/Fade"},
         {"xr::debugpanellayer::TableRow", "xr/DebugPanelLayer"},
@@ -1040,6 +1041,8 @@ const std::vector<std::string> kXrBefore = {
     "MakeBlackCover()",
     "RenderTestPattern(drawViews, viewCount)",
     "debugpanellayer::Layer(g_space, head, orientation, &panelQuad)",
+    // The item banner's quad (item_banner.txt, 2026-12-10): the hub's, after the panel's.
+    "debugpanellayer::BannerLayer(g_space, head, orientation, &bannerQuad)",
     "mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))",
     "mainmenuxr::Layers(views, g_space, FloorHeightMetres(), cover ? BlackCoverLayer(&coverQuad) : nullptr, "
     "menuLayers, std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))",
@@ -1078,7 +1081,7 @@ void TestEffective(const std::string& root) {
           "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
           "storyprobe::ReadSwitch(dir)",
           "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)",
-          "combatfxprobe::ReadSwitch(dir)"});
+          "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)"});
 
     // Each image: before P2, the hub's own lines, with `kind == CameraKind::Player` as gameplay,
     // `Scripted && site == kMenuReturn` as menu and `Scripted && site != kMenuReturn` as
@@ -1319,7 +1322,7 @@ const std::vector<std::string> kControlBefore = {
     "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
     "storyprobe::ReadSwitch(dir)",
     "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)",
-    "combatfxprobe::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
+    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
 };
 
 // Since P7: each point's rows and the files they read there (P2's rows read their own files
@@ -1391,6 +1394,7 @@ const std::vector<std::string> kControlWho = {
     "AfterViewNear tutorials::TableRow: tutorials::ReadSwitch(dir)",
     "AfterViewNear placejin::TableRow: placejin::ReadSwitch(dir)",
     "AfterViewNear combatfxprobe::TableRow: combatfxprobe::ReadSwitch(dir)",
+    "AfterViewNear itembanner::TableRow: itembanner::ReadSwitch(dir)",
 };
 
 void TestControl(const std::string& root, bool print) {

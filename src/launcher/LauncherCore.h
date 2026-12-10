@@ -481,6 +481,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // `probe` logs (Progression.h). `off` also stops the experience (ProgressionXp.h); `xp`,
         // `noxp` and `xpprobe` set that alone.
         L"progression.txt",
+        // A new item without a stop (ItemBanner.h): its time stop and card go at once with no A,
+        // a banner at the lower left says what came; the mod ships it on, off with no file.
+        // Words: on, off, seconds <s>, yaw <deg>, pitch <deg>.
+        L"item_banner.txt",
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
         L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",

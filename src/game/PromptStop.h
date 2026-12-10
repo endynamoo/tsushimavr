@@ -34,7 +34,9 @@
 //
 // prompt_stop.txt: no file (or `confirm`): as above. `release`: taken away at kSettleMs, no A.
 // `probe`: logged only, the game's stop stands (the old slot-22 write is not made either).
-// `off`: none of this; the old slot write as before. keep_tutorial_freeze.txt
+// `off`: none of this; the old slot write as before. With item_banner.txt on (ItemBanner.h), a
+// `confirm` or `release` stop is taken away at kStopReleaseMs with no A: the time never stops
+// for the player, and a banner says what came. keep_tutorial_freeze.txt
 // (CutsceneSkipGame.cpp) keeps every stop of the game's.
 
 #include <cmath>
@@ -147,11 +149,13 @@ struct Decision {
 // Follows the script stops by id. In play, a stop seen kSettleMs is decided: Release takes it
 // away; Confirm first presses A (the new-item card's confirm, as the owner did in bout 250)
 // from kFirstTapMs every kTapEveryMs, kMostTaps times, and takes it away only if it is still
-// there after them; Probe only reports it. Out of play (a menu, a cutscene, a load) nothing is
+// there after them; Probe only reports it. `releaseMs`: how long Release waits (kSettleMs; a new
+// item's stop goes sooner with item_banner.txt, ItemBanner.h kStopReleaseMs). Out of play (a menu, a cutscene, a load) nothing is
 // decided and the clocks start again.
 class Watch {
 public:
-    Decision Update(const Entry* entries, int count, bool play, uint64_t now, Mode mode) {
+    Decision Update(const Entry* entries, int count, bool play, uint64_t now, Mode mode,
+                    uint64_t releaseMs = kSettleMs) {
         Decision out;
         bool alive[kMostTracked] = {};
         for (int i = 0; i < count; ++i) {
@@ -179,7 +183,7 @@ public:
                 continue;
             }
             const uint64_t wait =
-                mode == Mode::Confirm ? kFirstTapMs + kMostTaps * kTapEveryMs : kSettleMs;
+                mode == Mode::Confirm ? kFirstTapMs + kMostTaps * kTapEveryMs : releaseMs;
             if (age >= wait && out.removeCount < kMostTracked) {
                 out.remove[out.removeCount++] = id;
                 done_[slot] = true;  // once per id (an id the game reuses later is new again)

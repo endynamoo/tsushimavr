@@ -144,6 +144,13 @@ inline constexpr int kMostCloses = 4;            // then left to the player (the
 
 inline constexpr int kScreens = gamemenu::kScreenCount;
 
+// A new item's card with item_banner.txt on (ItemBanner.h; the owner, 2026-12-10: "no pause, no
+// full-screen popup"): 83 RewardCelebration and 85 ToolUnlockFullscreen get no A, and are closed
+// at kQuickCloseMs, then again every kQuickRetryMs while they stay (Hide, then SetActive(0)).
+inline constexpr uint64_t kQuickCloseMs = 150;
+inline constexpr uint64_t kQuickRetryMs = 200;
+inline bool QuickCard(int id) { return id == 83 || id == 85; }
+
 struct Decision {
     int tapFor = -1;       // press A for this card now
     int tapNumber = 0;
@@ -160,7 +167,9 @@ struct Decision {
 // per update (the next read does the next card).
 class Watch {
 public:
-    Decision Update(const gamemenu::Screen* screens, int count, uint64_t now, Mode mode) {
+    // `quick`: item_banner.txt is on (QuickCard's screens go at once, no A).
+    Decision Update(const gamemenu::Screen* screens, int count, uint64_t now, Mode mode,
+                    bool quick = false) {
         Decision d;
         const bool gameMenuOpen = count > kGameMenu && Up(screens[kGameMenu]);
         for (int id = 0; id < count && id < kScreens; ++id) {
@@ -187,14 +196,15 @@ public:
             if (acted) continue;
             const uint64_t age = now - since_[id];
             const bool pausing = Pausing(screens[id]);
-            if (pausing && taps_[id] < kMostTaps && id != kHeroUpgrades) {
+            const bool fast = quick && QuickCard(id);
+            if (pausing && !fast && taps_[id] < kMostTaps && id != kHeroUpgrades) {
                 if (age >= kFirstTapMs + static_cast<uint64_t>(taps_[id]) * kTapEveryMs) {
                     d.tapFor = id;
                     d.tapNumber = ++taps_[id];
                 }
                 continue;
             }
-            const uint64_t first = pausing ? kHideMs : kQuietHideMs;
+            const uint64_t first = fast ? kQuickCloseMs : pausing ? kHideMs : kQuietHideMs;
             if (age < first) continue;
             if (closes_[id] >= kMostCloses) {
                 if (!givenUp_[id]) {
@@ -203,7 +213,7 @@ public:
                 }
                 continue;
             }
-            if (lastClose_[id] && now - lastClose_[id] < kRetryMs) continue;
+            if (lastClose_[id] && now - lastClose_[id] < (fast ? kQuickRetryMs : kRetryMs)) continue;
             lastClose_[id] = now;
             d.closeNumber = ++closes_[id];
             // Hide while it is shown; a menu still active after its Hide gets SetActive(0).

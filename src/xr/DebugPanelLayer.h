@@ -65,6 +65,16 @@ void Destroy();
 // (0: until the game closes). A later call replaces it. Not in safe mode (no layer).
 void ShowAlert(const std::string& title, const std::string& body, uint64_t ms);
 
+// Any thread: a short line (a new item: game/ItemBanner.h) on a strip of its own at `yawDeg`
+// left of the view's centre and `pitchDeg` up (negative: down), for `ms` of it in the headset,
+// whether debug_panel.txt is on or not; the panel stays as it is. A later call replaces it. Not in
+// safe mode (no layer).
+void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg);
+
+// The banner's quad for this frame, while it is in its time (as Layer). XR thread.
+bool BannerLayer(XrSpace space, const float head[3], const float headOrientation[4],
+                 XrCompositionLayerQuad* quad);
+
 // Any thread: how long the current alert has been in the headset (ms), 0 before it showed.
 uint64_t AlertShownMs();
 

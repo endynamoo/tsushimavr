@@ -13,6 +13,7 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "game/GameMenu.h"
+#include "game/ItemBannerGame.h"
 #include "game/Progression.h"
 #include "game/ProgressionXpGame.h"
 #include "xr/ViGEmGamepad.h"
@@ -555,17 +556,22 @@ void WatchCards(uint64_t now) {
             screens[id] = ReadScreen(id);
         }
     }
-    const progression::Decision d = g_cards.Update(screens, kScreenCount, now, mode);
+    // item_banner.txt on: a new item's or tool's card goes at once, no A, and a banner says so.
+    const bool quick = mode == progression::Mode::StampOut && itembanner::On();
+    const progression::Decision d = g_cards.Update(screens, kScreenCount, now, mode, quick);
     if (d.seen >= 0) {
         Log("progression: the game put up a card: screen %d %s (%s)%s", d.seen, ScreenName(d.seen),
             Describe(screens[d.seen]).c_str(),
-            mode == progression::Mode::StampOut
+            quick && progression::QuickCard(d.seen)
+                ? ": closed at once, no A, no pause (item_banner.txt on: a banner instead)"
+            : mode == progression::Mode::StampOut
                 ? (progression::Pausing(screens[d.seen]) && d.seen != progression::kHeroUpgrades
                        ? ": A pressed for it, then closed (progression.txt off)"
                        : ": closed (progression.txt off)")
                 : mode == progression::Mode::Game ? ": the game's (progression.txt on; the floating "
                                                     "screen and the player's buttons)"
                                                   : ": logged only (progression.txt probe)");
+        if (quick) itembanner::NoteScreen(d.seen);  // 83 and 85 only: "Got: new item" / "new tool"
     }
     if (d.gone >= 0) {
         Log("progression: screen %d %s gone after %.1f s", d.gone, ScreenName(d.gone),

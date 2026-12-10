@@ -33,6 +33,7 @@
 #include "game/HitLog.h"
 #include "game/HitsToKillGame.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/ItemBannerGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/JutsuGame.h"
 #include "game/LegendsEnemiesGame.h"
@@ -222,6 +223,9 @@ void Build(Registry& r) {
     r.Add(&placejin::TableRow(), {{"storystamp"}});
     r.Add(&gamesound::TableRow());
     r.Add(&combatfxprobe::TableRow());
+    // A new item without a stop (item_banner.txt, ItemBanner.h): its switch only; prompt stop,
+    // the game menu's cards and the HUD's card ask it.
+    r.Add(&itembanner::TableRow());
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

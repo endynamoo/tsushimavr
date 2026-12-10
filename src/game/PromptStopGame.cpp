@@ -7,6 +7,8 @@
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "game/ItemBanner.h"
+#include "game/ItemBannerGame.h"
 #include "game/PromptStop.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -100,13 +102,17 @@ int g_quiet = 0;        // taken away and not logged since the last line
 }  // namespace
 
 bool OnGameThread(bool play, uint64_t now) {
-    const Mode mode = static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
-    if (mode == Mode::Off || !CodeReady()) return false;
+    const Mode fileMode = static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
+    if (fileMode == Mode::Off || !CodeReady()) return false;
+    // item_banner.txt on: a stop goes at once, no A (the game never stops for the player).
+    const bool quick = fileMode != Mode::Probe && itembanner::On();
+    const Mode mode = quick ? Mode::Release : fileMode;
     const uintptr_t base = Base();
     Entry entries[kMostEntries];
     const int count = ReadChain(base, entries, kMostEntries);
     if (count < 0) return true;  // not read this image: the game's stop stands
-    const Decision d = g_watch.Update(entries, count, play, now, mode);
+    const Decision d =
+        g_watch.Update(entries, count, play, now, mode, quick ? itembanner::kStopReleaseMs : kSettleMs);
     if (d.ended > 0 && mode != Mode::Probe) {
         g_closedTick.store(now, std::memory_order_relaxed);
         const int total = g_closedCount.fetch_add(d.ended, std::memory_order_relaxed) + d.ended;
@@ -140,6 +146,10 @@ bool OnGameThread(bool play, uint64_t now) {
             continue;
         }
         ++g_taken;
+        if (quick) {
+            itembanner::NoteStop(id);  // logs it; a banner if a HUD card comes with it
+            continue;
+        }
         if (now - g_lastLog >= 1000) {
             g_lastLog = now;
             Log("prompt stop: a script stopped the game's time in play (dilation %d: factor %.2f, "

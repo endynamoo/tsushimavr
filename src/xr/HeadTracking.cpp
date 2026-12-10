@@ -8297,6 +8297,10 @@ void ThreadMain() {
         // HUD's room. Not over the seamless boot's black.
         XrCompositionLayerQuad panelQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         bool panel = false;
+        // A new item's banner (item_banner.txt, game/ItemBanner.h): a strip of the panel's layer,
+        // on a quad of its own at the lower left, whether the panel is on or not.
+        XrCompositionLayerQuad bannerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        bool banner = false;
         if (rendered && !cover && g_maxLayers > 2 && viewCount >= 2) {
             const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
                                    (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
@@ -8304,8 +8308,10 @@ void ThreadMain() {
             const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
                                           views[0].pose.orientation.z, views[0].pose.orientation.w};
             panel = debugpanellayer::Layer(g_space, head, orientation, &panelQuad);
+            banner = g_maxLayers > 2u + (panel ? 1u : 0u) &&
+                     debugpanellayer::BannerLayer(g_space, head, orientation, &bannerQuad);
         }
-        const uint32_t panelRoom = panel ? 1u : 0u;
+        const uint32_t panelRoom = (panel ? 1u : 0u) + (banner ? 1u : 0u);
         // The in-game VR menu's panel and lasers (menu button, xr/MainMenuXr.h InGameLayers), over
         // everything; the HUD gives way to them.
         const XrCompositionLayerBaseHeader* inGameLayers[3] = {};
@@ -8321,17 +8327,23 @@ void ThreadMain() {
         const int hudCount = rendered && showVr && !diagnosticView && boot.hud && !inGameCount
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
-        const XrCompositionLayerBaseHeader* firstPersonLayers[2 + hud::kMostQuads + 3] = {
+        const XrCompositionLayerBaseHeader* firstPersonLayers[3 + hud::kMostQuads + 3] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
             firstPersonLayers[1 + i] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
         }
-        const XrCompositionLayerBaseHeader* screenLayers[2 + 3] = {screenLayer, nullptr};
+        const XrCompositionLayerBaseHeader* screenLayers[3 + 3] = {screenLayer, nullptr};
         if (panel) {
             firstPersonLayers[1 + hudCount] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
             screenLayers[1] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
+        }
+        if (banner) {
+            const uint32_t at = panel ? 1u : 0u;
+            firstPersonLayers[1 + hudCount + at] =
+                reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
+            screenLayers[1 + at] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
         }
         for (uint32_t i = 0; i < inGameCount; ++i) {
             firstPersonLayers[1 + hudCount + panelRoom + i] = inGameLayers[i];

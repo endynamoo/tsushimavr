@@ -136,6 +136,10 @@ inline const std::vector<Default>& All() {
         // also stops the experience itself (ProgressionXp.h, 2026-12-10, untested): no Legend
         // level or technique point from play; `xp` lets it add up again.
         {L"progression.txt", "off\n"},
+        // A new item without a stop (ItemBanner.h; the owner, 2026-12-10: no freeze, no pause, no
+        // full-screen card): its time stop and card go at once, no A, and a banner at the lower left
+        // says "Got: ...". No file is the old handling (A for the cards). Untested in the headset.
+        {L"item_banner.txt", "on\n"},
         // The held-A cutscene skip OFF for 0.2 (the owner, 2026-12-09: ship it off; its spirit-start
         // path needs more testing). "on" or an empty file turns it back on.
         {L"cutscene_skip.txt", "off\n"},

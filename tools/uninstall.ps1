@@ -82,7 +82,7 @@ $names = @(
     # gear.txt's inventory (game/Gear.h): its save, a write in progress, a broken one set aside
     'tsushimavr_gear.json', 'tsushimavr_gear.json.tmp', 'tsushimavr_gear.json.bad',
     # where the game's saves are (game/ModSave.h): the switch only; the saves in 'TsushimaVR Save' stay (below)
-    'save.txt', 'tutorials.txt', 'progression.txt',
+    'save.txt', 'tutorials.txt', 'progression.txt', 'item_banner.txt',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
     'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt', 'no_title_grade_pipeline.txt',

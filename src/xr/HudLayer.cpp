@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/ItemBannerGame.h"
 #include "render/ShaderSet.h"
 #include "xr/HudLayout.h"
 
@@ -663,6 +664,10 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         // A card held on its own quad (hud::CardBox): the quads whose rectangles meet it are
         // left out (they are empty then: the shader keeps their regions in the eyes).
         const bool card = g_cardOn;
+        // A new item's card (item_banner.txt, game/ItemBanner.h): kept off the headset, a banner
+        // says what came. The quads that meet it stay left out (empty), and the eyes leave the
+        // card's region out while it is held, so nothing of it shows.
+        const bool cardOff = itembanner::KeepCardOff(card);
         const hud::Part* parts = hud::Parts();
         int count = 0;
         for (int i = 0; i < hud::kParts; ++i) {
@@ -671,7 +676,7 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
                  hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, parts[i]),
                  parts[i].u0, parts[i].v0, parts[i].u1, parts[i].v1);
         }
-        if (card && count < maxQuads) {
+        if (card && !cardOff && count < maxQuads) {
             const hud::Part& c = hud::CardBox();
             fill(&quads[count++],
                  hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, c,
