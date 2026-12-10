@@ -673,6 +673,24 @@ void TestPerson() {
     Check("encounter: waits are asked again", WantsPerson(Ask::NotAsked) && WantsPerson(Ask::EncounterWait) &&
                                                   !WantsPerson(Ask::Made) && !WantsPerson(Ask::NoDonor));
 
+    // Only what the game's own request would make (crash 5, 16:14:53).
+    Check("allowed: the roster's own kind", PersonAllowed(true, false, false, 0) == Ask::NotAsked);
+    Check("allowed: not an Oni kind in a Mongol host", PersonAllowed(false, false, false, 0) == Ask::NotOwnKind);
+    Check("allowed: banned kind or roster", PersonAllowed(true, true, false, 0) == Ask::Banned &&
+                                                PersonAllowed(true, false, true, 0) == Ask::Banned);
+    Check("allowed: two faults turn it off", PersonAllowed(true, false, false, kMostPersonFaults - 1) ==
+                                                     Ask::NotAsked &&
+                                                 PersonAllowed(true, false, false, kMostPersonFaults) == Ask::Banned);
+    Check("allowed: none of these is asked again", !WantsPerson(Ask::NotOwnKind) && !WantsPerson(Ask::NoTemplate) &&
+                                                       !WantsPerson(Ask::Banned));
+    static Bans<4> bans;
+    bans.Add(0x11);
+    bans.Add(0x11);
+    bans.Add(0);
+    Check("bans: kept, not 0", bans.Has(0x11) && !bans.Has(0) && !bans.Has(0x22));
+    for (uint64_t v = 1; v <= 4; ++v) bans.Add(0x100 + v);
+    Check("bans: the oldest goes", !bans.Has(0x11) && bans.Has(0x101) && bans.Has(0x104));
+
     // Holding the rosters our persons stand in (the crash of 15:59:39).
     static RosterHolds h;
     h = RosterHolds();
