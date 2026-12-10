@@ -24,11 +24,18 @@ done
 
 backup="$root/build/deploy_backups/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$backup"
-for file in tsushimavr.asi tsushimavr.ini; do
+for file in tsushimavr.asi tsushimavr.ini TsushimaVR.exe; do
   [ -f "$game/$file" ] && cp -p "$game/$file" "$backup/"
 done
 
 cp "$root/build/bin/tsushimavr.asi" "$game/tsushimavr.asi"
 [ -f "$game/tsushimavr.ini" ] || cp "$root/res/tsushimavr.ini" "$game/tsushimavr.ini"
 cmp "$root/build/bin/tsushimavr.asi" "$game/tsushimavr.asi"
+# The launcher too (2026-12-10: a 12-06 TsushimaVR.exe was left in the game folder and kept
+# rewriting mod switch files, because only the .asi was copied).
+if [ -f "$root/build/bin/TsushimaVR.exe" ]; then
+  if tasklist 2>/dev/null | grep -qi "TsushimaVR.exe"; then echo "the launcher is running: close it to update it" >&2; exit 1; fi
+  cp "$root/build/bin/TsushimaVR.exe" "$game/TsushimaVR.exe"
+  cmp "$root/build/bin/TsushimaVR.exe" "$game/TsushimaVR.exe"
+fi
 echo "installed (backup: $backup)"
