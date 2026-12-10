@@ -844,6 +844,62 @@ std::atomic<bool> g_tantoPinch{false};
 // The lethal tanto's assassination trigger (Backstab.h TriggerHand; -1 none): that trigger is the
 // tanto's, not the game's RT (SwordButtons.h KeepPinchTrigger).
 std::atomic<int> g_tantoTriggerHand{-1};
+// After the game's assassination asked by that trigger (Backstab.h "Putting them back"): the
+// hold before it, until when the blades are put back, and the hands that keep theirs whatever
+// their grips. The pose thread's (PoseJinArms: DriveDraw, then DriveTanto).
+struct AssassinRestore {
+    bool active = false;
+    uint64_t until = 0;
+    backstab::Hold before;
+    backstab::Sticky sticky;
+    bool stickySaid[2] = {};
+};
+AssassinRestore g_assassin;
+
+// Each posed image, first thing (DriveDraw): the end of the game's assassination taken once from
+// RealHit, the restore's time, and each hand's grip ending its sticky hold.
+void StepAssassinRestore() {
+    backstab::Hold before;
+    const uint64_t now = GetTickCount64();
+    const bool grip[2] = {xr::GripHeld(0), xr::GripHeld(1)};
+    if (realhit::TakeTantoAssassinationEnd(&before)) {
+        g_assassin.active = true;
+        g_assassin.until = now + backstab::kRestoreMs;
+        g_assassin.before = before;
+        g_assassin.sticky.Start(before, grip);
+        g_assassin.stickySaid[0] = g_assassin.stickySaid[1] = false;
+        if (before.katanaHand >= 0) {
+            g_weapons[kKatanaSlot].hand.store(before.katanaHand, std::memory_order_relaxed);
+            g_weapons[kKatanaSlot].grip.store(before.katanaGrip, std::memory_order_relaxed);
+        }
+        if (before.tantoHand >= 0) {
+            g_weapons[kTantoSlot].hand.store(before.tantoHand, std::memory_order_relaxed);
+            g_weapons[kTantoSlot].grip.store(before.tantoGrip, std::memory_order_relaxed);
+        }
+        if (before.pinch) {
+            g_tantoPinch.store(true, std::memory_order_relaxed);
+        }
+        char was[96];
+        backstab::HoldText(before, was, sizeof(was));
+        Log("lethal tanto: the game's assassination is over: putting back %s (the left hand %s, "
+            "the right %s)",
+            was, g_assassin.sticky.On(0) ? "keeps its blade until its grip is down" : "as its grip",
+            g_assassin.sticky.On(1) ? "keeps its blade until its grip is down" : "as its grip");
+    }
+    for (int h = 0; h < 2; ++h) {
+        const bool was = g_assassin.sticky.On(h);
+        if (was && !g_assassin.sticky.Step(h, grip[h]) && !g_assassin.stickySaid[h]) {
+            g_assassin.stickySaid[h] = true;
+            Log("lethal tanto: the %s grip is down: its blade is the grip's again",
+                h == 0 ? "left" : "right");
+        }
+    }
+    if (g_assassin.active && now >= g_assassin.until) {
+        g_assassin.active = false;
+    }
+}
+
+bool AssassinSticky(int hand) { return g_assassin.sticky.On(hand); }
 // Grip roles (TwoHand.h GripRoles, bout 229): each weapon's (0 the katana, 1 the tanto) REAL
 // grip, the first hand, which owns it, and its FAKE grip, the second hand only posed on its
 // handle (-1 none), from the last pose. RolesOf reads them; FakeGripHand says whether a hand
@@ -2943,6 +2999,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
     QueryPerformanceFrequency(&frequency);
+    StepAssassinRestore();  // the lethal tanto's put-back after the game's assassination
     nativedraw::SwordDraw::Input in;
     in.now = GetTickCount64();
     in.dt = static_cast<float>(static_cast<double>(time.QuadPart - lastTime.QuadPart) /
@@ -3190,7 +3247,12 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         const uint64_t done = g_wipeDoneTick.load(std::memory_order_relaxed);
         const bool wipes = g_wipeHolds.load(std::memory_order_relaxed) ||
                            (done != 0 && GetTickCount64() - done <= 4000);
-        in.busy = xr::BowGripHeld() || (xr::LeftTriggerHeld() && !wipes);
+        // Nor the lethal tanto's left trigger, its assassination's (Backstab.h TriggerIsBow;
+        // live 16:51:49: read as the bow, the game's put-away in its move was taken as final).
+        in.busy = xr::BowGripHeld() ||
+                  backstab::TriggerIsBow(xr::LeftTriggerHeld(), wipes,
+                                         g_tantoTriggerHand.load(std::memory_order_relaxed),
+                                         g_assassin.active || realhit::TantoAssassinationRunning());
     }
     const bool realistic = g_realisticGrab.load(std::memory_order_relaxed);
     float distance = 0.0f;
@@ -3476,6 +3538,37 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         in.asked = false;
         in.restOnHilt = true;
         in.busy = true;
+    }
+    // The lethal tanto's put-back (Backstab.h): the katana back in the hand it had, held by that
+    // hand whatever its grip until the grip is down again.
+    {
+        const int kh = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
+        if (!noKatana && AssassinSticky(kh)) {
+            in.grip[1] = !realhit::JinIsDead();
+        }
+        // Once held with the game's sword drawn, it is done: the draw's own rules again.
+        static uint64_t doneFor = 0;
+        if (g_assassin.active && doneFor != g_assassin.until && last.state == State::Held &&
+            in.drawn == 1) {
+            doneFor = g_assassin.until;
+        }
+        in.restore = !noKatana && g_assassin.active && doneFor != g_assassin.until &&
+                     g_assassin.before.katanaHand >= 0 && !realhit::JinIsDead();
+        if (in.restore) {
+            in.busy = false;
+            in.asked = false;
+        }
+        static bool restoreWas = false;
+        static nativedraw::State stateAtStart = State::Unknown;
+        if (in.restore && !restoreWas) {
+            stateAtStart = last.state;
+        }
+        if (!in.restore && restoreWas) {
+            Log("lethal tanto: the katana %s (it was %d after the move, the game's draw %d)",
+                last.state == State::Held ? "is back in the hand" : "could NOT be put back",
+                static_cast<int>(stateAtStart), in.drawn);
+        }
+        restoreWas = in.restore;
     }
     nativedraw::SwordDraw::Output out = sword.Update(in);
     if (noKatana) {
@@ -8154,23 +8247,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // dual wielding state or move your weapons around"), while it runs and kKeepAfterMs after
     // while the game still has Jin's body; then they are put back as before if anything moved
     // (below, with the hold published to RealHit).
-    static uint64_t assassinEndedAt = 0;
-    static bool assassinRestore = false;
-    static backstab::Hold assassinBefore;
     const bool gameHasBody = in.gameMove;
     const bool assassinRunning = realhit::TantoAssassinationRunning();
-    {
-        backstab::Hold before;
-        if (realhit::TakeTantoAssassinationEnd(&before)) {
-            assassinEndedAt = GetTickCount64();
-            assassinRestore = true;
-            assassinBefore = before;
-        }
-    }
+    // g_assassin (StepAssassinRestore, DriveDraw's first thing this image): the put-back.
     const uint64_t sinceAssassin =
-        assassinEndedAt ? GetTickCount64() - assassinEndedAt : ~static_cast<uint64_t>(0);
+        g_assassin.active ? GetTickCount64() - (g_assassin.until - backstab::kRestoreMs)
+                          : ~static_cast<uint64_t>(0);
     const bool assassinKeep =
-        backstab::KeepThroughMove(assassinRunning, gameHasBody && assassinRestore, sinceAssassin);
+        backstab::KeepThroughMove(assassinRunning, gameHasBody && g_assassin.active, sinceAssassin);
     {
         static bool keptSaid = false;
         if (in.gameMove && tantoInHand && assassinKeep) {
@@ -8369,7 +8453,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     const bool pinchNow = g_tantoPinch.load(std::memory_order_relaxed);
     // Not through the game's assassination (above): the katana may leave the hand for a moment
     // there (the game puts it away, NativeDraw.h draws it again); the pinch is put back after.
-    if (pinchNow && !pinchTake && !assassinKeep &&
+    if (pinchNow && !pinchTake && !assassinKeep && !g_assassin.active &&
         (katanaBy != side || !(blade.state() == State::Held ||
                                blade.state() == State::Inserting))) {
         g_tantoPinch.store(false, std::memory_order_relaxed);
@@ -8425,6 +8509,37 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                             "snatched by Kage-Kubi")),
                 std::memory_order_relaxed);
         }
+    }
+    // The lethal tanto's put-back after the game's assassination (Backstab.h): back in the hand it
+    // had (snatched from its sheath, or picked up where it fell), held by that hand whatever its
+    // grip until the grip is down again (Sticky).
+    static uint64_t tantoDoneFor = 0;
+    const bool tantoRestore = g_assassin.active && tantoDoneFor != g_assassin.until &&
+                              g_assassin.before.tantoHand >= 0 && known && !in.dead;
+    if (tantoRestore) {
+        const int h = g_assassin.before.tantoHand;
+        const backstab::Retake retake = backstab::TantoRetake(
+            h, blade.state() == State::Held ? side : -1, blade.state() == State::Stored,
+            blade.state() == State::Dropped && fallen.active());
+        side = h;
+        g_weapons[kTantoSlot].hand.store(h, std::memory_order_relaxed);
+        in.grip = true;
+        in.handValid = tracked[h] && nativedraw::ToLocal(wrists[h], sheath, in.hand);
+        if (retake == backstab::Retake::Snatch) {
+            in.snatch = true;
+        } else if (retake == backstab::Retake::PickUp) {
+            in.pickUp = true;
+            in.pickTime = 0.3f;
+        }
+        static uint64_t saidFor = 0;
+        if (retake != backstab::Retake::None && saidFor != g_assassin.until) {
+            saidFor = g_assassin.until;
+            Log("lethal tanto: the tanto (%s) is %s into the %s hand", tanto::StateName(blade.state()),
+                backstab::RetakeName(retake), dualwield::SideName(h));
+        }
+    }
+    if (AssassinSticky(side) && !in.dead) {
+        in.grip = true;  // the hand keeps it until its grip is down again
     }
     const State before = blade.state();
     // tanto.txt's sheathe words (DrawSheathe.h TuneSheathe), live; said when they change.
@@ -9232,29 +9347,27 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             h.pinch = g_tantoPinch.load(std::memory_order_relaxed) && out.state == State::Held;
             return h;
         };
-        if (assassinRestore && !assassinKeep) {
-            assassinRestore = false;
-            const backstab::Hold after = holdNow();
-            const backstab::Hold put = backstab::Restored(assassinBefore, after);
-            char was[96], got[96], now[96];
-            backstab::HoldText(assassinBefore, was, sizeof(was));
-            backstab::HoldText(after, got, sizeof(got));
-            backstab::HoldText(put, now, sizeof(now));
-            if (!backstab::SameHold(put, after)) {
-                if (put.katanaHand >= 0) {
-                    g_weapons[kKatanaSlot].hand.store(put.katanaHand, std::memory_order_relaxed);
-                    g_weapons[kKatanaSlot].grip.store(put.katanaGrip, std::memory_order_relaxed);
-                }
-                if (put.tantoHand >= 0) {
-                    g_weapons[kTantoSlot].hand.store(put.tantoHand, std::memory_order_relaxed);
-                    g_weapons[kTantoSlot].grip.store(put.tantoGrip, std::memory_order_relaxed);
-                    side = put.tantoHand;
-                }
-                g_tantoPinch.store(put.pinch, std::memory_order_relaxed);
+        if (tantoRestore && out.state == State::Held) {
+            // Back in the hand: its grip and the pinch as before the move.
+            g_weapons[kTantoSlot].grip.store(g_assassin.before.tantoGrip, std::memory_order_relaxed);
+            if (g_assassin.before.pinch && katanaBy == side) {
+                g_tantoPinch.store(true, std::memory_order_relaxed);
             }
-            Log("lethal tanto: the game's assassination is over: before %s; after %s; %s%s",
-                was, got, backstab::SameHold(put, after) ? "kept as they were: " : "PUT BACK: ",
-                now);
+        }
+        // Once all is as before (or the time is over): said, before and after.
+        static uint64_t saidFor = 0;
+        if (g_assassin.until != 0 && saidFor != g_assassin.until) {
+            const backstab::Hold after = holdNow();
+            const bool same = backstab::SameHold(after, g_assassin.before);
+            if (same || !g_assassin.active) {
+                saidFor = g_assassin.until;
+                tantoDoneFor = g_assassin.until;
+                char was[96], got[96];
+                backstab::HoldText(g_assassin.before, was, sizeof(was));
+                backstab::HoldText(after, got, sizeof(got));
+                Log("lethal tanto: after the game's assassination: before %s; now %s: %s", was, got,
+                    same ? "PUT BACK as before" : "NOT all put back in time");
+            }
         }
         const backstab::Hold published = holdNow();
         realhit::SetTantoHold(published);

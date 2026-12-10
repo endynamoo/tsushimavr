@@ -441,4 +441,66 @@ inline bool KeepThroughMove(bool running, bool gameHasBody, uint64_t sinceEndMs)
     return running || (gameHasBody && sinceEndMs <= kKeepAfterMs);
 }
 
+// --- Putting them back after the move (live, 2026-12-10 16:51:49 to 16:51:52) -------------------
+// A left-hand tanto assassination beside the katana in the right hand: before "katana
+// right/forward, tanto left/reverse", after "katana none, tanto none". Two causes: (1) the game
+// put its sword away in its move, and the mod's sword gave it up at once, the held left trigger
+// (the assassination's) read as the bow up (CameraProbe.cpp DriveDraw `busy`); (2) the hands are
+// not posed while the game has Jin's body, so the first image after it read the player's
+// relaxed left grip as a let-go, and the tanto fell (DROPPED at 0 cm/s, at the move's END).
+// Now, for kRestoreMs after the move, each blade is put back in the hand and grip it had (the
+// katana drawn again and held, NativeDraw.h Input::restore; the tanto snatched from its sheath
+// or picked up), and a hand that held a blade keeps it whatever its grip (Sticky) until that
+// grip is down again: then it is the grip's, as always.
+inline constexpr uint64_t kRestoreMs = 3000;
+
+// The left trigger is no bow while it is the lethal tanto's assassination trigger, or while the
+// blades are put back after the move.
+inline bool TriggerIsBow(bool leftTrigger, bool wipes, int triggerHand, bool restoring) {
+    return leftTrigger && !wipes && triggerHand != 0 && !restoring;
+}
+
+// Each hand that held a blade before the move keeps it until its grip is down again.
+class Sticky {
+public:
+    // At the move's end: `before` the hold, `grip` each hand's grip now.
+    void Start(const Hold& before, const bool grip[2]) {
+        for (int h = 0; h < 2; ++h) {
+            on_[h] = (before.katanaHand == h || before.tantoHand == h) && !grip[h];
+        }
+    }
+    // Each image: the grip down ends it for that hand. True while it holds.
+    bool Step(int hand, bool grip) {
+        if (hand < 0 || hand > 1) return false;
+        if (grip) on_[hand] = false;
+        return on_[hand];
+    }
+    bool On(int hand) const { return hand >= 0 && hand <= 1 && on_[hand]; }
+    void Clear() { on_[0] = on_[1] = false; }
+
+private:
+    bool on_[2] = {};
+};
+
+// What the tanto needs to be back in `before`'s hand: nothing (it is there), a snatch from its
+// sheath, a pick-up from where it fell, or only its slot moved (held in the other hand).
+enum class Retake : uint8_t { None, Snatch, PickUp, Slot };
+inline Retake TantoRetake(int beforeHand, int nowHand, bool stored, bool dropped) {
+    if (beforeHand < 0 || nowHand == beforeHand) return Retake::None;
+    if (nowHand >= 0) return Retake::Slot;
+    if (stored) return Retake::Snatch;
+    if (dropped) return Retake::PickUp;
+    return Retake::None;  // on its way (sliding, going in): left alone
+}
+
+inline const char* RetakeName(Retake r) {
+    switch (r) {
+        case Retake::None: return "nothing";
+        case Retake::Snatch: return "snatched from its sheath";
+        case Retake::PickUp: return "picked up from where it fell";
+        case Retake::Slot: return "moved back to its hand";
+    }
+    return "?";
+}
+
 }  // namespace tsv::backstab

@@ -421,6 +421,12 @@ public:
         // swings the blade, and that is never the player putting it away (bout 108: the dash
         // strike swept the blade past the mouth with the grip held, and it was sheathed).
         bool gameMove = false;
+        // After the game's assassination asked by the lethal tanto's trigger (Backstab.h): back
+        // in the hand as before it, whatever the game did with its sword in its move (live,
+        // 2026-12-10 16:51:49: the game put it away and the mod's sword went to Stored). Drawn
+        // in the game: held at once; put away: the game is asked to draw it, again and again
+        // (never "the game refused"), and it is held as soon as it is drawn.
+        bool restore = false;
         float curve = kCurve;    // the blade's radius, see ValidCurve
         float level = kLevel;    // where that is level
         bool turned = false;     // the scabbard joint is turned half way (TurnHalf)
@@ -1245,6 +1251,9 @@ private:
 
     void Step(const Input& in, float pull, bool wasInserting, bool letGo, bool pressed1,
               bool released1) {
+        if (in.restore && Restore(in)) {
+            return;
+        }
         if ((state_ == State::Dropped || (state_ == State::Held && scabDropped_)) &&
             in.drawn == 0) {
             // The game may refuse for a while, such as with the bow out. That must not
@@ -1566,6 +1575,37 @@ private:
     }
 
     // Lets go of the handle. The left hand keeps the scabbard while its grip is held.
+    // Input::restore's step; true if it decided this image (a dropped sword is the pick-up's).
+    bool Restore(const Input& in) {
+        if (state_ == State::Held || state_ == State::Sliding) {
+            if (in.drawn == 0) {
+                if (!redrawing_ || in.now - redrawn_ >= WaitMs(in.tries)) {
+                    redrawing_ = true;  // asked again: never handed back to the game
+                    redrawn_ = in.now;
+                }
+            } else {
+                redrawing_ = false;
+            }
+            if (state_ == State::Sliding) {
+                Hold();
+            }
+            return true;
+        }
+        if (state_ == State::Stored || state_ == State::Sheathed || state_ == State::Drawing) {
+            if (in.drawn == 1) {
+                Hold();
+                armed_ = true;  // away from the mouth: not put back by holding still
+                return true;
+            }
+            if (state_ != State::Drawing || in.now - since_ >= WaitMs(in.tries)) {
+                state_ = State::Drawing;  // the game is asked to draw it (pressDraw)
+                since_ = in.now;
+            }
+            return true;
+        }
+        return false;
+    }
+
     void Let() {
         hold_[1] = inserting_ = letGo_ = stickyInsert_ = false;
         koi_.Release();
