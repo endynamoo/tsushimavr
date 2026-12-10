@@ -711,7 +711,26 @@ void TestPerson() {
     Check("busy: waits are the system's limits", Limit(Refusal::Paused) && Limit(Refusal::RosterBusy) &&
                                                      std::strcmp(RefusalName(Refusal::Paused), "?") != 0 &&
                                                      std::strcmp(RefusalName(Refusal::RosterBusy), "?") != 0);
-    Check("held: never defeated", !DefeatUnappeared(true) && DefeatUnappeared(false));
+    // The cleanup's gate: (b) never without the game's own removal; (a) the roster's end.
+    Check("cleanup: no removal call, never from the list",
+          !ClearFromList(kHaveMemberRemove, 99999999.0f, false, true, true));
+    Check("cleanup: with one, only far, none of ours, idle and calm",
+          ClearFromList(true, kCleanupFarCm + 1.0f, false, true, true) &&
+              !ClearFromList(true, kCleanupFarCm, false, true, true) &&
+              !ClearFromList(true, kCleanupFarCm + 1.0f, true, true, true) &&
+              !ClearFromList(true, kCleanupFarCm + 1.0f, false, false, true) &&
+              !ClearFromList(true, kCleanupFarCm + 1.0f, false, true, false));
+    static LeftMembers left;
+    Check("cleanup: kept once", left.Add(0x10, 0xA0) && !left.Add(0x10, 0xA0) && !left.Add(0, 0xA0) &&
+                                    !left.Add(0x11, 0) && left.Add(0x11, 0xA0) && left.Add(0x12, 0xB0) &&
+                                    left.count() == 3);
+    Check("cleanup: the roster's end clears its own", left.RosterEnded(0xA0) == 2 && left.count() == 1 &&
+                                                          left.RosterEnded(0xA0) == 0 && left.RosterEnded(0) == 0);
+    Check("never-appeared: never defeated, held or not", !DefeatUnappeared(true) && !DefeatUnappeared(false));
+    Check("kind: the roster's own or none replaced", KindAllowed(0, false) && KindAllowed(0x55, true) &&
+                                                         !KindAllowed(0x55, false));
+    Check("kind: a foreign kind is the game's answer, not a wait",
+          !Limit(Refusal::ForeignKind) && std::strcmp(RefusalName(Refusal::ForeignKind), "?") != 0);
 
     // Holding the rosters our persons stand in (the crash of 15:59:39).
     static RosterHolds h;
