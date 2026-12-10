@@ -552,6 +552,39 @@ private:
     uint64_t full_ = 0;
 };
 
+// --- Keeping an encounter's roster lists without nulls (crash 7b, 17:37:43, 4bc354fb) --------
+//
+// With no defeat and no Oni, a roster entry of an encounter's list still went null under its
+// director while our people kept that encounter going: the game ends and frees rosters by itself
+// (their own people killed, the pools' streaming), and the list's weak slot is cleared when the
+// roster dies; the director's walks (+0xA4B5A0, +0xA49CE0 and ~40 more) have no null test. The
+// game's own way to take an entry out of such a weak list (seen at +0x8CCF70..+0x8CD00D) shifts
+// the later entries down one slot at a time, moving each one's registration with it (+0x842890
+// takes a slot out of an object's weak list at +0x10, +0x8427A0 puts one in), then takes the last
+// slot's registration out and lowers the count. The mod does the same, on the game's thread, for
+// an encounter that has people of ours: the roster that ends (its end hook, before it can die) is
+// taken out of both lists (+0x740/+0x748 and +0x758/+0x760), and any null left is taken out at
+// the next look.
+//
+// `unreg(object, slot)` / `reg(object, slot)` are the game's two calls. Returns whether `index`
+// was taken out.
+template <typename Unreg, typename Reg>
+inline bool WeakRemoveAt(uintptr_t* list, int32_t* count, int index, Unreg unreg, Reg reg) {
+    if (!list || !count || index < 0 || index >= *count) return false;
+    const int n = *count;
+    for (int j = index; j < n - 1; ++j) {
+        const uintptr_t old = list[j], next = list[j + 1];
+        if (old == next) continue;
+        if (old) unreg(old, &list[j]);
+        list[j] = next;
+        if (next) reg(next, &list[j]);
+    }
+    if (list[n - 1]) unreg(list[n - 1], &list[n - 1]);
+    list[n - 1] = 0;
+    *count = n - 1;
+    return true;
+}
+
 // A person is asked only once its encounter has been whole for kStableMs without a break.
 inline constexpr uint64_t kStableMs = 3000;
 inline bool StableFor(uint64_t cleanSinceMs, uint64_t nowMs) {
@@ -1035,7 +1068,8 @@ const char* Release(uintptr_t member, const char* who);
 // forgotten. Under Lock().
 void ForgetRoster(uintptr_t roster);
 // The game ended `roster` (its end hook only): the members the mod left in it go with it (the
-// cleanup's (a), LeftMembers).
+// cleanup's (a), LeftMembers), and if its encounter has people of ours it is taken out of that
+// encounter's lists (WeakRemoveAt). The game's thread.
 void RosterEnded(uintptr_t roster);
 
 // The game's MaySpawn for a kind (read only). False when not ready.

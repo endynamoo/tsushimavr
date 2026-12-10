@@ -733,6 +733,56 @@ void TestPerson() {
           !Limit(Refusal::ForeignKind) && std::strcmp(RefusalName(Refusal::ForeignKind), "?") != 0);
 
     Check("holds: none any more, a full table never refuses", !WantsPerson(Ask::NoHold));
+
+    // The game's way out of a weak list (WeakRemoveAt): each slot's registration moves with it.
+    {
+        // A fake of the game's weak lists: which slot each object has registered.
+        struct Reg {
+            uintptr_t object;
+            uintptr_t* slot;
+        };
+        static Reg regs[64];
+        static int nregs;
+        nregs = 0;
+        const auto reg = [](uintptr_t o, uintptr_t* s) { regs[nregs++] = {o, s}; };
+        const auto unreg = [](uintptr_t o, uintptr_t* s) {
+            for (int i = 0; i < nregs; ++i) {
+                if (regs[i].object == o && regs[i].slot == s) {
+                    regs[i] = regs[--nregs];
+                    return;
+                }
+            }
+            regs[nregs++] = {0, nullptr};  // an unregister of a slot never registered: a mismatch
+        };
+        uintptr_t list[5] = {0xA, 0xB, 0, 0xC, 0xD};
+        int32_t count = 5;
+        for (int i = 0; i < 5; ++i) {
+            if (list[i]) reg(list[i], &list[i]);
+        }
+        const auto consistent = [&]() {
+            int live = 0;
+            for (int i = 0; i < count; ++i) {
+                if (!list[i]) continue;
+                ++live;
+                bool found = false;
+                for (int r = 0; r < nregs; ++r) found = found || (regs[r].object == list[i] && regs[r].slot == &list[i]);
+                if (!found) return false;
+            }
+            return live == nregs;
+        };
+        Check("weak: consistent to start", consistent());
+        Check("weak: take out B", WeakRemoveAt(list, &count, 1, unreg, reg) && count == 4 && list[0] == 0xA &&
+                                      list[1] == 0 && list[2] == 0xC && list[3] == 0xD && consistent());
+        Check("weak: take out the null", WeakRemoveAt(list, &count, 1, unreg, reg) && count == 3 &&
+                                             list[1] == 0xC && list[2] == 0xD && consistent());
+        Check("weak: take out the last", WeakRemoveAt(list, &count, 2, unreg, reg) && count == 2 &&
+                                             list[1] == 0xC && consistent());
+        Check("weak: not an index", !WeakRemoveAt(list, &count, 2, unreg, reg) &&
+                                        !WeakRemoveAt(list, &count, -1, unreg, reg) &&
+                                        !WeakRemoveAt(nullptr, &count, 0, unreg, reg) && count == 2);
+        Check("weak: down to none", WeakRemoveAt(list, &count, 0, unreg, reg) &&
+                                        WeakRemoveAt(list, &count, 0, unreg, reg) && count == 0 && nregs == 0);
+    }
 }
 
 int main() {
