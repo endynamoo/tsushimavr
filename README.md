@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.12, the Samurai update** · Total working hours: **127** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.13, the Samurai update** · Total working hours: **127** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -515,7 +515,7 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 ![Under a blood-red sky, Jin raises his hands toward a burning sun over a red field and forest](assets/legends-never-die.gif)
 
-***Legends never die.*** *The sky turns red: a first look at the Legends tone coming to the open world, drawn through the game's own lighting and fog (2026-12-09, bout 245, recorded in the early native stereo test mode).*
+***Legends never die.*** *The sky turns red: a first look at the Legends tone coming to the open world, drawn through the game's own lighting and fog (2026-12-09, bout 245, alternate eye rendering).*
 
 ![In a sunny meadow, an Oni archer rolls and sidesteps away from the katana again and again, keeping his distance](assets/oni-archer-rolls.gif)
 
