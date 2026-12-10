@@ -2444,12 +2444,13 @@ bool AskBackstab(uintptr_t jin, uintptr_t target, const char** why, uint64_t* ye
     return *why == nullptr;
 }
 
-// --- Direct asks (DirectAsk.h): the horse call and the heal, asked by key ---------------------
+// --- Direct asks (DirectAsk.h): the horse call, the heal and the mount, asked by key ----------
 // The camera update: answers the XR thread's waiting asks (HeadTracking.cpp PlayHorseCall,
-// PlayGadgets). Each key of the action on its thing, reason 123 then 117, until a yes.
+// PlayGadgets, PlayAutoInteract). Each key of the action on its thing, reason 123 then 117 (the
+// mount: 117 then 123), until a yes.
 void ServeDirectAsks(uintptr_t jin) {
     namespace da = directask;
-    for (const da::Action action : {da::Action::HorseCall, da::Action::Heal}) {
+    for (const da::Action action : {da::Action::HorseCall, da::Action::Heal, da::Action::Mount}) {
         if (!da::Box().Waiting(action)) {
             continue;
         }
@@ -2473,7 +2474,8 @@ void ServeDirectAsks(uintptr_t jin) {
             if (why || !key || answer == da::Answer::Yes) {
                 break;
             }
-            for (const int reason : da::kReasons) {
+            for (int at = 0; at < 2; ++at) {
+                const int reason = da::ReasonAt(spec, at);
                 const int got = CallPlainAsk(thing, key, reason);
                 if (got < 0) {
                     answer = da::Answer::Threw;

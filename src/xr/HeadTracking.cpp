@@ -75,7 +75,7 @@
 #include "game/HandInteract.h"
 #include "game/HandInteractGame.h"
 #include "game/ReinMount.h"
-#include "game/AutoInteract.h"
+#include "game/Interaction.h"
 #include "game/AutoMount.h"
 #include "game/ArmSprint.h"
 #include "game/Reins.h"
@@ -2317,29 +2317,34 @@ void PressReinButton(input::GamepadState* pad) {
     }
 }
 
-// The auto interactions (game/AutoInteract.h, docs/AUTO-INTERACT.md; auto_interact.txt, and the
-// older auto_mount.txt and auto_traverse.txt): getting on his horse, squeeze-throughs, crawlspaces
-// (and doors, off by default) done for Jin when he walks, runs or jumps into them. The detectors
-// fill each kind's Sample here: the horse from CameraProbe's MeasureAutoMount (SetAutoMountSeen),
-// the prompts from the game's CURRENT interact (HandInteractGame.cpp's scene). The registry
-// decides; DoAutoAction does it: a pad button today, or the call registered for a kind whose
-// `via` is Call. After everything else, and never taking the player's own buttons.
+// The interaction system (game/Interaction.h, docs/INTERACTION.md; auto_interact.txt, and the
+// older auto_mount.txt and auto_traverse.txt): getting on his horse, squeeze-throughs,
+// crawlspaces, doors, loot, talking and any other prompt of the game's, done when Jin walks into
+// them (each kind's `auto`) or when the player squeezes the right trigger with one in range (its
+// `trigger`). The detectors fill each kind's Sample here: the horse from CameraProbe's
+// MeasureAutoMount (SetAutoMountSeen), the prompts from the game's CURRENT interact
+// (HandInteractGame.cpp's scene, sorted by Interaction.h PromptKind). The registry decides;
+// PlayAutoInteract does it: the kind's game call (the horse's mount asked by key, DirectAsk.h;
+// the prompts' SetState) or its pad button. After everything else.
 std::mutex g_autoSeenMutex;
 automount::Seen g_autoSeen;  // under g_autoSeenMutex, as the tick
 uint64_t g_autoSeenTick = 0;
 
 bool InteractFight(uint64_t now);
 
-namespace ai = autointeract;
+namespace ai = interaction;
 
-// The direct game calls, by kind: what a kind whose `via` is Call does instead of a button. The
+// The direct game calls, by kind: what a kind whose `via` is Call does on its call's tries. The
 // prompts' is the game's SetState(interact, 2), on the game's thread at the next camera update
-// (HandInteractGame.cpp); the horse has none yet (research/openxr-only: its mount call later).
+// (HandInteractGame.cpp); the horse's is the game's own mount ask (DirectAsk.h Action::Mount),
+// run as a Flow in PlayAutoInteract (RT when the game says no), so it has none here.
 using AutoCall = bool (*)(uintptr_t target);
 bool AutoCallSetState(uintptr_t target) {
     return handinteract::RequestSetState(target);
 }
-constexpr AutoCall kAutoCalls[ai::kKindCount] = {nullptr, AutoCallSetState, AutoCallSetState,
+constexpr AutoCall kAutoCalls[ai::kKindCount] = {nullptr,          AutoCallSetState,
+                                                 AutoCallSetState, AutoCallSetState,
+                                                 AutoCallSetState, AutoCallSetState,
                                                  AutoCallSetState};
 
 void PressAutoButton(input::GamepadState* pad, ai::Button b) {
@@ -2383,25 +2388,28 @@ void ReadAutoInteract(ai::Config* config, autotraverse::Config* words) {
     if (interactFile) next = ai::Parse(interact, next);
     // The prompts' detector (HandInteractGame.cpp) runs while any prompt kind is on.
     traverse.on = traverse.probe = false;
-    for (ai::Kind k : {ai::Kind::Squeeze, ai::Kind::Crawl, ai::Kind::Door}) {
-        traverse.on = traverse.on || next[k].on;
-        traverse.probe = traverse.probe || (next[k].on && next[k].probe);
+    for (const ai::KindInfo& info : ai::kKinds) {
+        if (!info.prompt) continue;
+        traverse.on = traverse.on || next[info.kind].on;
+        traverse.probe = traverse.probe || (next[info.kind].on && next[info.kind].probe);
     }
     handinteract::SetTraverse(traverse);
     if (!logged || next != *config || traverse != traverseWas) {
         for (int i = 0; i < ai::kKindCount; ++i) {
             if (logged && next.rules[i] == config->rules[i]) continue;
-            char words[400];
+            char words[520];
             ai::Describe(ai::kKinds[i].kind, next.rules[i], words, sizeof(words));
             Log("%s: %s", ai::kName, words);
         }
         if (!logged || traverse != traverseWas) {
             Log("%s: files: auto_interact.txt %s, auto_mount.txt %s, auto_traverse.txt %s; the "
-                "prompts' detector %s (navigation flag %s, %d text id(s), %d icon(s), prompt %s)%s",
+                "prompts' detector %s (navigation flag %s, %d text id(s), %d icon(s), prompt %s); "
+                "%d talk icon(s), %d talk text(s); the tune %s%s",
                 ai::kName, interactFile ? "read" : "none", mountFile ? "read" : "none",
                 traverseFile ? "read" : "none", traverse.on ? "on" : "off",
                 traverse.byNavigation ? "used" : "NOT used", traverse.texts, traverse.icons,
-                traverse.hide ? "hidden" : "shown",
+                traverse.hide ? "hidden" : "shown", next.talkIcons, next.talkTexts,
+                ai::kOvertuned ? "OVERTUNED (Interaction.h tune block)" : "measured",
                 traverse.on && !handinteract::Hooked()
                     ? "; the game's interacts are NOT followed (no hook): no prompt is taken"
                     : "");
@@ -2569,11 +2577,18 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
     }
 }
 
-void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool blocked) {
+// `rightTrigger`: the player's own right trigger, before the fist gate and the mod's buttons;
+// `rightGrip`: his right grip squeezed (with the trigger, the fist's: never an interaction).
+void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool blocked,
+                      float rightTrigger, bool rightGrip) {
+    namespace da = directask;
     static ai::Config config;
     static ai::Registry registry;
     static autotraverse::Config words;  // the prompts' detector words (auto_traverse.txt)
     static int riding = -1;
+    static da::Flow mountFlow;          // the horse's call: the game's mount asked by key
+    static uint32_t mountNumber = 0;
+    static uint64_t padUntil[ai::kKindCount] = {};  // a call that could not be made: its button
     ReadAutoInteract(&config, &words);
     const uint64_t now = GetTickCount64();
     ai::Frame f;
@@ -2604,7 +2619,7 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     const bool bowUp = LeftTriggerHeld() || (bowTick != 0 && now - bowTick <= 200);
     const bool swordOut = sword.known && (!sword.stored || sword.moving || sword.tanto);
-    // The fist stance (FistGate.h): both hands free fists = hand-to-hand, no auto interact.
+    // The fist stance (FistGate.h): both hands free fists = hand-to-hand, no interaction.
     const bool fist = FistGateNow().stance;
     {
         ai::Blockers& b = f.blockers[static_cast<int>(ai::Kind::Horse)];
@@ -2613,17 +2628,13 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
         b.fist = fist;
         b.tooFast = seen.horseSpeed > automount::kHorseFast;
     }
-    // The prompts: the game's CURRENT interact, by what it is (AutoTraverse.h PromptOf).
+    // The prompts: the game's CURRENT interact, by what it is (Interaction.h PromptKind).
     handinteract::Scene scene;
     const bool sceneKnown = handinteract::LatestScene(&scene, 300);
     const int current = sceneKnown ? handinteract::Current(scene) : -1;
-    autotraverse::Prompt prompt = autotraverse::Prompt::None;
     const handinteract::Target* target = current >= 0 ? &scene.t[current] : nullptr;
-    if (target) prompt = autotraverse::PromptOf(words, target->facts);
-    const ai::Kind promptKind = prompt == autotraverse::Prompt::Squeeze ? ai::Kind::Squeeze
-                                : prompt == autotraverse::Prompt::Crawl ? ai::Kind::Crawl
-                                : prompt == autotraverse::Prompt::Door  ? ai::Kind::Door
-                                                                        : ai::Kind::Count;
+    const ai::Kind promptKind =
+        target ? ai::PromptKind(words, target->facts, config) : ai::Kind::Count;
     const float stick = std::fmin(1.0f, std::hypot(pad->leftStickX, pad->leftStickY));
     bool ridingNow = false;
     {
@@ -2648,15 +2659,58 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
         p.facingCos = placed && scene.jinKnown ? scene.facing[0] * target->toward[0] +
                                                      scene.facing[1] * target->toward[1]
                                                : NAN;
+        p.hold = target->facts.hold;
         ai::Blockers& b = f.blockers[static_cast<int>(promptKind)];
         b.notPlay = blocked;
-        b.busy = swordOut || bowUp;
+        b.busy = swordOut || bowUp || gadget;
         b.riding = ridingNow;
         b.fist = fist;
-        b.fight = r.on && InteractFight(now);
+        b.fight = r.on && r.autoOn && InteractFight(now);
     }
     ai::Decision d[ai::kKindCount];
-    registry.Update(config, f, now, d);
+    ai::TriggerIn trigger;
+    trigger.value = rightTrigger;
+    trigger.fist = rightGrip;
+    const ai::Result res = registry.Update(config, f, now, d, trigger);
+    // The right trigger is the interaction's: off the game's pad (a kind's own RT is put back
+    // below when that is its button).
+    if (res.took) pad->rightTrigger = 0.0f;
+    // What the trigger would do now, when it changes: a light tick in the right hand on coming
+    // into range, so the player knows the trigger has something.
+    static int inRangeWas = -1;
+    if (res.inRange != inRangeWas) {
+        if (res.inRange >= 0) {
+            const ai::Kind k = ai::kKinds[res.inRange].kind;
+            const ai::Rules& r = config.rules[res.inRange];
+            const ai::Sample& s = f.sample[res.inRange];
+            if (k == ai::Kind::Horse) {
+                Log("%s: horse IN range %.0f cm from the saddle (zone %.0f): the right trigger "
+                    "gets on", ai::kName, std::hypot(seen.place.forward, seen.place.left),
+                    r.radius);
+            } else {
+                Log("%s: %s target %llX in range (%s): the right trigger -> %s", ai::kName,
+                    ai::kKinds[res.inRange].name, static_cast<unsigned long long>(s.target),
+                    s.reach > 0.0f ? "placed" : "the game's own prompt",
+                    r.via == ai::Via::Call ? "the game's call" : ai::ButtonName(r.button));
+            }
+            static uint64_t ticked = 0;  // a flickering prompt ticks once
+            if (!r.probe && now - ticked >= 1500) {
+                ticked = now;
+                PulseHand(1, 0.15f, 15000000);
+            }
+        } else {
+            Log("%s: nothing in range: the right trigger is the game's", ai::kName);
+        }
+        inRangeWas = res.inRange;
+    }
+    static uint64_t nothingSaid = 0;
+    if (res.pressed && res.inRange < 0 && now - nothingSaid >= 2000) {
+        nothingSaid = now;
+        Log("%s: right trigger pressed with nothing in range: it goes to the game (horse %s, "
+            "prompt %s)", ai::kName,
+            !seen.horse ? "not found" : seen.riding != 0 ? "ridden or not known" : "out of range",
+            target ? ai::kKinds[static_cast<int>(promptKind)].name : "none");
+    }
     // Doing it, and the log (each kind's decisions: events at once, refusals and the state once a
     // second while its target is there).
     static uint64_t lastSaid[ai::kKindCount] = {};
@@ -2668,50 +2722,67 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
         const ai::Decision& o = d[i];
         const char* name = ai::kKinds[i].name;
         const bool horse = kind == ai::Kind::Horse;
-        char where[200] = "";
+        char where[220] = "";
         if (horse) {
             std::snprintf(where, sizeof(where),
                           "his feet %.0f fwd %.0f left %.0f up cm from the saddle (%s), %.2f of "
-                          "the full zone, toward it %.0f cm/s, up %.0f, facing cos %.2f, the "
-                          "horse %.0f cm/s",
+                          "the full zone (%.0f cm), toward it %.0f cm/s, up %.0f, facing cos "
+                          "%.2f, the horse %.0f cm/s",
                           seen.place.forward, seen.place.left, seen.place.up,
                           seen.fromWorld ? "his own horse, from the world" : "the last ridden",
-                          s.reach, s.approach, s.rise, s.facingCos, seen.horseSpeed);
+                          s.reach, r.radius, s.approach, s.rise, s.facingCos, seen.horseSpeed);
         } else {
             std::snprintf(where, sizeof(where),
-                          "interact %llX, %s, walking %.0f cm/s along his facing, stick %.2f",
+                          "interact %llX, %s, walking %.0f cm/s along his facing, stick %.2f, "
+                          "hold %.2f s",
                           static_cast<unsigned long long>(s.target),
-                          s.reach > 0.0f ? "placed" : "the game's own zone", s.approach, s.stick);
+                          s.reach > 0.0f ? "placed" : "the game's own zone", s.approach, s.stick,
+                          s.hold);
         }
+        const char* how = o.byTrigger ? "right trigger" : "walked in";
         switch (o.event) {
             case ai::Event::Act:
-            case ai::Event::Retry:
-                if (r.via == ai::Via::Call) {
+            case ai::Event::Retry: {
+                const char* what = o.event == ai::Event::Act ? "ACT" : "again";
+                if (o.call && horse) {
+                    const bool direct = da::On(da::Action::Mount);
+                    if (direct && mountFlow.Start(true, now, r.holdMs)) {
+                        mountNumber = da::Box().Post(da::Action::Mount);
+                    } else {
+                        padUntil[i] = now + r.holdMs;
+                    }
+                    Log("%s: horse %s (%s): %s (try %d of %d, gate %s): %s", ai::kName, what, how,
+                        direct ? "the game's mount asked by key, RT if it says no"
+                               : "RT (vr_input.txt mount_direct off)",
+                        o.tries, r.tries, ai::GateName(o.gate.state), where);
+                } else if (o.call) {
                     const AutoCall call = kAutoCalls[i];
                     const bool asked = call && call(o.target);
-                    Log("%s: %s: %s by the game's call (%s): %s", ai::kName, name,
-                        o.event == ai::Event::Act ? "ACT" : "again", asked ? "asked" : "NONE: nothing",
+                    if (!asked) padUntil[i] = now + ai::HoldMs(r, s);
+                    Log("%s: %s %s (%s): the game's call %s (try %d): %s", ai::kName, name, what,
+                        how, asked ? "asked" : "NOT available: its button instead", o.tries,
                         where);
                 } else {
-                    Log("%s: %s: %s, %s held %u ms (try %d of %d, gate %s): %s", ai::kName, name,
-                        o.event == ai::Event::Act ? "ACT" : "again", ai::ButtonName(r.button),
-                        r.holdMs, o.tries, r.tries, ai::GateName(o.gate.state), where);
+                    Log("%s: %s %s (%s): %s held %u ms (try %d of %d, gate %s): %s", ai::kName,
+                        name, what, how, ai::ButtonName(r.button), o.holdMs, o.tries, r.tries,
+                        ai::GateName(o.gate.state), where);
                 }
                 if (!horse) handinteract::NoteTaken(o.target);
-                if (horse && o.event == ai::Event::Act) {
+                if (o.event == ai::Event::Act) {
                     PulseHand(0, 0.3f, 25000000);
                     PulseHand(1, 0.3f, 25000000);
                 }
                 break;
+            }
             case ai::Event::Would:
-                Log("%s: %s: PROBE: would act now: %s", ai::kName, name, where);
+                Log("%s: %s: PROBE: would act now (%s): %s", ai::kName, name, how, where);
                 break;
             case ai::Event::Release:
                 Log("%s: %s: %s up", ai::kName, name, ai::ButtonName(r.button));
                 break;
             case ai::Event::Opposite:
                 Log("%s: %s: %s: gate SHUT for %.1f s, then %.0f%% of the zone and %.0f cm/s, "
-                    "the full zone after %.1f s more",
+                    "the full zone after %.1f s more (the right trigger works through it)",
                     ai::kName, name, ai::kKinds[i].opposite ? ai::kKinds[i].opposite : "opposite",
                     r.shut, r.hardScale * 100.0f, r.hardSpeed, r.ease);
                 break;
@@ -2720,18 +2791,22 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
                     ai::GateName(o.gate.state), o.off, o.gate.scale * 100.0f, o.gate.speed);
                 break;
             case ai::Event::Refused:
-                if (now - lastRefused[i] >= 1000) {
+                if (o.byTrigger) {
+                    Log("%s: %s: right trigger at it, but %s: the trigger is the game's: %s",
+                        ai::kName, name, ai::WhyText(o.why), where);
+                } else if (now - lastRefused[i] >= 1000) {
                     lastRefused[i] = now;
-                    Log("%s: %s: would act, but %s: %s", ai::kName, name, ai::WhyText(o.why), where);
+                    Log("%s: %s: would act, but %s: %s", ai::kName, name, ai::WhyText(o.why),
+                        where);
                 }
                 break;
             case ai::Event::Spent:
-                Log("%s: %s: %d tries and still there: leave it to try again", ai::kName, name,
-                    r.tries);
+                Log("%s: %s: %d tries and still there: leave it to try again, or the right trigger",
+                    ai::kName, name, r.tries);
                 break;
             case ai::Event::None: break;
         }
-        if (o.hold) PressAutoButton(pad, r.button);
+        if (o.hold || now < padUntil[i]) PressAutoButton(pad, r.button);
         // The state, once a second while the target is there (the horse: within two zones).
         const bool close = s.present && (!horse || s.reach <= 2.0f);
         if (r.on && close && o.event == ai::Event::None && now - lastSaid[i] >= 1000) {
@@ -2741,6 +2816,10 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
                 o.gate.speed, o.inZone ? "; IN the zone" : "",
                 o.approaching ? ", approaching" : "", where);
         }
+    }
+    // The horse's call: the game's answer, then RT if it said no or did not answer in time.
+    if (mountFlow.busy() && DirectPress(da::Action::Mount, &mountFlow, &mountNumber, now)) {
+        PressAutoButton(pad, horseRules.button);
     }
 }
 
@@ -5143,7 +5222,8 @@ void PollActions(XrTime time) {
     sources.Note("the reins' button", pad);
     // auto_interact.txt (AutoInteract.h): his horse, squeeze-throughs, crawlspaces taken by
     // walking or jumping into them.
-    PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay);
+    PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay, ownTrigger[1],
+                     ownGrip[1]);
     sources.Note("the auto interactions", pad);
     // arm_sprint.txt (ArmSprint.h): running arms walk, run and sprint Jin; never in a menu, a
     // tutorial's freeze or with the left stick as the D-pad.

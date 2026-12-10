@@ -13,6 +13,8 @@
 //   heal_direct on|off         the gourd at the mouth (TorsoGadgets.h): the Heal thing's heal
 //   assassinate_direct on|off  the mod's assassination (the tanto's neck touch, Kage-Kubi's
 //                              `pair assassinate`): the hidden tanto's stealth kill (Backstab's)
+//   mount_direct on|off        the interactions' horse mount (Interaction.h, `horse call`): the
+//                              game's own mount ask, RT only if it says no (docs/INTERACTION.md)
 //
 // Keys, things and reasons [log, 2026-12-08/09, `ability: JIN asks <key> on gadget <g>, reason N`
 // lines matched to the same session's `gadget probe: thing <g> type N` list]:
@@ -23,6 +25,12 @@
 //     D26F140B1561D4EE (the move the D-pad down starts, kind 0x3E9, 2 of 2) on the same thing;
 //   - assassination: 0F2E52D49C0F3A98 then 0F2E52D4830016D5 on the type-5 thing (StealthKill,
 //     the hidden tanto), reason 123 (RealHit.cpp kBackstabKeys, bouts 213 to 219).
+//   - the horse mount: 000000F72E79D0C9 on the type-25 thing, reason 117, no spec: the game's own
+//     ask on the press that got him on, every time it was logged (2026-12-09 tsushimavr.4.log
+//     19:11:09.289, 19:11:36.877, 19:11:52.424 and .2.log 20:21:59.056, each 10 to 30 ms before
+//     `Jin rides`), and once with a prompt taken (.2.log 20:22:24.296: the CURRENT interact went to
+//     approach the same ms): the game's interact ask. Asked with 117 first (the game's own press's
+//     reason, its own conditions), then 123 (docs/INTERACTION.md section 2).
 // Each key is asked with reason 123 (by its key, from the thing's own moves whatever it does)
 // and, if the game says no, 117 (the one the game's own press uses).
 //
@@ -40,8 +48,8 @@
 
 namespace tsv::directask {
 
-enum class Action : uint8_t { HorseCall, Heal, Assassinate };
-inline constexpr int kActions = 3;
+enum class Action : uint8_t { HorseCall, Heal, Assassinate, Mount };
+inline constexpr int kActions = 4;
 
 struct Spec {
     const char* word;       // vr_input.txt's switch
@@ -49,6 +57,7 @@ struct Spec {
     int thing;              // Jin's carried thing (the weapon type enum) the ask is made of
     uint64_t keys[2];       // asked in this order; 0 none
     const char* button;     // the old pad press, the fallback
+    bool gameFirst = false; // the game's own reason (117) first, then 123
 };
 
 inline constexpr Spec kSpecs[kActions] = {
@@ -56,8 +65,13 @@ inline constexpr Spec kSpecs[kActions] = {
     {"heal_direct", "the heal", 23, {0xD0B59EE13A332E10ull, 0xD26F140B1561D4EEull}, "D-pad down"},
     {"assassinate_direct", "the assassination", 5, {0x0F2E52D49C0F3A98ull, 0x0F2E52D4830016D5ull},
      "tanto.txt button"},
+    {"mount_direct", "the horse mount", 25, {0x000000F72E79D0C9ull, 0}, "RT", true},
 };
 inline constexpr int kReasons[2] = {123, 117};  // by its key; the game's own press's
+// The reasons an action is asked with, in order (Spec::gameFirst: the game's own first).
+inline int ReasonAt(const Spec& s, int i) {
+    return s.gameFirst ? kReasons[1 - i] : kReasons[i];
+}
 
 inline const Spec& SpecOf(Action a) { return kSpecs[static_cast<int>(a)]; }
 
