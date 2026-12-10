@@ -504,6 +504,13 @@ private:
     uintptr_t m_trampoline_size{};
     std::recursive_mutex m_mutex{};
 
+    // TsushimaVR patch: called with the finished trampoline just before the target is patched
+    // (only during setup, then cleared). MidHook stores the trampoline in its stub here: upstream
+    // stored it only after the jump was live, and a thread that ran the hooked code in that
+    // window returned to address 0 (bout 264, 2026-12-09: a crash at start, no dump).
+    void (*m_before_patch)(void* context, uint8_t* trampoline){};
+    void* m_before_patch_context{};
+
     std::expected<void, Error> setup(
         const std::shared_ptr<Allocator>& allocator, uint8_t* target, uint8_t* destination);
     std::expected<void, Error> e9_hook(const std::shared_ptr<Allocator>& allocator);
