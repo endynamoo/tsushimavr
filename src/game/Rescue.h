@@ -31,8 +31,13 @@ struct Settings {
     bool on = true;
     int count = kDefaultCount;
     float rangeM = kDefaultRangeM;
-    bool alarm = true;  // alarm their encounters when Jin is in a fight
+    bool alarm = true;      // alarm their encounters when Jin is in a fight
+    bool interrupt = true;  // a rescuer's hit that lands breaks Jin's kill
+    bool lift = true;       // a rescuer's own start checks (cooldown, incoming) are skipped
 };
+
+// A hit counts as a rescuer's when one of them began an attack this long before it landed.
+inline constexpr uint64_t kHitAfterStartMs = 2000;
 
 // The kills the rescue answers, and their names for the log. Null: not one (a counter, a dash
 // strike, Mushin's strike or a standoff's strike are left as they were).
@@ -96,6 +101,10 @@ inline Settings Parse(const char* text) {
                     s.rangeM = m < kLeastRangeM ? kLeastRangeM : (m > kMostRangeM ? kMostRangeM : m);
                 }
             }
+        } else if (detail::Word(at, "rescue_interrupt")) {
+            s.interrupt = detail::OnOff(detail::After(at, "rescue_interrupt"), s.interrupt);
+        } else if (detail::Word(at, "rescue_lift")) {
+            s.lift = detail::OnOff(detail::After(at, "rescue_lift"), s.lift);
         } else if (detail::Word(at, "rescue_alarm")) {
             s.alarm = detail::OnOff(detail::After(at, "rescue_alarm"), s.alarm);
         } else if (detail::Word(at, "rescue")) {
@@ -167,6 +176,25 @@ inline bool SetsWave(Wave wave, int added) {
 // is not 5 (an archer's shot, as the game leaves it). The others go on as the game has it.
 inline bool TellNow(bool rescuer, int32_t instruction, int32_t ready) {
     return rescuer && instruction != 5 && ready != INT32_MAX;
+}
+
+// Whether a hit on Jin breaks his kill: the interrupt is on, the game's move still has his body,
+// and a rescuer began an attack shortly before (`lastStartMs`, 0: none), so the hit is likely his
+// and not the victim's own (bout of 2026-12-10 16:51: the victim's swing landed 38 ms into the
+// backstab).
+inline bool ShouldInterrupt(const Settings& s, bool inMove, uint64_t now, uint64_t lastStartMs) {
+    return s.on && s.interrupt && inMove && lastStartMs != 0 && now >= lastStartMs &&
+           now - lastStartMs <= kHitAfterStartMs;
+}
+
+// Where a rescuer's attack stopped, from the brain hooks' counts this kill (RescueGame.cpp):
+// `reached` the brain's start step (+0xA8736E), `lifted` its own checks skipped there, `started`
+// its attack began (+0xA873C8).
+inline const char* GateText(uint32_t reached, uint32_t lifted, uint32_t started) {
+    if (started > 0) return "his attack began";
+    if (reached == 0) return "his brain never reached the start step (held before it: not told 3 in his brain, an own-state key, the distance gate or no attack candidate)";
+    if (lifted > 0) return "reached the start and the checks were lifted, but the attack itself was refused (+0xA7B830: the game's ability ask at Jin)";
+    return "reached the start but his own checks refused (cooldown or an attack coming at him)";
 }
 
 // One kill at a time: when a new one starts (another kind or victim, or after a gap), and when the

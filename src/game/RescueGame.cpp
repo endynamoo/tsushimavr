@@ -46,6 +46,36 @@ constexpr uintptr_t kDirectorCodeAt = 0xAEEE70, kDirectorHookAt = 0xAEEE78;
 constexpr uint8_t kDirectorCode[] = {0x48, 0x8B, 0xCE, 0xE8, 0x88, 0x68, 0x00, 0x00, 0x0F, 0x1F, 0x84, 0x00,
                                      0x00, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x9E, 0x48, 0x04, 0x00, 0x00};
 
+// The rescuer's own brain, its attack-start step (+0xA86FA0, rbx the brain, [brain+0x38] the
+// person; docs/RESCUE-AGGRESSION.md "Why the rescuers did not swing"): at +0xA8736E `cmp dword
+// [rbx+0x20C],5; je` (instruction 5: leave), +0xA8737B `call +0xA79A30` (his cooldown, the wave's
+// delay, his attack's conditions), +0xA8738B (passed) .. +0xA873A1 `call +0xB0B600` (an attack
+// coming at him), +0xA873AF (passed) `mov r9,rsi; mov r8,rbp; mov rdx,r13; mov rcx,rbx; call
+// +0xA7B830` (the attack: the game's ability ask at Jin), +0xA873C8 (it began).
+constexpr uintptr_t kReachAt = 0xA8736E, kReadyAt = 0xA8738B, kClearAt = 0xA873AF, kStartedAt = 0xA873C8;
+constexpr uint8_t kReach[] = {0x83, 0xBB, 0x0C, 0x02, 0x00, 0x00, 0x05, 0x0F, 0x84};
+constexpr uint8_t kReady[] = {0x48, 0x8B, 0x43, 0x38, 0x48, 0x8B, 0x53, 0x28, 0x48, 0x81, 0xC2, 0x58};
+constexpr uint8_t kClear[] = {0x4C, 0x8B, 0xCE, 0x4C, 0x8B, 0xC5, 0x49, 0x8B, 0xD5, 0x48, 0x8B, 0xCB};
+constexpr uint8_t kStarted[] = {0x39, 0xBB, 0x98, 0x01, 0x00, 0x00, 0x74, 0x15};
+constexpr uintptr_t kBrainPerson = 0x38, kBrainState = 0x20C;
+// The interrupt: the game's own cancel of a move, as +0xB1DD44 does it: +0xB0A030(params) makes
+// empty params, SetMoveState(comp, -1, params) (+0xB1F620), then the params' two references
+// (+0x980 and +0) are let go (+0x7E0560 when the count at +8 reaches 0). The victim's half:
+// SetPairState(his comp, -1, no pair) (+0xB1EE70, as FakeAttack.cpp ends its pairs).
+constexpr uintptr_t kEmptyParamsAt = 0xB0A030, kMoveStateAt = 0xB1F620, kPairStateAt = 0xB1EE70,
+                    kReleaseAt = 0x7E0560;
+constexpr uint8_t kEmptyParams[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48};
+constexpr uint8_t kMoveState[] = {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x49, 0x8D, 0xAB};
+constexpr uint8_t kPairState[] = {0x4C, 0x8B, 0xDC, 0x55, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x8D, 0x6C};
+constexpr uint8_t kRelease[] = {0x48, 0x85, 0xC9, 0x74, 0x0C, 0x48, 0x8B, 0x01, 0xBA, 0x01, 0x00, 0x00};
+constexpr uintptr_t kComp = 0x9C8, kPair = 0x10B0;
+constexpr size_t kParamsSize = 0x1000;  // the game's are 0x998 (+0x990 the last field)
+constexpr size_t kInfoSize = 0x78;
+using EmptyParamsFn = void* (*)(void* params);
+using MoveStateFn = void (*)(uintptr_t comp, int32_t state, void* params);
+using PairStateFn = void (*)(uintptr_t comp, int32_t state, const void* info);
+using ReleaseFn = void (*)(uintptr_t object);
+
 constexpr uintptr_t kLocalHero = 0x34DBC30;
 // A director: its target, members (0x90 each: +0 the actor, +8 his holder, +0x10 his role), a
 // pending request's kind and a trainer's (-1 for none), its wave.
@@ -65,6 +95,8 @@ constexpr int kMostFoes = 32;
 uintptr_t g_base = 0;
 bool g_waveHook = false;
 safetyhook::MidHook g_capHook, g_directorHook;
+safetyhook::MidHook g_reachHook, g_readyHook, g_startedHook;
+bool g_interruptReady = false;
 
 // The control thread's settings.
 std::mutex g_settingsLock;
@@ -80,6 +112,12 @@ std::atomic<uint32_t> g_generation{0};
 std::atomic<int> g_count{0};
 std::atomic<uintptr_t> g_who[kMostRescuers] = {};
 std::atomic<uint32_t> g_told{0};  // bit i: rescuer i was told to attack by the cap hook
+std::atomic<bool> g_lift{true};
+// The brain hooks' counts this kill, per rescuer: reached the start step, its checks lifted,
+// passed his own checks (A79A30, B0B600) without the lift, began; and when he last began.
+std::atomic<uint32_t> g_reached[kMostRescuers] = {}, g_lifted[kMostRescuers] = {},
+                      g_passed[kMostRescuers] = {}, g_started[kMostRescuers] = {};
+std::atomic<uint64_t> g_lastStartMs{0};
 
 // The AI thread's directors given a wave in this kill, and what was done, for the game thread's
 // lines.
@@ -103,6 +141,8 @@ Hits g_hits;
 Foe g_rescuers[kMostRescuers];
 int g_rescuerCount = 0;
 uint32_t g_toldSaid = 0;
+bool g_snapSaid = false;
+bool g_interrupted = false;
 uint32_t g_began = 0;  // bit i: rescuer i was seen in an attack (instruction 4)
 uint64_t g_lastHitMs = 0;
 bool g_wasInMove = false;
@@ -148,6 +188,75 @@ void OnCap(SafetyHookContext& ctx) {
     if (!TellNow(true, static_cast<int32_t>(ctx.rax), ready)) return;
     g_told.fetch_or(1u << i, std::memory_order_relaxed);
     ctx.rip = g_base + kTellNowAt;
+}
+
+int RescuerOfBrain(uintptr_t brain) {
+    uintptr_t person = 0;
+    if (!Read(brain + kBrainPerson, &person, sizeof(person))) return -1;
+    return RescuerIndex(person);
+}
+
+// At +0xA8736E (the AI thread): a rescuer's brain reached its attack-start step. With the lift,
+// his own checks (+0xA79A30, +0xB0B600) are skipped for him: straight to the attack.
+void OnReach(SafetyHookContext& ctx) {
+    if (!g_active.load(std::memory_order_acquire)) return;
+    const int i = RescuerOfBrain(ctx.rbx);
+    if (i < 0) return;
+    g_reached[i].fetch_add(1, std::memory_order_relaxed);
+    int32_t state = 0;
+    if (!g_lift.load(std::memory_order_relaxed) || !Read(ctx.rbx + kBrainState, &state, sizeof(state)) ||
+        state == 5) {
+        return;
+    }
+    g_lifted[i].fetch_add(1, std::memory_order_relaxed);
+    ctx.rip = g_base + kClearAt;
+}
+
+// At +0xA8738B: past his cooldown check (without the lift).
+void OnReady(SafetyHookContext& ctx) {
+    if (!g_active.load(std::memory_order_acquire)) return;
+    const int i = RescuerOfBrain(ctx.rbx);
+    if (i >= 0) g_passed[i].fetch_add(1, std::memory_order_relaxed);
+}
+
+// At +0xA873C8: the attack began.
+void OnStarted(SafetyHookContext& ctx) {
+    if (!g_active.load(std::memory_order_acquire)) return;
+    const int i = RescuerOfBrain(ctx.rbx);
+    if (i < 0) return;
+    g_started[i].fetch_add(1, std::memory_order_relaxed);
+    g_lastStartMs.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+// The interrupt (the game thread): Jin's move cancelled as the game cancels one, and the victim
+// let go of his half of the pair. No C++ objects here (__try).
+bool CancelJinMove(uintptr_t jin, uintptr_t victim, bool* pairEnded) {
+    alignas(16) static uint8_t params[kParamsSize];
+    alignas(16) static const uint8_t noPair[kInfoSize] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0xFF, 0xFF, 0xFF, 0xFF};  // +0x20 = -1, the rest 0 (as FakeAttack.cpp's kNoPair)
+    *pairEnded = false;
+    __try {
+        const uintptr_t comp = *reinterpret_cast<const uintptr_t*>(jin + kComp);
+        if (comp < 0x10000) return false;
+        std::memset(params, 0, sizeof(params));
+        reinterpret_cast<EmptyParamsFn>(g_base + kEmptyParamsAt)(params);
+        reinterpret_cast<MoveStateFn>(g_base + kMoveStateAt)(comp, -1, params);
+        for (const size_t at : {size_t{0x980}, size_t{0}}) {
+            const uintptr_t object = *reinterpret_cast<const uintptr_t*>(params + at);
+            if (object >= 0x10000 && --*reinterpret_cast<int32_t*>(object + 8) == 0) {
+                reinterpret_cast<ReleaseFn>(g_base + kReleaseAt)(object);
+            }
+        }
+        const uintptr_t victimComp = victim ? *reinterpret_cast<const uintptr_t*>(victim + kComp) : 0;
+        if (victimComp >= 0x10000 && *reinterpret_cast<const int32_t*>(victimComp + kPair) != -1) {
+            reinterpret_cast<PairStateFn>(g_base + kPairStateAt)(victimComp, -1, noPair);
+            *pairEnded = true;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 // The director's state the rescue reads: it fights Jin with no request and no trainer, its
@@ -325,6 +434,15 @@ void Summary(uint64_t now) {
         static_cast<double>(now - g_window.startMs()) / 1000.0, told, g_rescuerCount, began,
         g_hits.hits(), static_cast<double>(g_hits.first()), static_cast<double>(g_hits.last()),
         g_alarmsRaised > 0 ? "; their encounters alarmed" : "");
+    for (int i = 0; i < g_rescuerCount; ++i) {
+        const uint32_t reached = g_reached[i].load(std::memory_order_relaxed);
+        const uint32_t lifted = g_lifted[i].load(std::memory_order_relaxed);
+        const uint32_t passed = g_passed[i].load(std::memory_order_relaxed);
+        const uint32_t started = g_started[i].load(std::memory_order_relaxed);
+        Log("rescue:   %llX: start step reached %u, checks lifted %u, passed by himself %u, began %u: %s",
+            static_cast<unsigned long long>(g_rescuers[i].who), reached, lifted, passed, started,
+            GateText(reached, lifted, started));
+    }
 }
 
 void Start(const Settings& s, uintptr_t jin) {
@@ -346,6 +464,15 @@ void Start(const Settings& s, uintptr_t jin) {
     g_told.store(0, std::memory_order_relaxed);
     g_generation.fetch_add(1, std::memory_order_relaxed);
     g_toldSaid = 0;
+    g_snapSaid = false;
+    g_interrupted = false;
+    g_lastStartMs.store(0, std::memory_order_relaxed);
+    for (int i = 0; i < kMostRescuers; ++i) {
+        g_reached[i].store(0, std::memory_order_relaxed);
+        g_lifted[i].store(0, std::memory_order_relaxed);
+        g_passed[i].store(0, std::memory_order_relaxed);
+        g_started[i].store(0, std::memory_order_relaxed);
+    }
     g_began = 0;
     g_lastHitMs = 0;
     g_alarmsRaised = 0;
@@ -447,6 +574,29 @@ void Install(uintptr_t base, bool waveHook) {
     if (director && waveHook) {
         g_directorHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDirectorHookAt), &OnDirector);
     }
+    const bool brain = Matches(kReachAt, kReach, sizeof(kReach)) && Matches(kReadyAt, kReady, sizeof(kReady)) &&
+                       Matches(kClearAt, kClear, sizeof(kClear)) &&
+                       Matches(kStartedAt, kStarted, sizeof(kStarted));
+    if (brain) {
+        g_reachHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kReachAt), &OnReach);
+        g_readyHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kReadyAt), &OnReady);
+        g_startedHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kStartedAt), &OnStarted);
+    }
+    // The interrupt's calls: their first bytes, or another hook of the mod's on them (a jmp).
+    auto callable = [&](uintptr_t at, const uint8_t* bytes, size_t n) {
+        return Matches(at, bytes, n) || *reinterpret_cast<const uint8_t*>(base + at) == 0xE9;
+    };
+    g_interruptReady = callable(kEmptyParamsAt, kEmptyParams, sizeof(kEmptyParams)) &&
+                       callable(kMoveStateAt, kMoveState, sizeof(kMoveState)) &&
+                       callable(kPairStateAt, kPairState, sizeof(kPairState)) &&
+                       Matches(kReleaseAt, kRelease, sizeof(kRelease));
+    Log("rescue: the brain's start hooks (+0x%llX..+0x%llX) %s; the interrupt (SetMoveState -1 on "
+        "Jin, SetPairState -1 on the victim) %s",
+        static_cast<unsigned long long>(kReachAt), static_cast<unsigned long long>(kStartedAt),
+        g_reachHook && g_readyHook && g_startedHook ? "are in"
+        : brain                                       ? "could NOT all be made"
+                                                      : "NOT made (the code differs)",
+        g_interruptReady ? "ready" : "NOT ready (the code differs)");
     Log("rescue: the scheduler's cap hook (+0x%llX) %s, the director's wave hook (+0x%llX) %s",
         static_cast<unsigned long long>(kCapAt),
         g_capHook ? "is in" : (cap ? "could NOT be made" : "NOT made (the code differs)"),
@@ -460,6 +610,9 @@ void Install(uintptr_t base, bool waveHook) {
 void Remove() {
     g_active.store(false, std::memory_order_release);
     g_on.store(false, std::memory_order_relaxed);
+    g_startedHook = {};
+    g_readyHook = {};
+    g_reachHook = {};
     g_directorHook = {};
     g_capHook = {};
 }
@@ -468,10 +621,12 @@ void SetSettings(bool fileOn, const Settings& settings) {
     const bool on = fileOn && settings.on && (g_capHook || g_directorHook);
     std::lock_guard lock(g_settingsLock);
     g_settings = settings;
+    g_lift.store(settings.lift, std::memory_order_relaxed);
     g_on.store(on, std::memory_order_relaxed);
     const bool changed = !g_said || on != g_saidOn || settings.count != g_saidSettings.count ||
                          settings.rangeM != g_saidSettings.rangeM ||
-                         settings.alarm != g_saidSettings.alarm || settings.on != g_saidSettings.on;
+                         settings.alarm != g_saidSettings.alarm || settings.on != g_saidSettings.on ||
+                         settings.interrupt != g_saidSettings.interrupt || settings.lift != g_saidSettings.lift;
     if (!changed) return;
     g_said = true;
     g_saidOn = on;
@@ -484,10 +639,15 @@ void SetSettings(bool fileOn, const Settings& settings) {
     }
     Log("rescue: ON: during Jin's finishers, executions, assassinations, backstabs and Kage-Kubi "
         "cuts (and %.1f s after), the nearest %d enemies within %.0f m are sent in: their director "
-        "gets a melee wave with them%s, the wave's cap does not hold them%s; the alarm %s",
+        "gets a melee wave with them%s, the wave's cap does not hold them%s; the alarm %s; their own "
+        "start checks %s; a rescuer's hit %s",
         static_cast<double>(kTailMs) / 1000.0, settings.count, static_cast<double>(settings.rangeM),
         g_directorHook ? "" : " (NOT: no director hook)", g_capHook ? "" : " (NOT: no cap hook)",
-        settings.alarm ? "on when Jin is in a fight" : "off");
+        settings.alarm ? "on when Jin is in a fight" : "off",
+        !settings.lift ? "kept (rescue_lift off)" : (g_reachHook ? "lifted" : "kept (NOT: no brain hook)"),
+        !settings.interrupt ? "does not break the kill (rescue_interrupt off)"
+        : g_interruptReady  ? "breaks the kill"
+                            : "does not break the kill (NOT ready)");
 }
 
 void OnImage(const feature::ImageCtx& ctx) {
@@ -517,9 +677,45 @@ void OnImage(const feature::ImageCtx& ctx) {
         if (g_hits.Read(health)) {
             g_lastHitMs = now;
             const char* name = KillName(g_window.kind());
-            Log("rescue: Jin was hit during his %s (health -> %.1f, %d hit(s)): the game's move %s",
-                name ? name : "kill", static_cast<double>(health), g_hits.hits(),
-                g_window.inMove() ? "went on" : "was already over (the tail)");
+            const uint64_t tick = GetTickCount64();
+            const uint64_t started = g_lastStartMs.load(std::memory_order_relaxed);
+            const bool rescuers = started != 0 && tick >= started && tick - started <= kHitAfterStartMs;
+            if (!g_interrupted && g_interruptReady && ShouldInterrupt(s, g_window.inMove(), tick, started)) {
+                g_interrupted = true;
+                bool pairEnded = false;
+                const bool cancelled = CancelJinMove(jin, g_window.victim(), &pairEnded);
+                Log("rescue: Jin was hit during his %s (health -> %.1f), a rescuer's attack began %llu ms "
+                    "before: the kill INTERRUPTED (%s; the victim %llX %s)",
+                    name ? name : "kill", static_cast<double>(health),
+                    static_cast<unsigned long long>(tick - started),
+                    cancelled ? "Jin's move cancelled, as the game cancels one" : "the cancel FAILED",
+                    static_cast<unsigned long long>(g_window.victim()),
+                    pairEnded ? "let go of his half of the pair" : "was in no pair (nothing to let go)");
+            } else {
+                Log("rescue: Jin was hit during his %s (health -> %.1f, %d hit(s)): the game's move %s (%s)",
+                    name ? name : "kill", static_cast<double>(health), g_hits.hits(),
+                    g_window.inMove() ? "went on" : "was already over (the tail)",
+                    !rescuers ? "no rescuer had begun an attack: not theirs, not interrupted"
+                    : !s.interrupt ? "rescue_interrupt off"
+                    : g_interrupted ? "already interrupted"
+                                    : "the interrupt is not ready");
+            }
+        }
+        // Once, 0.5 s in: each rescuer's brain as it stands (where his attack is held).
+        if (!g_snapSaid && now - g_window.startMs() >= 500) {
+            g_snapSaid = true;
+            for (int i = 0; i < g_rescuerCount; ++i) {
+                const uintptr_t who = g_rescuers[i].who;
+                const uintptr_t brain = Get<uintptr_t>(who + kBrain, 0);
+                Log("rescue:   0.5 s in, %llX: told %d, brain state %d, attack picked %s, start "
+                    "candidate %s; start step reached %u, lifted %u, began %u",
+                    static_cast<unsigned long long>(who), InstructionOf(who),
+                    brain ? Get<int32_t>(brain + kBrainState, -9) : -9,
+                    brain && Get<uintptr_t>(brain + 0x228, 0) ? "yes" : "no",
+                    brain && Get<uintptr_t>(brain + 0x278, 0) ? "yes" : "no",
+                    g_reached[i].load(std::memory_order_relaxed), g_lifted[i].load(std::memory_order_relaxed),
+                    g_started[i].load(std::memory_order_relaxed));
+            }
         }
     }
     g_wasInMove = g_window.inMove();

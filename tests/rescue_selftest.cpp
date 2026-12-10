@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 using namespace tsv;
 using rescue::Foe;
@@ -69,6 +70,44 @@ int main() {
         Check("attackers: a rescue line first", b.melee == 3.0f && b.archers == 2.0f, b.melee);
         const attackers::Settings c = attackers::Parse("melee 2.5\narchers 1\n");
         Check("attackers: other words still skipped as before", c.melee == 2.5f && c.archers == 1.0f);
+    }
+
+    {
+        const Settings d = rescue::Parse("");
+        Check("interrupt and lift on by default", d.interrupt && d.lift);
+        const Settings s = rescue::Parse("rescue_interrupt off\nrescue_lift off\n");
+        Check("interrupt off", !s.interrupt);
+        Check("lift off", !s.lift);
+        Check("the others untouched", s.on && s.alarm && s.count == 3);
+        const attackers::Settings a = attackers::Parse("8 8 0 1 8 3 6 4\nrescue_interrupt on\n");
+        Check("attackers ignore rescue_interrupt", a.melee == 8.0f && a.often == 4.0f);
+    }
+
+    // --- The interrupt ---
+    {
+        Settings s;
+        Check("a rescuer began 300 ms before, in the move: interrupt",
+              rescue::ShouldInterrupt(s, true, 10300, 10000));
+        Check("no rescuer began: not (the victim's own swing)", !rescue::ShouldInterrupt(s, true, 10300, 0));
+        Check("too long ago", !rescue::ShouldInterrupt(s, true, 10000 + rescue::kHitAfterStartMs + 1, 10000));
+        Check("just within", rescue::ShouldInterrupt(s, true, 10000 + rescue::kHitAfterStartMs, 10000));
+        Check("not in the tail (the move is over)", !rescue::ShouldInterrupt(s, false, 10300, 10000));
+        Check("a start after the hit's reading is not it", !rescue::ShouldInterrupt(s, true, 9000, 10000));
+        s.interrupt = false;
+        Check("rescue_interrupt off", !rescue::ShouldInterrupt(s, true, 10300, 10000));
+        s.interrupt = true;
+        s.on = false;
+        Check("rescue off", !rescue::ShouldInterrupt(s, true, 10300, 10000));
+    }
+    {
+        const std::string began = rescue::GateText(5, 5, 1);
+        const std::string never = rescue::GateText(0, 0, 0);
+        const std::string refused = rescue::GateText(9, 9, 0);
+        const std::string own = rescue::GateText(9, 0, 0);
+        Check("gate: began", began.find("began") != std::string::npos);
+        Check("gate: never reached", never.find("never reached") != std::string::npos);
+        Check("gate: the ask refused", refused.find("refused (+0xA7B830") != std::string::npos);
+        Check("gate: his own checks", own.find("own checks") != std::string::npos);
     }
 
     // --- The kills ---
