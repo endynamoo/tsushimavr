@@ -545,9 +545,9 @@ bool PressStep(int way, PressKind kind, unsigned ms) {
         if (kind == PressKind::Stick) {
             input::PushLeftStick(0.0f, way > 0 ? -1.0f : 1.0f, ms);
         } else if (way > 0) {
-            input::PressDpadDown(ms);
+            input::PressDpadDown(ms, input::PressWho::MainMenu);
         } else {
-            input::PressDpadUp(ms);
+            input::PressDpadUp(ms, input::PressWho::MainMenu);
         }
         return true;
     }
@@ -1371,7 +1371,7 @@ void InstallEarly() {
 // game's own window.
 bool PressConfirm(ConfirmKey key, const char** how) {
     if (input::Active()) {
-        input::PressA();
+        input::PressA(input::PressWho::MainMenu);
         *how = "the virtual pad's A";
         return true;
     }
@@ -1583,10 +1583,10 @@ bool Redo(uintptr_t box, uint64_t tbid) {
 bool PressMenuKey(bool close, int tries, const char** how) {
     if (input::Active()) {
         if (close && tries > 1) {
-            input::PressB();  // START did not close it: B backs out of the menu (bout 197)
+            input::PressB(input::PressWho::MainMenu);  // START did not close it: B backs out of the menu (bout 197)
             *how = "the virtual pad's B";
         } else {
-            input::PressStart();
+            input::PressStart(input::PressWho::MainMenu);
             *how = "the virtual pad's START";
         }
         return true;

@@ -572,7 +572,7 @@ void WatchCards(uint64_t now) {
             d.goneAfter / 1000.0);
     }
     if (d.tapFor >= 0) {
-        input::PressA();
+        input::PressA(input::PressWho::GameMenu);
         Log("progression: A pressed for screen %d %s (%d of %d)", d.tapFor, ScreenName(d.tapFor),
             d.tapNumber, progression::kMostTaps);
     }

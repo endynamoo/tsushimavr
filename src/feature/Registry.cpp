@@ -91,9 +91,9 @@ void Registry::Body(const BodyCtx& ctx, BodyPoint point) {
     }
 }
 
-void Registry::Xr(const XrCtx& ctx) {
+void Registry::Xr(const XrCtx& ctx, XrPoint point) {
     for (Entry& e : entries_) {
-        if (e.installed.load(std::memory_order_acquire)) e.feature->OnXr(ctx);
+        if (e.order.xr == point && e.installed.load(std::memory_order_acquire)) e.feature->OnXr(ctx);
     }
 }
 

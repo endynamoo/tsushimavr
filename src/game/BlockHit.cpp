@@ -76,9 +76,9 @@ bool GuardForGame(unsigned ms, bool again, unsigned gapMs, bool keepLonger, cons
     }
     db::ExpectGuard(now);
     if (again) {
-        input::ReleaseThenHoldLeftShoulder(gapMs, ms, keepLonger);
+        input::ReleaseThenHoldLeftShoulder(gapMs, ms, keepLonger, input::PressWho::BlockHit);
     } else {
-        input::HoldLeftShoulder(ms);
+        input::HoldLeftShoulder(ms, input::PressWho::BlockHit);
     }
     return false;
 }

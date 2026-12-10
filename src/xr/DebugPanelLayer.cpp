@@ -9,6 +9,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugPanel.h"
+#include "feature/Feature.h"
 #include "game/SyncStereoGame.h"
 #include "render/FrameCapture.h"
 #include "render/UpscaleGame.h"
@@ -546,5 +547,29 @@ void Destroy() {
     g_failed = false;
     g_session = XR_NULL_HANDLE;  // Init again with the next session
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P6): the panel's drawing and copy after
+// xrEndFrame, with the frame the hub gave it before.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "debugpanel"; }
+    void OnXr(const feature::XrCtx& c) override {
+        debugpanellayer::Frame panelFrame;
+        panelFrame.rendered = c.rendered;
+        panelFrame.pair = c.pair;
+        panelFrame.reprojected = c.reprojected;
+        panelFrame.displayPeriodNs = c.displayPeriodNs;
+        panelFrame.eyeWidth = c.eyeWidth;
+        panelFrame.eyeHeight = c.eyeHeight;
+        debugpanellayer::Update(panelFrame);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::xr::debugpanellayer

@@ -50,6 +50,7 @@
 #include "game/RagdollGame.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
+#include "game/SeamlessBootGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/SmokeAtPointGame.h"
@@ -64,6 +65,8 @@
 #include "game/TutorialsGame.h"
 #include "game/WorldLookGame.h"
 #include "render/UpscaleGame.h"
+#include "xr/DebugPanelLayer.h"
+#include "xr/Fade.h"
 
 // The table (docs/FEATURE-BASE.md "Registry"): one line per feature, in run order. A feature
 // added later is one class plus one row here; the hub is not touched. `after` holds what an
@@ -79,6 +82,8 @@
 // removal at Stop() is the reverse of the install order. A row names no stage when it installs
 // nothing of its own (BeforeHooks). The body steps go by point (`.body`, Feature.h BodyPoint:
 // the place among the hub's own body code where the call was made before), then table order.
+// The XR thread's rows (P6) are installed from xr::Start (InstallStage::XrThread) and run at
+// the XR frame's points (`.xr`, Feature.h XrPoint), then table order.
 // tests/feature_order_selftest.cpp pins these rows and shows the calls they make are the same
 // calls in the same order.
 
@@ -95,6 +100,9 @@ void Build(Registry& r) {
     constexpr BodyPoint kDash = BodyPoint::AfterDash;
     constexpr BodyPoint kGadgets = BodyPoint::AfterGadgets;
     constexpr BodyPoint kGaze = BodyPoint::AfterGaze;
+    constexpr InstallStage kXrThread = InstallStage::XrThread;
+    constexpr XrPoint kViews = XrPoint::AfterViews;
+    constexpr XrPoint kEndFrame = XrPoint::AfterEndFrame;
     // The story task graph's gate (TaskGraphGateGame.h): its health only; the writers call it.
     r.Add(&taskgate::TableRow());
     // The held A that skips a cutscene: the first switch read and the first image call.
@@ -193,6 +201,12 @@ void Build(Registry& r) {
     r.Add(&placejin::TableRow(), {{"storystamp"}});
     r.Add(&gamesound::TableRow());
     r.Add(&combatfxprobe::TableRow());
+    // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
+    // fade (asked only when the boot's black does not already cover the view), then, after
+    // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.
+    r.Add(&seamless::XrRow(), {.stage = kXrThread, .xr = kViews});
+    r.Add(&fade::TableRow(), {.after = {"seamlessxr"}, .stage = kXrThread, .xr = kViews});
+    r.Add(&xr::debugpanellayer::TableRow(), {.stage = kXrThread, .xr = kEndFrame});
 }
 
 }  // namespace

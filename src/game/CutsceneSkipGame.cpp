@@ -117,7 +117,7 @@ bool TrySkipCandidate(uint64_t now) {
         return false;
     }
     g_lastCandidatePress = now;
-    input::PressStart();
+    input::PressStart(input::PressWho::CutsceneSkip);
     Log("skip_candidate: A held: START pressed for the game's own skip (pause menu); the "
         "fast-forward is not started");
     return true;

@@ -2193,9 +2193,9 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
                            xr::PlayerPushing(), walk.fall(), height, away, dt)) {
                 const bool small = height <= nativeclimb::kSmallDrop;
                 if (small) {
-                    input::PressB();
+                    input::PressB(input::PressWho::Thatch);
                 } else {
-                    input::PressA();
+                    input::PressA(input::PressWho::Thatch);
                 }
                 Log("thatch: HOP, pressed %s (%.0f cm above the last ground, %.0f cm away, "
                     "going down at %.0f cm/s)",
@@ -10286,7 +10286,7 @@ WipeHand RunWipe(int side, weapon::BladeId id, const float* frame, bool allowed,
         if (config.trigger == bladewipe::Trigger::Gesture) {
             input::SheatheGesture(config.holdMs, config.stickMs);
         } else if (config.trigger == bladewipe::Trigger::Stow) {
-            input::PressDpadRight(kWipePressMs);
+            input::PressDpadRight(kWipePressMs, input::PressWho::BladeWipe);
         }
     }
     nativearms::HandTarget grip{};
@@ -11300,7 +11300,7 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     in.dt = dt;
     const sneak::Why why = keeper.Update(settings, in);
     if (why != sneak::Why::None) {
-        input::PressB();
+        input::PressB(input::PressWho::Sneak);
         Log("sneak: B pressed: %s (the player's head %.0f cm down, hips %.0f cm up, try %d)",
             sneak::WhyName(why), in.drop, hipsUp, keeper.tries());
     }

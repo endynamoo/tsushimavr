@@ -5290,9 +5290,9 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
             fakeattack::AllowAssassination(GetTickCount64() + kFinisherPressMs + 600);
             // The game's own assassination button (tanto.txt `button`; Y, a GUESS: Tanto.h).
             switch (TantoButton()) {
-                case tanto::Button::X: input::PressAttack(kFinisherPressMs); break;
-                case tanto::Button::RightTrigger: input::PressRightTrigger(kFinisherPressMs); break;
-                case tanto::Button::Y: input::HoldY(kFinisherPressMs); break;
+                case tanto::Button::X: input::PressAttack(kFinisherPressMs, input::PressWho::RealHit); break;
+                case tanto::Button::RightTrigger: input::PressRightTrigger(kFinisherPressMs, input::PressWho::RealHit); break;
+                case tanto::Button::Y: input::HoldY(kFinisherPressMs, input::PressWho::RealHit); break;
             }
         }
     } else {
@@ -5317,7 +5317,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
         if (took) {
             if (letGoOfLb) {
                 // No X; LB still let go for the move, as the X's way does (no X: 0 ms of it).
-                input::LetGoOfLbThenPressAttack(0, 0, gamemove::kLetGoHoldMs);
+                input::LetGoOfLbThenPressAttack(0, 0, gamemove::kLetGoHoldMs, input::PressWho::RealHit);
             }
             std::lock_guard guard(g_moveLock);
             g_dive = DiveAsk{};
@@ -5333,12 +5333,12 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
             }
         } else {
             if (heavy) {
-                input::HoldY(kFinisherPressMs);  // kage_kubi.txt `pair heavy`: the heavy attack
+                input::HoldY(kFinisherPressMs, input::PressWho::RealHit);  // kage_kubi.txt `pair heavy`: the heavy attack
             } else if (letGoOfLb) {
                 input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, pressMs,
-                                                gamemove::kLetGoHoldMs);
+                                                gamemove::kLetGoHoldMs, input::PressWho::RealHit);
             } else {
-                input::PressAttack(pressMs);
+                input::PressAttack(pressMs, input::PressWho::RealHit);
             }
             // The finisher's and the execution's keys are learned from the plan the game takes
             // for this X (FakeAttack.cpp's evaluate hook).

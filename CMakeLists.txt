@@ -3181,3 +3181,7 @@ tsv_selftest(feature_registry_selftest SOURCES src/feature/Registry.cpp)
 tsv_selftest(arbiter_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
+# P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'
+# observer (PadPressArbiter.h).
+tsv_selftest(fade_arbiter_selftest)
+tsv_selftest(pad_press_arbiter_selftest)

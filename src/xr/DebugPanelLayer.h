@@ -18,7 +18,15 @@
 // it on, read again once a second). A quad layer of its own, its pixels drawn on the CPU and
 // copied into its swapchain after xrEndFrame: the text 5 times a second, the graph every frame.
 // The XR thread only, besides NoteGamePresent.
+namespace tsv::feature {
+class Feature;
+}
+
 namespace tsv::xr::debugpanellayer {
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P6): Update after
+// each xrEndFrame (XR thread).
+feature::Feature& TableRow();
 
 // After the session: keeps what it needs; the swapchain and the rest are made when the panel is
 // first on. `queue` is the session's queue.

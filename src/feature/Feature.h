@@ -6,8 +6,9 @@
 // the table's fixed order).
 //
 // Threads: ReadSwitch runs on the control thread (every 500 ms), OnImage and OnBlend on the
-// game's thread (OnBody too), OnXr on the XR thread. ReadSwitch writes atomics or a mutex-guarded config;
-// the other hooks read them.
+// game's thread (OnBody too), OnXr on the XR thread and nowhere else (HeadTracking.cpp's
+// ThreadMain; a row with OnXr must not touch the XR session from any other hook). ReadSwitch
+// writes atomics or a mutex-guarded config; the other hooks read them.
 //
 // No game or Windows code here, so selftests can build features of their own.
 
@@ -29,6 +30,8 @@ enum class InstallStage : uint8_t {
     AfterGadgetCounts,  // after Jin's gadget counts are found (CountPath)
     AfterBlendHook,     // after the grass and the volume-blend (OnSteadyBlend) hooks
     AfterSwordTimer,    // after the near-plane and the sword's put-away timer hooks
+    XrThread,           // xr::Start, before the XR thread (HeadTracking.cpp; P6): also when the
+                        // camera hooks above were never installed (an unsupported game build)
 };
 
 // What started the mod: the game module's base and the game folder (the switch files' home),
@@ -91,11 +94,37 @@ struct BodyCtx {
     float gaze = 0.0f;           // the view's gaze heading (AfterGaze)
 };
 
-// Once per XR frame, on the XR thread.
+// The points in the XR thread's frame (HeadTracking.cpp ThreadMain) where the table runs rows'
+// OnXr (P6): the hub's own frame code (the views, the render, the layers, xrEndFrame) sits
+// between, so each row runs where its call was made before. In this order, each XR frame.
+enum class XrPoint : uint8_t {
+    AfterViews,     // the eyes' views chosen (native stereo, pairs), before the black cover and render
+    AfterEndFrame,  // after xrEndFrame and the loop's timing (the next xrWaitFrame absorbs it)
+};
+
+// What rows at AfterViews give back to the hub for this frame's layers: the seamless boot's
+// black and HUD (seamless::Frame's defaults when no row writes them), and whether the mod's
+// fade (xr/Fade.h) is fully black.
+struct XrFrameOut {
+    bool cover = false;      // the seamless boot's black quad instead of the game's image
+    bool hud = true;         // the HUD's quads may be sent
+    bool fadeBlack = false;  // fade::FullBlack(), asked only when `cover` is not set
+};
+
+// One XR frame, on the XR thread only: exactly the values the hub passed the calls before. The
+// hub fills each field before the first point that uses it (XrPoint says which).
 struct XrCtx {
-    bool active = false;
-    uint64_t frame = 0;
-    uint64_t nowMs = 0;
+    // AfterViews: seamless::XrTick's arguments, and where the rows' answers go.
+    bool projection = false;  // the eyes show the game's image (showVr && !diagnosticView)
+    bool bDown = false;       // the right hand's B, as read (g_actionsReady && its BoolState)
+    bool canFade = false;     // the vignette's pipeline is ready (vignette::Ready())
+    XrFrameOut* out = nullptr;
+    // AfterEndFrame: the debug panel's frame (debugpanellayer::Frame).
+    bool rendered = false;    // a frame was given to the headset (and xrEndFrame took it)
+    bool pair = false;        // a matched pair was shown
+    bool reprojected = false; // both eyes made from one image and its depth
+    uint64_t displayPeriodNs = 0;
+    uint32_t eyeWidth = 0, eyeHeight = 0;
 };
 
 // One feature's switch file, through the one reader (core/SwitchFiles.h): the launcher's run
@@ -163,6 +192,7 @@ public:
     // The image's body block, at the row's point (Order::body), each image of the main view
     // that reaches it (P5).
     virtual void OnBody(const BodyCtx&) {}
+    // One XR frame, at the row's point (Order::xr), on the XR thread only (P6).
     virtual void OnXr(const XrCtx&) {}
 
     // `active` and `lastError`; `installed` is the Registry's.

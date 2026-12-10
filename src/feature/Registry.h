@@ -26,6 +26,9 @@ struct Order {
     // Which of OnSetPose's body points runs the row's OnBody (Feature.h BodyPoint); in table
     // order within a point. Only rows with an OnBody name one.
     BodyPoint body = BodyPoint::AfterJin;
+    // Which of the XR frame's points runs the row's OnXr (Feature.h XrPoint); in table order
+    // within a point. Only rows with an OnXr name one.
+    XrPoint xr = XrPoint::AfterViews;
 };
 
 class Registry {
@@ -44,13 +47,14 @@ public:
 
     // Control thread: each installed feature's switch view (its own file in `dir`).
     void ReadSwitches(const std::wstring& dir);
-    // Game thread / XR thread: each installed feature, in table order.
+    // Game thread: each installed feature, in table order.
     void Image(const ImageCtx& ctx);
     void BlendFirst(const BlendCtx& ctx);
     void Blend(const BlendCtx& ctx);
     // Game thread: OnBody of each installed row of `point`, in table order.
     void Body(const BodyCtx& ctx, BodyPoint point);
-    void Xr(const XrCtx& ctx);
+    // XR thread only: OnXr of each installed row of `point`, in table order.
+    void Xr(const XrCtx& ctx, XrPoint point);
 
     // The table's names in run order (the golden order test pins this).
     std::vector<std::string> OrderNames() const;

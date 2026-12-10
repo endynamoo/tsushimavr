@@ -290,6 +290,25 @@ std::atomic<uint64_t> g_holdSidesUntil{0};   // HoldBackNav: Left and Right
 std::atomic<uint64_t> g_holdNavAllUntil{0};  // HoldBackNav: every way
 }  // namespace
 
+// The mod's one-shot presses, watched for two parts pressing in the same window
+// (feature/PadPressArbiter.h). An observer: it logs, and never holds a press back.
+namespace {
+feature::padpress::Observer g_pressWatch;
+
+void WatchPress(PressWho who, feature::padpress::Button button, unsigned holdMs) {
+    namespace pp = feature::padpress;
+    const uint64_t now = GetTickCount64();
+    const pp::Overlap o = g_pressWatch.Note(who, button, now, holdMs);
+    if (!o.log) return;
+    Log("pad press: OVERLAP: %s pressed %s (%u ms) while %s's %s, pressed %llu ms ago, was still on "
+        "(%llu ms more); both sent (an observer: nothing is held back; an arbiter would %s it)%s",
+        pp::WhoName(who), pp::ButtonName(button), holdMs, pp::WhoName(o.other), pp::ButtonName(o.otherButton),
+        static_cast<unsigned long long>(now - o.otherAt),
+        static_cast<unsigned long long>(o.otherUntil > now ? o.otherUntil - now : 0),
+        o.wouldRefuse ? "refuse" : "let through", o.quiet ? " (and more of this pair, not logged)" : "");
+}
+}  // namespace
+
 unsigned long long LastPlayerPush(int way) {
     return way >= 0 && way < 4 ? g_playerPush[way].load(std::memory_order_relaxed) : 0;
 }
@@ -314,15 +333,18 @@ void HoldBackA(unsigned ms) {
     g_holdBackAUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
-void PressDpadUp(unsigned ms) {
+void PressDpadUp(unsigned ms, PressWho who) {
+    WatchPress(who, feature::padpress::Button::DpadUp, ms);
     g_pressUpUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
-void PressDpadDown(unsigned ms) {
+void PressDpadDown(unsigned ms, PressWho who) {
+    WatchPress(who, feature::padpress::Button::DpadDown, ms);
     g_pressDownUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
-void PressDpadRight(unsigned ms) {
+void PressDpadRight(unsigned ms, PressWho who) {
+    WatchPress(who, feature::padpress::Button::DpadRight, ms);
     g_pressRightUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
@@ -333,11 +355,13 @@ void SheatheGesture(unsigned holdMs, unsigned stickFromMs) {
     g_pressRightUntil.store(now + holdMs, std::memory_order_relaxed);
 }
 
-void PressRightTrigger(unsigned ms) {
+void PressRightTrigger(unsigned ms, PressWho who) {
+    WatchPress(who, feature::padpress::Button::RT, ms);
     g_pressRtUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
 
-void HoldY(unsigned ms) {
+void HoldY(unsigned ms, PressWho who) {
+    WatchPress(who, feature::padpress::Button::Y, ms);
     g_releaseYUntil.store(0, std::memory_order_relaxed);
     g_holdYUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
@@ -351,7 +375,8 @@ void SetNoGameBlock(bool on) { g_noGameBlock.store(on, std::memory_order_relaxed
 
 bool NoGameBlock() { return g_noGameBlock.load(std::memory_order_relaxed); }
 
-void PressAttack(unsigned ms) {
+void PressAttack(unsigned ms, PressWho who) {
+    WatchPress(who, feature::padpress::Button::X, ms);
     g_pressXFrom.store(0, std::memory_order_relaxed);
     g_pressXUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
 }
@@ -361,7 +386,8 @@ void ReleaseAttack() {
     g_pressXUntil.store(0, std::memory_order_relaxed);
 }
 
-void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs) {
+void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs, PressWho who) {
+    WatchPress(who, feature::padpress::Button::X, gapMs + ms);
     const uint64_t now = GetTickCount64();
     g_holdLbUntil.store(0, std::memory_order_relaxed);
     g_releaseLbUntil.store(now + letGoMs, std::memory_order_relaxed);
@@ -369,7 +395,8 @@ void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs) {
     g_pressXUntil.store(now + gapMs + ms, std::memory_order_relaxed);
 }
 
-void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger) {
+void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger, PressWho who) {
+    WatchPress(who, feature::padpress::Button::LB, gapMs + ms);
     const uint64_t now = GetTickCount64();
     const hold::Repress repress = hold::ReleaseThenHold(
         g_holdLbUntil.load(std::memory_order_relaxed), now, gapMs, ms, keepLonger);
@@ -377,7 +404,8 @@ void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger) {
     g_holdLbUntil.store(repress.holdUntil, std::memory_order_relaxed);
 }
 
-void HoldLeftShoulder(unsigned ms) {
+void HoldLeftShoulder(unsigned ms, PressWho who) {
+    WatchPress(who, feature::padpress::Button::LB, ms);
     const uint64_t now = GetTickCount64();
     uint64_t until = g_holdLbUntil.load(std::memory_order_relaxed);
     while (!g_holdLbUntil.compare_exchange_weak(until, hold::Extend(until, now, ms),
@@ -398,19 +426,23 @@ void NoteDirectGuard() {
     g_guardWasB.store(false, std::memory_order_relaxed);
 }
 
-void PressA() {
+void PressA(PressWho who) {
+    WatchPress(who, feature::padpress::Button::A, 120);
     g_pressAUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
 }
 
-void PressB() {
+void PressB(PressWho who) {
+    WatchPress(who, feature::padpress::Button::B, 120);
     g_pressBUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
 }
 
-void PressStart() {
+void PressStart(PressWho who) {
+    WatchPress(who, feature::padpress::Button::Start, 120);
     g_pressStartUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
 }
 
-void PressBack() {
+void PressBack(PressWho who) {
+    WatchPress(who, feature::padpress::Button::Back, 120);
     g_pressBackUntil.store(GetTickCount64() + 120, std::memory_order_relaxed);
 }
 
@@ -720,7 +752,7 @@ void ToggleCrouch(bool asB) {
     const char* toggles = crouched == 1 ? "off" : crouched == 0 ? "ON" : "ON/off (not known which)";
     if (asB) {
         // The keeper's own press (game/Sneak.h RunCrouch Retry): B held 120 ms, either way in.
-        PressB();
+        PressB(PressWho::Sneak);
         Log("crouch: R3 tap toggles crouch %s once more, as the keeper's B (held 120 ms, hips "
             "%.0f cm up)",
             toggles, sneak::HipsRead());
@@ -732,7 +764,7 @@ void ToggleCrouch(bool asB) {
             toggles, sneak::HipsRead());
         return;
     }
-    PressB();
+    PressB(PressWho::Sneak);
     Log("crouch: R3 tap toggles crouch %s: THE GAME'S PAD OBJECT WAS NOT FOUND at start (see "
         "the \"input: direct\" lines), so it is a B press on the virtual pad",
         toggles);

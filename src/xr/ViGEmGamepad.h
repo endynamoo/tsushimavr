@@ -1,6 +1,12 @@
 #pragma once
 
+#include "feature/PadPressArbiter.h"
+
 namespace tsv::input {
+
+// Who presses (feature/PadPressArbiter.h): the mod's one-shot presses below name their part, so
+// two parts pressing in the same window are logged (an observer: no press is held back).
+using PressWho = feature::padpress::Who;
 
 struct GamepadState {
     bool a = false;
@@ -33,21 +39,21 @@ void Update(const GamepadState& state);
 void NoteSources(const char* lt, const char* lb);
 
 // Presses A or B for the player, long enough for the game to see it.
-void PressA();
-void PressB();
+void PressA(PressWho who = PressWho::Unknown);
+void PressB(PressWho who = PressWho::Unknown);
 // Presses START (the menu button) for the player, 120 ms: the pause menu, where the game
 // offers its own cutscene skip (skip_candidate.txt, docs/CUTSCENE-SKIP.md).
-void PressStart();
+void PressStart(PressWho who = PressWho::Unknown);
 // Presses BACK (the pad's touch pad: the game's map) for the player, 120 ms (the in-game VR
 // menu's Map, InGameMenuGame.cpp).
-void PressBack();
+void PressBack(PressWho who = PressWho::Unknown);
 // Holds X (the game's attack) for `ms`: a finisher (RealHit.h).
-void PressAttack(unsigned ms);
+void PressAttack(unsigned ms, PressWho who = PressWho::Unknown);
 // Lets go of X now (a held X whose move the mod refused).
 void ReleaseAttack();
 // LB forced up for `letGoMs` (the player's and the mod's), and X held for `ms` from `gapMs`
 // on: the game's finisher from a guard.
-void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs);
+void LetGoOfLbThenPressAttack(unsigned gapMs, unsigned ms, unsigned letGoMs, PressWho who = PressWho::Unknown);
 // When LB or B last went down on the pad, for the game (GetTickCount64), or 0.
 unsigned long long LastGuardPress();
 // When D-pad down (the heal, which spends Resolve) last went down on the pad, or 0.
@@ -75,11 +81,12 @@ unsigned long long LastLeftShoulderUp();
 // Holds LB for `ms` from now, or longer if it was already held longer: a shorter hold
 // never cuts a longer one short (PadHold.h). For the game's own block and parry, when the
 // real blade meets an attack (BlockHit.h).
-void HoldLeftShoulder(unsigned ms);
+void HoldLeftShoulder(unsigned ms, PressWho who = PressWho::Unknown);
 // Lets go of LB for `gapMs` (whatever the grip does), then holds it for `ms`, or, with
 // `keepLonger`, for as long as it was already to be held if that is longer (a block that
 // becomes a soft parry goes on being a block after the new press).
-void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger = false);
+void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger = false,
+                                 PressWho who = PressWho::Unknown);
 // How much longer the mod itself holds LB (ms), or a guard it asked by key (DirectBlock.h), 0 if
 // it does not.
 unsigned long long LeftShoulderHoldLeft();
@@ -88,13 +95,13 @@ unsigned long long LeftShoulderHoldLeft();
 void NoteDirectGuard();
 // A standoff's Y (StandoffInput.h): held for `ms` from now, renewed each image while the
 // player is ready, so that Y never stays down if the standoff code stops calling.
-void HoldY(unsigned ms);
+void HoldY(unsigned ms, PressWho who = PressWho::Unknown);
 // Lets go of the mod's Y now, and keeps Y up for `ms` (the player's own too): the release.
 void ReleaseY(unsigned ms);
 // Holds D-pad up for `ms`: the game's standoff start, from the thumb push (Standoff.h).
-void PressDpadUp(unsigned ms);
+void PressDpadUp(unsigned ms, PressWho who = PressWho::Unknown);
 // Holds D-pad down for `ms`: the title menu's skip past a removed row (main_menu.txt).
-void PressDpadDown(unsigned ms);
+void PressDpadDown(unsigned ms, PressWho who = PressWho::Unknown);
 // Pushes the left stick to (x, y) for `ms`, over the player's: the title menu's skip when its
 // D-pad press did not move the cursor (MainMenu.h SkipMachine).
 void PushLeftStick(float x, float y, unsigned ms);
@@ -118,13 +125,13 @@ void HoldBackNav(unsigned ms, bool all);
 // Holds D-pad right for `ms`: the game's own put-away of the sword, whose animation starts
 // with the flick after a fight (blade_wipe.txt, BladeWipe.h). Not the player's own D-pad right
 // (xr::StowAsked), so the mod draws the sword again if the game puts it away.
-void PressDpadRight(unsigned ms);
+void PressDpadRight(unsigned ms, PressWho who = PressWho::Unknown);
 // The game's sheathe gesture on the Xbox pad: D-pad right held for `holdMs` (the gesture
 // menu), the right stick pushed right from `stickFromMs` until then (sheathe). After a fight
 // the put-away starts with the blood flick (blade_wipe.txt `gesture`, BladeWipe.h).
 void SheatheGesture(unsigned holdMs, unsigned stickFromMs);
 // Holds RT fully for `ms`: the tanto's assassination, if tanto.txt says `button rt` (Tanto.h).
-void PressRightTrigger(unsigned ms);
+void PressRightTrigger(unsigned ms, PressWho who = PressWho::Unknown);
 void PulseAttack();
 void FocusGame();
 // The mod presses the game's buttons (VR): through the virtual pad (ViGEm), or straight into

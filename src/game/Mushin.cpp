@@ -919,7 +919,7 @@ void Drive(uintptr_t base, const Hands& hands) {
                 // so the game sees LB up.
                 const bool asked = directblock::Held().Holding(GetTickCount64());
                 directblock::Held().End();
-                input::ReleaseThenHoldLeftShoulder(40, 0);
+                input::ReleaseThenHoldLeftShoulder(40, 0, false, input::PressWho::Mushin);
                 Log("%s: the mod's %s for the game let go (%llu ms of its hold were left): no "
                     "game block (a paired animation) takes Jin's body in the focus",
                     kName, asked ? "guard asked by key" : "LB", held);

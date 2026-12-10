@@ -44,6 +44,16 @@
 //   after: feature::Table().Body(body, point) at four points (AfterJin, AfterDash,
 //     AfterGadgets, AfterGaze) between the hub's own calls; each expands into the OnBody calls
 //     of that point's rows, in table order.
+//
+// P6 moved the XR thread's feature calls (src/xr/HeadTracking.cpp ThreadMain, the second hub)
+// into rows. Before (hub), with the hub's own frame code between, which stays:
+//     seamless::XrTick(showVr && !diagnosticView, g_actionsReady && BoolState(...),
+//     vignette::Ready()), fade::FullBlack() (only when the boot's black is not on),
+//     MakeBlackCover, RenderTestPattern, the layers (debugpanellayer::Layer,
+//     mainmenuxr::InGameLayers, mainmenuxr::Layers), xrEndFrame, StarveTick,
+//     debugpanellayer::Update(panelFrame).
+//   after: feature::Table().Xr(xrFrame, point) at two points (AfterViews, AfterEndFrame); each
+//     expands into the OnXr calls of that point's rows, in table order.
 //   build\bin\feature_order_selftest.exe [repo root]
 
 #include <algorithm>
@@ -139,6 +149,13 @@ std::string Normalise(std::string args) {
         {"c.bodyHero", "bodyHero"},
         {"c.eye", "eye"},
         {"c.gaze", "gaze"},
+        // The XR frame (P6): the hub's old arguments and the XrCtx fields.
+        {"showVr && !diagnosticView", "projection"},
+        {"g_actionsReady && BoolState(g_bAction, g_handPaths[1])", "bDown"},
+        {"vignette::Ready()", "canFade"},
+        {"c.projection", "projection"},
+        {"c.bDown", "bDown"},
+        {"c.canFade", "canFade"},
     };
     std::string flat;
     for (char ch : args) {
@@ -208,6 +225,8 @@ std::vector<std::string> Tokens(const std::string& text, const std::vector<std::
                 std::smatch p;
                 const std::string args = m[2].str();
                 if (std::regex_search(args, p, std::regex(R"(BodyPoint::(\w+))"))) token += ":" + p[1].str();
+                // And the XR frame's (P6): "feature::Table().Xr:AfterViews".
+                if (std::regex_search(args, p, std::regex(R"(XrPoint::(\w+))"))) token += ":" + p[1].str();
                 out.push_back(token);
                 continue;
             }
@@ -240,6 +259,81 @@ const std::vector<std::string> kStartSkip = {"std", "switches", "shipped", "runo
 const char* const kBodyFrom = "const bool jinKnown = ReadJin(";
 const char* const kBodyTo = "const uint64_t horseTick";
 const std::vector<std::string> kBodyBare = {"DashGround", "ThrowReleasedGadgets", "FollowSteps"};
+
+// The XR thread's frame (HeadTracking.cpp ThreadMain, P6): from the pair's log to the first
+// frame's mark, the hub's own calls named here kept in the sequence between the rows' points.
+const char* const kXrFrom = "Log(\"xr: showing %s\"";
+const char* const kXrTo = "static bool firstFrame = false;";
+const std::vector<std::string> kXrBare = {"MakeBlackCover", "RenderTestPattern", "xrEndFrame", "StarveTick"};
+
+void TestXrHub(const std::string& root) {
+    const std::string hub = ReadAll(root + "/src/xr/HeadTracking.cpp");
+    Check("xr hub: read", hub.size() > 100000);
+    const std::string frame = Region(hub, kXrFrom, kXrTo);
+    Check("xr hub: frame found", !frame.empty());
+    // Since P6: two table calls among the hub's own frame code (TestEffective expands them).
+    Same("xr: calls", Tokens(frame, kSkip, kXrBare),
+         {"vignette::Ready()", "feature::Table().Xr:AfterViews", "MakeBlackCover()",
+          "RenderTestPattern(drawViews, viewCount)", "debugpanellayer::Layer(g_space, head, orientation, &panelQuad)",
+          "mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))",
+          "mainmenuxr::Layers(views, g_space, FloorHeightMetres(), cover ? BlackCoverLayer(&coverQuad) : nullptr, "
+          "menuLayers, std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))",
+          "xrEndFrame(g_session, &endInfo)", "StarveTick(loopStart, acquired.why, projection)",
+          "feature::Table().Xr:AfterEndFrame"});
+    // The frame's snapshot gives the rows what the hub passed them: XrTick's three arguments
+    // before the first point, the panel's frame after xrEndFrame and the loop's timing, before
+    // the second; the fade asked only when the boot's black is not on, as `!boot.cover &&
+    // FullBlack()` did.
+    const std::string flat = Normalise(std::regex_replace(frame, std::regex("//[^\n]*"), ""));
+    auto at = [&](const std::string& t) { return flat.find(t); };
+    const size_t npos = std::string::npos;
+    const size_t p1 = at("feature::Table().Xr(xrFrame, feature::XrPoint::AfterViews);"),
+                 p2 = at("feature::Table().Xr(xrFrame, feature::XrPoint::AfterEndFrame);"),
+                 end = at("xrEndFrame("), starve = at("StarveTick(");
+    Check("xr: two points found", p1 != npos && p2 != npos);
+    // (Normalised: the hub's old argument expressions read as the fields' words.)
+    for (const char* w : {"xrFrame.out = &boot;", "xrFrame.projection = projection;", "xrFrame.bDown = bDown;",
+                          "xrFrame.canFade = canFade;"}) {
+        Check((std::string("xr: before its point: ") + w).c_str(), at(w) != npos && at(w) < p1);
+    }
+    for (const char* w : {"xrFrame.rendered = rendered && XR_SUCCEEDED(endResult);",
+                          "xrFrame.pair = projection && ShowingPair();",
+                          "xrFrame.reprojected = g_reproject;",
+                          "xrFrame.displayPeriodNs = static_cast<uint64_t>(frameState.predictedDisplayPeriod);",
+                          "xrFrame.eyeWidth = g_swapchainWidth;", "xrFrame.eyeHeight = g_swapchainHeight;"}) {
+        Check((std::string("xr: after the end frame, before its point: ") + w).c_str(),
+              at(w) != npos && at(w) > end && at(w) > starve && at(w) < p2);
+    }
+    const std::regex write(R"(\bxrFrame\.\w+ =)");
+    Check("xr: the snapshot's ten fields, each written once",
+          std::distance(std::sregex_iterator(flat.begin(), flat.end(), write), std::sregex_iterator()) == 10);
+    Check("xr: the fade's cover as before", at("const bool fadeCover = !boot.cover && boot.fadeBlack;") != npos &&
+                                                at("const bool fadeCover") > p1);
+    Check("xr: the boot's answers are the out's", at("feature::XrFrameOut boot;") != npos);
+    // The rows: the fade only when the boot's black is off; the panel's frame field for field.
+    const std::string fadeRow = ReadAll(root + "/src/xr/Fade.cpp");
+    Check("xr: the fade row asks only without the boot's black",
+          fadeRow.find("if (!c.out->cover) c.out->fadeBlack = fade::FullBlack();") != npos);
+    const std::string bootRow = ReadAll(root + "/src/game/SeamlessBootGame.cpp");
+    Check("xr: the boot row hands back its black and HUD",
+          bootRow.find("c.out->cover = boot.cover;") != npos && bootRow.find("c.out->hud = boot.hud;") != npos);
+    const std::string panelRow = ReadAll(root + "/src/xr/DebugPanelLayer.cpp");
+    for (const char* f : {"rendered", "pair", "reprojected", "displayPeriodNs", "eyeWidth", "eyeHeight"}) {
+        Check((std::string("xr: the panel row's frame: ") + f).c_str(),
+              panelRow.find(std::string("panelFrame.") + f + " = c." + f + ";") != npos);
+    }
+    // The XR rows are installed before the XR thread starts, in xr::Start.
+    const std::string start = Region(hub, "\nvoid Start() {", "\nvoid Stop() {");
+    const size_t install = start.find("install.stage = feature::InstallStage::XrThread;");
+    const size_t installAll = start.find("feature::Table().InstallAll(install, &refused);");
+    Check("xr: rows installed before the XR thread",
+          install != npos && installAll != npos && install < installAll &&
+              installAll < start.find("g_thread = std::thread(ThreadMain);"));
+    // The rest of the XR thread calls the table nowhere else.
+    size_t calls = 0;
+    for (size_t i = hub.find("feature::Table().Xr("); i != npos; i = hub.find("feature::Table().Xr(", i + 1)) ++calls;
+    Check("xr: the table's XR calls are the two points", calls == 2);
+}
 
 void TestHub(const std::string& root) {
     const std::string hub = ReadAll(root + "/src/game/CameraProbe.cpp");
@@ -364,7 +458,7 @@ std::vector<std::string> Rows(const std::string& root) {
 // (`.stage = X`, X an InstallStage or one of Build's `constexpr InstallStage k... =` names for
 // one), BeforeHooks when it names none.
 const std::vector<std::string> kStages = {"BeforeHooks", "AfterArrowCounts", "AfterGadgetCounts", "AfterBlendHook",
-                                          "AfterSwordTimer"};
+                                          "AfterSwordTimer", "XrThread"};
 
 std::vector<std::pair<std::string, std::string>> RowStages(const std::string& root) {
     const std::string table = ReadAll(root + "/src/feature/Features.cpp");
@@ -432,6 +526,35 @@ std::vector<std::pair<std::string, std::string>> RowBodies(const std::string& ro
     return rows;
 }
 
+// The XR frame's points, in order (src/feature/Feature.h XrPoint); a row's is in its r.Add line
+// (`.xr = X`, X an XrPoint or one of Build's `constexpr XrPoint k... =` names for one),
+// AfterViews when it names none (only rows with an OnXr run there).
+const std::vector<std::string> kXrPoints = {"AfterViews", "AfterEndFrame"};
+
+std::vector<std::pair<std::string, std::string>> RowXrs(const std::string& root) {
+    const std::string table = ReadAll(root + "/src/feature/Features.cpp");
+    std::vector<std::pair<std::string, std::string>> aliases;
+    const std::regex alias(R"(constexpr XrPoint (\w+) = XrPoint::(\w+);)");
+    for (auto it = std::sregex_iterator(table.begin(), table.end(), alias); it != std::sregex_iterator(); ++it) {
+        aliases.emplace_back((*it)[1].str(), (*it)[2].str());
+    }
+    std::vector<std::pair<std::string, std::string>> rows;
+    const std::regex add(R"(\br\.Add\(\s*&([A-Za-z0-9_:]+)\(\)([^;]*);)");
+    for (auto it = std::sregex_iterator(table.begin(), table.end(), add); it != std::sregex_iterator(); ++it) {
+        std::smatch m;
+        const std::string rest = (*it)[2].str();
+        std::string point = "AfterViews";
+        if (std::regex_search(rest, m, std::regex(R"(\.xr = (?:XrPoint::)?(\w+))"))) {
+            point = m[1].str();
+            for (const auto& [k, v] : aliases) {
+                if (point == k) point = v;
+            }
+        }
+        rows.emplace_back((*it)[1].str(), point);
+    }
+    return rows;
+}
+
 const std::vector<std::string> kRows = {
     "taskgate::TableRow", "cutsceneskip::TableRow", "skipseek::TableRow", "skipprobe::TableRow",
     "mainmenu::TableRow", "occupation::TableRow", "fortress::TableRow", "overrun::TableRow",
@@ -448,7 +571,8 @@ const std::vector<std::string> kRows = {
     "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow", "legends::TableRow",
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
     "jinbuffs::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
-    "placejin::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow"};
+    "placejin::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow",
+    "seamless::XrRow", "fade::TableRow", "xr::debugpanellayer::TableRow"};
 
 void TestTable(const std::string& root) {
     const std::vector<std::string> rows = Rows(root);
@@ -478,6 +602,18 @@ void TestTable(const std::string& root) {
         bool known = false;
         for (const std::string& k : kBodyPoints) known = known || s == k;
         Check(("body point of " + row).c_str(), known);
+    }
+    // Every XR point a row names is one of Feature.h's, in Feature.h's order (P6).
+    at = feature.find("enum class XrPoint");
+    for (const std::string& s : kXrPoints) {
+        const size_t next = feature.find(" " + s + ",", at == std::string::npos ? 0 : at);
+        Check(("xr point: " + s + " in Feature.h, in order").c_str(), at != std::string::npos && next != std::string::npos);
+        at = next;
+    }
+    for (const auto& [row, s] : RowXrs(root)) {
+        bool known = false;
+        for (const std::string& k : kXrPoints) known = known || s == k;
+        Check(("xr point of " + row).c_str(), known);
     }
 }
 
@@ -551,6 +687,9 @@ std::string RowFile(const std::string& row) {
         {"placejin::TableRow", "game/PlaceJinGame"},
         {"gamesound::TableRow", "game/GameSound"},
         {"combatfxprobe::TableRow", "game/CombatFxProbeGame"},
+        {"seamless::XrRow", "game/SeamlessBootGame"},
+        {"fade::TableRow", "xr/Fade"},
+        {"xr::debugpanellayer::TableRow", "xr/DebugPanelLayer"},
     };
     for (const auto& [n, f] : kFiles) {
         if (row != n) continue;
@@ -614,6 +753,14 @@ std::vector<std::string> Effective(const std::string& root, const std::vector<st
             const std::vector<std::string> order = InstallOrder(root);
             for (auto it = order.rbegin(); it != order.rend(); ++it) {
                 for (const std::string& r : RowCalls(root, *it, "Remove")) out.push_back(r);
+            }
+            continue;
+        }
+        if (c.rfind("feature::Table().Xr:", 0) == 0) {
+            const std::string point = c.substr(std::string("feature::Table().Xr:").size());
+            for (const auto& [row, p] : RowXrs(root)) {
+                if (p != point) continue;
+                for (const std::string& r : RowCalls(root, row, "OnXr")) out.push_back(r);
             }
             continue;
         }
@@ -796,8 +943,34 @@ const std::vector<std::string> kBodyBefore = {
     "legends::Tick(jin, bodyHero)",
 };
 
+// The XR thread's frame before P6: the hub's sequence, from the pair's log to the first frame's
+// mark, the hub's own frame code included (`vignette::` is the hub's read, checked in TestXrHub).
+const std::vector<std::string> kXrBefore = {
+    "seamless::XrTick(projection, bDown, canFade)",
+    "fade::FullBlack()",
+    "MakeBlackCover()",
+    "RenderTestPattern(drawViews, viewCount)",
+    "debugpanellayer::Layer(g_space, head, orientation, &panelQuad)",
+    "mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))",
+    "mainmenuxr::Layers(views, g_space, FloorHeightMetres(), cover ? BlackCoverLayer(&coverQuad) : nullptr, "
+    "menuLayers, std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))",
+    "xrEndFrame(g_session, &endInfo)",
+    "StarveTick(loopStart, acquired.why, projection)",
+    "debugpanellayer::Update(panelFrame)",
+};
+
 void TestEffective(const std::string& root) {
     const std::string hub = ReadAll(root + "/src/game/CameraProbe.cpp");
+
+    // The XR frame: before P6, the hub's own lines (XrTick's arguments as the hub wrote them,
+    // normalised to the XrCtx fields' words); after, the two points expanded into their rows'
+    // OnXr calls.
+    std::vector<std::string> xrSkip = kSkip;
+    xrSkip.push_back("vignette");
+    Same("effective: xr frame calls",
+         Effective(root, Tokens(Region(ReadAll(root + "/src/xr/HeadTracking.cpp"), kXrFrom, kXrTo), xrSkip, kXrBare),
+                   "OnXr"),
+         kXrBefore);
 
     // The body block: before P5, the hub's own lines (arguments as the hub wrote them,
     // normalised: `jinKnown ? jin : 0` as jin, the riding test as onFoot, the hands' test as
@@ -882,6 +1055,7 @@ int main(int argc, char** argv) {
     const std::string root = argc > 1 ? argv[1] : ".";
 #endif
     TestHub(root);
+    TestXrHub(root);
     TestTable(root);
     TestEffective(root);
     std::printf("feature_order_selftest: %d checks, %d failed\n", g_checks, g_failures);

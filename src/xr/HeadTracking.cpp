@@ -82,6 +82,7 @@
 #include "game/StandoffProbe.h"
 #include "game/TitleBackgroundGame.h"
 #include "game/SeamlessBootGame.h"
+#include "feature/Features.h"
 #include "xr/Fade.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
@@ -1691,9 +1692,9 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
     };
     const auto press = [&](ms::MapPress p, const char* why) {
         if (p == ms::MapPress::Back) {
-            input::PressBack();
+            input::PressBack(input::PressWho::MapScroll);
         } else if (p == ms::MapPress::B) {
-            input::PressB();
+            input::PressB(input::PressWho::MapScroll);
         }
         Log("map scroll: %s: %s (the game's screens up: %d, -1 not read)", why,
             ms::MapPressName(p), up);
@@ -8210,14 +8211,20 @@ void ThreadMain() {
             Log("xr: showing %s", loggedPair ? "matched stereo pairs" : "one image");
         }
 
-        // The seamless boot (seamless_boot.txt): its stages, before the image is drawn (the
-        // vignette's fade is this frame's), and the black quad while it holds.
-        const seamless::Frame boot = seamless::XrTick(
-            showVr && !diagnosticView, g_actionsReady && BoolState(g_bAction, g_handPaths[1]),
-            vignette::Ready());
-        // fade::ToBlack (xr/Fade.h) once fully black: the same quad, so the view is black even
-        // without the vignette's pipeline.
-        const bool fadeCover = !boot.cover && tsv::fade::FullBlack();
+        // The XR thread's feature rows (src/feature/Features.cpp, docs/FEATURE-BASE.md P6), at
+        // two points of the frame. Here: the seamless boot (seamless_boot.txt), its stages before
+        // the image is drawn (the vignette's fade is this frame's), and the black quad while it
+        // holds; then the mod's fade (fade::ToBlack, xr/Fade.h), asked when the boot does not
+        // cover: once fully black, the same quad, so the view is black even without the
+        // vignette's pipeline.
+        feature::XrFrameOut boot;
+        feature::XrCtx xrFrame;
+        xrFrame.out = &boot;
+        xrFrame.projection = showVr && !diagnosticView;
+        xrFrame.bDown = g_actionsReady && BoolState(g_bAction, g_handPaths[1]);
+        xrFrame.canFade = vignette::Ready();
+        feature::Table().Xr(xrFrame, feature::XrPoint::AfterViews);
+        const bool fadeCover = !boot.cover && boot.fadeBlack;
         const bool cover = (boot.cover || fadeCover) && MakeBlackCover();
 
         clock.Lap(looptiming::Stage::Acquire);  // with the native stereo bind and the boot
@@ -8360,18 +8367,15 @@ void ThreadMain() {
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         clock.Lap(looptiming::Stage::End);
         StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
-        {
-            // The debug panel's drawing and copy (debug_panel.txt), after the loop's timing:
-            // the next xrWaitFrame absorbs it.
-            debugpanellayer::Frame panelFrame;
-            panelFrame.rendered = rendered && XR_SUCCEEDED(endResult);
-            panelFrame.pair = showVr && !diagnosticView && ShowingPair();
-            panelFrame.reprojected = g_reproject;
-            panelFrame.displayPeriodNs = static_cast<uint64_t>(frameState.predictedDisplayPeriod);
-            panelFrame.eyeWidth = g_swapchainWidth;
-            panelFrame.eyeHeight = g_swapchainHeight;
-            debugpanellayer::Update(panelFrame);
-        }
+        // The rows after xrEndFrame and the loop's timing (the next xrWaitFrame absorbs them):
+        // the debug panel's drawing and copy (debug_panel.txt).
+        xrFrame.rendered = rendered && XR_SUCCEEDED(endResult);
+        xrFrame.pair = showVr && !diagnosticView && ShowingPair();
+        xrFrame.reprojected = g_reproject;
+        xrFrame.displayPeriodNs = static_cast<uint64_t>(frameState.predictedDisplayPeriod);
+        xrFrame.eyeWidth = g_swapchainWidth;
+        xrFrame.eyeHeight = g_swapchainHeight;
+        feature::Table().Xr(xrFrame, feature::XrPoint::AfterEndFrame);
         static bool firstFrame = false;
         // The launcher lets go of the headset at the first image with the game in it (not the
         // mod's own clear before the game's first image).
@@ -8719,6 +8723,19 @@ void Start() {
     UseChosenRuntime();
     input::Start();
     probe::SetPresentCallback(&OnGameFrame);
+    // The feature table's XR rows (docs/FEATURE-BASE.md P6, InstallStage::XrThread): before the
+    // thread that runs them, whether the camera hooks went in or not (their calls ran in every
+    // XR frame before P6). They hook nothing; the table removes them at the camera's Stop.
+    {
+        feature::InstallCtx install;
+        install.base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        install.dir = g_exeDir;
+        install.stage = feature::InstallStage::XrThread;
+        std::vector<std::string> refused;
+        const int installed = feature::Table().InstallAll(install, &refused);
+        for (const std::string& n : refused) Log("features: %s: NOT installed (its Install said no)", n.c_str());
+        Log("features: %d installed from the table for the XR thread", installed);
+    }
     g_thread = std::thread(ThreadMain);
 }
 

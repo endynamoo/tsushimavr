@@ -55,7 +55,10 @@ public:
         g_calls.push_back("body " + name_);
         lastJin = ctx.jin;
     }
-    void OnXr(const XrCtx&) override { g_calls.push_back("xr " + name_); }
+    void OnXr(const XrCtx& ctx) override {
+        g_calls.push_back("xr " + name_);
+        if (ctx.out) ctx.out->cover = ctx.out->cover || ctx.projection;
+    }
     FeatureHealth Health() const override {
         FeatureHealth h;
         h.active = on;
@@ -165,7 +168,7 @@ void TestHooks() {
     r.Image(img);
     r.BlendFirst({});
     r.Blend({});
-    r.Xr({});
+    r.Xr({}, XrPoint::AfterViews);
     Check("hooks: installed only, in order",
           g_calls == std::vector<std::string>{"image a", "image c", "blendfirst a", "blendfirst c", "blend a",
                                               "blend c", "xr a", "xr c"});
@@ -200,6 +203,37 @@ void TestBody() {
     Check("body: each point's installed rows, in table order",
           g_calls == std::vector<std::string>{"body a", "body b", "body d"});
     Check("body: the snapshot reaches the feature", a.lastJin == 0x5000 && d.lastJin == 0x5000 && c.lastJin == 0);
+}
+
+// XR points (P6): each Xr call runs only its point's installed rows, in table order; a row of
+// the XR thread's stage runs only once that stage is installed; a row's answer reaches the hub
+// (and the next row) through the frame's out.
+void TestXr() {
+    g_calls.clear();
+    Probe a("a"), b("b"), c("c");
+    Registry r;
+    r.Add(&a, {.stage = InstallStage::XrThread, .xr = XrPoint::AfterViews});
+    r.Add(&b, {.stage = InstallStage::XrThread, .xr = XrPoint::AfterEndFrame});
+    r.Add(&c, {.xr = XrPoint::AfterViews});
+    r.InstallAll({});
+    XrFrameOut out;
+    XrCtx ctx;
+    ctx.out = &out;
+    ctx.projection = true;
+    g_calls.clear();
+    r.Xr(ctx, XrPoint::AfterViews);
+    Check("xr: the XR stage's rows wait for their install", g_calls == std::vector<std::string>{"xr c"});
+    InstallCtx xrStage;
+    xrStage.stage = InstallStage::XrThread;
+    r.InstallAll(xrStage);
+    g_calls.clear();
+    r.Xr(ctx, XrPoint::AfterViews);
+    r.Xr(ctx, XrPoint::AfterEndFrame);
+    Check("xr: each point's installed rows, in table order",
+          g_calls == std::vector<std::string>{"xr a", "xr c", "xr b"});
+    Check("xr: a row's answer reaches the hub", out.cover);
+    XrFrameOut fresh;
+    Check("xr: the out's defaults are seamless::Frame's", !fresh.cover && fresh.hud && !fresh.fadeBlack);
 }
 
 void TestSwitches() {
@@ -246,6 +280,7 @@ int main() {
     TestStages();
     TestHooks();
     TestBody();
+    TestXr();
     TestSwitches();
     std::printf("feature_registry_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

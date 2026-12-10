@@ -419,7 +419,7 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
              done ? "its covering layers let go, as a warp's start does" : "NOT let go", after.c_str());
     }
     if (a.fadeOut) {
-        fade::ToBlack(spiritstart::kFadeOutSeconds, kFadeReason);
+        fade::ToBlack(spiritstart::kFadeOutSeconds, kFadeReason, fade::Owner::SpiritStart);
         // The backup copies files only: it starts with the fade (the requests wait for the black).
         if (occupation::CanRequest()) BeginBackup(now);
     }
@@ -436,7 +436,7 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
     }
     if (a.dismount) {
         // The game's own dismount: its button (ReinMount.h's dismount, Y), held as a press.
-        input::HoldY(spiritstart::kDismountPressMs);
+        input::HoldY(spiritstart::kDismountPressMs, input::PressWho::StoryStamp);
         Sayf("%s: dismount: Y held %u ms (Jin rides horse %llX; press %d)", kSpiritTag,
              spiritstart::kDismountPressMs, static_cast<unsigned long long>(horse),
              g_seq.dismountPresses());
@@ -454,7 +454,7 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
             Sayf("%s: fading back in with the game's own fade still holding black: %s", kSpiritTag,
                  fadeNow.c_str());
         }
-        fade::FromBlack(spiritstart::kFadeInSeconds, kFadeReason);
+        fade::FromBlack(spiritstart::kFadeInSeconds, kFadeReason, fade::Owner::SpiritStart);
         // A stamp still under way when the black ended (a timeout): it stops here.
         if (g_phase != Phase::Done && g_phase != Phase::Watch) {
             Sayf("%s: the stamp was still %s: stopped after %zu requests", kSpiritTag,

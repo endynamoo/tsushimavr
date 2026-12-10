@@ -114,7 +114,7 @@ bool OnGameThread(bool play, uint64_t now) {
             d.ended, total);
     }
     if (d.tapA) {
-        input::PressA();
+        input::PressA(input::PressWho::PromptStop);
         Log("prompt stop: the game's time stopped for a prompt in play (dilation %d): A pressed "
             "for the card's confirm (%d of %d; then it is taken away)",
             d.tapFor, d.tapNumber, kMostTaps);
