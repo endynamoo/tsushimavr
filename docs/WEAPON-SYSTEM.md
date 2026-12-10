@@ -744,3 +744,35 @@ kick (probe K2): asked the game's kick C558A7367555F00A at ... the game said YES
 
 **Next (P3, not built):** Jin's real Typhoon Kick as a game move (`kick_move on`), only if K1 and
 K2 show the game starts it without drawing the katana, and K5 shows it is comfortable.
+
+## Either hand pulls alike: the press-aware contest (2026-12-10)
+
+**Why (the owner, 2026-12-10):** "Like I had to do left hand to force pull it when left or right
+hand should pull it", and later "Force pull needs to be as good in the right hand as it is in the
+left hand ... there are some angles where it'll still fight with you."
+
+**Evidence** (tsushimavr.log, 13:30:12 to 13:30:20): six right presses at an enemy's saber 108 to
+157 cm away, every one `an enemy's saber: the other hand takes it`; at 13:30:21 the LEFT press
+took it (`pull: the left grip takes enemy weapon 30FA11B8200 ... 183 cm`). `ChooseBoth` gave
+each thing to the hand that scored better, pressing or not: the idle left hand pointed at the
+saber a little better (15 to 21 degrees off against the right's 20 to 41), so the right hand's
+press never had it. The pure rules were already mirror-exact (force_pull_selftest TestMirror);
+the asymmetry was in what was fed to them.
+
+**Now:**
+
+- `ChooseBoth(..., pressing)` (ForcePull.h): a hand that presses always keeps its target over one
+  that does not; neither pressing, each hand keeps its own best (no press takes it, and a claim
+  read one image late, as the katana's and the tanto's are, is then the presser's); both pressing,
+  the plain contest. Wired with this image's presses for the whole table and the mod's own four.
+- One body list for both hands (`NearestOnBody`, AtBodyRegrip): the right hand counted the
+  katana's hilt and the tanto's handle as "a handle on his body", the left did not. With
+  dual_wield.txt's `left`, the left now counts the same two (the tanto's handle on the belt and
+  LeftHold's distance to the hilt), besides its own scabbard, the sheath and the gadgets.
+- `Fights` and a log line for every press that pulled nothing while a thing in reach was refused
+  for the aim, the body or the other hand:
+  `pull: FIGHT: the right press pulled nothing (the hand 9 cm from a handle on his body): an enemy's saber: aim too wide (154 cm; pointing 52, reach 48, best 48 over 45)`.
+
+**Tests:** force_pull_selftest TestPressing (the 13:30 scene for each hand as the presser: the
+plain contest reproduces the bug, the press-aware one gives it the presser, either hand),
+TestBodyAndFight. **Headset:** untested.

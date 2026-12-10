@@ -8658,17 +8658,31 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             // on one and not pointing at the loose thing is a re-grip (ForcePull.h
             // AtBodyRegrip; bout 163: a re-grip after sheathing pulled the tanto from 1.3 m;
             // bout 229: a 30 cm zone, and the grab's pick, refused the tanto stuck at his feet).
+            // One list for both hands (ForcePull.h NearestOnBody, 2026-12-10): the right hand
+            // counted the katana's hilt and the tanto's handle, the left did not, so only the
+            // right hand was ever "at his body" there.
             float body = -1.0f;
-            const float rightBody[4] = {
-                reach.katanaFree ? reach.katana : -1.0f, rightToSheath,
-                out.state == State::Stored && !held.onGround ? reach.tanto : -1.0f, reach.gadget};
-            for (const float d : rightBody) {
-                if (s == 1 && d >= 0.0f && (body < 0.0f || d < body)) {
-                    body = d;
+            if (s == 1) {
+                const float rightBody[4] = {
+                    reach.katanaFree ? reach.katana : -1.0f, rightToSheath,
+                    out.state == State::Stored && !held.onGround ? reach.tanto : -1.0f, reach.gadget};
+                body = weapon::NearestOnBody(rightBody, 4);
+            } else {
+                // The left's own (its scabbard, the sheath, a gadget), and with dual_wield.txt's
+                // `left` the same two blades' handles the right counts: the tanto's handle on
+                // the belt and the katana's hilt (LeftHold's distance, one image ago).
+                float tantoHandleLeft = -1.0f;
+                if (dual.on && dual.left && out.state == State::Stored && !held.onGround && movable &&
+                    tracked[0]) {
+                    float hp[3];
+                    nativedraw::ToModel(handlePlace, sheath, hp);
+                    tantoHandleLeft = std::hypot(wrists[0][0] - hp[0], wrists[0][1] - hp[1], wrists[0][2] - hp[2]);
                 }
-            }
-            if (s == 0) {
-                body = leftBody;
+                const float hiltLeft = g_leftToHilt.load(std::memory_order_relaxed);
+                const float leftList[3] = {
+                    leftBody, tantoHandleLeft,
+                    dual.on && dual.left && hiltLeft < hilt::LeftHold::kNone ? hiltLeft : -1.0f};
+                body = weapon::NearestOnBody(leftList, 3);
             }
             rules.bodyDistance = body;
             bodyOf[s] = body;
@@ -8813,12 +8827,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 gates[s].realistic = realistic;
             }
             weapon::PullVerdict verdict[2];
-            weapon::ChooseBoth(items, count, gates, verdict);
+            // Who presses this image (ForcePull.h, the press-aware contest, 2026-12-10): a hand
+            // that does not press never beats one that does, either hand.
+            weapon::ChooseBoth(items, count, gates, verdict, pressedBy);
             // With `pull` alone an enemy weapon is seen, never taken: the claim stays the mod's
             // own things' (chosen again without the lent ones).
             weapon::PullVerdict ownVerdict[2] = {verdict[0], verdict[1]};
             if (!lent.take && lentKept + gearKept > 0) {
-                weapon::ChooseBoth(items, tanto::kLooseKinds, gates, ownVerdict);
+                weapon::ChooseBoth(items, tanto::kLooseKinds, gates, ownVerdict, pressedBy);
             }
             static uint64_t readySaid[2] = {};
             static int lastTarget[2] = {-1, -1};
@@ -8844,6 +8860,12 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     Log("pull: the %s grip %s%s%s%s", dualwield::SideName(s), line,
                         gateOpen ? "" : ", the gate: ", gateOpen ? "" : gates[s].closed,
                         lentWon >= 0 && !lent.take ? " (enemy_weapons.txt pull: seen only, not taken)" : "");
+                    // Where it fights (the owner, 2026-12-10): the hand, the angles, the decision.
+                    char fight[640];
+                    if (weapon::Fights(items[s], count, verdict[s], fight, sizeof(fight))) {
+                        Log("pull: FIGHT: the %s press pulled nothing (the hand %.0f cm from a handle "
+                            "on his body): %s", dualwield::SideName(s), bodyOf[s], fight);
+                    }
                 }
                 if (verdict[s].target != lastTarget[s] && verdict[s].target >= 0 &&
                     nowMs - readySaid[s] >= 1000) {
