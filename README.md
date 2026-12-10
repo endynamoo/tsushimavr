@@ -355,7 +355,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 A VR main menu: a red, Legends-style realm on start instead of black, and a panel with a laser from either hand
   (Continue, Load, New game, Settings, Quit), with an Auto load box in the launcher
 - ✅ New: picking New game, Continue or Load hands the headset to the game as soon as it has a picture
-- 🟡 New: the controller's menu button opens the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit)
+- ✅ New: the controller's menu button opens the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit)
   instead of the game's; the game's menus show on the floating screen
 - 🟡 A separate mod save, "TsushimaVR Save", in the game's folder: carry your save over, start fresh, or use the
   original. It is kept on your PC only (no cloud sync), so back up your saves first
