@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
@@ -44,12 +46,25 @@ constexpr int kMostLines = 400;
 constexpr Code kParryWiden{"the perfect-parry window", 0xB11D4B, 10, {0x45, 0x33, 0xED, 0x83, 0xBB, 0x6C, 0x16, 0x00, 0x00, 0x00}};
 constexpr uintptr_t kParryWidenAt = 0xB11D4E;
 constexpr uintptr_t kPlayer = 0x34DBC30;  // the player's person (+0x8E8A30 compares it)
+constexpr uintptr_t kGameTime = 0x149EDF4;  // the game's clock, 1/1440 s
 // The parry grade +0x86F0F0, the guard's start (ebx) inside [win[0], win[4]]: perfect
 // (`mov r12d, [rbp-0x41]; mov esi, 1`) or not (`mov r12d, [rbp-0x41]; xor ebx, ebx`). win[0] at
 // rbp - 0x11 (win[1] - 0xD, win[4] - 0x1); r13 the attacker's weapon.
 constexpr Code kParryPerfect{"the perfect parry grade", 0x86F308, 9, {0x44, 0x8B, 0x65, 0xBF, 0xBE, 0x01, 0x00, 0x00, 0x00}};
 constexpr Code kParryPlain{"the plain parry grade", 0x86F316, 8, {0x44, 0x8B, 0x65, 0xBF, 0x33, 0xDB, 0x8B, 0xF3}};
 constexpr int kParryWinFrom = 0x11;
+// The mod's perfect made the game's (ParryWindow.h ForcedStart), and the grade's path in the log
+// (live 2026-12-10: none of the grade lines above ever came). +0x86F2DA `cmp ebx, [rbp-0x11]; jl`:
+// ebx the guard's start, the windows just computed: hooked, ebx moved into the perfect window for
+// an attack the mod judged perfect. Probes: the grade's start (+0x86F0F0, the 5th argument the
+// defender's person), Jin's guard up and the attack blockable (+0x86F21A), no Reversal
+// permission (+0x86F27B), no window from +0xB119E0 (+0x86F2D1).
+constexpr Code kForce{"the parry grade's window test", 0x86F2DA, 5, {0x3B, 0x5D, 0xEF, 0x7C, 0x44}};
+constexpr Code kGradeStart{"the parry grade", 0x86F0F0, 10, {0x40, 0x55, 0x53, 0x57, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57}};
+constexpr Code kGuardUp{"Jin's guard in the grade", 0x86F21A, 7, {0x49, 0x8B, 0x8E, 0x70, 0x16, 0x00, 0x00}};
+constexpr Code kNoReversal{"no Reversal permission", 0x86F27B, 5, {0x44, 0x8B, 0x65, 0xBF, 0xE9}};
+constexpr Code kNoWindow{"no parry window", 0x86F2D1, 5, {0x44, 0x8B, 0x65, 0xBF, 0xE9}};
+constexpr int kMostProbeLines = 300;
 constexpr int kMostParryLines = 400;
 
 uintptr_t g_base = 0;
@@ -59,6 +74,10 @@ std::atomic<bool> g_parryReady{false};
 std::atomic<int> g_lines{0};
 safetyhook::MidHook g_widenHook, g_readHook, g_perfectHook, g_plainHook;
 safetyhook::MidHook g_parryWidenHook, g_parryPerfectHook, g_parryPlainHook;
+safetyhook::MidHook g_forceHook, g_gradeStartHook, g_guardUpHook, g_noReversalHook, g_noWindowHook;
+std::atomic<bool> g_forceReady{false};
+std::atomic<int> g_probeLines{0};
+Seen g_probeSeen;  // under g_seenLock
 std::atomic<int> g_parryLines{0};
 Seen g_parrySeen;  // under g_seenLock
 std::mutex g_seenLock;
@@ -178,6 +197,64 @@ void OnParryGrade(SafetyHookContext& ctx, bool perfect) {
         static_cast<unsigned long long>(ctx.r13));
 }
 
+uintptr_t Player() { return *reinterpret_cast<const uintptr_t*>(g_base + kPlayer); }
+
+// One probe line per attacker weapon, step and second.
+void Probe(uintptr_t weapon, int step, const char* what) {
+    if (g_probeLines.load(std::memory_order_relaxed) >= kMostProbeLines) return;
+    const int second = static_cast<int>(GetTickCount64() / 1000);
+    {
+        std::lock_guard lock(g_seenLock);
+        if (!g_probeSeen.First(weapon, second, static_cast<uintptr_t>(step))) return;
+    }
+    if (g_probeLines.fetch_add(1, std::memory_order_relaxed) >= kMostProbeLines) return;
+    Log("parry grade: the attack of weapon %llX on Jin: %s", static_cast<unsigned long long>(weapon), what);
+}
+
+void OnGradeStart(SafetyHookContext& ctx) {
+    const uintptr_t person = *reinterpret_cast<const uintptr_t*>(ctx.rsp + 0x28);
+    if (!person || person != Player()) return;
+    Probe(ctx.rcx, 0, ctx.r9 ? "graded (step 1 of 3: next, is his guard up?)" : "graded with no defender: a miss");
+}
+
+void OnGuardUp(SafetyHookContext& ctx) {
+    if (ctx.r14 != Player()) return;
+    Probe(ctx.r13, 1, "his guard is up and the attack blockable (step 2: the parry window)");
+}
+
+void OnNoReversal(SafetyHookContext& ctx) {
+    if (ctx.r14 != Player()) return;
+    Probe(ctx.r13, 2, "a block only: he may not parry (no Reversal permission)");
+}
+
+void OnNoWindow(SafetyHookContext& ctx) {
+    if (ctx.r14 != Player()) return;
+    Probe(ctx.r13, 3, "a block only: no parry window (+0xB119E0 said no)");
+}
+
+void OnForce(SafetyHookContext& ctx) {
+    if (ctx.r14 != Player()) return;
+    int w[5];
+    std::memcpy(w, reinterpret_cast<const void*>(ctx.rbp - kParryWinFrom), sizeof(w));
+    const int start = static_cast<int>(static_cast<uint32_t>(ctx.rbx));
+    const bool intent = parrywindow::PerfectIntents().Take(ctx.r13, GetTickCount64());
+    const int forced = parrywindow::ForcedStart(start, w, intent);
+    if (forced != start) {
+        ctx.rbx = (ctx.rbx & 0xFFFFFFFF00000000ull) | static_cast<uint32_t>(forced);
+    }
+    const int now = *reinterpret_cast<const int*>(g_base + kGameTime);
+    char what[240];
+    const auto at = [&](int t) { return t == kNone ? -1.0f : Seconds(static_cast<long long>(w[4]) - t); };
+    std::snprintf(what, sizeof(what),
+                  "the window test (step 3): his guard started %.3f s before the strike (parry from "
+                  "%.3f, perfect from %.3f, now %.3f before); %s",
+                  at(start), at(w[0]), at(w[1]), at(now),
+                  forced != start ? "the mod judged it perfect: the guard's start put inside the perfect window"
+                  : intent        ? "the mod judged it perfect, already inside (or no perfect window)"
+                                  : "no perfect judged by the mod");
+    Probe(ctx.r13, 4, what);
+}
+
 void OnParryPerfect(SafetyHookContext& ctx) { OnParryGrade(ctx, true); }
 void OnParryPlain(SafetyHookContext& ctx) { OnParryGrade(ctx, false); }
 
@@ -225,6 +302,32 @@ void Install(uintptr_t base) {
         }
     }
     g_parryReady.store(!parryWrong);
+    // The mod's perfect made the game's, and the probes: their own check.
+    const char* forceWrong = nullptr;
+    for (const Code* c : {&kForce, &kGradeStart, &kGuardUp, &kNoReversal, &kNoWindow}) {
+        if (!forceWrong && std::memcmp(reinterpret_cast<const void*>(base + c->offset), c->bytes, c->size) != 0) {
+            forceWrong = c->name;
+        }
+    }
+    if (!forceWrong) {
+        g_forceHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kForce.offset), &OnForce);
+        g_gradeStartHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGradeStart.offset), &OnGradeStart);
+        g_guardUpHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGuardUp.offset), &OnGuardUp);
+        g_noReversalHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNoReversal.offset), &OnNoReversal);
+        g_noWindowHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNoWindow.offset), &OnNoWindow);
+        if (!g_forceHook || !g_gradeStartHook || !g_guardUpHook || !g_noReversalHook || !g_noWindowHook) {
+            forceWrong = "a hook";
+            g_forceHook = {};
+            g_gradeStartHook = {};
+            g_guardUpHook = {};
+            g_noReversalHook = {};
+            g_noWindowHook = {};
+        }
+    }
+    g_forceReady.store(!forceWrong);
+    Log("parry window: the mod's perfect as the game's, and the grade's probes: %s%s",
+        forceWrong ? "NOT as expected: " : "hooked (+0x86F2DA; +0x86F0F0, +0x86F21A, +0x86F27B, +0x86F2D1)",
+        forceWrong ? forceWrong : "");
     if (parryWrong) {
         Log("parry window: the game's perfect-parry window code NOT as expected (%s): parry_window "
             "eases the mod's own grades only",
@@ -246,6 +349,12 @@ void Install(uintptr_t base) {
 void Remove() {
     g_ready.store(false);
     g_parryReady.store(false);
+    g_forceReady.store(false);
+    g_forceHook = {};
+    g_gradeStartHook = {};
+    g_guardUpHook = {};
+    g_noReversalHook = {};
+    g_noWindowHook = {};
     g_parryWidenHook = {};
     g_parryPerfectHook = {};
     g_parryPlainHook = {};
@@ -277,13 +386,20 @@ void Set(float x) {
     }
 }
 
-void SetParry(float x) {
+void SetParry(float x, float perfectSpeed) {
     x = parrywindow::Clamp(x);
+    perfectSpeed = std::isfinite(perfectSpeed) ? std::fmin(std::fmax(perfectSpeed, 0.0f), 5000.0f)
+                                               : parrywindow::kPerfectSpeed;
     const float was = parrywindow::Factor().exchange(x);
-    if (was != x) {
-        Log("parry window: perfect parries x%.2f easier (the game's window%s; the mod's perfect "
-            "swing speeds and turns /%.2f, angles x%.2f; leads as they are)",
-            x, g_parryReady.load() ? "" : " NOT hooked", x, x);
+    const float wasSpeed = parrywindow::PerfectSpeedNow().exchange(perfectSpeed);
+    static bool said = false;
+    if (!said || was != x || wasSpeed != perfectSpeed) {
+        said = true;
+        Log("parry window: perfect parries: the game's window x%.2f%s; the mod's perfect from "
+            "%.0f cm/s (0: each file's own, /%.2f), turns /%.2f, angles x%.2f; a perfect the mod "
+            "judged is the game's perfect when it grades that attack (%s)",
+            x, g_parryReady.load() ? "" : " (NOT hooked)", perfectSpeed, x, x, x,
+            g_forceReady.load() ? "hooked" : "NOT hooked");
     }
 }
 

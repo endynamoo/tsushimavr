@@ -157,11 +157,48 @@ void TestParry() {
                                                         bl::Guard::Perfect);
     Check("parry: a bad ease is 1", bl::ClassifySwing(5.0f, 3000.0f, false, bl::kSoftSwing, bl::kPerfectSwing,
                                                       28.0f, NAN) == bl::Guard::Soft);
-    // A pole.
+    // A pole: perfect_speed 0 (each file's own): its flick /1.2; the default: 100 cm/s.
     bl::PoleParry p;
+    pw::PerfectSpeedNow().store(0.0f);
     const bl::PoleParry e = pw::Pole(p, 1.2f);
     Check("parry: a pole's flick /1.2", std::fabs(e.perfectSwing - 375.0f) < 0.01f &&
                                             std::fabs(e.perfectTurn - 8.0f / 1.2f) < 0.01f);
+    Check("parry: perfect_speed 0: the file's eased", std::fabs(pw::PerfectSpeedOr(1680.0f, 1.2f, 840.0f) - 1400.0f) < 0.01f);
+    pw::PerfectSpeedNow().store(pw::kPerfectSpeed);
+    Check("parry: perfect_speed 100 for a pole", pw::Pole(p, 1.2f).perfectSwing == 100.0f);
+    Check("parry: perfect_speed 100 for the katana, below the soft one too", pw::PerfectSpeedOr(1680.0f, 2.0f, 840.0f) == 100.0f);
+    Check("parry: a 150 cm/s swing with a turn is perfect", bl::ClassifySwing(5.0f, 150.0f, false, bl::kSoftSwing,
+                                                                             pw::PerfectSpeedOr(bl::kPerfectSwing, 1.2f, bl::kSoftSwing),
+                                                                             40.0f, 1.2f) == bl::Guard::Perfect);
+    Check("parry: a 150 cm/s push with no turn is a block", bl::ClassifySwing(5.0f, 150.0f, false, bl::kSoftSwing,
+                                                                             pw::PerfectSpeedOr(bl::kPerfectSwing, 1.2f, bl::kSoftSwing),
+                                                                             2.0f, 1.2f) == bl::Guard::Block);
+    Check("file: perfect_speed default 100", Parse("").perfectSpeed == 100.0f && Parse("perfect_speed 250").perfectSpeed == 250.0f &&
+                                                 Parse("perfect_speed 0").perfectSpeed == 0.0f &&
+                                                 Parse("perfect_speed 9000").perfectSpeed == 5000.0f);
+    Check("file: perfect_speed changes the config", !(Parse("perfect_speed 200") == Parse("")));
+    tsv::dodgecounter::Describe(Parse(""), text, sizeof(text));
+    Check("file: perfect_speed described", std::strstr(text, "from 100 cm/s") != nullptr);
+    // The mod's perfect made the game's.
+    const int win[5] = {1000 - 700, 1000 - 120, 1000 - 1460, 1000 - 120, 1000};
+    Check("force: a guard started too early goes to the perfect window's start", pw::ForcedStart(100, win, true) == 880);
+    Check("force: one inside stays", pw::ForcedStart(950, win, true) == 950);
+    Check("force: no intent, no change", pw::ForcedStart(100, win, false) == 100);
+    Check("force: no guard time is put in too", pw::ForcedStart(pw::kNone, win, true) == 880);
+    const int noPerfect[5] = {300, pw::kNone, 0, pw::kNone, 1000};
+    Check("force: no perfect window (no permission), no change", pw::ForcedStart(100, noPerfect, true) == 100);
+    const int noImpact[5] = {300, 880, 0, 880, pw::kNone};
+    Check("force: no impact, no change", pw::ForcedStart(100, noImpact, true) == 100);
+    pw::Intents in;
+    in.Note(0xA000, 1000);
+    Check("intent: fresh", in.Take(0xA000, 1500));
+    Check("intent: taken once", !in.Take(0xA000, 1500));
+    in.Note(0xB000, 1000);
+    Check("intent: stale after 1.5 s", !in.Take(0xB000, 1000 + pw::kIntentMs + 1));
+    Check("intent: another weapon", !in.Take(0xC000, 1000));
+    for (uintptr_t k = 1; k <= 20; ++k) in.Note(0x10000 * k, 2000);
+    Check("intent: the newest kept", in.Take(0x10000 * 20, 2100));
+    Check("intent: no weapon", !in.Take(0, 2100));
     Check("parry: a pole's angle stays inside its widest guard", e.perfectOff == p.blockOff);
     Check("parry: a pole's leads are left", e.perfectLead == p.perfectLead && e.softLead == p.softLead &&
                                                 e.softSwing == p.softSwing);
