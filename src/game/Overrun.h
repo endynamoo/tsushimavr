@@ -489,6 +489,7 @@ inline float FlatM(const float a[3], const float b[3]) {
 // A garrisoned place's state (the mod's, in memory, for this load).
 struct Garrison {
     uint64_t key = 0;
+    uint64_t territory = 0;  // the territory book's id (TerritoryGame.h IdOf), 0 none
     int32_t kind = -1;
     float at[3] = {};
     bool active = false;     // a garrison is being made or stands

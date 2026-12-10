@@ -38,6 +38,7 @@ add_library(tsushimavr SHARED
     src/game/FortressGame.cpp
     src/game/RaidsGame.cpp
     src/game/OverrunGame.cpp
+    src/game/TerritoryGame.cpp
     src/game/GearGame.cpp
     src/game/EquipmentGame.cpp
     src/game/TitleBackgroundGame.cpp
@@ -3186,6 +3187,7 @@ tsv_selftest(territory_selftest)
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)
 tsv_selftest(raids_selftest)
+tsv_selftest(liberation_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'

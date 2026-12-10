@@ -99,6 +99,21 @@ struct Ask {
 Ask g_ask;
 
 std::atomic<int> g_mode{static_cast<int>(Mode::On)};
+
+// The slot feed (SlotFeedNow): its own lock, so the territory book never waits on g_mutex.
+std::mutex g_feedMutex;
+SlotFeed g_feed;
+
+void FeedSlot(bool write, const char* slot) {
+    std::lock_guard lock(g_feedMutex);
+    if (write) {
+        ++g_feed.writes;
+        g_feed.lastWritten = slot;
+    } else {
+        ++g_feed.reads;
+        g_feed.lastRead = slot;
+    }
+}
 std::atomic<uint32_t> g_owned{3};  // bit 0 the katana, bit 1 the tanto
 std::atomic<bool> g_ownedChanged{false};
 std::atomic<bool> g_readSeen{false};
@@ -303,6 +318,7 @@ int OnWrite(void* self, const char* name, const void* data, uint64_t size) {
     const bool hashed = isSlot && static_cast<Mode>(g_mode.load(std::memory_order_relaxed)) != Mode::Off &&
                         size > 0 && size <= kMostSave && HashSafe(data, size, &key);
     const int result = g_writeHook.call<int>(self, name, data, size);
+    if (isSlot && result == 0) FeedSlot(true, slot);
     if (hashed) {
         if (result == 0) {
             Saved(slot, key, size);
@@ -315,9 +331,11 @@ int OnWrite(void* self, const char* name, const void* data, uint64_t size) {
 
 int OnRead(void* self, const char* name, void* buffer, uint64_t size, uint64_t* read) {
     const int result = g_readHook.call<int>(self, name, buffer, size, read);
-    if (result != 0 || static_cast<Mode>(g_mode.load(std::memory_order_relaxed)) == Mode::Off) return result;
+    if (result != 0) return result;
     char slot[80] = {};
     if (!CopyNameSafe(name, slot, sizeof(slot)) || !IsSlot(slot)) return result;
+    FeedSlot(false, slot);
+    if (static_cast<Mode>(g_mode.load(std::memory_order_relaxed)) == Mode::Off) return result;
     uint64_t got = size;
     if (read && (!ReadU64Safe(read, &got) || got > size)) got = size;
     uint64_t key = 0;
@@ -471,6 +489,10 @@ void Install(uintptr_t base, const std::wstring& dir) {
     }
     g_writeHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kWrite), reinterpret_cast<void*>(&OnWrite));
     g_readHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kRead), reinterpret_cast<void*>(&OnRead));
+    {
+        std::lock_guard lock(g_feedMutex);
+        g_feed.hooked = static_cast<bool>(g_writeHook) && static_cast<bool>(g_readHook);
+    }
     Log("equipment: NxSave's slot write hook %s, read hook %s (records beside the saves, in %ls)",
         g_writeHook ? "in" : "FAILED", g_readHook ? "in" : "FAILED", kFolderName);
 }
@@ -517,6 +539,11 @@ void ReadSwitch(const std::wstring& dir) {
     if (!WriteAtomic(std::filesystem::path(folder + kLiveFile), body, &why)) {
         Log("equipment: live.equip could not be written (%s)", why.c_str());
     }
+}
+
+SlotFeed SlotFeedNow() {
+    std::lock_guard lock(g_feedMutex);
+    return g_feed;
 }
 
 Mode CurrentMode() { return static_cast<Mode>(g_mode.load()); }

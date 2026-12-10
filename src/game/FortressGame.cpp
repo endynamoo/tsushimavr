@@ -25,6 +25,7 @@
 #include "game/OccupationGame.h"
 #include "game/RealHit.h"
 #include "game/TaskGraphGateGame.h"
+#include "game/TerritoryGame.h"
 
 namespace tsv::fortress {
 namespace {
@@ -659,6 +660,11 @@ void StartReoccupy(const Settings& s, const std::set<uint64_t>& only, const char
     std::vector<Job> jobs;
     for (const Place& p : places) {
         if (!only.empty() && !only.count(p.c.key)) continue;
+        // 0.2b: a camp the territory book holds freed stays free (liberation.txt).
+        if (territory::KeepsFreed(p.c.key)) {
+            Say("fortress:   left: " + PlaceName(p.c) + ": freed in the territory book (liberation.txt)");
+            continue;
+        }
         const RePlan plan = PlanReoccupy(p.c, s);
         ++count[static_cast<int>(plan.why)];
         const std::string where = PlaceName(p.c) + " (liberation: " + MissionText(p.c.occ) +
