@@ -712,7 +712,7 @@ void TestPopups() {
     std::snprintf(rect, sizeof(rect), "float4(%.2f, %.2f, %.2f, %.2f)) * saturate(extra.z)", p.u0,
                   p.v0, p.u1, p.v1);
     Check("shader: has the pop-ups", text.find(rect) != std::string::npos);
-    Check("quads: room for all", kMostQuads == kParts + 3);
+    Check("quads: room for all", kMostQuads == kParts + 4);
 }
 
 // Whole or not at all (the owner, bout 258: "now it's cut two ways").
@@ -790,7 +790,7 @@ void TestWhole() {
         Check(buf, all);
     }
     std::snprintf(buf, sizeof(buf),
-                  "float card = max(step(%.1f, seam.y) * saturate(mask.x), crossed.x * crossed.y);",
+                  "float card = max(max(step(%.1f, seam.y), now.x * now.y), heldCard) * on;",
                   kCardCrossings);
     Check("shader: the same card", text.find(buf) != std::string::npos);
     Check("shader: the banner by whole.x",
@@ -801,6 +801,117 @@ void TestWhole() {
           text.find("float4(0.32, 0.80, 0.68, 1.00)) * whole.z * whole.w") != std::string::npos &&
               text.find("float4(0.00, 0.66, 0.32, 1.00)) * whole.z") != std::string::npos &&
               text.find("float4(0.68, 0.72, 1.00, 1.00)) * whole.w") != std::string::npos);
+}
+
+// Held, not frame by frame (the owner, bout 266: "it flickers back and forth really fast").
+void TestHold() {
+    const Settings d = Parse("");
+    Check("hold: defaults card_scale 0.55, card_hold 1 s, card_frames 2",
+          d.cardScale == 0.55f && d.cardHold == 1.0f && d.cardFrames == 2);
+    const Settings t = Parse("card_scale = 0.4\ncard_hold = 2.5\ncard_frames = 3\n");
+    Check("hold: hud.txt's words", t.cardScale == 0.4f && t.cardHold == 2.5f && t.cardFrames == 3);
+    const Settings c = Parse("card_scale = 7\ncard_hold = -1\ncard_frames = 0\n");
+    Check("hold: clamped", c.cardScale == 1.0f && c.cardHold == 0.0f && c.cardFrames == 1);
+    Check("hold: card_scale 0 leaves the card in the eyes", Parse("card_scale = 0").cardScale == 0.0f);
+
+    Check("crossings: none", Crossings(0.0f, 0.0f) == 0);
+    Check("crossings: the banner", Crossings(1.0f, 0.0f) == kCrossBanner);
+    Check("crossings: a prompt across the pop-ups", Crossings(0.0f, 2.0f) == kCrossPopup);
+    Check("crossings: a card", Crossings(0.0f, 13.0f) == (kCrossPopup | kCrossCard));
+    Check("crossings: both regions are a card",
+          Crossings(1.0f, 1.0f) == (kCrossBanner | kCrossPopup | kCrossCard));
+
+    const float dt = 1.0f / 90.0f;
+    // A card fading in: seen every other frame (it crosses and un-crosses), then steady.
+    {
+        CrossHold h;
+        const int card = kCrossPopup | kCrossCard;
+        Check("hold: one frame is not enough", h.Update(card, dt, 1.0f, 2) == 0);
+        Check("hold: a gap starts the count again", h.Update(0, dt, 1.0f, 2) == 0);
+        h.Update(card, dt, 1.0f, 2);
+        Check("hold: two frames in a row hold the card", h.Update(card, dt, 1.0f, 2) == card);
+        // Now it flaps for 2 s (the old flicker): held throughout.
+        bool steady = true;
+        for (int i = 0; i < 180; ++i) steady = steady && h.Update((i & 1) ? card : 0, dt, 1.0f, 2) == card;
+        Check("hold: a flapping card stays held, no flicker", steady);
+        // Gone: held for card_hold after it was last seen, then back on the quads.
+        bool kept = true;
+        for (int i = 0; i < 85; ++i) kept = kept && h.Update(0, dt, 1.0f, 2) == card;
+        Check("hold: held a second after it is last seen", kept);
+        for (int i = 0; i < 10; ++i) h.Update(0, dt, 1.0f, 2);
+        Check("hold: let go after card_hold", h.held == 0);
+    }
+    // Each region on its own; a bad clock adds no time.
+    {
+        CrossHold h;
+        h.Update(kCrossBanner, dt, 0.5f, 1);
+        Check("hold: card_frames 1 holds at once", h.held == kCrossBanner);
+        h.Update(kCrossPopup, dt, 0.5f, 1);
+        Check("hold: regions held apart", h.held == (kCrossBanner | kCrossPopup));
+        h.Update(0, -5.0f, 0.5f, 1);
+        h.Update(0, 1.0e9f, 0.5f, 1);
+        Check("hold: a bad dt is no time", h.held == (kCrossBanner | kCrossPopup));
+        h.Update(0, 0.6f, 0.5f, 1);
+        Check("hold: both let go", h.held == 0);
+    }
+    // A card scaling in over the seams (the shader's sums each frame): without the hold the
+    // regions changed most frames; with it, once in and once out.
+    {
+        CrossHold h;
+        int rawChanges = 0, heldChanges = 0, lastRaw = -1, lastHeld = -1;
+        for (int f = 0; f < 120; ++f) {
+            // The diamond grows and pulses: its top crosses v 0.32 on some frames only.
+            const float top =
+                f < 100 ? 0.30f + 0.04f * static_cast<float>((f * 7) % 5) / 4.0f : 1.0f;
+            const auto image = [top](float u, float v) {
+                return (top < 1.0f && u >= 0.45f && u <= 0.55f && v >= top && v <= 0.53f) ? 1.0f
+                                                                                          : 0.0f;
+            };
+            float banner = 0.0f, popup = 0.0f;
+            SeamSums(image, &banner, &popup);
+            const int raw = WholeOf(Crossings(banner, popup));
+            const int held = WholeOf(h.Update(Crossings(banner, popup), dt, 1.0f, 2));
+            if (raw != lastRaw) ++rawChanges;
+            if (held != lastHeld) ++heldChanges;
+            lastRaw = raw;
+            lastHeld = held;
+        }
+        char buf[120];
+        std::snprintf(buf, sizeof(buf), "hold: a pulsing card flips %d times alone, %d held",
+                      rawChanges - 1, heldChanges - 1);
+        Check(buf, rawChanges > 10 && heldChanges <= 2);
+    }
+    // The card's quad: the bounding box of its two rectangles, and which quads leave for it.
+    Check("card: the box holds both rectangles",
+          CardBox().u0 <= CardPart().u0 && CardBox().u1 >= CardPart().u1 &&
+              CardBox().v0 <= CardPart().v0 && CardBox().v1 >= CardFoot().v1 &&
+              CardBox().u0 <= CardFoot().u0 && CardBox().u1 >= CardFoot().u1);
+    const Part* parts = Parts();
+    int kept = 0;
+    for (int i = 0; i < kParts; ++i) kept += Overlap(parts[i], CardBox()) ? 0 : 1;
+    Check("card: only the top corners keep their quads", kept == 2);
+    Check("card: the banner, the pop-ups and the prompt line leave",
+          Overlap(BannerPart(), CardBox()) && Overlap(PopupPart(), CardBox()) &&
+              Overlap(PromptPart(), CardBox()));
+    // shaders/hud.hlsl: the same rectangles, the held bits, the probe.
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "PartAlpha(uv, float4(%.2f, %.2f, %.2f, %.2f))", CardPart().u0,
+                  CardPart().v0, CardPart().u1, CardPart().v1);
+    Check("shader: the card's rectangle", text.find(buf) != std::string::npos);
+    std::snprintf(buf, sizeof(buf), "PartAlpha(uv, float4(%.2f, %.2f, %.2f, %.2f))", CardFoot().u0,
+                  CardFoot().v0, CardFoot().u1, CardFoot().v1);
+    Check("shader: the card's foot", text.find(buf) != std::string::npos);
+    Check("shader: the held bits (extra.w)",
+          text.find("float heldCard = step(3.5, bits);") != std::string::npos &&
+              text.find("float cardQuad = step(7.5, bits);") != std::string::npos);
+    Check("shader: red-only changes kept off the middle quads (bout 266)",
+          text.find("tintKeep = tintKeep * (1.0 - reddish * middle * (1.0 - step(0.5, mask.w)));") !=
+              std::string::npos);
+    Check("shader: the probe writes the sums",
+          text.find("float4(input.seam.x, input.seam.y, 0.0, 1.0), probe)") != std::string::npos);
 }
 
 }  // namespace
@@ -818,6 +929,7 @@ int main() {
     TestWash();
     TestPopups();
     TestWhole();
+    TestHold();
     std::printf("hud_layout_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

@@ -480,6 +480,24 @@ crossed) leaves the banner, the subtitles and the bottom corners in the eyes too
 whole, once. The area's name and "EXPLORING TSUSHIMA" cross nothing and stay on their quads. The
 banner's yaw is logged as degrees right of the anchor.
 
+Bout 266 (the owner: "when the UI levels up ... it flickers back and forth really fast ... it's
+too big and needs to be shrunk down"): a card fades and scales in, so its edges crossed the seams
+one frame and not the next, and it jumped between the eyes (full size) and the small quads every
+frame. The shader keeps nothing between frames, so the seams' sums are now drawn into a 1 x 1
+float target, read back three frames later (xr/HudLayer.cpp, the probe) and held on the CPU
+(HudLayout.h `CrossHold`): a crossing moves its region after `card_frames` frames in a row (2)
+and it stays moved until `card_hold` s (1.0) after it was last seen; the shader still moves a
+region at once on its own crossing, it only comes back late. A held card goes on a quad of its
+own (`CardPart` and `CardFoot`, the box u 0.14-0.86, v 0.25-0.97), shrunk like the pop-ups:
+`card_scale` (0.55 of the eyes' width for the whole image, never under `popup_min`; 0 leaves the
+card in the eyes, as before). While it is held only the top corners keep their quads (the others'
+rectangles meet the card's); the eyes leave the card out from its first frame. Logged: `hud: a
+card held on its own quad` / `gone`. Also bout 266 ("still getting the red flash on the VR HUD"):
+the log showed the hit tint guard holding nothing after the hit, and the banner's, pop-ups',
+prompt line's and card's quads now show the middle of the image, which only the eyes showed
+before; there a change that only went up in red is dropped from the quads (white, grey and gold
+UI also goes up in green and stays).
+
 *Checked offline:* `world_ui_selftest` (the fight's signs and hold, the ease, the shader's
 `where` for each mode, the settings, the shader's lines). *To check in the headset:* an interact
 prompt (a door, an item) and the objective's marker sit on the thing in both eyes (one eye

@@ -79,6 +79,15 @@ struct Settings {
     float bannerScale = 0.25f;
     float bannerYaw = 18.0f;
     float popupMin = 40.0f;
+    // A card (a level-up, a new technique, a new item; the owner, bout 266, 2026-12-09: "it
+    // flickers back and forth really fast ... it's too big and needs to be shrunk down"): on a
+    // quad of its own (CardPart) at `card_scale`, like the pop-ups (0 leaves it in the eyes, as
+    // before). `card_hold`: s a card, or UI across the banner's or the pop-ups' edge, keeps its
+    // region where it went after it was last seen (CrossHold); `card_frames`: frames in a row
+    // it must be seen before it moves.
+    float cardScale = 0.55f;
+    float cardHold = 1.0f;
+    int cardFrames = 2;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -110,6 +119,9 @@ inline Settings Valid(Settings s) {
     s.bannerScale = Clamp(s.bannerScale, 0.0f, 1.0f);
     s.bannerYaw = Clamp(s.bannerYaw, 0.0f, 60.0f);
     s.popupMin = Clamp(s.popupMin, 0.0f, 90.0f);
+    s.cardScale = Clamp(s.cardScale, 0.0f, 1.0f);
+    s.cardHold = Clamp(s.cardHold, 0.0f, 10.0f);
+    s.cardFrames = s.cardFrames < 1 ? 1 : (s.cardFrames > 30 ? 30 : s.cardFrames);
     return s;
 }
 
@@ -157,6 +169,10 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "banner_scale")) s.bannerScale = value;
         else if (!std::strcmp(name, "banner_yaw")) s.bannerYaw = value;
         else if (!std::strcmp(name, "popup_min")) s.popupMin = value;
+        else if (!std::strcmp(name, "card_scale")) s.cardScale = value;
+        else if (!std::strcmp(name, "card_hold")) s.cardHold = value;
+        else if (!std::strcmp(name, "card_frames"))
+            s.cardFrames = value == value ? static_cast<int>(Clamp(value, 1.0f, 30.0f) + 0.5f) : 1;
     }
     return Valid(s);
 }
@@ -346,8 +362,32 @@ inline const Part& PopupPart() {
     return part;
 }
 
-// The most quads the HUD gives: the parts, the prompt line, the banner and the pop-ups.
-inline constexpr int kMostQuads = kParts + 3;
+// A card (bout 266): the level-up's figure and "YOUR LEGEND GROWS", the new-item card's diamond,
+// arrows, rules and "Press (>) to view" (bout 258). Two rectangles, so the bottom corners keep
+// their own pixels: the middle (CardPart) and, below it, the subtitles' column (CardFoot). The
+// card's quad shows CardPart's bounding box (CardBox) while a card is held; every other quad
+// whose rectangle meets it (the banner, the pop-ups, the prompt line, the bottom row) is left
+// out then, so nothing of the card is shown twice. Placed by PlacePopup at `card_scale`.
+inline const Part& CardPart() {
+    static const Part part = {"card", 0.14f, 0.25f, 0.86f, 0.68f, false};
+    return part;
+}
+inline const Part& CardFoot() {
+    static const Part part = {"card foot", 0.32f, 0.64f, 0.68f, 0.97f, true};
+    return part;
+}
+inline const Part& CardBox() {
+    static const Part part = {"card box", 0.14f, 0.25f, 0.86f, 0.97f, false};
+    return part;
+}
+
+// Whether two parts' rectangles share any area (touching edges do not).
+inline bool Overlap(const Part& a, const Part& b) {
+    return a.u0 < b.u1 && b.u0 < a.u1 && a.v0 < b.v1 && b.v0 < a.v1;
+}
+
+// The most quads the HUD gives: the parts, the prompt line, the banner, the pop-ups and a card.
+inline constexpr int kMostQuads = kParts + 4;
 
 // The owner, 2026-12-04 (bout 153): "The HUD looks like three quads wrapped into each other.
 // That's fine, but ... cross a zone and the area name isn't aligned perfectly, so it looks
@@ -481,11 +521,10 @@ inline const Seam* Seams() {
     return seams;
 }
 
-// Which regions stay on their quads (WholeBit) for an image whose UI brightened it by
-// changed(u, v) (0 to 1, the shader's Changed). A seam's crossings: the sum over its samples
-// of min(inside, outside).
+// A seam's crossings: the sum over its samples of min(inside, outside), for an image whose UI
+// brightened it by changed(u, v) (0 to 1, the shader's Changed); the banner's and the pop-ups'.
 template <class Changed>
-inline int Whole(const Changed& changed) {
+inline void SeamSums(const Changed& changed, float* bannerSum, float* popupSum) {
     float banner = 0.0f, popup = 0.0f;
     const Seam* seams = Seams();
     for (int s = 0; s < kSeams; ++s) {
@@ -500,13 +539,73 @@ inline int Whole(const Changed& changed) {
             (seam.banner ? banner : popup) += std::fmin(in, out);
         }
     }
-    const bool card = popup >= kCardCrossings || (popup >= 0.5f && banner >= 0.5f);
+    *bannerSum = banner;
+    *popupSum = popup;
+}
+
+// What the sums say for one frame (CrossBit): the banner's edge crossed, the pop-ups', a card
+// (kCardCrossings or more of the pop-ups' samples, or both regions crossed).
+enum CrossBit { kCrossBanner = 1, kCrossPopup = 2, kCrossCard = 4 };
+inline int Crossings(float banner, float popup) {
+    int bits = 0;
+    if (banner >= 0.5f) bits |= kCrossBanner;
+    if (popup >= 0.5f) bits |= kCrossPopup;
+    if (popup >= kCardCrossings || (popup >= 0.5f && banner >= 0.5f)) bits |= kCrossCard;
+    return bits;
+}
+
+// The regions for crossings (WholeBit): a crossed region stays in the eyes; a card keeps the
+// banner, the subtitles and the bottom corners in the eyes too.
+inline int WholeOf(int crossings) {
+    const bool card = (crossings & kCrossCard) != 0;
     int whole = 0;
-    if (banner < 0.5f && !card) whole |= kWholeBanner;
-    if (popup < 0.5f) whole |= kWholePopup;
+    if (!(crossings & kCrossBanner) && !card) whole |= kWholeBanner;
+    if (!(crossings & kCrossPopup)) whole |= kWholePopup;
     if (!card) whole |= kWholeLower;
     return whole;
 }
+
+// Which regions stay on their quads (WholeBit) for an image whose UI brightened it by
+// changed(u, v), this frame alone.
+template <class Changed>
+inline int Whole(const Changed& changed) {
+    float banner = 0.0f, popup = 0.0f;
+    SeamSums(changed, &banner, &popup);
+    return WholeOf(Crossings(banner, popup));
+}
+
+// --- Held, not frame by frame (bout 266) -----------------------------------------------------
+//
+// The owner (bout 266, 2026-12-09): "When the UI levels up, it flickers back and forth really
+// fast and looks bad." A card fades and scales in and out: its edges cross a seam one frame and
+// not the next, so Whole() moved it between the eyes (full size) and the small quads every
+// frame. The shader cannot keep anything from one frame to the next, so the sums are read back
+// (xr/HudLayer.cpp: a 1 x 1 pass, a few frames late) and held here: a crossing moves its region
+// after `frames` frames in a row, and it stays moved until `hold` s after it was last seen. The
+// shader takes the held bits (extra.w) together with its own of the frame, so a region still
+// leaves at once; it only comes back late.
+struct CrossHold {
+    int held = 0;          // CrossBit
+    int run[3] = {0, 0, 0};
+    float since[3] = {0.0f, 0.0f, 0.0f};
+
+    int Update(int crossings, float dt, float hold, int frames) {
+        if (!(dt >= 0.0f) || dt > 1.0f) dt = 0.0f;  // a stall or a bad clock: no time passed
+        for (int i = 0; i < 3; ++i) {
+            const int bit = 1 << i;
+            if (crossings & bit) {
+                ++run[i];
+                since[i] = 0.0f;
+                if (run[i] >= frames) held |= bit;
+            } else {
+                run[i] = 0;
+                since[i] += dt;
+                if (since[i] >= hold) held &= ~bit;
+            }
+        }
+        return held;
+    }
+};
 
 // How much of a pixel of the image (u, v from 0 to 1) the quad keeps, before the key: 1 in
 // the band along each side, fading to 0 towards the middle. The shader does the same.
