@@ -69,6 +69,12 @@ void Registry::Image(const ImageCtx& ctx) {
     }
 }
 
+void Registry::BlendFirst(const BlendCtx& ctx) {
+    for (Entry& e : entries_) {
+        if (e.installed.load(std::memory_order_acquire)) e.feature->OnBlendFirst(ctx);
+    }
+}
+
 void Registry::Blend(const BlendCtx& ctx) {
     for (Entry& e : entries_) {
         if (e.installed.load(std::memory_order_acquire)) e.feature->OnBlend(ctx);

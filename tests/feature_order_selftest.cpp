@@ -22,6 +22,15 @@
 //
 // The one row with two features, seamless+mainmenu, is why: their switches are read seamless
 // first and their images run the menu first, so no single table position for two rows keeps both.
+//
+// P4 moved OnSteadyBlend's feature calls into rows. Before (hub), with the hub's own two calls
+// between, which stay:
+//     fightblur::OnBlend(owner, set, cutscene, xr::Active()), SteadyDiagnose, FoliageBlend,
+//     worldlook::Update(cutscene), sunshine::Tick, mushin::ApplyWind(set), mushin::ApplyStorm(set),
+//     legendsworld::OnBlend(set, cutscene), chihomura::GameTick, grasstouch::GameTick, then the
+//     table (no row had a blend hook).
+//   after: feature::Table().BlendFirst(blend) (fightblur's OnBlendFirst), SteadyDiagnose,
+//     FoliageBlend, feature::Table().Blend(blend), whose rows make the rest in that order.
 //   build\bin\feature_order_selftest.exe [repo root]
 
 #include <cstdio>
@@ -91,6 +100,9 @@ std::string Normalise(std::string args) {
         {"c.cutscene", "cutscene"},
         {"c.gameplay", "gameplay"},
         {"c.menu", "menu"},
+        {"c.owner", "owner"},
+        {"c.set", "set"},
+        {"c.xrActive", "xr::Active()"},
         {"v.Dir()", "dir"},
         {"g_dir", "dir"},
     };
@@ -125,6 +137,43 @@ std::vector<std::string> CallsWithArgs(const std::string& text, const std::vecto
             depth += code[close] == '(' ? 1 : code[close] == ')' ? -1 : 0;
         }
         out.push_back(ns + "::" + fn + "(" + Normalise(code.substr(open, close - open - 1)) + ")");
+    }
+    return out;
+}
+
+// As CallsWithArgs, and also: the hub's own unqualified calls named in `bare` ("Name(args)"),
+// and each table call as "feature::Table().Method" (Effective expands it into the rows' calls
+// of that method's hook).
+std::vector<std::string> Tokens(const std::string& text, const std::vector<std::string>& skip,
+                                const std::vector<std::string>& bare = {}) {
+    const std::string code = std::regex_replace(text, std::regex("//[^\n]*"), "");
+    std::vector<std::string> out;
+    const std::regex call(R"(\b(?:([a-z_][A-Za-z0-9_]*)::)?([A-Za-z_][A-Za-z0-9_]*)\s*\()");
+    for (auto it = std::sregex_iterator(code.begin(), code.end(), call); it != std::sregex_iterator(); ++it) {
+        const std::string ns = (*it)[1].str(), fn = (*it)[2].str();
+        if (ns.empty()) {
+            bool listed = false;
+            for (const std::string& b : bare) listed = listed || fn == b;
+            if (!listed) continue;
+        }
+        bool skipped = false;
+        for (const std::string& k : skip) skipped = skipped || ns == k;
+        if (skipped) continue;
+        const size_t open = static_cast<size_t>(it->position(0) + it->length(0));
+        size_t close = open;
+        for (int depth = 1; close < code.size() && depth > 0; ++close) {
+            depth += code[close] == '(' ? 1 : code[close] == ')' ? -1 : 0;
+        }
+        const std::string name = ns.empty() ? fn : ns + "::" + fn;
+        if (name == "feature::Table") {
+            std::smatch m;
+            const std::string rest = code.substr(close, 64);
+            if (std::regex_search(rest, m, std::regex(R"(^\.([A-Za-z]+)\()"))) {
+                out.push_back("feature::Table()." + m[1].str());
+                continue;
+            }
+        }
+        out.push_back(name + "(" + Normalise(code.substr(open, close - open - 1)) + ")");
     }
     return out;
 }
@@ -206,12 +255,18 @@ void TestHub(const std::string& root) {
     Check("start: table installed before the control thread",
           install != std::string::npos && install < start.find("std::thread(ControlThread)"));
 
-    // OnSteadyBlend: the volume blend, in order, then the table's.
+    // OnSteadyBlend: since P4, two table calls around the hub's own (TestEffective).
     Same("blend: calls",
-         Calls(Region(hub, "\nvoid OnSteadyBlend(SafetyHookContext& ctx) {", "const bool inEyes"), "", kSkip),
-         {"steady::LooksLikeSet", "fightblur::OnBlend", "xr::Active", "worldlook::Update", "sunshine::Tick",
-          "mushin::ApplyWind", "mushin::ApplyStorm", "legendsworld::OnBlend", "chihomura::GameTick",
-          "grasstouch::GameTick", "xr::Active", "feature::Table"});
+         Tokens(Region(hub, "\nvoid OnSteadyBlend(SafetyHookContext& ctx) {", "const bool inEyes"), kSkip,
+                {"SteadyDiagnose", "FoliageBlend"}),
+         {"steady::LooksLikeSet(set)", "xr::Active()", "feature::Table().BlendFirst",
+          "SteadyDiagnose(owner, set, cutscene)", "FoliageBlend(set)", "feature::Table().Blend"});
+    // The blend's snapshot gives the rows what the hub passed them before.
+    const std::string blend = Region(hub, "feature::BlendCtx blend;", "feature::Table().BlendFirst(blend);");
+    Check("blend: owner", blend.find("blend.owner = owner;") != std::string::npos);
+    Check("blend: set", blend.find("blend.set = set;") != std::string::npos);
+    Check("blend: cutscene", blend.find("blend.cutscene = cutscene;") != std::string::npos);
+    Check("blend: xr", blend.find("blend.xrActive = xr::Active();") != std::string::npos);
 }
 
 // The table's rows, in order (src/feature/Features.cpp: its r.Add(&...) lines).
@@ -228,7 +283,8 @@ std::vector<std::string> Rows(const std::string& root) {
 const std::vector<std::string> kRows = {
     "taskgate::TableRow",     "cutsceneskip::TableRow", "skipseek::TableRow",     "skipprobe::TableRow",
     "mainmenu::TableRow",     "occupation::TableRow",   "fortress::TableRow",     "overrun::TableRow",
-    "gear::TableRow",         "battlefield::TableRow",  "worldlook::TableRow",    "legendsworld::TableRow",
+    "gear::TableRow",         "battlefield::TableRow",  "worldlook::TableRow",    "sunshine::TableRow",
+    "mushin::TableRow",       "legendsworld::TableRow", "chihomura::TableRow",    "grasstouch::TableRow",
     "fightblur::TableRow",    "challenge::TableRow",    "systemicdump::TableRow", "jinbuffs::TableRow",
     "storyprobe::TableRow",   "storystamp::TableRow",   "tutorials::TableRow",    "placejin::TableRow",
     "gamesound::TableRow",    "combatfxprobe::TableRow"};
@@ -253,6 +309,8 @@ std::string RowFile(const std::string& ns) {
         {"storyprobe", "StoryProbeGame"},    {"storystamp", "StoryStampGame"},
         {"tutorials", "TutorialsGame"},      {"placejin", "PlaceJinGame"},
         {"gamesound", "GameSound"},          {"combatfxprobe", "CombatFxProbeGame"},
+        {"sunshine", "SunshineGame"},        {"mushin", "Mushin"},
+        {"chihomura", "ChiHomuraGame"},      {"grasstouch", "GrassTouchGame"},
     };
     for (const auto& [n, f] : kFiles) {
         if (ns == n) return std::string("/src/game/") + f + ".cpp";
@@ -281,14 +339,22 @@ std::vector<std::string> RowCalls(const std::string& root, const std::string& ro
 // The hub's calls with the table call expanded into its rows' calls, in table order.
 std::vector<std::string> Effective(const std::string& root, const std::vector<std::string>& hubCalls,
                                    const std::string& hook) {
+    static const std::pair<const char*, const char*> kHooks[] = {
+        {"feature::Table().ReadSwitches", "ReadSwitch"}, {"feature::Table().Image", "OnImage"},
+        {"feature::Table().BlendFirst", "OnBlendFirst"}, {"feature::Table().Blend", "OnBlend"},
+    };
     std::vector<std::string> out;
     for (const std::string& c : hubCalls) {
         if (c.rfind("feature::Table(", 0) != 0) {
             out.push_back(c);
             continue;
         }
+        std::string runs = hook;
+        for (const auto& [method, h] : kHooks) {
+            if (c == method) runs = h;
+        }
         for (const std::string& row : Rows(root)) {
-            for (const std::string& r : RowCalls(root, row, hook)) out.push_back(r);
+            for (const std::string& r : RowCalls(root, row, runs)) out.push_back(r);
         }
     }
     return out;
@@ -325,6 +391,22 @@ void TestEffective(const std::string& root) {
           "challenge::GameThreadStep()", "systemicdump::NoteImage(gameplay, menu)", "storyprobe::NoteImage()",
           "storystamp::NoteImage()", "tutorials::NoteImage()", "placejin::NoteImage(gameplay)", "gamesound::Tick()",
           "combatfxprobe::NoteImage(gameplay)"});
+
+    // The blend: before P4, the hub's own lines in order, with its own two calls between (they
+    // stay); the table's call after them had no blend row. `xr::Active()` and `steady::` are the
+    // hub's reads, checked in TestHub, so they are left out here.
+    std::vector<std::string> blendSkip = kSkip;
+    blendSkip.push_back("xr");
+    blendSkip.push_back("steady");
+    Same("effective: blend calls",
+         Effective(root,
+                   Tokens(Region(hub, "\nvoid OnSteadyBlend(SafetyHookContext& ctx) {", "const bool inEyes"),
+                          blendSkip, {"SteadyDiagnose", "FoliageBlend"}),
+                   "OnBlend"),
+         {"fightblur::OnBlend(owner, set, cutscene, xr::Active())", "SteadyDiagnose(owner, set, cutscene)",
+          "FoliageBlend(set)", "worldlook::Update(cutscene)", "sunshine::Tick()", "mushin::ApplyWind(set)",
+          "mushin::ApplyStorm(set)", "legendsworld::OnBlend(set, cutscene)", "chihomura::GameTick()",
+          "grasstouch::GameTick()"});
 }
 
 }  // namespace

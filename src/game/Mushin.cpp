@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DirectBlock.h"
 #include "game/CameraProbe.h"
@@ -1353,5 +1354,24 @@ void NoteDashStrike(uintptr_t target, const char* what) {
         "placeholder, a sharp pulse (the game's lightning is not reachable yet: docs/MUSHIN.md)",
         kName, static_cast<unsigned long long>(target), n, what, roll, chance);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "mushin"; }
+    // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs; then
+    // the storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
+    void OnBlend(const feature::BlendCtx& c) override {
+        mushin::ApplyWind(c.set);
+        mushin::ApplyStorm(c.set);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::mushin

@@ -5,6 +5,10 @@
 
 #include "game/Mushin.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Mushin, the game's side (docs/MUSHIN.md). The rules are in Mushin.h. mushin.txt turns it on
 // (on in the launcher's tested settings: the owner's rule, every gameplay feature ships on).
 //
@@ -163,5 +167,9 @@ void SkillGust(float strength);
 // False while it is not known (no `resolve at`) or cannot be read. Spend lowers it by `amount`.
 bool ReadJinResolve(uintptr_t base, float* value);
 bool SpendJinResolve(uintptr_t base, float amount);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4): the
+// blend's wind and storm.
+feature::Feature& TableRow();
 
 }  // namespace tsv::mushin

@@ -49,6 +49,7 @@ public:
         g_calls.push_back("image " + name_);
         lastGameplay = ctx.gameplay;
     }
+    void OnBlendFirst(const BlendCtx&) override { g_calls.push_back("blendfirst " + name_); }
     void OnBlend(const BlendCtx&) override { g_calls.push_back("blend " + name_); }
     void OnXr(const XrCtx&) override { g_calls.push_back("xr " + name_); }
     FeatureHealth Health() const override {
@@ -131,10 +132,12 @@ void TestHooks() {
     g_calls.clear();
     img.gameplay = true;
     r.Image(img);
+    r.BlendFirst({});
     r.Blend({});
     r.Xr({});
     Check("hooks: installed only, in order",
-          g_calls == std::vector<std::string>{"image a", "image c", "blend a", "blend c", "xr a", "xr c"});
+          g_calls == std::vector<std::string>{"image a", "image c", "blendfirst a", "blendfirst c", "blend a",
+                                              "blend c", "xr a", "xr c"});
     Check("hooks: the snapshot reaches the feature", a.lastGameplay && c.lastGameplay);
 }
 

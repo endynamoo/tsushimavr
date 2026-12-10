@@ -20809,43 +20809,24 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
         return;
     }
     const bool cutscene = g_povRunActive.load(std::memory_order_relaxed);
-    // The game's fight-start blur (FightBlur.h): first, while the set is the game's own; the watch
-    // reads it, then RADIAL_BLUR_STRENGTH and _MAX are held at 0 in VR play.
-    fightblur::OnBlend(owner, set, cutscene, xr::Active());
+    // The feature table's blend hooks (src/feature/Features.cpp, docs/FEATURE-BASE.md P4), in
+    // two calls around the hub's own: first the fight-start blur (FightBlur.h), while the set is
+    // the game's own; then, after the foliage writes, the world look's gate, sunshine, Mushin's
+    // wind and storm, legends_world's red, Chi-Homura's and grass touch's effects.
+    feature::BlendCtx blend;
+    blend.owner = owner;
+    blend.set = set;
+    blend.cutscene = cutscene;
+    blend.xrActive = xr::Active();
+    blend.nowMs = GetTickCount64();
+    feature::Table().BlendFirst(blend);
     SteadyDiagnose(owner, set, cutscene);
     // Foliage (FoliageLayers.h): the bushes layer multiplies LOD_ADJUST (every mesh's LOD; the
     // grass hooks take it back out), and the far layer moves the terrain's grass sheen fade with
     // the grass's far end ("scaled by LODAdjust so that it can match the distance at which
     // grass is drawn"). The blend writes the set afresh each time, so once per blend.
     FoliageBlend(set);
-    // The world look's gate (WorldLook.h): closed in the prologue (until the spirit start is
-    // done), the title, any cutscene and a load; sunshine and legends_world act only while open.
-    worldlook::Update(cutscene);
-    // sunshine.txt (Sunshine.h): the world's clock held in daytime and the weather asked Clear,
-    // before Mushin's storm and night (they still win while the focus lasts).
-    sunshine::Tick();
-    // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs.
-    mushin::ApplyWind(set);
-    // Mushin's storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
-    mushin::ApplyStorm(set);
-    // legends_world.txt (LegendsWorldGame.h): the probe logs the look's parameters, then the
-    // Legends red is written near Oni-held camps (none in a cutscene, a menu, or while the storm
-    // writes); after the storm's writes, before steady render's pins.
-    legendsworld::OnBlend(set, cutscene);
-    // Chi-Homura's effects (ChiHomuraGame.h): spawned, kept and stopped on the game's thread.
-    chihomura::GameTick();
-    // Grass touch (GrassTouchGame.h): the displacement effects on Jin's body, forearms and hands.
-    grasstouch::GameTick();
-    // The feature table's blend hooks (src/feature/Features.cpp), after the hub's own.
-    {
-        feature::BlendCtx blend;
-        blend.owner = owner;
-        blend.set = set;
-        blend.cutscene = cutscene;
-        blend.xrActive = xr::Active();
-        blend.nowMs = GetTickCount64();
-        feature::Table().Blend(blend);
-    }
+    feature::Table().Blend(blend);
     const bool inEyes = cutscene && CutscenePovActive();
     if (steady::ForceEye(g_cutsceneDof.load(std::memory_order_relaxed), cutscene, inEyes)) {
         const steady::Applied eye = steady::ApplyPins(set, steady::kEyePins, steady::kEyePinCount);

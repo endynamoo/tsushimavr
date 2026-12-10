@@ -39,6 +39,7 @@ public:
     void ReadSwitches(const std::wstring& dir);
     // Game thread / XR thread: each installed feature, in table order.
     void Image(const ImageCtx& ctx);
+    void BlendFirst(const BlendCtx& ctx);
     void Blend(const BlendCtx& ctx);
     void Xr(const XrCtx& ctx);
 

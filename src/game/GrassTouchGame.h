@@ -5,6 +5,10 @@
 
 #include "game/GrassTouch.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Grass touch, the game's side (docs/GRASS-TOUCH.md). The rules are in GrassTouch.h.
 // grass_touch.txt is a development switch: on with no file, "off" in it turns it off.
 //
@@ -23,5 +27,9 @@ void SetSettings(bool exists, const std::string& text);
 
 // The game's thread, each tick.
 void GameTick();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4): the
+// blend's GameTick.
+feature::Feature& TableRow();
 
 }  // namespace tsv::grasstouch

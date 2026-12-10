@@ -209,6 +209,11 @@ public:
     void OnImage(const feature::ImageCtx& c) override {
         fightblur::NoteImage(c.gameplay, c.menu);
     }
+    // First, while the set is the game's own; the watch reads it, then RADIAL_BLUR_STRENGTH
+    // and _MAX are held at 0 in VR play.
+    void OnBlendFirst(const feature::BlendCtx& c) override {
+        fightblur::OnBlend(c.owner, c.set, c.cutscene, c.xrActive);
+    }
 };
 TableRowFeature g_tableRow;
 

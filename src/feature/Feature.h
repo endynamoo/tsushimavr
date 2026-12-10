@@ -118,6 +118,9 @@ public:
 
     virtual void ReadSwitch(const SwitchView&) {}
     virtual void OnImage(const ImageCtx&) {}
+    // The volume blend, twice: OnBlendFirst while the set is still the game's own (before the
+    // hub's own diagnosis and foliage writes), then OnBlend after them (P4).
+    virtual void OnBlendFirst(const BlendCtx&) {}
     virtual void OnBlend(const BlendCtx&) {}
     virtual void OnXr(const XrCtx&) {}
 
