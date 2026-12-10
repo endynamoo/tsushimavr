@@ -54,6 +54,7 @@ add_library(tsushimavr SHARED
     src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
     src/game/WarTableGame.cpp
+    src/game/SpiritGame.cpp
     src/game/AutoCalibration.cpp
     src/game/GroundRay.cpp
     src/game/RealHit.cpp
@@ -3187,6 +3188,10 @@ tsv_selftest(territory_selftest)
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)
 tsv_selftest(raids_selftest)
+# The vengeful spirit (src/game/Spirit.h, docs/SPIRIT-RESPAWN.md): spirit.txt, the gate, the
+# spawns, final death's cost, hard mode's memory.
+#   build\bin\spirit_selftest.exe
+tsv_selftest(spirit_selftest)
 tsv_selftest(liberation_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)

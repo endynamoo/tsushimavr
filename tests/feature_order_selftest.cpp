@@ -580,7 +580,7 @@ const std::vector<std::string> kRows = {
     "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow", "legends::TableRow",
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
     "jinbuffs::TableRow", "wartable::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
-    "placejin::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow",
+    "placejin::TableRow", "spirit::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow",
     "seamless::XrRow", "fade::TableRow", "xr::debugpanellayer::TableRow"};
 
 void TestTable(const std::string& root) {
@@ -697,6 +697,7 @@ std::string RowFile(const std::string& row) {
         {"storystamp::TableRow", "game/StoryStampGame"},
         {"tutorials::TableRow", "game/TutorialsGame"},
         {"placejin::TableRow", "game/PlaceJinGame"},
+        {"spirit::TableRow", "game/SpiritGame"},
         {"gamesound::TableRow", "game/GameSound"},
         {"combatfxprobe::TableRow", "game/CombatFxProbeGame"},
         {"seamless::XrRow", "game/SeamlessBootGame"},
@@ -937,6 +938,7 @@ const std::vector<std::string> kStartBefore = {
     "ghostclones::Install(base)",
     "jutsu::Install(base)",
     "sneak::InstallNotice(base)",
+    "spirit::Install(base)",
     "safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry)",
     "safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn)",
     "safetyhook::create_mid(base + 0xAB412E, &OnRenderCamera)",
@@ -973,6 +975,7 @@ const std::vector<std::string> kStopBefore = {
     "jinbuffs::Remove()",
     "systemicdump::Remove()",
     "combatfxprobe::Remove()",
+    "spirit::Remove()",
 };
 
 // Stop() since P3: the reverse of the install order (by stage, then table order). The same 26
@@ -980,6 +983,7 @@ const std::vector<std::string> kStopBefore = {
 // Why that is safe, pair by pair: docs/FEATURE-BASE.md "As built (P3)".
 const std::vector<std::string> kStopAfter = {
     "autocal::Stop()",
+    "spirit::Remove()",
     "sneak::RemoveNotice()",
     "enemies::Remove()",
     "attackers::Remove()",
@@ -1030,6 +1034,7 @@ const std::vector<std::string> kBodyBefore = {
     "nativespine::GazeHeading(centre)",
     "enemies::HordeTick(eye, gaze, bodyHero)",
     "legends::Tick(jin, bodyHero)",
+    "spirit::Step(b.jin)",
 };
 
 // The XR thread's frame before P6: the hub's sequence, from the pair's log to the first frame's
@@ -1077,7 +1082,7 @@ void TestEffective(const std::string& root) {
           "fortress::ReadSwitch(dir)", "raids::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "territory::ReadSwitch(dir)",
           "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
           "storyprobe::ReadSwitch(dir)",
-          "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)",
+          "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
           "combatfxprobe::ReadSwitch(dir)"});
 
     // Each image: before P2, the hub's own lines, with `kind == CameraKind::Player` as gameplay,
@@ -1096,7 +1101,7 @@ void TestEffective(const std::string& root) {
           "battlefield::NoteImage(gameplay, menu)", "worldlook::NoteImage(gameplay, cutscene, menu)",
           "legendsworld::NoteImage(gameplay, menu)", "fightblur::NoteImage(gameplay, menu)",
           "challenge::GameThreadStep()", "systemicdump::NoteImage(gameplay, menu)", "storyprobe::NoteImage()",
-          "storystamp::NoteImage()", "tutorials::NoteImage()", "placejin::NoteImage(gameplay)", "gamesound::Tick()",
+          "storystamp::NoteImage()", "tutorials::NoteImage()", "placejin::NoteImage(gameplay)", "spirit::NoteImage(c)", "gamesound::Tick()",
           "combatfxprobe::NoteImage(gameplay)"});
 
     // The blend: before P4, the hub's own lines in order, with its own two calls between (they
@@ -1113,7 +1118,7 @@ void TestEffective(const std::string& root) {
          {"fightblur::OnBlend(owner, set, cutscene, xr::Active())", "SteadyDiagnose(owner, set, cutscene)",
           "FoliageBlend(set)", "worldlook::Update(cutscene)", "sunshine::Tick()", "mushin::ApplyWind(set)",
           "mushin::ApplyStorm(set)", "legendsworld::OnBlend(set, cutscene)", "chihomura::GameTick()",
-          "grasstouch::GameTick()"});
+          "grasstouch::GameTick()", "spirit::GameTick()"});
 
     // Start(): the five table calls, each expanded into its stage's rows' Install calls in table
     // order, give back the pre-P3 sequence exactly: every install with its arguments, at the same
@@ -1318,7 +1323,7 @@ const std::vector<std::string> kControlBefore = {
     "fortress::ReadSwitch(dir)", "raids::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "territory::ReadSwitch(dir)",
     "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
     "storyprobe::ReadSwitch(dir)",
-    "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)",
+    "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
     "combatfxprobe::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
 };
 
@@ -1390,6 +1395,7 @@ const std::vector<std::string> kControlWho = {
     "AfterViewNear storystamp::TableRow: storystamp::ReadSwitch(dir)",
     "AfterViewNear tutorials::TableRow: tutorials::ReadSwitch(dir)",
     "AfterViewNear placejin::TableRow: placejin::ReadSwitch(dir)",
+    "AfterViewNear spirit::TableRow: spirit::ReadSwitch(dir)",
     "AfterViewNear combatfxprobe::TableRow: combatfxprobe::ReadSwitch(dir)",
 };
 

@@ -1,0 +1,340 @@
+// Offline checks for the vengeful spirit (src/game/Spirit.h, docs/SPIRIT-RESPAWN.md): spirit.txt,
+// the smoke's names (their hashes as the game's), the gate (never in the intro), Jin's life and
+// the death event, final death's cost, hard mode's memory of a death, the spawns (a load, the
+// respawn after a death, fast travel, the wake) and what follows a psys try.
+//   build\bin\spirit_selftest.exe
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "core/ShippedDefaults.h"
+#include "game/Spirit.h"
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+using namespace tsv::spirit;
+
+void TestParse() {
+    int bad = -1;
+    Settings s = Parse(false, "", &bad);
+    Check("parse: no file is off", !s.on && bad == 0);
+    s = Parse(true, "", &bad);
+    Check("parse: an empty file is on, the defaults", s.on && s.smoke == SmokeWay::Auto && s.finalDeath && !s.hard &&
+                                                         s.wake && s.delayMs == 600 && !s.anytime && s.key == 0);
+    s = Parse(true, "off");
+    Check("parse: off", !s.on);
+    s = Parse(true, "on\nsmoke auto\nfinal_death on\nhard off\n", &bad);
+    Check("parse: the shipped words", s.on && s.smoke == SmokeWay::Auto && s.finalDeath && !s.hard && bad == 0);
+    s = Parse(true, "smoke psys", &bad);
+    Check("parse: smoke psys", s.smoke == SmokeWay::Psys && bad == 0);
+    s = Parse(true, "smoke bomb");
+    Check("parse: smoke bomb", s.smoke == SmokeWay::Bomb);
+    s = Parse(true, "smoke off");
+    Check("parse: smoke off", s.smoke == SmokeWay::Off);
+    s = Parse(true, "nosmoke");
+    Check("parse: nosmoke", s.smoke == SmokeWay::Off);
+    s = Parse(true, "smoke hard", &bad);
+    Check("parse: bare smoke is auto, the next word read", s.smoke == SmokeWay::Auto && s.hard && bad == 0);
+    s = Parse(true, "hard");
+    Check("parse: bare hard is on", s.hard);
+    s = Parse(true, "hard on");
+    Check("parse: hard on", s.hard);
+    s = Parse(true, "hard off final_death off");
+    Check("parse: hard off, final_death off", !s.hard && !s.finalDeath);
+    s = Parse(true, "no_final_death");
+    Check("parse: no_final_death", !s.finalDeath);
+    s = Parse(true, "wake off");
+    Check("parse: wake off", !s.wake);
+    s = Parse(true, "nowake");
+    Check("parse: nowake", !s.wake);
+    s = Parse(true, "delay 1500", &bad);
+    Check("parse: delay", s.delayMs == 1500 && bad == 0);
+    s = Parse(true, "delay 99999", &bad);
+    Check("parse: delay out of range refused", s.delayMs == 600 && bad == 1);
+    s = Parse(true, "delay x", &bad);
+    Check("parse: delay not a number refused", s.delayMs == 600 && bad == 1);
+    s = Parse(true, "anytime");
+    Check("parse: anytime", s.anytime);
+    s = Parse(true, "effect 0xF55643D1C0466E41");
+    Check("parse: effect 0x hex", s.key == 0xF55643D1C0466E41ull && s.keyName == "0xF55643D1C0466E41");
+    s = Parse(true, "effect F55643D1C0466E41");
+    Check("parse: effect bare hex", s.key == 0xF55643D1C0466E41ull);
+    s = Parse(true, "effect fx_legends_smoke_heal");
+    Check("parse: effect by name, hashed as the game does", s.key == 0x39127BBEF3B5ACA6ull);
+    s = Parse(true, "effect", &bad);
+    Check("parse: effect with no key", s.key == 0 && bad == 1);
+    s = Parse(true, "# hard\non # smoke off\n", &bad);
+    Check("parse: comments", s.on && !s.hard && s.smoke == SmokeWay::Auto && bad == 0);
+    s = Parse(true, "HARD On SMOKE Bomb", &bad);
+    Check("parse: any case", s.hard && s.smoke == SmokeWay::Bomb && bad == 0);
+    s = Parse(true, "fly", &bad);
+    Check("parse: an unknown word counted", bad == 1 && s.on);
+}
+
+void TestNames() {
+    // The hashes the research found in the game's data (docs/SPIRIT-RESPAWN.md section 1).
+    Check("names: spawn_in", tsv::fxcat::NameHash("fx_legends_player_spawn_in") == 0xF55643D1C0466E41ull);
+    Check("names: warp_player", tsv::fxcat::NameHash("fx_legends_warp_player") == 0xC27FF682353088D0ull);
+    Check("names: vanish_appear", tsv::fxcat::NameHash("fx_legends_vanish_appear") == 0xB338A33F3676CCA7ull);
+    uint64_t keys[8];
+    const char* names[8];
+    int n = SmokeKeys(Parse(true, ""), keys, names, 8);
+    Check("keys: the three names in order", n == 3 && keys[0] == 0xF55643D1C0466E41ull &&
+                                                keys[1] == 0xC27FF682353088D0ull && keys[2] == 0xB338A33F3676CCA7ull);
+    n = SmokeKeys(Parse(true, "effect 0x1234567890"), keys, names, 8);
+    Check("keys: the file's effect first", n == 4 && keys[0] == 0x1234567890ull &&
+                                               std::strcmp(names[0], "spirit.txt's effect") == 0);
+    n = SmokeKeys(Parse(true, "effect fx_legends_warp_player"), keys, names, 8);
+    Check("keys: the effect named once", n == 3 && keys[0] == 0xC27FF682353088D0ull &&
+                                             keys[1] == 0xF55643D1C0466E41ull && keys[2] == 0xB338A33F3676CCA7ull);
+    n = SmokeKeys(Parse(true, ""), keys, names, 2);
+    Check("keys: room respected", n == 2);
+}
+
+void TestGate() {
+    GateIn in;
+    Check("gate: nothing known is closed", Gate(in) == GateWhy::Unknown);
+    in.graphKnown = true;
+    in.prologueActive = true;
+    Check("gate: the intro is closed", Gate(in) == GateWhy::Prologue);
+    in.spiritStartDone = true;
+    Check("gate: the spirit start done opens it (the stamp's rows may lag)", Gate(in) == GateWhy::Open);
+    in = GateIn{};
+    in.graphKnown = true;
+    Check("gate: past the prologue (a save after it) is open", Gate(in) == GateWhy::Open);
+    in.title = true;
+    Check("gate: the title is closed", Gate(in) == GateWhy::Title);
+    in.spiritStartDone = true;
+    Check("gate: the title closes it even after the spirit start", Gate(in) == GateWhy::Title);
+    in.anytime = true;
+    Check("gate: anytime opens it", Gate(in) == GateWhy::Open);
+    in = GateIn{};
+    in.spiritStartDone = true;
+    Check("gate: the spirit start done with the graph not read is open", Gate(in) == GateWhy::Open);
+}
+
+void TestLife() {
+    Check("life: not read", LifeOf(false, 0, true, 100.0f) == Life::Unknown);
+    Check("life: alive", LifeOf(true, 0, true, 100.0f) == Life::Alive);
+    Check("life: alive, health not read", LifeOf(true, 0, false, 0.0f) == Life::Alive);
+    Check("life: state 0 with no health is not known yet", LifeOf(true, 0, true, 0.0f) == Life::Unknown);
+    Check("life: downed", LifeOf(true, 2, true, 0.0f) == Life::Downed);
+    Check("life: dead", LifeOf(true, 3, true, 0.0f) == Life::Dead);
+    Check("life: other states", LifeOf(true, 1, true, 10.0f) == Life::Unknown);
+
+    // Today's death (13:37:26 downed, 13:37:30 dead, the reload, a new Jin alive).
+    DeathWatch w;
+    Check("death: first alive is no event", w.Update(Life::Alive) == DeathEvent::None);
+    Check("death: unknown is no event", w.Update(Life::Unknown) == DeathEvent::None);
+    Check("death: downed", w.Update(Life::Downed) == DeathEvent::Downed);
+    Check("death: downed again: none", w.Update(Life::Downed) == DeathEvent::None);
+    Check("death: died", w.Update(Life::Dead) == DeathEvent::Died);
+    Check("death: the load (unknown)", w.Update(Life::Unknown) == DeathEvent::None);
+    Check("death: back after the reload", w.Update(Life::Alive) == DeathEvent::Back);
+    Check("death: downed again", w.Update(Life::Downed) == DeathEvent::Downed);
+    Check("death: a revive is GotUp", w.Update(Life::Alive) == DeathEvent::GotUp);
+    Check("death: dead straight from alive", w.Update(Life::Dead) == DeathEvent::Died);
+    DeathWatch fresh;
+    Check("death: dead first is no event (no change seen)", fresh.Update(Life::Dead) == DeathEvent::None);
+    Check("death: then alive is Back", fresh.Update(Life::Alive) == DeathEvent::Back);
+}
+
+void TestFinal() {
+    Check("final: the game's cost kept when off", ReviveCost(3.0f, false) == 3.0f);
+    Check("final: more than any Resolve when on", ReviveCost(3.0f, true) >= 1.0e8f);
+    // The offer compares Resolve >= cost: infinite Resolve gives the most (3 + stat 167).
+    Check("final: even 100 Resolve is short", !(100.0f >= ReviveCost(1.0f, true)));
+}
+
+void TestHard() {
+    DeathMemory m;
+    Check("hard: nothing pending at first", !m.Pending(1000));
+    m.Died(10000);
+    Check("hard: pending after the death", m.Pending(12000));
+    Check("hard: the reload's give-back kept (hard, open)", KeepWeapons(true, true, m.Pending(14000)));
+    Check("hard: not hard: given back", !KeepWeapons(false, true, m.Pending(14000)));
+    Check("hard: the gate closed (the intro): given back", !KeepWeapons(true, false, m.Pending(14000)));
+    m.Spawned(20000);
+    Check("hard: still pending just after the spawn (alive again)", m.Pending(23000));
+    Check("hard: over after the spawn's margin", !m.Pending(20000 + kAfterSpawnMs + 1));
+    m.Spawned(40000);
+    Check("hard: a second spawn does not reopen it", !m.Pending(40001));
+    m.Died(100000);
+    Check("hard: a new death", m.Pending(100001));
+    Check("hard: a death screen left too long", !m.Pending(100000 + kDeathPendingMs + 1));
+    m.Died(500000);
+    m.Forget();
+    Check("hard: the title forgets it (a load from the menu)", !m.Pending(500001));
+    DeathMemory zero;
+    zero.Died(0);
+    Check("hard: a death at tick 0 still counts", zero.Pending(1));
+}
+
+SpawnIn Play(uint64_t now, uintptr_t jin) {
+    SpawnIn in;
+    in.now = now;
+    in.jin = jin;
+    in.play = true;
+    in.alive = true;
+    in.delayMs = 600;
+    return in;
+}
+
+void TestSpawns() {
+    SpawnWatch w;
+    // The first Jin after the title: a load, played once play has settled 600 ms.
+    SpawnIn in = Play(1000, 0xA000);
+    Check("spawn: first Jin asks a load, not yet", w.Update(in) == Why::None && w.pending() == Why::Load);
+    in.now = 1500;
+    Check("spawn: not settled yet", w.Update(in) == Why::None);
+    in.now = 1700;
+    Check("spawn: the load's smoke after 600 ms of play", w.Update(in) == Why::Load);
+    in.now = 2500;
+    Check("spawn: once", w.Update(in) == Why::None && w.pending() == Why::None);
+
+    // A death: downed, dead (the old Jin), then the reload's clock restart and a new Jin.
+    in = Play(10000, 0xA000);
+    in.alive = false;
+    in.dead = true;
+    Check("spawn: dying asks nothing", w.Update(in) == Why::None);
+    in = Play(14000, 0xA000);
+    in.alive = false;
+    in.play = false;
+    in.restart = true;
+    Check("spawn: the reload's restart asks, not played in the black", w.Update(in) == Why::None &&
+                                                                          w.pending() == Why::Death);
+    in = Play(17000, 0xB000);
+    in.scene = true;
+    Check("spawn: a new Jin in a scene: waits", w.Update(in) == Why::None && w.pending() == Why::Death);
+    in = Play(17100, 0xB000);
+    in.black = true;
+    Check("spawn: the mod's fade still black: waits", w.Update(in) == Why::None);
+    in = Play(17200, 0xB000);
+    Check("spawn: settling", w.Update(in) == Why::None);
+    in.now = 17900;
+    Check("spawn: the respawn after a death", w.Update(in) == Why::Death);
+
+    // Fast travel: the clock restarts, the heuristic says travelled.
+    in = Play(30000, 0xB000);
+    in.restart = true;
+    in.travelled = true;
+    Check("spawn: fast travel asks", w.Update(in) == Why::None && w.pending() == Why::Travel);
+    in = Play(30700, 0xB000);
+    Check("spawn: the fast-travel arrival", w.Update(in) == Why::Travel);
+
+    // A load from the menu: a restart with no death.
+    in = Play(40000, 0xB000);
+    in.restart = true;
+    w.Update(in);
+    in = Play(40700, 0xB000);
+    Check("spawn: a load from the menu", w.Update(in) == Why::Load);
+
+    // A new Jin and a restart in one load: one smoke.
+    in = Play(50000, 0xC000);
+    in.restart = true;
+    w.Update(in);
+    in = Play(50700, 0xC000);
+    Check("spawn: one smoke for a load seen twice", w.Update(in) == Why::Load);
+    in.now = 51500;
+    Check("spawn: no second", w.Update(in) == Why::None);
+
+    // The wake on the shore: the spirit start's summary.
+    in = Play(60000, 0xC000);
+    in.wake = true;
+    w.Update(in);
+    in = Play(60700, 0xC000);
+    Check("spawn: the wake", w.Update(in) == Why::Wake);
+
+    // A death ranks over a load in the same arrival.
+    in = Play(70000, 0xC000);
+    in.alive = false;
+    in.dead = true;
+    w.Update(in);
+    in = Play(71000, 0xD000);
+    in.restart = true;
+    in.travelled = true;  // the heuristic fooled (START and Y on the death screen)
+    w.Update(in);
+    in = Play(71700, 0xD000);
+    Check("spawn: a death ranks over fast travel", w.Update(in) == Why::Death);
+
+    // A get-up without a respawn (final death off): the death is over after a while.
+    in = Play(80000, 0xD000);
+    in.alive = false;
+    in.dead = true;
+    w.Update(in);
+    in = Play(81000, 0xD000);
+    w.Update(in);
+    in.now = 81000 + kDeathOverMs + 10;
+    w.Update(in);
+    in = Play(120000, 0xD000);
+    in.restart = true;
+    w.Update(in);
+    in = Play(120700, 0xD000);
+    Check("spawn: a later load is a load, not that death's", w.Update(in) == Why::Load);
+
+    // Never settled: dropped.
+    in = Play(200000, 0xD000);
+    in.restart = true;
+    in.play = false;
+    w.Update(in);
+    in.now = 200000 + kMostPendingMs + 1;
+    Check("spawn: never settled is dropped", w.Update(in) == Why::None && w.pending() == Why::None &&
+                                                 w.TakeDropped() && !w.TakeDropped());
+
+    // delay 0: at once.
+    SpawnWatch z;
+    in = Play(5, 0xE000);
+    in.delayMs = 0;
+    Check("spawn: delay 0 plays at the first settled image", z.Update(in) == Why::Load);
+}
+
+void TestAfter() {
+    Check("after: started", AfterPsys(SmokeWay::Auto, PsysResult::Started, 0) == After::Done);
+    Check("after: scanning waits", AfterPsys(SmokeWay::Auto, PsysResult::Scanning, 100) == After::Wait);
+    Check("after: scanning too long: the bomb", AfterPsys(SmokeWay::Auto, PsysResult::Scanning, kScanWaitMs) == After::Bomb);
+    Check("after: not found: the bomb (auto)", AfterPsys(SmokeWay::Auto, PsysResult::NotFound, 0) == After::Bomb);
+    Check("after: not found: nothing (psys)", AfterPsys(SmokeWay::Psys, PsysResult::NotFound, 0) == After::Nothing);
+    Check("after: no psys code: the bomb (auto)", AfterPsys(SmokeWay::Auto, PsysResult::NotReady, 0) == After::Bomb);
+    Check("after: the call failed: the bomb (auto)", AfterPsys(SmokeWay::Auto, PsysResult::Failed, 0) == After::Bomb);
+}
+
+void TestShipped() {
+    bool found = false;
+    for (const auto& d : tsv::shipped::All()) {
+        if (std::wstring(d.file) != L"spirit.txt") continue;
+        found = true;
+        int bad = -1;
+        const Settings s = Parse(true, d.text, &bad);
+        Check("shipped: spirit.txt on, smoke auto, final death on, hard off",
+              s.on && s.smoke == SmokeWay::Auto && s.finalDeath && !s.hard && bad == 0);
+    }
+    Check("shipped: spirit.txt is shipped", found);
+}
+
+}  // namespace
+
+int main() {
+    TestParse();
+    TestNames();
+    TestGate();
+    TestLife();
+    TestFinal();
+    TestHard();
+    TestSpawns();
+    TestAfter();
+    TestShipped();
+    std::printf("spirit_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
