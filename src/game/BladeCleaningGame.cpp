@@ -36,7 +36,16 @@ uint8_t g_noSetterSaid = 0;  // by BladeId bit
 
 const char* SideName(int side) { return side == 0 ? "left" : "right"; }
 
-const weapon::BloodProfile* ProfileOf(weapon::BladeId id) { return weapon::Blood().Of(id); }
+// The blade's profile as it is shown (WeaponBlood.h LiveProfile: the tanto's tip from its box, as
+// its hits fit it), or null (no profile: an enemy's weapon). Under g_lock (Step, Wiped).
+const weapon::BloodProfile* ProfileOf(weapon::BladeId id) {
+    static weapon::BloodProfile live[weapon::kBloodBlades];
+    const int i = static_cast<int>(id);
+    if (i < 0 || i >= weapon::kBloodBlades || !weapon::LiveProfile(weapon::Blood(), id, &live[i])) {
+        return nullptr;
+    }
+    return &live[i];
+}
 
 // "the katana's" for the lines.
 void Possessive(const char* name, char* out, size_t size) {
@@ -252,8 +261,9 @@ void Wiped(weapon::BladeId blade, int side, bool clean) {
     }
     ApplyWipe(*p, c.on ? c.wipeAmount : 1.0f, clean);
     Log("clean: wipe: blade and hilt -> %.2f and %.2f (%s, the %s hand; %.2f and %.2f before, the "
-        "mod's count): the hilt's strips from Z %.0f to the guard %.0f%s",
-        st.blade, st.hilt, p->name, SideName(side), was, hilt, p->hiltZ, p->guardZ,
+        "mod's count): the hilt's strips from Z %.0f to the guard %.0f (the blade %.0f..%.1f)%s",
+        st.blade, st.hilt, p->name, SideName(side), was, hilt, p->hiltZ, p->guardZ, p->guardZ,
+        p->tipZ,
         clean && (!c.on || c.wipeAmount >= 0.999f)
             ? ", then the game's clean of the whole model, twice"
             : clean ? ", and strips over the blade (wipe_amount below 1)"

@@ -7453,6 +7453,10 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     }
     const float length = tanto::TipOf(thing && thing->boxed ? thing->box[6] : NAN);
     const float handle = tanto::HandleMiddle(thing && thing->boxed ? thing->box[2] : NAN);
+    // The weapon system's blood (WeaponBlood.h): its live tip for the cleaning's range (the hits
+    // fit theirs to it), and its model for blood.txt (the hand's blood on its hilt, as the katana's).
+    weapon::NoteLiveTip(weapon::BladeId::Tanto, length);
+    if (thing) gash::NoteBladeThing(weapon::BladeId::Tanto, thing->item);
 
     // dual_wield.txt (DualWield.h, docs/DUAL-WIELD.md): the tanto in the left hand. A left
     // grip at its handle (within `reach`, nearer its handle than its sheath's middle, the left
@@ -9601,7 +9605,10 @@ void CleanBlades(uintptr_t joints, uint32_t count, bool katanaHeld) {
             known = g_tantoHeldKnown;
             std::memcpy(frame, g_tantoHeld, sizeof(frame));
         }
-        const weapon::BloodProfile* p = table.Of(weapon::BladeId::Tanto);
+        // Its blade as shown (WeaponBlood.h LiveProfile: the tip of its box), as its hits have it.
+        weapon::BloodProfile live;
+        const weapon::BloodProfile* p =
+            weapon::LiveProfile(table, weapon::BladeId::Tanto, &live) ? &live : nullptr;
         if (known && p) {
             add(g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed), weapon::BladeId::Tanto, 0,
                 p->name, frame, p->guardZ, p->tipZ,
@@ -10405,7 +10412,9 @@ WipeHand RunWipe(int side, weapon::BladeId id, const float* frame, bool allowed,
     WipeRunning& r = g_wipeRun;
     std::lock_guard lock(r.mutex);
     const int bladeNo = static_cast<int>(id);
-    const weapon::BloodProfile* profile = weapon::Blood().Of(id);
+    // The blade as shown (WeaponBlood.h LiveProfile): the wipe spans what the hits bloody.
+    weapon::BloodProfile live;
+    const weapon::BloodProfile* profile = weapon::LiveProfile(weapon::Blood(), id, &live) ? &live : nullptr;
     if (side < 0 || side > 1 || bladeNo < 0 || bladeNo > 1 || !profile) {
         ClearWipeLocked("no blood profile for that blade");
         return out;

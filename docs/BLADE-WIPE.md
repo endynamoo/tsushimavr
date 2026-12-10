@@ -282,3 +282,38 @@ own `gash: the wipe took blood off ...` / `gash: the wipe's clean ...` (twice fo
    `clean: arm wipe ... spine`, then `clean: arm wipe (spine to the left bicep)`. Edge down: `EDGE
    faces ...: no wipe`.
 5. The tanto, and an enemy's sword (`no blood setter for it`, once).
+
+## The tanto's blade blood and its cleaning range (2026-12-10)
+
+The owner: "The tanto also doesn't get bloody. The actual blade, the hilt does ... the same issue
+that we're running into with the katana blade and being able to clean that."
+
+What the logs showed (tsushimavr.5.log 13:45 to 14:36, every tanto hit): `gash: the tanto's blood: 4
+spot(s) ... spread from 36% to 87% of it (Z 13 to 31 cm along it, guard 0, tip 36.1) ... placed in the
+blade's own frame (... the ends 0.0 cm from its own frame: Z 0.0 0.0 1.0 and 0.0 -0.0 36.1); its level
+0.486 -> 1.000: RAISED`. So the spots are on the tanto's blade in its own frame (Z 13 to 31 of a 0 to
+36.1 blade, its box -9.4 to 36.1), the same frame the mesh is shown in: the placement and its axis are
+**not** wrong. Two real faults were found, both fixed:
+
+- **Its hilt got ten times the katana's hand blood.** The game passes Jin's hand's and arm's blood to
+  the blade in his hand (+0x5874D0, an actor on the request). blood.txt scaled that x`katana_hand`
+  (0.25) on the katana but let it through on the tanto as Jin's own, x`body` (2.5) amount and limits
+  (its level was already 0.486 before its first hit). Now the tanto's are the katana's
+  (`Blood.h BladeRequestKind`), and its model is known from the moment it is shown
+  (`gash::NoteBladeThing`), not only after its first hit.
+- **The cleaning spanned a shorter blade than the hits.** The hits fit the tanto to its box's tip
+  (36.1); the flick, the arm wipe and the hand's wipe used the profile's 26, so the strips stopped
+  short of the outer 10 cm. Now everything reads `weapon::LiveProfile` (the profile fitted to the tip
+  the pose notes, `NoteLiveTip`). The katana's range was checked the same way and was right: its spots
+  (Z 24 to 86) are inside its flick (16 to 85.6) and wipe (-20 to 85.6) strips.
+
+Why the blade itself shows less than the hilt is still **not proven**: with the hilt's x2.5 blood gone
+it may simply be that the hilt drowned it out. If the blade still shows nothing, the next suspect is
+the tanto's blade material not drawing the blood mask (the game's asset), which the mod cannot change.
+
+Log: `gash: the tanto's blood: 4 spot(s) at Z 13 to 31 cm (blade 0..36.1, hilt -10..0: all on the
+blade) on its model ...`; `blood: another blade's model ... (the tanto's)` as soon as it is shown;
+`clean: FLICK ... to the tip 36.1 cm`; `clean: wipe: ... (the blade 0..36.1)`.
+
+**Headset test** (untested): fight with the tanto, look at it: is the blade red and the hilt only a
+little? Flick it: does the blade clean to its tip? Pinch-wipe it to DONE: blade and hilt clean?

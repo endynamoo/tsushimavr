@@ -64,6 +64,18 @@ inline constexpr float kWholeBody = 1.0e30f;  // a radius this big is the whole 
 inline constexpr float kFaceAbove = 140.0f;   // cm above his feet: his head and face
 inline constexpr float kKatanaHand = 0.25f;   // a body's blood passed on to the katana (the hilt)
 
+// A blood request on a blade's model that is not the katana (the tanto, WeaponBlood.h): the
+// blade's own (no actor: the gash's spots, the game's blade blood), a body's passed on to it (an
+// actor: +0x5874D0 hands Jin's hand's and arm's blood to his attached things, the blade in his
+// hand too: its hilt), or neither (not on that blade, or no place).
+enum class BladeRequest { None, Own, Hand };
+inline BladeRequest BladeRequestKind(bool onBlade, bool hasActor, bool noActor, bool placed) {
+    if (!onBlade) return BladeRequest::None;
+    if (hasActor) return BladeRequest::Hand;
+    if (noActor && placed) return BladeRequest::Own;
+    return BladeRequest::None;
+}
+
 // --- The game's code, at its place on build v1053.9.1110.1020 --------------------------------
 
 struct Site {
@@ -306,7 +318,7 @@ inline int Describe(const Config& c, char* out, size_t size) {
                          "particles x%.2f, the materials' constant x%.2f, the mod's katana blood "
                          "(the wipe's strokes) x%.2f; the game's blood on the katana (within %.0f "
                          "cm of the player's blade) x%.2f, its spots' radius x%.2f; a body's "
-                         "blood passed on to the katana (its hilt) x%.2f; a request at his "
+                         "blood passed on to the katana or the tanto (its hilt) x%.2f; a request at his "
                          "head or face (%.0f cm or more above his feet; 0 none) and its spot at "
                          "the game's own amount%s; only "
                          "while the game's Blood option is on",
