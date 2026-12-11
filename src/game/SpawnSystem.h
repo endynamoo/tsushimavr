@@ -827,6 +827,33 @@ private:
     uintptr_t at_[kSize] = {};
 };
 
+// --- The roster's per-member array (crash 13's root, docs/SPAWN-NEVER-APPEARS.md) --------------
+//
+// A roster keeps one 16-byte entry (two counted pointers) per member at +0x180 (count +0x188,
+// capacity +0x194), sized to the member count (+0x228) only when a request links or unlinks
+// (+0xB4C07F -> +0xB4D4F0). Members the mod adds after the start are past its end, and the person
+// bind's +0xB4C490 (no bounds check) released the two pointers lying there. So:
+// 1. after each member the mod adds, the array grows to the member count (the game's resize);
+// 2. a net at +0xB4C490 grows it before an index past its end is read (logged: 0 expected);
+// 3. the save component's entry write +0xCA3E50 (from +0xB4D920) is skipped for an index past
+//    its own array (+0xCA3E30 returns -1 for those, so the game would write out of bounds).
+inline constexpr int32_t kMostSlots = 4096;  // a sane roster: never more members than this
+// The size the per-member array must grow to after a member is added, or 0 if none.
+inline int32_t SlotsGrowTo(int32_t slots, int32_t members) {
+    if (members <= 0 || members > kMostSlots || slots < 0) return 0;
+    return slots < members ? members : 0;
+}
+// The net: index `index` is about to be read from an array of `slots` in a roster of `members`.
+// The size to grow to first, or 0 if the read is in bounds (or the numbers are not sane: the
+// game's code runs unchanged).
+inline int32_t SlotsGrowForIndex(int32_t index, int32_t slots, int32_t members) {
+    if (index < 0 || slots < 0 || index < slots) return 0;
+    const int32_t want = members > index ? members : index + 1;
+    return want <= kMostSlots ? want : 0;
+}
+// The save component's write (+0xCA3E50) runs only for an index inside its array.
+inline bool SaveSlotInRange(int32_t index, int32_t count) { return index >= 0 && index < count; }
+
 // Calm play stopped since the last look (it was on, it is off): end all the mod's persons now.
 inline bool CalmEnded(bool wasCalm, bool calm) { return wasCalm && !calm; }
 

@@ -89,6 +89,41 @@ using WeakFn = void (*)(uintptr_t holder, uintptr_t* slot);
 constexpr uintptr_t kRosterFreeAt = 0xB499E0;
 constexpr uint8_t kRosterFreeCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83,
                                        0xEC, 0x20, 0x8B, 0xDA, 0x48, 0x8B, 0xF9, 0xE8};
+// The roster's per-member array (crash 13's root, SpawnSystem.h "The roster's per-member array"):
+// at roster+0x180 (pointer; +0x188 count, +0x194 capacity; 16 bytes an entry). The game's resize
+// (+0xB4D4F0(array, n): grows to exactly n, moves the entries, zero-fills the new ones), its own
+// call at the request link (+0xB4C082 `lea rcx,[r15+0x90]; mov edx,[rax+0x228]; call +0xB4D4F0`:
+// the array is the roster's +0xF0 part's +0x90), and the unchecked read (+0xB4C4C3 `shl rbx,4;
+// add rbx,[rcx+0x90]`) in +0xB4C490(roster+0xF0, i), where the net is hooked (its entry).
+constexpr uintptr_t kResizeSlotsAt = 0xB4D4F0;
+constexpr uint8_t kResizeSlotsCode[] = {0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x5B, 0x18, 0x49, 0x89, 0x6B,
+                                        0x20, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x40, 0x8B,
+                                        0x41, 0x08, 0x48, 0x8B, 0xD9, 0x48, 0x63, 0xEA, 0x3B, 0xC5};
+constexpr uintptr_t kGameResizeCallAt = 0xB4C082;
+constexpr uint8_t kGameResizeCallCode[] = {0x49, 0x8D, 0x8F, 0x90, 0x00, 0x00, 0x00, 0x8B, 0x90,
+                                           0x28, 0x02, 0x00, 0x00, 0xE8, 0x5C, 0x14, 0x00, 0x00};
+constexpr uintptr_t kSlotReadAt = 0xB4C4C3;
+constexpr uint8_t kSlotReadCode[] = {0x48, 0xC1, 0xE3, 0x04, 0x48, 0x03, 0x99, 0x90, 0x00, 0x00, 0x00};
+constexpr uintptr_t kSlotNetAt = 0xB4C490;
+constexpr uint8_t kSlotNetCode[] = {0x40, 0x57, 0x48, 0x83, 0xEC, 0x40, 0x83, 0x79, 0x10, 0x00};
+constexpr uintptr_t kRosterSlots = 0x180, kRosterSlotCount = 0x188;
+constexpr uintptr_t kSlotPart = 0xF0;  // +0xB4C490's rcx: the roster's part; [part] = the roster
+using ResizeSlotsFn = void (*)(uintptr_t array, int32_t count);
+// The second out-of-bounds write (allies' rosters): +0xB4D920(roster, i) reads the save component
+// (0x13) and, when +0xCA3E30(comp+0x20, i) (bounds-checked: -1 past its end) differs from the
+// person's team, calls +0xCA3E50(comp+0x20, i, team), which writes 16 bytes at [comp+0x30]+i*16
+// unchecked. The net at +0xB4D9A6 (`mov r8d,edi; lea rcx,[rbx+0x20]; mov edx,esi; call
+// +0xCA3E50`, rbx = comp, esi = i) skips that write (and its dirty mark) to +0xB4D9C1 when i is
+// past [comp+0x38], the component array's count.
+constexpr uintptr_t kSaveWriteAt = 0xB4D9A6, kSaveWriteSkipTo = 0xB4D9C1;
+constexpr uint8_t kSaveWriteCode[] = {0x44, 0x8B, 0xC7, 0x48, 0x8D, 0x4B, 0x20, 0x8B, 0xD6, 0xE8,
+                                      0x9C, 0x64, 0x15, 0x00, 0xBA, 0x02, 0x00, 0x00, 0x00, 0x48,
+                                      0x8B, 0xCB, 0xE8, 0x5F, 0xF6, 0xDD, 0xFF, 0x48, 0x85, 0xED};
+constexpr uintptr_t kSaveReadAt = 0xCA3E30;
+constexpr uint8_t kSaveReadCode[] = {0x85, 0xD2, 0x78, 0x14, 0x3B, 0x51, 0x18, 0x7D,
+                                     0x0F, 0x48, 0x8B, 0x41, 0x10};
+constexpr uintptr_t kSaveSlots = 0x30, kSaveSlotCount = 0x38;  // in the component (rbx)
+
 // Every counted object of the game (rosters, encounters) carries this word at +0xC (+0x7E03F0).
 constexpr uint32_t kObjectMagic = 0xBEDFAD96;
 
@@ -140,6 +175,15 @@ SafetyHookMid g_walkGuard;              // the second net (kWalkRosterAt)
 std::atomic<uint64_t> g_walkNulls{0};   // null rosters the second net passed over
 std::atomic<uint64_t> g_walkLineMs{0};  // its last line
 SafetyHookMid g_rosterFreeGuard;        // crash 13 (kRosterFreeAt)
+std::atomic<bool> g_slotsReady{false};  // the per-member array's resize and read are as expected
+SafetyHookMid g_slotNet;                // crash 13's root, the net (kSlotNetAt)
+SafetyHookMid g_saveNet;                // the save component's write (kSaveWriteAt)
+std::atomic<uint64_t> g_slotsGrown{0};    // CallMake grew a roster's per-member array
+std::atomic<uint64_t> g_slotNetHits{0}, g_slotNetFaults{0}, g_saveNetSkips{0};
+std::atomic<uint64_t> g_slotNetLineMs{0}, g_saveNetLineMs{0};
+std::mutex g_slotNetLock;               // g_slotNetSeen (any thread; never held over a game call)
+uintptr_t g_slotNetSeen[32] = {};       // rosters the net has logged (a ring)
+int g_slotNetNext = 0;
 std::mutex g_rescueLock;                // RescuedRosters (any thread; never held over a game call)
 RescuedRosters g_rescued;               // under g_rescueLock
 std::atomic<uint64_t> g_rescues{0}, g_rescuesLetGo{0}, g_rescueFull{0};
@@ -230,6 +274,15 @@ uintptr_t CallMake(uintptr_t manager, uintptr_t roster, uintptr_t entry, int32_t
                                                                   index);
         if (!member) return 0;
         reinterpret_cast<AddToListFn>(base + horde::kAddToList)(roster + horde::kMembers, &member);
+        // Crash 13's root: the roster's per-member array is sized only when a request links
+        // (+0xB4C07F), so a member added after the start is past its end, and the person bind's
+        // +0xB4C490 released what lies there. Grow it to the member count, the game's own way.
+        const int32_t grow = SlotsGrowTo(*reinterpret_cast<const int32_t*>(roster + kRosterSlotCount),
+                                         *reinterpret_cast<const int32_t*>(roster + horde::kMemberCount));
+        if (grow) {
+            reinterpret_cast<ResizeSlotsFn>(base + kResizeSlotsAt)(roster + kRosterSlots, grow);
+            g_slotsGrown.fetch_add(1, std::memory_order_relaxed);
+        }
         // The maker's own reference goes, as in the start; the roster's list keeps one.
         int32_t* refs = reinterpret_cast<int32_t*>(member + horde::kRefs);
         if (--*refs == 0) {
@@ -620,6 +673,92 @@ void OnRosterFreeHook(SafetyHookContext& ctx) {
             reinterpret_cast<void*>(roster), flags,
             reinterpret_cast<void*>(Get<uintptr_t>(roster + kRosterEncounter, 0)),
             static_cast<unsigned long long>(n), GetCurrentThreadId(), at ? callers : " none found");
+    }
+}
+
+// The game's resize of a per-member array (`part` = roster+0xF0, the array at its +0x90).
+bool CallResizeSlots(uintptr_t part, int32_t count) {
+    __try {
+        reinterpret_cast<ResizeSlotsFn>(Base() + kResizeSlotsAt)(part + 0x90, count);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// True the first time `roster` is seen by the net (a ring of the last 32).
+bool SlotNetNew(uintptr_t roster) {
+    std::lock_guard lock(g_slotNetLock);
+    for (uintptr_t r : g_slotNetSeen) {
+        if (r == roster) return false;
+    }
+    g_slotNetSeen[g_slotNetNext] = roster;
+    g_slotNetNext = (g_slotNetNext + 1) % 32;
+    return true;
+}
+
+// Up to `most` of the game's return addresses on the stack from `rsp`, nearest first.
+void StackCallers(uintptr_t rsp, char* out, size_t size, int most) {
+    size_t at = 0;
+    int found = 0;
+    out[0] = 0;
+    for (int i = 0; i < 64 && found < most; ++i) {
+        const uintptr_t v = Get<uintptr_t>(rsp + static_cast<uintptr_t>(i) * 8, 0);
+        if (v <= Base() || v - Base() >= 0x2000000) continue;
+        const int w = std::snprintf(out + at, size - at, " +0x%llX", static_cast<unsigned long long>(v - Base()));
+        if (w < 0 || static_cast<size_t>(w) >= size - at) break;
+        at += static_cast<size_t>(w);
+        ++found;
+    }
+}
+
+// Crash 13's net at +0xB4C490's entry (rcx = roster+0xF0, edx = index; any thread): an index past
+// the roster's per-member array is grown into first, so the read stays in the roster's own array.
+// With CallMake's growth in, this should never fire; if it does, something else adds members.
+void OnSlotNet(SafetyHookContext& ctx) {
+    const uintptr_t part = static_cast<uintptr_t>(ctx.rcx);
+    const int32_t index = static_cast<int32_t>(ctx.rdx & 0xFFFFFFFFu);
+    if (!Get<int32_t>(part + 0x10, 0)) return;  // the function returns before its read
+    const int32_t slots = Get<int32_t>(part + 0x98, -1);
+    const uintptr_t roster = Get<uintptr_t>(part, 0);
+    const int32_t members = roster ? Get<int32_t>(roster + horde::kMemberCount, -1) : -1;
+    const int32_t grow = SlotsGrowForIndex(index, slots, members);
+    if (!grow) return;
+    const bool ok = CallResizeSlots(part, grow);
+    if (!ok) g_slotNetFaults.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t n = g_slotNetHits.fetch_add(1, std::memory_order_relaxed) + 1;
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_slotNetLineMs.load(std::memory_order_relaxed);
+    if (!SlotNetNew(roster)) return;
+    if ((n <= 4 || now - last >= 10000) && g_slotNetLineMs.compare_exchange_strong(last, now)) {
+        char callers[160] = {};
+        StackCallers(static_cast<uintptr_t>(ctx.rsp), callers, sizeof(callers), 6);
+        Log("spawn: per-member slot index %d past the roster %p's array (%d, %d members): %s "
+            "(crash 13's release; %llu so far; thread %lu; callers%s)",
+            index, reinterpret_cast<void*>(roster), slots, members,
+            ok ? "grown first" : "the resize FAULTED", static_cast<unsigned long long>(n),
+            GetCurrentThreadId(), callers[0] ? callers : " none found");
+    }
+}
+
+// The second out-of-bounds write (+0xB4D9A6, rbx = the save component, esi = index): skipped
+// past the component's array.
+void OnSaveNet(SafetyHookContext& ctx) {
+    const uintptr_t comp = static_cast<uintptr_t>(ctx.rbx);
+    const int32_t index = static_cast<int32_t>(ctx.rsi & 0xFFFFFFFFu);
+    const int32_t count = Get<int32_t>(comp + kSaveSlotCount, -1);
+    if (SaveSlotInRange(index, count)) return;
+    ctx.rip = Base() + kSaveWriteSkipTo;
+    const uint64_t n = g_saveNetSkips.fetch_add(1, std::memory_order_relaxed) + 1;
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_saveNetLineMs.load(std::memory_order_relaxed);
+    if ((n <= 4 || now - last >= 10000) && g_saveNetLineMs.compare_exchange_strong(last, now)) {
+        char callers[160] = {};
+        StackCallers(static_cast<uintptr_t>(ctx.rsp), callers, sizeof(callers), 6);
+        Log("spawn: a member's save-slot write (+0xCA3E50) for index %d past the component %p's array "
+            "(%d) skipped (%llu so far; thread %lu; callers%s)",
+            index, reinterpret_cast<void*>(comp), count, static_cast<unsigned long long>(n),
+            GetCurrentThreadId(), callers[0] ? callers : " none found");
     }
 }
 
@@ -1155,6 +1294,13 @@ void Summary(uint64_t now) {
             static_cast<unsigned long long>(g_rescueFull.load()),
             g_rosterFreeGuard ? "on" : "NOT installed");
     }
+    Log("spawn: per-member arrays: %llu grown after members of ours; the net at +0xB4C490 grew %llu "
+        "(%llu faults; crash 13's release, 0 expected) (%s); save-slot writes past their array skipped "
+        "%llu (%s)",
+        static_cast<unsigned long long>(g_slotsGrown.load()),
+        static_cast<unsigned long long>(g_slotNetHits.load()),
+        static_cast<unsigned long long>(g_slotNetFaults.load()), g_slotNet ? "on" : "NOT installed",
+        static_cast<unsigned long long>(g_saveNetSkips.load()), g_saveNet ? "on" : "NOT installed");
     Log("spawn: cleanup: %llu forgotten members cleared (%d left for the game to unload%s; a removal "
         "from a roster's list: %s)",
         static_cast<unsigned long long>(g_leftCleared), g_left.count(),
@@ -1225,6 +1371,28 @@ void SetGame(uintptr_t base, bool ready) {
         g_rosterFreeGuard =
             safetyhook::create_mid(reinterpret_cast<void*>(base + kRosterFreeAt), &OnRosterFreeHook);
     }
+    // Crash 13's root: the per-member array grown after each member of ours (CallMake), and the
+    // nets at its unchecked read and at the save component's write. Without these bytes no member
+    // is made (Spawn refuses), since every member of ours would be past the array.
+    g_slotsReady.store(ready && CodeMatches(kResizeSlotsAt, kResizeSlotsCode, sizeof(kResizeSlotsCode)) &&
+                       CodeMatches(kGameResizeCallAt, kGameResizeCallCode, sizeof(kGameResizeCallCode)) &&
+                       CodeMatches(kSlotReadAt, kSlotReadCode, sizeof(kSlotReadCode)));
+    if (!ready) {
+        g_slotNet = {};
+        g_saveNet = {};
+    } else {
+        if (!g_slotNet && g_slotsReady.load() && CodeMatches(kSlotNetAt, kSlotNetCode, sizeof(kSlotNetCode))) {
+            g_slotNet = safetyhook::create_mid(reinterpret_cast<void*>(base + kSlotNetAt), &OnSlotNet);
+        }
+        if (!g_saveNet && CodeMatches(kSaveWriteAt, kSaveWriteCode, sizeof(kSaveWriteCode)) &&
+            CodeMatches(kSaveReadAt, kSaveReadCode, sizeof(kSaveReadCode))) {
+            g_saveNet = safetyhook::create_mid(reinterpret_cast<void*>(base + kSaveWriteAt), &OnSaveNet);
+        }
+    }
+    Log("spawn: the roster's per-member array (+0x180): grown after each member of ours with the game's "
+        "resize (+0xB4D4F0) %s; the net at its read (+0xB4C490) %s; the save-slot write's net (+0xB4D9A6) %s",
+        g_slotsReady.load() ? "ready" : "NOT as expected (NO member is made)",
+        g_slotNet ? "installed" : "NOT installed", g_saveNet ? "installed" : "NOT installed");
     Log("spawn: the roster destructor's guard (+0xB499E0: a roster never ended is kept until the game "
         "ends it) %s",
         g_rosterFreeGuard ? "installed" : "NOT installed");
@@ -1274,7 +1442,7 @@ uintptr_t Spawn(const Request& r, const char** why, Refusal* refusal) {
     };
     if (c < 0 || c >= kCallers) return refuse(Refusal::NotReady);
     std::lock_guard lock(g_lock);
-    if (!Ready()) return refuse(Refusal::NotReady);
+    if (!Ready() || !g_slotsReady.load(std::memory_order_relaxed)) return refuse(Refusal::NotReady);
     const uint64_t now = GetTickCount64();
     g_budget.Refill(now);
     const float fps = g_fps.load(std::memory_order_relaxed);
