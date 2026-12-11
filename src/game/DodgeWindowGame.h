@@ -39,6 +39,9 @@ bool ParryAttackComing(uintptr_t weapon);
 // outcome is a block or a parry, so its hit may go to the game. Else the game's outcome, fixed
 // before the hit, hits Jin: the mod meets it.
 bool ParryGuardSeen(uintptr_t weapon);
+// A judged attack's grade is being forced toward the game's perfect, not answered yet (within
+// `holdMs` of the judgment): its slow motion may still come (ParryCounter.h waits for it).
+bool ParryGamePerfectPending(uint64_t holdMs);
 // The furthest grade so far, in words, for BlockHit's log.
 const char* ParryGradeSoFar(uintptr_t weapon);
 

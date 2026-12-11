@@ -520,6 +520,10 @@ bool ParryGuardSeen(uintptr_t weapon) {
     return parrywindow::GuardSeen(parrywindow::PerfectIntents().Seen(weapon, GetTickCount64()));
 }
 
+bool ParryGamePerfectPending(uint64_t holdMs) {
+    return ParryGradesHooked() && parrywindow::PerfectIntents().ForcedPending(GetTickCount64(), holdMs);
+}
+
 const char* ParryGradeSoFar(uintptr_t weapon) {
     const parrywindow::Outcome o = parrywindow::PerfectIntents().Seen(weapon, GetTickCount64());
     return o == parrywindow::Outcome::Waiting ? "no grade of it since the judgment"
