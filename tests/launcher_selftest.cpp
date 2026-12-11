@@ -22,6 +22,7 @@
 #include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/ResolutionPicker.h"
+#include "xr/GameHud.h"
 
 using namespace tsv::launcher;
 
@@ -1575,6 +1576,23 @@ void TestResolutionPicker() {
 
 // Your save on Home (save.txt, game/ModSave.h): each choice's text reads back as itself, no
 // file is carry, and the folder is the mod's but for the original save.
+// game_hud.txt (xr/GameHud.h, 2026-12-11): a Picture choice, on with no file (today's HUD),
+// each choice's text read by the mod as its mode.
+void TestGameHud() {
+    const Setting* g = nullptr;
+    for (const Setting& s : Settings()) {
+        if (std::wcscmp(s.file, L"game_hud.txt") == 0) g = &s;
+    }
+    Check("game hud: a Picture choice", g && g->tab == Tab::Picture && g->kind == Kind::Choice &&
+                                            g->choices && g->choices->size() == 3);
+    if (!g || !g->choices || g->choices->size() != 3) return;
+    const auto& c = *g->choices;
+    Check("game hud: on with no file", !c[0].text && !FileWanted(*g, Default(*g)));
+    Check("game hud: not tested yet", !g->tested);
+    Check("game hud: minimal", c[1].text && tsv::gamehud::Parse(c[1].text).mode == tsv::gamehud::Mode::Minimal);
+    Check("game hud: off", c[2].text && tsv::gamehud::Parse(c[2].text).mode == tsv::gamehud::Mode::Off);
+}
+
 void TestSaveChoice() {
     const auto& choices = SaveChoices();
     Check("save: three choices", choices.size() == 3);
@@ -1604,6 +1622,7 @@ int main(int argc, char** argv) {
     TestShipped();
     TestSwitchFiles();
     TestSaveChoice();
+    TestGameHud();
     TestGuardAndHeadset();
     TestTable();
     TestDebug();

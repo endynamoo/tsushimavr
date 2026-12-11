@@ -19,6 +19,9 @@
 // - jin_buffs (empty: no buff asked) and training_mode (not read by the mod);
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
 //   the game's own scroll model not found yet; MapScroll.h).
+// - game_hud (2026-12-11, xr/GameHud.h): `on` with no file, today's HUD, until `minimal` and
+//   `off` are seen in the headset; the owner decides. To ship one, add
+//   {L"game_hud.txt", "minimal\n"} below (the launcher's Picture page shows it as Minimal).
 // No game or Windows code here, so it can be tested on its own (launcher_selftest).
 
 #include <cstddef>

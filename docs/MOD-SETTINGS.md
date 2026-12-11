@@ -165,6 +165,7 @@ removes all of these files.
 | `no_floating_ui.txt` | off | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you | - |
 | `no_hud_split.txt` | off | The HUD shows only its own pixels (copied before the game's UI pass) | - |
 | `no_clean_world.txt` | off | The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD) | - |
+| `game_hud.txt` | choice | The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it). No file: On: the game's HUD in front of you, as before; `minimal`: Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world; `off`: Off: none of the game's HUD (no subtitles, prompts or markers either) | - |
 | `hud.txt` | on | The HUD in front of you even with the floating UI off (numbers in the file) | - |
 | `no_view_fill.txt` | off | Fill the headset's view | - |
 | `no_cutscene_pov.txt` | off | Cutscenes from Jin's eyes when he is in them (else on the screen) | - |

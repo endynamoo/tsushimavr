@@ -244,6 +244,18 @@ inline const std::vector<Choice>& AutoMountChoices() {
 // native_stereo.txt (game/SyncStereo.h, docs/NATIVE-STEREO.md): both eyes rendered in each
 // tick. Off with no file. When it cannot run, the game says why and closes (the owner,
 // 2026-12-09: no silent fall-back), or with `on fallback` the eyes alternate for that run.
+// game_hud.txt (xr/GameHud.h; the owner, 2026-12-11: "disable the UI ... build our own new UI
+// on top"): which of the game's own HUD the headset shows. Menus, map, cutscenes and the mod's
+// own banners are never touched; the flat window keeps the game's HUD. Not headset-tested yet.
+inline const std::vector<Choice>& GameHudChoices() {
+    static const std::vector<Choice> all = {
+        {L"On: the game's HUD in front of you, as before", nullptr},
+        {L"Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world", "minimal\n"},
+        {L"Off: none of the game's HUD (no subtitles, prompts or markers either)", "off\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& NativeStereoChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -841,6 +853,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"no_hud_split.txt", Kind::Off, L"The HUD shows only its own pixels (copied before the game's UI pass)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
+        // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
+        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
         {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.

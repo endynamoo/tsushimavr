@@ -7689,12 +7689,16 @@ float WorldUiShare() {
     }
     const bool fightNow = settings.fightClean && worldui::FightNow(signs, settings.fightRadius);
     const bool fight = hold.Update(fightNow, dt);
-    const bool want = worldui::Wanted(settings.prompts, settings.fightClean, fight);
+    // game_hud.txt off (xr/GameHud.h): none of the game's UI in the eyes, fight or not.
+    const bool eyesShown = gamehud::EyesShown(hudlayer::GameHudMode());
+    const bool want = eyesShown && worldui::Wanted(settings.prompts, settings.fightClean, fight);
     const float share = ease.Update(want, dt, settings.promptsEase);
-    const int state = !settings.prompts ? 0 : fight ? 1 : 2;
+    const int state = !eyesShown ? 3 : !settings.prompts ? 0 : fight ? 1 : 2;
     if (state != said) {
         said = state;
-        if (state == 0) {
+        if (state == 3) {
+            Log("world ui: the eyes keep the world without the game's UI (game_hud.txt off)");
+        } else if (state == 0) {
             Log("world ui: the eyes keep the world without the game's UI (prompts = 0 in hud.txt)");
         } else if (state == 1) {
             Log("world ui: a FIGHT (the game's flag %d, nearest census enemy %.1f m, %d attacking): "
