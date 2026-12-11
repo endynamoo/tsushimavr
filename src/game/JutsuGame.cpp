@@ -263,6 +263,7 @@ void SetSettings(bool exists, const std::string& text) {
         std::lock_guard lock(g_lock);
         g_config = c;
     }
+    genjutsu::SetSky(c.sky);
     std::string rules;
     for (int i = 0; i < kSpells; ++i) {
         const Rule& r = c.rules[i];
@@ -461,6 +462,11 @@ public:
     bool Install(const feature::InstallCtx& c) override {
         jutsu::Install(c.base);
         return true;
+    }
+    // Genjutsu's black sky (GenjutsuSky.h): after Mushin's storm and legends_world's red, so it
+    // wins over them while the illusion is armed.
+    void OnBlend(const feature::BlendCtx& c) override {
+        genjutsu::OnBlend(c.set, c.cutscene);
     }
 };
 TableRowFeature g_tableRow;

@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/Genjutsu.h"
+#include "game/GenjutsuSky.h"
 
 // Genjutsu, the game's side (Genjutsu.h has the rules and the design; docs/JUTSU.md 2.2, the
 // seventh spell). The cast arms it (the jutsu's Ask, the XR thread); the damage step's guard (JinBuffsGame.h
@@ -27,6 +28,15 @@ void NoteAttacker(uintptr_t attacker);
 
 // The camera update (jutsu::GameStep): the pay, the ends, the swap and the stab's time.
 void GameStep(uintptr_t jin, bool dead, uint64_t now);
+
+// jutsu.txt's "genjutsu sky" lines (JutsuGame.cpp SetSettings, any thread): the black sky's
+// settings (GenjutsuSky.h); logged when they change.
+void SetSky(const Sky& sky);
+
+// Each blend of the environment (the jutsu row's OnBlend, after Mushin's storm and
+// legends_world's red; the game's thread): the black sky written into the blended set while the
+// illusion is armed (GenjutsuSky.h), eased in and out, the game's own sky at once in a cutscene.
+void OnBlend(uint8_t* set, bool cutscene);
 
 // The camera update (RealHit's GenjutsuStrikeStep): how the stab on `target` went.
 void Struck(uintptr_t target, bool landed, const char* how);

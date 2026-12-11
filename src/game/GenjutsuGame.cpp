@@ -17,10 +17,12 @@
 #include "game/JutsuGame.h"
 #include "game/KageKubiGame.h"
 #include "game/KiGame.h"
+#include "game/MushinStormGame.h"
 #include "game/PlaceJinGame.h"
 #include "game/RealHit.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
+#include "game/SteadyRender.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
 
@@ -49,6 +51,23 @@ std::atomic<uint64_t> g_trigAt{0};
 std::atomic<uintptr_t> g_trigKiller{0};
 std::atomic<uint64_t> g_trigKillerAt{0};
 std::atomic<uint32_t> g_graceHits{0};
+
+// The black sky (GenjutsuSky.h): the illusion's triggers and its hard ends (a cutscene, a menu,
+// a load, a death) so far, read by the blend.
+std::atomic<uint32_t> g_triggers{0};
+std::atomic<uint32_t> g_cuts{0};
+std::mutex g_skyLock;  // g_sky
+Sky g_sky;
+bool g_skyKnown = false;
+std::atomic<uint32_t> g_skyVersion{0};
+
+// The blend's own (the game's thread).
+uint32_t g_skySeenVersion = 0;
+Sky g_skyNow;
+BlackSky g_blackSky;
+int g_skyNames = 0;  // 0 not checked, 1 all match the exe's table, -1 a mismatch (no writes)
+bool g_skyStormSaid = false;
+bool g_skyWriting = false;
 
 // The camera update's own.
 uintptr_t g_strikeTarget = 0;
@@ -100,6 +119,7 @@ float Guard(uintptr_t jin, float damage) {
     {
         std::lock_guard lock(g_lock);
         v = g_ill.OnLethal(now);
+        if (v == Verdict::Trigger) g_triggers.fetch_add(1, std::memory_order_relaxed);
         g_armed.store(g_ill.armed(), std::memory_order_relaxed);
     }
     if (v == Verdict::Pass) return damage;
@@ -222,6 +242,33 @@ void RunSwap(uintptr_t jin, uint64_t trigAt, uint64_t now) {
         smokeJin ? "made at his spot" : "NOT made");
 }
 
+// Every name of the black sky's look against the exe's table (SteadyRender.h kNamesTable).
+bool SkyNamesMatch() {
+    __try {
+        const auto* table = reinterpret_cast<const char* const*>(
+            reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + steady::kNamesTable);
+        for (const SkyLook& l : kSkyLook) {
+            const char* got = table[l.id];
+            if (!got || std::strcmp(got, l.name) != 0) {
+                Log("%s: sky: parameter %d is not %s in this exe: the black sky stays away", kName,
+                    l.id, l.name);
+                return false;
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Log("%s: sky: the exe's name table could not be read: the black sky stays away", kName);
+        return false;
+    }
+}
+
+// The cancel at a hard end: the black sky goes at once (no ease).
+bool CancelCut(const char* why) {
+    const bool was = Cancel(why);
+    if (was) g_cuts.fetch_add(1, std::memory_order_relaxed);
+    return was;
+}
+
 }  // namespace
 
 bool Arm(bool spend, float resolve, float power) {
@@ -289,11 +336,11 @@ void GameStep(uintptr_t jin, bool dead, uint64_t now) {
     if (g_armed.load(std::memory_order_relaxed)) {
         const uintptr_t armedOn = g_armJin.load(std::memory_order_relaxed);
         if (clockslot::CutsceneNow(now) || clockslot::MenuNow(now)) {
-            Cancel("a cutscene or a menu");
+            CancelCut("a cutscene or a menu");
         } else if (jin && armedOn && jin != armedOn) {
-            Cancel("a load: a new Jin");
+            CancelCut("a load: a new Jin");
         } else if (dead) {
-            Cancel("Jin went down another way (the damage step never saw the killing hit)");
+            CancelCut("Jin went down another way (the damage step never saw the killing hit)");
         }
     }
     if (const uint64_t at = g_trigAt.exchange(0, std::memory_order_acquire)) {
@@ -311,6 +358,86 @@ void GameStep(uintptr_t jin, bool dead, uint64_t now) {
         realhit::GenjutsuStrike(g_strikeTarget);
         g_strikeTarget = 0;
         g_swappedAt = 0;
+    }
+}
+
+void SetSky(const Sky& sky) {
+    {
+        std::lock_guard lock(g_skyLock);
+        if (g_skyKnown && SameSky(sky, g_sky)) return;
+        g_skyKnown = true;
+        g_sky = sky;
+    }
+    g_skyVersion.fetch_add(1, std::memory_order_release);
+    if (!sky.black) {
+        Log("%s: sky: none (jutsu.txt \"genjutsu sky none\"): the cast leaves the sky alone", kName);
+        return;
+    }
+    Log("%s: sky: black at the cast (strength %.2f; in %.2f s, back %.2f s when the sign ends it, "
+        "%.2f s at the trigger%s; over Mushin's storm while both)",
+        kName, sky.strength, sky.easeMs / 1000.0, sky.backMs / 1000.0, sky.breakMs / 1000.0,
+        sky.flash ? " with a flash" : ", no flash");
+}
+
+void OnBlend(uint8_t* set, bool cutscene) {
+    const uint32_t version = g_skyVersion.load(std::memory_order_acquire);
+    if (version != g_skySeenVersion) {
+        std::lock_guard lock(g_skyLock);
+        g_skyNow = g_sky;
+        g_skySeenVersion = version;
+    }
+    if (!set) return;
+    SkyIn in;
+    in.triggers = g_triggers.load(std::memory_order_relaxed);
+    in.cuts = g_cuts.load(std::memory_order_relaxed);
+    in.armed = g_armed.load(std::memory_order_relaxed);
+    in.hardCut = cutscene;
+    in.now = GetTickCount64();
+    SkyEvent ev = SkyEvent::None;
+    const float w = g_blackSky.Step(in, g_skyNow, &ev) * g_skyNow.strength;
+    const float flash = g_blackSky.Flash(in.now, g_skyNow);
+    const bool storm = mushin::StormWrites();
+    switch (ev) {
+        case SkyEvent::None: break;
+        case SkyEvent::Falling:
+            Log("%s: sky: the illusion is cast: falling to black over %.2f s (strength %.2f)%s", kName,
+                g_skyNow.easeMs / 1000.0, g_skyNow.strength, storm ? "; over Mushin's storm" : "");
+            break;
+        case SkyEvent::Black:
+            Log("%s: sky: black (held while the illusion is armed)", kName);
+            break;
+        case SkyEvent::Breaking:
+            Log("%s: sky: the illusion breaks (the trigger): the sky back in %.2f s%s", kName,
+                g_skyNow.breakMs / 1000.0, g_skyNow.flash ? " with a flash" : "");
+            break;
+        case SkyEvent::Lifting:
+            Log("%s: sky: the illusion ended by the sign: lifting over %.2f s", kName,
+                g_skyNow.backMs / 1000.0);
+            break;
+        case SkyEvent::Cut:
+            Log("%s: sky: cut to the game's own at once (%s)", kName,
+                cutscene ? "a cutscene" : !g_skyNow.black ? "the setting" : "a menu, a load or a death");
+            break;
+        case SkyEvent::Clear:
+            Log("%s: sky: the game's own sky again", kName);
+            break;
+    }
+    if (!(w > 0.0f) && !(flash > 0.0f)) {
+        g_skyWriting = false;
+        g_skyStormSaid = false;
+        return;
+    }
+    if (g_skyNames == 0) g_skyNames = SkyNamesMatch() ? 1 : -1;
+    if (g_skyNames < 0 || !steady::LooksLikeSet(set)) return;
+    const int wrote = ApplySky(set, w, flash);
+    if (!g_skyWriting) {
+        g_skyWriting = true;
+        Log("%s: sky: writing %d of %d parameters of the blended set", kName, wrote, kSkyLookCount);
+    }
+    if (storm && !g_skyStormSaid) {
+        g_skyStormSaid = true;
+        Log("%s: sky: Mushin's storm writes too: the black sky is written over it (it wins while both)",
+            kName);
     }
 }
 

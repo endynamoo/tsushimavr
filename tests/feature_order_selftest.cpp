@@ -1142,7 +1142,7 @@ void TestEffective(const std::string& root) {
          {"fightblur::OnBlend(owner, set, cutscene, xr::Active())", "SteadyDiagnose(owner, set, cutscene)",
           "FoliageBlend(set)", "worldlook::Update(cutscene)", "sunshine::Tick()", "mushin::ApplyWind(set)",
           "mushin::ApplyStorm(set)", "legendsworld::OnBlend(set, cutscene)", "chihomura::GameTick()",
-          "grasstouch::GameTick()", "spirit::GameTick()"});
+          "grasstouch::GameTick()", "genjutsu::OnBlend(set, cutscene)", "spirit::GameTick()"});
 
     // Start(): the five table calls, each expanded into its stage's rows' Install calls in table
     // order, give back the pre-P3 sequence exactly: every install with its arguments, at the same

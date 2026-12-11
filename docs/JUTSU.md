@@ -281,6 +281,16 @@ he stabs you in the back, and you keep fighting after that."
 - **No killer** (an arrow from far, a fall, fire, a stale or dead attacker): Jin survives, the
   smoke at his spot, and he blinks 4 m away (from the attacker when one is known, else back from
   the way he faces). Logged with the reason.
+- **The black sky** (the owner, 2026-12-11: "When Genjutsu gets cast, it should have an effect
+  where it turns the sky black"; src/game/GenjutsuSky.h; untested live). While the illusion is
+  armed the sky goes to a black void and the world stays lit: the blended environment set gets
+  SKY_BRIGHTNESS, CLOUD_BRIGHTNESS and VOLFOG_RAYLEIGH_STRENGTH toward 0, VOLFOG_BRIGHTNESS
+  x0.15, no SUN_FLARE_TINT, DESATURATION at least 0.3. In over 1 s at the cast; at the trigger it
+  snaps back in 0.12 s with a flash of the sky (the illusion breaking); 1.5 s back when the sign
+  ends it; at once for a cutscene, a menu, a load or a death. Written after Mushin's storm and
+  the Legends red, so it wins over the storm while both are up. jutsu.txt: `genjutsu sky
+  black|none`, `genjutsu sky strength <0..1>`, `genjutsu sky ease|back|break <s>`, `genjutsu
+  sky flash yes|no`. Log lines `genjutsu: sky: ...`.
 - Log lines start `genjutsu:` (ARMED, TRIGGER, grace, THE SWAP, no swap, the stab).
 - Needs a live check: the enemy kept at his new spot (his AI and navigation may pull him back),
   the stealth kill's yes on an aware enemy (else the mod's hit), falls and fire that may not go
