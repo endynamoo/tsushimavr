@@ -103,7 +103,7 @@ struct VSOut {
     nointerpolation float4 seam : TEXCOORD13;
     // HudLayout.h NoticeSums over the banner's region (x the cover, y the weighted sum), for the
     // probe; z: 1 takes the banner's region out of the quads and the eyes (NoticeHold, held bit
-    // 16 from the CPU: a notice that never goes).
+    // 16 from the CPU: a notice that never goes); w: 1 only the stuck card's rows (bit 32).
     nointerpolation float4 notice : TEXCOORD14;
 };
 
@@ -341,6 +341,9 @@ VSOut VSMain(uint id : SV_VertexID) {
     // HudLayout.h CrossHold from the CPU (extra.w): held for card_hold after it was last seen, so a
     // card fading in and out does not jump between the eyes and the quads each frame.
     float bits = extra.w;
+    // 32: the stuck card (HudLayout.h NoticeIsCard): only its rows (NoticeCardPart).
+    float noticeCard = step(31.5, bits);
+    bits = bits - 32.0 * noticeCard;
     // 16: a notice that never goes, taken out (HudLayout.h NoticeHold).
     float noticeOff = step(15.5, bits);
     bits = bits - 16.0 * noticeOff;
@@ -373,7 +376,7 @@ VSOut VSMain(uint id : SV_VertexID) {
     notice += NoticeRow(0.6075, t, colour, full);
     notice += NoticeRow(0.6525, t, colour, full);
     notice += NoticeRow(0.6975, t, colour, full);
-    o.notice = float4(notice.x, notice.y, noticeOff * on, 0.0);
+    o.notice = float4(notice.x, notice.y, noticeOff * on, noticeCard);
     return o;
 }
 
@@ -555,7 +558,8 @@ float4 PSMain(VSOut input) : SV_Target {
     float3 color = lerp(keyColor, maskColor, useMask);
     float keep = where * info.y;
     // A notice that never goes (HudLayout.h NoticeHold): its region out of the quads and the eyes.
-    keep = keep * (1.0 - input.notice.z * PartAlpha(uv, float4(0.65, 0.36, 1.00, 0.72)));
+    // The stuck card (w): only its rows, HudLayout.h NoticeCardPart (v 0.50 to 0.72).
+    keep = keep * (1.0 - input.notice.z * PartAlpha(uv, float4(0.65, lerp(0.36, 0.50, input.notice.w), 1.00, 0.72)));
     // The probe (mask.w 3): the seams' sums for HudLayout.h CrossHold, in a float target.
     float probe = step(2.5, mask.w);
     return lerp(float4(color * keep, a * keep), float4(input.seam.x, input.seam.y, input.notice.x, input.notice.y), probe);

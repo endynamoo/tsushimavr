@@ -114,6 +114,16 @@ logs, tooling.
   card is an opaque grey paper with a dark strip, so its cover rose and fell with whatever was
   behind it and the "same picture" never lasted 8 s. Fixed: the notice's points use `ChangedAny`
   (brighter or darker, past the fitted wash), and a line every 30 s logs what the probe sees.
+  **2026-12-10 20:38 run: it fired once and bounced.** `20:39:46.441 ... taken out of the
+  headset ... (cover 29.8, signature 0.417)`, then `20:39:46.692 ... went or changed (cover 28.0)`
+  and never again in the 80 s left; the 30 s lines read "the same picture for 2.7 s" and "3.2 s"
+  with the card up the whole time: one odd frame (a hit's red flash) started a new picture.
+  Fixed (fix/notice-pixel): a reading must differ for `kNoticeChangeS` (0.5 s) to be a new
+  picture, and the reference eases with slow drift; a picture with the card's measured size and
+  place (`NoticeIsCard`: cover 24 to 36, signature 0.41 +- 0.025) is taken out after 2 s
+  (`kNoticeCardS`) and only its rows (v 0.50 to 0.72, `NoticeCardPart`, shader bit 32), so the
+  banner quad stays on for the rest; unknown pictures keep `notice_max` and the whole region.
+  Both apply to the quads and the eyes (the eyes' pass gets the same held bits) [untested].
   (c) Shipped with it, at the source: `GameMenuGame.cpp` HideNotice looks through the shown
   non-menu screens' UI trees every second for a text box saying "ghost weapon" / "menu to
   unlock" (`GameMenu.h` StuckNoticeText), takes the notice's own widget (`NoticeTarget`: the

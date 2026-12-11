@@ -324,13 +324,18 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
         }
         if (wasOff != g_notice.off) {
             if (g_notice.off) {
-                Log("hud: a notice in the banner's region stayed the same for %.0f s: taken out of "
-                    "the headset until it goes or changes (cover %.1f, signature %.3f, %d so far; "
-                    "notice_max = 0 in hud.txt keeps it)",
-                    g_settings.noticeMax, cover, g_notice.signature, g_notice.taken);
+                Log("hud: a notice in the banner's region stayed the same for %.1f s: taken out of "
+                    "the quads and the eyes until it goes or changes (%s; cover %.1f, signature "
+                    "%.3f, %d so far; notice_max = 0 in hud.txt keeps it)",
+                    g_notice.age,
+                    g_notice.card ? "the stuck card's size and place: its rows only"
+                                  : "an unknown picture: the whole region",
+                    cover, g_notice.signature, g_notice.taken);
             } else {
-                Log("hud: the notice taken out of the banner's region went or changed (cover %.1f)",
-                    cover);
+                Log("hud: the notice taken out of the banner's region %s (cover %.1f, signature "
+                    "%.3f)",
+                    g_notice.there ? "changed for 0.5 s" : "went", cover,
+                    cover > 0.0f ? weighted / cover : 0.0f);
             }
         }
     }
@@ -376,6 +381,7 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
     int bits = g_hold.held;
     if (g_settings.cardScale > 0.0f) bits |= 8;  // the card on its own quad
     if (g_notice.off) bits |= 16;                // a notice that never goes, taken out
+    if (g_notice.off && g_notice.card) bits |= 32;  // the stuck card: only its rows
     return bits;
 }
 
@@ -587,7 +593,8 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->DrawInstanced(3, 1, 0, 0);
     g_drawn = true;
     g_promptShare = prompt;
-    g_bannerOn = banner && !(g_heldBits & 16);  // a notice taken out: no banner quad
+    // A notice taken out: no banner quad, unless only the card's rows are out (hud.hlsl bit 32).
+    g_bannerOn = banner && (!(g_heldBits & 16) || (g_heldBits & 32));
     g_popupOn = popup;
     g_cardOn = (g_heldBits & 8) && (g_heldBits & hud::kCrossCard);
     // The prompt line's quad comes and goes (worldui::PromptLine), for the log.
