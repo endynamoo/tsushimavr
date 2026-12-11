@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
@@ -83,6 +84,11 @@ constexpr uint8_t kWeakRegCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48,
 constexpr uint8_t kWeakUnregCode[] = {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08,
                                       0x48, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0xC3};
 using WeakFn = void (*)(uintptr_t holder, uintptr_t* slot);
+// The roster's destructor (its vtable +0x10, `+0xB499E0(roster, delete)`; +0x7E0560 calls it at
+// count 0): crash 13's guard (RescuedRosters). The roster's "ended" bit is +0xE2 & 8.
+constexpr uintptr_t kRosterFreeAt = 0xB499E0;
+constexpr uint8_t kRosterFreeCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83,
+                                       0xEC, 0x20, 0x8B, 0xDA, 0x48, 0x8B, 0xF9, 0xE8};
 // Every counted object of the game (rosters, encounters) carries this word at +0xC (+0x7E03F0).
 constexpr uint32_t kObjectMagic = 0xBEDFAD96;
 
@@ -133,6 +139,11 @@ uint64_t g_listOut = 0, g_nullsOut = 0, g_weakFaults = 0;  // under g_lock: take
 SafetyHookMid g_walkGuard;              // the second net (kWalkRosterAt)
 std::atomic<uint64_t> g_walkNulls{0};   // null rosters the second net passed over
 std::atomic<uint64_t> g_walkLineMs{0};  // its last line
+SafetyHookMid g_rosterFreeGuard;        // crash 13 (kRosterFreeAt)
+std::mutex g_rescueLock;                // RescuedRosters (any thread; never held over a game call)
+RescuedRosters g_rescued;               // under g_rescueLock
+std::atomic<uint64_t> g_rescues{0}, g_rescuesLetGo{0}, g_rescueFull{0};
+std::atomic<uint64_t> g_rescueLineMs{0};
 MadePeople g_people;                    // under g_lock: the persons the mod made, until it ends them
 RosterHolds g_holds;                    // under g_lock: rosters held while our persons are in their group
 uint64_t g_holdsTaken = 0, g_holdsLet = 0, g_holdsFailed = 0, g_rosterEnds = 0;  // under g_lock
@@ -550,6 +561,80 @@ void OnWalkRoster(SafetyHookContext& ctx) {
             "%p; %llu so far): a roster left an encounter's list with no end the mod saw",
             reinterpret_cast<void*>(ctx.r13), reinterpret_cast<void*>(ctx.rsi),
             static_cast<unsigned long long>(n));
+    }
+}
+
+bool SetCount(uintptr_t object, int32_t count) {
+    __try {
+        *reinterpret_cast<volatile int32_t*>(object + 8) = count;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Crash 13: a roster destroyed at count 0 without ever being ended is kept (count back to 1, the
+// destructor returns at once), and let go in Tick once the game has ended it. Any thread.
+void OnRosterFreeHook(SafetyHookContext& ctx) {
+    const uintptr_t roster = static_cast<uintptr_t>(ctx.rcx);
+    const bool isRoster = VtableRva(roster) == horde::kRosterVtable;
+    const uint8_t flags = Get<uint8_t>(roster + kEntityFlags, kEndedBit);
+    const int32_t count = Get<int32_t>(roster + 8, -1);
+    bool room = false, added = false;
+    {
+        std::lock_guard lock(g_rescueLock);
+        room = g_rescued.Room() || g_rescued.Has(roster);
+        if (OnRosterFree(isRoster, flags, count, room) == RosterFree::Rescue) {
+            if (!SetCount(roster, 1)) return;  // not writable: the game's destructor runs
+            added = g_rescued.Add(roster) || g_rescued.Has(roster);
+        }
+    }
+    if (!added) {
+        if (isRoster && !(flags & kEndedBit) && count == 0 && !room) g_rescueFull.fetch_add(1);
+        return;
+    }
+    // Return at once with the roster (the destructor's own result): its body never runs.
+    ctx.rax = roster;
+    ctx.trampoline_rsp = ctx.rsp;
+    const uint64_t n = g_rescues.fetch_add(1, std::memory_order_relaxed) + 1;
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_rescueLineMs.load(std::memory_order_relaxed);
+    if ((n <= 4 || now - last >= 10000) && g_rescueLineMs.compare_exchange_strong(last, now)) {
+        // Who let it go: the game's return addresses on the stack, nearest first.
+        char callers[160] = {};
+        size_t at = 0;
+        int found = 0;
+        for (int i = 0; i < 64 && found < 6; ++i) {
+            const uintptr_t v = Get<uintptr_t>(static_cast<uintptr_t>(ctx.rsp) + static_cast<uintptr_t>(i) * 8, 0);
+            if (v <= Base() || v - Base() >= 0x2000000) continue;
+            const int w = std::snprintf(callers + at, sizeof(callers) - at, " +0x%llX",
+                                        static_cast<unsigned long long>(v - Base()));
+            if (w < 0 || static_cast<size_t>(w) >= sizeof(callers) - at) break;
+            at += static_cast<size_t>(w);
+            ++found;
+        }
+        Log("spawn: roster %p was being DESTROYED without ever being ended (flags %02X, encounter %p): "
+            "kept until the game ends it (%llu so far; thread %lu; callers%s)",
+            reinterpret_cast<void*>(roster), flags,
+            reinterpret_cast<void*>(Get<uintptr_t>(roster + kRosterEncounter, 0)),
+            static_cast<unsigned long long>(n), GetCurrentThreadId(), at ? callers : " none found");
+    }
+}
+
+// The rescued rosters the game has ended since: the mod's reference let go (the game's release;
+// now ended, the destructor runs as usual). The game's thread, any state (the unload included).
+void LetGoRescued() {
+    uintptr_t go[RescuedRosters::kSize] = {};
+    int n = 0;
+    {
+        std::lock_guard lock(g_rescueLock);
+        n = g_rescued.TakeEnded(
+            [](uintptr_t r) { return (Get<uint8_t>(r + kEntityFlags, 0) & kEndedBit) != 0; }, go,
+            RescuedRosters::kSize);
+    }
+    for (int i = 0; i < n; ++i) {
+        bool last = false;
+        if (CallLetGo(go[i], &last)) g_rescuesLetGo.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -1055,6 +1140,19 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_listOut), static_cast<unsigned long long>(g_nullsOut),
         static_cast<unsigned long long>(g_weakFaults),
         static_cast<unsigned long long>(g_walkNulls.load()), g_walkGuard ? "on" : "NOT installed");
+    {
+        int kept = 0;
+        {
+            std::lock_guard lock(g_rescueLock);
+            kept = g_rescued.count();
+        }
+        Log("spawn: rosters destroyed before their end: %llu kept (%d still kept, %llu let go after the "
+            "game ended them, %llu NOT kept: table full); guard %s",
+            static_cast<unsigned long long>(g_rescues.load()), kept,
+            static_cast<unsigned long long>(g_rescuesLetGo.load()),
+            static_cast<unsigned long long>(g_rescueFull.load()),
+            g_rosterFreeGuard ? "on" : "NOT installed");
+    }
     Log("spawn: cleanup: %llu forgotten members cleared (%d left for the game to unload%s; a removal "
         "from a roster's list: %s)",
         static_cast<unsigned long long>(g_leftCleared), g_left.count(),
@@ -1117,6 +1215,17 @@ void SetGame(uintptr_t base, bool ready) {
                CodeMatches(kWalkNextAt, kWalkNextCode, sizeof(kWalkNextCode))) {
         g_walkGuard = safetyhook::create_mid(reinterpret_cast<void*>(base + kWalkRosterAt), &OnWalkRoster);
     }
+    // Crash 13's guard: no roster destroyed before its end.
+    if (!ready) {
+        g_rosterFreeGuard = {};
+    } else if (!g_rosterFreeGuard && CodeMatches(kRosterFreeAt, kRosterFreeCode, sizeof(kRosterFreeCode)) &&
+               Get<uintptr_t>(base + horde::kRosterVtable + 0x10, 0) == base + kRosterFreeAt) {
+        g_rosterFreeGuard =
+            safetyhook::create_mid(reinterpret_cast<void*>(base + kRosterFreeAt), &OnRosterFreeHook);
+    }
+    Log("spawn: the roster destructor's guard (+0xB499E0: a roster never ended is kept until the game "
+        "ends it) %s",
+        g_rosterFreeGuard ? "installed" : "NOT installed");
     Log("spawn: the director walk's second net (+0xA49D20: a null roster slot is passed over, logged) "
         "%s; encounter lists of ours kept null-free with the game's weak calls (+0x8427A0, +0x842890): %s",
         g_walkGuard ? "installed" : "NOT installed", g_weakReady.load() ? "ready" : "NOT as expected");
@@ -1260,6 +1369,7 @@ void Tick(bool playing) {
         }
     }
     g_wasCalm = calm;
+    LetGoRescued();  // crash 13: rescued rosters the game has ended since
     CompactOurEncounters(now);  // crash 12: no null left where our persons stand
     if (calm) {
         AskPersons();

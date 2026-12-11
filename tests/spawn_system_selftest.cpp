@@ -934,9 +934,28 @@ void TestWeakLists() {
     Check("people: ForEach visits the live entries", each == 4);
 }
 
+// Crash 13: a roster destroyed at count 0 before its end is kept, let go once ended.
+void TestRosterRescue() {
+    Check("rescue: never ended, count 0", OnRosterFree(true, 0x24, 0, true) == RosterFree::Rescue);
+    Check("rescue: ended: destroyed as usual", OnRosterFree(true, 0x39, 0, true) == RosterFree::Destroy);
+    Check("rescue: not a roster", OnRosterFree(false, 0, 0, true) == RosterFree::Destroy);
+    Check("rescue: a count left (a direct call)", OnRosterFree(true, 0, 2, true) == RosterFree::Destroy);
+    Check("rescue: no room", OnRosterFree(true, 0, 0, false) == RosterFree::Destroy);
+    static RescuedRosters r;
+    Check("rescue: add", r.Add(0x3980) && r.Add(0x3700) && !r.Add(0x3980) && !r.Add(0) && r.count() == 2);
+    uintptr_t out[4] = {};
+    Check("rescue: none ended yet", r.TakeEnded([](uintptr_t) { return false; }, out, 4) == 0 && r.count() == 2);
+    Check("rescue: the ended one let go",
+          r.TakeEnded([](uintptr_t x) { return x == 0x3980; }, out, 4) == 1 && out[0] == 0x3980 &&
+              r.count() == 1 && r.Has(0x3700) && !r.Has(0x3980));
+    for (uintptr_t x = 1; x <= RescuedRosters::kSize; ++x) r.Add(0x10000 + x);
+    Check("rescue: full", !r.Room() && r.count() == RescuedRosters::kSize);
+}
+
 int main() {
     TestPerson();
     TestWeakLists();
+    TestRosterRescue();
     TestFactions();
     TestAlly();
     TestPolicy();
