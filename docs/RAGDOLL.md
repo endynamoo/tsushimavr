@@ -528,3 +528,19 @@ cap (25 m/s) was applied only to impulses, never after a substep. The selftest (
   `leash pulls`.
 - Gravity is 13 by default (heavier falls; the owner tried 16 live). The throw stays at about
   1.9 m.
+
+### 2026-12-11 14:24: plausible owners ("meshes getting mangled")
+
+Every 653-joint corpse logged `the farthest 165 cm from its role's joint`. That joint (a weapon,
+cloth or quiver socket) was moved by a body part it does not sit on, and that stretched the skin.
+- On the first pose, a joint more than 60 cm (x the rig's size: pelvis to head against 65 cm)
+  from its owner's joint is re-owned to the nearest role within that distance, or left on the
+  clip (`ReownImplausible`). The enemy's own joints are judged the same way.
+- His joints named as one of Jin's root sockets (outside Jin's pelvis block) stay on the clip. They
+  also no longer end a block. The 637-joint bandit rig was refused at 14:26 for that reason (`pelvis,
+  joint 633`).
+- The tree line now says `(over N cm from it: R re-owned to the nearest role, L left on the clip;
+  S root sockets on the clip), the farthest now X cm (joint J)`.
+- The 14:26:03 release ("would not be sane" at 0.5 s; no `leash pulls` in its line) ran on the
+  build before 0e607cfe. With the leash at 3 m and no owned joint now over about 80 cm from its
+  role, nothing reaches the 6 m check.

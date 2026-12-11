@@ -15,6 +15,7 @@
 // 10. The tree by Jin's names (the 653- and 650-joint rigs of the 2026-12-11 log), the owners'
 //     reach, the death's throw (how far a hard cut pushes him) and freeing slots.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -718,6 +719,48 @@ void TestBlowUps() {
     }
 }
 
+
+// --- Plausible owners (2026-12-11 14:24: "meshes getting mangled"; the farthest 165 cm) ---------------
+void TestPlausible() {
+    Rigged r = MakeRigged();
+    int8_t owner[kN];
+    Owners(kParents, kN, kSynth, owner);
+    std::vector<float> j = r.joints;
+    const auto put = [&](int joint, int near, Vec3 off) {
+        for (int i = 0; i < 3; ++i) j[joint * 16 + 12 + i] = j[near * 16 + 12 + i] + (&off.x)[i];
+    };
+    put(10, 14, V3(10, 0, 0));    // the skull's child sits 10 cm from the left hand: re-owned to it
+    put(24, 23, V3(0, 0, 400));   // a toe 4 m over the foot, far from every role: left on the clip
+    put(15, 14, V3(5, 0, 0));     // a finger near its hand: kept
+    uint8_t root[kN] = {};
+    root[20] = 1;                 // the right finger named as a root socket of Jin's: on the clip
+    const Reowned ro = ReownImplausible(j.data(), kN, kSynth, root, owner);
+    Check("plausible: a joint far from its role re-owned to the nearest", owner[10] == kHandL && ro.reowned == 1);
+    Check("plausible: one far from all left on the clip", owner[24] == -1 && ro.left == 1);
+    Check("plausible: a near one kept, roles keep their roles", owner[15] == kHandL && owner[9] == kHead &&
+                                                                    owner[14] == kHandL);
+    Check("plausible: a root socket's name on the clip", owner[20] == -1 && ro.rootLevel == 1);
+    Check("plausible: the scale from pelvis to head", ro.scale >= 0.8f && ro.scale <= 1.3f);
+
+    // The 637-joint bandit rig of 14:26: one of Jin's root sockets before the right leg's tail.
+    const JinRigT jin = MakeJin();
+    std::vector<int> jinOf;
+    std::vector<uint64_t> his = MakeEnemy(653, &jinOf);
+    int sock = -1, tail = -1;
+    for (int i = 0; i < 653; ++i) {
+        if (jinOf[i] == 640) sock = i;
+        if (jinOf[i] == 630) tail = i;
+    }
+    std::rotate(his.begin() + tail, his.begin() + sock, his.begin() + sock + 1);  // the socket moved before 630
+    RigMap rig{};
+    uint64_t roleHash[kRoles];
+    for (int k = 0; k < kRoles; ++k) roleHash[k] = JinHash(kJinRig.role[k]);
+    MapByHash(his.data(), 653, roleHash, "bandit", &rig);
+    const Blocks b = BlocksByName(his.data(), 653, rig, jin.hashes.data(), kJinRig.joints, kJinRig, kJinRoleLast);
+    Check("blocks: a root socket before a leg's tail no longer refuses the rig", b.ok() && b.rootLevels > 0 &&
+                                                                                    b.rootLevel[tail] == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -735,6 +778,7 @@ int main() {
     TestThrow();
     TestFreeing();
     TestBlowUps();
+    TestPlausible();
     std::printf("ragdoll_drive_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

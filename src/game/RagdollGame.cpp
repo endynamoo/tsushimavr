@@ -210,6 +210,7 @@ struct alignas(64) Slot {
     uintptr_t rigBase = 0;  // the rig's header (a parent table may be found there)
     RigMap rig{};
     Blocks blocks{};        // the roles' blocks by Jin's names (the tree when no table is found)
+    Reowned reown{};        // the first pose's implausible owners, re-owned or left on the clip
     // A living man's moment of ragdoll (LiveRagdoll.h), not a corpse's.
     bool live = false;
     liveragdoll::Settings liveSet{};
@@ -239,7 +240,7 @@ struct alignas(64) Slot {
     bool asleep = false;
     char why[160] = "";  // set when the hook gave the body back
     bool whySaid = false;
-    char tree[256] = "";
+    char tree[320] = "";
     bool treeSaid = false;
 };
 Slot g_slots[kMostLive];
@@ -553,7 +554,9 @@ bool OwnersNear(Slot& s, uint32_t count, const char* source) {
     return false;
 }
 
-void CountOwned(Slot& s, uint32_t count) {
+// The plausible owners (ReownImplausible), then the count.
+void CountOwned(Slot& s, uint32_t count, const uint8_t* rootLevel = nullptr) {
+    s.reown = ReownImplausible(s.buf, count, s.rig, rootLevel, s.owner);
     s.owned = 0;
     for (uint32_t j = 0; j < count; ++j) s.owned += s.owner[j] >= 0 ? 1u : 0u;
 }
@@ -581,15 +584,17 @@ bool ReadTree(Slot& s, uintptr_t job, uint32_t count) {
             return true;
         }
         if (TreeFromBlocks(s.blocks, s.rig, count, parents) && Owners(parents, count, s.rig, s.owner)) {
-            CountOwned(s, count);
+            CountOwned(s, count, s.blocks.rootLevel);
             if (!OwnersNear(s, count, "the blocks by Jin's names")) return false;
             int worst = -1;
             float worstCm = 0.0f;
             FarOwned(s.buf, count, s.owner, s.rig, kOwnReachCm, &worst, &worstCm);
             std::snprintf(s.tree, sizeof(s.tree),
                           "the tree read from the blocks by Jin's names (the job's table has %u entries, not %u), "
-                          "%u of %u joints owned by a role, the farthest %.0f cm from its role's joint",
-                          jobRead ? n : 0u, count, s.owned, count, worstCm);
+                          "%u of %u joints owned by a role (over %.0f cm from it: %d re-owned to the nearest role, "
+                          "%d left on the clip; %d root sockets on the clip), the farthest now %.0f cm (joint %d)",
+                          jobRead ? n : 0u, count, s.owned, count, kPlausibleCm * s.reown.scale, s.reown.reowned,
+                          s.reown.left, s.reown.rootLevel, worstCm, worst);
             return true;
         }
         if (!jobRead) {
@@ -767,7 +772,7 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
     Track& t = g_tracks[i];
     if (!s.output.load(std::memory_order_acquire) || !t.on) return;
     // Snapshot.
-    char why[160] = "", tree[256] = "";
+    char why[160] = "", tree[320] = "";
     bool released = false, wrote = false, asleep = false, sayTree = false;
     uintptr_t person = 0, output = 0;
     float rag[3], clip[3], written[3];
