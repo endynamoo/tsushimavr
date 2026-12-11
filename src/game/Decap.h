@@ -27,10 +27,15 @@
 //
 // Words in dismember.txt (no file of their own: the head is a part of that system):
 //   head_fly puppet|hide   puppet (the default): the head flies; hide: stage 1's hidden head
-//   fly_most <cm>          the most the head lands from the neck, across the ground (150)
-//   head_push <x>          of the blade's speed given to the head (0.35)
-//   head_push_most <cm/s>  at most (600)
-//   head_lift <cm/s>       up (220)
+//   fly_most <cm>          the most the head lands from the neck, across the ground (350)
+//   head_push <x>          of the blade's speed given to the head (0.6)
+//   head_push_most <cm/s>  at most (1000)
+//   head_lift <cm/s>       up (450)
+//   head_pop <cm>, pop_ms <ms>  the pop straight up off the neck before the arc (10 cm, 60 ms)
+//   neck_collapse on|off   the seam's two sides collapsed (on: no skin spans the cut; Collapse)
+//   head_spray on|off      the game's blood particle system at the neck and on the head (on)
+//   spray_kind <0..8|-1>   which of the game's blood psys (-1, the default: the first set)
+//   head_trail on|off      the spray on the flying head too (on)
 //   head_spin <deg/s>      the tumble at a full swing (720)
 //   head_seam base|upper|skull  where the head block starts: the neck's base, the joint above it
 //                          (the default), or the skull (c_head)
@@ -77,16 +82,29 @@ inline const char* SeamName(Seam s) {
     return s == Seam::Base ? "base" : s == Seam::Skull ? "skull" : "upper";
 }
 
+// 2026-12-11, bout 293 (the owner: "It also needs to pop off and fly"): the defaults are the
+// owner's live dismember.txt (head_push 0.6, head_push_most 1000, head_lift 450, fly_most 350; the
+// first build's 0.35, 600, 220 and 150 landed the head 84 cm out), and a pop off the neck first.
 struct Settings {
     Fly fly = Fly::Puppet;
-    float flyMost = 150.0f;    // cm
-    float push = 0.35f;        // of the blade's speed
-    float pushMost = 600.0f;   // cm/s
-    float lift = 220.0f;       // cm/s
+    float flyMost = 350.0f;    // cm
+    float push = 0.6f;         // of the blade's speed
+    float pushMost = 1000.0f;  // cm/s
+    float lift = 450.0f;       // cm/s
     float spin = 720.0f;       // deg/s at strength 1
+    float pop = 10.0f;         // cm: the pop straight up off the neck before the arc
+    int popMs = 60;            // its time
     Seam seam = Seam::Upper;
+    // The seam's collapse (Collapse below): the joints on both sides of the cut shrink onto two
+    // points, so no skin spans the gap between the body and the flying head (bout 293's stretch).
+    bool collapse = true;
     bool bleed = true;
     int bleedMs = 1500;
+    // The spray (DecapGame.cpp): the game's own blood particle system (the blood manager's
+    // table, SET_WEAPON_BLOOD_PSYS's) on his upper chest at each pulse, and on the flying head.
+    bool spray = true;
+    int sprayKind = -1;  // the table's entry (0 to 8); -1: the first one set
+    bool trail = true;   // a spray on the flying head too, for the first pulses
     bool operator==(const Settings&) const = default;
 };
 
@@ -110,7 +128,26 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
         else if (next == "hide" || next == "off") s->fly = Fly::Hide, ++*i;
         return true;
     }
-    if (w == "fly_most") { number(0.0f, 400.0f, &s->flyMost); return true; }
+    if (w == "fly_most") { number(0.0f, 600.0f, &s->flyMost); return true; }
+    if (w == "head_pop") { number(0.0f, 40.0f, &s->pop); return true; }
+    if (w == "pop_ms") {
+        float v = static_cast<float>(s->popMs);
+        number(0.0f, 300.0f, &v);
+        s->popMs = static_cast<int>(v);
+        return true;
+    }
+    if (w == "neck_collapse" || w == "head_spray" || w == "head_trail") {
+        bool* b = w == "neck_collapse" ? &s->collapse : w == "head_spray" ? &s->spray : &s->trail;
+        if (next == "on") *b = true, ++*i;
+        else if (next == "off") *b = false, ++*i;
+        return true;
+    }
+    if (w == "spray_kind") {
+        float v = static_cast<float>(s->sprayKind);
+        number(-1.0f, 8.0f, &v);
+        s->sprayKind = static_cast<int>(v);
+        return true;
+    }
     if (w == "head_push") { number(0.0f, 2.0f, &s->push); return true; }
     if (w == "head_push_most") { number(0.0f, 3000.0f, &s->pushMost); return true; }
     if (w == "head_lift") { number(0.0f, 1000.0f, &s->lift); return true; }
@@ -143,11 +180,18 @@ inline int Describe(const Settings& s, char* out, size_t size) {
     char bleed[48];
     if (s.bleed) std::snprintf(bleed, sizeof(bleed), "bleeds for %d ms", s.bleedMs);
     else std::snprintf(bleed, sizeof(bleed), "does not bleed (`head_bleed off`)");
+    char spray[64];
+    if (!s.spray) std::snprintf(spray, sizeof(spray), "no spray (`head_spray off`)");
+    else if (s.sprayKind < 0) std::snprintf(spray, sizeof(spray), "the spray: the first blood psys set%s",
+                                            s.trail ? ", and on the head" : "");
+    else std::snprintf(spray, sizeof(spray), "the spray: blood psys %d%s", s.sprayKind, s.trail ? ", and on the head" : "");
     return std::snprintf(out, size,
-                         "head_fly puppet: the head flies (%.2f of the blade's speed, at most %.0f cm/s, "
-                         "%.0f cm/s up, %.0f deg/s tumble, lands within %.0f cm; the block from the "
-                         "neck's %s); the neck %s",
-                         s.push, s.pushMost, s.lift, s.spin, s.flyMost, SeamName(s.seam), bleed);
+                         "head_fly puppet: the head pops %.0f cm up in %d ms, then flies (%.2f of the blade's "
+                         "speed, at most %.0f cm/s, %.0f cm/s up, %.0f deg/s tumble, lands within %.0f cm; the "
+                         "block from the neck's %s, the seam %s); the neck %s; %s",
+                         s.pop, s.popMs, s.push, s.pushMost, s.lift, s.spin, s.flyMost, SeamName(s.seam),
+                         s.collapse ? "collapsed on both sides" : "NOT collapsed (`neck_collapse off`)", bleed,
+                         spray);
 }
 
 // --- Vectors --------------------------------------------------------------------------------------
@@ -237,6 +281,8 @@ struct Launch {
     float spin = 0.0f;     // rad/s
     float ground = 0.0f;   // the ground's height under the landing (cm)
     float most = 150.0f;   // the farthest across the ground from `at` (cm)
+    float pop = 0.0f;      // cm straight up off the neck first (Settings.pop)
+    float popS = 0.0f;     // in this many seconds, before the arc
 };
 
 // One piece of the path: in the air (a parabola) or sliding (a straight line, slowing to rest).
@@ -262,6 +308,9 @@ struct Flight {
     float reach = 0.0f;    // cm across the ground from the cut to the rest
     float scaled = 1.0f;   // the speed across the ground was scaled by this to keep `most`
     float rise = 0.0f;     // cm: the highest above the cut
+    float start[3] = {};   // the cut (the pop starts here)
+    float pop = 0.0f;      // cm
+    float popS = 0.0f;     // s: the arc starts then, `pop` above the cut
 };
 
 inline Flight PlanOnce(const Launch& l, float scale) {
@@ -339,13 +388,29 @@ inline Flight PlanOnce(const Launch& l, float scale) {
     return f;
 }
 
-// The path, its speed across the ground scaled down until it rests within `most`.
-inline Flight Plan(const Launch& l) {
+// The path, its speed across the ground scaled down until it rests within `most`. With a pop, the
+// head first rises `pop` cm straight off the neck in `popS` s (easing out), and the arc starts there.
+inline Flight Plan(const Launch& given) {
+    const bool popping = given.pop > 0.0f && given.popS > 0.0f;
+    Launch l = given;
+    if (popping) l.at[2] += given.pop;
     float scale = 1.0f;
     Flight f = PlanOnce(l, scale);
     for (int i = 0; i < 8 && l.most >= 0.0f && f.reach > l.most; ++i) {
         scale *= (l.most / f.reach) * 0.98f;
         f = PlanOnce(l, scale);
+    }
+    for (int k = 0; k < 3; ++k) f.start[k] = given.at[k];
+    if (popping) {
+        f.pop = given.pop;
+        f.popS = given.popS;
+        for (int i = 0; i < f.n; ++i) {
+            f.seg[i].t0 += given.popS;
+            f.seg[i].t1 += given.popS;
+        }
+        if (f.landAt >= 0.0f) f.landAt += given.popS;
+        f.restAt += given.popS;
+        f.rise += given.pop;
     }
     return f;
 }
@@ -358,6 +423,13 @@ inline void At(const Flight& f, float t, float pos[3], float* angle) {
         return;
     }
     if (!(t > 0.0f)) t = 0.0f;
+    if (t < f.popS) {
+        const float u = t / f.popS;
+        for (int k = 0; k < 3; ++k) pos[k] = f.start[k];
+        pos[2] += f.pop * (1.0f - (1.0f - u) * (1.0f - u));
+        *angle = 0.0f;
+        return;
+    }
     if (t >= f.restAt) {
         for (int k = 0; k < 3; ++k) pos[k] = f.rest[k];
         *angle = f.restAngle;
@@ -406,10 +478,13 @@ inline const char* BlockWhyName(BlockWhy w) {
     return "?";
 }
 
+// The joints written: from `low` to `last`. From `first` they move with the head; `low` up to
+// `first` are the body's side of the cut (the neck's lowest joints), only collapsed (Collapse).
 struct Block {
     BlockWhy why = BlockWhy::NoSkull;
-    int first = -1, skull = -1, last = -1;
-    int size() const { return last - first + 1; }
+    int low = -1, first = -1, skull = -1, last = -1;
+    int size() const { return last - low + 1; }      // written
+    int moved() const { return last - first + 1; }   // moved with the head
     bool ok() const { return why == BlockWhy::Ok; }
 };
 
@@ -428,6 +503,7 @@ inline Block PickBlock(Seam seam, int neck, int skull, int last) {
         b.first = seam == Seam::Base ? neck : (neck + 1 <= skull ? neck + 1 : skull);
     }
     if (!(b.first <= b.skull && b.skull < b.last)) { b.why = BlockWhy::Order; return b; }
+    b.low = neck >= 0 && neck < b.first ? neck : b.first;
     if (b.size() > kMostBlock) { b.why = BlockWhy::Size; return b; }
     b.why = BlockWhy::Ok;
     return b;
@@ -483,6 +559,46 @@ inline bool FromRigid(const float w[16], const Rigid& r, const float skull[3], c
         if (!std::isfinite(m[k])) return false;
     }
     return true;
+}
+
+// --- The seam's collapse ----------------------------------------------------------------------------
+//
+// Bout 293 (the owner: "Let's see if we can figure out why the meshes are stretching"): his skin
+// is weighted to several joints, and the neck's skin (in his head's mesh group, which the game
+// hides whole for its own decapitation) is weighted across the cut: to the neck's lowest joint,
+// which stayed with the body, and to the joints above it, which flew. Each such vertex was drawn
+// between the two, a sheet of skin from the stump to the flying head. A joint cannot be in two
+// places, and the neck's lowest joint also holds the body's collar and the stump, so no seam
+// choice alone ends it (the skull's own subtree as the seam, Jin's 17..493, left the joints
+// between the neck and the skull on the body, the same sheet from there).
+//
+// So, as CameraProbe's CollapseHead hides Jin's head (every head joint onto one point at the neck's
+// base, scaled to 1e-4, the skin closing over a short distance), the cut's two sides are each
+// collapsed onto one point: the body's side (`low` .. `first` - 1) onto the lowest neck joint's own
+// place P, the head's neck (`first` .. `skull` - 1, after the flight's move) onto the moved
+// `first`'s place Q. A vertex weighted only to joints of the two sides is then drawn on the line PQ,
+// so its triangles have no area: nothing spans the gap. A vertex weighted to the body's side and to
+// the chest pinches toward P over a few cm (the collar closes, as Jin's neck does); one weighted to
+// the head's neck and the skull pinches toward Q (the flying head's neck closes under the jaw).
+// What it cannot reach: a vertex weighted to a moved joint and an unmoved one outside the neck (the
+// spine's top), which the log's "drawn from" check and the headset would show.
+inline constexpr float kCollapseScale = 1.0e-4f;
+
+enum class Role : uint8_t { Body, Neck, Head };  // the body's side, the head's neck, the head
+
+// The role of written joint `j` (an index of his rig) in the block.
+inline Role RoleOf(const Block& b, int j) {
+    if (j < b.first) return Role::Body;
+    if (j < b.skull) return Role::Neck;
+    return Role::Head;
+}
+
+// One joint onto the point `at` (model space): its rows to ~0, its place there.
+inline void Collapse(float m[16], const float at[3]) {
+    for (int row = 0; row < 3; ++row) {
+        for (int k = 0; k < 3; ++k) m[row * 4 + k] *= kCollapseScale;
+    }
+    for (int k = 0; k < 3; ++k) m[12 + k] = at[k];
 }
 
 // --- Does the write stick? ------------------------------------------------------------------------

@@ -959,8 +959,8 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     const OwnHead after = PlanOwnHead(b.target, rows);
     char blood[160];
     Bleed(p, rows, c, v.bloodOption, blood, sizeof(blood));
-    char neckBlood[200];
-    decap::Bleed(dc, c.fly, neckBlood, sizeof(neckBlood));
+    char neckBlood[480];
+    decap::Bleed(dc, c.fly, flying, v.bloodOption, neckBlood, sizeof(neckBlood));
     g_lastHeadMs = now;
     char head[640];
     if (flying) {
@@ -1137,8 +1137,8 @@ void Cut(Pending& p, uint64_t now) {
     RowList(rows, list, sizeof(list));
     if (part == Part::Head) {
         g_lastHeadMs = now;
-        char neckBlood[200];
-        decap::Bleed(DecapCut(p, rows), c.fly, neckBlood, sizeof(neckBlood));
+        char neckBlood[480];
+        decap::Bleed(DecapCut(p, rows), c.fly, false, v.bloodOption, neckBlood, sizeof(neckBlood));
         Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the game's head row (%s; "
             "it flies with his helmet): row %d %016llX, piece kind %d (%s; collider "
             "entry %d / joint %d, neck joint %d, %.1f cm from the neck's line, %s), slot %d (%s); %s",
