@@ -1,7 +1,8 @@
 # Hit reactions: a hit enemy's body gives with the blow (research, 2026-12-11)
 
-> **Status (2026-12-11):** stage 1 (the head kick on a punch) is BUILT, untested in the headset:
-> see "Stage 1 as built" at the end. Stages 2 and 3 are research only. Every address below is
+> **Status (2026-12-11):** stages 1 (the head kick on a punch) and 2 (the body's give and the
+> slice's shoulder pull) are BUILT, untested in the headset: see "Stage 1 as built" and "Stage 2 as
+> built" at the end. Stage 3 is research only. Every address below is
 > [static] unless marked [live] or [screen], from `GhostOfTsushima.exe` v1053.9.1110.1020.
 
 The owner: "Research how we can implement hit reactions to manipulate the meshes of hit enemies and
@@ -404,3 +405,52 @@ Log lines (`tsushimavr.log`, prefix `hit react:`):
 - `hit react: <who> the write STICKS (the head's tip, joint n: 4.1 cm off the game's, 4.0 written; 10 of 10 checks)`
   or `does NOT stick ... until the game restarts` (`on` only)
 - `hit react: <who> over after 0.45 s: 40 jobs, 38 writes, most 12.9 deg (the head 4.8 cm), 0 refused writes; the head block's farthest joint 24 cm from his skull`
+
+## Stage 2 as built (2026-12-11, feat/hit-react-2, untested in the headset)
+
+Files: `src/game/HitReactBody.h` (pure), `src/game/HitReactBodyGame.cpp/.h`, more checks in
+`tests/hit_react_selftest.cpp` (125 in all). Entries: `RealHit ToDismember` (every landed blade hit on a
+person, `hitreact::body::NoteBlow`) and `RealHit PunchMeet` (`BodyKick`: every landed punch that is not
+to the head, plain and charged). The pose hook calls the body first, then the head (`hitreact::OnPoseJob`),
+so the head's kick rides on the body's turn.
+
+- **The chain, on Jin's names:** the chest 10 (turning 10..590), the mid spine 7 (7..590), the low
+  spine 5 (5..594), and the clavicles 498 (498..537) and 545 (545..585). The written region is his
+  5..594; the head block inside it is left to stage 1.
+- **The bone:** the spine joint nearest the contact takes the full turn, those below it half per link.
+  A slice or punch within 30 cm of an upper arm (499 / 546), and nearer it than the chest, also pulls
+  that clavicle (the spine then takes half). A thrust never pulls a shoulder. A contact over 25 cm from
+  every spine joint (a thigh, a far limb) gives the low spine 30%.
+- **The way:** a punch or thrust along its motion; a slice along the edge's drag (the motion less its
+  part along the steel), mixed 70/30 with the motion.
+- **The size:** the soft-knee strength (stage 1's), times `power` (clamped 0.5..1.5; punches 1), over
+  his stiffness (`SizeFor`). Defaults are small: **4 deg** at the struck spine joint at strength 1 (at
+  most 7), **6 deg** at a pulled shoulder (at most 10); spine 2.0 Hz, zeta 0.65 (ends at 0.68 s);
+  shoulder 3.5 Hz, zeta 0.6. Up to 3 stacked, each link capped at 1.3 x its max.
+- **Safety:** the same by-name rule as stage 1 (`MapRig`: every joint found, in Jin's order, the region
+  and both arm blocks within 10% of Jin's size, 90% of the region's names Jin's), then a pose check at
+  the first job (spine steps and chest-to-clavicle under 30 cm, clavicle-to-upper-arm under 25 cm, every
+  region joint within 150 cm of the chest). Every write keeps finite values within 40 cm of the game's.
+  Its own write check (the arm joint farthest from the low spine) demotes `on` to `probe` for both stages.
+  Not for animals, horses, allies, Kage-Kubi's target, a killing blow, a ragdolled man or a finisher's.
+- **DEPENDENCY:** the enemy's joints come from `BodyRigOf` (HitReactBodyGame.cpp), the same by-name
+  lookup that rejected every enemy live in stage 1. fix/hit-react-rig is fixing that lookup; `BodyRigOf`
+  is the one place to switch to it.
+- **Not built:** the guard-arm kick on a blocked hit (needs `BlockHit`/`BladeBlock` to name the arm).
+
+`hit_react.txt` words added: `body <deg>` (4; `body 0 shoulder 0` turns stage 2 off), `shoulder <deg>`
+(6), `body_hz <f>` (2.0). The switch `off | probe | on` is shared; no file is still `probe`.
+
+Log lines (prefix `hit react body:`):
+
+- `the 653-joint rig (hashes ...): spine 5/7/10, clavicles 496-535 and 543-583, region 5-592, 100% of its names Jin's: the body passes`
+- `<who> slice by a real hit at 120 cm (region 5-592): 640 cm/s, power 1.00, along (...): amount 1.10 (size 1.0): up to 4.4 deg at the spine, 6.6 at a shoulder: TAKEN slot 1 (probe: nothing written)`
+- `<who> NOT taken: <the blow killed him | a tap | the ragdoll owns him | a finisher holds him | his rig lacks a spine or shoulder joint by name (...) | his body 5-592 fails the pose check (joint n is 52 cm off) | 4 body slots busy>`
+- `<who> the write STICKS (the arm's tip, joint n: ...)` or `does NOT stick` (`on` only)
+- `<who> over after 0.68 s: struck at the chest, pulled the left shoulder: 50 jobs, 48 writes, most 4.2 deg at the spine, 6.1 at a shoulder (the body 3.9 cm), 0 refused writes`
+
+**Headset** (after the lookup fix; features on, record each bout): `probe` first, belly cuts, chest
+cuts, shoulder cuts, thrusts and body punches, soft and hard; the lines must show the body passing on
+every rig. Then `on`: the chest gives along the edge and comes back in about two thirds of a second, a
+shoulder cut drags that shoulder with the blade, a hard swing more than a soft one; no pop, no stretch
+at the hips or neck; look for `the write STICKS`.

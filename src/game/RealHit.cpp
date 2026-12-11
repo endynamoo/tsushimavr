@@ -33,6 +33,7 @@
 #include "game/DirectBlock.h"
 #include "game/LiveRagdoll.h"
 #include "game/RagdollGame.h"
+#include "game/HitReactBodyGame.h"
 #include "game/HitReactGame.h"
 #include "game/DismemberGame.h"
 #include "game/DodgeCounter.h"
@@ -5264,6 +5265,15 @@ bool BossForCut(uintptr_t target) {
     return eliteboss::RankOf(flags, archetype) == eliteboss::Rank::Boss;
 }
 
+// His rank for hit_react.txt's stiffness (HitReact.h SizeFor): 0 normal, 1 elite, 2 boss.
+int ReactRank(uintptr_t target) {
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    return static_cast<int>(eliteboss::RankOf(flags, archetype));
+}
+
 // dismember.txt (Dismember.h, docs/DISMEMBER.md): every real hit that landed goes to the probe,
 // and a killing cut waits there for his death to cut the part off. Not Kage-Kubi's target: its
 // own head cut (KageHead) stays. `hilt` and `tip` null: the blade as last fed.
@@ -5275,6 +5285,8 @@ int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float bef
     const int spots = gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
     deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
     ragdoll::NoteHit(b);  // ragdoll.txt: the killing blow's push (RagdollGame.h)
+    // hit_react.txt stage 2 (HitReactBodyGame.h): his body yields with the blade, people only.
+    if (!animal && !horse) hitreact::body::NoteBlow(b, ReactRank(hit.target));
     return spots;
 }
 
@@ -7451,6 +7463,19 @@ void HeadKick(uintptr_t jin, uintptr_t target, const float at[3], const float ve
                         static_cast<int>(rank));
 }
 
+// hit_react.txt stage 2 (HitReactBodyGame.h): a landed punch to his body (not the head) makes
+// his spine yield along the fist, and a shoulder punch pulls that shoulder. Logs whether taken.
+void BodyKick(uintptr_t jin, uintptr_t target, const float at[3], const float velocity[3], float height,
+              bool killed) {
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    const eliteboss::Rank rank = eliteboss::RankOf(flags, archetype);
+    hitreact::body::NotePunch(jin, target, at, velocity, height, killed, animal::Name(archetype),
+                              static_cast<int>(rank));
+}
+
 // A ray of a fist met something: through the held scabbard's blunt path (BluntTarget), a person
 // takes the katana's hit by the fist's own scale. The fist is the bare hands' hand weapon
 // (unarmed::BareHands, HandWeapon.h): its knuckles' strike, its speed band, its wear, its
@@ -7545,6 +7570,8 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         const bool killed = !(before > hit.amount);
         if (where.part == damage::Part::Head && !beast) {
             HeadKick(jin, target, ray.at, velocity, measured, killed);
+        } else if (!beast) {
+            BodyKick(jin, target, ray.at, velocity, measured, killed);
         }
         static weapon::StaggerQuiet quiet;
         const char* stagger = "no stagger (nostagger, or slower than stagger)";
@@ -7608,6 +7635,8 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     const bool killed = made && !(before > hit.amount);
     if (made && where.part == damage::Part::Head && !beast) {
         HeadKick(jin, target, ray.at, velocity, measured, killed);
+    } else if (made && !beast) {
+        BodyKick(jin, target, ray.at, velocity, measured, killed);
     }
     Log("charge punch: right hit %llX (%s %s, archetype %d, flags %08X, most health %.0f) at %.0f "
         "cm/s: %s, %.1f into %.2f health (%s; the punch alone %.1f)%s",

@@ -10,6 +10,19 @@
 // 8. The by-name block check: Jin's own block passes, a shifted or foreign one fails.
 // 9. Stacking stays at or under 1.3 x max.
 // 10. The write check: a write that shows sticks, one that does not is caught.
+// Stage 2, the body (src/game/HitReactBody.h):
+// 11. Its words (body, shoulder, body_hz; body 0 shoulder 0 is no body reactions).
+// 12. The way: a slice across the body drags along the edge; one drawn along the steel loses
+//     that part; a thrust or a punch pushes along its motion.
+// 13. The by-name map: Jin's own rig passes; a missing, reordered, resized or foreign one fails.
+// 14. The pose check: a body passes; a joint far off, or a clavicle off its chest, fails.
+// 15. The bone: a belly cut strikes the low spine, a chest cut the chest (the spine below at
+//     half), a shoulder cut pulls that shoulder (the spine at half), a thrust never a shoulder,
+//     a thigh the low spine at 30%; the power and the stiffness scale it.
+// 16. The turn: the chest moves with the push; the joints below the struck one are unchanged to
+//     the bit; a shoulder's pull leaves the other arm unchanged to the bit; NaN and 40 cm refused.
+// 17. Three slices in a combo stay at or under 1.3 x max; the reaction ends exactly; both eyes
+//     at the same age match.
 
 #include <cmath>
 #include <cstdio>
@@ -18,6 +31,7 @@
 #include <vector>
 
 #include "game/HitReact.h"
+#include "game/HitReactBody.h"
 #include "game/RagdollDrive.h"  // Clock
 
 using namespace tsv::hitreact;
@@ -46,7 +60,7 @@ void TestWords() {
     Check("tuning words", t.mode == Mode::On && t.head == 10.0f && t.most == 15.0f && t.knee == 600.0f && t.hz == 4.0f);
     Settings bad = Parse(true, "probe head 99 knee 10 hz 0");
     Check("out-of-range numbers keep the defaults", bad.head == 12.0f && bad.knee == 500.0f && bad.hz == 3.0f);
-    char line[320];
+    char line[512];
     Check("describe", Describe(t, line, sizeof(line)) > 0 && std::strstr(line, "WRITES") != nullptr);
 }
 
@@ -373,6 +387,314 @@ void TestWriteCheck() {
     Check("NaN does not count", nan.checks() == 0);
 }
 
+// --- Stage 2: the body --------------------------------------------------------------------------
+
+namespace bodytest {
+
+using tsv::hitreact::body::Rig;
+using tsv::hitreact::body::RigWhy;
+using tsv::hitreact::body::MapRig;
+using tsv::hitreact::body::CheckPose;
+using tsv::hitreact::body::PlaceIn;
+using tsv::hitreact::body::Kind;
+using tsv::hitreact::body::WayOf;
+using tsv::hitreact::body::AmountOf;
+using tsv::hitreact::body::Enabled;
+using tsv::hitreact::body::Impulse;
+using tsv::hitreact::body::Aim;
+using tsv::hitreact::body::Turns;
+using tsv::hitreact::body::Over;
+using tsv::hitreact::body::ApplyTurns;
+using tsv::hitreact::body::kLinks;
+using tsv::hitreact::body::kSpineLinks;
+using tsv::hitreact::body::kNames;
+using tsv::hitreact::body::kJinIndex;
+using tsv::hitreact::body::kJinRegionFirst;
+using tsv::hitreact::body::kJinRegionLast;
+using tsv::hitreact::body::kLow;
+using tsv::hitreact::body::kChest;
+using tsv::hitreact::body::kClavL;
+using tsv::hitreact::body::kClavR;
+using tsv::hitreact::body::kUpperL;
+using tsv::hitreact::body::kUpperR;
+using tsv::hitreact::body::kLinkChest;
+using tsv::hitreact::body::kLinkMid;
+using tsv::hitreact::body::kLinkLow;
+using tsv::hitreact::body::kLinkLeft;
+using tsv::hitreact::body::kLinkRight;
+
+// A 655-joint rig named as Jin's (hash i + 0x1000) and an upright body in model cm (z up).
+std::vector<uint64_t> JinHashes() {
+    std::vector<uint64_t> h(kJinJoints);
+    for (int i = 0; i < kJinJoints; ++i) h[i] = 0x1000u + static_cast<uint64_t>(i);
+    return h;
+}
+void JinTables(uint64_t names[kNames], std::vector<uint64_t>* region) {
+    const std::vector<uint64_t> h = JinHashes();
+    for (int k = 0; k < kNames; ++k) names[k] = h[kJinIndex[k]];
+    region->assign(h.begin() + kJinRegionFirst, h.begin() + kJinRegionLast + 1);
+    std::sort(region->begin(), region->end());
+}
+Rig JinRig() {
+    uint64_t names[kNames];
+    std::vector<uint64_t> region;
+    JinTables(names, &region);
+    const std::vector<uint64_t> h = JinHashes();
+    return MapRig(h.data(), kJinJoints, names, region.data(), static_cast<int>(region.size()));
+}
+void Place(std::vector<float>* pose, int i, float x, float y, float z) {
+    float* m = pose->data() + static_cast<size_t>(i) * 16;
+    std::memset(m, 0, 64);
+    m[0] = m[5] = m[10] = m[15] = 1.0f;
+    m[12] = x;
+    m[13] = y;
+    m[14] = z;
+}
+// The region (Jin's 5..594) of an upright body.
+std::vector<float> Body() {
+    std::vector<float> all(static_cast<size_t>(kJinJoints) * 16);
+    for (int i = 0; i < kJinJoints; ++i) Place(&all, i, 0.0f, 0.0f, 105.0f);
+    Place(&all, 5, 0, 0, 100);
+    Place(&all, 6, 0, 0, 105);
+    Place(&all, 7, 0, 0, 111);
+    Place(&all, 8, 0, 0, 116);
+    Place(&all, 9, 0, 0, 120);
+    Place(&all, 10, 0, 0, 124);
+    for (int i = 11; i < 498; ++i) Place(&all, i, 0, 0, 150);
+    Place(&all, 498, 0, -10, 138);
+    Place(&all, 499, 0, -22, 138);
+    for (int i = 500; i <= 537; ++i) Place(&all, i, 0, -40, 115);
+    for (int i = 538; i < 545; ++i) Place(&all, i, 0, 0, 130);
+    Place(&all, 545, 0, 10, 138);
+    Place(&all, 546, 0, 22, 138);
+    for (int i = 547; i <= 585; ++i) Place(&all, i, 0, 40, 115);
+    return std::vector<float>(all.begin() + static_cast<size_t>(kJinRegionFirst) * 16,
+                              all.begin() + static_cast<size_t>(kJinRegionLast + 1) * 16);
+}
+void Pivots(const Rig& r, const std::vector<float>& region, float pivots[kLinks][3], float uppers[2][3]) {
+    for (int l = 0; l < kLinks; ++l) std::memcpy(pivots[l], PlaceIn(region.data(), r.Pivot(l) - r.first()), 12);
+    std::memcpy(uppers[0], PlaceIn(region.data(), r.at[kUpperL] - r.first()), 12);
+    std::memcpy(uppers[1], PlaceIn(region.data(), r.at[kUpperR] - r.first()), 12);
+}
+Impulse Blow(const Settings& s, const Rig& r, const std::vector<float>& region, Kind kind, const float at[3],
+             const float way[3], float amount) {
+    Impulse m;
+    m.used = true;
+    m.kind = kind;
+    m.amount = amount;
+    float pivots[kLinks][3], uppers[2][3];
+    Pivots(r, region, pivots, uppers);
+    Aim(&m, s, at, way, pivots, uppers);
+    return m;
+}
+// The region turned by these impulses at their ages; false when refused.
+bool Turned(const Settings& s, const Rig& r, const std::vector<float>& game, const Impulse* imps, int n,
+            std::vector<float>* out, float angle[kLinks]) {
+    float pivots[kLinks][3], uppers[2][3], delta[kLinks][9];
+    Pivots(r, game, pivots, uppers);
+    Turns(imps, n, s, delta, angle);
+    *out = game;
+    return ApplyTurns(out->data(), game.data(), r, delta, pivots);
+}
+
+void TestWords() {
+    const Settings none = Parse(false, "");
+    Check("body: defaults small", none.torso == 4.0f && none.torsoMost == 7.0f && none.shoulder == 6.0f &&
+                                      none.shoulderMost == 10.0f && none.bodyHz == 2.0f && Enabled(none));
+    const Settings t = Parse(true, "on body 3 shoulder 5 body_hz 2.5");
+    Check("body: tuning words", t.mode == Mode::On && t.torso == 3.0f && t.shoulder == 5.0f && t.bodyHz == 2.5f);
+    Check("body: body 0 shoulder 0 is none", !Enabled(Parse(true, "on body 0 shoulder 0")));
+    const Settings bad = Parse(true, "body 99 shoulder 50 body_hz 0");
+    Check("body: out of range keeps the defaults", bad.torso == 4.0f && bad.shoulder == 6.0f && bad.bodyHz == 2.0f);
+    char line[512];
+    Describe(t, line, sizeof(line));
+    Check("body: described", std::strstr(line, "a struck body yields 3 deg") != nullptr &&
+                                 std::strstr(line, "WRITES") != nullptr);
+}
+
+void TestWay() {
+    const float blade[3] = {0, 0, 1};  // the blade upright
+    const float across[3] = {600, 0, 0};
+    float w[3];
+    Check("way: a slice across the body", WayOf(Kind::Slice, across, blade, w) && Near(w[0], 1.0f, 1e-4f));
+    // A draw: mostly along the steel, a little across: the drag (across) wins over the steel.
+    const float draw[3] = {200, 0, 600};
+    Check("way: a draw cut drags with the edge", WayOf(Kind::Slice, draw, blade, w) && w[0] > 0.7f && w[2] < 0.5f);
+    float d[3] = {200, 0, 600};
+    tsv::headfollow::Normalize(d);
+    Check("way: the thrust pushes along its motion",
+          WayOf(Kind::Thrust, draw, blade, w) && Near(w[0], d[0], 1e-4f) && Near(w[2], d[2], 1e-4f));
+    const float none[3] = {0, 0, 0};
+    Check("way: no blade known, the motion", WayOf(Kind::Slice, draw, none, w) && Near(w[2], d[2], 1e-4f));
+    const float along[3] = {0, 0, 600};
+    Check("way: straight along the steel, the motion", WayOf(Kind::Slice, along, blade, w) && Near(w[2], 1.0f, 1e-4f));
+    Check("way: no motion, none", !WayOf(Kind::Punch, none, blade, w));
+}
+
+void TestMap() {
+    uint64_t names[kNames];
+    std::vector<uint64_t> region;
+    JinTables(names, &region);
+    std::vector<uint64_t> h = JinHashes();
+    const Rig jin = JinRig();
+    Check("map: Jin's own rig passes", jin.ok() && jin.first() == 5 && jin.last() == 594 && jin.at[kChest] == 10 &&
+                                           jin.at[kClavR] == 545 && Near(jin.shared, 1.0f, 1e-6f));
+    Check("map: link blocks", jin.Pivot(kLinkChest) == 10 && jin.BlockLast(kLinkChest) == 590 &&
+                                  jin.Pivot(kLinkLow) == 5 && jin.BlockLast(kLinkLow) == 594 &&
+                                  jin.Pivot(kLinkLeft) == 498 && jin.BlockLast(kLinkLeft) == 537);
+    // A rig with two fewer face joints (an enemy's 653): everything shifts by 2 after the head.
+    std::vector<uint64_t> enemy(h);
+    enemy.erase(enemy.begin() + 100, enemy.begin() + 102);
+    const Rig e = MapRig(enemy.data(), static_cast<int>(enemy.size()), names, region.data(), static_cast<int>(region.size()));
+    Check("map: an enemy's 653 by name", e.ok() && e.at[kChest] == 10 && e.at[kClavL] == 496 && e.last() == 592);
+    std::vector<uint64_t> missing(h);
+    missing[546] = 0x99999;
+    Check("map: no right upper arm fails", MapRig(missing.data(), kJinJoints, names, region.data(),
+                                                  static_cast<int>(region.size())).why == RigWhy::Missing);
+    std::vector<uint64_t> swapped(h);
+    std::swap(swapped[498], swapped[545]);
+    Check("map: shoulders out of order fail", MapRig(swapped.data(), kJinJoints, names, region.data(),
+                                                     static_cast<int>(region.size())).why == RigWhy::Order);
+    std::vector<uint64_t> fat(h);
+    fat.insert(fat.begin() + 520, 20, 0x5000u);  // 20 foreign joints in the left arm
+    Check("map: an arm block too big fails", MapRig(fat.data(), static_cast<int>(fat.size()), names, region.data(),
+                                                    static_cast<int>(region.size())).why == RigWhy::Size);
+    std::vector<uint64_t> foreign(h);
+    for (int i = 20; i < 100; ++i) foreign[i] = 0x7000u + static_cast<uint64_t>(i);  // 80 strangers
+    Check("map: foreign names fail", MapRig(foreign.data(), kJinJoints, names, region.data(),
+                                            static_cast<int>(region.size())).why == RigWhy::Names);
+}
+
+void TestPose() {
+    const Rig r = JinRig();
+    std::vector<float> body = Body();
+    int tip = -1, bad = -1;
+    float cm = 0.0f;
+    Check("pose: a body passes", CheckPose(r, body.data(), &tip, &bad, &cm) && tip >= 498 - 5 && tip <= 585 - 5);
+    std::vector<float> far = body;
+    far[static_cast<size_t>(300) * 16 + 12] = 500.0f;
+    Check("pose: a joint 5 m off fails", !CheckPose(r, far.data(), &tip, &bad, &cm) && bad == 305);
+    std::vector<float> loose = body;
+    loose[static_cast<size_t>(498 - 5) * 16 + 13] = -60.0f;
+    Check("pose: a clavicle off its chest fails", !CheckPose(r, loose.data(), &tip, &bad, &cm) && bad == 498);
+    std::vector<float> nan = body;
+    nan[static_cast<size_t>(200) * 16 + 14] = NAN;
+    Check("pose: NaN fails", !CheckPose(r, nan.data(), &tip, &bad, &cm));
+}
+
+void TestBone() {
+    const Settings s;
+    const Rig r = JinRig();
+    const std::vector<float> body = Body();
+    const float x[3] = {1, 0, 0};
+    const float belly[3] = {-8, 0, 101};
+    Impulse m = Blow(s, r, body, Kind::Slice, belly, x, 1.0f);
+    Check("bone: a belly cut strikes the low spine", m.struck == kLinkLow && m.side < 0 && m.peak[kLinkChest] == 0.0f &&
+                                                       Near(m.peak[kLinkLow] / kDegree, 4.0f, 1e-3f));
+    const float chest[3] = {-8, 0, 125};
+    m = Blow(s, r, body, Kind::Slice, chest, x, 1.0f);
+    Check("bone: a chest cut, the spine below at half",
+          m.struck == kLinkChest && m.side < 0 && Near(m.peak[kLinkChest] / kDegree, 4.0f, 1e-3f) &&
+              Near(m.peak[kLinkMid] / kDegree, 2.0f, 1e-3f) && Near(m.peak[kLinkLow] / kDegree, 1.0f, 1e-3f));
+    const float shoulder[3] = {-6, -20, 137};
+    m = Blow(s, r, body, Kind::Slice, shoulder, x, 1.0f);
+    Check("bone: a left shoulder cut pulls the left shoulder",
+          m.side == 0 && Near(m.peak[kLinkLeft] / kDegree, 6.0f, 1e-3f) && m.peak[kLinkRight] == 0.0f &&
+              Near(m.peak[kLinkChest] / kDegree, 2.0f, 1e-3f) && m.hasAxis[kLinkLeft]);
+    const float right[3] = {-6, 21, 137};
+    Check("bone: the right one, the right", Blow(s, r, body, Kind::Punch, right, x, 1.0f).side == 1);
+    Check("bone: a thrust never pulls a shoulder", Blow(s, r, body, Kind::Thrust, shoulder, x, 1.0f).side < 0);
+    const float thigh[3] = {-8, 10, 60};
+    m = Blow(s, r, body, Kind::Slice, thigh, x, 1.0f);
+    Check("bone: a thigh, the low spine at 30%", m.limb && m.struck == kLinkLow &&
+                                                     Near(m.peak[kLinkLow] / kDegree, 1.2f, 1e-3f));
+    m = Blow(s, r, body, Kind::Slice, chest, x, 10.0f);
+    Check("bone: capped at max", Near(m.peak[kLinkChest] / kDegree, 7.0f, 1e-3f));
+    Settings noShoulder;
+    noShoulder.shoulder = 0.0f;
+    Check("bone: shoulder 0 pulls none", Blow(noShoulder, r, body, Kind::Slice, shoulder, x, 1.0f).side < 0);
+    // Power and stiffness.
+    Check("amount: a tap does nothing", AmountOf(s, 100.0f, 1.0f, 1.0f) == 0.0f);
+    Check("amount: power scales", AmountOf(s, 500.0f, 1.5f, 1.0f) > AmountOf(s, 500.0f, 0.5f, 1.0f));
+    Check("amount: power clamped", Near(AmountOf(s, 500.0f, 9.0f, 1.0f), 1.5f, 1e-4f) &&
+                                       Near(AmountOf(s, 500.0f, NAN, 1.0f), 1.0f, 1e-4f));
+    Check("amount: a brute turns less", AmountOf(s, 700.0f, 1.0f, SizeFor("Brute", 0)) < AmountOf(s, 700.0f, 1.0f, 1.0f));
+}
+
+void TestTurn() {
+    const Settings s;
+    const Rig r = JinRig();
+    const std::vector<float> body = Body();
+    const float x[3] = {1, 0, 0};
+    const float chest[3] = {-8, 0, 125};
+    Impulse m = Blow(s, r, body, Kind::Slice, chest, x, 1.0f);
+    m.age = 0.12f;  // near the peak at 2 Hz
+    std::vector<float> out;
+    float angle[kLinks];
+    Check("turn: written", Turned(s, r, body, &m, 1, &out, angle) && angle[kLinkChest] > 0.0f);
+    const auto place = [&](const std::vector<float>& v, int jin) { return PlaceIn(v.data(), jin - 5); };
+    Check("turn: the head goes with the push (+X)", place(out, 17)[0] > place(body, 17)[0] + 0.5f);
+    Check("turn: the shoulders go too", place(out, 499)[0] > place(body, 499)[0] + 0.3f);
+    // Only the chest struck (the spine below given nothing): joints 5..9 to the bit.
+    Settings chestOnly = s;
+    Impulse c = m;
+    c.peak[kLinkMid] = c.peak[kLinkLow] = 0.0f;
+    Turned(chestOnly, r, body, &c, 1, &out, angle);
+    Check("turn: below the chest unchanged to the bit",
+          std::memcmp(out.data(), body.data(), static_cast<size_t>(10 - 5) * 64) == 0);
+    // A left shoulder's pull alone: the right arm and the spine to the bit.
+    const float shoulder[3] = {-6, -20, 137};
+    Impulse l = Blow(s, r, body, Kind::Slice, shoulder, x, 1.0f);
+    l.age = 0.07f;
+    for (int k = 0; k < kSpineLinks; ++k) l.peak[k] = 0.0f;
+    Check("turn: a shoulder's pull", Turned(s, r, body, &l, 1, &out, angle) && angle[kLinkLeft] > 0.0f &&
+                                         place(out, 520)[0] > place(body, 520)[0] + 0.5f);
+    Check("turn: the right arm unchanged to the bit",
+          std::memcmp(place(out, 545) - 12, place(body, 545) - 12, static_cast<size_t>(585 - 545 + 1) * 64) == 0);
+    Check("turn: the chest unchanged to the bit", std::memcmp(place(out, 10) - 12, place(body, 10) - 12, 64) == 0);
+    // NaN in the pose: refused. A huge turn: refused by the 40 cm guard.
+    std::vector<float> nan = body;
+    nan[static_cast<size_t>(300) * 16 + 3] = NAN;
+    Check("turn: NaN refused", !Turned(s, r, nan, &m, 1, &out, angle));
+    Impulse huge = m;
+    huge.peak[kLinkLow] = 60.0f * kDegree;
+    Settings loose = s;
+    loose.torsoMost = 180.0f;
+    Check("turn: over 40 cm refused", !Turned(loose, r, body, &huge, 1, &out, angle));
+}
+
+void TestStackAndTime() {
+    const Settings s;
+    const Rig r = JinRig();
+    const std::vector<float> body = Body();
+    const float x[3] = {1, 0, 0};
+    const float chest[3] = {-8, 0, 125};
+    Impulse three[3];
+    for (Impulse& m : three) {
+        m = Blow(s, r, body, Kind::Slice, chest, x, 10.0f);
+        m.age = 0.12f;
+    }
+    float delta[kLinks][9], angle[kLinks];
+    Turns(three, 3, s, delta, angle);
+    Check("stack: three slices at or under 1.3 x max", angle[kLinkChest] <= 1.3f * s.torsoMost * kDegree + 1e-5f &&
+                                                           angle[kLinkChest] > s.torsoMost * kDegree);
+    Impulse m = Blow(s, r, body, Kind::Slice, chest, x, 1.0f);
+    m.age = 0.0f;
+    Turns(&m, 1, s, delta, angle);
+    Check("time: nothing at the start", angle[kLinkChest] == 0.0f);
+    m.age = SpringEnd(s.bodyHz);
+    Check("time: over exactly at the end", Over(m, s));
+    Turns(&m, 1, s, delta, angle);
+    Check("time: 0 at the end", angle[kLinkChest] == 0.0f);
+    m.age = 0.2f;
+    std::vector<float> a, b;
+    Turned(s, r, body, &m, 1, &a, angle);
+    Turned(s, r, body, &m, 1, &b, angle);
+    Check("eyes: the same age, the same pose", a == b);
+}
+
+}  // namespace bodytest
+
 }  // namespace
 
 int main() {
@@ -387,6 +709,13 @@ int main() {
     TestBlock();
     TestStack();
     TestWriteCheck();
+    bodytest::TestWords();
+    bodytest::TestWay();
+    bodytest::TestMap();
+    bodytest::TestPose();
+    bodytest::TestBone();
+    bodytest::TestTurn();
+    bodytest::TestStackAndTime();
     std::printf("hit_react_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
