@@ -870,6 +870,7 @@ bool DodgedSince(const Weapon* weapon) {
 
 // Mushin's focus: LB is not pressed for the game (Press), said at most every 2 s.
 double g_mushinNoPressLog = -10.0;
+double g_perfectNoLog = -10.0;  // "no perfect against ... yet", at most every 0.25 s
 
 // A perfect's guard is held through the hit (the game grades it then: live 2026-12-10, LB
 // 263 ms before the hit and let go after 150 ms gave no perfect), and let go soon after for the
@@ -877,6 +878,18 @@ double g_mushinNoPressLog = -10.0;
 unsigned PerfectHoldMs(float eta) {
     const float ms = std::isfinite(eta) ? eta * 1000.0f + kPerfectAfterMs : 0.0f;
     return static_cast<unsigned>(std::fmin(std::fmax(ms, static_cast<float>(kTapMs)), kPerfectMostMs));
+}
+
+// How fast the attacker's blade where it crosses Jin's comes toward Jin's chest (cm/s), or NaN
+// (BladeBlock.h PerfectMeets).
+float TowardJin(const blade::Crossing& at) {
+    constexpr float kChest = 130.0f;  // cm above his feet
+    float feet[3] = {};
+    if (!g_jin || at.distance >= 1.0e8f || !Read(g_jin + 0x180, feet, sizeof(feet))) {
+        return std::nanf("");
+    }
+    const float chest[3] = {feet[0], feet[1], feet[2] + kChest};
+    return blade::TowardPoint(at.at, at.move, chest);
 }
 
 // game_parry.txt: the blade is set to meet this weapon's open attack, so press LB once for it.
@@ -995,6 +1008,31 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (again && windowOpen) {
         return;  // its last grade is past: the mod meets it at the hit
     }
+    // An attack on Jin (BladeBlock.h PerfectMeets): its window open, the game grading it on Jin,
+    // or a pole's thrust timed by its point. Without the game's grades hooked, the window alone
+    // cannot tell early enough, so a soft parry is not held back then.
+    const bool attackOn = windowOpen || byPoint || dodgewindow::ParryAttackComing(weapon->weapon);
+    if (guard == blade::Guard::Soft && !attackOn && dodgewindow::ParryGradesHooked()) {
+        return;  // no attack on Jin: his own swing toward a held blade is no parry
+    }
+    float towardJin = std::nanf("");
+    if (guard == blade::Guard::Perfect) {
+        towardJin = TowardJin(at);
+        const blade::PerfectWhy why =
+            blade::PerfectMeets(at.distance, eta, ReachOf(*weapon), byPoint, attackOn, towardJin);
+        if (why != blade::PerfectWhy::Meets) {
+            if (now - g_perfectNoLog >= 0.25) {
+                g_perfectNoLog = now;
+                Log("parry: no perfect against %llX yet: %s (%.1f cm apart, %.0f ms before they meet, "
+                    "its blade %.0f cm/s toward Jin, %s)",
+                    static_cast<unsigned long long>(owner), blade::PerfectWhyName(why), at.distance,
+                    eta * 1000.0f, towardJin, windowOpen ? "its window open" : attackOn ? "the game grades it" : "no window");
+            }
+            // Apart: judged again as they close. No attack coming at Jin: no parry at all (his own
+            // swing at a guarding foe is a cut, met by that foe's guard as the game has it).
+            return;
+        }
+    }
     if (!blade::MayPressBeforeWindow(guard, windowOpen, byPoint)) {
         NoteEarly(owner, now);
         return;
@@ -1073,6 +1111,12 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         : guard == blade::Guard::Perfect ? " (pole: a flick into the shaft)"
         : guard == blade::Guard::Soft    ? " (pole: the blade across its line)"
                                          : " (pole: not across its line)");
+    if (guard == blade::Guard::Perfect) {
+        Log("parry: the perfect's reason: %s (%.1f cm apart of %.0f, its blade %.0f cm/s toward Jin, %s)",
+            blade::PerfectWhyName(blade::PerfectWhy::Meets), at.distance,
+            blade::kPerfectApart * ReachOf(*weapon), towardJin,
+            windowOpen ? "its window open" : byPoint ? "a thrust by its point" : "the game grades it on Jin");
+    }
     PublishGuard(guard, HandWeapon(second), second ? 1 : 0, owner, at.distance, at.off, swing);
 }
 
@@ -1531,6 +1575,18 @@ bool Meets(uintptr_t request) {
             Log("block: no LB in time, so the mod meets it: swing %.0f cm/s%s%s", swing,
                 pole ? " (a pole's: by the pole's rule)" : "",
                 soonMs >= 0.0 ? " (the blade closing in, a frame or two from it)" : "");
+        }
+        // A perfect at the hit, too, only where the blades meet (BladeBlock.h PerfectMeets):
+        // its hit is the attack on Jin, so only how far apart they are is asked; else soft.
+        if (guard == blade::Guard::Perfect) {
+            const blade::PerfectWhy why = blade::PerfectMeets(
+                at.distance, soonMs >= 0.0 ? static_cast<float>(soonMs / 1000.0) : 1.0e9f,
+                ReachOf(*weapon), false, true, blade::kTowardNotAsked);
+            Log("block: at the hit by %llX, %s: %s (%.1f cm apart of %.0f)",
+                static_cast<unsigned long long>(owner),
+                why == blade::PerfectWhy::Meets ? "a perfect parry" : "a soft parry, not perfect",
+                blade::PerfectWhyName(why), at.distance, blade::kPerfectApart * ReachOf(*weapon));
+            if (why != blade::PerfectWhy::Meets) guard = blade::Guard::Soft;
         }
         PublishGuard(guard, HandWeapon(second), second ? 1 : 0, owner, at.distance, at.off,
                      metSwing);

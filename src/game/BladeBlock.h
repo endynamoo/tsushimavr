@@ -596,4 +596,67 @@ inline bool DeadAttacker(float health, float most) {
     return most > 0.0f && std::isfinite(health) && health <= 0.0f;
 }
 
+// A perfect parry's geometry. The owner (live 2026-12-11 14:11:53.894 and :54.121): "I did a
+// stab, and it shouldn't have hit, but it did hit." Jin's own swing at a Shieldman (swing 44,
+// told toward him 23 ms before) closed on the Shieldman's held blade at 838 cm/s, and the guard
+// was judged a PERFECT parry with the blades 62.0 cm apart, 100 ms before they would meet, before
+// any hit window; another at 87.9 cm, 177 ms. The closing speed was Jin's swing, not an attack,
+// and every perfect now opens the dash-kill (ParryCounter.h), a sure kill through his guard. The
+// timing (parry_window, perfect_speed: the owner's 20% easier) stays; the geometry is tight:
+//   - the blades meet: within kPerfectApart cm (times the weapon's reach), or within
+//     kPerfectSoonApart while they will meet in kPerfectSoon s (a fast swing between two frames);
+//     a pole's thrust, timed by its point, by how far its line is from the blade;
+//   - an attack: its hit window open, or the game grading its attack on Jin (`attackOn`);
+//   - coming at Jin: the attacker's blade moves toward Jin's chest at kAtJin cm/s or more
+//     (`towardJin`, cm/s; kTowardNotAsked where the hit itself tells, NaN when not known).
+inline constexpr float kPerfectApart = 25.0f;      // cm between the blades
+inline constexpr float kPerfectSoonApart = 50.0f;  // cm, while they meet in kPerfectSoon
+inline constexpr float kPerfectSoon = 0.03f;       // s
+inline constexpr float kAtJin = 200.0f;            // cm/s of the attacker's blade toward Jin
+inline constexpr float kTowardNotAsked = 1.0e9f;
+
+enum class PerfectWhy { Meets, Apart, NoAttack, NotAtJin };
+
+inline const char* PerfectWhyName(PerfectWhy why) {
+    return why == PerfectWhy::Meets      ? "the blades meet, an attack coming at Jin"
+           : why == PerfectWhy::Apart    ? "the blades too far apart to meet yet"
+           : why == PerfectWhy::NoAttack ? "no attack: no hit window, the game grades none on Jin"
+                                         : "the attacker's blade not coming at Jin";
+}
+
+inline PerfectWhy PerfectMeets(float apart, float eta, float reach, bool byPoint, bool attackOn,
+                               float towardJin) {
+    if (!attackOn) {
+        return PerfectWhy::NoAttack;
+    }
+    if (!(towardJin >= kAtJin)) {  // not a number, too
+        return PerfectWhy::NotAtJin;
+    }
+    if (!(reach > 0.0f) || !std::isfinite(reach)) reach = 1.0f;
+    if (!(apart >= 0.0f) || !std::isfinite(apart)) {
+        return PerfectWhy::Apart;
+    }
+    if (apart <= kPerfectApart * reach) {
+        return PerfectWhy::Meets;
+    }
+    const bool soon = !byPoint && eta >= 0.0f && eta <= kPerfectSoon;
+    return soon && apart <= kPerfectSoonApart * reach ? PerfectWhy::Meets : PerfectWhy::Apart;
+}
+
+// How fast a blade at `at`, moving `move` (cm/s), comes toward `chest` (cm/s; below 0 away), or
+// NaN when not known.
+inline float TowardPoint(const float at[3], const float move[3], const float chest[3]) {
+    float d[3], size = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        d[k] = chest[k] - at[k];
+        size += d[k] * d[k];
+    }
+    if (!(size > 1.0f) || !std::isfinite(size)) {
+        return std::nanf("");
+    }
+    size = std::sqrt(size);
+    const float toward = (move[0] * d[0] + move[1] * d[1] + move[2] * d[2]) / size;
+    return std::isfinite(toward) ? toward : std::nanf("");
+}
+
 }  // namespace tsv::blade
