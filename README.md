@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.41, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.42, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 > **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
 >
@@ -242,7 +242,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ The tanto in a reverse grip: sneak stabs and assassinations
 - ✅ Two-handing for any weapon your hands fit on: the first hand leads, and the fingers interlock on the tanto
 - ✅ Tosses between hands at your hand's real speed and spin; a hard spin flips the grip
-- 🟡 Force pull for every weapon, enemies' swords included, with either hand, aimed where your controller points
+- 🧪 Force pull for every weapon, enemies' swords included, with either hand, aimed where your controller points
   (palm up, down or sideways); a weapon stuck in the ground always comes out
 - ✅ Enemies' swords: pull one in, and it follows your hand until you let go
 - ✅ Force pull at any angle of the wrist, aimed by your reach as well as where you point
