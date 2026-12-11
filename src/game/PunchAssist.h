@@ -38,9 +38,14 @@ inline constexpr float kFullSpeed = 1100.0f; // cm/s: Unarmed.h's hard
 inline constexpr float kHeadingCos = 0.17f;  // the fist heads toward him: within 80 degrees
 inline constexpr float kOnHim = 6.0f;        // cm: this near, any heading
 inline constexpr float kFrontCos = 0.5f;     // "in front": within 60 degrees of his forward
+// The magnet's strength: up to 4 times its first volume; 3 by default since the punch dash
+// (PunchDash.h, the owner 2026-12-11: "That magnetic effect, we need to strengthen it by like
+// 300%").
+inline constexpr float kMostAssist = 4.0f;
+inline constexpr float kAssistDefault = 3.0f;
 
 struct Settings {
-    float assist = 1.0f;     // 0 (off: the knuckles' rays alone) to 1
+    float assist = kAssistDefault;  // 0 (none: the knuckles' rays alone) to kMostAssist
     float reach = 130.0f;    // cm, flat from Jin to him: a fist's reach and the lunge
     float speed = 300.0f;    // cm/s: the slowest punch peak the magnet takes
     float none = 1.0f / 3.0f;  // share of a punch by a hand with neither grip nor trigger
@@ -64,7 +69,8 @@ inline float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); 
 // How far round his line a punch at `peak` cm/s lands (cm); 0 with the assist off.
 inline float Radius(const Settings& s, float peak) {
     if (!(s.assist > 0.0f) || !std::isfinite(peak)) return 0.0f;
-    return Clamp01(s.assist) * (kBaseRadius + kSpeedRadius * Clamp01(peak / kFullSpeed));
+    const float strength = s.assist > kMostAssist ? kMostAssist : s.assist;
+    return strength * (kBaseRadius + kSpeedRadius * Clamp01(peak / kFullSpeed));
 }
 
 // The nearest point to `p` on the line from `a` to `b`.
