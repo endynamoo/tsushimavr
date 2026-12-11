@@ -231,7 +231,7 @@ inline constexpr int kRigChecks = static_cast<int>(sizeof(kRigCheck) / sizeof(kR
 
 // The part by height above his feet, without bones (DamagePower.h's lines): the head and neck
 // from 145 cm, the legs below 85 cm; between them the body (an arm cannot be told from it).
-inline constexpr float kNeckAbove = 145.0f;
+inline constexpr float kNeckAbove = 138.0f;  // 2026-12-11 (was 145)
 inline constexpr float kLegsBelow = 85.0f;
 inline Part PartAtHeight(float height) {
     if (!std::isfinite(height)) return Part::None;
@@ -1025,8 +1025,9 @@ inline SlotPick PickSlot(const uint64_t slots[kSlots], uint64_t rowData) {
 // within kNeckRadius of the line from the neck's base up through the head joint (to kNeckOver of
 // the neck's length past it, the top of the head). Without the neck's base, within kHeadRadius
 // of the head joint. `axis` gets the neck's direction (up without the base).
-inline constexpr float kNeckRadius = 14.0f;
-inline constexpr float kHeadRadius = 18.0f;
+inline constexpr float kNeckRadius = 20.0f;  // 2026-12-11 (was 14): the owner, "decapitation has to be easier"
+inline constexpr float kNeckBelowRadius = 12.0f;  // at or below the neck's base: the collar and chest stay out
+inline constexpr float kHeadRadius = 26.0f;  // 2026-12-11 (was 18)
 inline constexpr float kNeckOver = 0.6f;
 inline bool AtNeck(const float at[3], const float* neck, const float head[3], float* distance,
                    float axis[3]) {
@@ -1036,8 +1037,10 @@ inline bool AtNeck(const float at[3], const float* neck, const float head[3], fl
             axis[k] = head[k] - neck[k];
             top[k] = head[k] + axis[k] * kNeckOver;
         }
-        *distance = SegmentDistance(at, neck, top, nullptr);
-        return std::isfinite(*distance) && *distance <= kNeckRadius;
+        float along = 0.0f;
+        *distance = SegmentDistance(at, neck, top, &along);
+        const float radius = along > 0.0f ? kNeckRadius : kNeckBelowRadius;
+        return std::isfinite(*distance) && *distance <= radius;
     }
     axis[0] = 0.0f;
     axis[1] = 0.0f;
