@@ -15,6 +15,7 @@
 #include "feature/Feature.h"
 #include "game/BlockHit.h"     // GameTimeScale
 #include "game/DeathProbe.h"   // the job's and the person's offsets, ModelToWorld
+#include "game/HitReactBodyGame.h"  // stage 2: the body's slots
 #include "game/RagdollDrive.h"  // Clock
 #include "game/RagdollGame.h"  // Owns
 #include "game/RealHit.h"      // Finishing, FinishTarget
@@ -337,7 +338,7 @@ void SetFile(bool exists, const std::string& text) {
     if (g_said && next == g_settings) return;
     g_said = true;
     g_settings = next;
-    char words[320];
+    char words[512];
     Describe(next, words, sizeof(words));
     Log("%s: %s%s%s", kSwitchName, words, exists ? " (hit_react.txt)" : " (no hit_react.txt)",
         next.mode == Mode::On && g_demoted.load(std::memory_order_relaxed)
@@ -584,7 +585,12 @@ void Step(uintptr_t jin) {
     }
 }
 
+bool Demoted() { return g_demoted.load(std::memory_order_relaxed); }
+void Demote() { g_demoted.store(true, std::memory_order_relaxed); }
+
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output) {
+    // Stage 2 first: the body's turn, then the head's on top of it (a child's after its parent's).
+    body::OnPoseJob(job, joints, output);
     if (g_active.load(std::memory_order_relaxed) == 0 || !joints) return;
     for (Slot& s : g_slots) {
         const uintptr_t o = s.output.load(std::memory_order_acquire);
@@ -606,14 +612,17 @@ public:
     // hit_react.txt.
     bool Install(const feature::InstallCtx& c) override {
         hitreact::Install(c.base);
+        body::Install(c.base);
         return true;
     }
     void Remove() override {
+        body::Remove();
         hitreact::Remove();
     }
     // The image's body block (P5): the punched heads' write check, finished ones, the log.
     void OnBody(const feature::BodyCtx& c) override {
         hitreact::Step(c.jin);
+        body::Step(c.jin);
     }
     // The control thread's read of hit_react.txt (probe without it; off or on).
     void ReadSwitch(const feature::SwitchView& v) override {

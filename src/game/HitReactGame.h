@@ -36,6 +36,11 @@ void Step(uintptr_t jin);
 // unless a punched head's job.
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
 
+// Stage 2 (HitReactBodyGame.cpp) shares the switch and the demotion: a write of either stage that
+// does not show makes `on` act as `probe` for both until the game restarts.
+bool Demoted();
+void Demote();
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3).
 feature::Feature& TableRow();
 

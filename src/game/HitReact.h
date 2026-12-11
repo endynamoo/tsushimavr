@@ -23,6 +23,10 @@
 //   max <deg>             the most a single reaction turns the skull (18)
 //   knee <cm/s>           the fist speed where strength reaches 1 (500)
 //   hz <f>                the spring's frequency (3.0)
+//   body <deg>            stage 2 (HitReactBody.h): the chest's turn at strength 1 when a blade or a
+//                         fist meets his body (4; 0: no body reactions)
+//   shoulder <deg>        stage 2: a slice's pull on the shoulder nearest the cut (6; 0: none)
+//   body_hz <f>           stage 2: the chest's spring (2.0)
 
 #include <algorithm>
 #include <cmath>
@@ -80,6 +84,15 @@ struct Settings {
     float hz = 3.0f;
     float zeta = 0.55f;
     float falloff = 0.35f;    // each link up the chain gets this share of the one below
+    // Stage 2, the body (HitReactBody.h): small by default.
+    float torso = 4.0f;          // deg at the struck spine joint at strength 1
+    float torsoMost = 7.0f;      // deg: one reaction's cap at a spine joint
+    float shoulder = 6.0f;       // deg at the shoulder nearest a slice or punch at strength 1
+    float shoulderMost = 10.0f;  // deg: one reaction's cap at a shoulder
+    float bodyHz = 2.0f;
+    float bodyZeta = 0.65f;
+    float shoulderHz = 3.5f;
+    float shoulderZeta = 0.6f;
     bool operator==(const Settings&) const = default;
 };
 
@@ -103,6 +116,9 @@ inline Settings Parse(bool exists, const std::string& text) {
         else if (word == "max" && number(0.0f, 30.0f)) s.most = v;
         else if (word == "knee" && number(200.0f, 3000.0f)) s.knee = v;
         else if (word == "hz" && number(1.0f, 8.0f)) s.hz = v;
+        else if (word == "body" && number(0.0f, 15.0f)) s.torso = v;
+        else if (word == "shoulder" && number(0.0f, 20.0f)) s.shoulder = v;
+        else if (word == "body_hz" && number(1.0f, 8.0f)) s.bodyHz = v;
     }
     return s;
 }
@@ -111,8 +127,10 @@ inline int Describe(const Settings& s, char* out, size_t size) {
     if (s.mode == Mode::Off) return std::snprintf(out, size, "off");
     return std::snprintf(out, size,
                          "%s: a punched head turns %.0f deg at strength 1 (at most %.0f), nothing under %.0f "
-                         "cm/s, strength 1 at %.0f cm/s, %.1f Hz%s",
-                         ModeName(s.mode), s.head, s.most, s.floor, s.knee, s.hz,
+                         "cm/s, strength 1 at %.0f cm/s, %.1f Hz; a struck body yields %.0f deg at the spine "
+                         "(at most %.0f, %.1f Hz), a slice pulls the nearest shoulder %.0f deg (at most %.0f)%s",
+                         ModeName(s.mode), s.head, s.most, s.floor, s.knee, s.hz, s.torso, s.torsoMost, s.bodyHz,
+                         s.shoulder, s.shoulderMost,
                          s.mode == Mode::Probe ? "; nothing written (logs only)" : "; WRITES the pose");
 }
 
