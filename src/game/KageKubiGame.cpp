@@ -563,6 +563,17 @@ bool Running() { return g_running.load(std::memory_order_relaxed); }
 
 bool Slowed() { return g_slowNow.load(std::memory_order_relaxed) < 1.0f; }
 
+void EndSlow(const char* why) {
+    const uint64_t at = g_slowAt.exchange(0, std::memory_order_relaxed);
+    const bool was = g_slowNow.exchange(1.0f, std::memory_order_relaxed) < 1.0f;
+    if (!at && !was) {
+        return;
+    }
+    clockslot::WantKage(1.0f);
+    Log("%s: the slowdown is over after %.2f s (ended early: %s)", kName,
+        at ? (GetTickCount64() - at) / 1000.0 : 0.0, why);
+}
+
 float FadeNow() {
     const uint64_t at = g_fadeAt.load(std::memory_order_relaxed);
     if (!at) {

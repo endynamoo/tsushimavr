@@ -496,6 +496,18 @@ void TestRun() {
                                                                    run.step() == Step::Death);
     Check("run: a missed move: the mod kills him", run.Death(3900 + kRetryMs, false) == Event::Retry);
     Check("run: then dead", run.Death(4300, true) == Event::Dead);
+    // The player's stab became the game's move (StabAnim.h): the run waits for it as a pair.
+    run.Start(4500, 1);
+    run.Blink(4600, 100.0f, true);
+    Check("run: the stab to the game's move: a pair", run.StrikeToPair(4700) &&
+                                                         run.step() == Step::Pair && run.gameMove() &&
+                                                         run.pairAt() == 4700);
+    Check("run: no stab window while it plays", run.Strike(9000, false) == Event::Nothing);
+    Check("run: not twice", !run.StrikeToPair(4710));
+    Check("run: its move over: his death made sure of", run.PairOver(6000, false) &&
+                                                           run.step() == Step::Death);
+    run.Start(4800, 1, true);
+    Check("run: no stab to a pair outside the window", !run.StrikeToPair(4800));
     run.Start(5000, 1, true);
     Check("run: at the blink's end, close enough", run.Blink(5700, 250.0f, true) == Event::Arrived);
     Check("run: the pair is never longer than 4 s", run.PairOver(5700 + kPairMostMs, true));

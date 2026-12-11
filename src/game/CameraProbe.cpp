@@ -24535,6 +24535,28 @@ void ControlThread() {
                 } else {
                     Log("tanto: backstab off (tanto.txt `backstab off`)");
                 }
+                {
+                    // The stab's own animation (StabAnim.h): each kind's stealth-kill keys.
+                    char keys[400] = "";
+                    for (int k = 1; k < stabanim::kKinds; ++k) {
+                        uint64_t list[stabanim::kMostKeys] = {};
+                        const int n = stabanim::KeysFor(next.anim, static_cast<stabanim::Kind>(k), list);
+                        char one[96];
+                        std::snprintf(one, sizeof(one), "%s%s", k > 1 ? "; " : "",
+                                      stabanim::KindWord(static_cast<stabanim::Kind>(k)));
+                        std::strncat(keys, one, sizeof(keys) - std::strlen(keys) - 1);
+                        for (int j = 0; j < n; ++j) {
+                            std::snprintf(one, sizeof(one), " %016llX",
+                                          static_cast<unsigned long long>(list[j]));
+                            std::strncat(keys, one, sizeof(keys) - std::strlen(keys) - 1);
+                        }
+                    }
+                    Log("tanto: the stab's animation %s (anim lethal %s, anim suffering %s): a "
+                        "kill-eligible stab (Kage-Kubi's cut, a downed, unaware or broken enemy, "
+                        "or a lethal stab) asks the game's move for its kind; keys: %s",
+                        next.anim.on ? "ON" : "off", next.anim.lethal ? "on" : "off",
+                        next.anim.suffering ? "on" : "off", keys);
+                }
                 if (next.pull) {
                     Log("tanto: force pull ON: from up to %.0f cm by a hand whose fingers point "
                         "within %.0f deg of it (within %.0f cm any grip), at %.2f times the "

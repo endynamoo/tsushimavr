@@ -52,6 +52,9 @@ bool Running();
 // Any thread: Kage-Kubi's slowdown has the world now (KageKubi.h SlowScale): no game moves then,
 // as in Mushin's focus (their times would run short in the slowed time).
 bool Slowed();
+// RealHit's camera update: the slowdown ends now (the world back to 1 at once, no ease), for one
+// of the game's paired moves whose other half would play in the slowed time (StabAnim.h).
+void EndSlow(const char* why);
 
 // The headset's vignette pass: how dark the view is now (0 to 1), and whether the pass is
 // needed (the switch on with a fade: made at the start, not at the first blink).
