@@ -11,10 +11,16 @@
 // The one-hand seal (2026-12-11, the owner: jutsu "castable while holding weapons and in
 // hand-to-hand"; docs/JUTSU.md "Three ways to cast"). The mod's own name.
 //
-// The gesture: any FREE hand POINTS (the grip alone: grip pressed, trigger let go; the fingers
-// show the index out) and is held at the middle of the chest kHoldS (like a one-hand ninja seal,
-// the index up or touching the chest). The other hand may hold the katana, the tanto, a spear or
-// nothing. Then THAT hand is tipped about 90 degrees forward, back, in (toward the body's middle:
+// The gesture (2026-12-11, the owner: "only look for ... both the grip and the trigger and the
+// thumb rest ... you'll be looking for 3 buttons, not 2"): any FREE hand makes a FIST with the
+// thumb on the thumb rest (grip, trigger and the rest's touch, all three) and holds it STILL on
+// the chest's centre line kHoldS. The grip alone (the point, every grab: a hilt, the reins, a
+// haft) is never a seal, so it never takes a grab's grip (16:10:17, the left hand two-handing
+// the katana sealed instead). A controller with no thumb-rest sensor (-1): the grip and the
+// trigger held kHoldNoRestS. Still: under kStillMS, and not within kPunchS of a move faster than
+// kPunchMS (a punch). The other hand may hold the katana, the tanto, a spear or nothing; a free
+// fist near it (within kOtherFist) is the fist seal's forming, not this. Raiken's stance (both
+// fists at the ribs, 20-24 cm to each side) is never on the centre line (kChestSide). Then THAT hand is tipped about 90 degrees forward, back, in (toward the body's middle:
 // the left hand to the right, the right hand to the left) or out, and held `hold` s (the same
 // hum and ticks as the clap's stance).
 //
@@ -41,7 +47,7 @@
 // began, kLeaveS), the hand no longer free, riding, down, a cutscene, a menu, the bow, the clap's
 // stance, `idle` s with no tip. Out with no second tip in `timeout` s fizzles.
 //
-// While the point forms at the chest, the seal, and until the grip is let go after, that hand's
+// While the fist forms at the chest, the seal, and until the grip is let go after, that hand's
 // grip and trigger are kept from the game (the left grip is the game's block).
 //
 // The fist seal (2026-12-11, for hand-to-hand): both FREE hands are fists (grip and trigger) held
@@ -59,12 +65,17 @@
 // Pure: tests/one_hand_seal_selftest.cpp; xr/HeadTracking.cpp runs it on the XR thread.
 namespace tsv::onehandseal {
 
-inline constexpr float kHoldS = 0.30f;       // the point held at the chest
+inline constexpr float kHoldS = 0.30f;       // the fist held at the chest
+inline constexpr float kHoldNoRestS = 0.50f; // the same with no thumb-rest sensor
+inline constexpr float kStillMS = 0.40f;     // m/s: faster is not held still
+inline constexpr float kPunchMS = 1.50f;     // m/s: a punch
+inline constexpr float kPunchS = 0.40f;      // no seal this soon after one
+inline constexpr float kOtherFist = 0.35f;   // m: the other free fist this near: the fist seal's
 inline constexpr float kTipDeg = 90.0f;
 inline constexpr float kTolerance = 30.0f;   // 60..120 is a tip
 inline constexpr float kPurity = 45.0f;      // the other part under this
 inline constexpr float kNeutral = 35.0f;     // upright again
-inline constexpr float kChestSide = 0.12f;   // m across from the body's middle
+inline constexpr float kChestSide = 0.10f;   // m across from the body's middle (the centre line)
 inline constexpr float kLeave = 0.25f;       // m from where the seal began
 inline constexpr float kLeaveS = 0.30f;
 inline constexpr int kMaxTips = 2;
@@ -176,10 +187,12 @@ inline void AtChest(const vrmenu::Hands& h, int side, float* ahead, float* acros
     *up = d[1];
 }
 
-// The hand points (grip, no trigger) at the middle of the chest, tracked.
-inline bool PointAtChest(const vrmenu::Hands& h, int side) {
+// The hand is a fist (grip and trigger) with the thumb on the rest (`rest` 1; -1 no sensor: the
+// grip and trigger only), on the chest's centre line, tracked. The grip alone never is.
+inline bool FistAtChest(const vrmenu::Hands& h, int side, int rest) {
     if (!h.valid[side] || !h.headValid) return false;
-    if (!(h.grip[side] >= vrmenu::kPress) || !(h.trigger[side] < vrmenu::kRelease)) return false;
+    if (!(h.grip[side] >= vrmenu::kPress) || !(h.trigger[side] >= vrmenu::kPress)) return false;
+    if (rest == 0) return false;
     float ahead = 0.0f, across = 0.0f, up = 0.0f;
     AtChest(h, side, &ahead, &across, &up);
     return ahead <= vrmenu::kChestAhead && ahead >= -vrmenu::kChestBehind &&
@@ -253,6 +266,7 @@ struct Input {
     bool turnValid[2] = {false, false};
     float turn[2][4] = {{0, 0, 0, 1}, {0, 0, 0, 1}};
     bool free[2] = {false, false};  // the hand holds nothing (no weapon, gadget, scabbard, rein)
+    int rest[2] = {-1, -1};     // the thumb rest's touch: -1 no such sensor, 0 or 1
     Busy busy;
     float hold = 0.2f;          // hand_signs.txt's hold
     float timeout = 2.0f;       // between tips
@@ -306,6 +320,20 @@ public:
         if (dt > 0.1f) dt = 0.1f;
         const bool allowed = in.on && in.inPlay;
         const bool busy = AnyBusy(in.busy);
+        // How fast each hand moves, and how long since a punch.
+        bool still[2] = {false, false};
+        for (int s = 0; s < 2; ++s) {
+            float speed = 0.0f;
+            if (seen_[s] && in.hands.valid[s] && dt > 0.0f) {
+                float d[3];
+                for (int i = 0; i < 3; ++i) d[i] = in.hands.at[s][i] - last_[s][i];
+                speed = std::sqrt(vrmenu::Dot3(d, d)) / dt;
+            }
+            seen_[s] = in.hands.valid[s];
+            std::memcpy(last_[s], in.hands.at[s], sizeof(last_[s]));
+            sincePunch_[s] = speed > kPunchMS ? 0.0f : sincePunch_[s] + dt;
+            still[s] = in.hands.valid[s] && speed <= kStillMS && sincePunch_[s] >= kPunchS;
+        }
         if (state_ == State::Seal) {
             Seal(in, dt, allowed, busy, &out);
         } else if (state_ == State::After) {
@@ -322,8 +350,9 @@ public:
             const bool fists = allowed && !busy && in.free[0] && in.free[1] && in.turnValid[0] &&
                                in.turnValid[1] && FistsAtChest(in.hands, in.turn);
             for (int s = 0; s < 2 && allowed && !busy && !fists; ++s) {
-                if (in.free[s] && in.turnValid[s] && PointAtChest(in.hands, s)) {
-                    // Both at once is the clap's (or nothing): neither.
+                if (in.free[s] && in.turnValid[s] && still[s] && FistAtChest(in.hands, s, in.rest[s]) &&
+                    !OtherFistNear(in, s)) {
+                    // Both at once is the fist seal's forming (or nothing): neither.
                     at = at < 0 ? s : 2;
                 }
             }
@@ -336,7 +365,9 @@ public:
                 state_ = State::Forming;
                 side_ = at;
                 held_ += dt;
-                if (held_ >= kHoldS) Enter(in, &out);
+                // No thumb-rest sensor: the grip and trigger held longer.
+                const float need = !fist && in.rest[at] < 0 ? kHoldNoRestS : kHoldS;
+                if (held_ >= need) Enter(in, &out);
             } else {
                 state_ = State::Idle;
                 held_ = 0.0f;
@@ -356,6 +387,16 @@ public:
     void Reset() { *this = Recognizer(); }
 
 private:
+    // The other hand a free fist near this one (the fist seal forming): not a one-hand seal.
+    static bool OtherFistNear(const Input& in, int s) {
+        const int o = 1 - s;
+        if (!in.free[o] || !in.hands.valid[o]) return false;
+        if (!(in.hands.grip[o] >= vrmenu::kPress) || !(in.hands.trigger[o] >= vrmenu::kPress)) return false;
+        float d[3];
+        for (int i = 0; i < 3; ++i) d[i] = in.hands.at[o][i] - in.hands.at[s][i];
+        return std::sqrt(vrmenu::Dot3(d, d)) <= kOtherFist;
+    }
+
     void Enter(const Input& in, Output* out) {
         state_ = State::Seal;
         held_ = 0.0f;
@@ -501,6 +542,9 @@ private:
     float leftFor_ = 0.0f;
     float fwd_ = 0.0f;
     float sideDeg_ = 0.0f;
+    bool seen_[2] = {false, false};
+    float last_[2][3] = {};
+    float sincePunch_[2] = {kPunchS, kPunchS};
 };
 
 }  // namespace tsv::onehandseal

@@ -4603,7 +4603,8 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
 
 // --- The one-hand seal (game/OneHandSeal.h) --------------------------------------------------
 //
-// Any free hand pointing at the middle of the chest, held 0.3 s, then that hand tipped: the
+// Any free hand a fist with the thumb on the rest, held still on the chest's centre line 0.3 s
+// (no thumb-rest sensor: 0.5 s), then that hand tipped: the
 // same spells as the clap's, with a weapon in the other hand or between punches. On while
 // hand_signs.txt is; its hold, timeout and idle. XR thread only.
 jutsu::Feel g_oneHandFeel;
@@ -4647,7 +4648,17 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
     // Only asked while a grip is down (the hands' state reads are cheap, the busy ones less so).
     const bool any = grip[0] >= vrmenu::kRelease || grip[1] >= vrmenu::kRelease;
     if (!any && g_oneHand.state() == onehandseal::State::Idle) return onehandseal::Output();
-    for (int side = 0; side < 2; ++side) in.free[side] = camera::HandFree(side);
+    for (int side = 0; side < 2; ++side) {
+        in.free[side] = camera::HandFree(side);
+        // The thumb rest's touch (the third of the seal's three: grip, trigger, rest).
+        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+        info.action = g_leftRestTouchAction;  // bound on both hands
+        info.subactionPath = g_handPaths[side];
+        XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+        in.rest[side] = XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive
+                            ? (state.currentState ? 1 : 0)
+                            : -1;
+    }
     {
         const vrmenu::Busy menuBusy = VrMenuBusy();
         in.busy.bow = menuBusy.bow;
@@ -4666,8 +4677,11 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
             Log("fist seal: both fists knuckle to knuckle at the chest: their grips and triggers kept "
                 "from the game");
         } else {
-            Log("one-hand seal: the %s hand points at the chest: its grip and trigger kept from the game",
-                out.side == 0 ? "left" : "right");
+            Log("one-hand seal: the %s hand is a fist at the chest (%s): its grip and trigger kept from "
+                "the game",
+                out.side == 0 ? "left" : "right",
+                in.rest[out.side] < 0 ? "no thumb-rest sensor: the grip and trigger held 0.5 s"
+                                      : "grip, trigger and thumb rest");
         }
     }
     if (out.entered && out.fist) {
@@ -5053,7 +5067,7 @@ void PollActions(XrTime time) {
             pad.leftShoulder = pad.rightShoulder = false;
             pad.leftTrigger = pad.rightTrigger = 0.0f;
         }
-        // The one-hand seal (OneHandSeal.h): any free hand pointing at the chest, then tipped.
+        // The one-hand seal (OneHandSeal.h): any free fist, thumb on the rest, at the chest, then tipped.
         const onehandseal::Output oneHand =
             UpdateOneHandSeal(inGameUp ? kNoHands : grip, inGameUp ? kNoHands : trigger,
                               g_handSigns.state() != handsigns::State::Idle);
