@@ -232,6 +232,34 @@ and R3 is also the crouch. So:
   at the next draw: `Chi-Homura: TEST: BEGINS (the katana drawn in the hand)`. A refusal (a
   cutscene, the horse) is logged once: `TEST: the katana is drawn but it does not light: ...`.
 
+## The sword's trigger (2026-12-11, the default)
+
+The owner, after a bout where every later hold was `the click refused: still cooling down (12.0 s
+left)` and he could not tell: "if it's a sword class weapon, so like a katana or like a Mongol
+weapon or something like that, that is not a tanto, let's make it so right trigger starts that
+skill, because left on the scabbard is going to lock you out if you're ever dual wielding".
+
+- **`gesture trigger`** (the default; `hold` and `sword` are the same word): the right trigger
+  held `hold` (0.5 s) while the RIGHT hand holds a sword-class weapon (`WieldOf`): the katana
+  drawn in it, or an enemy's sword taken into it whose game type is `Kind::Sword` in
+  WeaponTypes.h (katana, saber, hook sword, elite sword). Never the tanto (also not when it is
+  pinched beside the katana), never a dagger or a spear, never bare hands. No scabbard grip.
+- **Still**: the clock starts again while the right wrist moves 300 cm/s or faster against Jin's
+  body (a swing; Mushin's strike speed), so a trigger squeezed through a fight is no cast.
+- **A fresh press**: a trigger already held when the sword comes into the hand counts only after
+  a let-go; so does a press the dual wield pinch took (it takes the tanto into the katana's fist
+  with the trigger: `TriggerSpent`).
+- **The answer is felt**: lit, one long strong pulse in both hands; cooling down, two short ticks
+  in the right hand and `Chi-Homura: cooling down, N s` on the banner strip (the Resolve readout's
+  place; never over an item's banner); any other refusal, one light buzz (`PulsesOf`).
+- `gesture pose`: the old scabbard and hilt pose with the trigger; `gesture click`: the R3 tap with
+  the pose; `gesture both`: the sword's trigger or the tap.
+
+Right trigger conflicts while a sword is in the right hand: the dual wield pinch (above); the
+interaction's trigger is already off while a sword is out; the fist gate, the charge and the hand
+signs need empty hands; the blade wipe is the free hand's trigger. The game still gets the right
+trigger as before (the old hold did not keep it either).
+
 ## The effects (2026-12-08: the game's particle systems)
 
 The research of 2026-12-08 (`build/housekeeping/captures/EFFECT-CATALOGUE-2026-12-08.md`) found
@@ -286,8 +314,8 @@ Jin's and the katana's tables hold is only known in the game.
 |---|---|---|
 | `off` / `on` | on | |
 | `test` / `always` (lit whenever the katana is drawn) | off | |
-| `gesture hold` / `click` / `both` | hold | |
-| `hold <s>` (the trigger with the pose) | 0.5 | 0.1 to 3 |
+| `gesture trigger` (also `hold`, `sword`) / `pose` / `click` / `both` | trigger | |
+| `hold <s>` (how long the right trigger is held) | 0.5 | 0.1 to 3 |
 | `time <s>` | 12 | 1 to 120 |
 | `steal <share>` (of each hit's damage) | 0.25 | 0 to 2 |
 | `cooldown <s>` (from the end) | 30 | 0 to 600 |
@@ -326,8 +354,9 @@ Jin's and the katana's tables hold is only known in the game.
    at the blade. Sheathe: `ENDS (the sword went back into its scabbard)`; draw again: lit again.
 2. If `NOT in any of the N table(s)`: add `list` (every psys of every table, with its source),
    then `cycle` with `test` and tap R3 while drawn to step through them.
-3. Without `test`: grip the scabbard and the hilt, hold the right trigger 0.5 s: `lit`. R3 alone
-   still crouches. `gesture click` for the old tap.
+3. Without `test`: draw the katana (or take an enemy's sword) into the right hand, hold the right
+   trigger 0.5 s with the hand still: `asked`, then `BEGINS`. R3 alone still crouches. `gesture
+   pose` for the scabbard and hilt pose, `gesture click` for the old tap.
 
 ## Test plan (the first bout)
 

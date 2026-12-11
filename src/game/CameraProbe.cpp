@@ -3687,6 +3687,20 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             ch.grip[side] = in.grip[side];
             ch.reach[side] = out.reach[side];
         }
+        // What the right hand holds (`gesture trigger`): the katana drawn in it, an enemy's
+        // weapon taken into it (its game type), the tanto; the wrist against his body.
+        ch.right.known = hands.known;
+        ch.right.katana = hands.held && ch.katanaRight;
+        {
+            foreignweapon::Now taken;
+            if (foreignweapon::NowTaken(&taken) && taken.side == 1 &&
+                taken.phase == foreignweapon::Phase::Held) {
+                ch.right.taken = taken.foreign.type;
+            }
+        }
+        ch.right.tanto = realhit::TantoInHand() &&
+                         g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed) == 1;
+        ch.right.speed = mh.bodySpeed;
         chihomura::Drive(g_mainImageBase, ch, HeroRiding() != 0);
     }
     if (out.scabbardDropped && !fallenScabbard.active()) {
@@ -8449,6 +8463,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                   inReach)) {
             pinchTake = true;
             side = h;
+            if (h == 1) chihomura::TriggerSpent("the dual wield pinch took the tanto with it");
             g_weapons[kTantoSlot].hand.store(side, std::memory_order_relaxed);
             g_tantoPinch.store(true, std::memory_order_relaxed);
             if (blade.state() == State::Stored) {

@@ -6,6 +6,7 @@
 
 #include "game/EffectCatalogue.h"
 #include "game/Mushin.h"
+#include "game/WeaponTypes.h"
 #include "render/FlameMath.h"
 
 // Chi-Homura (血焔, "blood blaze"), a life-stealing fire on Jin's katana (docs/CHI-HOMURA.md, the
@@ -87,17 +88,27 @@ inline constexpr int kBladeFxDefault = 0;
 inline constexpr int kAuraFxDefault = 7;
 
 // How it is lit (2026-12-08). Bouts 236-237: the right stick click (R3) also crouches and is
-// Kage-Kubi's, and every tap there was refused; the owner: move it off R3. The default is now a
-// HOLD: the pose (the left grip on or near the scabbard, the right on or near the hilt, or drawn
-// with the left grip on the scabbard) and the right TRIGGER held together for `hold` (0.5 s).
-// `gesture click` brings back the old R3 tap, `gesture both` takes either.
-enum class Gesture : uint8_t { Hold, Click, Both };
+// Kage-Kubi's, and every tap there was refused; the owner: move it off R3. Then a HOLD: the pose
+// (the left grip on or near the scabbard, the right on or near the hilt, or drawn with the left
+// grip on the scabbard) and the right TRIGGER held together for `hold` (0.5 s).
+//
+// 2026-12-11 (the owner, headset): "Let's make it so if it's a sword class weapon, so like a
+// katana or like a Mongol weapon or something like that, that is not a tanto, let's make it so
+// right trigger starts that skill, because left on the scabbard is going to lock you out if
+// you're ever dual wielding or anything like that." So the default (`gesture trigger`) is the
+// right trigger held for `hold` while the RIGHT hand holds a sword-class weapon (SwordInRight:
+// the katana drawn, or an enemy's sword taken: saber, elite sword, hook sword, an enemy's katana;
+// never the tanto, never bare hands); no scabbard grip. `gesture pose` brings back the scabbard
+// and hilt pose with the trigger, `gesture click` the old R3 tap with the pose, `gesture both`
+// takes the trigger or the tap.
+enum class Gesture : uint8_t { Trigger, PoseHold, Click, Both };
 
 inline const char* GestureName(Gesture g) {
     switch (g) {
-        case Gesture::Hold: return "hold (the pose and the right trigger held)";
+        case Gesture::Trigger: return "trigger (the right trigger held with a sword in the right hand)";
+        case Gesture::PoseHold: return "pose (the scabbard and the hilt gripped and the right trigger held)";
         case Gesture::Click: return "click (the pose and a right stick click tap)";
-        case Gesture::Both: return "hold or click";
+        case Gesture::Both: return "the sword's trigger hold or the pose and a click tap";
     }
     return "?";
 }
@@ -140,8 +151,8 @@ struct Settings {
     // "test" / "always": it lights by itself whenever the katana is drawn in the hand (free, no
     // cooldown, burning while it stays drawn, out at the sheathe): the fire seen with no gesture.
     bool test = false;
-    Gesture gesture = Gesture::Hold;  // "gesture hold|click|both"
-    uint64_t holdMs = kHoldDefaultMs;  // "hold <s>": how long the trigger is held with the pose
+    Gesture gesture = Gesture::Trigger;  // "gesture trigger|pose|click|both"
+    uint64_t holdMs = kHoldDefaultMs;  // "hold <s>": how long the right trigger is held
     uint64_t timeMs = kTimeDefaultMs;
     float steal = kStealDefault;
     uint64_t cooldownMs = kCooldownDefaultMs;
@@ -239,8 +250,9 @@ inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_
 // "blade points 3", "blade from 20" / "blade to 80" (cm), "blade joint <n>", "aura up 90" (cm),
 // "aura joint <n>", "every 0.4" (s), "fade 0.4" (s), "probe", "probe radius 5" (m), "list",
 // "list sounds", "cycle", "cycle <n>", "test" / "always" (lit whenever the katana is drawn),
-// "gesture hold|click|both" (hold: the pose and the right trigger; click: the old R3 tap), "hold
-// 0.5" (s), "fx game|own|both", "fx size <x>" / "fx_size", "fx intensity <x>" / "fx_intensity",
+// "gesture trigger|pose|click|both" (trigger, the default, also "hold": the right trigger with a
+// sword in the right hand; pose: the scabbard and hilt pose and the right trigger; click: the old
+// R3 tap with the pose; both: the trigger or the tap), "hold 0.5" (s), "fx game|own|both", "fx size <x>" / "fx_size", "fx intensity <x>" / "fx_intensity",
 // "fx points <n>", "fx aura <n>|off", "fx_key <hex|name>", "fx color <name|r g b>", "fx ignite
 // <s>", "fx die <s>". A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
@@ -275,8 +287,10 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w == "test" || w == "always") {
             s.test = true;
         } else if (w == "gesture" && next) {
-            if (n1 == "hold" || n1 == "trigger") {
-                s.gesture = Gesture::Hold;
+            if (n1 == "trigger" || n1 == "hold" || n1 == "sword") {
+                s.gesture = Gesture::Trigger;
+            } else if (n1 == "pose" || n1 == "scabbard") {
+                s.gesture = Gesture::PoseHold;
             } else if (n1 == "click" || n1 == "r3") {
                 s.gesture = Gesture::Click;
             } else if (n1 == "both") {
@@ -545,13 +559,19 @@ inline bool TakesClick(bool on, bool pose, bool cycleBurning = false) {
 }
 
 // Whether the right stick click's tap is looked at at all (`gesture click` or `both`).
-inline bool ClickGesture(const Settings& s) { return s.gesture != Gesture::Hold; }
-// Whether the trigger hold is looked at (`gesture hold`, the default, or `both`).
-inline bool HoldGesture(const Settings& s) { return s.gesture != Gesture::Click; }
+inline bool ClickGesture(const Settings& s) {
+    return s.gesture == Gesture::Click || s.gesture == Gesture::Both;
+}
+// Whether the sword's trigger hold is looked at (`gesture trigger`, the default, or `both`).
+inline bool TriggerGesture(const Settings& s) {
+    return s.gesture == Gesture::Trigger || s.gesture == Gesture::Both;
+}
+// Whether the pose's trigger hold is looked at (`gesture pose`).
+inline bool PoseGesture(const Settings& s) { return s.gesture == Gesture::PoseHold; }
 
-// The hold: the pose and the right trigger together for `holdMs` light it, once; letting go of
-// either (or losing the pose) arms it again. A trigger already held when the pose comes counts
-// from then. The pose job's thread.
+// The pose's hold (`gesture pose`): the pose and the right trigger together for `holdMs` light
+// it, once; letting go of either (or losing the pose) arms it again. A trigger already held when
+// the pose comes counts from then. The pose job's thread.
 class TriggerHold {
 public:
     // True on the image the hold completes.
@@ -575,6 +595,141 @@ private:
     uint64_t since_ = 0;
     bool fired_ = false;
 };
+
+// --- The sword's trigger (`gesture trigger`) ---------------------------------------------------
+
+// What the right hand holds, as the pose job sees it each image.
+struct RightHand {
+    bool known = false;   // the katana's state is known (the pose job has the hands)
+    bool katana = false;  // the katana drawn, in the right hand
+    int32_t taken = -1;   // an enemy's weapon held in the right hand: its game type (WeaponTypes.h)
+    bool tanto = false;   // the tanto in the right hand (alone, or pinched beside the katana)
+    float speed = 0.0f;   // cm/s of the right wrist against Jin's body (large: not tracked)
+};
+
+// Why the right hand is (or is not) Chi-Homura's.
+enum class Wield : uint8_t {
+    Sword,     // a sword-class weapon in the right hand
+    Unknown,   // the hands are not known
+    Tanto,     // the tanto is in the right hand (Kage-Kubi's; also the dual wield pinch)
+    NotSword,  // an enemy's weapon that is not a sword (a spear, a dagger...)
+    Empty,     // bare hands
+};
+
+inline const char* WieldName(Wield w) {
+    switch (w) {
+        case Wield::Sword: return "a sword in the right hand";
+        case Wield::Unknown: return "the hands are not known";
+        case Wield::Tanto: return "the tanto is in the right hand";
+        case Wield::NotSword: return "the right hand's weapon is not a sword";
+        case Wield::Empty: return "no sword in the right hand";
+    }
+    return "?";
+}
+
+// A game type of the sword class (WeaponTypes.h Kind::Sword: katana, saber, hook sword, elite
+// sword). The tanto (6) and the grenadier's dagger (46) are daggers, not swords.
+inline bool SwordType(int32_t type) {
+    return weapontypes::Is(type, weapontypes::Kind::Sword);
+}
+
+inline Wield WieldOf(const RightHand& h) {
+    if (!h.known) return Wield::Unknown;
+    if (h.tanto) return Wield::Tanto;
+    if (h.katana || SwordType(h.taken)) return Wield::Sword;
+    if (h.taken >= 0) return Wield::NotSword;
+    return Wield::Empty;
+}
+
+// A swing: the right wrist this fast against Jin's body (Mushin.h kStrikeHand, the draw-cut's
+// strike). The hold's clock starts again while the hand moves this fast, so a trigger squeezed
+// through a fight is not a cast: the hold is half a second with the sword still.
+inline constexpr float kSwingHand = 300.0f;
+inline bool Swinging(const RightHand& h) { return !(h.speed < kSwingHand); }
+
+// The sword's hold: the right trigger held `holdMs` with a sword in the right hand, the hand not
+// swinging, lights it once; let go of the trigger to arm it again. The press must begin with the
+// sword already in the hand (a trigger held when the sword comes counts only after a let-go),
+// and a press another feature took (`spent`: the dual wield pinch took the tanto with it) never
+// counts. The pose job's thread.
+class SwordTrigger {
+public:
+    // True on the image the hold completes.
+    bool Update(uint64_t now, bool armed, bool trigger, bool swinging, bool spent, uint64_t holdMs) {
+        if (!trigger) {
+            counting_ = false;
+            fired_ = false;
+            waitRelease_ = false;
+            return false;
+        }
+        if (spent || !armed) waitRelease_ = true;
+        if (waitRelease_ || fired_) {
+            counting_ = false;
+            return false;
+        }
+        if (!counting_ || swinging) {
+            counting_ = true;
+            since_ = now;
+        }
+        if (now - since_ >= holdMs) {
+            fired_ = true;
+            counting_ = false;
+            return true;
+        }
+        return false;
+    }
+    bool holding() const { return counting_; }
+    // Waiting for the trigger to be let go (held before the sword came, or taken by another).
+    bool waiting() const { return waitRelease_; }
+
+private:
+    uint64_t since_ = 0;
+    bool counting_ = false;
+    bool fired_ = false;
+    bool waitRelease_ = false;
+};
+
+// --- What the player feels and reads -------------------------------------------------------------
+
+// 2026-12-11, the log: it lit once, then each hold was "still cooling down (12.0 s left)" and the
+// owner could not tell. Each answer to a hold has its own feel: lit, one long strong pulse in
+// both hands; cooling down, two short ticks in the right hand (and the seconds left on the
+// banner); any other refusal, one light buzz.
+enum class Feel : uint8_t { Lit, Cooldown, Refused };
+
+// One pulse of a feel: `atMs` after the answer, `strength` 0..1, `ms` long, both hands or the
+// right only.
+struct Pulse {
+    uint64_t atMs = 0;
+    float strength = 0.0f;
+    unsigned ms = 0;
+    bool both = false;
+};
+inline constexpr int kMostPulses = 2;
+// The feel's pulses; returns how many.
+inline int PulsesOf(Feel f, Pulse out[kMostPulses]) {
+    switch (f) {
+        case Feel::Lit:
+            out[0] = {0, 0.8f, 160, true};
+            return 1;
+        case Feel::Cooldown:
+            out[0] = {0, 0.45f, 40, false};
+            out[1] = {140, 0.45f, 40, false};
+            return 2;
+        case Feel::Refused:
+            out[0] = {0, 0.25f, 60, true};
+            return 1;
+    }
+    return 0;
+}
+
+// The banner's line for a cooldown refusal: "Chi-Homura: cooling down, 12 s". Whole seconds,
+// rounded up (never "0 s" while it still waits).
+inline std::string CooldownBanner(uint64_t leftMs) {
+    const uint64_t s = (leftMs + 999) / 1000;
+    return "Chi-Homura: cooling down, " + std::to_string(s) + " s";
+}
+inline constexpr uint64_t kBannerMs = 1500;
 
 // `test`: whether it lights by itself now: the switch on, `test`, the katana known to be drawn in
 // the hand, and not burning already. The gate then runs as for a click, but free, with no
