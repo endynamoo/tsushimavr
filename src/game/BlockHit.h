@@ -183,6 +183,10 @@ void SetPoleParry(const blade::PoleParry& pole);
 
 // Any thread: a weapon's hit window opened or closed (+0x87C470), enemies' too.
 void WindowChanged(uintptr_t weapon, bool open);
+// Any thread: the game began to grade `weapon`'s attack on Jin (DodgeWindowGame.cpp): the
+// weapon is followed from then on, before its hit window or its hit (a red thrust's window may
+// never come).
+void NoteAttackComing(uintptr_t weapon);
 
 // Any thread: the drawn sword left Jin's hand (`why` must stay valid: a literal). Within
 // 1 s of a guard, the camera update logs a "parry slip:" line.

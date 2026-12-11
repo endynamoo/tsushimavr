@@ -1057,6 +1057,63 @@ void TestMotionAt() {
                                                              std::fabs(at.along - 0.5f) < 1e-4f);
 }
 
+// Live 2026-12-11 12:25:47-:49 (the owner: "I think I parried and died at the same time"),
+// several spearmen at once. The hit-time rules (BlockHit.cpp Meets and Press).
+void TestParryAtTheHit() {
+    const PoleParry p;
+    const float poleMeet = kNear * p.reach;  // a pole's reach, as Meets grades it
+    // :48.254, the spear's red thrust, first seen at its hit: one sample, 28.2 cm, 45.9 deg.
+    Recent spear;
+    Crossing hit;
+    hit.distance = 28.2f;
+    hit.off = 45.9f;
+    spear.Add(48.254, hit);
+    Crossing at;
+    const Guard meet = Meet(spear, 48.254, false, &at, p.reach);
+    Check("hit: the sword's 45-degree gate says none for the spear at 45.9 deg", meet == Guard::None);
+    Check("hit: a pole within its reach goes on to the pole's rule",
+          GradeAtHit(meet, true, at.distance, poleMeet));
+    const float still[3] = {0.0f, 0.0f, 0.0f}, unknown[3] = {0.0f, 0.0f, 0.0f};
+    Check("hit: the pole's rule meets it (45.9 deg is inside its 50)",
+          ClassifyPoleThrust(45.9f, 328.0f, 15.0f, still, unknown, p) != Guard::None);
+    Check("hit: a sword at the same place is not graded on (its own gate)",
+          !GradeAtHit(meet, false, at.distance, kNear));
+    Check("hit: a pole out of its reach is not graded on", !GradeAtHit(Guard::None, true, 80.0f, poleMeet));
+    Check("hit: a pole not read is not graded on", !GradeAtHit(Guard::None, true, -1.0f, poleMeet) &&
+                                                       !GradeAtHit(Guard::None, true, kNan, poleMeet));
+    Check("hit: a guard Meet found is graded on, as before", GradeAtHit(Guard::Block, false, 30.0f, kNear));
+    // :48.827, the sword that downed Jin: 60.2 cm at its hit, closing (12.2 cm 48 ms later).
+    Recent sword;
+    Crossing c;
+    c.off = 6.9f;
+    c.distance = 90.2f;
+    sword.Add(48.797, c);
+    c.distance = 60.2f;
+    sword.Add(48.827, c);
+    Check("hit: 0.2 cm past the reach, the angle gate says none", Meet(sword, 48.827, false, &at) == Guard::None);
+    Crossing latest;
+    float eta = 0.0f;
+    Check("hit: the sword's blade is closing", sword.Closing(48.827, &latest, &eta) && latest.distance == 60.2f);
+    Check("hit: a frame or two from meeting it: met", MeetsSoon(latest.distance, eta, kNear));
+    Check("hit: already within the reach is met", MeetsSoon(30.0f, 0.03f, kNear));
+    Check("hit: 100 ms from the reach is a miss", !MeetsSoon(160.0f, 0.16f, kNear));  // 1000 cm/s
+    Check("hit: just inside the look-ahead", MeetsSoon(100.0f, 0.1f, kNear) && !MeetsSoon(111.0f, 0.111f, kNear));
+    Check("hit: not closing, or unknown, is a miss",
+          !MeetsSoon(61.0f, 1.0e9f, kNear) && !MeetsSoon(61.0f, kNan, kNear) &&
+              !MeetsSoon(kNan, 0.01f, kNear) && !MeetsSoon(61.0f, 0.0f, kNear));
+    // :48.287, a "perfect parry" judged 33 ms after the spear's unmet hit: too late now.
+    Check("press: 33 ms after an unmet hit no guard is judged", HitCameUnmet(48.287 - 48.254));
+    Check("press: 48 ms after the sword's unmet hit, none either", HitCameUnmet(48.875 - 48.827));
+    Check("press: the next attack of a series (0.48 s) may be guarded", !HitCameUnmet(0.48));
+    Check("press: no unmet hit (below 0) does not stop it", !HitCameUnmet(1000.0 - (-1.0)) &&
+                                                               !HitCameUnmet(-0.01) &&
+                                                               !HitCameUnmet(std::nan("")));
+    // :48.245 the mod's counter killed him (36.9 health, 50 dealt); his hit at :48.254 is none.
+    Check("hit: a dead attacker's hit is dropped", DeadAttacker(0.0f, 70.0f) && DeadAttacker(-13.1f, 70.0f));
+    Check("hit: a living one's hurts", !DeadAttacker(36.9f, 70.0f) && !DeadAttacker(0.01f, 70.0f));
+    Check("hit: health not read does not drop it", !DeadAttacker(0.0f, 0.0f) && !DeadAttacker(kNan, 70.0f));
+}
+
 int main() {
     TestNoGuardWithoutPose();
     TestSides();
@@ -1082,6 +1139,7 @@ int main() {
     TestPoleParry();
     TestDodgeCounter();
     TestMotionAt();
+    TestParryAtTheHit();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -551,4 +551,49 @@ inline bool IsSlip(double sinceGuard, float healthBefore, float healthNow, bool 
     return swordLeft || healthNow < healthBefore - 0.01f;  // false for numbers that are not
 }
 
+// The hit of an attack on Jin (BlockHit.cpp Meets), live 2026-12-11 12:25:48 (the owner: "I
+// think I parried and died at the same time"): a spearman's red thrust hit at :48.254 with the
+// blade 28.2 cm from the shaft at 45.9 degrees; Meet's sword gate (kBlock 45) said none, so the
+// pole's own rule (PoleParry.h ClassifyPoleThrust, up to its blockOff) never graded it, and
+// 33 ms later the mod judged a perfect parry against the attack that had already struck.
+//
+// Whether the hit's grade goes on to the swing rules (game_parry.txt): the angle gate found a
+// guard, or the attack is a pole's and the blade is within its reach (`poleMeet` cm: the pole's
+// rule grades the angle itself).
+inline bool GradeAtHit(Guard meet, bool pole, float distance, float poleMeet) {
+    return meet != Guard::None || (pole && distance >= 0.0f && distance <= poleMeet);
+}
+
+// The blade, closing in on the attack at its hit (Recent::Closing: `distance` cm now, `eta` s
+// to reach it at that speed), is within `meet` cm in `ahead` s: the hit request comes a frame or
+// two before the blades cross (the same fight, :48.827: 60.2 cm at the hit, 12.2 cm 48 ms later,
+// and Jin died to it). A blade that is not closing, or further, misses as before.
+inline constexpr double kMeetAhead = 0.05;  // s
+inline bool MeetsSoon(float distance, float eta, float meet, double ahead = kMeetAhead) {
+    if (!(distance >= 0.0f) || !(meet > 0.0f) || !(eta > 0.0f) || !std::isfinite(eta) ||
+        eta >= 1.0e8f || !(ahead >= 0.0)) {
+        return false;
+    }
+    if (distance <= meet) {
+        return true;
+    }
+    const double speed = static_cast<double>(distance) / eta;  // eta = distance / speed
+    return (distance - meet) / speed <= ahead;
+}
+
+// After a hit of an attack that the blade did not meet, that attack has struck: no guard (LB,
+// the guard by key) is judged against it for this long, so no "perfect parry" is said for a
+// blow that already landed (:48.287, 33 ms after the spear's hit; :48.875, 48 ms after the
+// sword's that downed Jin). The next attack of a series comes 0.48 s after at the least.
+inline constexpr double kAfterUnmetHit = 0.45;  // s
+inline bool HitCameUnmet(double sinceHit) {
+    return sinceHit >= 0.0 && sinceHit <= kAfterUnmetHit;
+}
+
+// An attacker with no health left (the mod's own counter killed him a frame before his hit
+// came, :48.245 and :48.254): his hit is no hit. `most`: his most health (0 when not read).
+inline bool DeadAttacker(float health, float most) {
+    return most > 0.0f && std::isfinite(health) && health <= 0.0f;
+}
+
 }  // namespace tsv::blade

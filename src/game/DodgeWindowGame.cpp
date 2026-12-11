@@ -12,6 +12,7 @@
 
 #include "common/Log.h"
 #include "feature/Feature.h"
+#include "game/BlockHit.h"
 #include "game/DodgeWindow.h"
 #include "game/ParryWindow.h"
 
@@ -270,6 +271,7 @@ void OnGradeStart(SafetyHookContext& ctx) {
     parrywindow::PerfectIntents().Mark(ctx.rcx, GetTickCount64(), parrywindow::Outcome::Graded);
     SayAnswers();
     Probe(ctx.rcx, 0, ctx.r9 ? "graded (step 1 of 3: next, is his guard up?)" : "graded with no defender: a miss");
+    if (ctx.r9) blockhit::NoteAttackComing(ctx.rcx);  // its weapon followed before its hit (BlockHit.h)
 }
 
 void OnGuardTag(SafetyHookContext& ctx) {
