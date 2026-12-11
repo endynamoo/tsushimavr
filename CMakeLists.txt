@@ -57,6 +57,7 @@ add_library(tsushimavr SHARED
     src/game/WarTableGame.cpp
     src/game/ItemBannerGame.cpp
     src/game/SpiritGame.cpp
+    src/game/SpiritFxGame.cpp
     src/game/LungeGame.cpp
     src/game/AppearanceGame.cpp
     src/game/AutoCalibration.cpp

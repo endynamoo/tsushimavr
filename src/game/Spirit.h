@@ -13,12 +13,16 @@
 #include <string>
 
 #include "game/EffectCatalogue.h"  // NameHash
+#include "game/SpiritFx.h"
 
 namespace tsv::spirit {
 
 inline constexpr char kName[] = "spirit";
 
-// --- The smoke: the game's names (docs/SPIRIT-RESPAWN.md section 1, [data]) ------------------
+// --- The smoke: the game's names (docs/SPIRIT-RESPAWN.md sections 1 and 8, [data]) -------------
+// These were tried as particle systems until 2026-12-11; they are the game's AUDIO cues (init_sound
+// and common_sound list them; no package holds a resource of these names). They are no longer looked
+// up as psys: the visual is the hero script's `fxp_spawn` (SpiritFx.h), the sound is section 7's.
 struct SmokeName {
     const char* name;
     const char* what;
@@ -32,10 +36,30 @@ inline constexpr int kSmokeNameCount = static_cast<int>(sizeof(kSmokeNames) / si
 
 enum class SmokeWay : uint8_t {
     Off,
-    Auto,  // the Legends psys; none found: the game's smoke bomb at his feet
-    Psys,  // the Legends psys only
-    Bomb,  // the game's smoke bomb only
+    Auto,  // the Legends spawn-in (the hero's `fxp_spawn`); not started: the game's smoke bomb
+    Psys,  // the Legends spawn-in only
+    Bomb,  // the game's smoke bomb only (the WIP smoke)
 };
+
+// spirit.txt's `spawn_fx` is the same choice by its new words (SpiritFx.h).
+inline SmokeWay SmokeOfSpawnFx(fx::SpawnFx f) {
+    switch (f) {
+        case fx::SpawnFx::Legends: return SmokeWay::Auto;
+        case fx::SpawnFx::LegendsOnly: return SmokeWay::Psys;
+        case fx::SpawnFx::Smoke: return SmokeWay::Bomb;
+        case fx::SpawnFx::Off: return SmokeWay::Off;
+    }
+    return SmokeWay::Auto;
+}
+inline fx::SpawnFx SpawnFxOfSmoke(SmokeWay w) {
+    switch (w) {
+        case SmokeWay::Auto: return fx::SpawnFx::Legends;
+        case SmokeWay::Psys: return fx::SpawnFx::LegendsOnly;
+        case SmokeWay::Bomb: return fx::SpawnFx::Smoke;
+        case SmokeWay::Off: return fx::SpawnFx::Off;
+    }
+    return fx::SpawnFx::Legends;
+}
 
 inline const char* SmokeWayName(SmokeWay w) {
     switch (w) {
@@ -185,6 +209,14 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
                 at = back;
                 s.smoke = SmokeWay::Auto;
             }
+        } else if (w == "spawn_fx" || w == "spawnfx") {
+            std::string v;
+            fx::SpawnFx f = fx::SpawnFx::Legends;
+            if (next(&v) && fx::ParseSpawnFx(Lower(v).c_str(), &f)) {
+                s.smoke = SmokeOfSpawnFx(f);
+            } else if (bad) {
+                ++*bad;
+            }
         } else if (w == "nosmoke" || w == "no_smoke") {
             s.smoke = SmokeWay::Off;
         } else if (w == "effect" || w == "key") {
@@ -244,19 +276,13 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
     return s;
 }
 
-// The psys keys to try, in order: the file's `effect` first, then the names. Returns how many.
+// The psys keys tried by name after the hero's `fxp_spawn`: the file's `effect` only (the names
+// above are audio cues, 2026-12-11). Returns how many.
 inline int SmokeKeys(const Settings& s, uint64_t* out, const char** names, int most) {
     int n = 0;
     if (s.key && n < most) {
         out[n] = s.key;
         names[n] = "spirit.txt's effect";
-        ++n;
-    }
-    for (int i = 0; i < kSmokeNameCount && n < most; ++i) {
-        const uint64_t h = fxcat::NameHash(kSmokeNames[i].name);
-        if (h == s.key) continue;
-        out[n] = h;
-        names[n] = kSmokeNames[i].name;
         ++n;
     }
     return n;

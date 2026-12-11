@@ -1593,6 +1593,19 @@ int PsysPlayOnce(uintptr_t jin, uintptr_t entity, uint64_t hash, uintptr_t* obje
     return 1;
 }
 
+int PsysPlayResource(uintptr_t entity, uintptr_t res, uintptr_t* object, bool* kept) {
+    *object = 0;
+    *kept = false;
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    if (!base || g_psysReady.load(std::memory_order_relaxed) != 1) return -1;
+    int32_t kind = 0;
+    if (!entity || !res || !ReadValue(res + kResKind, &kind) || kind != fxcat::kPsysKind) return 0;
+    const uintptr_t made = CallPsys(base, res, entity, kept);
+    if (!made) return -2;
+    *object = made;
+    return 1;
+}
+
 int SoundPlayOnce(uintptr_t owner, uint64_t id, const float at[3]) {
     const uintptr_t base = g_base.load(std::memory_order_relaxed);
     if (!base || g_ready.load(std::memory_order_relaxed) != 1) return -1;
