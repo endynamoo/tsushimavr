@@ -78,6 +78,7 @@ removes all of these files.
 | `quiver_mesh.txt` | on | Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken) | empty file |
 | `challenge.txt` | on | Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time) | empty file |
 | `mushin.txt` | on | Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed | empty file |
+| `raiken.txt` | on | Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it | empty file |
 | `no_guard_cut.txt` | off | Real hits cut through enemies' guards | - |
 | `infinite_arrows.txt` | on | Arrows and other ammunition are never used up | - |
 | `fake_attack.txt` | on | Enemies react to VR swings as to Jin's own attacks | empty file |

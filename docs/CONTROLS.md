@@ -20,6 +20,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Interact | Y button | Y | Left, Y | - | On | Tested |
 | Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi; with `chi_homura.txt` `gesture click` and the scabbard and the hilt gripped it is Chi-Homura) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
 | D-pad | Hold right stick in, tilt left | D-pad | Both, DPad | - | On | Tested |
+| Raiken | Fists at ribs, thumbs on rests | None | Both, GripTrigger | `raiken.txt` | On | New |
 
 ## Comfort
 

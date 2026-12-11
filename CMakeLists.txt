@@ -103,6 +103,7 @@ add_library(tsushimavr SHARED
     src/game/IaiGame.cpp
     src/game/ChiHomuraGame.cpp
     src/game/GrassTouchGame.cpp
+    src/game/RaikenGame.cpp
     src/game/PsysLookupGame.cpp
     src/game/PsysIndexGame.cpp
     src/game/LegendsEnemiesGame.cpp
@@ -2368,6 +2369,17 @@ add_executable(grass_touch_selftest tests/grass_touch_selftest.cpp)
 target_include_directories(grass_touch_selftest PRIVATE src)
 target_compile_options(grass_touch_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(grass_touch_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Raiken's stance, its settings and its dash target (header only). Run:
+#   build\bin\raiken_selftest.exe
+add_executable(raiken_selftest tests/raiken_selftest.cpp)
+target_include_directories(raiken_selftest PRIVATE src)
+target_compile_options(raiken_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(raiken_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

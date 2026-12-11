@@ -96,6 +96,9 @@ inline const std::vector<Default>& All() {
         {L"dismember.txt", "power 0.8\n"},  // no `row ... head`: that was an arm
         {L"ragdoll.txt", "probe live\n"},
         {L"mushin.txt", ""},
+        // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:
+        // on, with its defaults.
+        {L"raiken.txt", ""},
         // Kage-Kubi (KageKubi.h; 2026-12-10, the owner tapped R3 among enemies and nothing came:
         // the log said "kage_kubi.txt not there ... off"). Empty: on, with its defaults.
         {L"kage_kubi.txt", ""},

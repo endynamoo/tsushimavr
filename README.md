@@ -320,6 +320,12 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   quarter of its damage, for 1 Ki once, and the blade burns with the game's own fire; sheathing keeps it lit for
   the next draw (the fire is new and untested)
   - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
+- 🧪 New: **Raiken (雷拳)**, the thunder fist ([how it works](docs/RAIKEN.md), `raiken.txt`): *"Mushin quiets the
+  blade. Raiken lets the storm into the hands."* Close both fists (grip and trigger), thumbs on the thumb rests, and
+  chamber them at your ribs like a karate stance for a moment: Mushin's slowed world and storm, for 1 Ki, but for
+  your fists. No one-hit kills: punch as fast as you like, and every punch aimed at an enemy out of reach dashes
+  Jin into him and lands, chaining from enemy to enemy; lightning crackles along Jin's body. Hold the stance
+  again for a second, or take up a weapon, to end it
 - 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front. Time slows for 3 s, Jin kills him, and a smoke bomb goes off where he lands, for a chain of assassinations
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard

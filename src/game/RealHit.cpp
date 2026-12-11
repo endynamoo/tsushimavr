@@ -79,6 +79,7 @@
 #include "game/JinArms.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
+#include "game/RaikenGame.h"
 #include "game/Sides.h"
 #include "game/PropKind.h"
 #include "game/RoomMove.h"
@@ -3765,7 +3766,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount), and
         // since bout 220 at least the strike's `damage` times the weapon's, a kill when it
         // suffices (MushinHitAmount): each swing that connects is the strike's own hit.
-        if (mushin::Active()) {
+        // Raiken's focus (Raiken.h): no one-hit kill (and no blade in it: a weapon ends it).
+        if (mushin::Active() && !mushin::RaikenOn()) {
             const float was = hit.amount;
             hit.amount = mushin::MushinHitAmount(hit.amount, plain, g_before, mushin::Damage());
             Log("damage: %s's focus: %.1f (was %.1f; at least %.1f times the weapon's %.0f)",
@@ -8544,7 +8546,18 @@ void PunchDashAsk(uintptr_t jin, int side, uint32_t number, float peak, bool lan
                   const float fist[3], const float way[3], const FistFeed& feed) {
     static uint32_t asked[2] = {};
     static uint64_t said = 0;
-    const punchdash::Settings& s = feed.config.dash;
+    // Raiken (Raiken.h, docs/RAIKEN.md): in its focus (Mushin's, begun by the fists' stance) the
+    // punch dash is its flurry: raiken.txt's `dash`, `reach`, `cone` and `chain`, and Mushin's
+    // focus is no game move for it.
+    const bool raiken = mushin::RaikenOn();
+    punchdash::Settings s = feed.config.dash;
+    if (raiken) {
+        const raiken::Settings r = raiken::Current();
+        s.on = r.dash;
+        s.reach = r.reach;
+        s.cone = r.cone;
+        s.chain = r.chain;
+    }
     punchdash::Gate g;
     g.on = s.on;
     g.peak = peak;
@@ -8553,7 +8566,7 @@ void PunchDashAsk(uintptr_t jin, int side, uint32_t number, float peak, bool lan
     g.tried = asked[side] == number;
     g.armSprint = feed.armSprint;
     g.gameMove = g_moving.load(std::memory_order_relaxed) || roommove::PairMoves() ||
-                 mushin::Active() || challenge::Slowed();
+                 (mushin::Active() && !raiken) || challenge::Slowed();
     g.dashing = g_punchDash.live || OtherDashRuns();
     g.onFoot = roommove::OnFoot();
     punchdash::No no = punchdash::Check(g);
@@ -8620,10 +8633,11 @@ void PunchDashAsk(uintptr_t jin, int side, uint32_t number, float peak, bool lan
     roommove::NoteFoe(target);
     roommove::SetDash(target);  // to his centre, fast; let go as the punch lands
     Log("punch dash: the %s fist (%s, peak %.0f cm/s, %s) DASHES to %llX, %.1f m away, %.0f deg "
-        "off the %s (dash_reach %.1f m, dash_cone %.0f): Mushin's own dash, real time%s",
+        "off the %s (dash_reach %.1f m, dash_cone %.0f): Mushin's own dash, %s%s",
         unarmed::HandName(side), punchassist::TierName(d.tier), peak, jab ? "a jab" : "a hook",
         static_cast<unsigned long long>(target), pick.gap / 100.0f, pick.off,
         pick.byGaze ? "gaze" : "fist's way", s.reach / 100.0f, s.cone,
+        raiken ? "RAIKEN's flurry (raiken.txt's reach and cone)" : "real time",
         chained ? "; the CHAIN's next link" : "");
 }
 
@@ -8701,6 +8715,9 @@ void PunchDashStep(uintptr_t jin, uintptr_t ignore, bool on, unarmed::PunchSwing
     }
     const bool landed = PunchMeet(jin, met, velocity, d.jab, d.side, d.config, &d.swing, d.charged,
                                   d.chargeId, d.tier, false, true);
+    if (landed && mushin::RaikenOn()) {
+        mushin::NoteDashStrike(target, "Raiken's dash punch");  // the focus's lightning
+    }
     if (landed) {
         swings[d.side].Hit(target);  // the fist's own rays do not hit him again in this punch
         arbiter::NoteHit();

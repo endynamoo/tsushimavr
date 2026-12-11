@@ -24,6 +24,7 @@
 #include "game/ForeignWeaponGame.h"
 #include "game/FortressGame.h"
 #include "game/RaidsGame.h"
+#include "game/RaikenGame.h"
 #include "game/GameSound.h"
 #include "game/GashGame.h"
 #include "game/GearGame.h"
@@ -154,6 +155,8 @@ void Build(Registry& r) {
     r.Add(&smokeatpoint::TableRow(), {.stage = kGadgetCounts});
     r.Add(&chihomura::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
     r.Add(&grasstouch::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
+    // Raiken's electricity on Jin's joints (RaikenGame.h): the same particle code, after grass touch.
+    r.Add(&raiken::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
     // The fight-start blur: the blend's first call (OnBlendFirst), before the hub's own.
     r.Add(&fightblur::TableRow(), {.reads = {AfterMushin}});
     r.Add(&challenge::TableRow(), {.reads = {AfterTanto}});
