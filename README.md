@@ -313,7 +313,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   game's own fire (the fire is new and untested)
   - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
 - 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
-  front, kill him and drop smoke for a chain of assassinations
+  front. Time slows for 3 s, Jin kills him, and a smoke bomb goes off where he lands, for a chain of assassinations
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
   and the left thumb on the thumb rest call the enemies within 40 m, and the enemies watching Jin spot him at once.
   Your first cut kills the nearest, dashing in to him if he's past 2 m; after that, any draw or pull is an Iai Flash.
