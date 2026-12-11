@@ -20,6 +20,7 @@
 #include "xr/StickChord.h"
 #include "xr/StickShift.h"
 #include "game/R3Tap.h"
+#include "game/RaikenGame.h"
 #include "xr/FreezePrompt.h"
 #include "xr/WorldUi.h"
 #include "debug/DebugTools.h"
@@ -4626,6 +4627,44 @@ void DrawVrMenu(const XrView& view) {
     }
 }
 
+// Raiken's stance (game/Raiken.h, RaikenGame.h): both fists closed and free, the thumbs on the
+// thumb rests (where the controller has them), each fist chambered at its side of the ribs. The
+// player's own grips and triggers (not the pad's: the fist gate strips a free fist's trigger).
+// `blocked`: the VR menu or another overlay holds the hands.
+void UpdateRaikenStance(bool blocked) {
+    if (!g_actionsReady) {
+        return;
+    }
+    raiken::PoseInput in;
+    in.now = GetTickCount64();
+    in.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+    for (int k = 0; k < 3; ++k) in.head[k] = g_headPosition[k].load(std::memory_order_relaxed);
+    for (int k = 0; k < 4; ++k) in.headQ[k] = g_headOrientation[k].load(std::memory_order_relaxed);
+    bool empty[2] = {}, fresh = false;
+    {
+        std::lock_guard lock(g_fistGateMutex);
+        empty[0] = g_fistGateEmpty[0];
+        empty[1] = g_fistGateEmpty[1];
+        fresh = g_fistGateFeedTick != 0 && in.now - g_fistGateFeedTick <= 300;
+    }
+    for (int side = 0; side < 2; ++side) {
+        const XrPath hand = g_handPaths[side];
+        in.handValid[side] = g_handPoseValid[side].load(std::memory_order_relaxed);
+        for (int k = 0; k < 3; ++k) in.hand[side][k] = g_handRaw[side][k].load(std::memory_order_relaxed);
+        in.grip[side] = FloatState(g_gripAction, hand);
+        in.trigger[side] = FloatState(g_triggerAction, hand);
+        in.free[side] = !blocked && fresh && empty[side];
+        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+        info.action = g_leftRestTouchAction;  // bound on both hands
+        info.subactionPath = hand;
+        XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+        in.rest[side] = XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive
+                            ? (state.currentState ? 1 : 0)
+                            : -1;
+    }
+    raiken::UpdateStance(in);
+}
+
 // The fist gate (game/FistGate.h): the player's grips and triggers as they reach the pad here
 // (after the VR menu and the seal stance, which keep them from everything), the pose job's feed
 // of which hands hold nothing. Logs the stance's start and end.
@@ -4935,6 +4974,7 @@ void PollActions(XrTime time) {
     const float ownTrigger[2] = {pad.leftTrigger, pad.rightTrigger};
     bool atReins[2] = {};
     handtohand::Output gate = UpdateFistGate(pad, atReins);
+    UpdateRaikenStance(menuHoldsGrips);  // Raiken's stance (Raiken.h)
     // A hand on the reins, or an empty one gripping at them in the saddle: its trigger closes the
     // fist round the rein, and stays off the game's pad as a free fist's does (bout 239: grip and
     // trigger round a rein must not swing or aim).

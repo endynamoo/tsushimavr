@@ -78,6 +78,7 @@
 #include "game/JinArms.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
+#include "game/RaikenGame.h"
 #include "game/Sides.h"
 #include "game/PropKind.h"
 #include "game/RoomMove.h"
@@ -3746,7 +3747,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // Mushin: every real hit in the focus does `damage` times (Mushin.h FocusAmount), and
         // since bout 220 at least the strike's `damage` times the weapon's, a kill when it
         // suffices (MushinHitAmount): each swing that connects is the strike's own hit.
-        if (mushin::Active()) {
+        // Raiken's focus (Raiken.h): no one-hit kill (and no blade in it: a weapon ends it).
+        if (mushin::Active() && !mushin::RaikenOn()) {
             const float was = hit.amount;
             hit.amount = mushin::MushinHitAmount(hit.amount, plain, g_before, mushin::Damage());
             Log("damage: %s's focus: %.1f (was %.1f; at least %.1f times the weapon's %.0f)",
@@ -8342,6 +8344,226 @@ void ParryKickUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         killed ? "; KILLED" : "");
 }
 
+// --- Raiken's flurry (Raiken.h, docs/RAIKEN.md) ----------------------------------------------------
+//
+// While Raiken's focus runs (Mushin's focus begun by the fists' stance), each punch at its peak
+// aimed at an enemy out of the fist's reach dashes Jin into him: Mushin's own dash (OwnDash.h,
+// roommove::SetDash: Jin alone pulled to him, real time, no game move), and the punch lands as he
+// arrives (PunchMeet: its damage by its peak and the hand's closure, its stagger and knock-down;
+// never a one-hit kill). A landed dash punch opens the chain: the next punch prefers another
+// enemy. The camera update only (FistUpdate).
+//
+// RaikenDash is the one call that starts the dash. When the punch dash (feat/punch-dash,
+// PunchDash.h: the same pull and the same landing in real time) is in, Raiken's flurry becomes
+// its PunchDashAsk with Raiken's gate (which lets it run in Mushin's focus), here.
+struct RaikenRun {
+    bool live = false;
+    uintptr_t target = 0;
+    uint64_t at = 0;
+    int side = 1;
+    float peak = 0.0f;
+    bool jab = false;
+    int tier = 2;
+    bool charged = false;
+    uint32_t chargeId = 0;
+    unarmed::Config config;
+    unarmed::PunchSwing swing;  // its own: one hit, on him
+    const char* why = nullptr;  // due, but no hit yet: why
+    int link = 0;               // its place in the chain (1: the first)
+};
+RaikenRun g_raikenRun;
+raiken::Chain g_raikenChain;
+
+void EndRaikenDash(bool letGo) {
+    if (letGo && g_raikenRun.live) {
+        roommove::SetDash(0);
+    }
+    g_raikenRun.live = false;
+}
+
+// Another dash has Jin (Mushin's draw-cut's, the challenge's, Hachiman's Fury, Kage-Kubi).
+bool RaikenOtherDash() {
+    return g_ownDash.live || g_mushinDashAt != 0 || g_fury.chain.live() ||
+           (g_kage.step() != kagekubi::Step::Off && g_kage.step() != kagekubi::Step::Done);
+}
+
+// The one start of the flurry's dash (see above): Jin pulled to `target` for the punch `run`.
+void RaikenDash(uintptr_t target, const RaikenRun& run) {
+    g_raikenRun = run;
+    g_raikenRun.live = true;
+    g_raikenRun.target = target;
+    NoteFoe(target);
+    roommove::NoteFoe(target);
+    roommove::SetDash(target);  // to his centre, fast; let go as the punch lands
+}
+
+// A punch at its peak (`side`, `number` its own): Raiken's dash, if it may and an enemy is aimed at.
+// `fist` the knuckles now, `way` the fist's motion against Jin (cm/s).
+void RaikenDashAsk(uintptr_t jin, int side, uint32_t number, float peak, bool landed, bool jab,
+                   const float fist[3], const float way[3], const FistFeed& feed) {
+    static uint32_t asked[2] = {};
+    static uint64_t said = 0;
+    if (!mushin::RaikenOn() || asked[side] == number || landed) {
+        return;
+    }
+    const raiken::Settings s = raiken::Current();
+    if (!s.dash) {
+        return;
+    }
+    asked[side] = number;
+    const uint64_t now = GetTickCount64();
+    const char* no = g_raikenRun.live                      ? "a dash of Raiken's runs already"
+                     : RaikenOtherDash()                   ? "another dash has Jin"
+                     : g_moving.load(std::memory_order_relaxed) || roommove::PairMoves()
+                                                           ? "a game's move or pair has Jin"
+                     : !roommove::OnFoot()                 ? "Jin is not on his feet"
+                                                           : nullptr;
+    static debugtools::NearFoe listed[32];
+    raiken::Foe foes[32];
+    int n = 0;
+    raiken::Pick pick;
+    float gaze = 0.0f;
+    bool gazeKnown = false;
+    if (!no) {
+        debugtools::FoeCount counted;
+        const int count = debugtools::AllFoesNear(listed, 32, s.reach + 100.0f, &counted);
+        for (int i = 0; i < count; ++i) {
+            if (!allfoes::Dashable(listed[i].dz) || !StrikableNow(listed[i].who)) continue;
+            foes[n].who = listed[i].who;
+            foes[n].dx = listed[i].dx;
+            foes[n].dy = listed[i].dy;
+            ++n;
+        }
+        gazeKnown = Gaze(&gaze);
+        const float flat = std::sqrt(way[0] * way[0] + way[1] * way[1]);
+        const bool wayKnown = std::isfinite(flat) && flat >= 150.0f;
+        const uint64_t avoid = g_raikenChain.Avoid(now, s.chain);
+        pick = raiken::Choose(s, foes, n, gazeKnown, gaze, wayKnown, wayKnown ? std::atan2(way[1], way[0]) : 0.0f,
+                              avoid);
+        if (pick.index < 0) no = "no enemy aimed at beyond the fist's reach";
+    }
+    if (no) {
+        if (now - said >= 500) {
+            said = now;
+            Log("%s: the %s fist's punch (peak %.0f cm/s) does not dash: %s (%d enemies within %.1f m, "
+                "the gaze %s): the fist's own hit only",
+                raiken::kName, unarmed::HandName(side), peak, no, n, s.reach / 100.0f,
+                gazeKnown ? "known" : "not known");
+        }
+        return;
+    }
+    const uintptr_t target = static_cast<uintptr_t>(foes[pick.index].who);
+    const bool chained = g_raikenChain.Open(now, s.chain);
+    RaikenRun run;
+    run.at = now;
+    run.side = side;
+    run.peak = peak;
+    run.jab = jab;
+    run.tier = feed.tier[side];
+    run.charged = feed.charged;
+    run.chargeId = feed.chargeId;
+    run.config = feed.config;
+    run.swing.Update(std::fmax(peak, feed.config.light), feed.config);
+    run.link = chained ? g_raikenChain.links() + 1 : 1;
+    (void)fist;
+    RaikenDash(target, run);
+    Log("%s: the %s fist (%s, peak %.0f cm/s, %s) DASHES into %llX, %.1f m away, %.0f deg off the "
+        "%s: Mushin's own dash%s",
+        raiken::kName, unarmed::HandName(side), punchassist::TierName(run.tier), peak,
+        jab ? "a jab" : "a hook", static_cast<unsigned long long>(target), pick.gap / 100.0f, pick.off,
+        pick.byGaze ? "gaze" : "fist's way", chained ? "; the CHAIN's next link" : "");
+}
+
+// Each camera update while Raiken's dash runs: the pull, and the punch as Jin arrives. `swings`
+// the fists' own punches (a fist that reached him first is the landing).
+void RaikenDashStep(uintptr_t jin, uintptr_t ignore, bool on, unarmed::PunchSwing swings[2]) {
+    RaikenRun& d = g_raikenRun;
+    if (!d.live) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    const uintptr_t target = d.target;
+    const uint64_t since = now - d.at;
+    if (RaikenOtherDash()) {
+        Log("%s: the dash into %llX: another dash took Jin after %llu ms: it ends", raiken::kName,
+            static_cast<unsigned long long>(target), static_cast<unsigned long long>(since));
+        EndRaikenDash(false);
+        return;
+    }
+    if (!on || !jin || !ignore || !mushin::RaikenOn()) {
+        Log("%s: the dash into %llX ENDED after %llu ms (Raiken over, Jin down, a game's move, or the "
+            "hits not ready)",
+            raiken::kName, static_cast<unsigned long long>(target), static_cast<unsigned long long>(since));
+        g_raikenChain.Missed();
+        EndRaikenDash(true);
+        return;
+    }
+    if (!Strikable(target) || LifeOf(target) != 0) {
+        Log("%s: the dash into %llX: he is dead, dying or gone %llu ms in: the pull lets go",
+            raiken::kName, static_cast<unsigned long long>(target), static_cast<unsigned long long>(since));
+        EndRaikenDash(true);
+        return;
+    }
+    const unarmed::PunchSwing& own = swings[d.side];
+    if (own.hits() > 0 && !own.May(target) && own.fast()) {
+        Log("%s: the dash into %llX: the %s fist's own punch landed on him %llu ms in: the pull lets go",
+            raiken::kName, static_cast<unsigned long long>(target), unarmed::HandName(d.side),
+            static_cast<unsigned long long>(since));
+        g_raikenChain.Landed(target, now);
+        EndRaikenDash(true);
+        return;
+    }
+    const float apart = ApartOnGround(jin, target);
+    const owndash::Step step = owndash::StepAt(apart, since);
+    if (step == owndash::Step::Missed) {
+        Log("%s: the dash into %llX MISSED after %llu ms (%s), %.1f m apart: the pull lets go",
+            raiken::kName, static_cast<unsigned long long>(target), static_cast<unsigned long long>(since),
+            d.why ? d.why : "never close enough", apart / 100.0f);
+        g_raikenChain.Missed();
+        EndRaikenDash(true);
+        return;
+    }
+    if (!owndash::HitDue(step)) {
+        return;
+    }
+    if (g_moving.load(std::memory_order_relaxed)) {
+        d.why = "a game's move is playing (no hit into it)";
+        return;
+    }
+    Hit unused;
+    float plain = 25.0f;
+    groundray::BladeHit met;
+    if (const char* why = RayHitOn(jin, ignore, target, &unused, &plain, nullptr, &met)) {
+        d.why = why;  // again on the next update, until the dash's time is over
+        return;
+    }
+    float from[3] = {}, there[3] = {};
+    float velocity[3] = {};
+    if (Read(jin + 0x180, from, sizeof(from)) && Read(target + 0x180, there, sizeof(there))) {
+        from[2] += 130.0f;
+        there[2] += 110.0f;
+        float dir[3] = {there[0] - from[0], there[1] - from[1], there[2] - from[2]};
+        const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        for (int k = 0; k < 3 && len > 1e-3f && std::isfinite(len); ++k) velocity[k] = dir[k] / len * d.peak;
+    }
+    const bool landed = PunchMeet(jin, met, velocity, d.jab, d.side, d.config, &d.swing, d.charged,
+                                  d.chargeId, d.tier, false);
+    if (landed) {
+        swings[d.side].Hit(target);  // the fist's own rays do not hit him again in this punch
+        arbiter::NoteHit();
+        g_raikenChain.Landed(target, now);
+        mushin::NoteDashStrike(target, "Raiken's dash punch");  // the focus's lightning
+    } else {
+        g_raikenChain.Missed();
+    }
+    Log("%s: the dash into %llX: the punch %s %llu ms in (%s, %.1f m apart)%s", raiken::kName,
+        static_cast<unsigned long long>(target), landed ? "LANDED" : "was REFUSED (see punch:)",
+        static_cast<unsigned long long>(since),
+        step == owndash::Step::HitArrived ? "as he arrived" : "at the dash's time", apart / 100.0f,
+        landed ? (d.link > 1 ? "; the chain goes on" : "; the chain is open") : "");
+    EndRaikenDash(true);
+}
+
 // Follows the fists (hand_to_hand.txt): for each closed fist, three places along its knuckles
 // and the line between their ends, once per feed; while it moves fast enough against Jin's root
 // (unarmed::PunchSwing), their rays, cast here or on the game's threads an image later, as
@@ -8395,6 +8617,8 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         }
         posted = 0;
     }
+    // Raiken's flurry (Raiken.h): the pull, and the punch as Jin arrives.
+    RaikenDashStep(jin, ignore, on, swings);
     if (!on) {
         for (int side = 0; side < 2; ++side) {
             lastKnown[side] = false;
@@ -8475,13 +8699,17 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         }
         std::memcpy(v[kPlaces], v[kPlaces - 1], sizeof(v[kPlaces]));
         swings[side].Update(known && !jump ? fastest : 0.0f, feed.config);
+        uint32_t punchNumber = 0;
         {
             // The attack lunge (Lunge.h): each punch, its own number on each side.
             static lunge::Episode punches[2];
             const bool going = punches[side].Update(known && !jump ? fastest : 0.0f,
                                                     attacklunge::Settings().fistMin);
-            LungeSwing(jin, ignore, side == 1 ? lunge::Source::Fist : lunge::Source::LeftFist,
-                       punches[side].number(), going, punches[side].peak());
+            punchNumber = punches[side].number();
+            if (!g_raikenRun.live) {  // Raiken's dash pulls Jin itself
+                LungeSwing(jin, ignore, side == 1 ? lunge::Source::Fist : lunge::Source::LeftFist,
+                           punches[side].number(), going, punches[side].peak());
+            }
         }
         const float peak = swings[side].peak();
         if (known && !jump && swings[side].fast()) {
@@ -8519,6 +8747,9 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
                     }
                 }
             }
+            // Raiken's flurry (Raiken.h): a punch at an enemy out of reach dashes into him.
+            RaikenDashAsk(jin, side, punchNumber, peak, swings[side].hits() > 0, jab[side], b,
+                          v[kPlaces - 1], feed);
         }
         std::memcpy(last[side], now, sizeof(last[side]));
         lastKnown[side] = true;

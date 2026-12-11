@@ -137,6 +137,9 @@ inline constexpr Control kControls[] = {
      Hand::None, Part::None, Spot::None, Motion::Crouch, L"no_leg_follow.txt", Status::New, Default::On, L"crouch.gif"},
     {Group::Basics, L"D-pad", L"Hold right stick in, tilt left", L"D-pad",
      Hand::Both, Part::DPad, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
+    // Raiken (Raiken.h): Mushin for the fists.
+    {Group::Basics, L"Raiken", L"Fists at ribs, thumbs on rests", L"None",
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"raiken.txt", Status::New, Default::On, nullptr},
     // --- Comfort -----------------------------------------------------------------------------
     {Group::Comfort, L"Recenter", L"Hold right stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"recenter.gif"},

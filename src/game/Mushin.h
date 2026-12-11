@@ -481,7 +481,11 @@ inline constexpr uint64_t kCapMs = 65000;
 // standoff's draw-cut (StandoffInput.h Hold).
 inline constexpr float kStrikeHand = 300.0f;
 
-enum class End : uint8_t { None, Timer, StrikeOver, Sheathed, Cutscene, Menu, Death, Off, Standoff, Cap, Kicked, Resolve };
+enum class End : uint8_t {
+    None, Timer, StrikeOver, Sheathed, Cutscene, Menu, Death, Off, Standoff, Cap, Kicked, Resolve,
+    RaikenPose,    // Raiken (Raiken.h): the stance again
+    RaikenWeapon,  // Raiken: a weapon in a hand
+};
 
 inline const char* EndName(End e) {
     switch (e) {
@@ -497,6 +501,8 @@ inline const char* EndName(End e) {
         case End::Cap: return "the cap";
         case End::Kicked: return "kicked off (the toggle)";
         case End::Resolve: return "Resolve ran out";
+        case End::RaikenPose: return "the Raiken stance again (the toggle)";
+        case End::RaikenWeapon: return "a weapon in a hand (Raiken is for the fists)";
     }
     return "?";
 }
@@ -605,6 +611,14 @@ struct FocusInput {
     // The strike is not over yet: the game's move still has Jin's body, its dive is still being
     // asked, or its late hit is still to come (realhit). The chain re-arms only after.
     bool strikeBusy = false;
+    // Raiken (Raiken.h, docs/RAIKEN.md): the same focus begun by the fists' stance instead of the
+    // kick. `raikenOn`: raiken.txt (and the game known); `raikenKick`: the stance was held this
+    // image (RaikenGame.h TakeStance); `raikenCost`: its Ki (Ki.h Ability::Raiken: 1 once, no
+    // drain); `weaponInHand`: a weapon in either hand (Raiken ends, and never begins).
+    bool raikenOn = false;
+    bool raikenKick = false;
+    float raikenCost = 1.0f;
+    bool weaponInHand = false;
 };
 
 struct FocusOutput {
@@ -622,6 +636,11 @@ struct FocusOutput {
     bool settleRefused = false;
     uint64_t settleLeft = 0;
     bool followThrough = false;
+    // The focus is Raiken's (begun by the stance): `started`, `ended`, `refused` and `spend` are
+    // Raiken's then (its Ki row, its log, its banner).
+    bool raiken = false;
+    // The stance while Mushin's own (the kick's) focus runs: nothing changes (a light buzz).
+    bool raikenBusy = false;
 };
 
 class Focus {
@@ -629,17 +648,20 @@ public:
     FocusOutput Update(const FocusInput& in, const Settings& s) {
         FocusOutput out;
         const Kicked kick = edge_.Update(in.click, mushin::kStickKick ? in.stickUp : 0.0f);
+        out.raiken = raiken_;
         if (active_) {
             drawnSeen_ = drawnSeen_ || in.held;
             if (in.struck && !struckAt_) {
                 struckAt_ = in.now;
             }
             End end = End::None;
-            if (!in.on) end = End::Off;
+            if (raiken_ ? !in.raikenOn : !in.on) end = End::Off;
             else if (in.dead) end = End::Death;
             else if (in.cutscene) end = End::Cutscene;
             else if (in.menu) end = End::Menu;
             else if (in.standoff) end = End::Standoff;
+            else if (raiken_ && in.weaponInHand) end = End::RaikenWeapon;
+            else if (raiken_ && in.raikenKick && in.now - startAt_ >= kToggleDebounceMs) end = End::RaikenPose;
             else if (drawnSeen_ && in.stored) end = End::Sheathed;  // the owner, bout 210: sheathing ends it
             // The kick that ends it needs the scabbard held too (the owner, 2026-12-06).
             else if (s.toggle && kick.kicked && in.scabbard && in.now - startAt_ >= kToggleDebounceMs) end = End::Kicked;
@@ -648,7 +670,9 @@ public:
             else if (!s.toggle && in.now - startAt_ >= kCapMs) end = End::Cap;
             // The drain (ResolveDrain): spent each image, and the focus ends when it runs out.
             bool empty = false;
-            out.spend = drain_.Update(in.now, in.struck, in.resolveKnown, in.resolve, s, &empty);
+            // Raiken: its cost once at the start, no drain (Ki.h Ability::Raiken).
+            out.spend = raiken_ ? 0.0f
+                                : drain_.Update(in.now, in.struck, in.resolveKnown, in.resolve, s, &empty);
             if (end == End::None && empty) end = End::Resolve;
             // The chain (the owner, bout 210): toggled on, the strike re-arms once it is over, so
             // the next draw-cut dashes to the next enemy. Over: the game's move and its late hit
@@ -671,7 +695,9 @@ public:
                 cooldownUntil_ = in.now + (s.toggle ? kToggleDebounceMs : s.cooldownMs);
             } else {
                 if (needRest_ && in.handSpeed < kRestHand) needRest_ = false;
-                const bool fast = (in.held || in.bladeInHand) && in.handSpeed >= kStrikeHand &&
+                if (!raiken_ && in.raikenKick) out.raikenBusy = true;
+                // No draw-cut in Raiken's focus: its strikes are the fists' (RealHit's flurry).
+                const bool fast = !raiken_ && (in.held || in.bladeInHand) && in.handSpeed >= kStrikeHand &&
                                   in.handSpeed < 1.0e8f;
                 if (fast && !struckAt_ && !needRest_) {
                     out.drawCut = true;
@@ -684,17 +710,23 @@ public:
         // Only with the left grip on the scabbard (the owner, 2026-12-06: "it should only
         // activate when your hand is on the scabbard and you have grip being pressed"); L3
         // alone, the sword drawn, used to start it too.
-        } else if (kick.kicked && in.on && in.scabbard && !in.standoff &&
-                   !in.dead && !in.cutscene && !in.menu) {
+        } else if (((kick.kicked && in.on && in.scabbard) ||
+                    (in.raikenKick && in.raikenOn && !in.weaponInHand)) &&
+                   !in.standoff && !in.dead && !in.cutscene && !in.menu) {
+            // The stance wins over a kick in the same image: the hands are at the ribs.
+            const bool byRaiken = in.raikenKick && in.raikenOn && !in.weaponInHand;
+            const float cost = byRaiken ? in.raikenCost : s.resolve;
+            out.raiken = byRaiken;
             if (!in.unlocked) {
                 out.refused = Refuse::Locked;
             } else if (in.now < cooldownUntil_) {
                 out.refused = Refuse::Cooldown;
                 out.cooldownLeft = cooldownUntil_ - in.now;
-            } else if (in.resolveKnown && s.resolve > 0.0f && in.resolve < s.resolve) {
+            } else if (in.resolveKnown && cost > 0.0f && in.resolve < cost) {
                 out.refused = Refuse::Resolve;
             } else {
                 active_ = true;
+                raiken_ = byRaiken;
                 drawnSeen_ = false;
                 struckAt_ = 0;
                 overAt_ = 0;
@@ -702,16 +734,23 @@ public:
                 startAt_ = in.now;
                 out.started = true;
                 out.byStick = kick.byStick;
-                // "drain 0": the old cost, once; else the drain takes it as it runs.
-                out.spend = in.resolveKnown && !(s.drain > 0.0f) ? s.resolve : 0.0f;
+                // "drain 0": the old cost, once; else the drain takes it as it runs. Raiken: its
+                // cost once, always.
+                out.spend = byRaiken ? (in.resolveKnown ? cost : 0.0f)
+                                     : (in.resolveKnown && !(s.drain > 0.0f) ? s.resolve : 0.0f);
                 drain_.Begin(in.now);
             }
+        }
+        if (!active_ && out.ended == End::None && !out.started) {
+            raiken_ = false;
         }
         out.scale = active_ ? s.slow : 1.0f;
         return out;
     }
 
     bool active() const { return active_; }
+    // The focus running now is Raiken's (begun by the stance).
+    bool raiken() const { return active_ && raiken_; }
     // The strike may still come: the focus runs and nothing was handed to the game yet.
     bool strikeArmed() const { return active_ && !struckAt_; }
     uint64_t startedAt() const { return startAt_; }
@@ -737,6 +776,7 @@ private:
     }
 
     bool drawnSeen_ = false;
+    bool raiken_ = false;     // this focus is Raiken's
     uint64_t overAt_ = 0;     // the strike was over (not busy) from then
     bool needRest_ = false;   // re-armed: the hand must come to rest before a new slice
     uint64_t struckAt_ = 0;

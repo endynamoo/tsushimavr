@@ -21,6 +21,7 @@
 //   regen <Ki/s>             out of combat only (0.05), up to `regen_to` keys (1)
 //   calm <s>                 out of combat: no aware enemy for this long (10)
 //   cost <ability> <keys>    mushin kage_kubi iai chi_homura ghost_host kemuri hachiman spirit_dog
+//                            raiken
 //   cooldown <ability> <s>   Ki's own cooldown (0: the ability's own only, stage 1)
 //   gain <source> <Ki>       perfect_parry perfect_dodge parry kill clean_kill decapitation
 //                            hand_to_hand standoff_win
@@ -42,7 +43,7 @@ namespace tsv::ki {
 inline constexpr const char* kName = "ki";
 
 enum class Ability : uint8_t {
-    Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Count
+    Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Raiken, Count
 };
 inline constexpr int kAbilities = static_cast<int>(Ability::Count);
 
@@ -65,6 +66,7 @@ inline const char* AbilityId(Ability a) {
         case Ability::Kemuri: return "kemuri";
         case Ability::Hachiman: return "hachiman";
         case Ability::SpiritDog: return "spirit_dog";
+        case Ability::Raiken: return "raiken";
         default: return "?";
     }
 }
@@ -79,6 +81,7 @@ inline const char* AbilityName(Ability a) {
         case Ability::Kemuri: return "Kemuri";
         case Ability::Hachiman: return "Hachiman's Fury";
         case Ability::SpiritDog: return "Spirit Dog";
+        case Ability::Raiken: return "Raiken";
         default: return "?";
     }
 }
@@ -172,6 +175,7 @@ inline Cost DefaultCost(Ability a) {
         case Ability::Kemuri: return Cost{1.0f, 0};
         case Ability::Hachiman: return Cost{3.0f, 0};
         case Ability::SpiritDog: return Cost{2.0f, 0};
+        case Ability::Raiken: return Cost{1.0f, 0};  // Raiken.h: 1 once, no drain (as Mushin)
         default: return Cost{};
     }
 }
