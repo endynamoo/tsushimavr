@@ -39,6 +39,7 @@
 #include "game/DismemberGame.h"
 #include "game/DodgeCounter.h"
 #include "game/DodgeWindowGame.h"
+#include "game/ParryCounter.h"
 #include "game/EliteBoss.h"
 #include "game/TantoImpale.h"
 #include "game/FakeAttack.h"
@@ -6127,13 +6128,13 @@ float FlatApart(uintptr_t jin, uintptr_t target) {
 // rays from Jin to him, his own collision part if none reaches), `damage` times the weapon's hit,
 // through his guard. Always lands when he can be read. The camera update only (it casts rays).
 bool TantoOwnStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target, float damage,
-                    const char* why) {
+                    const char* why, const char* who = tantoimpale::kName) {
     Hit hit;
     float plain = 0.0f;
     const char* how = nullptr;
     if (const char* fail = ignore ? IaiCut(jin, ignore, target, &hit, &plain, &how)
                                   : "Jin's body is not known") {
-        Log("%s: the own counter strike at %llX (%s) FAILED: %s", tantoimpale::kName,
+        Log("%s: the own counter strike at %llX (%s) FAILED: %s", who,
             static_cast<unsigned long long>(target), why, fail);
         return false;
     }
@@ -6146,7 +6147,7 @@ bool TantoOwnStrike(uintptr_t jin, uintptr_t ignore, uintptr_t target, float dam
     }
     Log("%s: the own counter strike (%s) at %llX %s: %.1f (%.1fx the weapon's %.1f) into %.1f "
         "health, through his guard, by %s%s",
-        tantoimpale::kName, why, static_cast<unsigned long long>(target),
+        who, why, static_cast<unsigned long long>(target),
         made ? "MADE" : "FAILED", hit.amount, damage, plain, before, how ? how : "?",
         killed ? "; he dies" : "");
     return made;
@@ -6295,6 +6296,123 @@ void TantoImpale(uintptr_t jin, uintptr_t ignore) {
         number, thrust ? "thrust" : "cut", speed, static_cast<unsigned long long>(who[pick]),
         apart / 100.0f, off, static_cast<unsigned long long>(g_dive.key ? g_dive.key : c.key),
         static_cast<unsigned long long>(katanaMove), blockhit::GameTimeScale());
+}
+
+// parry_counter (dodge_counter.txt, ParryCounter.h, 2026-12-11): the mod's perfect parry with the
+// katana that the game did not honour (an unblockable attack, a pole its grades never saw,
+// nothing to grade) opens the mod's own counter window; the game's own perfect supersedes it.
+defense::ModWindow g_parryOwn;   // the camera update's own
+uint32_t g_parryOwnSwing = 0;    // the camera update's own: the swing it judged last
+bool g_parryOwnHeld = false;     // the camera update's own: the hold for the game's grade, said
+
+dodgecounter::Config DodgeCounterConfig() {
+    std::lock_guard lock(g_dodgeCounterLock);
+    return g_dodgeCounter;
+}
+
+// Each image (the camera update): the window's life from the defense bus.
+void ParryOwnWatch(uint64_t now) {
+    static defense::Cursor cursor = defense::Global().Subscribe(defense::kPerfects);
+    const dodgecounter::Config c = DodgeCounterConfig();
+    const defense::Rules rules = parrycounter::RulesOf(c);
+    defense::Event e;
+    while (defense::Global().Next(cursor, &e)) {
+        if (!parrycounter::Reads(e)) continue;
+        switch (g_parryOwn.Feed(e, rules, g_swing.number())) {
+            case defense::ModWindow::Change::Armed:
+                g_parryOwnHeld = false;
+                Log("%s: the mod's perfect parry (event #%u, against %llX, %.1f cm apart) armed "
+                    "the katana's own counter: if the game slows nothing, a swing of %.0f cm/s "
+                    "from %u to %u ms after it strikes him (else the nearest) within %.1f m",
+                    parrycounter::kName, e.id, static_cast<unsigned long long>(e.attacker),
+                    e.apart, rules.counterSpeed, rules.modWaitMs,
+                    rules.modWaitMs + rules.modWindowMs, rules.fallbackReach / 100.0f);
+                break;
+            case defense::ModWindow::Change::Superseded:
+                Log("%s: the game's own %s (event #%u): its counter, not the mod's",
+                    parrycounter::kName, defense::KindName(e.kind), e.id);
+                break;
+            default: break;
+        }
+    }
+    if (g_parryOwn.Expired(now, rules)) {
+        g_parryOwn.Disarm();
+        Log("%s: the mod's own counter window passed with no strike", parrycounter::kName);
+    }
+}
+
+// Each image of a main-hand swing: the mod's own counter, in its window.
+void ParryOwnStrike(uintptr_t jin, uintptr_t ignore, uint64_t now) {
+    if (!g_swing.active() || !jin) {
+        return;
+    }
+    const uint32_t number = g_swing.number();
+    if (!g_parryOwn.armed() || g_parryOwnSwing == number) {
+        return;  // the common case: quiet
+    }
+    const dodgecounter::Config c = DodgeCounterConfig();
+    const defense::Rules rules = parrycounter::RulesOf(c);
+    const bool gameWindow = blockhit::CounterWindow() || blockhit::SlowMotion();
+    if (!g_parryOwn.Live(now, rules, gameWindow, number)) {
+        return;
+    }
+    // The game's grade of a judged attack is being forced toward its perfect: its slow motion
+    // may still come, and its counter is the real one.
+    if (dodgewindow::ParryGamePerfectPending(now - g_parryOwn.at() + 1)) {
+        if (!g_parryOwnHeld) {
+            g_parryOwnHeld = true;
+            Log("%s: waits: the game's grade of the parried attack is going to its perfect",
+                parrycounter::kName);
+        }
+        return;
+    }
+    const float speed = g_swing.peak();
+    const bool thrust = g_swing.thrust();
+    const parrycounter::Why gate =
+        parrycounter::Gate(speed, rules.counterSpeed, g_trackTanto,
+                           g_moving.load(std::memory_order_relaxed) || JinIsDead());
+    if (gate == parrycounter::Why::Slow) {
+        return;  // not yet
+    }
+    g_parryOwnSwing = number;
+    if (gate != parrycounter::Why::Strike) {
+        Log("%s: the mod's own counter not struck (%s): swing %u, a %s at %.0f cm/s",
+            parrycounter::kName, parrycounter::WhyText(gate), number, thrust ? "thrust" : "cut",
+            speed);
+        return;
+    }
+    const uintptr_t attacker = g_parryOwn.attacker();
+    const float attackerApart =
+        attacker && StrikableNow(attacker) ? FlatApart(jin, attacker) : -1.0f;
+    float apart = 0.0f, off = 0.0f;
+    int listed = 0, alive = 0;
+    bool gazeKnown = false;
+    uintptr_t nearest = 0;
+    if (!(attackerApart >= 0.0f && attackerApart <= rules.fallbackReach)) {
+        nearest = NearestFoe(rules.fallbackReach, parrycounter::kCone, &apart, &off, &listed,
+                             &alive, &gazeKnown);
+    }
+    const parrycounter::Target pick =
+        parrycounter::Choose(attackerApart, rules.fallbackReach, nearest != 0);
+    if (pick == parrycounter::Target::None) {
+        Log("%s: the mod's own counter not struck (the attacker %llX %s; no enemy within %.1f m "
+            "and %.0f deg of the view; %d near, %d alive): swing %u, a %s at %.0f cm/s",
+            parrycounter::kName, static_cast<unsigned long long>(attacker),
+            attackerApart >= 0.0f ? "out of reach" : "not strikable", rules.fallbackReach / 100.0f,
+            parrycounter::kCone, listed, alive, number, thrust ? "thrust" : "cut", speed);
+        return;
+    }
+    const uintptr_t who = pick == parrycounter::Target::Attacker ? attacker : nearest;
+    g_parryOwn.Use();
+    char why[192];
+    std::snprintf(why, sizeof(why),
+                  "the mod's perfect parry %llu ms ago, the game slowed nothing; swing %u, a %s "
+                  "at %.0f cm/s, at %s %.1f m",
+                  static_cast<unsigned long long>(now - g_parryOwn.at()), number,
+                  thrust ? "thrust" : "cut", speed,
+                  pick == parrycounter::Target::Attacker ? "the attacker" : "the nearest",
+                  (pick == parrycounter::Target::Attacker ? attackerApart : apart) / 100.0f);
+    TantoOwnStrike(jin, ignore, who, rules.fallbackDamage, why, parrycounter::kName);
 }
 
 // One of the enemies Jin fought lately (aim_target.txt's list, NoteFoe).
@@ -6707,7 +6825,7 @@ void SetDodgeCounter(const dodgecounter::Config& c) {
     }
     dodgewindow::Set(c.window);
     dodgewindow::SetParry(c.parryWindow, c.perfectSpeed);
-    char words[512];
+    char words[768];
     dodgecounter::Describe(c, words, sizeof(words));
     Log("%s: %s", dodgecounter::kName, words);
 }
@@ -8331,6 +8449,7 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
                    g_swing.peak());
         DodgeCounter(jin);
         TantoImpale(jin, ignore);
+        ParryOwnStrike(jin, ignore, GetTickCount64());
     }
     {
         bool jump = false;
@@ -9317,6 +9436,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     // tanto_impale.txt (TantoImpale.h): the parry window's life, and the probe's lines.
     TantoImpaleWatch(jin, now);
+    ParryOwnWatch(now);  // parry_counter (ParryCounter.h): the katana's own counter window
     TallySay(GetTickCount64());
     // The second hand's blade (dual_wield.txt, SetSecondBlade).
     float model2[swing::kPoints][3], world2[swing::kPoints][3];

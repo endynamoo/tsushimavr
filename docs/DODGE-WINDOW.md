@@ -246,3 +246,24 @@ no. Read against the `move:` lines and the probes:
 ... a perfect window granted` then `parry: perfect (mod) -> the game's perfect: yes`, the game's
 slow motion and stagger. "No" lines should be mostly "no attack came" (swings at idle enemies) or
 "too late" (judged inside the window). Untested live.
+
+## The mod's own counter when the game refuses the perfect (parry_counter, 2026-12-11)
+
+The owner: "I got a perfect parry, but it didn't kick off the actual attack." Live log 11:19:48 to
+11:19:54: perfect parries the mod judged against poles and red (unblockable) attacks were refused
+by the game's grades (`the game's perfect: no (the attack is unblockable ...: a dodge only)`, `...
+(no attack of that enemy came at Jin then ...: nothing to grade)`). With no perfect of the game's
+there is no slow motion, so no counter window, and no swing becomes the game's counter. When the
+game does honour it (11:19:45.844 `the game's perfect: yes`), its counter plays: the slow motion
+opens and the first swing that meets him presses X (11:19:47.358 `X for the game's counter`,
+landed 266 ms later). Nothing in the mod suppresses it; swings that miss him do not ask it.
+
+`parry_counter own` (dodge_counter.txt, the default; `game` or `off`: the game's counter alone):
+the mod's perfect parry with the katana arms the mod's own counter window (ParryCounter.h,
+DefenseEvents.h ModWindow, as the tanto's own). The game's own perfect (its slow motion)
+supersedes it, and while the game's grade of a judged attack is forced toward its perfect the
+window waits. Else from 400 to 1900 ms after the parry the first swing of `speed` cm/s (600) or
+more, not the parry's own swing, strikes the attacker within `parry_counter_reach` cm (350; else
+the nearest enemy within reach and 70 degrees of the view): the Iai Flash's own cut,
+`parry_counter_damage` (2) times the katana's hit through his guard, with his own hit reaction.
+Log lines start `parry counter:`.

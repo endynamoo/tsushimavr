@@ -1895,6 +1895,10 @@ tsv_selftest(block_selftest)
 # docs/DODGE-WINDOW.md). Run: build\bin\dodge_window_selftest.exe
 tsv_selftest(dodge_window_selftest)
 
+# Offline checks for the katana's own counter after a perfect parry the game did not honour
+# (src/game/ParryCounter.h). Run: build\bin\parry_counter_selftest.exe
+tsv_selftest(parry_counter_selftest)
+
 # Offline checks for deflecting arrows with the blade (src/game/ArrowPath.h). Run:
 #   build\bin\arrow_selftest.exe
 add_executable(arrow_selftest tests/arrow_selftest.cpp)

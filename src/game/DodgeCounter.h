@@ -34,6 +34,14 @@ namespace tsv::dodgecounter {
 
 inline constexpr char kName[] = "dodge counter";
 
+// After the mod's perfect parry with the katana (ParryCounter.h, 2026-12-11; the owner: "I got a
+// perfect parry, but it didn't kick off the actual attack"): `Own` (the default) gives the mod's
+// own counter when the game does not make it its perfect (an unblockable attack, a pole the
+// game's grades never saw, nothing to grade); `Game`: the game's counter alone, as before.
+enum class ParryCounter : uint8_t { Own, Game };
+
+inline const char* ParryCounterName(ParryCounter p) { return p == ParryCounter::Own ? "own" : "game"; }
+
 struct Config {
     bool on = true;
     float speed = 600.0f;  // cm/s of the tip, at least
@@ -49,10 +57,18 @@ struct Config {
     float parryWindow = 1.2f;
     // The swing (cm/s) a perfect parry needs, for every guard (ParryWindow.h); 0: each file's own.
     float perfectSpeed = 100.0f;
+    // The mod's own counter after a perfect parry the game did not honour (ParryCounter.h): a
+    // swing of `speed` cm/s or more strikes the attacker (else the nearest in the view) within
+    // `parryCounterReach` cm, `parryCounterDamage` times the katana's hit, through his guard.
+    ParryCounter parryCounter = ParryCounter::Own;
+    float parryCounterReach = 350.0f;
+    float parryCounterDamage = 2.0f;
     bool operator==(const Config& o) const {
         return on == o.on && speed == o.speed && reach == o.reach && cone == o.cone &&
                slashKey == o.slashKey && thrustKey == o.thrustKey && window == o.window &&
-               parryWindow == o.parryWindow && perfectSpeed == o.perfectSpeed;
+               parryWindow == o.parryWindow && perfectSpeed == o.perfectSpeed &&
+               parryCounter == o.parryCounter && parryCounterReach == o.parryCounterReach &&
+               parryCounterDamage == o.parryCounterDamage;
     }
 };
 
@@ -61,7 +77,10 @@ struct Config {
 // "thrust_key <hex>"; "dodge_window <x>" (0.5 to 3, the game's perfect-dodge window times x;
 // 1 the game's own); "parry_window <x>" (0.5 to 3, perfect parries easier by x: ParryWindow.h).
 // "perfect_speed <cm/s>" (0 to 5000; 0 each file's own): the swing of a perfect parry.
-// No file: the defaults (on, dodge_window 1.15, parry_window 1.2, perfect_speed 100).
+// "parry_counter own|game|off" (ParryCounter.h; off is game: no counter of the mod's own);
+// "parry_counter_reach <cm>" (100 to 600); "parry_counter_damage <x>" (0.5 to 10).
+// No file: the defaults (on, dodge_window 1.15, parry_window 1.2, perfect_speed 100,
+// parry_counter own, reach 350, damage 2).
 inline Config Parse(const std::string& text) {
     Config c;
     std::string words[32];
@@ -96,7 +115,16 @@ inline Config Parse(const std::string& text) {
     };
     for (int i = 0; i < count; ++i) {
         const std::string& w = words[i];
-        if (w == "off") c.on = false;
+        if (w == "parry_counter") {
+            // Its word is its own ("off" here is not the dash strike's).
+            if (i + 1 < count) {
+                const std::string& m = words[++i];
+                if (m == "own" || m == "on") c.parryCounter = ParryCounter::Own;
+                else if (m == "game" || m == "off") c.parryCounter = ParryCounter::Game;
+            }
+        } else if (w == "parry_counter_reach") number(i + 1, 100.0f, 600.0f, &c.parryCounterReach);
+        else if (w == "parry_counter_damage") number(i + 1, 0.5f, 10.0f, &c.parryCounterDamage);
+        else if (w == "off") c.on = false;
         else if (w == "on") c.on = true;
         else if (w == "speed") number(i + 1, 100.0f, 5000.0f, &c.speed);
         else if (w == "reach") number(i + 1, 100.0f, 1000.0f, &c.reach);
@@ -179,7 +207,7 @@ inline int Pick(const Foe* foes, int n, bool headingKnown, float heading, float 
     return best;
 }
 
-inline int Describe(const Config& c, char* out, size_t size) {
+inline int DescribeMain(const Config& c, char* out, size_t size) {
     if (!c.on) {
         return std::snprintf(out, size,
                              "OFF: a swing in a dodge's window must meet him; the game's "
@@ -197,6 +225,24 @@ inline int Describe(const Config& c, char* out, size_t size) {
                          static_cast<unsigned long long>(c.slashKey),
                          static_cast<unsigned long long>(c.thrustKey), c.window, c.parryWindow,
                          c.perfectSpeed);
+}
+
+inline int DescribeParryCounter(const Config& c, char* out, size_t size) {
+    if (c.parryCounter == ParryCounter::Game) {
+        return std::snprintf(out, size, "; parry_counter game: a perfect parry counters only when "
+                                        "the game honours it");
+    }
+    return std::snprintf(out, size,
+                         "; parry_counter own: a perfect parry the game does not honour gives the "
+                         "mod's own counter (a swing of %.0f cm/s or more, %.1fx the katana's hit "
+                         "through his guard, within %.1f m)",
+                         c.speed, c.parryCounterDamage, c.parryCounterReach / 100.0f);
+}
+
+inline int Describe(const Config& c, char* out, size_t size) {
+    const int n = DescribeMain(c, out, size);
+    if (n < 0 || static_cast<size_t>(n) >= size) return n;
+    return n + DescribeParryCounter(c, out + n, size - static_cast<size_t>(n));
 }
 
 }  // namespace tsv::dodgecounter

@@ -283,6 +283,17 @@ public:
         if (static_cast<uint8_t>(o) > was) s->outcome.store(static_cast<uint8_t>(o), std::memory_order_relaxed);
         if (granted) s->granted.store(true, std::memory_order_relaxed);
     }
+    // A judged attack whose grade the game is forcing toward its perfect (the window test ran
+    // with the forced start), not yet answered: its slow motion may follow, so the mod's own
+    // counter waits (ParryCounter.h). Only for `holdMs` after the judgment.
+    bool ForcedPending(uint64_t now, uint64_t holdMs) const {
+        for (const Slot& s : slots_) {
+            const uint64_t t = s.tick.load(std::memory_order_relaxed);
+            if (!t || s.logged.load(std::memory_order_relaxed) || now < t || now - t > holdMs) continue;
+            if (s.outcome.load(std::memory_order_relaxed) == static_cast<uint8_t>(Outcome::Forced)) return true;
+        }
+        return false;
+    }
     // One answer per judged attack, once: `yes` the game's perfect came; else when the judgment
     // ran out (`now` past it) with what stopped it. False: nothing to say (yet).
     struct Answer {
