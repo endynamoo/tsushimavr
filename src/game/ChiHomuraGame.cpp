@@ -21,6 +21,7 @@
 #include "game/JutsuGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KageKubiGame.h"
+#include "game/KiGame.h"
 #include "game/MushinGame.h"
 #include "game/PsysIndexGame.h"
 #include "game/PsysLookupGame.h"
@@ -1301,20 +1302,28 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     in.mounted = riding;
     in.busy = realhit::Finishing() || kagekubi::Running();
     float resolve = 0.0f;
-    const bool infinite = infiniteresolve::On();
-    in.resolveKnown = !infinite && mushin::ReadJinResolve(base, &resolve);
+    // Ki (KiGame.h): its keys and its cost while on; the game's Resolve with ki.txt `off`.
+    const bool infinite = ki::Free();
+    in.resolveKnown = !infinite && ki::Read(base, &resolve);
     in.resolve = resolve;
+    Settings paying = s;
+    paying.cost = ki::Cost(ki::Ability::ChiHomura, s.cost);
     uint64_t left = 0;
     Refuse refused;
     {
         std::lock_guard lock(g_lock);
-        refused = g_burn.Check(in, s, &left);
+        refused = g_burn.Check(in, paying, &left);
         if (refused == Refuse::None) g_burn.Start(now, hands.known && hands.held);
     }
     if (refused != Refuse::None) {
-        // Cooling down: two short ticks in the right hand and the seconds left on the banner;
-        // anything else: one light buzz (2026-12-11: the owner could not tell the cooldown).
-        play(refused == Refuse::Cooldown ? Feel::Cooldown : Feel::Refused);
+        // Never silent: not enough Ki has Ki's own feel and banner (Ki.h); a cooldown two short
+        // ticks and the seconds left on the banner (below); anything else one light buzz
+        // (2026-12-11: the owner could not tell the cooldown).
+        if (refused == Refuse::Resolve) {
+            ki::Refuse(ki::Ability::ChiHomura, ki::Refusal::NotEnough, resolve, paying.cost);
+        } else {
+            play(refused == Refuse::Cooldown ? Feel::Cooldown : Feel::Refused);
+        }
         if (fromSign) jutsu::Refund(jutsu::Spell::ChiHomura, RefuseName(refused));
         if (refused == Refuse::Cooldown) {
             const std::string line = CooldownBanner(left);
@@ -1325,7 +1334,8 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
                 fromSword ? "sword's trigger hold" : "click", RefuseName(refused), left / 1000.0,
                 line.c_str());
         } else if (refused == Refuse::Resolve) {
-            Log("%s: the click refused: %s (%.1f of %.1f)", kName, RefuseName(refused), resolve, s.cost);
+            Log("%s: the click refused: %s (%.1f of %.1f %s)", kName, RefuseName(refused), resolve,
+                paying.cost, ki::Unit());
         } else if (refused == Refuse::NoPose) {
             Log("%s: the click refused: %s (%s)", kName, RefuseName(refused),
                 fromSword ? WieldName(wield) : PoseName(why));
@@ -1336,12 +1346,13 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     }
     char cost[96] = "free (Resolve not known: mushin.txt's `resolve at`)";
     if (infinite) {
-        std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
-    } else if (in.resolveKnown && s.cost > 0.0f) {
-        const bool spent = mushin::SpendJinResolve(base, s.cost);
-        std::snprintf(cost, sizeof(cost), spent ? "%.1f Resolve spent (%.1f -> %.1f)"
-                                                : "spending %.1f Resolve FAILED (%.1f, %.1f)",
-                      s.cost, resolve, resolve - s.cost < 0.0f ? 0.0f : resolve - s.cost);
+        std::snprintf(cost, sizeof(cost), "free (%s)", ki::On() ? "ki.txt free" : "infinite_resolve.txt");
+    } else if (in.resolveKnown && paying.cost > 0.0f) {
+        const bool spent = ki::Pay(base, ki::Ability::ChiHomura, paying.cost);
+        std::snprintf(cost, sizeof(cost), spent ? "%.1f %s spent (%.1f -> %.1f)"
+                                                : "spending %.1f %s FAILED (%.1f, %.1f)",
+                      paying.cost, ki::Unit(), resolve,
+                      resolve - paying.cost < 0.0f ? 0.0f : resolve - paying.cost);
     } else if (in.resolveKnown) {
         std::snprintf(cost, sizeof(cost), "free (cost 0)");
     }

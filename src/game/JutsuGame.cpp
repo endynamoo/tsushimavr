@@ -13,6 +13,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/GhostClones.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/KiGame.h"
 #include "game/MoreEnemies.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
@@ -60,14 +61,26 @@ bool ReadValue(uintptr_t address, T* out) {
     }
 }
 
-// What a cast may cost, read now (the XR thread; plain reads of Jin, as the other spells do).
+// The Ki row of a spell (Ki.h), Ability::Count for none (the guide).
+ki::Ability AbilityOf(Spell spell) {
+    switch (spell) {
+        case Spell::GhostHost: return ki::Ability::GhostHost;
+        case Spell::ChiHomura: return ki::Ability::ChiHomura;
+        case Spell::Kemuri: return ki::Ability::Kemuri;
+        case Spell::Hachiman: return ki::Ability::Hachiman;
+        case Spell::SpiritDog: return ki::Ability::SpiritDog;
+        default: return ki::Ability::Count;
+    }
+}
+
+// What a cast may cost, read now (the XR thread): Ki while on (KiGame.h), else Jin's Resolve.
 Situation Read(uint64_t now) {
     Situation in;
     in.now = now;
-    in.free = infiniteresolve::On();
+    in.free = ki::Free();
     const uintptr_t base = g_base.load(std::memory_order_relaxed);
     float resolve = 0.0f;
-    in.resolveKnown = !in.free && base && mushin::ReadJinResolve(base, &resolve);
+    in.resolveKnown = !in.free && ki::Read(base, &resolve);
     in.resolve = resolve;
     in.smokeBombs = base ? camera::SmokeBombCount() : -1;
     return in;
@@ -193,8 +206,8 @@ void DogStep(uintptr_t jin, bool dead, uint64_t now) {
             if (g_dogSpend.load(std::memory_order_relaxed)) {
                 const float resolve = g_dogResolve.load(std::memory_order_relaxed);
                 const uintptr_t base = g_base.load(std::memory_order_relaxed);
-                const bool spent = base && mushin::SpendJinResolve(base, resolve);
-                std::snprintf(paid, sizeof(paid), "%.1f Resolve%s", resolve,
+                const bool spent = ki::Pay(base, ki::Ability::SpiritDog, resolve);
+                std::snprintf(paid, sizeof(paid), "%.1f %s%s", resolve, ki::Unit(),
                               spent ? " spent" : " NOT spent (the spend failed)");
             }
             xr::CuePulse(0.8f, 200);
@@ -273,13 +286,34 @@ bool Ask(const std::string& effect) {
     Decision d;
     {
         std::lock_guard lock(g_lock);
-        d = g_book.Decide(spell, g_config, in);
+        // Ki (KiGame.h): the spells' costs are Ki's keys while it is on (the cooldowns stay
+        // jutsu.txt's). Chi-Homura and Ghost Host still pay their own; the gate asks the same.
+        Config costs = g_config;
+        if (ki::On()) {
+            for (int i = 0; i < kSpells; ++i) {
+                const ki::Ability a = AbilityOf(static_cast<Spell>(i));
+                if (a != ki::Ability::Count) costs.rules[i].cost = ki::Cost(a, costs.rules[i].cost);
+            }
+        }
+        d = g_book.Decide(spell, costs, in);
         if (d.refusal == Refusal::None) g_book.Commit(spell, g_config, now);
     }
     char have[96];
-    std::snprintf(have, sizeof(have), "Resolve %s%.2f, smoke bombs %d%s",
+    std::snprintf(have, sizeof(have), "%s %s%.2f, smoke bombs %d%s", ki::Unit(),
                   in.resolveKnown ? "" : "not known ", in.resolve, in.smokeBombs,
-                  in.free ? ", infinite_resolve.txt" : "");
+                  !in.free ? "" : ki::On() ? ", ki.txt free" : ", infinite_resolve.txt");
+    if (d.refusal == Refusal::Cooldown || d.refusal == Refusal::Resolve) {
+        // Never silent (Ki.h): two short pulses and the banner for the cost, one long soft one
+        // for a cooldown.
+        const ki::Ability a = AbilityOf(spell);
+        const char* name = a != ki::Ability::Count ? ki::AbilityName(a) : SpellName(spell);
+        if (d.refusal == Refusal::Resolve) {
+            ki::Refuse(name, ki::Refusal::NotEnough, in.resolve, d.need);
+        } else {
+            ki::Refuse(name, ki::Refusal::Cooldown, in.resolve, 0.0f,
+                       static_cast<uint64_t>(d.leftS * 1000.0f + 0.5f));
+        }
+    }
     if (d.refusal == Refusal::Cooldown) {
         Log("%s: %s REFUSED: %s (%.1f s left; %s)", kName, SpellName(spell), RefusalName(d.refusal),
             d.leftS, have);
@@ -358,9 +392,9 @@ void GameStep(uintptr_t jin, bool dead, uint64_t now) {
     } else if (pay == Pay::Resolve) {
         const uintptr_t base = g_base.load(std::memory_order_relaxed);
         float before = 0.0f;
-        const bool known = base && mushin::ReadJinResolve(base, &before);
-        const bool spent = base && mushin::SpendJinResolve(base, resolve);
-        std::snprintf(paid, sizeof(paid), "no smoke bomb: %.1f Resolve%s (%.2f before)", resolve,
+        const bool known = ki::Read(base, &before);
+        const bool spent = ki::Pay(base, ki::Ability::Kemuri, resolve);
+        std::snprintf(paid, sizeof(paid), "no smoke bomb: %.1f %s%s (%.2f before)", resolve, ki::Unit(),
                       spent ? " spent" : " NOT spent (the spend failed)", known ? before : -1.0f);
     } else {
         std::snprintf(paid, sizeof(paid), "%s", PayName(pay));

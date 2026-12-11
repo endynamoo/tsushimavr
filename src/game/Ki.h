@@ -1,0 +1,634 @@
+#pragma once
+
+// Ki (気): the mod's own resource for its abilities, in keys (2026-12-11; the design:
+// build/housekeeping/captures/KI-SYSTEM-DESIGN.md, stage 1). The owner: "We need to rebuild it.
+// It's not working. We need to make a new like key system, like KI key."
+//
+// One pool the mod owns (a float, never written to the game): each whole unit is a key, at most
+// `most` (5). Abilities cost whole keys by default (Mushin 1 to begin, then its drain; Kage-Kubi 1;
+// Chi-Homura 1; kemuri 1 without a smoke bomb; Ghost Host 2; spirit dog 2; Hachiman 3). Ki fills
+// from skilful acts (a perfect parry 0.5, a perfect dodge 0.4, a parry 0.1, a kill 0.25) and,
+// out of combat, slowly back up to 1 key. After a load or a respawn it is at least `floor` keys.
+// The game's own Resolve (the heal, the revive) is not touched.
+//
+// ki.txt (the game folder; the defaults without it), words on any line, `#` a comment:
+//   off                      the old path: the mod's abilities spend the game's Resolve
+//   free                     the mod's abilities cost nothing (infinite_resolve.txt does not,
+//                            while Ki is on: it keeps the game's Resolve full only)
+//   most <keys>              1 to 10 (5)
+//   start <keys>             what a session starts with (3)
+//   floor <keys>             at least this after a load or a respawn (2)
+//   regen <Ki/s>             out of combat only (0.05), up to `regen_to` keys (1)
+//   calm <s>                 out of combat: no aware enemy for this long (10)
+//   cost <ability> <keys>    mushin kage_kubi iai chi_homura ghost_host kemuri hachiman spirit_dog
+//   cooldown <ability> <s>   Ki's own cooldown (0: the ability's own only, stage 1)
+//   gain <source> <Ki>       perfect_parry perfect_dodge parry kill clean_kill decapitation
+//                            hand_to_hand standoff_win
+//   mushin_drain <s>         real seconds per key while Mushin runs (4; 0: the cost once)
+//   mushin_swing <Ki>        more per Mushin draw-cut (0.25)
+//
+// Pure: no game or Windows code (tests/ki_selftest.cpp). The game side is KiGame.cpp.
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <string>
+
+namespace tsv::ki {
+
+inline constexpr const char* kName = "ki";
+
+enum class Ability : uint8_t {
+    Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Count
+};
+inline constexpr int kAbilities = static_cast<int>(Ability::Count);
+
+enum class Source : uint8_t {
+    PerfectParry, PerfectDodge, Parry, Kill, CleanKill, Decapitation, HandToHand, StandoffWin,
+    Regen, Count
+};
+inline constexpr int kSources = static_cast<int>(Source::Count);
+
+enum class Refusal : uint8_t { None, NotEnough, Cooldown, Off };
+
+inline const char* AbilityId(Ability a) {
+    switch (a) {
+        case Ability::Mushin: return "mushin";
+        case Ability::KageKubi: return "kage_kubi";
+        case Ability::Iai: return "iai";
+        case Ability::ChiHomura: return "chi_homura";
+        case Ability::GhostHost: return "ghost_host";
+        case Ability::Kemuri: return "kemuri";
+        case Ability::Hachiman: return "hachiman";
+        case Ability::SpiritDog: return "spirit_dog";
+        default: return "?";
+    }
+}
+
+inline const char* AbilityName(Ability a) {
+    switch (a) {
+        case Ability::Mushin: return "Mushin";
+        case Ability::KageKubi: return "Kage-Kubi";
+        case Ability::Iai: return "Iai";
+        case Ability::ChiHomura: return "Chi-Homura";
+        case Ability::GhostHost: return "Ghost Host";
+        case Ability::Kemuri: return "Kemuri";
+        case Ability::Hachiman: return "Hachiman's Fury";
+        case Ability::SpiritDog: return "Spirit Dog";
+        default: return "?";
+    }
+}
+
+inline const char* SourceId(Source s) {
+    switch (s) {
+        case Source::PerfectParry: return "perfect_parry";
+        case Source::PerfectDodge: return "perfect_dodge";
+        case Source::Parry: return "parry";
+        case Source::Kill: return "kill";
+        case Source::CleanKill: return "clean_kill";
+        case Source::Decapitation: return "decapitation";
+        case Source::HandToHand: return "hand_to_hand";
+        case Source::StandoffWin: return "standoff_win";
+        case Source::Regen: return "regen";
+        default: return "?";
+    }
+}
+
+inline const char* SourceName(Source s) {
+    switch (s) {
+        case Source::PerfectParry: return "a perfect parry";
+        case Source::PerfectDodge: return "a perfect dodge";
+        case Source::Parry: return "a parry";
+        case Source::Kill: return "a kill";
+        case Source::CleanKill: return "a clean kill";
+        case Source::Decapitation: return "a decapitation";
+        case Source::HandToHand: return "a hand-to-hand kill";
+        case Source::StandoffWin: return "a standoff won";
+        case Source::Regen: return "out of combat";
+        default: return "?";
+    }
+}
+
+inline const char* RefusalName(Refusal r) {
+    switch (r) {
+        case Refusal::None: return "none";
+        case Refusal::NotEnough: return "not enough Ki";
+        case Refusal::Cooldown: return "cooldown";
+        case Refusal::Off: return "off";
+    }
+    return "?";
+}
+
+inline bool AbilityOfId(const std::string& id, Ability* out) {
+    for (int i = 0; i < kAbilities; ++i) {
+        if (id == AbilityId(static_cast<Ability>(i))) {
+            if (out) *out = static_cast<Ability>(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool SourceOfId(const std::string& id, Source* out) {
+    for (int i = 0; i < kSources; ++i) {
+        if (id == SourceId(static_cast<Source>(i))) {
+            if (out) *out = static_cast<Source>(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+struct Cost {
+    float ki = 0.0f;           // keys (whole by default; fractions allowed for tuning)
+    uint64_t cooldownMs = 0;   // Ki's own cooldown (0: none; the ability keeps its own)
+};
+
+struct Ask {
+    bool ok = true;
+    Refusal why = Refusal::None;
+    float have = 0.0f;
+    float need = 0.0f;
+    uint64_t leftMs = 0;       // Refusal::Cooldown
+};
+
+inline constexpr float kMostKeys = 10.0f;
+inline constexpr float kMostCost = 10.0f;
+inline constexpr float kMostGain = 5.0f;
+inline constexpr float kSlack = 1e-3f;  // 0.999 keys is a key (float sums)
+
+inline Cost DefaultCost(Ability a) {
+    switch (a) {
+        case Ability::Mushin: return Cost{1.0f, 0};
+        case Ability::KageKubi: return Cost{1.0f, 0};
+        case Ability::Iai: return Cost{0.0f, 0};  // not routed in stage 1: iai.txt's own (0)
+        case Ability::ChiHomura: return Cost{1.0f, 0};
+        case Ability::GhostHost: return Cost{2.0f, 0};
+        case Ability::Kemuri: return Cost{1.0f, 0};
+        case Ability::Hachiman: return Cost{3.0f, 0};
+        case Ability::SpiritDog: return Cost{2.0f, 0};
+        default: return Cost{};
+    }
+}
+
+inline float DefaultGain(Source s) {
+    switch (s) {
+        case Source::PerfectParry: return 0.50f;
+        case Source::PerfectDodge: return 0.40f;
+        case Source::Parry: return 0.10f;
+        case Source::Kill: return 0.25f;
+        case Source::CleanKill: return 0.25f;
+        case Source::Decapitation: return 0.50f;
+        case Source::HandToHand: return 0.35f;
+        case Source::StandoffWin: return 1.00f;
+        case Source::Regen: return 0.05f;  // Ki per second, out of combat
+        default: return 0.0f;
+    }
+}
+
+struct Config {
+    bool on = true;            // "off": the old Resolve path
+    bool free = false;         // "free": nothing is spent
+    float most = 5.0f;
+    float start = 3.0f;
+    float floor = 2.0f;
+    float regenTo = 1.0f;      // regen stops at this many keys
+    uint64_t calmMs = 10000;   // out of combat after this long with no aware enemy
+    float mushinDrain = 4.0f;  // s per key while Mushin runs (0: its cost once at the start)
+    float mushinSwing = 0.25f; // more per Mushin draw-cut
+    Cost costs[kAbilities];
+    float gains[kSources];
+    int badLines = 0;
+    std::string firstBad;
+
+    Config() {
+        for (int i = 0; i < kAbilities; ++i) costs[i] = DefaultCost(static_cast<Ability>(i));
+        for (int i = 0; i < kSources; ++i) gains[i] = DefaultGain(static_cast<Source>(i));
+    }
+    const Cost& cost(Ability a) const { return costs[static_cast<int>(a) % kAbilities]; }
+    float gain(Source s) const { return gains[static_cast<int>(s) % kSources]; }
+    float regen() const { return gain(Source::Regen); }
+};
+
+namespace detail {
+inline bool Number(const std::string& w, double* out) {
+    if (w.empty()) return false;
+    char* end = nullptr;
+    const double v = std::strtod(w.c_str(), &end);
+    if (end != w.c_str() + w.size() || !std::isfinite(v)) return false;
+    *out = v;
+    return true;
+}
+}  // namespace detail
+
+// ki.txt's text (see the top). Out-of-range numbers keep the default and count as bad lines.
+inline Config Parse(const std::string& text) {
+    Config c;
+    size_t at = 0;
+    while (at <= text.size()) {
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        std::string words[4];
+        int n = 0;
+        {
+            std::string w;
+            for (size_t i = 0; i <= line.size(); ++i) {
+                const char ch = i < line.size() ? line[i] : ' ';
+                if (ch == ' ' || ch == '\t' || ch == ',') {
+                    if (!w.empty()) {
+                        if (n < 4) words[n] = w;
+                        ++n;
+                        w.clear();
+                    }
+                } else {
+                    w += static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+                }
+            }
+        }
+        if (n == 0) continue;
+        double v = 0.0;
+        bool ok = false;
+        const std::string& w = words[0];
+        if (n == 1 && (w == "off" || w == "on" || w == "free")) {
+            if (w == "off") c.on = false;
+            if (w == "on") c.on = true;
+            if (w == "free") c.free = true;
+            ok = true;
+        } else if (n == 2 && detail::Number(words[1], &v)) {
+            if (w == "most" && v >= 1.0 && v <= kMostKeys) {
+                c.most = static_cast<float>(v);
+                ok = true;
+            } else if (w == "start" && v >= 0.0 && v <= kMostKeys) {
+                c.start = static_cast<float>(v);
+                ok = true;
+            } else if (w == "floor" && v >= 0.0 && v <= kMostKeys) {
+                c.floor = static_cast<float>(v);
+                ok = true;
+            } else if (w == "regen" && v >= 0.0 && v <= 1.0) {
+                c.gains[static_cast<int>(Source::Regen)] = static_cast<float>(v);
+                ok = true;
+            } else if (w == "regen_to" && v >= 0.0 && v <= kMostKeys) {
+                c.regenTo = static_cast<float>(v);
+                ok = true;
+            } else if (w == "calm" && v >= 0.0 && v <= 600.0) {
+                c.calmMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+                ok = true;
+            } else if (w == "mushin_drain" && (v == 0.0 || (v >= 0.5 && v <= 60.0))) {
+                c.mushinDrain = static_cast<float>(v);
+                ok = true;
+            } else if (w == "mushin_swing" && v >= 0.0 && v <= 2.0) {
+                c.mushinSwing = static_cast<float>(v);
+                ok = true;
+            }
+        } else if (n == 3 && detail::Number(words[2], &v)) {
+            Ability a = Ability::Count;
+            Source s = Source::Count;
+            if (w == "cost" && AbilityOfId(words[1], &a) && v >= 0.0 && v <= kMostCost) {
+                c.costs[static_cast<int>(a)].ki = static_cast<float>(v);
+                ok = true;
+            } else if (w == "cooldown" && AbilityOfId(words[1], &a) && v >= 0.0 && v <= 600.0) {
+                c.costs[static_cast<int>(a)].cooldownMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+                ok = true;
+            } else if (w == "gain" && SourceOfId(words[1], &s) && s != Source::Regen && v >= 0.0 &&
+                       v <= kMostGain) {
+                c.gains[static_cast<int>(s)] = static_cast<float>(v);
+                ok = true;
+            }
+        }
+        if (!ok) {
+            if (c.badLines == 0) c.firstBad = line;
+            ++c.badLines;
+        }
+    }
+    if (c.start > c.most) c.start = c.most;
+    if (c.floor > c.most) c.floor = c.most;
+    if (c.regenTo > c.most) c.regenTo = c.most;
+    return c;
+}
+
+// Whole keys in `have` (0.999 is one).
+inline int KeysOf(float have) {
+    if (!(have > 0.0f)) return 0;
+    return static_cast<int>(std::floor(have + kSlack));
+}
+
+// The bar to the next key, 0 to 1.
+inline float PartOf(float have) {
+    if (!(have > 0.0f)) return 0.0f;
+    const float part = have - static_cast<float>(KeysOf(have));
+    return part > 0.0f ? part : 0.0f;
+}
+
+// --- The pool --------------------------------------------------------------------------------
+
+// The only place Ki changes. Thread-safe (one mutex): spends come from the XR and game threads,
+// gains from the game thread (kills) and the XR thread (the defense bus, the regen).
+class Pool {
+public:
+    Pool() { have_ = config_.start; }
+
+    // A new ki.txt: the table; Ki kept, but never above `most`. `fresh`: the session's start
+    // (Ki set to `start`).
+    void Configure(const Config& c, bool fresh) {
+        std::lock_guard lock(lock_);
+        config_ = c;
+        if (fresh) have_ = c.start;
+        if (have_ > c.most) have_ = c.most;
+        ++version_;
+    }
+
+    Config config() const {
+        std::lock_guard lock(lock_);
+        return config_;
+    }
+
+    float CostOf(Ability a) const {
+        std::lock_guard lock(lock_);
+        return config_.cost(a).ki;
+    }
+
+    // The check every caller asks: `need` below 0 is the table's cost.
+    Ask CanPay(Ability a, uint64_t now, float need = -1.0f) const {
+        std::lock_guard lock(lock_);
+        return CanPayLocked(a, now, need);
+    }
+
+    // Check, spend and start Ki's cooldown, at once. False: nothing spent (`*why` says why).
+    bool Pay(Ability a, uint64_t now, float need = -1.0f, Ask* why = nullptr) {
+        std::lock_guard lock(lock_);
+        const Ask ask = CanPayLocked(a, now, need);
+        if (why) *why = ask;
+        if (!ask.ok) return false;
+        const int i = static_cast<int>(a) % kAbilities;
+        const float take = config_.free ? 0.0f : ask.need;
+        have_ -= take;
+        if (have_ < 0.0f) have_ = 0.0f;
+        last_[i] = take;
+        const uint64_t cd = config_.cost(a).cooldownMs;
+        readyAt_[i] = cd ? now + cd : 0;
+        if (take > 0.0f) ++version_;
+        return true;
+    }
+
+    // A running cost (Mushin's drain, Ghost Host's per hit): as much as there is, at most
+    // `amount`. Returns what was taken (all of `amount` while free, nothing taken then).
+    float Drain(Ability, float amount) {
+        if (!(amount > 0.0f)) return 0.0f;
+        std::lock_guard lock(lock_);
+        if (config_.free) return amount;
+        const float take = amount < have_ ? amount : have_;
+        have_ -= take;
+        if (have_ < 0.0f) have_ = 0.0f;
+        if (take > 0.0f) ++version_;
+        return take;
+    }
+
+    // The last Pay of `a` undone (the effect could not go): its Ki back and no cooldown.
+    float Refund(Ability a) {
+        std::lock_guard lock(lock_);
+        const int i = static_cast<int>(a) % kAbilities;
+        const float back = last_[i];
+        last_[i] = 0.0f;
+        readyAt_[i] = 0;
+        if (back > 0.0f) {
+            have_ += back;
+            if (have_ > config_.most) have_ = config_.most;
+            ++version_;
+        }
+        return back;
+    }
+
+    // The gain table: what `s` gives, added up to `most`. Returns what was added.
+    float Earn(Source s) {
+        std::lock_guard lock(lock_);
+        return AddLocked(config_.gain(s));
+    }
+
+    // Out of combat: `ms` of the regen, up to `regenTo` keys (never takes Ki away).
+    float Regen(uint64_t ms) {
+        std::lock_guard lock(lock_);
+        if (have_ >= config_.regenTo) return 0.0f;
+        float add = config_.regen() * static_cast<float>(ms) / 1000.0f;
+        if (have_ + add > config_.regenTo) add = config_.regenTo - have_;
+        return AddLocked(add);
+    }
+
+    // A load or a respawn: at least `floor` keys. Returns what was added.
+    float Floor() {
+        std::lock_guard lock(lock_);
+        if (have_ >= config_.floor) return 0.0f;
+        return AddLocked(config_.floor - have_);
+    }
+
+    float Have() const {
+        std::lock_guard lock(lock_);
+        return have_;
+    }
+    float Most() const {
+        std::lock_guard lock(lock_);
+        return config_.most;
+    }
+    int Keys() const { return KeysOf(Have()); }
+    bool Free() const {
+        std::lock_guard lock(lock_);
+        return config_.free;
+    }
+    // Changes each time Ki changes (for the readout).
+    uint32_t Version() const {
+        std::lock_guard lock(lock_);
+        return version_;
+    }
+
+private:
+    Ask CanPayLocked(Ability a, uint64_t now, float need) const {
+        Ask ask;
+        const int i = static_cast<int>(a) % kAbilities;
+        ask.have = have_;
+        ask.need = need >= 0.0f ? need : config_.cost(a).ki;
+        if (readyAt_[i] > now) {
+            ask.ok = false;
+            ask.why = Refusal::Cooldown;
+            ask.leftMs = readyAt_[i] - now;
+            return ask;
+        }
+        if (!config_.free && ask.need > 0.0f && have_ + kSlack < ask.need) {
+            ask.ok = false;
+            ask.why = Refusal::NotEnough;
+        }
+        return ask;
+    }
+    float AddLocked(float add) {
+        if (!(add > 0.0f)) return 0.0f;
+        const float before = have_;
+        have_ += add;
+        if (have_ > config_.most) have_ = config_.most;
+        if (have_ != before) ++version_;
+        return have_ - before;
+    }
+
+    mutable std::mutex lock_;
+    Config config_;
+    float have_ = 0.0f;
+    float last_[kAbilities] = {};
+    uint64_t readyAt_[kAbilities] = {};
+    uint32_t version_ = 0;
+};
+
+// --- Out of combat ---------------------------------------------------------------------------
+
+// No aware enemy for `calmMs`: the regen may run. `combat` each look (an aware enemy near now).
+class Calm {
+public:
+    bool Update(uint64_t now, bool combat, uint64_t calmMs) {
+        if (combat || !seen_) lastCombat_ = now;  // the first look counts as combat's end
+        seen_ = true;
+        return !combat && now >= lastCombat_ + calmMs;
+    }
+
+private:
+    uint64_t lastCombat_ = 0;
+    bool seen_ = false;
+};
+
+// --- What the player reads -------------------------------------------------------------------
+
+// "Ki [##---] 2/5, next 60%": lit keys, then the bar to the next key.
+inline int MeterText(float have, float most, char* out, size_t size) {
+    int slots = static_cast<int>(std::ceil(most - kSlack));
+    if (slots < 1) slots = 1;
+    if (slots > static_cast<int>(kMostKeys)) slots = static_cast<int>(kMostKeys);
+    const int keys = KeysOf(have);
+    char bar[16] = {};
+    for (int i = 0; i < slots; ++i) bar[i] = i < keys ? '#' : '-';
+    bar[slots] = '\0';
+    const int part = static_cast<int>(PartOf(have) * 100.0f + 0.5f);
+    if (keys >= slots || part <= 0) {
+        return std::snprintf(out, size, "Ki [%s] %d/%d", bar, keys, slots);
+    }
+    return std::snprintf(out, size, "Ki [%s] %d/%d, next %d%%", bar, keys, slots, part);
+}
+
+// "1 key", "2 keys", "0.5 keys".
+inline int KeysText(float need, char* out, size_t size) {
+    const float whole = std::round(need);
+    if (std::fabs(need - whole) < kSlack) {
+        const int n = static_cast<int>(whole);
+        return std::snprintf(out, size, "%d key%s", n, n == 1 ? "" : "s");
+    }
+    return std::snprintf(out, size, "%.1f keys", need);
+}
+
+// The refusal's banner: "Chi-Homura: 1 key, you have 0 (+0.9)" or "Chi-Homura: 4.2 s".
+inline int RefuseText(const char* name, const Ask& ask, char* out, size_t size) {
+    if (ask.why == Refusal::Cooldown) {
+        return std::snprintf(out, size, "%s: %.1f s", name, ask.leftMs / 1000.0);
+    }
+    if (ask.why == Refusal::Off) return std::snprintf(out, size, "%s: off", name);
+    char need[24];
+    KeysText(ask.need, need, sizeof(need));
+    const int keys = KeysOf(ask.have);
+    const float part = PartOf(ask.have);
+    if (part >= 0.05f) {
+        return std::snprintf(out, size, "%s: %s, you have %d (+%.1f)", name, need, keys, part);
+    }
+    return std::snprintf(out, size, "%s: %s, you have %d", name, need, keys);
+}
+
+// The one log line: "ki: Chi-Homura REFUSED: not enough Ki (have 0.90, need 1, keys 0/5)".
+inline int RefuseLine(const char* name, const Ask& ask, float most, char* out, size_t size) {
+    if (ask.why == Refusal::Cooldown) {
+        return std::snprintf(out, size, "%s: %s REFUSED: cooldown (%.1f s left, have %.2f, keys %d/%d)",
+                             kName, name, ask.leftMs / 1000.0, ask.have, KeysOf(ask.have),
+                             static_cast<int>(std::ceil(most - kSlack)));
+    }
+    return std::snprintf(out, size, "%s: %s REFUSED: %s (have %.2f, need %g, keys %d/%d)", kName,
+                         name, RefusalName(ask.why), ask.have, static_cast<double>(ask.need),
+                         KeysOf(ask.have), static_cast<int>(std::ceil(most - kSlack)));
+}
+
+// The readout's time: shown while an ability runs, for kLingerMs after a change, and the
+// refusal's text for kRefuseMs (over the meter).
+inline constexpr uint64_t kLingerMs = 2000;
+inline constexpr uint64_t kRefuseMs = 1500;
+inline constexpr uint64_t kBannerMs = 600;   // each update's time (longer than an update's gap)
+inline constexpr uint64_t kRedrawMs = 300;   // the same text drawn again this often
+inline constexpr float kYawDeg = 20.0f;      // ResolveHud's place (the item banner's strip)
+inline constexpr float kPitchDeg = -26.0f;
+
+struct ReadoutIn {
+    uint64_t now = 0;
+    bool running = false;    // an ability with a running cost (Mushin, Chi-Homura)
+    bool changed = false;    // Ki changed since the last image
+    float have = 0.0f;
+    float most = 5.0f;
+    const char* refusal = nullptr;  // a new refusal's text (shown kRefuseMs)
+    bool keyGained = false;         // a key completed now ("+key")
+};
+
+struct ReadoutOut {
+    bool show = false;
+    bool redraw = false;
+    bool began = false;
+    bool ended = false;
+};
+
+class Readout {
+public:
+    ReadoutOut Update(const ReadoutIn& in, char* text, size_t size) {
+        ReadoutOut out;
+        if (in.refusal) {
+            refusal_ = in.refusal;
+            refuseUntil_ = in.now + kRefuseMs;
+            lingerUntil_ = refuseUntil_ + kLingerMs / 2;
+        }
+        if (in.keyGained) keyUntil_ = in.now + kLingerMs / 2;
+        if (in.running || in.changed) {
+            const uint64_t until = in.now + kLingerMs;
+            if (until > lingerUntil_) lingerUntil_ = until;
+        }
+        out.show = in.running || in.now < lingerUntil_;
+        if (out.show) {
+            if (in.now < refuseUntil_) {
+                std::snprintf(text, size, "%s", refusal_.c_str());
+            } else {
+                const int n = MeterText(in.have, in.most, text, size);
+                if (in.now < keyUntil_ && n > 0 && static_cast<size_t>(n) + 7 < size) {
+                    std::snprintf(text + n, size - static_cast<size_t>(n), "  +key");
+                }
+            }
+            const std::string now(text);
+            out.redraw = now != last_ || in.now >= redrawAt_;
+            if (out.redraw) {
+                last_ = now;
+                redrawAt_ = in.now + kRedrawMs;
+            }
+        } else {
+            last_.clear();
+            redrawAt_ = 0;
+        }
+        out.began = out.show && !shown_;
+        out.ended = !out.show && shown_;
+        shown_ = out.show;
+        return out;
+    }
+
+private:
+    uint64_t lingerUntil_ = 0;
+    uint64_t refuseUntil_ = 0;
+    uint64_t keyUntil_ = 0;
+    uint64_t redrawAt_ = 0;
+    bool shown_ = false;
+    std::string refusal_;
+    std::string last_;
+};
+
+// The same kind from the mod and the game (both publish a parry) within this: counted once.
+inline constexpr uint64_t kSameEventMs = 250;
+
+}  // namespace tsv::ki

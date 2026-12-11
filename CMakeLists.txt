@@ -118,6 +118,7 @@ add_library(tsushimavr SHARED
     src/game/PracticeYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
+    src/game/KiGame.cpp
     src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
@@ -3399,6 +3400,10 @@ tsv_selftest(camps_selftest)
 # mod's change is played through the game's setter, and the pips' text and time.
 #   build\bin\resolve_hud_selftest.exe
 tsv_selftest(resolve_hud_selftest)
+# Ki, the mod's own resource in keys (src/game/Ki.h, KI-SYSTEM-DESIGN.md stage 1): the pool, the
+# gains, the regen and floor, ki.txt, the refusal's texts and the readout.
+#   build\bin\ki_selftest.exe
+tsv_selftest(ki_selftest)
 # xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe

@@ -53,6 +53,7 @@
 #include "game/GhostClones.h"
 #include "game/GhostHost.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/KiGame.h"
 #include "game/JutsuGame.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GroundRay.h"
@@ -527,11 +528,33 @@ float Health(uintptr_t target) {
     return ReadValue(target + kHealth, &health) && std::isfinite(health) ? health : 0.0f;
 }
 
+// Ki for a kill (Ki.h Source::Kill, KiGame.h): once per enemy (a kill seen by two paths, a
+// killing hit and the game's move after it, counts once). Any thread.
+void KiKill(uintptr_t target, const char* how) {
+    static std::mutex lock;
+    static uintptr_t seen[16] = {};
+    static int next = 0;
+    if (!target) return;
+    {
+        std::lock_guard guard(lock);
+        for (const uintptr_t who : seen) {
+            if (who == target) return;
+        }
+        seen[next] = target;
+        next = (next + 1) % 16;
+    }
+    char what[96];
+    std::snprintf(what, sizeof(what), "%llX, %s", static_cast<unsigned long long>(target), how);
+    ki::Earn(ki::Source::Kill, what);
+}
+
 // The hit pulse of a hit landed (xr/Haptics.h Landed): by the share of his health it took,
-// `before` the hit, with a tail if it killed him.
-void FeelHit(float amount, float before) {
+// `before` the hit, with a tail if it killed him (and Ki for the kill).
+void FeelHit(float amount, float before, uintptr_t target) {
     const bool known = before > 0.0f && std::isfinite(before) && std::isfinite(amount);
-    xr::HitLanded(known ? amount / before : -1.0f, known && amount >= before);
+    const bool kill = known && amount >= before;
+    xr::HitLanded(known ? amount / before : -1.0f, kill);
+    if (kill) KiKill(target, "a killing hit");
 }
 
 // Lowers his health to `to` (never raises it, never to 0: the game's own hit kills him).
@@ -3524,7 +3547,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             return false;
         }
         arbiter::NoteHit();
-        FeelHit(hit.amount, g_before);
+        FeelHit(hit.amount, g_before, hit.target);
         ToDismember(hit, thrust, speed, !(g_before > hit.amount), g_before, hilt, tip,
                     "a real hit on an animal", true, animal::IsHorse(seen));
         return true;
@@ -3672,6 +3695,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         if (stab == BackstabResult::GameMove) {
             arbiter::NoteHit();  // handed to the game's assassination
             xr::HitLanded(1.0f, true);
+            KiKill(target, "the tanto's assassination");
             return true;
         }
     }
@@ -3841,6 +3865,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         arbiter::NoteHit();  // handed to the game's X
         xr::HitLanded(1.0f, gameKills || !counter || suffering);
+        if (gameKills) KiKill(target, "the game's finisher");
         return true;
     }
     // enemy_defend.txt: the hit counts toward his decision to defend as the game's own attack
@@ -3882,7 +3907,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     arbiter::NoteHit();
     Remember(landed);
-    FeelHit(hit.amount, g_before);
+    FeelHit(hit.amount, g_before, hit.target);
     ToDismember(hit, thrust, landed.speed, landed.killed, g_before, hilt, tip, "a real hit",
                 false, false);
     return true;
@@ -3920,7 +3945,7 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
             if (made) {
                 mushin::NoteDashStrike(target, "Mushin's strike");  // the effects' hook
                 arbiter::NoteHit();
-                FeelHit(hit.amount, health);
+                FeelHit(hit.amount, health, hit.target);
                 ToDismember(hit, false, std::sqrt(hit.speed[0] * hit.speed[0] +
                                                   hit.speed[1] * hit.speed[1] +
                                                   hit.speed[2] * hit.speed[2]),
@@ -3991,6 +4016,7 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
     mushin::NoteDashStrike(target, "Mushin's strike");  // it always lands: the effects' hook
     arbiter::NoteHit();
     xr::HitLanded(1.0f, plan.kills);
+    if (plan.kills) KiKill(target, "Mushin's dash strike");
 }
 
 // A hit on `target` from a ray from Jin's chest to his (not touched by the blade): Mushin's dash
@@ -4245,7 +4271,7 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     t.made = MakeHit(hit);
     if (t.made) {
         arbiter::NoteHit();
-        FeelHit(hit.amount, t.health);
+        FeelHit(hit.amount, t.health, hit.target);
     }
     return t;
 }
@@ -4505,9 +4531,9 @@ void BeginFury(uintptr_t jin, uintptr_t ignore, uint64_t now, uint64_t askedAt) 
     char paid[96] = "free";
     if (spend) {
         float before = 0.0f;
-        const bool known = mushin::ReadJinResolve(g_base, &before);
-        const bool spent = mushin::SpendJinResolve(g_base, resolve);
-        std::snprintf(paid, sizeof(paid), "%.1f Resolve%s (%.2f before)", resolve,
+        const bool known = ki::Read(g_base, &before);
+        const bool spent = ki::Pay(g_base, ki::Ability::Hachiman, resolve);
+        std::snprintf(paid, sizeof(paid), "%.1f %s%s (%.2f before)", resolve, ki::Unit(),
                       spent ? " spent" : " NOT spent (the spend failed)", known ? before : -1.0f);
     }
     xr::CuePulse(1.0f, 250);  // strong, both hands
@@ -4731,7 +4757,7 @@ bool IaiMakeCut(Hit& hit, float plain, float damage, float exitSpeed, bool* kill
     if (made) {
         arbiter::NoteHit();
         roommove::NoteFoe(hit.target);
-        FeelHit(hit.amount, health);
+        FeelHit(hit.amount, health, hit.target);
         const float tip = TipSpeed();
         ToDismember(hit, false, tip > 0.0f ? tip : 2.0f * exitSpeed, *killed, health, nullptr,
                     nullptr, "iai flash", false, false);
@@ -5445,6 +5471,7 @@ bool KageKill(uintptr_t jin, uintptr_t ignore, uintptr_t target, const char* whe
     if (made) {
         arbiter::NoteHit();
         xr::HitLanded(1.0f, true);
+        KiKill(target, "Kage-Kubi's cut");
     }
     return made;
 }
@@ -6549,6 +6576,7 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
     StartMove(gamemove::Kind::Assassination, target, nullptr);
     arbiter::NoteHit();
     xr::HitLanded(1.0f, true);
+    KiKill(target, "an assassination");
 }
 
 }  // namespace
@@ -7266,7 +7294,7 @@ bool BluntMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     }
     swing->Hit(target);
     NoteFoe(target);
-    FeelHit(hit.amount, before);
+    FeelHit(hit.amount, before, hit.target);
     return true;
 }
 
@@ -7806,7 +7834,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     }
     swing->Hit(target);
     NoteFoe(target);
-    FeelHit(hit.amount, before);
+    FeelHit(hit.amount, before, hit.target);
     if (!g_chargeSpentAny || g_chargeSpent != chargeId) {
         g_chargeSpentAny = true;
         g_chargeSpent = chargeId;
@@ -8637,6 +8665,7 @@ struct GhostRun {
     int hits = 0;       // echo hits made
     int taken = 0;      // hits Jin took
     float spent = 0.0f; // Resolve taken (cast included)
+    bool emptied = false; // Ki: a running cost (a hit dealt or taken) found it empty
 };
 GhostRun g_ghost;  // the camera update's own
 
@@ -8701,21 +8730,26 @@ void GhostSparks(const float at[3], float power) {
     blockhit::Contact(&burst, -1, true);
 }
 
-bool GhostResolve(float* value) { return mushin::ReadJinResolve(g_base, value); }
+// Ki while on (KiGame.h), else Jin's Resolve.
+bool GhostResolve(float* value) { return ki::Read(g_base, value); }
+
+// Ghost Host's cost: Ki's keys while on (ki.txt `cost ghost_host`), else ghost_host.txt's.
+float GhostCost(const ghosthost::Config& c) { return ki::Cost(ki::Ability::GhostHost, c.cost); }
 
 void GhostSpend(const ghosthost::Config& c, GhostRun& r, float amount, const char* what) {
     if (!(amount > 0.0f) || c.dry) return;
-    if (infiniteresolve::On()) return;  // free (its hook raises every write anyway)
+    if (ki::Free()) return;  // free (ki.txt free; or, with ki.txt off, infinite_resolve.txt)
     float before = 0.0f, after = 0.0f;
     const bool known = GhostResolve(&before);
-    const bool spent = known && mushin::SpendJinResolve(g_base, amount);
+    const bool spent = known && ki::Spend(g_base, ki::Ability::GhostHost, amount);
     GhostResolve(&after);
     if (spent) r.spent += amount;
-    Log("%s: %.2f Resolve for %s: %s", ghosthost::kName, amount, what,
+    if (ki::On() && r.live && std::strcmp(what, "the cast") != 0 && !(after > 0.001f)) r.emptied = true;
+    Log("%s: %.2f %s for %s: %s", ghosthost::kName, amount, ki::Unit(), what,
         !known   ? "Resolve is not known (mushin.txt `resolve at`): not spent"
         : spent  ? "spent"
                  : "the write FAILED");
-    if (spent) Log("%s: Resolve %.2f -> %.2f", ghosthost::kName, before, after);
+    if (spent) Log("%s: %s %.2f -> %.2f", ghosthost::kName, ki::Unit(), before, after);
 }
 
 void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool dead) {
@@ -8736,7 +8770,7 @@ void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool de
     }
     float resolve = 0.0f;
     const bool known = GhostResolve(&resolve);
-    const bool free = infiniteresolve::On();
+    const bool free = ki::Free();
     if (c.resolveProbe) {
         // P3: a direct write of -0.5; does the HUD's bar follow?
         float after = 0.0f;
@@ -8748,9 +8782,12 @@ void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool de
             after, read ? "" : " (NOT read)");
         if (read) resolve = after;
     }
-    if (!ghosthost::MayCast(c, known, resolve, free)) {
-        Log("%s: refused: %.2f Resolve, it costs %.2f", ghosthost::kName, resolve, c.cost);
-        xr::TickPulse(0.2f);
+    ghosthost::Config paying = c;
+    paying.cost = GhostCost(c);
+    if (!ghosthost::MayCast(paying, known, resolve, free)) {
+        Log("%s: refused: %.2f %s, it costs %.2f", ghosthost::kName, resolve, ki::Unit(),
+            paying.cost);
+        ki::Refuse(ki::Ability::GhostHost, ki::Refusal::NotEnough, resolve, paying.cost);
         jutsu::Refund(jutsu::Spell::GhostHost, "Ghost Host refused it (Resolve)");
         return;
     }
@@ -8761,7 +8798,7 @@ void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool de
     g_ghost.struckSeen = g_jinStruck.load(std::memory_order_relaxed);
     g_ghost.echo.Skip(g_swing.number());  // the swing now (if any) is not echoed
     GhostList(c, g_ghost);
-    GhostSpend(c, g_ghost, c.cost, "the cast");
+    GhostSpend(c, g_ghost, paying.cost, "the cast");
     mushin::SkillGust(0.6f);  // the clone's wind (mushin_wind.txt), and a long pulse
     char list[ghosthost::kMostGhosts * 32] = "";
     for (int i = 0; i < g_ghost.count; ++i) {
@@ -8882,7 +8919,9 @@ void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
     w.cutscene = clockslot::CutsceneNow(now);
     w.menu = clockslot::MenuNow(now);
     w.resolveKnown = GhostResolve(&w.resolve);
-    w.free = infiniteresolve::On();
+    // Ki: the cast may take the last key; it ends when a hit's cost finds Ki empty, not at once.
+    if (ki::On() && !g_ghost.emptied) w.resolve = w.resolve > 1.0f ? w.resolve : 1.0f;
+    w.free = ki::Free();
     w.foes = g_ghost.count;
     const ghosthost::End end = ghosthost::EndNow(c, w, now - g_ghost.at);
     if (end != ghosthost::End::None) {
