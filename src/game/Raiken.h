@@ -25,8 +25,9 @@
 // on his joints (the fists brightest).
 //
 // Pure logic, no game or Windows code: tested in tests/raiken_selftest.cpp. The game's side is
-// RaikenGame.{h,cpp} (the stance on the XR thread, the effects on the game's thread) and the
-// flurry's dash in RealHit.cpp (RaikenDash).
+// RaikenGame.{h,cpp} (the stance on the XR thread, the effects on the game's thread); the
+// flurry's dash is the punch dash's (PunchDash.h, RealHit.cpp PunchDashAsk: in Raiken's focus
+// it runs with raiken.txt's `dash`, `reach`, `cone` and `chain`).
 
 #include <cctype>
 #include <cmath>
@@ -79,7 +80,6 @@ inline constexpr float kHeightLeast = 100.0f, kHeightMost = 230.0f;
 inline constexpr float kFist = 0.6f;
 inline constexpr float kReachDefault = 800.0f;  // cm: Mushin's own dash reach
 inline constexpr float kReachLeast = 150.0f, kReachMost = 2000.0f;
-inline constexpr float kNear = 120.0f;  // cm: nearer, the fist reaches him itself
 inline constexpr float kConeDefault = 40.0f;
 inline constexpr float kChainDefault = 1.5f;
 inline constexpr uint64_t kFxEveryDefaultMs = 250;
@@ -395,82 +395,6 @@ private:
     bool held_ = false;
     bool fired_ = false;
     uint64_t since_ = 0;
-};
-
-// --- The flurry's dash target -----------------------------------------------------------------
-
-// An enemy, on the ground against Jin (cm: dx, dy).
-struct Foe {
-    uint64_t who = 0;
-    float dx = 0.0f, dy = 0.0f;
-};
-
-struct Pick {
-    int index = -1;
-    float gap = 0.0f;     // cm on the ground
-    float off = 180.0f;   // degrees from the nearer of the gaze and the fist's way
-    bool byGaze = false;
-};
-
-inline float OffHeading(float dx, float dy, float heading) {
-    const float len = std::sqrt(dx * dx + dy * dy);
-    if (!(len > 1.0f) || !std::isfinite(heading)) return 180.0f;
-    float c = (dx * std::cos(heading) + dy * std::sin(heading)) / len;
-    c = c < -1.0f ? -1.0f : (c > 1.0f ? 1.0f : c);
-    return std::acos(c) * 57.29578f;
-}
-
-// The enemy a punch dashes to: beyond kNear and within `reach` on the ground, within `cone` of
-// the gaze (`gazeKnown`, radians) or of the fist's flat way (`wayKnown`, radians); the one
-// nearest the aim (within 10 degrees, the nearer). `avoid` (the chain's last): another one first.
-inline Pick Choose(const Settings& s, const Foe* foes, int n, bool gazeKnown, float gaze, bool wayKnown,
-                   float way, uint64_t avoid) {
-    Pick best, fallback;
-    for (int i = 0; foes && i < n; ++i) {
-        if (!foes[i].who) continue;
-        const float gap = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
-        if (!std::isfinite(gap) || gap < kNear || gap > s.reach) continue;
-        const float byGaze = gazeKnown ? OffHeading(foes[i].dx, foes[i].dy, gaze) : 180.0f;
-        const float byWay = wayKnown ? OffHeading(foes[i].dx, foes[i].dy, way) : 180.0f;
-        const float off = std::fmin(byGaze, byWay);
-        if (!(off <= s.cone)) continue;
-        Pick& into = foes[i].who == avoid ? fallback : best;
-        const bool better = into.index < 0 || (std::fabs(off - into.off) > 10.0f ? off < into.off : gap < into.gap);
-        if (better) {
-            into.index = i;
-            into.gap = gap;
-            into.off = off;
-            into.byGaze = byGaze <= byWay;
-        }
-    }
-    return best.index >= 0 ? best : fallback;
-}
-
-// The chain: open for `chain` s after a landed dash punch; the next dash prefers another enemy.
-class Chain {
-public:
-    void Landed(uint64_t who, uint64_t nowMs) {
-        last_ = who;
-        at_ = nowMs;
-        ++links_;
-    }
-    void Missed() { *this = Chain{}; }
-    bool Open(uint64_t nowMs, float chainS) const {
-        return at_ != 0 && nowMs >= at_ && static_cast<float>(nowMs - at_) <= chainS * 1000.0f;
-    }
-    uint64_t Avoid(uint64_t nowMs, float chainS) {
-        if (!Open(nowMs, chainS)) {
-            links_ = 0;
-            return 0;
-        }
-        return last_;
-    }
-    int links() const { return links_; }
-
-private:
-    uint64_t last_ = 0;
-    uint64_t at_ = 0;
-    int links_ = 0;
 };
 
 // --- The electricity on Jin's body ----------------------------------------------------------

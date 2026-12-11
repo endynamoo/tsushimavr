@@ -15,7 +15,7 @@ class Feature;
 // ReadSwitch); the XR thread watches the stance (UpdateStance, HeadTracking.cpp after the fist
 // gate); the pose job's Mushin::Drive takes the stance's toggle (TakeStance) and runs the focus
 // (Mushin.h Focus, its Raiken mode); the camera update makes the flurry's dashes (RealHit.cpp
-// RaikenDash); the game's thread (the blend) starts and stops the electricity on Jin's joints.
+// PunchDashAsk, the punch dash in Raiken's mode); the game's thread (the blend) starts and stops the electricity on Jin's joints.
 namespace tsv::raiken {
 
 // The control thread: raiken.txt (on while there) and calibration.ini's text (empty: none).

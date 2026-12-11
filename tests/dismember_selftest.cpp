@@ -100,8 +100,8 @@ void TestParse() {
 // --- 2. Parts, bones, across -------------------------------------------------------------------
 
 void TestGeometry() {
-    Check("height: head from 145", PartAtHeight(150.0f) == Part::Head &&
-                                       PartAtHeight(145.0f) == Part::Head);
+    Check("height: head from 138", PartAtHeight(150.0f) == Part::Head &&
+                                       PartAtHeight(138.0f) == Part::Head);
     Check("height: legs under 85", PartAtHeight(84.0f) == Part::Leg);
     Check("height: body between", PartAtHeight(110.0f) == Part::Body);
     Check("height: not known", PartAtHeight(NAN) == Part::None);

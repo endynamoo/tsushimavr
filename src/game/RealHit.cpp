@@ -59,6 +59,7 @@
 #include "game/GhostHost.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KiGame.h"
+#include "game/GenjutsuGame.h"
 #include "game/JutsuGame.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GroundRay.h"
@@ -1798,6 +1799,9 @@ std::atomic<bool> g_movesFree{true};  // finisher_old_feel.txt turns it off
 float g_worldSpeed[swing::kPoints] = {};
 float g_worldWas[swing::kPoints][3] = {};
 bool g_worldKnown = false;
+// The main blade's tip motion in its last image (cm/s, world; NAN until known), under g_lock: the
+// Iai Flash's dash-kill reads it for its cut (CutNow).
+float g_tipMove[3] = {NAN, NAN, NAN};
 float g_run = 0.0f;  // cm/s Jin goes, eased
 float g_jinWas[3] = {};
 bool g_jinKnown = false;
@@ -2601,6 +2605,21 @@ bool BossForCut(uintptr_t target);
 // The mod's own dash hit to those effects, below (Mushin.h PlanKillEffects).
 void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
                     const char* via, const char* who);
+// The dash-kill's cut (ParryCounter.h): the player's swing, taken as it began the counter, put on
+// him for the dismemberment and decapitation tests (CounterEffects, below).
+struct CounterCut {
+    bool known = false;      // the swing's image was read (else the dash's own direction)
+    parrycounter::Cut cut;   // its height and side, on Jin's body
+    float blade[3] = {};     // hilt to tip, world
+    float move[3] = {};      // the tip's motion, cm/s (NAN: not known)
+    float speed = 0.0f;      // its peak, cm/s
+    bool thrust = false;
+};
+void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
+                    const CounterCut& cc);
+int ReactRank(uintptr_t target);
+const char* IaiCut(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit, float* plain,
+                   const char** how);
 
 // --- The tanto's backstab (tanto.txt `backstab`, Backstab.h) ------------------------------------
 void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* most);
@@ -4168,8 +4187,10 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
 // and the standoff's dash chain. `plain`: the weapon's damage (a katana's 25 if it is not read).
 // `origin`: the ray from there instead of Jin's chest (Ghost Host's ghost, GhostHost.h); `met`:
 // where the ray met him. Null when `hit` is ready, else why not.
+// `aimUp`: how high over his feet the ray aims (cm; the punch dash aims where the fist was).
 const char* RayHitOn(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit, float* plain,
-                     const float* origin = nullptr, groundray::BladeHit* met = nullptr) {
+                     const float* origin = nullptr, groundray::BladeHit* met = nullptr,
+                     float aimUp = 110.0f) {
     *plain = 25.0f;  // a katana's, as logged (RE-NOTES "Real hits"), if the weapon's is not read
     float from[3] = {}, there[3] = {};
     if (!Read(jin + 0x180, from, sizeof(from)) || !Read(target + 0x180, there, sizeof(there))) {
@@ -4179,7 +4200,7 @@ const char* RayHitOn(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit
     if (origin) {
         for (int k = 0; k < 3; ++k) from[k] = origin[k];
     }
-    there[2] += 110.0f;
+    there[2] += std::isfinite(aimUp) ? aimUp : 110.0f;
     float dir[3] = {there[0] - from[0], there[1] - from[1], there[2] - from[2]};
     const float length = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
     if (!(length > 1.0f) || !std::isfinite(length)) {
@@ -4257,6 +4278,9 @@ struct OwnDash {
     bool chain = false;        // the challenge's chain-slash link (answered by challenge::CutOver)
     bool sure = true;          // ... its cut kills (challenge.txt, not `nokill`)
     bool iai = false;          // the Iai Flash's dash (2026-12-10; answered by iai::StrikeOver)
+    bool counter = false;      // the perfect parry's or dodge's dash-kill (ParryCounter.h)
+    float counterTimes = 4.0f; // ... on an elite or a boss: times the weapon's hit
+    CounterCut cut;            // ... the player's swing, for the cut's effects
 };
 OwnDash g_ownDash;
 iai::Strike g_iaiDash;  // the Iai Flash whose dash runs (with g_ownDash.iai), camera update only
@@ -4355,6 +4379,7 @@ enum class DashDamage : uint8_t {
     Mushin,          // MushinHitAmount, and the strike's tag
     Challenge,       // the challenge's chain-slash: its cut's (challenge::CutTimes, a kill)
     ChallengeNoKill, // ... with `nokill`: Iai's damage
+    Counter,         // the perfect parry's or dodge's dash-kill: a sure kill (ParryCounter.h Amount)
 };
 
 struct DashTry {
@@ -4374,7 +4399,7 @@ struct DashTry {
 // One image of a dash on `target`, `sinceMs` after it began. `force`: the hit now if it can be
 // made (the chain's next strike began), whatever the step.
 DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t sinceMs,
-                   DashDamage damage, bool force) {
+                   DashDamage damage, bool force, float counterTimes = 4.0f) {
     DashTry t;
     if (!Strikable(target)) {
         t.gone = true;
@@ -4396,11 +4421,19 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     }
     Hit hit;
     t.why = RayHitOn(jin, ignore, target, &hit, &t.plain);
+    if (t.why && damage == DashDamage::Counter) {
+        // The dash-kill always connects: the Iai Flash's own cut finds him (his own collision
+        // part if no ray reaches).
+        const char* how = nullptr;
+        t.why = IaiCut(jin, ignore, target, &hit, &t.plain, &how);
+    }
     if (t.why) {
         return t;  // again on the next update, until the dash's time is over
     }
     t.health = Health(target);
-    if (damage == DashDamage::Mushin) {
+    if (damage == DashDamage::Counter) {
+        hit.amount = parrycounter::Amount(t.plain, t.health, ReactRank(target), counterTimes);
+    } else if (damage == DashDamage::Mushin) {
         hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
         if (mushin::StrikeTag()) {
             hit.extraTag = mushin::StrikeTag();
@@ -4468,11 +4501,14 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         return;
     }
     // The Iai Flash's dash: iai.txt's `damage` times the weapon's (the challenge's `nokill` way).
-    const DashDamage damage = iaiDash  ? DashDamage::ChallengeNoKill
-                              : !chain ? DashDamage::Mushin
-                              : d.sure ? DashDamage::Challenge
-                                       : DashDamage::ChallengeNoKill;
-    const DashTry t = TryOwnDash(jin, ignore, target, since, damage, false);
+    const DashDamage damage = d.counter ? DashDamage::Counter
+                              : iaiDash ? DashDamage::ChallengeNoKill
+                              : !chain  ? DashDamage::Mushin
+                              : d.sure  ? DashDamage::Challenge
+                                        : DashDamage::ChallengeNoKill;
+    // The dash-kill: its hit at the dash's time whatever the step, so it never misses.
+    const bool force = d.counter && since + 100 >= owndash::kMissMs;
+    const DashTry t = TryOwnDash(jin, ignore, target, since, damage, force, d.counterTimes);
     if (t.gone) {
         Log("%s: STRIKE on %llX: he is already dead, gone or an ally %llu ms after the draw-cut "
             "(the blade got there first): no hit, the pull lets go",
@@ -4482,7 +4518,7 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         answer(true, true);  // the chain-slash: he is down all the same, the chain goes on
         return;
     }
-    if (t.step == owndash::Step::Missed) {
+    if (t.step == owndash::Step::Missed && !(d.counter && t.sent)) {
         Log("%s: STRIKE on %llX: MISSED after %llu ms (%s), %.1f m apart: the pull lets go",
             by, static_cast<unsigned long long>(target),
             static_cast<unsigned long long>(since), d.why ? d.why : "?", t.apart / 100.0f);
@@ -4505,14 +4541,19 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         static_cast<unsigned long long>(since), t.apart / 100.0f, t.amount, mushin::Damage(),
         t.plain, t.health, kills ? "a kill" : "not a kill", Health(target),
         t.made ? "" : ": the hit FAILED");
-    const char* what = chain     ? "the challenge's chain-slash"
-                       : iaiDash ? "the Iai Flash's dash"
-                       : d.by    ? "Hachiman's Fury"
-                                 : "Mushin's strike";
+    const char* what = chain       ? "the challenge's chain-slash"
+                       : iaiDash   ? "the Iai Flash's dash-kill"
+                       : d.counter ? "the perfect counter"
+                       : d.by      ? "Hachiman's Fury"
+                                   : "Mushin's strike";
     if (t.made) {
         mushin::NoteDashStrike(target, what);  // effects
     }
-    OwnDashEffects(jin, target, t.hit, t.made, t.health, what, by);
+    if (d.counter) {
+        CounterEffects(jin, target, t.hit, t.made, t.health, d.cut);
+    } else {
+        OwnDashEffects(jin, target, t.hit, t.made, t.health, what, by);
+    }
     EndOwnDash();
     answer(t.made, kills);
 }
@@ -5186,6 +5227,32 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
 // challenge's first flash and chain-slash (ChainDashStep): Jin pulled to him in real time, the
 // mod's hit as he arrives (iai.txt's `damage`, through his guard); OwnDashStep answers
 // iai::StrikeOver. Another dash out: nothing, the cooldown given back.
+// The main blade as it is now (g_world, g_tipMove) as the dash-kill's cut on `target`.
+CounterCut CutNow(uintptr_t jin, uintptr_t target) {
+    CounterCut cut;
+    float jf[3] = {}, hf[3] = {};
+    if (!jin || !Read(jin + 0x180, jf, sizeof(jf)) || !Read(target + 0x180, hf, sizeof(hf))) {
+        return cut;
+    }
+    const int last = swing::kPoints - 1;
+    float point[3];
+    {
+        std::lock_guard guard(g_lock);
+        for (int k = 0; k < 3; ++k) {
+            cut.blade[k] = g_world[last][k] - g_world[0][k];
+            point[k] = g_world[0][k] + 0.7f * cut.blade[k];
+            cut.move[k] = g_tipMove[k];
+        }
+    }
+    const float toward[2] = {hf[0] - jf[0], hf[1] - jf[1]};
+    cut.cut = parrycounter::CutOf(point, jf, toward);
+    cut.speed = std::sqrt(cut.move[0] * cut.move[0] + cut.move[1] * cut.move[1] +
+                          cut.move[2] * cut.move[2]);
+    cut.known = std::isfinite(cut.speed) && cut.speed > 1.0f;
+    if (!cut.known) cut.speed = 0.0f;
+    return cut;
+}
+
 void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
     if (g_ownDash.live) {
         Log("%s: the dash on %llX: nothing (a dash is already out)", iai::kName,
@@ -5204,11 +5271,17 @@ void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
     g_ownDash.slackMs = owndash::SlackMs(apart);
     g_ownDash.by = iai::kName;
     g_ownDash.iai = true;
+    // 2026-12-11: the dash-kill's (ParryCounter.h): a sure kill (iai.txt's `damage` times the
+    // weapon's on an elite or a boss), always connecting, the draw's own cut to the dismemberment.
+    g_ownDash.counter = true;
+    g_ownDash.counterTimes = next.settings.damage;
+    g_ownDash.cut = CutNow(jin, next.target);
     g_ownDashBusy.store(true, std::memory_order_relaxed);
-    Log("%s: the dash to %llX, %.1f m away (%.1f m at the flash; Mushin's own dash and hit, real "
-        "time)",
+    Log("%s: the dash-kill on %llX, %.1f m away (%.1f m at the flash; Mushin's own dash and hit, "
+        "real time); the draw's cut %.0f cm up, %.0f cm to the side%s",
         iai::kName, static_cast<unsigned long long>(next.target), apart / 100.0f,
-        next.apart / 100.0f);
+        next.apart / 100.0f, g_ownDash.cut.cut.height, g_ownDash.cut.cut.side,
+        g_ownDash.cut.known ? "" : " (the blade not read: the dash's own)");
 }
 
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
@@ -5234,7 +5307,9 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
             iai::StrikeOver(next, iai::Route::Nothing, false, false);
             return;
         }
-        if (next.dash && !next.challenge) {
+        // 2026-12-11: `strike own` (the default) is the dash-kill near or far (the dash closes no
+        // distance within the blade's reach: the hit comes at once).
+        if (!next.challenge && (next.dash || next.settings.strike == iai::StrikeKind::Own)) {
             IaiDashStart(jin, next);
             return;
         }
@@ -5519,10 +5594,17 @@ int ReactRank(uintptr_t target) {
 // dismember.txt (Dismember.h, docs/DISMEMBER.md): every real hit that landed goes to the probe,
 // and a killing cut waits there for his death to cut the part off. Not Kage-Kubi's target: its
 // own head cut (KageHead) stays. `hilt` and `tip` null: the blade as last fed.
+int BlowToDismember(const dismember::Blow& b, const Hit& hit, float speed, bool animal, bool horse);
+
 int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float before,
                 const float* hilt, const float* tip, const char* via, bool animal, bool horse) {
     const dismember::Blow b =
         BlowOf(hit, thrust, speed, killed, before, hilt, tip, via, animal, horse);
+    return BlowToDismember(b, hit, speed, animal, horse);
+}
+
+// A blow made (BlowOf, perhaps changed: the dash-kill's) to the probe, the cut and the rest.
+int BlowToDismember(const dismember::Blow& b, const Hit& hit, float speed, bool animal, bool horse) {
     dismember::NoteHit(b);
     // slice.txt `on`/`fixed` (docs/MESH-SLICING.md stage 1): the gate needs the stroke's grip,
     // peak and sweep, which the blow does not carry.
@@ -5632,6 +5714,44 @@ void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent,
     Log("%s: kill effects: dismember %s, gash %s (%d spot(s)), blood x%.2f; his death is the "
         "mod's hit's",
         who, cut, spots > 0 ? "yes" : "no", spots, blood::BodyAmount());
+}
+
+// The dash-kill's hit (ParryCounter.h) to the cut's effects: the player's swing put on him (its
+// height and side on Jin's body, on his), its blade and motion for dismember.txt's `across` and
+// `head_across`, as a full-power cut. Not known (no image of the swing): the dash's own effects.
+void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
+                    const CounterCut& cc) {
+    float jf[3] = {}, hf[3] = {};
+    if (!sent || !cc.known || !jin || !Read(jin + 0x180, jf, sizeof(jf)) ||
+        !Read(target + 0x180, hf, sizeof(hf))) {
+        OwnDashEffects(jin, target, made, sent, health, "the perfect counter", parrycounter::kName);
+        return;
+    }
+    const float toward[2] = {hf[0] - jf[0], hf[1] - jf[1]};
+    Hit hit = made;
+    parrycounter::PlaceOn(cc.cut, hf, toward, hit.at);
+    for (int k = 0; k < 3; ++k) hit.speed[k] = cc.move[k];
+    // The blade through that place, 70% of the way from the hilt (as the swing's point was).
+    float hilt[3], tip[3];
+    for (int k = 0; k < 3; ++k) {
+        hilt[k] = hit.at[k] - 0.7f * cc.blade[k];
+        tip[k] = hilt[k] + cc.blade[k];
+    }
+    const bool killed = sent && !(health > made.amount);
+    dismember::Blow b = BlowOf(hit, cc.thrust, cc.speed, killed, health, hilt, tip,
+                               "the perfect counter", false, false);
+    const dismember::Config dc = dismember::Current();
+    const float need = std::fmax(dismember::PowerFor(dc, dismember::Part::Head),
+                                 dismember::PowerFor(dc, dismember::Part::Body));
+    b.power = parrycounter::FullPower(b.power, need);
+    b.mushin = false;  // the angles are the player's: `across` and `head_across` judge them
+    const int spots = BlowToDismember(b, hit, std::fmax(cc.speed, TipSpeed()), false, false);
+    Log("%s: kill effects: the swing put on him %.0f cm up, %.0f cm to the side (%s), a %s, "
+        "power %.2f (full), %s; gash %d spot(s)",
+        parrycounter::kName, cc.cut.height, cc.cut.side,
+        dismember::PartName(dismember::PartAtHeight(cc.cut.height)), cc.thrust ? "thrust" : "cut",
+        b.power, killed ? "a kill: dismember.txt's angles decide the cut" : "not a kill: no cut",
+        spots);
 }
 
 // His death after the cut: dead (life state 3), or out of health and not downed. Downed (life
@@ -6137,6 +6257,10 @@ void DodgeCounter(uintptr_t jin) {
     // katana's dash took the tanto from the hand), when tanto_impale.txt is on and takes dodges.
     const tantoimpale::Config tc = TantoImpaleConfig();
     const bool tantoTakes = g_trackTanto && tc.mode == tantoimpale::Mode::On && tc.dodge;
+    if (c.dodgeDash == dodgecounter::ParryCounter::Own && !tantoTakes &&
+        blockhit::CounterIsDodge()) {
+        return;  // the dash-kill takes a perfect dodge's window (ParryCounter.h)
+    }
     const dodgecounter::Why gate =
         dodgecounter::Gate(c, window, blockhit::CounterIsDodge(), g_dodgeAskedSwing == number,
                            g_moving.load(std::memory_order_relaxed) || JinIsDead(), speed,
@@ -6526,121 +6650,151 @@ void TantoImpale(uintptr_t jin, uintptr_t ignore) {
         static_cast<unsigned long long>(katanaMove), blockhit::GameTimeScale());
 }
 
-// parry_counter (dodge_counter.txt, ParryCounter.h, 2026-12-11): the mod's perfect parry with the
-// katana that the game did not honour (an unblockable attack, a pole its grades never saw,
-// nothing to grade) opens the mod's own counter window; the game's own perfect supersedes it.
-defense::ModWindow g_parryOwn;   // the camera update's own
-uint32_t g_parryOwnSwing = 0;    // the camera update's own: the swing it judged last
-bool g_parryOwnHeld = false;     // the camera update's own: the hold for the game's grade, said
+// The dash-kill (dodge_counter.txt `parry_counter`, `dodge_dash`, ParryCounter.h, 2026-12-11):
+// after a perfect parry (the mod's or the game's) or the game's perfect dodge, the first swing of
+// `counter_speed` cm/s dashes Jin to the attacker (else the nearest in reach) and kills him.
+parrycounter::Window g_counterWin;  // the camera update's own
+uint32_t g_counterSwing = 0;        // the camera update's own: the swing it judged last
 
 dodgecounter::Config DodgeCounterConfig() {
     std::lock_guard lock(g_dodgeCounterLock);
     return g_dodgeCounter;
 }
 
-// Each image (the camera update): the window's life from the defense bus.
+// Each image (the camera update): the mod's perfect parries from the defense bus.
 void ParryOwnWatch(uint64_t now) {
     static defense::Cursor cursor = defense::Global().Subscribe(defense::kPerfects);
-    const dodgecounter::Config c = DodgeCounterConfig();
-    const defense::Rules rules = parrycounter::RulesOf(c);
     defense::Event e;
     while (defense::Global().Next(cursor, &e)) {
         if (!parrycounter::Reads(e)) continue;
-        switch (g_parryOwn.Feed(e, rules, g_swing.number())) {
-            case defense::ModWindow::Change::Armed:
-                g_parryOwnHeld = false;
-                Log("%s: the mod's perfect parry (event #%u, against %llX, %.1f cm apart) armed "
-                    "the katana's own counter: if the game slows nothing, a swing of %.0f cm/s "
-                    "from %u to %u ms after it strikes him (else the nearest) within %.1f m",
-                    parrycounter::kName, e.id, static_cast<unsigned long long>(e.attacker),
-                    e.apart, rules.counterSpeed, rules.modWaitMs,
-                    rules.modWaitMs + rules.modWindowMs, rules.fallbackReach / 100.0f);
-                break;
-            case defense::ModWindow::Change::Superseded:
-                Log("%s: the game's own %s (event #%u): its counter, not the mod's",
-                    parrycounter::kName, defense::KindName(e.kind), e.id);
-                break;
-            default: break;
+        g_counterWin.Arm(e.time, e.attacker, g_swing.number());
+        const dodgecounter::Config c = DodgeCounterConfig();
+        if (c.parryCounter == dodgecounter::ParryCounter::Own) {
+            Log("%s: the mod's perfect parry (event #%u, against %llX, %.1f cm apart): a swing of "
+                "%.0f cm/s from %u to %u ms after it (or in the game's slow motion) is the "
+                "dash-kill within %.1f m",
+                parrycounter::kName, e.id, static_cast<unsigned long long>(e.attacker), e.apart,
+                c.counterSpeed, parrycounter::kWaitMs, parrycounter::kWindowMs,
+                c.parryCounterReach / 100.0f);
         }
     }
-    if (g_parryOwn.Expired(now, rules)) {
-        g_parryOwn.Disarm();
-        Log("%s: the mod's own counter window passed with no strike", parrycounter::kName);
+    if (g_counterWin.Expired(now)) {
+        g_counterWin.Disarm();
+        if (DodgeCounterConfig().parryCounter == dodgecounter::ParryCounter::Own) {
+            Log("%s: the mod's perfect parry's window passed with no counter", parrycounter::kName);
+        }
     }
 }
 
-// Each image of a main-hand swing: the mod's own counter, in its window.
-void ParryOwnStrike(uintptr_t jin, uintptr_t ignore, uint64_t now) {
+// The dash-kill's start (as the Iai Flash's dash, IaiDashStart): Jin pulled to him in real time,
+// the mod's hit as he arrives (OwnDashStep, DashDamage::Counter), then CounterEffects.
+void CounterDashStart(uintptr_t jin, uintptr_t target, const CounterCut& cut, float times,
+                      const char* why) {
+    const float apart = ApartOnGround(jin, target);
+    roommove::NoteFoe(target);
+    roommove::SetDash(target);  // to his centre, fast; let go as the hit is made
+    g_ownDash = OwnDash{};
+    g_ownDash.target = target;
+    g_ownDash.at = GetTickCount64();
+    g_ownDash.live = true;
+    g_ownDash.slackMs = owndash::SlackMs(apart);
+    g_ownDash.by = parrycounter::kName;
+    g_ownDash.counter = true;
+    g_ownDash.counterTimes = times;
+    g_ownDash.cut = cut;
+    g_ownDashBusy.store(true, std::memory_order_relaxed);
+    Log("%s: DASH-KILL on %llX, %.1f m away (%s): Mushin's own dash and the mod's hit as Jin "
+        "arrives, real time; the cut %.0f cm up, %.0f cm to the side%s",
+        parrycounter::kName, static_cast<unsigned long long>(target), apart / 100.0f, why,
+        cut.cut.height, cut.cut.side, cut.known ? "" : " (the swing not read: the dash's own)");
+}
+
+// Each image of a main-hand swing: the dash-kill, in a counter window. `world`: the blade's
+// points this image (g_worldWas the last image's), `dt` seconds between them.
+void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoints][3], float dt) {
     if (!g_swing.active() || !jin) {
         return;
     }
     const uint32_t number = g_swing.number();
-    if (!g_parryOwn.armed() || g_parryOwnSwing == number) {
-        return;  // the common case: quiet
+    if (g_counterSwing == number) {
+        return;  // judged already
     }
     const dodgecounter::Config c = DodgeCounterConfig();
-    const defense::Rules rules = parrycounter::RulesOf(c);
-    const bool gameWindow = blockhit::CounterWindow() || blockhit::SlowMotion();
-    if (!g_parryOwn.Live(now, rules, gameWindow, number)) {
-        return;
-    }
-    // The game's grade of a judged attack is being forced toward its perfect: its slow motion
-    // may still come, and its counter is the real one.
-    if (dodgewindow::ParryGamePerfectPending(now - g_parryOwn.at() + 1)) {
-        if (!g_parryOwnHeld) {
-            g_parryOwnHeld = true;
-            Log("%s: waits: the game's grade of the parried attack is going to its perfect",
-                parrycounter::kName);
-        }
-        return;
+    const bool gameWindow = blockhit::CounterWindow();
+    const parrycounter::Source source =
+        g_counterWin.Live(now, c, gameWindow, blockhit::CounterIsDodge(), number);
+    if (source == parrycounter::Source::None) {
+        return;  // the common case: quiet
     }
     const float speed = g_swing.peak();
     const bool thrust = g_swing.thrust();
     const parrycounter::Why gate =
-        parrycounter::Gate(speed, rules.counterSpeed, g_trackTanto,
-                           g_moving.load(std::memory_order_relaxed) || JinIsDead());
+        parrycounter::Gate(speed, c.counterSpeed, g_trackTanto,
+                           g_moving.load(std::memory_order_relaxed) || JinIsDead(),
+                           g_ownDash.live);
     if (gate == parrycounter::Why::Slow) {
         return;  // not yet
     }
-    g_parryOwnSwing = number;
+    g_counterSwing = number;
     if (gate != parrycounter::Why::Strike) {
-        Log("%s: the mod's own counter not struck (%s): swing %u, a %s at %.0f cm/s",
-            parrycounter::kName, parrycounter::WhyText(gate), number, thrust ? "thrust" : "cut",
-            speed);
+        Log("%s: no dash-kill after %s (%s): swing %u, a %s at %.0f cm/s", parrycounter::kName,
+            parrycounter::SourceName(source), parrycounter::WhyText(gate), number,
+            thrust ? "thrust" : "cut", speed);
         return;
     }
-    const uintptr_t attacker = g_parryOwn.attacker();
+    const uintptr_t attacker =
+        source == parrycounter::Source::GameDodge ? 0 : g_counterWin.AttackerFor(now);
+    const float reach = c.parryCounterReach;
     const float attackerApart =
         attacker && StrikableNow(attacker) ? FlatApart(jin, attacker) : -1.0f;
     float apart = 0.0f, off = 0.0f;
     int listed = 0, alive = 0;
     bool gazeKnown = false;
     uintptr_t nearest = 0;
-    if (!(attackerApart >= 0.0f && attackerApart <= rules.fallbackReach)) {
-        nearest = NearestFoe(rules.fallbackReach, parrycounter::kCone, &apart, &off, &listed,
-                             &alive, &gazeKnown);
+    if (!(attackerApart >= 0.0f && attackerApart <= reach)) {
+        nearest = NearestFoe(reach, parrycounter::kCone, &apart, &off, &listed, &alive, &gazeKnown);
     }
-    const parrycounter::Target pick =
-        parrycounter::Choose(attackerApart, rules.fallbackReach, nearest != 0);
+    const parrycounter::Target pick = parrycounter::Choose(attackerApart, reach, nearest != 0);
     if (pick == parrycounter::Target::None) {
-        Log("%s: the mod's own counter not struck (the attacker %llX %s; no enemy within %.1f m "
-            "and %.0f deg of the view; %d near, %d alive): swing %u, a %s at %.0f cm/s",
-            parrycounter::kName, static_cast<unsigned long long>(attacker),
-            attackerApart >= 0.0f ? "out of reach" : "not strikable", rules.fallbackReach / 100.0f,
-            parrycounter::kCone, listed, alive, number, thrust ? "thrust" : "cut", speed);
+        Log("%s: no dash-kill after %s (the attacker %llX %s; no enemy within %.1f m and %.0f deg "
+            "of the view; %d near, %d alive): swing %u, a %s at %.0f cm/s",
+            parrycounter::kName, parrycounter::SourceName(source),
+            static_cast<unsigned long long>(attacker),
+            attacker == 0 ? "not known" : attackerApart >= 0.0f ? "out of reach" : "not strikable",
+            reach / 100.0f, parrycounter::kCone, listed, alive, number,
+            thrust ? "thrust" : "cut", speed);
         return;
     }
     const uintptr_t who = pick == parrycounter::Target::Attacker ? attacker : nearest;
-    g_parryOwn.Use();
-    char why[192];
-    std::snprintf(why, sizeof(why),
-                  "the mod's perfect parry %llu ms ago, the game slowed nothing; swing %u, a %s "
-                  "at %.0f cm/s, at %s %.1f m",
-                  static_cast<unsigned long long>(now - g_parryOwn.at()), number,
-                  thrust ? "thrust" : "cut", speed,
-                  pick == parrycounter::Target::Attacker ? "the attacker" : "the nearest",
-                  (pick == parrycounter::Target::Attacker ? attackerApart : apart) / 100.0f);
-    TantoOwnStrike(jin, ignore, who, rules.fallbackDamage, why, parrycounter::kName);
+    // The player's swing, as it began the counter: its point 70% along the blade on Jin's body,
+    // the blade, and the tip's motion since the last image.
+    CounterCut cut;
+    cut.speed = speed;
+    cut.thrust = thrust;
+    float jf[3] = {}, hf[3] = {};
+    if (Read(jin + 0x180, jf, sizeof(jf)) && Read(who + 0x180, hf, sizeof(hf))) {
+        const int last = swing::kPoints - 1;
+        float point[3];
+        for (int k = 0; k < 3; ++k) {
+            cut.blade[k] = world[last][k] - world[0][k];
+            point[k] = world[0][k] + 0.7f * cut.blade[k];
+            cut.move[k] = g_worldKnown && dt > 0.0f ? (world[last][k] - g_worldWas[last][k]) / dt
+                                                    : NAN;
+        }
+        const float toward[2] = {hf[0] - jf[0], hf[1] - jf[1]};
+        cut.cut = parrycounter::CutOf(point, jf, toward);
+        cut.known = std::isfinite(cut.move[0]);
+    }
+    g_counterWin.Use();
+    if (gameWindow) {
+        blockhit::CounterUsed();  // the game's window is spent: its X never doubles this
+    }
+    xr::TickPulse(0.5f);
+    char why[160];
+    std::snprintf(why, sizeof(why), "after %s, swing %u, a %s at %.0f cm/s, at %s",
+                  parrycounter::SourceName(source), number, thrust ? "thrust" : "cut", speed,
+                  pick == parrycounter::Target::Attacker ? "the attacker" : "the nearest");
+    CounterDashStart(jin, who, cut, c.parryCounterDamage, why);
 }
 
 // One of the enemies Jin fought lately (aim_target.txt's list, NoteFoe).
@@ -7178,6 +7332,7 @@ void JinState(bool* healthRead, float* health, bool* lifeRead, int32_t* life) {
 }
 
 void NoteAttackerOfJin(uintptr_t attacker) {
+    genjutsu::NoteAttacker(attacker);  // Genjutsu's killer, when a hit would kill Jin
     // The aim and the tell know him from his first attack on Jin. Before the lock: NoteFoe
     // asks IsAlly, which takes it too.
     NoteFoe(attacker);
@@ -7853,12 +8008,15 @@ void BodyKick(uintptr_t jin, uintptr_t target, const float at[3], const float ve
 // `velocity` is the punch's way at its peak speed.
 bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3], bool jab,
                int side, const unarmed::Config& config, unarmed::PunchSwing* swing,
-               bool charged, uint32_t chargeId, int tier = 2, bool assisted = false) {
+               bool charged, uint32_t chargeId, int tier = 2, bool assisted = false,
+               bool dash = false) {
     const bool critical = punchassist::Critical(tier);
     const float share = punchassist::Share(config.assist, tier);
-    char how[96];
+    char how[112];
     std::snprintf(how, sizeof(how), "%s%s", punchassist::TierName(tier),
-                  assisted ? ", ASSISTED (the magnet)" : "");
+                  dash       ? ", the PUNCH DASH (through his guard)"
+                  : assisted ? ", ASSISTED (the magnet)"
+                             : "");
     Hit hit;
     float before = 0.0f, speed = 0.0f;
     const char* refused = nullptr;
@@ -7934,8 +8092,10 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         hit.block = launches && breaks ? charge::kGuardBreak
                     : breaks           ? broken::BreakingBlock(was, wear)
                                        : wear;
-        if (launches) {
-            hit.throughGuard = true;  // as the parry kick's: the launch lands through his guard
+        if (launches || dash) {
+            // As the parry kick's: the launch lands through his guard; the punch dash, as
+            // Mushin's dash-cut, always lands.
+            hit.throughGuard = true;
         }
         if (!MakeHit(hit)) {
             Log("punch: %s hit %llX at %.0f cm/s FAILED", unarmed::HandName(side),
@@ -8344,24 +8504,17 @@ void ParryKickUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         killed ? "; KILLED" : "");
 }
 
-// --- Raiken's flurry (Raiken.h, docs/RAIKEN.md) ----------------------------------------------------
-//
-// While Raiken's focus runs (Mushin's focus begun by the fists' stance), each punch at its peak
-// aimed at an enemy out of the fist's reach dashes Jin into him: Mushin's own dash (OwnDash.h,
-// roommove::SetDash: Jin alone pulled to him, real time, no game move), and the punch lands as he
-// arrives (PunchMeet: its damage by its peak and the hand's closure, its stagger and knock-down;
-// never a one-hit kill). A landed dash punch opens the chain: the next punch prefers another
-// enemy. The camera update only (FistUpdate).
-//
-// RaikenDash is the one call that starts the dash. When the punch dash (feat/punch-dash,
-// PunchDash.h: the same pull and the same landing in real time) is in, Raiken's flurry becomes
-// its PunchDashAsk with Raiken's gate (which lets it run in Mushin's focus), here.
-struct RaikenRun {
+// The punch dash (PunchDash.h, hand_to_hand.txt `dash`): a fast punch aimed at an enemy out of
+// reach dashes Jin to him (Mushin's own dash: roommove::SetDash, real time, no game move) and
+// lands the punch as he arrives (PunchMeet: its peak, its closure, a full fist's stagger,
+// knock-down and launch, through his guard). The camera update only (FistUpdate).
+struct PunchDashRun {
     bool live = false;
     uintptr_t target = 0;
     uint64_t at = 0;
     int side = 1;
     float peak = 0.0f;
+    float aimUp = 110.0f;  // cm over his feet: where the fist was aimed (his head or body)
     bool jab = false;
     int tier = 2;
     bool charged = false;
@@ -8371,156 +8524,172 @@ struct RaikenRun {
     const char* why = nullptr;  // due, but no hit yet: why
     int link = 0;               // its place in the chain (1: the first)
 };
-RaikenRun g_raikenRun;
-raiken::Chain g_raikenChain;
+PunchDashRun g_punchDash;
+punchdash::Chain g_punchChain;
 
-void EndRaikenDash(bool letGo) {
-    if (letGo && g_raikenRun.live) {
+void EndPunchDash(bool letGo) {
+    if (letGo && g_punchDash.live) {
         roommove::SetDash(0);
     }
-    g_raikenRun.live = false;
+    g_punchDash.live = false;
 }
 
-// Another dash has Jin (Mushin's draw-cut's, the challenge's, Hachiman's Fury, Kage-Kubi).
-bool RaikenOtherDash() {
+// Whether another dash, or a game's move, has Jin.
+bool OtherDashRuns() {
     return g_ownDash.live || g_mushinDashAt != 0 || g_fury.chain.live() ||
            (g_kage.step() != kagekubi::Step::Off && g_kage.step() != kagekubi::Step::Done);
 }
 
-// The one start of the flurry's dash (see above): Jin pulled to `target` for the punch `run`.
-void RaikenDash(uintptr_t target, const RaikenRun& run) {
-    g_raikenRun = run;
-    g_raikenRun.live = true;
-    g_raikenRun.target = target;
-    NoteFoe(target);
-    roommove::NoteFoe(target);
-    roommove::SetDash(target);  // to his centre, fast; let go as the punch lands
-}
-
-// A punch at its peak (`side`, `number` its own): Raiken's dash, if it may and an enemy is aimed at.
-// `fist` the knuckles now, `way` the fist's motion against Jin (cm/s).
-void RaikenDashAsk(uintptr_t jin, int side, uint32_t number, float peak, bool landed, bool jab,
-                   const float fist[3], const float way[3], const FistFeed& feed) {
+// A punch at its peak (`side`, `number` its own): dash if it may and someone is in the cone.
+// `fist` the knuckles now, `way` the fist's motion against Jin (cm/s), `root` Jin's feet.
+void PunchDashAsk(uintptr_t jin, int side, uint32_t number, float peak, bool landed, bool jab,
+                  const float fist[3], const float way[3], const FistFeed& feed) {
     static uint32_t asked[2] = {};
     static uint64_t said = 0;
-    if (!mushin::RaikenOn() || asked[side] == number || landed) {
-        return;
+    // Raiken (Raiken.h, docs/RAIKEN.md): in its focus (Mushin's, begun by the fists' stance) the
+    // punch dash is its flurry: raiken.txt's `dash`, `reach`, `cone` and `chain`, and Mushin's
+    // focus is no game move for it.
+    const bool raiken = mushin::RaikenOn();
+    punchdash::Settings s = feed.config.dash;
+    if (raiken) {
+        const raiken::Settings r = raiken::Current();
+        s.on = r.dash;
+        s.reach = r.reach;
+        s.cone = r.cone;
+        s.chain = r.chain;
     }
-    const raiken::Settings s = raiken::Current();
-    if (!s.dash) {
-        return;
+    punchdash::Gate g;
+    g.on = s.on;
+    g.peak = peak;
+    g.speed = s.speed;
+    g.landed = landed;
+    g.tried = asked[side] == number;
+    g.armSprint = feed.armSprint;
+    g.gameMove = g_moving.load(std::memory_order_relaxed) || roommove::PairMoves() ||
+                 (mushin::Active() && !raiken) || challenge::Slowed();
+    g.dashing = g_punchDash.live || OtherDashRuns();
+    g.onFoot = roommove::OnFoot();
+    punchdash::No no = punchdash::Check(g);
+    if (no == punchdash::No::Off || no == punchdash::No::Slow || no == punchdash::No::Tried) {
+        return;  // every slow hand movement: not said
     }
     asked[side] = number;
     const uint64_t now = GetTickCount64();
-    const char* no = g_raikenRun.live                      ? "a dash of Raiken's runs already"
-                     : RaikenOtherDash()                   ? "another dash has Jin"
-                     : g_moving.load(std::memory_order_relaxed) || roommove::PairMoves()
-                                                           ? "a game's move or pair has Jin"
-                     : !roommove::OnFoot()                 ? "Jin is not on his feet"
-                                                           : nullptr;
-    static debugtools::NearFoe listed[32];
-    raiken::Foe foes[32];
+    punchdash::Foe foes[kFoes];
     int n = 0;
-    raiken::Pick pick;
+    punchdash::Pick pick;
     float gaze = 0.0f;
     bool gazeKnown = false;
-    if (!no) {
-        debugtools::FoeCount counted;
-        const int count = debugtools::AllFoesNear(listed, 32, s.reach + 100.0f, &counted);
-        for (int i = 0; i < count; ++i) {
-            if (!allfoes::Dashable(listed[i].dz) || !StrikableNow(listed[i].who)) continue;
-            foes[n].who = listed[i].who;
-            foes[n].dx = listed[i].dx;
-            foes[n].dy = listed[i].dy;
+    if (no == punchdash::No::None) {
+        for (auto& f : g_foes) {
+            const uintptr_t foe = f.load(std::memory_order_relaxed);
+            float there[3];
+            bool twice = false;
+            for (int i = 0; i < n; ++i) twice = twice || foes[i].who == foe;
+            if (twice || !LungeFoe(foe, there) || LifeOf(foe) != 0) {
+                continue;
+            }
+            foes[n].who = foe;
+            std::memcpy(foes[n].at, there, sizeof(foes[n].at));
             ++n;
         }
         gazeKnown = Gaze(&gaze);
-        const float flat = std::sqrt(way[0] * way[0] + way[1] * way[1]);
-        const bool wayKnown = std::isfinite(flat) && flat >= 150.0f;
-        const uint64_t avoid = g_raikenChain.Avoid(now, s.chain);
-        pick = raiken::Choose(s, foes, n, gazeKnown, gaze, wayKnown, wayKnown ? std::atan2(way[1], way[0]) : 0.0f,
-                              avoid);
-        if (pick.index < 0) no = "no enemy aimed at beyond the fist's reach";
+        const uint64_t avoid = g_punchChain.Avoid(now, s.chain);
+        pick = punchdash::Choose(s, feed.root, gazeKnown, gaze, way, foes, n, avoid);
+        if (pick.index < 0) {
+            no = punchdash::No::NoTarget;
+        }
     }
-    if (no) {
+    if (no != punchdash::No::None) {
         if (now - said >= 500) {
             said = now;
-            Log("%s: the %s fist's punch (peak %.0f cm/s) does not dash: %s (%d enemies within %.1f m, "
-                "the gaze %s): the fist's own hit only",
-                raiken::kName, unarmed::HandName(side), peak, no, n, s.reach / 100.0f,
+            Log("punch dash: the %s fist's punch (peak %.0f cm/s) does NOT dash: %s (%d enemies "
+                "known, the gaze %s)",
+                unarmed::HandName(side), peak, punchdash::Name(no), n,
                 gazeKnown ? "known" : "not known");
         }
         return;
     }
     const uintptr_t target = static_cast<uintptr_t>(foes[pick.index].who);
-    const bool chained = g_raikenChain.Open(now, s.chain);
-    RaikenRun run;
-    run.at = now;
-    run.side = side;
-    run.peak = peak;
-    run.jab = jab;
-    run.tier = feed.tier[side];
-    run.charged = feed.charged;
-    run.chargeId = feed.chargeId;
-    run.config = feed.config;
-    run.swing.Update(std::fmax(peak, feed.config.light), feed.config);
-    run.link = chained ? g_raikenChain.links() + 1 : 1;
-    (void)fist;
-    RaikenDash(target, run);
-    Log("%s: the %s fist (%s, peak %.0f cm/s, %s) DASHES into %llX, %.1f m away, %.0f deg off the "
-        "%s: Mushin's own dash%s",
-        raiken::kName, unarmed::HandName(side), punchassist::TierName(run.tier), peak,
-        jab ? "a jab" : "a hook", static_cast<unsigned long long>(target), pick.gap / 100.0f, pick.off,
-        pick.byGaze ? "gaze" : "fist's way", chained ? "; the CHAIN's next link" : "");
+    const bool chained = g_punchChain.Open(now, s.chain);
+    PunchDashRun& d = g_punchDash;
+    d = PunchDashRun{};
+    d.live = true;
+    d.target = target;
+    d.at = now;
+    d.side = side;
+    d.peak = peak;
+    d.jab = jab;
+    d.tier = feed.tier[side];
+    d.charged = feed.charged;
+    d.chargeId = feed.chargeId;
+    d.config = feed.config;
+    d.swing.Update(std::fmax(peak, feed.config.light), feed.config);  // a punch of its own
+    d.link = chained ? g_punchChain.links() + 1 : 1;
+    // Where the fist was aimed: its height over Jin's feet, on his body's line (PunchAssist.h).
+    const float up = fist[2] - feed.root[2];
+    d.aimUp = std::isfinite(up) ? std::fmax(punchassist::kHipsUp, std::fmin(170.0f, up)) : 110.0f;
+    NoteFoe(target);
+    roommove::NoteFoe(target);
+    roommove::SetDash(target);  // to his centre, fast; let go as the punch lands
+    Log("punch dash: the %s fist (%s, peak %.0f cm/s, %s) DASHES to %llX, %.1f m away, %.0f deg "
+        "off the %s (dash_reach %.1f m, dash_cone %.0f): Mushin's own dash, %s%s",
+        unarmed::HandName(side), punchassist::TierName(d.tier), peak, jab ? "a jab" : "a hook",
+        static_cast<unsigned long long>(target), pick.gap / 100.0f, pick.off,
+        pick.byGaze ? "gaze" : "fist's way", s.reach / 100.0f, s.cone,
+        raiken ? "RAIKEN's flurry (raiken.txt's reach and cone)" : "real time",
+        chained ? "; the CHAIN's next link" : "");
 }
 
-// Each camera update while Raiken's dash runs: the pull, and the punch as Jin arrives. `swings`
-// the fists' own punches (a fist that reached him first is the landing).
-void RaikenDashStep(uintptr_t jin, uintptr_t ignore, bool on, unarmed::PunchSwing swings[2]) {
-    RaikenRun& d = g_raikenRun;
+// Each camera update while a punch dash runs: the pull, and the punch as Jin arrives.
+// `swings` the fists' own punches (a fist that reached him first is the landing).
+void PunchDashStep(uintptr_t jin, uintptr_t ignore, bool on, unarmed::PunchSwing swings[2]) {
+    PunchDashRun& d = g_punchDash;
     if (!d.live) {
         return;
     }
     const uint64_t now = GetTickCount64();
     const uintptr_t target = d.target;
     const uint64_t since = now - d.at;
-    if (RaikenOtherDash()) {
-        Log("%s: the dash into %llX: another dash took Jin after %llu ms: it ends", raiken::kName,
+    if (g_ownDash.live || (g_kage.step() != kagekubi::Step::Off && g_kage.step() != kagekubi::Step::Done)) {
+        Log("punch dash: on %llX: another dash took Jin after %llu ms (Mushin's, the challenge's or "
+            "Kage-Kubi's): the punch dash ends",
             static_cast<unsigned long long>(target), static_cast<unsigned long long>(since));
-        EndRaikenDash(false);
+        EndPunchDash(false);
         return;
     }
-    if (!on || !jin || !ignore || !mushin::RaikenOn()) {
-        Log("%s: the dash into %llX ENDED after %llu ms (Raiken over, Jin down, a game's move, or the "
-            "hits not ready)",
-            raiken::kName, static_cast<unsigned long long>(target), static_cast<unsigned long long>(since));
-        g_raikenChain.Missed();
-        EndRaikenDash(true);
+    if (!on || !jin || !ignore) {
+        Log("punch dash: on %llX: ENDED after %llu ms: the fists stopped (Jin down, a game's move, "
+            "the arm sprint, or the hits not ready)",
+            static_cast<unsigned long long>(target), static_cast<unsigned long long>(since));
+        g_punchChain.Missed();
+        EndPunchDash(true);
         return;
     }
     if (!Strikable(target) || LifeOf(target) != 0) {
-        Log("%s: the dash into %llX: he is dead, dying or gone %llu ms in: the pull lets go",
-            raiken::kName, static_cast<unsigned long long>(target), static_cast<unsigned long long>(since));
-        EndRaikenDash(true);
+        Log("punch dash: on %llX: he is dead, dying or gone %llu ms in: no punch, the pull lets go",
+            static_cast<unsigned long long>(target), static_cast<unsigned long long>(since));
+        EndPunchDash(true);
         return;
     }
+    // The fist itself got there first (its rays or the magnet): that is the landing.
     const unarmed::PunchSwing& own = swings[d.side];
     if (own.hits() > 0 && !own.May(target) && own.fast()) {
-        Log("%s: the dash into %llX: the %s fist's own punch landed on him %llu ms in: the pull lets go",
-            raiken::kName, static_cast<unsigned long long>(target), unarmed::HandName(d.side),
+        Log("punch dash: on %llX: the %s fist's own punch landed on him %llu ms in: the pull lets go",
+            static_cast<unsigned long long>(target), unarmed::HandName(d.side),
             static_cast<unsigned long long>(since));
-        g_raikenChain.Landed(target, now);
-        EndRaikenDash(true);
+        g_punchChain.Landed(target, now);
+        EndPunchDash(true);
         return;
     }
     const float apart = ApartOnGround(jin, target);
     const owndash::Step step = owndash::StepAt(apart, since);
     if (step == owndash::Step::Missed) {
-        Log("%s: the dash into %llX MISSED after %llu ms (%s), %.1f m apart: the pull lets go",
-            raiken::kName, static_cast<unsigned long long>(target), static_cast<unsigned long long>(since),
+        Log("punch dash: on %llX: MISSED after %llu ms (%s), %.1f m apart: the pull lets go",
+            static_cast<unsigned long long>(target), static_cast<unsigned long long>(since),
             d.why ? d.why : "never close enough", apart / 100.0f);
-        g_raikenChain.Missed();
-        EndRaikenDash(true);
+        g_punchChain.Missed();
+        EndPunchDash(true);
         return;
     }
     if (!owndash::HitDue(step)) {
@@ -8533,7 +8702,7 @@ void RaikenDashStep(uintptr_t jin, uintptr_t ignore, bool on, unarmed::PunchSwin
     Hit unused;
     float plain = 25.0f;
     groundray::BladeHit met;
-    if (const char* why = RayHitOn(jin, ignore, target, &unused, &plain, nullptr, &met)) {
+    if (const char* why = RayHitOn(jin, ignore, target, &unused, &plain, nullptr, &met, d.aimUp)) {
         d.why = why;  // again on the next update, until the dash's time is over
         return;
     }
@@ -8541,27 +8710,27 @@ void RaikenDashStep(uintptr_t jin, uintptr_t ignore, bool on, unarmed::PunchSwin
     float velocity[3] = {};
     if (Read(jin + 0x180, from, sizeof(from)) && Read(target + 0x180, there, sizeof(there))) {
         from[2] += 130.0f;
-        there[2] += 110.0f;
-        float dir[3] = {there[0] - from[0], there[1] - from[1], there[2] - from[2]};
-        const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-        for (int k = 0; k < 3 && len > 1e-3f && std::isfinite(len); ++k) velocity[k] = dir[k] / len * d.peak;
+        there[2] += d.aimUp;
+        punchdash::Toward(from, there, d.peak, velocity);
     }
     const bool landed = PunchMeet(jin, met, velocity, d.jab, d.side, d.config, &d.swing, d.charged,
-                                  d.chargeId, d.tier, false);
+                                  d.chargeId, d.tier, false, true);
+    if (landed && mushin::RaikenOn()) {
+        mushin::NoteDashStrike(target, "Raiken's dash punch");  // the focus's lightning
+    }
     if (landed) {
         swings[d.side].Hit(target);  // the fist's own rays do not hit him again in this punch
         arbiter::NoteHit();
-        g_raikenChain.Landed(target, now);
-        mushin::NoteDashStrike(target, "Raiken's dash punch");  // the focus's lightning
+        g_punchChain.Landed(target, now);
     } else {
-        g_raikenChain.Missed();
+        g_punchChain.Missed();
     }
-    Log("%s: the dash into %llX: the punch %s %llu ms in (%s, %.1f m apart)%s", raiken::kName,
+    Log("punch dash: on %llX: the punch %s %llu ms in (%s, %.1f m apart, aimed %.0f cm up)%s",
         static_cast<unsigned long long>(target), landed ? "LANDED" : "was REFUSED (see punch:)",
         static_cast<unsigned long long>(since),
         step == owndash::Step::HitArrived ? "as he arrived" : "at the dash's time", apart / 100.0f,
-        landed ? (d.link > 1 ? "; the chain goes on" : "; the chain is open") : "");
-    EndRaikenDash(true);
+        d.aimUp, landed ? (d.link > 1 ? "; the chain goes on" : "; the chain is open") : "");
+    EndPunchDash(true);
 }
 
 // Follows the fists (hand_to_hand.txt): for each closed fist, three places along its knuckles
@@ -8617,8 +8786,8 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         }
         posted = 0;
     }
-    // Raiken's flurry (Raiken.h): the pull, and the punch as Jin arrives.
-    RaikenDashStep(jin, ignore, on, swings);
+    // The punch dash (PunchDash.h): the pull, and the punch as Jin arrives.
+    PunchDashStep(jin, ignore, on, swings);
     if (!on) {
         for (int side = 0; side < 2; ++side) {
             lastKnown[side] = false;
@@ -8706,7 +8875,7 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
             const bool going = punches[side].Update(known && !jump ? fastest : 0.0f,
                                                     attacklunge::Settings().fistMin);
             punchNumber = punches[side].number();
-            if (!g_raikenRun.live) {  // Raiken's dash pulls Jin itself
+            if (!g_punchDash.live) {  // the punch dash pulls Jin itself
                 LungeSwing(jin, ignore, side == 1 ? lunge::Source::Fist : lunge::Source::LeftFist,
                            punches[side].number(), going, punches[side].peak());
             }
@@ -8747,9 +8916,9 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
                     }
                 }
             }
-            // Raiken's flurry (Raiken.h): a punch at an enemy out of reach dashes into him.
-            RaikenDashAsk(jin, side, punchNumber, peak, swings[side].hits() > 0, jab[side], b,
-                          v[kPlaces - 1], feed);
+            // The punch dash (PunchDash.h): a fast punch at an enemy out of reach dashes to him.
+            PunchDashAsk(jin, side, punchNumber, peak, swings[side].hits() > 0, jab[side], b,
+                         v[kPlaces - 1], feed);
         }
         std::memcpy(last[side], now, sizeof(last[side]));
         lastKnown[side] = true;
@@ -8907,7 +9076,7 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
                    g_swing.peak());
         DodgeCounter(jin);
         TantoImpale(jin, ignore);
-        ParryOwnStrike(jin, ignore, GetTickCount64());
+        ParryOwnStrike(jin, GetTickCount64(), world, dt);
     }
     {
         bool jump = false;
@@ -8921,6 +9090,15 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
         }
         for (int i = 0; i < swing::kPoints; ++i) {
             g_worldSpeed[i] = g_worldKnown && !jump && dt > 0.0f ? speeds[i] : 0.0f;
+        }
+        if (main) {
+            const int last = swing::kPoints - 1;
+            std::lock_guard guard(g_lock);
+            for (int k = 0; k < 3; ++k) {
+                g_tipMove[k] = g_worldKnown && !jump && dt > 0.0f
+                                   ? (world[last][k] - g_worldWas[last][k]) / dt
+                                   : NAN;
+            }
         }
         std::memcpy(g_worldWas, world, sizeof(world));
         g_worldKnown = true;
@@ -9146,6 +9324,26 @@ bool GhostAnchor(uintptr_t jin, uintptr_t foe, float anchorCm, float out[3], flo
         out[2] = c[2] + 130.0f;
     }
     return true;
+}
+
+// Iai's empty flash (IaiGame.cpp: a fast draw with no enemy to dash to): a glint off the blade's
+// tip along its motion, so the draw never feels dead.
+void EmptyFlashNow() {
+    static uint32_t count = 0;
+    sparks::Burst burst;
+    {
+        std::lock_guard guard(g_lock);
+        const int last = swing::kPoints - 1;
+        for (int k = 0; k < 3; ++k) {
+            burst.at[k] = g_world[last][k];
+            burst.away[k] = std::isfinite(g_tipMove[k]) ? g_tipMove[k] : (k == 2 ? 1.0f : 0.0f);
+        }
+    }
+    if (!std::isfinite(burst.at[0] + burst.at[1] + burst.at[2])) return;
+    burst.power = 0.7f;
+    burst.size = 0.6f;
+    burst.seed = 0x165667B1u * ++count;
+    blockhit::Contact(&burst, -1, true);
 }
 
 // Sparks where a ghost stands or strikes (sparks.txt shows them; the newest two are drawn).
@@ -9472,6 +9670,8 @@ void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
 
 }  // namespace
 
+void EmptyFlash() { EmptyFlashNow(); }
+
 void SetGhostHost(bool exists, const std::string& text) {
     const ghosthost::Config c = ghosthost::Parse(exists, text);
     ghosthost::Config was;
@@ -9520,6 +9720,114 @@ void CastHachiman(bool spend, float resolve) {
     g_furyResolve.store(resolve, std::memory_order_relaxed);
     g_furyAsk.store(GetTickCount64(), std::memory_order_relaxed);
 }
+
+// Genjutsu's stab (Genjutsu.h, GenjutsuGame.cpp), the camera update only: Jin was put behind his
+// killer; here the game's own stealth kill is asked at him (the hidden tanto's keys, as the
+// lethal tanto's trigger asks it: AskBackstab, Kind::Backstab with the mod's killing hit behind
+// it), else the mod's own killing hit through his guard (IaiCut's rays, his health and one more).
+std::atomic<uintptr_t> g_genjutsuAsk{0};
+
+void GenjutsuStrikeStep(uintptr_t jin, uintptr_t ignore, bool dead) {
+    const uintptr_t target = g_genjutsuAsk.exchange(0, std::memory_order_relaxed);
+    if (!target) return;
+    const char* tag = genjutsu::kName;
+    if (kagekubi::Slowed()) kagekubi::EndSlow("Genjutsu's stab (the game's move plays at 1)");
+    if (!jin || dead || !StrikableNow(target)) {
+        Log("%s: the stab on %llX NOT made: %s", tag, static_cast<unsigned long long>(target),
+            !jin ? "Jin is not found" : dead ? "Jin is down" : "he is dead, down or gone already");
+        genjutsu::Struck(target, false, "not made");
+        return;
+    }
+    const float health = Health(target);
+    Hit own;
+    float plain = 0.0f;
+    const char* how = nullptr;
+    const char* fail = ignore ? IaiCut(jin, ignore, target, &own, &plain, &how)
+                              : "Jin's body is not known";
+    if (!fail) {
+        own.amount = health + 1.0f;
+        own.throughGuard = true;
+    }
+    const bool canHit = !fail && g_on.load(std::memory_order_relaxed) &&
+                        g_ready.load(std::memory_order_relaxed) && !g_failed.load();
+    // The game's stealth kill, asked.
+    const char* askWhy = nullptr;
+    uint64_t yesKey = 0;
+    if (!g_moving.load(std::memory_order_relaxed)) {
+        const uint64_t now = GetTickCount64();
+        uintptr_t holder = 0;
+        int32_t moveBefore = gamemove::kMoveStateUnknown;
+        if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+            uintptr_t was = 0;
+            ReadValue(holder + kAttackTarget, &was);
+            if (was != target) WriteTarget(holder + kAttackTarget, target);
+            if (!ReadValue(holder + gamemove::kMoveStateOffset, &moveBefore)) {
+                moveBefore = gamemove::kMoveStateUnknown;
+            }
+        }
+        const int64_t action = JinAction(jin);
+        const uint64_t moveTick = g_jinMoves.load(std::memory_order_relaxed);
+        {
+            std::lock_guard guard(g_tantoHoldLock);
+            g_assassinBefore = g_tantoHold;
+        }
+        {
+            std::lock_guard guard(g_moveLock);
+            g_dive = DiveAsk{};
+            g_pendingHit = own;
+            g_pendingKnown = canHit;
+            g_pendingKills = canHit;
+            g_finishTarget.store(target, std::memory_order_relaxed);
+            g_moveXAt.store(now, std::memory_order_relaxed);
+            g_move.Start(gamemove::Kind::Backstab, now, MoveValue(gamemove::Kind::Backstab, target),
+                         action, false, 1.0f, moveBefore);
+            g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+            g_moveLanded.store(false, std::memory_order_relaxed);
+            g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+            g_moveActed.store(false, std::memory_order_relaxed);
+            g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
+            g_moveIsMushin.store(false, std::memory_order_relaxed);
+            g_moveTanto.store(false, std::memory_order_relaxed);
+            g_moveAssassin.store(true, std::memory_order_relaxed);
+            g_moving.store(true, std::memory_order_relaxed);
+        }
+        AskBackstab(jin, target, &askWhy, &yesKey);
+        if (yesKey) {
+            if (g_jinMoves.load(std::memory_order_relaxed) != moveTick) {
+                std::lock_guard guard(g_moveLock);
+                g_move.NoteStarted(now);
+            }
+            Log("%s: the game PLAYS its stealth kill %016llX on %llX from behind (%.1f health; the "
+                "mod's killing hit behind it%s)",
+                tag, static_cast<unsigned long long>(yesKey), static_cast<unsigned long long>(target),
+                health, canHit ? "" : ": NONE, the game's move alone");
+            genjutsu::Struck(target, true, "the game's stealth kill");
+            return;
+        }
+        {
+            std::lock_guard guard(g_moveLock);
+            g_move.Cancel();
+            g_moveAssassin.store(false, std::memory_order_relaxed);
+            g_moving.store(false, std::memory_order_relaxed);
+            g_pendingKnown = false;
+            g_pendingKills = false;
+        }
+    }
+    // The mod's own killing hit.
+    bool killed = false;
+    float before = 0.0f;
+    const bool made = canHit && IaiMakeCut(own, plain, plain > 0.0f ? (health + 1.0f) / plain : 1.0f,
+                                           800.0f, &killed, &before);
+    Log("%s: the game's stealth kill %s (%s): the mod's own killing hit on %llX %s (%.1f into %.1f "
+        "health, through his guard, by %s)%s",
+        tag, g_moving.load(std::memory_order_relaxed) ? "not asked" : "REFUSED",
+        askWhy ? askWhy : g_moving.load(std::memory_order_relaxed) ? "a game move has Jin" : "no to every key",
+        static_cast<unsigned long long>(target), made ? "MADE" : "FAILED", own.amount, before,
+        how ? how : fail ? fail : "?", killed ? "; he dies" : "");
+    genjutsu::Struck(target, made, made ? "the mod's own killing hit" : "nothing landed");
+}
+
+void GenjutsuStrike(uintptr_t target) { g_genjutsuAsk.store(target, std::memory_order_relaxed); }
 
 void NoteJinStruck(float amount) {
     if (amount > 0.0f) g_jinStruck.fetch_add(1, std::memory_order_relaxed);
@@ -9994,6 +10302,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     OwnDashStep(jin, ignore, dead, now);
     // Hachiman's Fury (Hachiman.h): a hand sign's chain of dash-cuts (or the game's flurry).
     HachimanStep(jin, ignore, dead, now);
+    // Genjutsu (GenjutsuGame.h): the stab behind the killer after the swap.
+    GenjutsuStrikeStep(jin, ignore, dead);
     // The Iai Flash (IaiGame.h): the game's counter asked at him, followed; the fallback hit.
     IaiStep(jin, ignore, dead, now,
             g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
@@ -10073,12 +10383,24 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         }
         blockhit::ArmGuards arms;
         arms.on = fistsFresh && !dead && !Finishing() && unarmed::Guards(fists.config);
+        // Why it is not, for the log: the game's finisher or move has his arms (the live log of
+        // 2026-12-11: every "off" came at a finisher, a menu, or Jin downed), no pose of his arms
+        // (a menu, a cutscene), or the file.
+        arms.offWhy = !unarmed::Guards(fists.config) ? " (hand_to_hand.txt: noguard, or the file is "
+                                                       "not there)"
+                      : dead                         ? " (Jin is down)"
+                      : Finishing()                  ? " (a game's move has his arms: a finisher, "
+                                                       "a counter, a grab)"
+                      : !fistsFresh                  ? " (no pose of his arms in 0.1 s: a menu, a "
+                                                       "cutscene)"
+                                                     : nullptr;
         arms.reach = fists.config.reach;
         arms.soft = fists.config.soft;
         arms.perfect = fists.config.perfect;
         for (int side = 0; side < 2; ++side) {
             arms.known[side] = fists.arm[side];
             arms.guards[side] = fists.arm[side] && fists.guards[side];
+            arms.place[side] = fists.place[side];
             arms.mayParry[side] = fists.mayParry[side];
             std::memcpy(arms.from[side], fists.forearm[side][0], sizeof(arms.from[side]));
             std::memcpy(arms.to[side], fists.forearm[side][1], sizeof(arms.to[side]));

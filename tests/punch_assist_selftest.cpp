@@ -36,6 +36,12 @@ void TestTiers() {
 
 void TestRadius() {
     pa::Settings s;
+    Check("radius: three times its first volume by default (the owner: \"like 300%\")",
+          Near(s.assist, 3.0f) && Near(pa::Radius(s, 1100.0f), 3.0f * (pa::kBaseRadius + pa::kSpeedRadius)));
+    s.assist = 9.0f;
+    Check("radius: at most kMostAssist times", Near(pa::Radius(s, 1100.0f),
+                                                    pa::kMostAssist * (pa::kBaseRadius + pa::kSpeedRadius)));
+    s.assist = 1.0f;
     Check("radius: grows with speed", pa::Radius(s, 300.0f) < pa::Radius(s, 1100.0f) &&
                                           Near(pa::Radius(s, 1100.0f), pa::kBaseRadius + pa::kSpeedRadius) &&
                                           Near(pa::Radius(s, 5000.0f), pa::Radius(s, 1100.0f)));
@@ -47,7 +53,8 @@ void TestRadius() {
 }
 
 void TestChoose() {
-    const pa::Settings s;
+    pa::Settings s;
+    s.assist = 1.0f;  // the first volume: these distances were set for it
     const float jin[3] = {0.0f, 0.0f, 0.0f};
     const float feet[3] = {90.0f, 0.0f, 0.0f};
     pa::Body bodies[2] = {pa::BodyAt(0xA, feet, nullptr), {}};
@@ -76,6 +83,9 @@ void TestChoose() {
           pa::Choose(s, fist, toward, farJin, 900.0f, bodies, 2).index < 0);
     const float on[3] = {90.0f, 0.0f, 130.0f};
     Check("choose: on him, any heading", pa::Choose(s, on, away, jin, 900.0f, bodies, 1).index == 0);
+    const pa::Settings strong;  // the default: three times the volume
+    Check("choose: three times the magnet, a fast punch 70 cm short lands",
+          pa::Choose(strong, far, toward, jin, 1100.0f, bodies, 1).index == 0);
 }
 
 void TestRayAndSpeed() {
@@ -112,7 +122,7 @@ void TestInFront() {
 
 void TestWords() {
     const tsv::unarmed::Config plain = tsv::unarmed::Parse(true, "");
-    Check("words: the defaults", Near(plain.assist.assist, 1.0f) && Near(plain.assist.reach, 130.0f) &&
+    Check("words: the defaults", Near(plain.assist.assist, 3.0f) && Near(plain.assist.reach, 130.0f) &&
                                      Near(plain.assist.speed, 300.0f) &&
                                      Near(plain.assist.none, 1.0f / 3.0f) && Near(plain.assist.one, 2.0f / 3.0f));
     const tsv::unarmed::Config c = tsv::unarmed::Parse(
@@ -123,8 +133,10 @@ void TestWords() {
     const tsv::unarmed::Config one = tsv::unarmed::Parse(true, "open_hand 0.1");
     Check("words: one open_hand keeps the second", Near(one.assist.none, 0.1f) &&
                                                        Near(one.assist.one, 2.0f / 3.0f));
-    const tsv::unarmed::Config bad = tsv::unarmed::Parse(true, "assist 3 assist_reach 9 open_hand -1");
-    Check("words: out of range is ignored", Near(bad.assist.assist, 1.0f) &&
+    const tsv::unarmed::Config three = tsv::unarmed::Parse(true, "assist 3");
+    Check("words: assist up to 4", Near(three.assist.assist, 3.0f));
+    const tsv::unarmed::Config bad = tsv::unarmed::Parse(true, "assist 5 assist_reach 9 open_hand -1");
+    Check("words: out of range is ignored", Near(bad.assist.assist, 3.0f) &&
                                                 Near(bad.assist.reach, 130.0f) &&
                                                 Near(bad.assist.none, 1.0f / 3.0f));
     tsv::unarmed::PunchSwing swing;

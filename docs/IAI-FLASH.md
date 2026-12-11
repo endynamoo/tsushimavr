@@ -198,3 +198,21 @@ What each result means:
   a deeper change.
 
 With `probe` in iai.txt the same draws also log the time scale every 100 ms.
+
+## Every fast draw flashes (2026-12-11)
+
+The owner: "Iai Flash should always trigger when you draw fast no matter what, even in the air."
+
+- `across` is 0 by default (was 10): the exit speed alone decides. A live iai.txt that still says
+  `across 10` keeps the old test.
+- The game's counter window and a dash already out no longer refuse the draw (the window's swing
+  is the dash-kill now, ParryCounter.h; a dash already out gives the cooldown back). A finisher
+  or Kage-Kubi that holds Jin's body still does, with its log line.
+- `strike own` (the default) is the dash-kill, near or far: Mushin's own dash to him (no distance
+  inside the blade's reach), a sure kill (`damage` times the weapon's on an elite or a boss),
+  always connecting (the own cut finds him if no ray does), and the draw's own blade and motion
+  put on his body for dismember.txt's `across` and `head_across`.
+- In the air: the census takes enemies up to 15 m below Jin's feet (a jump, a fall, a leap off a
+  roof); the dash pulls him across while the game keeps his fall and landing (jump.txt: no fall
+  damage). Not tried in the headset yet.
+- No enemy in reach: an empty flash, a glint off the blade's tip and a sharp pulse; no cooldown.

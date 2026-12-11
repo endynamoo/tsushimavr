@@ -309,6 +309,26 @@ void TestHachimanChain() {
                                           hm::CutPulse(5) <= 1.0f);
 }
 
+// Genjutsu (Genjutsu.h): 2 Resolve spent here when it is armed, no cooldown.
+void TestGenjutsu() {
+    js::Spell s = js::Spell::Count;
+    Check("genjutsu: its id", js::SpellOfId("genjutsu", &s) && s == js::Spell::Genjutsu);
+    Check("genjutsu: its name", std::string(js::SpellName(js::Spell::Genjutsu)) == "Genjutsu");
+    const js::Config d = js::Parse("");
+    Check("genjutsu: 2 Resolve, no cooldown, paid here",
+          Near(d.rule(js::Spell::Genjutsu).cost, 2.0f) && Near(d.rule(js::Spell::Genjutsu).cooldownS, 0.0f) &&
+              !d.rule(js::Spell::Genjutsu).selfPays && !d.rule(js::Spell::Genjutsu).smokeFirst);
+    js::Book b;
+    Check("genjutsu: 1.5 is not enough",
+          b.Decide(js::Spell::Genjutsu, d, Have(0, 1.5f)).refusal == js::Refusal::Resolve);
+    const js::Decision x = b.Decide(js::Spell::Genjutsu, d, Have(0, 2.0f));
+    Check("genjutsu: 2 casts, 2 paid", x.refusal == js::Refusal::None && x.pay == js::Pay::Resolve &&
+                                           Near(x.resolve, 2.0f));
+    b.Commit(js::Spell::Genjutsu, d, 0);
+    Check("genjutsu: again at once", b.Decide(js::Spell::Genjutsu, d, Have(1, 2.0f)).refusal == js::Refusal::None);
+    Check("genjutsu: jutsu.txt's cost", Near(js::Parse("cost genjutsu 1\n").rule(js::Spell::Genjutsu).cost, 1.0f));
+}
+
 void TestSpiritDog() {
     js::Spell s = js::Spell::Count;
     Check("dog: its id", js::SpellOfId("spirit_dog", &s) && s == js::Spell::SpiritDog);
@@ -448,6 +468,7 @@ int main() {
     TestHachimanPlan();
     TestHachimanChain();
     TestSpiritDog();
+    TestGenjutsu();
     TestFeel();
     std::printf("jutsu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

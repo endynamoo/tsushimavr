@@ -35,6 +35,7 @@ void TestDefaults() {
     Check("defaults: whole keys", Near(c.cost(Ability::Mushin).ki, 1) && Near(c.cost(Ability::KageKubi).ki, 1) &&
                                       Near(c.cost(Ability::ChiHomura).ki, 1) && Near(c.cost(Ability::Kemuri).ki, 1) &&
                                       Near(c.cost(Ability::GhostHost).ki, 2) && Near(c.cost(Ability::SpiritDog).ki, 2) &&
+                                      Near(c.cost(Ability::Genjutsu).ki, 2) &&
                                       Near(c.cost(Ability::Hachiman).ki, 3));
     Check("defaults: Iai free (iai.txt's own)", Near(c.cost(Ability::Iai).ki, 0));
     Check("defaults: gains", Near(c.gain(Source::PerfectParry), 0.5f) && Near(c.gain(Source::PerfectDodge), 0.4f) &&

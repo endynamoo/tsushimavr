@@ -124,6 +124,9 @@ bool AskGuard(GuardAsk* out);
 // Any thread: Mushin's strike is not over: its game move (the dive or X) still has Jin's body,
 // or its late hit is still to come. The chain re-arms only after (Mushin.h FocusInput).
 bool MushinStrikeBusy();
+// Iai's empty flash (a fast draw with no enemy to dash to): a glint off the blade's tip. Any
+// thread.
+void EmptyFlash();
 // Any thread: Mushin's strike has Jin's body now (the dive or X): the game's animation takes his
 // arms at once (NativeFinisher.h SetQuickLetGo), as a pair of ours does.
 bool MushinStrikeHolds();
@@ -145,6 +148,10 @@ bool GhostHostUp();
 // `spend`: `resolve` Resolve is taken when it begins (nothing, and the cooldown refunded, if no
 // enemy is in reach or Jin is busy).
 void CastHachiman(bool spend, float resolve);
+// Genjutsu (GenjutsuGame.cpp), any thread: Jin's stab on `target` from behind after the swap. The
+// camera update asks the game's stealth kill at him, else makes the mod's own killing hit, and
+// answers by genjutsu::Struck.
+void GenjutsuStrike(uintptr_t target);
 // The challenge's chain-slash (ChallengeGame.cpp), any thread: a link on `target`: the camera
 // update runs Mushin's own dash and hit on him (`sure`: a kill) and answers by challenge::CutOver.
 void AskChainDash(uintptr_t target, bool sure);
@@ -228,6 +235,7 @@ struct FistFeed {
     float knuckles[2][2][3] = {};   // [side][from the wrist's side, to the fingers']
     bool arm[2] = {};               // the forearm's place is known
     bool guards[2] = {};            // and it guards now (unarmed::ArmInFront)
+    uint8_t place[2] = {};          // where it is (unarmed::ArmPlace), for the log
     bool mayParry[2] = {};          // its hand is empty
     float forearm[2][2][3] = {};    // [side][the elbow's end, past the wrist]
     float root[3] = {};             // Jin's root: the fists' and arms' speed is against it

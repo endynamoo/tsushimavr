@@ -96,6 +96,7 @@
 #include "xr/MenuGrip.h"
 #include "game/MainMenuGame.h"
 #include "game/HandSigns.h"
+#include "game/SignPose.h"
 #include "game/MapScroll.h"
 #include "game/GameMenuGame.h"
 #include "game/JutsuGame.h"
@@ -4291,6 +4292,40 @@ void ReadKi() {
 // The stance's feel (game/Jutsu.h Feel): a hum while it is held, a tick half way to a sign.
 jutsu::Feel g_signFeel;
 
+// The stance's poses (game/SignPose.h, hand_signs.txt `poses`): each palm held at its baseline
+// tipped by its sign's step, snapped in 80 ms (the hands' poses below, PollActions), and the
+// shapes the fingers take (CameraProbe.cpp PoseFingers reads them: SignPose).
+signpose::Palms g_signPalms;
+signpose::PalmsOut g_signPalmsOut;
+std::atomic<bool> g_signPoseActive{false};
+std::atomic<int> g_signPoseShape[2] = {0, 0};
+std::atomic<uint64_t> g_signPoseTick{0};
+
+void UpdateSignPoses(const handsigns::Output& out, const handsigns::Config& config, float dt) {
+    const int bin[2] = {out.hand[0].bin, out.hand[1].bin};
+    const bool stance = config.on && out.stance;
+    g_signPalmsOut = g_signPalms.Update(stance, config.poses, bin, config.step, dt);
+    const signpose::Pair pair =
+        signpose::ShapesFor(g_signPalmsOut.state[0], g_signPalmsOut.state[1]);
+    const bool fingers = stance && config.poses;
+    g_signPoseShape[0].store(static_cast<int>(pair.left), std::memory_order_relaxed);
+    g_signPoseShape[1].store(static_cast<int>(pair.right), std::memory_order_relaxed);
+    g_signPoseActive.store(fingers, std::memory_order_relaxed);
+    g_signPoseTick.store(GetTickCount64(), std::memory_order_relaxed);
+    static int said[2] = {2, 2};  // none yet
+    static bool was = false;
+    if (fingers && (!was || said[0] != g_signPalmsOut.state[0] || said[1] != g_signPalmsOut.state[1])) {
+        Log("hand signs: poses: left palm %+.0f deg, %s; right palm %+.0f deg, %s",
+            static_cast<float>(g_signPalmsOut.state[0]) * 90.0f, signpose::ShapeName(pair.left),
+            static_cast<float>(g_signPalmsOut.state[1]) * 90.0f, signpose::ShapeName(pair.right));
+        said[0] = g_signPalmsOut.state[0];
+        said[1] = g_signPalmsOut.state[1];
+    } else if (!fingers && was) {
+        Log("hand signs: poses: the hands go back to their own (%.0f ms)", signpose::kSnapS * 1000.0f);
+    }
+    was = fingers;
+}
+
 void ReadHandSigns() {
     static uint64_t last = 0;
     static bool first = true;
@@ -4392,6 +4427,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     const handsigns::Config& config = g_handSigns.config();
     if (!config.on) {
         g_signsMute.store(false, std::memory_order_relaxed);
+        UpdateSignPoses(handsigns::Output(), config, dt);
         return handsigns::Output();
     }
 
@@ -4546,6 +4582,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
                 in.turn[1][1], in.turn[1][2], in.turn[1][3]);
         }
     }
+    UpdateSignPoses(out, config, dt);
     return out;
 }
 
@@ -5241,6 +5278,9 @@ void PollActions(XrTime time) {
         if (kagekubi::TakeCrouchBack()) {
             crouchTap();  // the pose job's "r3: crouch (...)" says why
         }
+        if (sneak::TakeTapRequest()) {
+            crouchTap();  // the player's own crouch at a run (CameraProbe.cpp KeepCrouch)
+        }
         r3Was = shift.r3;
         {
             static uint64_t runCrouchTick = 0;
@@ -5494,6 +5534,14 @@ void PollActions(XrTime time) {
                          location.pose.orientation.z, location.pose.orientation.w};
         for (int i = 0; i < 4; ++i) {
             g_handRawQ[hand][i].store(turn[i], std::memory_order_relaxed);  // before any blend
+        }
+        if (g_signPalmsOut.active) {
+            // The seal stance's palm (game/SignPose.h): its baseline, tipped by its sign's step.
+            float held[4];
+            if (signpose::Palm(g_handSigns.base(hand), turn, g_signPalmsOut.shown[hand],
+                               g_signPalmsOut.weight, held)) {
+                std::memcpy(turn, held, sizeof(turn));
+            }
         }
         if (g_prayerShare > 0.0f && g_headPoseValid.load(std::memory_order_relaxed)) {
             // The VR menu's prayer pose: Jin's hands, not the controllers (g_handRaw).
@@ -9498,6 +9546,14 @@ FistStance FistGateNow() {
     s.punch[0] = s.gate && g_fistPunchGate[0].load(std::memory_order_relaxed);
     s.punch[1] = s.gate && g_fistPunchGate[1].load(std::memory_order_relaxed);
     return s;
+}
+
+bool SignPose(int side, int* shape) {
+    if (side < 0 || side > 1) return false;
+    *shape = g_signPoseShape[side].load(std::memory_order_relaxed);
+    const uint64_t tick = g_signPoseTick.load(std::memory_order_relaxed);
+    return g_signPoseActive.load(std::memory_order_relaxed) && tick != 0 &&
+           GetTickCount64() - tick <= 200;  // the XR thread stopped: not for long
 }
 
 bool HandSignsMuteFists() {

@@ -191,8 +191,8 @@ body"): the view went inside the enemy. Two answers, in `src/game/BodyView.h` (t
   out over 0.2 s, at most `body_push_most` (25 cm). The goal is measured from the eye before the
   push, so it never feeds on itself.
 - **Hide (pair moves, and the fail-safe).** While the game has Jin's body (`arbiter::GameHasBody`:
-  its finishers and assassinations, our pairs; or room scale's pair state), nothing is pushed;
-  a person within `body_hide` (15 cm) of the eye is left out of the main view by the same draw
+  its finishers and assassinations, our pairs; or room scale's pair state), the push is gentle
+  (see the finisher pass below); a person within `body_hide` (22 cm) of the eye is left out of the main view by the same draw
   skips as Jin's head (A and B, main camera, through his eyes): his shadow keeps him. In free
   play the same happens only when the push left the eye inside him. It is the whole person:
   a draw record does not say which joints its part hangs on. A skip cannot fade; shown again
@@ -200,5 +200,19 @@ body"): the view went inside the enemy. Two answers, in `src/game/BodyView.h` (t
 - The draw's owner is taken as the person (binding +0x68) or his +0x2E8, as for Jin: a guess for
   others. If a hidden person has no draw skipped in a second the log says so ("NO draw of his
   was skipped").
-- Words: `bodies both|push|hide|off`, `body_margin <cm>`, `body_hide <cm>`, `body_push_most <cm>`.
+- **The finisher pass (2026-12-11).** The owner: "We need to fix the camera when finishers are
+  playing". In the 12:19 session's 15 finishers and counters nobody was hidden, and in the 13:33
+  session's two backstabs the man was hidden for only 219 and 281 ms, then shown again mid-kill.
+  The recording (bout293, 338.6 s: the 12:25:22 finisher) shows the foe's face and hair lunging
+  into the eye, cut open by the near plane. The capsules are a man's core; his face, hair and
+  helmet stand past them. Now: (1) `body_hide` is 22 cm (was 15); (2) a man hidden in a pair move
+  stays hidden until the move lets go (or the eye is 40 cm past the reach): no pop mid-kill;
+  (3) in a pair move the view is pushed too, at most `body_pair_push` (10 cm), eased in over
+  0.12 s (free play: 0.05 s), the view only; `body_pair_push 0` is the old behaviour; (4) each
+  pair move ends with `view: in the pair move (N ms) the eye came within X cm of ...; K hid ...;
+  the view pushed in ... images, up to P cm`. The view's turn was checked: in a finisher it is
+  the headset's alone (the game camera's turn reaches it only while the player turns), and the
+  log's heading stays put through the 13:10:52 counter.
+- Words: `bodies both|push|hide|off`, `body_margin <cm>`, `body_hide <cm>`, `body_push_most <cm>`,
+  `body_pair_push <cm>`.
   Log lines start with `view:`.

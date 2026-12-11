@@ -31,7 +31,7 @@
 3. **The flurry.** No draw-cut and no one-hit kill: every punch is the fists' own hit (its damage
    by its peak speed and the hand's closure, its stagger and knock-down; any speed counts), and
    Jin's arms are your arms, so he throws exactly as many punches as you do. A punch aimed at an
-   enemy out of the fist's reach (beyond 1.2 m, within 8 m, within 40 degrees of your gaze or of
+   enemy out of the fist's reach (beyond the punch dash's 1.2 m, within 8 m, within 40 degrees of your gaze or of
    the fist's way) dashes Jin into him (Mushin's own dash: Jin alone pulled to him, no game move)
    and lands as he arrives. A landed dash punch keeps the chain open 1.5 s: the next punch prefers
    another enemy. Each landed dash punch may call the focus's lightning on him.
@@ -74,8 +74,10 @@ On while it is there (the mod ships it empty); `off` in it turns it off. Its wor
   thread, the feature row's blend).
 - `src/game/Mushin.{h,cpp}`: the focus's Raiken mode (`FocusInput.raikenKick`, `End::RaikenPose`,
   `End::RaikenWeapon`, `mushin::RaikenOn()`), its Ki row (`Ki.h Ability::Raiken`).
-- `src/game/RealHit.cpp`: the flurry's dash (`RaikenDashAsk`, `RaikenDashStep`; `RaikenDash` is the
-  one call that starts it) and no one-hit kill for Raiken in Mushin's damage.
+- `src/game/RealHit.cpp`: the flurry's dash is the punch dash's (`PunchDash.h`, `PunchDashAsk`): in
+  Raiken's focus Mushin's focus is no "game move" for its gate, and raiken.txt's `dash`, `reach`,
+  `cone` and `chain` replace hand_to_hand.txt's; a landed dash punch calls the focus's lightning.
+  And no one-hit kill for Raiken in Mushin's damage.
 
 ## The electricity's particle systems
 
@@ -95,13 +97,6 @@ TriggerPsys `+0x747E30` on Jin, a count kept on the instance, placed on the join
 Decap's spray (`+0x5A3760`, `+0x849830`, `+0x74D730`, the joint attach `+0x58AD60`/`+0x93E340`) keeps
 no count, so an effect started that way could not be stopped at the exit; an instance whose kind
 keeps no count here is stopped at once and not used. Every call is in `__try`.
-
-## With the punch dash (feat/punch-dash)
-
-The punch dash (`PunchDash.h`, being built beside this) is the same pull and landing in real time,
-outside any focus; its gate refuses inside Mushin's focus. When it is merged, Raiken's flurry
-should become its `PunchDashAsk` with Raiken's gate (in the focus allowed): `RaikenDash` in
-`RealHit.cpp` is the one place to switch.
 
 ## Test sheet
 

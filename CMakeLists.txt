@@ -119,6 +119,7 @@ add_library(tsushimavr SHARED
     src/game/PracticeYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
+    src/game/GenjutsuGame.cpp
     src/game/KiGame.cpp
     src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
@@ -2990,6 +2991,18 @@ set_target_properties(hand_signs_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's hands in the seal stance (src/game/SignPose.h): the shapes, their
+# mirroring, the snaps and the palms. Run:
+#   build/bin/sign_pose_selftest.exe
+add_executable(sign_pose_selftest tests/sign_pose_selftest.cpp)
+target_include_directories(sign_pose_selftest PRIVATE src)
+target_compile_options(sign_pose_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sign_pose_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the jutsu rules (src/game/Jutsu.h): jutsu.txt, the spells' costs, cooldowns
 # and refusals, Kemuri's smoke bomb or Resolve, and the seal stance's hum and half-way tick. Run:
 #   build/bin/jutsu_selftest.exe
@@ -3420,6 +3433,7 @@ tsv_selftest(lunge_selftest)
 # The punch assist (src/game/PunchAssist.h): the open hand's shares, the magnet, its words.
 #   build\bin\punch_assist_selftest.exe
 tsv_selftest(punch_assist_selftest)
+tsv_selftest(punch_dash_selftest)
 tsv_selftest(raids_selftest)
 # The vengeful spirit (src/game/Spirit.h, docs/SPIRIT-RESPAWN.md): spirit.txt, the gate, the
 # spawns, final death's cost, hard mode's memory.
@@ -3441,6 +3455,10 @@ tsv_selftest(resolve_hud_selftest)
 # gains, the regen and floor, ki.txt, the refusal's texts and the readout.
 #   build\bin\ki_selftest.exe
 tsv_selftest(ki_selftest)
+# Genjutsu (src/game/Genjutsu.h, docs/JUTSU.md 2.2): the spared killing hit, the trigger and its
+# grace, the killer's judgement, the swap's geometry, the blink, the sign and the cost.
+#   build\bin\genjutsu_selftest.exe
+tsv_selftest(genjutsu_selftest)
 # xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe

@@ -574,6 +574,17 @@ void EndSlow(const char* why) {
         at ? (GetTickCount64() - at) / 1000.0 : 0.0, why);
 }
 
+bool StartSlow(const char* who) {
+    const Settings s = Current();
+    if (!Slows(s)) return false;
+    g_slowAt.store(GetTickCount64(), std::memory_order_relaxed);
+    clockslot::WantKage(s.slow);
+    g_slowNow.store(s.slow, std::memory_order_relaxed);
+    Log("%s: the world slowed to x%.2f for %.1f s for %s", kName, static_cast<double>(s.slow),
+        s.slowMs / 1000.0, who ? who : "?");
+    return true;
+}
+
 float FadeNow() {
     const uint64_t at = g_fadeAt.load(std::memory_order_relaxed);
     if (!at) {

@@ -74,6 +74,9 @@ bool AimInGrip(int hand, float out[3]);
 bool TriggerHeld(int hand);
 // The seal stance (game/HandSigns.h) forms or lasts, or ended under 0.3 s ago: no punches.
 bool HandSignsMuteFists();
+// The seal stance's finger shape for a hand (game/SignPose.h Shape, as an int): true while the
+// stance lasts with hand_signs.txt's poses. Any thread.
+bool SignPose(int side, int* shape);
 // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate). GripHeld is the grip for GRABS:
 // false while the gate suppresses that hand's grip (a free fist, or an empty hand closing into
 // a fist trigger-first). FistGripHeld is the player's own grip, for the fists.

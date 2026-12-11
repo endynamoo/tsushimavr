@@ -267,3 +267,24 @@ more, not the parry's own swing, strikes the attacker within `parry_counter_reac
 the nearest enemy within reach and 70 degrees of the view): the Iai Flash's own cut,
 `parry_counter_damage` (2) times the katana's hit through his guard, with his own hit reaction.
 Log lines start `parry counter:`.
+
+### The dash-kill (2026-12-11, after the headset test)
+
+The owner: "The parry felt good, but the attack didn't want to connect ... It should just always
+hit the enemy ... like how we handled Mushin ... dash towards the enemy and just automatically
+kill him ... the dismemberment angles and the decapitation angles ... the same thing for perfect
+dodges." Log 13:10:51 to 13:11:00: the game's counter needed swing 894 to meet him and landed
+704 ms after it; the own cut did 50 into 56 health.
+
+Now the counter window is the game's slow motion after a perfect parry or dodge, or 150 to 1500 ms
+after the mod's perfect parry with the katana (honoured or not). The first swing of
+`counter_speed` (400 cm/s) in any direction, not the parry's own, dashes Jin (Mushin's own dash:
+pulled in real time, no game move) to the attacker within `parry_counter_reach` (500 cm), else
+the nearest in reach and 70 degrees of the view, and the mod's hit as he arrives kills him
+through his guard (the Iai own cut if no ray reaches him, so it always connects). Elites and
+bosses take `parry_counter_damage` (4) times the katana's hit instead: heavy damage, no guard
+break. The game's window is spent at once, so its X counter never doubles it. The swing's height
+and side on Jin's body are put on his, and its blade and motion go to dismember.txt as a
+full-power cut: `across` and `head_across` decide a limb or the head as for any cut.
+`parry_counter game` and `dodge_dash game`: the game's counter and dive alone, as before. The
+tanto keeps the tanto impale.

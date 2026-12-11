@@ -1,5 +1,5 @@
 // Offline checks for Raiken (src/game/Raiken.h): raiken.txt, calibration.ini's height, the
-// stance (the owner's capture of 2026-12-11), its hold and toggle, and the flurry's dash target.
+// stance (the owner's capture of 2026-12-11), and its hold and toggle.
 
 #include "game/Raiken.h"
 
@@ -216,45 +216,6 @@ int main() {
         Check("hold: raiken.txt off never fires",
               !offFile.Update(Parse(true, "off\n"), Owner(0.0f, 0)).holding &&
                   !offFile.Update(Parse(true, "off\n"), Owner(0.0f, 5000)).fire);
-    }
-
-    // --- The flurry's dash target -----------------------------------------------------------
-    {
-        const Settings s = Parse(true, "");
-        // Jin faces +X (gaze 0).
-        const Foe foes[] = {
-            {1, 60.0f, 0.0f},     // in the fist's reach: no dash
-            {2, 400.0f, 30.0f},   // ahead, 4 m
-            {3, 300.0f, 300.0f},  // 45 deg off
-            {4, 900.0f, 0.0f},    // beyond 8 m
-            {5, -300.0f, 0.0f},   // behind
-        };
-        Pick p = Choose(s, foes, 5, true, 0.0f, false, 0.0f, 0);
-        Check("dash: the one ahead within reach", p.index == 1 && p.byGaze && Near(p.gap, 401.1f, 0.5f));
-        p = Choose(s, foes, 5, false, 0.0f, true, 3.14159265f / 4, 0);
-        Check("dash: by the fist's way when the gaze is not known", p.index == 2 && !p.byGaze);
-        p = Choose(s, foes, 5, true, 0.0f, false, 0.0f, 2);
-        Check("dash: the chain prefers another (none other in the cone: the same)", p.index == 1);
-        const Foe two[] = {{2, 400.0f, 30.0f}, {6, 500.0f, -60.0f}};
-        p = Choose(s, two, 2, true, 0.0f, false, 0.0f, 2);
-        Check("dash: the chain takes the other one", p.index == 1);
-        p = Choose(s, foes, 1, true, 0.0f, false, 0.0f, 0);
-        Check("dash: nobody beyond the fist's reach", p.index < 0);
-        p = Choose(s, foes, 5, true, 3.14159265f, false, 0.0f, 0);
-        Check("dash: looking back, the one behind", p.index == 4);
-        p = Choose(Parse(true, "reach 10\n"), foes, 5, true, 0.0f, false, 0.0f, 0);
-        Check("dash: reach 10 m: the nearer ahead still first", p.index == 1);
-        const Foe far[] = {{4, 900.0f, 0.0f}};
-        Check("dash: reach 10 m takes the 9 m one", Choose(Parse(true, "reach 10\n"), far, 1, true, 0.0f,
-                                                           false, 0.0f, 0).index == 0);
-        Chain c;
-        Check("chain: closed at first", !c.Open(1000, 1.5f) && c.Avoid(1000, 1.5f) == 0);
-        c.Landed(7, 1000);
-        Check("chain: open after a landing", c.Open(2000, 1.5f) && c.Avoid(2000, 1.5f) == 7 && c.links() == 1);
-        Check("chain: closed after its time", !c.Open(2600, 1.5f) && c.Avoid(2600, 1.5f) == 0 && c.links() == 0);
-        c.Landed(7, 3000);
-        c.Missed();
-        Check("chain: a miss closes it", !c.Open(3100, 1.5f));
     }
 
     // --- The electricity --------------------------------------------------------------------

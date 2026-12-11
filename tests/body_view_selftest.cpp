@@ -46,6 +46,12 @@ void Words() {
     Check("default both", d.mode == Mode::Both && d.pushes() && d.hides());
     Check("default margin", d.marginCm == kDefaultMarginCm && d.hideCm == kDefaultHideCm &&
                                 d.mostPushCm == kDefaultMostPushCm);
+    Check("default pair push", d.pairPushCm == kDefaultPairPushCm && d.pairPushCm > 0.0f &&
+                                   d.pairPushCm < d.mostPushCm && d.hideCm > 16.5f);
+    Check("pair push word", Parse("body_pair_push 0").pairPushCm == 0.0f &&
+                                Parse("body_pair_push 18").pairPushCm == 18.0f &&
+                                Parse("body_pair_push 41").pairPushCm == kDefaultPairPushCm &&
+                                IsWord("body_pair_push"));
     int bad = 0;
     Settings s = Parse("on\nbodies push\nbody_margin 8 # comment\nbody_hide 20\nbody_push_most 30",
                        &bad);
@@ -62,7 +68,8 @@ void Words() {
     Check("IsWord", IsWord("bodies") && IsWord("body_margin") && !IsWord("radius"));
     // The head view's own parser skips them, values included ("off" here is the bodies').
     const tsv::headwear::HeadView hv =
-        tsv::headwear::ParseHeadView("on\nbodies off\nbody_margin 8\nbody_hide 20\nbody_push_most 30\n");
+        tsv::headwear::ParseHeadView(
+            "on\nbodies off\nbody_margin 8\nbody_hide 20\nbody_push_most 30\nbody_pair_push 5\n");
     Check("head view skips the bodies words", hv.on && hv.unknown == 0);
     Check("head view still reads its own", !tsv::headwear::ParseHeadView("off bodies both").on);
 }
@@ -168,6 +175,12 @@ void Ease() {
     Check("the other eye: the same", v[0] == before);
     for (int i = 0; i < 200; ++i) v = e.Update(zero, 0.011f);
     Check("out: gone in time", Close(v[0], 0.0f, 0.01f));
+    PushEase f, g;
+    f.Update(zero, 0.011f);
+    g.Update(zero, 0.011f);
+    const float* fv = f.Update(goal, 0.011f);
+    const float* gv = g.Update(goal, 0.011f, kPairEaseInS);
+    Check("pair: eased in slower", gv[0] < 0.0f && gv[0] > fv[0]);
     e.Update(goal, 1.0f);
     Check("a long gap takes the goal", Close(e.value()[0], -10.0f));
     e.Reset();
@@ -177,9 +190,16 @@ void Ease() {
 void Hides() {
     Settings both;
     Check("pair: near hides", Hide(both, true, 10.0f, 10.0f, false) == HideWhy::PairMove);
-    Check("pair: far shows", Hide(both, true, 20.0f, 20.0f, false) == HideWhy::None);
-    Check("pair: the edge holds", Hide(both, true, 16.0f, 16.0f, true) == HideWhy::PairMove &&
-                                      Hide(both, true, 16.0f, 16.0f, false) == HideWhy::None);
+    Check("pair: a face 20 cm out hides (the 2026-12-11 reach)",
+          Hide(both, true, 20.0f, 20.0f, false) == HideWhy::PairMove);
+    Check("pair: far shows", Hide(both, true, 30.0f, 30.0f, false) == HideWhy::None);
+    Check("pair: hidden is held to the move's end",
+          Hide(both, true, 50.0f, 50.0f, true) == HideWhy::PairMove &&
+              Hide(both, true, 50.0f, 50.0f, false) == HideWhy::None);
+    Check("pair: held only so far",
+          Hide(both, true, kDefaultHideCm + kPairHoldCm + 1.0f, 99.0f, true) == HideWhy::None);
+    Check("pair over: the free-play rule shows him",
+          Hide(both, false, 20.0f, 20.0f, true) == HideWhy::None);
     Check("free: pushed out, shown", Hide(both, false, 5.0f, 12.0f, false) == HideWhy::None);
     Check("free: still inside, hidden", Hide(both, false, -20.0f, -5.0f, false) == HideWhy::PushShort);
     Check("free: its edge", Hide(both, false, -5.0f, 1.0f, true) == HideWhy::PushShort &&

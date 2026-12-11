@@ -54,6 +54,9 @@
 //   probe                            log both hands' angles while in the stance (P1)
 //   menutap <s>                      the clap let go within <s> s (0.2..3) with no sign made
 //                                    opens the VR menu (the clap's old meaning; off without it)
+//   poses on|off                     Jin's hands clasp in the stance and take each sign's
+//                                    shape, the palms snapped to the steps (SignPose.h);
+//                                    on when not named
 //   off                              the same as no file
 // With no valid spell line the built-in table is used: ghost_host = R+90.
 //
@@ -90,8 +93,14 @@ inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 // opens the VR menu, and the spells: Ghost Host the right hand tipped forward, Chi-Homura
 // the left forward, Kemuri the right back, the guide the left back, Hachiman's Fury both
 // hands back, then both forward (two signs), and the Spirit Dog the left back with the right
-// forward.
+// forward, and Genjutsu (Genjutsu.h, 2026-12-11) both hands forward at once (not Hachiman's first
+// sign, so it casts by itself; after both back it is Hachiman's second).
 inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n";
+// The six-spell table shipped by this branch before Genjutsu: read as kBetaTable too.
+inline constexpr const char* kBetaSix =
     "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
     "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
     "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\n";
@@ -135,7 +144,7 @@ inline std::string Lines(const std::string& text) {
 inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     const std::string lines = Lines(text);
     const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
-                     lines == Lines(kBetaFive);
+                     lines == Lines(kBetaFive) || lines == Lines(kBetaSix);
     if (migrated) *migrated = old;
     return old ? std::string(kBetaTable) : text;
 }
@@ -275,6 +284,7 @@ struct Config {
     float menuTap = 0.0f;     // s: a clap let go this soon with no sign opens the menu (0 off)
     float step = kStep;       // degrees between bins (15, 30, 45, 90)
     bool axes = false;        // some spell names y or z: the rotation-vector recognizer
+    bool poses = true;        // Jin's hands take the signs' shapes (SignPose.h); `poses` word
     int badLines = 0;         // lines not understood (the log says the first)
     std::string firstBad;
 };
@@ -363,6 +373,11 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     if (key == "purity") return Number(w[1], 5.0f, 90.0f, &config->purity);
     if (key == "idle") return Number(w[1], 1.0f, 60.0f, &config->idle);
     if (key == "menutap") return Number(w[1], 0.2f, 3.0f, &config->menuTap);
+    if (key == "poses") {
+        if (w[1] != "on" && w[1] != "off") return false;
+        config->poses = w[1] == "on";
+        return true;
+    }
     if (key == "step") {
         float step = 0.0f;
         if (!Number(w[1], 15.0f, 90.0f, &step) || !StepOk(step)) return false;
@@ -644,6 +659,8 @@ public:
     const Config& config() const { return config_; }
     State state() const { return state_; }
     const std::vector<Sign>& chain() const { return chain_; }
+    // Each hand's turn when the stance began (SignPose.h holds the palms to it).
+    const float* base(int side) const { return base_[side > 0 ? 1 : 0]; }
 
     Output Update(const Input& in) {
         Output out;

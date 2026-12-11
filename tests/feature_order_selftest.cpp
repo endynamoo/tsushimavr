@@ -1263,7 +1263,7 @@ const std::vector<std::string> kControlBefore = {
     "eye_tag.txt", "controller_overlay.txt", "window_sparks.txt", "bow_bend.txt", "no_gadget_meshes.txt",
     "no_highlight.txt", "no_sword_turn.txt", "force_pull_speed.txt", "auto_center.txt", "ride_camera.txt",
     "shadow_distance.txt", "camera_legacy.txt", "eye_sphere_hide.txt", "eye_anchor.txt", "sneak.txt",
-    "sneak::Parse(text)", "sneak::SetNotice(settings.notice)", "sneak::SetRunCrouch(settings.runCrouch)",
+    "sneak::Parse(text)", "sneak::SetNotice(settings.notice, settings.noticeStand, settings.noticeRun)", "sneak::SetRunCrouch(settings.runCrouch)",
     "lean_body.txt", "anchor_bubble.txt", "collar.txt", "body_cull.txt", "eye_offset.txt", "anchors.txt",
     "no_rein_anchors.txt", "no_reins_follow_hands.txt", "rein_bisect.txt", "open_hand.txt", "fingers.txt",
     "no_touch_haptics.txt", "haptics.txt", "blockhit::SetOn(switches::SwitchOn(dir, L\"physical_blocks.txt\"))",

@@ -705,7 +705,7 @@ void TestBetaTable() {
     }
     Check("beta: shipped is kBetaTable", shipped == hs::kBetaTable);
     const hs::Config c = hs::Parse(true, hs::kBetaTable);
-    Check("beta: six spells, none bad", c.on && !c.builtIn && c.spells.size() == 6 && c.badLines == 0);
+    Check("beta: seven spells, none bad", c.on && !c.builtIn && c.spells.size() == 7 && c.badLines == 0);
     Check("beta: x only (the simple recognizer)", !c.axes);
     Check("beta: hold 0.2, menutap 1, step 90, tolerance 22",
           Near(c.hold, 0.2f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 22.0f));
@@ -738,10 +738,26 @@ void TestBetaTable() {
     Check("migrate: the player's own text is kept", hs::Migrated(own, &migrated) == own && !migrated);
     Check("migrate: the beta's is kept", hs::Migrated(hs::kBetaTable, &migrated) == hs::kBetaTable && !migrated);
     Check("migrate: empty is kept", hs::Migrated("", &migrated).empty() && !migrated);
-    Check("migrate: the four-spell beta is read as the six",
+    Check("migrate: the four-spell beta is read as the seven",
           hs::Migrated(hs::kBetaFour, &migrated) == hs::kBetaTable && migrated);
-    Check("migrate: the five-spell beta is read as the six",
+    Check("migrate: the five-spell beta is read as the seven",
           hs::Migrated(hs::kBetaFive, &migrated) == hs::kBetaTable && migrated);
+    Check("migrate: the six-spell beta is read as the seven",
+          hs::Migrated(hs::kBetaSix, &migrated) == hs::kBetaTable && migrated);
+    // Genjutsu: both hands forward at once, a sign no other spell starts with.
+    const hs::Spell& gen = c.spells[6];
+    Check("beta: genjutsu's sign", gen.id == "genjutsu" && gen.signs.size() == 1 &&
+                                       gen.signs[0] == (hs::Sign{1, 1}));
+    for (const hs::Spell& other : c.spells) {
+        if (other.id == "genjutsu") continue;
+        Check("beta: genjutsu's sign starts no other spell", other.signs.empty() || !(other.signs[0] == gen.signs[0]));
+    }
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen s = Run(&r, Sign(Clap(), 80.0f, 80.0f), 0.3f);
+        Check("beta: both forward casts genjutsu", s.cast == 6);
+    }
     const hs::Spell& dog = c.spells[5];
     Check("beta: the spirit dog's sign", dog.id == "spirit_dog" && dog.signs.size() == 1 &&
                                              dog.signs[0] == (hs::Sign{-1, 1}));

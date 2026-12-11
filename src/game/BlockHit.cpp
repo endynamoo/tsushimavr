@@ -1154,8 +1154,14 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
         const weapon::BlockSurface forearm =
             unarmed::ForearmsOf(g_arms.reach, g_arms.soft,
                                 parrywindow::PerfectSpeedOr(g_arms.perfect, parrywindow::X(), g_arms.soft));
-        grade[side] = weapon::GuardGrade(forearm, crossed[side], move, g_arms.mayParry[side],
-                                         closing ? 1.0e6f : ReachOf(*weapon), &swings[side]);
+        // A pole's attack (a spear's sweep or thrust): held across it is a soft parry, a flick
+        // into it a perfect one (Unarmed.h PoleArmGrade, the owner 2026-12-11).
+        const float reachScale = closing ? 1.0e6f : ReachOf(*weapon);
+        grade[side] = weapon->length > kPoleLength
+                          ? unarmed::PoleArmGrade(forearm, crossed[side], move, g_arms.mayParry[side],
+                                                  reachScale, &swings[side])
+                          : weapon::GuardGrade(forearm, crossed[side], move, g_arms.mayParry[side],
+                                               reachScale, &swings[side]);
         hit.met = grade[side] != blade::Guard::None;
         hit.distance = crossed[side].distance;
     }
@@ -1173,14 +1179,40 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
     return side;
 }
 
+// An attack that struck with the forearms' guard on and neither forearm met it: why, each side
+// (where the arm was, or how far it was from the attack against the reach), on one line.
+void LogArmsMissed(const Weapon* weapon, uintptr_t owner, double now) {
+    if (!g_arms.on) {
+        return;
+    }
+    char sides[2][96];
+    for (int side = 0; side < 2; ++side) {
+        const unarmed::ArmPlace place = static_cast<unarmed::ArmPlace>(g_arms.place[side]);
+        if (!g_arms.known[side]) {
+            std::snprintf(sides[side], sizeof(sides[side]), "not known");
+        } else if (!g_arms.guards[side]) {
+            std::snprintf(sides[side], sizeof(sides[side]), "no guard (%s)", unarmed::PlaceName(place));
+        } else {
+            const blade::Crossing at = weapon->arms[side].Nearest(now);
+            std::snprintf(sides[side], sizeof(sides[side]), "%s, %.1f cm from it (reach %.0f)",
+                          unarmed::PlaceName(place), at.distance < 1.0e8f ? at.distance : -1.0f,
+                          g_arms.reach * ReachOf(*weapon));
+        }
+    }
+    Log("armguard: NOT met: the attack by %llX (%s, %.0f cm) struck: left %s; right %s",
+        static_cast<unsigned long long>(owner), weapon->length > kPoleLength ? "a pole" : "a weapon",
+        weapon->length, sides[0], sides[1]);
+}
+
 // "armguard: left parried 1A2B3C (12 cm along the forearm)" and what made it so.
 void LogArm(int side, blade::Guard guard, uintptr_t owner, const blade::Crossing& at, float swing,
             const char* how) {
-    Log("armguard: %s %s %llX (%.0f cm along the forearm): a %s, %.1f cm apart, the arm's swing "
-        "%.0f cm/s, %s",
+    Log("armguard: %s %s %llX (%.0f cm along the forearm, %s): a %s, %.1f cm apart, the arm's "
+        "swing %.0f cm/s, %s",
         unarmed::HandName(side), guard == blade::Guard::Block ? "blocked" : "parried",
         static_cast<unsigned long long>(owner),
-        unarmed::AlongForearm(g_arms.from[side], g_arms.to[side], at.mine), blade::Name(guard),
+        unarmed::AlongForearm(g_arms.from[side], g_arms.to[side], at.mine),
+        unarmed::PlaceName(static_cast<unarmed::ArmPlace>(g_arms.place[side])), blade::Name(guard),
         at.distance, swing,
         how);
     PublishGuard(guard, defense::Weapon::Hands, side, owner, at.distance, at.off, swing);
@@ -1547,9 +1579,10 @@ bool Meets(uintptr_t request) {
         const int side = MeetArms(weapon, now, at, held && guard != blade::Guard::None, false,
                                   &armAt, &armGuard, &armSwing);
         if (side >= 0) {
-            char how[96];
-            std::snprintf(how, sizeof(how), "the mod meets it (the blade: %s, %.1f cm)",
-                          held ? blade::Name(guard) : "none in the hand", held ? at.distance : -1.0f);
+            char how[144];
+            std::snprintf(how, sizeof(how), "the mod meets it (the blade: %s, %.1f cm)%s",
+                          held ? blade::Name(guard) : "none in the hand", held ? at.distance : -1.0f,
+                          weapon->length > kPoleLength ? ", a pole: by the pole's arm rule" : "");
             LogArm(side, armGuard, owner, armAt, armSwing, how);
             NoteGuard(weapon, owner, armGuard, true, now);
             if (armGuard == blade::Guard::Perfect) {
@@ -1572,6 +1605,7 @@ bool Meets(uintptr_t request) {
         }
     }
     if (guard == blade::Guard::None) {
+        LogArmsMissed(weapon, owner, now);
         NoteHitNotMet(owner, held ? "the blade did not meet it" : "no blade", -1.0, now);
         weapon->unmetAt = now;  // it struck: no guard is judged against it now (Press)
         return false;
@@ -1972,9 +2006,11 @@ void SetArmGuards(const ArmGuards& arms) {
     if (g_arms.on != said && tick - saidAt >= 5000) {
         said = g_arms.on;
         saidAt = tick;
-        Log("armguard: the forearms guard (hand_to_hand.txt): %s",
-            g_arms.on ? "ON: in front of him, within the reach; LB only with the katana in a hand"
-                      : "off");
+        Log("armguard: the forearms guard (hand_to_hand.txt): %s%s",
+            g_arms.on ? "ON: in front of him or low (reaching forward or out to the side), within "
+                        "the reach; LB only with the katana in a hand"
+                      : "off",
+            g_arms.on ? "" : g_arms.offWhy ? g_arms.offWhy : "");
     }
 }
 

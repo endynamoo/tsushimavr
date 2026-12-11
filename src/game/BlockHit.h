@@ -52,11 +52,13 @@ struct ArmGuards {
     float perfect = 600.0f;      // cm/s
     bool known[2] = {};          // the forearm's place is known this image
     bool guards[2] = {};         // and it guards now (Unarmed.h ArmInFront)
+    uint8_t place[2] = {};       // where it is (Unarmed.h ArmPlace), for the log
     bool mayParry[2] = {};       // its hand is empty: it may parry
     float from[2][3] = {};       // the elbow's end, in the world (cm)
     float to[2][3] = {};         // 3 cm past the wrist
     float root[3] = {};          // Jin's root: the arm's swing is against it
     bool katanaDrawn = false;    // the katana is in a hand (drawn in the game)
+    const char* offWhy = nullptr;  // why `on` is false, for the log (a static string)
 };
 void SetArmGuards(const ArmGuards& arms);
 // Any thread (dual_wield.txt, DualWield.h): whether the first blade (the one Update is given)

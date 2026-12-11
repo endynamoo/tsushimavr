@@ -18,18 +18,36 @@
 //       slowly, at most `body_push_most` cm. The goal is taken from the eye before the push, so
 //       the push never feeds on itself.
 //   (b) The HIDE, the head view's trick (Headwear.h): during a pair move (an assassination, a
-//       finisher: the game owns Jin's body and pulls him into contact, so there is no push), a
+//       finisher: the game owns Jin's body and pulls him into contact; since 2026-12-11 the
+//       view is pushed there too, but gently: `body_pair_push`, see the finisher pass below), a
 //       person whose body comes within `body_hide` cm of the eye is left out of the main view
 //       only (his shadow keeps him). In free play the same is the fail-safe, when even the push
 //       left the eye inside a body. It is the whole person: the game's draw records do not say
 //       which of his joints a part hangs on. Shown again at once when it ends; a draw skip cannot
 //       fade.
 //
+// The finisher pass (2026-12-11; the owner: "We need to fix the camera when finishers are
+// playing ... the bodies collide with the head camera"). Of 15 finishers and counters in the
+// 12:19 session not one person was hidden, and the two backstabs of the 13:33 session hid their
+// man for only 219 and 281 ms each, then showed him again in the middle of the kill. The frames
+// (bout293 at 338.6 s, the 12:25:22 finisher) show the foe's face and hair lunging into the
+// eye, cut open by the near plane, with nothing hidden and nothing pushed. So:
+//   - in a pair move the view is pushed too, gently: at most `body_pair_push` cm, eased in over
+//     kPairEaseInS (slower than free play's, for comfort). Only the view, never Jin: the game's
+//     move keeps his body;
+//   - the hide's reach is 22 cm (was 15): the capsules are a man's core, and his face, hair,
+//     helmet and shoulders stand past them;
+//   - once hidden in a pair move he stays hidden until the move lets go (or the eye is
+//     kPairHoldCm past the reach), so he never pops back in the middle of the kill;
+//   - each pair move ends with a log line: the nearest the eye came, who was hidden, the push.
+//
 // head_view.txt words (on with the file absent; the head view's words are its own):
 //   bodies both|push|hide|off   (default both) what is done
 //   body_margin <cm>            (default 12; 0 to 40) the push starts this far from a body
-//   body_hide <cm>              (default 15; 0 to 60) the hide's reach in a pair move
-//   body_push_most <cm>         (default 25; 1 to 60) the most the view is pushed
+//   body_hide <cm>              (default 22; 0 to 60) the hide's reach in a pair move
+//   body_push_most <cm>         (default 25; 1 to 60) the most the view is pushed in free play
+//   body_pair_push <cm>         (default 10; 0 to 40) the most it is pushed in a pair move
+//                               (0: none in a pair move, as before 2026-12-11)
 
 #include <cctype>
 #include <cmath>
@@ -52,23 +70,28 @@ inline const char* ModeName(Mode m) {
 }
 
 inline constexpr float kDefaultMarginCm = 12.0f;
-inline constexpr float kDefaultHideCm = 15.0f;
+inline constexpr float kDefaultHideCm = 22.0f;     // was 15 (2026-12-11, the finisher pass)
 inline constexpr float kDefaultMostPushCm = 25.0f;
+inline constexpr float kDefaultPairPushCm = 10.0f;  // the push in a pair move (2026-12-11)
 inline constexpr float kTorsoRadiusCm = 15.0f;  // a man in armour, hips to collar
 inline constexpr float kHeadRadiusCm = 11.0f;   // a head with a helmet
 inline constexpr float kHeadReach = 1.0f;       // the head capsule's top: head joint + this x (head - neck)
 inline constexpr float kShowMoreCm = 3.0f;      // a hidden body shows again this much further out
 inline constexpr float kEaseInS = 0.05f;        // the push grows this fast
 inline constexpr float kEaseOutS = 0.20f;       // and lets go this slowly
+inline constexpr float kPairEaseInS = 0.12f;    // the push grows this fast in a pair move
+inline constexpr float kPairHoldCm = 40.0f;     // a man hidden in a pair move shows again
+                                                // only this far past the hide's reach
 
 struct Settings {
     Mode mode = Mode::Both;
     float marginCm = kDefaultMarginCm;
     float hideCm = kDefaultHideCm;
     float mostPushCm = kDefaultMostPushCm;
+    float pairPushCm = kDefaultPairPushCm;
     bool operator==(const Settings& o) const {
         return mode == o.mode && marginCm == o.marginCm && hideCm == o.hideCm &&
-               mostPushCm == o.mostPushCm;
+               mostPushCm == o.mostPushCm && pairPushCm == o.pairPushCm;
     }
     bool operator!=(const Settings& o) const { return !(*this == o); }
     bool pushes() const { return mode == Mode::Push || mode == Mode::Both; }
@@ -138,6 +161,8 @@ inline Settings Parse(const std::string& text, int* bad = nullptr) {
             number(++i, 0.0f, 60.0f, &s.hideCm);
         } else if (w == "body_push_most") {
             number(++i, 1.0f, 60.0f, &s.mostPushCm);
+        } else if (w == "body_pair_push") {
+            number(++i, 0.0f, 40.0f, &s.pairPushCm);
         }
     }
     if (bad) *bad = wrong;
@@ -146,7 +171,8 @@ inline Settings Parse(const std::string& text, int* bad = nullptr) {
 
 // Whether a head_view.txt word is one of these (with its value): ParseHeadView skips both.
 inline bool IsWord(const std::string& w) {
-    return w == "bodies" || w == "body_margin" || w == "body_hide" || w == "body_push_most";
+    return w == "bodies" || w == "body_margin" || w == "body_hide" || w == "body_push_most" ||
+           w == "body_pair_push";
 }
 
 // --- The bodies -------------------------------------------------------------------------------
@@ -282,7 +308,8 @@ inline float PushGoal(const Near* bodies, int count, float margin, float most, f
 // gap (a pause, a load) takes the goal at once.
 class PushEase {
 public:
-    const float* Update(const float goal[3], float dt) {
+    // `easeIn`: how fast a bigger push comes (kEaseInS in free play, kPairEaseInS in a pair).
+    const float* Update(const float goal[3], float dt, float easeIn = kEaseInS) {
         if (!known_ || dt > 0.5f) {
             for (int i = 0; i < 3; ++i) value_[i] = goal[i];
             known_ = true;
@@ -291,7 +318,7 @@ public:
         if (!(dt > 0.0f)) return value_;  // the same image again (the other eye)
         const float g = goal[0] * goal[0] + goal[1] * goal[1] + goal[2] * goal[2];
         const float v = value_[0] * value_[0] + value_[1] * value_[1] + value_[2] * value_[2];
-        const float tau = g > v ? kEaseInS : kEaseOutS;
+        const float tau = g > v ? easeIn : kEaseOutS;
         const float k = 1.0f - std::exp(-dt / tau);
         for (int i = 0; i < 3; ++i) value_[i] += (goal[i] - value_[i]) * k;
         return value_;
@@ -320,7 +347,8 @@ inline const char* HideWhyName(HideWhy w) {
 
 // Whether one person is left out of the main view. `raw`: the eye's distance to his surface
 // before the push; `pushed`: after it (the same when no push applies). `wasHidden` gives the
-// edge its `kShowMoreCm` so it does not flicker.
+// edge its `kShowMoreCm` so it does not flicker; in a pair move it holds him hidden until the
+// move lets go, or the eye is kPairHoldCm past the reach (no pop in the middle of the kill).
 inline HideWhy Hide(const Settings& s, bool pairMove, float raw, float pushed, bool wasHidden) {
     const float more = wasHidden ? kShowMoreCm : 0.0f;
     switch (s.mode) {
@@ -328,9 +356,13 @@ inline HideWhy Hide(const Settings& s, bool pairMove, float raw, float pushed, b
         case Mode::Push:
             return HideWhy::None;
         case Mode::Hide:
+            if (pairMove && wasHidden && raw < s.hideCm + kPairHoldCm) return HideWhy::HideOnly;
             return raw < s.hideCm + more ? HideWhy::HideOnly : HideWhy::None;
         case Mode::Both:
-            if (pairMove) return raw < s.hideCm + more ? HideWhy::PairMove : HideWhy::None;
+            if (pairMove) {
+                if (wasHidden && raw < s.hideCm + kPairHoldCm) return HideWhy::PairMove;
+                return raw < s.hideCm ? HideWhy::PairMove : HideWhy::None;
+            }
             // Free play: only when the push left the eye inside him (or at his skin).
             return pushed < 0.0f + more ? HideWhy::PushShort : HideWhy::None;
     }

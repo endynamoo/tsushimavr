@@ -254,6 +254,38 @@ lightning-fast strikes against a group of enemies", 3 Resolve [public: Fextralif
   clone when it appears (paid then), let go after 20 s by spawnsys::Release. No resident dog kind:
   logged, refused, cooldown given back. The Ronin's own spirit-dog look is not used (no kind known).
 
+**7. Genjutsu (幻術, the illusion; 2026-12-11)** — `L+90R+90` (both hands tipped forward at once).
+The owner: "if you die, you and the enemy switch places, and you're stabbing him in the back when
+he stabs you in the back, and you keep fighting after that."
+- **Built (src/game/Genjutsu.h, GenjutsuGame.cpp; untested live).** The cast arms it: 2 keys of
+  Ki (ki.txt `cost genjutsu`), paid when it is armed, no cooldown, no time limit. A toggle: its
+  sign again ends it (nothing given back); a cutscene, a menu, a load (a new Jin) or a death by
+  another way end it too. The banner "Genjutsu: the illusion is cast" / "Genjutsu: off".
+- **How death is stopped:** the game's damage step is hooked at its join after Jin's Defense and
+  before the lethal checks (+0x854533, JinBuffs.h; the hook is put in at the first cast, never in
+  safe mode; no hook, the cast is refused and refunded). While armed, a hit whose health damage
+  (xmm7) takes all of Jin's health is cut so he keeps a quarter of his most health; the spell is
+  spent; for 2 s every other lethal hit is cut the same way (the swap is never killed in its
+  middle). He is never downed, so spirit.txt's final death never comes into it.
+- **The killer:** the last attacker of Jin the mod saw (RealHit's NoteAttackerOfJin: the game's
+  hit request on Jin in BlockHit's Meets, or a hit the game blocked) within 1.5 s, alive, not an
+  ally, within 6 m.
+- **The swap (the camera update):** the smoke (the game's smoke bomb set off at once,
+  SmokeAtPoint) at both spots, Kage-Kubi's slowdown, the banner "Genjutsu", a strong pulse; he is
+  placed on Jin's old spot facing the way he struck, then Jin 90 cm behind him facing his back
+  (placejin::PlaceNow: the warp's SetWorldMatrix, no velocity, CHero's reset for Jin, on the
+  ground the game's ray finds). 0.3 s later the slowdown ends and Jin's stab: the game's own
+  stealth kill asked at him (the hidden tanto's 0F2E52D49C0F3A98, then 0F2E52D4830016D5, as the
+  lethal tanto's trigger asks it, with the mod's killing hit behind it), else the mod's own killing
+  hit through his guard. The fight goes on.
+- **No killer** (an arrow from far, a fall, fire, a stale or dead attacker): Jin survives, the
+  smoke at his spot, and he blinks 4 m away (from the attacker when one is known, else back from
+  the way he faces). Logged with the reason.
+- Log lines start `genjutsu:` (ARMED, TRIGGER, grace, THE SWAP, no swap, the stab).
+- Needs a live check: the enemy kept at his new spot (his AI and navigation may pull him back),
+  the stealth kill's yes on an aware enemy (else the mod's hit), falls and fire that may not go
+  through the damage step's join, and the ground ray on slopes.
+
 **Considered and left out of the beta:** the Hunter's Eye of Uchitsune ("targets three enemies and
 guarantees a headshot on each", 3 Resolve [public: Fextralife Hunter]) needs the bow in hand, which
 the stance forbids; it fits a bow gesture better. The Assassin's Shadow Strike (strike from a
@@ -265,12 +297,13 @@ distance) overlaps Kage-Kubi's blink. The Ronin's Breath of Izanami revives alli
         L-90 (back)        L 0               L+90 (forward)
 R-90    [chain start]      Kemuri            -
 R 0     Guide              (neutral)         Chi-Homura
-R+90    Spirit Dog         Ghost Host        [Hachiman's 2nd sign]
+R+90    Spirit Dog         Ghost Host        Genjutsu (alone) / Hachiman's 2nd sign
 Hachiman's Fury = L-90R-90 then L+90R+90
 ```
 
 No spell is a prefix of another (L-90R-90 is only a chain's start), so every spell auto-casts the
-moment its last sign is held.
+moment its last sign is held. Genjutsu's L+90R+90 is a spell by itself only as a first sign; after
+L-90R-90 it is Hachiman's second.
 
 ### 2.4 Shared rules (new, in a small pure `Jutsu.h`)
 
@@ -279,6 +312,52 @@ moment its last sign is held.
 - `jutsu.txt` (game folder) holds the numbers; `hand_signs.txt` keeps the signs. Off without
   hand_signs.txt, as today.
 - `infinite_resolve.txt` makes them free, as Ghost Host does.
+
+### 2.5 Sign poses: Jin's hands in the stance (2026-12-11, `SignPose.h`)
+
+The owner, 2026-12-11: the hands interlocked for the stance, then rigid, defined, symmetrical
+shapes that fit into each other, each palm turning on its own with its controller.
+
+- **The stance:** both hands CLASP: the four fingers of each wrap the back of the other hand,
+  the thumbs nearly straight and side by side.
+- **The palms:** each palm is held at the turn it had when the stance began, tipped by exactly
+  its sign's step (+90 fingers forward, -90 back, 0 upright), not by the controller's own turn.
+  It snaps to the next step in 80 ms (smoothstep) as soon as the recogniser bins the hand there,
+  so a sloppy tip still shows a clean right angle. Each hand on its own.
+- **The fingers:** the shape of the sign the two hands make now, changed over 80 ms. The shapes
+  are bends in each hand's own joints, so the left hand's is the mirror image of the right's, and
+  a sign made by both hands gives both the same shape.
+- **After:** the stance over (a cast or a cancel), palms and fingers ease back in 80 ms.
+- `poses off` in hand_signs.txt keeps the hands as they were (the default is `poses on`).
+
+| Sign | Spell | Left hand | Right hand |
+|---|---|---|---|
+| (stance, no sign) | - | Clasp | Clasp |
+| R+90 | Ghost Host | Wall | Blade |
+| L+90 | Chi-Homura | Ring | Wall |
+| R-90 | Kemuri | Wall | Veil |
+| L-90 | the guide | Lantern | Wall |
+| L-90R-90 | Hachiman's Fury, 1st | Fang | Fang |
+| L+90R+90 | Genjutsu; Hachiman's 2nd | Hook | Hook |
+| L-90R+90 | Spirit Dog | Muzzle | Muzzle |
+| L+90R-90 | (none) | Muzzle | Muzzle |
+
+| Shape | Fingers (bends in degrees: knuckle, middle, last) |
+|---|---|
+| Clasp | four wrapped round the other hand (50-56, 40-46, 20-24), thumb nearly straight |
+| Wall | flat (2, 4, 2), for the other hand to press on |
+| Blade | index and middle straight together, ring and little closed, thumb over them |
+| Ring | index curled to the thumb's tip (45, 60, 35), the other three straight |
+| Veil | four straight and together, slightly cupped (12, 10, 6), thumb folded into the palm |
+| Lantern | index straight, the other three closed, thumb straight up |
+| Fang | index and little straight, middle and ring closed under the thumb |
+| Hook | four hooked at the middle joints (0, 90, 55): the two hands lock into each other |
+| Muzzle | four bent square at the knuckles (70, 5, 3), straight after, thumb straight |
+
+Where: palms on the XR thread (`xr/HeadTracking.cpp` UpdateSignPoses, then the hands' poses), the
+fingers on the game's (`CameraProbe.cpp` PoseFingers, over every other finger pose; the bends at
+surfaces leave them alone). Log: `hand signs: poses: left palm +0 deg, CLASP ...`. Tests:
+`tests/sign_pose_selftest.cpp` (the table, its mirroring, the snaps, the palm math, `poses`).
 
 ## 3. Ghost Host clones as real fighters on Jin's side
 
