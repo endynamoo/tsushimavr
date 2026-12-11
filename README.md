@@ -336,7 +336,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 ### Jutsu (hand-sign spells)
 
-- 🟡 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
+- 🧪 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
   you feel a hum in the controllers. Each spell costs Ki; no spell or skill has a cooldown (you cool down when
   you die)
 - 🧪 **One-hand seal:** with a sword in the other hand or between punches, point one free hand (grip only)
@@ -346,12 +346,12 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🧪 **Fist seal:** in hand-to-hand, both fists knuckle to knuckle at your chest, then tip them the same way. A
   two-hand cast (the fist seal or the clap) is **empowered**: more ghosts, twice the heal, three smoke bombs, five
   Hachiman cuts, a 30 s dog, a Genjutsu that heals you to half; it costs a quarter more Ki
-- 🟡 **Ghost Host:** a toggle: echoes of Jin that fight on your side until you make its sign again (or Ki runs
+- 🧪 **Ghost Host:** a toggle: echoes of Jin that fight on your side until you make its sign again (or Ki runs
   out); they strike every few seconds and with each of your swings, in a puff of spirit smoke
-- 🟡 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish
-- 🟡 **Guide:** a sign that opens the VR menu
-- 🟡 **Hachiman's Fury:** a chain of dash-cuts from two signs
-- 🟡 **Spirit Dog:** a dog on Jin's side for 20 s
+- 🧪 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish
+- 🧪 **Guide:** a sign that opens the VR menu
+- 🧪 **Hachiman's Fury:** a chain of dash-cuts from two signs
+- 🧪 **Spirit Dog:** a dog on Jin's side for 20 s
 - 🧪 **Genjutsu (幻術):** both hands tipped forward casts the illusion (2 Ki); the next blow that would kill you
   doesn't: you and your killer swap places in smoke and slow motion, and you stab him in the back as he thinks
   he stabbed you. The fight goes on. Make the sign again to end it
