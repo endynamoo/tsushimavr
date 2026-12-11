@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.36, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.37, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 > **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
 >
@@ -272,13 +272,13 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Backstabs: a tanto stab at the neck kills from any side, aware or not, bosses included; tanto stabs hit as hard as
   the katana
 - ✅ New: hold the trigger with the tanto out to make a neck or head stab the game's assassination, from either hand; without it the stab still kills
-- 🟡 New: enemies rush in to save their friend during your finishers and assassinations, and a hit can break your kill
-- 🟡 New: perfect parries twice as easy and perfect dodges 15% easier, with the mod's perfect counted as the game's
-- 🟡 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
-- 🟡 Spears: a still blade across the shaft parries, a small flick into it is a perfect parry, and a met block
+- 🧪 New: enemies rush in to save their friend during your finishers and assassinations, and a hit can break your kill
+- 🧪 New: perfect parries twice as easy and perfect dodges 15% easier, with the mod's perfect counted as the game's
+- 🧪 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
+- 🧪 Spears: a still blade across the shaft parries, a small flick into it is a perfect parry, and a met block
   never leaks damage
-- 🟡 Dismemberment: a killing cut across the neck or a limb takes it off, instead of the game's finisher
-- 🟡 Blood and gashes: a wound where each cut lands, and both blades get bloodier with every hit
+- 🧪 Dismemberment: a killing cut across the neck or a limb takes it off, instead of the game's finisher
+- 🧪 Blood and gashes: a wound where each cut lands, and both blades get bloodier with every hit
 - ✅ Perfect dodge with the katana, then a swing: the counter strike (the game still refuses its dive strike)
 - 🟡 Swatting arrows away with the blade
 - ✅ Animals can be fought with real cuts and stabs (never your own horse)
