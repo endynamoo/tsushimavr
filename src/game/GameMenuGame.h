@@ -23,6 +23,11 @@ void OnGameThread(uint64_t now);
 // table, or not yet). `up`: how many; `first`: the first one's id (-1 none). Any thread.
 bool MenuScreens(int* up, int* first = nullptr);
 
+// The fail screen (77 MissionFail, Jin's final death) is up, or went less than kFailHoldMs ago
+// (GameMenu.h FailHold): the game's time stops are its own then. Read every image with the menu
+// screens (OnGameThread first). The game's thread.
+bool FailScreenHeld(uint64_t now);
+
 // game_menu.txt in `dir` (the game folder), live. Control thread.
 void ReadSettings(const std::wstring& dir);
 

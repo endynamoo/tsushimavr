@@ -370,11 +370,17 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     // dilations, so a write there lasts one frame (the time only flickered and the prompt hung).
     // prompt_stop.txt (PromptStop.h) takes the script's stop off that list instead; while it
     // answers for slot 22, the loop below leaves that slot alone.
+    // Crash 2026-12-11 15:14 (GameMenu.h FailHold): Jin's final death (the fail screen) stops the
+    // game's time too, and that stop is the game's own: neither the prompt stop nor the unfreeze
+    // below touches it while the fail screen is up or just gone, so the fail and the reload's
+    // unload run as in the unmodded game.
+    const bool failHeld = gamemenu::FailScreenHeld(now);
+    const bool play = gameplay && !scripted && !menu && !failHeld;
     const bool keepFreeze = g_keepTutorialFreeze.load(std::memory_order_relaxed);
-    const bool listSlot =
-        !keepFreeze && promptstop::OnGameThread(gameplay && !scripted && !menu, now);
-    if (gameplay && !scripted && !menu && !keepFreeze && CheckCode()) {
-        static uint64_t zeroSince[kSlotCount] = {};
+    const bool listSlot = !keepFreeze && promptstop::OnGameThread(play, now);
+    static uint64_t zeroSince[kSlotCount] = {};
+    if (!play) std::fill(std::begin(zeroSince), std::end(zeroSince), uint64_t{0});
+    if (play && !keepFreeze && CheckCode()) {
         static uint64_t lastLog = 0;
         float* scales = SlotScales();
         for (int s = 0; s < kSlotCount; ++s) {

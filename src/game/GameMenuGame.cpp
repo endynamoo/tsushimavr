@@ -148,6 +148,8 @@ std::atomic<bool> g_on{false};
 std::atomic<bool> g_menuRead{false};  // the menu screens were read (this build's table)
 std::atomic<int> g_menuUp{0};         // how many menu screens are up
 std::atomic<int> g_menuFirst{-1};     // the first of them, for the log
+FailHold g_failHold;                  // the fail screen (GameMenu.h FailHold), the game's thread
+std::atomic<bool> g_failUp{false};
 
 int g_code = -1;      // -1 not checked, 0 not this build's, 1 ready (the game's thread)
 bool g_textOk = false;
@@ -995,6 +997,15 @@ void OnGameThread(uint64_t now) {
         g_menuUp.store(up, std::memory_order_relaxed);
         g_menuFirst.store(first, std::memory_order_relaxed);
         g_menuRead.store(true, std::memory_order_relaxed);
+        const bool failUp = FailScreenUp(kMissionFailScreen, ReadScreen(kMissionFailScreen));
+        g_failHold.Update(failUp, now);
+        if (failUp != g_failUp.exchange(failUp, std::memory_order_relaxed)) {
+            Log(failUp ? "game menu: the fail screen is up: the game's time stops stay its own (no "
+                         "prompt stop, no tutorial unfreeze) until %u ms after it goes"
+                       : "game menu: the fail screen went: the game's time stops stay its own for %u "
+                         "ms more",
+                static_cast<unsigned>(kFailHoldMs));
+        }
         WatchCards(now);
         bool keep = false;
         {
@@ -1066,6 +1077,10 @@ void OnGameThread(uint64_t now) {
         ++g_dumps;
         Dump(settings, now, dir);
     }
+}
+
+bool FailScreenHeld(uint64_t now) {
+    return g_failHold.Held(now);
 }
 
 bool MenuScreens(int* up, int* first) {

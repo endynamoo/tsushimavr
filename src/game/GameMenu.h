@@ -262,6 +262,42 @@ inline bool GameMenuDecision(bool screensRead, int menuScreensUp, int optionsPau
     return optionsPauses > 0;
 }
 
+// --- The fail screen: the game's own time stops are not a tutorial's (crash 2026-12-11 15:14) --
+//
+// Jin's final death shows screen 77 MissionFail ("SHOWN, active, menu ACTIVE, options pause,
+// pause kind 9"). On every death so far the mod then took the fail's own time stop off the list
+// of time dilations (prompt stop, 15 ms after the screen) and put the clock slot it holds at 0
+// (slot 27) back to 1 (the tutorial unfreeze, 0.8 s after), as if a tutorial's prompt waited in
+// play: the world ran on through the fail and into the reload's unload. At 15:14:43 the unload
+// (+0x9A0AA0 -> +0x849E30) ended a CUi (+0x6EB440 -> +0x58C670) whose animation object (+0x2F8)
+// still listed a freed element (+0x6D8, vtable = a free-list link) and called its [vtable+0x48]
+// = 0. So while the fail screen is up, and for kFailHoldMs after it goes (the reload's load and
+// first images), neither touches the game's time: the fail's freeze and its unload stay the
+// game's own.
+inline constexpr int kMissionFailScreen = 77;
+inline constexpr uint64_t kFailHoldMs = 5000;
+
+inline bool FailScreenUp(int id, const Screen& s) {
+    return id == kMissionFailScreen && s.present && (s.shown || (s.menu && s.menuActive));
+}
+
+// The game's thread: fed the fail screen's state each image; Held() while the game's time stops
+// are its own (the screen up, or gone less than kFailHoldMs ago).
+class FailHold {
+public:
+    void Update(bool up, uint64_t now) {
+        if (up) {
+            seen_ = true;
+            last_ = now;
+        }
+    }
+    bool Held(uint64_t now) const { return seen_ && now - last_ < kFailHoldMs; }
+
+private:
+    bool seen_ = false;
+    uint64_t last_ = 0;
+};
+
 // The order the menus became active in, newest first: the newest active menu is the one with
 // the focus [guess, medium: the game keeps no stack of its own that was found; each active menu
 // holds an input context, and a newer one's actions come first]. Fed every read.

@@ -497,6 +497,44 @@ void Reminders() {
     Check("reminder: none queued: none", ToRemove({}).empty());
 }
 
+// Crash 2026-12-11 15:14: the fail screen's time stops are the game's own (GameMenu.h FailHold).
+void FailScreen() {
+    Screen fail;
+    fail.present = true;
+    fail.shown = true;
+    fail.active = true;
+    fail.menu = true;
+    fail.menuActive = true;
+    fail.options = true;
+    fail.pauseKind = 9;
+    Check("fail: MissionFail as logged at 15:14:41 is up", FailScreenUp(kMissionFailScreen, fail));
+    Check("fail: not a menu screen (the menus' sign unchanged)", !IsMenuScreen(kMissionFailScreen));
+    Check("fail: another screen with the same state is not the fail", !FailScreenUp(57, fail));
+    Screen hiddenMenu = fail;
+    hiddenMenu.shown = false;
+    Check("fail: hidden with its menu active is up", FailScreenUp(kMissionFailScreen, hiddenMenu));
+    Screen gone;
+    gone.present = true;
+    gone.menu = true;
+    Check("fail: hidden, menu inactive is not up", !FailScreenUp(kMissionFailScreen, gone));
+    Check("fail: not registered is not up", !FailScreenUp(kMissionFailScreen, Screen{}));
+
+    FailHold hold;
+    Check("fail hold: never seen, not held", !hold.Held(0) && !hold.Held(100000));
+    hold.Update(false, 1000);
+    Check("fail hold: no screen, not held", !hold.Held(1000));
+    hold.Update(true, 2000);
+    Check("fail hold: the screen up, held", hold.Held(2000));
+    hold.Update(true, 2700);  // 15:14:41.98: the tutorial unfreeze's moment
+    Check("fail hold: 0.8 s into the screen, held", hold.Held(2781));
+    hold.Update(false, 3000);
+    Check("fail hold: just gone, held", hold.Held(3000));
+    Check("fail hold: gone 4.9 s, held", hold.Held(2700 + kFailHoldMs - 1));
+    Check("fail hold: gone the whole hold, let go", !hold.Held(2700 + kFailHoldMs));
+    hold.Update(true, 20000);
+    Check("fail hold: a second death holds again", hold.Held(20000) && hold.Held(20000 + kFailHoldMs - 1));
+}
+
 int main() {
     Parsing();
     Screens();
@@ -508,6 +546,7 @@ int main() {
     Experience();
     Notices();
     Reminders();
+    FailScreen();
     std::printf("game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
