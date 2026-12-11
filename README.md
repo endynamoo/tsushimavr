@@ -1,12 +1,17 @@
-[![TsushimaVR trailer: the beach charge, finishers and the end card](assets/trailer.gif)](https://github.com/endynamoo/tsushimavr/releases/download/v0.1.263/TsushimaVR-trailer.mp4)
+<p align="center">
+  <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
+  <img src="assets/mushin-final.gif" width="49%" alt="Mushin: the world slows and each cut chains to the next enemy">
+  <img src="assets/enemy-sword.gif" width="49%" alt="A fallen Mongol's saber force-pulled into the hand and used for the next kill">
+  <img src="assets/onryo-leap-2.gif" width="49%" alt="Onryō's Leap over the treetops, a second leap in mid-air, down to the beach">
+</p>
 
-*Click for the full trailer with sound (47 s).*
+*One tanto stab, Mushin's slowed time, an enemy's own sword, and Onryō's Leap: all with your own hands, in the headset. More clips [below](#clips).*
 
 # Genkō: Fallen Tsushima
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.49, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.50, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -27,7 +32,7 @@ first person in a headset. Jin's body follows yours, and you fight with your own
 swing, block, parry, throw and pull back the katana and the tanto, punch and block with your
 forearms, shoot the bow and throw gadgets.
 
-**▶ Dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)**
+**▶ Dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)** · [The alpha trailer (47 s)](https://github.com/endynamoo/tsushimavr/releases/download/v0.1.263/TsushimaVR-trailer.mp4)
 
 **🔬 How this is built:** an AI research effort to find the edge of what is possible: [AI Research Notes](docs/AI-RESEARCH.md)
 
