@@ -89,6 +89,7 @@
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
+#include "game/SignPose.h"
 #include "game/ForcePull.h"
 #include "game/WeaponObjects.h"
 #include "game/SheatheGuard.h"
@@ -13757,6 +13758,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
     static fingers::OpenEase gripEase[fingers::kGripCount];
     static fingers::ThumbEase thumbEase;
     static arrowhand::Blend arrowBlend;
+    static signpose::Fingers signFingers[2];  // the seal stance's shapes (SignPose.h)
     static int thumbLogged = -1;
     static LARGE_INTEGER last{};
     static int logged[2] = {-1, -1};
@@ -13985,11 +13987,21 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 side == 0 ? "left" : "right", kPoses[now], control * 100.0f);
         }
         const uint32_t hand = fingers::kHands[side];
+        // The seal stance (SignPose.h, hand_signs.txt poses): over everything else here, the
+        // clasp and then each sign's shape; the bends at surfaces leave it alone.
+        int signShape = 0;
+        const bool signing = xr::SignPose(side, &signShape) && known;
+        float signBends[fingers::kFingers][3];
+        const float signWeight =
+            signFingers[side].Update(signing, static_cast<signpose::Shape>(signShape), dt,
+                                     signBends) *
+            control;
         float gripped = 0.0f;
         for (int g = 0; g < fingers::kGripCount; ++g) {
             gripped += fingers::kGripPoses[g].side == side ? share[g] : 0.0f;
         }
-        g_fingerFree[side].store(amount * (1.0f - std::fmin(1.0f, gripped)),
+        g_fingerFree[side].store(amount * (1.0f - std::fmin(1.0f, gripped)) *
+                                     (1.0f - std::fmin(1.0f, signWeight)),
                                  std::memory_order_relaxed);
         bool wanted = amount > 0.0f || fist > 0.0f;
         for (int g = 0; g < fingers::kGripCount; ++g) {
@@ -14034,10 +14046,15 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 }
             }
         }
-        if (!wanted ||
-            !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16) ||
-            !fingers::PoseHand(m.data(), side, amount, share, thumb, fist, pointing,
-                               locks ? interlock : nullptr)) {
+        const bool signs = signWeight > 0.0f;
+        if ((!wanted && !signs) ||
+            !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16)) {
+            continue;
+        }
+        bool changed = wanted && fingers::PoseHand(m.data(), side, amount, share, thumb, fist,
+                                                   pointing, locks ? interlock : nullptr);
+        changed = (signs && signpose::PoseBends(m.data(), side, signBends, signWeight)) || changed;
+        if (!changed) {
             continue;
         }
         for (const auto& chain : fingers::kChain) {

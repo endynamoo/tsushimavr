@@ -313,6 +313,52 @@ L-90R-90 it is Hachiman's second.
   hand_signs.txt, as today.
 - `infinite_resolve.txt` makes them free, as Ghost Host does.
 
+### 2.5 Sign poses: Jin's hands in the stance (2026-12-11, `SignPose.h`)
+
+The owner, 2026-12-11: the hands interlocked for the stance, then rigid, defined, symmetrical
+shapes that fit into each other, each palm turning on its own with its controller.
+
+- **The stance:** both hands CLASP: the four fingers of each wrap the back of the other hand,
+  the thumbs nearly straight and side by side.
+- **The palms:** each palm is held at the turn it had when the stance began, tipped by exactly
+  its sign's step (+90 fingers forward, -90 back, 0 upright), not by the controller's own turn.
+  It snaps to the next step in 80 ms (smoothstep) as soon as the recogniser bins the hand there,
+  so a sloppy tip still shows a clean right angle. Each hand on its own.
+- **The fingers:** the shape of the sign the two hands make now, changed over 80 ms. The shapes
+  are bends in each hand's own joints, so the left hand's is the mirror image of the right's, and
+  a sign made by both hands gives both the same shape.
+- **After:** the stance over (a cast or a cancel), palms and fingers ease back in 80 ms.
+- `poses off` in hand_signs.txt keeps the hands as they were (the default is `poses on`).
+
+| Sign | Spell | Left hand | Right hand |
+|---|---|---|---|
+| (stance, no sign) | - | Clasp | Clasp |
+| R+90 | Ghost Host | Wall | Blade |
+| L+90 | Chi-Homura | Ring | Wall |
+| R-90 | Kemuri | Wall | Veil |
+| L-90 | the guide | Lantern | Wall |
+| L-90R-90 | Hachiman's Fury, 1st | Fang | Fang |
+| L+90R+90 | Genjutsu; Hachiman's 2nd | Hook | Hook |
+| L-90R+90 | Spirit Dog | Muzzle | Muzzle |
+| L+90R-90 | (none) | Muzzle | Muzzle |
+
+| Shape | Fingers (bends in degrees: knuckle, middle, last) |
+|---|---|
+| Clasp | four wrapped round the other hand (50-56, 40-46, 20-24), thumb nearly straight |
+| Wall | flat (2, 4, 2), for the other hand to press on |
+| Blade | index and middle straight together, ring and little closed, thumb over them |
+| Ring | index curled to the thumb's tip (45, 60, 35), the other three straight |
+| Veil | four straight and together, slightly cupped (12, 10, 6), thumb folded into the palm |
+| Lantern | index straight, the other three closed, thumb straight up |
+| Fang | index and little straight, middle and ring closed under the thumb |
+| Hook | four hooked at the middle joints (0, 90, 55): the two hands lock into each other |
+| Muzzle | four bent square at the knuckles (70, 5, 3), straight after, thumb straight |
+
+Where: palms on the XR thread (`xr/HeadTracking.cpp` UpdateSignPoses, then the hands' poses), the
+fingers on the game's (`CameraProbe.cpp` PoseFingers, over every other finger pose; the bends at
+surfaces leave them alone). Log: `hand signs: poses: left palm +0 deg, CLASP ...`. Tests:
+`tests/sign_pose_selftest.cpp` (the table, its mirroring, the snaps, the palm math, `poses`).
+
 ## 3. Ghost Host clones as real fighters on Jin's side
 
 What exists [repo, GhostClones.cpp, untested live]: on the cast, one clone per ghosted enemy (at
