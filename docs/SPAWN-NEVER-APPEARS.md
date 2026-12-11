@@ -641,3 +641,8 @@ roster), `spawn: encounter E (persons of ours): N null roster slot(s) taken out`
 `spawn: encounter lists: A ended-roster slot(s) and B null slot(s) taken out ... (F faults); the
 walk's second net passed C null(s) (on)`, and `spawn: the director's walk (+0xA49D20) passed over
 a NULL roster slot` (the net fired: something slipped past 1 and 2; F and C should stay 0).
+
+**No holds taken any more** (separate commit, revertable on its own): the holds rested on "a slot goes
+null when its roster dies". Crash 12 shows it goes null at the end (the held ...D200 and ...D480).
+The holds never prevented the null. They only kept ended rosters' memory past their owners, which was
+crash 8's path at the world's unload. `LetGoHolds` still lets go of any hold left over.

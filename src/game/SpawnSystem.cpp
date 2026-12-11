@@ -667,7 +667,8 @@ void AskPerson(Member& m, int k) {
     }
     done(Ask::Made);
     m.madePerson = person;
-    HoldEncounterOf(m.roster);  // no roster of its group can die while it stands there
+    // No hold (crash 12): a roster's end clears its weak slots whatever its count, so a reference
+    // never kept a slot; the encounter lists are kept null-free instead (TakeOut).
     // Ended with its group (any roster of its encounter ending), or when calm play stops.
     g_people.Add(person, m.roster, Get<uintptr_t>(m.roster + kRosterEncounter, 0));
     float gameAt[3] = {};
@@ -1262,7 +1263,7 @@ void Tick(bool playing) {
     CompactOurEncounters(now);  // crash 12: no null left where our persons stand
     if (calm) {
         AskPersons();
-        LetGoHolds(now);  // and hold what its group listed since
+        LetGoHolds(now);  // lets go of any hold left (none are taken since crash 12)
     }
     StepMembers(now, calm);
     if (playing) Census(now);
