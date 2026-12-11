@@ -62,8 +62,9 @@ Everything from the Onryō update is in this build too: Onryō's Leap, running b
 
 ## Known issues
 
-- **Abilities are free for now.** Their Resolve costs are being replaced by a new Ki system.
-- **Iai Flash triggers too rarely.** A fix is in progress.
+- **Item pop-ups in the intro you can't see.** The game still hands out items during the opening, and their pop-ups
+  show on the flat screen but not in the headset. If the game seems to pause or wait for you, just keep pressing A
+  until it carries on. Blocking those items at the source is being worked on.
 - **Frame generation is broken in VR.** Leave it off in the game's graphics settings. If you turned it on, set it back
   to Off before you play.
 - **The small item banner is off** in this build.
