@@ -96,6 +96,14 @@ struct WeaponDef {
     float throwScale = 1.0f;       // ThrowRelease.h: of the hand's speed and spin
     GrabAnchor anchors[kMaxAnchors];  // where hands close on it (DefaultAnchors: its handle)
     int anchorCount = 0;
+    // docs/MORE-WEAPONS.md P1, poles: with two hands on it, its line is the line through both
+    // palms (TwoHand.h BothPalmsFrame), its roll the real hand's, and the second hand slides
+    // along the haft. False (every sword and the tanto): the owner's grip roles, the second hand
+    // only posed on it, never steering.
+    bool steersWithBoth = false;
+    // cm along its Z where its head begins (a pole's blade or point; NAN: it has no head apart
+    // from its blade). Real hits ahead of it are the head's, behind it the haft's.
+    float headFrom = NAN;
 };
 
 // Its handle as its one anchor: the whole handle span, the def's own hand place for a pull.

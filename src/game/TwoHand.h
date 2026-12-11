@@ -222,6 +222,14 @@ public:
     int main() const { return main_; }
     int support() const { return support_; }
     float spot() const { return spot_; }
+    // A weapon that steers with both hands (WeaponDef.steersWithBoth, a pole): the support
+    // hand's place along the haft, read again from its palm (SlideSpot). Only while it holds, and
+    // only a number.
+    void Slide(float spot) {
+        if (hold_ && std::isfinite(spot)) {
+            spot_ = spot;
+        }
+    }
     // 0 to 1, eased: the support hand's share (on the handle, the weight, the aim).
     float weight() const {
         const float t = time_;
@@ -375,6 +383,118 @@ inline bool BothHandsAxis(const float main[3], const float support[3], float mai
     for (int k = 0; k < 3; ++k) {
         out[k] = d[k] / l;
     }
+    return true;
+}
+
+// --- Poles: the line through both palms (docs/MORE-WEAPONS.md section 3, P1) -------------------
+// For a sword the second hand never steers (GripRoles). A spear's line IS the line through both
+// hands: held at one hand with the other only posed on it, a 2.6 m pole would swing round the main
+// wrist. A def with `steersWithBoth` (Weapon.h) is instead held like this while two hands are on:
+//   - its Z runs from the rear palm to the front palm (whichever is the real grip);
+//   - its roll is the REAL hand's (the one-hand frame's X, made square to the new Z), so turning
+//     the main wrist turns a halberd's blade;
+//   - the real hand's fingers' middle stays where it holds (`mainAt` along its Z), so the real
+//     hand still owns its place;
+//   - the support hand's place along the haft is read again each image from how far its palm is
+//     from the real one (SlideSpot): a thrust slides the haft through the front hand.
+// Roles are unchanged: the real hand still owns the take, the drop and the throw.
+
+// The support hand's place along the haft from the palms' distance (`apart`, cm), on the side of
+// the main hand it joined on (`spotWas`): within [from - kOverhang, to] as SupportSpot, and at
+// least kSpread from the main hand. NAN when not a number.
+inline float SlideSpot(const HandleSpan& span, float mainAt, float spotWas, float apart) {
+    if (!std::isfinite(mainAt) || !std::isfinite(spotWas) || !std::isfinite(apart) ||
+        !std::isfinite(span.from) || !std::isfinite(span.to) || !(span.to > span.from)) {
+        return NAN;
+    }
+    const float low = span.from - kOverhang + 0.5f * kFist;
+    const float high = span.to - 0.5f * kFist;
+    const float d = std::fmax(kSpread, std::fabs(apart));
+    if (spotWas >= mainAt) {
+        return std::fmax(mainAt + kSpread, std::fmin(high, mainAt + d));
+    }
+    return std::fmin(mainAt - kSpread, std::fmax(low, mainAt - d));
+}
+
+// The weapon's frame (rows X, Y, Z, place; Jin's model space) with both palms steering it.
+// `one`: its frame from the real hand alone (Weapon.h FrameFromHand); `mainAt`: where on its Z
+// that hand's fingers' middle is (so it is at one's place + Z * mainAt); `support`: the support
+// hand's fingers' middle, same space; `spot`: the support hand's place along its Z (ahead of
+// `mainAt` or behind it); `share`: 0 to 1, the support hand's eased share (TwoHand::weight), its
+// way eased from the one-hand frame's to the palms'. False (`out` = `one`) when the palms are on
+// each other, or anything is not a number.
+inline bool BothPalmsFrame(const float one[16], float mainAt, const float support[3], float spot, float share,
+                           float out[16]) {
+    for (int i = 0; i < 16; ++i) {
+        out[i] = one[i];
+    }
+    if (!std::isfinite(mainAt) || !std::isfinite(spot) || !std::isfinite(share) || !(share > 0.0f) ||
+        !(std::fabs(spot - mainAt) > 1.0f)) {
+        return false;
+    }
+    for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(one[i])) {
+            return false;
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        if (!std::isfinite(support[k])) {
+            return false;
+        }
+    }
+    const float zOne[3] = {one[8], one[9], one[10]};
+    float palm[3];
+    for (int k = 0; k < 3; ++k) {
+        palm[k] = one[12 + k] + zOne[k] * mainAt;
+    }
+    // From the real palm toward the support palm is +Z when the support hand is ahead of it.
+    float two[3];
+    if (!BothHandsAxis(palm, support, mainAt, spot, two)) {
+        return false;
+    }
+    const float t = std::fmin(1.0f, share);
+    float z[3];
+    for (int k = 0; k < 3; ++k) {
+        z[k] = zOne[k] * (1.0f - t) + two[k] * t;
+    }
+    float zl = std::sqrt(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+    if (!(zl > 1.0e-3f)) {  // the two ways opposite, half way: the palms' way
+        for (int k = 0; k < 3; ++k) {
+            z[k] = two[k];
+        }
+        zl = 1.0f;
+    }
+    for (int k = 0; k < 3; ++k) {
+        z[k] /= zl;
+    }
+    // The real hand's roll: its X made square to the new Z (its Y if X lies along it).
+    float x[3] = {one[0], one[1], one[2]};
+    float along = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
+    if (std::fabs(along) > 0.95f) {
+        x[0] = one[4];
+        x[1] = one[5];
+        x[2] = one[6];
+        along = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
+    }
+    for (int k = 0; k < 3; ++k) {
+        x[k] -= z[k] * along;
+    }
+    const float xl = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+    if (!(xl > 1.0e-4f)) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        x[k] /= xl;
+    }
+    const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+    for (int k = 0; k < 3; ++k) {
+        out[k] = x[k];
+        out[4 + k] = y[k];
+        out[8 + k] = z[k];
+        out[12 + k] = palm[k] - z[k] * mainAt;  // the real hand's fingers stay where they hold
+    }
+    out[3] = out[7] = out[11] = 0.0f;
+    out[15] = 1.0f;
     return true;
 }
 

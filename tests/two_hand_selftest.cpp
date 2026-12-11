@@ -574,6 +574,94 @@ void TestLeftMainRightSecond(const char* what, const w::HandleSpan& span, float 
                     !sim.roles.Allows(0, w::Act::Take));
 }
 
+// docs/MORE-WEAPONS.md P1: a pole steers with both palms (BothPalmsFrame), its support hand
+// sliding along the haft (SlideSpot, TwoHand::Slide).
+constexpr w::HandleSpan kHaft{-105.0f, 95.0f};  // a spear: butt -115, head from 95
+
+bool Near3(const float a[3], const float b[3], float t) {
+    return std::fabs(a[0] - b[0]) <= t && std::fabs(a[1] - b[1]) <= t && std::fabs(a[2] - b[2]) <= t;
+}
+
+void TestPoleSlide() {
+    // The support hand ahead of the main one: its place follows the palms' distance.
+    Check("pole slide: ahead, the palms 50 cm apart", std::fabs(w::SlideSpot(kHaft, 0.0f, 30.0f, 50.0f) - 50.0f) < 1e-4f);
+    Check("pole slide: behind, 40 cm", std::fabs(w::SlideSpot(kHaft, 0.0f, -30.0f, 40.0f) + 40.0f) < 1e-4f);
+    Check("pole slide: kept off the head", std::fabs(w::SlideSpot(kHaft, 0.0f, 30.0f, 300.0f) -
+                                                     (kHaft.to - 0.5f * w::kFist)) < 1e-4f);
+    Check("pole slide: kept on the butt end",
+          std::fabs(w::SlideSpot(kHaft, 0.0f, -30.0f, 300.0f) - (kHaft.from - w::kOverhang + 0.5f * w::kFist)) < 1e-4f);
+    Check("pole slide: never into the main fist", std::fabs(w::SlideSpot(kHaft, 0.0f, 30.0f, 1.0f) - w::kSpread) < 1e-4f);
+    Check("pole slide: not a number", !std::isfinite(w::SlideSpot(kHaft, 0.0f, 30.0f, NAN)));
+    // The machine takes the slide only while it holds; a sword's never calls it.
+    w::TwoHand t;
+    t.Slide(40.0f);
+    Check("pole slide: not while one-handed", !t.hold() && t.spot() == 0.0f);
+    w::TwoHandInput in = Held(1, 0.0f);
+    in.palm[0][0] = 2.0f;
+    in.palm[0][2] = 45.0f;
+    t.Update(in, kHaft);  // its grip up first: a grip already down joins nothing
+    in.grip[0] = true;
+    t.Update(in, kHaft);
+    Check("pole slide: the other hand on the haft joins it", t.hold() && std::fabs(t.spot() - 45.0f) < 1e-4f);
+    t.Slide(70.0f);
+    Check("pole slide: then slides", std::fabs(t.spot() - 70.0f) < 1e-4f);
+    in.palm[0][2] = 70.0f;  // the hand where it slid: it stays
+    for (int i = 0; i < 20; ++i) t.Update(in, kHaft);
+    Check("pole slide: a slid hand is not one that moved away", t.hold());
+    t.Slide(NAN);
+    Check("pole slide: a NaN is ignored", std::fabs(t.spot() - 70.0f) < 1e-4f);
+}
+
+void TestPoleFrame() {
+    // The one-hand frame: the pole along +X of the model, its X up (+Z), the hand's middle at
+    // mainAt 0 at (10, 20, 100).
+    const float one[16] = {0, 0, 1, 0,  0, -1, 0, 0,  1, 0, 0, 0,  10, 20, 100, 1};
+    const float mainPalm[3] = {10.0f, 20.0f, 100.0f};
+    // The support palm 60 cm ahead, turned up 45 degrees and to the side.
+    const float support[3] = {10.0f + 60.0f * 0.7071f, 20.0f, 100.0f + 60.0f * 0.7071f};
+    float out[16];
+    Check("pole frame: made", w::BothPalmsFrame(one, 0.0f, support, 60.0f, 1.0f, out));
+    const float z[3] = {out[8], out[9], out[10]};
+    const float want[3] = {0.7071f, 0.0f, 0.7071f};
+    Check("pole frame: its line through both palms", Near3(z, want, 1e-3f));
+    const float place[3] = {out[12], out[13], out[14]};
+    Check("pole frame: the real hand's fingers stay where they hold", Near3(place, mainPalm, 1e-3f));
+    // Its roll the real hand's: X square to the new Z and as near the hand's X as can be.
+    const float x[3] = {out[0], out[1], out[2]};
+    const float dotXZ = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
+    const float wantX[3] = {-0.7071f, 0.0f, 0.7071f};
+    Check("pole frame: the roll the real hand's", std::fabs(dotXZ) < 1e-4f && Near3(x, wantX, 1e-3f));
+    // Rigid and right-handed.
+    const float y[3] = {out[4], out[5], out[6]};
+    const float cz[3] = {x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+    Check("pole frame: right-handed", Near3(cz, z, 1e-3f));
+    // The support hand behind the real hand (a spot below mainAt): the line still through both,
+    // pointing from the support hand to the real one.
+    const float behind[3] = {10.0f - 50.0f, 20.0f, 100.0f + 10.0f};
+    Check("pole frame: behind, made", w::BothPalmsFrame(one, 0.0f, behind, -50.0f, 1.0f, out));
+    const float l = std::sqrt(50.0f * 50.0f + 10.0f * 10.0f);
+    const float wantB[3] = {50.0f / l, 0.0f, -10.0f / l};
+    const float zb[3] = {out[8], out[9], out[10]};
+    Check("pole frame: behind, the head away from the support hand", Near3(zb, wantB, 1e-3f));
+    // Half on (the glide): between the one-hand way and the palms'.
+    Check("pole frame: half way, made", w::BothPalmsFrame(one, 0.0f, support, 60.0f, 0.5f, out));
+    Check("pole frame: half way, between", out[8] > 0.7071f && out[8] < 1.0f && out[10] > 0.0f && out[10] < 0.7071f);
+    // Off, or the palms on each other: the one-hand frame unchanged.
+    bool same = true;
+    Check("pole frame: no share, none", !w::BothPalmsFrame(one, 0.0f, support, 60.0f, 0.0f, out));
+    for (int i = 0; i < 16; ++i) same = same && out[i] == one[i];
+    Check("pole frame: no share, the one-hand frame", same);
+    Check("pole frame: the spot on the main hand, none", !w::BothPalmsFrame(one, 0.0f, support, 0.5f, 1.0f, out));
+    const float nan[3] = {NAN, 0.0f, 0.0f};
+    Check("pole frame: a NaN palm, none", !w::BothPalmsFrame(one, 0.0f, nan, 60.0f, 1.0f, out));
+    // Held at mainAt 30: the place moves back along the new line so the fingers stay put.
+    const float oneAt[16] = {0, 0, 1, 0,  0, -1, 0, 0,  1, 0, 0, 0,  -20, 20, 100, 1};  // hand at x = 10
+    Check("pole frame: held at 30, made", w::BothPalmsFrame(oneAt, 30.0f, support, 90.0f, 1.0f, out));
+    float fingers[3];
+    for (int k = 0; k < 3; ++k) fingers[k] = out[12 + k] + out[8 + k] * 30.0f;
+    Check("pole frame: held at 30, the fingers stay", Near3(fingers, mainPalm, 1e-3f));
+}
+
 }  // namespace
 
 int main() {
@@ -593,6 +681,8 @@ int main() {
         TestLeftMainRightSecond("the katana", kKatana, kKatanaMain, kKatanaMain - 9.0f, reverse);
         TestLeftMainRightSecond("the tanto", kTanto, kTantoMain, -11.0f, reverse);
     }
+    TestPoleSlide();
+    TestPoleFrame();
     std::printf("two_hand_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

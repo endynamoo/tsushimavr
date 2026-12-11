@@ -152,17 +152,24 @@ void TestEveryoneAgrees() {
 }
 
 void TestTakeable() {
-    bool swords = true;
-    for (const auto& c : tsv::foreignweapon::kClasses) swords = swords && Is(c.type, Kind::Sword) && EnemyHolds(c.type);
-    Check("take: every takeable class is an enemy's sword", swords);
-    int n = 0;
-    for (int type = 0; type < kCount; ++type) n += tsv::foreignweapon::Takeable(type) ? 1 : 0;
-    Check("take: still 7, 8, 9 and 49 only", n == 4 && tsv::foreignweapon::Takeable(7) &&
-                                                 tsv::foreignweapon::Takeable(8) && tsv::foreignweapon::Takeable(9) &&
-                                                 tsv::foreignweapon::Takeable(49));
-    Check("take: not a pole, a dagger or a torch", !tsv::foreignweapon::Takeable(16) &&
-                                                       !tsv::foreignweapon::Takeable(46) &&
-                                                       !tsv::foreignweapon::Takeable(54));
+    using tsv::foreignweapon::Takeable;
+    bool kinds = true;
+    for (const auto& c : tsv::foreignweapon::kClasses)
+        kinds = kinds && (Is(c.type, Kind::Sword) || Is(c.type, Kind::Pole)) && EnemyHolds(c.type);
+    Check("take: every takeable class is an enemy's sword or pole", kinds);
+    int n = 0, swordsOnly = 0;
+    for (int type = 0; type < kCount; ++type) {
+        n += Takeable(type) ? 1 : 0;
+        swordsOnly += Takeable(type, false) ? 1 : 0;
+    }
+    Check("take: the swords 7, 8, 9, 49 and the poles 15, 16, 48, 53, 59 (P1)",
+          n == 9 && Takeable(7) && Takeable(8) && Takeable(9) && Takeable(49) && Takeable(15) && Takeable(16) &&
+              Takeable(48) && Takeable(53) && Takeable(59));
+    Check("take: nopoles keeps to the four swords", swordsOnly == 4 && Takeable(7, false) && !Takeable(16, false));
+    Check("take: not the fire lance, a mace, a shield, a dagger or a torch",
+          !Takeable(47) && !Takeable(33) && !Takeable(17) && !Takeable(46) && !Takeable(54));
+    Check("take: IsPole by the table", tsv::foreignweapon::IsPole(15) && tsv::foreignweapon::IsPole(59) &&
+                                           !tsv::foreignweapon::IsPole(8) && !tsv::foreignweapon::IsPole(47));
 }
 
 }  // namespace

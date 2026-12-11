@@ -58,8 +58,9 @@ void TestDef() {
     const Foreign s = Make(8, -22.0f, 85.0f);
     Check("def: a saber is taken, 0.9 of the katana", s.ok && Near(s.damage, 0.9f, 1e-6f));
     Check("def: the elite sword and saber 9", Make(49, -20.0f, 90.0f).ok && Make(9, -18.0f, 80.0f).ok);
-    Check("def: a spear is not yet (E4)", !Make(15, -115.0f, 140.0f).ok);
-    Check("def: a halberd is not yet", !Make(16, -22.0f, 165.0f).ok);
+    Check("def: a spear is taken (P1)", Make(15, -115.0f, 140.0f).ok);
+    Check("def: a halberd is taken (P1)", Make(16, -22.0f, 165.0f).ok);
+    Check("def: a mace is not yet (P2)", !Make(33, -40.0f, 143.0f).ok);
     Check("def: a shield is not", !Make(17, -30.0f, 30.0f).ok);
     Check("def: a bow is not", !Make(10, -70.0f, 70.0f).ok);
     Check("def: a box too short", !Make(8, -5.0f, 10.0f).ok);
@@ -377,6 +378,9 @@ void TestGripHold() {
 // place on the handle, and the last grip a pull falls back on.
 void TestInherits() {
     for (const ClassSpec& c : kClasses) {
+        if (IsPole(c.type)) {
+            continue;  // TestPoles
+        }
         const Foreign f = Make(c.type, -20.0f, 86.0f);
         Check("inherit: every row makes a def", f.ok && std::strcmp(f.def.name, c.name) == 0);
         Check("inherit: both grips allowed", f.def.grips[0].allowed && f.def.grips[1].allowed);
@@ -395,7 +399,7 @@ void TestInherits() {
                   w == tsv::weapon::GripWhy::NotMet);
     }
     Check("inherit: the table names the takeable classes", Takeable(7) && Takeable(8) && Takeable(9) &&
-                                                             Takeable(49) && !Takeable(15));
+                                                             Takeable(49) && Takeable(15) && !Takeable(33));
     // The anchor: a palm on the handle closes there; off the guard end it is kept under the guard.
     const Foreign f = Make(8, -22.0f, 85.0f);
     const float onHandle[3] = {1.0f, 0.0f, -6.0f};
@@ -432,6 +436,102 @@ void TestInherits() {
     Check("lent: the oldest goes", !lent.Find(0x1234, &out));
 }
 
+// docs/MORE-WEAPONS.md P1: the poles, through the same weapon system.
+void TestPoles() {
+    using tsv::enemyweapons::ParseSwitch;
+    Check("poles: on with take", ParseSwitch(true, "take").poles);
+    Check("poles: nopoles keeps to swords",
+          ParseSwitch(true, "take nopoles").take && !ParseSwitch(true, "take nopoles").poles);
+    Check("poles: the word alone takes", ParseSwitch(true, "poles").take && ParseSwitch(true, "poles").poles);
+    Check("poles: none without take", !ParseSwitch(true, "pull").poles && !ParseSwitch(false, "take").poles);
+    char text[400];
+    Check("poles: described", tsv::enemyweapons::DescribeSwitch(ParseSwitch(true, "take"), text, sizeof(text)) > 0 &&
+                                  std::strstr(text, "pole") != nullptr);
+    // Every pole row, on the boxes seen (research 1.2): the origin near the middle or the butt.
+    const float boxes[][2] = {{-115.0f, 140.0f}, {-126.0f, 142.0f}, {-22.0f, 165.0f}, {-130.0f, 138.0f}};
+    int poles = 0;
+    for (const ClassSpec& c : kClasses) {
+        if (!IsPole(c.type)) {
+            continue;
+        }
+        ++poles;
+        for (const auto& b : boxes) {
+            const Foreign f = Make(c.type, b[0], b[1]);
+            const auto& d = f.def;
+            Check("poles: a def", f.ok && f.pole && std::strcmp(d.name, c.name) == 0);
+            Check("poles: both hands steer, a head", d.steersWithBoth && std::isfinite(d.headFrom) &&
+                                                         d.headFrom < b[1] && d.headFrom >= b[1] - c.head - 1e-3f);
+            Check("poles: its haft is the handle, butt to head",
+                  Near(d.handle.from, b[0] + kButtRoom, 1e-4f) && Near(d.handle.to, d.headFrom, 1e-4f));
+            Check("poles: one long anchor along the haft",
+                  d.anchorCount == 1 && Near(d.anchors[0].from, d.handle.from, 1e-4f) &&
+                      Near(d.anchors[0].to, d.handle.to, 1e-4f) && d.anchors[0].to - d.anchors[0].from > 100.0f);
+            Check("poles: held at the origin (the enemy's fist), on the haft",
+                  Near(d.spec.hand, 0.0f, 1e-4f) && Near(d.anchors[0].at, 0.0f, 1e-4f));
+            Check("poles: forward grip only",
+                  d.grips[0].allowed && !d.grips[1].allowed &&
+                      tsv::weapon::DecideGrip(d, -0.9f, true, Grip::Reverse) == Grip::Forward);
+            Check("poles: its meet reach and weight",
+                  d.meetReach == kPoleMeetReach && d.spec.mass == c.mass && d.spec.mass > 1.0f);
+            float last = -1e9f;
+            bool rising = true;
+            for (int i = 0; i < tsv::swing::kPoints; ++i) {
+                const float z = SwingZ(f, i);
+                rising = rising && z > last && z > d.spec.hand;
+                last = z;
+            }
+            Check("poles: the swing points rise from ahead of the hand to the tip",
+                  rising && Near(last, b[1], 1e-4f));
+            const Shares s = SharesOf(f);
+            int head = 0;
+            for (int i = 0; i < tsv::swing::kPoints; ++i) {
+                head += !s.blunt[i] ? 1 : 0;
+            }
+            Check("poles: the head has at least two swing points, the tip one of them",
+                  head >= 2 && !s.blunt[tsv::swing::kPoints - 1]);
+            Check("poles: the tip's thrust is the point's, its cut the head's",
+                  s.on && Near(s.thrust[tsv::swing::kPoints - 1], c.thrust, 1e-6f) &&
+                      Near(s.cut[tsv::swing::kPoints - 1], c.damage, 1e-6f));
+            Check("poles: the haft shoves at 0.4, a thrust or not",
+                  s.blunt[0] && Near(s.cut[0], kHaftShare, 1e-6f) && Near(s.thrust[0], kHaftShare, 1e-6f));
+            Check("poles: zones", ZoneOf(f, 0, true) == Zone::Haft &&
+                                      ZoneOf(f, tsv::swing::kPoints - 1, true) == Zone::Point &&
+                                      ZoneOf(f, tsv::swing::kPoints - 1, false) == Zone::Head);
+        }
+        // Met on the haft: held where the hand closed; near the head: kept on the haft.
+        const Foreign at = Make(c.type, -115.0f, 140.0f, 0.0f, 0.0f, 0.0f, 60.0f);
+        Check("poles: held where it closed", Near(at.def.spec.hand, 60.0f, 1e-4f));
+        const Foreign past = Make(c.type, -115.0f, 140.0f, 0.0f, 0.0f, 0.0f, 139.0f);
+        Check("poles: never held on the head",
+              past.ok && past.def.spec.hand <= past.def.headFrom - 0.5f * tsv::weapon::kFist + 1e-4f);
+        const float lowPalm[3] = {1.0f, 0.0f, -80.0f};
+        const tsv::weapon::AnchorPick pick = tsv::weapon::PickAnchor(at.def, lowPalm);
+        Check("poles: a palm far down the haft met it there",
+              pick.index == 0 && pick.met && Near(pick.along, -80.0f, 1e-3f));
+        // enemy_weapons.txt `damage` scales every zone alike.
+        const Foreign scaled = Make(c.type, -115.0f, 140.0f, 0.0f, 0.0f, 2.0f * c.damage);
+        Check("poles: damage scales every zone", Near(scaled.damage, 2.0f * c.damage, 1e-5f) &&
+                                                   Near(scaled.thrust, 2.0f * c.thrust, 1e-5f) &&
+                                                   Near(scaled.haft, 2.0f * kHaftShare, 1e-5f));
+    }
+    Check("poles: five rows (spear, halberd, pike, glaive, bladed staff)", poles == 5);
+    Check("poles: a box too short is not a pole's", !Make(15, -40.0f, 60.0f).ok);
+    Check("poles: a NaN box", !Make(16, NAN, 140.0f).ok);
+    // Swords unchanged by the trait.
+    const Foreign k = Make(8, -22.0f, 85.0f);
+    const Shares ks = SharesOf(k);
+    Check("poles: a sword does not steer with both, no zones",
+          !k.def.steersWithBoth && !std::isfinite(k.def.headFrom) && !k.pole && !ks.on &&
+              ZoneOf(k, 0, true) == Zone::Blade);
+    Check("poles: nor the katana", !tsv::weapon::KatanaDef().steersWithBoth);
+    // The highlight: a pole along its haft, a sword round its handle.
+    float lit[2];
+    LitRange(16, -126.0f, 142.0f, lit);
+    Check("poles: lit along the haft", Near(lit[0], -116.0f, 1e-4f) && Near(lit[1], 142.0f, 1e-4f));
+    LitRange(8, -22.0f, 85.0f, lit);
+    Check("poles: a sword lit as before", Near(lit[0], -22.0f, 1e-4f) && Near(lit[1], kGuardAbove + 4.0f, 1e-4f));
+}
+
 int main() {
     TestInherits();
     TestWords();
@@ -444,6 +544,7 @@ int main() {
     TestCome();
     TestHeldForEveryGate();
     TestGripHold();
+    TestPoles();
     std::printf("foreign_weapon_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

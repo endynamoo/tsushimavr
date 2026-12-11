@@ -326,6 +326,31 @@ alone; the shipped default (ShippedDefaults.h) turns each on after its bout.
 
 ### P1: poles (spear, halberd, pike, glaive, bladed staff), about 3 to 4 days
 
+**Built 2026-12-11 (`feat/weapons-p1`), untested in the game.** The owner: "we'll use the same
+system for weapon handling": a pole is rows of data in the katana's weapon system, no new handler.
+
+- `ForeignWeapon.h kClasses`: rows 15, 16, 48, 53, 59 (head 30/45/25/50/40 cm; cut 0.8/1.1/0.7/
+  1.1/1.0, thrust 1.2/1.0/1.2/0.9/1.0, haft 0.4 of the katana's hit; mass 1.2/1.4/1.3/1.3/1.2;
+  meet reach 25 cm; forward grip only). `MakePole`: the haft (butt + 10 cm to the head) is the
+  handle and one long grab anchor; held at the origin (the enemy's fist) or where the hand
+  closed; swing points from just ahead of the hand to the tip. Assumed: the head is at +Z (the
+  box's high end), as a sword's tip.
+- `enemy_weapons.txt`: `take` now takes poles too; `nopoles` keeps it to swords (`Takeable(type,
+  poles)`, `GatherLent`, `AskTake`).
+- `Weapon.h WeaponDef`: `steersWithBoth`, `headFrom`. `TwoHand.h`: `SlideSpot`, `TwoHand::Slide`,
+  `BothPalmsFrame` (the line through both palms, the real hand's roll and place kept).
+  `CameraProbe.cpp PoleTwoHand`: the same `TwoHand` machine on the held pole; the support hand is a
+  fake grip for every other gate (`g_poleSupport` in `FakeGripHand`).
+- Hit zones: `ForeignWeapon.h SharesOf` (per swing point: head cut, point thrust, haft shove) →
+  `realhit::SetBlade(..., &shares)` → the real hit multiplies by the zone's share and logs
+  `foreign: a thrust does X (the katana's Y, times 1.20: the point, point 8)` or `foreign: the
+  haft meets: a shove ... (no edge)`.
+- Highlight: a loose pole lit along its haft (`LitRange`).
+- Not yet: the haft's hit still bleeds and may dismember (the blood and dismember paths are not
+  told the zone); the main hand is not turned to the haft's line (the fist lies along the hand's
+  own way); handing over to the support hand when the real one lets go (it drops); collision of
+  the 2.6 m pole with Jin and walls (held foreign weapons have none yet).
+
 - **Data:** `kClasses` rows for 15, 16, 48, 53, 59: damage 0.9 (thrust 1.2, halberd cut 1.1),
   mass 1.25 (halberd 1.4), forward grip, `handle` = the haft, one long anchor, the head's swing
   points from `high`, `meetReach` 25 cm.

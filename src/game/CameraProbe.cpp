@@ -920,9 +920,14 @@ weapon::GripRoles RolesOf(int slot) {
     return weapon::GripRoles::Of(g_gripReal[slot].load(std::memory_order_relaxed),
                                  g_gripFake[slot].load(std::memory_order_relaxed));
 }
+// docs/MORE-WEAPONS.md P1: the second hand on a taken pole's haft (PoseForeign), -1 none. It
+// steers with the real hand (Weapon.h steersWithBoth) but is otherwise a fake grip: busy, closed
+// on the haft, no take, pull or drop of its own.
+std::atomic<int> g_poleSupport{-1};
 bool FakeGripHand(int side) {
     return g_gripFake[0].load(std::memory_order_relaxed) == side ||
-           g_gripFake[1].load(std::memory_order_relaxed) == side;
+           g_gripFake[1].load(std::memory_order_relaxed) == side ||
+           g_poleSupport.load(std::memory_order_relaxed) == side;
 }
 // scabbard.txt (Scabbard.h): a held scabbard or sheath blocks and hits (g_scabbardMutex).
 std::mutex g_scabbardMutex;
@@ -7379,7 +7384,7 @@ LentThings GatherLent(const float jin[3]) {
     const int n = enemyweapons::AllLoose(jin, all, enemyweapons::kMostFollowed);
     for (int i = 0; i < n && t.count < weapon::kMostDynamic; ++i) {
         const enemyweapons::Loose& l = all[i];
-        if (t.take && !foreignweapon::Takeable(l.type)) {
+        if (t.take && !foreignweapon::Takeable(l.type, sw.poles)) {
             continue;
         }
         const int at = t.count++;
@@ -7405,6 +7410,7 @@ struct LentLit {
     const char* lit = "";
     float place[16] = {};
     float low = 0.0f, high = 0.0f;
+    int32_t type = -1;  // the game's type (a pole is lit along its haft: ForeignWeapon.h LitRange)
     bool gear = false;  // a gear pickup (gear.txt): lit along all of it, low to high
     float hue = 0.0f;   // its highlight's colour: a gear item's rarity (GearLook.h), 0 orange
 };
@@ -9255,6 +9261,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     lit.lit = lent.defs[i].lit;
                     lit.low = lent.loose[i].low;
                     lit.high = lent.loose[i].high;
+                    lit.type = lent.loose[i].type;
                     lit.gear = false;
                     // A gear katana riding on this blade (GearLook.h): its rarity's colour.
                     lit.hue = gear::HueOfBlade(lit.weapon);
@@ -9267,6 +9274,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     std::memcpy(lit.place, gearLoose[i].place, sizeof(lit.place));
                     lit.low = gearLoose[i].low;
                     lit.high = gearLoose[i].high;
+                    lit.type = -1;
                     lit.gear = true;
                     lit.hue = gearLoose[i].hue;
                 }
@@ -9766,6 +9774,108 @@ struct ForeignClean {
 };
 ForeignClean g_foreignClean;
 
+// docs/MORE-WEAPONS.md P1: two hands on a taken pole, through the weapon system's own TwoHand
+// (the katana's and the tanto's machine: its join, let-go and glide) with the def's
+// steersWithBoth: the other hand's grip pressed within kJoinReach of the haft joins it; its line
+// then runs through both palms (TwoHand.h BothPalmsFrame), the real hand's roll kept, and the
+// support hand's place slides along the haft as the palms come apart or together (SlideSpot).
+// `side` the real hand (-1: none, the machine lets go), `model` its one-hand frame (Jin's model
+// space), turned in place. The support hand is a fake grip for every other gate (g_poleSupport).
+void PoleTwoHand(const foreignweapon::Now& now, int side, const foreignweapon::HandsNow& hands, float dt,
+                 float* model) {
+    static weapon::TwoHand machine;
+    static uint32_t take = 0;
+    static float supportLocal[3] = {};  // the support palm in the one-hand frame, last held
+    static bool supportKnown = false;
+    const weapon::WeaponDef& def = now.foreign.def;
+    const bool on = side >= 0 && model && def.steersWithBoth;
+    if (!on || now.take != take) {
+        if (machine.hold()) {
+            Log("two-hand: %s %s + %s: one hand again (%s)", def.name[0] ? def.name : "the pole",
+                dualwield::SideName(machine.main()), dualwield::SideName(machine.support()),
+                !on ? "the pole left the hand" : "another take");
+        }
+        machine.Clear();
+        supportKnown = false;
+        g_poleSupport.store(-1, std::memory_order_relaxed);
+        take = now.take;
+        if (!on) {
+            return;
+        }
+    }
+    const int other = side == 0 ? 1 : 0;
+    const float mainAt = def.spec.hand;
+    weapon::TwoHandInput in;
+    in.held = now.phase == foreignweapon::Phase::Held;
+    in.main = side;
+    in.mainAt = mainAt;
+    in.dt = dt;
+    float supportPalm[3] = {NAN, NAN, NAN};
+    for (int s = 0; s < 2; ++s) {
+        in.grip[s] = xr::GripHeld(s);
+        float joint[16], frame[16];
+        if (PlayerHandJoint(s, joint) &&
+            weapon::FrameFromHand(def, s, weapon::Grip::Forward, 0.0f, joint, frame)) {
+            // This hand's fingers' middle: where a pole it held at mainAt would be held.
+            float palm[3];
+            for (int k = 0; k < 3; ++k) {
+                palm[k] = frame[12 + k] + frame[8 + k] * mainAt;
+            }
+            in.known[s] = nativedraw::ToLocal(palm, model, in.palm[s]);
+            if (s == other) {
+                std::memcpy(supportPalm, palm, sizeof(supportPalm));
+            }
+        }
+    }
+    in.free[side] = false;
+    in.free[other] = hands.katanaHand != other && hands.tantoHand != other && !hands.riding && !hands.dead &&
+                     xr::GadgetHeld(other) == torsogadgets::Item::None &&
+                     !(other == 0 && (BowOnHand() || xr::BowGripHeld())) &&
+                     !(other == 0 ? g_sheathHeld : g_sheathHeldRight).load(std::memory_order_relaxed);
+    const char* why = "";
+    const weapon::TwoEvent e = machine.Update(in, def.handle, &why);
+    if (e == weapon::TwoEvent::Joined) {
+        Log("two-hand: %s %s + %s at %.1f cm along the haft (the main at %.1f; axis from both hands, the "
+            "roll the %s hand's)",
+            def.name, dualwield::SideName(side), dualwield::SideName(other), machine.spot(), mainAt,
+            dualwield::SideName(side));
+    } else if (e == weapon::TwoEvent::Left) {
+        Log("two-hand: %s %s + %s: one hand again (%s)", def.name, dualwield::SideName(side),
+            dualwield::SideName(other), why);
+    }
+    if (machine.hold() && in.known[other]) {
+        // The haft slides through the support hand: its place from how far apart the palms are.
+        float mainPalm[3];
+        for (int k = 0; k < 3; ++k) {
+            mainPalm[k] = model[12 + k] + model[8 + k] * mainAt;
+        }
+        const float apart = std::hypot(supportPalm[0] - mainPalm[0], supportPalm[1] - mainPalm[1],
+                                       supportPalm[2] - mainPalm[2]);
+        const float was = machine.spot();
+        machine.Slide(weapon::SlideSpot(def.handle, mainAt, was, apart));
+        static ULONGLONG said = 0;
+        if (std::fabs(machine.spot() - was) > 15.0f && GetTickCount64() - said >= 1000) {
+            said = GetTickCount64();
+            Log("two-hand: %s: the %s hand slides along the haft to %.1f cm (%.0f cm from the main hand)",
+                def.name, dualwield::SideName(other), machine.spot(), apart);
+        }
+        supportKnown = nativedraw::ToLocal(supportPalm, model, supportLocal);
+    }
+    const float share = machine.main() == side ? machine.weight() : 0.0f;
+    g_poleSupport.store(share > 0.0f ? machine.support() : -1, std::memory_order_relaxed);
+    if (!(share > 0.0f) || !supportKnown) {
+        return;
+    }
+    // Letting go (or the support hand lost) eases from where it was last, held still against the
+    // real hand.
+    float support[3];
+    nativedraw::ToModel(supportLocal, model, support);
+    float both[16];
+    if (weapon::BothPalmsFrame(model, mainAt, support, machine.spot(), share, both)) {
+        std::memcpy(model, both, sizeof(both));
+    }
+}
+
 // enemy_weapons.txt `take` (ForeignWeapon.h, E3), once an image at the end of the pose, after
 // PoseTanto: a taken enemy weapon glides into the hand (the snap, or the force pull's law) and
 // is then held at the hand by its def's grip (Weapon.h FrameFromHand, as the katana and the
@@ -9793,6 +9903,7 @@ void PoseForeign(uintptr_t job, bool katanaHeld) {
     if (!foreignweapon::NowTaken(&now) ||
         (now.phase != foreignweapon::Phase::Coming && now.phase != foreignweapon::Phase::Held)) {
         gliding = 0;
+        PoleTwoHand(now, -1, foreignweapon::HandsNow{}, 0.0f, nullptr);
         return;
     }
     float root[16];
@@ -9813,6 +9924,11 @@ void PoseForeign(uintptr_t job, bool katanaHeld) {
     float hand[16], model[16], world[16];
     const bool known = PlayerHandJoint(side, hand) &&
                        weapon::FrameFromHand(def, side, now.grip, 0.0f, hand, model);
+    // A pole (docs/MORE-WEAPONS.md P1): the other hand on its haft steers it too (PoleTwoHand).
+    // The hand not known this image: its two hands kept as they were.
+    if (known) {
+        PoleTwoHand(now, side, hands, dt, model);
+    }
     if (known) {
         nativedraw::Compose(model, root, world);
     }
@@ -9863,10 +9979,12 @@ void PoseForeign(uintptr_t job, bool katanaHeld) {
         nativedraw::ToModel(at, model, points[i]);
         nativedraw::ToModel(points[i], root, pointsWorld[i]);
     }
+    // Its real hits' shares by swing point (P1: a pole's head, point and haft; a sword's, off).
+    const foreignweapon::Shares shares = foreignweapon::SharesOf(now.foreign);
     if (foreignweapon::RoleOf(katanaHeld, tantoHeld) == foreignweapon::Role::Second) {
-        realhit::SetSecondBlade(points, pointsWorld, false, now.foreign.damage);
+        realhit::SetSecondBlade(points, pointsWorld, false, now.foreign.damage, &shares);
     } else {
-        realhit::SetBlade(points, pointsWorld, false, now.foreign.damage);
+        realhit::SetBlade(points, pointsWorld, false, now.foreign.damage, &shares);
     }
 }
 
@@ -17869,10 +17987,13 @@ void LightDropped(const float grips[2][3], const bool valid[2], const float worl
             fallen[item] = true;
             std::memcpy(place[item], g_lentLit[i].place, sizeof(place[item]));
             // Lit round its handle and guard, as the katana's (its origin is the enemy's fist); a
-            // gear pickup along all of it.
-            zRange[item][0] = g_lentLit[i].gear ? g_lentLit[i].low
-                                                : std::fmax(g_lentLit[i].low, foreignweapon::kPommelMost);
-            zRange[item][1] = g_lentLit[i].gear ? g_lentLit[i].high : foreignweapon::kGuardAbove + 4.0f;
+            // pole along its haft (ForeignWeapon.h LitRange); a gear pickup along all of it.
+            if (g_lentLit[i].gear) {
+                zRange[item][0] = g_lentLit[i].low;
+                zRange[item][1] = g_lentLit[i].high;
+            } else {
+                foreignweapon::LitRange(g_lentLit[i].type, g_lentLit[i].low, g_lentLit[i].high, zRange[item]);
+            }
             lits[item] = g_lentLit[i].lit;
             hues[item] = g_lentLit[i].hue;
         }
