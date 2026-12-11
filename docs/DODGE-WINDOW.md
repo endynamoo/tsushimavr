@@ -157,3 +157,46 @@ Changes:
 - Not done: the mod's own meeting ("the rest of it is the mod's") drops the hit before the game
   sees it, so it cannot become the game's perfect yet; the probes will show whether the game
   grades those attacks at all.
+
+## Live 2026-12-10 20:15: still no perfect parries; the root cause, Jin's missing technique
+
+The owner: "Why am I not getting perfect parries right now?" The mod judged perfects, and every
+window-test line of the day said `perfect from -1.000` (win[1] = -14400), with and without the
+mod's judgment (20:07:15, none judged, the same).
+
+**Root cause** [static, from the exe; the log agrees]: `+0xB119E0` writes -14400 into win[1] in one
+place only, `+0xB11DF0..+0xB11E01`: when the defender is none, or `+0x8E87A0(person, 0x2A)` says no.
+For the player that is a byte of his permission list (`person +0x4260 + 0x28 + id`,
+`+0xA6A790`), 0x2A PerfectReversal: the Perfect Parry technique. 0x2A is read nowhere else in the
+exe (every `+0x8E87A0` call scanned), so it gates the perfect-parry window alone. Jin's 0x29
+Reversal is held (the grade passed `+0x86F27B` every time). Also no `dodge: perfect/not perfect`
+line in any log of the day: win[3] was -14400 too, so 0x2B PerfectDodge is missing as well. So on
+this save Jin has not learned Perfect Parry (nor Perfect Dodge); the game's own window test
+(`+0x86F2E7`, win[1] -14400) goes straight to the plain parry and can never give PerfectReversed.
+The old fix put the guard's start into [win[1], win[4]] and did nothing with no win[1] ("already
+inside (or no perfect window)").
+
+Two more, seen in the same lines:
+- The guard is held for 20 to 34 s (its start that long before the strike), far before win[0]:
+  a plain block. The forced start covers it (put at win[1]).
+- The old judgment was taken by the first grade of the attack; the game grades one attack several
+  times (at its move start, its state changes, the hit), so the later grades were the game's own.
+- "No LB in time, so the mod meets it": the hit was dropped, the game never graded it.
+
+**Fix** (ParryWindow.h ForceGrade/Intents, DodgeWindowGame.cpp, BlockHit.cpp):
+- For an attack the mod judged perfect only, with no win[1] of the game's: one granted in the
+  grade's frame (`rbp-0xD`), max(win[0], win[4] - 0.05 s), and the guard's start put in it. The
+  game's own LB grades are untouched (no perfect without the technique, as before).
+- The judgment stands for every grade of that strike (bound to its win[4], within 0.25 s, until
+  0.25 s after it), not a later strike.
+- `+0xB119E0` said no (no strike time) for a judged attack: esi 1 at `+0x86F2D1`, the perfect
+  branch's own value.
+- A perfect met by the mod while the game's guard is up (the asked guard held, or LB down) goes to
+  the game instead, so the game grades it.
+- Log, once per judged attack: `parry: perfect (mod) -> the game's perfect: yes (...)` or `no
+  (why)`, and once (and on a change) `parry: Jin's techniques: Perfect Parry (permission 0x2A
+  PerfectReversal) NOT learned, Perfect Dodge (0x2B) NOT learned: ...`.
+
+**Live check**: the techniques line (it confirms the cause); after each perfect the mod judges, a
+`-> the game's perfect: yes` line and the game's slow motion / stagger. `dodge_window` cannot help
+perfect dodges while 0x2B is missing (learning Perfect Dodge in the game's technique menu would).

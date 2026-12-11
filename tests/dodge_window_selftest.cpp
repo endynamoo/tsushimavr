@@ -186,13 +186,69 @@ void TestParry() {
     Check("force: no intent, no change", pw::ForcedStart(100, win, false) == 100);
     Check("force: no guard time is put in too", pw::ForcedStart(pw::kNone, win, true) == 880);
     const int noPerfect[5] = {300, pw::kNone, 0, pw::kNone, 1000};
-    Check("force: no perfect window (no permission), no change", pw::ForcedStart(100, noPerfect, true) == 100);
+    // Live 20:15: Jin has no PerfectReversal, so win[1] is -14400 in every grade: granted.
+    {
+        const pw::Forced f = pw::ForceGrade(100, noPerfect, true);
+        Check("force: no perfect window (no technique): one granted, the last 0.05 s",
+              f.granted && f.perfectFrom == 1000 - pw::kGrantTicks && f.start == f.perfectFrom &&
+                  f.how == pw::Force::Moved);
+        // The game's own test after it (+0x86F2DA..+0x86F308): in [win0, win4], at or after win1.
+        Check("force: granted, the game's test says perfect",
+              f.start >= noPerfect[0] && f.start <= noPerfect[4] && f.start >= f.perfectFrom);
+        Check("force: no technique and no judgment: the game's own (no perfect)",
+              !pw::ForceGrade(100, noPerfect, false).granted && pw::ForcedStart(100, noPerfect, false) == 100);
+        const int late[5] = {970, pw::kNone, 0, pw::kNone, 1000};  // win0 clamped to now, 30 ticks left
+        const pw::Forced g = pw::ForceGrade(100, late, true);
+        Check("force: granted never before the parry window's start", g.granted && g.perfectFrom == 970 && g.start == 970);
+        const pw::Forced k = pw::ForceGrade(990, noPerfect, true);
+        Check("force: granted, a start inside it is kept", k.granted && k.start == 990 && k.how == pw::Force::Kept);
+        const int past[5] = {1100, pw::kNone, 0, pw::kNone, 1000};  // now past the strike
+        Check("force: past the strike, left", pw::ForceGrade(100, past, true).how == pw::Force::NoWindow &&
+                                                  pw::ForceGrade(100, past, true).start == 100);
+        const pw::Forced own = pw::ForceGrade(100, win, true);
+        Check("force: the game's own window is not granted", !own.granted && own.perfectFrom == 880);
+        Check("force: a guard held 30 s (start long before win0) is moved", pw::ForcedStart(1000 - 30 * 1440, win, true) == 880);
+    }
     const int noImpact[5] = {300, 880, 0, 880, pw::kNone};
     Check("force: no impact, no change", pw::ForcedStart(100, noImpact, true) == 100);
     pw::Intents in;
     in.Note(0xA000, 1000);
     Check("intent: fresh", in.Take(0xA000, 1500));
-    Check("intent: taken once", !in.Take(0xA000, 1500));
+    // The game grades one attack several times: the judgment stands for all of that strike.
+    Check("intent: not taken by the first grade", in.Claim(0xA000, 1500, 5000, 4900) && in.Claim(0xA000, 1510, 5000, 4950));
+    Check("intent: the same strike, its time settling", in.Claim(0xA000, 1520, 5000 + 100, 4960));
+    Check("intent: another strike is not", !in.Claim(0xA000, 1530, 5000 + pw::kSameAttackTicks + 1, 4970));
+    Check("intent: past its strike, no more", !in.Claim(0xA000, 1540, pw::kNone, 5000 + pw::kAfterStrikeTicks + 1));
+    Check("intent: a new judgment, a new strike", (in.Note(0xA000, 1600), in.Claim(0xA000, 1610, 9000, 8900)));
+    {
+        pw::Intents a;
+        pw::Intents::Answer ans;
+        Check("answer: none before a judgment", !a.NextAnswer(1000, &ans));
+        a.Note(0xD000, 1000);
+        Check("answer: none while it waits", !a.NextAnswer(1100, &ans));
+        a.Mark(0xD000, 1100, pw::Outcome::Graded);
+        a.Mark(0xD000, 1110, pw::Outcome::Forced, true);
+        a.Mark(0xD000, 1120, pw::Outcome::Perfect);
+        Check("answer: yes at the game's perfect, granted", a.NextAnswer(1120, &ans) && ans.yes && ans.granted &&
+                                                               ans.weapon == 0xD000);
+        Check("answer: once", !a.NextAnswer(1130, &ans) && !a.NextAnswer(5000, &ans));
+        a.Note(0xE000, 2000, true);
+        Check("answer: the mod's meeting, none until it runs out", !a.NextAnswer(2000 + pw::kIntentMs, &ans));
+        Check("answer: no, never graded (the mod met it)",
+              a.NextAnswer(2001 + pw::kIntentMs, &ans) && !ans.yes && ans.byMod && ans.outcome == pw::Outcome::Waiting &&
+                  std::strstr(pw::WhyNot(ans.outcome, ans.byMod), "the mod met the hit") != nullptr);
+        a.Note(0xF000, 3000);
+        a.Mark(0xF000, 3100, pw::Outcome::NoWindow);
+        a.Mark(0xF000, 3110, pw::Outcome::Graded);  // a lesser step does not undo it
+        Check("answer: no, no parry window", a.NextAnswer(3001 + pw::kIntentMs, &ans) && !ans.yes &&
+                                                 ans.outcome == pw::Outcome::NoWindow);
+        a.Note(0x1000, 4000);
+        a.Mark(0x1000, 4010, pw::Outcome::Plain);
+        Check("answer: no at once on the plain parry", a.NextAnswer(4010, &ans) && !ans.yes &&
+                                                           ans.outcome == pw::Outcome::Plain);
+        Check("answer: a mark for a weapon not judged does nothing", (a.Mark(0x2000, 4020, pw::Outcome::Perfect),
+                                                                     !a.NextAnswer(4020, &ans)));
+    }
     in.Note(0xB000, 1000);
     Check("intent: stale after 1.5 s", !in.Take(0xB000, 1000 + pw::kIntentMs + 1));
     Check("intent: another weapon", !in.Take(0xC000, 1000));
