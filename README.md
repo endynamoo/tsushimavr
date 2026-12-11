@@ -199,7 +199,7 @@ off by default (turn it on in the launcher or with its settings file).
 - 🧪 FSR per eye (Picture → Sharpness, testing): the game's FSR with its own history for each eye, with that test mode
 - 🧪 Headset-shaped resolution, **experimental**: the game renders at your eye's own size and shape (2880p on the
   owner's Quest), and the launcher has a picker per headset
-- 🟡 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
+- 🧪 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
   busy game in big fights
 - ✅ A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
 - 🟡 The HUD stays clean when Jin is hit: the red flash stays in the world
@@ -218,11 +218,11 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Fingers that bend round what you hold, and hands that stop at solid things and buzz when they touch
 - ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half speed
 - ✅ New: a small push toward your target with every melee swing or punch, never with the bow (`lunge.txt`)
-- 🟡 New: **Onryō's Leap**: Jin jumps about 2.5 times higher, leaps once more in mid-air, and takes no fall damage (`jump.txt`)
+- 🧪 New: **Onryō's Leap**: Jin jumps about 2.5 times higher, leaps once more in mid-air, and takes no fall damage (`jump.txt`)
 - 🟡 Squeeze gaps and crawlspaces taken by walking into them, with no button (loot, doors and shrines are left alone)
-- 🟡 Run by swinging your arms: walk, run and sprint by how fast you swing; new: past a sprint, faster arms take Jin
+- ✅ Run by swinging your arms: walk, run and sprint by how fast you swing; new: past a sprint, faster arms take Jin
   up to twice his sprint speed
-- 🟡 Downed is not dead: the game has his body until he gets up, and the sword flies from his hand when he dies
+- ✅ Downed is not dead: the game has his body until he gets up, and the sword flies from his hand when he dies (no way to bring him back yet)
 
 ### The weapon system
 
@@ -237,9 +237,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 Force pull for every weapon, enemies' swords included, with either hand, aimed where your controller points
   (palm up, down or sideways); a weapon stuck in the ground always comes out
 - ✅ Enemies' swords: pull one in, and it follows your hand until you let go
-- 🟡 Force pull at any angle of the wrist, aimed by your reach as well as where you point
+- ✅ Force pull at any angle of the wrist, aimed by your reach as well as where you point
 - ✅ Two-handing without snaps: the blade stays where it is when the leading hand changes
-- 🟡 Clean forward and reverse grips for either hand, and the left hand as the main hand
+- ✅ Clean forward and reverse grips for either hand, and the left hand as the main hand
 - ✅ **Ikken Nitō** (一拳二刀, "one fist, two blades"): hold the katana and pinch the tanto with the trigger.
   *Musashi held a sword in each hand; the onryō holds both in one.*
 - 🟡 Every weapon stops at Jin's body, walls, rocks and trees; a weapon that sinks into the ground is lifted back out
