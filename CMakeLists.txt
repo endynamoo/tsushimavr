@@ -2979,6 +2979,18 @@ set_target_properties(hand_signs_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's hands in the seal stance (src/game/SignPose.h): the shapes, their
+# mirroring, the snaps and the palms. Run:
+#   build/bin/sign_pose_selftest.exe
+add_executable(sign_pose_selftest tests/sign_pose_selftest.cpp)
+target_include_directories(sign_pose_selftest PRIVATE src)
+target_compile_options(sign_pose_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sign_pose_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the jutsu rules (src/game/Jutsu.h): jutsu.txt, the spells' costs, cooldowns
 # and refusals, Kemuri's smoke bomb or Resolve, and the seal stance's hum and half-way tick. Run:
 #   build/bin/jutsu_selftest.exe

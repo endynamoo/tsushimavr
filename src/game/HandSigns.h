@@ -54,6 +54,9 @@
 //   probe                            log both hands' angles while in the stance (P1)
 //   menutap <s>                      the clap let go within <s> s (0.2..3) with no sign made
 //                                    opens the VR menu (the clap's old meaning; off without it)
+//   poses on|off                     Jin's hands clasp in the stance and take each sign's
+//                                    shape, the palms snapped to the steps (SignPose.h);
+//                                    on when not named
 //   off                              the same as no file
 // With no valid spell line the built-in table is used: ghost_host = R+90.
 //
@@ -281,6 +284,7 @@ struct Config {
     float menuTap = 0.0f;     // s: a clap let go this soon with no sign opens the menu (0 off)
     float step = kStep;       // degrees between bins (15, 30, 45, 90)
     bool axes = false;        // some spell names y or z: the rotation-vector recognizer
+    bool poses = true;        // Jin's hands take the signs' shapes (SignPose.h); `poses` word
     int badLines = 0;         // lines not understood (the log says the first)
     std::string firstBad;
 };
@@ -369,6 +373,11 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     if (key == "purity") return Number(w[1], 5.0f, 90.0f, &config->purity);
     if (key == "idle") return Number(w[1], 1.0f, 60.0f, &config->idle);
     if (key == "menutap") return Number(w[1], 0.2f, 3.0f, &config->menuTap);
+    if (key == "poses") {
+        if (w[1] != "on" && w[1] != "off") return false;
+        config->poses = w[1] == "on";
+        return true;
+    }
     if (key == "step") {
         float step = 0.0f;
         if (!Number(w[1], 15.0f, 90.0f, &step) || !StepOk(step)) return false;
@@ -650,6 +659,8 @@ public:
     const Config& config() const { return config_; }
     State state() const { return state_; }
     const std::vector<Sign>& chain() const { return chain_; }
+    // Each hand's turn when the stance began (SignPose.h holds the palms to it).
+    const float* base(int side) const { return base_[side > 0 ? 1 : 0]; }
 
     Output Update(const Input& in) {
         Output out;
