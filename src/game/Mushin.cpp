@@ -20,6 +20,7 @@
 #include "game/CameraProbe.h"
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/KiGame.h"
 #include "game/ResolveHud.h"
 #include "game/Mushin.h"
 #include "game/MushinHilt.h"
@@ -825,8 +826,16 @@ void Drive(uintptr_t base, const Hands& hands) {
     static uint64_t loggedNoTarget = 0;
     const uint64_t now = GetTickCount64();
     g_tick.store(now, std::memory_order_relaxed);
-    const Settings s = Current();
+    Settings s = Current();
+    // Ki (KiGame.h): while on, Mushin's cost to begin and its drain are ki.txt's (keys).
+    ki::MushinCosts(&s.resolve, &s.drain, &s.swing);
     const uintptr_t jin = base ? Jin(base) : 0;
+    // What Mushin spends: Ki while on (the start a Pay, the drain a Spend), else Resolve.
+    const auto take = [&](float amount, bool start) {
+        if (!ki::On()) return SpendResolve(jin, s, amount);
+        return start ? ki::Pay(base, ki::Ability::Mushin, amount)
+                     : ki::Spend(base, ki::Ability::Mushin, amount);
+    };
 
     if (s.resolveProbe) {
         ProbeResolve(jin, now);
@@ -874,10 +883,12 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.dead = realhit::JinIsDead() || realhit::JinIsDowned();
     in.standoff = standoff;
     float resolve = 0.0f;
-    // In a standoff the kick is free (its own path); elsewhere it costs Resolve when known, and
-    // nothing while infinite_resolve.txt keeps Resolve full.
-    const bool infinite = infiniteresolve::On();
-    in.resolveKnown = !standoff && !infinite && ReadResolve(jin, s, &resolve);
+    // In a standoff the kick is free (its own path); elsewhere it costs Ki (KiGame.h; nothing
+    // with ki.txt `free`), or with ki.txt `off` Resolve when known, and nothing while
+    // infinite_resolve.txt keeps Resolve full.
+    const bool infinite = ki::Free();
+    in.resolveKnown = !standoff && !infinite &&
+                      (ki::On() ? ki::Read(base, &resolve) : ReadResolve(jin, s, &resolve));
     in.unlocked = g_unlocked.load(std::memory_order_relaxed);
     in.resolve = resolve;
     in.struck = g_struck.exchange(false, std::memory_order_relaxed);
@@ -891,7 +902,7 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
         g_firstDashDone = false;  // its first dash closes the distance (reach first)
         g_push.store(true, std::memory_order_relaxed);  // the hilt comes up
-        const bool spent = out.spend > 0.0f && SpendResolve(jin, s, out.spend);
+        const bool spent = out.spend > 0.0f && take(out.spend, true);
         g_spent = spent ? out.spend : 0.0f;
         g_resolveAtStart = resolve;
         xr::CuePulse(1.0f, 220);  // deep, both hands
@@ -899,14 +910,16 @@ void Drive(uintptr_t base, const Hands& hands) {
         if (standoff) {
             std::snprintf(cost, sizeof(cost), "free (a standoff)");
         } else if (infinite) {
-            std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
+            std::snprintf(cost, sizeof(cost), "free (%s)",
+                          ki::On() ? "ki.txt free" : "infinite_resolve.txt");
         } else if (spent) {
-            std::snprintf(cost, sizeof(cost), "%.1f Resolve spent (%.1f -> %.1f)", out.spend,
-                          resolve, resolve - out.spend < 0.0f ? 0.0f : resolve - out.spend);
+            std::snprintf(cost, sizeof(cost), "%.1f %s spent (%.1f -> %.1f)", out.spend,
+                          ki::Unit(), resolve,
+                          resolve - out.spend < 0.0f ? 0.0f : resolve - out.spend);
         } else if (in.resolveKnown && s.drain > 0.0f) {
             std::snprintf(cost, sizeof(cost),
-                          "Resolve %.1f draining (1 per %.1f s, %.2f per draw-cut)", resolve,
-                          s.drain, s.swing);
+                          "%s %.1f draining (1 per %.1f s, %.2f per draw-cut)", ki::Unit(),
+                          resolve, s.drain, s.swing);
         } else if (out.spend > 0.0f) {
             std::snprintf(cost, sizeof(cost), "spending %.1f Resolve FAILED", out.spend);
         } else if (!(s.resolve > 0.0f)) {
@@ -940,7 +953,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     }
     // The drain (Mushin.h ResolveDrain): taken as the focus runs, in kSpendStep steps.
     if (!out.started && out.spend > 0.0f) {
-        if (SpendResolve(jin, s, out.spend)) {
+        if (take(out.spend, false)) {
             g_spent += out.spend;
         } else {
             static uint64_t loggedFail = 0;
@@ -952,7 +965,15 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
     }
     if (out.refused != Refuse::None) {
-        xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        // Never silent (Ki.h): a cost or a cooldown has its own feel and the banner.
+        if (out.refused == Refuse::Resolve) {
+            ki::Refuse(ki::Ability::Mushin, ki::Refusal::NotEnough, resolve, s.resolve);
+        } else if (out.refused == Refuse::Cooldown) {
+            ki::Refuse(ki::Ability::Mushin, ki::Refusal::Cooldown, resolve, s.resolve,
+                       out.cooldownLeft);
+        } else {
+            xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        }
         if (out.refused == Refuse::Cooldown) {
             Log("%s: the kick refused: %s (%.1f s left)", kName, RefuseName(out.refused),
                 out.cooldownLeft / 1000.0);
@@ -1085,7 +1106,8 @@ void Drive(uintptr_t base, const Hands& hands) {
             std::snprintf(paid, sizeof(paid), "%.1f spent (Resolve %.1f at the start)", g_spent,
                           g_resolveAtStart);
         } else if (infinite) {
-            std::snprintf(paid, sizeof(paid), "nothing spent (infinite_resolve.txt)");
+            std::snprintf(paid, sizeof(paid), "nothing spent (%s)",
+                          ki::On() ? "ki.txt free" : "infinite_resolve.txt");
         } else if (standoff) {
             std::snprintf(paid, sizeof(paid), "nothing spent (a standoff)");
         } else {

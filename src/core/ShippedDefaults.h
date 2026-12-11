@@ -67,6 +67,9 @@ inline const std::vector<Default>& All() {
          "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
          "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\n"},
         {L"ghost_host.txt", "visible\n"},
+        // Ki, the mod's abilities' keys (Ki.h, the owner 2026-12-11: "a new like key system,
+        // like KI key"): empty is the defaults (on); the file is there to be tuned.
+        {L"ki.txt", ""},
         // Combat
         {L"real_hits.txt", ""},
         {L"physical_blocks.txt", ""},

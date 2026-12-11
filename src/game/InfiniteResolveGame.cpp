@@ -15,6 +15,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/InfiniteResolve.h"
 #include "game/IntroHorde.h"
+#include "game/KiGame.h"
 #include "game/MushinGame.h"
 #include "game/ResolveHud.h"
 #include "xr/DebugPanelLayer.h"
@@ -296,8 +297,9 @@ void SyncHud(uintptr_t jin) {
             }
         }
     }
-    // The mod's own pips.
-    if (!resolvehud::PipsOn(mode)) return;
+    // The mod's own pips. Not while Ki is on (KiGame.cpp shows the keys on the same strip, and
+    // the mod no longer spends Resolve).
+    if (!resolvehud::PipsOn(mode) || ki::On()) return;
     resolvehud::ReadoutIn in;
     in.now = now;
     in.running = mushin::Active() || chihomura::Active();

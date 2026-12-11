@@ -229,6 +229,7 @@ removes all of these files.
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |
 | `hand_signs.txt` | `probe; step 90; tolerance 22; hold 0.2; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90` |
 | `ghost_host.txt` | `visible` |
+| `ki.txt` | empty file |
 | `dismember.txt` | `power 0.8` |
 | `ragdoll.txt` | `probe live` |
 | `kage_kubi.txt` | empty file |

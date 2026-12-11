@@ -16,6 +16,7 @@
 #include "game/GameMove.h"
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/KiGame.h"
 #include "game/MushinGame.h"
 #include "game/R3Tap.h"
 #include "game/RealHit.h"
@@ -326,15 +327,19 @@ void Drive(uintptr_t base, bool riding) {
     in.busy = realhit::Finishing();
     float resolve = 0.0f;
     // infinite_resolve.txt keeps Resolve full: nothing is spent (bout 213 spent 6 -> 5 with it on).
-    const bool infinite = infiniteresolve::On();
-    in.resolveKnown = !infinite && mushin::ReadJinResolve(base, &resolve);
+    // Ki (KiGame.h): its keys and its cost while on (ki.txt `free` frees it); the game's
+    // Resolve and infinite_resolve.txt with ki.txt `off`.
+    const bool infinite = ki::Free();
+    in.resolveKnown = !infinite && ki::Read(base, &resolve);
     in.resolve = resolve;
+    Settings paying = s;
+    paying.cost = ki::Cost(ki::Ability::KageKubi, s.cost);
     uint64_t left = 0;
     Refuse refused;
     bool chainWait = false;
     {
         std::lock_guard lock(g_lock);
-        refused = g_gate.Check(in, s, &left);
+        refused = g_gate.Check(in, paying, &left);
         chainWait = CooldownMs(g_gate.smoke(), now, s) < s.cooldownMs;
     }
     uintptr_t target = 0;
@@ -386,13 +391,20 @@ void Drive(uintptr_t base, bool riding) {
             static_cast<unsigned long long>(target), apart / 100.0f);
     }
     if (refused != Refuse::None) {
-        xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        // Never silent (Ki.h): a cost or a cooldown has its own feel and the banner.
+        if (refused == Refuse::Resolve) {
+            ki::Refuse(ki::Ability::KageKubi, ki::Refusal::NotEnough, resolve, paying.cost);
+        } else if (refused == Refuse::Cooldown) {
+            ki::Refuse(ki::Ability::KageKubi, ki::Refusal::Cooldown, resolve, paying.cost, left);
+        } else {
+            xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        }
         if (refused == Refuse::Cooldown) {
             Log("%s: the click refused: %s (%.1f s left%s)", kName, RefuseName(refused),
                 left / 1000.0, chainWait ? ", the smoke's chain" : "");
         } else if (refused == Refuse::Resolve) {
-            Log("%s: the click refused: %s (%.1f of %.1f)", kName, RefuseName(refused), resolve,
-                s.cost);
+            Log("%s: the click refused: %s (%.1f of %.1f %s)", kName, RefuseName(refused), resolve,
+                paying.cost, ki::Unit());
         } else if (refused == Refuse::NoEnemy) {
             Log("%s: the click refused: %s (%.1f m; %d near, %d on the flat; %d aware, %d "
                 "unaware; %d in the world%s)",
@@ -432,12 +444,13 @@ void Drive(uintptr_t base, bool riding) {
              : "the tanto in the right hand");
     char cost[96] = "free (Resolve not known: mushin.txt's `resolve at`)";
     if (infinite) {
-        std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
-    } else if (in.resolveKnown && s.cost > 0.0f) {
-        const bool spent = mushin::SpendJinResolve(base, s.cost);
-        std::snprintf(cost, sizeof(cost), spent ? "%.1f Resolve spent (%.1f -> %.1f)"
-                                                : "spending %.1f Resolve FAILED (%.1f, %.1f)",
-                      s.cost, resolve, resolve - s.cost < 0.0f ? 0.0f : resolve - s.cost);
+        std::snprintf(cost, sizeof(cost), "free (%s)", ki::On() ? "ki.txt free" : "infinite_resolve.txt");
+    } else if (in.resolveKnown && paying.cost > 0.0f) {
+        const bool spent = ki::Pay(base, ki::Ability::KageKubi, paying.cost);
+        std::snprintf(cost, sizeof(cost), spent ? "%.1f %s spent (%.1f -> %.1f)"
+                                                : "spending %.1f %s FAILED (%.1f, %.1f)",
+                      paying.cost, ki::Unit(), resolve,
+                      resolve - paying.cost < 0.0f ? 0.0f : resolve - paying.cost);
     } else if (in.resolveKnown) {
         std::snprintf(cost, sizeof(cost), "free (cost 0)");
     }

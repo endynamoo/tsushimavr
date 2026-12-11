@@ -1,0 +1,326 @@
+#include "game/KiGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "common/Log.h"
+#include "debug/DebugTools.h"
+#include "game/ChiHomuraGame.h"
+#include "game/DefenseEvents.h"
+#include "game/InfiniteResolveGame.h"
+#include "game/IntroHorde.h"
+#include "game/MushinGame.h"
+#include "game/RealHit.h"
+#include "game/SpiritGame.h"
+#include "xr/DebugPanelLayer.h"
+#include "xr/HeadTracking.h"
+
+namespace tsv::ki {
+namespace {
+
+std::atomic<bool> g_on{true};          // ki.txt has no `off`
+std::atomic<bool> g_back{false};       // Jin came back (the respawn): the floor at the next tick
+std::atomic<uint64_t> g_secondAt{0};   // a refusal's second short pulse is due then
+std::atomic<bool> g_keyGained{false};  // a key completed (the readout's "+key")
+
+std::mutex g_refuseLock;               // the newest refusal's text, for the readout
+std::string g_refusal;
+bool g_refusalNew = false;
+
+constexpr float kCombatRadiusCm = 3000.0f;  // an aware enemy this near: in combat
+constexpr uint64_t kCombatLookMs = 1000;
+
+template <typename T>
+bool ReadValue(uintptr_t address, T* out) {
+    if (address < 0x10000) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), sizeof(T));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void OnJinDeath(spirit::DeathEvent event, uintptr_t) {
+    if (event == spirit::DeathEvent::Back) g_back.store(true, std::memory_order_relaxed);
+}
+
+int MostKeys() { return static_cast<int>(The().Most() + 0.5f); }
+
+}  // namespace
+
+Pool& The() {
+    static Pool pool;
+    return pool;
+}
+
+bool On() { return g_on.load(std::memory_order_relaxed); }
+
+bool Free() { return On() ? The().Free() : infiniteresolve::On(); }
+
+const char* Unit() { return On() ? "Ki" : "Resolve"; }
+
+float Cost(Ability a, float resolveCost) { return On() ? The().CostOf(a) : resolveCost; }
+
+void MushinCosts(float* cost, float* drain, float* swing) {
+    if (!On()) return;
+    const Config c = The().config();
+    if (cost) *cost = c.cost(Ability::Mushin).ki;
+    if (drain) *drain = c.mushinDrain;
+    if (swing) *swing = c.mushinSwing;
+}
+
+bool Read(uintptr_t base, float* have) {
+    if (!On()) return base && mushin::ReadJinResolve(base, have);
+    if (have) *have = The().Have();
+    return true;
+}
+
+bool Pay(uintptr_t base, Ability a, float amount) {
+    if (!On()) return base && mushin::SpendJinResolve(base, amount);
+    Ask ask;
+    const float before = The().Have();
+    if (!The().Pay(a, GetTickCount64(), amount, &ask)) {
+        char line[160];
+        RefuseLine(AbilityName(a), ask, The().Most(), line, sizeof(line));
+        Log("%s (at the spend)", line);
+        return false;
+    }
+    const float after = The().Have();
+    Log("%s: %s paid %g (%.2f -> %.2f, keys %d/%d)", kName, AbilityName(a),
+        static_cast<double>(amount), before, after, KeysOf(after), MostKeys());
+    return true;
+}
+
+bool Spend(uintptr_t base, Ability a, float amount) {
+    if (!On()) return base && mushin::SpendJinResolve(base, amount);
+    if (!(amount > 0.0f)) return true;
+    const float before = The().Have();
+    const float took = The().Drain(a, amount);
+    const float after = The().Have();
+    // The drain runs in small steps: a line when a key goes (or the last of it).
+    if (KeysOf(after) != KeysOf(before) || (after <= 0.0f && before > 0.0f)) {
+        Log("%s: %s drains (%.2f -> %.2f, keys %d/%d)", kName, AbilityName(a), before, after,
+            KeysOf(after), MostKeys());
+    }
+    return took > 0.0f;
+}
+
+void Refund(Ability a, const char* why) {
+    if (!On()) return;
+    const float back = The().Refund(a);
+    if (back > 0.0f) {
+        Log("%s: %s refunded %.2f (%s): %.2f now", kName, AbilityName(a), back, why ? why : "?",
+            The().Have());
+    }
+}
+
+void Refuse(const char* name, Refusal why, float have, float need, uint64_t leftMs) {
+    Ask ask;
+    ask.ok = false;
+    ask.why = why;
+    ask.have = have;
+    ask.need = need;
+    ask.leftMs = leftMs;
+    const uint64_t now = GetTickCount64();
+    if (why == Refusal::NotEnough) {
+        xr::CuePulse(0.3f, 40);  // two short pulses, 80 ms apart (the second from Tick)
+        g_secondAt.store(now + 80, std::memory_order_relaxed);
+    } else if (why == Refusal::Cooldown) {
+        xr::CuePulse(0.2f, 200);  // one long soft pulse
+    } else {
+        xr::TickPulse(0.2f);
+    }
+    char text[96];
+    RefuseText(name, ask, text, sizeof(text));
+    {
+        std::lock_guard lock(g_refuseLock);
+        g_refusal = text;
+        g_refusalNew = true;
+    }
+    char line[192];
+    RefuseLine(name, ask, On() ? The().Most() : 0.0f, line, sizeof(line));
+    Log("%s%s", line, On() ? "" : " [ki.txt off: the game's Resolve]");
+}
+
+void Earn(Source s, const char* what) {
+    if (!On()) return;
+    const float before = The().Have();
+    const float added = The().Earn(s);
+    const float after = The().Have();
+    if (KeysOf(after) > KeysOf(before)) g_keyGained.store(true, std::memory_order_relaxed);
+    Log("%s: +%.2f for %s%s%s (%.2f -> %.2f, keys %d/%d)%s", kName, added, SourceName(s),
+        what ? ": " : "", what ? what : "", before, after, KeysOf(after), MostKeys(),
+        added <= 0.0f ? " (full)" : "");
+}
+
+void SetSettings(bool exists, const std::string& text) {
+    static bool first = true;
+    const Config c = Parse(exists ? text : std::string());
+    The().Configure(c, first);
+    first = false;
+    g_on.store(c.on, std::memory_order_relaxed);
+    std::string costs;
+    for (int i = 0; i < kAbilities; ++i) {
+        const Ability a = static_cast<Ability>(i);
+        if (a == Ability::Iai) continue;  // not routed in stage 1 (iai.txt's own cost)
+        char one[64];
+        const auto& k = c.cost(a);
+        if (k.cooldownMs) {
+            std::snprintf(one, sizeof(one), "%s%s %g (+%.0f s)", costs.empty() ? "" : ", ",
+                          AbilityId(a), static_cast<double>(k.ki), k.cooldownMs / 1000.0);
+        } else {
+            std::snprintf(one, sizeof(one), "%s%s %g", costs.empty() ? "" : ", ", AbilityId(a),
+                          static_cast<double>(k.ki));
+        }
+        costs += one;
+    }
+    std::string gains;
+    for (int i = 0; i < kSources; ++i) {
+        const Source s = static_cast<Source>(i);
+        if (s == Source::Regen) continue;
+        char one[48];
+        std::snprintf(one, sizeof(one), "%s%s %g", gains.empty() ? "" : ", ", SourceId(s),
+                      static_cast<double>(c.gain(s)));
+        gains += one;
+    }
+    if (!c.on) {
+        Log("%s: ki.txt says off: the mod's abilities spend the game's Resolve again (the old "
+            "path; infinite_resolve.txt makes them free)",
+            kName);
+    } else {
+        Log("%s: %s: ON%s, %g keys at most, %g at the start, at least %g after a load or a "
+            "respawn; out of combat (%.0f s calm) +%g Ki/s up to %g; costs in keys: %s; Mushin "
+            "drains 1 key per %g s and %g per draw-cut; gains: %s (today: parries, dodges and "
+            "kills)",
+            kName, exists ? "ki.txt" : "no ki.txt (the defaults)", c.free ? ", FREE" : "",
+            static_cast<double>(c.most), static_cast<double>(c.start), static_cast<double>(c.floor),
+            c.calmMs / 1000.0, static_cast<double>(c.regen()), static_cast<double>(c.regenTo),
+            costs.c_str(), static_cast<double>(c.mushinDrain), static_cast<double>(c.mushinSwing),
+            gains.c_str());
+        Log("%s: infinite_resolve.txt no longer frees the mod's abilities while Ki is on (ki.txt "
+            "`free` does; ki.txt `off` goes back to Resolve); the game's own Resolve (the heal, "
+            "the revive) is the game's as before%s",
+            kName, infiniteresolve::On() ? " (infinite_resolve.txt is on now)" : "");
+    }
+    if (c.badLines > 0) {
+        Log("%s: %d line(s) of ki.txt not understood, the first: \"%s\"", kName, c.badLines,
+            c.firstBad.c_str());
+    }
+}
+
+void Tick(uintptr_t base, uint64_t now) {
+    static bool listening = false;
+    if (!listening) {
+        listening = true;
+        spirit::OnDeath(&OnJinDeath);
+    }
+    // The second short pulse of a "not enough" refusal (either mode).
+    if (const uint64_t at = g_secondAt.load(std::memory_order_relaxed); at && now >= at) {
+        g_secondAt.store(0, std::memory_order_relaxed);
+        xr::CuePulse(0.3f, 40);
+    }
+    static uint64_t last = 0;
+    const uint64_t dt = last && now > last ? (now - last > 200 ? 200 : now - last) : 0;
+    last = now;
+    static Readout readout;
+    static uint32_t version = 0;
+    if (!On()) {
+        // The refusal's banner still shows (the old path's refusals go through Refuse too).
+        std::string refusal;
+        {
+            std::lock_guard lock(g_refuseLock);
+            if (g_refusalNew) refusal = g_refusal;
+            g_refusalNew = false;
+        }
+        if (!refusal.empty()) {
+            xr::debugpanellayer::UpdateBanner(refusal, kRefuseMs, kYawDeg, kPitchDeg);
+        }
+        return;
+    }
+    // The floor: a load (Jin's object changed) or the respawn (Spirit's Back).
+    uintptr_t jin = 0;
+    if (base) ReadValue(base + horde::kLocalHero, &jin);
+    if (jin < 0x10000) jin = 0;
+    static uintptr_t lastJin = 0;
+    const bool back = g_back.exchange(false, std::memory_order_relaxed);
+    if ((jin && jin != lastJin) || back) {
+        const float added = The().Floor();
+        Log("%s: %s: Ki %.2f (keys %d/%d)%s", kName, back ? "Jin is back (the respawn)" : "Jin found (a load)",
+            The().Have(), The().Keys(), MostKeys(),
+            added > 0.0f ? " (raised to the floor)" : "");
+    }
+    if (jin) lastJin = jin;
+    // The defense bus: the parries and dodges (the mod's and the game's of one exchange once).
+    {
+        static defense::Cursor cursor = defense::Global().Subscribe(
+            defense::Bit(defense::Kind::PerfectParry) | defense::Bit(defense::Kind::PerfectDodge) |
+            defense::Bit(defense::Kind::Parry));
+        static uint64_t lastAt[defense::kKinds] = {};
+        defense::Event e;
+        while (defense::Global().Next(cursor, &e)) {
+            const int k = static_cast<int>(e.kind) % defense::kKinds;
+            const uint64_t at = e.time ? e.time : now;
+            if (lastAt[k] && at >= lastAt[k] && at - lastAt[k] < kSameEventMs) continue;
+            lastAt[k] = at;
+            const Source s = e.kind == defense::Kind::PerfectParry   ? Source::PerfectParry
+                             : e.kind == defense::Kind::PerfectDodge ? Source::PerfectDodge
+                                                                     : Source::Parry;
+            Earn(s, defense::SourceName(e.source));
+        }
+    }
+    // Out of combat: the regen (no aware enemy near for `calm`; not while Jin is down).
+    {
+        static Calm calm;
+        static uint64_t looked = 0;
+        static bool combat = false;
+        if (now - looked >= kCombatLookMs) {
+            looked = now;
+            static debugtools::NearFoe listed[32];
+            debugtools::FoeCount count;
+            debugtools::AllFoesNear(listed, 32, kCombatRadiusCm, &count);
+            combat = count.aware > 0;
+        }
+        const bool down = realhit::JinIsDead() || realhit::JinIsDowned();
+        const Config c = The().config();
+        if (calm.Update(now, combat || down || !jin, c.calmMs) && dt && !c.free) {
+            const float before = The().Have();
+            The().Regen(dt);
+            const float after = The().Have();
+            if (KeysOf(after) > KeysOf(before)) {
+                g_keyGained.store(true, std::memory_order_relaxed);
+                Log("%s: +1 key out of combat (%.2f, keys %d/%d)", kName, after, KeysOf(after),
+                    MostKeys());
+            }
+        }
+    }
+    // The readout (Ki.h Readout): the keys while an ability runs, after a change, a refusal.
+    ReadoutIn in;
+    in.now = now;
+    in.running = mushin::Active() || chihomura::Active();
+    const uint32_t v = The().Version();
+    in.changed = v != version;
+    version = v;
+    in.have = The().Have();
+    in.most = The().Most();
+    in.keyGained = g_keyGained.exchange(false, std::memory_order_relaxed);
+    std::string refusal;
+    {
+        std::lock_guard lock(g_refuseLock);
+        if (g_refusalNew) refusal = g_refusal;
+        g_refusalNew = false;
+    }
+    if (!refusal.empty()) in.refusal = refusal.c_str();
+    char text[96];
+    const ReadoutOut out = readout.Update(in, text, sizeof(text));
+    if (out.show && out.redraw) {
+        xr::debugpanellayer::UpdateBanner(text, kBannerMs, kYawDeg, kPitchDeg);
+    }
+    if (out.began) Log("%s: the readout up: %s", kName, text);
+}
+
+}  // namespace tsv::ki

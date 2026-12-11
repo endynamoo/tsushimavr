@@ -98,6 +98,7 @@
 #include "game/MapScroll.h"
 #include "game/GameMenuGame.h"
 #include "game/JutsuGame.h"
+#include "game/KiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
 #include "render/GadgetMesh.h"
@@ -4260,6 +4261,27 @@ void ReadJutsu() {
     jutsu::SetSettings(exists, text);
 }
 
+// ki.txt (game/Ki.h): Ki, the mod's abilities' keys, read again when it changes.
+void ReadKi() {
+    static uint64_t last = 0;
+    static bool first = true;
+    static std::string seen;
+    const uint64_t now = GetTickCount64();
+    if (!first && now - last < 1000) {
+        return;
+    }
+    last = now;
+    bool exists = false;
+    const std::string text = ReadSmallFile(g_exeDir + L"ki.txt", &exists);
+    const std::string key = (exists ? "1" : "0") + text;
+    if (!first && key == seen) {
+        return;
+    }
+    first = false;
+    seen = key;
+    ki::SetSettings(exists, text);
+}
+
 // The stance's feel (game/Jutsu.h Feel): a hum while it is held, a tick half way to a sign.
 jutsu::Feel g_signFeel;
 
@@ -4348,6 +4370,8 @@ handsigns::Busy HandSignsBusy(bool any) {
 handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadHandSigns();
     ReadJutsu();
+    ReadKi();
+    ki::Tick(jutsu::Base(), GetTickCount64());  // Ki's gains, regen, floor and readout (KiGame.h)
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
