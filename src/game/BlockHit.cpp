@@ -31,6 +31,7 @@
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/NativeDrop.h"
+#include "game/ParriesOnly.h"
 #include "game/ParryWindow.h"
 #include "game/PoleParry.h"
 #include "game/RealHit.h"
@@ -158,6 +159,7 @@ struct Weapon {
     // too-late guard was said (BladeBlock.h HitCameUnmet).
     double unmetAt = -1.0;
     uint32_t lateId = kNoId;
+    double notParryLog = -10.0;  // "not a parry" said for it then (ParriesOnly.h), for Press
 };
 
 // Windows that opened or closed, from any thread, for the camera update to pick up. Every
@@ -174,6 +176,9 @@ constexpr int kComingSlots = 16;
 std::atomic<uint64_t> g_coming[kComingSlots];
 std::atomic<uint32_t> g_comingNext{0};
 std::atomic<bool> g_gameParry{false};
+// physical_blocks.txt (ParriesOnly.h): a guard held still blocks nothing, only parries count.
+std::atomic<bool> g_parriesOnly{true};
+bool OnlyParries() { return g_parriesOnly.load(std::memory_order_relaxed); }
 constexpr float kNearJin = 600.0f;  // cm: the attacker is no further than this
 constexpr unsigned kTapMs = 150;    // a parry
 constexpr float kPerfectAfterMs = 150.0f;  // a perfect's guard, after the blades meet
@@ -264,7 +269,7 @@ blade::PoleParry g_pole;
 // Eased by parry_window (ParryWindow.h): every grade of a pole's parry reads it here.
 blade::PoleParry Pole() {
     std::lock_guard lock(g_poleLock);
-    return parrywindow::Pole(g_pole, parrywindow::X());
+    return blade::ParriesOnlyPole(parrywindow::Pole(g_pole, parrywindow::X()), OnlyParries());
 }
 
 // Where the player's blade tip was just now, from its hilt, for how fast it turns. A push
@@ -1007,6 +1012,18 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         guard = pole ? blade::ClassifyPoleThrust(gOff, gSwing, gTurned, mine, at.move, poleParry)
                      : blade::Against(guard, mine, at.move);
     }
+    // Parries only (ParriesOnly.h): no LB for a plain block; a hit that meets it lands.
+    if (OnlyParries() && guard == blade::Guard::Block) {
+        if (now - weapon->notParryLog >= 0.5) {
+            weapon->notParryLog = now;
+            Log("parry: no LB against %llX: not a parry (blade %.0f cm/s, %s; a soft parry is %.0f): "
+                "parries only, a held guard blocks nothing",
+                static_cast<unsigned long long>(owner), swing,
+                blade::NotParryWhy(swing, g_swing[0].load(std::memory_order_relaxed)),
+                g_swing[0].load(std::memory_order_relaxed));
+        }
+        return;
+    }
     if (guard == blade::Guard::None || (weapon->pressed && guard == blade::Guard::Block) ||
         (again && guard != blade::Guard::Perfect)) {
         return;
@@ -1173,6 +1190,11 @@ void TrackArms(double now) {
     }
 }
 
+// Parries only (ParriesOnly.h): when a forearm's guard was last taken away (Now()) and its swing
+// (cm/s), each side, for the log when the hit lands (LogArmsMissed).
+double g_armNotParryAt[2] = {-10.0, -10.0};
+float g_armNotParrySwing[2] = {0.0f, 0.0f};
+
 // What the forearms make of this weapon's attack now (hand_to_hand.txt), beside the blade's
 // (`bladeAt`, `bladeMet`): the guard that meets it by the collision layer's rule, the nearest
 // that met (WeaponCollide.h PickGuard). The side of the forearm that takes it, or -1 (the blade
@@ -1216,6 +1238,14 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
                                                   reachScale, &swings[side])
                           : weapon::GuardGrade(forearm, crossed[side], move, g_arms.mayParry[side],
                                                reachScale, &swings[side]);
+        // Parries only: a forearm held still (or a hand that holds something) blocks nothing,
+        // and one only held across a pole is no parry: the arm must swing into it.
+        const blade::Guard graded = grade[side];
+        grade[side] = blade::ParriesOnlyGrade(graded, swings[side], forearm.soft, OnlyParries());
+        if (blade::ParriesOnlyDropped(graded, grade[side])) {
+            g_armNotParryAt[side] = now;
+            g_armNotParrySwing[side] = swings[side];
+        }
         hit.met = grade[side] != blade::Guard::None;
         hit.distance = crossed[side].distance;
     }
@@ -1246,6 +1276,10 @@ void LogArmsMissed(const Weapon* weapon, uintptr_t owner, double now) {
             std::snprintf(sides[side], sizeof(sides[side]), "not known");
         } else if (!g_arms.guards[side]) {
             std::snprintf(sides[side], sizeof(sides[side]), "no guard (%s)", unarmed::PlaceName(place));
+        } else if (now - g_armNotParryAt[side] <= blade::kRecent) {
+            std::snprintf(sides[side], sizeof(sides[side]),
+                          "not a parry (arm %.0f cm/s, %s): parries only, the hit lands",
+                          g_armNotParrySwing[side], blade::NotParryWhy(g_armNotParrySwing[side], g_arms.soft));
         } else {
             const blade::Crossing at = weapon->arms[side].Nearest(now);
             std::snprintf(sides[side], sizeof(sides[side]), "%s, %.1f cm from it (reach %.0f)",
@@ -1559,7 +1593,10 @@ bool Meets(uintptr_t request) {
         // A pole's attack within its reach is graded by the pole's own rule, not Meet's sword
         // angle (BladeBlock.h GradeAtHit).
         const bool pole = weapon->length > kPoleLength;
-        bool grade = gameParry && blade::GradeAtHit(guard, pole, at.distance, blade::kNear * meetReach);
+        // Parries only (ParriesOnly.h): graded by the swing there as with the game's parry, so a
+        // blade held still is a block, and a block is no guard.
+        const bool bySwing = gameParry || OnlyParries();
+        bool grade = bySwing && blade::GradeAtHit(guard, pole, at.distance, blade::kNear * meetReach);
         // The blade a frame or two from meeting it as its hit comes (BladeBlock.h MeetsSoon).
         double soonMs = -1.0;
         if (guard == blade::Guard::None && !grade) {
@@ -1569,7 +1606,7 @@ bool Meets(uintptr_t request) {
                 blade::MeetsSoon(latest.distance, eta, blade::kNear * meetReach)) {
                 at = latest;
                 soonMs = eta * 1000.0;
-                if (gameParry) {
+                if (bySwing) {
                     grade = true;
                 } else {
                     guard = blade::Classify(latest.off, g_twoHands);
@@ -1608,6 +1645,13 @@ bool Meets(uintptr_t request) {
                 why == blade::PerfectWhy::Meets ? "a perfect parry" : "a soft parry, not perfect",
                 blade::PerfectWhyName(why), at.distance, blade::kPerfectApart * ReachOf(*weapon));
             if (why != blade::PerfectWhy::Meets) guard = blade::Guard::Soft;
+        }
+        if (OnlyParries() && guard == blade::Guard::Block) {
+            const float soft = g_swing[0].load(std::memory_order_relaxed);
+            Log("block: not a parry (blade %.0f cm/s, %s; a soft parry is %.0f, %.1f cm apart): "
+                "parries only, the hit lands",
+                metSwing, blade::NotParryWhy(metSwing, soft), soft, at.distance);
+            guard = blade::Guard::None;
         }
         PublishGuard(guard, HandWeapon(second), second ? 1 : 0, owner, at.distance, at.off,
                      metSwing);
@@ -1730,6 +1774,24 @@ void SetOn(bool on) {
 }
 
 bool On() { return g_on.load(std::memory_order_relaxed); }
+
+void SetParriesOnly(bool only) {
+    static bool said = false;
+    if (g_parriesOnly.exchange(only) != only || !said) {
+        said = true;
+        if (only) {
+            Log("block: parries only: ON (physical_blocks.txt; the word guard brings plain blocks back): "
+                "a blade, held guard or forearm held still or slow in an attack's path blocks nothing, "
+                "the hit lands; only a soft or perfect parry counts, and LB goes to the game only for "
+                "a parry. The player's own LB never reaches the game while the sword is known "
+                "(SwordButtons.h), so no block is held from the pad either");
+        } else {
+            Log("block: parries only: off (physical_blocks.txt says guard): plain blocks are back");
+        }
+    }
+}
+
+bool ParriesOnly() { return OnlyParries(); }
 
 bool GameParry() {
     return g_on.load(std::memory_order_relaxed) && g_gameParry.load(std::memory_order_relaxed);
@@ -2380,8 +2442,12 @@ public:
                 break;
             }
             case feature::SwitchPoint::AfterHaptics: {
-                // physical_blocks.txt makes the real blade block.
-                blockhit::SetOn(switches::SwitchOn(v.Dir(), L"physical_blocks.txt"));
+                // physical_blocks.txt makes the real blade block. Its words: parries only by
+                // default, plain blocks back with guard (ParriesOnly.h).
+                bool blocksOn = false;
+                const std::string blocksText = switches::SwitchText(v.Dir(), L"physical_blocks.txt", &blocksOn);
+                blockhit::SetOn(blocksOn);
+                blockhit::SetParriesOnly(blade::ParseParriesOnly(blocksText));
                 break;
             }
             case feature::SwitchPoint::AfterHorde: {

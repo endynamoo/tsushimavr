@@ -35,7 +35,7 @@
 
 A **VR-first total conversion built on Ghost of Tsushima: Director's Cut** (PC). You play in
 first person in a headset. Jin's body follows yours, and you fight with your own hands: draw,
-swing, block, parry, throw and pull back the katana and the tanto, punch and block with your
+swing, parry, throw and pull back the katana and the tanto, punch and parry with your
 forearms, shoot the bow and throw gadgets.
 
 **▶ Dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)** · [The alpha trailer (47 s)](https://github.com/endynamoo/tsushimavr/releases/download/v0.1.263/TsushimaVR-trailer.mp4)
@@ -281,7 +281,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ The mod's perfect parry counted as the game's own perfect parry (pre-beta, seen in the headset)
 - 🧪 New: perfect parries twice as easy and perfect dodges 15% easier
 - 🧪 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
-- 🧪 Spears: a still blade across the shaft parries, a small flick into it is a perfect parry, and a met block
+- 🧪 New: parries only. Holding the blade (or a forearm) still in an attack's path no longer blocks it: the hit
+  lands. Swing into the attack to parry; the word `guard` in `physical_blocks.txt` brings plain blocks back
+- 🧪 Spears: a swing into the shaft parries, a small flick into it is a perfect parry, and a met parry
   never leaks damage
 - 🧪 Dismemberment: a killing cut across the neck or a limb takes it off, instead of the game's finisher
   - 🧪 Pre-beta: decapitations by a hard killing cut across the neck (`dismember.txt` `head_across`, `head_power`);
@@ -294,7 +296,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 ### Hand-to-hand (`hand_to_hand.txt`)
 
-- ✅ Punch with your fists, and block and parry with your forearms; an empty-hand parry never draws the katana
+- ✅ Punch with your fists, and parry with your forearms; an empty-hand parry never draws the katana
 - ✅ Grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand; open hands
   never hit, and a fist grabs nothing
 - 🧪 Punches do light damage, wear down a guard and stagger; a hard punch to the head stuns and knocks him back
