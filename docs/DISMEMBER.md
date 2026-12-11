@@ -1,5 +1,7 @@
 # Dismemberment: a killing cut takes the head or a limb off
 
+> **Status (2026-12-10):** 🧪 experimental (README). Not confirmed in the headset.
+
 2026-12-06, branch `feat/dismember` (from `feat/parry-tune` d68298a). **UNTESTED IN GAME**: built
 and checked offline (`dismember_selftest`, 100 checks, with the pinned exe). Research:
 `build/housekeeping/captures/DISMEMBERMENT-RESEARCH-2026-12-06.md`.

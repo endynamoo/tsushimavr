@@ -1,5 +1,7 @@
 # The interaction system: research and design (2026-12-10)
 
+> **Status (2026-12-10):** 🟡 built and on, being tested (README: the right trigger, or walking in, mounts the horse and takes loot, doors and prompts). Squeezes: 🟡.
+
 The owner, 13:30 today, in the headset: "It's still a bit too difficult to get on the horse. I
 don't know what I should be doing. I know I can probably hit right trigger to interact ... I want
 the VR functionality to start being the focus. So let's just make it so whenever you walk up to a

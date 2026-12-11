@@ -1,5 +1,7 @@
 # The VR menu
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: the VR menu, its pointer, and the menu button that opens it).
+
 The owner (2026-12-04): "A toggle in the launcher's settings that says 'Motion controls
 guide', so people can reference it. And something in game too. Maybe this is where we start
 the VR menu: grip plus trigger on both hands, hands together in the centre of your chest, not

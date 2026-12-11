@@ -1,5 +1,7 @@
 # Legends' world look in the overworld (research, 2026-12-08)
 
+> **Status (2026-12-10):** 🧪 experimental (README: a red tone near Oni-held camps, `legends_world.txt`).
+
 **The owner (2026-12-08):** "Research how we can manipulate the overworld and start to merge some
 of the Legends maps, or some of the Legends effects that are in those maps, into the main game.
 Like, can we make places red, with the same tone Legends has? Things like that."

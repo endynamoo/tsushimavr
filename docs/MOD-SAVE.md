@@ -1,5 +1,7 @@
 # The mod's own save folder (save.txt)
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: the separate "TsushimaVR Save").
+
 The owner, 2026-12-09: "Since we're breaking saves right now, put our save in a different
 location so we don't overwrite the default save: in the root game folder, something simple
 like 'TsushimaVR Save' ... Wire it so Load Game pulls from that save. Make it a toggle: carry

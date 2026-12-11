@@ -1,5 +1,7 @@
 # First open: show the controls (plan, 2026-12-04)
 
+> **Status (2026-12-10):** ✅ built: the launcher's first-open Controls page and the in-game guide (README: "a first-open guide to the controls").
+
 The owner: "First open should pop up the controls too." Auto update stays the player's choice (off by default, labelled "recommended").
 
 ## What exists

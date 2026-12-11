@@ -1,5 +1,7 @@
 # Verify list (running, from bout 155, 2026-12-04)
 
+> **Archived 2026-12-10: the verify list of the 2026-12-04 bouts. The README's marks (✅ 🟡 🧪) replace it.**
+
 **You**: what you saw in the headset. **Log**: what the log shows. Both must say yes before an item counts as verified.
 
 | # | Item | You | Log | Status |

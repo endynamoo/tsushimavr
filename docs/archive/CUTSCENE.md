@@ -1,7 +1,9 @@
 # Cutscene handling
 
+> **Archived 2026-12-10: merged into [CUTSCENE-POV.md](../CUTSCENE-POV.md#the-older-hold-and-its-triggers).**
+
 Cutscenes seen from Jin's eyes, and which ones fall back to the screen:
-[CUTSCENE-POV.md](CUTSCENE-POV.md). This page is the older hold and its triggers.
+[CUTSCENE-POV.md](../CUTSCENE-POV.md). This page is the older hold and its triggers.
 
 ## Mechanism
 

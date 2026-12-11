@@ -1,5 +1,7 @@
 # The eye anchor
 
+> **Status (2026-12-10):** Built and the default camera (`camera_eye.txt`). The camera anchor on top of it is ✅ in the README ([CAMERA-ANCHOR.md](CAMERA-ANCHOR.md)).
+
 Status (2026-12-04): built, tested offline (`eye_anchor_selftest`, 82 of 82 selftests pass),
 **not tested in the headset**. The default camera. `camera_legacy.txt` gives back the old one.
 

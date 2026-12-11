@@ -1,5 +1,7 @@
 # The first mission's flashback and the tutorial that "hung"
 
+> **Status (2026-12-10):** Historical. The 0.2 spirit start completes the prologue under the black, so this flashback no longer plays in a new game ([STORY-STAMP.md](STORY-STAMP.md)).
+
 Bout 174 (2026-12-04, the first mission from a new game; log, video and game sound in
 `build/clips/bout174*`). The owner: "We need to fix the tutorial battle with little Jin and his
 uncle so that it's in VR", and "something happened with the standoff where it just hung".

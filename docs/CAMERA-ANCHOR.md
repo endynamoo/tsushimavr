@@ -1,5 +1,7 @@
 # The camera anchor and its bubble
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: "A fixed camera anchor on Jin's upper body"). The offline-only note below is older.
+
 Status (2026-12-05): built on `feat/anchor-bubble` (from `test/stereo-jank`), tested offline
 (`anchor_bubble_selftest`, 75 checks; all 101 selftests pass). On by default; `anchor_bubble.txt`
 with `off 1` gives back today's camera (the eye anchor, the eye's guard and floor).

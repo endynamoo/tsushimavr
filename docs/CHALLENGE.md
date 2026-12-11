@@ -1,9 +1,11 @@
 # The challenge
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README). The chain-slash is part of it.
+
 2026-12-08, branch `feat/challenge` (from `test/rolling-11`). It replaces the scripted standoff.
 In 0.2 (2026-12-09) with the bout 265 and 266 hotfixes: the first flash dashes in past 2 m, a
-2.0 s chain window, a 200 cm/s slash, and the enemies watching Jin spot him at the start. Not
-confirmed in the headset yet.
+2.0 s chain window, a 200 cm/s slash, and the enemies watching Jin spot him at the start. It has
+been confirmed in the headset since (see the status line).
 
 ## Why
 

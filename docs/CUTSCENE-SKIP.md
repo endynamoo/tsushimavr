@@ -1,5 +1,7 @@
 # Skipping a cutscene (hold A)
 
+> **Status (2026-12-10):** Built, shipped **off** in 0.2 (`cutscene_skip.txt` `off`; README: backlogged, low priority). The 0.2 spirit start replaces most of the story's cutscenes.
+
 The owner (2026-12-04): "We need a way to skip cutscenes, even if the user's never seen them
 before. Set a flag or something that will let you skip even the 3D parts that we ping-pong
 back and forth through, so it goes straight to the action. Press A (hold it down) for 2

@@ -1,5 +1,7 @@
 # The drawn katana stops at Jin's own body
 
+> **Status (2026-12-10):** 🧪 experimental (README: every weapon stops at Jin's body, walls, rocks and trees).
+
 The owner after the 2026-12-03 headset test: "katana doesn't collide with Jin but needs to".
 The drawn blade went through Jin's torso, legs and arms. Now it stops there the way it stops
 at walls and rocks (`physical_sword.txt`).

@@ -1,5 +1,7 @@
 # The game's depth for the mod's meshes: plan
 
+> **Status (2026-12-10):** Built since: `game_depth.txt` is on by default. The plan below is kept as written.
+
 Written 2026-12-03 (beta work). Nothing was run in the game for it. Tags as in RE-NOTES:
 **[static]** read in code or the exe, **[live]/[screen]** measured before (cited), **[trace]**
 read from `draw_trace_1.log` (4 frames, 2026-12-03 19:48,

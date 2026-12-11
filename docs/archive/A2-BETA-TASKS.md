@@ -1,5 +1,7 @@
 # A2 — BETA task list
 
+> **Archived 2026-12-10: the first beta task list, from before the 0.2 Big Crunch. Superseded by [BIG-CRUNCH-0.2.md](../BIG-CRUNCH-0.2.md) and [STATUS.md](../STATUS.md).**
+
 **Goal:** Ghost of Tsushima from Jin's eyes. The player looks down and sees Jin's
 body and equipped gear, swings his arms, draws and uses his weapons, and fights
 enemies with real game-side damage. Alpha is the systems prototype; A2 turns it

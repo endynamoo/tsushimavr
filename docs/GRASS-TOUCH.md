@@ -1,5 +1,7 @@
 # Grass touch: Jin's body and hands push the grass aside (`grass_touch.txt`)
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: grass that bends away from Jin's body and hands).
+
 Built 2026-12-08 for the owner: "It looks unnatural that there's no displacement where Jin is
 standing ... one big cylinder for the body and legs, and a few cylinders just for the hands and
 arms", then "We probably just need to wire it". **Not tested in the headset yet.** Research:

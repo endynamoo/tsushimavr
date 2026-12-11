@@ -1,5 +1,7 @@
 # Alpha criteria
 
+> **Status (2026-12-10):** Historical: the open alpha shipped as v0.1.263 on 2026-12-05 ([RELEASE-NOTES-v0.1.263.md](RELEASE-NOTES-v0.1.263.md)).
+
 **The open alpha is planned for Friday, 2026-12-04.** It is a small release that will not
 be advertised. These are its goals as of 2026-12-01, with the additions of 2026-12-02, updated after the combat update (PR #19). They replace the list of
 2026-11-21, which is in the history of this file.
@@ -46,7 +48,7 @@ already says "defense in progress", and the release notes list them as known iss
 | Gadgets (kunai, bombs, healing) | Met, rough | `torso_gadgets.txt`; gourd, kunai, sticky and smoke bombs in the headset (README clips, c15f150); shading needs work |
 | Animals can be attacked | Met | `animal_hits.txt`; blocking animals' attacks still to do |
 | Blocking arrows by swinging | Partly | `arrow_deflect.txt` built; not confirmed in the headset in the docs |
-| Standoffs | Partly | `standoffs.txt` (`any`): the start is verified (VERIFY-LIST.md 2), the kick and the draw-cut chain are reworked and not retested (VERIFY-LIST.md 3, STANDOFF-STATUS.md) |
+| Standoffs | Partly | `standoffs.txt` (`any`): the start is verified (archive/VERIFY-LIST.md 2), the kick and the draw-cut chain are reworked and not retested (archive/VERIFY-LIST.md 3, STANDOFF-STATUS.md) |
 | Jin's head in his shadow | **Open** | Plan and a read-only draw trace only: HEAD-SHADOW-PLAN.md (f78e8e1, 6eb709c) |
 | Smoother riding | Met | Left stick steers (headset 2026-12-02). The reins that follow the hands are on and not in the headset (CHANGELOG) |
 | Sword physics | Met | `physical_sword.txt`, Jin's own body (SwordBody.h), the scabbard and sheath (9c9c47d, not in the headset) |

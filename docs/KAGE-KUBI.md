@@ -1,5 +1,7 @@
 # Kage-Kubi (影首, "Shadow Head"): the tanto's blink and cut
 
+> **Status (2026-12-10):** 🟡 built and on (`kage_kubi.txt`), not confirmed in the headset (README).
+
 2026-12-06, branch `feat/kage-kubi` (from `main` 9e66912); reworked after bout 213 on
 `fix/kage-kubi-2` (from `test/rolling-3`): the cut is now the tanto's own stab, never a game
 move (below, "Bout 213 and the rework"). The rework is **UNTESTED IN GAME**, built and checked

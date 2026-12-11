@@ -1,5 +1,7 @@
 # xrEndFrame stalls in gameplay (2026-12-10)
 
+> **Status (2026-12-10):** Diagnostics and one fix built. The frame cap ties the game to the headset's rate (2 x with alternate eyes; on, 🟡 untested). **The owner's rule: never lower the headset's frame rate, it makes people motion sick.** So the stall backoff is **off** by default (`fps_cap.txt` `backoff on` tries it), and so is the HUD's stall guard (`hud.txt` `stall_guard = 1` tries it).
+
 ## What the log showed
 
 Session `tsushimavr.log` from 18:37:46 (Virtual Desktop 1.34.25, VDXR 1.1.0, OVR 1.64, Quest 3
@@ -53,7 +55,8 @@ the frame has 2-3 layers instead of 8-9:
   stalls went on with the fewer layers: the cause is elsewhere (GPU contention with the
   streamer's encoder, the game's frame rate uncapped, the network).
 
-hud.txt `stall_guard = 0` keeps the parts always.
+The guard is **off** by default since 2026-12-10 (`HudLayout.h`: it changes the HUD). hud.txt
+`stall_guard = 1` tries it; `stall_guard = 0` keeps the parts always.
 
 ## The game's frame rate (2026-12-10 evening, fix/game-fps-cap)
 
@@ -100,10 +103,17 @@ the A/B for it.
   phase stays wrong; a free grid at the runtime's own rate drifts only by clock skew and crosses a
   bad phase once in minutes. Late by up to one interval the grid keeps its phase (the next wait
   is shorter); later than that it starts again from now, so there is no catch-up burst.
-- **OFF by default (owner, 2026-12-10): never ramp the frame rate down in the headset, it makes people motion sick. The cap stays at the headset rate; the owner also caps the game in its own settings.** The backoff (the A/B for the GPU hypothesis, `backoff on` to try it): two seconds in a row
+- The backoff (the A/B for the GPU hypothesis) is **off by default**: see the owner's rule below.
+  With `backoff on` in fps_cap.txt, two seconds in a row
   with 3+ stalled xrEndFrames lower the cap to 85% of the rate the game reached (never below 1 x
   the headset's rate) for 10 s, doubling each time the stalls come back, up to 120 s. Stalls on
   while lowered: `the game's GPU load is NOT the cause`, the backoff off for the session.
+
+### The owner's rule: never lower the frame rate (2026-12-10)
+
+Never ramp the frame rate down in the headset: it makes people motion sick. The cap stays at the
+headset's rate, and the backoff stays off unless someone turns it on to test. The owner also caps
+the game in its own settings.
 
 ### What to watch in the next session
 
@@ -112,6 +122,6 @@ the A/B for it.
   then `fps cap: 180 ...` after a refresh change.
 - `game: present fps=... cap=144 waited=2.31 ms`: menus no longer at 320; in play, if the game
   makes 100, `waited` is 0 and the cap changes nothing.
-- `fps cap: backoff: ... lowered to 85` then either the `end by layers` lines stop (the GPU load
+- Only with `backoff on`: `fps cap: backoff: ... lowered to 85` then either the `end by layers` lines stop (the GPU load
   was it; the `xr starve` lines back at about 72 shown) or `... NOT the cause` (look at the
   network, VD's encoder settings and bitrate, or the runtime next).

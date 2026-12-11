@@ -1,5 +1,7 @@
 # The lean, and seeing inside the body
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: a spine that leans and a body that turns to your view).
+
 Bout 181 (2026-12-05): the owner marked 14 jank moments with the both-stick double click. The
 easy two were "the lean" and "being able to see inside the body". The screen recorder died at
 1:37, so this is from the log alone (`spine:`, `head:`, `turn:`, `room:` and `anchor:` lines,

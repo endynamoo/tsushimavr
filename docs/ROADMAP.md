@@ -1,5 +1,7 @@
 # Roadmap
 
+> **Status (2026-12-10):** Historical plan of record from before the alpha. The alpha shipped (v0.1.263, 2026-12-05); 0.2 follows [BIG-CRUNCH-0.2.md](BIG-CRUNCH-0.2.md), and the current state is the README and [STATUS.md](STATUS.md).
+
 > Working name: **Tsushima VR**. Target: *Ghost of Tsushima: Director's Cut* (PC).
 > This document is the plan of record. Every phase ends in a **gate** that is proven
 > in-game, not "code written". Dates are deliberately absent; gates are not.

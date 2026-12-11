@@ -1,5 +1,7 @@
 # Battlefield dead: Tsushima after the battle is lost
 
+> **Status (2026-12-10):** 🧪 experimental (README): more of the dead along the roads (`battlefield.txt`). Not confirmed in the headset.
+
 The owner (2026-12-09): "Research how we can litter the overworld map with the corpses of
 soldiers and samurai and people, spread around so it looks like the battle's already lost."
 Later the same day, on the prologue beach (flat run, bout 247): the beach covered in corpses is

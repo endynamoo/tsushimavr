@@ -1,5 +1,7 @@
 # A living enemy's ragdoll, and what the death probe showed (2026-12-08)
 
+> **Status (2026-12-10):** 🟡 built and on, not confirmed in the headset (README: a hard head punch knocks a normal enemy down).
+
 The owner wants a hard punch to the **head** to ragdoll a **living** enemy. `fix/fist-gate` falls
 back to his Stun reaction and a 1.5 m knock-back (`HeadKnock.h`), because the game has no
 ragdoll call for the living. Physical death ragdolls are also a beta goal ("a more physical

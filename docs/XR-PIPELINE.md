@@ -1,5 +1,7 @@
 # XR pipeline
 
+> **Status (2026-12-10):** Historical (2026-11): the first OpenXR session and test pattern. The rendering now: [NATIVE-STEREO.md](NATIVE-STEREO.md) (AER in 0.2), [FLOATING-UI.md](FLOATING-UI.md), [XR-ENDFRAME-STALL.md](XR-ENDFRAME-STALL.md), and [ARCHITECTURE-UML.md](ARCHITECTURE-UML.md).
+
 Status: OpenXR session, swapchain and HMD orientation are live. The headset now
 receives a test pattern; the browser mirror shows eye 0.
 

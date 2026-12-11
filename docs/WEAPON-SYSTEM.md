@@ -1,5 +1,7 @@
 # The weapon system
 
+> **Status (2026-12-10):** ✅ the weapon system is in use; most of its features are ✅ in the README. Force pull for every weapon and the weapon collisions are 🧪.
+
 The owner, 2026-12-07 (headset, bout 226): "if we need to start decoupling this code and making
 it more of a weapon system class that it calls and inherits, let's do it like that instead."
 And: "we should code this into the weapon system as a check as well, so that we can start

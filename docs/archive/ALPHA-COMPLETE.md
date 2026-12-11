@@ -1,8 +1,10 @@
 # Alpha complete — 2026-11-21
 
+> **Archived 2026-12-10: a record of 2026-11-21. The current state is in [STATUS.md](../STATUS.md) and the README.**
+
 > **A record of 2026-11-21, not the current state.** Much of it has been replaced
 > since then, including the cyan and green debug body. See "Working today" in the
-> [README](../README.md) and the [changelog](../CHANGELOG.md).
+> [README](../../README.md) and the [changelog](../../CHANGELOG.md).
 
 Alpha is complete as a **VR systems prototype**: every alpha subsystem exists and
 has in-build evidence. The remaining product-level work (first-person body and
@@ -12,7 +14,7 @@ scoped in `docs/A2-BETA-TASKS.md` as beta.
 ## Audit for the Alpha v0.1.0 (2026-12-05, `feat/alpha-next` at 159b5d2)
 
 The rows of 2026-11-21 against the code today. The goals the Alpha is judged by are in
-[ALPHA-CRITERIA.md](ALPHA-CRITERIA.md) ("Audit for the Alpha v0.1.0").
+[ALPHA-CRITERIA.md](../ALPHA-CRITERIA.md) ("Audit for the Alpha v0.1.0").
 
 | Area | Today | Evidence |
 |---|---|---|

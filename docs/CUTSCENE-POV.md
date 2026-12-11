@@ -1,5 +1,7 @@
 # POV cutscenes
 
+> **Status (2026-12-10):** Seen in the headset on the intro (bout 131). In 0.2 the spirit start replaces most of the story's cutscenes, so this mostly matters for what is left.
+
 The owner (2026-12-03): cutscenes should put the camera in Jin's head "for the ones we can",
 with the player's head turning the view while the scene's animation plays. Anything we can't
 do this way stays on the screen (the virtual screen on `main`, the floating screen on
@@ -82,7 +84,7 @@ Tags: **[live]** seen in a log of the running game, **[static]** read from the e
   `patterns: movie player running` when it starts.
 - **Letterbox**: GoTFix's `letterbox` place (`+0x6E7EFE`) is found but not patched. The
   mod's own detector looks for black bands in the image (`xr: letterbox ON`). On New Game
-  (2026-11-21) the intro had a narrow FOV (`fov=0.563 rad`) but no bands [live, CUTSCENE.md].
+  (2026-11-21) the intro had a narrow FOV (`fov=0.563 rad`) but no bands [live, [the older hold](#the-older-hold-and-its-triggers)].
 - **Cutscene FOV**: the game's shot is narrow (48.65 degrees above, 32 to 40 degrees in the
   intro). In Jin's eyes the headset's FOV is used instead, as in play (`OnSetFov`).
 
@@ -387,7 +389,7 @@ start the recording, then start the game.
    - Expect: in his eyes, low shake. Check the eye height and that his head is not seen.
 5. **A story cutscene.** The known early one: **New Game** in a spare slot (the prologue on
    the beach at Komoda). It is on horseback, with cuts, and on 2026-11-21 its FOV was
-   narrow (CUTSCENE.md). Watch the first minute.
+   narrow ([the older hold](#the-older-hold-and-its-triggers)). Watch the first minute.
    - Expect: a `cutscene: started` line with the camera's offset, the pawn line ("is the one
      in play" or not), and how far the shot is from Jin. Either his eyes or a reason. Any
      `patterns: movie player running` line says a movie played.
@@ -507,3 +509,51 @@ long (you wanted his eyes); is 3 s right (shorter, longer).
   to the screen (bout 133's 61 to 66 s).
 - Dialogue cameras: their owner is not known; they go to the screen unless the cutscene FOV
   code runs or the camera is listed with `pov`.
+
+## The older hold and its triggers
+
+Merged here from CUTSCENE.md on 2026-12-10 (the original is in [archive/CUTSCENE.md](archive/CUTSCENE.md)).
+The hold is still in the code (`cutscene_hold.txt`, `CameraProbe.cpp`).
+
+### Mechanism
+
+The camera hook suspends all HMD writes while a cutscene is active. Suspension
+means: no yaw, no toe-in, no IPD translation, and no camera palette write — the
+game's scripted camera runs untouched.
+
+Two triggers:
+
+1. **Manual hold** — create `cutscene_hold.txt` in the game folder. The control
+   thread polls it every 500 ms.
+2. **Narrow-FOV heuristic** — the GoTFix `cutscene_fov` mid hook at
+   `module+0xA33211` records the current FOV in radians; FOV below `0.55 rad`
+   (~31°) is treated as a scripted/cinematic shot.
+
+### Verified
+
+Manual hold toggles cleanly:
+
+```
+camera: cutscene hold ON
+camera: cutscene hold OFF
+```
+
+The FOV hook is installed:
+
+```
+patterns: cutscene_fov hit at 00007FF70FF03211 (module+0xA33211)
+patterns: cutscene_fov mid hook installed at 00007FF70FF03211
+```
+
+### Verified automatic hold (2026-11-21)
+
+Starting New Game on build `v1053.9.0623.1807` produced:
+
+```
+camera: cutscene hold (fov=0.563 rad, manual=0, letterbox=0)
+camera: cutscene hold (fov=0.694 rad, manual=0, letterbox=0)
+```
+
+FOV hook samples matched (`32.27°`, `39.76°`), so the narrow-FOV rule suspends
+HMD writes during the intro. Letterbox stayed 0 in this intro; the rule remains as
+a second automatic trigger for letterboxed cinematics.

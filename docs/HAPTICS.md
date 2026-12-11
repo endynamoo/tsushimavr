@@ -1,5 +1,7 @@
 # Haptics
 
+> **Status (2026-12-10):** Built and in use: the touch buzz and the clash in the controllers are ✅ in the README.
+
 One policy for every pulse of the controllers: `src/xr/Haptics.h` (pure logic, tested by
 `haptics_selftest`), used by `PulseHand` and `BuzzHands` in `src/xr/HeadTracking.cpp`.
 

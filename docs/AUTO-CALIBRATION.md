@@ -1,5 +1,7 @@
 # Auto calibration
 
+> **Status (2026-12-10):** Built and on by default: the prompt runs at every start and the seamless boot (✅ in the README) begins with it. The T-pose gesture at any time (`auto_calibrate.txt`) stays off.
+
 First version 2026-12-03 (`feat/auto-calibration`). The prompt at every start was added
 on 2026-12-04 (`feat/calibration-prompt`), from the owner's feedback: "the auto-calibrate
 needs to be something that's accessible inside of the game. When you first start, a screen

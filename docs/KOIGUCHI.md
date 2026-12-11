@@ -1,5 +1,7 @@
 # The koiguchi (the L3 slide-up)
 
+> **Status (2026-12-10):** ✅ verified in the headset (see below).
+
 With the left grip on the katana's scabbard, a click of the left stick (L3) has the thumb push
 the hilt up a few cm out of the scabbard, ready to draw (the *koiguchi wo kiru*). Verified in the
 headset on 2026-12-07; the owner relies on it.

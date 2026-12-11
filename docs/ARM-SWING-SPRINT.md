@@ -1,5 +1,7 @@
 # Arm-swing sprint
 
+> **Status (2026-12-10):** ✅ arm-swing walk, run and sprint confirmed in the headset (README). 🟡 The faster step past a sprint (up to 3x his run) and the dash are built and on, not confirmed yet.
+
 The owner, 2026-12-09: "Do a clean-room design doc on how Blade and Sorcery does its sprint
 mechanic, and let's adapt it for our game. That way we can free the left stick a little bit: if
 the player wants to sprint, they just move their arms in a sprinting motion, and the faster they

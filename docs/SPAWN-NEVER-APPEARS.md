@@ -1,5 +1,7 @@
 # Why the mod's members never appear (2026-12-10, fix/spawns-never-appear)
 
+> **Status (2026-12-10):** 🟡 the fix is built and in testing (README: the groups' extra members finally appear). Crash 13 and its fix are on the unmerged branch `fix/roster-null-slots`; they join this page when it merges.
+
 The owner, playtesting test/combined-2026-12-10: "I am still not seeing the correct number of
 spawns." Tags: **[live]** read from the game's log, **[static]** read from the player's own exe
 (build v1053.9.1110.1020, read only, our own disassembly), **[inferred]**, **[untested]**.

@@ -1,5 +1,7 @@
 # VR input
 
+> **Status (2026-12-10):** Superseded. The emulated pad is being replaced by direct OpenXR calls ([OPENXR-ONLY.md](OPENXR-ONLY.md)); the current controls are [CONTROLS.md](CONTROLS.md).
+
 OpenXR actions drive a virtual Xbox 360 pad through ViGEmBus, so the game sees
 ordinary gamepad input.
 

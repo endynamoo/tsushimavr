@@ -1,5 +1,7 @@
 # VR interactions: plan
 
+> **Status (2026-12-10):** Superseded by the interaction system: [INTERACTION.md](INTERACTION.md).
+
 **Status 2026-12-08 (`feat/hand-interact`, not tried in the headset):** built behind
 `hand_interact.txt` (off without it): a grip at the game's current interact holds Y, an open
 hand pushed at a door's taps it, palms together at the chest near a shrine hold it; `probe`
@@ -72,7 +74,7 @@ happens, this is a bug for the alpha on its own: pass Y while a prompt is up (be
   against the interact place, in the world or in Jin's model space.
 - **Input thread** (`PlayInteract` in HeadTracking.cpp, after `PlayGadgets`, before
   `PlayHorseCall`, so after `SwordButtons` and not dropped by it): a pure machine in
-  `src/game/VrInteract.h`, with a selftest like `torso_gadgets_selftest`.
+  `src/game/VrInteract.h` (built as `src/game/HandInteract.h`), with a selftest like `torso_gadgets_selftest`.
 - **The gesture:** an open, empty hand reaches the place; squeezing the grip presses Y and
   **holding the grip holds Y**, so hold prompts (loot, pray) work with no timing of our own.
   Let go: Y up. A light tick when the hand is in reach, a firmer pulse on the press.
