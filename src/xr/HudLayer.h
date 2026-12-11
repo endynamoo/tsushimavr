@@ -57,6 +57,10 @@ const hud::Settings& CurrentSettings();
 // changes. Layers leaves out the quads the mode drops; the eyes' pass asks EyesShown.
 gamehud::Mode GameHudMode();
 
+// A card is held on the HUD now (the card detection: hud::kCrossCard in the last Record), for
+// flat_ui.txt (xr/FlatUi.h). XR thread.
+bool CardHeld();
+
 // The game's UI over the eye being drawn (xr/WorldUi.h): the eye's target, viewport and scissor
 // are already set on the list. `after` and `before` are the UI target from after and before
 // its UI pass of the eye's own image; `weight` the UI's share (0 draws nothing); `mode`

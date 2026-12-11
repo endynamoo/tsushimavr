@@ -256,6 +256,19 @@ inline const std::vector<Choice>& GameHudChoices() {
     return all;
 }
 
+// flat_ui.txt (xr/FlatUi.h; the owner, 2026-12-11: "We need that flat screen UI showing up in
+// the XR view"): while the game waits for the player in play (a card, a tutorial's time stop, a
+// confirm box, a choice), its flat image with its UI on the floating screen until dismissed.
+// Auto with no file. Not headset-tested yet.
+inline const std::vector<Choice>& FlatUiChoices() {
+    static const std::vector<Choice> all = {
+        {L"Auto: when the game waits for you (a card, a prompt, a confirm box, a choice)", nullptr},
+        {L"Always: also whenever a card is on the game's HUD", "always\n"},
+        {L"Never: Jin's eyes stay, the cards only on the HUD", "never\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& NativeStereoChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -864,6 +877,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
         {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
+        {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},
         {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.

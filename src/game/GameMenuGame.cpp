@@ -16,6 +16,7 @@
 #include "game/ItemBannerGame.h"
 #include "game/Progression.h"
 #include "game/ProgressionXpGame.h"
+#include "xr/FlatUi.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::gamemenu {
@@ -148,6 +149,7 @@ std::atomic<bool> g_on{false};
 std::atomic<bool> g_menuRead{false};  // the menu screens were read (this build's table)
 std::atomic<int> g_menuUp{0};         // how many menu screens are up
 std::atomic<int> g_menuFirst{-1};     // the first of them, for the log
+std::atomic<int> g_modalFirst{-1};    // the first modal screen up (flat_ui.txt), -1 none
 
 int g_code = -1;      // -1 not checked, 0 not this build's, 1 ready (the game's thread)
 bool g_textOk = false;
@@ -994,6 +996,15 @@ void OnGameThread(uint64_t now) {
         }
         g_menuUp.store(up, std::memory_order_relaxed);
         g_menuFirst.store(first, std::memory_order_relaxed);
+        // The modal screens (xr/FlatUi.h): the game waits for the player in play.
+        int modal = -1;
+        for (const int id : flatui::kModalScreens) {
+            if (flatui::ModalScreenUp(id, ReadScreen(id))) {
+                modal = id;
+                break;
+            }
+        }
+        g_modalFirst.store(modal, std::memory_order_relaxed);
         g_menuRead.store(true, std::memory_order_relaxed);
         WatchCards(now);
         bool keep = false;
@@ -1073,6 +1084,8 @@ bool MenuScreens(int* up, int* first) {
     if (first) *first = g_menuFirst.load(std::memory_order_relaxed);
     return g_menuRead.load(std::memory_order_relaxed);
 }
+
+int ModalScreen() { return g_modalFirst.load(std::memory_order_relaxed); }
 
 void ReadSettings(const std::wstring& dir) {
     {

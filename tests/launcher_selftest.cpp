@@ -22,6 +22,7 @@
 #include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/ResolutionPicker.h"
+#include "xr/FlatUi.h"
 #include "xr/GameHud.h"
 
 using namespace tsv::launcher;
@@ -1602,6 +1603,23 @@ void TestGameHud() {
     Check("game hud: off", c[2].text && tsv::gamehud::Parse(c[2].text).mode == tsv::gamehud::Mode::Off);
 }
 
+// flat_ui.txt (xr/FlatUi.h, 2026-12-11): a Picture choice, auto with no file, each choice's text
+// read by the mod as its mode.
+void TestFlatUi() {
+    const Setting* g = nullptr;
+    for (const Setting& s : Settings()) {
+        if (std::wcscmp(s.file, L"flat_ui.txt") == 0) g = &s;
+    }
+    Check("flat ui: a Picture choice", g && g->tab == Tab::Picture && g->kind == Kind::Choice &&
+                                           g->choices && g->choices->size() == 3);
+    if (!g || !g->choices || g->choices->size() != 3) return;
+    const auto& c = *g->choices;
+    Check("flat ui: auto with no file", !c[0].text && !FileWanted(*g, Default(*g)));
+    Check("flat ui: not tested yet", !g->tested);
+    Check("flat ui: always", c[1].text && tsv::flatui::Parse(c[1].text).mode == tsv::flatui::Mode::Always);
+    Check("flat ui: never", c[2].text && tsv::flatui::Parse(c[2].text).mode == tsv::flatui::Mode::Never);
+}
+
 void TestSaveChoice() {
     const auto& choices = SaveChoices();
     Check("save: three choices", choices.size() == 3);
@@ -1632,6 +1650,7 @@ int main(int argc, char** argv) {
     TestSwitchFiles();
     TestSaveChoice();
     TestGameHud();
+    TestFlatUi();
     TestGuardAndHeadset();
     TestTable();
     TestDebug();

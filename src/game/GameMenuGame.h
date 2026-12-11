@@ -23,6 +23,11 @@ void OnGameThread(uint64_t now);
 // table, or not yet). `up`: how many; `first`: the first one's id (-1 none). Any thread.
 bool MenuScreens(int* up, int* first = nullptr);
 
+// The first of the game's modal screens up now (xr/FlatUi.h kModalScreens: a choice, the confirm
+// box, the full-screen cards), -1 none or not read; read with MenuScreens. For flat_ui.txt (the
+// game's flat image in the headset while the game waits). Any thread.
+int ModalScreen();
+
 // game_menu.txt in `dir` (the game folder), live. Control thread.
 void ReadSettings(const std::wstring& dir);
 

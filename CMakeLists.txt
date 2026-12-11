@@ -879,6 +879,19 @@ set_target_properties(game_hud_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for flat_ui.txt: the game's flat image in the headset while the game waits
+# for the player (src/xr/FlatUi.h). Run:
+#   build\bin\flat_ui_selftest.exe
+add_executable(flat_ui_selftest tests/flat_ui_selftest.cpp)
+target_include_directories(flat_ui_selftest PRIVATE src)
+target_compile_options(flat_ui_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(flat_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(flat_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the game's UI in the eyes out of a fight (src/xr/WorldUi.h). Run:
 #   build\bin\world_ui_selftest.exe
 add_executable(world_ui_selftest tests/world_ui_selftest.cpp)

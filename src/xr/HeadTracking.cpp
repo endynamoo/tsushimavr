@@ -9,6 +9,7 @@
 #include "core/SwitchFiles.h"
 #include "xr/Comfort.h"
 #include "xr/CombatFx.h"
+#include "xr/FlatUi.h"
 #include "xr/FloatingUi.h"
 #include "xr/FpsCap.h"
 #include "xr/HorseBack.h"
@@ -100,6 +101,7 @@
 #include "game/SignPose.h"
 #include "game/MapScroll.h"
 #include "game/GameMenuGame.h"
+#include "game/PromptStopGame.h"
 #include "game/JutsuGame.h"
 #include "game/KiGame.h"
 #include "game/PrayerPose.h"
@@ -278,6 +280,14 @@ std::atomic<bool> g_immersive{false};
 // second. The cylinder extension, if the runtime has it, curves its screen; the runtime's
 // most layers says whether the HUD's parts fit.
 std::atomic<bool> g_floatingUi{true};
+// flat_ui.txt (xr/FlatUi.h): the game's time stopped in play for a prompt (the input thread's
+// freeze::Prompt), for the XR thread's flat UI.
+std::atomic<bool> g_promptFrozen{false};
+// The XR thread's: the game's flat image on the floating screen while the game waits (FlatUi.h),
+// and this frame's floating screen shows an image that was rendered from the head (the flat UI or
+// a game menu screen in play): the image after the UI pass, without the head's overlays.
+bool g_flatUiShown = false;
+bool g_screenFromHead = false;
 bool g_cylinderExtension = false;
 uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
@@ -5475,6 +5485,7 @@ void PollActions(XrTime time) {
     static freeze::Prompt freezePrompt;
     // Not the VR menu's own pause (InGameMenuGame.cpp): its time stop is no tutorial's.
     const freeze::Output frozen = FreezeUpdate(freezePrompt, gameplay && !inGame.shown && !inGame.holdPad);
+    g_promptFrozen.store(frozen.frozen, std::memory_order_relaxed);
     if (frozen.frozen) {
         sword = SwordState{};  // not known: SwordButtons and KeepLeftTrigger leave the pad be
         pad.x = pad.x || frozen.pressX;
@@ -7310,6 +7321,64 @@ void UpdateFloatingUi() {
 
 bool FloatingUiOnHere() { return g_floatingUi.load(std::memory_order_relaxed); }
 
+// flat_ui.txt (xr/FlatUi.h): whether the game waits for the player in play, so the headset shows
+// the game's flat image (its UI composited) on the floating screen instead of Jin's eyes. XR
+// thread, once a frame, before the views are chosen. The file is read once a second.
+bool UpdateFlatUi() {
+    static flatui::Config config;
+    static flatui::Gate gate;
+    static uint64_t lastCheck = 0;
+    static bool read = false;
+    static std::string lastText;
+    const uint64_t now = GetTickCount64();
+    if (!read || now - lastCheck >= 1000) {
+        lastCheck = now;
+        const std::string text = switches::SwitchText(g_exeDir, L"flat_ui.txt");
+        if (!read || text != lastText) {
+            read = true;
+            lastText = text;
+            config = flatui::Parse(text);
+            Log("flat ui: %s (flat_ui.txt%s)%s", flatui::Name(config.mode),
+                text.empty() ? ": no file, the default" : "",
+                config.mode == flatui::Mode::Never
+                    ? ": the headset never shows the game's flat image in play for a prompt"
+                    : config.mode == flatui::Mode::Always
+                          ? ": the game's flat image on the floating screen while the game waits, "
+                            "or a card is on its HUD"
+                          : ": the game's flat image on the floating screen while the game waits for "
+                            "the player (a modal screen, a time stop, a prompt stop)");
+            if (config.unknown) Log("flat ui: flat_ui.txt has words not understood (auto, always, never)");
+        }
+    }
+    flatui::Inputs in;
+    in.play = g_frames[1].slot >= 0 && g_frames[1].view.vr;
+    in.modalScreen = gamemenu::ModalScreen();
+    in.gameMenu = ingamemenu::GameMenuScreen();
+    int menuUp = 0;
+    int menuFirst = -1;
+    if (in.gameMenu && gamemenu::MenuScreens(&menuUp, &menuFirst)) in.gameMenuScreen = menuFirst;
+    in.timeStop = g_promptFrozen.load(std::memory_order_relaxed);
+    in.promptStops = promptstop::Standing();
+    in.card = hudlayer::CardHeld();
+    in.ownMenu = ingamemenu::Shown();
+    in.hud = hudlayer::GameHudMode();
+    const flatui::Decision d = gate.Update(config.mode, in, now);
+    if (d.started) {
+        Log("flat ui: SHOWN: the game's flat image on the floating screen (the game waits: %s)",
+            flatui::Describe(d.startedBy, in.modalScreen, in.gameMenuScreen).c_str());
+    } else if (d.ended) {
+        Log("flat ui: hidden: back to Jin's eyes (%s)",
+            !in.play ? "out of play" : in.ownMenu ? "the mod's VR menu is up" : "dismissed");
+    }
+    // A change of what holds it, while it is up (a card after the stop, the stop after the card).
+    static uint32_t lastWhy = 0;
+    if (d.show && !d.started && d.why != 0 && d.why != lastWhy) {
+        Log("flat ui: held by %s", flatui::Describe(d.why, in.modalScreen, in.gameMenuScreen).c_str());
+    }
+    lastWhy = d.show ? d.why : 0;
+    return d.show;
+}
+
 // The seamless boot's black (seamless_boot.txt, game/SeamlessBoot.h): one opaque black quad fixed
 // to the head, sent instead of the floating screen while the black is held, as the launcher's
 // own cover (launcher/PreGameCalibration.cpp): a 16 x 16 swapchain written black once, 20 m
@@ -7476,7 +7545,9 @@ const XrCompositionLayerBaseHeader* ScreenLayer(const XrView* views, uint32_t vi
 
     // Which state the player is in, and why, for the log. One line a change, or one line
     // a second while it flickers.
-    const floatui::Why why = show ? g_frames[1].view.why : floatui::Why::Play;
+    const floatui::Why why = !show ? floatui::Why::Play
+                             : g_screenFromHead ? floatui::Why::Waiting
+                                                : g_frames[1].view.why;
     const float before = f.switches.since;
     const floatui::Why was = f.switches.last;
     if (f.switches.Note(why, dt)) {
@@ -8089,6 +8160,15 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         if (haveGame) {
             D3D12_GPU_DESCRIPTOR_HANDLE srv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
             srv.ptr += static_cast<UINT64>(g_frames[stereo ? eye : 1].slot) * g_srvSize;
+            // On the floating screen, an image rendered from the head (flat_ui.txt, or a game
+            // menu screen in play): the slot holds the world without the UI (CleanWorld), so the
+            // UI target from after the UI pass is shown instead, as the flat window shows it.
+            const capture::Frame& screenFrame = g_frames[stereo ? eye : 1];
+            const bool afterUiImage = g_screenFromHead && !reproject && screenFrame.clean &&
+                                      screenFrame.beforeUi;
+            if (afterUiImage) {
+                srv.ptr += static_cast<UINT64>(2 * capture::kSlots) * g_srvSize;
+            }
             const XrView& overlayView = views[perEye ? eye : 1];
             if (reproject) {
                 // The middle image and its depth, moved to this eye (shaders/stereo_reproject.hlsl).
@@ -8137,7 +8217,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             // game image is submitted through the projection layer. Inside the
             // world-pinned quad it would be projected with the headset frustum
             // onto a narrow virtual screen (the "pancake" look), so skip it there.
-            if (proxyInitialized && proxyrender::Enabled(g_exeDir) && g_frames[1].view.vr) {
+            if (proxyInitialized && proxyrender::Enabled(g_exeDir) && g_frames[1].view.vr &&
+                !g_screenFromHead) {
                 const XrPosef& proxyPose = overlayView.pose;
                 const float proxyPosition[3] = {proxyPose.position.x, proxyPose.position.y,
                                                 proxyPose.position.z};
@@ -8157,7 +8238,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             }
             // Last, over everything. It belongs to the image that is shown in this eye.
             const capture::RenderedView& shown = g_frames[stereo ? eye : 1].view;
-            if (shown.vr) {
+            // Not on the floating screen (flat_ui.txt, a game menu screen in play): the head's
+            // overlays belong to Jin's eyes, and the image already has the game's UI.
+            if (shown.vr && !g_screenFromHead) {
                 NoteHighlight(shown.scabbard);
                 highlight::Draw(g_list, shown.scabbard);
                 highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
@@ -8834,11 +8917,18 @@ void ThreadMain() {
         clock.Lap(looptiming::Stage::Acquire);
         XrView drawViews[2] = {views[0], views[1]};
         const bool diagnosticView = ProjectionTest() || ProjectionSliceOne();
+        // flat_ui.txt (xr/FlatUi.h): the game waits for the player (a card, a time stop, a confirm
+        // box): its flat image, UI and all, on the floating screen until it is dismissed.
+        g_flatUiShown = UpdateFlatUi();
         // A game menu screen up (menu_button.txt screen, bout 251): its image on the floating
         // screen, never Jin's eyes with the menu unseen.
         const bool showVr = g_frames[1].slot >= 0 && g_frames[1].view.vr &&
                             g_frames[1].view.tanH > 0.0f && g_frames[1].view.tanV > 0.0f &&
-                            !ingamemenu::GameMenuScreen();
+                            !ingamemenu::GameMenuScreen() && !g_flatUiShown;
+        // The floating screen with an image rendered from the head (the flat UI, or a game menu
+        // screen in play): RenderTestPattern puts the image after the UI pass on it, as the flat
+        // window shows it, not the eyes' world without the UI (a card was missing, bout 266).
+        g_screenFromHead = !showVr && !diagnosticView && g_frames[1].slot >= 0 && g_frames[1].view.vr;
         if (showVr && !diagnosticView && g_maker.nextOverlay > 0) {
             // In play, and the prompt's panel was tried (made, or left out): the calibration
             // prompt may show (AutoCalibration.cpp).
