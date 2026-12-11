@@ -2557,6 +2557,8 @@ int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float bef
 dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, float before,
                        const float* hilt, const float* tip, const char* via, bool animal,
                        bool horse);
+// A boss or duelist (EliteBoss.h): never decapitated. Below.
+bool BossForCut(uintptr_t target);
 // The mod's own dash hit to those effects, below (Mushin.h PlanKillEffects).
 void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
                     const char* via, const char* who);
@@ -5209,11 +5211,28 @@ void KageHead(uintptr_t target) {
         static_cast<unsigned long long>(target),
         static_cast<unsigned long long>(vt > g_base ? vt - g_base : 0), count, count ? ": " : "",
         list);
+    // Without kage_kubi.txt's `head key|row` (an override), the kill is a neck cut through
+    // dismember.txt's own path (docs/DECAPITATION.md "Interactions"): the game's head row where
+    // he has one, else the mod's own head; its line says taken or refused.
+    if (s.head == kagekubi::Head::Off) {
+        dismember::Blow b;
+        b.target = target;
+        b.jin = g_jin.load(std::memory_order_relaxed);
+        b.swing = g_swingNumber;
+        b.via = "Kage-Kubi's kill";
+        int32_t archetype = -1;
+        b.archetype = ReadValue(target + animal::kArchetype, &archetype) ? animal::Name(archetype)
+                                                                         : "unknown";
+        b.ally = IsAlly(target);
+        b.boss = BossForCut(target);
+        Log("%s: head: the kill goes to dismember.txt as a neck cut (`head key|row` in "
+            "kage_kubi.txt overrides)",
+            kagekubi::kName);
+        dismember::KageKubiCut(b);
+        return;
+    }
     if (pick < 0) {
-        Log("%s: head: no cut (%s)", kagekubi::kName,
-            s.head == kagekubi::Head::Off
-                ? "`head` not set in kage_kubi.txt: the rows are only logged"
-                : "he has no such row");
+        Log("%s: head: no cut (he has no such row)", kagekubi::kName);
         return;
     }
     if (!DismemberCode()) {
@@ -5235,6 +5254,15 @@ void KageHead(uintptr_t target) {
 }
 
 float g_kageHealthAtArrival = 0.0f;  // the stab's window: his health as Jin arrived
+
+// A boss or duelist (EliteBoss.h Rank::Boss): his head stays (docs/DECAPITATION.md).
+bool BossForCut(uintptr_t target) {
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    return eliteboss::RankOf(flags, archetype) == eliteboss::Rank::Boss;
+}
 
 // dismember.txt (Dismember.h, docs/DISMEMBER.md): every real hit that landed goes to the probe,
 // and a killing cut waits there for his death to cut the part off. Not Kage-Kubi's target: its
@@ -5298,6 +5326,8 @@ dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, fl
     int32_t archetype = -1;
     b.archetype = ReadValue(hit.target + animal::kArchetype, &archetype) ? animal::Name(archetype)
                                                                          : "unknown";
+    b.boss = !animal && BossForCut(hit.target);
+    b.mushin = mushin::Active();  // its strike, or any hit in its focus: a firm cut
     return b;
 }
 
@@ -5333,8 +5363,10 @@ void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent,
         std::snprintf(cut, sizeof(cut), "none (%s)", k.why);
     } else if (!dc.cut) {
         std::snprintf(cut, sizeof(cut), "none (dismember.txt's cut is off)");
-    } else if (!(power >= dc.power)) {
-        std::snprintf(cut, sizeof(cut), "none (power %.2f under %.2f)", power, dc.power);
+    } else if (!mushin::Active() &&
+               !(power >= dismember::PowerFor(dc, dismember::PartAtHeight(height)))) {
+        std::snprintf(cut, sizeof(cut), "none (power %.2f under %.2f)", power,
+                      dismember::PowerFor(dc, dismember::PartAtHeight(height)));
     } else {
         std::snprintf(cut, sizeof(cut), "%s asked (power %.2f, %.0f cm up; cut as he dies)",
                       dismember::PartName(dismember::PartAtHeight(height)), power, height);

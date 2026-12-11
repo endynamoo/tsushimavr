@@ -11,6 +11,7 @@
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <safetyhook.hpp>
 
@@ -45,6 +46,7 @@ Config g_config;  // g_lock
 bool g_said = false;
 
 bool g_faulted = false;  // the camera update's own from here on
+uint64_t g_lastHeadMs = 0;  // when a head last came off (`head_gap`), the camera update's own
 
 // No C++ objects here: it must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -215,10 +217,11 @@ bool ReadRows(uintptr_t person, Rows* out) {
         if (r.hideCount && !Read(hide, r.hide, r.hideCount * 2)) r.hideCount = 0;
         if (r.stumpCount && !Read(stump, r.stump, r.stumpCount * 2)) r.stumpCount = 0;
         if (!out->groups) continue;
-        for (int k = 0; k < r.hideCount && r.info.ranges < kMostRanges; ++k) {
+        for (int k = 0; k < r.hideCount; ++k) {
             Group g;
-            if (ReadGroup(out->records, out->groupCount, r.hide[k], &g) &&
-                g.physics[0] < g.physics[1]) {
+            if (!ReadGroup(out->records, out->groupCount, r.hide[k], &g)) continue;
+            if (HeadKindOf(g.hash) == HeadKind::Head) ++r.info.heads;
+            if (g.physics[0] < g.physics[1] && r.info.ranges < kMostRanges) {
                 r.info.lo[r.info.ranges] = g.physics[0];
                 r.info.hi[r.info.ranges] = g.physics[1];
                 ++r.info.ranges;
@@ -226,6 +229,56 @@ bool ReadRows(uintptr_t person, Rows* out) {
         }
     }
     return true;
+}
+
+// Every group's hash in group-index order, from the sorted index after the records ({u64 hash,
+// record*}, each record one of the 0x40-byte ones): false if any entry is off.
+bool GroupHashes(const Rows& rows, std::vector<uint64_t>* out) {
+    out->assign(rows.groups && rows.groupCount > 0 ? static_cast<size_t>(rows.groupCount) : 0, 0);
+    if (out->empty()) return false;
+    const uintptr_t sorted = rows.records + static_cast<uintptr_t>(rows.groupCount) * kGroupSize;
+    std::vector<uint64_t> index(static_cast<size_t>(rows.groupCount) * 2);
+    if (!Read(sorted, index.data(), index.size() * 8)) return false;
+    for (int32_t i = 0; i < rows.groupCount; ++i) {
+        const uint64_t rec = index[i * 2 + 1];
+        if (rec < rows.records || (rec - rows.records) % kGroupSize != 0) return false;
+        const uint64_t at = (rec - rows.records) / kGroupSize;
+        if (at >= static_cast<uint64_t>(rows.groupCount)) return false;
+        (*out)[static_cast<size_t>(at)] = index[i * 2];
+    }
+    return true;
+}
+
+// The game hid that group of his already (DISMEMBER's own test, +0x589160: the bit of its index
+// in the u64 words at [person+0x4F0]). `known` false when unread.
+bool Removed(uintptr_t person, int index, bool* known) {
+    uintptr_t words = 0;
+    uint64_t word = 0;
+    *known = index >= 0 && ReadValue(person + kRemovedAt, &words) && words >= 0x10000 &&
+             ReadValue(words + static_cast<uintptr_t>(index >> 6) * 8, &word);
+    return *known && ((word >> (index & 63)) & 1) != 0;
+}
+
+// His own head: PlanHead over his groups, and how many head groups he shows.
+struct OwnHead {
+    bool read = false;  // the hashes read
+    HeadPlan plan;
+    int visible = 0;     // head groups (HeadKind::Head) not hidden
+    int unknown = 0;     // removed bits not read
+};
+OwnHead PlanOwnHead(uintptr_t person, const Rows& rows) {
+    OwnHead o;
+    std::vector<uint64_t> hashes;
+    o.read = GroupHashes(rows, &hashes);
+    if (!o.read) return o;
+    o.plan = PlanHead(hashes.data(), static_cast<int>(hashes.size()));
+    for (int k = 0; k < o.plan.hideCount; ++k) {
+        bool known = false;
+        const bool gone = Removed(person, o.plan.hide[k], &known);
+        if (!known) ++o.unknown;
+        else if (!gone && HeadKindOf(hashes[o.plan.hide[k]]) == HeadKind::Head) ++o.visible;
+    }
+    return o;
 }
 
 // The struck physics entry's index in person+0x300's array, or -1.
@@ -421,6 +474,98 @@ void ProbeClass(uintptr_t person, uintptr_t jin, const Rows& rows) {
     }
 }
 
+// `groups` (2026-12-10): every group of each enemy kind once, on its first hit, with what the
+// mod's own head would hide and show, and each row's piece fields. Read only.
+uintptr_t g_grouped[64] = {};
+int g_groupedNext = 0;
+
+void ProbeGroups(uintptr_t person, const char* archetype, const Rows& rows) {
+    for (uintptr_t d : g_grouped) {
+        if (d == rows.def) return;
+    }
+    g_grouped[g_groupedNext] = rows.def;
+    g_groupedNext = (g_groupedNext + 1) % 64;
+    std::vector<uint64_t> hashes;
+    const bool read = GroupHashes(rows, &hashes);
+    const OwnHead own = PlanOwnHead(person, rows);
+    int32_t joints = 0;
+    uintptr_t jointHashes = 0;
+    const bool rig = Rig(rows.groups ? rows.groupDef : rows.def, &joints, &jointHashes);
+    const NeckJoints neck = rig ? FindNeck(jointHashes, joints) : NeckJoints{};
+    char hide[400] = "", stump[64] = "";
+    size_t used = 0;
+    for (int k = 0; k < own.plan.hideCount && used + 8 < sizeof(hide); ++k) {
+        const int n = std::snprintf(hide + used, sizeof(hide) - used, "%s%u", k ? "," : "",
+                                    own.plan.hide[k]);
+        used += n > 0 ? static_cast<size_t>(n) : 0;
+    }
+    used = 0;
+    for (int k = 0; k < own.plan.stumpCount && used + 8 < sizeof(stump); ++k) {
+        const int n = std::snprintf(stump + used, sizeof(stump) - used, "%s%u", k ? "," : "",
+                                    own.plan.stump[k]);
+        used += n > 0 ? static_cast<size_t>(n) : 0;
+    }
+    Log("%s: groups %llX (%s), definition %llX: %d group(s)%s, %d joint(s), c_head joint %d, neck "
+        "joint %d; his own head would hide %d group(s) [%s] (heads %d, hair %d, gear %d, %d past "
+        "64), %d shown now (%d removed bits unread), and show the stump [%s] (%d stump group(s))",
+        kName, static_cast<unsigned long long>(person), archetype ? archetype : "unknown",
+        static_cast<unsigned long long>(rows.def), rows.groupCount,
+        read ? "" : " (the sorted index NOT read)", rig ? joints : 0, neck.head, neck.neck,
+        own.plan.hideCount, hide, own.plan.heads, own.plan.hairs, own.plan.gears, own.plan.over,
+        own.visible, own.unknown, stump, own.plan.stumps);
+    for (int i = 0; i < rows.count; ++i) {
+        const RowRead& r = rows.row[i];
+        int32_t joint = -1, resources = 0, components = 0;
+        uintptr_t show = 0, model = 0;
+        uint16_t shown[16] = {};
+        if (r.fragment) {
+            ReadValue(r.fragment + kPieceKindAt, &joint);
+            ReadValue(r.fragment + kShowAt, &show);
+            if (show && r.hideCount > 0) Read(show, shown, (r.hideCount < 16 ? r.hideCount : 16) * 2);
+        }
+        ReadValue(r.data + 8, &model);
+        ReadValue(r.data + 0x18, &resources);
+        ReadValue(r.data + 0x28, &components);
+        char list[128] = "";
+        used = 0;
+        for (int k = 0; k < r.hideCount && k < 16 && used + 8 < sizeof(list); ++k) {
+            const int n = std::snprintf(list + used, sizeof(list) - used, "%s%u>%u", k ? "," : "",
+                                        r.hide[k], shown[k]);
+            used += n > 0 ? static_cast<size_t>(n) : 0;
+        }
+        Log("%s: groups ... row %d %016llX: %d head group(s); hides>shows on the piece [%s]; its "
+            "joint (+0x50) %d = %016llX%s; data %llX: model %llX, %d resource(s), %d component(s)",
+            kName, i, static_cast<unsigned long long>(r.key), r.info.heads, list, joint,
+            static_cast<unsigned long long>(rig ? JointHash(jointHashes, joints, joint) : 0),
+            rig && joint == neck.head && joint >= 0 ? " (c_head)" : "",
+            static_cast<unsigned long long>(r.data), static_cast<unsigned long long>(model),
+            resources, components);
+    }
+    if (!read) return;
+    constexpr int kPerLine = 12;
+    for (int from = 0; from < rows.groupCount; from += kPerLine) {
+        char line[1600] = "";
+        used = 0;
+        for (int i = from; i < from + kPerLine && i < rows.groupCount; ++i) {
+            Group g;
+            ReadGroup(rows.records, rows.groupCount, static_cast<uint16_t>(i), &g);
+            bool known = false;
+            const bool gone = Removed(person, i, &known);
+            const HeadKind kind = HeadKindOf(hashes[static_cast<size_t>(i)]);
+            const int n = std::snprintf(
+                line + used, sizeof(line) - used, "%s%d=%016llX(mesh %u-%u, physics %u-%u%s%s%s%s)",
+                i > from ? " " : "", i, static_cast<unsigned long long>(hashes[static_cast<size_t>(i)]),
+                g.mesh[0], g.mesh[1], g.physics[0], g.physics[1],
+                g.children > 0 ? ", CHILDREN" : "", kind != HeadKind::None ? ", " : "",
+                HeadKindName(kind), !known ? ", ?" : gone ? ", hidden" : "");
+            used += n > 0 ? static_cast<size_t>(n) : 0;
+        }
+        Log("%s: groups ... %d-%d: %s", kName, from,
+            from + kPerLine - 1 < rows.groupCount - 1 ? from + kPerLine - 1 : rows.groupCount - 1,
+            line);
+    }
+}
+
 // --- The cut -------------------------------------------------------------------------------------
 
 struct Pending {
@@ -568,6 +713,18 @@ int CallCut(uintptr_t person, int slot, uint64_t key, bool setup, uintptr_t* pie
     return result;
 }
 
+// A group worker (+0x58EFF0 hides, +0x5875A0 shows) on one of his group records, as DISMEMBER
+// calls it. False on a fault.
+using GroupWorkerFn = void(__fastcall*)(uintptr_t person, uintptr_t record);
+bool CallGroupWorker(uint32_t rva, uintptr_t person, uintptr_t record) {
+    __try {
+        reinterpret_cast<GroupWorkerFn>(g_base + rva)(person, record);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // The piece's velocity setter (vtable +0x178), when the piece is a CDismemberFragment whose
 // +0x178 is the setter above; else 0.
 uintptr_t PieceSetter(uintptr_t piece, uintptr_t* vtable) {
@@ -617,9 +774,41 @@ bool CallBloodAt(uintptr_t person, uint64_t joint, const float* at, const float*
     }
 }
 
+// Blood after a cut, only with the game's Blood option on: his body's level, and `spot` at the cut.
+void Bleed(const Pending& p, const Rows& rows, const Config& c, int bloodOption, char* blood,
+           size_t size) {
+    const Blow& b = p.blow;
+    std::snprintf(blood, size, "no blood (the game's Blood option is off)");
+    if (bloodOption != 1) return;
+    if (c.blood > 0.0f && g_found.bloodLevel) {
+        const bool ok = CallBloodLevel(b.target, c.blood);
+        std::snprintf(blood, size, "his blood level %.2f%s", c.blood,
+                      ok ? "" : " FAULTED");
+    } else {
+        std::snprintf(blood, size, "no blood level (%s)",
+                      c.blood > 0.0f ? "SET_BLOOD_LEVEL not found" : "`blood 0`");
+    }
+    if (c.spot && g_found.bloodAt) {
+        uintptr_t hashes = 0;
+        int32_t joints = 0;
+        const uint64_t hash = p.joint >= 0 && Rig(rows.groups ? rows.groupDef : rows.def,
+                                                  &joints, &hashes)
+                                  ? JointHash(hashes, joints, p.joint)
+                                  : 0;
+        alignas(16) const float at[4] = {b.at[0], b.at[1], b.at[2], 1.0f};
+        alignas(16) const float dir[4] = {b.move[0], b.move[1], b.move[2], 0.0f};
+        const bool ok = CallBloodAt(b.target, hash, at, dir);
+        const size_t n = std::strlen(blood);
+        std::snprintf(blood + n, size - n, ", a spot at joint %d (%016llX)%s",
+                      p.joint, static_cast<unsigned long long>(hash), ok ? "" : " FAULTED");
+    }
+}
+
+// A neck kill's refusal reads "HEAD not cut (a neck kill REFUSED)", once per neck kill.
 void NotCut(const Pending& p, Why why, const char* more = "") {
-    Log("%s: %snot cut: %llX (%s) by swing %u (%s, %s%s%s%s, %s): %s%s", kName,
-        p.part == Part::Head ? "head " : "", static_cast<unsigned long long>(p.blow.target),
+    Log("%s: %s: %llX (%s) by swing %u (%s, %s%s%s%s, %s): %s%s", kName,
+        p.part == Part::Head ? "HEAD not cut (a neck kill REFUSED)" : "not cut",
+        static_cast<unsigned long long>(p.blow.target),
         p.blow.archetype ? p.blow.archetype : "unknown", p.blow.swing, p.blow.via,
         SideName(p.side), PartName(p.part), p.bone ? " at the " : "", p.bone ? p.bone : "",
         p.by, WhyText(why), more);
@@ -634,6 +823,7 @@ Victim VictimOf(const Blow& b, const Rows& rows, bool read, uint64_t now, int* s
     v.horse = b.horse;
     v.kageKubi = b.kageKubi;
     v.brute = IsBrute(b.archetype);
+    v.boss = b.boss;
     v.rows = read ? rows.count : 0;
     uintptr_t slots[kSlots] = {1, 1, 1};
     Read(b.target + kSlotsAt, slots, sizeof(slots));
@@ -676,6 +866,74 @@ void ArmedRow(const Blow& b, const Rows& rows, const RowPick& pick, Victim* v, S
     v->rowArmed = sp->slot >= 0 && !sp->setup;
 }
 
+// The mod's own head (`head_row own`, no game head row): the game's group workers hide every
+// head group he shows and show his neck stump, as DISMEMBER's steps 3 and 4 do; no piece flies
+// (the game has no head piece for him: a row's piece is a model of its own, docs/DISMEMBER.md).
+void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victim& v,
+                uint64_t now) {
+    const Blow& b = p.blow;
+    if (!PartAllowed(c, Part::Head)) {
+        NotCut(p, Why::PartOff);
+        return;
+    }
+    if (!g_found.ownHead()) {
+        NotCut(p, Why::CodeMissing, " (the group workers were not found in DISMEMBER)");
+        return;
+    }
+    const OwnHead own = PlanOwnHead(b.target, rows);
+    char more[160];
+    std::snprintf(more, sizeof(more),
+                  " (%d group(s), %d head(s) of them shown, %d removed bit(s) unread%s)",
+                  own.plan.hideCount, own.visible, own.unknown,
+                  own.read ? "" : ", his group index NOT read");
+    if (!own.read || own.unknown > 0) {
+        NotCut(p, Why::NoHeadGroups, more);
+        return;
+    }
+    if (const Why why = JudgeOwnHead(own.plan, own.visible); why != Why::Cut) {
+        NotCut(p, why, more);
+        return;
+    }
+    int hid = 0, stumps = 0;
+    bool fault = false;
+    for (int k = 0; k < own.plan.hideCount && !fault; ++k) {
+        bool known = false;
+        if (Removed(b.target, own.plan.hide[k], &known) || !known) continue;
+        const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.hide[k]) * kGroupSize;
+        fault = !CallGroupWorker(g_found.removeGroup, b.target, rec);
+        hid += fault ? 0 : 1;
+    }
+    // The stumps always, as DISMEMBER's step 4 shows its stumps without a test.
+    for (int k = 0; k < own.plan.stumpCount && !fault; ++k) {
+        const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.stump[k]) * kGroupSize;
+        fault = !CallGroupWorker(g_found.addGroup, b.target, rec);
+        stumps += fault ? 0 : 1;
+    }
+    if (fault) {
+        g_faulted = true;
+        Log("%s: the game's group worker FAULTED on %llX's own head (%d hidden, %d stump(s) shown "
+            "before it): no more cuts until the game restarts",
+            kName, static_cast<unsigned long long>(b.target), hid, stumps);
+        return;
+    }
+    g_cut[g_cutNext] = b.target;
+    g_cutNext = (g_cutNext + 1) % 32;
+    const OwnHead after = PlanOwnHead(b.target, rows);
+    char blood[160];
+    Bleed(p, rows, c, v.bloodOption, blood, sizeof(blood));
+    g_lastHeadMs = now;
+    Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the mod's own head (%s; no game "
+        "head row): hid %d of "
+        "%d head group(s) (heads %d, hair %d, gear %d), %d head(s) still shown after (reads back), "
+        "showed %d neck stump(s) of %d; no flying piece; joint %d, neck joint %d, %.1f cm from the "
+        "neck's line, %s; %s",
+        kName, static_cast<unsigned long long>(b.target), b.archetype ? b.archetype : "unknown",
+        b.swing, p.ride ? " in the game's finisher" : "", b.via, hid, own.plan.hideCount,
+        own.plan.heads,
+        own.plan.hairs, own.plan.gears, after.visible, stumps, own.plan.stumpCount, p.joint,
+        p.neckJoint, p.neckDistance, p.by, blood);
+}
+
 void Cut(Pending& p, uint64_t now) {
     const Config c = Current();
     const Blow& b = p.blow;
@@ -689,12 +947,28 @@ void Cut(Pending& p, uint64_t now) {
                               : RowPick{};
     SlotPick sp;
     ArmedRow(b, rows, pick, &v, &sp);
+    v.noSlot = pick.own;
     if (const Why why = JudgeVictim(c, v); why != Why::Cut) {
         NotCut(p, why);
         return;
     }
-    if (p.part == Part::Head && v.brute && c.skipBrutes) {
-        NotCut(p, Why::Brute);
+    if (p.part == Part::Head || pick.part == Part::Head) {
+        if (const Why why = JudgeHead(c, v, now, g_lastHeadMs); why != Why::Cut) {
+            char more[80] = "";
+            if (why == Why::HeadGap) {
+                std::snprintf(more, sizeof(more), " (%llu ms after the last, `head_gap %d`)",
+                              static_cast<unsigned long long>(now - g_lastHeadMs), c.headGapMs);
+            }
+            NotCut(p, why, more);
+            return;
+        }
+    }
+    if (pick.own) {
+        CutOwnHead(p, rows, c, v, now);
+        return;
+    }
+    if (p.part == Part::Head && c.headMode == HeadRowMode::Off) {
+        NotCut(p, Why::HeadRowOff);
         return;
     }
     if (pick.index < 0) {
@@ -765,32 +1039,8 @@ void Cut(Pending& p, uint64_t now) {
                       static_cast<unsigned long long>(vt > g_base ? vt - g_base : 0),
                       speed / 100.0f, back[0], back[1], back[2], despawn);
     }
-    // Blood: only with the game's Blood option on.
-    char blood[160] = "no blood (the game's Blood option is off)";
-    if (v.bloodOption == 1) {
-        if (c.blood > 0.0f && g_found.bloodLevel) {
-            const bool ok = CallBloodLevel(b.target, c.blood);
-            std::snprintf(blood, sizeof(blood), "his blood level %.2f%s", c.blood,
-                          ok ? "" : " FAULTED");
-        } else {
-            std::snprintf(blood, sizeof(blood), "no blood level (%s)",
-                          c.blood > 0.0f ? "SET_BLOOD_LEVEL not found" : "`blood 0`");
-        }
-        if (c.spot && g_found.bloodAt) {
-            uintptr_t hashes = 0;
-            int32_t joints = 0;
-            const uint64_t hash = p.joint >= 0 && Rig(rows.groups ? rows.groupDef : rows.def,
-                                                      &joints, &hashes)
-                                      ? JointHash(hashes, joints, p.joint)
-                                      : 0;
-            alignas(16) const float at[4] = {b.at[0], b.at[1], b.at[2], 1.0f};
-            alignas(16) const float dir[4] = {b.move[0], b.move[1], b.move[2], 0.0f};
-            const bool ok = CallBloodAt(b.target, hash, at, dir);
-            const size_t n = std::strlen(blood);
-            std::snprintf(blood + n, sizeof(blood) - n, ", a spot at joint %d (%016llX)%s",
-                          p.joint, static_cast<unsigned long long>(hash), ok ? "" : " FAULTED");
-        }
-    }
+    char blood[160];
+    Bleed(p, rows, c, v.bloodOption, blood, sizeof(blood));
     char across[48];
     if (p.acrossKnown) {
         std::snprintf(across, sizeof(across), "across %.0f deg", p.across);
@@ -803,11 +1053,13 @@ void Cut(Pending& p, uint64_t now) {
     char list[400];
     RowList(rows, list, sizeof(list));
     if (part == Part::Head) {
-        Log("%s: HEAD off %llX (%s) by swing %u%s: row %d %016llX, piece kind %d (%s; collider "
+        g_lastHeadMs = now;
+        Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the game's head row (%s; "
+            "it flies with his helmet): row %d %016llX, piece kind %d (%s; collider "
             "entry %d / joint %d, neck joint %d, %.1f cm from the neck's line, %s), slot %d (%s)",
             kName, static_cast<unsigned long long>(b.target),
             b.archetype ? b.archetype : "unknown", b.swing,
-            p.ride ? " in the game's finisher" : "", pick.index,
+            p.ride ? " in the game's finisher" : "", b.via, pick.index,
             static_cast<unsigned long long>(row.key), row.pieceKind, HowName(pick.how),
             p.collider, p.joint, p.neckJoint, p.neckDistance, p.by, slot,
             sp.setup ? "set up by the mod" : "armed by the game");
@@ -864,6 +1116,10 @@ void Install(uintptr_t base) {
         g_pieceHook = safetyhook::create_mid(reinterpret_cast<void*>(base + f.pieceHook),
                                              &OnPieceMade);
     }
+    Log("%s: the group workers %s (from DISMEMBER's calls: is-removed +0x%X, remove +0x%X, add "
+        "+0x%X)%s",
+        kName, f.ownHead() ? "found" : "NOT found", f.isRemoved, f.removeGroup, f.addGroup,
+        f.ownHead() ? "" : ": no head of the mod's own");
     Log("%s: the piece's hook %s (+0x%X, in DISMEMBER after +0x9D4D00)%s", kName,
         g_pieceHook ? "installed" : "NOT installed", f.pieceHook ? f.pieceHook : 0x68F6EEu,
         g_pieceHook ? "" : ": a cut piece keeps the game's own push");
@@ -881,7 +1137,7 @@ void SetFile(bool exists, const std::string& text) {
     }
     g_said = true;
     g_config = next;
-    char words[1400];
+    char words[2048];
     DescribeConfig(next, words, sizeof(words));
     Log("%s: %s%s", kName, words, exists ? " (dismember.txt)" : " (no dismember.txt: the defaults)");
     for (int i = 0; i < next.rowCount; ++i) {
@@ -905,7 +1161,7 @@ void NoteHit(const Blow& blow) {
         return;
     }
     const Config c = Current();
-    if (!c.probe && !c.cut) {
+    if (!c.probe && !c.cut && !c.groups) {
         return;
     }
     Rows rows;
@@ -917,6 +1173,9 @@ void NoteHit(const Blow& blow) {
     const int32_t entries = st.entries, joints = st.joints;
     const uintptr_t hashes = st.hashes;
     const bool rig = st.rig;
+    if (c.groups && read) {
+        ProbeGroups(blow.target, blow.archetype, rows);
+    }
     if (c.probe && read) {
         ProbeClass(blow.target, blow.jin, rows);
         float jointD = NAN;
@@ -950,9 +1209,12 @@ void NoteHit(const Blow& blow) {
     s.power = blow.power;
     s.across = p.across;
     s.acrossKnown = p.acrossKnown;
-    if (const Why why = JudgeSwing(c, s); why != Why::Cut) {
-        char more[64];
-        std::snprintf(more, sizeof(more), " (power %.2f, across %.0f deg)", blow.power, p.across);
+    s.mushin = blow.mushin;
+    if (const Why why = JudgeSwing(c, s, p.part); why != Why::Cut) {
+        char more[96];
+        std::snprintf(more, sizeof(more), " (power %.2f of %.2f, across %.0f deg of %.0f%s)",
+                      blow.power, PowerFor(c, p.part), p.across, AcrossFor(c, p.part),
+                      p.acrossKnown ? "" : ", not known");
         NotCut(p, why, more);
         return;
     }
@@ -1047,6 +1309,7 @@ bool Qualifies(const Blow& blow, char* text, size_t size) {
     s.power = blow.power;
     s.across = p.across;
     s.acrossKnown = p.acrossKnown;
+    s.mushin = blow.mushin;
     int slot = -1;
     Victim v = VictimOf(blow, rows, read, GetTickCount64(), &slot);
     RowInfo infos[kMostRows];
@@ -1055,9 +1318,31 @@ bool Qualifies(const Blow& blow, char* text, size_t size) {
                               : RowPick{};
     SlotPick sp;
     ArmedRow(blow, rows, pick, &v, &sp);
-    const Why why = JudgeFinisherCut(c, s, v, p.part, pick);
+    v.noSlot = pick.own;
+    Why why = JudgeFinisherCut(c, s, v, p.part, pick);
+    // The mod's own head: his head groups by name, shown now, and the game's group workers.
+    OwnHead own;
+    if (why == Why::Cut && pick.own) {
+        own = PlanOwnHead(blow.target, rows);
+        why = !g_found.ownHead()                 ? Why::CodeMissing
+              : !own.read || own.unknown > 0     ? Why::NoHeadGroups
+                                                 : JudgeOwnHead(own.plan, own.visible);
+    }
     char list[400];
     RowList(rows, list, sizeof(list));
+    // The row for the log: the game's, or the mod's own head.
+    char rowText[160];
+    if (pick.own) {
+        std::snprintf(rowText, sizeof(rowText),
+                      "the mod's own head: %d head group(s), %d shown, %d stump(s)",
+                      own.plan.hideCount, own.visible, own.plan.stumpCount);
+    } else if (pick.index >= 0) {
+        std::snprintf(rowText, sizeof(rowText), "row %d %016llX, piece kind %d", pick.index,
+                      static_cast<unsigned long long>(rows.row[pick.index].key),
+                      rows.row[pick.index].pieceKind);
+    } else {
+        std::snprintf(rowText, sizeof(rowText), "no row");
+    }
     const Part part = pick.part != Part::None && pick.part != Part::Body ? pick.part : p.part;
     // `finisher keep`: the finisher plays; a neck cut rides it and the head comes off at his
     // death (Step), a limb is the finisher's own.
@@ -1071,27 +1356,24 @@ bool Qualifies(const Blow& blow, char* text, size_t size) {
     }
     if (text && size && why == Why::Cut && c.keepFinisher) {
         std::snprintf(text, size,
-                      "%s (struck %s at %.0f cm, %s; power %.2f, across %.0f deg): row %d %016llX, "
-                      "piece kind %d (%s), slot %d (%s)",
+                      "%s (struck %s at %.0f cm, %s; power %.2f, across %.0f deg): %s (%s), slot "
+                      "%d (%s)",
                       ride ? "the game's finisher plays, and his HEAD comes off when he dies in it"
                            : "a cut that qualifies, but the game's finisher is kept (`finisher "
                              "keep`): its own cut",
-                      PartName(part), blow.height, p.by, blow.power, p.across, pick.index,
-                      static_cast<unsigned long long>(rows.row[pick.index].key),
-                      rows.row[pick.index].pieceKind, HowName(pick.how), sp.slot,
-                      sp.setup ? "free" : "armed by the game");
+                      PartName(part), blow.height, p.by, blow.power, p.across, rowText,
+                      HowName(pick.how), pick.own ? -1 : sp.slot,
+                      pick.own ? "none: the game's group workers" : sp.setup ? "free" : "armed by the game");
         return false;
     }
     if (text && size) {
         if (why == Why::Cut) {
             std::snprintf(text, size,
                           "the cut takes his %s%s off (struck %s%s%s%s at %.0f cm, %s; power %.2f, "
-                          "across %.0f deg): row %d %016llX, piece kind %d (%s)",
+                          "across %.0f deg): %s (%s)",
                           SideName(pick.side), PartName(part), SideName(p.side), PartName(p.part),
                           p.bone ? " at the " : "", p.bone ? p.bone : "", blow.height,
-                          p.by, blow.power, p.across, pick.index,
-                          static_cast<unsigned long long>(rows.row[pick.index].key),
-                          rows.row[pick.index].pieceKind, HowName(pick.how));
+                          p.by, blow.power, p.across, rowText, HowName(pick.how));
         } else {
             std::snprintf(text, size,
                           "no cut: %s (struck %s%s%s%s at %.0f cm, %s; power %.2f, across %.0f "
@@ -1103,6 +1385,36 @@ bool Qualifies(const Blow& blow, char* text, size_t size) {
         }
     }
     return why == Why::Cut && !c.keepFinisher;
+}
+
+void KageKubiCut(const Blow& blow) {
+    Pending p;
+    p.blow = blow;
+    p.blow.kageKubi = false;  // this is its cut
+    p.blow.killed = true;
+    p.part = Part::Head;
+    p.by = "Kage-Kubi's cut (a neck cut by definition)";
+    if (!g_installed.load(std::memory_order_acquire) || !blow.target) {
+        NotCut(p, Why::CodeMissing);
+        return;
+    }
+    // His neck joints, for the blood's spot and the log (the cut itself needs none).
+    Rows rows;
+    if (ReadRows(blow.target, &rows)) {
+        int32_t joints = 0;
+        uintptr_t hashes = 0;
+        if (Rig(rows.groups ? rows.groupDef : rows.def, &joints, &hashes)) {
+            const NeckJoints n = FindNeck(hashes, joints);
+            p.joint = n.head;
+            p.neckJoint = n.neck;
+            float head[3];
+            if (n.head >= 0 && JointPlace(blow.target, joints, n.head, head)) {
+                for (int k = 0; k < 3; ++k) p.blow.at[k] = head[k];
+                p.neckDistance = 0.0f;
+            }
+        }
+    }
+    Cut(p, GetTickCount64());
 }
 
 void Step(uint64_t now) {

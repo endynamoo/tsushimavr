@@ -1,0 +1,277 @@
+# Decapitation: a killing cut across the neck takes the head off (research, 2026-12-11)
+
+> **Status (2026-12-11, feat/decap-1):** stages 0 and 1 BUILT, untested live. Stage 0: fb4613ce's
+> own head rebased onto main (the shipped `dismember.txt` is `power 0.8`, no `row ... head`); the
+> Halberdman keeps the game's head row (a flying head with its helmet). Stage 1: `head_across 30`,
+> `head_power` (default: `power`), `head_gap 750` in `dismember.txt`; Mushin's strike (any hit in its
+> focus) needs no power or angle; bosses and duelists (EliteBoss.h Rank::Boss) and animals keep
+> their heads, as brutes do; Kage-Kubi's kill goes through `dismember::KageKubiCut` unless
+> `kage_kubi.txt` names `head key|row`. Each neck kill logs `HEAD off ... a neck kill TAKEN by the
+> mod's own head|the game's head row` or `HEAD not cut (a neck kill REFUSED) ...: <why>`.
+> Stages 2 to 5 are not built. The research as written follows.
+>
+> Research status: nothing built at the time of writing. Addresses are [static]
+> in `GhostOfTsushima.exe` v1053.9.1110.1020 unless marked [live]. The SETUP/DISMEMBER entry bytes
+> and DISMEMBER's call sequence were read again today (below, "Re-checked today").
+
+The owner: "Research how we can add decapitations to our dismemberment system."
+
+Builds on: [DISMEMBER.md](DISMEMBER.md) (the system), [KAGE-KUBI.md](KAGE-KUBI.md) "The animation",
+[HIT-REACTIONS.md](HIT-REACTIONS.md) (the pose hook and the enemy's head block),
+[RAGDOLL.md](RAGDOLL.md) (deaths), [SPAWN-NEVER-APPEARS.md](SPAWN-NEVER-APPEARS.md) (spawn lessons),
+`build/housekeeping/captures/DISMEMBERMENT-RESEARCH-2026-12-06.md`, and the unmerged branch
+`research/head-fragment` (fb4613ce: "the head's groups by name, and the mod's own head").
+
+## Summary
+
+- **The game decapitates through the same fragment system as its arm cuts**, but it authored a head
+  fragment row only for some classes. In the packages, the only head row is the Halberdman's
+  (`0F7FD04893972489`, hiding `mongols_06_head_grp` + `mongols_warlord_leader_helmet_grp`, stump
+  `mongols_neck_stump_grp`) [static, data, fb4613ce]. That fits the public description: in the flat
+  game a decapitation comes from Ghost Stance's Slaughter on Mongol leaders/captains
+  ([GameRevolution](https://www.gamerevolution.com/guides/653275-ghost-of-tsushima-dismemberment-can-you-cut-off-limbs-ps4),
+  [Sportskeeda](https://www.sportskeeda.com/esports/does-ghost-tsushima-dismemberment)). Before release,
+  the developers said that body-part targeting and player-chosen decapitation were not in the game
+  ([Wccftech](https://wccftech.com/ghost-of-tsushima-endings-decapitation-difficulty/)). Player reports
+  conflict ([Steam thread](https://steamcommunity.com/app/2215430/discussions/0/7093810350793761902)).
+- **Swordsmen, spearmen, archers, shieldmen and bandits have no head row**, so the game has no
+  flying-head piece to spawn for them. They do have the head, hair and gear groups and a neck stump
+  group, named by hash (`HeadGroups.h` on fb4613ce: 39 head, 90 hair, 67 gear, 3 stump groups).
+- **Today, live:** no head has ever come off [live, logs of 2026-12-10]. Across all ten logs, the
+  only head lines are three refusals: power 0.44 (Skirmisher), a Mushin strike under `power`
+  (Shieldman), and across 38 deg (Halberdman). The basic classes refuse with "he has no head row"
+  on main.
+- **Recommended route:**
+  1. Merge fb4613ce's **own head** after one live run: hide the head, hair and gear groups and show
+     the stump, with the game's own group workers. No spawn.
+  2. Use **the game's own head row** where a class has one: the Halberdman, with a flying head, its
+     helmet and the game's physics.
+  3. Then a **flying head for everyone else**, as an A/B:
+     - **(b1)** a "puppet head" moved by the mod at the pose hook. It spawns nothing.
+     - **(b2)** a borrowed leader head row, re-pointed for the victim. It spawns through the game's
+       DISMEMBER.
+  4. Blood: `SET_BLOOD_LEVEL` now, a calibrated `ADD_BLOOD_AT_POS_JOINT` at the stump next, and a
+     blood psys at the neck when one is named.
+
+## 1. What works today and what is missing
+
+| Piece of a decapitation | main (v0.2.x) | research/head-fragment fb4613ce (unmerged, untested) | Missing |
+|---|---|---|---|
+| Detecting a neck cut | ✅ built: `c_head` + neck joints by name, within 14 cm of the neck line, `power`, `across`, killing; rides the game's finisher (`finisher keep`) | same | Live confirmation. In the logs, cuts fall short on `power` and `across` |
+| Head hidden (basic classes) | ❌ "he has no head row" | ✅ built: the group workers hide his shown head, hair and gear groups (`+0x58EFF0`) | Live look (no floating helmet, no hole) |
+| Neck stump | ❌ | ✅ built: the stump group shown (`+0x5875A0`) | Live look. Brutes have no stump group |
+| A severed head that flies | ❌ | Only where the class has a head row (the Halberdman): the game's piece, pushed by the mod along the blade (`push`, `lift`, through the `+0x68F6EE` hook) | Every other class (sections 2b1 and 2b2) |
+| Helmet comes off with the head | ❌ | Own head: the helmet is **hidden** with the head. Game head row: DISMEMBER moves up to 8 attached things onto the piece (`+0x9DAD80` at `+0x68F75D`, when `[[person+0x2E8]+0x38] & 0x40`) and the piece shows the leader's helmet group | The puppet head (b1) keeps skinned gear on the flying head. Loose attached props (straw hats) are untested |
+| Blood | `SET_BLOOD_LEVEL(person,1,1.0)`, body-wide; `spot` (ADD_BLOOD_AT_POS_JOINT) off, amounts unknown | same | A spray from the stump (a psys) and blood at the neck |
+| The body's death | Game's finisher (`finisher keep`): the head goes when he dies in it (up to 4 s). `finisher replace`: the swing kills and `death_anims.txt` picks a strong death | same | Nothing for stage 1. There is no game ragdoll (RAGDOLL.md); the mod's live ragdoll is corpse-only and probe-only |
+| Shipped defaults | ⚠️ main's `ShippedDefaults.h` still ships `row 218BEF2E38174589 head` (the left arm). It is harmless because `kKnownRows` refuses it (logged IGNORED), but the text is wrong | fixed (`power 0.8` only) | Merge fb4613ce. The game folder's file already has the "removed 15:20" note |
+
+**Re-checked today** (read-only byte read and disassembly of the installed exe):
+
+- SETUP `+0x6A1010` starts `83 FA 02 77 49 48 63 C2 ...`.
+- DISMEMBER `+0x68F3D0` starts `4C 8B DC 41 57 48 81 EC 00 02 ...`.
+- The piece hook site `+0x68F6EE` is `4C 8B F0 ...`, right after `call +0x9D4D00` at `+0x68F6E9`.
+- DISMEMBER's sequence is unchanged:
+  1. hide list `[def+0x330]`/`+0x338` → `+0x589160` → `+0x58EFF0` (`+0x68F4F0..+0x68F542`);
+  2. stumps `[def+0x340]`/`+0x348` → `+0x5875A0` (`+0x68F617..+0x68F63D`);
+  3. the piece kind `[def+0x50]` → `+0x5A3B10` → `+0x9D4D00`;
+  4. attachments → `+0x9DAD80`;
+  5. joint attach `+0x58AD60`/`+0x93E340`, or the fling `+0x849830`, `+0x9E4770`, vtable `+0x178`/`+0x180`;
+  6. despawn time `[piece+0x5C8]` (`+0x68FAB1`);
+  7. the piece's show list `[def+0x350]` → `+0x5875A0` (`+0x68FAE8..+0x68FB07`).
+- After step 7 it calls `+0xD19F90`, `+0x9CA320`, `+0x9C56A0`, `+0x84B800`, `+0x84C340` and
+  `+0x85A960`. Lead: these may be the game's reaction to a dismemberment, such as fear
+  (`DismemberFearChance`, stat 0x27) or an event. Not followed yet.
+
+## 2. Routes, ranked
+
+### (a) The game's own DISMEMBER for the head row (best look; only where a head row exists)
+
+How it works:
+
+1. `SETUP_DISMEMBERMENT(person, slot, key)` `+0x6A1010` and `DISMEMBER(person, slot, -1)` `+0x68F3D0`.
+   This is already the code path used for the arms.
+2. The game hides the head groups, shows the stump, spawns a `CDismemberFragment` (PropKind 36) with
+   its own head model and helmet, and makes it dynamic (motion type 2).
+3. The mod's hook pushes the piece along the blade. The game despawns it after 10 to 20 s.
+
+What exists: fb4613ce picks "the game's head row where one hides a head group by name". For the
+Halberdman, all three slots are armed at spawn, so it uses the slot that already holds his head row.
+
+- **Verified:** the natives, the hook, the push, and the row's contents [static and data].
+- **Hypothesis:**
+  - That the call from the camera update after his death in a finisher looks right.
+  - That the leader class seen in the public "Slaughter on captains" descriptions is this
+    Halberdman definition. Other leader definitions loaded only in story missions may carry head
+    rows too; the `groups` probe lists every row it meets.
+
+**Not available for basic classes.** Why an arm row cannot be re-pointed is in DISMEMBER.md,
+"The head's groups": the piece is a model of its own, and the arm row's model holds only the arm's
+20 mesh parts.
+
+### (b) Our own: hide the head, cap the neck, and make a head fly
+
+**(b0) Hide and cap: built on fb4613ce.**
+
+- It hides every shown head, hair and gear group with `+0x58EFF0` and shows the stump with `+0x5875A0`.
+- It uses the game's workers, the same calls DISMEMBER makes, so the game's own "removed" bits
+  (`[person+0x4F0]`) stay consistent.
+- No slot and no spawn, so the lowest crash risk of all the options.
+- The look is a headless body with a capped neck. No head flies.
+
+**(b1) Puppet head at the pose hook (recommended next; zero spawns).** Do not hide the head
+groups. Show the stump, and from the cut on, move the head block's joints in his model-space pose
+at `+0xB2E6AC` (`OnModelPoseDone`).
+
+- **The head block:** Jin's 12..493, mapped by hash, with the size, name and distance checks from
+  HIT-REACTIONS.md stage 1 (already built on feat/hit-react-1, 2728a6ed).
+- **The flight:** a rigid transform of the whole block, written fresh every job:
+  - It starts at the neck with the blade's velocity: `push` × speed, at most `push_most`, plus `lift`.
+  - Gravity, a tumble from the cut's angle, a ground ray at the head's place (a hypothesis: reuse
+    whichever ground query the mod already has), a bounce and roll, then rest.
+  - The math is pure, so the selftests can cover it.
+- **What follows the head:**
+  - The face, hair, beard, and any skinned helmet or mask go with it, because their vertices are
+    skinned to those joints.
+  - Attached children (a hat on a prop joint) follow if they hang from a head joint. Not verified
+    for enemies; HIT-REACTIONS lists it as a stage-1 screen check.
+- **Hypotheses (the first live run settles them):**
+  - Pose writes stick on an enemy's job (StickCheck, the hit-react stage-1 gate).
+  - Vertices weighted across the neck seam stretch towards the body. Fix if seen: take the neck
+    joints into the block too, or collapse the seam joints, as `CollapseHead` does on Jin.
+  - The body's culling bounds and LOD keep drawing a head up to about 2 m away. Cap the flight
+    distance at `fly_most` (150 cm) and land it near the body.
+  - The pose job keeps running for a corpse until the game despawns him. HIT-REACTIONS saw jobs
+    for living enemies; corpses are unmeasured.
+- **Ends with the body:** when the game despawns the corpse, the head goes with it. Nothing outlives
+  him, so there is nothing to clean up and nothing to save.
+
+**(b2) Borrowed leader head row (A/B against b1; spawns through the game's own DISMEMBER).**
+
+- The steps:
+  1. Copy a loaded leader's head row: its key and data, and a mod-owned copy of its 0x2EA fragment def.
+  2. Rewrite the copy's hide list `+0x330` and stump list `+0x340` to the victim's group indices,
+     matched by hash through `HeadGroups.h` (his shown head N, hair, gear; his stump).
+  3. Keep the show list `+0x350`. It indexes the piece's own groups.
+  4. Arm a free slot (`person+0x4028+slot*8`) with a mod-owned row, because SETUP only searches his
+     own rows.
+  5. Call DISMEMBER. It does the spawn and the bookkeeping. The mod does not.
+- The look: the leader's head model (`head_06`) flies, whatever face the victim had. The helmet group
+  can be left out of the show list.
+- **Risks:**
+  - The template is resident only while a leader definition is loaded, so its pointers must be
+    re-read from a living leader at each cut, never cached.
+  - The mod-owned def must outlive the piece. Never free it; keep one per template.
+  - The slot holds a pointer the game never made. Clear it after the call, as the game's own
+    calls leave it set.
+- Higher risk than b1. Only worth it if b1's seam or culling looks bad.
+
+**(b3) Prop or own geometry: rejected.** No head prop exists without a template. Shipping a mesh
+breaks "no game assets"; a generated mesh would not match the victim.
+
+### (c) Brutes, bosses, animals, allies
+
+| Who | Rule | Why |
+|---|---|---|
+| Brutes (`Brute`, `OniBrute`, `OniBruteElite`, `BloodBrute`) | never (`skip_brutes on`, the default) | The owner excluded them (2026-12-10). Their heads (`mongols_heavy_*`) have **no stump group**, so b0 would leave an open neck. If the owner wants them later, use b1 plus the `CollapseHead` seam collapse, behind `skip_brutes off` |
+| Bosses, duels, named story enemies | never | Scripted deaths and cutscenes follow. The same rule as HeadLaunch's "boss: no launch" (EliteBoss.h) |
+| Halberdman, leaders | route (a), with the game's own head row | It is the game's own |
+| Bandits and ronin (`jpm_*`) | b0/b1 | They have the stump `jpm_01_neck_decapitated_grp` (and `ped_male_01_...` on the 422-group def), so b0 works |
+| Animals (wolves, bears, boars, dogs) | never in stage 1 | No head groups by name, other rigs. Later, per rig, from the joint-name table as in HIT-REACTIONS' animal section |
+| Jin, allies, horses, Kage-Kubi's own target | never | DISMEMBER's existing gates |
+| The game's Blood option off | no cut (as today; `ignore_blood_option` overrides, still no blood) | Matches the game |
+
+## 3. The trigger
+
+These already exist (Dismember.h `Qualifies` and the neck test); decapitation reuses them:
+
+- **A killing blow** (the hit's damage reaches his health), or a queued neck cut that he dies from
+  within the finisher (4 s).
+- **Not a thrust.**
+- **The neck**, by his joints: within 14 cm of the line from the neck's base up through `c_head`
+  (`0xF49650839C`), and up to 0.6 of the neck's length past it. Without a neck joint, within 18 cm
+  of `c_head`.
+- **Power:** DamagePower `power` ≥ 0.8 (the shipped file). Blade speed is already inside it.
+- **Across:** the angle between the neck's axis and the blade's sweep plane ≥ 45 deg.
+
+**Proposed additions (words in `dismember.txt`, no new switch file).** A new file would need
+registering in `LauncherCore.h` and `uninstall.ps1`, and the head is a part of this system.
+
+| Word | Default | Why |
+|---|---|---|
+| `head_across <deg>` | 30 | A diagonal neck slice is the natural VR swing. The Halberdman's refusal was 38 deg |
+| `head_power <x>` | `power` | Separate from the limbs. Logged near-misses were 0.44 |
+| `head_fly puppet\|borrow\|off` | puppet (after its live run) | Picks b1 or b2 for classes with no head row |
+| `fly_most <cm>` | 150 | Keeps the puppet head inside culling bounds |
+| `head_gap <ms>` | 750 | At most one decapitation per this time (the "rate limit"); `max` pieces still caps the game's pieces |
+| `head_spray on\|off` | on once a psys is named | The stump spray (stage 3) |
+
+**Interactions:**
+
+- **Mushin's strike** goes through the same `NoteHit` path (the logs show "Mushin's strike, head").
+  It qualifies on the same rules. Mushin's slowed clock stretches the puppet's flight, because b1
+  uses `RagdollDrive.h Clock`, the world clock, as hit-react does.
+- **Chi-Homura:** a burning blade could use `head_power × 0.75`. Proposed, owner's call. Its
+  blade fire does not change blood.
+- **Kage-Kubi:** today it has its own `head key`/`head row` path (KageKubi.h `PickHeadRow`). Route its
+  kill through `dismember::NoteHit` as a neck cut, so one system decides (the research's
+  `dismember::Cut` event, section 5.3). Keep `kage_kubi.txt`'s words as overrides.
+- **Finishers:**
+  - `finisher keep` (default): the head goes when he dies in the game's finisher. The cut may look
+    late if the finisher animation is long.
+  - `finisher replace`: the swing is the kill, and `death_anims.txt` gives the strong death.
+  - After the first live look, consider `head_finisher replace` alone, so a neck kill is immediate.
+
+## 4. Risks
+
+- **Spawning.** The lesson of SPAWN-NEVER-APPEARS.md: making an object by a partial path skips the
+  game's bookkeeping and crashes later, for example the director's walk over a null roster. So:
+  - The mod never constructs a game object itself. Routes (a) and (b2) spawn only inside the game's
+    own DISMEMBER, which does its own linking, despawn time and attachment moves.
+  - b0 and b1 spawn nothing.
+  - Every call is SEH-wrapped, and the first fault turns the cut off until restart (as today).
+  - `max` pieces (6) and `head_gap` bound the count.
+- **A dying or freed person.** Calls run only on the camera update (the game's thread), for a person
+  found again in the world's list that tick. b1's per-person state is dropped when his job stops
+  matching (`[person+0x278]+0x40`) or he leaves the list.
+- **Save/load.** Corpses, pieces and the removed-group bits are not saved (bodies are transient).
+  b1's state is in memory only, keyed by person and cleared on a load or fast travel (which
+  load signal to use is a stage-3 detail).
+- **Culling and LOD.** b1's head stays within `fly_most`. If distant LODs drop the skin palette, the
+  head may snap back at range (hypothesis; the live run looks for it).
+- **Wrong parts.** The built-in arms (`kKnownRows`) cannot be renamed to head. b0 hides only groups
+  named head, hair or gear in `HeadGroups.h`. b0 is refused unless at least one head group shows and
+  at most 64 groups change.
+- **Cutscenes and scripted deaths:** gated off (bosses, duels, menus), as the other features are.
+
+## 5. Staged plan
+
+| Stage | What | Effort | Selftests | Log lines to verify live |
+|---|---|---|---|---|
+| 0 | Rebase `research/head-fragment` (fb4613ce) onto main, fixing ShippedDefaults. One live run with `groups`: kill a swordsman, a spearman, a bandit and a Halberdman across the neck | 0.5 h + one bout | `dismember_selftest` (fb4613ce's added checks: names, head sets, workers on the pinned exe) | `dismember: the group workers found (...)`; `dismember: HEAD off X (...) ... the mod's own head (no game head row): hid H of G head group(s) ..., 0 head(s) still shown after (reads back), showed 1 neck stump(s) of 1`; the Halberdman: `HEAD off ... row R 0F7FD04893972489, piece kind 14 ...` and the piece's push read back; no `head not cut: ... none of his groups is a head by name` on mongols or bandits |
+| 1 | Trigger tuning: `head_across`, `head_power`, `head_gap`, an optional `head_finisher replace`; Kage-Kubi routed through `NoteHit` | 0.5 day | `dismember_selftest`: parse, neck test with the new angles, the gap, Kage-Kubi's cut as a neck cut | `finisher: swing N would kill X: ... his HEAD comes off ...`; refusals now name `head_across`/`head_power`/`head_gap` |
+| 2 | Blood at the stump: calibrate `spot` (ADD_BLOOD_AT_POS_JOINT `+0x587250` at `c_neck`, amount 0.5 to 1, radius 15 cm), off until seen. List the victim's prefab table for blood psys names (Chi-Homura's `list`, extended to the person) and instance one at the neck with `+0x747E30` | 1 day | `blood_selftest` / `dismember_selftest`: the request's argument packing | `dismember: blood at the stump of X (joint c_neck ..., amount A, radius R)`; `dismember: psys list of X: ...`; `dismember: spray <hash> on X` |
+| 3 | b1 puppet head (after hit-react stage 1's `StickCheck` passes on an enemy): show the stump, move the head block at the pose hook along a ballistic path with ground contact, tumble and rest | 1.5 to 2 days | `decap_selftest` (new, pure `Decap.h`): the flight, ground contact, `fly_most`, the clock with slow motion and pause, the block check, state cleared on a lost job | `decap: X head flies (block 12-493, 482 joints, by name): v (x,y,z) cm/s, spin S deg/s, stump shown`; `decap: X head lands at D cm from the neck after T ms`; `decap: X NOT flown: <block fails the check \| no job in 100 ms \| write did not stick>` |
+| 4 | Only if b1's seam or culling looks bad: b2, the borrowed leader row | 1.5 days | the remap of the hide and stump lists by hash (pure); the slot cleared after the call | `decap: X borrowed head row from leader L (template T): hid H, stump S, piece P pushed ...`; `decap: no leader loaded: puppet instead` |
+| 5 | Rules for brutes (`skip_brutes off`: b1 plus seam collapse) and animals (per-rig tables), only if the owner asks | later | per-rig joint tables | `decap: brute X: collapsed seam ...` |
+
+**First live run (stage 0), the steps:**
+
+1. Put `groups` in `dismember.txt` beside `power 0.8`. Start from the launcher and record the bout.
+2. Kill each kind with a flat, firm swing at the neck that the game turns into its finisher.
+3. Look for: the head gone at his death, a capped neck, no helmet or mask left floating, and on the
+   Halberdman a flying head and helmet. The arms still come off in the game's own finishers.
+4. Read the lines from the stage-0 row above. Then take `groups` out again.
+
+## Sources
+
+- GameRevolution, "Ghost of Tsushima dismemberment: can you cut off limbs":
+  https://www.gamerevolution.com/guides/653275-ghost-of-tsushima-dismemberment-can-you-cut-off-limbs-ps4
+- Sportskeeda, "Does Ghost of Tsushima have dismemberment":
+  https://www.sportskeeda.com/esports/does-ghost-tsushima-dismemberment
+- Wccftech, "Ghost of Tsushima has only one ending, decapitation and body part targeting not possible":
+  https://wccftech.com/ghost-of-tsushima-endings-decapitation-difficulty/
+- Steam Community, Director's Cut discussion on dismemberment (player reports, conflicting):
+  https://steamcommunity.com/app/2215430/discussions/0/7093810350793761902
+- Everything else is this repository's own static analysis of the installed exe and the player's
+  own unpacked data (hashes only; nothing of it is in the repository).

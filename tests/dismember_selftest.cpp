@@ -11,6 +11,11 @@
 //    piece at its place on the pinned build, the unique signatures once, the natives' thunks
 //    to their targets, and CDismemberFragment's vtable (+0x20 the kind 36, +0x178 the velocity
 //    setter +0x93F840). Skipped without the exe.
+// 9. 2026-12-11: decapitation stage 1 (TestDecap): the neck's own words, Mushin, the rules.
+// 8. 2026-12-10: the game's group names (GameHash of "<mesh>_grp", as the game's own rows hide
+//    them), HeadGroups.h (sorted, every kind), the plan of the mod's own head (heads first, the
+//    stump, never a hand, DISMEMBER's limit of 64), `head_row own|game|off` and `groups`, and on
+//    the pinned exe the group workers from DISMEMBER's own calls.
 
 #define _CRT_SECURE_NO_WARNINGS  // std::getenv
 
@@ -267,8 +272,11 @@ void TestRows() {
     p = ChooseRow(c, rows, 2, Part::Arm, Side::Any, 14);
     Check("row: the range's end is not in it", p.index == -1 && p.how == How::None);
     p = ChooseRow(c, rows, 2, Part::Head, Side::Any, -1);
-    Check("row: no collider, no table: the head's guess, his first unnamed row",
-          p.index == 0 && p.how == How::Unnamed);
+    Check("row: no collider, no table: the mod's own head (`head_row own`, the default)",
+          p.index == -1 && p.own && p.how == How::Own && p.part == Part::Head);
+    p = ChooseRow(Parse("head_row game"), rows, 2, Part::Head, Side::Any, -1);
+    Check("row: `head_row game`: the head's guess, his first unnamed row",
+          p.index == 0 && !p.own && p.how == How::Unnamed);
     p = ChooseRow(c, rows, 2, Part::Arm, Side::Any, -1);
     Check("row: no collider, no table: no arm", p.index == -1);
     const Config t = Parse("row 3333CCCC4444DDDD head row 1111AAAA2222BBBB arm_r");
@@ -475,6 +483,9 @@ void TestGame(const std::string& path) {
           f.setup == kSetup.rva && f.dismember == kDismember.rva && f.pieceHook == 0x68F6EE &&
               f.bloodLevel == kBloodLevel.rva && f.bloodAt == kBloodAt.rva &&
               f.groups == kGroups.rva && f.bloodOption == kBloodOptionByte);
+    Check("pinned: the group workers from DISMEMBER's own calls",
+          f.isRemoved == kIsRemoved && f.removeGroup == kRemoveGroup && f.addGroup == kAddGroup &&
+              f.ownHead());
     for (const Piece* p : {&kSetup, &kDismember, &kBloodLevel, &kBloodAt, &kGroups}) {
         uint32_t at = 0;
         const size_t n = count(p->pattern, &at);
@@ -487,6 +498,8 @@ void TestGame(const std::string& path) {
         const uint8_t* b = exe.At(insn, size);
         return b ? Target(insn, b, dispAt, size) : 0;
     };
+    Check("pinned: REMOVE_GROUP (+0x58F150) and ADD_GROUP (+0x587700) end in the two workers",
+          rel(0x58F16E, 1, 5) == kRemoveGroup && rel(0x58771E, 1, 5) == kAddGroup);
     Check("pinned: DISMEMBER's native (both ways) to +0x68F3D0",
           rel(kDismemberThunk + 0x13, 1, 5) == kDismember.rva &&
               rel(kDismemberThunk + 0x1E, 1, 5) == kDismember.rva);
@@ -535,12 +548,16 @@ void TestFinisherCut() {
     rows[1].key = 0x3333CCCC4444DDDDULL;
     const Config none = Parse("power 0.8");
     Check("head_row: none by default", none.headRow == -1);
-    Check("head_row: no row named: the first unnamed row, a guess",
-          ChooseRow(none, rows, 2, Part::Head, Side::Any, -1).how == How::Unnamed);
+    Check("head_row: no row named: the mod's own head by default",
+          ChooseRow(none, rows, 2, Part::Head, Side::Any, -1).how == How::Own);
+    Check("head_row game: no row named: the first unnamed row, a guess",
+          ChooseRow(Parse("head_row game"), rows, 2, Part::Head, Side::Any, -1).how ==
+              How::Unnamed);
     const Config hr = Parse("power 0.8 head_row 1");
     RowPick p = ChooseRow(hr, rows, 2, Part::Head, Side::Any, -1);
-    Check("head_row 1: a neck cut takes row 1", hr.headRow == 1 && p.index == 1 &&
-                                                    p.how == How::HeadRow && p.part == Part::Head);
+    Check("head_row 1: a neck cut takes row 1 (and means `game`)",
+          hr.headRow == 1 && hr.headMode == HeadRowMode::Game && p.index == 1 &&
+              p.how == How::HeadRow && p.part == Part::Head);
     Check("head_row: not for a leg", ChooseRow(hr, rows, 2, Part::Leg, Side::Any, -1).index < 0);
     const Config named = Parse("row 1111AAAA2222BBBB head head_row 1");
     p = ChooseRow(named, rows, 2, Part::Head, Side::Any, -1);
@@ -563,7 +580,7 @@ void TestFinisherCut() {
     Swing weak = s;
     weak.power = 0.5f;
     Check("finisher cut: a weak cut stays the finisher",
-          JudgeFinisherCut(c, weak, v, Part::Head, head) == Why::Weak);
+          JudgeFinisherCut(c, weak, v, Part::Head, head) == Why::WeakNeck);
     Swing thrust = s;
     thrust.thrust = true;
     Check("finisher cut: a thrust stays the finisher",
@@ -571,7 +588,7 @@ void TestFinisherCut() {
     Swing along = s;
     along.across = 20.0f;
     Check("finisher cut: along the neck stays the finisher",
-          JudgeFinisherCut(c, along, v, Part::Head, head) == Why::Along);
+          JudgeFinisherCut(c, along, v, Part::Head, head) == Why::AlongNeck);
     const RowPick body = ChooseRow(c, rows, 2, Part::Body, Side::Any, -1);
     Check("finisher cut: the body has no row", JudgeFinisherCut(c, s, v, Part::Body, body) ==
                                                    Why::NoRow);
@@ -627,9 +644,12 @@ void TestHead() {
     basic[0].key = 0x218BEF2E38174589ULL;
     basic[1].key = 0x3D1DB7463D0B575CULL;
     RowPick p = ChooseRow(wrong, basic, 2, Part::Head, Side::Any, 4);
-    Check("head: a swordsman has no head row, even with the old dismember.txt", p.index < 0);
+    Check("head: a swordsman has no head row, even with the old dismember.txt: the mod's own",
+          p.index < 0 && p.own);
+    p = ChooseRow(Parse("head_row game"), basic, 2, Part::Head, Side::Any, 4);
+    Check("head: `head_row game`: a swordsman has no head row", p.index < 0 && !p.own);
     p = ChooseRow(Parse("head_row 0"), basic, 2, Part::Head, Side::Any, -1);
-    Check("head: `head_row` never takes an arm", p.index < 0);
+    Check("head: `head_row` never takes an arm", p.index < 0 && !p.own);
     p = ChooseRow(c, basic, 2, Part::Arm, Side::Right, -1);
     Check("arms: a right arm cut takes the right arm", p.index == 1 && p.how == How::Table);
     // The Halberdman: 0F7FD04893972489 (piece kind 14) and the two arms.
@@ -637,9 +657,14 @@ void TestHead() {
     halberd[0].key = 0x0F7FD04893972489ULL;
     halberd[1].key = 0x218BEF2E38174589ULL;
     halberd[2].key = 0x3D1DB7463D0B575CULL;
-    p = ChooseRow(c, halberd, 3, Part::Head, Side::Any, 4);
-    Check("head: the Halberdman's unnamed row is the head's guess",
+    p = ChooseRow(Parse("head_row game"), halberd, 3, Part::Head, Side::Any, 4);
+    Check("head: `head_row game`: the Halberdman's unnamed row is the head's guess",
           p.index == 0 && p.how == How::Unnamed && p.part == Part::Head);
+    // Its groups are "mongols_06_head_grp" and the warlord's helmet: a head row by name.
+    halberd[0].heads = 1;
+    p = ChooseRow(c, halberd, 3, Part::Head, Side::Any, 4);
+    Check("head: the Halberdman's row is the game's head row, by its groups' names",
+          p.index == 0 && p.how == How::HeadGroups && p.part == Part::Head && !p.own);
     p = ChooseRow(c, halberd, 3, Part::Arm, Side::Left, -1);
     Check("head: an arm cut never takes the unnamed row", p.index == 1);
     p = ChooseRow(c, halberd, 3, Part::Body, Side::Any, -1);
@@ -677,11 +702,29 @@ void TestHead() {
     const RowPick arm = ChooseRow(c, halberd, 3, Part::Arm, Side::Left, -1);
     Check("head: a brute's arm is still cut", JudgeFinisherCut(c, s, brute, Part::Arm, arm) ==
                                                   Why::Cut);
-    const RowPick none = ChooseRow(c, basic, 2, Part::Head, Side::Any, -1);
+    const RowPick own = ChooseRow(c, basic, 2, Part::Head, Side::Any, -1);
     Victim sw = v;
     sw.rows = 2;
-    Check("head: a swordsman's neck cut: no head row",
-          JudgeFinisherCut(c, s, sw, Part::Head, none) == Why::NoHeadRow);
+    sw.rowArmed = false;
+    sw.noSlot = true;  // as DismemberGame sets it for the mod's own head
+    Check("head: a swordsman's neck cut: the mod's own head, no slot needed",
+          own.own && JudgeFinisherCut(c, s, sw, Part::Head, own) == Why::Cut);
+    Victim slotted = sw;
+    slotted.noSlot = false;
+    Check("head: without noSlot his armed slots would refuse it",
+          JudgeFinisherCut(c, s, slotted, Part::Head, own) == Why::SlotsFull);
+    const Config game = Parse("power 0.8 head_row game");
+    const RowPick none = ChooseRow(game, basic, 2, Part::Head, Side::Any, -1);
+    Check("head: `head_row game`: a swordsman's neck cut: no head row",
+          JudgeFinisherCut(game, s, sw, Part::Head, none) == Why::NoHeadRow);
+    const Config off = Parse("power 0.8 head_row off");
+    const RowPick offPick = ChooseRow(off, halberd, 3, Part::Head, Side::Any, -1);
+    Check("head: `head_row off`: no row, even the Halberdman's",
+          offPick.index < 0 && !offPick.own &&
+              JudgeFinisherCut(off, s, v, Part::Head, offPick) == Why::HeadRowOff);
+    Check("head: `head_row off` leaves the arms",
+          JudgeFinisherCut(off, s, v, Part::Arm, ChooseRow(off, halberd, 3, Part::Arm, Side::Left,
+                                                           -1)) == Why::Cut);
     Check("head: `head off`", JudgeFinisherCut(Parse("power 0.8 head off"), s, v, Part::Head,
                                                head) == Why::PartOff);
     Check("head: the reasons have words", std::strlen(WhyText(Why::NoHeadRow)) > 20 &&
@@ -737,6 +780,219 @@ void TestHead() {
               !AtNeck(atChest, nullptr, top, &d, axis));
 }
 
+// 2026-12-10: the head's groups by name, the mod's own head, `head_row` and `groups`.
+void TestOwnHead() {
+    // The game's group names (the game's own rows hide these, docs/DISMEMBER.md).
+    Check("names: mongols_06_head_grp is the Halberdman's head row's group",
+          GameHash("mongols_06_head_grp") == 0xF4AEE7C1FBD7F609ULL);
+    Check("names: the warlord's helmet, his row's other group",
+          GameHash("mongols_warlord_leader_helmet_grp") == 0x54CBAF97647B9B43ULL);
+    Check("names: the left arm row's hand and fingers",
+          GameHash("mongols_body_l_hand_grp") == 0xC60389A33098BD01ULL &&
+              GameHash("mongols_body_l_fingers_grp") == 0x8B24E4F8810B0E94ULL);
+    Check("names: the right arm row's hand and fingers",
+          GameHash("mongols_body_r_hand_grp") == 0x2114D7672729799FULL &&
+              GameHash("mongols_body_r_fingers_grp") == 0x6321E1D9CCA24B7AULL);
+    Check("names: the forearms (the 137-group class)",
+          GameHash("mongols_body_l_forearm_grp") == 0xE6CF4DF3762B6052ULL &&
+              GameHash("mongols_body_r_forearm_grp") == 0xBECC4AD4C1C29D38ULL);
+    Check("names: the neck stump", GameHash("mongols_neck_stump_grp") == 0xD8C1096B7661018BULL);
+
+    // The table: sorted, every kind, the known ones.
+    bool sorted = kHeadGroupCount > 100;
+    int kinds[5] = {};
+    for (int i = 0; i < kHeadGroupCount; ++i) {
+        if (i > 0 && !(kHeadGroups[i - 1].hash < kHeadGroups[i].hash)) sorted = false;
+        ++kinds[static_cast<int>(kHeadGroups[i].kind)];
+    }
+    Check("table: over 100 groups, sorted, no duplicates", sorted);
+    Check("table: heads, hair, gear and stumps", kinds[1] > 20 && kinds[2] > 20 && kinds[3] > 20 &&
+                                                     kinds[4] >= 1 && kinds[0] == 0);
+    Check("table: head 06 is a head", HeadKindOf(0xF4AEE7C1FBD7F609ULL) == HeadKind::Head);
+    Check("table: the six mongol heads", HeadKindOf(GameHash("mongols_01_head_grp")) ==
+                                                 HeadKind::Head &&
+                                             HeadKindOf(GameHash("mongols_05_head_grp")) ==
+                                                 HeadKind::Head);
+    Check("table: the warlord's helmet is gear", HeadKindOf(0x54CBAF97647B9B43ULL) == HeadKind::Gear);
+    Check("table: a costume's helmet is gear",
+          HeadKindOf(GameHash("mongols_melee_tribe_02_helmet_grp")) == HeadKind::Gear);
+    Check("table: a beard is hair", HeadKindOf(GameHash("mongols_facial_hair_v1_grp")) ==
+                                        HeadKind::Hair);
+    Check("table: the neck stump", HeadKindOf(0xD8C1096B7661018BULL) == HeadKind::Stump);
+    Check("table: hands, fingers and the torso are not the head",
+          HeadKindOf(0xC60389A33098BD01ULL) == HeadKind::None &&
+              HeadKindOf(0x8B24E4F8810B0E94ULL) == HeadKind::None &&
+              HeadKindOf(GameHash("mongols_body_torso_grp")) == HeadKind::None &&
+              HeadKindOf(GameHash("mongols_body_bust_grp")) == HeadKind::None);
+    Check("table: no zero hash", HeadKindOf(0) == HeadKind::None);
+
+    // A basic swordsman (149 groups): six heads 24..29, a helmet 14, a beard 53, the stump 68,
+    // the rest other names.
+    std::vector<uint64_t> sw(149);
+    for (int i = 0; i < 149; ++i) sw[i] = 0x1000 + static_cast<uint64_t>(i);
+    const char* heads[] = {"mongols_01_head_grp", "mongols_02_head_grp", "mongols_03_head_grp",
+                           "mongols_04_head_grp", "mongols_05_head_grp", "mongols_06_head_grp"};
+    for (int i = 0; i < 6; ++i) sw[24 + i] = GameHash(heads[i]);
+    sw[14] = GameHash("mongols_melee_tribe_02_helmet_grp");
+    sw[53] = GameHash("mongols_facial_hair_v1_grp");
+    sw[68] = GameHash("mongols_neck_stump_grp");
+    sw[37] = 0xC60389A33098BD01ULL;  // the left hand
+    HeadPlan plan = PlanHead(sw.data(), 149);
+    Check("plan: six heads, a beard, a helmet", plan.heads == 6 && plan.hairs == 1 &&
+                                                    plan.gears == 1 && plan.hideCount == 8);
+    Check("plan: the heads first, then hair, then gear",
+          plan.hide[0] == 24 && plan.hide[5] == 29 && plan.hide[6] == 53 && plan.hide[7] == 14);
+    Check("plan: the stump", plan.stumpCount == 1 && plan.stump[0] == 68 && plan.stumps == 1);
+    bool noHand = true;
+    for (int k = 0; k < plan.hideCount; ++k) noHand &= plan.hide[k] != 37;
+    Check("plan: never his hand", noHand);
+    Check("own: cut when a head is shown", JudgeOwnHead(plan, 1) == Why::Cut);
+    Check("own: none shown: gone already", JudgeOwnHead(plan, 0) == Why::HeadGone);
+    const HeadPlan bare = PlanHead(sw.data(), 14);  // no head among the first 14
+    Check("own: no head group: none of his own", bare.heads == 0 && bare.hideCount == 0 &&
+                                                     JudgeOwnHead(bare, 1) == Why::NoHeadGroups);
+    std::vector<uint64_t> many(70, GameHash("mongols_02_head_grp"));
+    const HeadPlan over = PlanHead(many.data(), 70);
+    Check("own: more than DISMEMBER's 64: refused", over.hideCount == kMostGroups &&
+                                                        over.over == 6 &&
+                                                        JudgeOwnHead(over, 1) == Why::NoHeadGroups);
+    Check("own: no groups at all", PlanHead(nullptr, 0).hideCount == 0);
+    Check("own: the reasons have words", std::strlen(WhyText(Why::NoHeadGroups)) > 20 &&
+                                             std::strlen(WhyText(Why::HeadGone)) > 10 &&
+                                             std::strlen(WhyText(Why::HeadRowOff)) > 5);
+
+    // The words.
+    Check("words: head_row own and no group probe by default",
+          Parse("").headMode == HeadRowMode::Own && !Parse("").groups);
+    Check("words: head_row game|off|own", Parse("head_row game").headMode == HeadRowMode::Game &&
+                                             Parse("head_row off").headMode == HeadRowMode::Off &&
+                                             Parse("head_row off head_row own").headMode ==
+                                                 HeadRowMode::Own);
+    Check("words: head_row -1 keeps the mode", Parse("head_row -1").headMode == HeadRowMode::Own &&
+                                                   Parse("head_row -1").headRow == -1);
+    Check("words: groups", Parse("groups").groups && Parse("groups").cut && Parse("groups").probe);
+    Check("words: in equality", !(Parse("head_row game") == Parse("")) &&
+                                    !(Parse("groups") == Parse("")));
+    char text[2048];
+    const int n = DescribeConfig(Parse("groups head_row game"), text, sizeof(text));
+    Check("words: described", n > 0 && n < static_cast<int>(sizeof(text)) &&
+                                  std::strstr(text, "head_row game") &&
+                                  std::strstr(text, "the group probe ON"));
+}
+
+// 2026-12-11, decapitation stage 1 (docs/DECAPITATION.md "The trigger"): the neck's own words
+// (`head_across`, `head_power`, `head_gap`), Mushin's strike, brutes, bosses and animals, the rate
+// limit, and Kage-Kubi's kill as a neck cut (no row named: the mod's own head; the Halberdman's
+// head row by name: the game's).
+void TestDecap() {
+    const Config d = Parse("");
+    Check("decap: defaults head_across 30, head_power = power, head_gap 750",
+          d.headAcross == 30.0f && d.headPower < 0.0f && d.headGapMs == 750 &&
+              PowerFor(d, Part::Head) == d.power && AcrossFor(d, Part::Head) == 30.0f &&
+              AcrossFor(d, Part::Arm) == d.across);
+    const Config w = Parse("power 0.8 head_across 20 head_power 0.6 head_gap 1200");
+    Check("decap: the words", w.headAcross == 20.0f && Near(w.headPower, 0.6f) &&
+                                  w.headGapMs == 1200 && Near(PowerFor(w, Part::Head), 0.6f) &&
+                                  Near(PowerFor(w, Part::Leg), 0.8f));
+    const Config bad = Parse("head_across 95 head_power 4 head_gap -5 head_gap 20000");
+    Check("decap: out of range keeps the defaults",
+          bad.headAcross == 30.0f && bad.headPower < 0.0f && bad.headGapMs == 750);
+    Check("decap: `head_gap 0` turns the limit off", Parse("head_gap 0").headGapMs == 0);
+    Check("decap: in equality", !(Parse("head_across 40") == d) &&
+                                    !(Parse("head_power 1") == d) && !(Parse("head_gap 9") == d));
+
+    const Config c = Parse("power 0.8");
+    Swing s;
+    s.killed = true;
+    s.power = 0.9f;
+    s.across = 38.0f;  // the Halberdman's refusal of 2026-12-10, under the limbs' 45
+    s.acrossKnown = true;
+    Check("decap: 38 deg across the neck is a cut", JudgeSwing(c, s, Part::Head) == Why::Cut);
+    Check("decap: 38 deg across an arm is not", JudgeSwing(c, s, Part::Arm) == Why::Along);
+    Swing a = s;
+    a.across = 25.0f;
+    Check("decap: 25 deg is along the neck", JudgeSwing(c, a, Part::Head) == Why::AlongNeck);
+    Swing weak = s;
+    weak.power = 0.44f;  // the Skirmisher's refusal
+    Check("decap: power 0.44 under 0.8", JudgeSwing(c, weak, Part::Head) == Why::WeakNeck);
+    Check("decap: `head_power 0.4` takes it",
+          JudgeSwing(Parse("power 0.8 head_power 0.4"), weak, Part::Head) == Why::Cut);
+    Check("decap: `head_power` leaves the limbs alone",
+          JudgeSwing(Parse("power 0.8 head_power 0.4"), weak, Part::Arm) == Why::Weak);
+    Swing mushin = weak;
+    mushin.mushin = true;
+    mushin.acrossKnown = false;
+    Check("decap: Mushin's strike qualifies without power or a plane",
+          JudgeSwing(c, mushin, Part::Head) == Why::Cut);
+    Swing mushinThrust = mushin;
+    mushinThrust.thrust = true;
+    Check("decap: Mushin's thrust is still a thrust",
+          JudgeSwing(c, mushinThrust, Part::Head) == Why::Thrust);
+    Swing mushinAlive = mushin;
+    mushinAlive.killed = false;
+    Check("decap: Mushin's strike must kill", JudgeSwing(c, mushinAlive, Part::Head) ==
+                                                  Why::NotKilled);
+
+    Victim v;
+    v.rows = 2;
+    v.bloodOption = 1;
+    Check("decap: a basic enemy", JudgeHead(c, v, 5000, 0) == Why::Cut);
+    Victim brute = v;
+    brute.brute = true;
+    Check("decap: a brute keeps his head", JudgeHead(c, brute, 5000, 0) == Why::Brute);
+    Check("decap: `skip_brutes off`", JudgeHead(Parse("skip_brutes off"), brute, 5000, 0) ==
+                                          Why::Cut);
+    Victim boss = v;
+    boss.boss = true;
+    Check("decap: a boss or duelist keeps his head", JudgeHead(c, boss, 5000, 0) == Why::Boss);
+    Check("decap: even with `skip_brutes off`",
+          JudgeHead(Parse("skip_brutes off"), boss, 5000, 0) == Why::Boss);
+    Victim beast = v;
+    beast.animal = true;
+    Check("decap: an animal keeps his head", JudgeHead(c, beast, 5000, 0) == Why::AnimalHead);
+    Check("decap: within head_gap", JudgeHead(c, v, 5000, 4400) == Why::HeadGap);
+    Check("decap: past head_gap", JudgeHead(c, v, 5000, 4250) == Why::Cut);
+    Check("decap: `head_gap 0`", JudgeHead(Parse("head_gap 0"), v, 5000, 4999) == Why::Cut);
+    Check("decap: a clock that went back is no gap", JudgeHead(c, v, 100, 4000) == Why::Cut);
+
+    RowInfo rows[3];
+    rows[0].key = 0x218BEF2E38174589ULL;  // the left arm
+    rows[1].key = 0x3D1DB7463D0B575CULL;  // the right arm
+    rows[2].key = 0x0F7FD04893972489ULL;  // the Halberdman's head
+    rows[2].heads = 1;
+    Check("decap: a swordsman's neck kill is the mod's own head",
+          ChooseRow(c, rows, 2, Part::Head, Side::Any, -1).how == How::Own);
+    const RowPick halberd = ChooseRow(c, rows, 3, Part::Head, Side::Any, -1);
+    Check("decap: the Halberdman's is the game's head row (it flies, with the helmet)",
+          halberd.index == 2 && halberd.how == How::HeadGroups && halberd.part == Part::Head);
+    Check("decap: a brute in the finisher's test",
+          JudgeFinisherCut(c, s, brute, Part::Head, halberd) == Why::Brute);
+    Check("decap: a boss in the finisher's test",
+          JudgeFinisherCut(c, s, boss, Part::Head, halberd) == Why::Boss);
+    Check("decap: a boss's arm is not the neck's rule",
+          JudgeFinisherCut(Parse("power 0.8 across 30"), s, boss, Part::Arm,
+                           ChooseRow(c, rows, 2, Part::Arm, Side::Left, -1)) == Why::Cut);
+    Victim kage = v;
+    kage.kageKubi = true;
+    Check("decap: a blade's hit on Kage-Kubi's target waits for its cut",
+          JudgeVictim(c, kage) == Why::KageKubi);
+    for (const Why why : {Why::WeakNeck, Why::AlongNeck, Why::Boss, Why::AnimalHead, Why::HeadGap}) {
+        Check("decap: the reason has words", std::strlen(WhyText(why)) > 10);
+    }
+    Check("decap: the reasons name their words",
+          std::strstr(WhyText(Why::WeakNeck), "head_power") &&
+              std::strstr(WhyText(Why::AlongNeck), "head_across") &&
+              std::strstr(WhyText(Why::HeadGap), "head_gap"));
+    char text[2048];
+    const int n = DescribeConfig(w, text, sizeof(text));
+    Check("decap: described", n > 0 && n < static_cast<int>(sizeof(text)) &&
+                                  std::strstr(text, "20 deg or more across the neck") &&
+                                  std::strstr(text, "power 0.60 or more") &&
+                                  std::strstr(text, "1200 ms"));
+    const int m = DescribeConfig(d, text, sizeof(text));
+    Check("decap: the default description fits", m > 0 && m < 1600);
+}
+
 int main(int argc, char** argv) {
     TestParse();
     TestGeometry();
@@ -744,6 +1000,8 @@ int main(int argc, char** argv) {
     TestRows();
     TestFinisherCut();
     TestHead();
+    TestOwnHead();
+    TestDecap();
     TestPush();
     TestLocate();
     std::string exe = argc > 1 ? argv[1] : "";

@@ -43,7 +43,9 @@ struct Blow {
     bool ally = false;
     bool animal = false;
     bool horse = false;
-    bool kageKubi = false;  // Kage-Kubi's target: it cuts the head itself (RealHit KageHead)
+    bool kageKubi = false;  // Kage-Kubi's target: his head is KageKubiCut's, at his death
+    bool boss = false;      // EliteBoss.h Rank::Boss (a boss or duelist): his head stays
+    bool mushin = false;    // in Mushin's focus: its strike's firm cut (no power or angle test)
     const char* archetype = "unknown";  // his archetype's name (AnimalKind.h): brutes keep heads
 };
 
@@ -61,6 +63,11 @@ void NoteHit(const Blow& blow);
 // neck cut is queued so that his head comes off when he dies in it. `text` gets the reason, for
 // the log. The camera update only.
 bool Qualifies(const Blow& blow, char* text, size_t size);
+// Kage-Kubi's kill (docs/DECAPITATION.md "Interactions"): a neck cut by definition, through the
+// same path as every neck kill (the game's head row, else the mod's own head; brutes, bosses,
+// `head_gap` and the rest refused the same way). The camera update, once he is dead. `blow`
+// needs target, jin, archetype, boss (and swing, via); its other fields are not tested.
+void KageKubiCut(const Blow& blow);
 void Step(uint64_t now);
 // The backstab (Backstab.h): his neck in the world, the joint of his rig that has the name of Jin's
 // neck joint (13, else 12 or 14; any rig that shares the name, not only Jin's own). False if his

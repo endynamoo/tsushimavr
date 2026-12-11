@@ -52,6 +52,13 @@
 // his own joints, found by name: "c_head" (0xF49650839C) and "c_neck*". The head comes off only
 // where his definition has a head row (only the Halberdman had a third row, 0F7FD04893972489,
 // piece kind 14, seen so far): an unnamed row is taken on a neck cut as a guess and logged.
+//
+// 2026-12-10, research/head-fragment (docs/DISMEMBER.md "The head's groups"): groups are named
+// after his meshes (GameHash("<mesh>_grp")), so the head's groups of every enemy kind are known
+// (HeadGroups.h), and the Halberdman's row is his head ("mongols_06_head_grp" and his helmet). A
+// row's flung piece is a model of its own (the arm row's shows piece groups 0-3), so an arm row
+// re-pointed at the head would fling an arm: `head_row own` (the default) hides his head groups
+// and shows his neck stump with the game's own group workers, where he has no head row.
 
 #include <cctype>
 #include <cmath>
@@ -63,6 +70,7 @@
 #include <string>
 
 #include "core/SigScan.h"
+#include "game/HeadGroups.h"
 
 namespace tsv::dismember {
 
@@ -92,6 +100,25 @@ inline constexpr Piece kDismember = {
 inline constexpr uint32_t kPieceCallFrom = 0x319;  // from DISMEMBER's start
 inline constexpr uint32_t kPieceHookFrom = 0x31E;
 inline constexpr char kPieceMadePattern[] = "E8 ?? ?? ?? ?? 4C 8B F0 85 F6 7E ??";
+// DISMEMBER's own calls to the group workers (2026-12-10, disassembled): `call +0x589160` (is the
+// group removed: the bit of its index in [person+0x4F0]) at +0x130, `call +0x58EFF0` (the
+// group-remove worker: hides its mesh, physics and children and sets its removed bits [+0xC,
+// +0xE) in person+0x4E8) at +0x172 and `call +0x5875A0` (the group-add worker: shows it) at +0x26D,
+// each taking (person, his group record). The mod's own head calls the two workers the same way.
+inline constexpr uint32_t kRemovedCheckFrom = 0x130;
+inline constexpr uint32_t kRemoveCallFrom = 0x172;
+inline constexpr uint32_t kAddCallFrom = 0x26D;
+inline constexpr uint32_t kRemoveGroup = 0x58EFF0;
+inline constexpr uint32_t kAddGroup = 0x5875A0;
+inline constexpr uint32_t kIsRemoved = 0x589160;
+// Both workers start alike: `mov [rsp+10h], rbx; mov [rsp+18h], rbp; push rdi; sub rsp, 20h;
+// movzx eax, word [rdx]; mov rbp, rcx; movzx ecx, word [rdx+2]; mov rdi, rdx; cmp ax, cx; jae`.
+inline constexpr char kGroupWorkerPattern[] =
+    "48 89 5C 24 10 48 89 6C 24 18 57 48 83 EC 20 0F B7 02 48 8B E9 0F B7 4A 02 48 8B FA 66 3B "
+    "C1 73";
+inline constexpr char kIsRemovedPattern[] =
+    "8B C2 44 8B CA 99 41 83 E1 3F 83 E2 3F 03 C2 C1 F8 06 4C 63 C0 48 8B 81 F0 04 00 00";
+inline constexpr uint32_t kRemovedAt = 0x4F0;  // the removed groups' bits: u64 words
 inline constexpr Piece kBloodLevel = {
     "SET_BLOOD_LEVEL's worker", 0x591870,
     "48 89 5C 24 18 56 48 83 EC 30 48 8B D9 0F 29 74 24 20 48 8B 89 E8 02 00 00 0F 28 F2 8B F2 "
@@ -211,6 +238,10 @@ inline Part PartAtHeight(float height) {
 }
 
 // --- dismember.txt -------------------------------------------------------------------------------
+enum class HeadRowMode : uint8_t { Own, Game, Off };
+inline const char* HeadRowModeName(HeadRowMode m) {
+    return m == HeadRowMode::Own ? "own" : m == HeadRowMode::Game ? "game" : "off";
+}
 // Words on any line: "off" (nothing), "probe" (the logs only, no cut), "on" (both; the default,
 // also with no file), "quiet" (no probe lines), "power 1" (the least DamagePower power for a
 // cut), "across 45" (the least angle between the limb and the blade's swept plane, degrees),
@@ -218,7 +249,8 @@ inline Part PartAtHeight(float height) {
 // "blood 1" (the body's blood level after a cut; 0 none), "spot" (also blood at the cut, whose
 // arguments are not known), "ignore_blood_option" (cut although the player turned Blood off),
 // "max 6" (pieces at once), "parts head arms legs" (which may be cut), "row <hex> <part>"
-// (that row is that part: head, arm, arm_l, arm_r, leg, leg_l, leg_r).
+// (that row is that part: head, arm, arm_l, arm_r, leg, leg_l, leg_r), and for the neck alone
+// "head_across 30" (deg), "head_power 0.8" (default: `power`) and "head_gap 750" (ms).
 inline constexpr int kMostTable = 16;
 
 struct RowEntry {
@@ -246,6 +278,14 @@ struct Config {
     // `head_row <i>`: with no row named head, a neck cut takes his row i (an A/B: bout 227's
     // enemies all had the two rows 218BEF2E38174589 and 3D1DB7463D0B575C). -1: none.
     int headRow = -1;
+    // `head_row own|game|off` (2026-12-10, docs/DISMEMBER.md "The head's groups"): own (the
+    // default) takes the game's head row where his definition has one (a row hiding a head
+    // group by name: the Halberdman's), else the mod's own head (his head groups hidden and his
+    // neck stump shown by the game's own group workers, as DISMEMBER does; no flying piece).
+    // game: only his own rows, guesses included (before 2026-12-10). off: no head cut.
+    HeadRowMode headMode = HeadRowMode::Own;
+    // `groups`: log every group of each enemy kind once, on its first hit (read only).
+    bool groups = false;
     // `skip_brutes on|off`: no head cut on a brute (his archetype's name has "Brute": Brute,
     // OniBrute, OniBruteElite, BloodBrute; the owner: "the brute's kind of too tall").
     bool skipBrutes = true;
@@ -253,6 +293,14 @@ struct Config {
     // plays and a qualifying neck cut takes the head off when he dies in it; replace is bout 227's
     // way (a qualifying cut kills by the player's own hit and there is no finisher).
     bool keepFinisher = true;
+    // Decapitation stage 1 (docs/DECAPITATION.md "The trigger", 2026-12-11): a neck cut has its
+    // own tests. `head_across 30`: the least angle across the neck (a diagonal neck slice is the
+    // natural VR swing; the Halberdman's refusal was 38 deg). `head_power <x>`: the least power
+    // for a neck kill (-1, the default: the limbs' `power`). `head_gap 750`: at most one head off
+    // per this many ms (the rate limit; `max` still caps the game's pieces).
+    float headAcross = 30.0f;  // 0 to 90
+    float headPower = -1.0f;   // 0 to 3, or -1: `power`
+    int headGapMs = 750;       // 0 to 10000
     bool said = false;  // a word was given (for the log)
 };
 
@@ -269,7 +317,9 @@ inline bool operator==(const Config& a, const Config& b) {
            a.blood == b.blood && a.spot == b.spot && a.ignoreBloodOption == b.ignoreBloodOption &&
            a.most == b.most && a.head == b.head && a.arms == b.arms && a.legs == b.legs &&
            a.headRow == b.headRow && a.skipBrutes == b.skipBrutes &&
-           a.keepFinisher == b.keepFinisher;
+           a.keepFinisher == b.keepFinisher && a.headMode == b.headMode && a.groups == b.groups &&
+           a.headAcross == b.headAcross && a.headPower == b.headPower &&
+           a.headGapMs == b.headGapMs;
 }
 
 inline bool ParsePart(const std::string& w, Part* part, Side* side) {
@@ -370,10 +420,30 @@ inline Config Parse(const std::string& text) {
                    (words[i + 1] == "keep" || words[i + 1] == "replace")) {
             c.keepFinisher = words[i + 1] == "keep";
             ++i;
+        } else if (w == "head_row" && i + 1 < count &&
+                   (words[i + 1] == "own" || words[i + 1] == "game" || words[i + 1] == "off")) {
+            c.headMode = words[i + 1] == "own"    ? HeadRowMode::Own
+                         : words[i + 1] == "game" ? HeadRowMode::Game
+                                                  : HeadRowMode::Off;
+            ++i;
         } else if (w == "head_row") {
-            float v = static_cast<float>(c.headRow);
+            // A number: that row of his, the A/B of 2026-12-07 (his own rows: `game`).
+            float v = -2.0f;
             number(i + 1, -1.0f, static_cast<float>(kMostRows - 1), &v);
-            c.headRow = static_cast<int>(v);
+            if (v >= -1.0f) {
+                c.headRow = static_cast<int>(v);
+                if (c.headRow >= 0) c.headMode = HeadRowMode::Game;
+            }
+        } else if (w == "groups") {
+            c.groups = true;
+        } else if (w == "head_across") {
+            number(i + 1, 0.0f, 90.0f, &c.headAcross);
+        } else if (w == "head_power") {
+            number(i + 1, 0.0f, 3.0f, &c.headPower);
+        } else if (w == "head_gap") {
+            float v = static_cast<float>(c.headGapMs);
+            number(i + 1, 0.0f, 10000.0f, &v);
+            c.headGapMs = static_cast<int>(v);
         } else if (w == "row" && i + 2 < count && c.rowCount < kMostTable) {
             RowEntry e;
             if (ParseKey(words[i + 1], &e.key) && ParsePart(words[i + 2], &e.part, &e.side)) {
@@ -383,6 +453,14 @@ inline Config Parse(const std::string& text) {
     }
     c.said = count > 0;
     return c;
+}
+
+// The least power for a cut of `part`: the neck's own `head_power`, else `power`.
+inline float PowerFor(const Config& c, Part part) {
+    return part == Part::Head && c.headPower >= 0.0f ? c.headPower : c.power;
+}
+inline float AcrossFor(const Config& c, Part part) {
+    return part == Part::Head ? c.headAcross : c.across;
 }
 
 inline bool PartAllowed(const Config& c, Part p) {
@@ -430,6 +508,68 @@ inline constexpr uint64_t kNeckJoints[] = {GameHash("c_neck1"), GameHash("c_neck
                                            GameHash("c_neck2"), GameHash("c_neck3"),
                                            GameHash("c_neck4")};
 inline constexpr int kNeckJointCount = static_cast<int>(sizeof(kNeckJoints) / sizeof(kNeckJoints[0]));
+
+// --- The head's groups (2026-12-10, docs/DISMEMBER.md "The head's groups") ---------------------
+// A person's part groups are named after his meshes: a group's hash is GameHash("<mesh>_grp") or
+// GameHash("<costume>_<part>_grp"). Proved by the game's own rows: the Halberdman's head row
+// 0F7FD04893972489 hides "mongols_06_head_grp" (F4AEE7C1FBD7F609) and
+// "mongols_warlord_leader_helmet_grp" with the stump "mongols_neck_stump_grp"; the left arm row
+// hides "mongols_body_l_hand_grp" (C60389A33098BD01) and "mongols_body_l_fingers_grp". The head's
+// groups of every enemy kind (the head, hair, brows, beard, helmet, hat, mask) and the neck stumps
+// are in HeadGroups.h (tools/head_groups.py, numbers only).
+inline HeadKind HeadKindOf(uint64_t hash) {
+    int lo = 0, hi = kHeadGroupCount;
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        if (kHeadGroups[mid].hash < hash) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < kHeadGroupCount && kHeadGroups[lo].hash == hash ? kHeadGroups[lo].kind
+                                                                 : HeadKind::None;
+}
+inline const char* HeadKindName(HeadKind k) {
+    switch (k) {
+        case HeadKind::Head: return "HEAD";
+        case HeadKind::Hair: return "hair";
+        case HeadKind::Gear: return "gear";
+        case HeadKind::Stump: return "STUMP";
+        default: return "";
+    }
+}
+
+// What his own head cut hides and shows, from his groups' hashes in group-index order: every
+// head, hair and gear group (head first, so DISMEMBER's limit of 64 would keep the head), and
+// his neck stump(s). Groups the game has hidden already (the head variants he does not wear)
+// stay hidden: the cut hides only those shown, as DISMEMBER does.
+inline constexpr int kMostStumps = 4;
+struct HeadPlan {
+    uint16_t hide[kMostGroups] = {};
+    int hideCount = 0;
+    uint16_t stump[kMostStumps] = {};
+    int stumpCount = 0;
+    int heads = 0, hairs = 0, gears = 0, stumps = 0;
+    int over = 0;  // head groups past kMostGroups (none seen: 62 at most)
+};
+inline HeadPlan PlanHead(const uint64_t* hashes, int count) {
+    HeadPlan p;
+    for (const HeadKind want : {HeadKind::Head, HeadKind::Hair, HeadKind::Gear}) {
+        for (int i = 0; i < count && i < 0x10000; ++i) {
+            if (HeadKindOf(hashes[i]) != want) continue;
+            (want == HeadKind::Head ? p.heads : want == HeadKind::Hair ? p.hairs : p.gears) += 1;
+            if (p.hideCount < kMostGroups) {
+                p.hide[p.hideCount++] = static_cast<uint16_t>(i);
+            } else {
+                ++p.over;
+            }
+        }
+    }
+    for (int i = 0; i < count && i < 0x10000; ++i) {
+        if (HeadKindOf(hashes[i]) != HeadKind::Stump) continue;
+        ++p.stumps;
+        if (p.stumpCount < kMostStumps) p.stump[p.stumpCount++] = static_cast<uint16_t>(i);
+    }
+    return p;
+}
 
 // A brute (the owner: "except for maybe the brute, because the brute's kind of too tall"): his
 // archetype's name (AnimalKind.h, the game's table) has "Brute" in it.
@@ -504,6 +644,9 @@ struct Swing {
     float power = 0.0f;   // DamagePower.h Power
     float across = 0.0f;  // AcrossDegrees
     bool acrossKnown = false;
+    // In Mushin's focus (its strike, or any hit in the focus): it is the strike's own firm cut,
+    // so it needs no `power` or angle; still a killing cut, not a thrust, where it lands.
+    bool mushin = false;
 };
 
 enum class Why : uint8_t {
@@ -535,6 +678,14 @@ enum class Why : uint8_t {
     NotLimb,
     Brute,
     NoHeadRow,
+    NoHeadGroups,
+    HeadGone,
+    HeadRowOff,
+    WeakNeck,
+    AlongNeck,
+    Boss,
+    AnimalHead,
+    HeadGap,
 };
 
 inline const char* WhyText(Why w) {
@@ -551,7 +702,7 @@ inline const char* WhyText(Why w) {
         case Why::Ally: return "one of Jin's allies";
         case Why::Horse: return "a horse";
         case Why::AnimalNoRows: return "an animal with no fragment rows";
-        case Why::KageKubi: return "Kage-Kubi's target: its own head cut";
+        case Why::KageKubi: return "Kage-Kubi's target: his head is Kage-Kubi's cut, at his death";
         case Why::BloodOff: return "the player turned the game's Blood option off "
                                    "(ignore_blood_option overrides)";
         case Why::BloodUnknown: return "the game's Blood option is not known (its writer was not "
@@ -570,18 +721,32 @@ inline const char* WhyText(Why w) {
         case Why::Brute: return "a brute (`skip_brutes on`): his head stays";
         case Why::NoHeadRow: return "he has no head row: his rows are his arms (the game has no "
                                     "head piece for him)";
+        case Why::NoHeadGroups: return "none of his groups is a head by name (HeadGroups.h), or "
+                                       "more than 64: no head of the mod's own";
+        case Why::HeadGone: return "his head groups are all hidden already";
+        case Why::HeadRowOff: return "`head_row off`";
+        case Why::WeakNeck: return "not a firm neck cut (power under `head_power`)";
+        case Why::AlongNeck: return "the blade went along the neck, not across it (under "
+                                    "`head_across`)";
+        case Why::Boss: return "a boss or a duelist: his head stays (scripted deaths follow)";
+        case Why::AnimalHead: return "an animal: no head cut (stage 1)";
+        case Why::HeadGap: return "another head came off within `head_gap` (the rate limit)";
     }
     return "?";
 }
 
-// The swing's own tests (the blade): a killing, firm cut across the limb.
-inline Why JudgeSwing(const Config& c, const Swing& s) {
+// The swing's own tests (the blade): a killing, firm cut across the limb. The neck (`part`
+// Head) has its own `head_power` and `head_across`; Mushin's strike needs neither.
+inline Why JudgeSwing(const Config& c, const Swing& s, Part part = Part::None) {
     if (!s.killed) return Why::NotKilled;
     if (s.thrust) return Why::Thrust;
-    if (!(s.power >= c.power)) return Why::Weak;
-    if (c.across > 0.0f) {
+    if (s.mushin) return Why::Cut;
+    const bool neck = part == Part::Head;
+    if (!(s.power >= PowerFor(c, part))) return neck ? Why::WeakNeck : Why::Weak;
+    const float across = AcrossFor(c, part);
+    if (across > 0.0f) {
         if (!s.acrossKnown) return Why::NoPlane;
-        if (!(s.across >= c.across)) return Why::Along;
+        if (!(s.across >= across)) return neck ? Why::AlongNeck : Why::Along;
     }
     return Why::Cut;
 }
@@ -595,7 +760,9 @@ struct Victim {
     bool kageKubi = false;
     int rows = 0;
     bool brute = false;     // IsBrute: his archetype's name
+    bool boss = false;      // EliteBoss.h Rank::Boss: a boss or a duelist
     bool rowArmed = false;  // the row to cut is in one of his slots already (the game's setup)
+    bool noSlot = false;    // the mod's own head: no slot is used
     int freeSlots = kSlots;
     bool alreadyCut = false;
     int piecesAlive = 0;
@@ -618,8 +785,22 @@ inline Why JudgeVictim(const Config& c, const Victim& v) {
     }
     if (v.rows <= 0) return v.animal ? Why::AnimalNoRows : Why::NoRows;
     if (v.alreadyCut) return Why::AlreadyCut;
-    if (v.freeSlots <= 0 && !v.rowArmed) return Why::SlotsFull;
+    if (v.freeSlots <= 0 && !v.rowArmed && !v.noSlot) return Why::SlotsFull;
     if (v.piecesAlive >= c.most) return Why::TooMany;
+    return Why::Cut;
+}
+
+// Who never loses his head, whatever the swing (docs/DECAPITATION.md "Brutes, bosses, animals"):
+// a brute (`skip_brutes on`), a boss or duelist, an animal. Jin, allies and horses are
+// JudgeVictim's. `lastHeadMs` is when a head last came off (0 never), for `head_gap`.
+inline Why JudgeHead(const Config& c, const Victim& v, uint64_t now, uint64_t lastHeadMs) {
+    if (v.brute && c.skipBrutes) return Why::Brute;
+    if (v.boss) return Why::Boss;
+    if (v.animal) return Why::AnimalHead;
+    if (lastHeadMs != 0 && c.headGapMs > 0 && now >= lastHeadMs &&
+        now - lastHeadMs < static_cast<uint64_t>(c.headGapMs)) {
+        return Why::HeadGap;
+    }
     return Why::Cut;
 }
 
@@ -628,17 +809,20 @@ inline Why JudgeVictim(const Config& c, const Victim& v) {
 inline constexpr int kMostRanges = 8;
 struct RowInfo {
     uint64_t key = 0;
+    int heads = 0;   // head groups (HeadKindOf) among those it hides: the game's own head row
     int ranges = 0;  // the physics ranges of the groups it hides
     uint16_t lo[kMostRanges] = {}, hi[kMostRanges] = {};
 };
 
-enum class How : uint8_t { None, Table, Collider, HeadRow, Unnamed };
+enum class How : uint8_t { None, Table, Collider, HeadRow, Unnamed, HeadGroups, Own };
 inline const char* HowName(How h) {
-    return h == How::Table      ? "the row table"
-           : h == How::Collider ? "learned: its groups hold the struck collider"
-           : h == How::HeadRow  ? "`head_row` in dismember.txt, a guess"
-           : h == How::Unnamed  ? "his row the table does not name: taken for the head, a guess"
-                                : "none";
+    return h == How::Table        ? "the row table"
+           : h == How::Collider   ? "learned: its groups hold the struck collider"
+           : h == How::HeadRow    ? "`head_row` in dismember.txt, a guess"
+           : h == How::Unnamed    ? "his row the table does not name: taken for the head, a guess"
+           : h == How::HeadGroups ? "the game's head row: its groups are his head's, by name"
+           : h == How::Own        ? "the mod's own head: his head groups by name"
+                                  : "none";
 }
 
 struct RowPick {
@@ -646,6 +830,7 @@ struct RowPick {
     How how = How::None;
     Part part = Part::None;  // the table's part (or the struck one, learned)
     Side side = Side::Any;
+    bool own = false;        // the mod's own head (index -1): his head groups, no row
 };
 
 inline bool HoldsCollider(const RowInfo& r, int collider) {
@@ -712,6 +897,29 @@ inline RowPick ChooseRow(const Config& c, const RowInfo* rows, int n, Part part,
             return pick;
         }
     }
+    if (part == Part::Head && c.headMode == HeadRowMode::Off) return pick;
+    // The game's own head row: one whose groups are his head's by name (the Halberdman's), not
+    // one the table names another part.
+    if (part == Part::Head) {
+        for (int i = 0; i < n; ++i) {
+            RowEntry e;
+            if (rows[i].heads > 0 && !(TablePart(c, rows[i].key, &e) && e.part != Part::Head)) {
+                pick.index = i;
+                pick.how = How::HeadGroups;
+                pick.part = Part::Head;
+                pick.side = Side::Any;
+                return pick;
+            }
+        }
+    }
+    // `head_row own`: none, so the mod's own head (his head groups, JudgeOwnHead).
+    if (part == Part::Head && c.headMode == HeadRowMode::Own) {
+        pick.own = true;
+        pick.how = How::Own;
+        pick.part = Part::Head;
+        pick.side = Side::Any;
+        return pick;
+    }
     // `head_row`: no row named head and none learned, a neck cut takes the row it gives (not a
     // row the table names a limb).
     if (part == Part::Head && c.headRow >= 0 && c.headRow < n) {
@@ -752,14 +960,27 @@ inline RowPick ChooseRow(const Config& c, const RowInfo* rows, int n, Part part,
 // and takes the part off; every other kill stays the game's finisher.
 inline Why JudgeFinisherCut(const Config& c, const Swing& s, const Victim& v, Part struck,
                             const RowPick& pick) {
-    if (const Why why = JudgeSwing(c, s); why != Why::Cut) return why;
+    if (const Why why = JudgeSwing(c, s, struck); why != Why::Cut) return why;
     if (const Why why = JudgeVictim(c, v); why != Why::Cut) return why;
-    if (struck == Part::Head && v.brute && c.skipBrutes && c.head) return Why::Brute;
-    if (pick.index < 0) return struck == Part::Head ? (c.head ? Why::NoHeadRow : Why::PartOff)
-                                                    : Why::NoRow;
+    if (struck == Part::Head && c.head) {
+        // The rate limit is the cut's own, at his death (Cut): not here.
+        if (const Why why = JudgeHead(c, v, 0, 0); why != Why::Cut) return why;
+    }
+    if (struck == Part::Head && c.head && c.headMode == HeadRowMode::Off) return Why::HeadRowOff;
+    if (pick.index < 0 && !pick.own) {
+        return struck == Part::Head ? (c.head ? Why::NoHeadRow : Why::PartOff) : Why::NoRow;
+    }
     const Part part = pick.part != Part::None && pick.part != Part::Body ? pick.part : struck;
     if (part != Part::Head && part != Part::Arm && part != Part::Leg) return Why::NotLimb;
     if (!PartAllowed(c, part)) return Why::PartOff;
+    return Why::Cut;
+}
+
+// The mod's own head: his head groups (PlanHead) and how many heads he shows (`visible`: head
+// groups the game has not hidden).
+inline Why JudgeOwnHead(const HeadPlan& plan, int visible) {
+    if (plan.heads <= 0 || plan.over > 0) return Why::NoHeadGroups;
+    if (visible <= 0) return Why::HeadGone;
     return Why::Cut;
 }
 
@@ -858,7 +1079,9 @@ inline uint32_t Target(uint32_t rva, const uint8_t* insn, size_t dispAt, size_t 
 struct Found {
     uint32_t setup = 0, dismember = 0, pieceHook = 0, bloodLevel = 0, bloodAt = 0, groups = 0;
     uint32_t bloodOption = 0;  // the option's byte, or 0
+    uint32_t removeGroup = 0, addGroup = 0, isRemoved = 0;  // DISMEMBER's own calls
     bool cut() const { return setup && dismember; }
+    bool ownHead() const { return removeGroup && addGroup && isRemoved; }
 };
 
 // Finds every piece at its place, or (`find`, for the unique ones) by its signature. `fetch(rva,
@@ -878,6 +1101,17 @@ Found Locate(Fetch&& fetch, Find&& find) {
         if (Matches(fetch(call, PatternSize(kPieceMadePattern)), kPieceMadePattern)) {
             f.pieceHook = f.dismember + kPieceHookFrom;
         }
+        // The group workers, from DISMEMBER's own calls, each checked by its first bytes.
+        const auto callee = [&](uint32_t from, const char* pattern) -> uint32_t {
+            const uint8_t* insn = fetch(f.dismember + from, 5);
+            if (!insn || insn[0] != 0xE8) return 0;
+            const uint32_t target = Target(f.dismember + from, insn, 1, 5);
+            return Matches(fetch(target, PatternSize(pattern)), pattern) ? target : 0;
+        };
+        f.isRemoved = callee(kRemovedCheckFrom, kIsRemovedPattern);
+        f.removeGroup = callee(kRemoveCallFrom, kGroupWorkerPattern);
+        f.addGroup = callee(kAddCallFrom, kGroupWorkerPattern);
+        if (f.removeGroup == f.addGroup) f.removeGroup = f.addGroup = 0;
     }
     f.bloodLevel = at(kBloodLevel);
     f.bloodAt = at(kBloodAt);
@@ -902,7 +1136,10 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
         "%s%s; a killing cut with power %.2f or more, %.0f deg or more across the limb; parts%s%s%s; "
         "the piece pushed %.2f of the blade's speed (at most %.0f cm/s) and %.0f cm/s up; blood "
         "level %.2f%s; %s; at most %d pieces; %d row(s) in the table (and %d built in: the two "
-        "arms); head_row %d; the head %s, %s; %s",
+        "arms); head_row %s (row %d); the head %s, %s; a neck kill with power %.2f or more "
+        "(`head_power`%s), %.0f deg or more across the neck (`head_across`), at most one head per "
+        "%d ms (`head_gap`), never a boss, duelist or animal, Mushin's strike always firm; "
+        "%s; the group probe %s",
         c.cut ? "the cut ON" : "the cut off", c.probe ? ", the probe ON" : ", the probe off",
         c.power, c.across, c.head ? " head" : "", c.arms ? " arms" : "", c.legs ? " legs" : "",
         c.push, c.pushMost, c.lift, c.blood,
@@ -910,13 +1147,15 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
                : ", no blood spot at the cut (ADD_BLOOD_AT_POS_JOINT's amounts are not known: "
                  "`spot` tries it)",
         c.ignoreBloodOption ? "the game's Blood option IGNORED" : "follows the game's Blood option",
-        c.most, c.rowCount, kKnownRowCount, c.headRow,
+        c.most, c.rowCount, kKnownRowCount, HeadRowModeName(c.headMode), c.headRow,
         c.head ? "on (a neck cut by his c_head and c_neck joints, or by height)" : "OFF",
-        c.skipBrutes ? "never on a brute" : "brutes too",
+        c.skipBrutes ? "never on a brute" : "brutes too", PowerFor(c, Part::Head),
+        c.headPower >= 0.0f ? "" : ": the limbs' `power`", c.headAcross, c.headGapMs,
         c.keepFinisher ? "the game's finisher kept: a qualifying neck cut takes the head off when "
                          "he dies in it"
                        : "a killing cut that qualifies takes the part off instead of the game's "
-                         "finisher");
+                         "finisher",
+        c.groups ? "ON (every group of each enemy kind, once)" : "off (`groups`)");
 }
 
 }  // namespace tsv::dismember
