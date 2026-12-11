@@ -249,7 +249,8 @@ inline const char* HeadRowModeName(HeadRowMode m) {
 // "blood 1" (the body's blood level after a cut; 0 none), "spot" (also blood at the cut, whose
 // arguments are not known), "ignore_blood_option" (cut although the player turned Blood off),
 // "max 6" (pieces at once), "parts head arms legs" (which may be cut), "row <hex> <part>"
-// (that row is that part: head, arm, arm_l, arm_r, leg, leg_l, leg_r).
+// (that row is that part: head, arm, arm_l, arm_r, leg, leg_l, leg_r), and for the neck alone
+// "head_across 30" (deg), "head_power 0.8" (default: `power`) and "head_gap 750" (ms).
 inline constexpr int kMostTable = 16;
 
 struct RowEntry {
@@ -292,6 +293,14 @@ struct Config {
     // plays and a qualifying neck cut takes the head off when he dies in it; replace is bout 227's
     // way (a qualifying cut kills by the player's own hit and there is no finisher).
     bool keepFinisher = true;
+    // Decapitation stage 1 (docs/DECAPITATION.md "The trigger", 2026-12-11): a neck cut has its
+    // own tests. `head_across 30`: the least angle across the neck (a diagonal neck slice is the
+    // natural VR swing; the Halberdman's refusal was 38 deg). `head_power <x>`: the least power
+    // for a neck kill (-1, the default: the limbs' `power`). `head_gap 750`: at most one head off
+    // per this many ms (the rate limit; `max` still caps the game's pieces).
+    float headAcross = 30.0f;  // 0 to 90
+    float headPower = -1.0f;   // 0 to 3, or -1: `power`
+    int headGapMs = 750;       // 0 to 10000
     bool said = false;  // a word was given (for the log)
 };
 
@@ -308,7 +317,9 @@ inline bool operator==(const Config& a, const Config& b) {
            a.blood == b.blood && a.spot == b.spot && a.ignoreBloodOption == b.ignoreBloodOption &&
            a.most == b.most && a.head == b.head && a.arms == b.arms && a.legs == b.legs &&
            a.headRow == b.headRow && a.skipBrutes == b.skipBrutes &&
-           a.keepFinisher == b.keepFinisher && a.headMode == b.headMode && a.groups == b.groups;
+           a.keepFinisher == b.keepFinisher && a.headMode == b.headMode && a.groups == b.groups &&
+           a.headAcross == b.headAcross && a.headPower == b.headPower &&
+           a.headGapMs == b.headGapMs;
 }
 
 inline bool ParsePart(const std::string& w, Part* part, Side* side) {
@@ -425,6 +436,14 @@ inline Config Parse(const std::string& text) {
             }
         } else if (w == "groups") {
             c.groups = true;
+        } else if (w == "head_across") {
+            number(i + 1, 0.0f, 90.0f, &c.headAcross);
+        } else if (w == "head_power") {
+            number(i + 1, 0.0f, 3.0f, &c.headPower);
+        } else if (w == "head_gap") {
+            float v = static_cast<float>(c.headGapMs);
+            number(i + 1, 0.0f, 10000.0f, &v);
+            c.headGapMs = static_cast<int>(v);
         } else if (w == "row" && i + 2 < count && c.rowCount < kMostTable) {
             RowEntry e;
             if (ParseKey(words[i + 1], &e.key) && ParsePart(words[i + 2], &e.part, &e.side)) {
@@ -434,6 +453,14 @@ inline Config Parse(const std::string& text) {
     }
     c.said = count > 0;
     return c;
+}
+
+// The least power for a cut of `part`: the neck's own `head_power`, else `power`.
+inline float PowerFor(const Config& c, Part part) {
+    return part == Part::Head && c.headPower >= 0.0f ? c.headPower : c.power;
+}
+inline float AcrossFor(const Config& c, Part part) {
+    return part == Part::Head ? c.headAcross : c.across;
 }
 
 inline bool PartAllowed(const Config& c, Part p) {
@@ -617,6 +644,9 @@ struct Swing {
     float power = 0.0f;   // DamagePower.h Power
     float across = 0.0f;  // AcrossDegrees
     bool acrossKnown = false;
+    // In Mushin's focus (its strike, or any hit in the focus): it is the strike's own firm cut,
+    // so it needs no `power` or angle; still a killing cut, not a thrust, where it lands.
+    bool mushin = false;
 };
 
 enum class Why : uint8_t {
@@ -651,6 +681,11 @@ enum class Why : uint8_t {
     NoHeadGroups,
     HeadGone,
     HeadRowOff,
+    WeakNeck,
+    AlongNeck,
+    Boss,
+    AnimalHead,
+    HeadGap,
 };
 
 inline const char* WhyText(Why w) {
@@ -667,7 +702,7 @@ inline const char* WhyText(Why w) {
         case Why::Ally: return "one of Jin's allies";
         case Why::Horse: return "a horse";
         case Why::AnimalNoRows: return "an animal with no fragment rows";
-        case Why::KageKubi: return "Kage-Kubi's target: its own head cut";
+        case Why::KageKubi: return "Kage-Kubi's target: his head is Kage-Kubi's cut, at his death";
         case Why::BloodOff: return "the player turned the game's Blood option off "
                                    "(ignore_blood_option overrides)";
         case Why::BloodUnknown: return "the game's Blood option is not known (its writer was not "
@@ -690,18 +725,28 @@ inline const char* WhyText(Why w) {
                                        "more than 64: no head of the mod's own";
         case Why::HeadGone: return "his head groups are all hidden already";
         case Why::HeadRowOff: return "`head_row off`";
+        case Why::WeakNeck: return "not a firm neck cut (power under `head_power`)";
+        case Why::AlongNeck: return "the blade went along the neck, not across it (under "
+                                    "`head_across`)";
+        case Why::Boss: return "a boss or a duelist: his head stays (scripted deaths follow)";
+        case Why::AnimalHead: return "an animal: no head cut (stage 1)";
+        case Why::HeadGap: return "another head came off within `head_gap` (the rate limit)";
     }
     return "?";
 }
 
-// The swing's own tests (the blade): a killing, firm cut across the limb.
-inline Why JudgeSwing(const Config& c, const Swing& s) {
+// The swing's own tests (the blade): a killing, firm cut across the limb. The neck (`part`
+// Head) has its own `head_power` and `head_across`; Mushin's strike needs neither.
+inline Why JudgeSwing(const Config& c, const Swing& s, Part part = Part::None) {
     if (!s.killed) return Why::NotKilled;
     if (s.thrust) return Why::Thrust;
-    if (!(s.power >= c.power)) return Why::Weak;
-    if (c.across > 0.0f) {
+    if (s.mushin) return Why::Cut;
+    const bool neck = part == Part::Head;
+    if (!(s.power >= PowerFor(c, part))) return neck ? Why::WeakNeck : Why::Weak;
+    const float across = AcrossFor(c, part);
+    if (across > 0.0f) {
         if (!s.acrossKnown) return Why::NoPlane;
-        if (!(s.across >= c.across)) return Why::Along;
+        if (!(s.across >= across)) return neck ? Why::AlongNeck : Why::Along;
     }
     return Why::Cut;
 }
@@ -715,6 +760,7 @@ struct Victim {
     bool kageKubi = false;
     int rows = 0;
     bool brute = false;     // IsBrute: his archetype's name
+    bool boss = false;      // EliteBoss.h Rank::Boss: a boss or a duelist
     bool rowArmed = false;  // the row to cut is in one of his slots already (the game's setup)
     bool noSlot = false;    // the mod's own head: no slot is used
     int freeSlots = kSlots;
@@ -741,6 +787,20 @@ inline Why JudgeVictim(const Config& c, const Victim& v) {
     if (v.alreadyCut) return Why::AlreadyCut;
     if (v.freeSlots <= 0 && !v.rowArmed && !v.noSlot) return Why::SlotsFull;
     if (v.piecesAlive >= c.most) return Why::TooMany;
+    return Why::Cut;
+}
+
+// Who never loses his head, whatever the swing (docs/DECAPITATION.md "Brutes, bosses, animals"):
+// a brute (`skip_brutes on`), a boss or duelist, an animal. Jin, allies and horses are
+// JudgeVictim's. `lastHeadMs` is when a head last came off (0 never), for `head_gap`.
+inline Why JudgeHead(const Config& c, const Victim& v, uint64_t now, uint64_t lastHeadMs) {
+    if (v.brute && c.skipBrutes) return Why::Brute;
+    if (v.boss) return Why::Boss;
+    if (v.animal) return Why::AnimalHead;
+    if (lastHeadMs != 0 && c.headGapMs > 0 && now >= lastHeadMs &&
+        now - lastHeadMs < static_cast<uint64_t>(c.headGapMs)) {
+        return Why::HeadGap;
+    }
     return Why::Cut;
 }
 
@@ -900,9 +960,12 @@ inline RowPick ChooseRow(const Config& c, const RowInfo* rows, int n, Part part,
 // and takes the part off; every other kill stays the game's finisher.
 inline Why JudgeFinisherCut(const Config& c, const Swing& s, const Victim& v, Part struck,
                             const RowPick& pick) {
-    if (const Why why = JudgeSwing(c, s); why != Why::Cut) return why;
+    if (const Why why = JudgeSwing(c, s, struck); why != Why::Cut) return why;
     if (const Why why = JudgeVictim(c, v); why != Why::Cut) return why;
-    if (struck == Part::Head && v.brute && c.skipBrutes && c.head) return Why::Brute;
+    if (struck == Part::Head && c.head) {
+        // The rate limit is the cut's own, at his death (Cut): not here.
+        if (const Why why = JudgeHead(c, v, 0, 0); why != Why::Cut) return why;
+    }
     if (struck == Part::Head && c.head && c.headMode == HeadRowMode::Off) return Why::HeadRowOff;
     if (pick.index < 0 && !pick.own) {
         return struck == Part::Head ? (c.head ? Why::NoHeadRow : Why::PartOff) : Why::NoRow;
@@ -1073,7 +1136,10 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
         "%s%s; a killing cut with power %.2f or more, %.0f deg or more across the limb; parts%s%s%s; "
         "the piece pushed %.2f of the blade's speed (at most %.0f cm/s) and %.0f cm/s up; blood "
         "level %.2f%s; %s; at most %d pieces; %d row(s) in the table (and %d built in: the two "
-        "arms); head_row %s (row %d); the head %s, %s; %s; the group probe %s",
+        "arms); head_row %s (row %d); the head %s, %s; a neck kill with power %.2f or more "
+        "(`head_power`%s), %.0f deg or more across the neck (`head_across`), at most one head per "
+        "%d ms (`head_gap`), never a boss, duelist or animal, Mushin's strike always firm; "
+        "%s; the group probe %s",
         c.cut ? "the cut ON" : "the cut off", c.probe ? ", the probe ON" : ", the probe off",
         c.power, c.across, c.head ? " head" : "", c.arms ? " arms" : "", c.legs ? " legs" : "",
         c.push, c.pushMost, c.lift, c.blood,
@@ -1083,7 +1149,8 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
         c.ignoreBloodOption ? "the game's Blood option IGNORED" : "follows the game's Blood option",
         c.most, c.rowCount, kKnownRowCount, HeadRowModeName(c.headMode), c.headRow,
         c.head ? "on (a neck cut by his c_head and c_neck joints, or by height)" : "OFF",
-        c.skipBrutes ? "never on a brute" : "brutes too",
+        c.skipBrutes ? "never on a brute" : "brutes too", PowerFor(c, Part::Head),
+        c.headPower >= 0.0f ? "" : ": the limbs' `power`", c.headAcross, c.headGapMs,
         c.keepFinisher ? "the game's finisher kept: a qualifying neck cut takes the head off when "
                          "he dies in it"
                        : "a killing cut that qualifies takes the part off instead of the game's "

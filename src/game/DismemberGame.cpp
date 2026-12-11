@@ -46,6 +46,7 @@ Config g_config;  // g_lock
 bool g_said = false;
 
 bool g_faulted = false;  // the camera update's own from here on
+uint64_t g_lastHeadMs = 0;  // when a head last came off (`head_gap`), the camera update's own
 
 // No C++ objects here: it must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -803,9 +804,11 @@ void Bleed(const Pending& p, const Rows& rows, const Config& c, int bloodOption,
     }
 }
 
+// A neck kill's refusal reads "HEAD not cut (a neck kill REFUSED)", once per neck kill.
 void NotCut(const Pending& p, Why why, const char* more = "") {
-    Log("%s: %snot cut: %llX (%s) by swing %u (%s, %s%s%s%s, %s): %s%s", kName,
-        p.part == Part::Head ? "head " : "", static_cast<unsigned long long>(p.blow.target),
+    Log("%s: %s: %llX (%s) by swing %u (%s, %s%s%s%s, %s): %s%s", kName,
+        p.part == Part::Head ? "HEAD not cut (a neck kill REFUSED)" : "not cut",
+        static_cast<unsigned long long>(p.blow.target),
         p.blow.archetype ? p.blow.archetype : "unknown", p.blow.swing, p.blow.via,
         SideName(p.side), PartName(p.part), p.bone ? " at the " : "", p.bone ? p.bone : "",
         p.by, WhyText(why), more);
@@ -820,6 +823,7 @@ Victim VictimOf(const Blow& b, const Rows& rows, bool read, uint64_t now, int* s
     v.horse = b.horse;
     v.kageKubi = b.kageKubi;
     v.brute = IsBrute(b.archetype);
+    v.boss = b.boss;
     v.rows = read ? rows.count : 0;
     uintptr_t slots[kSlots] = {1, 1, 1};
     Read(b.target + kSlotsAt, slots, sizeof(slots));
@@ -917,15 +921,17 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     const OwnHead after = PlanOwnHead(b.target, rows);
     char blood[160];
     Bleed(p, rows, c, v.bloodOption, blood, sizeof(blood));
-    Log("%s: HEAD off %llX (%s) by swing %u%s: the mod's own head (no game head row): hid %d of "
+    g_lastHeadMs = now;
+    Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the mod's own head (%s; no game "
+        "head row): hid %d of "
         "%d head group(s) (heads %d, hair %d, gear %d), %d head(s) still shown after (reads back), "
         "showed %d neck stump(s) of %d; no flying piece; joint %d, neck joint %d, %.1f cm from the "
         "neck's line, %s; %s",
         kName, static_cast<unsigned long long>(b.target), b.archetype ? b.archetype : "unknown",
-        b.swing, p.ride ? " in the game's finisher" : "", hid, own.plan.hideCount, own.plan.heads,
+        b.swing, p.ride ? " in the game's finisher" : "", b.via, hid, own.plan.hideCount,
+        own.plan.heads,
         own.plan.hairs, own.plan.gears, after.visible, stumps, own.plan.stumpCount, p.joint,
         p.neckJoint, p.neckDistance, p.by, blood);
-    (void)now;
 }
 
 void Cut(Pending& p, uint64_t now) {
@@ -946,9 +952,16 @@ void Cut(Pending& p, uint64_t now) {
         NotCut(p, why);
         return;
     }
-    if (p.part == Part::Head && v.brute && c.skipBrutes) {
-        NotCut(p, Why::Brute);
-        return;
+    if (p.part == Part::Head || pick.part == Part::Head) {
+        if (const Why why = JudgeHead(c, v, now, g_lastHeadMs); why != Why::Cut) {
+            char more[80] = "";
+            if (why == Why::HeadGap) {
+                std::snprintf(more, sizeof(more), " (%llu ms after the last, `head_gap %d`)",
+                              static_cast<unsigned long long>(now - g_lastHeadMs), c.headGapMs);
+            }
+            NotCut(p, why, more);
+            return;
+        }
     }
     if (pick.own) {
         CutOwnHead(p, rows, c, v, now);
@@ -1040,11 +1053,13 @@ void Cut(Pending& p, uint64_t now) {
     char list[400];
     RowList(rows, list, sizeof(list));
     if (part == Part::Head) {
-        Log("%s: HEAD off %llX (%s) by swing %u%s: row %d %016llX, piece kind %d (%s; collider "
+        g_lastHeadMs = now;
+        Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the game's head row (%s; "
+            "it flies with his helmet): row %d %016llX, piece kind %d (%s; collider "
             "entry %d / joint %d, neck joint %d, %.1f cm from the neck's line, %s), slot %d (%s)",
             kName, static_cast<unsigned long long>(b.target),
             b.archetype ? b.archetype : "unknown", b.swing,
-            p.ride ? " in the game's finisher" : "", pick.index,
+            p.ride ? " in the game's finisher" : "", b.via, pick.index,
             static_cast<unsigned long long>(row.key), row.pieceKind, HowName(pick.how),
             p.collider, p.joint, p.neckJoint, p.neckDistance, p.by, slot,
             sp.setup ? "set up by the mod" : "armed by the game");
@@ -1122,7 +1137,7 @@ void SetFile(bool exists, const std::string& text) {
     }
     g_said = true;
     g_config = next;
-    char words[1400];
+    char words[2048];
     DescribeConfig(next, words, sizeof(words));
     Log("%s: %s%s", kName, words, exists ? " (dismember.txt)" : " (no dismember.txt: the defaults)");
     for (int i = 0; i < next.rowCount; ++i) {
@@ -1194,9 +1209,12 @@ void NoteHit(const Blow& blow) {
     s.power = blow.power;
     s.across = p.across;
     s.acrossKnown = p.acrossKnown;
-    if (const Why why = JudgeSwing(c, s); why != Why::Cut) {
-        char more[64];
-        std::snprintf(more, sizeof(more), " (power %.2f, across %.0f deg)", blow.power, p.across);
+    s.mushin = blow.mushin;
+    if (const Why why = JudgeSwing(c, s, p.part); why != Why::Cut) {
+        char more[96];
+        std::snprintf(more, sizeof(more), " (power %.2f of %.2f, across %.0f deg of %.0f%s)",
+                      blow.power, PowerFor(c, p.part), p.across, AcrossFor(c, p.part),
+                      p.acrossKnown ? "" : ", not known");
         NotCut(p, why, more);
         return;
     }
@@ -1291,6 +1309,7 @@ bool Qualifies(const Blow& blow, char* text, size_t size) {
     s.power = blow.power;
     s.across = p.across;
     s.acrossKnown = p.acrossKnown;
+    s.mushin = blow.mushin;
     int slot = -1;
     Victim v = VictimOf(blow, rows, read, GetTickCount64(), &slot);
     RowInfo infos[kMostRows];
@@ -1366,6 +1385,36 @@ bool Qualifies(const Blow& blow, char* text, size_t size) {
         }
     }
     return why == Why::Cut && !c.keepFinisher;
+}
+
+void KageKubiCut(const Blow& blow) {
+    Pending p;
+    p.blow = blow;
+    p.blow.kageKubi = false;  // this is its cut
+    p.blow.killed = true;
+    p.part = Part::Head;
+    p.by = "Kage-Kubi's cut (a neck cut by definition)";
+    if (!g_installed.load(std::memory_order_acquire) || !blow.target) {
+        NotCut(p, Why::CodeMissing);
+        return;
+    }
+    // His neck joints, for the blood's spot and the log (the cut itself needs none).
+    Rows rows;
+    if (ReadRows(blow.target, &rows)) {
+        int32_t joints = 0;
+        uintptr_t hashes = 0;
+        if (Rig(rows.groups ? rows.groupDef : rows.def, &joints, &hashes)) {
+            const NeckJoints n = FindNeck(hashes, joints);
+            p.joint = n.head;
+            p.neckJoint = n.neck;
+            float head[3];
+            if (n.head >= 0 && JointPlace(blow.target, joints, n.head, head)) {
+                for (int k = 0; k < 3; ++k) p.blow.at[k] = head[k];
+                p.neckDistance = 0.0f;
+            }
+        }
+    }
+    Cut(p, GetTickCount64());
 }
 
 void Step(uint64_t now) {

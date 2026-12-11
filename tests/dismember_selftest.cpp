@@ -11,6 +11,7 @@
 //    piece at its place on the pinned build, the unique signatures once, the natives' thunks
 //    to their targets, and CDismemberFragment's vtable (+0x20 the kind 36, +0x178 the velocity
 //    setter +0x93F840). Skipped without the exe.
+// 9. 2026-12-11: decapitation stage 1 (TestDecap): the neck's own words, Mushin, the rules.
 // 8. 2026-12-10: the game's group names (GameHash of "<mesh>_grp", as the game's own rows hide
 //    them), HeadGroups.h (sorted, every kind), the plan of the mod's own head (heads first, the
 //    stump, never a hand, DISMEMBER's limit of 64), `head_row own|game|off` and `groups`, and on
@@ -579,7 +580,7 @@ void TestFinisherCut() {
     Swing weak = s;
     weak.power = 0.5f;
     Check("finisher cut: a weak cut stays the finisher",
-          JudgeFinisherCut(c, weak, v, Part::Head, head) == Why::Weak);
+          JudgeFinisherCut(c, weak, v, Part::Head, head) == Why::WeakNeck);
     Swing thrust = s;
     thrust.thrust = true;
     Check("finisher cut: a thrust stays the finisher",
@@ -587,7 +588,7 @@ void TestFinisherCut() {
     Swing along = s;
     along.across = 20.0f;
     Check("finisher cut: along the neck stays the finisher",
-          JudgeFinisherCut(c, along, v, Part::Head, head) == Why::Along);
+          JudgeFinisherCut(c, along, v, Part::Head, head) == Why::AlongNeck);
     const RowPick body = ChooseRow(c, rows, 2, Part::Body, Side::Any, -1);
     Check("finisher cut: the body has no row", JudgeFinisherCut(c, s, v, Part::Body, body) ==
                                                    Why::NoRow);
@@ -872,11 +873,124 @@ void TestOwnHead() {
     Check("words: groups", Parse("groups").groups && Parse("groups").cut && Parse("groups").probe);
     Check("words: in equality", !(Parse("head_row game") == Parse("")) &&
                                     !(Parse("groups") == Parse("")));
-    char text[1400];
+    char text[2048];
     const int n = DescribeConfig(Parse("groups head_row game"), text, sizeof(text));
     Check("words: described", n > 0 && n < static_cast<int>(sizeof(text)) &&
                                   std::strstr(text, "head_row game") &&
                                   std::strstr(text, "the group probe ON"));
+}
+
+// 2026-12-11, decapitation stage 1 (docs/DECAPITATION.md "The trigger"): the neck's own words
+// (`head_across`, `head_power`, `head_gap`), Mushin's strike, brutes, bosses and animals, the rate
+// limit, and Kage-Kubi's kill as a neck cut (no row named: the mod's own head; the Halberdman's
+// head row by name: the game's).
+void TestDecap() {
+    const Config d = Parse("");
+    Check("decap: defaults head_across 30, head_power = power, head_gap 750",
+          d.headAcross == 30.0f && d.headPower < 0.0f && d.headGapMs == 750 &&
+              PowerFor(d, Part::Head) == d.power && AcrossFor(d, Part::Head) == 30.0f &&
+              AcrossFor(d, Part::Arm) == d.across);
+    const Config w = Parse("power 0.8 head_across 20 head_power 0.6 head_gap 1200");
+    Check("decap: the words", w.headAcross == 20.0f && Near(w.headPower, 0.6f) &&
+                                  w.headGapMs == 1200 && Near(PowerFor(w, Part::Head), 0.6f) &&
+                                  Near(PowerFor(w, Part::Leg), 0.8f));
+    const Config bad = Parse("head_across 95 head_power 4 head_gap -5 head_gap 20000");
+    Check("decap: out of range keeps the defaults",
+          bad.headAcross == 30.0f && bad.headPower < 0.0f && bad.headGapMs == 750);
+    Check("decap: `head_gap 0` turns the limit off", Parse("head_gap 0").headGapMs == 0);
+    Check("decap: in equality", !(Parse("head_across 40") == d) &&
+                                    !(Parse("head_power 1") == d) && !(Parse("head_gap 9") == d));
+
+    const Config c = Parse("power 0.8");
+    Swing s;
+    s.killed = true;
+    s.power = 0.9f;
+    s.across = 38.0f;  // the Halberdman's refusal of 2026-12-10, under the limbs' 45
+    s.acrossKnown = true;
+    Check("decap: 38 deg across the neck is a cut", JudgeSwing(c, s, Part::Head) == Why::Cut);
+    Check("decap: 38 deg across an arm is not", JudgeSwing(c, s, Part::Arm) == Why::Along);
+    Swing a = s;
+    a.across = 25.0f;
+    Check("decap: 25 deg is along the neck", JudgeSwing(c, a, Part::Head) == Why::AlongNeck);
+    Swing weak = s;
+    weak.power = 0.44f;  // the Skirmisher's refusal
+    Check("decap: power 0.44 under 0.8", JudgeSwing(c, weak, Part::Head) == Why::WeakNeck);
+    Check("decap: `head_power 0.4` takes it",
+          JudgeSwing(Parse("power 0.8 head_power 0.4"), weak, Part::Head) == Why::Cut);
+    Check("decap: `head_power` leaves the limbs alone",
+          JudgeSwing(Parse("power 0.8 head_power 0.4"), weak, Part::Arm) == Why::Weak);
+    Swing mushin = weak;
+    mushin.mushin = true;
+    mushin.acrossKnown = false;
+    Check("decap: Mushin's strike qualifies without power or a plane",
+          JudgeSwing(c, mushin, Part::Head) == Why::Cut);
+    Swing mushinThrust = mushin;
+    mushinThrust.thrust = true;
+    Check("decap: Mushin's thrust is still a thrust",
+          JudgeSwing(c, mushinThrust, Part::Head) == Why::Thrust);
+    Swing mushinAlive = mushin;
+    mushinAlive.killed = false;
+    Check("decap: Mushin's strike must kill", JudgeSwing(c, mushinAlive, Part::Head) ==
+                                                  Why::NotKilled);
+
+    Victim v;
+    v.rows = 2;
+    v.bloodOption = 1;
+    Check("decap: a basic enemy", JudgeHead(c, v, 5000, 0) == Why::Cut);
+    Victim brute = v;
+    brute.brute = true;
+    Check("decap: a brute keeps his head", JudgeHead(c, brute, 5000, 0) == Why::Brute);
+    Check("decap: `skip_brutes off`", JudgeHead(Parse("skip_brutes off"), brute, 5000, 0) ==
+                                          Why::Cut);
+    Victim boss = v;
+    boss.boss = true;
+    Check("decap: a boss or duelist keeps his head", JudgeHead(c, boss, 5000, 0) == Why::Boss);
+    Check("decap: even with `skip_brutes off`",
+          JudgeHead(Parse("skip_brutes off"), boss, 5000, 0) == Why::Boss);
+    Victim beast = v;
+    beast.animal = true;
+    Check("decap: an animal keeps his head", JudgeHead(c, beast, 5000, 0) == Why::AnimalHead);
+    Check("decap: within head_gap", JudgeHead(c, v, 5000, 4400) == Why::HeadGap);
+    Check("decap: past head_gap", JudgeHead(c, v, 5000, 4250) == Why::Cut);
+    Check("decap: `head_gap 0`", JudgeHead(Parse("head_gap 0"), v, 5000, 4999) == Why::Cut);
+    Check("decap: a clock that went back is no gap", JudgeHead(c, v, 100, 4000) == Why::Cut);
+
+    RowInfo rows[3];
+    rows[0].key = 0x218BEF2E38174589ULL;  // the left arm
+    rows[1].key = 0x3D1DB7463D0B575CULL;  // the right arm
+    rows[2].key = 0x0F7FD04893972489ULL;  // the Halberdman's head
+    rows[2].heads = 1;
+    Check("decap: a swordsman's neck kill is the mod's own head",
+          ChooseRow(c, rows, 2, Part::Head, Side::Any, -1).how == How::Own);
+    const RowPick halberd = ChooseRow(c, rows, 3, Part::Head, Side::Any, -1);
+    Check("decap: the Halberdman's is the game's head row (it flies, with the helmet)",
+          halberd.index == 2 && halberd.how == How::HeadGroups && halberd.part == Part::Head);
+    Check("decap: a brute in the finisher's test",
+          JudgeFinisherCut(c, s, brute, Part::Head, halberd) == Why::Brute);
+    Check("decap: a boss in the finisher's test",
+          JudgeFinisherCut(c, s, boss, Part::Head, halberd) == Why::Boss);
+    Check("decap: a boss's arm is not the neck's rule",
+          JudgeFinisherCut(Parse("power 0.8 across 30"), s, boss, Part::Arm,
+                           ChooseRow(c, rows, 2, Part::Arm, Side::Left, -1)) == Why::Cut);
+    Victim kage = v;
+    kage.kageKubi = true;
+    Check("decap: a blade's hit on Kage-Kubi's target waits for its cut",
+          JudgeVictim(c, kage) == Why::KageKubi);
+    for (const Why why : {Why::WeakNeck, Why::AlongNeck, Why::Boss, Why::AnimalHead, Why::HeadGap}) {
+        Check("decap: the reason has words", std::strlen(WhyText(why)) > 10);
+    }
+    Check("decap: the reasons name their words",
+          std::strstr(WhyText(Why::WeakNeck), "head_power") &&
+              std::strstr(WhyText(Why::AlongNeck), "head_across") &&
+              std::strstr(WhyText(Why::HeadGap), "head_gap"));
+    char text[2048];
+    const int n = DescribeConfig(w, text, sizeof(text));
+    Check("decap: described", n > 0 && n < static_cast<int>(sizeof(text)) &&
+                                  std::strstr(text, "20 deg or more across the neck") &&
+                                  std::strstr(text, "power 0.60 or more") &&
+                                  std::strstr(text, "1200 ms"));
+    const int m = DescribeConfig(d, text, sizeof(text));
+    Check("decap: the default description fits", m > 0 && m < 1600);
 }
 
 int main(int argc, char** argv) {
@@ -887,6 +1001,7 @@ int main(int argc, char** argv) {
     TestFinisherCut();
     TestHead();
     TestOwnHead();
+    TestDecap();
     TestPush();
     TestLocate();
     std::string exe = argc > 1 ? argv[1] : "";

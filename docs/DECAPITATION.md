@@ -1,6 +1,16 @@
 # Decapitation: a killing cut across the neck takes the head off (research, 2026-12-11)
 
-> **Status (2026-12-11):** research only. Nothing built; no src changes. Addresses are [static]
+> **Status (2026-12-11, feat/decap-1):** stages 0 and 1 BUILT, untested live. Stage 0: fb4613ce's
+> own head rebased onto main (the shipped `dismember.txt` is `power 0.8`, no `row ... head`); the
+> Halberdman keeps the game's head row (a flying head with its helmet). Stage 1: `head_across 30`,
+> `head_power` (default: `power`), `head_gap 750` in `dismember.txt`; Mushin's strike (any hit in its
+> focus) needs no power or angle; bosses and duelists (EliteBoss.h Rank::Boss) and animals keep
+> their heads, as brutes do; Kage-Kubi's kill goes through `dismember::KageKubiCut` unless
+> `kage_kubi.txt` names `head key|row`. Each neck kill logs `HEAD off ... a neck kill TAKEN by the
+> mod's own head|the game's head row` or `HEAD not cut (a neck kill REFUSED) ...: <why>`.
+> Stages 2 to 5 are not built. The research as written follows.
+>
+> Research status: nothing built at the time of writing. Addresses are [static]
 > in `GhostOfTsushima.exe` v1053.9.1110.1020 unless marked [live]. The SETUP/DISMEMBER entry bytes
 > and DISMEMBER's call sequence were read again today (below, "Re-checked today").
 
