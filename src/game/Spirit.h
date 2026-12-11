@@ -39,6 +39,7 @@ enum class SmokeWay : uint8_t {
     Auto,  // the Legends spawn-in (the hero's `fxp_spawn`); not started: the game's smoke bomb
     Psys,  // the Legends spawn-in only
     Bomb,  // the game's smoke bomb only (the WIP smoke)
+    Probe, // the smoke bomb shown; the Legends spawn-in looked for and logged, never started
 };
 
 // spirit.txt's `spawn_fx` is the same choice by its new words (SpiritFx.h).
@@ -48,6 +49,7 @@ inline SmokeWay SmokeOfSpawnFx(fx::SpawnFx f) {
         case fx::SpawnFx::LegendsOnly: return SmokeWay::Psys;
         case fx::SpawnFx::Smoke: return SmokeWay::Bomb;
         case fx::SpawnFx::Off: return SmokeWay::Off;
+        case fx::SpawnFx::Probe: return SmokeWay::Probe;
     }
     return SmokeWay::Auto;
 }
@@ -57,6 +59,7 @@ inline fx::SpawnFx SpawnFxOfSmoke(SmokeWay w) {
         case SmokeWay::Psys: return fx::SpawnFx::LegendsOnly;
         case SmokeWay::Bomb: return fx::SpawnFx::Smoke;
         case SmokeWay::Off: return fx::SpawnFx::Off;
+        case SmokeWay::Probe: return fx::SpawnFx::Probe;
     }
     return fx::SpawnFx::Legends;
 }
@@ -67,6 +70,7 @@ inline const char* SmokeWayName(SmokeWay w) {
         case SmokeWay::Auto: return "auto";
         case SmokeWay::Psys: return "psys";
         case SmokeWay::Bomb: return "bomb";
+        case SmokeWay::Probe: return "probe";
     }
     return "?";
 }

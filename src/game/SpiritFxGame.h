@@ -22,4 +22,14 @@ void Remove();
 // game's code not found (another build). Every member of SpiritFx.h's table is logged once per Jin.
 int PlaySpawnIn(uintptr_t jin, uintptr_t* object, bool* kept, char* why, size_t whySize);
 
+// The game's thread, at a spawn with spirit.txt `spawn_fx probe`: the same search as PlaySpawnIn
+// (the walk, the event post, the memory scan's finds), logged, and what it would start said in
+// `why`; nothing is started. 1 something playable found, 0 not, -1 the game's code not found.
+int FindSpawnIn(uintptr_t jin, char* why, size_t whySize);
+
+// Any thread, at any spawn while `spawn_fx` is legends, legends_only or probe: the memory scan
+// (SpiritFx.h stage 2: read only, a background thread, at most 3 a session) started if it has not
+// run, so its finds are there by the respawn. `who` is logged.
+void Prepare(const char* who);
+
 }  // namespace tsv::spirit::fxgame

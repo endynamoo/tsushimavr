@@ -144,8 +144,8 @@ the dropped place as the old one did.
 ## 5. spirit.txt
 
 On with no file? No: shipped on (`ShippedDefaults.h`: `on`, `spawn_fx legends`, `sound legends`,
-`final_death on`, `hard off`). Words: `off`, `on`, `spawn_fx legends|legends_only|smoke|off`
-(section 8; the old `smoke auto|psys|bomb|off` still works, the same four choices),
+`final_death on`, `hard off`). Words: `off`, `on`, `spawn_fx legends|legends_only|smoke|off|probe`
+(section 8; `probe`, section 9: the smoke bomb shown, the Legends spawn-in looked for and logged; the old `smoke auto|psys|bomb|off` still works, the same four choices),
 `effect <hex|name>` (a psys tried by name after the hero's effect),
 `final_death on|off`, `hard on|off` (or bare `hard`), `wake on|off`, `delay <ms>` (0..10000),
 `anytime` (no gate, tests). Logs: `spirit: smoke on Jin (<key>) at <why>`,
@@ -344,3 +344,83 @@ spirit: smoke on Jin (the game's smoke bomb, ammo 19) at ...: MADE at his feet (
 Effort: the static research above took this session; the build is in; **one headset respawn** reads
 the answer (the lines in 8.6). If the member must be loaded (the "empty" case), the loader work is
 about a day of static research plus one test session.
+
+## 9. Stage 2: when single player has no hero context (2026-12-11)
+
+**The log of the first headset test** (2026-12-11 11:07-11:09, three respawns, every one):
+`legends fx: the hero script's context NOT found on Jin ... (try 1 of 3; 8481 pointer(s) looked at;
+the hero class never seen; the event post hooked, 0 hero context(s) seen there)`, then the smoke.
+So in single player nothing near Jin is a context of the hero script, and the game never posts an
+event to one. The owner: "If single player doesn't have those effects we have to create the proper
+algorithm and data structure to make it so."
+
+### 9.1 What the data adds [data, static; this session]
+
+- **hero.xpps's call is by NAME, not a member read.** At file `+0xB1038` the script pushes the
+  immediate `fxp_spawn` (`01 08 08 00 <hash>`), loads the hero (`dc 1a 02 00`), pushes `0x101`,
+  calls native slot `0xB` (`1e 28 1a 00 0b`). core_common's two copies (`+0x4B56D88`, `+0x655E5B8`)
+  push the same hash, load an object, then read through the generic accessor (`15 10 0b 20`)
+  before the same call. So `fxp_spawn` is a NAME the native resolves on the object it is given.
+- **Where the hash is in the data** (every extracted package but the bitmaps): hero.xpps (the call,
+  and the 12-row type-0x5C table at `+0xBB880..+0xBB9E0`, indices 0x144..0x14F), heroine.xpps (the
+  same), core_common (the two calls and a symbol table at `+0x4B57080`: `{fxp_spawn,
+  0x93716ABB355042BF}`, the second a type-like hash shared by many entries). `fxp_chr_teleport`
+  also in eagle.xpps, monk.xpps and six places in core_common. **No package holds a `{fxp_spawn,
+  resource}` directory row**: the effect it names is not a resource of that name.
+- **The exe's names**: no native has FXP in its name. The likely family is the "effect proxy site"
+  properties (`TRIGGER_EFFECT_PROXY_SITE`, `EFFECTS_RIG_PROXY_SITE`, `EFFECTS_RIG_FILE`,
+  `BUFF_START_EFFECT_PROXY_SITE`, `LAUNCH_EFFECT_PROXY_SITE`: registered as properties by the
+  registrar at `+0x227308`, `+0x2870DA`): `fxp_` reading as "fx proxy" — a named site of an
+  effects rig that maps the name to the psys and the joint. **Hypothesis, not checked.**
+
+### 9.2 The build: the memory scan (SpiritFx.h stage 2, SpiritFxGame.cpp)
+
+A read-only scan of the game's memory (VirtualQuery; private and mapped regions, never images; every
+chunk read in place under SEH; its own notes in one VirtualAlloc block and its own stack left out so
+it never finds itself; a background thread below normal priority; bounded at 96 GB and 90 s a pass;
+at most 3 scans a session, a rescan only when its finds went stale). Started at the first spawn
+(gate or not) when `spawn_fx` is `legends`, `legends_only` or `probe`, so it is done by the first
+respawn; also asked when the walk finds nothing. Three passes:
+
+1. every word equal to one of the hero's **12** `fxp_` member hashes (the 4 named and 8 not named
+   yet, from hero.xpps's table), each hit's next word classified (`ShapeOf`): a script class's
+   member row `{hash, int32 offset, int32 flags}`, the package's own table (`5C 00 lo hi`), a
+   `{name, pointer}` row, or another use (an immediate);
+2. for `fxp_spawn`'s member rows: the CLASS whose `[class+0x18]` is the rows' start (the hit minus
+   i rows, i below `[class+0x20]`, `RowIndexOf`, `ClassCountFits`);
+3. the CONTEXTS of those classes (`[ctx+0x20]` = the class, `[ctx+0x78]` a pointer).
+
+What it says (`ScanCase`, logged as `scan N says: ...`):
+
+| case | the finds | what is done |
+|---|---|---|
+| A' | a `{fxp_spawn, pointer}` row whose pointer (or the holder's first word) is a psys | played at the next spawn (PsysPlayResource), checked again first |
+| A | a context of the hero class (not reachable from Jin) | its `fxp_spawn` read and played as stage 1 would have |
+| B | the class is loaded, no context | logged; next stage: make the value (instance the script, or the proxy site's rig) |
+| C | the hash only as data (the package's table, an immediate) | logged; next stage: the effects rig / proxy-site table from the package's data |
+| C' | nowhere | logged; the hero package's script is not loaded in single player |
+
+The smoke bomb stays the fallback for every case but A and A' (with `spawn_fx legends`).
+
+**`spawn_fx probe`** (spirit.txt): the smoke bomb shown, and at each spawn the full search (the walk,
+the event post, the scan's finds) logged with what `legends` would do, never started.
+
+### 9.3 What one respawn tells (the log lines)
+
+```
+spirit: legends fx: memory scan 1 of at most 3 started (asked by a spawn ...)
+spirit: legends fx: scan 1 pass 1 (the hero's 12 `fxp_` hashes): N MB in R region(s), T ms, F fault(s); H hit(s): ... ; `fxp_spawn`: m member row(s), p package table, n named row(s), o other
+spirit: legends fx: scan 1 hit i: <hash> (fxp_spawn) at <addr> (private memory | a mapped view): next <word> = <shape>
+spirit: legends fx: scan 1: the row {fxp_spawn, <ptr>} at <addr>: a PSYS (playable) | a scene node | not a psys (kind 0x..)
+spirit: legends fx: scan 1 pass 2 ...: k class(es); scan 1: class <c>: n member rows, `fxp_spawn` is row i
+spirit: legends fx: scan 1 pass 3 ...: j context(s); scan 1: context <ctx> (data ..., parent ...)
+spirit: legends fx: scan 1 says: A | A' | B | C | C': ...
+spirit: legends fx: the hero script's context NOT found on Jin ... ; the memory scan done: case ...)
+```
+
+Read it as: **A/A'** the visual plays from the next respawn (check it in the headset); **B** the class
+is there: the next stage instances it (its `fxp_spawn` row's offset and flags are in the hit's line);
+**C** the name is only data: the next stage is the proxy-site / effects-rig reading (9.1's
+hypothesis) by the hit addresses in the mapped package; **C'** the hero script is not in memory in
+single player at all. The `{name, pointer}` hits of the other 11 hashes say where the rig keeps its
+sites, if anywhere.

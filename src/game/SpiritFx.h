@@ -185,10 +185,191 @@ inline bool ShouldLook(const Resident& r, uint64_t jin) {
     return r.tries < kMostTriesPerJin;
 }
 
+// --- Stage 2: the memory scan (2026-12-11, after the first headset log) ---------------------------
+// The log of 2026-12-11 11:07-11:09, every respawn: "the hero script's context NOT found on Jin ...
+// the hero class never seen; the event post hooked, 0 hero context(s) seen there". So in single
+// player no context of the hero script is reachable from Jin, and the game never posts to one. Three
+// cases are left, and a read-only scan of the game's memory (a background thread, once a session,
+// rescanned when what it found went stale) tells them apart in one respawn:
+//   A. a context exists but nothing near Jin points at it: the scan finds the class, then the
+//      context, and the member's value is played (as stage 1 would have);
+//   B. the class is loaded (its member rows are in memory) but no context of it exists in single
+//      player: the value must be made (the next stage: instance the script or load its resource);
+//   C. the hash is only in the package's own (file form) table, or nowhere: the script is not even
+//      linked in single player; the resource must be found from the package's data.
+// Pass 1 finds every word equal to one of the hero's 12 `fxp_` member hashes (hero.xpps's table,
+// file +0xBB880..+0xBB9E0, type 0x5C, members 0x144..0x14F) and says what each hit looks like
+// (ShapeOf). Pass 2 finds the class whose rows hold a member-row hit ([class+0x18] = the rows'
+// start, [class+0x20] = their count, RowIndexOf). Pass 3 finds the contexts of that class
+// ([ctx+0x20] = the class). A {name, holder} row (the prefab tables' shape, Chi-Homura's search)
+// whose holder holds a psys is playable at once.
+inline constexpr uint64_t kHeroFxHashes[] = {
+    0x0F8227C061954A06ull,  // fxp_spawn
+    0x52376DC6FD3AA59Dull,  // fxp_spawn_out
+    0xF96204CB1CFD5537ull,  // fxp_wounded
+    0xBB242F27324826BDull, 0x5D83DC434C416A81ull, 0x5B53F8ACCC37048Aull, 0xABCF0E6F4BA7DF9Bull,
+    0xE6D7412D9DCB70F4ull,  // fxp_chr_teleport
+    0x9E7658FB448D534Eull, 0x55EDC1C73C49A385ull, 0x4548C8E49786EAD9ull, 0x55B7422FEDB0B148ull,
+};
+inline constexpr int kHeroFxHashCount = static_cast<int>(sizeof(kHeroFxHashes) / sizeof(kHeroFxHashes[0]));
+
+// The index of `v` among the 12 hashes, or -1.
+inline int HeroFxHashIndex(uint64_t v) {
+    for (int i = 0; i < kHeroFxHashCount; ++i) {
+        if (kHeroFxHashes[i] == v) return i;
+    }
+    return -1;
+}
+
+// A hash's name for the log ("fxp member 3" for the eight not named yet).
+inline const char* HeroFxHashName(int i) {
+    switch (i) {
+        case 0: return "fxp_spawn";
+        case 1: return "fxp_spawn_out";
+        case 2: return "fxp_wounded";
+        case 7: return "fxp_chr_teleport";
+        default: return "an fxp member (not named yet)";
+    }
+}
+
+// What a hit looks like by the word after it.
+enum class Shape : uint8_t {
+    MemberRow,  // a runtime class row: {hash, int32 offset, int32 flags} (+0x843B40's)
+    FileRow,    // the package's own table: {hash, u16 type 0x5C, u16 index, u16 index + 1, u16 group}
+    NamedRow,   // {hash, pointer}: a prefab table's row (the holder), or a name beside its object
+    Other,      // a script's immediate, a hash table's key...
+};
+
+inline const char* ShapeName(Shape s) {
+    switch (s) {
+        case Shape::MemberRow: return "a script class's member row";
+        case Shape::FileRow: return "the package's own member table (file form)";
+        case Shape::NamedRow: return "a {name, pointer} row";
+        case Shape::Other: return "another use (a script's immediate?)";
+    }
+    return "?";
+}
+
+inline constexpr uint32_t kMostMemberOffset = 0x100000;  // a member's offset past this is not believed
+
+inline Shape ShapeOf(uint64_t next) {
+    const uint16_t type = static_cast<uint16_t>(next);
+    const uint16_t lo = static_cast<uint16_t>(next >> 16);
+    const uint16_t hi = static_cast<uint16_t>(next >> 32);
+    if (type == 0x5C && hi == static_cast<uint16_t>(lo + 1)) return Shape::FileRow;
+    // A member row first: {offset 0x48, flags 0x2000} is also a believable pointer (0x200000000048);
+    // a real pointer's low half is below kMostMemberOffset about once in 4096, and the scan tries
+    // such a row as a {name, pointer} row too (SpiritFxGame.cpp).
+    const uint32_t offset = static_cast<uint32_t>(next);
+    const int32_t flags = static_cast<int32_t>(next >> 32);
+    if (offset < kMostMemberOffset && (flags == -1 || (flags >= 0 && flags < 0x10000))) return Shape::MemberRow;
+    if (LooksLikePointer(next)) return Shape::NamedRow;
+    return Shape::Other;
+}
+
+// Pass 2: `word` is a class's rows pointer whose rows hold the member row at `hit` when `hit` is
+// `word` + i * 0x18 for some i below the class's count. i, or -1.
+inline constexpr int kMostRowsBack = 2048;  // a member's row index searched up to this
+inline int RowIndexOf(uint64_t word, uint64_t hit) {
+    if (word > hit || !LooksLikePointer(word)) return -1;
+    const uint64_t d = hit - word;
+    if (d % kRowSize != 0) return -1;
+    const uint64_t i = d / kRowSize;
+    return i < static_cast<uint64_t>(kMostRowsBack) ? static_cast<int>(i) : -1;
+}
+
+// Whether `count` read at [class+0x20] makes `index` one of the class's rows.
+inline bool ClassCountFits(int32_t count, int index) { return CountBelievable(count) && index >= 0 && index < count; }
+
+// What the scan's three passes found, and which case (A, B, C above) that is.
+inline constexpr int kMostScanHits = 48;
+inline constexpr int kMostScanClasses = 4;
+inline constexpr int kMostScanContexts = 16;
+struct ScanHit {
+    uint64_t at = 0;
+    uint64_t next = 0;
+    int hash = -1;  // index in kHeroFxHashes
+    Shape shape = Shape::Other;
+    bool mapped = false;  // a mapped view (a file), not the heap
+};
+struct ScanClass {
+    uint64_t cls = 0;
+    int row = -1;   // fxp_spawn's row
+    int32_t count = 0;
+};
+struct ScanFound {
+    ScanHit hits[kMostScanHits];
+    int hitCount = 0;      // kept
+    int hitsSeen = 0;      // all
+    int shapes[4] = {};    // by Shape, every hash
+    int spawnShapes[4] = {};  // by Shape, fxp_spawn only
+    ScanClass classes[kMostScanClasses];
+    int classCount = 0;
+    uint64_t contexts[kMostScanContexts];
+    int contextCount = 0;
+    uint64_t named = 0;      // a {fxp_spawn, ...} row's value address whose first word is a psys
+    int32_t namedKind = 0;   // the kind found through the best named row
+    void Hit(const ScanHit& h) {
+        ++hitsSeen;
+        shapes[static_cast<int>(h.shape)]++;
+        if (h.hash == 0) spawnShapes[static_cast<int>(h.shape)]++;
+        if (hitCount < kMostScanHits) hits[hitCount++] = h;
+    }
+    bool HasClass(uint64_t c) const {
+        for (int i = 0; i < classCount; ++i) {
+            if (classes[i].cls == c) return true;
+        }
+        return false;
+    }
+    void AddClass(const ScanClass& c) {
+        if (classCount < kMostScanClasses && !HasClass(c.cls)) classes[classCount++] = c;
+    }
+    void AddContext(uint64_t ctx) {
+        for (int i = 0; i < contextCount; ++i) {
+            if (contexts[i] == ctx) return;
+        }
+        if (contextCount < kMostScanContexts) contexts[contextCount++] = ctx;
+    }
+};
+
+enum class ScanCase : uint8_t { Playable, Context, ClassOnly, FileOnly, Nowhere };
+
+inline ScanCase CaseOf(const ScanFound& f) {
+    if (f.named) return ScanCase::Playable;
+    if (f.contextCount > 0) return ScanCase::Context;
+    if (f.classCount > 0) return ScanCase::ClassOnly;
+    if (f.spawnShapes[static_cast<int>(Shape::FileRow)] > 0 || f.spawnShapes[static_cast<int>(Shape::Other)] > 0 ||
+        f.spawnShapes[static_cast<int>(Shape::NamedRow)] > 0 || f.spawnShapes[static_cast<int>(Shape::MemberRow)] > 0) {
+        return ScanCase::FileOnly;
+    }
+    return ScanCase::Nowhere;
+}
+
+inline const char* ScanCaseName(ScanCase c) {
+    switch (c) {
+        case ScanCase::Playable:
+            return "A': a {fxp_spawn, psys} row is in memory: it is played at the next spawn";
+        case ScanCase::Context:
+            return "A: a context of the hero script exists (not reachable from Jin): its `fxp_spawn` is read "
+                   "and played at the next spawn";
+        case ScanCase::ClassOnly:
+            return "B: the hero script's class is loaded but NO context of it exists in single player: the "
+                   "member's value must be made (next stage: instance the script or load the resource it names)";
+        case ScanCase::FileOnly:
+            return "C: `fxp_spawn` is in memory only as data (the package's table, a script's immediate, or "
+                   "rows no class points at): the hero script is not linked in single player (next stage: the "
+                   "resource from the package's data)";
+        case ScanCase::Nowhere:
+            return "C': `fxp_spawn` is nowhere in memory: the hero package's script is not loaded in single player";
+    }
+    return "?";
+}
+
 // --- spirit.txt's `spawn_fx` -----------------------------------------------------------------------
 // legends: the hero's spawn-in effect, else the game's smoke bomb (the WIP smoke) as the fallback;
-// legends_only: no fallback; smoke: the smoke bomb only; off: nothing.
-enum class SpawnFx : uint8_t { Legends, LegendsOnly, Smoke, Off };
+// legends_only: no fallback; smoke: the smoke bomb only; off: nothing; probe: the smoke bomb shown,
+// the Legends spawn-in looked for (the walk, the event post, the memory scan) and logged, never started.
+enum class SpawnFx : uint8_t { Legends, LegendsOnly, Smoke, Off, Probe };
 
 inline const char* SpawnFxName(SpawnFx w) {
     switch (w) {
@@ -196,6 +377,7 @@ inline const char* SpawnFxName(SpawnFx w) {
         case SpawnFx::LegendsOnly: return "legends_only";
         case SpawnFx::Smoke: return "smoke";
         case SpawnFx::Off: return "off";
+        case SpawnFx::Probe: return "probe";
     }
     return "?";
 }
@@ -207,6 +389,7 @@ inline bool ParseSpawnFx(const char* w, SpawnFx* out) {
     else if (!std::strcmp(w, "legends_only") || !std::strcmp(w, "psys")) *out = SpawnFx::LegendsOnly;
     else if (!std::strcmp(w, "smoke") || !std::strcmp(w, "bomb")) *out = SpawnFx::Smoke;
     else if (!std::strcmp(w, "off") || !std::strcmp(w, "none")) *out = SpawnFx::Off;
+    else if (!std::strcmp(w, "probe")) *out = SpawnFx::Probe;
     else return false;
     return true;
 }
