@@ -66,6 +66,25 @@ constexpr uint8_t kDirectorRosterCode[] = {0x48, 0x8B, 0x06, 0x48, 0x8B, 0x98, 0
 constexpr uintptr_t kDirectorNextAt = 0xA4BA08;
 constexpr uint8_t kDirectorNextCode[] = {0x48, 0x83, 0xC6, 0x08, 0x48, 0x89, 0x74, 0x24, 0x28,
                                          0x48, 0x3B, 0xF5, 0x0F, 0x85};
+// The second net (crash 12): the director's other walk of [encounter+0x740] (+0xA49CE0, from its
+// update +0xA47070), at its read of one roster (+0xA49D20 `mov rax,[rsi]; mov rbx,[rax+0x220]`);
+// a null roster goes on to the walk's next one (+0xA49E61 `add rsi,8; cmp rsi,rbp; jne`), the
+// same place a roster with no members goes.
+constexpr uintptr_t kWalkRosterAt = 0xA49D20;
+constexpr uint8_t kWalkRosterCode[] = {0x48, 0x8B, 0x06, 0x48, 0x8B, 0x98, 0x20, 0x02, 0x00, 0x00};
+constexpr uintptr_t kWalkNextAt = 0xA49E61;
+constexpr uint8_t kWalkNextCode[] = {0x48, 0x83, 0xC6, 0x08, 0x48, 0x3B, 0xF5, 0x0F, 0x85};
+
+// The game's weak slots (+0x8427A0 registers `slot` with `holder` = object+0x10, +0x842890 takes it
+// out; the end of the object, +0x848450, clears every slot still registered with it).
+constexpr uintptr_t kWeakRegAt = 0x8427A0, kWeakUnregAt = 0x842890;
+constexpr uint8_t kWeakRegCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48,
+                                    0x83, 0xEC, 0x20, 0x48, 0x83, 0x39, 0x00};
+constexpr uint8_t kWeakUnregCode[] = {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08,
+                                      0x48, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0xC3};
+using WeakFn = void (*)(uintptr_t holder, uintptr_t* slot);
+// Every counted object of the game (rosters, encounters) carries this word at +0xC (+0x7E03F0).
+constexpr uint32_t kObjectMagic = 0xBEDFAD96;
 
 // The kind's character record (+0xB93AD0(manager, kind, 1): a lookup, the person maker's first
 // step): its template at +8, or +0x10 for a member whose +0x68 is 1 (+0x945630).
@@ -109,6 +128,11 @@ std::atomic<bool> g_personOn{true};     // more_enemies.txt `person`
 std::atomic<bool> g_personReady{false}; // the person code's bytes are as expected
 std::atomic<bool> g_recordReady{false}; // the kind record lookup's bytes are as expected
 std::atomic<bool> g_endReady{false};    // the entity end's bytes are as expected
+std::atomic<bool> g_weakReady{false};   // the weak slot calls' bytes are as expected
+uint64_t g_listOut = 0, g_nullsOut = 0, g_weakFaults = 0;  // under g_lock: taken out of our encounters
+SafetyHookMid g_walkGuard;              // the second net (kWalkRosterAt)
+std::atomic<uint64_t> g_walkNulls{0};   // null rosters the second net passed over
+std::atomic<uint64_t> g_walkLineMs{0};  // its last line
 MadePeople g_people;                    // under g_lock: the persons the mod made, until it ends them
 RosterHolds g_holds;                    // under g_lock: rosters held while our persons are in their group
 uint64_t g_holdsTaken = 0, g_holdsLet = 0, g_holdsFailed = 0, g_rosterEnds = 0;  // under g_lock
@@ -441,6 +465,94 @@ void LetGoHolds(uint64_t now) {
     }
 }
 
+bool CallWeak(uintptr_t at, uintptr_t object, uintptr_t* slot) {
+    __try {
+        reinterpret_cast<WeakFn>(Base() + at)(object + 0x10, slot);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// A live counted object of the game (its magic, a count above 0): an encounter not freed.
+bool ObjectLive(uintptr_t object) {
+    return object && Get<uint32_t>(object + 0xC, 0) == kObjectMagic && Get<int32_t>(object + 8, 0) > 0;
+}
+
+// The encounter of one of our persons' rosters: the roster live (a roster's end takes its persons
+// out of the table first, so it is not freed), its weak +0x250 (cleared when the encounter ends).
+uintptr_t EncounterOfOurs(uintptr_t roster) {
+    if (!IsRoster(roster)) return 0;
+    const uintptr_t encounter = Get<uintptr_t>(roster + kRosterEncounter, 0);
+    return ObjectLive(encounter) ? encounter : 0;
+}
+
+// Takes `roster` (0: every null) out of both of the encounter's lists, the game's way
+// (WeakTakeOut). How many entries went. The game's thread, under g_lock.
+int TakeOut(uintptr_t encounter, uintptr_t roster) {
+    if (!g_weakReady.load(std::memory_order_relaxed) || !ObjectLive(encounter)) return 0;
+    const uintptr_t lists[2][2] = {{kEncounterRosters, kEncounterRosterCount},
+                                   {kEncounterReady, kEncounterReadyCount}};
+    bool faulted = false;
+    const auto unreg = [&](uintptr_t object, uintptr_t* slot) {
+        faulted = !CallWeak(kWeakUnregAt, object, slot) || faulted;
+    };
+    const auto reg = [&](uintptr_t object, uintptr_t* slot) {
+        faulted = !CallWeak(kWeakRegAt, object, slot) || faulted;
+    };
+    int out = 0;
+    for (const auto& l : lists) {
+        const int32_t n = Get<int32_t>(encounter + l[1], -1);
+        const uintptr_t list = Get<uintptr_t>(encounter + l[0], 0);
+        if (n <= 0 || n > kMostEncounterRosters || !list) continue;
+        // Readable as a whole first: the writes below are the game's own, in place.
+        uintptr_t probe[kMostEncounterRosters] = {};
+        if (!Read(list, probe, sizeof(uintptr_t) * static_cast<size_t>(n))) continue;
+        out += WeakTakeOut(reinterpret_cast<uintptr_t*>(list),
+                           reinterpret_cast<int32_t*>(encounter + l[1]), roster, unreg, reg,
+                           [&] { return !faulted; });
+    }
+    if (faulted) ++g_weakFaults;
+    return out;
+}
+
+// The encounters our persons stand in (under g_lock).
+int OurEncounterList(uintptr_t* out, int most) {
+    return OurEncounters(g_people, [](uintptr_t r) { return EncounterOfOurs(r); }, out, most);
+}
+
+// Each look: any null still in an encounter of ours (a roster that ended with no end the mod saw)
+// is taken out. Under g_lock, the game's thread.
+void CompactOurEncounters(uint64_t now) {
+    uintptr_t encs[MadePeople::kSize] = {};
+    const int k = OurEncounterList(encs, MadePeople::kSize);
+    for (int i = 0; i < k; ++i) {
+        const int out = TakeOut(encs[i], 0);
+        g_nullsOut += static_cast<uint64_t>(out);
+        if (out && g_endLines.Allow(now)) {
+            Log("spawn: encounter %p (persons of ours): %d null roster slot(s) taken out of its lists "
+                "(a roster ended with no end seen)",
+                reinterpret_cast<void*>(encs[i]), out);
+        }
+    }
+}
+
+// The second net at +0xA49D20 (the game's thread): a null roster is passed over, not read.
+void OnWalkRoster(SafetyHookContext& ctx) {
+    uintptr_t roster = 1;
+    if (!Read(static_cast<uintptr_t>(ctx.rsi), &roster, sizeof(roster)) || roster) return;
+    ctx.rip = Base() + kWalkNextAt;
+    const uint64_t n = g_walkNulls.fetch_add(1, std::memory_order_relaxed) + 1;
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_walkLineMs.load(std::memory_order_relaxed);
+    if ((n == 1 || now - last >= 10000) && g_walkLineMs.compare_exchange_strong(last, now)) {
+        Log("spawn: the director's walk (+0xA49D20) passed over a NULL roster slot (director %p, slot "
+            "%p; %llu so far): a roster left an encounter's list with no end the mod saw",
+            reinterpret_cast<void*>(ctx.r13), reinterpret_cast<void*>(ctx.rsi),
+            static_cast<unsigned long long>(n));
+    }
+}
+
 // The backstop at +0xA4B5F5 (the game's thread): a null roster is passed over, not read.
 void OnDirectorRoster(SafetyHookContext& ctx) {
     if (!g_personOn.load(std::memory_order_relaxed)) return;
@@ -555,7 +667,8 @@ void AskPerson(Member& m, int k) {
     }
     done(Ask::Made);
     m.madePerson = person;
-    HoldEncounterOf(m.roster);  // no roster of its group can die while it stands there
+    // No hold (crash 12): a roster's end clears its weak slots whatever its count, so a reference
+    // never kept a slot; the encounter lists are kept null-free instead (TakeOut).
     // Ended with its group (any roster of its encounter ending), or when calm play stops.
     g_people.Add(person, m.roster, Get<uintptr_t>(m.roster + kRosterEncounter, 0));
     float gameAt[3] = {};
@@ -937,6 +1050,11 @@ void Summary(uint64_t now) {
         g_holds.count(), static_cast<unsigned long long>(g_holdsTaken),
         static_cast<unsigned long long>(g_holdsLet), static_cast<unsigned long long>(g_holdsFailed),
         static_cast<unsigned long long>(g_rosterEnds));
+    Log("spawn: encounter lists: %llu ended-roster slot(s) and %llu null slot(s) taken out of encounters "
+        "with persons of ours (%llu faults); the walk's second net passed %llu null(s) (%s)",
+        static_cast<unsigned long long>(g_listOut), static_cast<unsigned long long>(g_nullsOut),
+        static_cast<unsigned long long>(g_weakFaults),
+        static_cast<unsigned long long>(g_walkNulls.load()), g_walkGuard ? "on" : "NOT installed");
     Log("spawn: cleanup: %llu forgotten members cleared (%d left for the game to unload%s; a removal "
         "from a roster's list: %s)",
         static_cast<unsigned long long>(g_leftCleared), g_left.count(),
@@ -975,9 +1093,12 @@ void SetGame(uintptr_t base, bool ready) {
                          CodeMatches(kSetSpinAt, kSetterCode, sizeof(kSetterCode));
     g_recordReady.store(ready && CodeMatches(kKindRecordAt, kKindRecordCode, sizeof(kKindRecordCode)));
     g_endReady.store(ready && CodeMatches(kEndEntityAt, kEndEntityCode, sizeof(kEndEntityCode)));
-    // Our persons are made only if they can be ended with their group (the entity end).
+    g_weakReady.store(ready && CodeMatches(kWeakRegAt, kWeakRegCode, sizeof(kWeakRegCode)) &&
+                      CodeMatches(kWeakUnregAt, kWeakUnregCode, sizeof(kWeakUnregCode)));
+    // Our persons are made only if they can be ended with their group (the entity end) and their
+    // encounters kept null-free (the weak calls, crash 12).
     g_personReady.store(member && maker && matrix && setters && g_recordReady.load() &&
-                        g_endReady.load());
+                        g_endReady.load() && g_weakReady.load());
     // The backstop: installed with the person path, removed with the system.
     if (!ready) {
         g_directorGuard = {};
@@ -989,6 +1110,16 @@ void SetGame(uintptr_t base, bool ready) {
     }
     Log("spawn: the encounter director's backstop (+0xA4B5F5: a null roster is passed over) %s",
         g_directorGuard ? "installed" : "NOT installed");
+    // The second net (crash 12), with or without persons: the director's other walk.
+    if (!ready) {
+        g_walkGuard = {};
+    } else if (!g_walkGuard && CodeMatches(kWalkRosterAt, kWalkRosterCode, sizeof(kWalkRosterCode)) &&
+               CodeMatches(kWalkNextAt, kWalkNextCode, sizeof(kWalkNextCode))) {
+        g_walkGuard = safetyhook::create_mid(reinterpret_cast<void*>(base + kWalkRosterAt), &OnWalkRoster);
+    }
+    Log("spawn: the director walk's second net (+0xA49D20: a null roster slot is passed over, logged) "
+        "%s; encounter lists of ours kept null-free with the game's weak calls (+0x8427A0, +0x842890): %s",
+        g_walkGuard ? "installed" : "NOT installed", g_weakReady.load() ? "ready" : "NOT as expected");
     Log("spawn: the person path is %s (the roster's member person +0xB4BA50 %s, the person maker "
         "+0xB941B0 %s, SetWorldMatrix +0x93F2E0 %s, the velocity and spin setters %s); more_enemies.txt "
         "person %s",
@@ -1129,9 +1260,10 @@ void Tick(bool playing) {
         }
     }
     g_wasCalm = calm;
+    CompactOurEncounters(now);  // crash 12: no null left where our persons stand
     if (calm) {
         AskPersons();
-        LetGoHolds(now);  // and hold what its group listed since
+        LetGoHolds(now);  // lets go of any hold left (none are taken since crash 12)
     }
     StepMembers(now, calm);
     if (playing) Census(now);
@@ -1210,6 +1342,16 @@ void RosterEnded(uintptr_t roster) {
     std::lock_guard lock(g_lock);
     ++g_rosterEnds;
     g_leftCleared += static_cast<uint64_t>(g_left.RosterEnded(roster));
+    // Crash 12: the encounters of ours that list it, found before its persons leave the table (its
+    // own encounter among them), and it is taken out of them below, before its end clears the slots.
+    uintptr_t encs[MadePeople::kSize + 1] = {};
+    int k = OurEncounterList(encs, MadePeople::kSize);
+    {
+        const uintptr_t own = Get<uintptr_t>(roster + kRosterEncounter, 0);
+        bool have = false;
+        for (int i = 0; i < k; ++i) have = have || encs[i] == own;
+        if (own && !have && g_people.HasGroup(roster, own)) encs[k++] = own;
+    }
     // Our persons of its encounter (its group) end with it, before it lets anything go, as the
     // game's own people leave with their group (docs: "The game's bookkeeping").
     {
@@ -1230,6 +1372,16 @@ void RosterEnded(uintptr_t roster) {
             Log("spawn: roster %p (encounter %p) ended: %d of our %d person(s) of its group ended with "
                 "it (the game's end of an entity tree, +0x849E30)",
                 reinterpret_cast<void*>(roster), reinterpret_cast<void*>(encounter), ended, n);
+        }
+    }
+    for (int i = 0; i < k; ++i) {
+        const int out = TakeOut(encs[i], roster);
+        g_listOut += static_cast<uint64_t>(out);
+        if (out && g_endLines.Allow(GetTickCount64())) {
+            Log("spawn: roster %p ended: taken out of encounter %p's lists (%d slot(s); its own "
+                "encounter %p), where persons of ours stood: no null left for its director",
+                reinterpret_cast<void*>(roster), reinterpret_cast<void*>(encs[i]), out,
+                reinterpret_cast<void*>(Get<uintptr_t>(roster + kRosterEncounter, 0)));
         }
     }
 }
