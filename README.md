@@ -56,7 +56,7 @@ The update before it, **0.2, the Samurai update** (2026-12-09), brought the spir
 challenge's chain-slash and the mod's own VR menu.
 
 > **In testing now (built 2026-12-10, not yet confirmed):** a steady view after many reloads; the right trigger (or
-> walking in) mounts the horse and takes loot, doors and prompts; arm swings carry Jin up to 3x his run, with a quick
+> walking in) mounts the horse and takes loot, doors and prompts; arm swings carry Jin up to twice his sprint, with a quick
 > dash; a hard head punch launches a normal enemy; enemies' swords with both grips; an easier tanto sheathe; weapons
 > fly from Jin's hands when he dies; a riding tune for pop-in. Being built: Kage-Kubi's blink and smoke
 > assassinations, the view kept out of enemies' bodies, and the spirit respawn.
@@ -307,7 +307,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Several melee enemies attack at once, and archers shoot in turns
 - 🟡 Legends Oni in single player (`legends_enemies.txt`): Oni members with Oni rules and their Oni masks; the
   Mongols stay the game's own
-- ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger. The file can ask
+- ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger (the extra enemies are turned off in this update while a spawner crash is fixed). The file can ask
   for more (up to `size 12`, `animals` for wildlife), but nine times crashed the game in testing. Use a spare save
   slot: a camp may keep its extras in your save
 - 🧪 New: Legends Oni in groups of their own, made by the game itself
