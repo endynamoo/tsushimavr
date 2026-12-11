@@ -30,6 +30,20 @@ static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, SetPipelineState) ==
               slot::kSetPipelineState);
 static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, ResourceBarrier) == slot::kResourceBarrier);
 static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, ExecuteBundle) == slot::kExecuteBundle);
+static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, SetGraphicsRootSignature) ==
+              slot::kSetGraphicsRootSignature);
+static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, SetGraphicsRootDescriptorTable) ==
+              slot::kSetGraphicsRootDescriptorTable);
+static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, SetGraphicsRoot32BitConstant) ==
+              slot::kSetGraphicsRoot32BitConstant);
+static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, SetGraphicsRoot32BitConstants) ==
+              slot::kSetGraphicsRoot32BitConstants);
+static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, SetGraphicsRootConstantBufferView) ==
+              slot::kSetGraphicsRootConstantBufferView);
+static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, SetGraphicsRootShaderResourceView) ==
+              slot::kSetGraphicsRootShaderResourceView);
+static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, SetGraphicsRootUnorderedAccessView) ==
+              slot::kSetGraphicsRootUnorderedAccessView);
 static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, IASetIndexBuffer) ==
               slot::kIASetIndexBuffer);
 static_assert(TSV_SLOT(ID3D12GraphicsCommandListVtbl, OMSetRenderTargets) ==

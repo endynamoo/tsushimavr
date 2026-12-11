@@ -1,6 +1,7 @@
 # Mesh slicing: cut an enemy along the blade's plane (research, 2026-12-11)
 
-> **Status (2026-12-11):** research only. Nothing built; no src changes. Tags: **[static]** read in the
+> **Status (2026-12-11):** research, and the stage-0 probe is built (`slice.txt`, read only,
+> untested in the game: see "Stage 0 results (to fill live)"). No slicing is built. Tags: **[static]** read in the
 > exe (`GhostOfTsushima.exe` v1053.9.1110.1020) or the mod's code, **[trace]** from
 > `draw_trace_1.log` (2026-12-03) and `draw_trace_2.log` (2026-12-05) in the game folder, **[live]**
 > from the game folder's `tsushimavr*.log` (10 logs, read 2026-12-11), **[hypothesis]** not checked.
@@ -394,6 +395,73 @@ A new switch file, registered in `src/launcher/LauncherCore.h` and `tools/uninst
 
 **Stop rule:** if stage 0 shows neither the constant address nor the thread tags the victim's D3D12
 draws, stop before stage 1. The engine-level swap (1a, way 3) is then a separate research task.
+
+## Stage 0 results (to fill live)
+
+**Built (2026-12-11, untested in the game):** `slice.txt` (no word, or `probe`) turns on a
+read-only probe. Nothing on screen changes: every hook calls the original with the same arguments.
+
+- `src/platform/SliceProbe.{h,cpp}` holds the probe. `src/render/Slice.h` is its pure part:
+  the container, signature and RTS0 parsers, the matrix test and the verdict, checked by
+  `slice_selftest`.
+- The draw trace's command-list hooks (`DrawTrace.cpp`) now also cover the graphics root
+  arguments: `SetGraphicsRootSignature`, `DescriptorTable`, `32BitConstant(s)` and root
+  `CBV`/`SRV`/`UAV`. They go in for `slice.txt` as well as for `draw_trace.txt`.
+- A trace saved with both files has `ROOTSIG`, `ROOT[p] CBV ...` and `SLICE his next draw: ...`
+  lines. Its header lists the root signature shapes and the VS output signatures.
+- Device hooks: `CreateRootSignature` (slot 16), `CreateGraphicsPipelineState` (10),
+  `CreatePipelineLibrary` (44) with the library's `LoadGraphicsPipeline`/`LoadPipeline`, and
+  `CreatePipelineState` (47, the stream, walked subobject by subobject).
+- The engine side:
+  - sites A/B (every record, one owner read);
+  - the palette binder `+0xAAD940`, which reads context `+0x22B0`/`+0x2390` before and after the
+    original;
+  - `dismember::NoteHit` for the last hit.
+- Probe.cpp's upload-buffer tracking hands each persistently mapped upload buffer to the probe,
+  to turn the block's CPU pointer into a GPU address.
+- **The marked enemy** is the one Jin hit in the last 15 s, else the nearest living enemy within
+  15 m (`AllFoesNear`). His draws are those whose binding owner (`+0x68`) is the person or his model
+  (`person+0x2E8`).
+- **Throttled:** a summary every 2 s, totals every 10 s when they change, at most 2000 lines.
+- **Safe:** every game or upload-memory read is SEH-guarded. The first fault logs
+  `slice probe: OFF until restart: a guarded read faulted in <where>` and the probe stops.
+  The render threads never lock or log.
+
+**One bout to run it:**
+
+1. Put `slice.txt` (empty, or the word `probe`) in the game folder. Start from the launcher and
+   record the bout.
+2. Find a group of swordsmen in daylight, so that shadows are drawn.
+3. Stand about 5 m from one, looking at him and his shadow, for about 10 s. He is the nearest, so
+   he is marked.
+4. Hit him once without killing him. He is now marked as "the one Jin last hit" for 15 s. Keep
+   looking at him for 10 s more.
+5. Kill him. Quit.
+6. For a raw trace as well, put `draw_trace.txt` in the folder and save it again while looking at
+   him. That writes `draw_trace_<n>.log` with the `SLICE` lines.
+7. Read the `slice probe:` lines in `tsushimavr*.log`.
+
+**The lines that settle each hypothesis:**
+
+| # | Hypothesis | The line | Settled when |
+|---|---|---|---|
+| 1 | One enemy's D3D12 draws can be told apart | `slice probe: H1 (2 s) his records N (followed by a D3D12 draw on the same thread: N), binder N (blocks in an upload buffer N, not N); binds at his block: exact N, inside N; his D3D12 draws: by address N (same thread as his record N), by tag N, both N; passes: main N, shadow N, other N; verdict: ...` | Several 2-s windows with `his records` > 0 agree on the `verdict:`. **By the constant address:** `by address` is about `his records` and `exact` > 0. **By the thread tag:** `followed by a D3D12 draw on the same thread` is about `his records`, and `both` is about `by tag`. If no window says YES, the stop rule applies: `NO: neither ... (stop rule)` |
+| 1 | ...and why, if not | `slice probe: H1 his last block: context +0x22B0 -> cpu 0x... (mapped\|private, protect 0x..., write-combined: an upload heap) -> gpu 0x... ; its buffer gpu 0x... size N is bound by root CBV N times (params 0x...), root SRV N (0x...), root UAV N; his block bound at params 0x...` | `blocks in an upload buffer 0` with `write-combined` means the buffer was made by a call the mod does not track (`CreateCommittedResource1/2/3`): add those hooks. `private` (not write-combined) means the block is engine memory that is copied later. The address way is then out, and the tag way is the test. `root CBV 0` with SRV binds means the ring is bound as a buffer view (an SRV) and his block is indexed inside it |
+| 1 | Which passes, and how he is drawn | `slice probe: H1 his owner word matched the person N, his model N; engine passes: main N, shadow N, other N; his D3D12 draws by call: Draw N, DrawIndexed N, ExecuteIndirect N; by depth target: 2560x1440 D32_FLOAT_S8X24_UINT (main) N, 3072x3072 D32_FLOAT (shadow) N` | The depth targets name the passes his draws are in. `ExecuteIndirect` > 0 means the GPU-driven path (counts in GPU memory) |
+| 2 | One root CBV can be appended | `slice probe: H2 root signatures: N made, N parsed (v1.0 a, v1.1 b, v1.2 c), most M of 64 DWORDs, one more root CBV fits in X, GS denied in Y, heap directly indexed in Z; ...` and, for his own, `slice probe: H2/H4 his PSO 0x... (...): root signature 0x... (v1.x, ... K of 64 DWORDs, ... flags F; one more root CBV fits)` | `fits` on every one of his root signatures. `noGS` in his flags means the append must also clear `DENY_GEOMETRY_SHADER_ROOT_ACCESS`. A `HEAPIDX` count over 0 means SM 6.6 bindless is in use (way 2) |
+| 3 | The shadow cameras' matrices | `slice probe: H3 engine camera (kind 1, shadow, his records N) 0x...: K matrices in its first 2048 bytes`, then `slice probe: H3   +0xOFF orthographic (projection or view-projection) [...]`. From D3D12: `slice probe: H3 his shadow-pass draw (3072x3072): root CBV param p 0x...: K matrices ...` | An orthographic matrix at the same offset in every kind-1 camera (or in the same root CBV of his shadow draws), whose values change with the cascade, is the cascade's view-projection. `0 matrices` everywhere leaves H3 open: his shadow stays whole in stage 1, as planned |
+| 4 | The VS output layouts, DXIL or DXBC | `slice probe: H4 VS #k: vs_6_0 DXIL, OSG1 7 outputs: SV_Position0 xyzw r0, ...`. His PSO lines name the `VS #k` they use. The totals say `VS DXIL a, DXBC b` | Each of his PSOs maps to a VS line with `SV_Position` and a known container. `(NO SV_Position)` or `with a GS > 0` on his PSOs means stage 1 needs another plan |
+
+**Start-up lines to check first:**
+
+- `slice probe: ON (slice.txt, ...)`
+- `draw trace: command-list hooks will be installed for slice.txt's probe`
+- `slice probe: device hooks: CreateRootSignature yes, CreateGraphicsPipelineState yes, ...`
+- `draw trace: command list vtable ... hooked (26 of 26 slots, ...)` (25 without List7)
+- `headwear: the probe's hook on the palette binder (+0xAAD940) made`
+- `slice probe: marked 0x... (model 0x...), the nearest living enemy, N cm away`
+
+**Results:** _(to fill from the first bout: the date, the log file, and the lines quoted for 1 to 4)_
 
 ## 6. Prior art (ideas only, clean room)
 

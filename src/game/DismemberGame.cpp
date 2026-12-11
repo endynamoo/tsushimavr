@@ -14,6 +14,7 @@
 
 #include <safetyhook.hpp>
 
+#include "platform/SliceProbe.h"
 #include "common/Log.h"
 #include "feature/Feature.h"
 
@@ -901,6 +902,7 @@ Config Current() {
 }
 
 void NoteHit(const Blow& blow) {
+    sliceprobe::NoteHit(blow.target);  // slice.txt's probe marks the one Jin last hit
     if (!g_installed.load(std::memory_order_acquire) || !blow.target) {
         return;
     }
