@@ -291,7 +291,7 @@ turns it on. Words on any line; a number out of range keeps the default.
 |---|---|---|
 | `off` (or `on`) | on while the file is there; off without it | |
 | `range <m>` (the target's distance) | 8 | 2 to 15 |
-| `cooldown <s>` | 8 | 0 to 120 |
+| `cooldown <s>` | 0 (none, 2026-12-11) | 0 to 120 |
 | `cost <n>` (Resolve, when it can be read) | 1 | 0 to 10 |
 | `fade <s>` (the black-out's hold, 0: none) | 0.15 | 0 to 1.5 |
 | `pair stab` / `pair assassinate` / `pair finisher` / `pair heavy` (the cut) | stab | |

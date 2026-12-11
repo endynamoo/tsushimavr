@@ -318,7 +318,7 @@ Jin's and the katana's tables hold is only known in the game.
 | `hold <s>` (how long the right trigger is held) | 0.5 | 0.1 to 3 |
 | `time <s>` | 12 | 1 to 120 |
 | `steal <share>` (of each hit's damage) | 0.25 | 0 to 2 |
-| `cooldown <s>` (from the end) | 30 | 0 to 600 |
+| `cooldown <s>` (from the end) | 0 (none, 2026-12-11) | 0 to 600 |
 | `cost <Resolve>` | 1 | 0 to 10 |
 | `sheathe 0` (sheathing does not end it) | 1 | |
 | `blade <word>` (a catalogue entry), `blade off` | `fireblade` | |

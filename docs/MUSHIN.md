@@ -52,7 +52,7 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
    (the strike's slow motion outlasts `time`), on sheathing (after a draw in the focus), a
    cutscene, a menu, Jin's death, a standoff starting (its kick owns the focus there), or
    `mushin.txt` removed; never later than 12 s. A light tick on the right controller.
-6. **The cooldown.** `cooldown` (8 s) after the end: a kick before that gets a light buzz and the
+6. **The cooldown.** `cooldown` (default 0 since 2026-12-11: none) after the end: a kick before that gets a light buzz and the
    log line `Mushin: the kick refused: still cooling down`.
 7. **Resolve.** Outside a standoff it needs `resolve` (1) of the game's Resolve to begin; with too
    little, a light buzz and no focus. Then it drains (below, "The drain and the speed"); with
@@ -1133,7 +1133,7 @@ on any line:
 |---|---|---|
 | `slow <x>` | 0.3 | 0.05 to 1 |
 | `time <s>` | 3 | 0.5 to 10 |
-| `cooldown <s>` | 8 | 0 to 120 |
+| `cooldown <s>` | 0 (none, 2026-12-11) | 0 to 120 |
 | `damage <x>` (times the weapon's) | 6 | 1 to 100 |
 | `resolve <n>` (spent outside standoffs) | 1 | 0 to 10 |
 | `resolve at <hex>` (Jin's offset of Resolve) | `43A4` (the game's, when its code matched) | 1 to FFFF |

@@ -61,7 +61,7 @@ Jin's chest). Now:
 - **Speed 300** by default then (35 cm/s since 2026-12-08, the owner: "bring that all the way
   down"; `Iai.h` `kSpeedDefault`): bout 230's casual draws left the scabbard at 30 to 252 cm/s, the
   meant ones at 411 to 794. **Reach 2.5 m**; the own cut after an ask goes to the reach + 0.5 m.
-  The 6 s cooldown stays.
+  The cooldown (if one is set) stays.
 - The log: `Iai: FLASH by ...: the mod's own cut at once (no game move); cooldown 6.0 s, ...`,
   then `Iai: the OWN CUT on X 1.7 m by a ray from his chest (no game move: Jin keeps his body):
   100.0 damage ... a kill (0.00 left), his reaction the game's own to the hit` (or `... by no ray
@@ -117,7 +117,7 @@ cooldown.
    300 ms after LB, before any X), so the asked counter should run at 1.00. If the log shows less,
    phase 2 compensates (the research's section 2.6).
 5. **A sharp pulse** in both hands (70 ms) at the flash.
-6. **The cooldown:** 6 s from a flash that struck (`cooldown`). It is given back when nothing at
+6. **The cooldown:** `cooldown` s (default 0 since 2026-12-11: none) from a flash that struck (`cooldown`). It is given back when nothing at
    all happened. `cost 1` makes it spend Resolve too (none while infinite_resolve.txt is on).
 
 An ask that throws turns the ask off until the game restarts, for Mushin's dive too (as
@@ -143,7 +143,7 @@ A development switch: on with no file; `off` in it turns it off. Words on any li
 | `dash_reach` | 8 | 2 to 20 m | how far the dash goes |
 | `dash_cone` | 60 | 10 to 90 deg | either side of the gaze, for the dash |
 | `strike` | own | own, dive, counter | the own cut at once; or the dash strike, or the parry counter, asked first |
-| `cooldown` | 6 | 0 to 120 s | after a flash that struck |
+| `cooldown` | 0 (none, 2026-12-11) | 0 to 120 s | after a flash that struck |
 | `cost` | 0 | 0 to 10 | Resolve per flash |
 | `key` | the strike's | hex, not 0 | the ability asked with `strike dive` or `counter` (a bad one keeps the default, logged) |
 | `kill` | off | | his health lowered just before the ask so the counter kills, only if `damage` times the weapon's would kill him too (a brute keeps his) |

@@ -13,21 +13,23 @@
 //
 // The spells (their effect ids in hand_signs.txt's `as`):
 //   ghost_host  Ghost Host's clones (GhostHost.h). Needs 1 Resolve; ghost_host.txt's own cost
-//               is spent by the spell itself. Cooldown 30 s.
+//               is spent by the spell itself.
 //   chi_homura  Chi-Homura's fire blade from a sign (ChiHomura.h), no pose. Its own cost and
-//               gate (chi_homura.txt). Cooldown 30 s.
+//               gate (chi_homura.txt).
 //   kemuri      The game's smoke bomb set off at Jin's feet (SmokeAtPoint.h, the Kage-Kubi way).
-//               One of Jin's smoke bombs, or 1 Resolve when he has none. Cooldown 15 s.
-//   guide       The VR menu. Free, no cooldown.
+//               One of Jin's smoke bombs, or 1 Resolve when he has none.
+//   guide       The VR menu. Free.
 //   hachiman    Hachiman's Fury (Hachiman.h): a chain of Mushin's dash-cuts through up to 3
 //               enemies, or the game's own flurry by its key. 3 Resolve, spent when the chain
-//               begins (refunded with no enemy in reach). Cooldown 60 s.
+//               begins (refunded with no enemy in reach).
 //   spirit_dog  The Spirit Dog (SpiritDog.h): one dog made on Jin's side for 20 s. 2 Resolve,
-//               spent when it is made. Cooldown 45 s.
+//               spent when it is made.
+// No spell has a cooldown by default (2026-12-11): Ki (or Resolve) is the only limiter; a spell
+// that is still running (Ghost Host up, Chi-Homura burning) refuses a recast until it ends.
 //
 // jutsu.txt (the game folder; the defaults above without it):
 //   cost <spell> <Resolve>       0 to 10
-//   cooldown <spell> <s>         0 to 600
+//   cooldown <spell> <s>         0 to 600 (default 0: none)
 //   key hachiman <hex>           the game's flurry's ability key, asked first when Jin's katana
 //                                has it (Hachiman.h; not known yet: 0, the dash-cut chain)
 //   off                          no costs and no cooldowns here (each effect's own still apply)
@@ -85,11 +87,13 @@ struct Rule {
 
 inline Rule DefaultRule(Spell s) {
     switch (s) {
-        case Spell::GhostHost: return Rule{1.0f, 30.0f, false, true};
-        case Spell::ChiHomura: return Rule{0.0f, 30.0f, false, true};
-        case Spell::Kemuri: return Rule{1.0f, 15.0f, true, false};
-        case Spell::Hachiman: return Rule{3.0f, 60.0f, false, false};
-        case Spell::SpiritDog: return Rule{2.0f, 45.0f, false, false};
+        // No cooldowns (the owner, 2026-12-11: "No more cooldowns. We cool down when we die"):
+        // Ki is the only limiter. jutsu.txt's `cooldown <spell> <s>` still sets one.
+        case Spell::GhostHost: return Rule{1.0f, 0.0f, false, true};
+        case Spell::ChiHomura: return Rule{0.0f, 0.0f, false, true};
+        case Spell::Kemuri: return Rule{1.0f, 0.0f, true, false};
+        case Spell::Hachiman: return Rule{3.0f, 0.0f, false, false};
+        case Spell::SpiritDog: return Rule{2.0f, 0.0f, false, false};
         default: return Rule{};
     }
 }

@@ -36,7 +36,7 @@ void TestSettings() {
     Check("settings: no file is off (until it has its animation)", !s.on);
     s = Parse(true, "");
     Check("settings: the file there is ON", s.on);
-    Check("settings: the defaults", Near(s.range, 800.0f) && s.cooldownMs == 8000 &&
+    Check("settings: the defaults", Near(s.range, 800.0f) && s.cooldownMs == 0 &&
                                         Near(s.cost, 1.0f) && s.fadeMs == kFadeDefaultMs &&
                                         s.pair == Pair::Stab && s.smoke && !s.smokeCost &&
                                         s.chainMs == 1500 && s.smokeMs == 10000 &&
@@ -53,7 +53,7 @@ void TestSettings() {
               s.fadeMs == 500 && s.pair == Pair::Heavy);
     s = Parse(true, "range 50 cooldown 500 cost 99 fade 9");
     Check("settings: out of range keeps the defaults",
-          Near(s.range, 800.0f) && s.cooldownMs == 8000 && Near(s.cost, 1.0f) && s.fadeMs == kFadeDefaultMs);
+          Near(s.range, 800.0f) && s.cooldownMs == 0 && Near(s.cost, 1.0f) && s.fadeMs == kFadeDefaultMs);
     s = Parse(true, "range 1 range 15");
     Check("settings: range bounds (1 m refused, 15 m taken)", Near(s.range, 1500.0f));
     s = Parse(true, "fade 0 cost 0");
@@ -213,7 +213,7 @@ Situation Ready(uint64_t now) {
 }
 
 void TestRefusals() {
-    const Settings s = Parse(true, "");
+    const Settings s = Parse(true, "cooldown 8");  // set by the player (none by default)
     Gate gate;
     Situation in = Ready(10000);
     Check("refuse: none when all is well", gate.Check(in, s) == Refuse::None);
@@ -586,7 +586,7 @@ void TestLob() {
 }
 
 void TestChain() {
-    const Settings s = Parse(true, "");
+    const Settings s = Parse(true, "cooldown 8");  // set by the player (none by default)
     Gate gate;
     Smoke none;
     Check("chain: no smoke, the full cooldown", CooldownMs(none, 5000, s) == 8000);

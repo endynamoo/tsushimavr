@@ -312,7 +312,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ **Iai Flash:** draw the katana at an enemy within about 4 m in front for your own cut, or up to 20 m away
   for a dash and cut (`iai.txt`). New: sheathing after a parry no longer waits 1.5 s, so the next flash is ready sooner
 - ✅ **Chi-Homura**, the blood blaze: with a sword in the right hand (the katana or a taken enemy sword, not the
-  tanto), hold the right trigger for half a second; no scabbard grip.
+  tanto), hold the right trigger for half a second; no scabbard grip. No cooldown: Ki is the only limit.
   For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Ki, and the blade burns with the
   game's own fire (the fire is new and untested)
   - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
@@ -327,8 +327,10 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 ### Jutsu (hand-sign spells)
 
 - 🟡 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
-  you feel a hum in the controllers. Each spell costs Resolve and has a cooldown
-- 🟡 **Ghost Host:** echoes of Jin that fight on your side
+  you feel a hum in the controllers. Each spell costs Ki; no spell or skill has a cooldown (you cool down when
+  you die)
+- 🟡 **Ghost Host:** echoes of Jin that fight on your side; each of your swings strikes every ghosted enemy in a puff
+  of spirit smoke
 - 🟡 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish
 - 🟡 **Guide:** a sign that opens the VR menu
 - 🟡 **Hachiman's Fury:** a chain of dash-cuts from two signs

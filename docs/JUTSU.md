@@ -170,9 +170,19 @@ keeps the bins apart): a one-line change, not made here.
 **1. Ghost Host (影武者 style "shadow clones"; the mod's name)** — `R+90` (built).
 - Game call [repo]: realhit::CastGhostHost; GhostHost.h's echo hits (ray from each ghost's anchor,
   `echo` x weapon damage) and, with `visible`, GhostClones.cpp's real clones (section 3).
-- Cost 1 Resolve to cast, 0.10 per echo hit, 0.25 per hit taken (ghost_host.txt), 20 s, cooldown
-  30 s (new).
+- Cost 1 Resolve to cast, 0.10 per echo hit, 0.25 per hit taken (ghost_host.txt), 20 s, no cooldown
+  (2026-12-11: Ki is the only limiter; a recast while it is up is refused).
 - Feedback: the cast pulse; each echoed swing a light pulse on the sword hand (new); the clones.
+- 2026-12-11, "it didn't do anything" (log 12:28:41): five clones were asked of Mongol rosters
+  (no ally roster near) and all five were given up at 6 s (GhostHost.h kAppearMs), before the spawn
+  system asked their persons (it waits for the encounter to be whole for 3 s, at its looks; groups'
+  members appeared 3.5 to 8.5 s after they were made; its own limit is 12 s). The echo struck only
+  on Jin's swings, and his sword stayed sheathed; its sparks show only with sparks.txt. Fixed: a
+  clone is waited for 13 s; the ghosts strike on their own every `strike` s (4; free, no swing
+  needed); every ghost's arrival and strike sets off the game's smoke bomb there (`smoke` s apart
+  at one ghost, 4) and plays the Legends spawn-in's sound; the hit is the game's own (blood). Time
+  30 s. Still open: a clone copied from a Mongol roster shares its team id (section 3.2); the log
+  says whether the game calls it hostile after the turn.
 
 **2. Chi-Homura (血焔, the fire blade)** — `L+90`.
 - Today it starts from a pose (the katana sheathed, hands on scabbard and hilt) and R3 [repo,
@@ -183,7 +193,7 @@ keeps the bins apart): a one-line change, not made here.
   by +0x74DC30 [static, EffectCatalogue.h; the global psys scan on fix/chi-homura-fx-2]. Default
   `fireblade` on the blade, `burn` round Jin, optional `leech` on drained enemies. The drain heals
   Jin per hit (OnDamage).
-- Cost and time: Chi-Homura's own (chi_homura.txt); cooldown 30 s.
+- Cost and time: Chi-Homura's own (chi_homura.txt); no cooldown (a recast while it burns is refused).
 - Risk: the psys may not be in the katana's or Jin's prefab tables in story mode (only known
   live; fix/chi-homura-fx-2's scan is the answer). Until it shows, the drain still works.
 
@@ -193,7 +203,7 @@ in a poison smoke cloud that staggers nearby enemies", 55 s cooldown) [public: F
   feet (+0xBABA70(ammo 19, matrix)) and set off at once (+0xBB0460, fuse 0), as Kage-Kubi's
   `smoke cost 1` does (CameraProbe SpendSmokeBomb takes one of Jin's). The game's smoke then does
   what it does in the story: enemies lose Jin, and an assassination window opens.
-- Cost: one of Jin's smoke bombs; with none, 1 Resolve instead. Cooldown 15 s.
+- Cost: one of Jin's smoke bombs; with none, 1 Resolve instead. No cooldown.
 - Feedback: the smoke itself, a low long pulse on both hands. Optional `smokeheal` psys
   (`fx_legends_smoke_heal`) round Jin, if it is in his table.
 
@@ -215,7 +225,7 @@ lightning-fast strikes against a group of enemies", 3 Resolve [public: Fextralif
     `[weapon+0x28]+0x350`, 0xE0 each, as GhostClones scans) and ask the key with reason 123 at the
     nearest enemy. A `hachiman probe` word logs every row key of Jin's katana while Legends'
     `UltimateFlurry*` kind is looked up; if a key matches, B replaces A's cuts.
-- Cost 3 Resolve (refused below), cooldown 60 s.
+- Cost 3 Resolve (refused below), no cooldown.
 - **Built (step 5, src/game/Hachiman.h, untested live):** path A as above (8 m from Jin, then
   8 m from each last target; the cuts never handed to Mushin, so no draw-cut Resolve on top).
   Path B: the first cast of a session logs every row key of Jin's katana (read only);
@@ -228,7 +238,7 @@ lightning-fast strikes against a group of enemies", 3 Resolve [public: Fextralif
 - Game call: one ally made through the SpawnSystem (section 3) from an animal roster entry (a
   wild dog archetype, AnimalKind.h), turned to Jin's side like a clone, 25 s, then Release. Same
   risks as the clones plus "is any dog roster near".
-- Cost 2 Resolve, cooldown 45 s. Post-beta if the clones are not solid by Tuesday.
+- Cost 2 Resolve, no cooldown. Post-beta if the clones are not solid by Tuesday.
 - **Built (step 6, src/game/SpiritDog.h, untested live):** the kind is the first resident dog,
   wolf or Oni dog kind (enemies::RosterKinds, read only) the spawn manager may spawn; made by
   spawnsys::Spawn (caller `spirit`, Faction::Ally) in a hostile roster within 40 m, turned like a
