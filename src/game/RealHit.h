@@ -226,6 +226,7 @@ struct FistFeed {
     float knuckles[2][2][3] = {};   // [side][from the wrist's side, to the fingers']
     bool arm[2] = {};               // the forearm's place is known
     bool guards[2] = {};            // and it guards now (unarmed::ArmInFront)
+    uint8_t place[2] = {};          // where it is (unarmed::ArmPlace), for the log
     bool mayParry[2] = {};          // its hand is empty
     float forearm[2][2][3] = {};    // [side][the elbow's end, past the wrist]
     float root[3] = {};             // Jin's root: the fists' and arms' speed is against it

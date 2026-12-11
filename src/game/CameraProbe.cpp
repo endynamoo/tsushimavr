@@ -10692,10 +10692,12 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
                 continue;
             }
             float from[3], to[3];
-            if (unarmed::Forearm(hands, a.elbow, a.wrist, from, to)) {
+            if (unarmed::GuardForearm(hands, a.elbow, a.wrist, from, to)) {
                 feed.arm[side] = true;
-                feed.guards[side] = unarmed::ArmInFront(from, to, chest, torso.forward, torso.up,
-                                                        hips, feed.config.always);
+                const unarmed::ArmPlace place = unarmed::ArmPlaceOf(
+                    from, to, chest, torso.forward, torso.up, hips, feed.config.always);
+                feed.place[side] = static_cast<uint8_t>(place);
+                feed.guards[side] = unarmed::Guards(place);
                 feed.mayParry[side] = fingers && g_handFree[side].load(std::memory_order_relaxed);
                 nativedraw::ToModel(from, root, feed.forearm[side][0]);
                 nativedraw::ToModel(to, root, feed.forearm[side][1]);
