@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.46, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.47, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -201,7 +201,7 @@ Onryō update.
 - ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half speed
 - ✅ New: a small push toward your target with every melee swing or punch, never with the bow (`lunge.txt`)
 - 🧪 New: **Onryō's Leap**: Jin jumps about 2.5 times higher, leaps once more in mid-air, and takes no fall damage (`jump.txt`)
-- 🟡 Squeeze gaps and crawlspaces taken by walking into them, with no button (loot, doors and shrines are left alone)
+- 🔜 Squeeze gaps and crawlspaces taken by walking into them, with no button (loot, doors and shrines are left alone)
 - ✅ Run by swinging your arms: walk, run and sprint by how fast you swing; new: past a sprint, faster arms take Jin
   up to twice his sprint speed
 - ✅ Downed is not dead: the game has his body until he gets up, and the sword flies from his hand when he dies (no way to bring him back yet)
@@ -232,7 +232,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Dropped-weapon finder: a small orange marker over every dropped weapon or scabbard, even in tall grass, that
   pulses within force-pull reach
 - 🧪 Wipe the blood off with a pinch of the left trigger: one full stroke from the guard to the tip cleans the blade
-- 🟡 Your equipment is remembered with each save: what you carry, and a tanto left in the world stays where it lay
+- 🔜 Your equipment is remembered with each save: what you carry, and a tanto left in the world stays where it lay
 
 ### Combat
 
@@ -264,9 +264,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Punch with your fists, and block and parry with your forearms; an empty-hand parry never draws the katana
 - ✅ Grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand; open hands
   never hit, and a fist grabs nothing
-- 🟡 Punches do light damage, wear down a guard and stagger; a hard punch to the head stuns and knocks him back
+- 🧪 Punches do light damage, wear down a guard and stagger; a hard punch to the head stuns and knocks him back
   (elites lose their guard, bosses stagger)
-- 🟡 A hard head punch knocks a normal enemy down, with the game's own fall and get-up (elites stumble)
+- 🧪 A hard head punch knocks a normal enemy down, with the game's own fall and get-up (elites stumble)
 - 🔜 Coming: the charged punch, Jin's launching kick after a perfect forearm parry, and hand-to-hand weapons such as
   iron claws and gauntlets with retractable blades
 
