@@ -40,7 +40,8 @@ void TestDefaults() {
     Check("defaults: gains", Near(c.gain(Source::PerfectParry), 0.5f) && Near(c.gain(Source::PerfectDodge), 0.4f) &&
                                  Near(c.gain(Source::Parry), 0.1f) && Near(c.gain(Source::Kill), 0.25f));
     Check("defaults: regen 0.05 to 1 key", Near(c.regen(), 0.05f) && Near(c.regenTo, 1.0f));
-    Check("defaults: Mushin 4 s a key, 0.25 a cut", Near(c.mushinDrain, 4) && Near(c.mushinSwing, 0.25f));
+    Check("defaults: Mushin costs once, nothing a cut (a toggle by the kick)",
+          Near(c.mushinDrain, 0) && Near(c.mushinSwing, 0.0f));
     Check("defaults: no Ki cooldowns (stage 1)", c.cost(Ability::Hachiman).cooldownMs == 0);
     Pool p;
     Check("defaults: the pool starts at `start`", Near(p.Have(), 3) && p.Keys() == 3);

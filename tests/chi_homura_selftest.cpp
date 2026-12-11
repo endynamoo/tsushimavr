@@ -36,16 +36,18 @@ void TestName() { Check("name: Chi-Homura, one constant", std::strcmp(kName, "Ch
 void TestSettings() {
     Settings s = Parse(false, "");
     Check("settings: no file is ON (a development switch)", s.on);
-    Check("settings: the defaults", s.timeMs == 12000 && Near(s.steal, 0.25f) &&
-                                        s.cooldownMs == 0 && Near(s.cost, 1.0f) &&
-                                        s.sheatheEnds && s.blade.count == 0 && s.aura.count == 0 &&
+    Check("settings: the defaults (a toggle: no time limit, the sheathe keeps it)",
+          s.timeMs == 0 && Near(s.steal, 0.25f) && s.cooldownMs == 0 && Near(s.cost, 1.0f) &&
+                                        !s.sheatheEnds && s.blade.count == 0 && s.aura.count == 0 &&
                                         s.drain == kBloodShot && s.bladePoints == 3 &&
                                         Near(s.bladeFrom, 20.0f) && Near(s.bladeTo, 80.0f) &&
                                         s.bladeJoint == -1 && Near(s.auraUp, 90.0f) &&
                                         s.auraJoint == -1 && s.everyMs == 400 &&
                                         Near(s.fade, 0.4f) && !s.probe);
     s = Parse(true, "");
-    Check("settings: an empty file is the defaults", s.on && s.timeMs == 12000);
+    Check("settings: an empty file is the defaults", s.on && s.timeMs == 0);
+    Check("settings: time 0 is forever, time 12 a limit",
+          Parse(true, "time 0").timeMs == 0 && Parse(true, "time 12").timeMs == 12000);
     s = Parse(true, "OFF");
     Check("settings: off", !s.on);
     s = Parse(true, "time 20, steal 0.5\ncooldown 10 cost 2 sheathe 0 every 0.25 fade 1");
@@ -54,7 +56,7 @@ void TestSettings() {
                                        !s.sheatheEnds && s.everyMs == 250 && Near(s.fade, 1.0f));
     s = Parse(true, "time 0.2 steal 9 cooldown 9999 cost 50 every 0.001 fade 9");
     Check("settings: out of range keeps the defaults",
-          s.timeMs == 12000 && Near(s.steal, 0.25f) && s.cooldownMs == 0 &&
+          s.timeMs == 0 && Near(s.steal, 0.25f) && s.cooldownMs == 0 &&
               Near(s.cost, 1.0f) && s.everyMs == 400 && Near(s.fade, 0.4f));
     s = Parse(true, "effect 0xAABBCCDD11223344 effect 5 aura 0x1234 drain 0x77");
     Check("settings: the IDs", s.blade.count == 2 && s.blade.id[0] == 0xAABBCCDD11223344ull &&
@@ -230,6 +232,7 @@ Situation Ready(uint64_t now) {
 void TestGate() {
     Settings s;
     s.cooldownMs = 30000;  // set by the player (none by default since 2026-12-11)
+    s.timeMs = 12000;      // set by the player (none by default since 2026-12-11)
     Burn burn;
     Situation in = Ready(1000);
     Check("gate: all clear", burn.Check(in, s) == Refuse::None);
@@ -303,7 +306,32 @@ void TestGate() {
 }
 
 void TestBurn() {
+    {
+        // The toggle (2026-12-11): no time limit, the sheathe keeps it, Stop turns it off.
+        const Settings d;
+        Burn burn;
+        burn.Start(100, true);
+        Watch t;
+        t.known = true;
+        t.now = 100 + 3600000;
+        t.drawn = true;
+        Check("toggle: an hour later it still burns", burn.Update(t, d) == End::None && burn.active());
+        t.drawn = false;
+        t.sheathed = true;
+        Check("toggle: sheathed after the draw it stays lit", burn.Update(t, d) == End::None && burn.active());
+        Check("toggle: its gesture again turns it off", burn.Stop(t.now + 5) && !burn.active() &&
+                                                            burn.endedAt() == t.now + 5);
+        Check("toggle: not twice", !burn.Stop(t.now + 6));
+        Check("toggle: its name", std::strcmp(EndName(End::Toggled), "?") != 0);
+        Settings test = d;
+        test.test = true;
+        Burn tb;
+        tb.Start(100, true);
+        t.now = 200;
+        Check("toggle: `test` still goes out at the sheathe", tb.Update(t, test) == End::Sheathed);
+    }
     Settings s;
+    s.sheatheEnds = true;  // "sheathe 1"
     Watch w;
     w.known = true;
     {

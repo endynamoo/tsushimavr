@@ -89,6 +89,7 @@
 #include "game/LungeGame.h"
 #include "game/SwingGate.h"
 #include "xr/ViGEmGamepad.h"
+#include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::realhit {
@@ -8844,6 +8845,7 @@ void SwapTrack(Track& t) {
 std::mutex g_ghostLock;
 ghosthost::Config g_ghostConfig;  // ghost_host.txt (SetGhostHost)
 std::atomic<bool> g_ghostAsk{false};
+std::atomic<bool> g_ghostUp{false};  // g_ghost.live, for any thread (the toggle)
 std::atomic<uint32_t> g_jinStruck{0};  // hits on Jin with damage (NoteJinStruck)
 
 struct GhostRun {
@@ -8980,6 +8982,46 @@ void GhostSpend(const ghosthost::Config& c, GhostRun& r, float amount, const cha
     if (spent) Log("%s: %s %.2f -> %.2f", ghosthost::kName, ki::Unit(), before, after);
 }
 
+// The spell ends (`why`): the clones go, the log's summary. Turned off by its sign: each ghost
+// vanishes in the spirit smoke, a firm pulse and the banner "Ghost Host: off".
+void GhostEnd(uintptr_t jin, const ghosthost::Config& c, ghosthost::End why, uint64_t now) {
+    const bool toggled = why == ghosthost::End::Toggled;
+    int puffs = 0;
+    if (toggled && jin && c.smoke > 0.0f) {
+        bool fused = false;
+        const bool smoke = smokeatpoint::Ready(&fused) && fused;
+        for (int i = 0; smoke && i < g_ghost.count; ++i) {
+            float anchor[3];
+            if (!GhostAnchor(jin, g_ghost.foes[i], c.anchor, anchor, nullptr)) continue;
+            const float feet[3] = {anchor[0], anchor[1], anchor[2] - 130.0f};
+            if (smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, feet, smokeatpoint::kLiftDefault, 0.0f,
+                                    "Ghost Host: a ghost vanishes")) {
+                ++puffs;
+            }
+        }
+        float at[3] = {};
+        if (Read(jin + 0x180, at, sizeof(at)) && chihomura::SoundPlayOnce(jin, kGhostSound, at) == 1) {
+            ++g_ghost.sounds;
+        }
+    }
+    g_ghost.live = false;
+    g_ghostUp.store(false, std::memory_order_relaxed);
+    ghostclones::End(ghosthost::EndName(why));
+    mushin::SkillGust(0.3f);
+    if (toggled) {
+        xr::CuePulse(0.6f, 160);
+        xr::debugpanellayer::ShowBanner("Ghost Host: off", 2000, ki::kYawDeg, ki::kPitchDeg);
+    }
+    Log("%s: ENDS (%s) after %.1f s: %d swing(s) echoed, %d own strike(s), %d echo hit(s) "
+        "(%d of them the ghosts' own), %d hit(s) taken, %.2f Resolve spent; %d spirit smoke(s), "
+        "%d sound(s)%s",
+        ghosthost::kName, ghosthost::EndName(why), (now - g_ghost.at) / 1000.0, g_ghost.swings,
+        g_ghost.strikes, g_ghost.hits, g_ghost.ownHits, g_ghost.taken, g_ghost.spent, g_ghost.smokes,
+        g_ghost.sounds, toggled ? (puffs > 0 ? "; the ghosts vanish in smoke, banner \"Ghost Host: off\""
+                                             : "; banner \"Ghost Host: off\" (no smoke made)")
+                                : "");
+}
+
 void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool dead) {
     if (!c.on) {
         Log("%s: cast, but ghost_host.txt says \"off\": nothing happens", ghosthost::kName);
@@ -8992,11 +9034,7 @@ void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool de
         return;
     }
     if (g_ghost.live) {
-        // Running, not a cooldown: one Ghost Host at a time (it ends by itself).
-        Log("%s: cast again while it is up (%.0f s of %.0f): refused, nothing spent",
-            ghosthost::kName, (now - g_ghost.at) / 1000.0, c.time);
-        jutsu::Refund(jutsu::Spell::GhostHost, "Ghost Host is already up");
-        xr::TickPulse(0.2f);
+        GhostEnd(jin, c, ghosthost::End::Toggled, now);  // the toggle: its sign again turns it off
         return;
     }
     float resolve = 0.0f;
@@ -9024,6 +9062,7 @@ void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool de
     }
     g_ghost = GhostRun{};
     g_ghost.live = true;
+    g_ghostUp.store(true, std::memory_order_relaxed);
     g_ghost.at = now;
     g_ghost.listedAt = now;
     g_ghost.struckAt = now;
@@ -9033,6 +9072,12 @@ void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool de
     GhostSpend(c, g_ghost, paying.cost, "the cast");
     mushin::SkillGust(0.6f);  // the clone's wind (mushin_wind.txt), and a long pulse
     char list[ghosthost::kMostGhosts * 32] = "";
+    char lasts[48];
+    if (c.time > 0.0f) {
+        std::snprintf(lasts, sizeof(lasts), "%.0f s", c.time);
+    } else {
+        std::snprintf(lasts, sizeof(lasts), "until its sign turns it off");
+    }
     for (int i = 0; i < g_ghost.count; ++i) {
         float anchor[3], apart = 0.0f;
         const bool placed = GhostAnchor(jin, g_ghost.foes[i], c.anchor, anchor, &apart);
@@ -9047,11 +9092,11 @@ void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool de
         std::strncat(list, one, sizeof(list) - std::strlen(list) - 1);
     }
     ghostclones::Begin(c, jin, g_ghost.foes, g_ghost.count, now);
-    Log("%s: UP%s: %d ghost(s) (%s), %.0f%% of the weapon's damage per echo, %.0f s, %.2f "
+    Log("%s: UP%s: %d ghost(s) (%s), %.0f%% of the weapon's damage per echo, %s, %.2f "
         "Resolve a hit dealt, %.2f a hit taken%s; the ghosts strike on their own %s; spirit smoke "
         "%s (%d made at the cast)",
         ghosthost::kName, c.dry ? " (DRY: no hits, no Resolve)" : "", g_ghost.count,
-        g_ghost.count ? list : "no enemy in the fight yet", c.echo * 100.0f, c.time, c.perHit,
+        g_ghost.count ? list : "no enemy in the fight yet", c.echo * 100.0f, lasts, c.perHit,
         c.perTaken, free ? " (infinite_resolve.txt: free)" : "",
         c.strike > 0.0f ? "every few s (ghost_host.txt strike)" : "never (strike 0)",
         c.smoke > 0.0f ? "on" : "off (smoke 0)", g_ghost.smokes);
@@ -9191,17 +9236,7 @@ void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
     w.free = ki::Free();
     w.foes = g_ghost.count;
     const ghosthost::End end = ghosthost::EndNow(c, w, now - g_ghost.at);
-    if (end != ghosthost::End::None) {
-        g_ghost.live = false;
-        ghostclones::End(ghosthost::EndName(end));
-        mushin::SkillGust(0.3f);
-        Log("%s: ENDS (%s) after %.1f s: %d swing(s) echoed, %d own strike(s), %d echo hit(s) "
-            "(%d of them the ghosts' own), %d hit(s) taken, %.2f Resolve spent; %d spirit smoke(s), "
-            "%d sound(s)",
-            ghosthost::kName, ghosthost::EndName(end), (now - g_ghost.at) / 1000.0,
-            g_ghost.swings, g_ghost.strikes, g_ghost.hits, g_ghost.ownHits, g_ghost.taken,
-            g_ghost.spent, g_ghost.smokes, g_ghost.sounds);
-    }
+    if (end != ghosthost::End::None) GhostEnd(jin, c, end, now);
 }
 
 }  // namespace
@@ -9241,6 +9276,8 @@ void SetGhostHost(bool exists, const std::string& text) {
 }
 
 void CastGhostHost() { g_ghostAsk.store(true, std::memory_order_relaxed); }
+
+bool GhostHostUp() { return g_ghostUp.load(std::memory_order_relaxed); }
 
 void AskChainDash(uintptr_t target, bool sure) {
     g_chainSure.store(sure, std::memory_order_relaxed);

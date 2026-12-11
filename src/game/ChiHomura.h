@@ -39,8 +39,10 @@ inline constexpr const char* kName = "Chi-Homura";
 
 // --- Settings (chi_homura.txt, a development switch: on with no file) ------------------------
 
-inline constexpr uint64_t kTimeDefaultMs = 12000;
-inline constexpr uint64_t kTimeLeastMs = 1000;
+// 0: no time limit, it burns until it is turned off (the owner, 2026-12-11: a toggle; the sword's
+// trigger hold, R3 or its sign again turns it off). `time <s>` still sets a limit.
+inline constexpr uint64_t kTimeDefaultMs = 0;
+inline constexpr uint64_t kTimeLeastMs = 1000;  // a limit at least this (0 is none)
 inline constexpr uint64_t kTimeMostMs = 120000;
 inline constexpr float kStealDefault = 0.25f;  // of the health a hit took
 inline constexpr float kStealMost = 2.0f;
@@ -157,7 +159,8 @@ struct Settings {
     float steal = kStealDefault;
     uint64_t cooldownMs = kCooldownDefaultMs;
     float cost = kCostDefault;
-    bool sheatheEnds = true;  // "sheathe 0": it burns its whole time
+    bool sheatheEnds = false;  // "sheathe 1": the sheathe after a draw puts it out (a toggle by
+                               // default since 2026-12-11: it stays lit, seen again on the draw)
     Ids blade;                // "effect <hex|name>": psys names (hashes) for the blade (up to 4)
     Ids aura;                 // "aura <hex|name>": psys names (hashes) round Jin (up to 4)
     int bladeFx = kBladeFxDefault;  // "blade <word>": a catalogue entry (-1: "blade off")
@@ -374,7 +377,11 @@ inline Settings Parse(bool exists, const std::string& text) {
             if (detail::PsysId(n1, &id) && id != ~0ull) s.fxKey = id;
             ++i;
         } else if (w == "time" && next) {
-            detail::Seconds(n1, kTimeLeastMs, kTimeMostMs, &s.timeMs);
+            if (n1 == "0") {
+                s.timeMs = 0;  // no limit: until it is turned off
+            } else {
+                detail::Seconds(n1, kTimeLeastMs, kTimeMostMs, &s.timeMs);
+            }
             ++i;
         } else if (w == "cooldown" && next) {
             detail::Seconds(n1, 0, kCooldownMostMs, &s.cooldownMs);
@@ -801,7 +808,7 @@ struct Situation {
 
 // --- The burn ---------------------------------------------------------------------------------
 
-enum class End : uint8_t { None, Time, Sheathed, Dead, Cutscene, Menu, Off };
+enum class End : uint8_t { None, Time, Sheathed, Dead, Cutscene, Menu, Off, Toggled };
 
 inline const char* EndName(End e) {
     switch (e) {
@@ -812,6 +819,7 @@ inline const char* EndName(End e) {
         case End::Cutscene: return "a cutscene";
         case End::Menu: return "a menu";
         case End::Off: return "chi_homura.txt says off";
+        case End::Toggled: return "turned off (its gesture or sign again)";
     }
     return "?";
 }
@@ -881,9 +889,9 @@ public:
             end = End::Cutscene;
         } else if (w.menu) {
             end = End::Menu;
-        } else if (s.sheatheEnds && w.known && w.sheathed && drawnSeen_) {
-            end = End::Sheathed;
-        } else if (w.now >= startedAt_ + s.timeMs) {
+        } else if ((s.sheatheEnds || s.test) && w.known && w.sheathed && drawnSeen_) {
+            end = End::Sheathed;  // `test` always goes out at the sheathe
+        } else if (s.timeMs > 0 && w.now >= startedAt_ + s.timeMs) {
             end = End::Time;
         }
         if (end != End::None) {
@@ -891,6 +899,14 @@ public:
             endedAt_ = w.now ? w.now : 1;
         }
         return end;
+    }
+
+    // The toggle: its gesture or sign while it burns turns it off. False if it was not burning.
+    bool Stop(uint64_t now) {
+        if (!active_) return false;
+        active_ = false;
+        endedAt_ = now ? now : 1;
+        return true;
     }
 
     bool active() const { return active_; }

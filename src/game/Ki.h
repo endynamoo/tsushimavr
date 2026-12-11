@@ -24,8 +24,9 @@
 //   cooldown <ability> <s>   Ki's own cooldown (0: the ability's own only, stage 1)
 //   gain <source> <Ki>       perfect_parry perfect_dodge parry kill clean_kill decapitation
 //                            hand_to_hand standoff_win
-//   mushin_drain <s>         real seconds per key while Mushin runs (4; 0: the cost once)
-//   mushin_swing <Ki>        more per Mushin draw-cut (0.25)
+//   mushin_drain <s>         real seconds per key while Mushin runs (0, the default: the cost once;
+//                            Mushin is a toggle by the kick, 2026-12-11)
+//   mushin_swing <Ki>        more per Mushin draw-cut (0)
 //
 // Pure: no game or Windows code (tests/ki_selftest.cpp). The game side is KiGame.cpp.
 
@@ -198,8 +199,8 @@ struct Config {
     float floor = 2.0f;
     float regenTo = 1.0f;      // regen stops at this many keys
     uint64_t calmMs = 10000;   // out of combat after this long with no aware enemy
-    float mushinDrain = 4.0f;  // s per key while Mushin runs (0: its cost once at the start)
-    float mushinSwing = 0.25f; // more per Mushin draw-cut
+    float mushinDrain = 0.0f;  // s per key while Mushin runs (0: its cost once at the start)
+    float mushinSwing = 0.0f;  // more per Mushin draw-cut
     Cost costs[kAbilities];
     float gains[kSources];
     int badLines = 0;

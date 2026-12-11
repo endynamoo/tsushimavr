@@ -20,6 +20,12 @@
 // known) and ends when Resolve is spent, after `time` s, or when Jin is down, rides, or a
 // cutscene or a menu comes. infinite_resolve.txt makes it free.
 //
+// A toggle (the owner, 2026-12-11: "Make the spell last forever until you turn it off"): with
+// `time` 0 (the default) it has no time limit; casting it again while it is up turns it off
+// (the ghosts go in a puff of smoke, a pulse and the banner "Ghost Host: off"). It still ends
+// when Jin is down, rides, in a cutscene or a menu, or when Ki runs out from the drains (a hit
+// of a swing's echo dealt, a hit taken). With no enemy near it stays up, waiting for the next.
+//
 // ghost_host.txt (the game folder; on with no file, the spell itself needs hand_signs.txt):
 //   off              the spell does nothing
 //   dry              P2: each swing logs the enemies it would echo (distance, guard, amount,
@@ -69,7 +75,7 @@ struct Config {
     bool dry = false;
     bool resolveProbe = false;
     float echo = 0.6f;       // of the weapon's damage
-    float time = 30.0f;      // s
+    float time = 0.0f;       // s (0: until it is turned off)
     float range = 15.0f;     // m
     int most = 6;
     float cost = 1.0f;       // Resolve to cast
@@ -158,7 +164,7 @@ inline Config Parse(bool exists, const std::string& text) {
             ok = HexKey(w[1], &c.attackKey);
         } else if (w.size() == 2) {
             if (w[0] == "echo") ok = Number(w[1], 0.0f, 2.0f, &c.echo);
-            else if (w[0] == "time") ok = Number(w[1], 1.0f, 300.0f, &c.time);
+            else if (w[0] == "time") ok = Number(w[1], 0.0f, 3600.0f, &c.time);
             else if (w[0] == "range") ok = Number(w[1], 1.0f, 60.0f, &c.range);
             else if (w[0] == "most" && Number(w[1], 1.0f, static_cast<float>(kMostGhosts), &v) &&
                      v == std::floor(v)) {
@@ -280,7 +286,7 @@ private:
 };
 
 // Why it ends, or None.
-enum class End { None, Time, Resolve, Down, Riding, Cutscene, Menu, NoFoes, Off };
+enum class End { None, Time, Resolve, Down, Riding, Cutscene, Menu, NoFoes, Off, Toggled };
 
 inline const char* EndName(End why) {
     switch (why) {
@@ -292,6 +298,7 @@ inline const char* EndName(End why) {
         case End::Menu: return "a menu";
         case End::NoFoes: return "no enemy left in the fight";
         case End::Off: return "ghost_host.txt \"off\"";
+        case End::Toggled: return "turned off by its sign";
         default: return "";
     }
 }
@@ -314,9 +321,11 @@ inline End EndNow(const Config& c, const World& w, uint64_t sinceMs) {
     if (w.riding) return End::Riding;
     if (w.cutscene) return End::Cutscene;
     if (w.menu) return End::Menu;
-    if (static_cast<double>(sinceMs) >= static_cast<double>(c.time) * 1000.0) return End::Time;
+    if (c.time > 0.0f && static_cast<double>(sinceMs) >= static_cast<double>(c.time) * 1000.0) {
+        return End::Time;
+    }
     if (!c.dry && !w.free && w.resolveKnown && !(w.resolve > 0.001f)) return End::Resolve;
-    if (w.foes <= 0 && sinceMs >= 1500) return End::NoFoes;  // a moment for the list
+    // No enemy near is no end (a toggle): the ghosts wait for the next (End::NoFoes unused).
     return End::None;
 }
 
