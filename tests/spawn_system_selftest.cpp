@@ -935,6 +935,29 @@ void TestWeakLists() {
 }
 
 // Crash 13: a roster destroyed at count 0 before its end is kept, let go once ended.
+void TestRosterSlots() {
+    // After the mod adds members: grow to the member count (the game's 1 + our 2 -> 3).
+    Check("slots: one short grows", SlotsGrowTo(1, 2) == 2);
+    Check("slots: two short grows", SlotsGrowTo(1, 3) == 3);
+    Check("slots: sized, nothing", SlotsGrowTo(3, 3) == 0 && SlotsGrowTo(5, 3) == 0);
+    Check("slots: no members or insane, nothing",
+          SlotsGrowTo(0, 0) == 0 && SlotsGrowTo(0, -1) == 0 && SlotsGrowTo(0, kMostSlots + 1) == 0 &&
+              SlotsGrowTo(-1, 2) == 0);
+    Check("slots: an empty array grows", SlotsGrowTo(0, 1) == 1);
+    // The net at +0xB4C490.
+    Check("net: in bounds, nothing", SlotsGrowForIndex(0, 1, 1) == 0 && SlotsGrowForIndex(2, 3, 3) == 0);
+    Check("net: index at the end grows to the members", SlotsGrowForIndex(1, 1, 3) == 3);
+    Check("net: index past the end grows to the members", SlotsGrowForIndex(2, 1, 3) == 3);
+    Check("net: members not past the index, index + 1", SlotsGrowForIndex(4, 1, 3) == 5);
+    Check("net: insane numbers, nothing",
+          SlotsGrowForIndex(-1, 1, 3) == 0 && SlotsGrowForIndex(1, -1, 3) == 0 &&
+              SlotsGrowForIndex(kMostSlots, 0, 0) == 0);
+    // The save component's write.
+    Check("save slot: inside", SaveSlotInRange(0, 1) && SaveSlotInRange(2, 3));
+    Check("save slot: past or negative", !SaveSlotInRange(1, 1) && !SaveSlotInRange(-1, 4) &&
+                                             !SaveSlotInRange(0, 0));
+}
+
 void TestRosterRescue() {
     Check("rescue: never ended, count 0", OnRosterFree(true, 0x24, 0, true) == RosterFree::Rescue);
     Check("rescue: ended: destroyed as usual", OnRosterFree(true, 0x39, 0, true) == RosterFree::Destroy);
@@ -956,6 +979,7 @@ int main() {
     TestPerson();
     TestWeakLists();
     TestRosterRescue();
+    TestRosterSlots();
     TestFactions();
     TestAlly();
     TestPolicy();
