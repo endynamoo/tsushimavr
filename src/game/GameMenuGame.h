@@ -18,15 +18,15 @@ namespace tsv::gamemenu {
 // Once per image of the main view, on the game's thread (any camera: play, menus, cutscenes).
 void OnGameThread(uint64_t now);
 
-// The game's menu screens up now (GameMenu.h MenuScreenUp), read on the game's thread every image
-// whether or not `probe` is on. Returns false when the screens cannot be read (not this build's
-// table, or not yet). `up`: how many; `first`: the first one's id (-1 none). Any thread.
-bool MenuScreens(int* up, int* first = nullptr);
-
 // The fail screen (77 MissionFail, Jin's final death) is up, or went less than kFailHoldMs ago
 // (GameMenu.h FailHold): the game's time stops are its own then. Read every image with the menu
 // screens (OnGameThread first). The game's thread.
 bool FailScreenHeld(uint64_t now);
+
+// The game's menu screens up now (GameMenu.h MenuScreenUp), read on the game's thread every image
+// whether or not `probe` is on. Returns false when the screens cannot be read (not this build's
+// table, or not yet). `up`: how many; `first`: the first one's id (-1 none). Any thread.
+bool MenuScreens(int* up, int* first = nullptr);
 
 // game_menu.txt in `dir` (the game folder), live. Control thread.
 void ReadSettings(const std::wstring& dir);
