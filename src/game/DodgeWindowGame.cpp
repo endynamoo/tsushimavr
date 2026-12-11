@@ -62,6 +62,10 @@ constexpr int kParryWinFrom = 0x11;
 constexpr Code kForce{"the parry grade's window test", 0x86F2DA, 5, {0x3B, 0x5D, 0xEF, 0x7C, 0x44}};
 constexpr Code kGradeStart{"the parry grade", 0x86F0F0, 10, {0x40, 0x55, 0x53, 0x57, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57}};
 constexpr Code kGuardUp{"Jin's guard in the grade", 0x86F21A, 7, {0x49, 0x8B, 0x8E, 0x70, 0x16, 0x00, 0x00}};
+// +0x86F1F8 `mov r8, r15; mov rdx, rbx; mov rcx, r13` then `call +0x87AA70` (the blockable test):
+// reached only with Jin's guard tag 0x25BD552CE3D14B on (+0x86F19B), before the attack's own
+// unblockable test. With +0x86F21A after it, an attack never past here is unblockable.
+constexpr Code kGuardTag{"Jin's guard tag in the grade", 0x86F1F8, 9, {0x4D, 0x8B, 0xC7, 0x48, 0x8B, 0xD3, 0x49, 0x8B, 0xCD}};
 constexpr Code kNoReversal{"no Reversal permission", 0x86F27B, 5, {0x44, 0x8B, 0x65, 0xBF, 0xE9}};
 constexpr Code kNoWindow{"no parry window", 0x86F2D1, 5, {0x44, 0x8B, 0x65, 0xBF, 0xE9}};
 constexpr int kMostProbeLines = 300;
@@ -85,6 +89,7 @@ std::atomic<int> g_lines{0};
 safetyhook::MidHook g_widenHook, g_readHook, g_perfectHook, g_plainHook;
 safetyhook::MidHook g_parryWidenHook, g_parryPerfectHook, g_parryPlainHook;
 safetyhook::MidHook g_forceHook, g_gradeStartHook, g_guardUpHook, g_noReversalHook, g_noWindowHook;
+safetyhook::MidHook g_guardTagHook;
 std::atomic<bool> g_forceReady{false};
 std::atomic<int> g_probeLines{0};
 Seen g_probeSeen;  // under g_seenLock
@@ -229,7 +234,7 @@ void SayAnswers() {
                 static_cast<unsigned long long>(a.weapon));
         } else {
             Log("parry: perfect (mod) -> the game's perfect: no (%s); the attacker's weapon %llX",
-                parrywindow::WhyNot(a.outcome, a.byMod), static_cast<unsigned long long>(a.weapon));
+                parrywindow::WhyNot(a.outcome, a.byMod, a.hit, a.late), static_cast<unsigned long long>(a.weapon));
         }
     }
 }
@@ -267,8 +272,14 @@ void OnGradeStart(SafetyHookContext& ctx) {
     Probe(ctx.rcx, 0, ctx.r9 ? "graded (step 1 of 3: next, is his guard up?)" : "graded with no defender: a miss");
 }
 
+void OnGuardTag(SafetyHookContext& ctx) {
+    if (ctx.r14 != Player()) return;
+    parrywindow::PerfectIntents().Mark(ctx.r13, GetTickCount64(), parrywindow::Outcome::GuardUp);
+}
+
 void OnGuardUp(SafetyHookContext& ctx) {
     if (ctx.r14 != Player()) return;
+    parrywindow::PerfectIntents().Mark(ctx.r13, GetTickCount64(), parrywindow::Outcome::Blockable);
     Probe(ctx.r13, 1, "his guard is up and the attack blockable (step 2: the parry window)");
 }
 
@@ -385,7 +396,7 @@ void Install(uintptr_t base) {
     g_parryReady.store(!parryWrong);
     // The mod's perfect made the game's, and the probes: their own check.
     const char* forceWrong = nullptr;
-    for (const Code* c : {&kForce, &kGradeStart, &kGuardUp, &kNoReversal, &kNoWindow}) {
+    for (const Code* c : {&kForce, &kGradeStart, &kGuardUp, &kNoReversal, &kNoWindow, &kGuardTag}) {
         if (!forceWrong && std::memcmp(reinterpret_cast<const void*>(base + c->offset), c->bytes, c->size) != 0) {
             forceWrong = c->name;
         }
@@ -396,20 +407,23 @@ void Install(uintptr_t base) {
         g_guardUpHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGuardUp.offset), &OnGuardUp);
         g_noReversalHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNoReversal.offset), &OnNoReversal);
         g_noWindowHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNoWindow.offset), &OnNoWindow);
-        if (!g_forceHook || !g_gradeStartHook || !g_guardUpHook || !g_noReversalHook || !g_noWindowHook) {
+        g_guardTagHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGuardTag.offset), &OnGuardTag);
+        if (!g_forceHook || !g_gradeStartHook || !g_guardUpHook || !g_noReversalHook || !g_noWindowHook ||
+            !g_guardTagHook) {
             forceWrong = "a hook";
             g_forceHook = {};
             g_gradeStartHook = {};
             g_guardUpHook = {};
             g_noReversalHook = {};
             g_noWindowHook = {};
+            g_guardTagHook = {};
         }
     }
     g_forceReady.store(!forceWrong);
     g_hasPermissionReady =
         std::memcmp(reinterpret_cast<const void*>(base + kHasPermission), kHasPermissionBytes, sizeof(kHasPermissionBytes)) == 0;
     Log("parry window: the mod's perfect as the game's, and the grade's probes: %s%s",
-        forceWrong ? "NOT as expected: " : "hooked (+0x86F2DA; +0x86F0F0, +0x86F21A, +0x86F27B, +0x86F2D1)",
+        forceWrong ? "NOT as expected: " : "hooked (+0x86F2DA; +0x86F0F0, +0x86F1F8, +0x86F21A, +0x86F27B, +0x86F2D1)",
         forceWrong ? forceWrong : "");
     if (parryWrong) {
         Log("parry window: the game's perfect-parry window code NOT as expected (%s): parry_window "
@@ -438,6 +452,7 @@ void Remove() {
     g_guardUpHook = {};
     g_noReversalHook = {};
     g_noWindowHook = {};
+    g_guardTagHook = {};
     g_parryWidenHook = {};
     g_parryPerfectHook = {};
     g_parryPlainHook = {};
@@ -488,9 +503,29 @@ void SetParry(float x, float perfectSpeed) {
 
 feature::Feature& TableRow() { return g_tableRow; }
 
-void NoteParryPerfect(uintptr_t weapon, bool byMod) {
-    parrywindow::PerfectIntents().Note(weapon, GetTickCount64(), byMod);
+void NoteParryPerfect(uintptr_t weapon, bool byMod, bool late) {
+    parrywindow::PerfectIntents().NoteAgain(weapon, GetTickCount64(), byMod, late);
     if (g_forceReady.load(std::memory_order_relaxed)) SayAnswers();
+}
+
+void NoteParryHit(uintptr_t weapon) { parrywindow::PerfectIntents().NoteHit(weapon, GetTickCount64()); }
+
+bool ParryGradesHooked() { return g_forceReady.load(std::memory_order_relaxed); }
+
+bool ParryAttackComing(uintptr_t weapon) {
+    return ParryGradesHooked() && parrywindow::AttackComing(parrywindow::PerfectIntents().Seen(weapon, GetTickCount64()));
+}
+
+bool ParryGuardSeen(uintptr_t weapon) {
+    return parrywindow::GuardSeen(parrywindow::PerfectIntents().Seen(weapon, GetTickCount64()));
+}
+
+const char* ParryGradeSoFar(uintptr_t weapon) {
+    const parrywindow::Outcome o = parrywindow::PerfectIntents().Seen(weapon, GetTickCount64());
+    return o == parrywindow::Outcome::Waiting ? "no grade of it since the judgment"
+           : o == parrywindow::Outcome::Graded ? "every grade found his guard down"
+           : o == parrywindow::Outcome::GuardUp ? "the attack is unblockable"
+                                                : "his guard seen";
 }
 
 }  // namespace tsv::dodgewindow

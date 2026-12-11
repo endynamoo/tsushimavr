@@ -25,8 +25,22 @@ void SetParry(float x, float perfectSpeed);
 // A perfect parry the mod judged against `weapon`'s attack (BlockHit.cpp): the game's grade of
 // that attack makes it the game's perfect (ParryWindow.h ForceGrade), and one log line says
 // whether it did ("parry: perfect (mod) -> the game's perfect: yes/no (why)"). `byMod`: the mod
-// met the hit itself.
-void NoteParryPerfect(uintptr_t weapon, bool byMod);
+// met the hit itself; `late`: judged inside the attack's hit window (after the game's last grade).
+// A judgment again for the same attack keeps the game's grades so far.
+void NoteParryPerfect(uintptr_t weapon, bool byMod, bool late);
+// A hit of `weapon` on Jin reached the mod's request hook (for the answer's reason).
+void NoteParryHit(uintptr_t weapon);
+// The grade's hooks are in (else the three below know nothing: BlockHit keeps its old ways).
+bool ParryGradesHooked();
+// The game is grading `weapon`'s judged attack on Jin (it is coming): its perfect's guard is held
+// until the strike (ParryWindow.h PerfectGuardMoreMs).
+bool ParryAttackComing(uintptr_t weapon);
+// A grade of `weapon`'s judged attack saw Jin's guard up and the attack blockable: the game's
+// outcome is a block or a parry, so its hit may go to the game. Else the game's outcome, fixed
+// before the hit, hits Jin: the mod meets it.
+bool ParryGuardSeen(uintptr_t weapon);
+// The furthest grade so far, in words, for BlockHit's log.
+const char* ParryGradeSoFar(uintptr_t weapon);
 
 // The feature table's row (src/feature/Features.cpp): the install and the removal.
 feature::Feature& TableRow();
