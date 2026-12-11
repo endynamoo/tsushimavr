@@ -77,6 +77,7 @@
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
 #include "game/JinArms.h"
+#include "game/JinDown.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/RaikenGame.h"
@@ -6267,7 +6268,7 @@ void DodgeCounter(uintptr_t jin) {
     }
     const dodgecounter::Why gate =
         dodgecounter::Gate(c, window, blockhit::CounterIsDodge(), g_dodgeAskedSwing == number,
-                           g_moving.load(std::memory_order_relaxed) || JinIsDead(), speed,
+                           g_moving.load(std::memory_order_relaxed) || JinIsDown(), speed,
                            tantoTakes);
     if (gate == dodgecounter::Why::Slow || gate == dodgecounter::Why::Asked) {
         return;  // not yet, or done
@@ -6526,7 +6527,7 @@ void TantoModStrike(uintptr_t jin, uintptr_t ignore, const tantoimpale::Config& 
     }
     g_tantoModSwing = number;
     const bool thrust = g_swing.thrust();
-    if (g_moving.load(std::memory_order_relaxed) || JinIsDead() || (c.thrustOnly && !thrust)) {
+    if (g_moving.load(std::memory_order_relaxed) || JinIsDown() || (c.thrustOnly && !thrust)) {
         Log("%s: the mod's own counter not struck (%s): swing %u, a %s at %.0f cm/s",
             tantoimpale::kName,
             c.thrustOnly && !thrust ? "a cut, and tanto_impale.txt says thrust_only"
@@ -6583,7 +6584,7 @@ void TantoImpale(uintptr_t jin, uintptr_t ignore) {
     const bool thrust = g_swing.thrust();
     const tantoimpale::Why gate = tantoimpale::Gate(
         c, live, g_trackTanto, g_tantoAskedSwing == number, g_moving.load(std::memory_order_relaxed),
-        JinIsDead(), speed, thrust);
+        JinIsDown(), speed, thrust);
     if (tantoimpale::Quiet(gate)) {
         return;  // not yet, or done
     }
@@ -6734,7 +6735,7 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
     const bool thrust = g_swing.thrust();
     const parrycounter::Why gate =
         parrycounter::Gate(speed, c.counterSpeed, g_trackTanto,
-                           g_moving.load(std::memory_order_relaxed) || JinIsDead(),
+                           g_moving.load(std::memory_order_relaxed) || JinIsDown(),
                            g_ownDash.live);
     if (gate == parrycounter::Why::Slow) {
         return;  // not yet
@@ -7324,6 +7325,7 @@ void SetGuardBreak(bool on) {
 
 bool JinIsDead() { return g_dead.load(std::memory_order_relaxed); }
 bool JinIsDowned() { return g_downed.load(std::memory_order_relaxed); }
+bool JinIsDown() { return jindown::Down(JinIsDead(), JinIsDowned()); }
 
 void JinState(bool* healthRead, float* health, bool* lifeRead, int32_t* life) {
     // Not read for half a second (no Jin, a load): nothing known.
@@ -9898,13 +9900,17 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     g_jinReadTick.store(GetTickCount64(), std::memory_order_relaxed);
     const bool downed = healthRead && lifeRead && life == gamemove::kDowned && noHealth;
     if (g_downed.exchange(downed, std::memory_order_relaxed) != downed) {
-        Log("real hit: Jin is %s", downed ? "DOWNED: no swings or hits, the game has his body and arms "
-                                            "(his sword stays in his hand)"
+        Log("real hit: Jin is %s", downed ? "DOWNED: no swings, hits, guards, parries or counters; the game "
+                                            "has his body and arms, and his weapons drop (JinDown.h)"
                                           : "no longer downed: his swings and body are the player's again");
     }
     if (g_dead.exchange(dead, std::memory_order_relaxed) != dead) {
-        Log("real hit: Jin is %s", dead ? "dead: no hits, and his right hand lets go" : "alive");
+        Log("real hit: Jin is %s", dead ? "dead: no hits, and his hands let go" : "alive");
     }
+    // Downed or dead (JinDown.h): every step below that strikes, counters or guards for him is
+    // shut, as for his death (before 2026-12-11 only his death shut them: a down still swung,
+    // parried and countered).
+    const bool out = jindown::Down(dead, downed);
     const ULONGLONG now = GetTickCount64();
     // The game's move: did it land, play out, or miss (then the player's own hit)?
     {
@@ -10236,7 +10242,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     // Mushin's dive that the game never started: X on him now (the old strike), the same
     // fallback hit behind it.
     if (const uintptr_t target = g_diveFallback.exchange(0, std::memory_order_relaxed);
-        target && jin && !dead && !g_moving.load(std::memory_order_relaxed)) {
+        target && jin && !out && !g_moving.load(std::memory_order_relaxed)) {
         Hit fallback;
         bool known = false, kills = false;
         {
@@ -10285,7 +10291,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     // The tanto's own counter strike, its dive refused after the slow motion (TantoImpale.h
     // AfterRefusal).
     if (const uintptr_t target = g_tantoOwnStrike.exchange(0, std::memory_order_relaxed);
-        target && jin && !dead && !g_moving.load(std::memory_order_relaxed) && StrikableNow(target)) {
+        target && jin && !out && !g_moving.load(std::memory_order_relaxed) && StrikableNow(target)) {
         TantoOwnStrike(jin, ignore, target, TantoImpaleConfig().damage,
                        "its dive refused, the slow motion over");
     }
@@ -10308,33 +10314,33 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     }
     // Mushin: the draw-cut chose an enemy in front for the dash (MushinGame.h).
     if (const uintptr_t target = mushin::TakeDashTarget();
-        target && jin && ignore && !dead && g_on.load(std::memory_order_relaxed) &&
+        target && jin && ignore && !out && g_on.load(std::memory_order_relaxed) &&
         g_ready.load(std::memory_order_relaxed) && !g_failed.load() &&
         !g_moving.load(std::memory_order_relaxed)) {
         DashStrike(jin, ignore, target);
     }
     // The challenge's chain-slash: a link asked starts Mushin's own dash (below).
-    ChainDashStep(jin, ignore, dead,
+    ChainDashStep(jin, ignore, out,
                   g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
                       !g_failed.load());
     // Mushin's own dash (after bout 220): the pull, and the mod's hit as Jin arrives.
-    OwnDashStep(jin, ignore, dead, now);
+    OwnDashStep(jin, ignore, out, now);
     // Hachiman's Fury (Hachiman.h): a hand sign's chain of dash-cuts (or the game's flurry).
-    HachimanStep(jin, ignore, dead, now);
+    HachimanStep(jin, ignore, out, now);
     // Genjutsu (GenjutsuGame.h): the stab behind the killer after the swap.
-    GenjutsuStrikeStep(jin, ignore, dead);
+    GenjutsuStrikeStep(jin, ignore, out);
     // The Iai Flash (IaiGame.h): the game's counter asked at him, followed; the fallback hit.
-    IaiStep(jin, ignore, dead, now,
+    IaiStep(jin, ignore, out, now,
             g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
                 !g_failed.load());
     EndMushinDash(now);
     // Kage-Kubi (KageKubiGame.h): the blink to the pose job's target, then the game's cut.
-    KageStep(jin, ignore, dead, now,
+    KageStep(jin, ignore, out, now,
              g_ready.load(std::memory_order_relaxed) && !g_failed.load());
     // Ghost Host (GhostHost.h): the cast, the echo of each swing, the drain and the end.
-    GhostHostStep(jin, ignore, dead, now);
+    GhostHostStep(jin, ignore, out, now);
     // Kemuri (JutsuGame.h): the smoke a hand sign asked for, at Jin's feet.
-    jutsu::GameStep(jin, dead, now);
+    jutsu::GameStep(jin, out, now);
     float model[swing::kPoints][3], world[swing::kPoints][3];
     bool known = false;
     {
@@ -10368,7 +10374,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     // In the game's finisher or counter, no guard of the blade's: an LB press then turned
     // the game's attack into a block (2026-12-02: LB 0.13 s after X, with both hands on the
     // sword), so the player seemed to keep the move from the game.
-    const bool blade = known && !dead && !Finishing();
+    const bool blade = known && !out && !Finishing();
     {
         // A held scabbard guards too (scabbard.txt), and hits (BluntUpdate).
         ScabbardFeed held;
@@ -10378,18 +10384,18 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             held = g_scabbard;
             fresh = g_scabbardTick != 0 && now - g_scabbardTick <= 100;
         }
-        const bool guards = fresh && held.held && !dead && !Finishing() &&
+        const bool guards = fresh && held.held && !out && !Finishing() &&
                             scabbard::Blocks(held.config);
         // A blade in the other hand guards as a blade, with its own swing (dual_wield.txt);
         // the hand that holds it holds no scabbard.
-        const bool second = known2 && !dead && !Finishing();
+        const bool second = known2 && !out && !Finishing();
         if (second) {
             blockhit::SetHeldGuard(world2[0], world2[swing::kPoints - 1], true);
         } else {
             blockhit::SetHeldGuard(guards ? held.from : nullptr, guards ? held.to : nullptr);
         }
         BluntUpdate(jin, ignore,
-                    !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
+                    !out && !Finishing() && g_on.load(std::memory_order_relaxed) &&
                         g_ready.load(std::memory_order_relaxed) && !g_failed.load(),
                     dt);
         // The bare hands (hand_to_hand.txt, Unarmed.h): the forearms guard, the fists punch.
@@ -10401,13 +10407,13 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             fistsFresh = g_fistTick != 0 && now - g_fistTick <= 100;
         }
         blockhit::ArmGuards arms;
-        arms.on = fistsFresh && !dead && !Finishing() && unarmed::Guards(fists.config);
+        arms.on = fistsFresh && !out && !Finishing() && unarmed::Guards(fists.config);
         // Why it is not, for the log: the game's finisher or move has his arms (the live log of
         // 2026-12-11: every "off" came at a finisher, a menu, or Jin downed), no pose of his arms
         // (a menu, a cutscene), or the file.
         arms.offWhy = !unarmed::Guards(fists.config) ? " (hand_to_hand.txt: noguard, or the file is "
                                                        "not there)"
-                      : dead                         ? " (Jin is down)"
+                      : out                         ? " (Jin is down)"
                       : Finishing()                  ? " (a game's move has his arms: a finisher, "
                                                        "a counter, a grab)"
                       : !fistsFresh                  ? " (no pose of his arms in 0.1 s: a menu, a "
@@ -10429,10 +10435,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         blockhit::SetArmGuards(arms);
         // Before the punches: a swing that kicks is no punch on him too.
         ParryKickUpdate(jin, ignore,
-                        !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
+                        !out && !Finishing() && g_on.load(std::memory_order_relaxed) &&
                             g_ready.load(std::memory_order_relaxed) && !g_failed.load());
         FistUpdate(jin, ignore,
-                   !dead && !Finishing() && g_on.load(std::memory_order_relaxed) &&
+                   !out && !Finishing() && g_on.load(std::memory_order_relaxed) &&
                        g_ready.load(std::memory_order_relaxed) && !g_failed.load());
         LaunchWalls(ignore);  // the charged punch's launches: the walls ahead of them
     }
@@ -10444,7 +10450,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
         TantoLook(jin, ignore, now);
     }
-    FollowTrack(jin, ignore, dead, known, model, world, dt, now, twoHands, true, time, frequency);
+    FollowTrack(jin, ignore, out, known, model, world, dt, now, twoHands, true, time, frequency);
     // The second hand's blade (dual_wield.txt): its own track, swapped in. Followed while it
     // is fed, and once more after, so that its swing ends.
     static bool secondWas = false;
@@ -10457,7 +10463,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         const foreignweapon::Shares mainShares = g_trackShares;
         g_trackShares = shares2;
         g_twoHands = false;
-        FollowTrack(jin, ignore, dead, known2 && !Finishing(), model2, world2, dt, now, false, false,
+        FollowTrack(jin, ignore, out, known2 && !Finishing(), model2, world2, dt, now, false, false,
                     time, frequency);
         g_twoHands = twoWas;
         g_trackShares = mainShares;

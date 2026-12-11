@@ -19,6 +19,7 @@
 #include "feature/Features.h"
 #include "core/SwitchFiles.h"
 #include "game/JinArms.h"
+#include "game/JinDown.h"
 #include "game/AnchorBubble.h"
 #include "game/BodyViewGame.h"
 #include "game/ArrowDeflect.h"
@@ -3089,7 +3090,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             other = true;  // the tanto's catch
         }
         const bool sword = claims[side].Update(held, other, side == 0 && xr::BowGripHeld());
-        in.grip[side] = sword && !(side == 1 && realhit::JinIsDead());
+        in.grip[side] = sword && !(side == 1 && realhit::JinIsDown());
     }
     constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     in.valid[0] =
@@ -3221,14 +3222,18 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     // reload, and the sword could not be taken again: the clock never restarted). As for a
     // death that reloads, he has it back.
     {
-        static bool wasDead = false;
-        const bool dead = realhit::JinIsDead();
-        // His death lets every held weapon go at once, as a release of the grip, with the hand's
-        // own motion (ThrowRelease.h DeathEdge, 2026-12-10): the katana here (NativeDraw.h
+        // Downed counts as his death for the hands (JinDown.h, 2026-12-11: "I was able to keep
+        // my weapon in my hand and keep guarding ... while I was also in a dying state"): every
+        // held weapon lets go as he goes down, as a release of the grip, with the hand's own
+        // motion (ThrowRelease.h DeathEdge, 2026-12-10): the katana here (NativeDraw.h
         // Input::death), the tanto in DriveTanto, an enemy's weapon in PoseForeign.
-        in.death = dead;
+        const bool dead = realhit::JinIsDead();
+        const bool down = realhit::JinIsDown();
+        in.death = down;
         static weapon::DeathEdge deathEdge;
-        if (deathEdge.Update(dead)) {
+        static jindown::Watch downWatch;
+        const jindown::Event downEvent = downWatch.Update(dead, realhit::JinIsDowned());
+        if (deathEdge.Update(down)) {
             const int katanaHand = g_swordOut.load(std::memory_order_relaxed)
                                        ? g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed)
                                        : -1;
@@ -3242,15 +3247,24 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             char list[200];
             weapon::DeathList(katanaHand, tantoHand, lent ? taken.foreign.def.name : "", lent ? taken.side : -1,
                               list, sizeof(list));
-            Log("death: Jin died: let go of %s at once, each with its hand's own motion (W4)", list);
+            Log("death: Jin %s: let go of %s at once, each with its hand's own motion (W4)",
+                dead ? "died" : "is DOWNED (his death for the hands)", list);
+        } else if (downEvent == jindown::Event::Died) {
+            Log("death: Jin died after his down: his weapons were let go at the down already");
         }
-        if (wasDead && !dead && !spirit::KeepWeaponsAtDeath("Jin alive again")) {
-            Log("drop: Jin is alive again%s: the sword is given back",
-                fallen.active() ? ", with the sword dropped" : "");
-            in.giveBack = true;
-            g_giveBacks.fetch_add(1, std::memory_order_relaxed);
+        if (downEvent == jindown::Event::Up) {
+            const bool keep = downWatch.upAfterDeath() && spirit::KeepWeaponsAtDeath("Jin alive again");
+            if (jindown::GivesBack(downEvent, downWatch.upAfterDeath(), keep)) {
+                Log("drop: Jin is alive again%s: the sword is given back",
+                    fallen.active() ? ", with the sword dropped" : "");
+                in.giveBack = true;
+                g_giveBacks.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                Log("drop: Jin is up again (%s): the weapons stay where they fell; the force pull "
+                    "brings them back",
+                    downWatch.upAfterDeath() ? "after a death, spirit.txt keeps them" : "from a down");
+            }
         }
-        wasDead = dead;
     }
     // The camera update casts the rays, so an answer comes about one image later.
     static uint32_t drops[2] = {};
@@ -3394,7 +3408,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // after a catch; the right press, if both go down at once, keeps it the right's.
         if (weaponPull && dual.on && dual.left && last.state == State::Dropped &&
             fallen.active() && katanaSide == 1 && leftPressed && !rightOnSword && valid[0] &&
-            pullClaim[0] == static_cast<int>(tanto::Loose::Katana) && !realhit::JinIsDead()) {
+            pullClaim[0] == static_cast<int>(tanto::Loose::Katana) && !realhit::JinIsDown()) {
             katanaSide = 0;
             distance = fallen.Distance(leftAt, nativedrop::kHandle);
             in.canPickUp = true;
@@ -3402,7 +3416,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         }
         // The left hand draws it from its scabbard: its press with its fist on the hilt.
         if (dual.on && dual.left && katanaSide == 1 && inScabbard && !last.hold[1] &&
-            !last.hold[0] && leftPressed && !rightOnSword && in.valid[0] && !realhit::JinIsDead()) {
+            !last.hold[0] && leftPressed && !rightOnSword && in.valid[0] && !realhit::JinIsDown()) {
             float frame[16], fist[3], local[3];
             float along = NAN, off = NAN;
             const float middle[3] = {0.0f, 0.0f, hilt::Middle(0.0f)};
@@ -3448,7 +3462,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // still grips does the fake one become the real grip, the katana where it is (HandOver).
         const weapon::GripRoles roles = RolesOf(kKatanaSlot);
         static int handedTo = -1;  // the hand it was handed over to, while that grip stays down
-        if (dual.on && dual.left && heldWas && !realhit::JinIsDead()) {
+        if (dual.on && dual.left && heldWas && !realhit::JinIsDown()) {
             const int fake = roles.real() == katanaSide ? roles.fake() : -1;
             if (katanaSide == 0 && fake == 1 &&
                 roles.HandOver(in.grip[0] || (handedTo == 0 && leftDown), rightDown) == 1) {
@@ -3511,14 +3525,14 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         if (handedTo >= 0 && (handedTo != katanaSide || !(handedTo == 0 ? leftDown : rightDown))) {
             handedTo = -1;
         }
-        if (handedTo >= 0 && !realhit::JinIsDead()) {
+        if (handedTo >= 0 && !realhit::JinIsDown()) {
             in.grip[handedTo] = true;
         }
         // The toss: in the air, a free hand whose grip (as the sword's) is down catches it when
         // its handle comes within `catch` of that wrist; the other hand is asked first.
         const bool flying = last.state == State::Dropped && fallen.active() && !fallen.resting();
         bool catchable[2] = {};
-        if (dual.on && dual.toss && flying && tossFrom >= 0 && !realhit::JinIsDead() &&
+        if (dual.on && dual.toss && flying && tossFrom >= 0 && !realhit::JinIsDown() &&
             HeroRiding() == 0) {
             const float age = static_cast<float>(in.now - tossAt) / 1000.0f;
             for (int s = 0; s < 2; ++s) {
@@ -3563,7 +3577,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             // The left hand plays the hilt's part; the right is no scabbard hand.
             std::memcpy(in.at[1], in.at[0], sizeof(in.at[1]));
             in.valid[1] = read && valid[0];
-            in.grip[1] = in.grip[0] && !realhit::JinIsDead();
+            in.grip[1] = in.grip[0] && !realhit::JinIsDown();
             in.grip[0] = false;
             in.valid[0] = false;
             in.leftOnHilt = false;
@@ -3588,7 +3602,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     {
         const int kh = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
         if (!noKatana && AssassinSticky(kh)) {
-            in.grip[1] = !realhit::JinIsDead();
+            in.grip[1] = !realhit::JinIsDown();
         }
         // Once held with the game's sword drawn, it is done: the draw's own rules again.
         static uint64_t doneFor = 0;
@@ -3597,7 +3611,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             doneFor = g_assassin.until;
         }
         in.restore = !noKatana && g_assassin.active && doneFor != g_assassin.until &&
-                     g_assassin.before.katanaHand >= 0 && !realhit::JinIsDead();
+                     g_assassin.before.katanaHand >= 0 && !realhit::JinIsDown();
         if (in.restore) {
             in.busy = false;
             in.asked = false;
@@ -3778,7 +3792,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         if (fromHand) {
             std::memcpy(spin, realSpin, sizeof(spin));
         }
-        if (realhit::JinIsDead()) {
+        if (realhit::JinIsDown()) {
             static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
             tossSeed = tossSeed * 1664525u + 1013904223u;
             const float r1 = static_cast<float>((tossSeed >> 8) & 0xFFFF) / 65535.0f;
@@ -3808,7 +3822,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                     spin[i] += across[i] / size * (4.0f + 4.0f * r2);
                 }
             }
-            Log("drop: on his death the sword flies out of his hand at %.0f cm/s",
+            Log("drop: on his death or down the sword flies out of his hand at %.0f cm/s",
                 std::hypot(flung[0], flung[1], flung[2]));
             v = flung;
         }
@@ -3818,7 +3832,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         drops[0] += ok;
         Log("drop: the sword %s at %.0f cm/s, %.0f cm above his feet", ok ? "FELL" : "could not fall",
             std::hypot(v[0], v[1], v[2]), place[14] - root[14]);
-        if (ok && !realhit::JinIsDead()) {
+        if (ok && !realhit::JinIsDown()) {
             LogThrowTruth("the katana", katanaSide, katanaSide == 0 ? leftSpeed.velocity() : speed.velocity(),
                           bladeSpin.spin(), place, nativedrop::kKatana.balance);
         }
@@ -3826,7 +3840,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             LogPhysicsStart(fallen, "katana", place[14] - root[14]);
         }
         // The toss (dual_wield.txt): which hand let it go, and whether toward the other one.
-        tossFrom = ok && !realhit::JinIsDead() ? katanaSide : -1;
+        tossFrom = ok && !realhit::JinIsDown() ? katanaSide : -1;
         tossAt = in.now;
         tossed = false;
         if (tossFrom >= 0) {
@@ -3846,7 +3860,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         }
         // On his death, now and then it turns point-down as it falls, so that it stands in
         // the ground where it can, easier to find (the owner, 2026-12-03: 1 in 3).
-        if (ok && katana.point && realhit::JinIsDead()) {
+        if (ok && katana.point && realhit::JinIsDown()) {
             static uint32_t seed = static_cast<uint32_t>(GetTickCount64()) | 1u;
             seed = seed * 1664525u + 1013904223u;
             const float roll = static_cast<float>(seed >> 8) / 16777216.0f;
@@ -7640,11 +7654,11 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         cfg = g_tantoConfig;
     }
     const bool grip = xr::GripHeld(1) && xr::GadgetHeld(1) == torsogadgets::Item::None &&
-                      !realhit::JinIsDead();
+                      !realhit::JinIsDown();
     const bool pressed = grip && !gripWas;
     gripWas = grip;
     const bool leftGrip = xr::GripHeld(0) && xr::GadgetHeld(0) == torsogadgets::Item::None &&
-                          !realhit::JinIsDead();
+                          !realhit::JinIsDown();
     static bool leftWas = false;
     const bool leftPressed = leftGrip && !leftWas;
     leftWas = leftGrip;
@@ -7797,7 +7811,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         const uint64_t tick = GetTickCount64();
         const bool flying = blade.state() == State::Dropped && fallen.active() && !fallen.resting();
         bool tantoCatchable[2] = {};
-        if (dual.on && dual.toss && flying && tossFrom >= 0 && !realhit::JinIsDead()) {
+        if (dual.on && dual.toss && flying && tossFrom >= 0 && !realhit::JinIsDown()) {
             const float age = static_cast<float>(tick - tossAt) / 1000.0f;
             const nativedrop::Part part =
                 heldblade::Handle(heldblade::Tanto(handle, length, cfg.grip, cfg.weight));
@@ -7923,8 +7937,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     nativedrop::SurfaceName(sheathFallen.surface()));
             }
         }
-        const bool gripBy[2] = {xr::GripHeld(0) && !realhit::JinIsDead(),
-                                xr::GripHeld(1) && !realhit::JinIsDead()};
+        const bool gripBy[2] = {xr::GripHeld(0) && !realhit::JinIsDown(),
+                                xr::GripHeld(1) && !realhit::JinIsDown()};
         const bool leftPressedAny = gripBy[0] && !leftGripWas;
         leftGripWas = gripBy[0];
         static bool rightGripWas = false;
@@ -8047,7 +8061,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         hold.homeValid = movable;
         std::memcpy(hold.home, sheath, sizeof(hold.home));
         hold.away = HeroRiding() != 0 || HeroInFinisher() || realhit::Finishing() ||
-                    realhit::JinIsDead() || bowUp;
+                    realhit::JinIsDown() || bowUp;
         hold.dropFrom = cfg.sheathDrop;
         hold.lyingKnown = sheathFallen.active() &&
                           nativesword::Carry(sheathFallen.place(), root, kIdentity, hold.lying);
@@ -8413,7 +8427,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     }
     sharedSaid = shared;
     in.away = HeroRiding() != 0 || bow || shared;
-    in.dead = realhit::JinIsDead();
+    in.dead = realhit::JinIsDown();
     in.drop = cfg.drop;
     // Its fall: the hand's speed as it lets go, the rays (the camera update casts them, an
     // answer comes about one image later) and where it lies.
@@ -8510,7 +8524,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     // pull's reach (pointed at beyond 45 cm, tanto.txt `aim`).
     bool pinchTake = false;
     if (dual.on && dual.pinch && katanaBy >= 0 && tracked[katanaBy] && known &&
-        !realhit::JinIsDead() && HeroRiding() == 0 && !in.take && !in.pickUp) {
+        !realhit::JinIsDown() && HeroRiding() == 0 && !in.take && !in.pickUp) {
         const int h = katanaBy;
         bool inReach = false;
         float d = -1.0f;
@@ -9178,7 +9192,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             // a blade either, with dual_wield.txt's left.
             const bool leftBlades = dual.on && dual.left;
             const bool katanaHeldNow = draw.state == nativedraw::State::Held;
-            const bool gateOpen = !realhit::JinIsDead() && HeroRiding() == 0;
+            const bool gateOpen = !realhit::JinIsDown() && HeroRiding() == 0;
             weapon::PullItem items[2][weapon::kMostItems];
             weapon::PullGate gates[2];
             // Each thing's entry in the weapon system's table (WeaponObjects.h): its hands, its
@@ -9263,7 +9277,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                 }
                 weapon::BuildItems(table, tunings, seenNow, measured, s, leftBlades, items[s]);
                 gates[s].open = gateOpen;
-                gates[s].closed = realhit::JinIsDead() ? "Jin is dead" : "riding";
+                gates[s].closed = realhit::JinIsDown() ? "Jin is down" : "riding";
                 gates[s].busy = s == 0 ? leftBusy : rightBusy;
                 gates[s].bodyDistance = bodyOf[s];
                 gates[s].realistic = realistic;
@@ -10009,7 +10023,7 @@ void PoseForeign(uintptr_t job, bool katanaHeld) {
     }
     hands.katanaHand = katanaHeld ? g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) : -1;
     hands.tantoHand = tantoHeld ? g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed) : -1;
-    hands.dead = realhit::JinIsDead();
+    hands.dead = realhit::JinIsDown();
     hands.riding = HeroRiding() != 0;
     const weapon::WeaponDef& def = now.foreign.def;
     float hand[16], model[16], world[16];

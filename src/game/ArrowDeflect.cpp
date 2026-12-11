@@ -14,6 +14,7 @@
 #include "feature/Feature.h"
 #include "game/BladeBlock.h"
 #include "game/BlockHit.h"
+#include "game/RealHit.h"
 #include "game/SlowMotion.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -372,6 +373,9 @@ void BladeMoves(float hiltMove[3], float tipMove[3], float* swing) {
 }
 
 bool MayPress() {
+    if (realhit::JinIsDown()) {  // downed or dead (JinDown.h): no swat, no guard
+        return false;
+    }
     if (blockhit::SlowMotion()) {
         return false;
     }
