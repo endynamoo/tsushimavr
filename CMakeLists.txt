@@ -2133,6 +2133,18 @@ set_target_properties(foreign_weapon_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the game's types of carried things (header only: WeaponTypes.h, the one
+# table of the exe's 80 names, and everyone who asks it; docs/MORE-WEAPONS.md P0).
+# Run: build/bin/weapon_types_selftest.exe
+add_executable(weapon_types_selftest tests/weapon_types_selftest.cpp)
+target_include_directories(weapon_types_selftest PRIVATE src)
+target_compile_options(weapon_types_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_types_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the enemy weapons' probe (header only: enemy_weapons.txt, the types and
 # classes, the game's grip maths, a weapon's life, the pull's item; ENEMY-WEAPONS research E0).
 # Run: build/bin/enemy_weapon_probe_selftest.exe

@@ -9494,8 +9494,8 @@ void TantoProbe(uintptr_t job, uintptr_t joints, uint32_t count) {
             t.vtable == kCarriedThingVtable ? "" : " (NOT a carried thing's)", t.type,
             t.type == tanto::kType ? " (the tanto)"
             : t.type == 7          ? " (the katana)"
-            : t.type == 41         ? " (the katana's scabbard?)"
-            : t.type == 42         ? " (the tanto's sheath?)"
+            : t.type == 41         ? " (the katana's scabbard, KatanaSaya)"
+            : t.type == 42         ? " (the tanto's sheath, TantoSaya)"
                                    : "",
             t.joint, shares ? " (SHARED)" : "", model[12], model[13], model[14], model[8],
             model[9], model[10], gap, t.boxed ? t.box[2] : 0.0f, t.boxed ? t.box[6] : 0.0f,
