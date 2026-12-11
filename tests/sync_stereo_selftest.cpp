@@ -87,6 +87,65 @@ void TestSwitch() {
           !ParseSwitch(true, "on\nshadow_frame=each\n").shadowFrameLeft &&
               !ParseSwitch(true, "on\nshadow_frame 0\n").shadowFrameLeft &&
               !ParseSwitch(true, "on\nSHADOW_FRAME=Off\n").shadowFrameLeft);
+    // 2026-12-11 (B11): gpu_wait=, skin_wait=, history_cut=, all off by default.
+    {
+        const Settings d = ParseSwitch(true, "on\n");
+        Check("B11: all off by default", !d.gpuWait && !d.skinWait &&
+                                             d.historyCut == static_cast<uint8_t>(HistoryCut::None));
+        const Settings a = ParseSwitch(true, "on\ngpu_wait=1\nskin_wait on\nhistory_cut=right\n");
+        Check("B11: the words", a.gpuWait && a.skinWait &&
+                                    a.historyCut == static_cast<uint8_t>(HistoryCut::Right) &&
+                                    a.mode == Mode::On && a.eyes && a.shadowFrameLeft);
+        Check("B11: history_cut both, then none; a bad word keeps the last",
+              ParseSwitch(true, "on\nhistory_cut both\n").historyCut ==
+                      static_cast<uint8_t>(HistoryCut::Both) &&
+                  ParseSwitch(true, "on\nhistory_cut=both\nhistory_cut=none\n").historyCut ==
+                      static_cast<uint8_t>(HistoryCut::None) &&
+                  ParseSwitch(true, "on\nhistory_cut=right\nhistory_cut=maybe\n").historyCut ==
+                      static_cast<uint8_t>(HistoryCut::Right));
+        Check("B11: gpu_wait=0 and a comment's word",
+              !ParseSwitch(true, "on\ngpu_wait=0\n").gpuWait &&
+                  !ParseSwitch(true, "on\n# gpu_wait=1\n").gpuWait);
+        Check("B11: CutsBefore", !CutsBefore(0, 0) && !CutsBefore(0, 1) && !CutsBefore(1, 0) &&
+                                     CutsBefore(1, 1) && CutsBefore(2, 0) && CutsBefore(2, 1));
+        Check("B11: names", std::strcmp(HistoryCutName(0), "none") == 0 &&
+                                std::strcmp(HistoryCutName(1), "right") == 0 &&
+                                std::strcmp(HistoryCutName(2), "both") == 0);
+        // The bone job's list on made memory: three objects, their ready bytes.
+        uint8_t objects[3][0x40] = {};
+        uintptr_t list[3] = {reinterpret_cast<uintptr_t>(objects[0]),
+                             reinterpret_cast<uintptr_t>(objects[1]),
+                             reinterpret_cast<uintptr_t>(objects[2])};
+        const auto readPtr = [](uintptr_t at, uintptr_t* v) {
+            if (!at) return false;
+            std::memcpy(v, reinterpret_cast<const void*>(at), sizeof(*v));
+            return true;
+        };
+        const auto readByte = [](uintptr_t at, uint8_t* v) {
+            *v = *reinterpret_cast<const uint8_t*>(at);
+            return true;
+        };
+        const uintptr_t l = reinterpret_cast<uintptr_t>(list);
+        int n = -1;
+        Check("B11 skin: an empty list is ready",
+              SkinState(0, 0, readPtr, readByte, &n) == Skin::Ready && n == 0);
+        Check("B11 skin: none ready", SkinState(3, l, readPtr, readByte, &n) == Skin::NotReady && n == 3);
+        objects[0][kSkinReadyAt] = 1;
+        objects[2][kSkinReadyAt] = 1;
+        Check("B11 skin: one not ready", SkinState(3, l, readPtr, readByte, &n) == Skin::NotReady && n == 1);
+        objects[1][kSkinReadyAt] = 1;
+        Check("B11 skin: all ready", SkinState(3, l, readPtr, readByte, &n) == Skin::Ready && n == 0);
+        list[1] = 0;
+        Check("B11 skin: a null entry is unread", SkinState(3, l, readPtr, readByte, &n) == Skin::Unread);
+        Check("B11 skin: a bad count is unread",
+              SkinState(-1, l, readPtr, readByte, &n) == Skin::Unread &&
+                  SkinState(kSkinMost + 1, l, readPtr, readByte, &n) == Skin::Unread &&
+                  SkinState(2, 0, readPtr, readByte, &n) == Skin::Unread);
+        Check("B11 skin: only skin_wait skips, and only not ready",
+              SkinAllows(Skin::NotReady, false) && !SkinAllows(Skin::NotReady, true) &&
+                  SkinAllows(Skin::Ready, true) && SkinAllows(Skin::Unread, true));
+        Check("B11: the GPU wait is bounded", kGpuWaitMostMs > 0 && kGpuWaitMostMs <= 50);
+    }
     Check("shadow_frame=left, and a bad word keeps left",
           ParseSwitch(true, "on\nshadow_frame=each\nshadow_frame=left\n").shadowFrameLeft &&
               ParseSwitch(true, "on\nshadow_frame=maybe\n").shadowFrameLeft);
@@ -783,6 +842,16 @@ void TestGame(const std::string& path) {
             };
             moved[kShadowFrameSite + 8 - text.rva] ^= 0x10;  // the call's target moved
             Check("pinned exe: a moved shadow frame call refused", !CheckShadowFrame(fetchMoved));
+        }
+        Check("pinned exe: the bone job's list (B11)", CheckSkinList(fetch));
+        {
+            std::vector<uint8_t> moved(text.data, text.data + text.size);
+            const auto fetchMoved = [&](uint32_t rva, size_t size) -> const uint8_t* {
+                if (rva < text.rva || rva + size > text.rva + text.size) return nullptr;
+                return moved.data() + (rva - text.rva);
+            };
+            moved[kSkinListLoad + 3 - text.rva] ^= 0x08;  // the list's global moved
+            Check("pinned exe: a moved bone job list refused (B11)", !CheckSkinList(fetchMoved));
         }
         Check("pinned exe: a moved call refused by name",
               !broken.ok && std::strcmp(broken.failed, "36 frame view") == 0 &&

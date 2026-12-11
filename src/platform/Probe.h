@@ -27,6 +27,9 @@ ID3D12CommandQueue* PresentQueue();
 // Number of real frames presented so far.
 uint64_t FrameIndex();
 
+// ExecuteCommandLists calls on any of the game's queues so far (native stereo's gpu_wait log).
+uint64_t ExecuteCalls();
+
 // Called from the Present hook with the current backbuffer, before Present.
 // The resource is only valid for the duration of the callback.
 using PresentCallback = void (*)(ID3D12Resource* backbuffer, uint32_t width,

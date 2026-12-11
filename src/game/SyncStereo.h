@@ -61,7 +61,35 @@ struct Settings {
     bool shadowFrameLeft = true;  // shadow_frame=left (the default): the second render keeps the
                                   // left eye's shadow frame; shadow_frame=each: it makes its own
                                   // (the old way; kShadowFrameSite below)
+    // 2026-12-11, each its own word, all off by default (docs/NATIVE-STEREO.md B11):
+    bool gpuWait = false;     // gpu_wait=1: before the second render, wait (at most
+                              // kGpuWaitMostMs) until the GPU has done all the game's work so
+                              // far on its present queue: the left eye drawn before the right
+                              // eye's CPU half rewrites the buffers both share
+    bool skinWait = false;    // skin_wait=1: skip a tick's second render while a skinned object
+                              // of the bone job's list is not ready (its +0x3B byte 0); without
+                              // it such ticks are only counted
+    uint8_t historyCut = 0;   // history_cut=none|right|both (HistoryCut): a camera cut written
+                              // before the right eye's render (right) or before both eyes'
+                              // (both), so the game's temporal passes start over instead of
+                              // blending the other eye's last image
 };
+
+// history_cut= (Settings::historyCut).
+enum class HistoryCut : uint8_t { None = 0, Right = 1, Both = 2 };
+
+inline const char* HistoryCutName(uint8_t c) {
+    return c == static_cast<uint8_t>(HistoryCut::Right)  ? "right"
+           : c == static_cast<uint8_t>(HistoryCut::Both) ? "both"
+                                                         : "none";
+}
+
+// Whether a camera cut is written before a render: phase 0 the first render (the left eye),
+// 1 the second (the right eye).
+inline bool CutsBefore(uint8_t c, int phase) {
+    return c == static_cast<uint8_t>(HistoryCut::Both) ||
+           (c == static_cast<uint8_t>(HistoryCut::Right) && phase == 1);
+}
 
 inline const char* ModeName(Mode m) {
     return m == Mode::Probe ? "probe" : m == Mode::On ? "on" : "off";
@@ -152,6 +180,18 @@ inline Settings ParseSwitch(bool there, const std::string& text) {
                     s.shadowFrameLeft = true;
                 } else if (value == "each" || value == "0" || value == "off") {
                     s.shadowFrameLeft = false;
+                }
+            } else if (key == "gpu_wait") {
+                s.gpuWait = value[0] == '1' || value == "on" || value == "yes";
+            } else if (key == "skin_wait") {
+                s.skinWait = value[0] == '1' || value == "on" || value == "yes";
+            } else if (key == "history_cut") {
+                if (value == "none" || value == "0" || value == "off") {
+                    s.historyCut = static_cast<uint8_t>(HistoryCut::None);
+                } else if (value == "right") {
+                    s.historyCut = static_cast<uint8_t>(HistoryCut::Right);
+                } else if (value == "both") {
+                    s.historyCut = static_cast<uint8_t>(HistoryCut::Both);
                 }
             } else if (key == "wait_ms") {
                 const long n = std::strtol(v, &stop, 10);
@@ -900,6 +940,71 @@ bool CheckShadowFrame(Fetch&& fetch) {
     }
     return RelTarget(kShadowFrameSite + 7, 1, 5, fetch) == kShadowFrame;
 }
+
+// --- Skinning not ready (2026-12-11, skin_wait=; docs/NATIVE-STEREO.md B11) [static] ----------
+// The bone job +0x59EC90 (handed out by +0x59F7A0, `lea rdx, [+0x59EC90]`) takes the list of
+// skinned objects at [+0x1EF2340] (count, int32, at +0x1EF2348; the next index by `lock xadd`
+// at +0x1EF2358), and for each one spins (`call +0x577CC0` with 0, a yield) until the object's
+// byte +0x3B is not 0, then writes its bones relative to the main camera's +0x550. The spec
+// says the second render is skipped while skinning is not ready; here every second render first
+// counts the list's objects not ready, and with skin_wait=1 such a tick has no second render.
+inline constexpr uint32_t kSkinJob = 0x59EC90;
+inline constexpr uint32_t kSkinListLoad = 0x59ECA6;   // mov rsi, [+0x1EF2340]
+inline constexpr uint32_t kSkinCountLoad = 0x59ECAD;  // mov edi, [+0x1EF2348]
+inline constexpr uint32_t kSkinWaitLoop = 0x59ED22;   // mov rbx, [rsi+rax*8]; movzx eax, [rbx+0x3B]
+inline constexpr uint32_t kSkinList = 0x1EF2340;
+inline constexpr uint32_t kSkinCount = 0x1EF2348;
+inline constexpr uint32_t kSkinReadyAt = 0x3B;
+inline constexpr int kSkinMost = 8192;                // a larger count is not read
+inline constexpr Piece kSkinPieces[] = {
+    {kSkinListLoad, "48 8B 35 ?? ?? ?? ?? 8B 3D ?? ?? ?? ?? 41 0F 29 73 E8"},
+    {kSkinWaitLoop, "48 8B 1C C6 0F B6 43 3B 84 C0 75 ?? 66 90 33 C9 E8"},
+};
+
+template <typename Fetch>
+bool CheckSkinList(Fetch&& fetch) {
+    for (const Piece& g : kSkinPieces) {
+        if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) return false;
+    }
+    return RelTarget(kSkinListLoad, 3, 7, fetch) == kSkinList &&
+           RelTarget(kSkinCountLoad, 2, 6, fetch) == kSkinCount;
+}
+
+enum class Skin : uint8_t { Ready, NotReady, Unread };
+
+// The list's objects not ready. readPtr(address, &value) and readByte(address, &value) read
+// the game's memory (false: not readable). A count outside 0..kSkinMost, a null entry or an
+// unreadable one: Unread (nothing is decided by it).
+template <typename ReadPtr, typename ReadByte>
+Skin SkinState(int32_t count, uintptr_t list, ReadPtr&& readPtr, ReadByte&& readByte,
+               int* notReady) {
+    *notReady = 0;
+    if (count < 0 || count > kSkinMost) return Skin::Unread;
+    if (count == 0) return Skin::Ready;
+    if (!list) return Skin::Unread;
+    for (int32_t i = 0; i < count; ++i) {
+        uintptr_t object = 0;
+        uint8_t ready = 0;
+        if (!readPtr(list + static_cast<uintptr_t>(i) * 8, &object) || !object ||
+            !readByte(object + kSkinReadyAt, &ready)) {
+            return Skin::Unread;
+        }
+        if (ready == 0) ++*notReady;
+    }
+    return *notReady ? Skin::NotReady : Skin::Ready;
+}
+
+// Whether the second render runs for this skinning state (skin_wait=1 skips NotReady only).
+inline bool SkinAllows(Skin s, bool skinWait) {
+    return !(skinWait && s == Skin::NotReady);
+}
+
+// --- The left eye's GPU work (2026-12-11, gpu_wait=) -------------------------------------------
+// The spec's simplest fix for the CPU-written buffers both renders share (the AA object's
+// instance streams, the shadow/light buffers): before the second render, a fence signalled on
+// the game's present queue, and waited for. At most this long; a wait that runs out lets the
+// second render go on (counted: the race is then as before).
+inline constexpr uint32_t kGpuWaitMostMs = 25;
 
 // Whether a stamp is rewound before the second render: all of them, except the shadow mask's
 // when the second render skips the shadow frame (nothing there reads it then).
