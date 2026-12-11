@@ -9,6 +9,14 @@
 **Rolling alpha: v0.2.36, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 > **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
+>
+> **Testers, please try the new stuff in this update:**
+> - **Swing your arms to run.** Walk, run and sprint by how fast you swing, and past a sprint faster arms take Jin up to twice his sprint speed. How does it feel?
+> - **Try every weapon style.** Katana, tanto, both blades in one fist (Ikken Nitō), sword and fist, bare hands, enemy swords. Which feel good, and which don't?
+> - **Look over the skills** and how they work (Mushin, Chi-Homura, Iai Flash, Kage-Kubi, Onryō's Leap). Should any of them get a buff?
+> - **Enemy difficulty is lowered for now** while we fix a bug in the spawner; it goes back up once that's fixed. It's still balanced and fun as it is.
+> - **Perfect parries are being tuned** right now. We don't want them too easy, so tell us how they feel.
+> - **Got a skill idea?** Lightning striking enemies from a jutsu, or anything you'd want to see: leave it as a feature request in the [Issues](https://github.com/endynamoo/tsushimavr/issues).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
