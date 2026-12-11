@@ -1682,20 +1682,22 @@ void LungeSwing(uintptr_t jin, uintptr_t ignore, lunge::Source source, uint32_t 
     float gaze = 0.0f;
     const bool gazeKnown = Gaze(&gaze);
     const lunge::Aim aim = lunge::Choose(at, gazeKnown, gaze, engaged, engaged ? engagedAt : nullptr,
-                                         foes, n, c);
+                                         foes, n, c, lunge::IsFist(source));
     static int logged = 0;
     if (aim.toward == lunge::Toward::None) {
-        if (logged++ < 200) {
-            Log("lunge: %s %u (%.0f cm/s) -> none: no target and no gaze", lunge::SourceName(source),
-                number, peak);
+        // A fist with no enemy in reach is just a hand moving: not said (it would fill the log).
+        if (!lunge::IsFist(source) && logged++ < 200) {
+            Log("lunge: %s %u (%.0f cm/s) -> none: no target and no gaze",
+                lunge::SourceName(source), number, peak);
         }
         return;
     }
-    if (aim.who && aim.gap <= c.stopShort) {
+    const float stopShort = lunge::StopShort(c, source);
+    if (aim.who && aim.gap <= stopShort) {
         if (logged++ < 200) {
             Log("lunge: %s %u (%.0f cm/s) -> none: %llX is already %.2f m away (stop_short %.2f m)",
                 lunge::SourceName(source), number, peak, static_cast<unsigned long long>(aim.who),
-                aim.gap / 100.0f, c.stopShort / 100.0f);
+                aim.gap / 100.0f, stopShort / 100.0f);
         }
         return;
     }
@@ -1706,7 +1708,7 @@ void LungeSwing(uintptr_t jin, uintptr_t ignore, lunge::Source source, uint32_t 
     r.speed = peak;
     r.distance = ask.distance;
     r.seconds = ask.seconds;
-    r.stopShort = c.stopShort;
+    r.stopShort = stopShort;
     roommove::Lunge(r);
     // The wall ahead: the whole push's length (c.most) at once, so that a raise is covered too.
     float from[3], to[3];
@@ -7481,9 +7483,17 @@ void BodyKick(uintptr_t jin, uintptr_t target, const float at[3], const float ve
 // (unarmed::BareHands, HandWeapon.h): its knuckles' strike, its speed band, its wear, its
 // stagger and its buzz are the def's data, the same path a claw or a gauntlet takes. At the charge's MAX
 // (`charged`, the right fist only), it is the charged punch instead. True if it was a hit.
+// `tier` the hand's closure (PunchAssist.h): below 2 a share of the punch and no critical (no
+// stagger, knock-down, launch or charge). `assisted`: the magnet's ray, not the knuckles'.
+// `velocity` is the punch's way at its peak speed.
 bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3], bool jab,
                int side, const unarmed::Config& config, unarmed::PunchSwing* swing,
-               bool charged, uint32_t chargeId) {
+               bool charged, uint32_t chargeId, int tier = 2, bool assisted = false) {
+    const bool critical = punchassist::Critical(tier);
+    const float share = punchassist::Share(config.assist, tier);
+    char how[96];
+    std::snprintf(how, sizeof(how), "%s%s", punchassist::TierName(tier),
+                  assisted ? ", ASSISTED (the magnet)" : "");
     Hit hit;
     float before = 0.0f, speed = 0.0f;
     const char* refused = nullptr;
@@ -7531,12 +7541,12 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     const float plain = hit.amount;
     const weapon::HandWeaponDef hands = unarmed::BareHands(config);
     const weapon::StrikeSurface& knuckles = hands.strikes[0];
-    hit.amount = weapon::StrikeAmount(knuckles, hands.speed, plain, speed, jab, height);
+    hit.amount = weapon::StrikeAmount(knuckles, hands.speed, plain, speed, jab, height) * share;
     if (!(hit.amount > 0.0f)) {
         return false;
     }
     // H3 and H4: the charged right punch, once per charge (each person this one punch meets).
-    const bool chargedHit = !beast && side == 1 && charged && unarmed::Charges(config) &&
+    const bool chargedHit = !beast && critical && side == 1 && charged && unarmed::Charges(config) &&
                             (!g_chargeSpentAny || g_chargeSpent != chargeId ||
                              g_chargeSwing == swing->number());
     if (!chargedHit) {
@@ -7545,12 +7555,15 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         // An animal has no guard of a person's: no wear, no break, no stagger (damage only).
         const broken::Guard was = beast ? broken::Guard{} : GuardOf(target);
         const float wear = !beast && was.left > broken::kEmpty
-                               ? weapon::StrikeWear(hands, was.most, speed)
+                               ? weapon::StrikeWear(hands, was.most, speed) * share
                                : 0.0f;
         // The head punch launch (HeadLaunch.h), decided before the hit so that an elite's
-        // guard break rides on it.
-        const HeadLaunchPlan launchPlan = PlanHeadLaunch(target, height, speed, before, beast, config);
-        const bool launches = launchPlan.result == headlaunch::Result::Launch;
+        // guard break rides on it. Only a full fist's (the critical).
+        HeadLaunchPlan launchPlan;
+        if (critical) {
+            launchPlan = PlanHeadLaunch(target, height, speed, before, beast, config);
+        }
+        const bool launches = critical && launchPlan.result == headlaunch::Result::Launch;
         const bool breaks = launches ? launchPlan.effect.kick.guardBreak
                                      : wear > 0.0f && broken::Breaks(was, wear);
         hit.block = launches && breaks ? charge::kGuardBreak
@@ -7568,7 +7581,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         NoteFoe(target);
         xr::PunchPulse(side, weapon::StrikeFeel(hands, speed));
         const bool killed = !(before > hit.amount);
-        if (where.part == damage::Part::Head && !beast) {
+        if (where.part == damage::Part::Head && !beast && critical) {
             HeadKick(jin, target, ray.at, velocity, measured, killed);
         } else if (!beast) {
             BodyKick(jin, target, ray.at, velocity, measured, killed);
@@ -7576,7 +7589,9 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         static weapon::StaggerQuiet quiet;
         const char* stagger = "no stagger (nostagger, or slower than stagger)";
         const char* head = nullptr;  // the head punch's knock-down (HeadKnock.h)
-        if (launches) {
+        if (!critical) {
+            stagger = "no stagger, knock-down or launch (not a full fist: no critical)";
+        } else if (launches) {
             stagger = HeadLaunch(jin, target, launchPlan, velocity, speed, killed, side, config);
         } else if (launchPlan.result == headlaunch::Result::Quiet) {
             stagger = "no knock-down (he was launched just now)";
@@ -7604,21 +7619,21 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
             stagger = MakeHit(blocked) ? "STAGGERS him (a blocked-tag hit, no damage)"
                                        : "the stagger hit FAILED";
         }
-        Log("punch: %s hit %llX at %.0f cm/s, amount %.1f (a %s to the %s at %.0f cm, %.2f health; "
-            "the katana's %.1f times %.2f, the fist's scale %.2f); guard %.1f of %.1f, wear %.1f%s; "
-            "%s%s",
+        Log("punch: %s hit %llX at %.0f cm/s (its peak), amount %.1f (a %s to the %s at %.0f cm, "
+            "%.2f health; the katana's %.1f times %.2f, the fist's scale %.2f, %s: x%.2f); guard "
+            "%.1f of %.1f, wear %.1f%s; %s%s",
             unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
             jab ? "jab" : "hook", part, measured, before, plain,
-            knuckles.damage, weapon::ScaleAt(hands.speed, speed), was.left, was.most, hit.block,
-            breaks ? ": BREAKS it (the game's guard break, a stun)" : "", stagger,
+            knuckles.damage, weapon::ScaleAt(hands.speed, speed), how, share, was.left, was.most,
+            hit.block, breaks ? ": BREAKS it (the game's guard break, a stun)" : "", stagger,
             killed ? "; KILLED" : "");
         return true;
     }
-    Log("punch: %s hit %llX at %.0f cm/s, amount %.1f (a %s to the %s at %.0f cm, %.2f health; "
-        "the katana's %.1f times %.2f, the fist's scale %.2f): the CHARGED punch",
+    Log("punch: %s hit %llX at %.0f cm/s (its peak), amount %.1f (a %s to the %s at %.0f cm, "
+        "%.2f health; the katana's %.1f times %.2f, the fist's scale %.2f, %s): the CHARGED punch",
         unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
         jab ? "jab" : "hook", part, measured, before, plain,
-        knuckles.damage, weapon::ScaleAt(hands.speed, speed));
+        knuckles.damage, weapon::ScaleAt(hands.speed, speed), how);
     int32_t archetype = -1;
     uint32_t flags = 0;
     float most = NAN;
@@ -7971,7 +7986,7 @@ void ParryKickUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
 void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     constexpr int kPlaces = 3;
     constexpr int kEach = kPlaces + 1;
-    constexpr int kRaysMade = 2 * kEach;
+    constexpr int kRaysMade = 2 * kEach + 2;  // each fist's knuckles, and the magnet's (PunchAssist.h)
     static_assert(kRaysMade <= raybatch::kRays, "RayBatch.h holds the fists' rays");
     static unarmed::PunchSwing swings[2];
     static float last[2][kPlaces][3] = {};
@@ -7983,7 +7998,9 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     static uint32_t posted = 0, next = 0;
     static float postedVelocity[kRaysMade][3] = {};
     static int postedSide[kRaysMade] = {};
+    static bool postedAssist[kRaysMade] = {};
     static bool postedJab[2] = {};
+    static int postedTier[2] = {2, 2};
     static bool postedCharged = false;
     static uint32_t postedChargeId = 0;
     static unarmed::Config postedConfig;
@@ -7999,14 +8016,17 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         time = g_fistTime;
         number = g_fistNumber;
     }
-    const bool on = may && fresh && jin && ignore && unarmed::Punches(feed.config);
+    // No punches while the arm sprint drives his steps (bout 292: running arm swings punched).
+    const bool on = may && fresh && jin && ignore && unarmed::Punches(feed.config) && !feed.armSprint;
     if (posted && groundray::TakeBlade(posted, &answer)) {
         bool done[2] = {};
         for (int i = 0; i < answer.count && on; ++i) {
             const int side = postedSide[i];
             if (!done[side] && answer.hit[i] &&
+                (!postedAssist[i] || swings[side].hits() == 0) &&
                 PunchMeet(jin, answer.blade[i], postedVelocity[i], postedJab[side], side,
-                          postedConfig, &swings[side], postedCharged, postedChargeId)) {
+                          postedConfig, &swings[side], postedCharged, postedChargeId,
+                          postedTier[side], postedAssist[i])) {
                 done[side] = true;
             }
         }
@@ -8031,12 +8051,38 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     for (int k = 0; k < 3 && timed; ++k) {
         rootMove[k] = (feed.root[k] - lastRoot[k]) / dt;  // Jin's own motion: not the fist's
     }
+    // The enemies near (PunchAssist.h): each one's line from his hips to his neck.
+    punchassist::Body bodies[kFoes];
+    int bodyCount = 0;
+    if (feed.fist[0] || feed.fist[1]) {
+        for (auto& f : g_foes) {
+            const uintptr_t foe = f.load(std::memory_order_relaxed);
+            float feet[3];
+            bool twice = false;
+            for (int i = 0; i < bodyCount; ++i) twice = twice || bodies[i].who == foe;
+            if (twice || !LungeFoe(foe, feet) ||
+                !(punchassist::FlatGap(feet, feed.root) <= feed.config.assist.reach + 100.0f)) {
+                continue;
+            }
+            float neck[3];
+            int joint = -1;
+            const bool neckKnown = dismember::NeckPoint(jin, foe, neck, &joint) &&
+                                   std::isfinite(neck[0] + neck[1] + neck[2]) &&
+                                   neck[2] > feet[2] + punchassist::kHipsUp;
+            bodies[bodyCount++] = punchassist::BodyAt(foe, feet, neckKnown ? neck : nullptr);
+        }
+    }
+    const bool foeInFront =
+        punchassist::InReachInFront(feed.config.assist, feed.root, feed.forward, bodies, bodyCount);
     float from[kRaysMade][3], to[kRaysMade][3], velocity[kRaysMade][3];
     int sideOf[kRaysMade] = {};
+    bool assistOf[kRaysMade] = {};
     int count = 0;
     bool jab[2] = {};
     for (int side = 0; side < 2; ++side) {
-        if (!feed.fist[side]) {
+        // An open or half-closed hand punches only with an enemy in reach in front: a swinging
+        // arm is no punch (the owner, 2026-12-11).
+        if (!feed.fist[side] || (!punchassist::Critical(feed.tier[side]) && !foeInFront)) {
             lastKnown[side] = false;
             swings[side].Update(0.0f, feed.config);
             continue;
@@ -8074,14 +8120,41 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
             LungeSwing(jin, ignore, side == 1 ? lunge::Source::Fist : lunge::Source::LeftFist,
                        punches[side].number(), going, punches[side].peak());
         }
+        const float peak = swings[side].peak();
         if (known && !jump && swings[side].fast()) {
             jab[side] = unarmed::IsJab(v[kPlaces - 1], a, b);
             for (int i = 0; i < kEach; ++i) {
                 std::memcpy(from[count], i < kPlaces ? last[side][i] : a, sizeof(from[count]));
                 std::memcpy(to[count], i < kPlaces ? now[i] : b, sizeof(to[count]));
-                std::memcpy(velocity[count], v[i], sizeof(velocity[count]));
+                punchassist::PeakVelocity(v[i], peak, velocity[count]);
                 sideOf[count] = side;
                 ++count;
+            }
+            // The magnet: no hit yet in this punch, and the fist within his volume.
+            if (swings[side].hits() == 0) {
+                const punchassist::Pick pick = punchassist::Choose(
+                    feed.config.assist, b, v[kPlaces - 1], feed.root, peak, bodies, bodyCount);
+                if (pick.index >= 0 && punchassist::RayThrough(b, pick.point, v[kPlaces - 1],
+                                                               30.0f, from[count], to[count])) {
+                    float way[3];
+                    for (int k = 0; k < 3; ++k) way[k] = to[count][k] - from[count][k];
+                    // Its speed is the punch's peak, along the ray.
+                    const float len = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+                    for (int k = 0; k < 3 && len > 1e-3f; ++k) velocity[count][k] = way[k] / len * peak;
+                    sideOf[count] = side;
+                    assistOf[count] = true;
+                    ++count;
+                    static uint64_t said = 0;
+                    const uint64_t tick = GetTickCount64();
+                    if (tick - said >= 250) {
+                        said = tick;
+                        Log("punch assist: the %s fist (%s, peak %.0f cm/s) is %.0f cm from %llX's "
+                            "body (within %.0f): a ray to him",
+                            unarmed::HandName(side), punchassist::TierName(feed.tier[side]), peak,
+                            pick.gap, static_cast<unsigned long long>(bodies[pick.index].who),
+                            pick.radius);
+                    }
+                }
             }
         }
         std::memcpy(last[side], now, sizeof(last[side]));
@@ -8095,11 +8168,13 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     if (groundray::CanCast()) {
         bool done[2] = {};
         for (int i = 0; i < count; ++i) {
+            const int side = sideOf[i];
             groundray::BladeHit ray;
-            if (!done[sideOf[i]] && groundray::CastBlade(from[i], to[i], ignore, &ray) &&
-                PunchMeet(jin, ray, velocity[i], jab[sideOf[i]], sideOf[i], feed.config,
-                          &swings[sideOf[i]], feed.charged, feed.chargeId)) {
-                done[sideOf[i]] = true;
+            if (!done[side] && (!assistOf[i] || swings[side].hits() == 0) &&
+                groundray::CastBlade(from[i], to[i], ignore, &ray) &&
+                PunchMeet(jin, ray, velocity[i], jab[side], side, feed.config, &swings[side],
+                          feed.charged, feed.chargeId, feed.tier[side], assistOf[i])) {
+                done[side] = true;
             }
         }
     } else if (!posted && groundray::CanDefer()) {
@@ -8114,7 +8189,10 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         }
         std::memcpy(postedVelocity, velocity, sizeof(postedVelocity));
         std::memcpy(postedSide, sideOf, sizeof(postedSide));
+        std::memcpy(postedAssist, assistOf, sizeof(postedAssist));
         std::memcpy(postedJab, jab, sizeof(postedJab));
+        postedTier[0] = feed.tier[0];
+        postedTier[1] = feed.tier[1];
         postedCharged = feed.charged;
         postedChargeId = feed.chargeId;
         postedConfig = feed.config;

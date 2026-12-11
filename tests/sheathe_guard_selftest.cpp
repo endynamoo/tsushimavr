@@ -41,6 +41,9 @@ void TestSince() {
     Check("since: a tick from the future is ignored",
           std::isnan(w::SinceGuard(10000, false, 12000, 0, false, -1.0f)));
     Check("in guard: within the hold", w::InGuard(1.4f) && !w::InGuard(1.6f) && !w::InGuard(NAN));
+    Check("in guard: the katana's shorter hold",
+          w::InGuard(0.0f, w::kKatanaGuardHold) && w::InGuard(0.25f, w::kKatanaGuardHold) &&
+              !w::InGuard(0.5f, w::kKatanaGuardHold) && w::kKatanaGuardHold < w::kGuardHold);
 }
 
 void TestRefuse() {

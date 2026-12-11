@@ -3090,7 +3090,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     in.restOnHilt = !mushin::HiltEscapeDraw();  // a resting hand never draws (MushinHilt.h)
     // No sheathing in a block or a parry (SheatheGuard.h), as for the tanto.
     const float sinceGuard = SinceGuardNow();
-    in.guard = g_sheatheGuard.load(std::memory_order_relaxed) && weapon::InGuard(sinceGuard);
+    in.guard = g_sheatheGuard.load(std::memory_order_relaxed) &&
+               weapon::InGuard(sinceGuard, weapon::kKatanaGuardHold);
     // Pinched by the other hand to wipe it (blade_wipe.txt): it stays in the hand (bout 240).
     in.wiping = WipeHoldsBlade(static_cast<int>(weapon::BladeId::Katana));
     {
@@ -10570,10 +10571,20 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
             // The fist gate (FistGate.h, hand_to_hand.txt fist_gate): only a free fist (an empty
             // hand squeezed into a fist; the other hand may hold a weapon) may punch.
             const bool closed = fingers && g_fistClosed[side].load(std::memory_order_relaxed);
-            const bool mayPunch = handtohand::MayPunch(feed.config.gate, gate.punch[side], closed);
+            bool mayPunch = handtohand::MayPunch(feed.config.gate, gate.punch[side], closed);
+            // The open hand (PunchAssist.h, the owner 2026-12-11): with the gate on, any EMPTY
+            // hand punches, its damage by its closure (neither button 1/3, one 2/3, both the
+            // whole: the critical). A hand that holds something never does.
+            int tier = 2;
+            if (feed.config.gate.on && gate.gate && !mayPunch && fingers &&
+                g_handFree[side].load(std::memory_order_relaxed)) {
+                tier = punchassist::Tier(xr::FistGripHeld(side), xr::TriggerHeld(side));
+                mayPunch = true;
+            }
             if (mayPunch && !xr::HandSignsMuteFists() &&
                 unarmed::Knuckles(hands, a.wrist, a.fingers, from, to)) {
                 feed.fist[side] = true;
+                feed.tier[side] = gate.punch[side] ? 2 : tier;
                 nativedraw::ToModel(from, root, feed.knuckles[side][0]);
                 nativedraw::ToModel(to, root, feed.knuckles[side][1]);
             }
@@ -10585,6 +10596,7 @@ void FeedFists(const float root[16], const float* body, const nativespine::Torso
             feed.forward[k] = torso.forward[k];  // the parry kick's "in front" (ParryKick.h)
         }
         feed.katanaDrawn = draw.state == nativedraw::State::Held;
+        feed.armSprint = xr::ArmSprintDriving();
     }
     DriveCharge(body, torso, &feed);
     realhit::SetFists(feed);
@@ -24199,6 +24211,22 @@ void ControlThread() {
                     next.headPart.joint ? "within " : "(head_joint off) not by joint, was within ",
                     next.headPart.reach, next.headPart.at);
                 saidLaunch = true;
+            }
+            // The punch assist and the open hand (PunchAssist.h): its own line, when it changes.
+            static bool saidAssist = false;
+            const punchassist::Settings& pa = next.assist;
+            if (!saidAssist || was.assist.assist != pa.assist || was.assist.reach != pa.reach ||
+                was.assist.speed != pa.speed || was.assist.none != pa.none ||
+                was.assist.one != pa.one) {
+                Log("hand-to-hand: punch assist %.2f (a punch from %.0f cm/s lands on an enemy "
+                    "within %.1f m of Jin when the fist comes %.0f to %.0f cm of his body, by its "
+                    "peak speed); an empty hand always punches: no button %.2f of it, one %.2f, "
+                    "both the whole (the critical: stagger, knock-down, launch, charge); open or "
+                    "half fists only with an enemy in reach in front; none while the arm sprint "
+                    "drives",
+                    pa.assist, pa.speed, pa.reach / 100.0f, punchassist::Radius(pa, pa.speed),
+                    punchassist::Radius(pa, punchassist::kFullSpeed), pa.none, pa.one);
+                saidAssist = true;
             }
             g_handToHand = next;
             g_handToHandOn.store(next.on, std::memory_order_relaxed);

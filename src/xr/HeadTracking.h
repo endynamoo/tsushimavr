@@ -78,6 +78,9 @@ bool HandSignsMuteFists();
 // false while the gate suppresses that hand's grip (a free fist, or an empty hand closing into
 // a fist trigger-first). FistGripHeld is the player's own grip, for the fists.
 bool FistGripHeld(int hand);
+// The arm sprint (ArmSprint.h) drives his steps now, or did in the last 0.3 s: running arm
+// swings, so no fist punches or lunges (PunchAssist.h).
+bool ArmSprintDriving();
 // The pose job, each image: the gate's settings (`on`: hand_to_hand.txt is on) and whether each
 // hand holds nothing (no katana, tanto, scabbard, sheath, bow, taken gadget, rein, pull).
 void SetFistGate(const handtohand::Settings& settings, bool on, const bool empty[2]);

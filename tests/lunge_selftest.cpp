@@ -33,10 +33,11 @@ void TestParse() {
     Check("parse: no file is off", !none.on);
     const Config empty = Parse("", true);
     Check("parse: an empty file is on", empty.on);
-    Check("parse: defaults", Near(empty.least, 30.0f) && Near(empty.most, 80.0f) &&
+    Check("parse: defaults", Near(empty.least, 50.0f) && Near(empty.most, 100.0f) &&
                                  Near(empty.quick, 0.15f) && Near(empty.slow, 0.25f) &&
                                  Near(empty.bladeMin, 1000.0f) && Near(empty.fistMin, 300.0f) &&
-                                 Near(empty.stopShort, 90.0f) && Near(empty.cooldown, 0.35f) &&
+                                 Near(empty.stopShort, 90.0f) &&
+                                 Near(empty.fistStopShort, 45.0f) && Near(empty.cooldown, 0.35f) &&
                                  Near(empty.reach, 350.0f));
     Check("parse: on", Parse("on\n", true).on);
     Check("parse: off", !Parse("on\noff\n", true).on);
@@ -49,6 +50,14 @@ void TestParse() {
     Check("parse: hard_speed", Near(c.bladeHard, 2000.0f) && Near(c.fistHard, 900.0f));
     Check("parse: stop_short, cooldown, reach",
           Near(c.stopShort, 120.0f) && Near(c.cooldown, 0.5f) && Near(c.reach, 400.0f));
+    Check("parse: one stop_short keeps the fists' own", Near(c.fistStopShort, 45.0f));
+    const Config two = Parse("stop_short 1.0 0.5\n", true);
+    Check("parse: stop_short blade and fist", Near(two.stopShort, 100.0f) && Near(two.fistStopShort, 50.0f));
+    Check("stop short: the fists' own, the blade's for the rest",
+          Near(StopShort(two, Source::Fist), 50.0f) && Near(StopShort(two, Source::LeftFist), 50.0f) &&
+              Near(StopShort(two, Source::Blade), 100.0f) && Near(StopShort(two, Source::Blunt), 100.0f));
+    const Config tiny = Parse("stop_short 0.9 0\n", true);
+    Check("parse: the fists' stop_short clamped", Near(tiny.fistStopShort, 30.0f));
     const Config one = Parse("time 0.2\ndistance 0.5\nmin_speed 700\n", true);
     Check("parse: one time for both", Near(one.quick, 0.2f) && Near(one.slow, 0.2f));
     Check("parse: one distance for both", Near(one.least, 50.0f) && Near(one.most, 50.0f));
@@ -62,7 +71,10 @@ void TestParse() {
 }
 
 void TestStrength() {
-    const Config c;
+    const Config c = Parse("distance 0.3 0.8\n", true);  // the old defaults' numbers
+    Check("strength: the defaults are 0.5 to 1.0 m",
+          Near(DistanceFor(Config{}, Source::Blade, 1000.0f), 50.0f) &&
+              Near(DistanceFor(Config{}, Source::Fist, 1100.0f), 100.0f));
     Check("strength: the slowest is the least",
           Near(DistanceFor(c, Source::Blade, 1000.0f), 30.0f) &&
               Near(SecondsFor(c, Source::Blade, 1000.0f), 0.15f));
@@ -156,6 +168,14 @@ void TestChoose() {
     Check("choose: no gaze, any foe in reach", a.toward == Toward::Cone && a.who == 0xC);
     a = Choose(jin, false, 0.0f, 0, nullptr, nullptr, 0, c);
     Check("choose: nothing at all", a.toward == Toward::None);
+    // A fist: never along the gaze; a foe 55 degrees off the gaze is still its target.
+    a = Choose(jin, true, gaze, 0xE, farAt, nullptr, 0, c, true);
+    Check("choose: a fist with no foe in reach goes nowhere", a.toward == Toward::None);
+    Foe side[1] = {{0xD, {100.0f * 0.574f, 100.0f * 0.819f}}};  // 55 degrees off
+    Check("choose: a blade's cone passes a foe 55 degrees off",
+          Choose(jin, true, gaze, 0, nullptr, side, 1, c).toward == Toward::Gaze);
+    a = Choose(jin, true, gaze, 0, nullptr, side, 1, c, true);
+    Check("choose: a fist's wider cone takes him", a.toward == Toward::Cone && a.who == 0xD);
 }
 
 void TestGates() {

@@ -3340,6 +3340,9 @@ tsv_selftest(war_table_selftest)
 # the target, the push and its stops.
 #   build\bin\lunge_selftest.exe
 tsv_selftest(lunge_selftest)
+# The punch assist (src/game/PunchAssist.h): the open hand's shares, the magnet, its words.
+#   build\bin\punch_assist_selftest.exe
+tsv_selftest(punch_assist_selftest)
 tsv_selftest(raids_selftest)
 # The vengeful spirit (src/game/Spirit.h, docs/SPIRIT-RESPAWN.md): spirit.txt, the gate, the
 # spawns, final death's cost, hard mode's memory.
