@@ -667,6 +667,52 @@ int NoteHit(const dismember::Blow& blow) {
     return placed;
 }
 
+int NeckSpots(uintptr_t person, const float (*at)[3], int count, float radius, float amount, char* why,
+              size_t whySize) {
+    const auto refuse = [&](const char* reason) {
+        std::snprintf(why, whySize, "%s", reason);
+        return 0;
+    };
+    if (!g_installed.load(std::memory_order_acquire) || !person) return refuse("gash.txt's code is not in");
+    if (!g_found.ok()) return refuse("the game's blood request was not found");
+    if (g_faulted) return refuse("the game's blood request faulted earlier");
+    const int option = BloodOption();
+    if (option == 0) return refuse("the game's Blood option is off");
+    if (option < 0) return refuse("the game's Blood option is not known");
+    uintptr_t model = 0, def = 0, mask = 0;
+    uint8_t flags = 0;
+    if (!ReadValue(person + kModelAt, &model) || model < 0x10000 || !ReadValue(model + kModelDefAt, &def) ||
+        def < 0x10000 || !ReadValue(def + kDefFlagsAt, &flags) || !ReadValue(def + kDefMaskAt, &mask)) {
+        return refuse("his model is not read");
+    }
+    if (!(flags & kDefBlood) || !mask) return refuse("his model takes no blood");
+    const Config c = Current();
+    const float factor = blood::SpotRadiusFactor();
+    int placed = 0;
+    const blood::OwnRequests own;  // never the katana's (blood.txt)
+    for (int i = 0; i < count; ++i) {
+        Spot s;
+        for (int k = 0; k < 3; ++k) s.at[k] = at[i][k];
+        s.dir[2] = -1.0f;
+        s.drawn = radius;
+        s.radius = factor > 0.0f ? radius / factor : radius;
+        s.amount = amount;
+        s.limit = c.mark;
+        if (!std::isfinite(s.at[0] + s.at[1] + s.at[2])) continue;
+        if (!CallWorker(person, s, kNoAngle, kNoAngle)) {
+            g_faulted = true;
+            Log("%s: the game's ADD_BLOOD_AT_FIXED_POS FAULTED on %llX (the neck's spot %d): no more gashes "
+                "until the game restarts",
+                kName, static_cast<unsigned long long>(person), i);
+            return refuse("the game's blood request FAULTED");
+        }
+        ++placed;
+    }
+    if (!placed) return refuse("no spot had a place");
+    why[0] = '\0';
+    return placed;
+}
+
 // --- The wipe (blade_wipe.txt, BladeWipe.h): strips and the clean -------------------------------
 //
 // On whichever blade is wiped (its profile, WeaponBlood.h): its model as a hit finds it

@@ -1,0 +1,524 @@
+#pragma once
+
+// Decapitation, stages 2 and 3 (docs/DECAPITATION.md "(b1) Puppet head" and "Blood at the stump",
+// 2026-12-11). Pure: no game memory, no Windows; DecapGame.cpp reads and writes the game.
+//
+// The owner: decapitations in the dismemberment system, with a real severed head for every enemy
+// type. Stage 1 hid the head's groups and showed the stump; only the Halberdman (the game's own
+// head row) had a head that flew. Here every other kind gets one with no spawn at all: his head's
+// groups stay shown, his neck stump is shown, and from the cut on the head block of his skeleton
+// (his joints named as Jin's neck .. last head joint, 12..493) is moved as one rigid body at the
+// pose hook (+0xB2E6AC, OnModelPoseDone), before skinning. The face, hair, beard and any skinned
+// helmet or mask go with it, because their vertices are skinned to those joints.
+//
+// The flight is a closed-form path on the world clock (RagdollDrive.h Clock): the head leaves the
+// neck along the blade at `head_push` of its speed (at most `head_push_most`) plus `head_lift`
+// up, falls under gravity, bounces (restitution kRestitution), slides to rest with friction and
+// tumbles about the axis across its path, the spin falling at each bounce. The whole path is
+// planned once at the cut, so two jobs at the same age (both eyes) give the same pose, slow
+// motion stretches it and a pause holds it. Its horizontal reach is capped at `fly_most`, so the
+// head stays inside his body's culling bounds.
+//
+// The ground is one ray at the planned landing spot (the camera update casts it), else his feet.
+//
+// Blood (stage 2): spots of the game's own blood (gash.txt's ADD_BLOOD_AT_FIXED_POS, Gash.h, the
+// call proven live by the gashes) at the cut, on the stump and on the head's underside, then
+// `bleed_ms` of pulses at the stump as he falls (every kPulseMs, smaller each time).
+//
+// Words in dismember.txt (no file of their own: the head is a part of that system):
+//   head_fly puppet|hide   puppet (the default): the head flies; hide: stage 1's hidden head
+//   fly_most <cm>          the most the head lands from the neck, across the ground (150)
+//   head_push <x>          of the blade's speed given to the head (0.35)
+//   head_push_most <cm/s>  at most (600)
+//   head_lift <cm/s>       up (220)
+//   head_spin <deg/s>      the tumble at a full swing (720)
+//   head_seam base|upper|skull  where the head block starts: the neck's base, the joint above it
+//                          (the default), or the skull (c_head)
+//   head_bleed on|off      the blood at the neck (on)
+//   bleed_ms <ms>          how long the stump bleeds (1500)
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+namespace tsv::decap {
+
+inline constexpr char kName[] = "decap";
+inline constexpr float kPi = 3.14159265358979f;
+inline constexpr float kDegree = kPi / 180.0f;
+
+inline constexpr float kGravity = 980.0f;      // cm/s2, the world's Z is up
+inline constexpr float kRestitution = 0.30f;   // of the fall's speed back up at a bounce
+inline constexpr float kBounceKeep = 0.55f;    // of the speed along the ground kept at a bounce
+inline constexpr float kSpinKeep = 0.5f;       // of the spin kept at a bounce
+inline constexpr float kLeastBounce = 60.0f;   // cm/s: a slower landing does not bounce (it slides)
+inline constexpr float kSlideDecel = 600.0f;   // cm/s2 along the ground while it slides
+inline constexpr float kHeadRadius = 11.0f;    // cm: the skull joint rests this high above ground
+inline constexpr int kMostSegments = 8;
+
+// The head block (as HitReact.h's stage 1, by Jin's names; enemies' rigs are not Jin's: the
+// 656-joint rig's block was 9-531 with the skull at 14, 523 joints, 87% Jin's names, 2026-12-11).
+inline constexpr int kMostBlock = 640;
+inline constexpr float kNearSkullCm = 40.0f;   // a block joint farther from his skull stays (not the head)
+inline constexpr float kLeastHeadShare = 0.7f; // at least this share of the block within kNearSkullCm
+inline constexpr float kMostFromPivotCm = 60.0f;  // a written joint this far from the skull: refused
+
+inline constexpr int kPulseMs = 250;  // the stump's pulses
+
+// --- The words ------------------------------------------------------------------------------------
+
+enum class Fly : uint8_t { Puppet, Hide };
+enum class Seam : uint8_t { Base, Upper, Skull };
+
+inline const char* FlyName(Fly f) { return f == Fly::Puppet ? "puppet" : "hide"; }
+inline const char* SeamName(Seam s) {
+    return s == Seam::Base ? "base" : s == Seam::Skull ? "skull" : "upper";
+}
+
+struct Settings {
+    Fly fly = Fly::Puppet;
+    float flyMost = 150.0f;    // cm
+    float push = 0.35f;        // of the blade's speed
+    float pushMost = 600.0f;   // cm/s
+    float lift = 220.0f;       // cm/s
+    float spin = 720.0f;       // deg/s at strength 1
+    Seam seam = Seam::Upper;
+    bool bleed = true;
+    int bleedMs = 1500;
+    bool operator==(const Settings&) const = default;
+};
+
+// One word of dismember.txt (lower case) at words[*i]; the value, if any, follows. True when it was
+// one of ours (then *i is on its last word).
+inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) {
+    const std::string& w = words[*i];
+    const bool more = *i + 1 < count;
+    const std::string next = more ? words[*i + 1] : std::string();
+    const auto number = [&](float low, float high, float* out) {
+        if (!more) return;
+        char* end = nullptr;
+        const float v = std::strtof(next.c_str(), &end);
+        if (end && *end == '\0' && std::isfinite(v) && v >= low && v <= high) {
+            *out = v;
+            ++*i;
+        }
+    };
+    if (w == "head_fly") {
+        if (next == "puppet" || next == "on") s->fly = Fly::Puppet, ++*i;
+        else if (next == "hide" || next == "off") s->fly = Fly::Hide, ++*i;
+        return true;
+    }
+    if (w == "fly_most") { number(0.0f, 400.0f, &s->flyMost); return true; }
+    if (w == "head_push") { number(0.0f, 2.0f, &s->push); return true; }
+    if (w == "head_push_most") { number(0.0f, 3000.0f, &s->pushMost); return true; }
+    if (w == "head_lift") { number(0.0f, 1000.0f, &s->lift); return true; }
+    if (w == "head_spin") { number(0.0f, 3000.0f, &s->spin); return true; }
+    if (w == "head_seam") {
+        if (next == "base") s->seam = Seam::Base, ++*i;
+        else if (next == "upper") s->seam = Seam::Upper, ++*i;
+        else if (next == "skull") s->seam = Seam::Skull, ++*i;
+        return true;
+    }
+    if (w == "head_bleed") {
+        if (next == "on") s->bleed = true, ++*i;
+        else if (next == "off") s->bleed = false, ++*i;
+        return true;
+    }
+    if (w == "bleed_ms") {
+        float v = static_cast<float>(s->bleedMs);
+        number(0.0f, 10000.0f, &v);
+        s->bleedMs = static_cast<int>(v);
+        return true;
+    }
+    return false;
+}
+
+inline int Describe(const Settings& s, char* out, size_t size) {
+    if (s.fly == Fly::Hide) {
+        return std::snprintf(out, size, "head_fly hide (the head hidden, no flight); the neck %s",
+                             s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)");
+    }
+    char bleed[48];
+    if (s.bleed) std::snprintf(bleed, sizeof(bleed), "bleeds for %d ms", s.bleedMs);
+    else std::snprintf(bleed, sizeof(bleed), "does not bleed (`head_bleed off`)");
+    return std::snprintf(out, size,
+                         "head_fly puppet: the head flies (%.2f of the blade's speed, at most %.0f cm/s, "
+                         "%.0f cm/s up, %.0f deg/s tumble, lands within %.0f cm; the block from the "
+                         "neck's %s); the neck %s",
+                         s.push, s.pushMost, s.lift, s.spin, s.flyMost, SeamName(s.seam), bleed);
+}
+
+// --- Vectors --------------------------------------------------------------------------------------
+
+inline float Dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+inline void Cross(const float a[3], const float b[3], float o[3]) {
+    o[0] = a[1] * b[2] - a[2] * b[1];
+    o[1] = a[2] * b[0] - a[0] * b[2];
+    o[2] = a[0] * b[1] - a[1] * b[0];
+}
+inline float Length(const float a[3]) { return std::sqrt(Dot(a, a)); }
+inline bool Normalize(float a[3]) {
+    const float l = Length(a);
+    if (!(l > 1.0e-6f) || !std::isfinite(l)) return false;
+    a[0] /= l;
+    a[1] /= l;
+    a[2] /= l;
+    return true;
+}
+inline float Apart(const float a[3], const float b[3]) {
+    const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return Length(d);
+}
+
+// `v` turned by `angle` about the unit `axis` (Rodrigues).
+inline void Rotate(const float axis[3], float angle, const float v[3], float out[3]) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    float kv[3];
+    Cross(axis, v, kv);
+    const float kd = Dot(axis, v) * (1.0f - c);
+    for (int k = 0; k < 3; ++k) out[k] = v[k] * c + kv[k] * s + axis[k] * kd;
+}
+
+// The job's world matrix: rows X, Y, Z, place (DeathProbe.h ModelToWorld), any scale.
+inline void ModelToWorld(const float w[16], const float p[3], float out[3], bool point = true) {
+    for (int i = 0; i < 3; ++i) {
+        out[i] = p[0] * w[i] + p[1] * w[4 + i] + p[2] * w[8 + i] + (point ? w[12 + i] : 0.0f);
+    }
+}
+// Its inverse (the rows orthogonal). False when the matrix is degenerate.
+inline bool WorldToModel(const float w[16], const float p[3], float out[3], bool point = true) {
+    const float d[3] = {p[0] - (point ? w[12] : 0.0f), p[1] - (point ? w[13] : 0.0f),
+                        p[2] - (point ? w[14] : 0.0f)};
+    for (int i = 0; i < 3; ++i) {
+        const float* r = w + i * 4;
+        const float len2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+        if (!(len2 > 1.0e-8f) || !std::isfinite(len2)) return false;
+        out[i] = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / len2;
+    }
+    return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
+// --- The launch -----------------------------------------------------------------------------------
+
+// The head's first velocity (cm/s): along the blade's motion at `push` of its speed (at most
+// `pushMost`), plus `lift` up.
+inline float LaunchVelocity(const Settings& s, const float move[3], float out[3]) {
+    const float speed = Length(move);
+    float along = std::isfinite(speed) ? speed * s.push : 0.0f;
+    along = along > s.pushMost ? s.pushMost : along;
+    for (int k = 0; k < 3; ++k) out[k] = speed > 1.0e-3f ? move[k] / speed * along : 0.0f;
+    out[2] += s.lift;
+    return Length(out);
+}
+
+// The tumble's axis (unit): across the head's path on the ground (it rolls the way it goes); with
+// no path across the ground, the normal of the blade's swept plane; else X.
+inline void SpinAxis(const float vel[3], const float blade[3], const float move[3], float out[3]) {
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    const float flat[3] = {vel[0], vel[1], 0.0f};
+    if (Length(flat) > 1.0f) {
+        Cross(up, flat, out);
+        if (Normalize(out)) return;
+    }
+    Cross(blade, move, out);
+    if (Normalize(out)) return;
+    out[0] = 1.0f;
+    out[1] = out[2] = 0.0f;
+}
+
+// --- The flight -----------------------------------------------------------------------------------
+
+struct Launch {
+    float at[3] = {};      // the skull's world place at the cut (cm)
+    float vel[3] = {};     // cm/s
+    float axis[3] = {1.0f, 0.0f, 0.0f};
+    float spin = 0.0f;     // rad/s
+    float ground = 0.0f;   // the ground's height under the landing (cm)
+    float most = 150.0f;   // the farthest across the ground from `at` (cm)
+};
+
+// One piece of the path: in the air (a parabola) or sliding (a straight line, slowing to rest).
+struct Segment {
+    float t0 = 0.0f, t1 = 0.0f;  // world seconds from the cut
+    float p0[3] = {};
+    float v0[3] = {};
+    float a0 = 0.0f;   // the tumble's angle at t0 (rad)
+    float w = 0.0f;    // its rate (rad/s), at t0
+    bool air = true;
+};
+
+struct Flight {
+    Segment seg[kMostSegments];
+    int n = 0;
+    float axis[3] = {1.0f, 0.0f, 0.0f};
+    float rest[3] = {};    // where it stops
+    float restAngle = 0.0f;
+    float restAt = 0.0f;   // s
+    float landAt = -1.0f;  // s: the first touch of the ground (-1: none planned)
+    float landed[3] = {};  // there
+    int bounces = 0;
+    float reach = 0.0f;    // cm across the ground from the cut to the rest
+    float scaled = 1.0f;   // the speed across the ground was scaled by this to keep `most`
+    float rise = 0.0f;     // cm: the highest above the cut
+};
+
+inline Flight PlanOnce(const Launch& l, float scale) {
+    Flight f;
+    f.scaled = scale;
+    for (int k = 0; k < 3; ++k) f.axis[k] = l.axis[k];
+    float p[3] = {l.at[0], l.at[1], l.at[2]};
+    float v[3] = {l.vel[0] * scale, l.vel[1] * scale, l.vel[2]};
+    // The skull rests kHeadRadius above the ground; a cut lower than that (a kneeling man on a
+    // slope) lands where it is.
+    const float floor = std::fmin(l.ground + kHeadRadius, p[2]);
+    float t = 0.0f, angle = 0.0f, w = l.spin;
+    f.rise = 0.0f;
+    if (v[2] > 0.0f) f.rise = v[2] * v[2] / (2.0f * kGravity);
+    while (f.n < kMostSegments - 1) {
+        // In the air until z = floor.
+        const float h = p[2] - floor;
+        const float disc = v[2] * v[2] + 2.0f * kGravity * (h > 0.0f ? h : 0.0f);
+        const float dt = (v[2] + std::sqrt(disc)) / kGravity;
+        Segment& s = f.seg[f.n++];
+        s.air = true;
+        s.t0 = t;
+        s.t1 = t + dt;
+        for (int k = 0; k < 3; ++k) {
+            s.p0[k] = p[k];
+            s.v0[k] = v[k];
+        }
+        s.a0 = angle;
+        s.w = w;
+        t += dt;
+        angle += w * dt;
+        p[0] += v[0] * dt;
+        p[1] += v[1] * dt;
+        p[2] = floor;
+        const float vz = v[2] - kGravity * dt;  // down: negative
+        if (f.landAt < 0.0f) {
+            f.landAt = t;
+            for (int k = 0; k < 3; ++k) f.landed[k] = p[k];
+        }
+        const float fall = -vz;
+        if (fall * kRestitution >= kLeastBounce && f.n < kMostSegments - 1) {
+            ++f.bounces;
+            v[0] *= kBounceKeep;
+            v[1] *= kBounceKeep;
+            v[2] = fall * kRestitution;
+            w *= kSpinKeep;
+            continue;
+        }
+        break;
+    }
+    // Slide to rest along the ground; the spin stops with it.
+    const float flat = std::sqrt(v[0] * v[0] + v[1] * v[1]);
+    Segment& s = f.seg[f.n++];
+    s.air = false;
+    s.t0 = t;
+    const float dt = flat / kSlideDecel;
+    s.t1 = t + dt;
+    for (int k = 0; k < 3; ++k) s.p0[k] = p[k];
+    s.v0[0] = v[0];
+    s.v0[1] = v[1];
+    s.v0[2] = 0.0f;
+    s.a0 = angle;
+    s.w = w;
+    const float travel = flat * dt * 0.5f;
+    if (flat > 1.0e-3f) {
+        p[0] += v[0] / flat * travel;
+        p[1] += v[1] / flat * travel;
+    }
+    angle += w * dt * 0.5f;
+    for (int k = 0; k < 3; ++k) f.rest[k] = p[k];
+    f.restAngle = angle;
+    f.restAt = s.t1;
+    const float dx = p[0] - l.at[0], dy = p[1] - l.at[1];
+    f.reach = std::sqrt(dx * dx + dy * dy);
+    return f;
+}
+
+// The path, its speed across the ground scaled down until it rests within `most`.
+inline Flight Plan(const Launch& l) {
+    float scale = 1.0f;
+    Flight f = PlanOnce(l, scale);
+    for (int i = 0; i < 8 && l.most >= 0.0f && f.reach > l.most; ++i) {
+        scale *= (l.most / f.reach) * 0.98f;
+        f = PlanOnce(l, scale);
+    }
+    return f;
+}
+
+// Where the skull is `t` world seconds after the cut, and the tumble's angle.
+inline void At(const Flight& f, float t, float pos[3], float* angle) {
+    if (f.n <= 0) {
+        pos[0] = pos[1] = pos[2] = 0.0f;
+        *angle = 0.0f;
+        return;
+    }
+    if (!(t > 0.0f)) t = 0.0f;
+    if (t >= f.restAt) {
+        for (int k = 0; k < 3; ++k) pos[k] = f.rest[k];
+        *angle = f.restAngle;
+        return;
+    }
+    int i = 0;
+    while (i + 1 < f.n && t >= f.seg[i].t1) ++i;
+    const Segment& s = f.seg[i];
+    const float dt = t - s.t0;
+    if (s.air) {
+        pos[0] = s.p0[0] + s.v0[0] * dt;
+        pos[1] = s.p0[1] + s.v0[1] * dt;
+        pos[2] = s.p0[2] + s.v0[2] * dt - 0.5f * kGravity * dt * dt;
+        *angle = s.a0 + s.w * dt;
+        return;
+    }
+    const float flat = std::sqrt(s.v0[0] * s.v0[0] + s.v0[1] * s.v0[1]);
+    const float span = s.t1 - s.t0;
+    const float along = flat * dt - 0.5f * kSlideDecel * dt * dt;
+    pos[2] = s.p0[2];
+    pos[0] = s.p0[0] + (flat > 1.0e-3f ? s.v0[0] / flat * along : 0.0f);
+    pos[1] = s.p0[1] + (flat > 1.0e-3f ? s.v0[1] / flat * along : 0.0f);
+    *angle = s.a0 + (span > 1.0e-6f ? s.w * (dt - 0.5f * dt * dt / span) : 0.0f);
+}
+
+// The planned landing spot across the ground, before the ground is known (for the ray): the path
+// with the ground at his feet.
+inline void Guess(const Launch& l, float out[3]) {
+    const Flight f = Plan(l);
+    for (int k = 0; k < 3; ++k) out[k] = f.landAt >= 0.0f ? f.landed[k] : f.rest[k];
+}
+
+// --- The head block -------------------------------------------------------------------------------
+
+enum class BlockWhy : uint8_t { Ok, NoSkull, NoNeck, NoLast, Order, Size };
+
+inline const char* BlockWhyName(BlockWhy w) {
+    switch (w) {
+        case BlockWhy::Ok: return "the head block passes";
+        case BlockWhy::NoSkull: return "his rig has no skull (c_head) by name";
+        case BlockWhy::NoNeck: return "his rig has no neck's base by name (`head_seam base|upper` needs it)";
+        case BlockWhy::NoLast: return "his rig has no last head joint by Jin's name";
+        case BlockWhy::Order: return "the neck, skull and last head joint are out of order";
+        case BlockWhy::Size: return "the head block is bigger than 640 joints";
+    }
+    return "?";
+}
+
+struct Block {
+    BlockWhy why = BlockWhy::NoSkull;
+    int first = -1, skull = -1, last = -1;
+    int size() const { return last - first + 1; }
+    bool ok() const { return why == BlockWhy::Ok; }
+};
+
+// The block to move: from the seam (`neck` his neck's base, -1 if none) to his joint named as
+// Jin's last head joint (`last`), with the skull `skull` (c_head) inside it.
+inline Block PickBlock(Seam seam, int neck, int skull, int last) {
+    Block b;
+    b.skull = skull;
+    b.last = last;
+    if (skull < 0) { b.why = BlockWhy::NoSkull; return b; }
+    if (last < 0) { b.why = BlockWhy::NoLast; return b; }
+    if (seam == Seam::Skull) {
+        b.first = skull;
+    } else {
+        if (neck < 0) { b.why = BlockWhy::NoNeck; return b; }
+        b.first = seam == Seam::Base ? neck : (neck + 1 <= skull ? neck + 1 : skull);
+    }
+    if (!(b.first <= b.skull && b.skull < b.last)) { b.why = BlockWhy::Order; return b; }
+    if (b.size() > kMostBlock) { b.why = BlockWhy::Size; return b; }
+    b.why = BlockWhy::Ok;
+    return b;
+}
+
+// Which joints of the block (`n` model matrices, 16 floats each; the skull `skull` in it) are the
+// head: within kNearSkullCm of the skull. `head` gets 1 or 0 for each; the count, or -1 when a
+// place is not finite.
+inline int MarkHead(const float* block, int n, int skull, uint8_t* head) {
+    const float* s = block + static_cast<size_t>(skull) * 16 + 12;
+    int count = 0;
+    for (int i = 0; i < n; ++i) {
+        const float* p = block + static_cast<size_t>(i) * 16 + 12;
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return -1;
+        head[i] = Apart(p, s) <= kNearSkullCm ? 1 : 0;
+        count += head[i];
+    }
+    return count;
+}
+
+// One head joint in the world at the cut: its rows (X, Y, Z directions) and place, the place taken
+// from the skull's.
+struct Rigid {
+    float rows[9] = {};
+    float off[3] = {};  // from the skull, world cm
+};
+
+// A joint of the job (model matrix `m`) into the world, relative to the skull's world place.
+inline void ToRigid(const float w[16], const float m[16], const float skullWorld[3], Rigid* r) {
+    for (int row = 0; row < 3; ++row) ModelToWorld(w, m + row * 4, r->rows + row * 3, false);
+    float p[3];
+    ModelToWorld(w, m + 12, p);
+    for (int k = 0; k < 3; ++k) r->off[k] = p[k] - skullWorld[k];
+}
+
+// The joint at the head's place now (`skull` world, turned by `angle` about `axis`), back into the
+// job's model space (`w` this job's world matrix) in `m` (its 4th column kept). False when not
+// finite or the matrix is degenerate.
+inline bool FromRigid(const float w[16], const Rigid& r, const float skull[3], const float axis[3],
+                      float angle, float m[16]) {
+    for (int row = 0; row < 3; ++row) {
+        float d[3], md[3];
+        Rotate(axis, angle, r.rows + row * 3, d);
+        if (!WorldToModel(w, d, md, false)) return false;
+        for (int k = 0; k < 3; ++k) m[row * 4 + k] = md[k];
+    }
+    float off[3], p[3], mp[3];
+    Rotate(axis, angle, r.off, off);
+    for (int k = 0; k < 3; ++k) p[k] = skull[k] + off[k];
+    if (!WorldToModel(w, p, mp)) return false;
+    for (int k = 0; k < 3; ++k) m[12 + k] = mp[k];
+    for (int k = 0; k < 16; ++k) {
+        if (!std::isfinite(m[k])) return false;
+    }
+    return true;
+}
+
+// --- Does the write stick? ------------------------------------------------------------------------
+
+// The camera reads his palette's skull (what is drawn) after a write, against the written place and
+// the game's own (world cm). A check counts once the written skull is at least kMinOffCm from the
+// game's; it matches when the drawn one is nearer the written than a third of that. Known after
+// kChecks; it sticks when most matched.
+class StickCheck {
+public:
+    static constexpr int kChecks = 6;
+    static constexpr float kMinOffCm = 6.0f;
+    void Add(float drawnToWritten, float writtenToGame) {
+        if (!std::isfinite(drawnToWritten) || !std::isfinite(writtenToGame) || writtenToGame < kMinOffCm ||
+            Known()) {
+            return;
+        }
+        ++checks_;
+        if (drawnToWritten < writtenToGame / 3.0f) ++matched_;
+    }
+    bool Known() const { return checks_ >= kChecks; }
+    bool Sticks() const { return matched_ * 2 > checks_; }
+    int checks() const { return checks_; }
+    int matched() const { return matched_; }
+
+private:
+    int checks_ = 0, matched_ = 0;
+};
+
+// --- Blood ----------------------------------------------------------------------------------------
+
+// The stump's pulses: the k-th (from 0) at k * kPulseMs, while under `bleedMs`; each smaller.
+inline int Pulses(int bleedMs) { return bleedMs > 0 ? bleedMs / kPulseMs : 0; }
+inline float PulseAmount(int k, int pulses) {
+    if (pulses <= 0 || k < 0 || k >= pulses) return 0.0f;
+    return 1.0f - 0.6f * static_cast<float>(k) / static_cast<float>(pulses);
+}
+
+}  // namespace tsv::decap

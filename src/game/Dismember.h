@@ -70,6 +70,7 @@
 #include <string>
 
 #include "core/SigScan.h"
+#include "game/Decap.h"
 #include "game/HeadGroups.h"
 
 namespace tsv::dismember {
@@ -250,7 +251,8 @@ inline const char* HeadRowModeName(HeadRowMode m) {
 // arguments are not known), "ignore_blood_option" (cut although the player turned Blood off),
 // "max 6" (pieces at once), "parts head arms legs" (which may be cut), "row <hex> <part>"
 // (that row is that part: head, arm, arm_l, arm_r, leg, leg_l, leg_r), and for the neck alone
-// "head_across 30" (deg), "head_power 0.8" (default: `power`) and "head_gap 750" (ms).
+// "head_across 30" (deg), "head_power 0.8" (default: `power`) and "head_gap 750" (ms); the
+// flying head and the neck's blood have Decap.h's words.
 inline constexpr int kMostTable = 16;
 
 struct RowEntry {
@@ -301,6 +303,10 @@ struct Config {
     float headAcross = 30.0f;  // 0 to 90
     float headPower = -1.0f;   // 0 to 3, or -1: `power`
     int headGapMs = 750;       // 0 to 10000
+    // Decapitation stages 2 and 3 (Decap.h): the flying head and the neck's blood, by the words
+    // `head_fly`, `fly_most`, `head_push`, `head_push_most`, `head_lift`, `head_spin`,
+    // `head_seam`, `head_bleed` and `bleed_ms`.
+    decap::Settings fly;
     bool said = false;  // a word was given (for the log)
 };
 
@@ -319,7 +325,7 @@ inline bool operator==(const Config& a, const Config& b) {
            a.headRow == b.headRow && a.skipBrutes == b.skipBrutes &&
            a.keepFinisher == b.keepFinisher && a.headMode == b.headMode && a.groups == b.groups &&
            a.headAcross == b.headAcross && a.headPower == b.headPower &&
-           a.headGapMs == b.headGapMs;
+           a.headGapMs == b.headGapMs && a.fly == b.fly;
 }
 
 inline bool ParsePart(const std::string& w, Part* part, Side* side) {
@@ -371,6 +377,7 @@ inline Config Parse(const std::string& text) {
     bool partsGiven = false;
     for (int i = 0; i < count; ++i) {
         const std::string& w = words[i];
+        if (decap::ParseWord(words, count, &i, &c.fly)) continue;
         if (w == "off") {
             c.probe = false;
             c.cut = false;

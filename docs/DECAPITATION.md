@@ -10,6 +10,10 @@
 > mod's own head|the game's head row` or `HEAD not cut (a neck kill REFUSED) ...: <why>`.
 > Stages 2 to 5 are not built. The research as written follows.
 >
+> **Status (2026-12-11, feat/decap-2):** stages 2 and 3 BUILT, untested live. See "Stages 2 and 3,
+> as built" at the end: a flying head for every enemy kind that has no game head row (the puppet
+> head, b1), and blood from the neck.
+>
 > Research status: nothing built at the time of writing. Addresses are [static]
 > in `GhostOfTsushima.exe` v1053.9.1110.1020 unless marked [live]. The SETUP/DISMEMBER entry bytes
 > and DISMEMBER's call sequence were read again today (below, "Re-checked today").
@@ -275,3 +279,72 @@ registering in `LauncherCore.h` and `uninstall.ps1`, and the head is a part of t
   https://steamcommunity.com/app/2215430/discussions/0/7093810350793761902
 - Everything else is this repository's own static analysis of the installed exe and the player's
   own unpacked data (hashes only; nothing of it is in the repository).
+
+## Stages 2 and 3, as built (2026-12-11, feat/decap-2)
+
+Code: `src/game/Decap.h` (pure: the words, the launch, the flight, the head block, the rigid move,
+the write check, the pulses; `tests/decap_selftest.cpp`), `src/game/DecapGame.cpp` (the slots, the
+pose hook, the camera's checks), `DismemberGame.cpp` `CutOwnHead` (the hand-over), and
+`GashGame.cpp` `NeckSpots` (the blood).
+
+**The flying head (b1).** A neck kill on a man with no game head row (every kind but the
+Halberdman) no longer hides his head. His neck stump is shown, his head groups stay shown, and his
+head block flies:
+
+- The block: his joints from the seam (`head_seam upper`, the default: the joint above his neck's
+  base, c_neck1 or c_neck by name; `base`, or `skull` for c_head) to his joint named as Jin's 493
+  (the last head joint). Joints of it farther than 40 cm from his skull at the first job stay where
+  the game puts them; at least 70% must be the head, or it does not fly.
+- The flight: planned once at the cut, on the world clock (slow motion stretches it, a pause holds
+  it, both eyes see the same pose). It leaves his skull along the blade at `head_push` 0.35 of its
+  speed (at most `head_push_most` 600 cm/s) plus `head_lift` 220 cm/s up, falls at 9.8 m/s2,
+  bounces (restitution 0.3, below 60 cm/s it slides), slides to rest, and tumbles across its path at
+  up to `head_spin` 720 deg/s by the swing's speed. Its rest is within `fly_most` 150 cm across the
+  ground (the speed across the ground is scaled down to fit).
+- The ground: one ray down at the planned landing (the camera update, `groundray::CastSolid`
+  with the ground flags), kept if within -150..+100 cm of his feet, else his feet.
+- The write: each pose job, the head's joints at the cut (world rows and places from the skull)
+  are turned and moved to the flight's place and put back into his model space with this job's
+  world matrix, so the body may fall, turn or ragdoll as it will. Written after `hit_react`'s and
+  the ragdoll's writes. It goes on after the rest, every job, until he is gone, so the head never
+  snaps back.
+- Fallbacks (each logged; the head is then hidden as stage 1 hides it): the block fails the name
+  or distance check, no pose job of his within 150 ms, his job changes, the write cannot be made,
+  or the first flight's write does not show in his palette (6 checks of the drawn skull against the
+  written one; then no flight until the game restarts). Eight heads at once at most; a ninth hides
+  the oldest's.
+- `head_fly hide` turns the flight off (stage 1's look).
+
+**Blood from the neck (stage 2).** With the game's Blood option on: two spots of the game's blood
+(gash.txt's ADD_BLOOD_AT_FIXED_POS, the call the gashes use live) at the cut, between his neck's
+base and skull (the stump's top and the head's underside, together at that moment) and at the base,
+9 cm, amount 1.5; then a pulse at the stump every 250 ms for `bleed_ms` 1500, smaller each time.
+Also on the Halberdman's game head row. `head_bleed off` turns it off. Not built: a spray (the
+blood shot entity CBloodShot +0xC3A700 and the psys list are not researched yet).
+
+**The trigger.** Unchanged from stage 1. A note from the live log of 2026-12-11: the one refusal
+quoted ("across 35 deg of 45") was an Iai dash at the Archer's body (112 cm, by height), so the
+limbs' `across` 45, not the neck's `head_across` 30. No neck kill was refused by its angle today.
+
+**What a single neck kill logs (live check).** Kill a swordsman, spearman or bandit with a firm
+swing across the neck (or in the game's finisher after one), then grep `dismember\|decap`:
+
+1. `dismember: HEAD off X (...) ...: his HEAD FLIES (the mod's puppet head, no spawn: ...; slot 1,
+   head block F-L (skull S, N joints, the neck's upper), launched V cm/s (...), tumble T deg/s; plans
+   to land D cm out after M ms, B bounce(s), rest R cm from the neck after M2 ms (...); ground ...);
+   showed 1 neck stump(s) of 1; ...; the neck bleeds: 2 spot(s) ..., then 5 pulse(s) ...`.
+2. Once per game: `decap: X the flying head's write STICKS (... 6 of 6 checks)`. "does NOT stick"
+   means the pose write does not reach his skin: every head is hidden from then on.
+3. `decap: X head lands D cm from the neck after M ms (J jobs, W writes, H of N block joints moved,
+   0 refused)` and `decap: X head rests R cm from the neck after M2 ms, B bounce(s); C cm drawn from
+   where the game has his skull`.
+4. `decap: X the stump bled 5 of 5 pulse(s)`.
+5. If the head cannot fly: `decap: X head NOT flown: <why> ... his head is hidden on his body
+   instead` and `dismember: HEAD of X hidden after all (...)`, or in the HEAD off line itself `his
+   head HIDDEN, no flight (<why>)`.
+
+On screen: the head leaves the neck along the swing, tumbles, lands and rests; the body has a capped
+neck; blood at the stump and the head's cut. Look for: neck skin stretched between the head and the
+body (then try `head_seam base` or `head_seam skull`), a head that snaps back at a distance (culling
+or LOD), a helmet or hat left floating at the neck, and a head through the ground on slopes.
+
