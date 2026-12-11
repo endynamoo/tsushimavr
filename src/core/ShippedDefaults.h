@@ -98,7 +98,7 @@ inline const std::vector<Default>& All() {
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
         // The tested "triple everything" (MoreEnemies.h kShippedText): the war scale was rolled
         // back for 0.2 (fix/crash-2025) and its text is read as this one.
-        {L"more_enemies.txt", "48 24 12 size 3 garrison 3\n"},
+        {L"more_enemies.txt", "48 24 12 size 3 garrison 3 person 0\n"},  // person 0: the spawner off for the release (2026-12-10, crashes being fixed)
         // The challenge (docs/CHALLENGE.md): on in the launcher's tested settings, which wrote it
         // into a new folder until 2026-12-10; the mod ships it now that the launcher writes none.
         {L"challenge.txt", ""},
@@ -152,7 +152,7 @@ inline const std::vector<Default>& All() {
         // A new item without a stop (ItemBanner.h; the owner, 2026-12-10: no freeze, no pause, no
         // full-screen card): its time stop and card go at once, no A, and a banner at the lower left
         // says "Got: ...". No file is the old handling (A for the cards). Untested in the headset.
-        {L"item_banner.txt", "on\n"},
+        {L"item_banner.txt", "off\n"},  // off for the release (2026-12-10): needs more testing
         // The held-A cutscene skip OFF for 0.2 (the owner, 2026-12-09: ship it off; its spirit-start
         // path needs more testing). "on" or an empty file turns it back on.
         {L"cutscene_skip.txt", "off\n"},

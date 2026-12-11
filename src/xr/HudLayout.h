@@ -92,7 +92,7 @@ struct Settings {
     // xrEndFrame stalls for seconds in play with many layers, the parts go on one band quad for a
     // while (fewer layers), then come back; it stops for the session if the stalls go on without
     // them. `stall_guard = 0` keeps the parts always.
-    bool stallGuard = true;
+    bool stallGuard = false;  // off for the release (2026-12-10): it changes the HUD; `stall_guard = 1` tries it
 };
 
 inline float Clamp(float v, float lo, float hi) {
