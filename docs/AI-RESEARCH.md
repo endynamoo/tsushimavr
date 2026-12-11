@@ -1,6 +1,6 @@
 # Genkō: Fallen Tsushima: AI Research Notes
 
-2026-12-06, updated 2026-12-09 · [The live doc](https://claude.ai/artifact/TUtHJvPZJizQQjh532w9Vf)
+2026-12-06, updated 2026-12-10 · [The live doc](https://claude.ai/artifact/TUtHJvPZJizQQjh532w9Vf)
 
 ## Purpose
 
@@ -72,16 +72,18 @@ Testing and building run at the same time in a back-and-forth wave, instead of o
 
 ## Results so far
 
-In 99 working hours (before the 2026-12-06 night session), the project went from nothing to a public open alpha and a rolling release line.
+In 99 working hours (before the 2026-12-06 night session), the project went from nothing to a public open alpha and a rolling release line. By the end of 2026-12-10 the total was about 139 hours and the 0.2 line ("the Onryō update") was out as a full release.
 
-| Measure | Value |
-| --- | --- |
-| First frame in a headset | 2026-11-21 |
-| Open alpha released | v0.1.263, 2026-12-05 |
-| Rolling version on main | v0.1.421 (2026-12-06) |
-| Pull requests merged | 51 |
-| Selftest programs | 118, all passing on every merge |
-| Game addresses with signatures | 184 of 198 unique patterns |
+| Measure | 2026-12-06 | 2026-12-10 |
+| --- | --- | --- |
+| First frame in a headset | 2026-11-21 | |
+| Open alpha released | v0.1.263, 2026-12-05 | |
+| Full release | | v0.2.36, the Onryō update |
+| Rolling version on main | v0.1.421 | v0.2.44 |
+| Working hours (README) | 99 | about 139 |
+| Pull requests merged | 51 | 83 on main (numbered up to #136) |
+| Selftest programs | 118, all passing on every merge | 225, all passing on every merge |
+| Game addresses with signatures | 184 of 198 unique patterns | |
 
 Shipped and seen working in the headset: stereo 6DoF view, room-scale walking, Jin's arms and body following the player's, drawing and sheathing the katana by hand, real hits with damage by speed and body part, the game's own blocks and parries from the real blade, sparks and haptics, finishers, standoffs, the tanto, the VR bow and Mushin (slowed time).
 
@@ -198,6 +200,67 @@ Two problems from 2026-12-09, in the owner's words and with what we'll try next.
 
 Another lesson from 2026-12-09, in the owner's words. When you want to develop fast and have the energy, you can test and develop in parallel: build, restart, test, fix, all day. It works, but it is exhausting for the person in the headset. The better rhythm is to **batch the work** during the day and run **one exhaustive test at the end of it**, so what ships has been tested as a whole. A rolling alpha ships often, but that doesn't mean it ships untested: test before every release.
 
+## Lessons from 2026-12-10: the headset decides, and briefs carry the evidence
+
+On 2026-12-10 the owner put in about 8.7 hours. About 30 README pull requests (#106 to #136) went through, bouts 269 to 291 were recorded, and about 25 sub-agent tasks ran, never more than 5 at once. The day ended with v0.2.36, "the Onryō update", published as a full release, with three risky features shipped off by default and said so: the enemy spawner, the item banner and the stall guard. The owner reported from the headset in short lines; the main session read the logs for that moment and answered in a few sentences.
+
+| Lesson | What happened | The rule it became |
+| --- | --- | --- |
+| Put the log lines in the brief | Briefs about twice as long found root causes in minutes | Every brief carries the owner's words, the files and the exact log lines |
+| Offline green is not live green | Three "fixed" items failed in the headset | Release only what the headset verified; the rest ships off by default |
+| Fix crashes at the root, with evidence from the crash site | 13 spawn crashes traced through the game's encounter lists | Features stay on in tests; a crash listener and a minidump replace guessing |
+| Never lower the headset frame rate | A stall "backoff" lowered fps; the owner rejected it | Frame rate only follows the headset up, never ramps down |
+| Deploy everything the test runs | A stale launcher rewrote settings on every Play | Deploy installs the launcher too; the launcher no longer touches mod settings |
+| Hotfix by cherry-pick | Squash merges left old branches conflicting | A hotfix is only the fix commits, cherry-picked onto main |
+| Tune live through switch files | Parry speed went through five values in one session, no restart | Numbers the owner feels are read live from a text file |
+| Manage the disk before it fails | 4+ GB of traces and about 117 GB of bouts moved off the system drive | Bulk output moves to the archive drive after each session |
+
+### Briefs twice as long: give the agent the evidence, not just the symptom
+
+The day's experiment: sub-agent briefs about twice as long as before, each with the owner's ask word for word, the files to read, the exact log lines from the bout, the project's rules, and what the other running agents were touching.
+
+- **The double-jump kick.** A jump threw the player off at 73 degrees. With the log's numbers in the brief, the agent found the cause in about three minutes: a sine and a cosine swapped, so the push was turned 90 degrees.
+- **The left-hand hilt grab.** The brief guessed the grab's scoring was wrong. The agent read the logged lines, found the score was fine and the grab was blocked by a gate that required the right hand not to be gripping, and said so. The evidence in the brief let the agent correct the brief.
+
+The lesson: an agent with the exact lines from the moment of the bug reasons from data; an agent with a summary reasons from the summary's guess. Longer briefs cost a little more to write and save whole rounds of wrong fixes.
+
+### Offline green is not live green
+
+Several items the agents reported fixed, with passing selftests, failed the first time in the headset:
+
+- **A HUD card that would not go away.** A "new weapon" card stayed on screen. The first fix measured the card with a pixel probe that counted only pixels brighter than the scene, so it saw nothing. A second agent searched the game's text boxes and found four in six screens, none of them the card: the card is not a text box there at all. Two plausible models of the screen, both wrong, each found only by the next live test.
+- **Perfect parries.** An agent found that the test save lacks the game's Perfect Parry skill, so the game never grants one, and the mod granted the window itself. It still failed live: either the mod met the enemy's hit before the game graded it, or the guard was down at that moment.
+
+The rule: selftests prove the logic the agent wrote; only the headset and the log prove the game agrees. A release carries only what was verified live; the rest ships behind a switch that is off by default, and the notes say which is which.
+
+### Fix crashes at the root, with evidence from the crash site
+
+The owner's rule is to keep every feature on in tests and never switch one off to dodge a crash. The enemy spawner crashed 13 times. Each crash was traced through the game's encounter bookkeeping, and each layer turned out to be a different rule of the game's:
+
+- the roster's slots are weak: the game zeroes a slot when its object dies;
+- the encounter director walks its lists with no null check;
+- holding a reference to an object did not keep its slot alive;
+- crash 13: a roster was destroyed without being ended first.
+
+What made this tractable was evidence at the moment of the crash: a crash listener that logs the encounter lists where the game fell over, and a minidump written to the archive drive, so an agent could read the game's memory as it was instead of guessing from the code. For the release, the owner made the one exception: the spawner shipped off by default, with the reason in the notes, while the root-cause work goes on.
+
+### Performance: measure what is slow, and never lower the frame rate
+
+- **A load at 1 fps** was the game running on the integrated GPU, not the mod. The owner turned the integrated GPU off.
+- **Headset stalls** came in whole steps of 100 or 200 ms. The logs ruled out the two first suspects: it stalled with only 2 layers, so it was not the layer count, and it stalled at about 100 fps, so it was not the game running above 144. The likely cause is outside the mod, in the streaming app's encoder or compositor.
+- **A frame cap that follows the headset.** The mod now caps the game at twice the headset's refresh rate and follows the refresh live when it changes.
+- **The rejected backoff.** An agent added a stall "backoff" that lowered the frame rate after a stall. The owner rejected it: a lower frame rate in a headset causes motion sickness. The rule: never ramp the headset frame rate down to work around a problem.
+
+An agent optimises the number it was given; only the person in the headset knows which numbers make them ill. That belongs in every performance brief.
+
+### The process lessons
+
+- **Deploy what the test runs.** A launcher binary from an older build rewrote settings on every Play, so a test kept running with the wrong values. The root cause: deploy copied only the mod. Deploy now installs the launcher too, and the launcher was decoupled from the mod's settings entirely (it only lists them).
+- **Hotfix by cherry-pick.** Squash merges leave the old feature branches conflicting with main. For a hotfix, only the fix commits are cherry-picked onto a fresh branch from main.
+- **Tune live.** Parry speed was tuned in one session through a switch file the mod rereads: 100, then 40, 20, 10, then 120 cm/s, set against the player's own swings, measured in the log at about 140 cm/s. No restart between values. The measurement, not the guess, set the final number.
+- **Manage the disk before it fails.** The main session moved more than 4 GB of traces and about 117 GB of old bouts to the archive drive and turned off leftover debug writers, without being asked; the owner praised it.
+- **Every doc pull request reviewed.** Even README-only pull requests got a recorded security review of their head commit before merge.
+
 ## Limits found and open questions
 
 The edge so far is not writing code; it is knowing whether the code is right inside a closed game. Agents cannot wear the headset.
@@ -206,5 +269,6 @@ The edge so far is not writing code; it is knowing whether the code is right ins
 - **Unverified game calls.** A call can pass every static check and still show nothing (a reaction that starts but plays no animation), so new paths ship behind switches with logs that say what happened.
 - **Parallel merges collide.** Generated files (the signature table, the changelog) conflicted on most merges; regenerating them once after each merge fixed it.
 - **Systems meet.** Features that each pass their own test can break each other through the game's shared state (its story rules, its clock, its camera); 2026-12-09 had three such bugs in one day.
+- **Agents' fixes are hypotheses.** On 2026-12-10 three reported fixes failed live; a passing selftest means the agent's model of the game is consistent, not that it is right.
 - **Quick patches cost restarts.** Deep problems patched quickly came back; research first, then one fix, costs less headset time.
-- **Open:** how far native stereo (rendering each frame twice) can go at full frame rate; how many agents a night can feed before merging and testing become the bottleneck; how to measure "jank" from logs alone.
+- **Open:** how far native stereo (rendering each frame twice) can go at full frame rate; how many agents a night can feed before merging and testing become the bottleneck; how to measure "jank" from logs alone; where the remaining headset stalls come from, since the layer count and a game frame rate above 144 have been ruled out.
