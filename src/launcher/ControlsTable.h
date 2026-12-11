@@ -185,8 +185,8 @@ inline constexpr Control kControls[] = {
     {Group::Sword, L"Kage-Kubi", L"Tanto in hand, tap stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     // chi_homura.txt is a development switch (on with no file), not one the launcher writes.
-    {Group::Sword, L"Chi-Homura", L"Scabbard + hilt, hold trigger", L"None",
-     Hand::Both, Part::GripTrigger, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
+    {Group::Sword, L"Chi-Homura", L"Sword in hand, hold trigger", L"None",
+     Hand::Right, Part::Trigger, Spot::None, Motion::Still, nullptr, Status::New, Default::On, nullptr},
     // --- Defence -----------------------------------------------------------------------------
     {Group::Defence, L"Block", L"Blade across the attack", L"LB",
      Hand::Right, Part::Grip, Spot::None, Motion::Still, L"game_parry.txt", Status::Tested, Default::On, L"block.gif"},

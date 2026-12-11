@@ -114,7 +114,7 @@ Leave **frame generation off** for now: it's broken in VR (see [Known issues](#k
 | Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes) |
 | Hold the right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the left grip on the scabbard: Mushin on and off |
-| Right trigger held 0.5 s, left grip on the scabbard and right on the hilt | Chi-Homura |
+| Right trigger held 0.5 s with a sword in the right hand (katana or a taken enemy sword, not the tanto) | Chi-Homura |
 | Right stick click with the tanto in hand | Kage-Kubi (with `kage_kubi.txt`) |
 | Left menu button | The mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit); press again or B to close |
 | A / B (right), X / Y (left) | A / B, X / Y |
@@ -286,7 +286,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   - ✅ New: Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it runs
     (1 every 3 s, and a little more per cut), and Mushin ends when it runs out
 - 🧪 **Iai Flash:** draw the katana at an enemy within about 2.5 m in front, and your own cut lands (`iai.txt`)
-- ✅ **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
+- ✅ **Chi-Homura**, the blood blaze: with a sword in the right hand (the katana or a taken enemy sword, not the
+  tanto), hold the right trigger for half a second; no scabbard grip. On cooldown two short ticks and a banner say how long.
   For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
   game's own fire (the fire is new and untested)
   - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)

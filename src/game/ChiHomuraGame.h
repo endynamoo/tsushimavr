@@ -40,11 +40,16 @@ struct Hands {
     bool katanaRight = true;   // the katana is the right hand's (not dual wield's left)
     bool grip[2] = {};         // the sword's grips pressed (left, right)
     float reach[2] = {-1.0f, -1.0f};  // cm from each hand to where it takes hold (NativeDraw)
+    RightHand right;           // what the right hand holds (`gesture trigger`: a sword-class weapon)
 };
 
 // The pose job, each image: the pose published for the pad, a click waiting checked (the gate,
 // the Resolve), the burn's end watched.
 void Drive(uintptr_t base, const Hands& hands, bool riding);
+
+// The pose job: another feature took this right trigger press (the dual wield pinch took the
+// tanto with it): the sword's trigger hold waits for the trigger to be let go. `by` is logged.
+void TriggerSpent(const char* by);
 
 // The pad's thread, as the right stick click's tap begins: whether it is Chi-Homura's (the
 // switch on, the pose held). Then neither the crouch nor Kage-Kubi gets it.

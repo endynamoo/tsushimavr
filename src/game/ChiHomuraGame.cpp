@@ -26,6 +26,7 @@
 #include "game/PsysLookupGame.h"
 #include "game/RealHit.h"
 #include "render/Flame.h"
+#include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::chihomura {
@@ -173,11 +174,16 @@ std::atomic<bool> g_pose{false};
 std::atomic<uint8_t> g_poseWhy{static_cast<uint8_t>(Pose::Unknown)};  // PoseOf, for the log
 std::atomic<uint64_t> g_poseTick{0};
 std::atomic<uint64_t> g_click{0};
+std::atomic<bool> g_clickSword{false};  // g_click came from the sword's trigger hold
+std::atomic<bool> g_triggerSpent{false};  // TriggerSpent: this right trigger press is another's
 std::atomic<uint64_t> g_signClick{0};  // CastFromSign: when, 0 none
 std::atomic<bool> g_active{false};
 std::atomic<uint64_t> g_activeTick{0};  // the pose job's last look while it burns
 constexpr uint64_t kPoseFreshMs = 250;
 constexpr uint64_t kClickFreshMs = 500;
+// The cooldown's banner: on the item banner's strip, where the Resolve readout is (ResolveHud.h).
+constexpr float kBannerYawDeg = 20.0f;
+constexpr float kBannerPitchDeg = -26.0f;
 constexpr uint64_t kActiveFreshMs = 1000;  // the pose job stalled: no drain, effects stopped
 
 // Our own fire (FlameMath.h, `fx`): the same ranges as the settings'.
@@ -1044,15 +1050,18 @@ void SetSettings(bool exists, const std::string& text) {
                          was.gesture != s.gesture || was.holdMs != s.holdMs;
     if (!told || changed) {
         told = true;
-        Log("%s: chi_homura.txt %s: %s; the left grip on the scabbard, the right on the hilt, then "
-            "%s (gesture %s)%s: %.1f s (%s), %.0f%% of each hit's damage back to Jin, "
+        Log("%s: chi_homura.txt %s: %s; %s (gesture %s, %.1f s)%s: %.1f s (%s), %.0f%% of each hit's damage back to Jin, "
             "cooldown %.1f s, %.1f Resolve; blade %s%s, aura %s%s, drain psys %s, %d sound(s) on the "
             "katana, drain sound %016llX, again every %.2f s%s%s%s%s",
             kName, exists ? "there" : "not there (on by default)", s.on ? "ON" : "off",
-            s.gesture == Gesture::Click  ? "a tap of the right stick click"
-            : s.gesture == Gesture::Both ? "the right trigger held or a right stick click tap"
-                                         : "the right trigger held",
-            GestureName(s.gesture),
+            s.gesture == Gesture::Click
+                ? "the left grip on the scabbard, the right on the hilt, then a tap of the right stick click"
+            : s.gesture == Gesture::Both
+                ? "the right trigger held with a sword in the right hand, or the pose and an R3 tap"
+            : s.gesture == Gesture::PoseHold
+                ? "the left grip on the scabbard, the right on the hilt, then the right trigger held"
+                : "the right trigger held with a sword-class weapon in the right hand (not the tanto)",
+            GestureName(s.gesture), s.holdMs / 1000.0,
             s.test ? "; TEST: it lights by itself whenever the katana is drawn in the hand (free, no "
                      "cooldown, out at the sheathe)"
                    : "",
@@ -1081,7 +1090,7 @@ bool TakeClick() {
     const bool pose = g_pose.load(std::memory_order_relaxed) && fresh;
     const bool cycling = g_cycleOn.load(std::memory_order_relaxed) &&
                          g_active.load(std::memory_order_relaxed);
-    // `gesture hold` (the default): the tap is the crouch's or Kage-Kubi's, unless `cycle` steps.
+    // `gesture trigger` (the default) or `pose`: the tap is the crouch's or Kage-Kubi's, unless `cycle` steps.
     if (!g_clickGesture.load(std::memory_order_relaxed) && !cycling) return false;
     if (!TakesClick(on, pose, cycling)) {
         // Every tap it does not take, and why: it goes on to Kage-Kubi or the crouch.
@@ -1091,8 +1100,15 @@ bool TakeClick() {
                      : PoseName(static_cast<Pose>(g_poseWhy.load(std::memory_order_relaxed))));
         return false;
     }
+    g_clickSword.store(false, std::memory_order_relaxed);
     g_click.store(now, std::memory_order_relaxed);
     return true;
+}
+
+void TriggerSpent(const char* by) {
+    if (!g_triggerSpent.exchange(true, std::memory_order_relaxed)) {
+        Log("%s: this right trigger press is not its: %s (the hold waits for a let-go)", kName, by);
+    }
 }
 
 bool CastFromSign() {
@@ -1125,16 +1141,61 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     g_pose.store(pose, std::memory_order_relaxed);
     g_poseTick.store(now, std::memory_order_relaxed);
     const Settings s = Current();
-    // The hold (`gesture hold|both`): the pose and the right trigger together for `hold`.
+    // Each answer's feel (PulsesOf): the pulses still to come.
+    static Pulse feel[kMostPulses];
+    static int feelCount = 0;
+    static uint64_t feelFrom = 0;
+    const auto play = [&](Feel f) {
+        feelCount = PulsesOf(f, feel);
+        feelFrom = now;
+    };
+    const bool trigger = xr::TriggerHeld(1);
+    // The sword's hold (`gesture trigger|both`, the default): the right trigger held `hold` with
+    // a sword-class weapon in the right hand, the hand not swinging. No scabbard grip.
+    const Wield wield = WieldOf(hands.right);
+    {
+        static SwordTrigger sword;  // the pose job's thread only
+        static Wield toldWield = Wield::Sword;
+        const bool spent = g_triggerSpent.exchange(false, std::memory_order_relaxed);
+        if (!trigger) toldWield = Wield::Sword;
+        const bool armed = s.on && wield == Wield::Sword;
+        if (TriggerGesture(s) &&
+            sword.Update(now, armed, trigger, Swinging(hands.right), spent, s.holdMs)) {
+            g_clickSword.store(true, std::memory_order_relaxed);
+            g_click.store(now, std::memory_order_relaxed);
+            Log("%s: the right trigger held %.1f s with a sword in the right hand (%s): asked", kName,
+                s.holdMs / 1000.0,
+                hands.right.katana ? "the katana" : weapontypes::NameOf(hands.right.taken));
+        } else if (!TriggerGesture(s)) {
+            sword.Update(now, false, false, false, false, s.holdMs);
+        } else if (trigger && s.on && wield != Wield::Sword && wield != toldWield) {
+            // Once per press: why a held trigger is not Chi-Homura's.
+            toldWield = wield;
+            Log("%s: the right trigger is held but %s (the hold needs a sword-class weapon)", kName,
+                WieldName(wield));
+        }
+    }
+    // The pose's hold (`gesture pose`): the pose and the right trigger together for `hold`.
     {
         static TriggerHold hold;  // the pose job's thread only
-        const bool trigger = xr::TriggerHeld(1);
-        if (HoldGesture(s) && hold.Update(now, s.on && pose, trigger, s.holdMs)) {
+        if (PoseGesture(s) && hold.Update(now, s.on && pose, trigger, s.holdMs)) {
+            g_clickSword.store(false, std::memory_order_relaxed);
             g_click.store(now, std::memory_order_relaxed);
-            Log("%s: the right trigger held %.1f s with the scabbard and the hilt gripped: lit (no "
+            Log("%s: the right trigger held %.1f s with the scabbard and the hilt gripped: asked (no "
                 "crouch, no R3)", kName, s.holdMs / 1000.0);
-        } else if (!HoldGesture(s)) {
+        } else if (!PoseGesture(s)) {
             hold.Update(now, false, false, s.holdMs);
+        }
+    }
+    // The feel's later pulses (the cooldown's second tick).
+    for (int i = 0; i < feelCount; ++i) {
+        if (feel[i].ms != 0 && now - feelFrom >= feel[i].atMs) {
+            if (feel[i].both) {
+                xr::CuePulse(feel[i].strength, feel[i].ms);
+            } else {
+                xr::TickPulse(feel[i].strength);
+            }
+            feel[i].ms = 0;  // played
         }
     }
     const bool dead = realhit::JinIsDead();
@@ -1208,6 +1269,7 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     const uint64_t signClick = g_signClick.exchange(0, std::memory_order_relaxed);
     uint64_t click = g_click.exchange(0, std::memory_order_relaxed);
     const bool fromSign = signClick != 0 && signClick >= click;
+    const bool fromSword = !fromSign && g_clickSword.exchange(false, std::memory_order_relaxed);
     if (fromSign) click = signClick;
     if (!click) return;
     if (now - click > kClickFreshMs) {
@@ -1230,7 +1292,8 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     Situation in;
     in.now = now;
     in.ready = jin != 0;
-    in.pose = pose || fromSign;
+    // The sword's hold needs no pose: its sword in the right hand is its gate.
+    in.pose = fromSign || (fromSword ? wield == Wield::Sword : pose);
     in.dead = dead;
     in.downed = downed;
     in.cutscene = cutscene;
@@ -1249,14 +1312,23 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
         if (refused == Refuse::None) g_burn.Start(now, hands.known && hands.held);
     }
     if (refused != Refuse::None) {
-        xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        // Cooling down: two short ticks in the right hand and the seconds left on the banner;
+        // anything else: one light buzz (2026-12-11: the owner could not tell the cooldown).
+        play(refused == Refuse::Cooldown ? Feel::Cooldown : Feel::Refused);
         if (fromSign) jutsu::Refund(jutsu::Spell::ChiHomura, RefuseName(refused));
         if (refused == Refuse::Cooldown) {
-            Log("%s: the click refused: %s (%.1f s left)", kName, RefuseName(refused), left / 1000.0);
+            const std::string line = CooldownBanner(left);
+            if (!xr::debugpanellayer::UpdateBanner(line, kBannerMs, kBannerYawDeg, kBannerPitchDeg)) {
+                Log("%s: the banner is an item's now: \"%s\" not shown", kName, line.c_str());
+            }
+            Log("%s: the %s refused: %s (%.1f s left; two ticks and \"%s\" on the banner)", kName,
+                fromSword ? "sword's trigger hold" : "click", RefuseName(refused), left / 1000.0,
+                line.c_str());
         } else if (refused == Refuse::Resolve) {
             Log("%s: the click refused: %s (%.1f of %.1f)", kName, RefuseName(refused), resolve, s.cost);
         } else if (refused == Refuse::NoPose) {
-            Log("%s: the click refused: %s (%s)", kName, RefuseName(refused), PoseName(why));
+            Log("%s: the click refused: %s (%s)", kName, RefuseName(refused),
+                fromSword ? WieldName(wield) : PoseName(why));
         } else {
             Log("%s: the click refused: %s", kName, RefuseName(refused));
         }
@@ -1278,10 +1350,10 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     g_activeTick.store(now, std::memory_order_relaxed);
     g_active.store(true, std::memory_order_relaxed);
     g_ask.store(1, std::memory_order_relaxed);
-    xr::CuePulse(0.8f, 160);  // both hands: it lights
+    play(Feel::Lit);  // both hands, long and strong: it lights
     gamesound::PlayFocusStart();
-    Log("%s: BEGINS%s (the sword %s): %s; %.1f s, %.0f%% of each hit's damage back to Jin%s", kName,
-        fromSign ? " from a sign" : "", !hands.known  ? "not known"
+    Log("%s: BEGINS%s (the katana %s): %s; %.1f s, %.0f%% of each hit's damage back to Jin%s", kName,
+        fromSign ? " from a sign" : fromSword ? " from the sword's trigger hold" : "", !hands.known  ? "not known"
         : hands.held  ? "drawn"
         : hands.inScabbard ? "sheathed"
                            : "on the ground",
