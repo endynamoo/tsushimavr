@@ -763,6 +763,70 @@ private:
 
 inline bool MayLetGo(bool oursIn, bool listed) { return !oursIn && !listed; }
 
+// --- No roster destroyed before its end (crash 13, 19:29:00.640) ------------------------------
+//
+// After Jin's final death the world's unload (+0x9A0AA0) ended its root entities with +0x849E30;
+// one root, roster ...3980 (its encounter at +0x250 the same as a live roster's), was freed memory
+// (header zeroed) and +0xBCFC1D called through its null vtable. Its "ended" bit (+0xE2 & 8, set by
+// +0x84A161 right before an entity's end, vtable +0x130) was clear and its +0x90 link (cleared by
+// the base end +0x8484EA) still set: the roster was DESTROYED (count 0, vtable +0x10 = +0xB499E0)
+// WITHOUT EVER BEING ENDED, while the unload list still had it. The horde's table lost two rosters
+// with no end seen at 19:27:21..45, right after persons of ours were made in that encounter, the
+// same time the encounter lists of ours had their 2 nulls (a destructor clears weak slots too).
+// Crashes 8 and 10 (the unload) and the in-play nulls (9, 11) fit the same event.
+// So the roster's destructor is hooked: a roster at count 0 that was never ended is NOT destroyed
+// (its count set back to 1 by the mod, the call returns), kept in `RescuedRosters`, and let go
+// (the mod's 1 released through the game's release) only once the game has ended it (the unload
+// or its group's end): end first, then free, the game's own order. The callers are logged.
+enum class RosterFree { Destroy, Rescue };
+inline constexpr uint8_t kEndedBit = 8;  // +0xE2
+inline RosterFree OnRosterFree(bool isRoster, uint8_t flags, int32_t count, bool room) {
+    if (!isRoster || (flags & kEndedBit) || count != 0 || !room) return RosterFree::Destroy;
+    return RosterFree::Rescue;
+}
+
+class RescuedRosters {
+public:
+    static constexpr int kSize = 128;
+    bool Has(uintptr_t r) const {
+        for (uintptr_t x : at_) {
+            if (r && x == r) return true;
+        }
+        return false;
+    }
+    bool Room() const { return count() < kSize; }
+    bool Add(uintptr_t r) {
+        if (!r || Has(r)) return false;
+        for (uintptr_t& x : at_) {
+            if (!x) {
+                x = r;
+                return true;
+            }
+        }
+        return false;
+    }
+    // Takes out (into `out`) the rescued rosters `ended(r)` says the game has ended now.
+    template <typename Ended>
+    int TakeEnded(Ended ended, uintptr_t* out, int most) {
+        int n = 0;
+        for (uintptr_t& x : at_) {
+            if (x && n < most && ended(x)) {
+                out[n++] = x;
+                x = 0;
+            }
+        }
+        return n;
+    }
+    int count() const {
+        int n = 0;
+        for (uintptr_t x : at_) n += x ? 1 : 0;
+        return n;
+    }
+
+private:
+    uintptr_t at_[kSize] = {};
+};
+
 // Calm play stopped since the last look (it was on, it is off): end all the mod's persons now.
 inline bool CalmEnded(bool wasCalm, bool calm) { return wasCalm && !calm; }
 
