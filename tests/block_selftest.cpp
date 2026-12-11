@@ -1114,6 +1114,54 @@ void TestParryAtTheHit() {
     Check("hit: health not read does not drop it", !DeadAttacker(0.0f, 0.0f) && !DeadAttacker(kNan, 70.0f));
 }
 
+// Live 2026-12-11 14:11:53.894 and :54.121: Jin's stab at a Shieldman judged a perfect parry with
+// the blades 62.0 cm apart 100 ms before meeting, and 87.9 cm 177 ms before: the dash-kill
+// through his guard followed. A perfect needs the blades to meet and an attack coming at Jin.
+void TestPerfectGeometry() {
+    using tsv::blade::PerfectMeets;
+    using tsv::blade::PerfectWhy;
+    const float fast = 600.0f;  // cm/s of the attacker's blade toward Jin
+    Check("perfect: 62.0 cm apart, 100 ms before (live :53.894) is not",
+          PerfectMeets(62.0f, 0.100f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: 87.9 cm apart, 177 ms before (live :54.121) is not",
+          PerfectMeets(87.9f, 0.177f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: 62.0 cm even 20 ms before is not",
+          PerfectMeets(62.0f, 0.020f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: the blades meeting (12 cm) is",
+          PerfectMeets(12.0f, 0.015f, 1.0f, false, true, fast) == PerfectWhy::Meets);
+    Check("perfect: 25 cm is, 26 is not yet",
+          PerfectMeets(25.0f, 0.2f, 1.0f, false, true, fast) == PerfectWhy::Meets &&
+              PerfectMeets(26.0f, 0.2f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: 40 cm closing fast, meeting in 25 ms (between two frames), is",
+          PerfectMeets(40.0f, 0.025f, 1.0f, false, true, fast) == PerfectWhy::Meets);
+    Check("perfect: a pole's reach scales it (28 cm at 1.15)",
+          PerfectMeets(28.0f, 0.2f, 1.15f, false, true, fast) == PerfectWhy::Meets &&
+              PerfectMeets(28.0f, 0.2f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: a thrust by its point, by its line only",
+          PerfectMeets(20.0f, 0.3f, 1.15f, true, true, fast) == PerfectWhy::Meets &&
+              PerfectMeets(40.0f, 0.02f, 1.15f, true, true, fast) == PerfectWhy::Apart);
+    Check("perfect: no attack (no window, no grade) is not, even meeting",
+          PerfectMeets(10.0f, 0.01f, 1.0f, false, false, fast) == PerfectWhy::NoAttack);
+    Check("perfect: a held blade (Jin's swing into a guard) is not, even meeting",
+          PerfectMeets(10.0f, 0.01f, 1.0f, false, true, 30.0f) == PerfectWhy::NotAtJin &&
+              PerfectMeets(10.0f, 0.01f, 1.0f, false, true, -400.0f) == PerfectWhy::NotAtJin &&
+              PerfectMeets(10.0f, 0.01f, 1.0f, false, true, std::nanf("")) == PerfectWhy::NotAtJin);
+    Check("perfect: at the hit only the distance is asked",
+          PerfectMeets(20.0f, 1.0e9f, 1.0f, false, true, tsv::blade::kTowardNotAsked) == PerfectWhy::Meets &&
+              PerfectMeets(55.0f, 1.0e9f, 1.0f, false, true, tsv::blade::kTowardNotAsked) == PerfectWhy::Apart);
+    Check("perfect: unreadable distances are not",
+          PerfectMeets(std::nanf(""), 0.01f, 1.0f, false, true, fast) == PerfectWhy::Apart &&
+              PerfectMeets(-1.0f, 0.01f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    const float at[3] = {0.0f, 100.0f, 150.0f}, chest[3] = {0.0f, 0.0f, 130.0f};
+    const float toward[3] = {0.0f, -800.0f, 0.0f}, away[3] = {0.0f, 800.0f, 0.0f}, across[3] = {800.0f, 0.0f, 0.0f};
+    Check("toward: a cut at Jin comes toward him",
+          tsv::blade::TowardPoint(at, toward, chest) > 700.0f &&
+              tsv::blade::TowardPoint(at, away, chest) < -700.0f &&
+              std::fabs(tsv::blade::TowardPoint(at, across, chest)) < 1.0f);
+    Check("toward: at his chest itself, not known",
+          std::isnan(tsv::blade::TowardPoint(chest, toward, chest)));
+}
+
 int main() {
     TestNoGuardWithoutPose();
     TestSides();
@@ -1140,6 +1188,7 @@ int main() {
     TestDodgeCounter();
     TestMotionAt();
     TestParryAtTheHit();
+    TestPerfectGeometry();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
