@@ -111,7 +111,7 @@ void TestWords() {
                                     s.hit == 2.0f && s.quiet);
     const Switch bad = ParseSwitch(true, "max 9 range 0 substeps 40 gravity x stall 5");
     Check("words: out of range ignored", bad.most == 6 && bad.range == 3000.0f && bad.substeps == 8 &&
-                                             bad.gravity == 9.81f && bad.stall == 0.25f);
+                                             bad.gravity == 13.0f && bad.stall == 0.25f);
     const Config c = ConfigOf(s);
     Check("words: the solver's config", c.substeps == 4 && c.gravity.z == -12.0f);
     char text[320];
@@ -632,6 +632,92 @@ void TestFreeing() {
     Check("free: the cap is 6 by default", ParseSwitch(true, "on").most == 6 && kMostLive >= 6);
 }
 
+
+// --- Blow-ups (2026-12-11 14:10: one corpse slid at 7 m/s, one rose 1 m, two given back over 6 m) ---
+void TestBlowUps() {
+    // A spike in the grid (a ray on another man's shoulder, 150 cm up) is a hole.
+    float h[9] = {100, 101, 102, 100, 250, 102, 100, 101, 102};
+    Ground g;
+    float z = 0.0f;
+    Vec3 n;
+    Check("spike: the grid is made", FieldFromRays(h, 500.0f, 600.0f, 120.0f, 0.01f, &g));
+    Check("spike: a hit 1.5 m up is a hole (the middle)", g.At(5.0f, 6.0f, &z, &n) && Near(z, 1.01f, 1e-4f) && n.z > 0.99f);
+    float most[9] = {100, 250, 250, 250, 250, 250, 250, 101, 102};
+    Check("spike: a high majority is the ground", FieldFromRays(most, 500.0f, 600.0f, 120.0f, 0.01f, &g) &&
+                                                     g.At(5.0f, 6.0f, &z, &n) && Near(z, 2.5f, 1e-4f));
+
+    Rigged r = MakeRigged();
+    Pose clip;
+    ReadPose(r.joints.data(), kN, r.world, kSynth, 0.01f, &clip);
+    const Config c = ConfigOf(ParseSwitch(true, "on"));
+    Check("caps: gravity 13 and a 9 m/s cap by default", Near(c.gravity.z, -13.0f, 1e-5f) && c.maxSpeed <= 9.0f);
+    const auto fastest = [](const Pose& a, const Pose& b, float dt) {
+        float v = 0.0f;
+        for (int k = 0; k < kRoles; ++k) v = std::fmax(v, Length(b.bone[k].p - a.bone[k].p) / dt);
+        return v;
+    };
+    // The ground jumps 1 m up under him (a regrid): he comes out slowly, not launched.
+    {
+        Ragdoll rd;
+        rd.Init(clip, nullptr, 0.0f, c, Ground::Flat(0.0f));
+        for (int f = 0; f < 90; ++f) rd.Step(1.0f / 90.0f);
+        rd.SetGround(Ground::Flat(1.0f));
+        Pose a, b;
+        rd.GetPose(&a);
+        float worst = 0.0f, rise = 0.0f;
+        for (int f = 0; f < 90; ++f) {
+            rd.Step(1.0f / 90.0f);
+            rd.GetPose(&b);
+            worst = std::fmax(worst, fastest(a, b, 1.0f / 90.0f));
+            rise = std::fmax(rise, (b.bone[kPelvis].p.z - a.bone[kPelvis].p.z) * 90.0f);
+            a = b;
+        }
+        std::printf("blow-ups: the ground 1 m up under him: the fastest joint %.1f m/s, the pelvis rises at most %.1f m/s\n",
+                    worst, rise);
+        Check("push-out: a 1 m deep ground never launches him (pelvis up at most 4 m/s; 95 m/s before)", rise <= 4.0f);
+        Check("push-out: no joint over the cap and a lever", worst <= 12.0f);
+    }
+    // A game move that snapped him 1 m between the first two poses: he starts at most 4 m/s.
+    {
+        Pose before = clip;
+        for (int k = 0; k < kRoles; ++k) before.bone[k].p = before.bone[k].p + V3(1.0f, 0, 0);
+        Ragdoll rd;
+        rd.Init(clip, &before, 1.0f / 90.0f, c, Ground::Flat(0.0f));
+        Pose a, b;
+        rd.GetPose(&a);
+        rd.Step(1.0f / 90.0f);
+        rd.GetPose(&b);
+        Check("init: a snap is not a 90 m/s start", fastest(a, b, 1.0f / 90.0f) < 6.0f);
+    }
+    // The hardest throw and blow: the cap holds, the leash keeps him near, nothing for the 6 m check.
+    {
+        Ragdoll rd;
+        rd.Init(clip, nullptr, 0.0f, c, Ground::Flat(0.0f));
+        rd.ApplyHit(clip.bone[kChest].p, V3(30, 0, 0), 12.0f);
+        rd.ApplyImpulse(clip.bone[kPelvis].p, V3(20, 0, 5) * c.mass, -1, 1.0f);
+        Pose a, b;
+        rd.GetPose(&a);
+        float worst = 0.0f, far2 = 0.0f;
+        int pulls = 0;
+        for (int f = 0; f < 360; ++f) {
+            rd.SetTargets(clip);
+            rd.Step(1.0f / 90.0f);
+            if (rd.Leash(clip.bone[kPelvis].p, kLeashM, kLeashKeep)) ++pulls;
+            rd.GetPose(&b);
+            if (f > 0) worst = std::fmax(worst, Length(b.bone[kPelvis].p - a.bone[kPelvis].p) * 90.0f);
+            for (int k = 0; k < kRoles; ++k) {
+                const Vec3 d = b.bone[k].p - clip.bone[kPelvis].p;
+                far2 = std::fmax(far2, Length(V3(d.x, d.y, 0)));
+            }
+            a = b;
+        }
+        std::printf("blow-ups: a 20 m/s throw: the pelvis at most %.1f m/s, every joint within %.2f m, %d leash pulls\n",
+                    worst, far2, pulls);
+        Check("cap: the pelvis joint never over 9.5 m/s (9 at the centre, a little turn)", worst <= 9.5f);
+        Check("leash: every joint within 4.5 m of the clip (the sanity check's 6 m never met)", far2 < 4.5f && pulls > 0);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -648,6 +734,7 @@ int main() {
     TestOwnersReach();
     TestThrow();
     TestFreeing();
+    TestBlowUps();
     std::printf("ragdoll_drive_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

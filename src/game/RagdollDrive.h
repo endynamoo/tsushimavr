@@ -47,7 +47,7 @@ inline const char* ModeName(Mode m) {
 }
 
 // ragdoll.txt: "probe" (the default with the file), "on", "off"; "max 6" (live ragdolls, 1-6),
-// "range 30" (m), "blend 150" (ms from the clip to the ragdoll), "gravity 9.81" (m/s2),
+// "range 30" (m), "blend 150" (ms from the clip to the ragdoll), "gravity 13" (m/s2),
 // "substeps 8", "stall 250" (ms without a job that counts as a stall: no step across it),
 // "hit 1" (the killing blow's impulse, x), "quiet" (no per-ragdoll 1 s lines), "live" (a hard
 // head punch ragdolls a living enemy for a moment, LiveRagdoll.h), "live_hold 0.45" (s).
@@ -56,7 +56,7 @@ struct Switch {
     int most = 6;  // 4 until 2026-12-11 (the owner: more bodies thrown around); a slot is ~40 us a step
     float range = 3000.0f;  // cm
     float blendMs = 150.0f;
-    float gravity = 9.81f;
+    float gravity = 13.0f;  // 9.81 until 2026-12-11: true g read floaty at the game's scale (the owner tried 16)
     int substeps = 8;
     float stall = 0.25f;  // s
     float hit = 1.0f;
@@ -152,6 +152,13 @@ inline Skip Judge(const Switch& s, const Death& d) {
     if (d.live >= s.most) return Skip::Full;
     return Skip::None;
 }
+
+// --- The leash (2026-12-11) ------------------------------------------------------------------------------
+// Ragdoll::Leash: a corpse's pelvis over kLeashM along the ground from the clip's is calmed (its
+// speed away taken out, the rest halved each job), so a blow-up never reaches the 6 m sanity check
+// that gives the body back. The throw carries him about 2 m.
+inline constexpr float kLeashM = 3.0f;
+inline constexpr float kLeashKeep = 0.5f;
 
 // --- Freeing slots (2026-12-11) --------------------------------------------------------------------------
 //
@@ -543,7 +550,8 @@ private:
 
 // A 3x3 grid of ray hits around (cx, cy), `spacing` apart (cm; NAN where a ray met nothing), as a
 // Field in metres. Holes take the middle of the hits; false when fewer than 3 hit.
-inline bool FieldFromRays(const float heights[9], float cx, float cy, float spacing, float toMetres,
+inline constexpr float kGroundSpikeM = 0.4f;
+inline bool FieldFromRays(const float* heights, float cx, float cy, float spacing, float toMetres,
                           Ground* out) {
     float sorted[9];
     int n = 0;
@@ -559,6 +567,16 @@ inline bool FieldFromRays(const float heights[9], float cx, float cy, float spac
         }
     }
     const float middle = sorted[n / 2];
+    // A hit over kGroundSpikeM above the middle is not his ground (another man's shoulder, a
+    // crate, a branch): it is a hole. Such spikes made a ramp under the 2026-12-11 corpses.
+    float kept[9];
+    int good = 0;
+    for (int i = 0; i < 9; ++i) {
+        kept[i] = std::isfinite(heights[i]) && heights[i] * toMetres <= middle * toMetres + kGroundSpikeM ? heights[i] : NAN;
+        good += std::isfinite(kept[i]) ? 1 : 0;
+    }
+    if (good < 3) return false;
+    heights = kept;
     Ground g;
     g.kind = Ground::Kind::Field;
     g.nx = g.ny = 3;
@@ -629,8 +647,8 @@ inline Blow BlowFrom(const float atCm[3], const float moveCmS[3], float power, f
 // (held 0.6-1.5) x its power (which carries `hit`), at most kThrowMost, along the blow's way
 // mixed half and half with the way from Jin to him, lifted by kThrowLift. A kill of the game's
 // (no blow of the mod's known) gets kThrowGameKill x `hit` m/s from Jin. At `hit 2.5` a 10 m/s cut
-// of power 1 throws him at 2.5 m/s (0.6 up): his pelvis ends 2.1 m away, 0.8 m with the blow alone
-// (ragdoll_drive_selftest, the synthetic man on flat ground).
+// of power 1 throws him at 2.5 m/s (0.6 up): his pelvis ends 1.9 m away, 1.2 m with the blow alone
+// (ragdoll_drive_selftest, the synthetic man on flat ground, gravity 13).
 inline constexpr float kThrowPerHit = 0.8f;    // m/s
 inline constexpr float kThrowRefSpeed = 8.0f;  // m/s of the blade or fist
 inline constexpr float kThrowLeast = 0.6f, kThrowMore = 1.5f;
