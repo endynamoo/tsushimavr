@@ -1,4 +1,4 @@
-> **📣 The pre-beta update lands today, Friday 2026-12-11.** Our goals: bring back more enemies and the full difficulty with the spawner crash fixed, make perfect parries count as the game's own, and clear the HUD for good, with a new trailer tonight.
+> **📣 The pre-beta (v0.2.x) is out today, Friday 2026-12-11, with a new trailer tonight.** The spawner crash is fixed at its root, perfect parries now count as the game's own, and the stuck "New Ghost Weapon" card is gone for good. New and experimental: decapitations, hit reactions and more. [Release notes](docs/release-notes/pre-beta-draft.md).
 
 <p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
@@ -17,14 +17,18 @@
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
-> **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
+> **Fixed in the pre-beta:** the extra-enemies spawner's crash (it ran in the headset with no sign of it), perfect parries counted by the game, and the stuck "New Ghost Weapon" card. **Still off:** the small item banner.
+>
+> **Abilities are free for now** while their Resolve costs are replaced by a new Ki system.
 >
 > **Testers, please try the new stuff in this update:**
 > - **Swing your arms to run.** Walk, run and sprint by how fast you swing, and past a sprint faster arms take Jin up to twice his sprint speed. How does it feel?
 > - **Try every weapon style.** Katana, tanto, both blades in one fist (Ikken Nitō), sword and fist, bare hands, enemy swords. Which feel good, and which don't?
 > - **Look over the skills** and how they work (Mushin, Chi-Homura, Iai Flash, Kage-Kubi, Onryō's Leap). Should any of them get a buff?
 > - **Enemy difficulty is lowered for now** while we fix a bug in the spawner; it goes back up once that's fixed. It's still balanced and fun as it is.
-> - **Perfect parries are experimental** right now: they're being tuned, and some the mod sees as perfect still count as a plain block in the game. The hotfix didn't ship tonight: perfect parries, and the "New Ghost Weapon" card that can get stuck on screen, are being fixed for the next update. We don't want parries too easy, so tell us how they feel.
+> - **Perfect parries now count in the game.** A parry the mod sees as perfect is the game's own perfect parry. We don't want parries too easy, so tell us how they feel.
+> - **Iai Flash works, but triggers too rarely** for now; a fix is in progress. Tell us when it fails.
+> - **Try a neck cut:** decapitations are new and experimental.
 > - **Got a skill idea?** Lightning striking enemies from a jutsu, or anything you'd want to see: leave it as a feature request in the [Issues](https://github.com/endynamoo/tsushimavr/issues).
 
 > **Jin buffs incoming.** Combat is tough right now. The plan is to buff both sides each update, Jin and the enemies, until it gets truly wild, and only then think about nerfing anything.
@@ -46,11 +50,24 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
 
-## The latest release: v0.2.36, the Onryō update
+## The latest release: v0.2.x, the pre-beta
 
-[v0.2.36](https://github.com/endynamoo/tsushimavr/releases/tag/v0.2.36) is a full release. Fixes after it ship as
-rolling updates (the version on the top line). What's new is marked **New:** under [Features](#features); the full
-list is in [the changelog](CHANGELOG.md). The highlights:
+The pre-beta (2026-12-11) is a full release on top of the Onryō update; its
+[release notes](docs/release-notes/pre-beta-draft.md) and [the changelog](CHANGELOG.md) list everything. Fixes after
+it ship as rolling updates (the version on the top line). The highlights:
+
+- **The spawner crash fixed at its root,** and a crash at Jin's death guarded against.
+- **Perfect parries count in the game:** the mod's perfect is the game's own perfect parry (seen in the headset).
+- **The stuck "New Ghost Weapon" card is gone,** switched off where the game makes it.
+- 🧪 **Decapitations:** a hard killing cut across the neck takes the head off (not brutes, bosses or duelists).
+- 🧪 **Hit reactions** (off by default): a punch snaps an enemy's head back with the blow.
+- 🧪 Groundwork: the game's 80 weapon types read for future weapons, the Legends spawn-in effect for the spirit,
+  and a log-only probe for mesh slicing.
+
+### The update before it: v0.2.36, the Onryō update
+
+[v0.2.36](https://github.com/endynamoo/tsushimavr/releases/tag/v0.2.36) (2026-12-10). What's new in it is marked
+**New:** under [Features](#features). The highlights:
 
 - **Onryō's Leap:** Jin jumps about 2.5 times higher, leaps again in mid-air, and takes no fall damage.
 - **Run by swinging your arms,** up to twice Jin's sprint.
@@ -256,11 +273,15 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   the katana
 - ✅ New: hold the trigger with the tanto out to make a neck or head stab the game's assassination, from either hand; without it the stab still kills
 - 🧪 New: enemies rush in to save their friend during your finishers and assassinations, and a hit can break your kill
-- 🧪 New: perfect parries twice as easy and perfect dodges 15% easier, with the mod's perfect counted as the game's
+- ✅ The mod's perfect parry counted as the game's own perfect parry (pre-beta, seen in the headset)
+- 🧪 New: perfect parries twice as easy and perfect dodges 15% easier
 - 🧪 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
 - 🧪 Spears: a still blade across the shaft parries, a small flick into it is a perfect parry, and a met block
   never leaks damage
 - 🧪 Dismemberment: a killing cut across the neck or a limb takes it off, instead of the game's finisher
+  - 🧪 Pre-beta: decapitations by a hard killing cut across the neck (`dismember.txt` `head_across`, `head_power`);
+    brutes, bosses and duelists keep their heads
+- 🧪 Pre-beta: hit reactions (`hit_react.txt`, off by default): a punch snaps an enemy's head back with the blow
 - 🧪 Blood and gashes: a wound where each cut lands, and both blades get bloodier with every hit
 - ✅ Perfect dodge with the katana, then a swing: the counter strike (the game still refuses its dive strike)
 - 🧪 Swatting arrows away with the blade
@@ -285,14 +306,15 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   sheathe, to end it.
   - ✅ New: Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it runs
     (1 every 3 s, and a little more per cut), and Mushin ends when it runs out
-- 🧪 **Iai Flash:** draw the katana at an enemy within about 2.5 m in front, and your own cut lands (`iai.txt`)
+- ✅ **Iai Flash:** draw the katana at an enemy within about 4 m in front for your own cut, or up to 20 m away
+  for a dash and cut (`iai.txt`). New: sheathing after a parry no longer waits 1.5 s, so the next flash is ready sooner
 - ✅ **Chi-Homura**, the blood blaze: with a sword in the right hand (the katana or a taken enemy sword, not the
-  tanto), hold the right trigger for half a second; no scabbard grip. On cooldown two short ticks and a banner say how long.
-  For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
+  tanto), hold the right trigger for half a second; no scabbard grip.
+  For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Ki, and the blade burns with the
   game's own fire (the fire is new and untested)
   - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
 - 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
-  front, kill him and drop smoke for a chain of assassinations
+  front. Time slows for 3 s, Jin kills him, and a smoke bomb goes off where he lands, for a chain of assassinations
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
   and the left thumb on the thumb rest call the enemies within 40 m, and the enemies watching Jin spot him at once.
   Your first cut kills the nearest, dashing in to him if he's past 2 m; after that, any draw or pull is an Iai Flash.
@@ -315,7 +337,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Several melee enemies attack at once, and archers shoot in turns
 - 🔜 Legends Oni in single player (`legends_enemies.txt`): Oni members with Oni rules and their Oni masks; the
   Mongols stay the game's own
-- ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger (the extra enemies are turned off in this update while a spawner crash is fixed). The file can ask
+- ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger (the spawner's crash is fixed in the pre-beta and it ran in the headset with no rosters lost). The file can ask
   for more (up to `size 12`, `animals` for wildlife), but nine times crashed the game in testing. Use a spare save
   slot: a camp may keep its extras in your save
 - 🧪 New: Legends Oni in groups of their own, made by the game itself
@@ -390,9 +412,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
 - **Frame generation is broken in VR: leave it OFF.** Turning on the game's Frame Generation (Settings → Graphics) breaks the mod in the headset. A fix is planned for next week. If you already turned it on, set it back to Off before you start.
-- **Perfect parries** are experimental: some the mod sees as perfect still count as a plain block. A fix comes with
-  the next update.
-- **The "New Ghost Weapon" card** can get stuck on screen. A fix comes with the next update.
+- **Abilities are free for now** while their Resolve costs are replaced by a new Ki system.
+- **Iai Flash** works but triggers too rarely; a fix is in progress.
 - **Known bugs I'm still investigating:** soft shadows, pop-in, and a black screen at boot that can last a while
   (possibly the game compiling its shaders). **The seamless boot** can hold that black screen for a while after
   calibration.
