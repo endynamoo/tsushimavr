@@ -1,6 +1,6 @@
 # Architecture in UML
 
-**As of v0.2.13, the Samurai update, 2026-12-10** (sections 1 to 3 as of v0.1.445 + rolling-22; section 4 adds 0.2 and its hotfixes). The diagrams below are kept current with each
+**As of v0.2.36, the Onryō update, 2026-12-10, updated for the pre-beta on 2026-12-11** (sections 1 to 3 as of v0.1.445 + rolling-22, with the Onryō update's systems added to section 1 and the launcher's start in 3.4; section 4 adds 0.2; section 5 adds the Onryō update). The diagrams below are kept current with each
 release (see [How to update this diagram](#how-to-update-this-diagram-with-each-release)).
 The written design is in [ARCHITECTURE.md](ARCHITECTURE.md); the feature docs are listed in
 [STATUS.md](STATUS.md#documentation). GitHub draws the Mermaid blocks below as pictures.
@@ -11,7 +11,8 @@ Contents:
 2. [Key types](#2-key-types): the decoupled, self-tested types that the features are built on
 3. [Sequences](#3-sequences): one frame, a sword strike, a force pull, and starting the game from the launcher
 4. [Added in 0.2](#4-added-in-02-the-samurai-update-2026-12-09): the spirit start, the world look, the view, menus and items, combat
-5. [How to update this diagram with each release](#how-to-update-this-diagram-with-each-release)
+5. [Added in the Onryō update](#5-added-in-the-onryō-update-v0236-2026-12-10): the weapon system, interactions, spawns, frame pacing, the spirit and the new moves
+6. [How to update this diagram with each release](#how-to-update-this-diagram-with-each-release)
 
 A word on layout: almost every feature is split in two. `src/game/Foo.h` is the logic, with
 no game or Windows code, tested by `tests/foo_selftest.cpp`; `src/game/FooGame.cpp` (or a part
@@ -49,7 +50,8 @@ flowchart TB
                     Capture["FrameCapture<br/>game image + depth into slots"]
                     XrLoop["HeadTracking: OpenXR session,<br/>actions, frame loop, headset queue"]
                     Stereo["Native stereo (off; 0.2 renders AER)<br/>StereoReproject (depth warp),<br/>SyncStereo (second render, early test)"]
-                    Overlays["HUD layer, VR menu, Highlight,<br/>Sparks, Vignette, Upscale,<br/>Headset resolution"]
+                    Overlays["HUD layer, VR menu, Highlight,<br/>Sparks, Vignette, Upscale,<br/>Headset resolution, item banner"]
+                    Pacing["FpsCap: the game's cap at the headset rate<br/>LayerStall: end time by layers, stall guard"]
                     Input["Input: GamepadState,<br/>ViGEmGamepad, PadInject,<br/>Haptics, Comfort"]
                 end
 
@@ -66,15 +68,16 @@ flowchart TB
                     BlockHit["BlockHit, Clash"]
                     Defense["DefenseEvents bus"]
                     H2K["HitsToKill, DamagePower"]
-                    Moves["Backstab, Iai, Challenge,<br/>Mushin, EnemyDefend"]
+                    Moves["Backstab and the lethal tanto, Iai,<br/>Challenge, Mushin, Kage-Kubi,<br/>EnemyDefend, Rescue"]
                 end
 
                 subgraph Weapons["weapons"]
                     WObjects["WeaponObjects table"]
+                    WeaponSys["Weapon system: WeaponDef + WeaponState,<br/>WeaponKit, HandWeapon, Koiguchi"]
                     ForcePull["ForcePull"]
                     Foreign["ForeignWeapon"]
                     DrawDrop["NativeDraw, NativeDrop,<br/>DualWield, Regrip, Tanto"]
-                    BloodW["WeaponBlood, BladeWipe"]
+                    BloodW["WeaponBlood, BladeWipe,<br/>BladeCleaning (flick, wipe, arm wipe)"]
                 end
 
                 subgraph H2H["hand-to-hand"]
@@ -87,7 +90,9 @@ flowchart TB
                     Horde["IntroHorde sides"]
                     Legends["LegendsEnemies, LegendsLooks,<br/>LegendsWorld red"]
                     Fortress["Fortress"]
-                    AutoInt["AutoInteract registry"]
+                    AutoInt["Interaction system<br/>(Interaction.h, AutoInteract)"]
+                    SpawnSys["SpawnSystem: one spawn path,<br/>encounter and roster bookkeeping, OniGroups"]
+                    SpiritN["Spirit: spawn-in smoke, final death"]
                 end
 
                 subgraph Visuals["visuals"]
@@ -100,6 +105,7 @@ flowchart TB
                     RoomMove["RoomMove"]
                     MushinSpeed["MushinSpeed"]
                     ArmSprint["ArmSprint"]
+                    BigJump["BigJump: Onryō's Leap"]
                     Sneak["Sneak / crouch"]
                 end
 
@@ -111,8 +117,8 @@ flowchart TB
         end
     end
 
-    Launcher -->|"writes switch files"| Folder
-    Launcher -->|"launcher_run.txt (developer mode)"| Folder
+    Launcher -.->|"lists switch files, read only"| Folder
+    Launcher -->|"launcher settings, launcher_run.txt (developer mode)"| Folder
     Launcher -->|"starts the game"| Steam
     Steam --> Engine
     AsiLoader -->|"loads"| Loader
@@ -124,6 +130,8 @@ flowchart TB
     XrLoop --> Capture
     XrLoop --> Stereo
     XrLoop --> Overlays
+    XrLoop --> Pacing
+    Pacing -->|"sleeps the game before its present"| Engine
     XrLoop <-->|"xrWaitFrame / xrEndFrame"| Runtime
     XrLoop --> Input
     Input -->|"virtual pad"| ViGEmBus
@@ -153,6 +161,10 @@ flowchart TB
     ForcePull --> WObjects
     Foreign --> WObjects
     DrawDrop --> WObjects
+    WObjects --> WeaponSys
+    BloodW --> WeaponSys
+    MoreEnemies --> SpawnSys
+    SpiritN --> SpawnSys
     AutoInt --> Input
     World -->|"spawns, rosters, looks"| Engine
     Visuals -->|"particles, lighting, LOD"| Engine
@@ -165,17 +177,17 @@ What each group is for, in a line:
 |---|---|---|
 | Processes | `src/launcher/Launcher.cpp`, `src/loader/AsiMain.cpp` | The launcher sets things up and starts the game through Steam; the ASI loader loads `tsushimavr.asi` into the game |
 | Platform | `src/platform/Probe.cpp`, `CrashGuard`, `ExitGuard`, `DriverStack`, `src/core/Signatures.h` | Finds the game's code (signatures), hooks D3D12 and Present, keeps a crash and progress record |
-| Render + XR | `src/render/FrameCapture.cpp`, `src/xr/HeadTracking.cpp`, `StereoReproject`, `SyncStereoGame.cpp` | Copies the game's image to the headset on its own thread and queue; native stereo makes the two eyes |
+| Render + XR | `src/render/FrameCapture.cpp`, `src/xr/HeadTracking.cpp`, `StereoReproject`, `SyncStereoGame.cpp`, `src/xr/FpsCap.h`, `src/xr/LayerStall.h` | Copies the game's image to the headset on its own thread and queue; native stereo makes the two eyes; the game's frame cap follows the headset's rate (never lower), and xrEndFrame stalls are measured by layer set |
 | Input | `src/xr/ViGEmGamepad.cpp`, `src/game/PadInjectGame.cpp`, `src/xr/Haptics.h` | VR controllers to a gamepad the game reads (its own pad object, or ViGEm) |
 | Hub | `src/game/CameraProbe.cpp` | Each image: read the switches, the hands and the game, and run every feature's update |
-| Combat | `RealHit`, `BlockHit`, `DefenseEvents.h`, `HitsToKill`, `Backstab`, `Iai`, `Challenge`, `Mushin` | Real swings become the game's hits; guards publish events others subscribe to |
-| Weapons | `WeaponObjects.h`, `ForcePull.h`, `ForeignWeapon`, `NativeDraw.h`, `NativeDrop.h`, `DualWield.h`, `Regrip.h`, `WeaponBlood.h`, `BladeWipe.h`, `Tanto.h` | One table of things that can be held, pulled, dropped and bloodied |
+| Combat | `RealHit`, `BlockHit`, `DefenseEvents.h`, `HitsToKill`, `Backstab` (the lethal tanto), `Iai`, `Challenge`, `Mushin`, `KageKubi.h` | Real swings become the game's hits; guards publish events others subscribe to |
+| Weapons | `WeaponObjects.h`, `ForcePull.h`, `ForeignWeapon`, `NativeDraw.h`, `NativeDrop.h`, `DualWield.h`, `Regrip.h`, `WeaponBlood.h`, `BladeWipe.h`, `BladeCleaning.h`, `Tanto.h`, `Weapon.h`, `WeaponKit.h`, `HandWeapon.h`, `Koiguchi.h` | One table of things that can be held, pulled, dropped and bloodied; every weapon is data (a WeaponDef) on shared code |
 | Hand-to-hand | `FistGate.h`, `HeadKnock.h` | Free fists punch; the stance keeps grabs off |
-| World | `MoreEnemies`, `IntroHorde.h`, `LegendsEnemies`, `LegendsLooks.h`, `LegendsWorld`, `Fortress`, `AutoInteract.h` | More and other enemies, the Legends look, gates and doors that open themselves |
+| World | `MoreEnemies`, `IntroHorde.h`, `LegendsEnemies`, `LegendsLooks.h`, `LegendsWorld`, `Fortress`, `AutoInteract.h`, `Interaction.h`, `SpawnSystem.h`, `OniGroups.h`, `Spirit.h` | More and other enemies through one spawn path, the Legends look, one interaction system for the trigger and walking in, the spirit's spawn-in |
 | Visuals | `ChiHomuraGame.cpp`, `PsysLookupGame.cpp`, `PsysIndex`, `Gash`, `BloodGame`, `Sunshine`, `FoliageLayers.h`, `Upscale`, `HeadsetResolution` | Effects, blood, light, grass and the picture's sharpness |
-| Locomotion | `RoomMove`, `MushinSpeed.h`, `ArmSprint.h`, `Sneak.h` | Walking in the room, running by swinging the arms, crouching for real |
+| Locomotion | `RoomMove`, `MushinSpeed.h`, `ArmSprint.h`, `Sneak.h`, `BigJump.h` | Walking in the room, running by swinging the arms, crouching for real, the big jump |
 | Riding | `Reins.h`, `ReinFree.h`, `AutoMount.h` | Steering by the reins, getting on by the saddle |
-| Settings | `src/core/ShippedDefaults.h`, `RunOverride.h`, `ModSwitches.h`, `src/launcher/LauncherCore.h` | What is on, who wrote it, and for how long |
+| Settings | `src/core/ShippedDefaults.h`, `RunOverride.h`, `ModSwitches.h`, `src/launcher/LauncherCore.h` | What is on, who wrote it, and for how long. The mod owns its switch files; the launcher never writes, removes or renames one (`LauncherMayWrite`) |
 
 ## 2. Key types
 
@@ -638,7 +650,7 @@ sequenceDiagram
     opt last start never reached the headset
         L->>Player: offer safe mode
     end
-    L->>F: Save: write the settings' switch files
+    Note over L,F: the launcher never writes a mod switch file (LauncherMayWrite)
     alt developer mode
         L->>F: write launcher_run.txt (runOnly switches)
     else
@@ -698,8 +710,141 @@ flowchart LR
     end
 ```
 
-TODO after 0.2: one shared gate for every system that writes to the task graph (StoryStamp, Overrun,
-Fortress, Tutorials), so none of them writes while another's sequence is running.
+Done in the Onryō update: one shared gate for every system that writes to the task graph (`TaskGraphGate`,
+section 2), so none of them writes while another's sequence is running.
+
+## 5. Added in the Onryō update (v0.2.36, 2026-12-10)
+
+### 5.1 The weapon system and the interaction system
+
+A weapon is data on shared code: a `WeaponDef` (geometry, two grips, handle, anchors) and a
+`WeaponState` per weapon (hand, grip, last grip). The katana, the tanto and enemies' swords are
+`WeaponDef`s; the hands are a `HandWeaponDef` built on one. There is no C++ inheritance: a new
+weapon "inherits" the system by being a def that the shared functions (`WeaponKit.h`,
+`BladeCleaning.h`, force pull) take. The interaction system is one machine per kind, picked by
+one registry.
+
+```mermaid
+classDiagram
+    class WeaponDef {
+        name
+        bladed
+        grips forward and reverse
+        defaultGrip
+        handle
+        anchors
+        throwScale
+    }
+    class WeaponState {
+        hand
+        grip
+        lastGrip
+        Take(side, grip)
+        Release()
+    }
+    class WeaponKit {
+        <<functions>>
+        FingersAt()
+        DecideGrip()
+        LastGripFor()
+    }
+    class HandWeaponDef {
+        base WeaponDef
+        strikes
+        blocks
+        retractBlades
+        stagger
+    }
+    class Thumb {
+        <<koiguchi>>
+        Floor()
+        Loose()
+    }
+    class CleanTable {
+        <<blade cleaning>>
+        CleanState per weapon
+    }
+    class FlickDetector
+    class ArmWiper
+    class InteractionRegistry {
+        kKinds Horse Squeeze Crawl Door Loot Talk Prompt
+        Update(config, frame, now)
+    }
+    class InteractionMachine {
+        Update(rules, sample, blockers, now)
+    }
+    class InteractionRules {
+        range
+        threshold
+        dwell
+        cooldown
+    }
+    class TriggerEdge {
+        <<the right trigger>>
+    }
+    HandWeaponDef *-- WeaponDef : base
+    WeaponState ..> WeaponDef : For(def)
+    WeaponKit ..> WeaponDef : reads
+    WeaponKit ..> WeaponState : last grip
+    CleanTable ..> WeaponDef : blood profile
+    FlickDetector ..> CleanTable : flick cleans the blade
+    ArmWiper ..> CleanTable : arm wipe cleans blade and hilt
+    InteractionRegistry *-- InteractionMachine : one per kind
+    InteractionMachine ..> InteractionRules : uses
+    InteractionRegistry ..> TriggerEdge : takes the trigger in range
+```
+
+### 5.2 Spawns, the spirit and frame pacing
+
+```mermaid
+flowchart LR
+    subgraph Spawn["One spawn system (SpawnSystem.h)"]
+        CALL["Callers: Groups, Horde, Legends, Oni,<br/>Fortress, Clones, Spirit, Overrun, Yard"] --> POL["Policy, Budget, Bans, Calm:<br/>may it spawn now"]
+        POL --> SPN["Spawn: the game's MaySpawn,<br/>MakeMember, AddToList"]
+        SPN --> BOOK["Bookkeeping: MadePeople, BusyRosters,<br/>LeftMembers, RosterHolds"]
+        BOOK --> RET["Retire unspawned, LeaveMember:<br/>never the game's defeat for our people"]
+        ONI["OniGroups: rosters of their own"] --> CALL
+        REL{{"Release default: person 0<br/>(the spawner is off)"}} -.-> SPN
+    end
+    subgraph Spirit["The vengeful spirit (Spirit.h)"]
+        SW["SpawnWatch: load, death,<br/>travel, wake"] --> SMK["Legends spawn-in smoke and sound"]
+        DW["DeathWatch, DeathMemory"] --> FIN["Final death; hard mode keeps<br/>dropped weapons where they fell"]
+    end
+    subgraph Pace["Frame pacing (xr)"]
+        RT["RefreshTracker: the headset's period"] --> PC["FpsCap Pacer: sleep before the<br/>game's present, 2x rate with AER"]
+        EM["LayerStall EndMeter: xrEndFrame<br/>time by layer set"] --> GD["Guard: cut HUD part quads<br/>(off by default)"]
+        LG["Ledger: swapchains per chain"]
+        NB{{"Never lowers the headset rate:<br/>backoff off by default"}} -.-> PC
+    end
+```
+
+### 5.3 The new moves
+
+```mermaid
+flowchart LR
+    subgraph Jump["Onryō's Leap (BigJump.h, jump.txt)"]
+        J1["CJumpSkill launch: vertical x sqrt(2.5)"] --> J2["DoubleGate: one more leap,<br/>turned to the gaze"]
+        J3["Fall level clamped: no fall damage"]
+        SM["SpeedMeter: the run's speed carried"] --> J1
+    end
+    subgraph Tanto["The tanto"]
+        LT["Backstab: lethal neck and head stabs"] --> AS["Trigger held: the game's assassination"]
+        KK["KageKubi Gate: R3 tap, a target in front"] --> KR["Run: blink, strike, pair, death"]
+        KR --> SD["SmokeDrop: the game's smoke bomb"]
+        SD --> SC["SmokeChain: assassinations in the smoke"]
+    end
+    subgraph Feed["Shared paths"]
+        RH["RealHit"]
+        RD["R3Tap: crouch or Kage-Kubi"]
+    end
+    AS --> RH
+    KR --> RH
+    RD --> KK
+```
+
+The item banner (`ItemBanner.h`, drawn by `xr/DebugPanelLayer.cpp`) shows a new item as a small banner
+in the bottom left instead of a freeze or a full-screen card; it ships off in v0.2.36 (`item_banner.txt`).
+The launcher's change is in section 1 and sequence 3.4: it only lists the mod's switch files, read only.
 
 ## How to update this diagram with each release
 
