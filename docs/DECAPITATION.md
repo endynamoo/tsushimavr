@@ -415,3 +415,44 @@ aims it); aiming it along the neck would need the instance's transform, not rese
 On screen: no sheet of skin between the stump and the head (the neck closes on both sides), the head
 pops up then flies 2 to 3.5 m, the game's blood effect at the neck in pulses and briefly on the head.
 
+## Bout 303: the collar armour, and the spray's table (2026-12-11, fix/decap-4)
+
+The owner: "Can you see why the neck mesh is still getting exploded? It's getting all mangled."
+The log (16:40:33.944): an EliteSwordman in the game's finisher, head block 10-531 (skull 14), seam
+collapsed (body side 9, head's neck 10-13), flown 310 cm, the write STICKS.
+
+**What the recording shows** (bout303_part1.mp4 at 705.3-709.5 s, frames read): a wide sheet of
+his red lacquered armour with its gold trim, from his shoulders up to the flying head, metres long;
+then a long gold and brown strip across the field from the body to the head for as long as the head
+lies there. Not the neck's skin: the collapse closed that.
+
+**Root cause.** The block was every joint between his neck and his joint named as Jin's last head
+joint, by index. On his rig that range is 522 joints where Jin's is 482, and only 87% of the names
+are Jin's (hit_react's census of the same 656-joint rig): about 70 of his own joints sit among the
+head's in his rig's order, and 521 of the 523 were within 40 cm of his skull, so all of them flew.
+His collar and shoulder armour's joints are among them, and that armour's skin is also weighted to
+his chest and shoulders: every such vertex was drawn between his body and the head.
+
+**The fix: the head by Jin's names, his own joints by place.** Jin's 17..493 is his skull's own
+subtree (read from the skeleton's parents, CameraProbe.cpp), so only a joint named as one of them
+flies as the head; one named as Jin's 12..16 is the neck (collapsed as before). A joint Jin does not
+have is placed at the first job: it flies only above the neck's middle (along the neck from its base
+to the skull, at least 0.5) and within 30 cm of the skull (a helmet's, a hat's, a topknot's); else it
+stays with the body, written back as the game has it. Picked over the other two: finding the shared
+ring by motion needs history of the joints' motion before the cut (the job gives one pose), and a
+distance cap would still draw a sheet, only shorter. Hiding groups cannot help: the armour is a body
+group. The finisher is not the cause: the game animates the body there, and the head's write comes
+after it every job (the write STICKS).
+
+Log: `... head block 10-531 (skull 14, 522 joints: by name H head, N neck, E his own (placed at the
+first job ...)` and at the landing `... of his own joints F flew and S STAYED with his body ...`.
+What it can still miss: a helmet's neck guard hanging below the neck's middle stays with the body,
+so it would stretch from the body to the flying helmet. Look at helmeted kills.
+
+**The spray's table was not empty.** The log's `0:NOT-psys ... 2:NOT-psys ...` showed entries 0,
+2-4 and 6-8 set; the check was wrong. The table does not hold psys resources (kind 0x3C8 at +0x10)
+but objects the game makes the instance from through their own vtable (+0x5A3760: `call [vtable +
+0x1C0]`). An entry is now taken as the game takes it: an object whose vtable and its +0x1C0 lie in the
+image. The table's line now reads `k:PLAYABLE(vtable +0x..., +0x10 ...)`. When no spray plays, each
+pulse puts two of the gash's spots (9 cm, 1.5 x) at the stump and 10 cm below it instead of one.
+

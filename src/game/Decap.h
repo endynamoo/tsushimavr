@@ -584,13 +584,84 @@ inline bool FromRigid(const float w[16], const Rigid& r, const float skull[3], c
 // spine's top), which the log's "drawn from" check and the headset would show.
 inline constexpr float kCollapseScale = 1.0e-4f;
 
-enum class Role : uint8_t { Body, Neck, Head };  // the body's side, the head's neck, the head
+// The body's side (collapsed onto P), the head's neck (moved, collapsed onto Q), the head (moved),
+// a joint that stays with the body (written back as the game has it), and an extra not yet placed.
+enum class Role : uint8_t { Body, Neck, Head, Stay, Extra };
 
-// The role of written joint `j` (an index of his rig) in the block.
+inline const char* RoleName(Role r) {
+    switch (r) {
+        case Role::Body: return "body";
+        case Role::Neck: return "neck";
+        case Role::Head: return "head";
+        case Role::Stay: return "stay";
+        case Role::Extra: return "extra";
+    }
+    return "?";
+}
+
+// The role of written joint `j` (an index of his rig) in the block, by its index alone.
 inline Role RoleOf(const Block& b, int j) {
     if (j < b.first) return Role::Body;
     if (j < b.skull) return Role::Neck;
     return Role::Head;
+}
+
+// --- Which joints are the head: by Jin's names, then by place (bout 303) ---------------------------
+//
+// Bout 303 (2026-12-11, an EliteSwordman in the game's finisher; the owner: "Can you see why the
+// neck mesh is still getting exploded? It's getting all mangled"): the recording shows a wide sheet
+// of his lacquered collar armour from his shoulders up to the flying head, 3 m and more. The seam's
+// collapse ran (the neck's skin closed); this was not the neck. The block (his joints named as Jin's
+// neck .. Jin's last head joint, 10-531) is 522 joints where Jin's is 482, and only 87% of its names
+// are Jin's (hit_react's census of the same rig): the other ~70 are his own joints that sit among
+// the head's in his rig's order, and 521 of 523 were within 40 cm of his skull, so they all flew.
+// Some are the collar's and shoulder armour's (cloth and plate joints round the neck), whose skin is
+// also weighted to his chest and shoulders: each such vertex was drawn between the body and the
+// flying head. Jin's head block, 17..493, is his skull's own subtree (CameraProbe.cpp, read from
+// the skeleton's parents), so a joint named as one of those is the head; a joint named as Jin's neck
+// (12..16) is the neck; a joint Jin does not have is placed by where it is at the cut: it flies only
+// above the neck's middle (along the neck from its base to the skull, at least kExtraAlong) and
+// within kExtraNearCm of the skull (a helmet's, a hat's, a topknot's), else it stays with the body.
+inline constexpr float kExtraAlong = 0.5f;
+inline constexpr float kExtraNearCm = 30.0f;
+
+inline bool Sorted(const uint64_t* set, int n, uint64_t h) {
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        if (set[mid] < h) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < n && set[lo] == h;
+}
+
+// The roles of the written joints low .. last by name (`hashes` his rig's, by joint index; `head`
+// and `neck` Jin's 17..493 and 12..16 names, sorted). `counts` per Role. Extras are placed later
+// (PlaceExtra), at the first job.
+inline void Classify(const Block& b, const uint64_t* hashes, const uint64_t* head, int heads, const uint64_t* neck,
+                     int necks, uint8_t* role, int counts[5]) {
+    for (int k = 0; k < 5; ++k) counts[k] = 0;
+    for (int j = b.low; j <= b.last; ++j) {
+        Role r;
+        if (j < b.first) r = Role::Body;
+        else if (j < b.skull) r = Role::Neck;
+        else if (j == b.skull) r = Role::Head;
+        else if (Sorted(head, heads, hashes[j])) r = Role::Head;
+        else if (Sorted(neck, necks, hashes[j])) r = Role::Neck;
+        else r = Role::Extra;
+        role[j - b.low] = static_cast<uint8_t>(r);
+        ++counts[static_cast<int>(r)];
+    }
+}
+
+// An extra joint at `p` (model cm) with the neck's base `base` and the skull `skull`: the head's?
+inline bool ExtraIsHead(const float p[3], const float base[3], const float skull[3]) {
+    const float axis[3] = {skull[0] - base[0], skull[1] - base[1], skull[2] - base[2]};
+    const float len2 = Dot(axis, axis);
+    if (!(len2 > 1.0f) || !std::isfinite(len2)) return false;
+    const float d[3] = {p[0] - base[0], p[1] - base[1], p[2] - base[2]};
+    const float along = Dot(d, axis) / len2;
+    return std::isfinite(along) && along >= kExtraAlong && Apart(p, skull) <= kExtraNearCm;
 }
 
 // One joint onto the point `at` (model space): its rows to ~0, its place there.

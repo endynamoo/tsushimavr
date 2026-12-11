@@ -401,6 +401,47 @@ void TestCheckAndBlood() {
                                            PulseAmount(6, 6) == 0.0f && PulseAmount(5, 6) > 0.0f);
 }
 
+
+void TestNames() {
+    // A rig like bout 303's: neck base 9, head's neck 10-13, skull 14, last 30; Jin's head names are
+    // 100.., his neck names 200..; joints 20-24 are his own (collar armour or a helmet's).
+    std::vector<uint64_t> hashes(40, 0);
+    for (int j = 0; j < 40; ++j) hashes[j] = 1000 + j;  // not Jin's
+    const uint64_t head[] = {100, 101, 102, 103, 104, 105};  // sorted
+    const uint64_t neck[] = {200, 201};
+    hashes[14] = 100;
+    hashes[15] = 101;
+    hashes[16] = 102;
+    hashes[25] = 103;
+    hashes[30] = 105;
+    hashes[26] = 201;  // a joint named as Jin's neck after the skull
+    const Block b = PickBlock(Seam::Upper, 9, 14, 30);
+    uint8_t roles[64];
+    int counts[5];
+    Classify(b, hashes.data(), head, 6, neck, 2, roles, counts);
+    const auto role = [&](int j) { return static_cast<Role>(roles[j - b.low]); };
+    Check("names: the body's side", role(9) == Role::Body);
+    Check("names: the head's neck", role(10) == Role::Neck && role(13) == Role::Neck);
+    Check("names: the skull and Jin's head names fly", role(14) == Role::Head && role(15) == Role::Head &&
+                                                           role(25) == Role::Head && role(30) == Role::Head);
+    Check("names: Jin's neck names are the neck", role(26) == Role::Neck);
+    Check("names: his own joints wait to be placed", role(20) == Role::Extra && role(24) == Role::Extra);
+    Check("names: counted", counts[static_cast<int>(Role::Body)] == 1 && counts[static_cast<int>(Role::Head)] == 5 &&
+                                counts[static_cast<int>(Role::Neck)] == 5 &&
+                                counts[static_cast<int>(Role::Extra)] == 30 - 14 - 5 + 1 - 1);
+    // Placing an extra: the neck from (0,0,140) to the skull (0,0,160).
+    const float base[3] = {0, 0, 140}, skull[3] = {0, 0, 160};
+    const float helmet[3] = {0, 4, 172}, topknot[3] = {0, -8, 175}, collar[3] = {12, 0, 138}, shoulder[3] = {20, 0, 135},
+                lowNeck[3] = {6, 0, 146}, farUp[3] = {0, 0, 200};
+    Check("place: a helmet's joint flies", ExtraIsHead(helmet, base, skull));
+    Check("place: a topknot flies", ExtraIsHead(topknot, base, skull));
+    Check("place: the collar stays", !ExtraIsHead(collar, base, skull));
+    Check("place: the shoulder armour stays", !ExtraIsHead(shoulder, base, skull));
+    Check("place: below the neck's middle stays", !ExtraIsHead(lowNeck, base, skull));
+    Check("place: far from the skull stays", !ExtraIsHead(farUp, base, skull));
+    Check("place: no neck, nothing flies", !ExtraIsHead(helmet, skull, skull));
+    Check("names: role names", std::strcmp(RoleName(Role::Stay), "stay") == 0);
+}
 }  // namespace
 
 int main() {
@@ -410,6 +451,7 @@ int main() {
     TestBlock();
     TestRigid();
     TestCollapse();
+    TestNames();
     TestCheckAndBlood();
     std::printf("decap_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
