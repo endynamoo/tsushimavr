@@ -477,6 +477,10 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![Jin brings his hands together and tips them forward; the sky above the forest turns black as the Genjutsu illusion is cast](assets/genjutsu-sky.gif)
+
+*The vengeful spirit comes back with new skills: Genjutsu (幻術) cast with a hand sign, and the sky turns black (2026-12-11, bout 305).*
+
 ![In Mushin's slowed storm, Jin swings a fallen Mongol's long pike two-handed through a group of enemies under the trees](assets/pike-mushin.gif)
 
 *A fallen enemy's pike in Mushin: two hands steer it along the haft, the head cuts and the haft shoves (2026-12-11, bout 303).*
