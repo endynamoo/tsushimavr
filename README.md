@@ -1,6 +1,12 @@
 > **📣 The pre-beta update lands today, Friday 2026-12-11.** Our goals: bring back more enemies and the full difficulty with the spawner crash fixed, make perfect parries count as the game's own, and clear the HUD for good, with a new trailer tonight.
 
 <p align="center">
+  <img src="assets/prebeta-reel.gif" width="98%" alt="The pre-beta in ten seconds: a flurry of punches, a roll under an attack, and two Kage-Kubi kills that take the head off">
+</p>
+
+*The pre-beta in ten seconds: punches that land, a roll, and Kage-Kubi taking heads (2026-12-11, bout 294).*
+
+<p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
   <img src="assets/mushin-final.gif" width="49%" alt="Mushin: the world slows and each cut chains to the next enemy">
   <img src="assets/enemy-sword.gif" width="49%" alt="A fallen Mongol's saber force-pulled into the hand and used for the next kill">
@@ -470,6 +476,30 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![The pre-beta in ten seconds: a flurry of punches, a roll under an attack, and two Kage-Kubi kills that take the head off](assets/prebeta-reel.gif)
+
+*The pre-beta in ten seconds: punches, a roll, and Kage-Kubi taking heads (2026-12-11, bout 294).*
+
+![With the tanto in hand, Jin blinks to a Mongol under a wooden walkway and cuts his head off; the head flies](assets/kage-kubi-decap.gif)
+
+*Kage-Kubi: blink to the nearest enemy, time slows, and one stab takes his head off (2026-12-11, bout 294).*
+
+![Jin blinks onto an archer, kills him at the neck, and a smoke bomb bursts where he lands](assets/kage-kubi-smoke.gif)
+
+*Kage-Kubi again: the kill, then the smoke where you land, ready to chain to the next (2026-12-11, bout 294).*
+
+![In a sunny village yard, Jin fights bare-handed in red armour, landing punches on a Mongol shieldman with sparks on impact](assets/punch-flurry.gif)
+
+*Hand-to-hand: punches now snap onto the enemy and land, with damage by how hard you swing and how tight your fist is (2026-12-11, bout 294).*
+
+![Bare-handed, Jin rolls clear of Mongol attacks in the village yard and comes back up swinging](assets/h2h-dodges.gif)
+
+*Rolling clear of attacks between punches, no sword needed (2026-12-11, bout 294).*
+
+![The world turns grey and stormy as Mushin begins; Jin draws and cuts through the Mongols at a standoff](assets/mushin-toggle.gif)
+
+*Mushin as a toggle: it costs one Ki and runs until you click it off (2026-12-11, bout 294).*
 
 ![Jin sprints down a wooden bridge and a dirt path while the player's arms pump in view, faster with each swing](assets/arm-sprint.gif)
 
