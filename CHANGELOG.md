@@ -6,6 +6,96 @@ has releases.
 
 ## [Unreleased]
 
+### Pre-beta (unreleased)
+
+The pre-beta build, after the Onryō update. Placeholder: these are being worked on and are not in a release yet.
+
+- **The spawner crash fix** (in progress): the extra-enemies spawner is turned off until its crash is fixed at the
+  root. Bigger groups and the Oni groups come back on with it.
+- **Perfect parries counted by the game** (in progress): a parry the mod judges perfect is to be given the game's own
+  perfect window, so it no longer counts as a plain block.
+- **The stuck "New Ghost Weapon" card** (in progress): the notice that can stay on screen is to be hidden at its
+  source.
+
+### v0.2.36: the Onryō update (2026-12-10)
+
+[Release page](https://github.com/endynamoo/tsushimavr/releases/tag/v0.2.36). A full release on top of 0.2, the
+Samurai update: the 2026-12-10 playtest build (PR #127, about 120 changes), then README updates (#102 to #128). The
+extra-enemies spawner and the small item banner ship **off** in this release while they are fixed. Marks as in the
+README: ✅ confirmed in the headset, 🟡 built and on but not confirmed, 🧪 experimental, 🔜 coming.
+
+#### ✅ Confirmed in the headset
+- **Run by swinging your arms:** past a sprint, faster arms take Jin up to twice his sprint speed, with a dash burst.
+- **Ikken Nitō** (one fist, two blades): hold the katana and pinch the tanto with the trigger. Also a sword in one
+  hand and a fist in the other, bare hands, and enemies' swords taken with a force pull and held with both grips.
+- **The lethal tanto:** hold the trigger with the tanto out and a neck or head stab is the game's own assassination,
+  from either hand; without it the stab still kills. One stab takes down a camp leader.
+- **Mushin:** Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it
+  runs, played through the game's own setter, with Resolve pips.
+- **Head follow:** Jin's head turns with the headset, so his shadow nods and turns with you.
+- **The attack lunge** (`lunge.txt`): a small push toward the target with every melee swing or punch.
+- **Downed is not dead,** and every held weapon flies from Jin's hands when he dies.
+- **Direct asks:** the horse call, healing and assassinations ask the game directly, with no pretend button press.
+- **The VR main menu** and room scale in the saddle.
+
+#### 🧪 New and experimental
+- **Onryō's Leap** (`jump.txt`): jumps about 2.5 times higher, one more leap in mid-air that turns to your gaze, and no
+  fall damage. The run's speed carries into the jump.
+- **Chi-Homura's fire:** the mod's own black and red fire on the blade and round Jin, running up the blade as it lights
+  and dying back down (`fx color` presets).
+- **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, a right stick click blinks Jin to the nearest enemy in
+  front, kills him and drops smoke for a chain of assassinations.
+- **Iai Flash:** a dash in to enemies beyond the near cut, and every miss logs the nearest enemy.
+- **Rescue:** enemies keep attacking, and rush in, during Jin's finishers and assassinations; a hit can break the kill.
+- **Perfect parries and dodges:** the parry window x1.2 and the dodge window x1.15 (`dodge_counter.txt`), and the mod's
+  perfect made the game's (some still count as a plain block: see the known issues).
+- **Punches:** a hard punch to the head launches a normal enemy, judged from his neck joint.
+- **Dismemberment** of the head by his neck joints, riding the game's finisher.
+- **The blade cleaning system:** a flick of the wrist throws blood off; a wipe along the other arm (spine to the arm)
+  or the trigger pinch cleans the blade and the hilt. The tanto's blood and cleaning work the same as the katana's.
+- **The weapon system** grew: enemy weapons are a table of weapon definitions with their own grab anchors and last
+  grip; the tanto sits between the fingers in a pinch; a more magnetic tanto sheathe; the left hand draws the katana
+  by its hilt when the right is busy; held blades stop at Jin's armour; the koiguchi (thumb push of the hilt) is its
+  own system. Force pull: a pressing hand always beats an idle one.
+- **The interaction system:** the right trigger does whatever is in range (mount, loot, doors, prompts), or walking in
+  does it for you.
+- **The vengeful spirit** (`spirit.txt`): Jin arrives in the Legends spawn smoke and sound after a load, a death or a
+  fast travel; death is final (the game's revive is not offered), and in hard mode dropped weapons stay where they
+  fell.
+- **One spawn system** for every enemy and ally the mod adds, with Oni groups of their own made by the game. It ships
+  off (`person 0`) after several crashes; see below.
+- **The Big Crunch's first parts:** the territory book, clear-and-free for camps, fortresses and a region's village,
+  raids on freed camps, and the war table page in the VR menu (upgrades and four loadouts).
+- **More of the dead** along the roads (up to 16, 30 m apart), and the Legends red that follows live Oni.
+- **Steady frames:** a game frame-rate cap on the present path that follows the headset's rate (`fps_cap.txt`; it
+  never lowers the headset's rate), xrEndFrame timing by layers, and a stall guard (off by default).
+- **The feature base:** every feature as a row in one table (start, stop, switch reads, per-image work), and one gate
+  for every write to the game's story task graph.
+- **The HUD:** the hit's red flash kept off the see-through panels, a notice that never goes out is taken down after
+  8 s, and the prompt line no longer flaps while Jin is down.
+- **Sparks with bloom,** a riding pop-in tune, and `vr_aa.txt fsr_native` (the game's FSR anti-aliasing with no
+  upscaler).
+- **Experience is stopped** at its one writer (`progression.txt`), so no Legend level comes from play.
+
+#### Changed
+- **The launcher no longer touches the mod's settings.** It never writes, removes or renames a switch file on Save,
+  Play, install or update; its Developer box lists them read only. The mod owns its defaults.
+- `deploy.sh` installs the launcher too.
+- README: picture settings recommend your card's upscaler (FSR 4, DLSS or XeSS); many features marked experimental.
+
+#### Fixed
+- A run of spawner crashes traced through the game's roster and encounter bookkeeping: members only of a roster's own
+  kinds, no defeat of a member that never appeared, encounter lists kept null-free, no references held on rosters.
+- The view stays steady after many reloads (stale palettes forgotten, Jin's rig filtered).
+- Held weapons are kept through the VR menu.
+- The spirit start triggers from a skipped ride by the ride's own tasks.
+
+#### 🛠️ Known issues
+- **Turned off in this release:** the extra-enemies spawner and the small item banner.
+- **Frame generation is broken in VR:** leave it off.
+- **Perfect parries:** some the mod sees as perfect still count as a plain block.
+- **The "New Ghost Weapon" card** can get stuck on screen.
+
 ### v0.2.0: the Samurai update (2026-12-09)
 
 The first release numbered 0.2, covering the work since v0.1.430 (2026-12-07 evening to 2026-12-09,
