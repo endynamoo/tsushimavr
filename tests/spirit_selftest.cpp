@@ -419,6 +419,83 @@ void TestSpawnFx() {
     Check("resident: another Jin always looks", ShouldLook(r[1], 0xC));
 }
 
+// Stage 2: the memory scan's pure part (SpiritFx.h).
+void TestFxScan() {
+    using namespace tsv::spirit::fx;
+    int bad = -1;
+    Settings s = Parse(true, "spawn_fx probe", &bad);
+    Check("spawn_fx probe: the smoke shown, the search logged", s.smoke == SmokeWay::Probe && bad == 0);
+    Check("spawn_fx probe: names round", SpawnFxOfSmoke(SmokeOfSpawnFx(SpawnFx::Probe)) == SpawnFx::Probe &&
+                                             std::strcmp(SmokeWayName(SmokeWay::Probe), "probe") == 0 &&
+                                             std::strcmp(SpawnFxName(SpawnFx::Probe), "probe") == 0);
+    // The 12 hashes: the named ones agree with the game's hash, all are distinct.
+    Check("scan: 12 hashes", kHeroFxHashCount == 12);
+    Check("scan: fxp_spawn first", kHeroFxHashes[0] == HeroFxKey(kSpawnIn) && HeroFxHashIndex(HeroFxKey(kSpawnIn)) == 0);
+    Check("scan: the named ones", HeroFxHashIndex(tsv::fxcat::NameHash("fxp_spawn_out")) == 1 &&
+                                      HeroFxHashIndex(tsv::fxcat::NameHash("fxp_wounded")) == 2 &&
+                                      HeroFxHashIndex(tsv::fxcat::NameHash("fxp_chr_teleport")) == 7);
+    bool distinct = true;
+    for (int i = 0; i < kHeroFxHashCount; ++i) {
+        for (int k = i + 1; k < kHeroFxHashCount; ++k) distinct = distinct && kHeroFxHashes[i] != kHeroFxHashes[k];
+    }
+    Check("scan: distinct", distinct && HeroFxHashIndex(0) == -1 && HeroFxHashIndex(0x1234) == -1);
+    Check("scan: names", std::strcmp(HeroFxHashName(0), "fxp_spawn") == 0 &&
+                             std::strcmp(HeroFxHashName(7), "fxp_chr_teleport") == 0);
+    // The shapes: hero.xpps's own row (5c 00 44 01 45 01 4a 00), a runtime row, a pointer, other.
+    Check("shape: the package's table", ShapeOf(0x004A01450144005Cull) == Shape::FileRow);
+    Check("shape: a member row (offset 0x48, flags 0x2000)", ShapeOf(0x0000200000000048ull) == Shape::MemberRow);
+    Check("shape: a member row (flags -1)", ShapeOf(0xFFFFFFFF00000010ull) == Shape::MemberRow);
+    Check("shape: a member row at offset 0", ShapeOf(0) == Shape::MemberRow);
+    Check("shape: a pointer", ShapeOf(0x000001D012345678ull) == Shape::NamedRow);
+    Check("shape: a script op after an immediate", ShapeOf(0x00021ADC00000824ull) == Shape::Other);
+    Check("shape: an odd big word", ShapeOf(0x9371'6ABB'3550'42BFull) == Shape::Other);
+    // Pass 2: the rows' start before a hit.
+    Check("rows back: the first row", RowIndexOf(0x1D000000000ull, 0x1D000000000ull) == 0);
+    Check("rows back: row 324", RowIndexOf(0x1D000000000ull, 0x1D000000000ull + 324 * kRowSize) == 324);
+    Check("rows back: not on a row", RowIndexOf(0x1D000000008ull, 0x1D000000000ull + 3 * kRowSize) == -1);
+    Check("rows back: after the hit", RowIndexOf(0x1D000000100ull, 0x1D000000000ull) == -1);
+    Check("rows back: too far", RowIndexOf(0x1D000000000ull, 0x1D000000000ull + kMostRowsBack * kRowSize) == -1);
+    Check("rows back: not a pointer", RowIndexOf(0x10, 0x10 + kRowSize) == -1);
+    Check("class count fits", ClassCountFits(336, 324) && !ClassCountFits(324, 324) && !ClassCountFits(0, 0) &&
+                                  !ClassCountFits(kMostRows + 1, 3) && !ClassCountFits(10, -1));
+    // The cases.
+    ScanFound f;
+    Check("case: nothing", CaseOf(f) == ScanCase::Nowhere);
+    ScanHit h;
+    h.hash = 0;
+    h.shape = Shape::FileRow;
+    f.Hit(h);
+    Check("case: only the package's table", CaseOf(f) == ScanCase::FileOnly && f.hitsSeen == 1 &&
+                                                f.spawnShapes[static_cast<int>(Shape::FileRow)] == 1);
+    h.hash = 3;
+    h.shape = Shape::MemberRow;
+    f.Hit(h);
+    Check("case: another member's hit is not fxp_spawn's", f.spawnShapes[static_cast<int>(Shape::MemberRow)] == 0 &&
+                                                               f.shapes[static_cast<int>(Shape::MemberRow)] == 1);
+    ScanClass c;
+    c.cls = 0x1D000000000ull;
+    c.row = 324;
+    c.count = 336;
+    f.AddClass(c);
+    f.AddClass(c);
+    Check("case: the class, no context", CaseOf(f) == ScanCase::ClassOnly && f.classCount == 1 && f.HasClass(c.cls));
+    f.AddContext(0x1E000000000ull);
+    f.AddContext(0x1E000000000ull);
+    Check("case: a context", CaseOf(f) == ScanCase::Context && f.contextCount == 1);
+    f.named = 0x1F000000000ull;
+    Check("case: a playable row first", CaseOf(f) == ScanCase::Playable);
+    ScanFound full;
+    for (int i = 0; i < kMostScanHits + 5; ++i) full.Hit(h);
+    for (int i = 0; i < kMostScanClasses + 2; ++i) {
+        c.cls = 0x1000 * (i + 1);
+        full.AddClass(c);
+    }
+    Check("found: bounded", full.hitCount == kMostScanHits && full.hitsSeen == kMostScanHits + 5 &&
+                                full.classCount == kMostScanClasses);
+    Check("case names", std::strncmp(ScanCaseName(ScanCase::ClassOnly), "B:", 2) == 0 &&
+                            std::strncmp(ScanCaseName(ScanCase::Context), "A:", 2) == 0);
+}
+
 void TestShipped() {
     bool found = false;
     for (const auto& d : tsv::shipped::All()) {
@@ -446,6 +523,7 @@ int main() {
     TestAfter();
     TestSound();
     TestSpawnFx();
+    TestFxScan();
     TestShipped();
     std::printf("spirit_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

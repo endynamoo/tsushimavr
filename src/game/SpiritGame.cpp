@@ -470,6 +470,11 @@ void NoteImage(const feature::ImageCtx& image) {
     }
     if (why == Why::None) return;
     if (why == Why::Death || why == Why::Load) g_memory.Spawned(now);
+    // The Legends spawn-in's memory scan (SpiritFx.h stage 2) started at the first spawn, gate or
+    // not, so its finds are there by the first respawn.
+    if (s.smoke == SmokeWay::Auto || s.smoke == SmokeWay::Psys || s.smoke == SmokeWay::Probe) {
+        fxgame::Prepare("a spawn (spawn_fx legends, legends_only or probe)");
+    }
     if (!open) {
         Log("%s: Jin spawned (%s): no smoke, the gate is %s", kName, WhyName(why), GateWhyName(g_gate));
         return;
@@ -495,6 +500,18 @@ void GameTick() {
     const int n = SmokeKeys(s, keys, names, 8);
     PsysResult result = PsysResult::NotFound;
     char where[256] = "";
+    // `spawn_fx probe`: the Legends spawn-in looked for and logged, the smoke bomb shown.
+    if (s.smoke == SmokeWay::Probe) {
+        char probeWhy[256] = "";
+        const int r = jin ? fxgame::FindSpawnIn(jin, probeWhy, sizeof(probeWhy)) : 0;
+        Log("%s: spawn_fx probe on Jin at %s: the Legends spawn-in %s (%s); not started (probe): the smoke bomb",
+            kName, WhyName(why), r == 1 ? "FOUND, playable" : r == -1 ? "code not found" : "not playable",
+            jin ? probeWhy : "no Jin");
+        g_psysAsk = Why::None;
+        g_bombAsk = why;
+        g_bombAfter = "spirit.txt `spawn_fx probe`";
+        return;
+    }
     // The Legends spawn-in: the hero script's own `fxp_spawn` (SpiritFxGame.h; section 8).
     char heroWhy[256] = "";
     {
