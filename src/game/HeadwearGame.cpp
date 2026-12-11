@@ -58,7 +58,16 @@ std::atomic<float> g_neckLimitDeg{kDefaultNeckLimitDeg};
 std::atomic<uint64_t> g_lastHeadMain{0};  // a main-view draw of his head seen in first person
 std::atomic<float> g_eyeToHeadCm{-1.0f};  // CameraProbe's, each pose through his eyes
 std::atomic<uint64_t> g_eyeToHeadTick{0};
+std::atomic<uint8_t> g_eyeAt{static_cast<uint8_t>(EyeAt::OnFoot)};  // Headwear.h EyeAt, with it
+std::atomic<float> g_placedCm{-1.0f};  // a cutscene from his eyes: the mod's eye to his skull
 constexpr uint64_t kEyeToHeadMs = 500;
+// The decision's log (2026-12-11, the intro): his head's main-view draws through his eyes,
+// left out or left in by the radius, and those of other cameras, since the last line.
+std::atomic<uint32_t> g_hvOut{0}, g_hvRadius{0}, g_hvOther{0};
+constexpr uint64_t kDecisionLogMs = 10000;
+uint64_t g_decisionLogTick = 0;           // the control thread's
+EyeAt g_decisionEyeAt = EyeAt::OnFoot;    // the control thread's: the last said
+bool g_decisionEyeAtSaid = false;
 HeadView g_headView;  // the control thread's
 bool g_headViewSaid = false;
 HeadViewState g_headViewState = HeadViewState::Waiting;  // the control thread's, for the log
@@ -250,10 +259,11 @@ bool Decide(int site, uintptr_t record, uintptr_t listSlot, bool observe = false
     d.firstPerson = now - g_firstPersonTick.load(std::memory_order_relaxed) <= kFirstPersonMs;
     HeadView radius;
     radius.radiusCm = g_radiusCm.load(std::memory_order_relaxed);
-    const float eyeToHead = now - g_eyeToHeadTick.load(std::memory_order_relaxed) <= kEyeToHeadMs
-                                ? g_eyeToHeadCm.load(std::memory_order_relaxed)
-                                : -1.0f;
-    d.nearHead = NearHead(radius, eyeToHead);
+    const bool eyeFresh = now - g_eyeToHeadTick.load(std::memory_order_relaxed) <= kEyeToHeadMs;
+    const float eyeToHead = eyeFresh ? g_eyeToHeadCm.load(std::memory_order_relaxed) : -1.0f;
+    const EyeAt at = eyeFresh ? static_cast<EyeAt>(g_eyeAt.load(std::memory_order_relaxed))
+                              : EyeAt::OnFoot;
+    d.nearHead = NearHead(radius, eyeToHead, at);
     const bool skip = !observe && g_skipsReady.load(std::memory_order_relaxed) && Skip(c, d);
     // head_view.txt's health: his head's draw in the main view through his eyes was found (and
     // skipped, or left for the radius). Without it the old collapse comes back (Headwear.h).
@@ -262,6 +272,10 @@ bool Decide(int site, uintptr_t record, uintptr_t listSlot, bool observe = false
     if (head && !observe && g_skipsReady.load(std::memory_order_relaxed)) {
         g_lastHeadMain.store(now, std::memory_order_relaxed);
         if (skip) g_headSkipped.fetch_add(1, std::memory_order_relaxed);
+        (skip ? g_hvOut : g_hvRadius).fetch_add(1, std::memory_order_relaxed);
+    } else if (!observe && c.head && !c.off && d.jin && d.pass == Pass::Other && d.firstPerson &&
+               d.part != Part::None && Hides(c, d.part)) {
+        g_hvOther.fetch_add(1, std::memory_order_relaxed);  // the log's: another camera's
     }
     if (g_probe.load(std::memory_order_relaxed)) {
         g_jinDraws[static_cast<int>(d.pass)].fetch_add(1, std::memory_order_relaxed);
@@ -520,6 +534,49 @@ void NoteHeadViewState() {
     }
 }
 
+// The decision's log (the control thread): where the eye is when it changes through his eyes
+// (the radius applies on foot only, Headwear.h EyeAt), and every 10 s through his eyes what was
+// left out, left in by the radius, or drawn by another camera.
+void LogHeadViewDecision() {
+    const uint64_t now = GetTickCount64();
+    const bool firstPerson =
+        now - g_firstPersonTick.load(std::memory_order_relaxed) <= kFirstPersonMs;
+    const bool eyeFresh = now - g_eyeToHeadTick.load(std::memory_order_relaxed) <= kEyeToHeadMs;
+    if (!firstPerson || !eyeFresh || !g_headViewOn.load(std::memory_order_relaxed)) return;
+    const EyeAt at = static_cast<EyeAt>(g_eyeAt.load(std::memory_order_relaxed));
+    const float cm = g_eyeToHeadCm.load(std::memory_order_relaxed);
+    const float placed = g_placedCm.load(std::memory_order_relaxed);
+    const float radius = g_radiusCm.load(std::memory_order_relaxed);
+    char where[96];
+    if (at == EyeAt::Cutscene && placed >= 0.0f) {
+        std::snprintf(where, sizeof(where), "; %.0f cm as the mod places it", placed);
+    } else {
+        where[0] = '\0';
+    }
+    if (!g_decisionEyeAtSaid || at != g_decisionEyeAt) {
+        g_decisionEyeAtSaid = true;
+        g_decisionEyeAt = at;
+        Log("%s: head view: the eye is %s: %s; the eye %.0f cm from his skull as the view reads "
+            "it%s",
+            kName, EyeAtName(at),
+            RadiusApplies(at) && radius > 0.0f
+                ? "his head is left out within the radius"
+                : "his head is left out at any distance (the radius is for room scale on foot)",
+            cm, where);
+    }
+    if (now - g_decisionLogTick < kDecisionLogMs) return;
+    const uint32_t out = g_hvOut.exchange(0, std::memory_order_relaxed);
+    const uint32_t kept = g_hvRadius.exchange(0, std::memory_order_relaxed);
+    const uint32_t other = g_hvOther.exchange(0, std::memory_order_relaxed);
+    const uint64_t since = g_decisionLogTick;
+    g_decisionLogTick = now;
+    if (!since || (at == EyeAt::OnFoot && !kept && !other)) return;  // nothing to tell
+    Log("%s: head view (%s): in %.0f s %u of his head's main-view draws left out, %u left in by "
+        "the radius (%.0f cm), %u by other cameras; the eye %.0f cm from his skull as the view "
+        "reads it%s",
+        kName, EyeAtName(at), (now - since) * 0.001f, out, kept, radius, other, cm, where);
+}
+
 }  // namespace
 
 bool CollapseHead(bool showHead) {
@@ -537,8 +594,10 @@ bool HeadFollow(float* neckLimitDeg) {
            g_follow.load(std::memory_order_relaxed);
 }
 
-void NoteEyeToHead(float cm) {
+void NoteEyeToHead(float cm, EyeAt at, float placedCm) {
     g_eyeToHeadCm.store(cm, std::memory_order_relaxed);
+    g_eyeAt.store(static_cast<uint8_t>(at), std::memory_order_relaxed);
+    g_placedCm.store(placedCm, std::memory_order_relaxed);
     g_eyeToHeadTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
@@ -676,6 +735,7 @@ void Poll(const std::wstring& dir) {
     g_probe.store(next.probe && installed, std::memory_order_relaxed);
     g_active.store((next.active() || bodies) && installed, std::memory_order_relaxed);
     NoteHeadViewState();
+    LogHeadViewDecision();
     if (!next.probe) return;
     const uint64_t now = GetTickCount64();
     if (now - g_lastSummary >= kSummaryMs) {

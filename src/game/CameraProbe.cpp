@@ -14557,23 +14557,49 @@ void FollowHead(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame
 }
 
 // head_view.txt's radius (HeadwearGame.h NoteEyeToHead): the main camera to his skull joint, in
-// the world, from this pose (his model-space skull through the job's world matrix).
-void NoteEyeToSkull(uintptr_t job, uintptr_t joints) {
+// the world, from this pose (his model-space skull through the job's world matrix). `cutscene`:
+// a cutscene from his eyes, where the mod places the eye at his head itself; the radius then
+// does not apply (Headwear.h EyeAt), nor in the saddle, where the player cannot walk off him.
+void NoteEyeToSkull(uintptr_t job, uintptr_t joints, bool cutscene) {
+    const headwear::EyeAt where = cutscene             ? headwear::EyeAt::Cutscene
+                                  : HeroRiding() == 1 ? headwear::EyeAt::Saddle
+                                                      : headwear::EyeAt::OnFoot;
     float world[16]{};
     float skull[3]{};
     float eye[3]{};
     uintptr_t view = 0;
-    if (!ReadFloats(job, world, 16) || !ReadFloats(joints + kSkullJoint * 0x40 + 0x30, skull, 3) ||
-        !ReadPointer(g_mainImageBase + kMainView, &view) || !view ||
-        !ReadFloats(view + 0x170, eye, 3)) {
-        headwear::NoteEyeToHead(-1.0f);
+    if (!ReadFloats(job, world, 16) || !ReadFloats(joints + kSkullJoint * 0x40 + 0x30, skull, 3)) {
+        headwear::NoteEyeToHead(-1.0f, where);
         return;
     }
     float at[3];
     ModelToWorld(world, skull, at);
-    const float cm = Apart3(at, eye) * 100.0f;
+    // The log's: the eye the cutscene's director places (his head, 8 cm up), before the lean.
+    float placed = -1.0f;
+    if (cutscene) {
+        float povEye[3]{};
+        uint64_t povTick = 0;
+        {
+            std::lock_guard armsLock(g_povArmsMutex);
+            povTick = g_povHands.tick;
+            std::memcpy(povEye, g_povHands.eye, sizeof(povEye));
+        }
+        if (povTick && GetTickCount64() - povTick <= 200) {
+            placed = headwear::EyeToSkullCm(at, povEye);
+        }
+    }
+    if (!ReadPointer(g_mainImageBase + kMainView, &view) || !view ||
+        !ReadFloats(view + 0x170, eye, 3)) {
+        headwear::NoteEyeToHead(-1.0f, where, placed);
+        return;
+    }
+    // Game units are cm already (the job's root, the joints and the view's +0x170). Until
+    // 2026-12-11 this was taken as metres and multiplied by 100: an eye 0.5 to 10 cm from his
+    // skull read 50 to 1000 "cm", past the radius, and his head showed; an eye a little further
+    // read over 1000, "unknown", and was hidden. In a cutscene from his eyes the eye sits about
+    // 8 cm over his head joint, so the intro showed his helmet and face most of the time.
     // Over 10 m is not a body the player walked away from but a misread: unknown (hidden).
-    headwear::NoteEyeToHead(std::isfinite(cm) && cm <= 1000.0f ? cm : -1.0f);
+    headwear::NoteEyeToHead(headwear::EyeToSkullCm(at, eye), where, placed);
 }
 
 // The old head collapse for this pose: only without show_head.txt and while the view-only hide
@@ -14643,7 +14669,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         // A cutscene seen from his eyes: the game keeps his body; the head goes, and the
         // player has a share of his arms while the scene leaves them calm.
         headwear::NoteFirstPerson();  // his hidden parts stay out of the view
-        NoteEyeToSkull(job, joints);
+        NoteEyeToSkull(job, joints, true);
         PoseCutsceneArms(job, joints, count);
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
         if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadNow() &&
@@ -14657,7 +14683,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         return;
     }
     headwear::NoteFirstPerson();  // head_view.txt, hide_hair.txt and the rest: through his eyes
-    NoteEyeToSkull(job, joints);
+    NoteEyeToSkull(job, joints, false);
     if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
         return;  // already has every edit, including the hidden head
     }
