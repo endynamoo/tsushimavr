@@ -11,6 +11,7 @@
 #include "feature/Feature.h"
 #include "game/CameraProbe.h"
 #include "game/ChiHomuraGame.h"
+#include "game/GenjutsuGame.h"
 #include "game/GhostClones.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KiGame.h"
@@ -69,6 +70,7 @@ ki::Ability AbilityOf(Spell spell) {
         case Spell::Kemuri: return ki::Ability::Kemuri;
         case Spell::Hachiman: return ki::Ability::Hachiman;
         case Spell::SpiritDog: return ki::Ability::SpiritDog;
+        case Spell::Genjutsu: return ki::Ability::Genjutsu;
         default: return ki::Ability::Count;
     }
 }
@@ -106,6 +108,9 @@ bool Start(Spell spell, const Decision& d) {
             g_dogResolve.store(d.resolve, std::memory_order_relaxed);
             g_dogAsk.store(GetTickCount64(), std::memory_order_relaxed);
             return true;
+        case Spell::Genjutsu:
+            // Armed now; the cost is taken on the camera update (genjutsu::GameStep).
+            return genjutsu::Arm(d.pay == Pay::Resolve, d.resolve);
         case Spell::Hachiman:
             // The camera update plans the chain and pays (RealHit.cpp HachimanStep).
             realhit::CastHachiman(d.pay == Pay::Resolve, d.resolve);
@@ -294,6 +299,12 @@ bool Ask(const std::string& effect) {
         Log("%s: %s burns: this sign turns it off", kName, SpellName(spell));
         return true;
     }
+    // Genjutsu too (Genjutsu.h): its sign while it is armed ends it (nothing given back).
+    if (spell == Spell::Genjutsu && genjutsu::Armed()) {
+        genjutsu::Cancel("its sign again");
+        Log("%s: %s is armed: this sign ends it", kName, SpellName(spell));
+        return true;
+    }
     const uint64_t now = GetTickCount64();
     const Situation in = Read(now);
     Decision d;
@@ -367,6 +378,7 @@ void Refund(Spell spell, const char* why) {
 }
 
 void GameStep(uintptr_t jin, bool dead, uint64_t now) {
+    genjutsu::GameStep(jin, dead, now);
     DogStep(jin, dead, now);
     const uint64_t ask = g_kemuriAsk.exchange(0, std::memory_order_relaxed);
     if (!ask) return;

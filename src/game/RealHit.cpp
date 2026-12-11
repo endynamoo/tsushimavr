@@ -59,6 +59,7 @@
 #include "game/GhostHost.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KiGame.h"
+#include "game/GenjutsuGame.h"
 #include "game/JutsuGame.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GroundRay.h"
@@ -7329,6 +7330,7 @@ void JinState(bool* healthRead, float* health, bool* lifeRead, int32_t* life) {
 }
 
 void NoteAttackerOfJin(uintptr_t attacker) {
+    genjutsu::NoteAttacker(attacker);  // Genjutsu's killer, when a hit would kill Jin
     // The aim and the tell know him from his first attack on Jin. Before the lock: NoteFoe
     // asks IsAlly, which takes it too.
     NoteFoe(attacker);
@@ -9702,6 +9704,114 @@ void CastHachiman(bool spend, float resolve) {
     g_furyAsk.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
+// Genjutsu's stab (Genjutsu.h, GenjutsuGame.cpp), the camera update only: Jin was put behind his
+// killer; here the game's own stealth kill is asked at him (the hidden tanto's keys, as the
+// lethal tanto's trigger asks it: AskBackstab, Kind::Backstab with the mod's killing hit behind
+// it), else the mod's own killing hit through his guard (IaiCut's rays, his health and one more).
+std::atomic<uintptr_t> g_genjutsuAsk{0};
+
+void GenjutsuStrikeStep(uintptr_t jin, uintptr_t ignore, bool dead) {
+    const uintptr_t target = g_genjutsuAsk.exchange(0, std::memory_order_relaxed);
+    if (!target) return;
+    const char* tag = genjutsu::kName;
+    if (kagekubi::Slowed()) kagekubi::EndSlow("Genjutsu's stab (the game's move plays at 1)");
+    if (!jin || dead || !StrikableNow(target)) {
+        Log("%s: the stab on %llX NOT made: %s", tag, static_cast<unsigned long long>(target),
+            !jin ? "Jin is not found" : dead ? "Jin is down" : "he is dead, down or gone already");
+        genjutsu::Struck(target, false, "not made");
+        return;
+    }
+    const float health = Health(target);
+    Hit own;
+    float plain = 0.0f;
+    const char* how = nullptr;
+    const char* fail = ignore ? IaiCut(jin, ignore, target, &own, &plain, &how)
+                              : "Jin's body is not known";
+    if (!fail) {
+        own.amount = health + 1.0f;
+        own.throughGuard = true;
+    }
+    const bool canHit = !fail && g_on.load(std::memory_order_relaxed) &&
+                        g_ready.load(std::memory_order_relaxed) && !g_failed.load();
+    // The game's stealth kill, asked.
+    const char* askWhy = nullptr;
+    uint64_t yesKey = 0;
+    if (!g_moving.load(std::memory_order_relaxed)) {
+        const uint64_t now = GetTickCount64();
+        uintptr_t holder = 0;
+        int32_t moveBefore = gamemove::kMoveStateUnknown;
+        if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+            uintptr_t was = 0;
+            ReadValue(holder + kAttackTarget, &was);
+            if (was != target) WriteTarget(holder + kAttackTarget, target);
+            if (!ReadValue(holder + gamemove::kMoveStateOffset, &moveBefore)) {
+                moveBefore = gamemove::kMoveStateUnknown;
+            }
+        }
+        const int64_t action = JinAction(jin);
+        const uint64_t moveTick = g_jinMoves.load(std::memory_order_relaxed);
+        {
+            std::lock_guard guard(g_tantoHoldLock);
+            g_assassinBefore = g_tantoHold;
+        }
+        {
+            std::lock_guard guard(g_moveLock);
+            g_dive = DiveAsk{};
+            g_pendingHit = own;
+            g_pendingKnown = canHit;
+            g_pendingKills = canHit;
+            g_finishTarget.store(target, std::memory_order_relaxed);
+            g_moveXAt.store(now, std::memory_order_relaxed);
+            g_move.Start(gamemove::Kind::Backstab, now, MoveValue(gamemove::Kind::Backstab, target),
+                         action, false, 1.0f, moveBefore);
+            g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+            g_moveLanded.store(false, std::memory_order_relaxed);
+            g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+            g_moveActed.store(false, std::memory_order_relaxed);
+            g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
+            g_moveIsMushin.store(false, std::memory_order_relaxed);
+            g_moveTanto.store(false, std::memory_order_relaxed);
+            g_moveAssassin.store(true, std::memory_order_relaxed);
+            g_moving.store(true, std::memory_order_relaxed);
+        }
+        AskBackstab(jin, target, &askWhy, &yesKey);
+        if (yesKey) {
+            if (g_jinMoves.load(std::memory_order_relaxed) != moveTick) {
+                std::lock_guard guard(g_moveLock);
+                g_move.NoteStarted(now);
+            }
+            Log("%s: the game PLAYS its stealth kill %016llX on %llX from behind (%.1f health; the "
+                "mod's killing hit behind it%s)",
+                tag, static_cast<unsigned long long>(yesKey), static_cast<unsigned long long>(target),
+                health, canHit ? "" : ": NONE, the game's move alone");
+            genjutsu::Struck(target, true, "the game's stealth kill");
+            return;
+        }
+        {
+            std::lock_guard guard(g_moveLock);
+            g_move.Cancel();
+            g_moveAssassin.store(false, std::memory_order_relaxed);
+            g_moving.store(false, std::memory_order_relaxed);
+            g_pendingKnown = false;
+            g_pendingKills = false;
+        }
+    }
+    // The mod's own killing hit.
+    bool killed = false;
+    float before = 0.0f;
+    const bool made = canHit && IaiMakeCut(own, plain, plain > 0.0f ? (health + 1.0f) / plain : 1.0f,
+                                           800.0f, &killed, &before);
+    Log("%s: the game's stealth kill %s (%s): the mod's own killing hit on %llX %s (%.1f into %.1f "
+        "health, through his guard, by %s)%s",
+        tag, g_moving.load(std::memory_order_relaxed) ? "not asked" : "REFUSED",
+        askWhy ? askWhy : g_moving.load(std::memory_order_relaxed) ? "a game move has Jin" : "no to every key",
+        static_cast<unsigned long long>(target), made ? "MADE" : "FAILED", own.amount, before,
+        how ? how : fail ? fail : "?", killed ? "; he dies" : "");
+    genjutsu::Struck(target, made, made ? "the mod's own killing hit" : "nothing landed");
+}
+
+void GenjutsuStrike(uintptr_t target) { g_genjutsuAsk.store(target, std::memory_order_relaxed); }
+
 void NoteJinStruck(float amount) {
     if (amount > 0.0f) g_jinStruck.fetch_add(1, std::memory_order_relaxed);
 }
@@ -10175,6 +10285,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     OwnDashStep(jin, ignore, dead, now);
     // Hachiman's Fury (Hachiman.h): a hand sign's chain of dash-cuts (or the game's flurry).
     HachimanStep(jin, ignore, dead, now);
+    // Genjutsu (GenjutsuGame.h): the stab behind the killer after the swap.
+    GenjutsuStrikeStep(jin, ignore, dead);
     // The Iai Flash (IaiGame.h): the game's counter asked at him, followed; the fallback hit.
     IaiStep(jin, ignore, dead, now,
             g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&

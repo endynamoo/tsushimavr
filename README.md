@@ -337,6 +337,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 **Guide:** a sign that opens the VR menu
 - 🟡 **Hachiman's Fury:** a chain of dash-cuts from two signs
 - 🟡 **Spirit Dog:** a dog on Jin's side for 20 s
+- 🧪 **Genjutsu (幻術):** both hands tipped forward casts the illusion (2 Ki); the next blow that would kill you
+  doesn't: you and your killer swap places in smoke and slow motion, and you stab him in the back as he thinks
+  he stabbed you. The fight goes on. Make the sign again to end it
 
 ### Enemies
 
@@ -464,7 +467,7 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 The beta is where Genkō turns into its own game. It's gated on these features:
 
 - ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where you swing. This is done and confirmed in the headset.
-- 🥷 **Jutsu spells:** hand signs made with your controllers: six spells built, from **Ghost Host** allies to **Hachiman's Fury** (untested).
+- 🥷 **Jutsu spells:** hand signs made with your controllers: seven spells built, from **Ghost Host** allies to **Hachiman's Fury** and **Genjutsu** (untested).
 - 👹 **New enemies**, from the Legends mode.
 - ⚔️ **New weapons:** enemies' dropped weapons, and hand-to-hand weapons such as iron claws and gauntlets with retractable blades.
 - 🌍 **A more physical world:** ragdoll deaths, reins in your hands, and weapons that stick, bounce and roll.

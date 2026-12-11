@@ -28,6 +28,13 @@ void Request(float x, float y, float z, float yaw, bool hasYaw, const char* who,
 // Any thread: a request is waiting or holding him.
 bool Busy();
 
+// The game's thread only (the camera update): `person` (Jin, or anyone the warp's calls fit)
+// placed at once at `at` (cm) facing `yaw` degrees about +Z, no hold and no wait: on the ground
+// the game's ray finds within 2 m above or below the spot when it can be cast now, else at the
+// spot's height. Jin gets CHero's reset after a warp too. Genjutsu's swap (GenjutsuGame.cpp).
+// `said` (if given) says what was done or why not. False: not placed.
+bool PlaceNow(uintptr_t person, const float at[3], float yaw, char* said, size_t saidSize);
+
 // Any thread: how the last finished request ended (the spirit start waits for it). `serial`
 // counts the finished ones (0: none yet); `done`: he was placed (else it failed or was refused);
 // `ground`: on the ground the ray found; `at`: where he was put (cm).

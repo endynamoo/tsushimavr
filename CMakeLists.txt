@@ -118,6 +118,7 @@ add_library(tsushimavr SHARED
     src/game/PracticeYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
+    src/game/GenjutsuGame.cpp
     src/game/KiGame.cpp
     src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
@@ -3430,6 +3431,10 @@ tsv_selftest(resolve_hud_selftest)
 # gains, the regen and floor, ki.txt, the refusal's texts and the readout.
 #   build\bin\ki_selftest.exe
 tsv_selftest(ki_selftest)
+# Genjutsu (src/game/Genjutsu.h, docs/JUTSU.md 2.2): the spared killing hit, the trigger and its
+# grace, the killer's judgement, the swap's geometry, the blink, the sign and the cost.
+#   build\bin\genjutsu_selftest.exe
+tsv_selftest(genjutsu_selftest)
 # xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe
