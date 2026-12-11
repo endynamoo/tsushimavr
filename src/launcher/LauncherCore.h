@@ -364,6 +364,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"input_probe.txt", DebugGroup::Markers, L"The game's pad object: its bits per frame, the moves' presses, the sticks, the devices and main pad, the virtual pad's lag in frames, and who reads input directly (read at start)"},
         // Rendering, audio and crashes
         {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
+        {L"slice.txt", DebugGroup::Rendering, L"Mesh slicing, stage 0: a read-only probe of one enemy's draws (his constant block's address, the thread tag), every root signature's size and flags, every vertex shader's outputs (DXIL or DXBC) and the shadow cameras' matrices, in the log; nothing on screen changes (read at start; off without the file)"},
         {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
         {L"crash_dump.txt", DebugGroup::Rendering, L"How much the crash handler's minidump holds: small, indirect (no file: the memory near every stack and register pointer) or full; to D:\\TsushimaVR-recordings\\crash_dumps when that folder is there (the last 10)"},
         {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},

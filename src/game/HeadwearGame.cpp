@@ -18,6 +18,7 @@
 #include "core/Signatures.h"
 #include "feature/Feature.h"
 #include "game/BodyViewGame.h"
+#include "platform/SliceProbe.h"
 
 // Jin's hair, mask and helmet in the view only (Headwear.h has the rules and the static notes).
 namespace tsv::headwear {
@@ -277,8 +278,14 @@ uintptr_t Slot(const SafetyHookContext& ctx, const ListSlot& slot) {
     return static_cast<uintptr_t>((slot.fromRbp ? ctx.rbp : ctx.rsp) + slot.offset);
 }
 
+// slice.txt's probe (SliceProbe.h): every record at A and B, read only.
+uintptr_t MainCameraAt() {
+    return g_found.mainView ? g_base + g_found.mainView : 0;
+}
+
 // A: the record rdi (binding rcx, part r15, mesh r13 loaded from it), the list at [rsp+0x78].
 void OnSiteA(SafetyHookContext& ctx) {
+    if (sliceprobe::Probing()) sliceprobe::OnSite(0, ctx.rdi, Slot(ctx, kListA), MainCameraAt());
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsA.fetch_add(1, std::memory_order_relaxed);
     if (Decide(0, ctx.rdi, Slot(ctx, kListA))) ctx.rflags |= kZeroFlag;
@@ -286,6 +293,7 @@ void OnSiteA(SafetyHookContext& ctx) {
 
 // B: the record r15 (binding r13, part rdi, mesh rax), the list at [rbp-0x80].
 void OnSiteB(SafetyHookContext& ctx) {
+    if (sliceprobe::Probing()) sliceprobe::OnSite(1, ctx.r15, Slot(ctx, kListB), MainCameraAt());
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsB.fetch_add(1, std::memory_order_relaxed);
     if (Decide(1, ctx.r15, Slot(ctx, kListB))) ctx.rflags |= kZeroFlag;
@@ -321,6 +329,14 @@ void __fastcall OnBinder(uintptr_t context, uintptr_t renderer, uintptr_t bindin
             }
         }
     }
+    // slice.txt's probe: the enemy's constant block, from the context slots around the call.
+    if (sliceprobe::HisBinding(binding)) {
+        uint64_t before[2] = {};
+        sliceprobe::BinderBefore(context, before);
+        g_binder.unsafe_call<void>(context, renderer, binding, extra, part, mesh, moving, origin);
+        sliceprobe::BinderAfter(context, before);
+        return;
+    }
     g_binder.unsafe_call<void>(context, renderer, binding, extra, part, mesh, moving, origin);
 }
 
@@ -355,7 +371,7 @@ void MakeHooks(const Config& c) {
             g_found.siteD, g_siteD ? "made" : "NOT made", g_found.siteE,
             g_siteE ? "made" : "NOT made");
     }
-    if (c.probe && !g_binderTried && g_found.probe()) {
+    if ((c.probe || sliceprobe::Wanted()) && !g_binderTried && g_found.probe()) {
         g_binderTried = true;
         g_binder = safetyhook::create_inline(reinterpret_cast<void*>(g_base + g_found.binder),
                                              &OnBinder);
@@ -655,7 +671,8 @@ void Poll(const std::wstring& dir) {
     }
     const bool installed = g_installed.load(std::memory_order_acquire);
     const bool bodies = bodyview::HideWanted();  // other people's hide needs the skips too
-    if (next.active() || bodies) MakeHooks(next);
+    if (next.active() || bodies || sliceprobe::Wanted()) MakeHooks(next);
+    sliceprobe::Poll(MainCameraAt());
     g_probe.store(next.probe && installed, std::memory_order_relaxed);
     g_active.store((next.active() || bodies) && installed, std::memory_order_relaxed);
     NoteHeadViewState();

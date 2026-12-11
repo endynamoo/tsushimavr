@@ -144,6 +144,7 @@ add_library(tsushimavr SHARED
     src/platform/ExitGuard.cpp
     src/platform/DriverStack.cpp
     src/platform/DrawTrace.cpp
+    src/platform/SliceProbe.cpp
     src/render/HudSplit.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
@@ -1017,6 +1018,18 @@ add_executable(draw_trace_selftest tests/draw_trace_selftest.cpp tests/draw_trac
 target_include_directories(draw_trace_selftest PRIVATE src)
 target_compile_options(draw_trace_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(draw_trace_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for mesh slicing's pure part: slice.txt, shader containers, root signatures,
+# matrices (src/render/Slice.h, header only). Run:
+#   build\bin\slice_selftest.exe
+add_executable(slice_selftest tests/slice_selftest.cpp tests/slice_vtable.cpp)
+target_include_directories(slice_selftest PRIVATE src)
+target_compile_options(slice_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(slice_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
