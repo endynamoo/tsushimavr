@@ -1,4 +1,4 @@
-> **📣 The pre-beta update lands today, Friday 2026-12-11.** Our goals: bring back more enemies and the full difficulty with the spawner crash fixed, make perfect parries count as the game's own, and clear the HUD for good, with a new trailer tonight.
+> **📣 Coming in about 30–45 minutes (around 6:45 pm ET): the pre-beta, v0.3.0 "the Shura update" (修羅), with the trailer "Legends Never Die".** New: Genjutsu (cast it, and while the sky is black you cannot die), Ibuki, Raiken, Ki instead of cooldowns, decapitations, hit reactions, enemy weapons you can pick up, and fixes for the crashes after dying. Jutsu are 🧪 experimental.
 
 <p align="center">
   <img src="assets/prebeta-reel.gif" width="98%" alt="The pre-beta in ten seconds: a flurry of punches, a roll under an attack, and two Kage-Kubi kills that take the head off">
