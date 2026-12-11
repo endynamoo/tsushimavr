@@ -225,6 +225,9 @@ not read. In play the share stays 1 and nothing eases the anchor.
 - **Climbing and the game's moves (finishers): used.** The view is rigid on his drawn neck. His
   body is the game's there, and the old `move` mode already followed his head almost rigidly
   (0.02 s).
+  Other people in them (2026-12-11, `docs/HEADWEAR.md` "The finisher pass"): the foe the move
+  pulls into Jin is pushed out of the view by at most `body_pair_push` (10 cm, the view only) and
+  hidden from 22 cm until the move lets go. The view's turn stays the headset's.
 - **The flashback's young Jin: not used** (his rig is not the grown one).
 - **The game's crouch:** his neck goes down with him at once (no spring, no crouch mode). A real
   crouch drops his legs as before (`DropGoal`); the neck as drawn includes that drop, so the view

@@ -60,6 +60,8 @@ it ship as rolling updates (the version on the top line). The highlights:
 - **Perfect parries count in the game:** the mod's perfect is the game's own perfect parry (seen in the headset).
 - **The stuck "New Ghost Weapon" card is gone,** switched off where the game makes it.
 - 🧪 **Decapitations:** a hard killing cut across the neck takes the head off (not brutes, bosses or duelists).
+- 🧪 **The view in finishers and assassinations:** an enemy's head or body that comes into the eye is
+  gently pushed out of the view and hidden until the kill ends, instead of being cut open.
 - 🧪 **Hit reactions** (off by default): a punch snaps an enemy's head back with the blow.
 - 🧪 Groundwork: the game's 80 weapon types read for future weapons, the Legends spawn-in effect for the spirit,
   and a log-only probe for mesh slicing.
