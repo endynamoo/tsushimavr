@@ -1769,6 +1769,22 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrA
     return v;
 }
 
+// The player's own settings (`own`) in VR: kept, but frame generation off as in every VR
+// profile (GraphicsValues): its made-up frames mix the eyes. Flat puts the player's own back.
+inline void FrameGenOffForVr(Values* values) {
+    const auto set = [&](const wchar_t* key) {
+        for (auto& [name, v] : *values) {
+            if (std::wcscmp(name, key) == 0) {
+                v = 0;
+                return;
+            }
+        }
+        values->push_back({key, 0u});
+    };
+    set(L"FrameGen");
+    set(L"DLSSG");
+}
+
 // A profile as one line of the launcher's own file, and back. Bad lines give `fallback`.
 inline std::wstring ProfileText(const Profile& p) {
     wchar_t text[160];

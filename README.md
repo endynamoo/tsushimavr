@@ -122,7 +122,7 @@ version you're on is shown under the launcher's name.
 **Picture settings:** turn on upscaling for your graphics card in the game's graphics menu: **FSR 4** (AMD),
 **DLSS** (NVIDIA) or **XeSS** (Intel). With upscaling on, the game turns its own anti-aliasing off, so there's no
 anti-aliasing setting to pick. On a strong PC that runs without upscaling, anti-aliasing is fine to use instead.
-Leave **frame generation off** for now: it's broken in VR (see [Known issues](#known-issues)).
+Leave **frame generation off** in VR: it gives the headset nothing (see [Known issues](#known-issues)).
 
 ## Controls
 
@@ -436,7 +436,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
-- **Frame generation is broken in VR: leave it OFF.** Turning on the game's Frame Generation (Settings → Graphics) breaks the mod in the headset. A fix is planned for next week. If you already turned it on, set it back to Off before you start.
+- **Frame generation: leave it OFF in VR.** The launcher turns it off when you Play in VR, and if it's turned on in the game's menu, the mod now holds AMD's FSR frame generation off in the headset (not yet tested in the headset). NVIDIA's DLSS frame generation isn't held off yet. In AMD Adrenalin, turn Fluid Motion Frames (AFMF) off for the game too.
 - **Abilities are free for now** while their Resolve costs are replaced by a new Ki system.
 - **Iai Flash** works but triggers too rarely; a fix is in progress.
 - **Known bugs I'm still investigating:** soft shadows, pop-in, and a black screen at boot that can last a while

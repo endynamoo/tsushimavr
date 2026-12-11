@@ -7062,10 +7062,22 @@ void PaceGamePresent() {
     g_capWaitTicks += now.QuadPart - start;
 }
 
+// One caller at a time: the cap waits at the present, or (the game's frame generation
+// presenting from AMD's thread) on the game's own thread; for a frame when it moves, both could ask.
+std::atomic<bool> g_pacing{false};
+
+void PaceOnce() {
+    if (g_pacing.exchange(true, std::memory_order_acquire)) return;
+    PaceGamePresent();
+    g_pacing.store(false, std::memory_order_release);
+}
+
 void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, int) {
+    // The presenting thread, and where the cap waits (render/FrameGenPolicy.h ChoosePace).
+    const bool paceHere = upscale::NotePresent();
     OnGameFrameBody(backbuffer, width, height);
     // Last, just before the game's Present (the Present hook calls this first): the cap.
-    PaceGamePresent();
+    if (paceHere) PaceOnce();
 }
 
 void OnGameFrameBody(ID3D12Resource* backbuffer, uint32_t width, uint32_t height) {
@@ -9427,6 +9439,7 @@ void Start() {
     UseChosenRuntime();
     input::Start();
     probe::SetPresentCallback(&OnGameFrame);
+    upscale::SetGamePacer(&PaceOnce);
     // The feature table's XR rows (docs/FEATURE-BASE.md P6, InstallStage::XrThread): before the
     // thread that runs them, whether the camera hooks went in or not (their calls ran in every
     // XR frame before P6). They hook nothing; the table removes them at the camera's Stop.
@@ -9448,6 +9461,7 @@ void Stop() {
         return;
     }
     probe::SetPresentCallback(nullptr);
+    upscale::SetGamePacer(nullptr);
     if (g_thread.joinable()) {
         g_thread.join();
     }

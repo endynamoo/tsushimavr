@@ -171,6 +171,48 @@ twin: `the right eye's context was NOT made (code)` and one context as before.
 6. When it is right in the headset: make `fsr per_eye` the launcher's default under native stereo
    (`ChooseVrAa`, and the Sharpness default).
 
+## Frame generation in VR (2026-12-11, built, not headset-tested)
+
+The game's Frame Generation (FSR 3.1 FG, or the driver's FSR 4 / ML FG through the same calls)
+puts a proxy in front of the swapchain that presents a made-up frame between each two of the
+game's, from AMD's own thread. The mod counts every present as one game frame and pairs the eyes
+by that count, and the made-up frame is half a left eye and half a right eye: the eyes, the HUD
+and the frame-rate cap all break (research: `captures/FRAMEGEN-RESEARCH.md`).
+
+Stage 1, always on in VR (with or without `upscale.txt` `fsr`; flat play keeps the game's frame
+generation as it is):
+
+- **Held in passthrough.** The FidelityFX import-table watch (`render/UpscaleGame.cpp`) sees the
+  game's frame-generation configure call (`ffxConfigure`, type `0x00020002`) and sends it on in a
+  copy with `frameGenerationEnabled = false`: AMD's documented passthrough, one present per game
+  frame, the swapchain kept. Nothing in AMD's DLL is touched; the FSR 4 upgrade still applies.
+- **Only AMD's layout is touched** (`render/FrameGenPolicy.h` `Decide`): the type, the layout's
+  offsets and size (static asserts against SDK 1.1.x), the three yes/no fields only 0 or 1, a
+  swapchain, flags in the low byte, a generation rectangle that is empty or a picture's.
+  Anything else goes on untouched with `framegen: a frame-generation configure call was LEFT
+  ALONE: <why>`, and the debug panel shows `Frame gen: ON (FSR FG), NOT held off` in red.
+- **The cap paces the game.** Every present logs its thread (`present: the first present is on
+  thread N (...)`, and when it changes). When the presents come from AMD's presenter and the
+  game's configure call comes once per present (within 10% over 120 presents), the cap waits on
+  the game's own thread at that call instead of sleeping AMD's presenter
+  (`FrameGenPolicy.h ChoosePace`); otherwise at the present, as before. The rate is the same.
+- **The frame count stays the game's.** In passthrough each present is one real frame, so
+  `FrameIndex` and the eye pairing are right; the 5 s line checks it (`... 1.00 presents a game
+  frame`), and says `MADE-UP FRAMES ARE COUNTED` if frame generation still makes frames.
+- **Logs:** `framegen: the game made its ... context (...) on thread N` (frame generation and its
+  proxy swapchain), `framegen: the game's first frame-generation configure: frame generation ON
+  (...)`, `framegen: the game's frame generation is ON; the mod keeps it in passthrough in VR`,
+  and every 5 s while it runs `framegen: 5 s: ... configure calls (... held off ...); ...
+  presents (... on the game's thread, ... on another); ... presents a game frame; the cap waits
+  ...`.
+- **Debug panel:** `Frame gen: game ON, held off in VR` (yellow). DLSS-G (NVIDIA, Streamline) is
+  not held off yet: still red.
+- **Launcher:** writes `FrameGen=0` / `DLSSG=0` for VR with the `own` profile too
+  (`FrameGenOffForVr`); the System page's Before Play warns when the game has frame generation on.
+
+Headset check: Frame Generation ON in the game's menu, `debug_panel.txt`; expect the `held off`
+line, `present fps` at the real rate, eyes fused, HUD right; then OFF, which changes nothing.
+
 ## Not built, and why
 
 - **The mod's own FSR on each eye's image**: needs the game's motion vectors and depth per eye
@@ -185,5 +227,6 @@ twin: `the right eye's context was NOT made (code)` and one context as before.
 
 `build\bin\upscale_selftest.exe`: the words (`per_eye` too), the per-eye routing (`EyeRouter`:
 left then right, skipped and lost dispatches, resets, frame times, routing off and back), RCAS on the CPU (flat stays flat, black and white,
-the range), the advice, the FidelityFX layouts, and the sharpened blit on the software device
+the range), the advice, the FidelityFX layouts, frame generation held in passthrough in VR (`FrameGenPolicy.h`:
+AMD's layout or left alone; where the cap waits, never twice a frame), and the sharpened blit on the software device
 as DXIL and DXBC against the CPU (at most 1 of 255 apart).
