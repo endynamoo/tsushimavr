@@ -100,7 +100,7 @@ the A/B for it.
   phase stays wrong; a free grid at the runtime's own rate drifts only by clock skew and crosses a
   bad phase once in minutes. Late by up to one interval the grid keeps its phase (the next wait
   is shorter); later than that it starts again from now, so there is no catch-up burst.
-- The backoff (the A/B for the GPU hypothesis; `backoff off` turns it off): two seconds in a row
+- **OFF by default (owner, 2026-12-10): never ramp the frame rate down in the headset, it makes people motion sick. The cap stays at the headset rate; the owner also caps the game in its own settings.** The backoff (the A/B for the GPU hypothesis, `backoff on` to try it): two seconds in a row
   with 3+ stalled xrEndFrames lower the cap to 85% of the rate the game reached (never below 1 x
   the headset's rate) for 10 s, doubling each time the stalls come back, up to 120 s. Stalls on
   while lowered: `the game's GPU load is NOT the cause`, the backoff off for the session.

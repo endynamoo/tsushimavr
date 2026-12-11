@@ -24,7 +24,7 @@
 // long each time the stalls follow it, up to 120 s). Stalls on while lowered: the game's GPU
 // load is not the cause, and the backoff is off for the session.
 //
-// fps_cap.txt (no file: on, auto, backoff on), words a line, '#' a comment:
+// fps_cap.txt (no file: on, auto, backoff OFF; the cap never lowers the rate on its own), words a line, '#' a comment:
 //   on | off           the cap
 //   rate auto | <N>    presents a second (N 20..1000)
 //   backoff on | off   the stall backoff
@@ -44,7 +44,7 @@ inline constexpr const wchar_t* kFile = L"fps_cap.txt";
 struct Settings {
     bool on = true;
     double rate = 0.0;  // 0: auto
-    bool backoff = true;
+    bool backoff = false;  // off: the owner rules it out (lowering the frame rate makes people motion sick, 2026-12-10)
 };
 
 inline bool Word(const std::string& w, bool* value) {

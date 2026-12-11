@@ -30,9 +30,9 @@ constexpr int64_t kQpc = 10000000;      // QueryPerformanceFrequency on Windows 
 
 void ParseFile() {
     Settings s = Parse(false, "off");
-    Check("parse: no file is on, auto, backoff", s.on && s.rate == 0.0 && s.backoff);
+    Check("parse: no file is on, auto, no backoff", s.on && s.rate == 0.0 && !s.backoff);
     s = Parse(true, "");
-    Check("parse: empty file is the defaults", s.on && s.rate == 0.0 && s.backoff);
+    Check("parse: empty file is the defaults", s.on && s.rate == 0.0 && !s.backoff);
     s = Parse(true, "off\n");
     Check("parse: off", !s.on);
     s = Parse(true, "on\nrate 120\nbackoff off\n");
