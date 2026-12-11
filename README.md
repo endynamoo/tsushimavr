@@ -192,6 +192,9 @@ Onryō update.
 - ✅ Jin's head and helmet hidden only in your view, so his shadow keeps its head and helmet
 - ✅ New: his head follows your headset, so his shadow nods and turns with you
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
+- 🧪 The game's HUD on, minimal or off in the headset (Picture → The game's HUD): minimal keeps subtitles, the
+  heal/revive prompt, cards and the prompts in the world; off shows the world alone. Menus, map and the mod's own
+  banners always show, and the first step toward our own VR HUD
 - ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, and detailed grass further away
 - ✅ Grass that bends away from Jin's body and hands as you walk through it
 - ✅ Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match

@@ -324,6 +324,8 @@ inline constexpr int kParts = 5;
 // the bottom in the middle. The parts below are lower than the ones above, where the eyes
 // glance down without the head (a dashboard's place); none is in the middle of the view.
 // The shader (shaders/hud.hlsl) has the same rectangles: change both together.
+// Their order is also gamehud::Piece's first five (xr/GameHud.h, game_hud.txt picks which are
+// shown; game_hud_selftest checks the names): change those together too.
 //
 // The bottom corners start at 0.66 of the image's height (they started at 0.70 until bout 202):
 // the bow's and the arrow's names ("HALF BOW", "ARROW") are drawn on banners from 0.672 to

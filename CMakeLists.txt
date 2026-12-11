@@ -862,6 +862,19 @@ set_target_properties(hud_layout_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for game_hud.txt: the game's HUD in the headset on, minimal or off
+# (src/xr/GameHud.h). Run:
+#   build\bin\game_hud_selftest.exe
+add_executable(game_hud_selftest tests/game_hud_selftest.cpp)
+target_include_directories(game_hud_selftest PRIVATE src)
+target_compile_options(game_hud_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(game_hud_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(game_hud_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the game's UI in the eyes out of a fight (src/xr/WorldUi.h). Run:
 #   build\bin\world_ui_selftest.exe
 add_executable(world_ui_selftest tests/world_ui_selftest.cpp)
