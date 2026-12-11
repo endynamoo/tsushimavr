@@ -305,6 +305,43 @@ No spell is a prefix of another (L-90R-90 is only a chain's start), so every spe
 moment its last sign is held. Genjutsu's L+90R+90 is a spell by itself only as a first sign; after
 L-90R-90 it is Hachiman's second.
 
+### 2.3b The one-hand seal (2026-12-11, `OneHandSeal.h`)
+
+The owner: jutsu must be castable while holding weapons and in hand-to-hand. **Any free hand
+POINTS** (the grip alone: grip squeezed, trigger let go; Jin's fingers show the index out) and
+is held at the middle of the chest 0.3 s, like a one-hand ninja seal: a short buzz on that hand.
+The other hand may hold the katana, the tanto, a spear, or be a fist between punches. Then
+**tip that hand about 90°** and hold it `hold` s (hand_signs.txt's, 0.2 s in the beta table);
+the hum and the half-way tick are the clap's. While the point forms and the seal lasts (and
+until that grip is let go after it), that hand's grip and trigger are kept from the game (the
+left grip is the game's block).
+
+The tips are measured in the world against the head's level frame (not the controller's own
+axes), so they mean the same however the hand is held: **forward** (fingertips away from the
+chest), **back**, **in** (toward the body's middle: the left hand to the right, the right hand
+to the left) and **out**. Turning the hand like a key is ignored. Each tip counts within 30° of
+90 with the other part under 45°, and a hand must come back near upright (under 35°) before the
+next tip counts.
+
+```
+forward            Ghost Host     (the clap's R+90)
+back               Kemuri         (R-90)
+in                 Chi-Homura     (L+90)
+out, forward       Genjutsu       (both forward)
+out, back          Hachiman's Fury (both back, then both forward)
+out, in            Spirit Dog     (L-90R+90)
+out, out           Guide          (the VR menu, L-90)
+```
+
+One hand cannot make the clap's two-hand signs, so they are **two tips in a row, the first
+always out**. Out alone casts nothing, so no single tip is the start of a longer chain and every
+spell still casts the moment its last tip is held (no waiting). Out with no second tip within
+`timeout` s fizzles. The effects, costs and toggles are the jutsu rules' (below), the same as the
+clap's. The seal ends when the grip is let go, the hand leaves the chest (25 cm from where it
+began, 0.3 s), it takes something, the clap's stance starts, riding, down, a cutscene, a menu or
+the bow, or after `idle` s with no tip. It is on whenever hand_signs.txt is; the log says
+`one-hand seal: ...`, and `probe` logs the hand's tip angles.
+
 ### 2.4 Shared rules (new, in a small pure `Jutsu.h`)
 
 - Per spell: Resolve cost (`cost`), cooldown (`cooldown` s), and whether it may be cast in combat

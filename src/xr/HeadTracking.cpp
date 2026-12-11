@@ -96,6 +96,7 @@
 #include "xr/MenuGrip.h"
 #include "game/MainMenuGame.h"
 #include "game/HandSigns.h"
+#include "game/OneHandSeal.h"
 #include "game/SignPose.h"
 #include "game/MapScroll.h"
 #include "game/GameMenuGame.h"
@@ -4586,6 +4587,120 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     return out;
 }
 
+// --- The one-hand seal (game/OneHandSeal.h) --------------------------------------------------
+//
+// Any free hand pointing at the middle of the chest, held 0.3 s, then that hand tipped: the
+// same spells as the clap's, with a weapon in the other hand or between punches. On while
+// hand_signs.txt is; its hold, timeout and idle. XR thread only.
+onehandseal::Recognizer g_oneHand;
+jutsu::Feel g_oneHandFeel;
+
+onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2], bool clapBusy) {
+    static LARGE_INTEGER last{};
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const float dt = last.QuadPart == 0
+                         ? 0.0f
+                         : static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                              static_cast<double>(frequency.QuadPart));
+    last = time;
+    const uint64_t now = GetTickCount64();
+    const handsigns::Config& config = g_handSigns.config();
+    if (!config.on) {
+        if (g_oneHand.state() != onehandseal::State::Idle) g_oneHand.Reset();
+        return onehandseal::Output();
+    }
+    onehandseal::Input in;
+    in.dt = dt;
+    in.on = true;
+    in.inPlay = ShowingGameplay();
+    in.hold = config.hold;
+    in.timeout = config.timeout;
+    in.idle = config.idle;
+    vrmenu::Hands& hands = in.hands;
+    for (int side = 0; side < 2; ++side) {
+        hands.grip[side] = grip[side];
+        hands.trigger[side] = trigger[side];
+        const bool valid = g_handPoseValid[side].load(std::memory_order_relaxed);
+        hands.valid[side] = valid;
+        in.turnValid[side] = valid;
+        for (int i = 0; i < 3; ++i) hands.at[side][i] = g_handRaw[side][i].load(std::memory_order_relaxed);
+        for (int i = 0; i < 4; ++i) in.turn[side][i] = g_handRawQ[side][i].load(std::memory_order_relaxed);
+    }
+    hands.headValid = g_headPoseValid.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; ++i) hands.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
+    for (int i = 0; i < 4; ++i) hands.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    // Only asked while a grip is down (the hands' state reads are cheap, the busy ones less so).
+    const bool any = grip[0] >= vrmenu::kRelease || grip[1] >= vrmenu::kRelease;
+    if (!any && g_oneHand.state() == onehandseal::State::Idle) return onehandseal::Output();
+    for (int side = 0; side < 2; ++side) in.free[side] = camera::HandFree(side);
+    {
+        const vrmenu::Busy menuBusy = VrMenuBusy();
+        in.busy.bow = menuBusy.bow;
+        in.busy.standoff = menuBusy.standoff;
+        const uint64_t rideTick = g_rideTick.load(std::memory_order_acquire);
+        in.busy.riding = (rideTick != 0 && now - rideTick <= 200) || menuBusy.reins;
+        in.busy.down = realhit::JinIsDead() || realhit::JinIsDowned();
+        in.busy.cutscene = CutsceneDetected() || clockslot::CutsceneNow(now);
+        in.busy.menu = g_vrMenu.open() || clockslot::MenuNow(now);
+        in.busy.clap = clapBusy;
+    }
+    const onehandseal::State before = g_oneHand.state();
+    const onehandseal::Output out = g_oneHand.Update(in);
+    if (before == onehandseal::State::Idle && g_oneHand.state() == onehandseal::State::Forming) {
+        Log("one-hand seal: the %s hand points at the chest: its grip and trigger kept from the game",
+            out.side == 0 ? "left" : "right");
+    }
+    if (out.entered) {
+        PulseHand(out.side, 0.5f, 40000000, haptics::Category::Interaction);
+        Log("one-hand seal: SEAL with the %s hand (the other hand %s); now tip it 90 deg forward, "
+            "back, in or out and hold %.2f s",
+            out.side == 0 ? "left" : "right",
+            camera::HandFree(1 - out.side) ? "free" : "holds something", in.hold);
+    }
+    {
+        jutsu::FeelIn feel;
+        feel.stance = out.seal;
+        feel.dt = dt;
+        feel.step = 90.0f;
+        if (out.side >= 0) feel.turn[out.side] = std::fmax(std::fabs(out.fwd), std::fabs(out.sideDeg));
+        const jutsu::FeelOut felt = g_oneHandFeel.Update(feel);
+        if (felt.hum && out.side >= 0) PulseHand(out.side, 0.12f, 15000000, haptics::Category::Interaction);
+        if (out.side >= 0 && felt.half[out.side]) {
+            PulseHand(out.side, 0.18f, 8000000, haptics::Category::Interaction);
+        }
+    }
+    if (out.accepted != onehandseal::Tip::None) {
+        PulseHand(out.side, 0.35f, 25000000, haptics::Category::Interaction);
+        Log("one-hand seal: tip %d %s (forward %.0f deg, side %.0f deg); the chain: %s", out.chain > 0 ? out.chain : 1,
+            onehandseal::TipName(out.accepted), out.fwd, out.sideDeg,
+            onehandseal::ChainText(g_oneHand.chain()).c_str());
+    }
+    if (out.fizzled) {
+        PulseHand(out.side >= 0 ? out.side : 0, 0.15f, 10000000, haptics::Category::Interaction);
+        Log("one-hand seal: fizzle (no second tip in time, or no spell is these tips)");
+    }
+    if (out.cast) {
+        PulseHand(out.side >= 0 ? out.side : 0, 0.9f, 120000000, haptics::Category::Interaction);
+        Log("one-hand seal: CAST %s", out.cast);
+        CastSpell(out.cast, now);
+    }
+    if (out.cancelled != onehandseal::Cancel::None) {
+        Log("one-hand seal: ends: %s%s%s", onehandseal::CancelName(out.cancelled),
+            out.cancelled == onehandseal::Cancel::Busy ? ", " : "", out.busyWhy);
+    }
+    if (config.probe && out.seal) {
+        static uint64_t lastProbe = 0;
+        if (now - lastProbe >= 100) {
+            lastProbe = now;
+            Log("one-hand seal probe: the %s hand forward %+.1f side %+.1f deg, chain %d",
+                out.side == 0 ? "left" : "right", out.fwd, out.sideDeg, out.chain);
+        }
+    }
+    return out;
+}
+
 bool MakeVrMenuPanel() {
     vrmenupanel::Error error;
     if (vrmenupanel::Initialize(g_device, g_swapchainFormat, &error)) {
@@ -4912,6 +5027,18 @@ void PollActions(XrTime time) {
         if (signs.blockHands) {
             pad.leftShoulder = pad.rightShoulder = false;
             pad.leftTrigger = pad.rightTrigger = 0.0f;
+        }
+        // The one-hand seal (OneHandSeal.h): any free hand pointing at the chest, then tipped.
+        const onehandseal::Output oneHand =
+            UpdateOneHandSeal(inGameUp ? kNoHands : grip, inGameUp ? kNoHands : trigger,
+                              g_handSigns.state() != handsigns::State::Idle);
+        if (oneHand.block[0]) {
+            pad.leftShoulder = false;
+            pad.leftTrigger = 0.0f;
+        }
+        if (oneHand.block[1]) {
+            pad.rightShoulder = false;
+            pad.rightTrigger = 0.0f;
         }
         if (menu.blockHands || menu.blockPad) {
             pad.leftShoulder = pad.rightShoulder = false;

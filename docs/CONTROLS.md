@@ -118,6 +118,14 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Put back | Let go slowly | None | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Chosen tool | Empty right grip | RB | Right, Grip | - | On | Tested |
 
+## Jutsu
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Seal stance (clap) | Both grips and triggers, controllers together at the chest, empty hands, 0.3 s; then tip a hand about 90° and hold ([JUTSU.md](JUTSU.md) 2.3) | None | Both, Grip + Trigger | `hand_signs.txt` | On | Changing |
+| One-hand seal | Any free hand points (grip only) at the middle of the chest, 0.3 s; then tip it forward, back, in or out and hold; the other hand may hold a weapon ([JUTSU.md](JUTSU.md) 2.3b) | None | Either, Grip | `hand_signs.txt` | On | New |
+| One-hand spells | Forward Ghost Host, back Kemuri, in Chi-Homura; out then forward Genjutsu, out then back Hachiman's Fury, out then in Spirit Dog, out then out the guide | None | Either, Grip | `hand_signs.txt` | On | New |
+
 ## Menus
 
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
