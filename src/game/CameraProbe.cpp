@@ -117,6 +117,7 @@
 #include "game/ForeignWeaponGame.h"
 #include "game/RagdollGame.h"
 #include "game/HitReactGame.h"
+#include "game/DecapGame.h"
 #include "game/DismemberGame.h"
 #include "game/GashGame.h"
 #include "game/HeadwearGame.h"
@@ -14297,6 +14298,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         deathprobe::OnPoseJob(job, joints, output);  // death_probe.txt: a traced corpse's job
         ragdoll::OnPoseJob(job, joints, output);     // ragdoll.txt: a ragdoll's corpse (B3)
         hitreact::OnPoseJob(job, joints, output);    // hit_react.txt: a punched head's kick
+        decap::OnPoseJob(job, joints, output);       // dismember.txt: a severed head's flight
         ReinAttachJob(job, joints);  // rein_attach_probe.txt
         ReinRopeJob(job, joints);    // rein_rope_probe.txt: the rein's own skeleton
         WatchBowJob(job, joints);  // vr_bow.txt: the bow's own skeleton, while it is out

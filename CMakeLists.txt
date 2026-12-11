@@ -66,6 +66,7 @@ add_library(tsushimavr SHARED
     src/game/DamagePowerGame.cpp
     src/game/HitsToKillGame.cpp
     src/game/DismemberGame.cpp
+    src/game/DecapGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/HandInteractGame.cpp
     src/game/EnemyWeaponProbeGame.cpp
@@ -2072,6 +2073,17 @@ add_executable(dismember_selftest tests/dismember_selftest.cpp)
 target_include_directories(dismember_selftest PRIVATE src)
 target_compile_options(dismember_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(dismember_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the severed head (header only: the flight, the block, the words). Run:
+#   build\bin\decap_selftest.exe
+add_executable(decap_selftest tests/decap_selftest.cpp)
+target_include_directories(decap_selftest PRIVATE src)
+target_compile_options(decap_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(decap_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

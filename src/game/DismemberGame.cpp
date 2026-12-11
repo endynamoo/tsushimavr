@@ -18,6 +18,7 @@
 #include "platform/SliceProbe.h"
 #include "common/Log.h"
 #include "feature/Feature.h"
+#include "game/DecapGame.h"
 
 namespace tsv::dismember {
 namespace {
@@ -48,6 +49,7 @@ bool g_said = false;
 
 bool g_faulted = false;  // the camera update's own from here on
 uint64_t g_lastHeadMs = 0;  // when a head last came off (`head_gap`), the camera update's own
+uintptr_t g_ignore = 0;     // the game's ground filter's (GroundRay.h), from the body block
 
 // No C++ objects here: it must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -867,6 +869,42 @@ void ArmedRow(const Blow& b, const Rows& rows, const RowPick& pick, Victim* v, S
     v->rowArmed = sp->slot >= 0 && !sp->setup;
 }
 
+// His shown head, hair and gear groups hidden with the game's group worker, as DISMEMBER's step 3.
+// The count hidden; `fault` set on a fault.
+int HideShown(uintptr_t person, const Rows& rows, const HeadPlan& plan, bool* fault) {
+    int hid = 0;
+    for (int k = 0; k < plan.hideCount && !*fault; ++k) {
+        bool known = false;
+        if (Removed(person, plan.hide[k], &known) || !known) continue;
+        const uintptr_t rec = rows.records + static_cast<uintptr_t>(plan.hide[k]) * kGroupSize;
+        *fault = !CallGroupWorker(g_found.removeGroup, person, rec);
+        hid += *fault ? 0 : 1;
+    }
+    return hid;
+}
+
+// The neck kill for Decap: his c_head and neck's base by name, the blade.
+decap::Cut DecapCut(const Pending& p, const Rows& rows) {
+    const Blow& b = p.blow;
+    decap::Cut dc;
+    dc.person = b.target;
+    dc.jin = b.jin;
+    dc.swing = b.swing;
+    dc.archetype = b.archetype;
+    for (int k = 0; k < 3; ++k) {
+        dc.move[k] = b.move[k];
+        dc.blade[k] = b.blade[k];
+    }
+    int32_t joints = 0;
+    uintptr_t hashes = 0;
+    if (Rig(rows.groups ? rows.groupDef : rows.def, &joints, &hashes)) {
+        const NeckJoints n = FindNeck(hashes, joints);
+        dc.skull = n.head;
+        dc.neck = n.neck;
+    }
+    return dc;
+}
+
 // The mod's own head (`head_row own`, no game head row): the game's group workers hide every
 // head group he shows and show his neck stump, as DISMEMBER's steps 3 and 4 do; no piece flies
 // (the game has no head piece for him: a row's piece is a model of its own, docs/DISMEMBER.md).
@@ -895,15 +933,14 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
         NotCut(p, why, more);
         return;
     }
+    // Decapitation stage 3 (Decap.h): his head flies, unless it cannot (then it is hidden, stage 1).
+    const decap::Cut dc = DecapCut(p, rows);
+    char flight[520] = "";
+    const bool flying = decap::CanFly(c.fly, flight, sizeof(flight)) &&
+                        decap::Take(dc, c.fly, g_ignore, flight, sizeof(flight));
     int hid = 0, stumps = 0;
     bool fault = false;
-    for (int k = 0; k < own.plan.hideCount && !fault; ++k) {
-        bool known = false;
-        if (Removed(b.target, own.plan.hide[k], &known) || !known) continue;
-        const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.hide[k]) * kGroupSize;
-        fault = !CallGroupWorker(g_found.removeGroup, b.target, rec);
-        hid += fault ? 0 : 1;
-    }
+    if (!flying) hid = HideShown(b.target, rows, own.plan, &fault);
     // The stumps always, as DISMEMBER's step 4 shows its stumps without a test.
     for (int k = 0; k < own.plan.stumpCount && !fault; ++k) {
         const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.stump[k]) * kGroupSize;
@@ -922,17 +959,62 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     const OwnHead after = PlanOwnHead(b.target, rows);
     char blood[160];
     Bleed(p, rows, c, v.bloodOption, blood, sizeof(blood));
+    char neckBlood[200];
+    decap::Bleed(dc, c.fly, neckBlood, sizeof(neckBlood));
     g_lastHeadMs = now;
+    char head[640];
+    if (flying) {
+        std::snprintf(head, sizeof(head),
+                      "his HEAD FLIES (the mod's puppet head, no spawn: %d head group(s) left shown, %d shown "
+                      "(reads back); %s)",
+                      own.plan.hideCount, after.visible, flight);
+    } else {
+        std::snprintf(head, sizeof(head),
+                      "his head HIDDEN, no flight (%s): hid %d of %d head group(s) (heads %d, hair %d, gear %d), "
+                      "%d head(s) still shown after (reads back)",
+                      flight, hid, own.plan.hideCount, own.plan.heads, own.plan.hairs, own.plan.gears,
+                      after.visible);
+    }
     Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the mod's own head (%s; no game "
-        "head row): hid %d of "
-        "%d head group(s) (heads %d, hair %d, gear %d), %d head(s) still shown after (reads back), "
-        "showed %d neck stump(s) of %d; no flying piece; joint %d, neck joint %d, %.1f cm from the "
-        "neck's line, %s; %s",
+        "head row): %s; showed %d neck stump(s) of %d; joint %d, neck joint %d, %.1f cm from the "
+        "neck's line, %s; %s; %s",
         kName, static_cast<unsigned long long>(b.target), b.archetype ? b.archetype : "unknown",
-        b.swing, p.ride ? " in the game's finisher" : "", b.via, hid, own.plan.hideCount,
-        own.plan.heads,
-        own.plan.hairs, own.plan.gears, after.visible, stumps, own.plan.stumpCount, p.joint,
-        p.neckJoint, p.neckDistance, p.by, blood);
+        b.swing, p.ride ? " in the game's finisher" : "", b.via, head, stumps, own.plan.stumpCount, p.joint,
+        p.neckJoint, p.neckDistance, p.by, blood, neckBlood);
+}
+
+// A head that will not fly after all (Decap's slot given back while he is still there): hidden
+// on his body as stage 1 hides it. The camera update.
+void HideAfterAll(uintptr_t person, const char* why) {
+    Rows rows;
+    if (g_faulted || !g_found.ownHead()) {
+        Log("%s: HEAD of %llX NOT hidden after all (%s): %s", kName, static_cast<unsigned long long>(person),
+            why, g_faulted ? "the game's code faulted earlier" : "the group workers were not found");
+        return;
+    }
+    if (!ReadRows(person, &rows)) {
+        Log("%s: HEAD of %llX NOT hidden after all (%s): his groups are not read", kName,
+            static_cast<unsigned long long>(person), why);
+        return;
+    }
+    const OwnHead own = PlanOwnHead(person, rows);
+    if (!own.read) {
+        Log("%s: HEAD of %llX NOT hidden after all (%s): his group hashes are not read", kName,
+            static_cast<unsigned long long>(person), why);
+        return;
+    }
+    bool fault = false;
+    const int hid = HideShown(person, rows, own.plan, &fault);
+    if (fault) {
+        g_faulted = true;
+        Log("%s: the game's group worker FAULTED hiding %llX's head after all (%d hidden): no more cuts until "
+            "the game restarts",
+            kName, static_cast<unsigned long long>(person), hid);
+        return;
+    }
+    const OwnHead after = PlanOwnHead(person, rows);
+    Log("%s: HEAD of %llX hidden after all (%s): hid %d of %d head group(s), %d head(s) still shown (reads back)",
+        kName, static_cast<unsigned long long>(person), why, hid, own.plan.hideCount, after.visible);
 }
 
 void Cut(Pending& p, uint64_t now) {
@@ -1055,15 +1137,17 @@ void Cut(Pending& p, uint64_t now) {
     RowList(rows, list, sizeof(list));
     if (part == Part::Head) {
         g_lastHeadMs = now;
+        char neckBlood[200];
+        decap::Bleed(DecapCut(p, rows), c.fly, neckBlood, sizeof(neckBlood));
         Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the game's head row (%s; "
             "it flies with his helmet): row %d %016llX, piece kind %d (%s; collider "
-            "entry %d / joint %d, neck joint %d, %.1f cm from the neck's line, %s), slot %d (%s)",
+            "entry %d / joint %d, neck joint %d, %.1f cm from the neck's line, %s), slot %d (%s); %s",
             kName, static_cast<unsigned long long>(b.target),
             b.archetype ? b.archetype : "unknown", b.swing,
             p.ride ? " in the game's finisher" : "", b.via, pick.index,
             static_cast<unsigned long long>(row.key), row.pieceKind, HowName(pick.how),
             p.collider, p.joint, p.neckJoint, p.neckDistance, p.by, slot,
-            sp.setup ? "set up by the mod" : "armed by the game");
+            sp.setup ? "set up by the mod" : "armed by the game", neckBlood);
     }
     Log("%s: %llX %s cut by swing %u (%s; power %.2f, %s%s%s; struck %s%s %s at %.0f cm): row %d "
         "%016llX, piece kind %d (%s) slot %d, %s; %s; his rows %s. If what fell is not his %s, "
@@ -1127,6 +1211,7 @@ void Install(uintptr_t base) {
     if (!f.cut()) {
         Log("%s: the game's dismemberment NOT found: no cuts (the probe still logs)", kName);
     }
+    decap::Install(base);
     g_installed.store(true, std::memory_order_release);
 }
 
@@ -1141,6 +1226,9 @@ void SetFile(bool exists, const std::string& text) {
     char words[2048];
     DescribeConfig(next, words, sizeof(words));
     Log("%s: %s%s", kName, words, exists ? " (dismember.txt)" : " (no dismember.txt: the defaults)");
+    char head[400];
+    decap::Describe(next.fly, head, sizeof(head));
+    Log("%s: the severed head: %s", kName, head);
     for (int i = 0; i < next.rowCount; ++i) {
         if (const RowEntry* known = Overruled(next.rows[i])) {
             Log("%s: dismember.txt's `row %016llX %s%s` is IGNORED: that row is his %s%s (built in, "
@@ -1439,6 +1527,12 @@ void Step(uint64_t now) {
             NotCut(p, life == kDowned && noHealth ? Why::Downed : Why::Lived, more);
         }
     }
+    // The flying heads (Decap.h): the write check, landings, the stumps' blood; any that will not
+    // fly after all is hidden on his body.
+    decap::Step(now);
+    uintptr_t person = 0;
+    char why[160];
+    while (decap::NextHide(&person, why, sizeof(why))) HideAfterAll(person, why);
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
@@ -1454,6 +1548,7 @@ public:
     }
     // The image's body block (P5): a killing cut waits for his death, then the part comes off.
     void OnBody(const feature::BodyCtx& c) override {
+        g_ignore = c.ignore;  // the flying head's ground ray
         dismember::Step(c.tickMs);
     }
     // The control thread's reads of this feature's files (P7), at its points (Features.cpp

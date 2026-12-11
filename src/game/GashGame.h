@@ -24,6 +24,12 @@ void Install(uintptr_t base);
 void SetFile(bool exists, const std::string& text);
 // The camera update only (the game's thread, where every hit is made). The spots placed (0: none).
 int NoteHit(const dismember::Blow& blow);
+// Decapitation (Decap.h, docs/DECAPITATION.md stage 2): `count` spots of the game's blood on
+// `person` at world places `at` (his neck's stump and the head's cut), `radius` cm as drawn,
+// `amount` each, at the wound's own limit (`mark`). Only with the game's Blood option on and his
+// model taking blood. The spots placed, or 0 with the reason in `why`. The camera update only.
+int NeckSpots(uintptr_t person, const float (*at)[3], int count, float radius, float amount, char* why,
+              size_t whySize);
 // blade_wipe.txt (BladeWipe.h): from the pose (any thread). A strip of the wipe on `blade` (the
 // one being wiped: its profile in WeaponBlood.h) at `z` cm along its own Z at `strength` (0 to
 // 1): a spot of the game's of a negative amount there (Gash.h WipeStrip). And the clean of that
