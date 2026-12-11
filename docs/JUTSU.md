@@ -342,6 +342,45 @@ began, 0.3 s), it takes something, the clap's stance starts, riding, down, a cut
 the bow, or after `idle` s with no tip. It is on whenever hand_signs.txt is; the log says
 `one-hand seal: ...`, and `probe` logs the hand's tip angles.
 
+### 2.3c The fist seal, and empowered two-hand casts (2026-12-11)
+
+**The fist seal** (`OneHandSeal.h`, for hand-to-hand): both free hands are fists (grip and
+trigger) held **knuckle to knuckle** at the middle of the chest for 0.3 s: the controllers within
+16 cm, each pointing at the other. Then tip the fists together (or one of them) with the
+one-hand seal's tips and mapping above. Both fists' mean turn is read, and left and right are
+the right hand's: to the right is **out**, to the left is **in**. It ends when a fist opens, the
+fists part, or a hand takes something; both hands' buttons are kept from the game meanwhile.
+- **Not the clap:** the clap's palms point both controllers the same way; knuckles point them
+  at each other. `HandSigns.h` Input::fistShape keeps the clap from forming on the knuckle shape
+  (selftested: without that gate the clap would take it).
+- **Not Raiken:** Raiken's stance is the fists chambered at the ribs, 20-24 cm to each side and
+  44 cm apart (`RAIKEN-POSE-2026-12-11.md`, feat/raiken `Raiken.h`: each fist 10-36 cm to its
+  side, scaled 0.75-1.35). The fist seal needs the fists within 16 cm, each about 5 cm off the
+  middle, so neither can be taken for the other (selftested with the capture's pose and the
+  copied ranges). Raiken.h could also refuse fists under 20 cm apart, to be safe.
+
+**Empowered casts.** The owner: "if you use two hands, you get a more powerful spell." The clap
+(the seal stance) and the fist seal cast the **empowered** spell; the one-hand seal casts the
+plain one. Each spell's power (`Jutsu.h` PowerOf) multiplies one thing and is logged by the cast
+(`jutsu: <spell> CAST EMPOWERED (two hands) x..`) and by the spell:
+
+| Spell | Empowered | Where |
+|---|---|---|
+| Ghost Host | x1.5 ghosts (6 -> 9, at most 8) | RealHit.cpp GhostList |
+| Chi-Homura | x2 the heal: 50% of each hit's damage back to Jin, not 25% | ChiHomuraGame.cpp drain |
+| Kemuri | x3 smoke: two more of the game's smoke bombs, 2 m to either side | JutsuGame.cpp GameStep |
+| Hachiman's Fury | up to 5 cuts, not 3 (and the chain's time x5/3) | Hachiman.h Plan, RealHit.cpp BeginFury |
+| Spirit Dog | out 30 s, not 20 | SpiritDog.h Life, JutsuGame.cpp |
+| Genjutsu | at the swap Jin is also healed to half his health | Genjutsu.h HealTo, GenjutsuGame.cpp |
+| Guide | the same | - |
+
+**The cost:** an empowered cast costs **a quarter more** (x1.25) of what the jutsu rules spend:
+Hachiman 3.75, the Spirit Dog and Genjutsu 2.5, Kemuri 1.25 when Jin has no smoke bomb (one smoke
+bomb pays for all three). For Ghost Host and Chi-Homura the gate checks the x1.25 cost, but they
+spend their own files' cost unchanged. Two hands are slower to free in a fight, so a little more
+Ki buys a lot more spell. Not built: Chi-Homura's fire burning hotter, and Genjutsu's slow lasting
+longer (only the heal is more).
+
 ### 2.4 Shared rules (new, in a small pure `Jutsu.h`)
 
 - Per spell: Resolve cost (`cost`), cooldown (`cooldown` s), and whether it may be cast in combat

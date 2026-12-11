@@ -4197,6 +4197,7 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
 // and until they are all let go after it (so the charged punch, the gadgets and the fists see
 // nothing); the fists stay muted 0.3 s more (HandSignsMuteFists).
 handsigns::Recognizer g_handSigns;
+onehandseal::Recognizer g_oneHand;  // the one-hand and fist seals (UpdateOneHandSeal)
 std::atomic<bool> g_signsMute{false};
 std::atomic<uint64_t> g_signsMuteTick{0};
 
@@ -4238,8 +4239,9 @@ void RefuseBuzz(uint64_t now) {
 
 // A spell's effect, by its id: the jutsu rules (game/Jutsu.h: cost, cooldown, refusals) decide
 // and start it (JutsuGame.cpp); the guide is the VR menu's, opened here.
-void CastSpell(const std::string& id, uint64_t now) {
-    if (!jutsu::Ask(id)) {
+// `empowered`: cast with both hands (the clap, the fist seal; Jutsu.h PowerOf).
+void CastSpell(const std::string& id, uint64_t now, bool empowered) {
+    if (!jutsu::Ask(id, empowered)) {
         RefuseBuzz(now);
         return;
     }
@@ -4458,6 +4460,8 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     }
     const bool any = vrmenu::AnyPressed(hands);
     in.busy = HandSignsBusy(any);
+    // Knuckle to knuckle is the fist seal's (OneHandSeal.h), never the clap.
+    in.fistShape = onehandseal::Knuckles(hands, in.turn) || g_oneHand.fist();
 
     const handsigns::State before = g_handSigns.state();
     const handsigns::Output out = g_handSigns.Update(in);
@@ -4536,7 +4540,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "");
-        CastSpell(spell.effect, now);
+        CastSpell(spell.effect, now, true);  // the clap: both hands, empowered
     }
     if (out.cancelled != handsigns::Cancel::None) {
         Log("hand signs: the stance ends: %s%s%s", handsigns::CancelName(out.cancelled),
@@ -4592,7 +4596,6 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
 // Any free hand pointing at the middle of the chest, held 0.3 s, then that hand tipped: the
 // same spells as the clap's, with a weapon in the other hand or between punches. On while
 // hand_signs.txt is; its hold, timeout and idle. XR thread only.
-onehandseal::Recognizer g_oneHand;
 jutsu::Feel g_oneHandFeel;
 
 onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2], bool clapBusy) {
@@ -4649,10 +4652,20 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
     const onehandseal::State before = g_oneHand.state();
     const onehandseal::Output out = g_oneHand.Update(in);
     if (before == onehandseal::State::Idle && g_oneHand.state() == onehandseal::State::Forming) {
-        Log("one-hand seal: the %s hand points at the chest: its grip and trigger kept from the game",
-            out.side == 0 ? "left" : "right");
+        if (out.fist) {
+            Log("fist seal: both fists knuckle to knuckle at the chest: their grips and triggers kept "
+                "from the game");
+        } else {
+            Log("one-hand seal: the %s hand points at the chest: its grip and trigger kept from the game",
+                out.side == 0 ? "left" : "right");
+        }
     }
-    if (out.entered) {
+    if (out.entered && out.fist) {
+        PulseHand(0, 0.5f, 40000000, haptics::Category::Interaction);
+        PulseHand(1, 0.5f, 40000000, haptics::Category::Interaction);
+        Log("fist seal: SEAL (both fists, an EMPOWERED cast); now tip the fists 90 deg forward, back, "
+            "left (in) or right (out) and hold %.2f s", in.hold);
+    } else if (out.entered) {
         PulseHand(out.side, 0.5f, 40000000, haptics::Category::Interaction);
         Log("one-hand seal: SEAL with the %s hand (the other hand %s); now tip it 90 deg forward, "
             "back, in or out and hold %.2f s",
@@ -4683,8 +4696,10 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
     }
     if (out.cast) {
         PulseHand(out.side >= 0 ? out.side : 0, 0.9f, 120000000, haptics::Category::Interaction);
-        Log("one-hand seal: CAST %s", out.cast);
-        CastSpell(out.cast, now);
+        if (out.fist) PulseHand(0, 0.9f, 120000000, haptics::Category::Interaction);
+        Log("%s: CAST %s%s", out.fist ? "fist seal" : "one-hand seal", out.cast,
+            out.empowered ? " (EMPOWERED: two hands)" : "");
+        CastSpell(out.cast, now, out.empowered);
     }
     if (out.cancelled != onehandseal::Cancel::None) {
         Log("one-hand seal: ends: %s%s%s", onehandseal::CancelName(out.cancelled),

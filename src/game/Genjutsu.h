@@ -71,6 +71,18 @@ inline float SpareDamage(float health, float most, float damage) {
     return d > 0.0f ? d : 0.0f;
 }
 
+// An empowered cast (Jutsu.h PowerOf, two hands): after the spared hit Jin is healed up to
+// `share` of his most health (kKeepShare x the power: half). The health to write, or `health`
+// itself when he has that much already (or nothing is read).
+inline float HealTo(float health, float most, float share) {
+    if (!std::isfinite(health) || !std::isfinite(most) || !(most > 0.0f) || !std::isfinite(share)) {
+        return health;
+    }
+    if (share > 1.0f) share = 1.0f;
+    const float to = most * share;
+    return to > health ? to : health;
+}
+
 // --- The spell's state ----------------------------------------------------------------------
 
 enum class Verdict : uint8_t {

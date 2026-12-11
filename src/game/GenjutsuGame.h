@@ -15,7 +15,8 @@ namespace tsv::genjutsu {
 // The XR thread: the cast. `spend`: `resolve` of Ki (or Resolve) is taken on the camera update.
 // False (nothing armed, nothing paid): the damage step's hook is not in (safe mode, or the code
 // not found), or Jin is down.
-bool Arm(bool spend, float resolve);
+// `power` (Jutsu.h PowerOf): over 1 (two hands), Jin is also healed at the swap (Genjutsu.h HealTo).
+bool Arm(bool spend, float resolve, float power = 1.0f);
 // Any thread: it waits for a killing hit now.
 bool Armed();
 // Any thread: it is ended without a trigger (`why` for the log); false if it was not armed.

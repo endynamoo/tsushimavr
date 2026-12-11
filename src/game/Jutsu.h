@@ -106,6 +106,59 @@ inline Rule DefaultRule(Spell s) {
     }
 }
 
+// --- Empowered casts (2026-12-11) -----------------------------------------------------------
+//
+// The owner: "if you use two hands, you get a more powerful spell". A spell cast with both hands
+// (the clap's seal stance, or the fist seal) is EMPOWERED; the one-hand seal (OneHandSeal.h)
+// casts the plain one. Each spell's power is a multiplier on one thing of its own, logged at the
+// cast and by the spell:
+//   ghost_host  x1.5 ghosts (ghost_host.txt's `most`, 6 -> 9, at most GhostHost.h kMostGhosts)
+//   chi_homura  x2 the heal (chi_homura.txt's `steal`, 25% -> 50% of each hit back to Jin)
+//   kemuri      x3 smoke: three of the game's smoke bombs, at Jin's feet and kKemuriSpreadCm to
+//               either side, a wall of smoke
+//   hachiman    x5/3 cuts: a chain through up to 5 enemies instead of 3
+//   spirit_dog  x1.5 time: out 30 s instead of 20
+//   genjutsu    x2 the health kept: the spared hit leaves Jin half his health, not a quarter
+//   guide       x1 (nothing to empower)
+// The cost: x kEmpoweredCost (a quarter more) of what is spent here (Kemuri's Resolve when Jin
+// has no smoke bomb, Hachiman, the Spirit Dog, Genjutsu) and of the gate's check for Ghost Host
+// and Chi-Homura, whose own files' costs are spent by themselves unchanged. Two hands are slower
+// to free in a fight, so a little more Ki buys a lot more spell.
+inline constexpr float kEmpoweredCost = 1.25f;
+inline constexpr float kKemuriSpreadCm = 200.0f;
+
+inline float PowerOf(Spell s, bool empowered) {
+    if (!empowered) return 1.0f;
+    switch (s) {
+        case Spell::GhostHost: return 1.5f;
+        case Spell::ChiHomura: return 2.0f;
+        case Spell::Kemuri: return 3.0f;
+        case Spell::Hachiman: return 5.0f / 3.0f;
+        case Spell::SpiritDog: return 1.5f;
+        case Spell::Genjutsu: return 2.0f;
+        default: return 1.0f;
+    }
+}
+
+// What the power does to a spell's count `base` (ghosts, cuts, smoke bombs): rounded, 1..most.
+inline int Empowered(int base, float power, int most) {
+    if (!(power > 0.0f) || !std::isfinite(power)) power = 1.0f;
+    int n = static_cast<int>(std::lround(static_cast<float>(base) * power));
+    if (n < 1) n = 1;
+    if (n > most) n = most;
+    return n;
+}
+
+// A share (a heal, a kept health) times the power, at most `most`.
+inline float EmpoweredShare(float share, float power, float most = 1.0f) {
+    if (!(power > 0.0f) || !std::isfinite(power)) power = 1.0f;
+    const float v = share * power;
+    return v > most ? most : v;
+}
+
+// The cast's power for the log: "empowered (two hands) x1.5" or "one hand".
+inline const char* PowerWord(bool empowered) { return empowered ? "EMPOWERED (two hands)" : "plain"; }
+
 inline constexpr float kMostCost = 10.0f;
 inline constexpr float kMostCooldownS = 600.0f;
 
@@ -245,10 +298,12 @@ struct Decision {
 // The spells' cooldowns.
 class Book {
 public:
-    Decision Decide(Spell s, const Config& c, const Situation& in) const {
+    // `empowered`: a two-hand cast, its cost x kEmpoweredCost.
+    Decision Decide(Spell s, const Config& c, const Situation& in, bool empowered = false) const {
         Decision d;
         if (s == Spell::Count || !c.on) return d;
-        const Rule& r = c.rule(s);
+        Rule r = c.rule(s);
+        if (empowered) r.cost *= kEmpoweredCost;
         const float left = LeftS(s, in.now);
         if (left > 0.0f) {
             d.refusal = Refusal::Cooldown;

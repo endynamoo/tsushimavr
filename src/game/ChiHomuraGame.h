@@ -58,7 +58,8 @@ bool TakeClick();
 // The XR thread: the hand signs cast it (hand_signs.txt `chi_homura`, Jutsu.h): lit as the R3
 // click lights it, but with no pose (the hands are empty in the seal stance; the blade burns once
 // drawn). Its own gate still decides (cost, cooldown, a cutscene...). False: chi_homura.txt off.
-bool CastFromSign();
+// `power` (Jutsu.h PowerOf): an empowered (two-hand) cast steals more of each hit back (the heal).
+bool CastFromSign(float power = 1.0f);
 
 // The game's thread, each tick (the steady blend hook): the effects started, kept, stopped.
 void GameTick();
