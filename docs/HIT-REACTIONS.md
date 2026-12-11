@@ -1,6 +1,7 @@
 # Hit reactions: a hit enemy's body gives with the blow (research, 2026-12-11)
 
-> **Status (2026-12-11):** research only. Nothing built; no src changes. Every address below is
+> **Status (2026-12-11):** stage 1 (the head kick on a punch) is BUILT, untested in the headset:
+> see "Stage 1 as built" at the end. Stages 2 and 3 are research only. Every address below is
 > [static] unless marked [live] or [screen], from `GhostOfTsushima.exe` v1053.9.1110.1020.
 
 The owner: "Research how we can implement hit reactions to manipulate the meshes of hit enemies and
@@ -363,3 +364,43 @@ pure header with a selftest.
 | His joints by Jin's names (`NeckPoint`, in use) | Whether attachments (helmets, masks, hats) on enemies follow his palette as Jin's do [screen for Jin] |
 | `Blow` gives the point, the velocity, the blade, the power and the kind | Whether the game's colliders follow the written pose (harmless at these sizes; log a ray's hit against the joint for one bout) |
 | Every real hit already asks the game's directional Stumble (`+0x85A6D0`, = the script's `FLINCH`) | (b), later: the `DampedAdditive` / `FlinchAdditive` node inputs, and the jolt ids at `obj+0x610` |
+
+## Stage 1 as built (2026-12-11, untested in the headset)
+
+Files: `src/game/HitReact.h` (pure), `src/game/HitReactGame.cpp/.h`, `tests/hit_react_selftest.cpp`; one
+call in `CameraProbe.cpp OnModelPoseDone` after `ragdoll::OnPoseJob`; `RealHit.cpp HeadKick` from
+`PunchMeet` (every landed punch whose part is the head, the plain and the charged punch, people only;
+it runs before the head knock, launch or stagger is chosen, so all of them get it); `ragdoll::Owns`
+(one writer per pose). `hit_react.txt`: `off | probe | on`, `head`, `max`, `knee`, `hz`. **No file is
+`probe`** (logs only); nothing ships `on` until the headset says so.
+
+Where it differs from the plan above, and why:
+
+- **The chain is the skull and the neck's base only** (Jin's 17 turning 17..493, Jin's 12 turning
+  12..493). The chest (10) turns 10..590, which takes the arms: it needs its own block check, so it
+  waits for stage 2. The second link's 35% therefore lands on the neck, not the chest.
+- **The spring ends exactly.** With ζ = 0.55 at 3 Hz the plain spring is still about 0.2° at 450 ms
+  (not under 0.1°). A cosine fade from 0.9 to 1.35 periods (0.30 to 0.45 s at 3 Hz) brings it to 0;
+  the peak and the one overshoot are untouched.
+- **The write check is relative, on the head's tip.** `StickCheck`'s fixed 3 cm would pass a write that
+  does not show when the head moves under 3 cm. `WriteCheck` counts a check only while the written
+  joint is at least 1 cm off the game's, and matches when the drawn palette is nearer the written
+  place than half that. It watches the head block's joint farthest from the skull (it moves the most),
+  against the last two writes (the palette is filled after the hook, outside the slot's lock). It runs
+  once a session on `on`; a failure gives every head back and makes `on` act as `probe` until restart.
+- **Slots:** 4, keyed by `[person+0x278]+0x40`. A second punch on a head already reacting stacks on its
+  slot (up to 3 impulses, the oldest replaced). No first job within 100 ms: not taken. No job for 1 s
+  later: given up. The ragdoll taking him, or his palette moving: given up.
+
+Log lines (`tsushimavr.log`, prefix `hit react:`):
+
+- `hit react: probe: a punched head turns 12 deg at strength 1 (at most 18), nothing under 150 cm/s, ...`
+  (the switch, at start and on a change)
+- `hit react: Jin's head block by name: neck ..., skull ..., last ... (482 joints)` (once per Jin)
+- `hit react: the 653-joint rig (hashes ...): head block 12-493 (skull 17), 482 joints, 100% of its names Jin's: the head block passes`
+  (once per enemy rig: the contiguous-block hypothesis, answered)
+- `hit react: <who> punched at 152 cm (head; skull joint 17 by name, head block 12-493, 482 joints): fist 640 cm/s along (0.8,-0.5,0.1): strength 1.10 x size 1.0: peak 13.2 deg at the skull, 4.6 at the neck, 3.0 Hz: TAKEN slot 1 (probe: nothing written)`
+- `hit react: <who> NOT taken: <the punch killed him | a tap (under the floor) | the ragdoll owns him | a finisher holds him | his rig has no neck by name | head block a-b fails the check (71% names, 530 joints) | head block a-b fails the check (joint n is 52 cm from his skull) | no job of his in 100 ms | 4 slots busy>`
+- `hit react: <who> the write STICKS (the head's tip, joint n: 4.1 cm off the game's, 4.0 written; 10 of 10 checks)`
+  or `does NOT stick ... until the game restarts` (`on` only)
+- `hit react: <who> over after 0.45 s: 40 jobs, 38 writes, most 12.9 deg (the head 4.8 cm), 0 refused writes; the head block's farthest joint 24 cm from his skull`

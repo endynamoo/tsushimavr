@@ -1,0 +1,392 @@
+// Offline checks for hit reactions, stage 1 (src/game/HitReact.h, docs/HIT-REACTIONS.md):
+// 1. hit_react.txt's words; no file is probe.
+// 2. The strength: 0 under the floor, rising steadily, 1 at the knee, capped at 1.5; size tables.
+// 3. The spring: 0 at the start, its peak near a quarter period, exactly 0 by 0.45 s at 3 Hz.
+// 4. The world clock: slow motion stretches it, a pause holds it (RagdollDrive.h Clock).
+// 5. A punch along +X moves the skull toward +X; the neck follows less; joints outside the block
+//    are unchanged to the bit.
+// 6. NaN in, nothing written; a joint moved over 40 cm refused.
+// 7. Two jobs at the same age (both eyes) give the same pose; nothing accumulates.
+// 8. The by-name block check: Jin's own block passes, a shifted or foreign one fails.
+// 9. Stacking stays at or under 1.3 x max.
+// 10. The write check: a write that shows sticks, one that does not is caught.
+
+#include <cmath>
+#include <cstdio>
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+#include "game/HitReact.h"
+#include "game/RagdollDrive.h"  // Clock
+
+using namespace tsv::hitreact;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL: %s\n", name);
+    }
+}
+bool Near(float a, float b, float t) { return std::fabs(a - b) <= t; }
+
+void TestWords() {
+    Settings none = Parse(false, "");
+    Check("no file: probe", none.mode == Mode::Probe);
+    Check("off", Parse(true, "off").mode == Mode::Off);
+    Check("on", Parse(true, "on").mode == Mode::On);
+    Check("an empty file: probe", Parse(true, "").mode == Mode::Probe);
+    Settings t = Parse(true, "on head 10 max 15 knee 600 hz 4 # tuned");
+    Check("tuning words", t.mode == Mode::On && t.head == 10.0f && t.most == 15.0f && t.knee == 600.0f && t.hz == 4.0f);
+    Settings bad = Parse(true, "probe head 99 knee 10 hz 0");
+    Check("out-of-range numbers keep the defaults", bad.head == 12.0f && bad.knee == 500.0f && bad.hz == 3.0f);
+    char line[320];
+    Check("describe", Describe(t, line, sizeof(line)) > 0 && std::strstr(line, "WRITES") != nullptr);
+}
+
+void TestStrength() {
+    const Settings s;
+    Check("a tap does nothing", Strength(100.0f, s.floor, s.knee) == 0.0f);
+    Check("just under the floor", Strength(149.9f, s.floor, s.knee) == 0.0f);
+    Check("1 at the knee", Near(Strength(500.0f, s.floor, s.knee), 1.0f, 1e-5f));
+    float last = -1.0f;
+    bool rising = true, capped = true;
+    for (float v = 150.0f; v <= 20000.0f; v += 10.0f) {
+        const float k = Strength(v, s.floor, s.knee);
+        rising = rising && k >= last;
+        capped = capped && k <= 1.5f;
+        last = k;
+    }
+    Check("rises steadily", rising);
+    Check("never over 1.5", capped);
+    Check("near 1.5 when very fast", Strength(1.0e5f, s.floor, s.knee) > 1.49f);
+    Check("continuous at the knee", Near(Strength(500.1f, s.floor, s.knee), 1.0f, 1e-3f));
+    Check("NaN speed: nothing", Strength(NAN, s.floor, s.knee) == 0.0f);
+    // The doc's example: 600 cm/s, about 1.08; 12.7 deg at the skull, 4.5 at the neck.
+    const float k = Strength(600.0f, s.floor, s.knee);
+    Check("600 cm/s", Near(k, 1.077f, 0.01f));
+    Check("the skull's peak", Near(PeakAt(s, k, 1.0f, 0) / kDegree, 12.9f, 0.2f));
+    Check("the neck's peak", Near(PeakAt(s, k, 1.0f, 1) / kDegree, 4.5f, 0.1f));
+    Check("the cap", Near(PeakAt(s, 1.5f, 0.5f, 0) / kDegree, s.most, 1e-4f));
+    Check("no strength, no peak", PeakAt(s, 0.0f, 1.0f, 0) == 0.0f);
+    Check("a brute is stiffer", SizeFor("Brute", 0) == 2.2f && SizeFor("OniBrute", 0) == 2.2f);
+    Check("a shieldman", SizeFor("Shieldman", 0) == 1.2f && SizeFor("Samurai", 0) == 1.2f);
+    Check("an elite and a boss", SizeFor("Skirmisher", 1) == 1.5f && SizeFor("Skirmisher", 2) == 2.5f);
+    Check("normal", SizeFor("Skirmisher", 0) == 1.0f && SizeFor(nullptr, 0) == 1.0f);
+}
+
+void TestSpring() {
+    const Settings s;
+    Check("0 at the start", SpringAt(0.0f, s.hz, s.zeta) == 0.0f);
+    Check("0 before", SpringAt(-0.1f, s.hz, s.zeta) == 0.0f);
+    Check("small just after (no pop)", SpringAt(0.002f, s.hz, s.zeta) < 0.1f);
+    float most = 0.0f, at = 0.0f;
+    for (float t = 0.0f; t < 0.5f; t += 0.0005f) {
+        const float g = SpringAt(t, s.hz, s.zeta);
+        if (g > most) {
+            most = g;
+            at = t;
+        }
+    }
+    Check("peak 1", Near(most, 1.0f, 1e-3f));
+    Check("peak near a quarter period", at > 0.04f && at <= 0.25f / s.hz + 0.005f);
+    float under = 0.0f;
+    for (float t = at; t < 0.45f; t += 0.0005f) under = std::fmin(under, SpringAt(t, s.hz, s.zeta));
+    Check("one small overshoot back", under < -0.05f && under > -0.35f);
+    Check("under 0.1 deg of an 18 deg peak by 0.44 s",
+          std::fabs(SpringAt(0.44f, s.hz, s.zeta)) * 18.0f < 0.1f);
+    Check("exactly 0 by 0.45 s", SpringAt(0.45f, s.hz, s.zeta) == 0.0f && SpringEnd(s.hz) <= 0.4501f);
+    float worst = 0.0f;
+    for (float t = 0.0f; t < 0.46f; t += 0.0005f) {
+        worst = std::fmax(worst, std::fabs(SpringAt(t + 0.0005f, s.hz, s.zeta) - SpringAt(t, s.hz, s.zeta)));
+    }
+    Check("smooth (no step over 2% a half ms)", worst < 0.02f);
+}
+
+void TestClock() {
+    const Settings s;
+    // Real time: 90 jobs a second for 0.3 s.
+    tsv::ragdoll::Clock real, slow, paused;
+    float ageReal = 0.0f, ageSlow = 0.0f, agePaused = 0.0f;
+    for (int i = 0; i <= 27; ++i) {
+        const double wall = 10.0 + i / 90.0;
+        ageReal += real.Next(wall, 1.0f, 0.25f);
+        ageSlow += slow.Next(wall, 0.1f, 0.25f);   // Mushin's x0.10
+        agePaused += paused.Next(wall, 0.0f, 0.25f);
+    }
+    Check("real time", Near(ageReal, 0.3f, 0.002f));
+    Check("slow motion stretches it", Near(ageSlow, 0.03f, 0.001f));
+    Check("a pause holds it", agePaused == 0.0f);
+    Check("still at the peak's side in slow motion", SpringAt(ageSlow, s.hz, s.zeta) > 0.5f);
+    tsv::ragdoll::Clock gap;
+    gap.Next(1.0, 1.0f, 0.25f);
+    Check("no catch-up after a stall", gap.Next(3.0, 1.0f, 0.25f) == 0.0f);
+}
+
+// A synthetic rig: 20 joints, a head block 5..14 (neck base 5, skull 8) standing up +Z.
+constexpr int kJoints = 20, kFirst = 5, kSkull = 8, kLast = 14;
+std::vector<float> Rig() {
+    std::vector<float> m(kJoints * 16, 0.0f);
+    for (int j = 0; j < kJoints; ++j) {
+        float* r = m.data() + j * 16;
+        r[0] = r[5] = r[10] = r[15] = 1.0f;
+        r[12] = 0.5f * j;
+        r[13] = 0.0f;
+        r[14] = j < kFirst ? 100.0f + 5.0f * j : j <= kSkull ? 150.0f + 3.0f * (j - kFirst) : 160.0f + 2.0f * (j - kSkull);
+    }
+    return m;
+}
+
+// The whole write as the hook does it, on a copy of the rig's block, for an age.
+bool Pose(std::vector<float>* rig, const Impulse* imps, int n, const Settings& s) {
+    const int size = kLast - kFirst + 1, skull = kSkull - kFirst;
+    float* block = rig->data() + kFirst * 16;
+    std::vector<float> game(block, block + size * 16), buf = game;
+    float pivots[kLinks][3];
+    std::memcpy(pivots[0], game.data() + skull * 16 + 12, sizeof(pivots[0]));
+    std::memcpy(pivots[1], game.data() + 12, sizeof(pivots[1]));
+    float delta[kLinks][9], angle[kLinks];
+    if (!Turns(imps, n, s, delta, angle)) return false;
+    if (!ApplyTurns(buf.data(), game.data(), size, skull, delta, pivots)) return false;
+    std::memcpy(block, buf.data(), buf.size() * sizeof(float));
+    return true;
+}
+
+Impulse Punch(const std::vector<float>& rig, const float way[3], float strength, const Settings& s, float age) {
+    Impulse m;
+    m.used = true;
+    const float* face = rig.data() + (kSkull + 2) * 16 + 12;  // a little above the skull
+    const float at[3] = {face[0] - 8.0f, face[1], face[2]};      // in front of it, against +X
+    float pivots[kLinks][3];
+    std::memcpy(pivots[0], rig.data() + kSkull * 16 + 12, sizeof(pivots[0]));
+    std::memcpy(pivots[1], rig.data() + kFirst * 16 + 12, sizeof(pivots[1]));
+    Aim(&m, at, way, pivots);
+    for (int l = 0; l < kLinks; ++l) m.peak[l] = PeakAt(s, strength, 1.0f, l);
+    m.age = age;
+    return m;
+}
+
+void TestWrite() {
+    const Settings s;
+    const float x[3] = {1.0f, 0.0f, 0.0f};
+    const std::vector<float> game = Rig();
+    std::vector<float> rig = game;
+    const Impulse m = Punch(game, x, 1.0f, s, 0.06f);
+    Check("aimed", m.aimed && m.hasAxis[0] && m.hasAxis[1]);
+    Check("written", Pose(&rig, &m, 1, s));
+    const float* top0 = game.data() + kLast * 16 + 12;
+    const float* top1 = rig.data() + kLast * 16 + 12;
+    Check("the head's top moves toward +X", top1[0] - top0[0] > 1.0f);
+    Check("not sideways", Near(top1[1], top0[1], 1e-3f));
+    const float* neck0 = game.data() + (kSkull - 1) * 16 + 12;
+    const float* neck1 = rig.data() + (kSkull - 1) * 16 + 12;
+    Check("the neck follows, less", neck1[0] - neck0[0] > 0.0f && neck1[0] - neck0[0] < top1[0] - top0[0]);
+    Check("the neck's base stays (its own pivot)",
+          std::memcmp(game.data() + kFirst * 16 + 12, rig.data() + kFirst * 16 + 12, 12) == 0);
+    Check("outside the block unchanged to the bit",
+          std::memcmp(game.data(), rig.data(), kFirst * 16 * sizeof(float)) == 0 &&
+              std::memcmp(game.data() + (kLast + 1) * 16, rig.data() + (kLast + 1) * 16,
+                          (kJoints - kLast - 1) * 16 * sizeof(float)) == 0);
+    // Joint lengths kept (rigid turns).
+    const float* a0 = game.data() + kSkull * 16 + 12;
+    const float* a1 = rig.data() + kSkull * 16 + 12;
+    const float d0 = std::hypot(top0[0] - a0[0], top0[1] - a0[1], top0[2] - a0[2]);
+    const float d1 = std::hypot(top1[0] - a1[0], top1[1] - a1[1], top1[2] - a1[2]);
+    Check("rigid", Near(d0, d1, 1e-3f));
+    // The doc's example size: a 600 cm/s punch moves the face a few cm.
+    std::vector<float> doc = game;
+    const Impulse p = Punch(game, x, Strength(600.0f, s.floor, s.knee), s, 0.063f);
+    Pose(&doc, &p, 1, s);
+    const float* face0 = game.data() + kLast * 16 + 12;
+    const float* face1 = doc.data() + kLast * 16 + 12;
+    const float moved = std::hypot(face1[0] - face0[0], face1[1] - face0[1], face1[2] - face0[2]);
+    Check("subtle: a few cm at the top of the head", moved > 2.0f && moved < 8.0f);
+    // The other way.
+    std::vector<float> back = game;
+    const float minusX[3] = {-1.0f, 0.0f, 0.0f};
+    const Impulse b = Punch(game, minusX, 1.0f, s, 0.06f);
+    Pose(&back, &b, 1, s);
+    Check("a punch along -X moves it toward -X", back[kLast * 16 + 12] < game[kLast * 16 + 12] - 1.0f);
+    // At age 0 and after the end: nothing turns.
+    std::vector<float> start = game;
+    const Impulse z = Punch(game, x, 1.0f, s, 0.0f);
+    Check("age 0: nothing to write", !Pose(&start, &z, 1, s));
+    const Impulse e = Punch(game, x, 1.0f, s, 0.5f);
+    Check("over", Over(e, s) && !Over(m, s));
+    // A push straight through the pivots turns nothing about them.
+    Impulse through;
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    float pivots[kLinks][3] = {{0, 0, 0}, {0, 0, -10}};
+    const float at[3] = {0.0f, 0.0f, 10.0f};
+    Aim(&through, at, up, pivots);
+    Check("through the pivot: no axis", !through.hasAxis[0] && !through.hasAxis[1]);
+}
+
+void TestGuards() {
+    const Settings s;
+    const float x[3] = {1.0f, 0.0f, 0.0f};
+    std::vector<float> game = Rig();
+    game[(kSkull + 3) * 16 + 2] = NAN;  // a NaN in his pose
+    std::vector<float> rig = game;
+    const Impulse m = Punch(Rig(), x, 1.0f, s, 0.06f);
+    Check("NaN in: nothing written", !Pose(&rig, &m, 1, s));
+    Check("NaN in: the pose untouched", std::memcmp(game.data(), rig.data(), game.size() * sizeof(float)) == 0);
+    // A joint far from the pivot moved over 40 cm: refused.
+    std::vector<float> far = Rig();
+    far[kLast * 16 + 14] = 600.0f;  // 4.4 m above his skull
+    std::vector<float> farCopy = far;
+    Settings big = s;
+    big.most = 30.0f;
+    big.head = 30.0f;
+    const Impulse f = Punch(Rig(), x, 1.5f, big, 0.06f);
+    Check("over 40 cm moved: refused", !Pose(&farCopy, &f, 1, big));
+    // A broken world matrix.
+    const float flat[16] = {0};
+    float out[3];
+    const float p[3] = {1, 2, 3};
+    Check("a degenerate world matrix", !WorldToModel(flat, p, out));
+}
+
+void TestEyes() {
+    const Settings s;
+    const float x[3] = {1.0f, 0.0f, 0.0f};
+    const std::vector<float> game = Rig();
+    std::vector<float> left = game, right = game;
+    const Impulse m = Punch(game, x, 1.0f, s, 0.08f);
+    Pose(&left, &m, 1, s);
+    Pose(&right, &m, 1, s);
+    Check("both eyes the same pose", std::memcmp(left.data(), right.data(), left.size() * sizeof(float)) == 0);
+    // The game rewrites the buffer each job: the same age on a fresh pose gives the same again.
+    std::vector<float> again = game;
+    Pose(&again, &m, 1, s);
+    Check("nothing accumulates", std::memcmp(left.data(), again.data(), left.size() * sizeof(float)) == 0);
+}
+
+void TestFrames() {
+    // A turned (90 deg about Z), scaled and moved world matrix: back and forth.
+    const float world[16] = {0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 100, 200, 300, 1};
+    const float p[3] = {3.0f, -4.0f, 5.0f};
+    float w[3], back[3];
+    tsv::deathprobe::ModelToWorld(world, p, w);
+    Check("world to model", WorldToModel(world, w, back) && Near(back[0], p[0], 1e-3f) &&
+                                Near(back[1], p[1], 1e-3f) && Near(back[2], p[2], 1e-3f));
+    const float dir[3] = {1.0f, 0.0f, 0.0f};
+    float d[3];
+    Check("a direction ignores the place", WorldToModel(world, dir, d, false) && Near(d[1], -0.5f, 1e-5f));
+}
+
+void TestBlock() {
+    // Jin's 655 names (any unique values), his block 12..493 sorted.
+    std::vector<uint64_t> jin(kJinJoints);
+    for (int i = 0; i < kJinJoints; ++i) jin[i] = 0x1000 + static_cast<uint64_t>(i) * 7919u;
+    std::vector<uint64_t> block(jin.begin() + kJinNeck, jin.begin() + kJinLastHead + 1);
+    std::sort(block.begin(), block.end());
+    const uint64_t neck = jin[kJinNeck], skull = jin[kJinSkull], last = jin[kJinLastHead];
+    Block own = CheckBlock(jin.data(), kJinJoints, block.data(), kJinBlock, neck, skull, last);
+    Check("Jin's own block passes", own.ok() && own.first == 12 && own.skull == 17 && own.last == 493 &&
+                                        own.size == 482 && own.shared == 1.0f);
+    // An enemy's 653-joint rig: the same names, two fewer joints elsewhere, shifted by 3.
+    std::vector<uint64_t> enemy(653, 0);
+    for (int i = 0; i < 653; ++i) enemy[i] = 0x900000 + i;
+    for (int i = kJinNeck; i <= kJinLastHead; ++i) enemy[i + 3] = jin[i];
+    Block shifted = CheckBlock(enemy.data(), 653, block.data(), kJinBlock, neck, skull, last);
+    Check("the same block, shifted in his rig, passes", shifted.ok() && shifted.first == 15 && shifted.last == 496);
+    // 40 of his own joints inside the block, the names otherwise Jin's: 92% passes; 60: 88% fails.
+    std::vector<uint64_t> some = enemy;
+    for (int i = 0; i < 40; ++i) some[100 + i] = 0x777000 + i;
+    Check("92% names passes", CheckBlock(some.data(), 653, block.data(), kJinBlock, neck, skull, last).ok());
+    for (int i = 40; i < 60; ++i) some[100 + i] = 0x777000 + i;
+    const Block few = CheckBlock(some.data(), 653, block.data(), kJinBlock, neck, skull, last);
+    Check("88% names fails", !few.ok() && few.why == BlockWhy::Names && Near(few.shared, 0.876f, 0.01f));
+    // The last joint's name far off: a block too big.
+    std::vector<uint64_t> big = enemy;
+    std::swap(big[kJinLastHead + 3], big[640]);
+    const Block wide = CheckBlock(big.data(), 653, block.data(), kJinBlock, neck, skull, last);
+    Check("a block too big fails", !wide.ok() && wide.why == BlockWhy::Size);
+    // A shifted range: the last head joint's name near the neck (a short block).
+    std::vector<uint64_t> shortRig = enemy;
+    std::swap(shortRig[kJinLastHead + 3], shortRig[300]);
+    const Block small = CheckBlock(shortRig.data(), 653, block.data(), kJinBlock, neck, skull, last);
+    Check("a short block fails", !small.ok() && small.why == BlockWhy::Size);
+    // No neck by name (an animal's rig).
+    std::vector<uint64_t> beast(122);
+    for (int i = 0; i < 122; ++i) beast[i] = 0x5000 + i;
+    Check("no neck by name", CheckBlock(beast.data(), 122, block.data(), kJinBlock, neck, skull, last).why ==
+                                 BlockWhy::NoNeck);
+    // Out of order.
+    std::vector<uint64_t> order = enemy;
+    std::swap(order[kJinNeck + 3], order[kJinLastHead + 3]);
+    Check("out of order", CheckBlock(order.data(), 653, block.data(), kJinBlock, neck, skull, last).why ==
+                              BlockWhy::Order);
+    // The distance check.
+    std::vector<float> rig = Rig();
+    int which = -1;
+    const float far = FarthestFromSkull(rig.data() + kFirst * 16, kLast - kFirst + 1, kSkull - kFirst, &which);
+    Check("all near the skull", far < kNearSkullCm && which >= 0);
+    rig[(kLast)*16 + 14] += 60.0f;
+    Check("a joint 60 cm off fails",
+          FarthestFromSkull(rig.data() + kFirst * 16, kLast - kFirst + 1, kSkull - kFirst, &which) > kNearSkullCm &&
+              which == kLast - kFirst);
+}
+
+void TestStack() {
+    const Settings s;
+    const float x[3] = {1.0f, 0.0f, 0.0f};
+    const std::vector<float> game = Rig();
+    Impulse three[3];
+    for (int i = 0; i < 3; ++i) three[i] = Punch(game, x, 1.5f, s, 0.063f);
+    float delta[kLinks][9], angle[kLinks];
+    Turns(three, 3, s, delta, angle);
+    Check("three at the cap stay at 1.3 x max", angle[0] <= kStackCap * s.most * kDegree + 1e-5f &&
+                                                     angle[0] > s.most * kDegree);
+    Impulse one = three[0];
+    Turns(&one, 1, s, delta, angle);
+    Check("one alone is at most max", angle[0] <= s.most * kDegree + 1e-5f);
+    // Opposite punches cancel.
+    const float minusX[3] = {-1.0f, 0.0f, 0.0f};
+    Impulse pair[2] = {Punch(game, x, 1.0f, s, 0.06f), Punch(game, minusX, 1.0f, s, 0.06f)};
+    Turns(pair, 2, s, delta, angle);
+    Check("opposite punches cancel", angle[0] < 1e-4f);
+    Impulse unused[2];
+    Check("no impulses: nothing", !Turns(unused, 2, s, delta, angle));
+}
+
+void TestWriteCheck() {
+    WriteCheck sticks;
+    for (int i = 0; i < 12; ++i) sticks.Add(0.2f, 4.0f, 4.1f);
+    Check("a write that shows sticks", sticks.Known() && sticks.Sticks() && sticks.checks() == 10 &&
+                                           Near(sticks.written(), 4.1f, 1e-4f) && Near(sticks.drawn(), 4.0f, 1e-4f));
+    WriteCheck undone;
+    for (int i = 0; i < 10; ++i) undone.Add(2.0f, 0.0f, 2.0f);  // the palette is the game's: 2 cm off ours
+    Check("a write that does not show is caught", undone.Known() && !undone.Sticks());
+    WriteCheck tiny;
+    for (int i = 0; i < 20; ++i) tiny.Add(0.1f, 0.1f, 0.3f);  // too small a write to tell
+    Check("tiny writes do not count", !tiny.Known() && tiny.checks() == 0);
+    WriteCheck nan;
+    nan.Add(NAN, 1.0f, 4.0f);
+    Check("NaN does not count", nan.checks() == 0);
+}
+
+}  // namespace
+
+int main() {
+    TestWords();
+    TestStrength();
+    TestSpring();
+    TestClock();
+    TestWrite();
+    TestGuards();
+    TestEyes();
+    TestFrames();
+    TestBlock();
+    TestStack();
+    TestWriteCheck();
+    std::printf("hit_react_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}

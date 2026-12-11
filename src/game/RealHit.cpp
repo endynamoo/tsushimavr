@@ -33,6 +33,7 @@
 #include "game/DirectBlock.h"
 #include "game/LiveRagdoll.h"
 #include "game/RagdollGame.h"
+#include "game/HitReactGame.h"
 #include "game/DismemberGame.h"
 #include "game/DodgeCounter.h"
 #include "game/DodgeWindowGame.h"
@@ -7405,6 +7406,19 @@ const char* HeadLaunch(uintptr_t jin, uintptr_t target, const HeadLaunchPlan& pl
     return launched ? "LAUNCHED (a hard head punch)" : "the head punch launch FAILED";
 }
 
+// hit_react.txt (HitReactGame.h, docs/HIT-REACTIONS.md stage 1): a landed punch to his head kicks
+// it back with the blow, on top of whatever reaction the punch gave him. Logs whether it is taken.
+void HeadKick(uintptr_t jin, uintptr_t target, const float at[3], const float velocity[3], float height,
+              bool killed) {
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    const eliteboss::Rank rank = eliteboss::RankOf(flags, archetype);
+    hitreact::NotePunch(jin, target, at, velocity, height, killed, animal::Name(archetype),
+                        static_cast<int>(rank));
+}
+
 // A ray of a fist met something: through the held scabbard's blunt path (BluntTarget), a person
 // takes the katana's hit by the fist's own scale. The fist is the bare hands' hand weapon
 // (unarmed::BareHands, HandWeapon.h): its knuckles' strike, its speed band, its wear, its
@@ -7497,6 +7511,9 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         NoteFoe(target);
         xr::PunchPulse(side, weapon::StrikeFeel(hands, speed));
         const bool killed = !(before > hit.amount);
+        if (where.part == damage::Part::Head && !beast) {
+            HeadKick(jin, target, ray.at, velocity, measured, killed);
+        }
         static weapon::StaggerQuiet quiet;
         const char* stagger = "no stagger (nostagger, or slower than stagger)";
         const char* head = nullptr;  // the head punch's knock-down (HeadKnock.h)
@@ -7557,6 +7574,9 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     }
     const bool made = MakeHit(hit);
     const bool killed = made && !(before > hit.amount);
+    if (made && where.part == damage::Part::Head && !beast) {
+        HeadKick(jin, target, ray.at, velocity, measured, killed);
+    }
     Log("charge punch: right hit %llX (%s %s, archetype %d, flags %08X, most health %.0f) at %.0f "
         "cm/s: %s, %.1f into %.2f health (%s; the punch alone %.1f)%s",
         static_cast<unsigned long long>(target), eliteboss::RankName(rank), animal::Name(archetype),

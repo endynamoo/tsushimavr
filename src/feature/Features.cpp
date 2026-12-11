@@ -33,6 +33,7 @@
 #include "game/HandInteractGame.h"
 #include "game/HeadwearGame.h"
 #include "game/HitLog.h"
+#include "game/HitReactGame.h"
 #include "game/HitsToKillGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/ItemBannerGame.h"
@@ -187,6 +188,7 @@ void Build(Registry& r) {
     r.Add(&deathprobe::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     r.Add(&handinteract::TableRow(), {.stage = kSwordTimer});
     r.Add(&ragdoll::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
+    r.Add(&hitreact::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     r.Add(&enemyweapons::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     // foreignweapon's removal gives a taken weapon back through enemyweapons, and its step
     // follows enemyweapons' (it reads its `take`): so after it.
