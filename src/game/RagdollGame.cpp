@@ -948,6 +948,14 @@ void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output) {
     }
 }
 
+bool Owns(uintptr_t output) {
+    if (!output || g_live.load(std::memory_order_relaxed) == 0) return false;
+    for (const Slot& s : g_slots) {
+        if (s.output.load(std::memory_order_acquire) == output) return true;
+    }
+    return false;
+}
+
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
 namespace {
 

@@ -38,6 +38,9 @@ const char* StartLive(uintptr_t person, uintptr_t jin, const float atCm[3], cons
 // The pose hook, for every job but Jin's and a known horse's (any worker thread): one atomic
 // load unless a ragdoll's corpse.
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
+// Whether a ragdoll (a corpse's or a live one) holds the job with this output now (any thread):
+// hit_react.txt steps aside for it (one writer per pose).
+bool Owns(uintptr_t output);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();

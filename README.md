@@ -1,3 +1,5 @@
+> **📣 The pre-beta update lands today, Friday 2026-12-11.** Our goals: bring back more enemies and the full difficulty with the spawner crash fixed, make perfect parries count as the game's own, and clear the HUD for good, with a new trailer tonight.
+
 <p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
   <img src="assets/mushin-final.gif" width="49%" alt="Mushin: the world slows and each cut chains to the next enemy">
@@ -11,7 +13,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.50, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.51, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
