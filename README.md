@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.35, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.36, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 > **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
 
@@ -297,7 +297,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
   For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
   game's own fire (the fire is new and untested)
-  - 🟡 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
+  - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
 - 🟡 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front, kill him and drop smoke for a chain of assassinations
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
@@ -514,6 +514,10 @@ gadgets, and in menus.
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![Under a stormy sky, Jin pulls a fallen Mongol's saber into his hand, then cuts down an enemy with it](assets/enemy-sword.gif)
+
+*Take the enemy's sword: force pull a fallen Mongol's saber into your hand and fight with it. Swords for now, more weapons later (2026-12-10, bout 288).*
 
 ![Bare-handed, Jin fights Mongols in a sunny village yard, punching them to the ground with both fists](assets/hand-to-hand.gif)
 
