@@ -6,6 +6,8 @@
 
 #include <windows.h>
 
+#include <safetyhook.hpp>
+
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -21,9 +23,89 @@ namespace {
 // The game's "defeat this member" (+0x9455A0; MoreEnemies.cpp checks its bytes with the
 // horde's): nothing if its state (+0xA4) is 3; with a person, the person's own defeat; with
 // none, the roster's member state setter (state 3). The member stays in the roster's list.
-constexpr uintptr_t kDefeatMemberAt = 0x9455A0;
 
-using DefeatMemberFn = void (*)(uintptr_t member);
+// The member's person (docs/SPAWN-NEVER-APPEARS.md): the roster's "make member i's person"
+// (+0xB4BA50: +0xB941B0(manager, list[i], 1, 1), then [person+0x1670]+0x29C = -1), the person
+// maker it calls, and the warp's placing calls (PLACE-JIN.md): SetWorldMatrix and the velocity
+// and spin setters (vtable +0x178 / +0x180 of CStep, CStepSwap and CHero alike). Each checked
+// byte for byte at SetGame.
+constexpr uintptr_t kMemberPersonAt = 0xB4BA50;
+constexpr uint8_t kMemberPersonCode[] = {
+    0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x81, 0x20, 0x02, 0x00, 0x00, 0x41, 0xB9, 0x01, 0x00, 0x00,
+    0x00, 0x48, 0x8B, 0x0D, 0x28, 0x90, 0x9B, 0x02, 0x45, 0x8B, 0xC1, 0x48, 0x63, 0xD2, 0x48, 0x8B,
+    0x14, 0xD0, 0xE8, 0x39, 0x87, 0x04, 0x00, 0x48, 0x8B, 0xC8, 0x48, 0x85, 0xC0, 0x75, 0x05, 0x48,
+    0x83, 0xC4, 0x28, 0xC3, 0x48, 0x8B, 0x80, 0x70, 0x16, 0x00, 0x00, 0x48, 0xC7, 0x80, 0x9C, 0x02,
+    0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0x8B, 0xC1, 0x48, 0x83, 0xC4, 0x28, 0xC3};
+constexpr uintptr_t kPersonMakerAt = 0xB941B0;
+constexpr uint8_t kPersonMakerCode[] = {
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57,
+    0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x72, 0x40,
+    0x4C, 0x8B, 0xF2, 0x48, 0x8B, 0x6A, 0x70};
+constexpr uintptr_t kSetWorldMatrixAt = 0x93F2E0;
+constexpr uint8_t kSetWorldMatrixCode[] = {0x40, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00,
+                                           0x00, 0x00, 0x48, 0x8B, 0x05};
+constexpr uintptr_t kSetVelocityAt = 0x591F50, kSetSpinAt = 0x591F80;
+constexpr uint8_t kSetterCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8};
+constexpr uintptr_t kSlotVelocity = 0x178, kSlotSpin = 0x180;
+constexpr uintptr_t kWorldMatrix = 0x150;  // an entity's world matrix (16 floats, rows)
+
+// The encounter's rosters (docs/SPAWN-NEVER-APPEARS.md "The crash of 14:49"): [enc+0x740] with
+// count +0x748, and [enc+0x758] with count +0x760 (+0x8B9430 tests both for null entries).
+constexpr uintptr_t kRosterEncounter = 0x250;
+constexpr uintptr_t kEncounterRosters = 0x740, kEncounterRosterCount = 0x748;
+constexpr uintptr_t kEncounterReady = 0x758, kEncounterReadyCount = 0x760;
+// A person's member (+0x6A01B0 sets it).
+constexpr uintptr_t kPersonMember = 0x3E90;
+// The backstop: the combat director's walk of its encounter's rosters (+0xA4B5A0) at its read of
+// one roster (+0xA4B5F5 `mov rax,[rsi]; mov rbx,[rax+0x220]; movsxd rax,[rax+0x228]; lea
+// rdi,[rbx+rax*8]`); a null roster goes on to the walk's next one (+0xA4BA08 `add rsi,8; mov
+// [rsp+0x28],rsi; cmp rsi,rbp; jne`), where it would have crashed.
+constexpr uintptr_t kDirectorRosterAt = 0xA4B5F5;
+constexpr uint8_t kDirectorRosterCode[] = {0x48, 0x8B, 0x06, 0x48, 0x8B, 0x98, 0x20, 0x02, 0x00, 0x00, 0x48,
+                                           0x63, 0x80, 0x28, 0x02, 0x00, 0x00, 0x48, 0x8D, 0x3C, 0xC3};
+constexpr uintptr_t kDirectorNextAt = 0xA4BA08;
+constexpr uint8_t kDirectorNextCode[] = {0x48, 0x83, 0xC6, 0x08, 0x48, 0x89, 0x74, 0x24, 0x28,
+                                         0x48, 0x3B, 0xF5, 0x0F, 0x85};
+// The second net (crash 12): the director's other walk of [encounter+0x740] (+0xA49CE0, from its
+// update +0xA47070), at its read of one roster (+0xA49D20 `mov rax,[rsi]; mov rbx,[rax+0x220]`);
+// a null roster goes on to the walk's next one (+0xA49E61 `add rsi,8; cmp rsi,rbp; jne`), the
+// same place a roster with no members goes.
+constexpr uintptr_t kWalkRosterAt = 0xA49D20;
+constexpr uint8_t kWalkRosterCode[] = {0x48, 0x8B, 0x06, 0x48, 0x8B, 0x98, 0x20, 0x02, 0x00, 0x00};
+constexpr uintptr_t kWalkNextAt = 0xA49E61;
+constexpr uint8_t kWalkNextCode[] = {0x48, 0x83, 0xC6, 0x08, 0x48, 0x3B, 0xF5, 0x0F, 0x85};
+
+// The game's weak slots (+0x8427A0 registers `slot` with `holder` = object+0x10, +0x842890 takes it
+// out; the end of the object, +0x848450, clears every slot still registered with it).
+constexpr uintptr_t kWeakRegAt = 0x8427A0, kWeakUnregAt = 0x842890;
+constexpr uint8_t kWeakRegCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48,
+                                    0x83, 0xEC, 0x20, 0x48, 0x83, 0x39, 0x00};
+constexpr uint8_t kWeakUnregCode[] = {0x4C, 0x8B, 0xCA, 0x48, 0x3B, 0x11, 0x75, 0x08,
+                                      0x48, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0xC3};
+using WeakFn = void (*)(uintptr_t holder, uintptr_t* slot);
+// Every counted object of the game (rosters, encounters) carries this word at +0xC (+0x7E03F0).
+constexpr uint32_t kObjectMagic = 0xBEDFAD96;
+
+// The kind's character record (+0xB93AD0(manager, kind, 1): a lookup, the person maker's first
+// step): its template at +8, or +0x10 for a member whose +0x68 is 1 (+0x945630).
+constexpr uintptr_t kKindRecordAt = 0xB93AD0;
+constexpr uint8_t kKindRecordCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B,
+                                       0xDA, 0x48, 0x8B, 0xF9, 0x48, 0x83, 0xFA, 0xFF, 0x0F, 0x84};
+using KindRecordFn = uintptr_t (*)(uintptr_t manager, uint64_t kind, int32_t flag);
+
+// The game's end of an entity and its tree (+0x849E30), what the world's teardown calls for each
+// root entity (+0x9A0AA4).
+constexpr uintptr_t kEndEntityAt = 0x849E30;
+constexpr uint8_t kEndEntityCode[] = {0x48, 0x8B, 0xC4, 0x55, 0x56, 0x48, 0x8D, 0xA8, 0x28, 0xFE,
+                                      0xFF, 0xFF, 0x48, 0x81, 0xEC, 0xC8, 0x02, 0x00, 0x00, 0xF6,
+                                      0x81, 0xE2, 0x00, 0x00, 0x00, 0x08};
+constexpr uintptr_t kEntityFlags = 0xE2;  // bit 8: ended
+using EndEntityFn = void (*)(uintptr_t entity);
+
+using MemberPersonFn = uintptr_t (*)(uintptr_t roster, int32_t index);
+using SetMatrixFn = void (*)(uintptr_t entity, const float* matrix);
+using SetVectorFn = void (*)(uintptr_t entity, const float* vector);
+
 using MaySpawnFn = bool (*)(uintptr_t manager, uint64_t kind);
 using MakeMemberFn = uintptr_t* (*)(uintptr_t manager, uintptr_t* member, uintptr_t roster,
                                     uintptr_t entry, int32_t index);
@@ -42,6 +124,33 @@ std::atomic<uintptr_t> g_base{0};
 std::atomic<bool> g_ready{false};
 std::atomic<int> g_cap{48};
 std::atomic<float> g_fps{50.0f};
+std::atomic<bool> g_personOn{true};     // more_enemies.txt `person`
+std::atomic<bool> g_personReady{false}; // the person code's bytes are as expected
+std::atomic<bool> g_recordReady{false}; // the kind record lookup's bytes are as expected
+std::atomic<bool> g_endReady{false};    // the entity end's bytes are as expected
+std::atomic<bool> g_weakReady{false};   // the weak slot calls' bytes are as expected
+uint64_t g_listOut = 0, g_nullsOut = 0, g_weakFaults = 0;  // under g_lock: taken out of our encounters
+SafetyHookMid g_walkGuard;              // the second net (kWalkRosterAt)
+std::atomic<uint64_t> g_walkNulls{0};   // null rosters the second net passed over
+std::atomic<uint64_t> g_walkLineMs{0};  // its last line
+MadePeople g_people;                    // under g_lock: the persons the mod made, until it ends them
+RosterHolds g_holds;                    // under g_lock: rosters held while our persons are in their group
+uint64_t g_holdsTaken = 0, g_holdsLet = 0, g_holdsFailed = 0, g_rosterEnds = 0;  // under g_lock
+uint64_t g_endedWithRoster = 0, g_endedOutOfPlay = 0, g_endFaults = 0;  // under g_lock
+bool g_wasCalm = false;                 // under g_lock
+LineGate g_madeLines, g_endLines;       // under g_lock
+uint64_t g_asked[static_cast<int>(Ask::Count)] = {};  // under g_lock: by what was asked
+uint64_t g_unsound = 0;                 // under g_lock: persons retired unsound
+SafetyHookMid g_directorGuard;          // the backstop (kDirectorRosterAt)
+uint64_t g_lastRetireMs = 0;            // under g_lock: the last never-appeared retirement
+Bans<64> g_kindBans, g_rosterBans;      // under g_lock: no person again for these
+int g_personFaults = 0;                 // under g_lock: the person call faulted this often
+Calm g_calm;                            // under g_lock: in play, Jin alive, for kCalmMs
+BusyRosters g_busy;                     // under g_lock: rosters a member was just retired from
+LeftMembers g_left;                     // under g_lock: members left in rosters (the cleanup)
+uint64_t g_leftCleared = 0;             // under g_lock: of those, gone with their roster's end
+uint64_t g_leftUnappeared = 0;          // under g_lock: never-appeared members forgotten, not defeated
+std::atomic<uint64_t> g_nullRosters{0}; // null rosters the backstop passed over
 
 std::recursive_mutex g_lock;
 Registry g_registry;          // under g_lock
@@ -122,12 +231,469 @@ uintptr_t CallMake(uintptr_t manager, uintptr_t roster, uintptr_t entry, int32_t
     }
 }
 
-bool CallDefeat(uintptr_t member) {
+bool CallEndEntity(uintptr_t entity) {
     __try {
-        reinterpret_cast<DefeatMemberFn>(Base() + kDefeatMemberAt)(member);
+        if (*reinterpret_cast<const uint8_t*>(entity + kEntityFlags) & 8) return true;  // ended
+        reinterpret_cast<EndEntityFn>(Base() + kEndEntityAt)(entity);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
+    }
+}
+
+uintptr_t CallKindRecord(uintptr_t manager, uint64_t kind) {
+    __try {
+        return reinterpret_cast<KindRecordFn>(Base() + kKindRecordAt)(manager, kind, 1);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// The roster's own "make member `index`'s person" (+0xB4BA50). 0: none made; `faulted` set if
+// the call faulted.
+uintptr_t CallMemberPerson(uintptr_t roster, int32_t index, bool* faulted) {
+    *faulted = false;
+    __try {
+        return reinterpret_cast<MemberPersonFn>(Base() + kMemberPersonAt)(roster, index);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *faulted = true;
+        return 0;
+    }
+}
+
+// The warp's placing calls for a person: SetWorldMatrix, then no velocity and no spin when its
+// vtable's slots are the entity's own setters (PlaceJinGame.cpp CallPlaceMount).
+bool CallPlacePerson(uintptr_t person, const float* matrix) {
+    alignas(16) const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    __try {
+        const uintptr_t base = Base();
+        const uintptr_t vtable = *reinterpret_cast<const uintptr_t*>(person);
+        reinterpret_cast<SetMatrixFn>(base + kSetWorldMatrixAt)(person, matrix);
+        if (*reinterpret_cast<const uintptr_t*>(vtable + kSlotVelocity) == base + kSetVelocityAt) {
+            reinterpret_cast<SetVectorFn>(base + kSetVelocityAt)(person, zero);
+        }
+        if (*reinterpret_cast<const uintptr_t*>(vtable + kSlotSpin) == base + kSetSpinAt) {
+            reinterpret_cast<SetVectorFn>(base + kSetSpinAt)(person, zero);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CodeMatches(uintptr_t offset, const uint8_t* bytes, size_t size) {
+    uint8_t here[96] = {};
+    if (size > sizeof(here) || !Read(Base() + offset, here, size)) return false;
+    return std::memcmp(here, bytes, size) == 0;
+}
+
+int32_t IndexInRoster(uintptr_t roster, uintptr_t member) {
+    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+    const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
+    for (int32_t i = n - 1; list && member && i >= 0 && i < 4096; --i) {  // ours is the last
+        if (Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0) == member) return i;
+    }
+    return -1;
+}
+
+bool PersonAlive(uintptr_t who);
+bool IsPerson(uintptr_t object);
+
+// Whether `kind` is one of `roster`'s own entries' kinds (its data, [roster+0x28]: entries +0x50,
+// count +0x58): the only kinds the game's own request makes people of.
+// Also a kind of which the game itself made a member with a person in it: an Oni group's own roster
+// (OniGroups.h) keeps its Mongol entries in its data, but its start made Oni members of them.
+bool OwnKind(uintptr_t roster, uint64_t kind) {
+    if (!kind) return false;
+    const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
+    const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
+    const int32_t n = Get<int32_t>(data + horde::kEntryCount, 0);
+    for (int32_t i = 0; entries && i < n && i < kMostEntriesRead; ++i) {
+        if (Get<uint64_t>(entries + static_cast<uintptr_t>(i) * horde::kEntryStride, 0) == kind) return true;
+    }
+    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+    const int32_t count = Get<int32_t>(roster + horde::kMemberCount, 0);
+    for (int32_t i = 0; list && i < count && i < kMostMembersRead; ++i) {
+        const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+        if (!member || g_registry.Find(member)) continue;  // the game's own members only
+        if (Get<uint64_t>(member + horde::kMemberKind, 0) != kind) continue;
+        const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
+        if (who && IsPerson(who)) return true;
+    }
+    return false;
+}
+bool RosterLive(uintptr_t roster) { return roster && VtableRva(roster) == horde::kRosterVtable; }
+
+// One of an encounter's roster lists, read: every entry there and a roster.
+bool ListClean(uintptr_t encounter, uintptr_t listAt, uintptr_t countAt) {
+    const int32_t n = Get<int32_t>(encounter + countAt, -1);
+    if (n < 0 || n > kMostEncounterRosters) return false;
+    uintptr_t entries[kMostEncounterRosters] = {};
+    const uintptr_t list = Get<uintptr_t>(encounter + listAt, 0);
+    if (n > 0 && (!list || !Read(list, entries, sizeof(uintptr_t) * static_cast<size_t>(n)))) return false;
+    return EncounterClean(entries, n, [](uintptr_t r) { return RosterLive(r); });
+}
+
+// Every roster of `roster`'s encounter is there (no encounter: nothing to walk).
+bool EncounterOk(uintptr_t roster) {
+    const uintptr_t encounter = Get<uintptr_t>(roster + kRosterEncounter, 0);
+    if (!encounter) return true;
+    return ListClean(encounter, kEncounterRosters, kEncounterRosterCount) &&
+           ListClean(encounter, kEncounterReady, kEncounterReadyCount);
+}
+
+// A reference on a roster (the game's own count at +8), and its letting go: the last one goes
+// through the game's release (+0x7E0560, the roster's vtable +0x10). SEH only.
+bool CallHold(uintptr_t roster) {
+    __try {
+        int32_t* refs = reinterpret_cast<int32_t*>(roster + horde::kRefs);
+        if (*refs <= 0) return false;  // already on its way out
+        ++*refs;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallLetGo(uintptr_t roster, bool* last) {
+    *last = false;
+    __try {
+        int32_t* refs = reinterpret_cast<int32_t*>(roster + horde::kRefs);
+        if (--*refs == 0) {
+            *last = true;
+            reinterpret_cast<ReleaseFn>(Base() + horde::kRelease)(roster);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Whether `roster` is in one of `encounter`'s two lists.
+bool Listed(uintptr_t encounter, uintptr_t roster) {
+    const uintptr_t lists[2][2] = {{kEncounterRosters, kEncounterRosterCount},
+                                   {kEncounterReady, kEncounterReadyCount}};
+    for (const auto& l : lists) {
+        const int32_t n = Get<int32_t>(encounter + l[1], 0);
+        const uintptr_t list = Get<uintptr_t>(encounter + l[0], 0);
+        for (int32_t i = 0; list && i < n && i < kMostEncounterRosters; ++i) {
+            if (Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0) == roster) return true;
+        }
+    }
+    return false;
+}
+
+// `roster` and every roster its encounter lists (both lists), at most `most`; 0 entries skipped.
+int EncounterRosters(uintptr_t roster, uintptr_t* out, int most) {
+    int n = 0;
+    auto add = [&](uintptr_t r) {
+        if (!r || n >= most || !RosterLive(r)) return;
+        for (int i = 0; i < n; ++i) {
+            if (out[i] == r) return;
+        }
+        out[n++] = r;
+    };
+    add(roster);
+    const uintptr_t encounter = Get<uintptr_t>(roster + kRosterEncounter, 0);
+    if (!encounter) return n;
+    const uintptr_t lists[2][2] = {{kEncounterRosters, kEncounterRosterCount},
+                                   {kEncounterReady, kEncounterReadyCount}};
+    for (const auto& l : lists) {
+        const int32_t c = Get<int32_t>(encounter + l[1], 0);
+        const uintptr_t list = Get<uintptr_t>(encounter + l[0], 0);
+        for (int32_t i = 0; list && i < c && i < kMostEncounterRosters; ++i) {
+            add(Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0));
+        }
+    }
+    return n;
+}
+
+// How many of `roster`'s encounter's rosters are not held yet.
+int NewToHold(uintptr_t roster) {
+    uintptr_t rs[kMostEncounterRosters + 1] = {};
+    const int n = EncounterRosters(roster, rs, kMostEncounterRosters + 1);
+    int k = 0;
+    for (int i = 0; i < n; ++i) k += g_holds.Has(rs[i]) ? 0 : 1;
+    return k;
+}
+
+// Holds `roster` and every roster of its encounter (crash 11, 18:27:06: a roster of an
+// encounter with our persons died with no end the mod saw, and the director walked its null).
+void HoldEncounterOf(uintptr_t roster) {
+    uintptr_t rs[kMostEncounterRosters + 1] = {};
+    const int n = EncounterRosters(roster, rs, kMostEncounterRosters + 1);
+    for (int i = 0; i < n; ++i) {
+        if (g_holds.Has(rs[i])) continue;
+        if (g_holds.Room() && CallHold(rs[i]) && g_holds.Add(rs[i])) {
+            ++g_holdsTaken;
+        } else {
+            ++g_holdsFailed;
+        }
+    }
+}
+
+// The held rosters let go once no member of ours is in them and their encounter no longer lists
+// them (or is gone). Under g_lock, each look.
+void LetGoHolds(uint64_t now) {
+    // Rosters an encounter of ours listed since: held too.
+    uintptr_t held[RosterHolds::kSize] = {};
+    int h = 0;
+    g_holds.ForEach([&](uintptr_t r) { held[h++] = r; });
+    for (int i = 0; i < h; ++i) {
+        if (Get<uintptr_t>(held[i] + kRosterEncounter, 0)) HoldEncounterOf(held[i]);
+    }
+    uintptr_t go[RosterHolds::kSize] = {};
+    int n = 0;
+    g_holds.ForEach([&](uintptr_t r) {
+        bool oursIn = false;
+        g_registry.ForEach([&](const Member& m) { oursIn = oursIn || m.roster == r; });
+        const uintptr_t encounter = Get<uintptr_t>(r + kRosterEncounter, 0);
+        // A person of ours still in its group keeps every roster of that group held.
+        oursIn = oursIn || g_people.HasGroup(r, encounter);
+        if (MayLetGo(oursIn, encounter && Listed(encounter, r))) go[n++] = r;
+    });
+    for (int i = 0; i < n; ++i) {
+        bool last = false;
+        const bool ok = CallLetGo(go[i], &last);
+        g_holds.Remove(go[i]);
+        ++g_holdsLet;
+        if (g_endLines.Allow(now)) {
+            Log("spawn: roster %p let go (no member of ours in it, no encounter lists it)%s",
+                reinterpret_cast<void*>(go[i]),
+                !ok ? ": the letting go FAULTED" : (last ? ": it was the last reference" : ""));
+        }
+    }
+}
+
+bool CallWeak(uintptr_t at, uintptr_t object, uintptr_t* slot) {
+    __try {
+        reinterpret_cast<WeakFn>(Base() + at)(object + 0x10, slot);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// A live counted object of the game (its magic, a count above 0): an encounter not freed.
+bool ObjectLive(uintptr_t object) {
+    return object && Get<uint32_t>(object + 0xC, 0) == kObjectMagic && Get<int32_t>(object + 8, 0) > 0;
+}
+
+// The encounter of one of our persons' rosters: the roster live (a roster's end takes its persons
+// out of the table first, so it is not freed), its weak +0x250 (cleared when the encounter ends).
+uintptr_t EncounterOfOurs(uintptr_t roster) {
+    if (!IsRoster(roster)) return 0;
+    const uintptr_t encounter = Get<uintptr_t>(roster + kRosterEncounter, 0);
+    return ObjectLive(encounter) ? encounter : 0;
+}
+
+// Takes `roster` (0: every null) out of both of the encounter's lists, the game's way
+// (WeakTakeOut). How many entries went. The game's thread, under g_lock.
+int TakeOut(uintptr_t encounter, uintptr_t roster) {
+    if (!g_weakReady.load(std::memory_order_relaxed) || !ObjectLive(encounter)) return 0;
+    const uintptr_t lists[2][2] = {{kEncounterRosters, kEncounterRosterCount},
+                                   {kEncounterReady, kEncounterReadyCount}};
+    bool faulted = false;
+    const auto unreg = [&](uintptr_t object, uintptr_t* slot) {
+        faulted = !CallWeak(kWeakUnregAt, object, slot) || faulted;
+    };
+    const auto reg = [&](uintptr_t object, uintptr_t* slot) {
+        faulted = !CallWeak(kWeakRegAt, object, slot) || faulted;
+    };
+    int out = 0;
+    for (const auto& l : lists) {
+        const int32_t n = Get<int32_t>(encounter + l[1], -1);
+        const uintptr_t list = Get<uintptr_t>(encounter + l[0], 0);
+        if (n <= 0 || n > kMostEncounterRosters || !list) continue;
+        // Readable as a whole first: the writes below are the game's own, in place.
+        uintptr_t probe[kMostEncounterRosters] = {};
+        if (!Read(list, probe, sizeof(uintptr_t) * static_cast<size_t>(n))) continue;
+        out += WeakTakeOut(reinterpret_cast<uintptr_t*>(list),
+                           reinterpret_cast<int32_t*>(encounter + l[1]), roster, unreg, reg,
+                           [&] { return !faulted; });
+    }
+    if (faulted) ++g_weakFaults;
+    return out;
+}
+
+// The encounters our persons stand in (under g_lock).
+int OurEncounterList(uintptr_t* out, int most) {
+    return OurEncounters(g_people, [](uintptr_t r) { return EncounterOfOurs(r); }, out, most);
+}
+
+// Each look: any null still in an encounter of ours (a roster that ended with no end the mod saw)
+// is taken out. Under g_lock, the game's thread.
+void CompactOurEncounters(uint64_t now) {
+    uintptr_t encs[MadePeople::kSize] = {};
+    const int k = OurEncounterList(encs, MadePeople::kSize);
+    for (int i = 0; i < k; ++i) {
+        const int out = TakeOut(encs[i], 0);
+        g_nullsOut += static_cast<uint64_t>(out);
+        if (out && g_endLines.Allow(now)) {
+            Log("spawn: encounter %p (persons of ours): %d null roster slot(s) taken out of its lists "
+                "(a roster ended with no end seen)",
+                reinterpret_cast<void*>(encs[i]), out);
+        }
+    }
+}
+
+// The second net at +0xA49D20 (the game's thread): a null roster is passed over, not read.
+void OnWalkRoster(SafetyHookContext& ctx) {
+    uintptr_t roster = 1;
+    if (!Read(static_cast<uintptr_t>(ctx.rsi), &roster, sizeof(roster)) || roster) return;
+    ctx.rip = Base() + kWalkNextAt;
+    const uint64_t n = g_walkNulls.fetch_add(1, std::memory_order_relaxed) + 1;
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_walkLineMs.load(std::memory_order_relaxed);
+    if ((n == 1 || now - last >= 10000) && g_walkLineMs.compare_exchange_strong(last, now)) {
+        Log("spawn: the director's walk (+0xA49D20) passed over a NULL roster slot (director %p, slot "
+            "%p; %llu so far): a roster left an encounter's list with no end the mod saw",
+            reinterpret_cast<void*>(ctx.r13), reinterpret_cast<void*>(ctx.rsi),
+            static_cast<unsigned long long>(n));
+    }
+}
+
+// The backstop at +0xA4B5F5 (the game's thread): a null roster is passed over, not read.
+void OnDirectorRoster(SafetyHookContext& ctx) {
+    if (!g_personOn.load(std::memory_order_relaxed)) return;
+    uintptr_t roster = 1;
+    if (!Read(static_cast<uintptr_t>(ctx.rsi), &roster, sizeof(roster)) || roster) return;
+    ctx.rip = Base() + kDirectorNextAt;
+    g_nullRosters.fetch_add(1, std::memory_order_relaxed);
+}
+
+// A living member of `roster` other than `member`, his place and world matrix (the donor). 0 none.
+uintptr_t Donor(uintptr_t roster, uintptr_t member, float at[3], float matrix[16], bool* matrixOk) {
+    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+    const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
+    for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
+        const uintptr_t other = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+        if (!other || other == member) continue;
+        const uintptr_t who = Get<uintptr_t>(other + horde::kMemberPerson, 0);
+        if (!who || !IsPerson(who) || !PersonAlive(who)) continue;
+        if (!Read(who + horde::kPlace, at, sizeof(float) * 3) || !PlaceOk(at)) continue;
+        *matrixOk = Read(who + kWorldMatrix, matrix, sizeof(float) * 16);
+        return who;
+    }
+    return 0;
+}
+
+// The member's person, asked of the game and placed beside its donor (docs/SPAWN-NEVER-APPEARS.md).
+// Under g_lock, right after the member was made and kept.
+void AskPerson(Member& m, int k) {
+    const uint64_t now = GetTickCount64();
+    auto done = [&](Ask a) { m.ask = a; ++g_asked[static_cast<int>(a)]; };
+    if (!g_personOn.load(std::memory_order_relaxed)) return done(Ask::Off);
+    if (!g_personReady.load(std::memory_order_relaxed)) return done(Ask::NotReady);
+    float donorAt[3] = {}, donorM[16] = {};
+    bool donorMOk = false;
+    const uintptr_t donor = Donor(m.roster, m.member, donorAt, donorM, &donorMOk);
+    if (!donor) {
+        done(Ask::NoDonor);
+        if (g_madeLines.Allow(now)) {
+            Log("spawn: member %p (%s, roster %p): %s", reinterpret_cast<void*>(m.member),
+                CallerName(m.caller), reinterpret_cast<void*>(m.roster), AskName(m.ask));
+        }
+        return;
+    }
+    const int32_t index = IndexInRoster(m.roster, m.member);
+    if (index < 0) return done(Ask::NoIndex);
+    // Only what the game's own request would make (crash 5): the roster's own kind, a loaded
+    // character, nothing that failed before.
+    const uint64_t kind = Get<uint64_t>(m.member + horde::kMemberKind, 0);
+    const Ask allowed = PersonAllowed(OwnKind(m.roster, kind), g_kindBans.Has(kind),
+                                      g_rosterBans.Has(m.roster), g_personFaults);
+    if (allowed != Ask::NotAsked) {
+        done(allowed);
+        if (g_madeLines.Allow(now)) {
+            Log("spawn: member %p (%s, roster %p, kind %llX): %s", reinterpret_cast<void*>(m.member),
+                CallerName(m.caller), reinterpret_cast<void*>(m.roster),
+                static_cast<unsigned long long>(kind), AskName(m.ask));
+        }
+        return;
+    }
+    const bool whole = EncounterOk(m.roster);
+    if (!whole) {
+        m.cleanSinceMs = 0;
+    } else if (!m.cleanSinceMs) {
+        m.cleanSinceMs = now;
+    }
+    if (!whole || !StableFor(m.cleanSinceMs, now)) {
+        // Not counted each look: once a member, the first time it waits.
+        if (m.ask != Ask::EncounterWait) {
+            done(Ask::EncounterWait);
+            if (g_madeLines.Allow(now)) {
+                Log("spawn: member %p (%s, roster %p): its encounter %p %s; its person waits (asked "
+                    "again at the next looks)",
+                    reinterpret_cast<void*>(m.member), CallerName(m.caller),
+                    reinterpret_cast<void*>(m.roster),
+                    reinterpret_cast<void*>(Get<uintptr_t>(m.roster + kRosterEncounter, 0)),
+                    whole ? "is whole, not yet for 3 s" : "has a roster not loaded");
+            }
+        }
+        return;
+    }
+    {
+        const uintptr_t manager = Get<uintptr_t>(Base() + horde::kSpawnManager, 0);
+        const uintptr_t record = manager && g_recordReady.load() ? CallKindRecord(manager, kind) : 0;
+        const uintptr_t at = Get<int32_t>(m.member + 0x68, -1) == 1 ? 0x10 : 0x8;
+        if (!record || !Get<uintptr_t>(record + at, 0)) {
+            done(Ask::NoTemplate);
+            g_kindBans.Add(kind);
+            if (g_madeLines.Allow(now)) {
+                Log("spawn: member %p (%s, roster %p, kind %llX): %s (record %p)",
+                    reinterpret_cast<void*>(m.member), CallerName(m.caller),
+                    reinterpret_cast<void*>(m.roster), static_cast<unsigned long long>(kind),
+                    AskName(m.ask), reinterpret_cast<void*>(record));
+            }
+            return;
+        }
+    }
+    bool faulted = false;
+    const uintptr_t person = CallMemberPerson(m.roster, index, &faulted);
+    if (faulted || !person) {
+        done(faulted ? Ask::Faulted : Ask::NoPerson);
+        // Never again for this kind or this roster; two faults turn persons off for the run.
+        g_kindBans.Add(kind);
+        g_rosterBans.Add(m.roster);
+        if (faulted && ++g_personFaults >= kMostPersonFaults) {
+            Log("spawn: the person call faulted %d times: persons OFF for this run", g_personFaults);
+        }
+        if (g_madeLines.Allow(now)) {
+            Log("spawn: member %p (%s, roster %p, index %d): %s", reinterpret_cast<void*>(m.member),
+                CallerName(m.caller), reinterpret_cast<void*>(m.roster), index, AskName(m.ask));
+        }
+        return;
+    }
+    done(Ask::Made);
+    m.madePerson = person;
+    // No hold (crash 12): a roster's end clears its weak slots whatever its count, so a reference
+    // never kept a slot; the encounter lists are kept null-free instead (TakeOut).
+    // Ended with its group (any roster of its encounter ending), or when calm play stops.
+    g_people.Add(person, m.roster, Get<uintptr_t>(m.roster + kRosterEncounter, 0));
+    float gameAt[3] = {};
+    const bool gameAtOk = Read(person + horde::kPlace, gameAt, sizeof(gameAt));
+    float jin[3] = {};
+    const uintptr_t hero = Get<uintptr_t>(Base() + horde::kLocalHero, 0);
+    const bool jinOk = hero && Read(hero + horde::kPlace, jin, sizeof(jin)) && PlaceOk(jin);
+    float spot[3] = {};
+    if (IsPerson(person) && PersonSpot(donorAt, jinOk ? jin : nullptr, k, spot)) {
+        float matrix[16] = {};
+        PersonMatrix(donorMOk ? donorM : nullptr, spot, matrix);
+        m.placed = CallPlacePerson(person, matrix);
+    }
+    if (g_madeLines.Allow(now)) {
+        const float dx = spot[0] - jin[0], dy = spot[1] - jin[1];
+        Log("spawn: the game made person %p for member %p (%s, roster %p, index %d) at (%.0f %.0f "
+            "%.0f); %s (%.0f %.0f %.0f) beside person %p, %.1f m from Jin",
+            reinterpret_cast<void*>(person), reinterpret_cast<void*>(m.member), CallerName(m.caller),
+            reinterpret_cast<void*>(m.roster), index, gameAtOk ? static_cast<double>(gameAt[0]) : 0.0,
+            gameAtOk ? static_cast<double>(gameAt[1]) : 0.0,
+            gameAtOk ? static_cast<double>(gameAt[2]) : 0.0,
+            m.placed ? "placed at" : "NOT placed (not a person, or the call faulted); meant for",
+            static_cast<double>(spot[0]), static_cast<double>(spot[1]), static_cast<double>(spot[2]),
+            reinterpret_cast<void*>(donor),
+            jinOk ? std::sqrt(static_cast<double>(dx * dx + dy * dy)) / 100.0 : -1.0);
     }
 }
 
@@ -184,25 +750,21 @@ void LogWhyUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
         manager && kind ? (CallMaySpawn(manager, kind) ? "yes" : "NO") : "unknown");
 }
 
-// A member of ours that never appeared: defeated by the game's own code (kDefeatMemberAt) and
-// left in its roster's list, never taken out (IntroHorde.h kAppearMs: bout 241's crash, the
-// game's AI keeps weak pointers to a fight's members and reads them unchecked once freed).
-// Returns what was done.
-const char* RetireUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
-    if (!IsRoster(roster)) return "its roster went";
+// The one way the mod lets a member of its own go (every caller: the never-appeared, a clone sent
+// away, the spirit dog, the yard): forgotten and left in its roster as it is. NEVER the game's
+// defeat (+0x9455A0, or the state setter +0xB4AB10 with state 3): the defeat of a roster's last
+// undefeated member ends and deletes the roster while an encounter that our people keep going
+// still lists it (crashes 1 to 7, docs/SPAWN-NEVER-APPEARS.md). `who` (or null) asks for the
+// fields line; the "left" line is gated by the caller. Returns what was done.
+const char* LeaveMember(const char* who, uintptr_t roster, uintptr_t member) {
+    if (!IsRoster(roster)) return "its roster went (left to the game)";
     const bool listed = InRosterList(roster, member);
-    if (listed) LogWhyUnspawned(who, roster, member);
-    const uintptr_t person = listed ? Get<uintptr_t>(member + horde::kMemberPerson, 0) : 0;
-    const int32_t state = Get<int32_t>(member + horde::kMemberState, -99);
-    if (horde::WhatOfUnspawned(listed, person != 0, state) == horde::Unspawned::Leave) {
-        return !listed  ? "NOT found in its roster (left to the game)"
-               : person ? "its person came after all (left to the game)"
-                        : "already defeated (left in its roster)";
-    }
-    if (!CallDefeat(member)) return "the game's defeat FAILED (left in its roster as it was)";
-    return Get<int32_t>(member + horde::kMemberState, -99) == horde::kMemberDefeated
-               ? "defeated in its roster by the game's code (left in its list)"
-               : "the game's defeat left its state as it was (left in its roster)";
+    if (listed && who) LogWhyUnspawned(who, roster, member);
+    Log("spawn: member %p left in roster %p (never defeated through the game)",
+        reinterpret_cast<void*>(member), reinterpret_cast<void*>(roster));
+    if (listed) g_left.Add(member, roster);  // cleared when the game ends the roster
+    return listed ? "left in its roster as it is (never defeated through the game)"
+                  : "NOT found in its roster (left to the game)";
 }
 
 bool PersonAlive(uintptr_t who) {
@@ -225,6 +787,9 @@ Look LookAt(const Member& m) {
         l.person = who;
         l.alive = PersonAlive(who);
         l.atKnown = Read(who + horde::kPlace, l.at, sizeof(l.at)) && std::isfinite(l.at[0]);
+        // Sound: bound to this member, and its encounter's rosters all there (the crash of
+        // 14:49: the director walks them with no null test).
+        l.sound = Get<uintptr_t>(who + kPersonMember, 0) == m.member && EncounterOk(m.roster);
     }
     return l;
 }
@@ -243,18 +808,96 @@ Note NoteOf(Event e, const Member& m, uint64_t now) {
     return n;
 }
 
+// The persons of the members made since the last look, at most kMostPersonsPerLook (each makes
+// a character in the game: paced as the retirements are, bout 267). Under g_lock.
+void AskPersons() {
+    int asked = 0;
+    g_registry.ForEach([&](Member& m) {
+        if (!WantsPerson(m.ask) || m.life != Life::Waiting || !MayAskPerson(asked)) return;
+        ++asked;
+        // Its number among ours in this roster spreads the people around their donor.
+        int k = 0;
+        g_registry.ForEach([&](const Member& o) {
+            k += o.roster == m.roster && o.member != m.member && !WantsPerson(o.ask) ? 1 : 0;
+        });
+        AskPerson(m, k);
+    });
+}
+
 // Every member's step: appeared, died, retired, its roster gone. Under g_lock.
-void StepMembers(uint64_t now) {
+void StepMembers(uint64_t now, bool calm) {
     int retired = 0;
     g_registry.ForEach([&](Member& m) {
         const Event e = Step(m, LookAt(m), now);
         if (e == Event::None) return;
+        // Not in play or Jin down: a never-appeared member waits (no defeat now).
+        if (e == Event::NeverAppeared && !calm) return;
+        // One of a held roster (an encounter with our people): forgotten, never defeated.
+        if (e == Event::NeverAppeared && !DefeatUnappeared(false)) {
+            ++g_tally.never[static_cast<int>(m.caller)];
+            ++g_leftUnappeared;
+            g_busy.Add(m.roster, now);
+            g_inbox[static_cast<int>(m.caller)].Push(NoteOf(e, m, now));
+            if (g_endLines.Allow(now)) {
+                Log("spawn: a %s member %p (roster %p) did not appear in %.0f s (%s): %s",
+                    CallerName(m.caller), reinterpret_cast<void*>(m.member),
+                    reinterpret_cast<void*>(m.roster), static_cast<double>(kAppearMs) / 1000.0,
+                    NeverReason(m), LeaveMember(nullptr, m.roster, m.member));
+            }
+            m = Member{};
+            return;
+        }
+        if (e == Event::Unsound) {
+            // Told once and kept: never the game's defeat while its encounter is half loaded
+            // (16:00:54, 16:02:18: seven defeats at once, the crash 105 ms later).
+            ++g_unsound;
+            if (g_endLines.Allow(now)) {
+                const uintptr_t who = Get<uintptr_t>(m.member + horde::kMemberPerson, 0);
+                Log("spawn: a %s member %p (person %p) is unsound: %s; kept as it is (no defeat)",
+                    CallerName(m.caller), reinterpret_cast<void*>(m.member), reinterpret_cast<void*>(who),
+                    Get<uintptr_t>(who + kPersonMember, 0) != m.member
+                        ? "the person is not bound to it"
+                        : (EncounterOk(m.roster) ? "its encounter's rosters all there now"
+                                                 : "its encounter has a roster not loaded"));
+            }
+            return;
+        }
+        // Never the game's defeat while its encounter is half loaded: it waits, and after
+        // kLeaveMs it is left to the game as it is (forgotten, not defeated).
+        if (e == Event::NeverAppeared && !EncounterOk(m.roster)) {
+            if (!LeaveUnretired(m.madeMs, now)) return;
+            ++g_tally.never[static_cast<int>(m.caller)];
+            if (g_endLines.Allow(now)) {
+                LeaveMember(nullptr, m.roster, m.member);
+                Log("spawn: a %s member %p (roster %p) never appeared; its encounter has a roster not "
+                    "loaded, so it is left to the game as it is (not defeated)",
+                    CallerName(m.caller), reinterpret_cast<void*>(m.member),
+                    reinterpret_cast<void*>(m.roster));
+            }
+            m = Member{};
+            return;
+        }
         // Retirements spread over the looks (MayRetire): this one waits for the next look.
-        if (e == Event::NeverAppeared && !MayRetire(retired++)) return;
+        if (e == Event::NeverAppeared &&
+            (!MayRetire(retired) || !RetireDue(g_lastRetireMs, now))) {
+            return;  // the next looks (one a second at most)
+        }
+        if (e == Event::NeverAppeared) {
+            ++retired;
+            g_lastRetireMs = now;
+            g_busy.Add(m.roster, now);
+        }
         const int c = static_cast<int>(m.caller);
         g_inbox[c].Push(NoteOf(e, m, now));
         if (e == Event::Appeared) {
             ++g_tally.appeared[c];
+            if (g_endLines.Allow(now)) {
+                Log("spawn: member %p (%s) appeared: person %p%s, %llu ms after it was made",
+                    reinterpret_cast<void*>(m.member), CallerName(m.caller),
+                    reinterpret_cast<void*>(m.person),
+                    m.madePerson && m.madePerson != m.person ? " (not the one the mod asked for)" : "",
+                    static_cast<unsigned long long>(now >= m.madeMs ? now - m.madeMs : 0));
+            }
             return;
         }
         if (e == Event::Died && !Hostile(m.faction)) {
@@ -279,10 +922,14 @@ void StepMembers(uint64_t now) {
             g_watch.Drop(m.person);
         } else if (e == Event::NeverAppeared) {
             ++g_tally.never[c];
-            const char* done = RetireUnspawned(CallerName(m.caller), m.roster, m.member);
-            Log("spawn: a %s member (%s, roster %p) did not appear in %.0f s: %s", CallerName(m.caller),
-                FactionName(m.faction), reinterpret_cast<void*>(m.roster),
-                static_cast<double>(kAppearMs) / 1000.0, done);
+            const bool line = g_endLines.Allow(now);
+            const char* done = line ? LeaveMember(CallerName(m.caller), m.roster, m.member) : "left";
+            if (line) {
+                Log("spawn: a %s member %p (%s, roster %p) did not appear in %.0f s (%s): %s",
+                    CallerName(m.caller), reinterpret_cast<void*>(m.member), FactionName(m.faction),
+                    reinterpret_cast<void*>(m.roster), static_cast<double>(kAppearMs) / 1000.0,
+                    NeverReason(m), done);
+            }
         }
         m = Member{};
     });
@@ -368,6 +1015,51 @@ void Summary(uint64_t now) {
     }
     const Filter mongol = ByFaction(Faction::Mongol), oni = ByFaction(Faction::Oni),
                  ally = ByFaction(Faction::Ally);
+    Log("spawn: persons %s: %llu made by the game, %llu made none, %llu faulted, %llu with no donor, "
+        "%llu not in their roster, %llu off, %llu not ready, %llu waited for their encounter, %llu "
+        "unsound (kept), %llu never-appeared left (not defeated), %s; %llu with no room to hold, %llu not "
+        "their roster's own kind, %llu with no "
+        "template, %llu banned (%d faults); the director's backstop passed %llu null rosters (%s); %llu member lines "
+        "and %llu end lines not written (at most %d each in %llu s)",
+        g_personOn.load() ? (g_personReady.load() ? "on" : "on, NOT ready") : "off (person 0)",
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Made)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoPerson)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Faulted)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoDonor)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoIndex)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Off)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NotReady)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::EncounterWait)]),
+        static_cast<unsigned long long>(g_unsound), static_cast<unsigned long long>(g_leftUnappeared),
+        g_calm.Ok(now) ? "in play" : "PAUSED (not in play, or Jin down)",
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoHold)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NotOwnKind)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::NoTemplate)]),
+        static_cast<unsigned long long>(g_asked[static_cast<int>(Ask::Banned)]), g_personFaults,
+        static_cast<unsigned long long>(g_nullRosters.load()),
+        g_directorGuard ? "on" : "NOT installed",
+        static_cast<unsigned long long>(g_madeLines.skipped()),
+        static_cast<unsigned long long>(g_endLines.skipped()), kMemberLines,
+        static_cast<unsigned long long>(kMemberLineMs / 1000));
+    Log("spawn: our persons: %d live in the table (%llu not kept: full), %llu ended with their roster, "
+        "%llu ended when calm play stopped, %llu end faults; rosters held %d (%llu taken, %llu let go, "
+        "%llu NOT held); roster ends seen %llu",
+        g_people.count(), static_cast<unsigned long long>(g_people.full()),
+        static_cast<unsigned long long>(g_endedWithRoster),
+        static_cast<unsigned long long>(g_endedOutOfPlay), static_cast<unsigned long long>(g_endFaults),
+        g_holds.count(), static_cast<unsigned long long>(g_holdsTaken),
+        static_cast<unsigned long long>(g_holdsLet), static_cast<unsigned long long>(g_holdsFailed),
+        static_cast<unsigned long long>(g_rosterEnds));
+    Log("spawn: encounter lists: %llu ended-roster slot(s) and %llu null slot(s) taken out of encounters "
+        "with persons of ours (%llu faults); the walk's second net passed %llu null(s) (%s)",
+        static_cast<unsigned long long>(g_listOut), static_cast<unsigned long long>(g_nullsOut),
+        static_cast<unsigned long long>(g_weakFaults),
+        static_cast<unsigned long long>(g_walkNulls.load()), g_walkGuard ? "on" : "NOT installed");
+    Log("spawn: cleanup: %llu forgotten members cleared (%d left for the game to unload%s; a removal "
+        "from a roster's list: %s)",
+        static_cast<unsigned long long>(g_leftCleared), g_left.count(),
+        g_left.full() ? ", some NOT tracked: the table was full" : "",
+        kHaveMemberRemove ? "on" : "none in the game's roster code, so only at the roster's end");
     Log("spawn: %d of the mod's members (cap %d), budget %.1f, %.0f fps (guard %.0f); Mongol %d "
         "alive %d waiting, made %llu, deaths seen %llu; Oni %d alive %d waiting, made %llu, deaths "
         "seen %llu; Ally %d alive %d waiting, made %llu, down %llu; by caller: %s",
@@ -393,6 +1085,55 @@ void SetGame(uintptr_t base, bool ready) {
     Log("spawn: the spawn system %s (one path for the groups, the horde, legends, the Oni groups, "
         "the fortress and the clones)",
         ready ? "ready" : "NOT ready (the roster code is not as expected: nothing is made)");
+    const bool member = ready && CodeMatches(kMemberPersonAt, kMemberPersonCode, sizeof(kMemberPersonCode));
+    const bool maker = ready && CodeMatches(kPersonMakerAt, kPersonMakerCode, sizeof(kPersonMakerCode));
+    const bool matrix =
+        ready && CodeMatches(kSetWorldMatrixAt, kSetWorldMatrixCode, sizeof(kSetWorldMatrixCode));
+    const bool setters = ready && CodeMatches(kSetVelocityAt, kSetterCode, sizeof(kSetterCode)) &&
+                         CodeMatches(kSetSpinAt, kSetterCode, sizeof(kSetterCode));
+    g_recordReady.store(ready && CodeMatches(kKindRecordAt, kKindRecordCode, sizeof(kKindRecordCode)));
+    g_endReady.store(ready && CodeMatches(kEndEntityAt, kEndEntityCode, sizeof(kEndEntityCode)));
+    g_weakReady.store(ready && CodeMatches(kWeakRegAt, kWeakRegCode, sizeof(kWeakRegCode)) &&
+                      CodeMatches(kWeakUnregAt, kWeakUnregCode, sizeof(kWeakUnregCode)));
+    // Our persons are made only if they can be ended with their group (the entity end) and their
+    // encounters kept null-free (the weak calls, crash 12).
+    g_personReady.store(member && maker && matrix && setters && g_recordReady.load() &&
+                        g_endReady.load() && g_weakReady.load());
+    // The backstop: installed with the person path, removed with the system.
+    if (!ready) {
+        g_directorGuard = {};
+    } else if (g_personReady.load() && !g_directorGuard &&
+               CodeMatches(kDirectorRosterAt, kDirectorRosterCode, sizeof(kDirectorRosterCode)) &&
+               CodeMatches(kDirectorNextAt, kDirectorNextCode, sizeof(kDirectorNextCode))) {
+        g_directorGuard =
+            safetyhook::create_mid(reinterpret_cast<void*>(base + kDirectorRosterAt), &OnDirectorRoster);
+    }
+    Log("spawn: the encounter director's backstop (+0xA4B5F5: a null roster is passed over) %s",
+        g_directorGuard ? "installed" : "NOT installed");
+    // The second net (crash 12), with or without persons: the director's other walk.
+    if (!ready) {
+        g_walkGuard = {};
+    } else if (!g_walkGuard && CodeMatches(kWalkRosterAt, kWalkRosterCode, sizeof(kWalkRosterCode)) &&
+               CodeMatches(kWalkNextAt, kWalkNextCode, sizeof(kWalkNextCode))) {
+        g_walkGuard = safetyhook::create_mid(reinterpret_cast<void*>(base + kWalkRosterAt), &OnWalkRoster);
+    }
+    Log("spawn: the director walk's second net (+0xA49D20: a null roster slot is passed over, logged) "
+        "%s; encounter lists of ours kept null-free with the game's weak calls (+0x8427A0, +0x842890): %s",
+        g_walkGuard ? "installed" : "NOT installed", g_weakReady.load() ? "ready" : "NOT as expected");
+    Log("spawn: the person path is %s (the roster's member person +0xB4BA50 %s, the person maker "
+        "+0xB941B0 %s, SetWorldMatrix +0x93F2E0 %s, the velocity and spin setters %s); more_enemies.txt "
+        "person %s",
+        g_personReady.load() ? "ready" : "NOT ready (members only, as before)", member ? "ok" : "NOT as expected",
+        maker ? "ok" : "NOT as expected", matrix ? "ok" : "NOT as expected", setters ? "ok" : "NOT as expected",
+        g_personOn.load() ? "on" : "off");
+}
+
+void SetPersonMode(bool on) {
+    if (g_personOn.exchange(on) != on) {
+        Log("spawn: more_enemies.txt person %s: %s", on ? "on" : "off",
+            on ? "each new member's person is asked of the game and placed beside its group"
+               : "members only (their people are never made; docs/SPAWN-NEVER-APPEARS.md)");
+    }
 }
 
 bool Ready() { return g_ready.load(std::memory_order_relaxed); }
@@ -429,10 +1170,14 @@ uintptr_t Spawn(const Request& r, const char** why, Refusal* refusal) {
     const Refusal limit = Admit(r.caller, g_registry.ForCap(), g_cap.load(std::memory_order_relaxed),
                                 g_rate.Room(fps), g_budget, g_registry.Full());
     if (limit != Refusal::None) return refuse(limit);
+    // The background callers wait; event-driven ones (a wave, a cast, the yard) are as before.
+    if (PolicyOf(r.caller).budget && !g_calm.Ok(now)) return refuse(Refusal::Paused);
+    if (g_busy.Busy(r.roster, now)) return refuse(Refusal::RosterBusy);
     if (!IsRoster(r.roster)) return refuse(Refusal::RosterGone);
     const uintptr_t manager = Get<uintptr_t>(Base() + horde::kSpawnManager, 0);
     if (!manager) return refuse(Refusal::NotReady);
     uintptr_t entry = r.entry;
+    if (!KindAllowed(r.kind, OwnKind(r.roster, r.kind))) return refuse(Refusal::ForeignKind);
     if (entry && r.kind) {
         uint8_t* copy = g_copies[g_nextCopy];
         if (!Read(entry, copy, horde::kEntryStride)) return refuse(Refusal::NoEntry);
@@ -454,9 +1199,15 @@ uintptr_t Spawn(const Request& r, const char** why, Refusal* refusal) {
     m.faction = r.faction;
     m.group = r.group;
     m.madeMs = now;
-    g_registry.Add(m);  // room was checked (Admit's Full)
+    Member* kept = g_registry.Add(m);  // room was checked (Admit's Full)
     ++g_tally.made[c];
     ++g_tally.madeBy[static_cast<int>(r.faction)];
+    if (g_madeLines.Allow(now)) {
+        Log("spawn: made member %p (%s, %s, roster %p, index %d, kind %llX)",
+            reinterpret_cast<void*>(member), CallerName(r.caller), FactionName(r.faction),
+            reinterpret_cast<void*>(r.roster), index, static_cast<unsigned long long>(kind));
+    }
+    (void)kept;  // its person is asked at the next looks, a few a look (AskPersons)
     out = Refusal::None;
     reason = "";
     return member;
@@ -483,7 +1234,38 @@ void Tick(bool playing) {
     g_lastLook = now;
     std::lock_guard lock(g_lock);
     g_budget.Refill(now);
-    StepMembers(now);
+    // Crash 6: nothing that calls into the game while it is not in play or Jin is down.
+    const uintptr_t jin = Get<uintptr_t>(base + horde::kLocalHero, 0);
+    g_calm.Update(playing && jin && PersonAlive(jin), now);
+    const bool calm = g_calm.Ok(now);
+    // Calm play stopped (Jin down or dead, a warp, out of play): all our persons end now, before
+    // the world's teardown can meet them (crashes 8 and 10).
+    if (CalmEnded(g_wasCalm, calm) || (!playing && g_people.count())) {
+        uintptr_t ps[MadePeople::kSize] = {};
+        const int n = g_people.Take(0, 0, ps, MadePeople::kSize);
+        int ended = 0;
+        for (int i = 0; i < n; ++i) {
+            if (!IsPerson(ps[i])) continue;
+            if (CallEndEntity(ps[i])) {
+                ++ended;
+            } else {
+                ++g_endFaults;
+            }
+        }
+        g_endedOutOfPlay += static_cast<uint64_t>(ended);
+        if (n) {
+            Log("spawn: calm play stopped (Jin down or dead, or out of play): %d of our %d person(s) "
+                "ended before the world can be torn down",
+                ended, n);
+        }
+    }
+    g_wasCalm = calm;
+    CompactOurEncounters(now);  // crash 12: no null left where our persons stand
+    if (calm) {
+        AskPersons();
+        LetGoHolds(now);  // lets go of any hold left (none are taken since crash 12)
+    }
+    StepMembers(now, calm);
     if (playing) Census(now);
     PublishOniWaiting();
     if (now - g_lastSummary >= kSummaryMs) {
@@ -548,18 +1330,60 @@ const char* Release(uintptr_t member, const char* who) {
         done = "its roster went (left to the game)";
     } else {
         const uintptr_t person = Get<uintptr_t>(member + horde::kMemberPerson, 0);
-        if (!person) {
-            done = RetireUnspawned(who, roster, member);
-        } else if (IsPerson(person) && PersonAlive(person)) {
-            done = CallDefeat(member) ? "defeated by the game's own code (its person falls; left in "
-                                        "its roster, nothing freed)"
-                                      : "the game's defeat FAILED (left as it was)";
-        } else {
-            done = "already down (left to the game)";
-        }
+        // Never the game's defeat, with a person or not (the owner, 2026-12-10): left as it is.
+        (void)person;
+        done = LeaveMember(nullptr, roster, member);
     }
     g_registry.Remove(member);
     return done;
+}
+
+void RosterEnded(uintptr_t roster) {
+    std::lock_guard lock(g_lock);
+    ++g_rosterEnds;
+    g_leftCleared += static_cast<uint64_t>(g_left.RosterEnded(roster));
+    // Crash 12: the encounters of ours that list it, found before its persons leave the table (its
+    // own encounter among them), and it is taken out of them below, before its end clears the slots.
+    uintptr_t encs[MadePeople::kSize + 1] = {};
+    int k = OurEncounterList(encs, MadePeople::kSize);
+    {
+        const uintptr_t own = Get<uintptr_t>(roster + kRosterEncounter, 0);
+        bool have = false;
+        for (int i = 0; i < k; ++i) have = have || encs[i] == own;
+        if (own && !have && g_people.HasGroup(roster, own)) encs[k++] = own;
+    }
+    // Our persons of its encounter (its group) end with it, before it lets anything go, as the
+    // game's own people leave with their group (docs: "The game's bookkeeping").
+    {
+        uintptr_t ps[MadePeople::kSize] = {};
+        const uintptr_t encounter = Get<uintptr_t>(roster + kRosterEncounter, 0);
+        const int n = g_people.Take(roster, encounter, ps, MadePeople::kSize);
+        int ended = 0;
+        for (int i = 0; i < n; ++i) {
+            if (!IsPerson(ps[i])) continue;
+            if (CallEndEntity(ps[i])) {
+                ++ended;
+            } else {
+                ++g_endFaults;
+            }
+        }
+        g_endedWithRoster += static_cast<uint64_t>(ended);
+        if (n && g_endLines.Allow(GetTickCount64())) {
+            Log("spawn: roster %p (encounter %p) ended: %d of our %d person(s) of its group ended with "
+                "it (the game's end of an entity tree, +0x849E30)",
+                reinterpret_cast<void*>(roster), reinterpret_cast<void*>(encounter), ended, n);
+        }
+    }
+    for (int i = 0; i < k; ++i) {
+        const int out = TakeOut(encs[i], roster);
+        g_listOut += static_cast<uint64_t>(out);
+        if (out && g_endLines.Allow(GetTickCount64())) {
+            Log("spawn: roster %p ended: taken out of encounter %p's lists (%d slot(s); its own "
+                "encounter %p), where persons of ours stood: no null left for its director",
+                reinterpret_cast<void*>(roster), reinterpret_cast<void*>(encs[i]), out,
+                reinterpret_cast<void*>(Get<uintptr_t>(roster + kRosterEncounter, 0)));
+        }
+    }
 }
 
 void ForgetRoster(uintptr_t roster) {
@@ -571,6 +1395,14 @@ bool MaySpawn(uint64_t kind, bool* answer) {
     const uintptr_t manager = Ready() ? Get<uintptr_t>(Base() + horde::kSpawnManager, 0) : 0;
     if (!manager || !answer) return false;
     *answer = CallMaySpawn(manager, kind);
+    return true;
+}
+
+bool KindLoaded(uint64_t kind, bool* loaded) {
+    const uintptr_t manager = Ready() ? Get<uintptr_t>(Base() + horde::kSpawnManager, 0) : 0;
+    if (!manager || !loaded || !g_recordReady.load(std::memory_order_relaxed)) return false;
+    const uintptr_t record = CallKindRecord(manager, kind);
+    *loaded = record && (Get<uintptr_t>(record + 0x8, 0) || Get<uintptr_t>(record + 0x10, 0));
     return true;
 }
 
@@ -633,6 +1465,18 @@ int OniPeople(uintptr_t* who, float (*at)[3], int most) {
         if (who) who[n] = m.person;
         if (at) std::memcpy(at[n], m.at, sizeof(m.at));
         ++n;
+    });
+    return n;
+}
+
+int HostileAliveNear(const float at[3], float cm) {
+    if (!at) return 0;
+    std::lock_guard lock(g_lock);
+    int n = 0;
+    g_registry.ForEach([&](const Member& m) {
+        if (!Hostile(m.faction) || m.life != Life::Alive || !m.person || !m.atKnown) return;
+        const float dx = m.at[0] - at[0], dy = m.at[1] - at[1];
+        if (dx * dx + dy * dy <= cm * cm) ++n;
     });
     return n;
 }

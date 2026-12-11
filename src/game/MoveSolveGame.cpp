@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -22,6 +24,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/MoveSolve.h"
 #include "game/MushinGame.h"
 #include "game/MushinLocoGame.h"
@@ -61,6 +64,10 @@ std::atomic<uint32_t> g_walkAll{0};
 std::atomic<uint32_t> g_groundSolves{0};
 std::atomic<uint32_t> g_groundWalk{0};
 std::atomic<uint32_t> g_groundAir{0};
+// The attack lunge's (TakeSteady): its own marks.
+std::atomic<uint32_t> g_steadySolves{0};
+std::atomic<uint32_t> g_steadyOk{0};
+std::atomic<uint32_t> g_steadyAir{0};
 // mushin.txt's "grip" and "turn" (MushinGrip.h): the walk/run's acceleration limit as asked and as
 // made, the last seen, and how many solves and turns were given them.
 std::atomic<float> g_accelGame{0.0f};
@@ -776,6 +783,17 @@ bool TakeWalkGround() {
     return ds > 0 && dw == ds && da == 0;
 }
 
+bool TakeSteady() {
+    const uint32_t s = g_solvesAll.load(std::memory_order_relaxed);
+    const uint32_t ok = g_walkAll.load(std::memory_order_relaxed) +
+                        g_solves[static_cast<int>(Caller::Default)].load(std::memory_order_relaxed);
+    const uint32_t a = g_air.load(std::memory_order_relaxed);
+    const uint32_t ds = s - g_steadySolves.exchange(s, std::memory_order_relaxed);
+    const uint32_t dok = ok - g_steadyOk.exchange(ok, std::memory_order_relaxed);
+    const uint32_t da = a - g_steadyAir.exchange(a, std::memory_order_relaxed);
+    return dok == ds && da == 0;
+}
+
 bool Ready() { return OffReason() == nullptr; }
 
 void GripSeen(float* accelGame, float* accelMade, uint32_t* gripped, uint32_t* turned) {
@@ -784,5 +802,30 @@ void GripSeen(float* accelGame, float* accelMade, uint32_t* gripped, uint32_t* t
     *gripped = g_gripped.load(std::memory_order_relaxed);
     *turned = g_turned.load(std::memory_order_relaxed);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "movesolve"; }
+    // Optional (MoveSolve.h): Jin's moves on his own clock in the move solve, and its probe.
+    bool Install(const feature::InstallCtx& c) override {
+        movesolve::Install(c.base);
+        return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // movement_probe.txt: one CSV line per move solve of Jin's (MoveSolveGame.h), read only.
+        movesolve::SetProbe(switches::SwitchOn(v.Dir(), L"movement_probe.txt"),
+                            v.Dir());
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::movesolve

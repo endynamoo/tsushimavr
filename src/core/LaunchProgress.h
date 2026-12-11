@@ -22,6 +22,12 @@ inline constexpr const wchar_t* kSafeModeFile = L"safe_mode.txt";
 inline constexpr const wchar_t* kDredFile = L"dred.txt";
 // In the game folder, written by the mod's crash handler (a small minidump).
 inline constexpr const wchar_t* kCrashDumpFile = L"tsushimavr_crash.dmp";
+// In the game folder: how much the crash handler's minidump holds (`small`, `indirect` or `full`;
+// no file: indirect). The owner, 2026-12-10: "set up a listener ... it catches the memory address".
+inline constexpr const wchar_t* kCrashDumpSwitch = L"crash_dump.txt";
+// Where the timestamped dumps go when this folder is there (else the game folder, as before).
+inline constexpr const wchar_t* kCrashDumpArchive = L"D:\\TsushimaVR-recordings";
+inline constexpr const wchar_t* kCrashDumpSubfolder = L"\\crash_dumps";
 
 // In the order a good start reaches them.
 enum class Stage : int {
@@ -157,6 +163,7 @@ struct OverlayPipeline {
 inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"highlight", L"no_highlight_pipeline.txt"},  // the scabbard's highlight
     {"sparks", L"no_sparks_pipeline.txt"},        // the sparks of a block
+    {"flame", L"no_flame_pipeline.txt"},          // Chi-Homura's own fire (render/FlameMath.h)
     {"panel", L"no_panel_pipeline.txt"},          // the old world-space menu (not drawn now)
     {"gadget_meshes", L"no_gadget_meshes_pipeline.txt"},  // the torso gadgets' meshes
     {"hud", L"no_hud_pipeline.txt"},              // the HUD's quads (the floating UI, hud.txt)

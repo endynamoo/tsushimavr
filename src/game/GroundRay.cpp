@@ -12,6 +12,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/ContactSparks.h"
 #include "game/PropKind.h"
 #include "game/RayWatch.h"
@@ -990,5 +991,26 @@ void Heartbeat() {
     before = counts;
     last = now;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "groundray"; }
+    // Optional: without it, dropped items land at the height of Jin's feet.
+    bool Install(const feature::InstallCtx& c) override {
+        groundray::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        groundray::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::groundray

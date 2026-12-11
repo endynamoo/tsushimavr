@@ -80,6 +80,13 @@ void TestParse() {
                                      s.size == 4 && s.alarm && !s.freed);
     s = Parse("probe\n", true);
     Check("parse: probe", s.on && s.probe && !s.Sends());
+    Check("parse: camps is off by default", !s.camps);
+    int campsBad = -1;
+    s = Parse("probe reoccupy camps\n", true, &campsBad);
+    Check("parse: camps (read only, keeps probe)", s.camps && s.probe && !s.Reoccupies() && campsBad == 0);
+    s = Parse("camps\n", true);
+    Check("parse: camps alone stays a probe", s.camps && s.probe && !s.Sends());
+    Check("describe: camps", Describe(s).find("camps: the camp catalogue") != std::string::npos);
     s = Parse("counter", true);
     Check("parse: counter sends", s.counter && !s.probe && s.Sends());
     s = Parse("COUNTER probe", true);

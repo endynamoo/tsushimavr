@@ -6,6 +6,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::movesolve {
 
 // Once at start (CameraProbe, beside mushin::InstallLayers): every site's bytes and the callers'
@@ -37,6 +41,13 @@ bool TakeCovered();
 // ground run: no jump, vault, fall, landing, dodge or roll, pair or other skill).
 bool TakeWalkGround();
 
+// The move's commit hook, each of Jin's updates (the attack lunge, Lunge.h): true when every solve
+// of his since the last call was the walk/run skill's or the default's (standing: no skill moved
+// him) and none ran the gravity branch: on the ground, and no jump, vault, fall, landing, dodge,
+// roll, pair or other skill. True when there was no solve. Its own marks, apart from
+// TakeWalkGround's.
+bool TakeSteady();
+
 // Any thread: the solve path is on and in (the "solve" word and every check).
 bool Ready();
 
@@ -44,5 +55,8 @@ bool Ready();
 // and as mushin.txt's "grip" made it (cm/s^2, the last seen), how many of his walk/run solves
 // were given the grip, and how many turns `turn` (both counts since the start).
 void GripSeen(float* accelGame, float* accelMade, uint32_t* gripped, uint32_t* turned);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::movesolve

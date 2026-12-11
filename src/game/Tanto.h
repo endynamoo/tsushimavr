@@ -79,6 +79,10 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //   noassassinate no assassinations, only the blade (the neck touch; the backstab has its own)
 //   backstab on|off, backstab cone <deg>, backstab reach <cm>, backstab cut <cm/s>,
 //   backstab heavy <x>: a stab at the neck from behind, aware or not (Backstab.h)
+//   assassinate trigger|always|off, lethal head|neck|both, lethal_damage <x>: the lethal tanto
+//                 (Backstab.h: a head or neck stab is lethal; the trigger held asks the game's
+//                 assassination for it, or for a back stab), body_assassinate on|off (a thrust
+//                 from the neck down asks the game's assassination without the trigger)
 // The force pull and its sheath (the owner, 2026-12-06: "Tanto needs force pull and tanto
 // scabbard should also be grippable and droppable"; ChoosePull, Scabbard.h SheathHold):
 //   pull <x>      how fast it (and its sheath) comes to the hand, of the katana's force pull's
@@ -119,6 +123,16 @@ struct Config {
     float aim = kAimDefault;
     float sheathDrop = kSheathDropDefault;
     backstab::Config backstab;
+    // Its sheathe's catch (DrawSheathe.h TuneSheathe, 2026-12-10): NAN keeps TantoSheathe's.
+    float sheatheMouth = NAN;  // `sheathe_mouth <cm>`
+    float sheatheAlign = NAN;  // `sheathe_align <deg>`
+    float sheathePull = NAN;   // `sheathe_pull <cm/s>`
+    // `spot`: the record-the-spot probe (SpotProbe.h): a chord logs the hands in the sheath's
+    // and the tanto's frames, for exact grab anchors.
+    bool spot = false;
+    // `sheath_grip <cm>`: the fingers' middle below the sheath's mouth (ScabbardDef.h
+    // TantoSheathDef); NAN: kTantoSheathGripAt.
+    float sheathGrip = NAN;
 };
 
 inline const char* ButtonName(Button b) {
@@ -185,6 +199,24 @@ inline Config Parse(bool exists, const std::string& text) {
                                                        : c.button;
         } else if (w == "noassassinate") {
             c.assassinate = false;
+        } else if (w == "assassinate" && i + 1 < count) {
+            // The lethal tanto (Backstab.h): the game's assassination with the trigger held.
+            const std::string& t = words[i + 1];
+            c.backstab.trigger = t == "trigger"  ? backstab::Trigger::Held
+                                 : t == "always" ? backstab::Trigger::Always
+                                 : t == "off"    ? backstab::Trigger::Off
+                                                 : c.backstab.trigger;
+        } else if (w == "lethal" && i + 1 < count) {
+            const std::string& l = words[i + 1];
+            c.backstab.lethal = l == "head"   ? backstab::Lethal::Head
+                                : l == "neck" ? backstab::Lethal::Neck
+                                : l == "both" ? backstab::Lethal::Both
+                                              : c.backstab.lethal;
+        } else if (w == "body_assassinate" && i + 1 < count) {
+            const std::string& o = words[i + 1];
+            c.backstab.bodyAssassinate = o == "on" ? true : o == "off" ? false : c.backstab.bodyAssassinate;
+        } else if (w == "lethal_damage") {
+            number(i + 1, 0.05f, 1.0f, &c.backstab.lethalDamage);
         } else if (w == "backstab" && i + 1 < count) {
             const std::string& b = words[i + 1];
             if (b == "on") {
@@ -208,6 +240,16 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 10.0f, 90.0f, &c.aim);
         } else if (w == "sheathdrop") {
             number(i + 1, 0.0f, 100.0f, &c.sheathDrop);
+        } else if (w == "sheathe_mouth") {
+            number(i + 1, 2.0f, 20.0f, &c.sheatheMouth);
+        } else if (w == "sheathe_align") {
+            number(i + 1, 5.0f, 85.0f, &c.sheatheAlign);
+        } else if (w == "sheathe_pull") {
+            number(i + 1, 0.0f, 200.0f, &c.sheathePull);
+        } else if (w == "spot") {
+            c.spot = true;
+        } else if (w == "sheath_grip") {
+            number(i + 1, 1.0f, 15.0f, &c.sheathGrip);
         }
     }
     return c;
@@ -645,6 +687,8 @@ public:
     // same machine on its own SheatheDef.
     explicit Draw(const weapon::SheatheDef& def = kSheathe) : def_(def) {}
     const weapon::SheatheDef& def() const { return def_; }
+    // New numbers (tanto.txt's sheathe words, read live), whatever it is doing.
+    void SetDef(const weapon::SheatheDef& def) { def_ = def; }
 
     // Places are in the sheath's frame (where the tanto rests, its +Z to the tip).
     struct Input {
@@ -799,14 +843,24 @@ public:
                     escape_ = 0.0f;
                     start_ = in.hand[2];
                     travel_ = length;
+                    magnet_ = 0.0f;
                     out.event = Event::Inserting;
+                    // What caught it (2026-12-10): how far off the mouth's line and its angle.
+                    caughtMouth_ = radial;
+                    caughtAlign_ = std::acos(std::fmax(-1.0f, std::fmin(1.0f, in.along[2]))) * 57.29578f;
                 }
                 break;
             }
             case State::Inserting:
                 out.nearMouth = true;
+                // The magnet (DrawSheathe.h pullIn): drawn on in while the hand holds it.
+                if (in.grip) {
+                    magnet_ += def_.pullIn * dt;
+                }
                 if (in.handValid) {
-                    travel_ = std::fmax(0.0f, length - (in.hand[2] - start_));
+                    travel_ = std::fmax(0.0f, length - (in.hand[2] - start_) - magnet_);
+                } else {
+                    travel_ = std::fmax(0.0f, travel_ - def_.pullIn * dt);
                 }
                 if (travel_ > length + def_.outPast) {
                     state_ = State::Held;  // pulled back out
@@ -865,6 +919,9 @@ public:
     }
 
     State state() const { return state_; }
+    // The last catch at the mouth (Event::Inserting): cm off the mouth's line, degrees off it.
+    float caughtMouth() const { return caughtMouth_; }
+    float caughtAlign() const { return caughtAlign_; }
 
     // equipment.txt (docs/EQUIPMENT-PERSISTENCE.md): a tanto that lay in the world when the game
     // saved, put back there after the load: from its sheath straight to Dropped, as if it had
@@ -911,6 +968,8 @@ private:
     float escape_ = 0.0f;  // s its tip has been held at the mouth
     bool armed_ = false;   // away from the mouth (or kArmTime) since drawn or the sheath taken
     float heldFor_ = 0.0f;  // s all the way in the hand since then
+    float magnet_ = 0.0f;   // cm drawn in by itself since it went in at the mouth
+    float caughtMouth_ = 0.0f, caughtAlign_ = 0.0f;
 };
 
 // How much the drawn right hand is kept on its handle (0 to 1): from the take until it is

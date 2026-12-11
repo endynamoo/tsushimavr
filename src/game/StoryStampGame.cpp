@@ -1,4 +1,5 @@
 #include "game/StoryStampGame.h"
+#include "feature/Feature.h"
 #include "game/TutorialsGame.h"
 
 #include <windows.h>
@@ -25,6 +26,7 @@
 #include "game/SpiritStart.h"
 #include "game/StoryProbe.h"
 #include "game/StoryProbeGame.h"
+#include "game/TaskGraphGateGame.h"
 #include "game/StoryStamp.h"
 #include "platform/CrashGuard.h"
 #include "xr/Fade.h"
@@ -60,7 +62,7 @@ std::atomic<bool> g_hold{false};
 // The spirit start's summary logged in this world (SpiritStartDone); cleared at the title.
 std::atomic<bool> g_spiritDone{false};
 // The last image a held-A skip ran on (NoteImage; 0: none since the title): the spirit start's
-// skip trigger (SpiritStart.h kRideRows). The stamp's own fast-forward is not counted.
+// skip trigger (SpiritStart.h kRideMarkers). The stamp's own fast-forward is not counted.
 std::atomic<uint64_t> g_lastSkipAt{0};
 
 std::mutex g_mutex;
@@ -174,7 +176,7 @@ void Ask(const Request& q, std::vector<Request>* asked = &g_asked) {
              q.word, Hex(q.id).c_str(), q.name);
         return;
     }
-    if (!occupation::RequestState(task, q.code)) {
+    if (!taskgate::RequestState(taskgate::Writer::StoryStamp, task, q.code)) {
         ++g_refused;
         Sayf("%s: the request was NOT queued: %s word %u %s %s", kTag, KindName(q.kind), q.word,
              Hex(q.id).c_str(), q.name);
@@ -194,7 +196,7 @@ size_t AskAll(const Plan& p, std::vector<Request>* asked) {
             Ask(q, asked);
             ++n;
         }
-        if (n > 0) occupation::RunRequests();
+        if (n > 0) taskgate::RunRequests(taskgate::Writer::StoryStamp);
     }
     return asked->size() - before;
 }
@@ -417,7 +419,7 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
              done ? "its covering layers let go, as a warp's start does" : "NOT let go", after.c_str());
     }
     if (a.fadeOut) {
-        fade::ToBlack(spiritstart::kFadeOutSeconds, kFadeReason);
+        fade::ToBlack(spiritstart::kFadeOutSeconds, kFadeReason, fade::Owner::SpiritStart);
         // The backup copies files only: it starts with the fade (the requests wait for the black).
         if (occupation::CanRequest()) BeginBackup(now);
     }
@@ -434,7 +436,7 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
     }
     if (a.dismount) {
         // The game's own dismount: its button (ReinMount.h's dismount, Y), held as a press.
-        input::HoldY(spiritstart::kDismountPressMs);
+        input::HoldY(spiritstart::kDismountPressMs, input::PressWho::StoryStamp);
         Sayf("%s: dismount: Y held %u ms (Jin rides horse %llX; press %d)", kSpiritTag,
              spiritstart::kDismountPressMs, static_cast<unsigned long long>(horse),
              g_seq.dismountPresses());
@@ -452,7 +454,7 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
             Sayf("%s: fading back in with the game's own fade still holding black: %s", kSpiritTag,
                  fadeNow.c_str());
         }
-        fade::FromBlack(spiritstart::kFadeInSeconds, kFadeReason);
+        fade::FromBlack(spiritstart::kFadeInSeconds, kFadeReason, fade::Owner::SpiritStart);
         // A stamp still under way when the black ended (a timeout): it stops here.
         if (g_phase != Phase::Done && g_phase != Phase::Watch) {
             Sayf("%s: the stamp was still %s: stopped after %zu requests", kSpiritTag,
@@ -499,9 +501,12 @@ void NoteImage() {
     const bool seqRuns =
         g_seq.step() != spiritstart::Step::Watch && g_seq.step() != spiritstart::Step::Done;
     const bool stamping = g_phase != Phase::Watch && g_phase != Phase::Done;
-    g_hold.store(on && !g_dry.load(std::memory_order_relaxed) &&
-                     (seqRuns || stamping || (g_armed && g_phase == Phase::Watch)),
-                 std::memory_order_relaxed);
+    const bool hold = on && !g_dry.load(std::memory_order_relaxed) &&
+                      (seqRuns || stamping || (g_armed && g_phase == Phase::Watch));
+    g_hold.store(hold, std::memory_order_relaxed);
+    // The task graph's gate (TaskGraphGateGame.h): every other part's writes wait or are refused
+    // while this holds; renewed each image.
+    taskgate::Hold(hold);
     const bool busy = seqRuns || stamping;
     if (now - g_lastPass < (busy ? kBusyPassMs : kPassMs)) return;
     g_lastPass = now;
@@ -649,7 +654,7 @@ void NoteImage() {
                 }
                 if (n > 0) break;
             }
-            const bool ran = n > 0 && occupation::RunRequests();
+            const bool ran = n > 0 && taskgate::RunRequests(taskgate::Writer::StoryStamp);
             if (n > 0) {
                 Sayf("%s: queue run %d: %zu of %d asked, %s", kTag, g_group, g_asked.size() - before,
                      n, ran ? "the queue ran" : "the queue did NOT run");
@@ -788,5 +793,25 @@ void ReadSwitch(const std::wstring& dir) {
 bool HoldsWorldRequests() { return g_hold.load(std::memory_order_relaxed); }
 
 bool SpiritStartDone() { return g_spiritDone.load(std::memory_order_relaxed); }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "storystamp"; }
+    std::wstring_view Switch() const override { return L"story.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        storystamp::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx&) override {
+        storystamp::NoteImage();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::storystamp

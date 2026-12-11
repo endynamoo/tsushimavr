@@ -1,5 +1,6 @@
 #include "game/JinBuffsGame.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 
 #include <windows.h>
 
@@ -38,6 +39,12 @@ std::atomic<bool> g_safe{false};  // safe mode: never hooked
 const Settings kOff{};
 std::atomic<const Settings*> g_live{&kOff};
 std::vector<std::unique_ptr<Settings>> g_kept;  // control thread
+
+// Another part's buffs on top of the file's (SetExtra: the war table's upgrades and loadout).
+std::mutex g_extraMutex;
+Settings g_extra;                 // g_extraMutex
+std::string g_extraWho;           // g_extraMutex
+std::atomic<uint32_t> g_extraGen{0};
 
 std::atomic<int> g_damageLines{0}, g_resolveLines{0}, g_statLines{0}, g_allLines{0};
 std::atomic<uint32_t> g_damageHits{0}, g_resolveHits{0}, g_statHits{0};
@@ -163,31 +170,55 @@ std::string ReadText(const std::wstring& path, bool* present) {
 }  // namespace
 
 void Start(const std::wstring& dir, bool safeMode) {
+    // Safe mode is kept with no file too: SetExtra's buffs never hook then either.
+    if (safeMode) g_safe.store(true, std::memory_order_relaxed);
     if (!switches::SwitchOn(dir, L"jin_buffs.txt")) return;
     if (safeMode) {
-        g_safe.store(true, std::memory_order_relaxed);
         Log("%s: off (safe mode)", kTag);
         return;
     }
     Install();
 }
 
+void SetExtra(const Settings& extra, const std::string& who) {
+    std::lock_guard lock(g_extraMutex);
+    g_extra = extra;
+    g_extraWho = who;
+    g_extraGen.fetch_add(1, std::memory_order_relaxed);
+}
+
 void ReadSwitch(const std::wstring& dir) {
     static std::string lastText = "?";
     static bool lastPresent = false;
+    static uint32_t lastGen = 0;
     bool present = false;
     const std::string text = ReadText(dir + L"jin_buffs.txt", &present);
-    if (text != lastText || present != lastPresent) {
+    const uint32_t gen = g_extraGen.load(std::memory_order_relaxed);
+    if (text != lastText || present != lastPresent || gen != lastGen) {
+        const bool fileChanged = text != lastText || present != lastPresent;
         lastText = text;
         lastPresent = present;
+        lastGen = gen;
         int bad = 0;
-        auto s = std::make_unique<Settings>(Parse(text, present, &bad));
+        Settings extra;
+        std::string who;
+        {
+            std::lock_guard lock(g_extraMutex);
+            extra = g_extra;
+            who = g_extraWho;
+        }
+        const Settings file = Parse(text, present, &bad);
+        auto s = std::make_unique<Settings>(Combine(file, extra));
         if (g_safe.load(std::memory_order_relaxed)) s->on = false;
-        if (s->on) Install();
+        if (s->on && (file.on || s->Changes())) Install();
         const bool any = g_damageHook || g_statHook || g_resolveHook;
-        if (present || g_live.load(std::memory_order_relaxed) != &kOff) {
-            Log("%s: jin_buffs.txt %s (%d lines not understood)%s", kTag, Describe(*s).c_str(), bad,
+        if (fileChanged && (present || g_live.load(std::memory_order_relaxed) != &kOff)) {
+            Log("%s: jin_buffs.txt %s (%d lines not understood)%s", kTag, Describe(file).c_str(), bad,
                 s->on && !any ? "; NO hook is in: nothing changes" : "");
+        }
+        if (extra.on || !fileChanged) {
+            Log("%s: with %s's: %s%s", kTag, who.empty() ? "another part" : who.c_str(), Describe(*s).c_str(),
+                s->on && s->Changes() && !any ? "; NO hook is in: nothing changes" : "");
         }
         for (auto& word : g_statSaid) word.store(0, std::memory_order_relaxed);
         g_damageLines.store(0, std::memory_order_relaxed);
@@ -218,5 +249,25 @@ void Remove() {
     g_statHook = {};
     g_resolveHook = {};
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "jinbuffs"; }
+    std::wstring_view Switch() const override { return L"jin_buffs.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        jinbuffs::ReadSwitch(v.Dir());
+    }
+    void Remove() override {
+        jinbuffs::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::jinbuffs

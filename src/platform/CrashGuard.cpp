@@ -34,6 +34,7 @@ bool g_overlaysOffOnce = false;  // after a crash in the driver's compiler (Inst
 bool g_wantDred = false;
 bool g_dredOn = false;
 MiniDumpWriteDumpFn g_writeDump = nullptr;
+DumpKind g_dumpKind = DumpKind::Indirect;  // crash_dump.txt
 LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = nullptr;
 void* g_vectored = nullptr;
 std::atomic<bool> g_inFilter{false};
@@ -139,12 +140,99 @@ void Stack(Report& report, const CONTEXT& faulting) {
     }
 }
 
+// Reads `size` bytes at `address` (any address: the crashed thread's pointers). No C++ objects.
+bool SafeRead(uint64_t address, void* out, size_t size) {
+    if (address < 0x10000) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The listener for the spawn crashes' site (CrashFormat.h DirectorRegister): the encounter the
+// director walked, and both its roster lists, each entry with its vtable (as offsets in the exe).
+void ListenDirector(Report& report, const CONTEXT& c) {
+    const uint64_t base = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
+    const int which = DirectorRegister(c.Rip - base);
+    if (!which) return;
+    const uint64_t director = which == 1 ? c.R13 : c.R14;
+    uint64_t encounter = 0;
+    SafeRead(director + kDirectorEncounter, &encounter, sizeof(encounter));
+    report.Line("crash: listener: the encounter director %016llX, its encounter %016llX (the walk at "
+                "rsi %016llX, end rbp %016llX)",
+                static_cast<unsigned long long>(director), static_cast<unsigned long long>(encounter),
+                static_cast<unsigned long long>(c.Rsi), static_cast<unsigned long long>(c.Rbp));
+    for (const auto& l : kEncounterLists) {
+        uint64_t list = 0;
+        int32_t count = -1;
+        SafeRead(encounter + l[0], &list, sizeof(list));
+        SafeRead(encounter + l[1], &count, sizeof(count));
+        char line[1400];
+        size_t at = static_cast<size_t>(std::snprintf(line, sizeof(line), "encounter +0x%llX: list %016llX, count %d:",
+                                                      static_cast<unsigned long long>(l[0]),
+                                                      static_cast<unsigned long long>(list), count));
+        for (int32_t i = 0; i < count && i < 24 && at < sizeof(line) - 64; ++i) {
+            uint64_t entry = 0, vtable = 0;
+            SafeRead(list + static_cast<uint64_t>(i) * 8, &entry, sizeof(entry));
+            SafeRead(entry, &vtable, sizeof(vtable));
+            const int w = std::snprintf(line + at, sizeof(line) - at, " [%d] %016llX (vtable +0x%llX)", i,
+                                        static_cast<unsigned long long>(entry),
+                                        static_cast<unsigned long long>(vtable > base ? vtable - base : 0));
+            if (w < 0) break;
+            at += static_cast<size_t>(w);
+        }
+        report.Line("crash: listener: %s", line);
+    }
+}
+
+// Where the dump goes: D:\TsushimaVR-recordings\crash_dumps\ with the time in its name when
+// that folder's parent is there (the last kKeptDumps kept), else the game folder as before.
+std::wstring DumpPath() {
+    const std::wstring archive = progress::kCrashDumpArchive;
+    if (GetFileAttributesW(archive.c_str()) == INVALID_FILE_ATTRIBUTES) return g_dir + progress::kCrashDumpFile;
+    const std::wstring dir = archive + progress::kCrashDumpSubfolder;
+    CreateDirectoryW(dir.c_str(), nullptr);
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char name[64];
+    DumpName(name, sizeof(name), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    wchar_t wide[64] = {};
+    MultiByteToWideChar(CP_UTF8, 0, name, -1, wide, 64);
+    return dir + L"\\" + wide;
+}
+
+// The oldest timestamped dumps beyond kKeptDumps go (their names sort by their time).
+void KeepLastDumps() {
+    const std::wstring dir = std::wstring(progress::kCrashDumpArchive) + progress::kCrashDumpSubfolder;
+    static wchar_t names[64][MAX_PATH];
+    int n = 0;
+    WIN32_FIND_DATAW found{};
+    HANDLE find = FindFirstFileW((dir + L"\\tsushimavr_crash_*.dmp").c_str(), &found);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        if (n < 64) wcsncpy_s(names[n++], found.cFileName, _TRUNCATE);
+    } while (FindNextFileW(find, &found));
+    FindClose(find);
+    for (int i = 1; i < n; ++i) {  // a small insertion sort: no heap in the crash path
+        for (int j = i; j > 0 && wcscmp(names[j - 1], names[j]) > 0; --j) {
+            wchar_t tmp[MAX_PATH];
+            wcscpy_s(tmp, names[j]);
+            wcscpy_s(names[j], names[j - 1]);
+            wcscpy_s(names[j - 1], tmp);
+        }
+    }
+    const int drop = DumpsToDelete(n);
+    for (int i = 0; i < drop; ++i) DeleteFileW((dir + L"\\" + names[i]).c_str());
+}
+
 void WriteDump(Report& report, EXCEPTION_POINTERS* pointers, DWORD threadId) {
     if (!g_writeDump || g_dir.empty()) {
         report.Line("crash: no minidump (dbghelp.dll was not loaded)");
         return;
     }
-    const std::wstring path = g_dir + progress::kCrashDumpFile;
+    const std::wstring path = DumpPath();
     HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
@@ -155,15 +243,15 @@ void WriteDump(Report& report, EXCEPTION_POINTERS* pointers, DWORD threadId) {
     exception.ThreadId = threadId;
     exception.ExceptionPointers = pointers;
     exception.ClientPointers = FALSE;
-    const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo |
-                                                 MiniDumpWithUnloadedModules);
+    const auto type = static_cast<MINIDUMP_TYPE>(DumpFlags(g_dumpKind));
     const BOOL ok = g_writeDump(GetCurrentProcess(), GetCurrentProcessId(), file, type,
                                 &exception, nullptr, nullptr);
     CloseHandle(file);
     char narrow[MAX_PATH * 2] = {};
     WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, narrow, sizeof(narrow), nullptr, nullptr);
     if (ok) {
-        report.Line("crash: minidump written: %s", narrow);
+        report.Line("crash: minidump written (%s): %s", DumpKindName(g_dumpKind), narrow);
+        KeepLastDumps();
     } else {
         report.Line("crash: the minidump failed (error %lu)", GetLastError());
     }
@@ -200,6 +288,7 @@ DWORD WINAPI ReportThread(void* parameter) {
                 context.R8, context.R9);
     report.Line("crash: stack (module+offset; open tsushimavr_crash.dmp in a debugger for more):");
     Stack(report, context);
+    ListenDirector(report, context);  // before the dump: the encounter and its lists, in the log
     WriteDump(report, job.pointers, job.threadId);
     report.Line("crash: please send this log, tsushimavr_crash.dmp and the launcher's report "
                 "(System tab, Copy report)");
@@ -370,6 +459,9 @@ void Install(const std::wstring& dir) {
             g_previous.pipeline.c_str());
     }
     g_safeMode = Exists(dir + progress::kSafeModeFile);
+    g_dumpKind = Exists(dir + progress::kCrashDumpSwitch)
+                     ? ParseDumpKind(ReadText(dir + progress::kCrashDumpSwitch).c_str())
+                     : DumpKind::Indirect;
     g_wantDred = g_safeMode || switches::SwitchOn(dir, progress::kDredFile) || progress::WantDred(g_previous);
     if (g_safeMode) {
         Log("launch: SAFE MODE (safe_mode.txt): the overlays drawn by the mod (highlight, "
@@ -395,7 +487,11 @@ void Install(const std::wstring& dir) {
     g_previousFilter = SetUnhandledExceptionFilter(&Filter);
     char owner[MAX_PATH + 32] = "none";
     if (g_previousFilter) Owner(reinterpret_cast<void*>(g_previousFilter), owner, sizeof(owner));
-    Log("crash: handler ready (minidump %s, previous filter %s)", g_writeDump ? "on" : "OFF", owner);
+    Log("crash: handler ready (minidump %s, %s, to %s; previous filter %s)", g_writeDump ? "on" : "OFF",
+        DumpKindName(g_dumpKind),
+        Exists(progress::kCrashDumpArchive) ? "D:\\TsushimaVR-recordings\\crash_dumps (the last 10)"
+                                            : "the game folder",
+        owner);
 }
 
 void Reassert() {

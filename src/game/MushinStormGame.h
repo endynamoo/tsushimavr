@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Mushin's storm, the game's side (docs/MUSHIN.md "The storm"; the rules in MushinStorm.h).
 // The owner, 2026-12-06: "When mushin activates make it cloudy and stormy, and make lightning
 // strikes hit very close to where all the action is. And then once the sword gets put back in,
@@ -34,5 +38,8 @@ bool NightHoldsSun();
 // The game's thread (as ApplyStorm): the storm wrote the last blend (legends_world.txt's red
 // gives way to it, LegendsWorldGame.cpp).
 bool StormWrites();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): the storm's install.
+feature::Feature& StormRow();
 
 }  // namespace tsv::mushin

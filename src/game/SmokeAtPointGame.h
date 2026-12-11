@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The game's own quick-fire ammo made at a point with no throw (SmokeAtPoint.h, the rules and
 // the addresses): Kage-Kubi's smoke bomb. Found at the start (the log says found or not);
 // not found, Spawn makes nothing and Kage-Kubi throws the smoke bomb the old way.
@@ -67,5 +71,8 @@ uintptr_t Launching();
 bool Spend(uintptr_t jin, int kind);
 // The same adjust by any `delta` (gear.txt: a pouch equipped fills Jin's count, GearGame.h).
 bool Adjust(uintptr_t jin, int kind, int delta);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::smokeatpoint

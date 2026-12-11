@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/Fortress.h"
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
@@ -25,9 +26,10 @@
 #include "game/OniGroups.h"
 #include "game/Overrun.h"
 #include "game/SpawnSystem.h"
-#include "game/StoryStampGame.h"
+#include "game/TaskGraphGateGame.h"
 #include "game/SystemicDump.h"
 #include "game/SystemicDumpGame.h"
+#include "game/TerritoryGame.h"
 
 // The mod's own save (feat/mod-save): camps writes the game's save only into it, unless
 // overrun.txt says allow_original_save. Until that branch is merged this build has none.
@@ -268,6 +270,11 @@ void RunCamps(const std::vector<occupation::Location>& locations, uint64_t now) 
     std::vector<CampJob> jobs;
     int fresh = 0, retaken = 0;
     for (const Read& r : camps) {
+        // 0.2b: a camp the territory book holds freed stays free (liberation.txt).
+        if (territory::KeepsFreed(r.c.key)) {
+            Say("overrun:   camp left: " + PlaceName(r.c) + ": freed in the territory book (liberation.txt)");
+            continue;
+        }
         const CampPlan plan = PlanCamp(r.c, retake);
         ++count[static_cast<int>(plan.why)];
         if (plan.why != CampWhy::Fresh && plan.why != CampWhy::Retake) {
@@ -296,7 +303,7 @@ void RunCamps(const std::vector<occupation::Location>& locations, uint64_t now) 
             Say("overrun:   camp left: " + PlaceName(r.c) + ": " + CampWhyText(CampWhy::NoGraphTask));
             continue;
         }
-        const bool queued = occupation::RequestState(occTask, fortress::kReqAvailable);
+        const bool queued = taskgate::RequestState(taskgate::Writer::Overrun, occTask, fortress::kReqAvailable);
         Record(fortress::ChangeLine(true, r.c.occ.id, r.c.occ.state, fortress::kReqAvailable, r.c.key, r.c.kind,
                                     r.c.pos));
         Say(std::string("overrun:   camp occupied (") + what + "): " + PlaceName(r.c) + ": liberation " +
@@ -327,7 +334,7 @@ void RunCamps(const std::vector<occupation::Location>& locations, uint64_t now) 
         if (g_state.retaken.insert(key).second) g_stateDirty = true;
     }
     if (jobs.empty()) return;
-    const bool ran = occupation::RunRequests();
+    const bool ran = taskgate::RunRequests(taskgate::Writer::Overrun);
     Say(std::string("overrun: camps: the graph's queue ") + (ran ? "ran" : "FAILED to run") + "; checked in 2 s");
     g_campJobs = std::move(jobs);
     g_campPhase = CampPhase::CheckOcc;
@@ -348,7 +355,8 @@ void CampPhaseStep(uint64_t now) {
                 continue;
             }
             ++took;
-            if (j.wantNotOcc && occupation::RequestState(j.notOccTask, fortress::kReqUnavailable)) {
+            if (j.wantNotOcc &&
+                taskgate::RequestState(taskgate::Writer::Overrun, j.notOccTask, fortress::kReqUnavailable)) {
                 Record(fortress::ChangeLine(false, j.c.notOcc.id, j.notOccFrom, fortress::kReqUnavailable, j.c.key,
                                             j.c.kind, j.c.pos));
                 ++lowered;
@@ -357,7 +365,7 @@ void CampPhaseStep(uint64_t now) {
         Say("overrun: camps: " + std::to_string(took) + " liberation(s) took, " + std::to_string(not_) +
             " did not; " + std::to_string(lowered) + " Ambient mission(s) requested Unavailable");
         if (lowered) {
-            occupation::RunRequests();
+            taskgate::RunRequests(taskgate::Writer::Overrun);
             g_campPhase = CampPhase::CheckNotOcc;
             g_campAt = now + 2000;
             return;
@@ -604,6 +612,7 @@ void TakePlaces(const std::vector<occupation::Location>& locations) {
         if (l.classId != 0x116 || !l.dataRead || !l.posRead || !g_now.GarrisonKind(l.kind)) continue;
         Garrison g;
         g.key = l.label != ~0ull ? l.label : static_cast<uint64_t>(l.ptr);
+        g.territory = territory::IdOf(l);
         g.kind = l.kind;
         g.dest = l.ptr;
         std::memcpy(g.at, l.pos, sizeof(g.at));
@@ -747,7 +756,8 @@ Made MakeOne(Garrison& g, bool wantOni, bool* oni, const char** why) {
         Count([&](Tally& t) { (*oni ? t.oniMade : t.mongolsMade) += 1; });
         return Made::Yes;
     }
-    if (no == spawnsys::Refusal::MayNot && r.faction == spawnsys::Faction::Oni) {
+    if ((no == spawnsys::Refusal::MayNot || no == spawnsys::Refusal::ForeignKind) &&
+        r.faction == spawnsys::Faction::Oni) {
         for (int k = 0; k < onigroups::kDefaultKindCount; ++k) {
             if (g_oniKinds[k] == r.kind) g_oniRefused |= 1u << k;
         }
@@ -867,6 +877,8 @@ void LookAtTowns(uint64_t now) {
     // Not in the story's big battles (intro_horde.txt's): those are the horde's.
     const bool battle = enemies::HordeBigBattle();
     for (Garrison& g : g_places) {
+        // 0.2b: a village the territory book holds freed gets no new garrison (liberation.txt).
+        if (territory::KeepsFreed(g.territory)) continue;
         const GStep step = NextGarrison(g, FlatM(at, g.at), now, g_now);
         if (step == GStep::Rearm) {
             Say("overrun: towns: " + GName(g) + ": Jin was away long enough: garrisoned again when he comes back");
@@ -914,6 +926,8 @@ void OnLoad(uint64_t now) {
 bool RefuseStart(uint64_t kind) {
     if (!g_pedsLive.load(std::memory_order_relaxed)) return false;
     if (!RefuseKind(true, false, true, HasPedKind(kind))) return false;
+    // 0.2b: Jin in a freed village: its villagers come back (liberation.txt).
+    if (territory::JinInFreedTown()) return false;
     g_pedsRefused.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
@@ -972,10 +986,11 @@ void NoteImage(bool gameplay, bool menu) {
         g_campJobs.clear();
         g_campPhase = CampPhase::Idle;
     }
-    // The spirit start armed or a story stamp running (StoryStampGame.h): the camps' requests
-    // wait (their queue run let the missions' rules complete the whole prologue mid-ride, bout
-    // 253). The load stays due: the camps run once it is over.
-    const bool held = storystamp::HoldsWorldRequests();
+    // Another part holds the task graph's gate (the story stamp, through the spirit start:
+    // TaskGraphGateGame.h): the camps' requests wait (their queue run let the missions' rules
+    // complete the whole prologue mid-ride, bout 253). The load stays due: the camps run once
+    // it is over.
+    const bool held = !taskgate::Allows(taskgate::Writer::Overrun);
     if (g_loadDue && held && !g_saidHeld) {
         g_saidHeld = true;
         Say("overrun: the camps wait: the spirit start (story.txt stamp) is armed or running");
@@ -1112,5 +1127,25 @@ void ReadSwitch(const std::wstring& dir) {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "overrun"; }
+    std::wstring_view Switch() const override { return L"overrun.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        overrun::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        overrun::NoteImage(c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::overrun

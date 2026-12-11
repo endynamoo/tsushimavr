@@ -4,11 +4,15 @@
 
 #include <atomic>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <thread>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/GameMove.h"
 #include "game/StandoffWatch.h"
 
@@ -232,5 +236,31 @@ void NoteY(bool asked, bool passed, bool stored, bool moving) {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "standoff"; }
+    // Logging only: the standoff probe (docs/STANDOFF-PLAN.md step 1).
+    bool Install(const feature::InstallCtx& c) override {
+        standoff::Install(c.base, switches::SwitchOn(c.dir, L"standoff_probe.txt"));
+        return true;
+    }
+    void Remove() override {
+        standoff::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        standoff::SetOn(switches::SwitchOn(v.Dir(), L"standoff_probe.txt"));
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::standoff

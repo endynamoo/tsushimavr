@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "feature/Feature.h"
 #include "game/Dismember.h"  // Matches, PatternSize
 
 namespace tsv::foreignweapon {
@@ -321,13 +322,13 @@ bool Busy(int side) {
 }
 
 bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Grip grip,
-             const enemyweapons::Switch& sw) {
+             const enemyweapons::Switch& sw, float holdAt) {
     if (!Ready()) {
         Log("%s: the %s grip would take %llX, but the game's code is not as expected: nothing taken", kName,
             SideName(side), static_cast<unsigned long long>(l.weapon));
         return false;
     }
-    const Foreign f = Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage);
+    const Foreign f = Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage, holdAt);
     if (!f.ok) {
         Log("%s: the %s grip at %llX (type %d, %s, box %.0f..%.0f): not taken: %s", kName, SideName(side),
             static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type), l.low, l.high, f.why);
@@ -492,5 +493,30 @@ void Step(uintptr_t jin) {
         g_followWindow.Clear();
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "foreignweapon"; }
+    // Its `take` (E3).
+    bool Install(const feature::InstallCtx& c) override {
+        foreignweapon::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        foreignweapon::Remove();
+    }
+    // The image's body block (P5): a taken enemy weapon's game calls, after enemyweapons'.
+    void OnBody(const feature::BodyCtx& c) override {
+        foreignweapon::Step(c.jin);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::foreignweapon

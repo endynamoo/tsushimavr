@@ -2,6 +2,12 @@
 
 #include <cstdint>
 
+#include "game/Lunge.h"
+
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Room scale: moves Jin's real position. The logic is in RoomFollow.h.
 //
 // The game works out his next position (+0x220), and +0x93FA80 copies it over his current
@@ -29,8 +35,8 @@ bool InFight();
 void SetJin(uintptr_t pawn);
 
 // The arm-swing sprint (ArmSprint.h, arm_sprint.txt): his ground speed set to `stretch` x the
-// game's sprint (1: the game's own), only while the game's sprint runs on his own walk/run (no
-// jump, dodge, roll, pair, dash, Mushin). `armSpeed` (m/s, 0: not sprinting) for the log's
+// base (ArmSprint.h StepBase: the game's sprint when read, else his run; 1: the game's own), while
+// he runs or sprints on his own walk/run (no jump, dodge, roll, pair, dash, Mushin). `armSpeed` (m/s, 0: not sprinting) for the log's
 // mapping. Without a new one, 1 after 0.15 s. Any thread (the pad's).
 void SetArmSprint(float stretch, float armSpeed = 0.0f);
 // combat_pace.txt: in a fight, Jin's slow combat walk is made his usual pace (CombatPace.h).
@@ -59,7 +65,8 @@ bool DashAim(float at[3], float* way);
 void SetDashGround(float z);
 // The mod's own dash (OwnDash.h DashPull): Jin alone is pulled to `foe` fast, in real time,
 // until they meet; 0 ends it. RealHit's camera update.
-void SetDash(uintptr_t foe);
+// `fastest` (cm/s, 0: the dash's own) and `pullTime` (s, 0: the dash's): Kage-Kubi's blink.
+void SetDash(uintptr_t foe, float fastest = 0.0f, float pullTime = 0.0f);
 // The combat arbiter, each camera update: a pair it follows holds Jin (a pair of ours, or the
 // game's own block or parry). Then, as while he is in any pair of the game's himself (read in
 // the hook), the game's steps are left as they are: no pace and no room scale, which catches
@@ -96,6 +103,16 @@ struct LaunchRay {
 int LaunchRays(LaunchRay* out, int most);
 void LaunchWall(uintptr_t person, const float at[3]);
 
+// The attack lunge (Lunge.h, lunge.txt): Jin pushed along `r` in his own move commit, from his
+// next update; it replaces one that still runs. Refused there (and said in the log) when he
+// rides, climbs, is in a pair, a finisher or a dash, is not on the ground on his walk/run, or a
+// room-scale wall is that way. RealHit's camera update.
+void Lunge(const lunge::Request& r);
+// The same swing got faster (Lunge.h Trigger's Raise): its push grows.
+void LungeRaise(lunge::Source source, uint32_t number, float distance, float seconds, float speed);
+// The lunge's wall ray (Lunge.h WallRay) met something at `at`: the push stops kStandOff short of it.
+void LungeWall(lunge::Source source, uint32_t number, const float at[3]);
+
 struct State {
     double total[2];  // how far he has really been moved, without what the game undid
     float added;      // cm, ever
@@ -115,5 +132,8 @@ State Read();
 inline constexpr int kMostLed = 8;
 void Lead(uintptr_t person, const float to[2]);
 void Unlead(uintptr_t person);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::roommove

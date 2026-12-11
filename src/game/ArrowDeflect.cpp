@@ -5,9 +5,13 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/BladeBlock.h"
 #include "game/BlockHit.h"
 #include "game/SlowMotion.h"
@@ -659,5 +663,41 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "arrows"; }
+    bool Install(const feature::InstallCtx& c) override {
+        arrows::Install(c.base);
+        return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // arrow_deflect.txt: "<radius cm> <lead s> <perfect lead s> <swat cm/s> <perfect
+        // cm/s>", each optional. The blade swatting at an arrow presses LB just before it
+        // lands (ArrowPath.h).
+        {
+            const bool exists = switches::SwitchOn(v.Dir(), L"arrow_deflect.txt");
+            float numbers[5] = {};
+            int count = 0;
+            if (exists) {
+                switches::Stream file(v.Dir(), L"arrow_deflect.txt");
+                while (count < 5 && file >> numbers[count]) {
+                    ++count;
+                }
+            }
+            arrows::Set(arrows::Parse(exists, numbers, count));
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::arrows

@@ -4,6 +4,10 @@
 
 #include "game/EnemyReaction.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // An enemy plays one of his own reactions, the game's side (EnemyReaction.h has the rules and
 // what the game does). Every game address is checked at start (its bytes, and the two places
 // the game's own code reaches through); one that is not as expected leaves the mod as it was
@@ -32,5 +36,8 @@ bool OnKageCut(uintptr_t person, uintptr_t jin);
 // `code` (3 Stun, 1 Break). Needs no switch of its own: parry_kick.txt is the switch. True if it
 // started.
 bool OnKicked(uintptr_t person, uintptr_t jin, int code);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::enemyreaction

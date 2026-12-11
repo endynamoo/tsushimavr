@@ -74,6 +74,9 @@ inline const std::vector<Default>& All() {
         {L"damage_by_hit.txt", ""},
         {L"finishers.txt", ""},
         {L"combat_pace.txt", ""},
+        // The attack lunge (Lunge.h, docs/ATTACK-LUNGE.md; the owner 2026-12-10, on): each melee
+        // swing pushes Jin a little toward his target. Words in Lunge.h.
+        {L"lunge.txt", "on\n"},
         {L"animal_hits.txt", ""},
         {L"prop_hits.txt", ""},
         {L"arrow_deflect.txt", ""},
@@ -87,12 +90,18 @@ inline const std::vector<Default>& All() {
         {L"dismember.txt", "row 218BEF2E38174589 head\npower 0.8\n"},
         {L"ragdoll.txt", "probe live\n"},
         {L"mushin.txt", ""},
+        // Kage-Kubi (KageKubi.h; 2026-12-10, the owner tapped R3 among enemies and nothing came:
+        // the log said "kage_kubi.txt not there ... off"). Empty: on, with its defaults.
+        {L"kage_kubi.txt", ""},
         {L"vr_bow.txt", ""},
         {L"more_attackers.txt", "8 8 0 1 8 3 6 4\n"},
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
         // The tested "triple everything" (MoreEnemies.h kShippedText): the war scale was rolled
         // back for 0.2 (fix/crash-2025) and its text is read as this one.
-        {L"more_enemies.txt", "48 24 12 size 3 garrison 3\n"},
+        {L"more_enemies.txt", "48 24 12 size 3 garrison 3 person 0\n"},  // person 0: the spawner off for the release (2026-12-10, crashes being fixed)
+        // The challenge (docs/CHALLENGE.md): on in the launcher's tested settings, which wrote it
+        // into a new folder until 2026-12-10; the mod ships it now that the launcher writes none.
+        {L"challenge.txt", ""},
         {L"intro_horde.txt", "10 14 1 72 3 2 8 20 100 1\n"},
         // The Mongols stay the game's (2026-12-09, the owner: "I still want Mongols"): no swaps
         // (no `chance`), the Oni looks for the mod's Oni members only (LegendsEnemies.h
@@ -104,9 +113,21 @@ inline const std::vector<Default>& All() {
         {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n"},
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
+        // Raids on freed camps (Raids.h, docs/RAIDS.md; 0.2c, pre-beta: on, untested in the headset):
+        // rare, telegraphed, a lost camp retaken on the map only into the mod's own save.
+        {L"raids.txt", "on\n"},
+        // The big jump (BigJump.h; the owner, 2026-12-10: "make Jin jump about 2.5 times higher,
+        // and then let him double jump"): x2.5 height, one double jump on A in the air, and no
+        // fall damage for now. `fall_damage on` brings the damage back; `off` the game's jump.
+        {L"jump.txt", "on\n"},
         // Everything overrun (Overrun.h, 2026-12-09, the owner: "make every single location enemy
         // territory; take all the friendly NPCs out"): each part a word; camps write only the mod's save.
         {L"overrun.txt", "camps towns no_friendlies\n"},
+        // 0.2b liberation (Liberation.h, docs/LIBERATION.md; the pre-beta, 2026-12-10): the
+        // territory book kept beside the saves, camps and fortresses freed by clearing them, a
+        // region's village freed with its camps, its villagers let back. It writes nothing to the
+        // game's task graph: on.
+        {L"liberation.txt", "on\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
@@ -124,8 +145,14 @@ inline const std::vector<Default>& All() {
         {L"tutorials.txt", "off\n"},
         // The flat game's progression cards stamped out (Progression.h; the owner, 2026-12-09,
         // bout 266: "Stamp out experience, leveling up and the skill menu"; everything from the
-        // flat game is rebuilt for VR). The same with no file; `on` the game's own cards.
+        // flat game is rebuilt for VR). The same with no file; `on` the game's own cards. `off`
+        // also stops the experience itself (ProgressionXp.h, 2026-12-10, untested): no Legend
+        // level or technique point from play; `xp` lets it add up again.
         {L"progression.txt", "off\n"},
+        // A new item without a stop (ItemBanner.h; the owner, 2026-12-10: no freeze, no pause, no
+        // full-screen card): its time stop and card go at once, no A, and a banner at the lower left
+        // says "Got: ...". No file is the old handling (A for the cards). Untested in the headset.
+        {L"item_banner.txt", "off\n"},  // off for the release (2026-12-10): needs more testing
         // The held-A cutscene skip OFF for 0.2 (the owner, 2026-12-09: ship it off; its spirit-start
         // path needs more testing). "on" or an empty file turns it back on.
         {L"cutscene_skip.txt", "off\n"},
@@ -133,17 +160,23 @@ inline const std::vector<Default>& All() {
         // intro ride, then fades, completes the prologue and wakes Jin on the shore. Only on a new
         // game in the mod's save folder; never on a carried or original save.
         {L"story.txt", "stamp\n"},
+        // The vengeful spirit (Spirit.h, docs/SPIRIT-RESPAWN.md; the owner, 2026-12-10; untested in
+        // the headset): after the spirit start, the Legends spawn smoke at each spawn (the game's
+        // smoke bomb when the psys is not found) with the Legends spawn-in sound instead of the
+        // bomb's, death final (no revive); hard mode off.
+        {L"spirit.txt", "on\nsmoke auto\nsound legends\nfinal_death on\nhard off\n"},
         // Movement and riding
         {L"room_scale.txt", ""},
         {L"reins.txt", ""},
         {L"horse_sword.txt", ""},
         {L"dismount_draw.txt", ""},
-        // Input: the horse call, the heal, the assassination, the mod's own X and Y moves and
-        // the game's guard (block and parry) asked of the game by key, the old button only if it
-        // says no (game/DirectAsk.h, game/DirectBlock.h; the same with no file or no word).
+        // Input: the horse call, the heal, the assassination, the horse mount, the mod's own X
+        // and Y moves and the game's guard (block and parry) asked of the game by key, the old
+        // button only if it says no (game/DirectAsk.h, game/DirectBlock.h; the same with no file
+        // or no word).
         {L"vr_input.txt",
-         "horse_call_direct on\nheal_direct on\nassassinate_direct on\nfinisher_direct on\n"
-         "counter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
+         "horse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\n"
+         "finisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
          "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
         // Picture, world and menus
         {L"camera_boom.txt", "300\n"},
@@ -166,6 +199,10 @@ inline const std::vector<Default>& All() {
         // The menu button opens the mod's VR menu in play, never the game's START (InGameMenu.h;
         // the owner, 2026-12-09); `game` gives the old way.
         {L"menu_button.txt", "vr\npause on\nscreen on\n"},
+        // The war table (Big Crunch 0.2d, WarUpgrades.h; pre-beta, on): its page in that menu, the
+        // upgrades from freed villages and the loadouts. Nothing reaches Jin until a village is
+        // held or a class is picked.
+        {L"wartable.txt", "on\n"},
         {L"auto_continue.txt", ""},
         {L"seamless_boot.txt", "arrival probe\n"},
         // The debug panel in the headset, lower left (the owner, bout 245; on "for now").

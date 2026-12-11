@@ -6,10 +6,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "feature/Feature.h"
+#include "game/BladeCleaningGame.h"
 #include "game/BloodGame.h"
 #include "game/RealHit.h"
 
@@ -472,19 +477,21 @@ void BloodyBlade(const Config& c, const dismember::Blow& blow) {
     const auto ofBlade = [&b](float z) { return (z - b.guardZ) / (b.tipZ - b.guardZ) * 100.0f; };
     float most = 0.0f;
     for (int i = 0; i < plan.count; ++i) most = std::fmax(most, spots[i].amount);
-    Log("%s: %s's blood: %d spot(s) on its model %llX by swing %u (%s; %s%s, power %.2f, on "
-        "%s), met at %.0f%% of the blade from the guard; spread from %.0f%% to %.0f%% of it "
-        "(Z %.0f to %.0f cm along it, guard %.0f, tip %.1f), gathered at %.0f%%: amount %.2f to "
+    Log("%s: %s's blood: %d spot(s) at Z %.0f to %.0f cm (blade %.0f..%.1f, hilt %.0f..%.0f: "
+        "%s) on its model %llX by swing %u (%s; %s%s, power %.2f, on "
+        "%s), met at %.0f%% of the blade from the guard; spread from %.0f%% to %.0f%% of it, "
+        "gathered at %.0f%%: amount %.2f to "
         "%.2f (the most there), limit %.2f, "
         "radius %.1f cm (then blood.txt's katana factors); placed in %s (entity %llX, the ends "
         "%.1f cm from its own frame: Z %.1f %.1f %.1f and %.1f %.1f %.1f); its level %.3f "
         "-> %.3f%s, %d spot(s) waiting (%d before); hit %u on it since its last clean; its level "
         "was %s",
-        kName, prof->name, placed, static_cast<unsigned long long>(model), blow.swing, hand,
+        kName, prof->name, placed, plan.z[0], plan.z[plan.count - 1], b.guardZ, b.tipZ, b.hiltZ,
+        b.guardZ, weapon::OnBlade(b, plan.z, plan.count) ? "all on the blade" : "NOT all on the blade",
+        static_cast<unsigned long long>(model), blow.swing, hand,
         blow.thrust ? "a thrust" : "a cut", blow.killed ? ", KILLING" : "", blow.power,
         blow.animal ? "an animal" : "a person", plan.share * 100.0f, ofBlade(plan.z[0]),
-        ofBlade(plan.z[plan.count - 1]), plan.z[0], plan.z[plan.count - 1], b.guardZ, b.tipZ,
-        plan.focus * 100.0f, spots[0].amount, most, spots[0].limit, spots[0].radius,
+        ofBlade(plan.z[plan.count - 1]), plan.focus * 100.0f, spots[0].amount, most, spots[0].limit, spots[0].radius,
         FrameName(local.kind), static_cast<unsigned long long>(entity), local.off, local.from[0],
         local.from[1], local.from[2], local.to[0], local.to[1], local.to[2], before.level,
         after.level, took, after.spots, before.spots, st.hits, since);
@@ -494,6 +501,9 @@ void BloodyBlade(const Config& c, const dismember::Blow& blow) {
 }
 
 int NoteHit(const dismember::Blow& blow) {
+    // The blade cleaning system's count, and its flick never taken from a swing that met something
+    // (BladeCleaning.h), whatever gash.txt says.
+    if (blow.target) bladeclean::NoteHit(static_cast<BladeId>(blow.bladeId), blow.killed);
     if (!g_installed.load(std::memory_order_acquire) || !blow.target) {
         return 0;
     }
@@ -670,7 +680,7 @@ struct WipeOrder {
     float strength = 0.0f;
 };
 
-constexpr int kMostWipeOrders = 32;
+constexpr int kMostWipeOrders = 64;  // a wipe's sweep, the hilt's strips and a flick's together
 constexpr int kStripsPerStep = 4;        // at most this many a camera update (16 per model a frame)
 constexpr uint64_t kWipeLineQuietMs = 400;  // a strips line once they stop this long
 
@@ -678,6 +688,10 @@ std::mutex g_wipeLock;
 WipeOrder g_wipeOrders[kMostWipeOrders];  // g_wipeLock
 int g_wipeCount = 0;                      // g_wipeLock
 bool g_cleanWanted[weapon::kBloodBlades] = {};  // g_wipeLock
+// BladeCleaning.h: a second clean this long after the first (the hand's blood the game passes on
+// to the hilt, and spots the renderer had not taken yet, come back after the first).
+constexpr uint64_t kRecleanMs = 300;
+uint64_t g_recleanAt[weapon::kBloodBlades] = {};  // g_wipeLock; 0: none
 uint32_t g_wipeDropped = 0;               // g_wipeLock
 
 // The camera update's own: the strips since the last line.
@@ -822,6 +836,21 @@ void WipeBlade(const BloodProfile& prof, const WipeOrder* orders, int count, boo
 
 }  // namespace
 
+void NoteBladeThing(BladeId blade, uintptr_t thing) {
+    static uintptr_t noted[weapon::kBloodBlades] = {};  // the camera update only
+    const int i = static_cast<int>(blade);
+    if (!g_installed.load(std::memory_order_acquire) || i < 0 || i >= weapon::kBloodBlades ||
+        !thing || noted[i] == thing) {
+        return;
+    }
+    const BloodProfile* p = weapon::Blood().Of(blade);
+    if (!p || p->hitWeapon) return;  // the katana's is the game's weapon (blood.txt finds it)
+    const uintptr_t model = BladeModel(thing);
+    if (!model) return;  // not (yet) a model that takes blood: asked again next image
+    noted[i] = thing;
+    blood::NoteBladeModel(model);
+}
+
 void QueueWipe(BladeId blade, float z, float strength) {
     if (!std::isfinite(z) || !(strength > 0.0f)) return;
     std::lock_guard guard(g_wipeLock);
@@ -832,11 +861,12 @@ void QueueWipe(BladeId blade, float z, float strength) {
     g_wipeOrders[g_wipeCount++] = WipeOrder{blade, z, strength};
 }
 
-void QueueClean(BladeId blade) {
+void QueueClean(BladeId blade, bool again) {
     const int i = static_cast<int>(blade);
     if (i < 0 || i >= weapon::kBloodBlades) return;
     std::lock_guard guard(g_wipeLock);
     g_cleanWanted[i] = true;
+    g_recleanAt[i] = again ? GetTickCount64() + kRecleanMs : 0;
 }
 
 void Step() {
@@ -845,6 +875,7 @@ void Step() {
     int count = 0;
     bool clean[weapon::kBloodBlades] = {};
     uint32_t dropped = 0;
+    const uint64_t now = GetTickCount64();
     {
         std::lock_guard guard(g_wipeLock);
         // The orders on one blade at a time: the first's, in a row.
@@ -864,12 +895,15 @@ void Step() {
             if (g_cleanWanted[b] && !waiting) {
                 clean[b] = true;
                 g_cleanWanted[b] = false;
+            } else if (g_recleanAt[b] != 0 && now >= g_recleanAt[b] && !g_cleanWanted[b] &&
+                       !waiting) {
+                clean[b] = true;  // the second clean (BladeCleaning.h)
+                g_recleanAt[b] = 0;
             }
         }
         dropped = g_wipeDropped;
         g_wipeDropped = 0;
     }
-    const uint64_t now = GetTickCount64();
     bool anyClean = false;
     for (bool c : clean) anyClean = anyClean || c;
     if (count == 0 && !anyClean) {
@@ -902,5 +936,52 @@ void Step() {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "gash"; }
+    // gash.txt: the game's ADD_BLOOD_AT_FIXED_POS for spots along a cut.
+    bool Install(const feature::InstallCtx& c) override {
+        gash::Install(c.base);
+        return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // gash.txt: on without it (blood spots along a blade's cut, only with the game's Blood
+        // option on), `off` or `probe` in it (Gash.h).
+        {
+            switches::Stream file(v.Dir(), L"gash.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            gash::SetFile(exists, text);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+// The body row (P5): blade_wipe.txt, the wipe's strips and its clean, on the katana's blood.
+class WipeRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "gashwipe"; }
+    void OnBody(const feature::BodyCtx&) override {
+        gash::Step();
+    }
+};
+WipeRowFeature g_wipeRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
+feature::Feature& WipeRow() { return g_wipeRow; }
 
 }  // namespace tsv::gash

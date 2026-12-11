@@ -5,9 +5,13 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/MushinStorm.h"
 #include "game/MushinStormGame.h"
 #include "game/Sunshine.h"
@@ -539,5 +543,47 @@ bool HoldsSun(float* hour) {
     *hour = g_sunHourShared.load(std::memory_order_relaxed);
     return true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "sunshine"; }
+    // The world's clock held in daytime and the weather asked Clear, before Mushin's storm and
+    // night (they still win while the focus lasts).
+    void OnBlend(const feature::BlendCtx&) override {
+        sunshine::Tick();
+    }
+    // Optional: sunshine.txt's clock, sun and weather, each checked by its bytes.
+    bool Install(const feature::InstallCtx& c) override {
+        sunshine::Install(c.base);
+        return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // sunshine.txt: the Eternal Sunshine switch (Sunshine.h): on while it is there, the world's
+        // clock held at 12:00 and the weather Clear; its words ("hour 12", "weather clear",
+        // "off", "probe") on any line.
+        {
+            switches::Stream file(v.Dir(), L"sunshine.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            sunshine::SetSettings(exists, text);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::sunshine

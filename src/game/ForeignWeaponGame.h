@@ -1,9 +1,14 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 
 #include "game/EnemyWeaponProbeGame.h"
 #include "game/ForeignWeapon.h"
+
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
 
 // enemy_weapons.txt `take` (ForeignWeapon.h, E3): the game's side. The pose's thread asks for a
 // take, gives the weapon's place each image and lets it go; the camera update (the game's
@@ -21,8 +26,10 @@ bool Ready();
 bool Busy(int side);
 // A take of `l` by the hand of `side`, from `distance` cm, held `grip`, as enemy_weapons.txt
 // has it (`turn`, `slide`, `damage`). False (and logged) when it cannot be.
+// `holdAt`: the fingers' middle along its Z, from the take's grab anchor (Weapon.h PickAnchor);
+// NAN: its authored place.
 bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Grip grip,
-             const enemyweapons::Switch& sw);
+             const enemyweapons::Switch& sw, float holdAt = NAN);
 
 // What is taken now, for the pose.
 struct Now {
@@ -49,5 +56,8 @@ void Let(uint32_t take, const float velocity[3], const float spin[3], const char
 
 // --- The camera update (the game's thread) --------------------------------------------------------
 void Step(uintptr_t jin);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::foreignweapon

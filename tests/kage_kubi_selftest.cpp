@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "game/KageKubi.h"
+#include "game/OwnDash.h"
 
 using namespace tsv::kagekubi;
 
@@ -36,7 +37,7 @@ void TestSettings() {
     s = Parse(true, "");
     Check("settings: the file there is ON", s.on);
     Check("settings: the defaults", Near(s.range, 800.0f) && s.cooldownMs == 8000 &&
-                                        Near(s.cost, 1.0f) && s.fadeMs == 350 &&
+                                        Near(s.cost, 1.0f) && s.fadeMs == kFadeDefaultMs &&
                                         s.pair == Pair::Stab && s.smoke && !s.smokeCost &&
                                         s.chainMs == 1500 && s.smokeMs == 10000 &&
                                         Near(s.smokeRadius, 400.0f));
@@ -52,7 +53,7 @@ void TestSettings() {
               s.fadeMs == 500 && s.pair == Pair::Heavy);
     s = Parse(true, "range 50 cooldown 500 cost 99 fade 9");
     Check("settings: out of range keeps the defaults",
-          Near(s.range, 800.0f) && s.cooldownMs == 8000 && Near(s.cost, 1.0f) && s.fadeMs == 350);
+          Near(s.range, 800.0f) && s.cooldownMs == 8000 && Near(s.cost, 1.0f) && s.fadeMs == kFadeDefaultMs);
     s = Parse(true, "range 1 range 15");
     Check("settings: range bounds (1 m refused, 15 m taken)", Near(s.range, 1500.0f));
     s = Parse(true, "fade 0 cost 0");
@@ -110,6 +111,98 @@ void TestTrigger() {
     Check("trigger: no tanto: the click is the game's R3", !TakesClick(true, false));
     Check("trigger: off: the click is the game's R3", !TakesClick(false, true));
     Check("trigger: neither", !TakesClick(false, false));
+    Check("trigger: the tanto at the hip with autodraw may take it", TakesClick(true, false, true, true));
+    Check("trigger: at the hip, autodraw 0: not", !TakesClick(true, false, true, false));
+    Check("trigger: at the hip, off: not", !TakesClick(false, false, true, true));
+}
+
+void TestSmokeWords() {
+    Settings s = Parse(true, "");
+    Check("smoke words: defaults", s.autoDraw && s.smokeKill == SmokeKill::Both && s.smokeKatana &&
+                                       Near(s.smokeNeck, 30.0f) && Near(s.smokeCone, 80.0f));
+    s = Parse(true, "autodraw 0\nsmoke kill neck\nsmoke katana 0\nsmoke neck 20\nsmoke cone 45");
+    Check("smoke words: all set", !s.autoDraw && s.smokeKill == SmokeKill::Neck && !s.smokeKatana &&
+                                      Near(s.smokeNeck, 20.0f) && Near(s.smokeCone, 45.0f));
+    s = Parse(true, "smoke kill back smoke neck 200 smoke cone 2");
+    Check("smoke words: out of range keeps the defaults",
+          s.smokeKill == SmokeKill::Back && Near(s.smokeNeck, 30.0f) && Near(s.smokeCone, 80.0f));
+    s = Parse(true, "smoke kill off smoke 0 smoke time 5");
+    Check("smoke words: beside the old smoke words",
+          s.smokeKill == SmokeKill::Off && !s.smoke && s.smokeMs == 5000);
+    s = Parse(true, "smoke kill both range 10 cooldown 4 cost 2 fade 0.2 pair stab smoke 1 smoke "
+                    "cost 1 smoke time 12 smoke radius 5 chain 1 head row 3 autodraw 1 smoke "
+                    "katana 1 smoke neck 25 smoke cone 90");
+    Check("smoke words: a long file is read to its end",
+          Near(s.range, 1000.0f) && s.head == Head::Row && s.headRow == 3 && Near(s.smokeNeck, 25.0f) &&
+              Near(s.smokeCone, 90.0f));
+}
+
+SmokeHit Blinded() {
+    SmokeHit in;
+    in.inSmoke = true;
+    in.blade = Blade::Tanto;
+    in.stab = true;
+    in.neck = 15.0f;
+    in.backAngle = 160.0f;  // from his front
+    in.height = 150.0f;
+    return in;
+}
+
+void TestSmokeKill() {
+    const Settings s = Parse(true, "");
+    SmokePart part = SmokePart::None;
+    SmokeHit in = Blinded();
+    Check("smoke kill: the tanto at his neck from his front, in the smoke",
+          JudgeSmoke(s, in, &part) == SmokeWhy::Yes && part == SmokePart::Neck);
+    in.inSmoke = false;
+    Check("smoke kill: not in the smoke", JudgeSmoke(s, in) == SmokeWhy::NoSmoke);
+    in = Blinded();
+    in.blade = Blade::Katana;
+    Check("smoke kill: the katana too", JudgeSmoke(s, in) == SmokeWhy::Yes);
+    Check("smoke kill: not with `smoke katana 0`",
+          JudgeSmoke(Parse(true, "smoke katana 0"), in) == SmokeWhy::Blade);
+    in.blade = Blade::Other;
+    Check("smoke kill: never an enemy's weapon", JudgeSmoke(s, in) == SmokeWhy::Blade);
+    in = Blinded();
+    in.stab = false;
+    Check("smoke kill: a long cut is not", JudgeSmoke(s, in) == SmokeWhy::NotStab);
+    in = Blinded();
+    in.downed = true;
+    Check("smoke kill: not a downed enemy", JudgeSmoke(s, in) == SmokeWhy::Downed);
+    in = Blinded();
+    in.neck = 50.0f;
+    Check("smoke kill: away from his neck, from his front: no", JudgeSmoke(s, in) == SmokeWhy::NotThere);
+    in.backAngle = 30.0f;
+    in.height = 120.0f;
+    Check("smoke kill: into his back from behind",
+          JudgeSmoke(s, in, &part) == SmokeWhy::Yes && part == SmokePart::Back);
+    in.height = 40.0f;
+    Check("smoke kill: his legs from behind are not his back", JudgeSmoke(s, in) == SmokeWhy::NotThere);
+    in.height = 120.0f;
+    in.backAngle = 100.0f;
+    Check("smoke kill: from his side is not behind", JudgeSmoke(s, in) == SmokeWhy::NotThere);
+    in.backAngle = NAN;
+    Check("smoke kill: his facing unknown: no back", JudgeSmoke(s, in) == SmokeWhy::NotThere);
+    in = Blinded();
+    Check("smoke kill: `smoke kill back` takes no neck from the front",
+          JudgeSmoke(Parse(true, "smoke kill back"), in) == SmokeWhy::NotThere);
+    in.backAngle = 20.0f;
+    in.neck = 80.0f;
+    in.height = 130.0f;
+    Check("smoke kill: `smoke kill neck` takes no back",
+          JudgeSmoke(Parse(true, "smoke kill neck"), in) == SmokeWhy::NotThere);
+    Check("smoke kill: `smoke kill off`", JudgeSmoke(Parse(true, "smoke kill off"), Blinded()) == SmokeWhy::Off);
+    Check("smoke kill: kage_kubi.txt off", JudgeSmoke(Parse(false, ""), Blinded()) == SmokeWhy::Off);
+    in = Blinded();
+    in.neck = NAN;
+    in.backAngle = 10.0f;
+    in.height = 100.0f;
+    Check("smoke kill: no neck read, the back still counts", JudgeSmoke(s, in) == SmokeWhy::Yes);
+
+    SmokeChain chain;
+    Check("smoke chain: the first", chain.Note(1000) == 1);
+    Check("smoke chain: the second in the same smoke", chain.Note(1000) == 2);
+    Check("smoke chain: a new smoke starts again", chain.Note(5000) == 1);
 }
 
 Situation Ready(uint64_t now) {
@@ -213,16 +306,76 @@ void TestTarget() {
 
 void TestFade() {
     Settings s = Parse(true, "");
+    const uint64_t out = kFadeOutMs, hold = kFadeDefaultMs, in = kFadeInMs;
     Check("fade: clear at the click", Near(Fade(0, s), 0.0f));
-    Check("fade: half way in", Near(Fade(30, s), 0.5f));
-    Check("fade: black once in", Near(Fade(60, s), 1.0f));
-    Check("fade: black through the hold", Near(Fade(60 + 349, s), 1.0f));
-    Check("fade: half way back", Near(Fade(60 + 350 + 90, s), 0.5f));
-    Check("fade: clear after", Near(Fade(60 + 350 + 180, s), 0.0f) && Near(Fade(5000, s), 0.0f));
+    Check("fade: half way in", Near(Fade(out / 2, s), 0.5f));
+    Check("fade: black once in", Near(Fade(out, s), 1.0f));
+    Check("fade: black through the hold", Near(Fade(out + hold - 1, s), 1.0f));
+    Check("fade: half way back", Near(Fade(out + hold + in / 2, s), 0.5f, 0.02f));
+    Check("fade: clear after", Near(Fade(out + hold + in, s), 0.0f) && Near(Fade(5000, s), 0.0f));
     s.fadeMs = 0;
     Check("fade 0: never dark", Near(Fade(100, s), 0.0f));
-    // The hold covers an 8 m pull at the dash's top speed (2200 cm/s: 0.33 s).
-    Check("fade: the hold covers the pull", kFadeDefaultMs >= 330);
+    // The hold covers an 8 m blink at the blink's speed (80 m/s: 0.1 s).
+    Check("fade: the hold covers the blink", kFadeOutMs + kFadeDefaultMs >= 800.0f / kBlinkSpeedDefault * 1000.0f);
+    Check("fade: short (the blink is instant)", kFadeOutMs + kFadeDefaultMs + kFadeInMs <= 400);
+}
+
+// The blink's pull (OwnDash.h DashPull with the blink's speed): 8 m in about 0.1 s.
+float PullSeconds(float fastest, float pullTime) {
+    float jin[2] = {0.0f, 0.0f};
+    const float foe[2] = {800.0f, 0.0f};
+    float out[2];
+    float t = 0.0f;
+    for (int frames = 0; frames < 200 && foe[0] - jin[0] > kArrive; ++frames) {
+        tsv::owndash::DashPull(jin, foe, 1.0f / 90.0f, out, fastest, pullTime);
+        jin[0] += out[0];
+        t += 1.0f / 90.0f;
+    }
+    return t;
+}
+
+void TestBlinkPull() {
+    const float blink = PullSeconds(kBlinkSpeedDefault, kBlinkPullTime);
+    const float dash = PullSeconds(tsv::owndash::kDashFastest, tsv::owndash::kDashPullTime);
+    Check("blink: 8 m within 0.15 s", blink <= 0.15f);
+    Check("blink: much faster than the dash", blink * 2.0f < dash);
+    float jin[2] = {700.0f, 0.0f};
+    const float foe[2] = {800.0f, 0.0f};
+    float out[2];
+    tsv::owndash::DashPull(jin, foe, 1.0f / 90.0f, out, kBlinkSpeedDefault, kBlinkPullTime);
+    Check("blink: never through him (contact)", out[0] == 0.0f);
+    jin[0] = 0.0f;
+    tsv::owndash::DashPull(jin, foe, 1.0f / 90.0f, out, kBlinkSpeedDefault, kBlinkPullTime);
+    Check("blink: at most its speed in a frame", out[0] <= kBlinkSpeedDefault / 90.0f + 0.01f);
+    tsv::owndash::DashPull(jin, foe, 1.0f / 90.0f, out, 0.0f, 0.0f);
+    Check("blink: 0 is the dash's own", out[0] <= tsv::owndash::kDashFastest / 90.0f + 0.01f && out[0] > 0.0f);
+}
+
+void TestSlow() {
+    Settings s = Parse(true, "");
+    Check("slow: on by default, x0.1 for 3 s", Slows(s) && Near(s.slow, 0.1f) && s.slowMs == 3000);
+    Check("slow: slowed from the tap", Near(SlowScale(0, s), 0.1f) && Near(SlowScale(2999, s), 0.1f));
+    Check("slow: eased back", Near(SlowScale(3000 + kSlowEaseMs / 2, s), 0.55f, 0.01f));
+    Check("slow: back to 1", Near(SlowScale(3000 + kSlowEaseMs, s), 1.0f) && Near(SlowScale(99999, s), 1.0f));
+    Check("slow: its whole length", SlowAllMs(s) == 3000 + kSlowEaseMs);
+    s = Parse(true, "slow 0.25 slow_time 5 blink speed 120");
+    Check("slow: words", Near(s.slow, 0.25f) && s.slowMs == 5000 && Near(s.blinkSpeed, 12000.0f));
+    s = Parse(true, "slow 0.01 slow_time 99 blink speed 5");
+    Check("slow: out of range keeps the defaults",
+          Near(s.slow, 0.1f) && s.slowMs == 3000 && Near(s.blinkSpeed, kBlinkSpeedDefault));
+    s = Parse(true, "slow 1");
+    Check("slow 1: none", !Slows(s) && Near(SlowScale(0, s), 1.0f) && SlowAllMs(s) == 0);
+    s = Parse(true, "slow_time 0");
+    Check("slow_time 0: none", !Slows(s) && Near(SlowScale(10, s), 1.0f));
+    s = Parse(true, "");
+    Check("stab window: the slowdown's rest", StabWindowMs(s, 200) == 2800);
+    Check("stab window: never under kStabMs", StabWindowMs(s, 2900) == kStabMs && StabWindowMs(s, 5000) == kStabMs);
+    Check("stab window: no slowdown, kStabMs", StabWindowMs(Parse(true, "slow 1"), 200) == kStabMs);
+    Run run;
+    run.Start(1000, 0x1234);
+    run.Blink(1100, 100.0f, true);
+    Check("stab window: the run waits for the player's stab in it",
+          run.Strike(2000, false, 2800) == Event::Nothing && run.Strike(3901, false, 2800) == Event::Kill);
 }
 
 void TestRun() {
@@ -395,9 +548,13 @@ int main() {
     TestSettings();
     TestHead();
     TestTrigger();
+    TestSmokeWords();
+    TestSmokeKill();
     TestRefusals();
     TestTarget();
     TestFade();
+    TestSlow();
+    TestBlinkPull();
     TestRun();
     TestSmokeDrop();
     TestCount();

@@ -9,6 +9,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/IntroHorde.h"
 #include "game/Sneak.h"
 
@@ -168,5 +169,26 @@ int CrouchRead() {
     if (!g_crouchFirm.load(std::memory_order_relaxed)) return -1;
     return g_crouched.load(std::memory_order_relaxed) ? 1 : 0;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "sneaknotice"; }
+    // The enemies' noticing while Jin is crouched (sneak.txt notice, docs/SNEAK.md).
+    bool Install(const feature::InstallCtx& c) override {
+        sneak::InstallNotice(c.base);
+        return true;
+    }
+    void Remove() override {
+        sneak::RemoveNotice();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::sneak

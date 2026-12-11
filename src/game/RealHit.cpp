@@ -7,13 +7,17 @@
 #include <utility>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
 #include "game/Backstab.h"
@@ -31,6 +35,7 @@
 #include "game/RagdollGame.h"
 #include "game/DismemberGame.h"
 #include "game/DodgeCounter.h"
+#include "game/DodgeWindowGame.h"
 #include "game/EliteBoss.h"
 #include "game/TantoImpale.h"
 #include "game/FakeAttack.h"
@@ -69,6 +74,8 @@
 #include "game/ChallengeGame.h"
 #include "game/RayBatch.h"
 #include "game/Launch.h"
+#include "game/Lunge.h"
+#include "game/LungeGame.h"
 #include "game/SwingGate.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/HeadTracking.h"
@@ -1570,6 +1577,173 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
             toward[0].chest, toward[0].cm, told, HeavyNow() ? "heavy" : "light");
     }
 }
+// The attack lunge (lunge.txt, Lunge.h): each melee swing of the player's (the held blade's main
+// track, each fist's punch, the held scabbard's blow) asks RoomMove for a soft push of Jin
+// toward the enemy he is engaged with: his attack target (the census's TARGET, which Aim also
+// sets), else the nearest foe in the gaze cone, else along the gaze. Never with the bow in the
+// hand, nor within lunge::kAfterGuardMs of a guard press. One ray ahead for a wall (CastSolid
+// here, or a deferred one an image later as the launch's). The camera update only.
+lunge::Trigger g_lungeTrigger;
+uint32_t g_lungeRayPosted = 0;
+uint32_t g_lungeRayNext = 0;
+ULONGLONG g_lungeRayTick = 0;
+lunge::Source g_lungeRaySource = lunge::Source::Blade;
+uint32_t g_lungeRayNumber = 0;
+uint64_t g_lungeRayTarget = 0;
+float g_lungeRayTargetAt[2] = {};
+
+// A living enemy (not an ally) and his place, or false.
+bool LungeFoe(uintptr_t foe, float at[3]) {
+    uintptr_t vt = 0;
+    float health[2] = {};
+    return foe && ReadValue(foe, &vt) && vt == g_base + kPersonVtable && Read(foe + 0x180, at, 12) &&
+           Read(foe + 0x1970, health, sizeof(health)) && health[1] > 0.0f && !IsAlly(foe);
+}
+
+// The deferred wall ray's answer, when it has come: a hit on the target himself is no wall.
+void LungeTakeRay() {
+    static raybatch::Answer<groundray::BladeHit> answer;
+    if (!g_lungeRayPosted) {
+        return;
+    }
+    if (!groundray::TakeBlade(g_lungeRayPosted, &answer)) {
+        if (GetTickCount64() - g_lungeRayTick > 500) {
+            g_lungeRayPosted = 0;  // never answered (RayBatch.h drops the oldest)
+        }
+        return;
+    }
+    g_lungeRayPosted = 0;
+    if (answer.count > 0 && answer.hit[0]) {
+        const float* at = answer.blade[0].at;
+        const float d[2] = {at[0] - g_lungeRayTargetAt[0], at[1] - g_lungeRayTargetAt[1]};
+        if (!g_lungeRayTarget || std::hypot(d[0], d[1]) > 70.0f) {
+            roommove::LungeWall(g_lungeRaySource, g_lungeRayNumber, at);
+        }
+    }
+}
+
+void LungeSwing(uintptr_t jin, uintptr_t ignore, lunge::Source source, uint32_t number, bool active,
+                float peak) {
+    LungeTakeRay();
+    if (!jin) {
+        return;
+    }
+    const lunge::Config c = attacklunge::Settings();
+    if (!c.on || xr::BowGripHeld()) {
+        return;
+    }
+    const ULONGLONG nowTick = GetTickCount64();
+    const unsigned long long guarded = input::LastGuardPress();
+    if (active && guarded && nowTick - guarded < lunge::kAfterGuardMs) {
+        return;  // the blade or the arm on its way to a block
+    }
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    const double now = static_cast<double>(time.QuadPart) / static_cast<double>(frequency.QuadPart);
+    const lunge::Ask ask = g_lungeTrigger.Update(source, number, active, peak, now, c);
+    if (ask.act == lunge::Act::Raise) {
+        roommove::LungeRaise(source, number, ask.distance, ask.seconds, ask.speed);
+        return;
+    }
+    if (ask.act != lunge::Act::Begin) {
+        return;
+    }
+    float at[3] = {};
+    if (!Read(jin + 0x180, at, sizeof(at))) {
+        return;
+    }
+    // His attack target, and the foes near (FeedFoes).
+    uintptr_t holder = 0, engaged = 0;
+    float engagedAt[3] = {};
+    if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+        ReadValue(holder + kAttackTarget, &engaged);
+    }
+    if (engaged && !LungeFoe(engaged, engagedAt)) {
+        engaged = 0;
+    }
+    lunge::Foe foes[kFoes];
+    int n = 0;
+    for (auto& f : g_foes) {
+        const uintptr_t foe = f.load(std::memory_order_relaxed);
+        float there[3];
+        bool twice = false;
+        for (int i = 0; i < n; ++i) twice = twice || foes[i].who == foe;
+        if (twice || foe == engaged || !LungeFoe(foe, there)) {
+            continue;
+        }
+        foes[n].who = foe;
+        foes[n].at[0] = there[0];
+        foes[n].at[1] = there[1];
+        ++n;
+    }
+    float gaze = 0.0f;
+    const bool gazeKnown = Gaze(&gaze);
+    const lunge::Aim aim = lunge::Choose(at, gazeKnown, gaze, engaged, engaged ? engagedAt : nullptr,
+                                         foes, n, c);
+    static int logged = 0;
+    if (aim.toward == lunge::Toward::None) {
+        if (logged++ < 200) {
+            Log("lunge: %s %u (%.0f cm/s) -> none: no target and no gaze", lunge::SourceName(source),
+                number, peak);
+        }
+        return;
+    }
+    if (aim.who && aim.gap <= c.stopShort) {
+        if (logged++ < 200) {
+            Log("lunge: %s %u (%.0f cm/s) -> none: %llX is already %.2f m away (stop_short %.2f m)",
+                lunge::SourceName(source), number, peak, static_cast<unsigned long long>(aim.who),
+                aim.gap / 100.0f, c.stopShort / 100.0f);
+        }
+        return;
+    }
+    lunge::Request r;
+    r.aim = aim;
+    r.source = source;
+    r.number = number;
+    r.speed = peak;
+    r.distance = ask.distance;
+    r.seconds = ask.seconds;
+    r.stopShort = c.stopShort;
+    roommove::Lunge(r);
+    // The wall ahead: the whole push's length (c.most) at once, so that a raise is covered too.
+    float from[3], to[3];
+    lunge::WallRay(at, aim.way, c.most, from, to);
+    if (groundray::CanCast()) {
+        float hit[3], normal[3];
+        int surface = -1;
+        if (groundray::CastSolid(from, to, ignore, groundray::kSolidFlag, hit, normal, &surface)) {
+            roommove::LungeWall(source, number, hit);
+        }
+    } else if (!g_lungeRayPosted && groundray::CanDefer() && ignore) {
+        constexpr float kSkin = 45.0f;  // cm: a deferred ray starts out of his own body
+        raybatch::Ask ray;
+        ray.id = g_lungeRayPosted = 0x10000000u | (++g_lungeRayNext & 0x0FFFFFFFu);
+        ray.count = 1;
+        ray.ignore = ignore;
+        for (int k = 0; k < 3; ++k) {
+            ray.from[0][k] = from[k];
+            ray.to[0][k] = to[k];
+        }
+        ray.from[0][0] += aim.way[0] * kSkin;
+        ray.from[0][1] += aim.way[1] * kSkin;
+        ray.use[0] = true;
+        g_lungeRaySource = source;
+        g_lungeRayNumber = number;
+        g_lungeRayTarget = aim.who;
+        g_lungeRayTargetAt[0] = aim.who ? (aim.who == engaged ? engagedAt[0] : 0.0f) : 0.0f;
+        g_lungeRayTargetAt[1] = aim.who ? (aim.who == engaged ? engagedAt[1] : 0.0f) : 0.0f;
+        for (int i = 0; i < n; ++i) {
+            if (foes[i].who == aim.who) {
+                g_lungeRayTargetAt[0] = foes[i].at[0];
+                g_lungeRayTargetAt[1] = foes[i].at[1];
+            }
+        }
+        g_lungeRayTick = GetTickCount64();
+        groundray::PostBlade(ray);
+    }
+}
+
 float g_last[swing::kPoints][3] = {};  // in the world
 bool g_lastKnown = false;
 float g_since = 0.0f;  // s since g_last
@@ -2440,12 +2614,13 @@ bool AskBackstab(uintptr_t jin, uintptr_t target, const char** why, uint64_t* ye
     return *why == nullptr;
 }
 
-// --- Direct asks (DirectAsk.h): the horse call and the heal, asked by key ---------------------
+// --- Direct asks (DirectAsk.h): the horse call, the heal and the mount, asked by key ----------
 // The camera update: answers the XR thread's waiting asks (HeadTracking.cpp PlayHorseCall,
-// PlayGadgets). Each key of the action on its thing, reason 123 then 117, until a yes.
+// PlayGadgets, PlayAutoInteract). Each key of the action on its thing, reason 123 then 117 (the
+// mount: 117 then 123), until a yes.
 void ServeDirectAsks(uintptr_t jin) {
     namespace da = directask;
-    for (const da::Action action : {da::Action::HorseCall, da::Action::Heal}) {
+    for (const da::Action action : {da::Action::HorseCall, da::Action::Heal, da::Action::Mount}) {
         if (!da::Box().Waiting(action)) {
             continue;
         }
@@ -2469,7 +2644,8 @@ void ServeDirectAsks(uintptr_t jin) {
             if (why || !key || answer == da::Answer::Yes) {
                 break;
             }
-            for (const int reason : da::kReasons) {
+            for (int at = 0; at < 2; ++at) {
+                const int reason = da::ReasonAt(spec, at);
                 const int got = CallPlainAsk(thing, key, reason);
                 if (got < 0) {
                     answer = da::Answer::Threw;
@@ -2630,10 +2806,20 @@ bool AskGuardByKey(GuardAsk* out) {
 
 enum class BackstabResult { None, GameMove, OwnHit };
 
-// The hit path, a real hit of the tanto in the hand: a backstab (Backstab.h Judge)? None: not one,
-// the swing goes on as before. GameMove: the game's paired kill took it (Jin's body is the game's,
-// the move watched as any other, with `hit` made killing or heavy behind it). OwnHit: `hit` was
-// made the mod's killing or heavy hit (`landed` with it); `stagger` set for a heavy one.
+// The lethal tanto (Backstab.h, 2026-12-10): which hands hold the blades (CameraProbe's tanto
+// update, SetTantoHold), and the game's assassination asked by the trigger: the hold before it,
+// put back after it (TakeTantoAssassinationEnd).
+std::mutex g_tantoHoldLock;
+backstab::Hold g_tantoHold;            // g_tantoHoldLock
+uint64_t g_tantoHoldTick = 0;          // g_tantoHoldLock
+backstab::Hold g_assassinBefore;       // g_tantoHoldLock
+std::atomic<bool> g_moveAssassin{false};  // the game's move is the tanto's assassination
+
+// The hit path, a real hit of the tanto in the hand (either hand, dual wielding too): a lethal
+// stab (Backstab.h PartOf, Choose)? None: not one, the swing goes on as before. GameMove: the
+// trigger asked the game's assassination and it took it (Jin's body is the game's, the move
+// watched as any other, with `hit` made killing behind it). OwnHit: `hit` was made the mod's
+// killing or heavy hit (`landed` with it); `stagger` set for a heavy one.
 BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Landed* landed,
                         bool thrust, float before, bool* stagger) {
     *stagger = false;
@@ -2644,16 +2830,17 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
     }
     backstab::Config c = config.backstab;
     c.on = c.on && config.on;
-    backstab::Input in;
-    in.tanto = g_trackTanto && !g_secondTrack;
-    in.thrust = thrust;
-    in.speed = landed->speed;
-    in.swept = g_swing.swept();
+    if (!c.on || !g_trackTanto) {
+        return BackstabResult::None;
+    }
+    backstab::Place place;
+    place.stab = backstab::Stab(thrust, landed->speed, g_swing.swept(), c.cut);
     float forward[3] = {}, him[3] = {}, me[3] = {};
     const bool placed = Read(target + 0x150, forward, sizeof(forward)) &&
                         Read(target + 0x180, him, sizeof(him)) && Read(jin + 0x180, me, sizeof(me));
     if (placed) {
-        in.backAngle = backstab::BackAngle(forward, him, me);
+        place.backAngle = backstab::BackAngle(forward, him, me);
+        place.height = landed->at[2] - him[2];
     }
     float neck[3] = {NAN, NAN, NAN};
     int joint = -1;
@@ -2661,32 +2848,51 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
     if (!byJoint && placed) {
         backstab::NeckByHeight(him, neck);
     }
-    in.neck = backstab::Distance(landed->at, neck);
-    const backstab::Why why = backstab::Judge(c, in);
-    // His front and the way to Jin on the flat (Backstab.h FlatUnit), once a swing.
+    place.neck = backstab::Distance(landed->at, neck);
+    place.neckJoint = byJoint;
+    for (int k = 0; k < 3; ++k) {
+        place.at[k] = landed->at[k];
+        place.neckAt[k] = neck[k];
+    }
+    const backstab::Part part = backstab::PartOf(c, place);
+    // The trigger (Backstab.h TriggerHand): the tanto's hand's, or pinched the other hand's.
+    backstab::Hold hold;
+    bool holdFresh = false;
+    {
+        std::lock_guard guard(g_tantoHoldLock);
+        hold = g_tantoHold;
+        holdFresh = g_tantoHoldTick != 0 && GetTickCount64() - g_tantoHoldTick <= 200;
+    }
+    const int triggerHand = holdFresh ? backstab::TriggerHand(hold.tantoHand, hold.pinch) : -1;
+    const bool triggerHeld = triggerHand >= 0 && xr::TriggerHeld(triggerHand);
+    const bool wants = backstab::WantsAssassination(c.trigger, triggerHeld);
+    char holdText[96];
+    backstab::HoldText(hold, holdText, sizeof(holdText));
+    char trig[96];
+    std::snprintf(trig, sizeof(trig), "the %s trigger %s (assassinate %s; %s)",
+                  triggerHand == 0 ? "left" : triggerHand == 1 ? "right" : "tanto's",
+                  triggerHeld ? "HELD" : "not held", backstab::TriggerName(c.trigger), holdText);
+    // His front and the way to Jin on the flat (Backstab.h FlatUnit), for the log.
     float front[2] = {}, toJin[2] = {};
     backstab::FlatUnit(forward[0], forward[1], front);
     backstab::FlatUnit(me[0] - him[0], me[1] - him[1], toJin);
-    if (why != backstab::Why::Yes) {
+    if (part == backstab::Part::None) {
         // Near misses, for the headset test: a tanto stab that was close to one.
         static uint32_t told = 0;
-        if (c.on && in.tanto && why != backstab::Why::NotStab && told != g_swing.number()) {
+        if (place.stab && told != g_swing.number() && place.neck <= c.reach + 25.0f) {
             told = g_swing.number();
-            Log("backstab: swing %u at %llX: no, %s (Jin %.0f deg from the middle of his back, "
-                "within %.0f: his front %.2f %.2f, to Jin %.2f %.2f, %.0f cm; the blade %.0f cm "
-                "from his neck%s, within %.0f; a %s at %.0f cm/s)",
-                g_swing.number(), static_cast<unsigned long long>(target), backstab::WhyText(why),
-                in.backAngle, c.cone, front[0], front[1], toJin[0], toJin[1],
+            Log("lethal tanto: swing %u at %llX: no (Jin %.0f deg from the middle of his back: his "
+                "front %.2f %.2f, to Jin %.2f %.2f, %.0f cm; the blade %.0f cm from his neck%s, "
+                "within %.0f, %.0f cm up; a %s at %.0f cm/s; lethal %s): %s, %s",
+                g_swing.number(), static_cast<unsigned long long>(target), place.backAngle,
+                front[0], front[1], toJin[0], toJin[1],
                 std::sqrt((me[0] - him[0]) * (me[0] - him[0]) + (me[1] - him[1]) * (me[1] - him[1])),
-                in.neck, byJoint ? " joint" : " by height", c.reach, thrust ? "thrust" : "cut",
-                in.speed);
+                place.neck, byJoint ? " joint" : " by height", c.reach, place.height,
+                thrust ? "thrust" : "cut", landed->speed, backstab::LethalName(c.lethal),
+                backstab::PartName(part), trig);
         }
         return BackstabResult::None;
     }
-    Log("backstab: swing %u at %llX: YES (Jin %.0f deg from the middle of his back: his front "
-        "%.2f %.2f, to Jin %.2f %.2f; the blade %.0f cm from his neck%s)",
-        g_swing.number(), static_cast<unsigned long long>(target), in.backAngle, front[0],
-        front[1], toJin[0], toJin[1], in.neck, byJoint ? " joint" : " by height");
     int32_t archetype = -1;
     uint32_t flags = 0;
     float most = NAN;
@@ -2697,28 +2903,34 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
                                                                : backstab::Rank::Normal;
     const uint64_t now = GetTickCount64();
     const bool quiet = g_backstabQuiet.Allows(target, now);
-    // What the mod's own hit would be if the game's paired kill does not come.
+    const backstab::Act act = backstab::Choose(c, part, wants, rank, quiet, thrust);
+    const bool aware = FoughtLately(target) || debugtools::InFight(target);
+    char where[200];
+    std::snprintf(where, sizeof(where),
+                  "swing %u, a %s at %.0f cm/s into %s; Jin %.0f deg from the middle of his back; "
+                  "the blade %.0f cm from his neck (%s%d), %.0f cm up",
+                  g_swing.number(), thrust ? "thrust" : "short cut", landed->speed,
+                  backstab::PartName(part), place.backAngle, place.neck,
+                  byJoint ? "his joint " : "by height", byJoint ? joint : 0, place.height);
+    Log("lethal tanto: %llX (%s %s, %s): %s; %s: %s",
+        static_cast<unsigned long long>(target), backstab::RankName(rank), animal::Name(archetype),
+        aware ? "AWARE of Jin" : "unaware", where, trig, backstab::ActText(act));
+    if (act == backstab::Act::None || act == backstab::Act::Plain) {
+        return BackstabResult::None;
+    }
+    // The mod's own hit: the killing hit (a refused ask too, any rank), or the heavy one.
     Hit own = *hit;
     own.throughGuard = true;
-    const backstab::Outcome fallback =
-        backstab::Decide(rank, false, quiet);
-    if (fallback == backstab::Outcome::KillingHit) {
+    if (act == backstab::Act::Heavy) {
+        own.amount = backstab::HeavyAmount(hit->amount, most, c.lethalDamage);
+    } else {
         own.amount = backstab::KillAmount(hit->amount, before);
-    } else if (fallback == backstab::Outcome::Heavy) {
-        own.amount = backstab::HeavyAmount(hit->amount, most, c.heavy);
     }
-    char where[160];
-    std::snprintf(where, sizeof(where),
-                  "swing %u, a %s at %.0f cm/s; Jin %.0f deg from the middle of his back; the blade "
-                  "%.0f cm from his neck (%s%d)",
-                  g_swing.number(), thrust ? "thrust" : "short cut", in.speed, in.backAngle,
-                  in.neck, byJoint ? "his joint " : "by height", byJoint ? joint : 0);
-    const bool aware = FoughtLately(target) || debugtools::InFight(target);
-    // The game's paired kill, asked first (of everyone, bosses too).
+    // The game's assassination, asked (the trigger held).
     bool asked = false;
     uint64_t yesKey = 0;
     const char* askWhy = nullptr;
-    if (backstab::AskPairedKill(rank) && !g_moving.load(std::memory_order_relaxed)) {
+    if (act == backstab::Act::AskGame && !g_moving.load(std::memory_order_relaxed)) {
         uintptr_t holder = 0;
         int32_t moveBefore = gamemove::kMoveStateUnknown;
         if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
@@ -2734,11 +2946,15 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
         const int64_t action = JinAction(jin);
         const uint64_t moveTick = g_jinMoves.load(std::memory_order_relaxed);
         {
+            std::lock_guard guard(g_tantoHoldLock);
+            g_assassinBefore = hold;
+        }
+        {
             std::lock_guard guard(g_moveLock);
             g_dive = DiveAsk{};
             g_pendingHit = own;
-            g_pendingKnown = fallback != backstab::Outcome::Plain;
-            g_pendingKills = fallback == backstab::Outcome::KillingHit;
+            g_pendingKnown = true;
+            g_pendingKills = true;
             g_finishTarget.store(target, std::memory_order_relaxed);
             g_moveXAt.store(now, std::memory_order_relaxed);
             g_move.Start(gamemove::Kind::Backstab, now, MoveValue(gamemove::Kind::Backstab, target),
@@ -2750,6 +2966,7 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
             g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
             g_moveIsMushin.store(false, std::memory_order_relaxed);
             g_moveTanto.store(false, std::memory_order_relaxed);
+            g_moveAssassin.store(true, std::memory_order_relaxed);
             g_moving.store(true, std::memory_order_relaxed);
         }
         // Outside the lock: the ask runs the game's plan and start, and its hooks.
@@ -2761,52 +2978,108 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
                 std::lock_guard guard(g_moveLock);
                 g_move.NoteStarted(now);
             }
-            Log("backstab: %llX (%s %s, %s): %s: the game said YES to its assassination %016llX "
-                "(the stealth check ran %u time(s) for him, %u yes%s); %s; if it never lands, %s",
-                static_cast<unsigned long long>(target), backstab::RankName(rank),
-                animal::Name(archetype), aware ? "AWARE of Jin" : "unaware", where,
-                static_cast<unsigned long long>(yesKey), checks.asked, checks.yes,
-                checks.hooked ? "" : ", its hook NOT in",
+            Log("lethal tanto: %llX: the game said YES to its assassination %016llX (the stealth "
+                "check ran %u time(s) for him, %u yes%s); %s; the weapons before: %s (kept in the "
+                "hands through it); if it never lands, the mod's killing hit",
+                static_cast<unsigned long long>(target), static_cast<unsigned long long>(yesKey),
+                checks.asked, checks.yes, checks.hooked ? "" : ", its hook NOT in",
                 started ? "Jin's move STARTED in the ask" : "nothing started in the ask yet (300 ms)",
-                backstab::OutcomeText(fallback));
+                holdText);
             *hit = own;
             return BackstabResult::GameMove;
         }
         {
             std::lock_guard guard(g_moveLock);
             g_move.Cancel();
+            g_moveAssassin.store(false, std::memory_order_relaxed);
             g_moving.store(false, std::memory_order_relaxed);
             g_pendingKnown = false;
             g_pendingKills = false;
         }
-        Log("backstab: %llX (%s %s, %s): %s: the game REFUSED its assassination (%s; the stealth "
-            "check ran %u time(s) for him, %u yes%s)",
-            static_cast<unsigned long long>(target), backstab::RankName(rank),
-            animal::Name(archetype), aware ? "AWARE of Jin" : "unaware", where,
+        Log("lethal tanto: %llX: the game REFUSED its assassination (%s; the stealth check ran %u "
+            "time(s) for him, %u yes%s): the mod's killing hit instead",
+            static_cast<unsigned long long>(target),
             asked ? "no to both keys by reason 123" : (askWhy ? askWhy : "not asked"),
             checks.asked, checks.yes, checks.hooked ? "" : ", its hook NOT in");
     }
-    // The mod's own: the killing hit, or the heavy backstab.
-    if (fallback == backstab::Outcome::Plain) {
-        Log("backstab: %llX (%s %s): %s: %s", static_cast<unsigned long long>(target),
-            backstab::RankName(rank), animal::Name(archetype), where,
-            backstab::OutcomeText(fallback));
-        return BackstabResult::None;
-    }
-    if (fallback == backstab::Outcome::Heavy) {
+    if (act == backstab::Act::Heavy) {
         g_backstabQuiet.Take(target, now);
         *stagger = true;
     }
-    Log("backstab: %llX (%s %s, %s, most health %.0f): %s: %s%s, %.1f into %.2f health (the "
-        "stab alone %.1f)",
-        static_cast<unsigned long long>(target), backstab::RankName(rank), animal::Name(archetype),
-        aware ? "AWARE of Jin" : "unaware", most, where, backstab::OutcomeText(fallback),
-        rank == backstab::Rank::Boss ? " (a boss)" : "", own.amount,
-        before, hit->amount);
+    Log("lethal tanto: %llX (%s, most health %.0f): %.1f into %.2f health through his guard (the "
+        "stab alone %.1f)%s",
+        static_cast<unsigned long long>(target), backstab::RankName(rank), most, own.amount,
+        before, hit->amount, act == backstab::Act::Heavy ? ", and a stagger" : "");
     *hit = own;
     landed->amount = own.amount;
     landed->killed = !(before > own.amount);
     return BackstabResult::OwnHit;
+}
+
+// Kage-Kubi's smoke (KageKubi.h JudgeSmoke): an enemy in its live smoke is blinded, and a stab
+// of the tanto (or the katana) at his neck, or into his back from behind, is an assassination:
+// `hit` made the mod's killing hit through his guard (no game move: Jin's body and the blade stay
+// the player's). True if it was one. Near misses in the smoke are logged once a swing.
+bool SmokeAssassinate(uintptr_t jin, uintptr_t target, bool blinded, Hit* hit,
+                      damage::Landed* landed, bool thrust, float before, bool suffering) {
+    const kagekubi::Settings s = kagekubi::Current();
+    if (!blinded || !s.on || s.smokeKill == kagekubi::SmokeKill::Off) {
+        return false;
+    }
+    kagekubi::SmokeHit in;
+    in.inSmoke = blinded;
+    in.blade = g_trackForeign > 0.0f ? kagekubi::Blade::Other
+               : g_trackTanto        ? kagekubi::Blade::Tanto
+                                     : kagekubi::Blade::Katana;
+    in.stab = backstab::Stab(thrust, landed->speed, g_swing.swept(), backstab::kCutDefault);
+    in.downed = suffering;
+    float forward[3] = {}, him[3] = {}, me[3] = {};
+    const bool placed = Read(target + 0x150, forward, sizeof(forward)) &&
+                        Read(target + 0x180, him, sizeof(him)) && Read(jin + 0x180, me, sizeof(me));
+    if (placed) {
+        in.backAngle = backstab::BackAngle(forward, him, me);
+        in.height = landed->at[2] - him[2];
+    }
+    float neck[3] = {NAN, NAN, NAN};
+    int joint = -1;
+    const bool byJoint = dismember::NeckPoint(jin, target, neck, &joint);
+    if (!byJoint && placed) {
+        backstab::NeckByHeight(him, neck);
+    }
+    in.neck = backstab::Distance(landed->at, neck);
+    kagekubi::SmokePart part = kagekubi::SmokePart::None;
+    const kagekubi::SmokeWhy why = kagekubi::JudgeSmoke(s, in, &part);
+    const char* bladeName = in.blade == kagekubi::Blade::Tanto    ? "tanto"
+                            : in.blade == kagekubi::Blade::Katana ? "katana"
+                                                                  : "other blade";
+    if (why != kagekubi::SmokeWhy::Yes) {
+        static uint32_t told = 0;
+        if (told != g_swing.number()) {
+            told = g_swing.number();
+            Log("%s: smoke: swing %u (%s, a %s at %.0f cm/s) at %llX in the smoke: no "
+                "assassination, %s (the blade %.0f cm from his neck%s, within %.0f; Jin %.0f deg "
+                "from the middle of his back, within %.0f; %.0f cm up)",
+                kagekubi::kName, g_swing.number(), bladeName, thrust ? "thrust" : "cut",
+                landed->speed, static_cast<unsigned long long>(target), kagekubi::SmokeWhyText(why),
+                in.neck, byJoint ? " joint" : " by height", static_cast<double>(s.smokeNeck),
+                in.backAngle, static_cast<double>(s.smokeCone), in.height);
+        }
+        return false;
+    }
+    Hit own = *hit;
+    own.throughGuard = true;
+    own.amount = backstab::KillAmount(hit->amount, before);
+    const int nth = kagekubi::NoteSmokeKill();
+    Log("%s: smoke: ASSASSINATION %d of this smoke: swing %u (%s, a %s at %.0f cm/s) at %llX's "
+        "%s (the blade %.0f cm from his neck%s; Jin %.0f deg from the middle of his back; %.0f cm "
+        "up): the mod's killing hit, %.1f into %.2f health through his guard, no game move",
+        kagekubi::kName, nth, g_swing.number(), bladeName, thrust ? "thrust" : "short cut",
+        landed->speed, static_cast<unsigned long long>(target), kagekubi::SmokePartName(part),
+        in.neck, byJoint ? " joint" : " by height", in.backAngle, in.height, own.amount, before);
+    *hit = own;
+    landed->amount = own.amount;
+    landed->killed = true;
+    return true;
 }
 
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
@@ -2967,7 +3240,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In the game's slow motion the enemy is open: no guard of his stops the swing. Nor
     // when the game has broken his guard (Broken.h).
     const bool guardBroken = Broken(target);
-    const bool mayGuard = !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken;
+    // In Kage-Kubi's live smoke he is blinded (KageKubi.h InSmoke): no guard of his either.
+    bool smokeBlind = false;
+    if (!isAnimal) {
+        float feet[3] = {};
+        smokeBlind = Read(target + 0x180, feet, sizeof(feet)) && kagekubi::InSmoke(feet);
+    }
+    const bool mayGuard =
+        !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken && !smokeBlind;
     // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
     // On by default (no_guard_cut.txt turns it off), and always in Mushin (Mushin.h).
     const mushin::GuardCut guardCut =
@@ -3351,12 +3631,18 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         MushinStrike(target, &hit, plain, "the blade's own hit");
         return true;
     }
-    // tanto.txt `backstab` (Backstab.h): the tanto at his neck from behind, aware or not. Not in
-    // a counter window (the tanto impale's), Mushin's focus, a challenge's slow beat, or on a
-    // downed enemy.
+    // Kage-Kubi's smoke (KageKubi.h JudgeSmoke): a stab at the neck or into the back of a blinded
+    // enemy kills him at once, the mod's own hit (never a game move: `smokeKill` below).
+    const bool smokeKill = !mushin::Active() && !challenge::Slowed() &&
+                           SmokeAssassinate(jin, target, smokeBlind, &hit, &landed, thrust,
+                                            g_before, suffering);
+    // tanto.txt `backstab` (Backstab.h): the lethal tanto, its neck, head or back stab, aware or
+    // not, the trigger asking the game's assassination. In either hand, dual wielding too (the
+    // tanto is the second track beside a held katana). Not in a counter window (the tanto
+    // impale's), Mushin's focus, a challenge's slow beat, or on a downed enemy.
     bool backstabStagger = false;
-    if (g_trackTanto && !g_secondTrack && !suffering && !mushin::Active() && !challenge::Slowed() &&
-        !blockhit::CounterWindow()) {
+    if (!smokeKill && g_trackTanto && !suffering && !mushin::Active() &&
+        !challenge::Slowed() && !blockhit::CounterWindow()) {
         const BackstabResult stab =
             Backstab(jin, target, &hit, &landed, thrust, g_before, &backstabStagger);
         if (stab == BackstabResult::GameMove) {
@@ -3399,7 +3685,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In Mushin's focus after its strike, the game's moves would time out in the slowed time
     // (GameMove.h counts real ms): the player's own hit, at the focus's damage, instead. The same
     // in a challenge's slow beat after a flash (ChallengeGame.h Slowed).
-    const bool inFocus = (mushin::Active() || challenge::Slowed()) && !suffering;
+    const bool inFocus =
+        (mushin::Active() || challenge::Slowed() || kagekubi::Slowed()) && !suffering;
     // An enemy who is not fighting Jin (unaware): the game turns X on him into its assassination,
     // which is the tanto's alone (the owner, bout 156: a heavy katana hit assassinated). The
     // player's own hit instead.
@@ -3430,7 +3717,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Log("finisher: swing %u would kill %llX, but Jin owns no katana: the player's own hit",
             g_swingNumber, static_cast<unsigned long long>(target));
     }
-    bool chosen = !inFocus && !mushinOwn && !unaware && !g_secondTrack && katanaOwned &&
+    bool chosen = !smokeKill && !inFocus && !mushinOwn && !unaware && !g_secondTrack && katanaOwned &&
                   !(g_trackForeign > 0.0f) && g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
@@ -3774,8 +4061,10 @@ struct OwnDash {
     const char* by = nullptr;  // whose dash, for the log (null: Mushin's; Hachiman's Fury)
     bool chain = false;        // the challenge's chain-slash link (answered by challenge::CutOver)
     bool sure = true;          // ... its cut kills (challenge.txt, not `nokill`)
+    bool iai = false;          // the Iai Flash's dash (2026-12-10; answered by iai::StrikeOver)
 };
 OwnDash g_ownDash;
+iai::Strike g_iaiDash;  // the Iai Flash whose dash runs (with g_ownDash.iai), camera update only
 std::atomic<bool> g_ownDashBusy{false};  // MushinStrikeBusy, for the pose job
 
 float ApartOnGround(uintptr_t jin, uintptr_t target);
@@ -3954,8 +4243,14 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     const uint64_t since = owndash::SinceLessSlack(now - d.at, d.slackMs);
     // The challenge's chain-slash link is told how its dash ended (challenge::CutOver).
     const bool chain = d.chain;
+    const bool iaiDash = d.iai;
     const auto answer = [&](bool landed, bool killed) {
         if (chain) challenge::CutOver(target, landed, killed);
+        // The Iai Flash's dash: its tally, and the cooldown given back if no hit was made.
+        if (iaiDash) {
+            iai::StrikeOver(g_iaiDash, landed ? iai::Route::Dash : iai::Route::Nothing, landed,
+                            killed);
+        }
     };
     if (dead) {
         Log("%s: STRIKE on %llX: MISSED, Jin died", mushin::kName,
@@ -3977,7 +4272,9 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         }
         return;
     }
-    const DashDamage damage = !chain   ? DashDamage::Mushin
+    // The Iai Flash's dash: iai.txt's `damage` times the weapon's (the challenge's `nokill` way).
+    const DashDamage damage = iaiDash  ? DashDamage::ChallengeNoKill
+                              : !chain ? DashDamage::Mushin
                               : d.sure ? DashDamage::Challenge
                                        : DashDamage::ChallengeNoKill;
     const DashTry t = TryOwnDash(jin, ignore, target, since, damage, false);
@@ -4013,9 +4310,10 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         static_cast<unsigned long long>(since), t.apart / 100.0f, t.amount, mushin::Damage(),
         t.plain, t.health, kills ? "a kill" : "not a kill", Health(target),
         t.made ? "" : ": the hit FAILED");
-    const char* what = chain ? "the challenge's chain-slash"
-                       : d.by ? "Hachiman's Fury"
-                              : "Mushin's strike";
+    const char* what = chain     ? "the challenge's chain-slash"
+                       : iaiDash ? "the Iai Flash's dash"
+                       : d.by    ? "Hachiman's Fury"
+                                 : "Mushin's strike";
     if (t.made) {
         mushin::NoteDashStrike(target, what);  // effects
     }
@@ -4689,6 +4987,35 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
     iai::StrikeOver(k, made ? iai::Route::Own : iai::Route::Nothing, made, killed);
 }
 
+// The Iai Flash beyond its reach (2026-12-10, Iai.h Choose): Mushin's own dash on him, as the
+// challenge's first flash and chain-slash (ChainDashStep): Jin pulled to him in real time, the
+// mod's hit as he arrives (iai.txt's `damage`, through his guard); OwnDashStep answers
+// iai::StrikeOver. Another dash out: nothing, the cooldown given back.
+void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
+    if (g_ownDash.live) {
+        Log("%s: the dash on %llX: nothing (a dash is already out)", iai::kName,
+            static_cast<unsigned long long>(next.target));
+        iai::StrikeOver(next, iai::Route::Nothing, false, false);
+        return;
+    }
+    const float apart = ApartOnGround(jin, next.target);
+    g_iaiDash = next;
+    roommove::NoteFoe(next.target);
+    roommove::SetDash(next.target);  // to his centre, fast; let go as the hit is made
+    g_ownDash = OwnDash{};
+    g_ownDash.target = next.target;
+    g_ownDash.at = GetTickCount64();
+    g_ownDash.live = true;
+    g_ownDash.slackMs = owndash::SlackMs(apart);
+    g_ownDash.by = iai::kName;
+    g_ownDash.iai = true;
+    g_ownDashBusy.store(true, std::memory_order_relaxed);
+    Log("%s: the dash to %llX, %.1f m away (%.1f m at the flash; Mushin's own dash and hit, real "
+        "time)",
+        iai::kName, static_cast<unsigned long long>(next.target), apart / 100.0f,
+        next.apart / 100.0f);
+}
+
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
     iai::Strike next;
     if (iai::TakeStrike(&next)) {
@@ -4710,6 +5037,10 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
             Log("%s: the flash on %llX: nothing (%s)", iai::kName,
                 static_cast<unsigned long long>(next.target), why);
             iai::StrikeOver(next, iai::Route::Nothing, false, false);
+            return;
+        }
+        if (next.dash && !next.challenge) {
+            IaiDashStart(jin, next);
             return;
         }
         if (next.settings.strike == iai::StrikeKind::Own) {
@@ -4963,6 +5294,9 @@ dismember::Blow BlowOf(const Hit& hit, bool thrust, float speed, bool killed, fl
     b.horse = horse;
     b.kageKubi = g_kage.target() == hit.target && g_kage.step() != kagekubi::Step::Off &&
                  g_kage.step() != kagekubi::Step::Done;
+    int32_t archetype = -1;
+    b.archetype = ReadValue(hit.target + animal::kArchetype, &archetype) ? animal::Name(archetype)
+                                                                         : "unknown";
     return b;
 }
 
@@ -5127,7 +5461,8 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         g_kage.Start(now, target, kagekubi::GameMovePair(s.pair));
         g_kageHeadDone = false;
         roommove::NoteFoe(target);
-        roommove::SetDash(target);  // the dash's mover: to him, fast, in the black-out
+        // The blink's mover (the pose job set it on the tap's image already): to him, at once.
+        roommove::SetDash(target, s.blinkSpeed, kagekubi::kBlinkPullTime);
         kagekubi::BlinkBegan(jin);  // `smoke at start`: the smoke where Jin leaves
         Log("%s: BLINK to %llX, %.1f m: Jin pulled to him at the dash's speed; the cut: %s",
             kagekubi::kName, static_cast<unsigned long long>(target),
@@ -5147,10 +5482,12 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
                 g_kageHealthAtArrival = Health(target);
                 xr::TickPulse(0.7f);  // arrived: stab now
                 Log("%s: ARRIVED at %llX %.1f m away, %u ms after the click: the tanto stays in "
-                    "the hand; a stab on him in %llu ms is the cut, else the mod's",
+                    "the hand; a stab on him in %llu ms is the cut, else the mod's%s",
                     kagekubi::kName, static_cast<unsigned long long>(target), apart / 100.0f,
                     static_cast<unsigned>(now - g_kage.startedAt()),
-                    static_cast<unsigned long long>(kagekubi::kStabMs));
+                    static_cast<unsigned long long>(kagekubi::StabWindowMs(
+                        kagekubi::Current(), now - g_kage.startedAt())),
+                    kagekubi::Slowed() ? " (the world slowed: aim it)" : "");
                 return;
             }
             if (!g_moving.load(std::memory_order_relaxed)) {
@@ -5170,7 +5507,9 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
         bool downed = false;
         const bool gone = KageDead(target, &downed);
         const bool struck = gone || Health(target) < g_kageHealthAtArrival - 0.01f;
-        if (g_kage.Strike(now, struck) != kagekubi::Event::Kill) {
+        const uint64_t window = kagekubi::StabWindowMs(kagekubi::Current(),
+                                                       g_kage.pairAt() - g_kage.startedAt());
+        if (g_kage.Strike(now, struck, window) != kagekubi::Event::Kill) {
             return;
         }
         if (gone) {
@@ -5227,9 +5566,10 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     }
     // A challenge's slow beat (ChallengeGame.h Slowed): no game move, whose real-ms times would
     // run short in the slowed time; the fallback hit, if any, instead.
-    if (challenge::Slowed()) {
+    if (challenge::Slowed() || kagekubi::Slowed()) {
         const bool made = fallback && MakeHit(*fallback);
-        Log("finisher: no game %s on %llX in the challenge's slow beat (Jin keeps his body)%s",
+        Log("finisher: no game %s on %llX in the slow beat (a challenge's or Kage-Kubi's; Jin keeps "
+            "his body)%s",
             gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target),
             !fallback ? "" : made ? "; the mod's own hit instead" : "; the mod's own hit FAILED");
         if (made) {
@@ -5289,9 +5629,9 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
             fakeattack::AllowAssassination(GetTickCount64() + kFinisherPressMs + 600);
             // The game's own assassination button (tanto.txt `button`; Y, a GUESS: Tanto.h).
             switch (TantoButton()) {
-                case tanto::Button::X: input::PressAttack(kFinisherPressMs); break;
-                case tanto::Button::RightTrigger: input::PressRightTrigger(kFinisherPressMs); break;
-                case tanto::Button::Y: input::HoldY(kFinisherPressMs); break;
+                case tanto::Button::X: input::PressAttack(kFinisherPressMs, input::PressWho::RealHit); break;
+                case tanto::Button::RightTrigger: input::PressRightTrigger(kFinisherPressMs, input::PressWho::RealHit); break;
+                case tanto::Button::Y: input::HoldY(kFinisherPressMs, input::PressWho::RealHit); break;
             }
         }
     } else {
@@ -5316,7 +5656,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
         if (took) {
             if (letGoOfLb) {
                 // No X; LB still let go for the move, as the X's way does (no X: 0 ms of it).
-                input::LetGoOfLbThenPressAttack(0, 0, gamemove::kLetGoHoldMs);
+                input::LetGoOfLbThenPressAttack(0, 0, gamemove::kLetGoHoldMs, input::PressWho::RealHit);
             }
             std::lock_guard guard(g_moveLock);
             g_dive = DiveAsk{};
@@ -5332,12 +5672,12 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
             }
         } else {
             if (heavy) {
-                input::HoldY(kFinisherPressMs);  // kage_kubi.txt `pair heavy`: the heavy attack
+                input::HoldY(kFinisherPressMs, input::PressWho::RealHit);  // kage_kubi.txt `pair heavy`: the heavy attack
             } else if (letGoOfLb) {
                 input::LetGoOfLbThenPressAttack(gamemove::kLetGoForXMs, pressMs,
-                                                gamemove::kLetGoHoldMs);
+                                                gamemove::kLetGoHoldMs, input::PressWho::RealHit);
             } else {
-                input::PressAttack(pressMs);
+                input::PressAttack(pressMs, input::PressWho::RealHit);
             }
             // The finisher's and the execution's keys are learned from the plan the game takes
             // for this X (FakeAttack.cpp's evaluate hook).
@@ -6274,6 +6614,26 @@ bool TantoImpaleRunning() {
     return g_moving.load(std::memory_order_relaxed) && g_moveTanto.load(std::memory_order_relaxed);
 }
 
+void SetTantoHold(const backstab::Hold& hold) {
+    std::lock_guard guard(g_tantoHoldLock);
+    g_tantoHold = hold;
+    g_tantoHoldTick = GetTickCount64();
+}
+
+bool TantoAssassinationRunning() {
+    return g_moving.load(std::memory_order_relaxed) && g_moveAssassin.load(std::memory_order_relaxed);
+}
+
+bool TakeTantoAssassinationEnd(backstab::Hold* before) {
+    if (!g_moveAssassin.load(std::memory_order_relaxed) || g_moving.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    g_moveAssassin.store(false, std::memory_order_relaxed);
+    std::lock_guard guard(g_tantoHoldLock);
+    *before = g_assassinBefore;
+    return true;
+}
+
 void SetDodgeCounter(const dodgecounter::Config& c) {
     {
         static bool said = false;
@@ -6282,7 +6642,9 @@ void SetDodgeCounter(const dodgecounter::Config& c) {
         said = true;
         g_dodgeCounter = c;
     }
-    char words[400];
+    dodgewindow::Set(c.window);
+    dodgewindow::SetParry(c.parryWindow, c.perfectSpeed);
+    char words[512];
     dodgecounter::Describe(c, words, sizeof(words));
     Log("%s: %s", dodgecounter::kName, words);
 }
@@ -6353,6 +6715,16 @@ float TipSpeed() {
     const uint64_t at = g_tipTick.load(std::memory_order_relaxed);
     return at != 0 && GetTickCount64() - at <= 100 ? g_tipSpeed.load(std::memory_order_relaxed)
                                                    : -1.0f;
+}
+
+bool CurrentMove(gamemove::Kind* kind, uintptr_t* target) {
+    if (!Finishing()) {
+        return false;
+    }
+    std::lock_guard guard(g_moveLock);
+    *kind = g_move.kind();
+    *target = g_finishTarget.load(std::memory_order_relaxed);
+    return true;
 }
 
 const char* MoveName() {
@@ -6768,6 +7140,13 @@ void BluntUpdate(uintptr_t jin, uintptr_t ignore, bool may, float dt) {
     }
     std::memcpy(velocity[kPlaces], velocity[kPlaces - 1], sizeof(velocity[kPlaces]));
     swing.Update(lastKnown && !jump ? fastest : 0.0f, feed.config);
+    {
+        // The attack lunge (Lunge.h): each blow of the scabbard, at the blade's speeds.
+        static lunge::Episode blows;
+        const bool going = blows.Update(lastKnown && !jump ? fastest : 0.0f,
+                                        attacklunge::Settings().bladeMin);
+        LungeSwing(jin, ignore, lunge::Source::Blunt, blows.number(), going, blows.peak());
+    }
     if (lastKnown && !jump && swing.fast()) {
         const bool poke = scabbard::IsPoke(velocity[kPlaces - 1], feed.from, feed.to);
         float from[kRaysMade][3], to[kRaysMade][3];
@@ -6945,6 +7324,87 @@ bool HeadPunch(uintptr_t jin, uintptr_t target, const Hit& hit, float height, fl
     return took;
 }
 
+// The head punch launch (HeadLaunch.h, hand_to_hand.txt head_launch; the owner 2026-12-10: "when
+// you punch them in the head, they go flying"): a hard head punch launches him as the parry kick
+// does (ParryKick.h EffectFor): a normal enemy his Stun and the full launch, an elite his guard
+// break (carried by the punch's hit) and half of it; a boss is left to the head knock's stagger.
+struct HeadLaunchPlan {
+    headlaunch::Result result = headlaunch::Result::Off;
+    headlaunch::Effect effect;
+    eliteboss::Rank rank = eliteboss::Rank::Normal;
+    int32_t archetype = -1;
+};
+
+headlaunch::Quiet g_headLaunchQuiet;  // the camera update only (PunchMeet)
+
+HeadLaunchPlan PlanHeadLaunch(uintptr_t target, float height, float speed, float before, bool beast,
+                              const unarmed::Config& config) {
+    HeadLaunchPlan plan;
+    const headlaunch::Settings& s = config.headLaunch;
+    headlaunch::Punch p;
+    p.fist = true;  // the punch rays only follow a closed fist (FistGate.h, FistUpdate)
+    p.speed = speed;
+    p.height = height;
+    p.beast = beast;
+    p.ally = false;  // BluntTarget refuses an ally before a punch gets here
+    p.alive = before > 0.0f;
+    p.busy = mushin::Active() || challenge::Slowed() || g_moving.load(std::memory_order_relaxed) ||
+             blockhit::SlowMotion();
+    const uint64_t now = GetTickCount64();
+    p.quiet = !g_headLaunchQuiet.Ready(target, now, s.quietMs);
+    if (s.on && !beast && damage::PartAt(height) == damage::Part::Head) {
+        uint32_t flags = 0;
+        float most = NAN;
+        ChargeClass(target, &plan.archetype, &flags, &most);
+        p.rank = eliteboss::RankOf(flags, plan.archetype);
+    }
+    plan.rank = p.rank;
+    plan.result = headlaunch::Decide(s, p);
+    plan.effect = headlaunch::EffectFor(s, p.rank);
+    if (headlaunch::Tells(plan.result)) {
+        static uint64_t said = 0;
+        static headlaunch::Result saidWhy = headlaunch::Result::Off;
+        if (plan.result != saidWhy || now - said >= 1000) {
+            said = now;
+            saidWhy = plan.result;
+            Log("hand-to-hand: head punch on %llX at %.0f cm/s (head_launch_speed %.0f): NO launch: %s",
+                static_cast<unsigned long long>(target), speed, s.speed, headlaunch::Name(plan.result));
+        }
+    }
+    return plan;
+}
+
+// After the punch's hit was made: his reaction and the launch. Returns what to log as the punch's
+// stagger.
+const char* HeadLaunch(uintptr_t jin, uintptr_t target, const HeadLaunchPlan& plan,
+                       const float velocity[3], float speed, bool killed, int side,
+                       const unarmed::Config& config) {
+    g_headLaunchQuiet.Note(target, GetTickCount64());
+    const headlaunch::Effect& e = plan.effect;
+    const char* reaction = "no reaction (the punch killed him)";
+    if (!killed && e.kick.reaction != parrykick::kReactionNone) {
+        reaction = enemyreaction::OnKicked(target, jin, e.kick.reaction) ? parrykick::ReactionName(e.kick.reaction)
+                                                                         : "his reaction did NOT start";
+    }
+    char what[64];
+    std::snprintf(what, sizeof(what), "%s %s (a head punch)", eliteboss::RankName(plan.rank),
+                  animal::Name(plan.archetype));
+    bool launched = false;
+    if (e.distance > 0.0f) {
+        const float way[2] = {velocity[0], velocity[1]};  // if he stands on Jin
+        launched = roommove::Launch(target, jin, way, e.distance, e.seconds, what, killed);
+    }
+    xr::CuePulse(0.6f, 120);
+    Log("hand-to-hand: head punch LAUNCH %llX %s (%.0f cm/s, %s, the %s fist, head_launch_speed "
+        "%.0f): %.0f cm over %.2f s, %s%s; %s%s",
+        static_cast<unsigned long long>(target), animal::Name(plan.archetype), speed,
+        eliteboss::RankName(plan.rank), unarmed::HandName(side), config.headLaunch.speed, e.distance,
+        e.seconds, e.distance > 0.0f ? (launched ? "launched" : "NOT launched (his place could not be read)")
+                                     : "no launch (head_launch 0)",
+        e.kick.guardBreak ? ", his guard BROKEN" : "", reaction, killed ? "; KILLED" : "");
+    return launched ? "LAUNCHED (a hard head punch)" : "the head punch launch FAILED";
+}
+
 // A ray of a fist met something: through the held scabbard's blunt path (BluntTarget), a person
 // takes the katana's hit by the fist's own scale. The fist is the bare hands' hand weapon
 // (unarmed::BareHands, HandWeapon.h): its knuckles' strike, its speed band, its wear, its
@@ -6978,7 +7438,25 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         return false;
     }
     float feet[3] = {};
-    const float height = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
+    const float measured = ReadValue(target + 0x180, &feet) ? ray.at[2] - feet[2] : NAN;
+    // His head or not by his own neck joint, else head_at (PunchHead.h; the fixed 160 cm missed
+    // most head punches). The rest of the pipeline reads the part as a height (PipelineHeight).
+    float neck[3] = {NAN, NAN, NAN};
+    int neckJoint = -1;
+    const bool neckKnown =
+        !beast && config.headPart.joint && dismember::NeckPoint(jin, target, neck, &neckJoint);
+    const punchhead::Where where = punchhead::Decide(config.headPart, measured, ray.at, neck, neckKnown);
+    const float height = punchhead::PipelineHeight(where.part, measured);
+    char part[64];
+    if (where.rule == punchhead::Rule::Joint) {
+        std::snprintf(part, sizeof(part), "%s (joint %d, %.0f cm)",
+                      where.part == damage::Part::Head ? "HEAD" : damage::Name(where.part), neckJoint,
+                      where.distance);
+    } else {
+        std::snprintf(part, sizeof(part), "%s (by height, head_at %.0f)",
+                      where.part == damage::Part::Head ? "HEAD" : damage::Name(where.part),
+                      config.headPart.at);
+    }
     const float plain = hit.amount;
     const weapon::HandWeaponDef hands = unarmed::BareHands(config);
     const weapon::StrikeSurface& knuckles = hands.strikes[0];
@@ -6998,8 +7476,18 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         const float wear = !beast && was.left > broken::kEmpty
                                ? weapon::StrikeWear(hands, was.most, speed)
                                : 0.0f;
-        const bool breaks = wear > 0.0f && broken::Breaks(was, wear);
-        hit.block = breaks ? broken::BreakingBlock(was, wear) : wear;
+        // The head punch launch (HeadLaunch.h), decided before the hit so that an elite's
+        // guard break rides on it.
+        const HeadLaunchPlan launchPlan = PlanHeadLaunch(target, height, speed, before, beast, config);
+        const bool launches = launchPlan.result == headlaunch::Result::Launch;
+        const bool breaks = launches ? launchPlan.effect.kick.guardBreak
+                                     : wear > 0.0f && broken::Breaks(was, wear);
+        hit.block = launches && breaks ? charge::kGuardBreak
+                    : breaks           ? broken::BreakingBlock(was, wear)
+                                       : wear;
+        if (launches) {
+            hit.throughGuard = true;  // as the parry kick's: the launch lands through his guard
+        }
         if (!MakeHit(hit)) {
             Log("punch: %s hit %llX at %.0f cm/s FAILED", unarmed::HandName(side),
                 static_cast<unsigned long long>(target), speed);
@@ -7012,7 +7500,11 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         static weapon::StaggerQuiet quiet;
         const char* stagger = "no stagger (nostagger, or slower than stagger)";
         const char* head = nullptr;  // the head punch's knock-down (HeadKnock.h)
-        if (HeadPunch(jin, target, hit, height, speed, velocity, beast, killed, side, config, &head)) {
+        if (launches) {
+            stagger = HeadLaunch(jin, target, launchPlan, velocity, speed, killed, side, config);
+        } else if (launchPlan.result == headlaunch::Result::Quiet) {
+            stagger = "no knock-down (he was launched just now)";
+        } else if (HeadPunch(jin, target, hit, height, speed, velocity, beast, killed, side, config, &head)) {
             stagger = head;
         } else if (killed) {
             stagger = "no stagger (the punch killed him)";
@@ -7040,7 +7532,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
             "the katana's %.1f times %.2f, the fist's scale %.2f); guard %.1f of %.1f, wear %.1f%s; "
             "%s%s",
             unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
-            jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
+            jab ? "jab" : "hook", part, measured, before, plain,
             knuckles.damage, weapon::ScaleAt(hands.speed, speed), was.left, was.most, hit.block,
             breaks ? ": BREAKS it (the game's guard break, a stun)" : "", stagger,
             killed ? "; KILLED" : "");
@@ -7049,7 +7541,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     Log("punch: %s hit %llX at %.0f cm/s, amount %.1f (a %s to the %s at %.0f cm, %.2f health; "
         "the katana's %.1f times %.2f, the fist's scale %.2f): the CHARGED punch",
         unarmed::HandName(side), static_cast<unsigned long long>(target), speed, hit.amount,
-        jab ? "jab" : "hook", damage::Name(damage::PartAt(height)), height, before, plain,
+        jab ? "jab" : "hook", part, measured, before, plain,
         knuckles.damage, weapon::ScaleAt(hands.speed, speed));
     int32_t archetype = -1;
     uint32_t flags = 0;
@@ -7493,6 +7985,14 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         }
         std::memcpy(v[kPlaces], v[kPlaces - 1], sizeof(v[kPlaces]));
         swings[side].Update(known && !jump ? fastest : 0.0f, feed.config);
+        {
+            // The attack lunge (Lunge.h): each punch, its own number on each side.
+            static lunge::Episode punches[2];
+            const bool going = punches[side].Update(known && !jump ? fastest : 0.0f,
+                                                    attacklunge::Settings().fistMin);
+            LungeSwing(jin, ignore, side == 1 ? lunge::Source::Fist : lunge::Source::LeftFist,
+                       punches[side].number(), going, punches[side].peak());
+        }
         if (known && !jump && swings[side].fast()) {
             jab[side] = unarmed::IsJab(v[kPlaces - 1], a, b);
             for (int i = 0; i < kEach; ++i) {
@@ -7650,6 +8150,8 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
         SayRefused();
         FeedFoes(now);
         Aim(jin, now, twoHands, world[swing::kPoints - 1]);
+        LungeSwing(jin, ignore, lunge::Source::Blade, g_swing.number(), g_swing.active(),
+                   g_swing.peak());
         DodgeCounter(jin);
         TantoImpale(jin, ignore);
     }
@@ -8739,5 +9241,175 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
 }
 
 void SetCrouched(bool crouched) { g_crouched.store(crouched, std::memory_order_relaxed); }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "realhit"; }
+    bool Install(const feature::InstallCtx& c) override {
+        realhit::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        realhit::Remove();
+    }
+    // The image's body block, after the arbiter's row (P5): `twoHands`, the left hand on the
+    // hilt too, not only its grip held from further off.
+    void OnBody(const feature::BodyCtx& c) override {
+        realhit::Update(c.jin, c.ignore, c.twoHands);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        switch (v.Point()) {
+            case feature::SwitchPoint::AfterPhysicalBlocks: {
+                // real_hits.txt makes real swings hit enemies.
+                realhit::SetGuards(switches::SwitchOn(v.Dir(), L"enemy_guards.txt"));
+                realhit::SetFinishers(switches::SwitchOn(v.Dir(), L"finishers.txt"));
+                // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
+                // moves, with the old blend and timing (RealHit.h SetMoveFeel).
+                realhit::SetMoveFeel(!switches::SwitchOn(v.Dir(), L"finisher_old_feel.txt"));
+                // guard_break.txt: swings that an enemy's guard stops wear it down, and break it.
+                realhit::SetGuardBreak(switches::SwitchOn(v.Dir(), L"guard_break.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterCombatPace: {
+                realhit::SetDamageByHit(switches::SwitchOn(v.Dir(), L"damage_by_hit.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterArrowAssist: {
+                // no_heavy_swing.txt: every swing is the light attack (HeavySwing.h).
+                realhit::SetHeavySwings(!switches::SwitchOn(v.Dir(), L"no_heavy_swing.txt"));
+                // prop_hits.txt: real swings break breakable props (PropKind.h, RealHit.h).
+                realhit::SetProps(switches::SwitchOn(v.Dir(), L"prop_hits.txt"));
+                // animal_hits.txt: real swings hit animals too (AnimalKind.h).
+                realhit::SetAnimals(switches::SwitchOn(v.Dir(), L"animal_hits.txt"));
+                // hit_tag.txt: a tag hash in hex for every hit (empty: the one asked before the
+                // guard-break branch, 0027FF8070A4ED1C). An experiment toward enemies who guard.
+                {
+                    uint64_t tag = 0;
+                    switches::Stream file(v.Dir(), L"hit_tag.txt");
+                    if (file) {
+                        std::string text;
+                        file >> text;
+                        tag = text.empty() ? 0x0027FF8070A4ED1Cull : std::strtoull(text.c_str(), nullptr, 16);
+                    }
+                    realhit::SetExtraTag(tag);
+                }
+                {
+                    int react = 1;
+                    switches::Stream file(v.Dir(), L"guard_react.txt");
+                    if (file) {
+                        file >> react;
+                    }
+                    realhit::SetGuardReact(react != 0);
+                }
+                {
+                    int kind = -1;
+                    switches::Stream file(v.Dir(), L"hit_kind.txt");
+                    if (file && !(file >> kind)) {
+                        kind = 9;  // an empty file: the game's own attacks' kind
+                    }
+                    realhit::SetHitKind(kind);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterReactions: {
+                realhit::SetAimTarget(switches::SwitchOn(v.Dir(), L"aim_target.txt"));
+                realhit::SetPairReact(switches::SwitchOn(v.Dir(), L"pair_react.txt"));
+                realhit::SetSoloReact(switches::SwitchOn(v.Dir(), L"react_solo.txt"));
+                realhit::SetBrowse(switches::SwitchOn(v.Dir(), L"react_browse.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterHandToHand: {
+                // parry_kick.txt (ParryKick.h): a perfect arm parry, then an arm swing, kicks the
+                // parried attacker. OFF without the file; `probe` logs only. Needs hand_to_hand.txt.
+                {
+                    switches::Stream file(v.Dir(), L"parry_kick.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    const parrykick::Settings next = parrykick::Parse(exists, text);
+                    static parrykick::Settings was;
+                    static bool said = false;
+                    if (!said || next != was) {
+                        Log("parry kick: %s (parry_kick.txt)%s: a swing of %.0f cm/s %u to %u ms after a "
+                            "perfect arm parry, within %.0f deg, %.1f m; %.2fx the hardest punch; launch "
+                            "%.1f m in %.2f s (an elite half, a boss none)%s%llX",
+                            parrykick::ModeName(next.mode),
+                            next.mode == parrykick::Mode::Probe && next.ask ? ", and ASKS the game's kick"
+                                                                            : "",
+                            next.swing, next.afterMs, next.windowMs, next.cone, next.reach / 100.0f,
+                            next.damage, next.launch / 100.0f, next.launchTime, "; the key ",
+                            static_cast<unsigned long long>(next.key));
+                        said = true;
+                        was = next;
+                    }
+                    realhit::SetParryKick(next);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterKageKubi: {
+                // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
+                // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
+                {
+                    switches::Stream file(v.Dir(), L"ghost_host.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    realhit::SetGhostHost(exists, text);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterMushinLock: {
+                realhit::SetOn(switches::SwitchOn(v.Dir(), L"real_hits.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterPoleParry: {
+                // dodge_counter.txt: after a perfect dodge, a swing at an enemy out of reach asks the
+                // dash strike (DodgeCounter.h); on without it.
+                {
+                    switches::Stream file(v.Dir(), L"dodge_counter.txt");
+                    std::string text;
+                    if (file) {
+                        text.assign(std::istreambuf_iterator<char>(file), {});
+                    }
+                    realhit::SetDodgeCounter(dodgecounter::Parse(text));
+                }
+                // tanto_impale.txt: after a tanto perfect parry, a real swing at an enemy within reach
+                // asks the dive (TantoImpale.h); "probe" logs only; off without it.
+                {
+                    switches::Stream file(v.Dir(), L"tanto_impale.txt");
+                    std::string text;
+                    const bool exists = static_cast<bool>(file);
+                    if (file) {
+                        text.assign(std::istreambuf_iterator<char>(file), {});
+                    }
+                    realhit::SetTantoImpale(tantoimpale::Parse(exists, text));
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::realhit

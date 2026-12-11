@@ -51,6 +51,9 @@
 //   skip <id>...   never these Occupied-kind task ids (hex 0x... as the log writes them)
 //   restore        once per load: put back what fortress_changes.txt records (reoccupy and
 //                  always do nothing while it is there)
+//   camps          read only: after each load and on Ctrl+F11, log the camp catalogue (every
+//                  streamed-in encampment by its mission, Camps.h; docs/CAMPS-AND-FORTRESSES.md)
+//                  and the camp Jin stands in
 // A LOST fortress (counter-attack for real) is re-occupied the same way. With `probe` all of
 // it is only logged ("would").
 
@@ -142,6 +145,7 @@ struct Settings {
     uint32_t againMs = 120000;
     float awayM = 200.0f;
     std::set<uint64_t> skip;  // Occupied-kind task ids never re-occupied
+    bool camps = false;       // the read-only camp catalogue probe (Camps.h) after each load and on Ctrl+F11
 
     bool IsFort(int32_t kind) const { return kinds.empty() ? DefaultFortKind(kind) : kinds.count(kind) > 0; }
     // The counter-attack is sent for real (else its waves are only logged).
@@ -267,6 +271,8 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                 want = Want::Away;
             } else if (word == "skip") {
                 want = Want::Skip;
+            } else if (word == "camps") {
+                s.camps = true;  // read only: does not change probe
             } else {
                 ++unknown;
             }
@@ -308,6 +314,7 @@ inline std::string Describe(const Settings& s) {
     if (s.counter && !s.restore) {
         out += s.LostReoccupies() ? "; a LOST fortress is re-occupied" : "; a LOST fortress would be re-occupied";
     }
+    if (s.camps) out += "; camps: the camp catalogue after each load and on Ctrl+F11 (read only)";
     return out;
 }
 
@@ -391,13 +398,46 @@ struct Counter {
     uint64_t lastWave = 0;
     uint64_t awaySince = 0;  // Jin beyond `hold` since (0: near)
     bool held = false, lost = false;
+    // A raid's counter-attack (raids.txt, Raids.h, docs/RAIDS.md): its own numbers, sent at once
+    // (no delay), for real when `raidReal` whatever fortress.txt says; LOST is the raid's to
+    // answer (no retake event from here).
+    bool raid = false;
+    bool raidReal = false;
+    int raidWaves = 2, raidSize = 4;
+    uint32_t raidGapMs = 30000;
+    float raidHoldM = 150.0f;
 
     void Start(uint64_t now) {
         *this = Counter();
         active = true;
         since = now;
     }
+
+    void StartRaid(uint64_t now, bool real, int waves, int size, uint32_t gapMs, float holdM) {
+        Start(now);
+        raid = true;
+        raidReal = real;
+        raidWaves = waves < 1 ? 1 : (waves > 5 ? 5 : waves);
+        raidSize = size < 1 ? 1 : (size > 8 ? 8 : size);
+        raidGapMs = gapMs < 5000 ? 5000 : gapMs;
+        raidHoldM = holdM < 30.0f ? 30.0f : holdM;
+    }
 };
+
+// The settings a counter-attack runs by: fortress.txt's, or a raid's own numbers.
+inline Settings ForCounter(const Settings& s, const Counter& c) {
+    if (!c.raid) return s;
+    Settings r = s;
+    r.counter = true;
+    r.probe = !c.raidReal;
+    r.alarm = true;
+    r.waves = c.raidWaves;
+    r.size = c.raidSize;
+    r.delayMs = 0;
+    r.gapMs = c.raidGapMs;
+    r.holdM = c.raidHoldM;
+    return r;
+}
 
 // One step of a fortress's counter-attack. `alive`: its garrison's undefeated Mongols now.
 // Exploring is never punished: Jin leaving before the first wave only pauses it.
@@ -761,6 +801,7 @@ struct Event {
     int from = 0, to = 0;  // for a Retake: from is its RetakeWhy
     Step step = Step::None;
     int wave = 0;  // for a Wave step: its number (1..)
+    bool raid = false;  // a Step of a raid's counter-attack
 };
 
 struct Record {
@@ -833,14 +874,17 @@ public:
         for (auto& [key, r] : forts) {
             if (!r.counter.active) continue;
             const float dist = r.inRange ? r.last.distM : 1.0e9f;
-            const Step step = NextStep(r.counter, now, dist, r.last.alive, s);
+            const bool raid = r.counter.raid;
+            const Step step = NextStep(r.counter, now, dist, r.last.alive, ForCounter(s, r.counter));
             if (step != Step::None) {
                 Event e{EventKind::Step, key, 0, 0, step, step == Step::Wave ? r.counter.sent : 0};
+                e.raid = raid;
                 out.push_back(e);
             }
             if (step == Step::Held && r.repeat.armed) r.repeat.since = now;  // the wait starts now
-            // The loop's end: a LOST fortress goes back to the Mongols, the same way as a retake.
-            if (step == Step::Lost && s.counter && !s.restore) {
+            // The loop's end: a LOST fortress goes back to the Mongols, the same way as a retake
+            // (a raid's loss is the raid's to answer: Raids.h).
+            if (step == Step::Lost && !raid && s.counter && !s.restore) {
                 r.repeat.armed = false;
                 out.push_back({EventKind::Retake, key, static_cast<int>(RetakeWhy::Lost), 0});
             }

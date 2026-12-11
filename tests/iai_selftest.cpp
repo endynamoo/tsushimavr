@@ -36,11 +36,12 @@ void TestSettings() {
     Settings s = Parse(false, "");
     Check("settings: on with no file", s.on);
     Check("settings: the defaults",
-          Near(s.speed, 35.0f) && Near(s.across, 30.0f) && Near(s.reach, 250.0f) &&
+          Near(s.speed, 35.0f) && Near(s.across, 10.0f) && Near(s.reach, 300.0f) &&
               s.cooldownMs == 6000 && Near(s.cost, 0.0f) && s.key == 0xC35806AF769BB7FFull &&
               s.strike == StrikeKind::Own && !s.keySet && AskKey(s) == 0 &&
               !s.kill && s.fallback == Fallback::Own && Near(s.damage, 4.0f) && !s.probe &&
-              s.removed == 0 && !s.badKey);
+              s.removed == 0 && !s.badKey && s.dash && Near(s.dashReach, 800.0f) &&
+              Near(s.dashCone, 60.0f));
     Check("settings: the key is the parry counter's", s.key == kCounterAsk &&
                                                           kCounterMove == 0x598BA50B2450B1ACull &&
                                                           kCounterMoveB == 0xB9EA921BFD74396Dull);
@@ -58,10 +59,12 @@ void TestSettings() {
           s.fallback == Fallback::Own && s.key == kCounterAsk && !s.badKey);
     s = Parse(true, "speed 5 across 120 reach 0.5 damage 0.5 cost 50 cooldown 500");
     Check("settings: out of range keeps the defaults",
-          Near(s.speed, 35.0f) && Near(s.across, 30.0f) && Near(s.reach, 250.0f) &&
+          Near(s.speed, 35.0f) && Near(s.across, 10.0f) && Near(s.reach, 300.0f) &&
               Near(s.damage, 4.0f) && Near(s.cost, 0.0f) && s.cooldownMs == 6000);
-    s = Parse(true, "reach 3.5");
-    Check("settings: reach at most 3 m", Near(s.reach, 250.0f));
+    s = Parse(true, "reach 10.5");
+    Check("settings: reach at most 10 m", Near(s.reach, 300.0f));
+    s = Parse(true, "reach 10");
+    Check("settings: reach to 10 m (2026-12-10)", Near(s.reach, 1000.0f));
     s = Parse(true, "reach 1");
     Check("settings: reach from 1 m", Near(s.reach, 100.0f));
     s = Parse(true, "reach 3");
@@ -76,10 +79,11 @@ void TestSettings() {
     Check("settings: key with nothing after it refused", s.key == kCounterAsk && s.badKey);
     // The old words: ignored, their numbers too, and noted for one log line.
     s = Parse(true, "dash 3 hitch 0.2 slow 0.25 perfect 8 aim 20 strong 1100 nodash speed 900");
-    Check("settings: the old words ignored, all seen",
-          s.removed == (kRemovedDash | kRemovedHitch | kRemovedSlow | kRemovedPerfect |
-                        kRemovedAim | kRemovedStrong | kRemovedNoDash) &&
-              Near(s.speed, 900.0f) && Near(s.reach, 250.0f));
+    Check("settings: the old words ignored, all seen (dash is a word again)",
+          s.removed == (kRemovedHitch | kRemovedSlow | kRemovedPerfect | kRemovedAim |
+                        kRemovedStrong | kRemovedNoDash) &&
+              Near(s.speed, 900.0f) && Near(s.reach, 300.0f) && s.dash &&
+              Near(s.dashReach, 300.0f));
     s = Parse(true, "hitch 0.2 reach 1.5");
     Check("settings: an old word's number is not the next word's", s.removed == kRemovedHitch &&
                                                                        Near(s.reach, 150.0f));
@@ -160,13 +164,20 @@ void TestExit() {
                                                      Near(e.speed, 650.0f));
     }
     {
+        // `across 30` (the default until 2026-12-10): 12 and 20 degrees are pulls.
+        const Settings s30 = Parse(true, "across 30");
         ExitWatch w;
-        w.Update(Sample(1000, 1000.0f, 5.0f, false), s);
-        Exit e = w.Update(Sample(1014, 1400.0f, 12.0f, true, true), s);
+        w.Update(Sample(1000, 1000.0f, 5.0f, false), s30);
+        Exit e = w.Update(Sample(1014, 1400.0f, 12.0f, true, true), s30);
         Check("exit: fast but straight up the line: not yet", !e.decided);
-        e = w.Update(Sample(1180, 1100.0f, 20.0f), s);
+        e = w.Update(Sample(1180, 1100.0f, 20.0f), s30);
         Check("exit: a pull, not a cut", e.decided && !e.flash && e.why == Why::Straight &&
                                              Near(e.bestAcross, 20.0f));
+    }
+    {
+        // 2026-12-10: across 10 by default: the 16-degree draw of 14:13:58 is a flash; 5 is not.
+        Check("exit: 16 deg across is a flash now", ExitWatch::Qualifies(900.0f, 16.0f, s));
+        Check("exit: 5 deg across is still a pull", !ExitWatch::Qualifies(1000.0f, 5.0f, s));
     }
     {
         ExitWatch w;
@@ -417,7 +428,8 @@ void TestRework2() {
     ok = true;
     for (float v : meant) ok = ok && ExitWatch::Qualifies(v, 60.0f, s);
     Check("rework 2: every meant draw of bout 230 is one", ok);
-    Check("rework 2: an enemy at 1.7 m and 2.4 m in reach", s.reach >= 240.0f && s.reach <= 260.0f);
+    Check("rework 2: an enemy at 1.7 m and 2.4 m in reach (3 m since 2026-12-10)",
+          s.reach >= 240.0f && s.reach <= 300.0f);
     s = Parse(true, "strike dive");
     Check("rework 2: strike dive asks the dash strike",
           s.strike == StrikeKind::Dive && AskKey(s) == 0xC35806AF2D079700ull);
@@ -433,13 +445,111 @@ void TestRework2() {
           s.strike == StrikeKind::Own && Near(s.speed, 900.0f));
     Check("rework 2: Parse == tells strike apart", !(Parse(true, "strike dive") == Parse(true, "")));
     // Bout 230's fallback was at 0.8 m; the own cut after an ask goes to the reach and the slack.
-    const float reach = Parse(false, "").reach + kReachSlack;
+    const float reach = Parse(true, "reach 2.5").reach + kReachSlack;  // rework 2's 2.5 m
     Check("rework 2: the own cut after an ask at 0.8 m",
           RouteAfter(false, Fallback::Own, 80.0f, reach) == Route::Fallback);
     Check("rework 2: and at 2.9 m", RouteAfter(false, Fallback::Own, 290.0f, reach) == Route::Fallback);
     Check("rework 2: not at 3.1 m", RouteAfter(false, Fallback::Own, 310.0f, reach) == Route::Nothing);
     Check("rework 2: the own cut keeps the cooldown", KeepsCooldown(Route::Own) &&
                                                        std::strcmp(RouteName(Route::Own), "the own cut") == 0);
+}
+
+// 2026-12-10: the dash beyond `reach`, the comments, the words, the miss's nearest enemy.
+void TestDash() {
+    Settings s = Parse(true, "dash off");
+    Check("dash: off", !s.dash);
+    s = Parse(true, "dash off dash on");
+    Check("dash: on again", s.dash);
+    s = Parse(true, "dash_reach 10 dash_cone 45");
+    Check("dash: reach and cone", Near(s.dashReach, 1000.0f) && Near(s.dashCone, 45.0f));
+    s = Parse(true, "dash_reach 1 dash_cone 5 dash 30");
+    Check("dash: out of range keeps the defaults",
+          Near(s.dashReach, 800.0f) && Near(s.dashCone, 60.0f) && s.dash);
+    s = Parse(true, "dash\nspeed 900");
+    Check("dash: alone is on, the next word read", s.dash && Near(s.speed, 900.0f));
+    Check("dash: == tells the dash apart", !(Parse(true, "dash off") == Parse(true, "")) &&
+                                               !(Parse(true, "dash_cone 30") == Parse(true, "")));
+    // The owner's live iai.txt (14:12): its comment's "dash" and "reach" are not words.
+    s = Parse(true, "# live 14:12: the most reach this build allows (3 m); longer needs the dash "
+                    "(queued)\nreach 3\nacross 10\n");
+    Check("dash: a comment is skipped to its line's end",
+          Near(s.reach, 300.0f) && Near(s.across, 10.0f) && s.removed == 0 && s.dash &&
+              Near(s.dashReach, 800.0f));
+    s = Parse(true, "reach 2 # dash off\nspeed 900");
+    Check("dash: a comment after words", Near(s.reach, 200.0f) && s.dash && Near(s.speed, 900.0f));
+
+    s = Parse(false, "");
+    // Ahead is +x (heading 0).
+    Foe foes[4];
+    foes[0].dx = 250.0f;  // 2.5 m ahead: the near cut
+    foes[1].dx = 500.0f;  // 5 m ahead
+    foes[2].dx = 0.0f;
+    foes[2].dy = 400.0f;  // 4 m to the side (90 deg)
+    foes[3].dx = 900.0f;  // 9 m ahead: past the dash
+    Choice c = Choose(foes, 4, true, 0.0f, s);
+    Check("dash: within reach, the near cut", c.reach == Reach::Cut && c.pick == 0 &&
+                                                   Near(c.apart, 250.0f, 1.0f));
+    c = Choose(foes + 1, 3, true, 0.0f, s);
+    Check("dash: 5 m ahead, the dash", c.reach == Reach::Dash && c.pick == 0 &&
+                                           Near(c.apart, 500.0f, 1.0f));
+    c = Choose(foes + 2, 2, true, 0.0f, s);
+    Check("dash: 90 deg off and 9 m: none", c.reach == Reach::None && c.pick == -1);
+    Settings off = Parse(true, "dash off");
+    c = Choose(foes + 1, 3, true, 0.0f, off);
+    Check("dash: off, 5 m: none", c.reach == Reach::None);
+    // The 13:48:14 case: an enemy 4 m away 50 deg off the gaze: the dash (60), not the cut (45).
+    Foe side[1];
+    side[0].dx = 400.0f * std::cos(50.0f / 57.2957795f);
+    side[0].dy = 400.0f * std::sin(50.0f / 57.2957795f);
+    c = Choose(side, 1, true, 0.0f, s);
+    Check("dash: 4 m at 50 deg, the dash", c.reach == Reach::Dash && Near(c.apart, 400.0f, 1.0f));
+    s.dashCone = 45.0f;
+    c = Choose(side, 1, true, 0.0f, s);
+    Check("dash: 50 deg outside a 45-deg cone: none", c.reach == Reach::None);
+    s = Parse(false, "");
+    // 2 m at 55 deg: outside the near cut's 45, inside the dash's 60, within reach: cut, no dash.
+    side[0].dx = 200.0f * std::cos(55.0f / 57.2957795f);
+    side[0].dy = 200.0f * std::sin(55.0f / 57.2957795f);
+    c = Choose(side, 1, true, 0.0f, s);
+    Check("dash: 2 m at 55 deg, cut where he stands", c.reach == Reach::Cut);
+    // The nearest in the cone, not the first listed.
+    Foe two[2];
+    two[0].dx = 700.0f;
+    two[1].dx = 450.0f;
+    c = Choose(two, 2, true, 0.0f, s);
+    Check("dash: the nearest in the cone", c.reach == Reach::Dash && c.pick == 1);
+    // No gaze: any way.
+    c = Choose(foes + 2, 1, false, 0.0f, s);
+    Check("dash: no gaze, any way", c.reach == Reach::Dash && c.pick == 0);
+    // A NaN foe is left out.
+    Foe bad[2];
+    bad[0].dx = std::nanf("");
+    bad[1].dx = 600.0f;
+    c = Choose(bad, 2, true, 0.0f, s);
+    Check("dash: a NaN foe is left out", c.reach == Reach::Dash && c.pick == 1);
+    // A wider reach (10 m) cuts with no dash.
+    Settings wide = Parse(true, "reach 10");
+    c = Choose(foes + 1, 1, true, 0.0f, wide);
+    Check("dash: reach 10 m cuts at 5 m", c.reach == Reach::Cut);
+    Check("dash: the cone's cosine", Near(ConeCos(60.0f), 0.5f) && Near(ConeCos(0.0f), 1.0f));
+
+    // The nearest for the miss's log line.
+    float apart = 0.0f, aim = 0.0f;
+    Check("nearest: the side one at 4 m, 90 deg",
+          Nearest(foes + 1, 3, true, 0.0f, &apart, &aim) == 1 && Near(apart, 400.0f, 1.0f) &&
+              Near(aim, 90.0f, 0.5f));
+    Check("nearest: none", Nearest(foes, 0, true, 0.0f, &apart, &aim) == -1);
+    char words[96];
+    DescribeNearest(1, 420.0f, 35.0f, true, 2000.0f, words, sizeof(words));
+    Check("nearest: words", std::strcmp(words, "the nearest alive: 4.2 m, 35 deg off the gaze") == 0);
+    DescribeNearest(-1, 0.0f, 0.0f, true, 2000.0f, words, sizeof(words));
+    Check("nearest: none words", std::strcmp(words, "no enemy alive on the flat within 20 m") == 0);
+    DescribeNearest(0, 150.0f, 0.0f, false, 2000.0f, words, sizeof(words));
+    Check("nearest: no gaze words",
+          std::strcmp(words, "the nearest alive: 1.5 m (the gaze not known)") == 0);
+    Check("dash: the route", KeepsCooldown(Route::Dash) &&
+                                 std::strcmp(RouteName(Route::Dash), "the dash and cut") == 0);
+    Check("dash: names", std::strcmp(ReachName(Reach::Cut), "the own cut where he stands") == 0);
 }
 
 int main() {
@@ -453,6 +563,7 @@ int main() {
     TestScale();
     TestWords();
     TestRework2();
+    TestDash();
     std::printf("iai_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

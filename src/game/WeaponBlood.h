@@ -22,6 +22,7 @@
 //
 // No game code here, so it is tested on its own (weapon_blood_selftest).
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -57,11 +58,18 @@ struct BloodProfile {
     // Along its own Z (cm): realhit's first and last blade points (the hit's `hilt` and
     // `hilt + blade`), its guard and its tip.
     float fromZ = 0.0f, toZ = 0.0f, guardZ = 0.0f, tipZ = 0.0f;
+    // The hilt's far end (the pommel) along its Z: a wipe cleans the hilt from here to the guard
+    // (BladeCleaning.h HiltStrips).
+    float hiltZ = 0.0f;
     // The measured blade (the hit's first to last point) sets toZ and tipZ when it is within
     // [0.6, 1.6] of the profile's (the tanto's tip comes from its box, live: Tanto.h TipOf).
     bool fitLength = false;
     // The edge's side in its own frame (a unit vector square to Z), and how far off the axis
     // toward it the spots go. 0: on the axis, as built and seen in the headset (bout 234).
+    // The edge is also what the arm wipe keeps off the arm (BladeCleaning.h SpineFacing): -Y on
+    // the katana (2026-12-10, [static]: its curve bends the tip to +Y, NativeDraw.h CurveY and
+    // the boxes ending at +5.6 cm on Y, and the right hand's palm sits on +Y with the fingers
+    // curling to -Y, HiltAnchor.h; a katana's back is the inside of its curve, the palm's side).
     float edge[3] = {0.0f, 0.0f, 0.0f};
     float edgeOff = 0.0f;
     int spots = 0;            // a hit that does not kill
@@ -90,6 +98,8 @@ inline BloodProfile KatanaBlood() {
     p.toZ = 85.0f;
     p.guardZ = 9.0f;
     p.tipZ = 85.6f;
+    p.hiltZ = -20.0f;  // HiltAnchor.h kBottom
+    p.edge[1] = -1.0f;
     p.fitLength = false;
     p.spots = 6;
     p.killSpots = 8;
@@ -119,6 +129,8 @@ inline BloodProfile TantoBlood() {
     p.toZ = 26.0f;
     p.guardZ = 0.0f;
     p.tipZ = 26.0f;
+    p.hiltZ = -10.0f;  // Tanto.h kHandleEnd (a guess when its box is not read)
+    p.edge[1] = -1.0f; // [guess] as the katana's: its held frame is the katana's grip frame
     p.fitLength = true;
     p.spots = 4;
     p.killSpots = 6;
@@ -159,6 +171,30 @@ inline BloodTable DefaultBlood() {
 inline const BloodTable& Blood() {
     static const BloodTable table = DefaultBlood();
     return table;
+}
+
+// --- The blade as it is now -----------------------------------------------------------------------
+
+inline BloodProfile FitTip(const BloodProfile& p, float tip);
+
+// A blade's live tip (cm on its own Z, as the game shows it: the tanto's box high, Tanto.h TipOf),
+// NAN while not known. Set by the pose that shows it (CameraProbe), read through LiveProfile by
+// everything that cleans it, so the cleaning spans the blade the hits bloody.
+inline std::atomic<float>& LiveTipOf(BladeId b) {
+    static std::atomic<float> tips[kBloodBlades + 1] = {NAN, NAN, NAN};
+    const int i = static_cast<int>(b);
+    return tips[i >= 0 && i < kBloodBlades ? i : kBloodBlades];
+}
+inline void NoteLiveTip(BladeId b, float tip) {
+    if (static_cast<int>(b) < kBloodBlades) LiveTipOf(b).store(tip, std::memory_order_relaxed);
+}
+
+// The blade's profile fitted to its live tip (FitTip), or false when it has none.
+inline bool LiveProfile(const BloodTable& t, BladeId b, BloodProfile* out) {
+    const BloodProfile* p = t.Of(b);
+    if (!p) return false;
+    *out = FitTip(*p, LiveTipOf(b).load(std::memory_order_relaxed));
+    return true;
 }
 
 // Which blade a hit bloodies: the blade on the track that made it (RealHit: the tanto's flag,
@@ -202,6 +238,23 @@ inline BloodProfile FitBlade(const BloodProfile& p, float measured) {
     f.toZ = p.fromZ + measured;
     f.tipZ = f.toZ + beyond;
     return f;
+}
+
+// The profile fitted to the blade's live tip (cm on its Z: the tanto's box high, Tanto.h TipOf),
+// as a hit fits it to its measured points (FitBlade). Every user of a blade's range (the hit's
+// spots, the flick's, the wipe's and the arm wipe's strips) takes this one, so they all span the
+// same blade: until 2026-12-10 the hits fitted the tanto to its box (tip 36.1, its spots at Z 12
+// to 32) and the cleaning kept the profile's 26 (its strips stopped there).
+inline BloodProfile FitTip(const BloodProfile& p, float tip) {
+    return std::isfinite(tip) ? FitBlade(p, tip - p.fromZ) : p;
+}
+
+// Whether every Z in `z` (n of them) lies on the blade: past the guard and no further than its tip.
+inline bool OnBlade(const BloodProfile& p, const float* z, int n) {
+    for (int i = 0; i < n; ++i) {
+        if (!std::isfinite(z[i]) || z[i] < p.guardZ || z[i] > p.tipZ + 1.0e-3f) return false;
+    }
+    return n > 0;
 }
 
 // Z along the blade of a share of it from the guard (0) to the tip (1).

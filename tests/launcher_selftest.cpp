@@ -3,6 +3,7 @@
 // that the mod reads every setting the launcher writes, and that the uninstall script
 // removes each of them.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -83,8 +84,9 @@ void TestTable() {
     // owner's rule); prop_hits.txt (2026-12-04).
     // intro_horde.txt (2026-12-04, on by default: the owner's rule). tanto.txt (2026-12-04).
     // mushin.txt (2026-12-04, Mushin: on by default, the owner's rule). quiver_mesh.txt
-    // (2026-12-06, on by default: the owner's rule).
-    Check("table: the tested settings", tested == 42);
+    // (2026-12-06, on by default: the owner's rule). lunge.txt (2026-12-10, the attack lunge: on
+    // by default, the owner's rule).
+    Check("table: the tested settings", tested == 43);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -225,10 +227,10 @@ void TestFiles() {
               FromFile(s, FileWanted(s, Default(s)), FileText(s, Default(s))).on == Default(s).on);
     }
     // The tested files are the defaults: as many as the table marks tested (40 for the alpha:
-    // tanto.txt and Mushin; quiver_mesh.txt).
+    // tanto.txt and Mushin; quiver_mesh.txt; lunge.txt).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 42);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 43);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 
@@ -253,31 +255,17 @@ void TestFiles() {
     second.numbers[1] = 20.0f;
     Check("files: a second that is not the default", FileWanted(curve, second));
 
-    // Auto calibration (docs/AUTO-CALIBRATION.md): saving keeps the head anchor's measured
-    // numbers, writes the tested ones into a new or empty file, and leaves others as before.
+    // Auto calibration (docs/AUTO-CALIBRATION.md): the head anchor's three are measured.
     const Setting& boom = *Find(L"camera_boom.txt");
-    const Value boomOn = Default(boom);
     Check("calibrated: the head anchor's three", boom.calibrated && Find(L"camera_eye.txt")->calibrated &&
                                                      Find(L"camera_up.txt")->calibrated);
     Check("calibrated: not the stereo's", !Find(L"stereo_ipd.txt")->calibrated &&
                                               !Find(L"stereo_toe.txt")->calibrated);
-    Check("calibrated: a new file gets the tested number", SaveText(boom, boomOn, false, "") == "300\n");
-    Check("calibrated: an empty one too", SaveText(boom, boomOn, true, " \r\n") == "300\n");
-    Check("calibrated: measured numbers are kept", SaveText(boom, boomOn, true, "287\n") == "287\n");
-    Check("an On file already there keeps the player's own text",
-          SaveText(attackers, Default(attackers), true, "1 1\n") == "1 1\n");
-    Check("an empty On file stays empty", SaveText(attackers, Default(attackers), true, "") == "");
-    Check("a missing On file gets the tested text",
-          SaveText(attackers, Default(attackers), false, "") == attackers.content);
     {
         const Setting* more = Find(L"more_enemies.txt");
-        Check("more_enemies.txt: the launcher writes no numbers (the mod owns them)",
+        Check("more_enemies.txt: the launcher has no numbers of its own (the mod owns them)",
               more && more->kind == Kind::On && !more->content);
-        Check("more_enemies.txt: the owner's own text survives a save",
-              more && SaveText(*more, Default(*more), true, "48 24 12 size 3 garrison 3\n") ==
-                          "48 24 12 size 3 garrison 3\n");
     }
-    Check("calibrated: numbers as before", SaveText(pull, Default(pull), true, "500\n") == FileText(pull, Default(pull)));
     const Setting& reach = *Find(L"reach.txt");
     Check("calibrated: no reach file by default", !FileWanted(reach, Default(reach)));
     const Value scaled = FromFile(reach, true, "0.92\n");
@@ -781,7 +769,7 @@ void TestSkip() {
         f.reason = "the pairs stopped for 30 s in play";
         Check("stereo failure: shown once", ShowStereoFailure(f));
         Check("stereo failure: the box says why and asks", StereoFailureBox(f).find(L"the pairs stopped") != std::wstring::npos &&
-                                                             StereoFailureBox(f).find(L"Turn Native stereo off") != std::wstring::npos &&
+                                                             StereoFailureBox(f).find(L"To turn Native stereo off") != std::wstring::npos &&
                                                              StereoFailureBox(f).find(L"was closed") != std::wstring::npos);
         f.seen = true;
         Check("stereo failure: seen: no box, still on the System page",
@@ -842,75 +830,146 @@ void TestSkip() {
     }
 }
 
-// The side bar: players see Play, Graphics, System and Help and logs, never Mod settings or
-// Debug; launcher_dev.txt shows them all. --page N keeps its old numbers.
+// The side bar: players see Controls, Graphics, System and Help; the Developer box (or
+// launcher_dev.txt) adds Mod, the read-only list of the mod's switch files. Debug and Comfort
+// are gone (2026-12-10: the launcher edits no mod setting). --page N keeps its old numbers.
 void TestPages() {
     for (int i = 0; i < static_cast<int>(Page::Count); ++i) {
         const Page p = static_cast<Page>(i);
         Check("pages: a name", PageName(p)[0] != L'\0');
-        Check("pages: dev sees every page", PageShown(p, true));
-        Check("pages: players see all but Mod settings and Debug",
-              PageShown(p, false) == (p != Page::Mod && p != Page::Debug));
+        const bool gone = p == Page::Debug || p == Page::Comfort;
+        Check("pages: dev sees every page but Debug and Comfort", PageShown(p, true) == !gone);
+        Check("pages: players see all but Mod, Debug and Comfort", PageShown(p, false) == (!gone && p != Page::Mod));
     }
     Check("pages: not Count", !PageShown(Page::Count, true) && !PageShown(Page::Count, false));
-    Check("tree: Help, Mod and Debug are System's", SystemChild(Page::Help) && SystemChild(Page::Mod) &&
-                                                       SystemChild(Page::Debug) && !SystemChild(Page::System));
-    Check("tree: children hidden under Controls", !NavShown(Page::Debug, Page::Controls) &&
+    Check("tree: Help and Mod are System's", SystemChild(Page::Help) && SystemChild(Page::Mod) &&
+                                                 !SystemChild(Page::System));
+    Check("tree: children hidden under Controls", !NavShown(Page::Mod, Page::Controls) &&
                                                      NavShown(Page::Graphics, Page::Controls));
     Check("tree: children shown in System and in each other", NavShown(Page::Help, Page::System) &&
-                                                                 NavShown(Page::Mod, Page::Debug));
-    Check("tree: the top four always", NavShown(Page::Controls, Page::Help) && NavShown(Page::System, Page::Graphics) &&
-                                           NavShown(Page::Comfort, Page::Mod));
+                                                                 NavShown(Page::Mod, Page::Help));
     Check("pages: the old numbers", static_cast<int>(Page::Play) == 0 && static_cast<int>(Page::Graphics) == 1 &&
-                                        static_cast<int>(Page::Mod) == 2 && static_cast<int>(Page::Help) == 3);
+                                        static_cast<int>(Page::Mod) == 2 && static_cast<int>(Page::Help) == 3 &&
+                                        static_cast<int>(Page::Controls) == 7);
     Check("pages: --page for players", OpenPage(0, false) == Page::Play && OpenPage(1, false) == Page::Graphics &&
                                            OpenPage(2, false) == Page::Play && OpenPage(3, false) == Page::Help &&
-                                           OpenPage(4, false) == Page::System && OpenPage(5, false) == Page::Play);
-    Check("pages: --page for dev", OpenPage(2, true) == Page::Mod && OpenPage(5, true) == Page::Debug &&
-                                       OpenPage(4, true) == Page::System);
+                                           OpenPage(4, false) == Page::System && OpenPage(5, false) == Page::Play &&
+                                           OpenPage(6, false) == Page::Play && OpenPage(7, false) == Page::Controls);
+    Check("pages: --page for dev", OpenPage(2, true) == Page::Mod && OpenPage(5, true) == Page::Play &&
+                                       OpenPage(6, true) == Page::Play && OpenPage(4, true) == Page::System);
     Check("pages: --page out of range", OpenPage(-1, true) == Page::Play && OpenPage(8, true) == Page::Play &&
                                             OpenPage(99, false) == Page::Play);
-    // Home and Settings: Play is the home screen; every other page is a section of Settings.
-    Check("pages: comfort is 6, for players too", OpenPage(6, false) == Page::Comfort && PageShown(Page::Comfort, false));
-    Check("pages: Play is home", !InSettings(Page::Play) && InSettings(Page::Graphics) && InSettings(Page::Debug) &&
-                                     !InSettings(Page::Count));
-    const std::vector<Page> players = SettingsPages(false);
-    Check("settings: players' sections", players == std::vector<Page>{Page::Controls, Page::Graphics, Page::Comfort, Page::System, Page::Help});
-    const std::vector<Page> dev = SettingsPages(true);
-    Check("settings: dev adds Mod settings and Debug, last",
-          dev == std::vector<Page>{Page::Controls, Page::Graphics, Page::Comfort, Page::System, Page::Help, Page::Mod, Page::Debug});
-    for (Page p : dev) Check("settings: never Play", p != Page::Play);
-    Check("pages: Controls is 7, for everyone", static_cast<int>(Page::Controls) == 7 &&
-                                                    OpenPage(7, false) == Page::Controls && PageShown(Page::Controls, false));
-    // Comfort is accessibility, not a mod setting: players see it.
-    Check("pages: Comfort is 6, for everyone", static_cast<int>(Page::Comfort) == 6 &&
-                                                   OpenPage(6, false) == Page::Comfort &&
-                                                   OpenPage(6, true) == Page::Comfort);
-
-    // The Debug page's note: which preset the boxes match.
-    for (size_t p = 0; p < DebugPresets().size(); ++p) {
-        const DebugPreset& preset = DebugPresets()[p];
-        Check("debug page: each preset matches itself",
-              MatchDebugPreset([&](const wchar_t* f) { return PresetHas(preset, f); }) == static_cast<int>(p));
-    }
-    Check("debug page: none on is All debug off",
-          MatchDebugPreset([](const wchar_t*) { return false; }) ==
-              static_cast<int>(DebugPresets().size()) - 1);
-    Check("debug page: every one on matches none", MatchDebugPreset([](const wchar_t*) { return true; }) == -1);
-    const DebugPreset& combat = DebugPresets()[0];
-    Check("debug page: one more than a preset matches none",
-          MatchDebugPreset([&](const wchar_t* f) {
-              return PresetHas(combat, f) || std::wcscmp(f, L"dred.txt") == 0;
-          }) == -1);
-    // Every Debug row of Settings() has its switch (the page finds its group and text).
+    Check("pages: Play is home", !InSettings(Page::Play) && InSettings(Page::Graphics) && !InSettings(Page::Count));
+    Check("settings: players' sections",
+          SettingsPages(false) == std::vector<Page>{Page::Controls, Page::Graphics, Page::System, Page::Help});
+    Check("settings: Developer adds Mod, last",
+          SettingsPages(true) == std::vector<Page>{Page::Controls, Page::Graphics, Page::System, Page::Help, Page::Mod});
+    // Every Debug row of Settings() has its switch (docs/MOD-SETTINGS.md and docs/DEBUG-TOOLS.md).
     for (const Setting& s : Settings()) {
-        if (s.tab == Tab::Debug) Check("debug page: a group for each row", FindDebug(s.file) != nullptr);
+        if (s.tab == Tab::Debug) Check("debug: a group for each row", FindDebug(s.file) != nullptr);
     }
 }
 
 std::string ReadAll(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+}
+
+// The owner (2026-12-10): "The launcher should not have any access to any of the mod settings."
+// That day an installed launcher of 2026-12-06 wrote "16 8 4" over more_enemies.txt at every Play.
+// The rule, in the header (LauncherMayWrite) and in the launcher's source.
+void TestNoModWrites(const char* root) {
+    // Every switch file is the mod's, and the launcher may write none of them, nor one set aside.
+    for (const Setting& s : Settings()) {
+        Check("no writes: a setting is a mod switch", IsModSwitch(s.file));
+        Check("no writes: never a setting's file", !LauncherMayWrite(std::wstring(L"C:\\Game\\") + s.file));
+        Check("no writes: nor one set aside", !LauncherMayWrite(std::wstring(L"C:\\Game\\") + s.file + L".off"));
+    }
+    for (const tsv::shipped::Default& d : tsv::shipped::All()) {
+        Check("no writes: never a shipped default", !LauncherMayWrite(std::wstring(L"C:/Game/") + d.file));
+    }
+    // Development switches too, but the launcher's own command and record that the list names
+    // (calibrate_now.txt, native_stereo_failed.txt: LauncherFiles).
+    for (const wchar_t* dev : DevSwitches()) {
+        bool own = false;
+        for (const LauncherFile& f : LauncherFiles()) own = own || LowerName(f.file) == LowerName(dev);
+        Check("no writes: never a development switch", own || !LauncherMayWrite(dev));
+    }
+    Check("no writes: any case", !LauncherMayWrite(L"C:\\Game\\MORE_ENEMIES.TXT"));
+    Check("no writes: more_enemies.txt above all", !LauncherMayWrite(L"D:\\x\\more_enemies.txt"));
+    Check("no writes: save.txt is the mod's (a shipped default)", !LauncherMayWrite(L"C:\\Game\\save.txt"));
+    // What the launcher does write is its own, and none of it is a switch.
+    for (const LauncherFile& f : LauncherFiles()) {
+        Check("no writes: the launcher's own files", LauncherMayWrite(f.file));
+        bool setting = false;
+        for (const Setting& s : Settings()) setting = setting || LowerName(s.file) == LowerName(f.file);
+        for (const tsv::shipped::Default& d : tsv::shipped::All()) setting = setting || LowerName(d.file) == LowerName(f.file);
+        Check("no writes: none of the launcher's files is a setting or a shipped default", !setting);
+        Check("no writes: each says why", f.why && f.why[0] != '\0');
+    }
+    Check("no writes: the launcher's file", LauncherMayWrite(L"C:\\Game\\tsushimavr_launcher.ini"));
+    Check("no writes: a download is fine", LauncherMayWrite(L"C:\\Temp\\TsushimaVR-dev.zip"));
+    // The developer's list: what a file says, read only.
+    const Setting* more = nullptr;
+    const Setting* noHighlight = nullptr;
+    const Setting* upscale = nullptr;
+    for (const Setting& s : Settings()) {
+        if (std::wcscmp(s.file, L"more_enemies.txt") == 0) more = &s;
+        if (std::wcscmp(s.file, L"no_highlight.txt") == 0) noHighlight = &s;
+        if (std::wcscmp(s.file, L"upscale.txt") == 0) upscale = &s;
+    }
+    Check("list: an On switch", more && SwitchState(*more, true, "16 8 4\nperson 0\n") == L"on" &&
+                                    SwitchState(*more, false, "") == L"off");
+    Check("list: an Off switch", noHighlight && SwitchState(*noHighlight, true, "") == L"off" &&
+                                     SwitchState(*noHighlight, false, "") == L"on");
+    Check("list: a choice", upscale && SwitchState(*upscale, false, "") == L"default" &&
+                                SwitchState(*upscale, true, "Sharpen 0.6\r\n") == L"set: sharpen 0.6");
+
+    // docs/MOD-SETTINGS.md is the table's text (launcher_selftest --write-mod-settings <file>).
+    namespace fs = std::filesystem;
+    const std::string doc = ModSettingsDoc();
+    for (const Setting& s : Settings()) {
+        Check("doc: every switch", doc.find("`" + tsv::shipped::Narrow(s.file) + "`") != std::string::npos);
+    }
+    std::string committed = ReadAll(fs::path(root) / "docs" / "MOD-SETTINGS.md");
+    committed.erase(std::remove(committed.begin(), committed.end(), '\r'), committed.end());
+    if (committed != doc) std::printf("  docs/MOD-SETTINGS.md is out of date: launcher_selftest --write-mod-settings docs/MOD-SETTINGS.md\n");
+    Check("doc: docs/MOD-SETTINGS.md is up to date", committed == doc);
+
+    // The launcher's source: every write and removal goes through the guard, and nothing is left
+    // of the code that wrote the settings at Save and Play (Settings() loops with SaveText,
+    // FirstStart, OfferNewDefaults, the run-only boxes, safe mode's renames).
+    const std::string launcher = ReadAll(fs::path(root) / "src" / "launcher" / "Launcher.cpp");
+    Check("source: Launcher.cpp found", launcher.size() > 50000);
+    const auto count = [&](const std::string& what) {
+        size_t n = 0;
+        for (size_t at = launcher.find(what); at != std::string::npos; at = launcher.find(what, at + 1)) ++n;
+        return n;
+    };
+    for (const char* gone : {"SaveText(", "NewDefaults(", "FirstStart(", "g_runLines", "ResetSettings(",
+                             "WithAutoLoad(", "PickResolution(", "CollectSettings("}) {
+        if (count(gone)) std::printf("  Launcher.cpp still has %s\n", gone);
+        Check("source: no code that wrote the mod's settings", count(gone) == 0);
+    }
+    const size_t writeText = launcher.find("bool WriteText(const std::wstring& path");
+    const size_t remove = launcher.find("bool Remove(const std::wstring& path");
+    Check("source: WriteText is guarded", writeText != std::string::npos &&
+                                              launcher.find("LauncherMayWrite(path)", writeText) < writeText + 200);
+    Check("source: Remove is guarded",
+          remove != std::string::npos && launcher.find("LauncherMayWrite(path)", remove) < remove + 200);
+    // Raw writes: WriteText's own, and --write-tested-settings (a scratch folder, never a game folder).
+    Check("source: two raw file writes", count("std::ofstream") == 2);
+    Check("source: the scratch-only check refuses a game folder", launcher.find("if (Exists(dir + kGameExe)) return 1;") != std::string::npos);
+    // The one rename: putting back what a launcher before 2026-12-10 set aside in safe mode.
+    Check("source: one rename, the old safe mode's put back", count("MoveFileExW(") == 1 &&
+                                                                  launcher.find("MoveFileExW((path + L\".off\")") != std::string::npos);
+    // Save and Play write no Settings() file: no loop over Settings() writes anything.
+    for (size_t at = launcher.find("for (const Setting& s : Settings())"); at != std::string::npos;
+         at = launcher.find("for (const Setting& s : Settings())", at + 1)) {
+        const std::string body = launcher.substr(at, 240);
+        const bool writes = body.find("WriteText(") != std::string::npos || body.find("Remove(") != std::string::npos;
+        Check("source: a loop over Settings() writes nothing", !writes);
+    }
 }
 
 std::string Narrow(const std::wstring& text) {
@@ -1061,41 +1120,6 @@ void TestNoProbesShipped() {
     }
 }
 
-void TestNewDefaults() {
-    const std::vector<Setting>& all = Settings();
-    const std::string line = KnownLine(all);
-    Check("known: one line", line.rfind("known=", 0) == 0 && line.back() == '\n');
-    const std::string value = line.substr(6, line.size() - 7);
-    Check("known: every setting listed", NewDefaults(all, value).empty());
-    for (const Setting& s : all) Check("known: each file in the line", IsKnown(value, s.file));
-    Check("known: not a part of a name", !IsKnown("standoffs.txt.old,xstandoffs.txt", L"standoffs.txt"));
-    Check("known: empty knows nothing", !IsKnown("", L"standoffs.txt"));
-    // An older launcher (no list): every tested switch is offered, never a Debug one.
-    const std::vector<size_t> old = NewDefaults(all, "");
-    size_t tested = 0;
-    for (const Setting& s : all) tested += s.tested && s.tab != Tab::Debug && !s.runOnly ? 1 : 0;  // run-only: the mod ships its file
-    size_t offeredTested = 0;
-    for (size_t i : old) {
-        Check("known: offered ones want a file", FileWanted(all[i], Default(all[i])));
-        Check("known: no Debug switch", all[i].tab != Tab::Debug);
-        offeredTested += all[i].tested ? 1 : 0;
-    }
-    Check("known: every tested switch offered to an old folder", offeredTested == tested);
-    // A list missing one tested switch offers exactly that one.
-    for (size_t i = 0; i < all.size(); ++i) {
-        if (!all[i].tested || all[i].tab == Tab::Debug || all[i].runOnly) continue;  // run-only: never offered
-        std::string without;
-        for (size_t k = 0; k < all.size(); ++k) {
-            if (k == i) continue;
-            if (!without.empty()) without += ',';
-            for (const wchar_t* c = all[k].file; *c; ++c) without += static_cast<char>(*c);
-        }
-        const std::vector<size_t> one = NewDefaults(all, without);
-        Check("known: the missing one alone", one.size() == 1 && one[0] == i);
-        break;
-    }
-}
-
 // Straight to the title (skip_splash.txt, game/SplashSkipGame.cpp): on with no file, so a
 // player's install never needs one and the launcher never writes it. "off" in it, by hand,
 // plays the boot movie again. A development switch, never a setting or a diagnostic.
@@ -1182,8 +1206,8 @@ void TestShipped() {
                                                 names.count("more_enemies.txt") && names.count("ghost_host.txt"));
     for (const sh::Default& d : sh::All()) {
         if (sh::Narrow(d.file) == "more_enemies.txt") {
-            Check("shipped: more_enemies.txt is the tested triple (the war scale rolled back)",
-                  std::string(d.text) == "48 24 12 size 3 garrison 3\n");
+            Check("shipped: more_enemies.txt is the tested triple, the spawner off (person 0)",
+                  std::string(d.text) == "48 24 12 size 3 garrison 3 person 0\n");
         }
         if (sh::Narrow(d.file) == "fortress.txt") {
             Check("shipped: the fortress is retaken (being built: on)",
@@ -1214,30 +1238,15 @@ void TestShipped() {
           ro::Find(ro::Parse("a.txt on\na.txt off\n"), "a.txt") == ro::Say::Off);
     Check("run: written and read back", ro::Find(ro::Parse(ro::Text(lines)), "bar.txt") == ro::Say::On &&
                                             ro::Parse(ro::Text(lines)).size() == 2);
-    const Setting* more = Find(L"more_enemies.txt");
-    Check("run: more_enemies.txt is set for one run only", more && more->runOnly);
-    // Every on/off switch the mod reads through core/SwitchFiles.h (LauncherCore.h ReadPerRun).
-    int runOnly = 0;
+    // The launcher no longer writes the tested defaults (2026-12-10): every setting whose
+    // default needs a file must be one the mod ships itself, or a new player would lose it.
     for (const Setting& s : Settings()) {
-        runOnly += s.runOnly ? 1 : 0;
-        if (!s.runOnly) continue;
-        Check("run: a run-only switch is on/off", s.kind == Kind::On || s.kind == Kind::Off);
-        Check("run: a run-only switch carries no launcher text or numbers",
-              s.content == nullptr && !s.calibrated && s.choices == nullptr);
+        if (s.tab == Tab::Debug || !FileWanted(s, Default(s))) continue;
         bool shipped = false;
         for (const sh::Default& d : sh::All()) shipped = shipped || std::wcscmp(d.file, s.file) == 0;
-        Check("run: a default-on run-only switch is shipped by the mod",
-              !FileWanted(s, Default(s)) || shipped);
+        if (!shipped) std::printf("  tested default the mod does not ship: %ls\n", s.file);
+        Check("defaults: a tested default is shipped by the mod (the launcher writes none)", shipped);
     }
-    std::printf("  run-only (developer mode sets them for one run): %d settings\n", runOnly);
-    Check("run: the on/off switches are run-only, not only more_enemies.txt", runOnly > 50);
-    const Setting* scan = Find(L"enemy_scan.txt");
-    Check("run: a trigger the mod takes away is not run-only", scan && !scan->runOnly);
-    const Setting* attackers = Find(L"more_attackers.txt");
-    Check("run: a switch with the launcher's text is not run-only", attackers && !attackers->runOnly);
-    bool offered = false;
-    for (size_t i : NewDefaults(Settings(), "")) offered = offered || Settings()[i].runOnly;
-    Check("run: the launcher never writes a run-only switch's file", !offered);
 }
 
 // The mod's one switch reader (core/SwitchFiles.h), 2026-12-09: the run's override first,
@@ -1348,7 +1357,7 @@ void TestGuardAndHeadset() {
     Check("vr aa: vr_aa.txt is over the rule", forced.aa == VrAa::Dlss && forced.forced &&
                                                    ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Smaa).aa == VrAa::Smaa);
     Check("vr aa: vr_aa.txt's words", ParseVrAa("fsr\n") == VrAa::Fsr && ParseVrAa("DLSS") == VrAa::Dlss &&
-                                          ParseVrAa("dlaa") == VrAa::Dlaa && ParseVrAa("xess") == VrAa::Xess &&
+                                          ParseVrAa("dlaa") == VrAa::Dlaa && ParseVrAa("xess") == VrAa::Xess && ParseVrAa("fsr_native") == VrAa::FsrNative &&
                                           ParseVrAa("smaa") == VrAa::Smaa && ParseVrAa("auto") == VrAa::Keep &&
                                           ParseVrAa("") == VrAa::Keep && ParseVrAa("fsr1") == VrAa::Keep);
     // FSR per eye (upscale.txt `fsr per_eye`): native stereo gets the game's FSR on any GPU.
@@ -1585,6 +1594,13 @@ void TestSaveChoice() {
 }
 
 int main(int argc, char** argv) {
+    // launcher_selftest --write-mod-settings <file>: docs/MOD-SETTINGS.md from the table.
+    if (argc == 3 && std::strcmp(argv[1], "--write-mod-settings") == 0) {
+        std::ofstream out(argv[2], std::ios::binary | std::ios::trunc);
+        out << ModSettingsDoc();
+        std::printf("launcher: wrote %s\n", argv[2]);
+        return out ? 0 : 1;
+    }
     TestShipped();
     TestSwitchFiles();
     TestSaveChoice();
@@ -1605,15 +1621,16 @@ int main(int argc, char** argv) {
     TestHeadsets();
     TestResolutionPicker();
     TestVersionLine();
-    TestNewDefaults();
     TestNoProbesShipped();
     TestSplashSkip();
     TestTitleBackground();
     TestTitleScene();
 #ifdef TSUSHIMAVR_SOURCE_DIR
     TestSource(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
+    TestNoModWrites(argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR);
 #else
     if (argc > 1) TestSource(argv[1]);
+    if (argc > 1) TestNoModWrites(argv[1]);
 #endif
     std::printf("launcher: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -5,11 +5,15 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/EnemySidestep.h"
 
 namespace tsv::enemydodge {
@@ -827,5 +831,45 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const
     }
     return true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemydodge"; }
+    bool Install(const feature::InstallCtx& c) override {
+        enemydodge::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemydodge::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        {
+            // enemy_dodge.txt: "<chance> <cooldown ms> <rule type> [sidestep]"; empty: 0.6 1500 1
+            // (the evade set; the old 4 or 5 still mean 1). The sidestep (2026-12-06) is on
+            // unless a fourth number 0 turns it off.
+            float chance = 0.6f;
+            int cooldown = 1500, ruleType = 1, sidestep = 1;
+            switches::Stream file(v.Dir(), L"enemy_dodge.txt");
+            const bool on = static_cast<bool>(file);
+            if (on && file >> chance >> cooldown >> ruleType) {
+                int value = 1;
+                if (file >> value) {
+                    sidestep = value;
+                }
+            }
+            enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemydodge

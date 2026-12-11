@@ -18,6 +18,10 @@
 #include "game/Tanto.h"
 #include "game/Unarmed.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::realhit {
 
 // base: the game's image. If any of the game's code is not as expected, nothing is ever hit.
@@ -39,6 +43,13 @@ void SetDodgeCounter(const dodgecounter::Config& config);
 void SetTantoImpale(const tantoimpale::Config& config);
 // The tanto impale's move runs (its dive, or the X after it): the tanto stays in the hand.
 bool TantoImpaleRunning();
+// The lethal tanto (Backstab.h): which hands hold the blades, each image (CameraProbe's tanto
+// update), for the assassination trigger and to put them back after the game's assassination.
+void SetTantoHold(const backstab::Hold& hold);
+// The game's assassination asked by the tanto's trigger runs: the blades stay in the hands.
+bool TantoAssassinationRunning();
+// Once, after that move ended: the hold from before it (true), to put back.
+bool TakeTantoAssassinationEnd(backstab::Hold* before);
 // The newest weapon Jin attacked with (his katana, as a rule), or 0. Any thread.
 uintptr_t JinWeapon();
 // The game's moves play freely (the default; finisher_old_feel.txt turns it off): the
@@ -143,6 +154,9 @@ float TipSpeed();
 const char* MoveName();
 // The enemy of the game's move that runs, if the two float together for it, or 0.
 uintptr_t FinishTarget();
+// Any thread: the game's move that has Jin's body now (Finishing): its kind and the enemy it
+// was started on (0: none known). False when none runs. For the rescue (Rescue.h).
+bool CurrentMove(gamemove::Kind* kind, uintptr_t* target);
 // Hands Jin to one of the game's own attack moves on `target` (GameMove.h): X is pressed,
 // and the game has his body until it lands and plays out, or misses. For a standoff's
 // strike, for example.
@@ -264,5 +278,8 @@ bool IsEnemy(uintptr_t person);
 // For debugtools::AllFoesNear (AllFoes.h).
 int SideOfPerson(uintptr_t person);
 int HostileSide();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::realhit

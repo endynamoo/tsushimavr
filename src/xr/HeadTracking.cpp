@@ -10,6 +10,7 @@
 #include "xr/Comfort.h"
 #include "xr/CombatFx.h"
 #include "xr/FloatingUi.h"
+#include "xr/FpsCap.h"
 #include "xr/HorseBack.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/HudLayer.h"
@@ -18,6 +19,7 @@
 #include "xr/RideSteer.h"
 #include "xr/StickChord.h"
 #include "xr/StickShift.h"
+#include "game/R3Tap.h"
 #include "xr/FreezePrompt.h"
 #include "xr/WorldUi.h"
 #include "debug/DebugTools.h"
@@ -54,6 +56,7 @@
 #include "game/AutoCalibrate.h"
 #include "game/CalibrationPrompt.h"
 #include "game/CameraProbe.h"
+#include "game/SyncStereoGame.h"
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkip.h"
 #include "game/CutsceneSkipGame.h"
@@ -75,18 +78,21 @@
 #include "game/HandInteract.h"
 #include "game/HandInteractGame.h"
 #include "game/ReinMount.h"
-#include "game/AutoInteract.h"
+#include "game/Interaction.h"
 #include "game/AutoMount.h"
 #include "game/ArmSprint.h"
 #include "game/Reins.h"
 #include "game/StandoffProbe.h"
 #include "game/TitleBackgroundGame.h"
 #include "game/SeamlessBootGame.h"
+#include "feature/Features.h"
 #include "xr/Fade.h"
 #include "render/ControllerOverlay.h"
 #include "game/VrMenu.h"
 #include "game/VrMainMenuGame.h"
 #include "game/InGameMenuGame.h"
+#include "game/BigJumpGame.h"
+#include "xr/MenuGrip.h"
 #include "game/MainMenuGame.h"
 #include "game/HandSigns.h"
 #include "game/MapScroll.h"
@@ -103,6 +109,7 @@
 #include "render/NativeStereo.h"
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
+#include "render/Flame.h"
 #include "render/Sparks.h"
 #include "render/TitleGrade.h"
 #include "render/UpscaleGame.h"
@@ -114,6 +121,7 @@
 #include "platform/FocusGuard.h"
 #include "platform/Probe.h"
 #include "render/FrameCapture.h"
+#include "xr/LayerStall.h"
 #include "xr/LoopTiming.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -155,6 +163,19 @@ UINT64 g_fenceValue = 0;
 
 // Where the XR thread's time goes (xr/LoopTiming.h): XR thread only.
 looptiming::Meter g_meter;
+// xrEndFrame's time by the layers given (xr/LayerStall.h), and the stall guard (XR thread).
+layerstall::EndMeter g_endMeter;
+layerstall::Guard g_stallGuard;
+// The game's frame-rate cap on its present path (xr/FpsCap.h, fps_cap.txt). The headset's
+// display period (XR thread, from xrWaitFrame), the presents the game made in the last second
+// (game thread), and the stall backoff's lowered cap (XR thread; 0 none).
+std::atomic<uint64_t> g_displayPeriodNs{0};  // the rate held (fpscap::RefreshTracker)
+std::atomic<float> g_fbRefreshHz{0.0f};       // XR_FB_display_refresh_rate's event, 0 none new
+fpscap::RefreshTracker g_refresh;             // XR thread
+std::atomic<float> g_presentRate{0.0f};
+std::atomic<float> g_backoffCap{0.0f};
+std::atomic<bool> g_backoffOn{true};  // fps_cap.txt `backoff`, read on the game thread
+fpscap::Backoff g_fpsBackoff;         // XR thread
 
 // Microseconds on a steady clock.
 uint64_t NowUs() {
@@ -1691,9 +1712,9 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
     };
     const auto press = [&](ms::MapPress p, const char* why) {
         if (p == ms::MapPress::Back) {
-            input::PressBack();
+            input::PressBack(input::PressWho::MapScroll);
         } else if (p == ms::MapPress::B) {
-            input::PressB();
+            input::PressB(input::PressWho::MapScroll);
         }
         Log("map scroll: %s: %s (the game's screens up: %d, -1 not read)", why,
             ms::MapPressName(p), up);
@@ -2316,29 +2337,34 @@ void PressReinButton(input::GamepadState* pad) {
     }
 }
 
-// The auto interactions (game/AutoInteract.h, docs/AUTO-INTERACT.md; auto_interact.txt, and the
-// older auto_mount.txt and auto_traverse.txt): getting on his horse, squeeze-throughs, crawlspaces
-// (and doors, off by default) done for Jin when he walks, runs or jumps into them. The detectors
-// fill each kind's Sample here: the horse from CameraProbe's MeasureAutoMount (SetAutoMountSeen),
-// the prompts from the game's CURRENT interact (HandInteractGame.cpp's scene). The registry
-// decides; DoAutoAction does it: a pad button today, or the call registered for a kind whose
-// `via` is Call. After everything else, and never taking the player's own buttons.
+// The interaction system (game/Interaction.h, docs/INTERACTION.md; auto_interact.txt, and the
+// older auto_mount.txt and auto_traverse.txt): getting on his horse, squeeze-throughs,
+// crawlspaces, doors, loot, talking and any other prompt of the game's, done when Jin walks into
+// them (each kind's `auto`) or when the player squeezes the right trigger with one in range (its
+// `trigger`). The detectors fill each kind's Sample here: the horse from CameraProbe's
+// MeasureAutoMount (SetAutoMountSeen), the prompts from the game's CURRENT interact
+// (HandInteractGame.cpp's scene, sorted by Interaction.h PromptKind). The registry decides;
+// PlayAutoInteract does it: the kind's game call (the horse's mount asked by key, DirectAsk.h;
+// the prompts' SetState) or its pad button. After everything else.
 std::mutex g_autoSeenMutex;
 automount::Seen g_autoSeen;  // under g_autoSeenMutex, as the tick
 uint64_t g_autoSeenTick = 0;
 
 bool InteractFight(uint64_t now);
 
-namespace ai = autointeract;
+namespace ai = interaction;
 
-// The direct game calls, by kind: what a kind whose `via` is Call does instead of a button. The
+// The direct game calls, by kind: what a kind whose `via` is Call does on its call's tries. The
 // prompts' is the game's SetState(interact, 2), on the game's thread at the next camera update
-// (HandInteractGame.cpp); the horse has none yet (research/openxr-only: its mount call later).
+// (HandInteractGame.cpp); the horse's is the game's own mount ask (DirectAsk.h Action::Mount),
+// run as a Flow in PlayAutoInteract (RT when the game says no), so it has none here.
 using AutoCall = bool (*)(uintptr_t target);
 bool AutoCallSetState(uintptr_t target) {
     return handinteract::RequestSetState(target);
 }
-constexpr AutoCall kAutoCalls[ai::kKindCount] = {nullptr, AutoCallSetState, AutoCallSetState,
+constexpr AutoCall kAutoCalls[ai::kKindCount] = {nullptr,          AutoCallSetState,
+                                                 AutoCallSetState, AutoCallSetState,
+                                                 AutoCallSetState, AutoCallSetState,
                                                  AutoCallSetState};
 
 void PressAutoButton(input::GamepadState* pad, ai::Button b) {
@@ -2382,25 +2408,28 @@ void ReadAutoInteract(ai::Config* config, autotraverse::Config* words) {
     if (interactFile) next = ai::Parse(interact, next);
     // The prompts' detector (HandInteractGame.cpp) runs while any prompt kind is on.
     traverse.on = traverse.probe = false;
-    for (ai::Kind k : {ai::Kind::Squeeze, ai::Kind::Crawl, ai::Kind::Door}) {
-        traverse.on = traverse.on || next[k].on;
-        traverse.probe = traverse.probe || (next[k].on && next[k].probe);
+    for (const ai::KindInfo& info : ai::kKinds) {
+        if (!info.prompt) continue;
+        traverse.on = traverse.on || next[info.kind].on;
+        traverse.probe = traverse.probe || (next[info.kind].on && next[info.kind].probe);
     }
     handinteract::SetTraverse(traverse);
     if (!logged || next != *config || traverse != traverseWas) {
         for (int i = 0; i < ai::kKindCount; ++i) {
             if (logged && next.rules[i] == config->rules[i]) continue;
-            char words[400];
+            char words[520];
             ai::Describe(ai::kKinds[i].kind, next.rules[i], words, sizeof(words));
             Log("%s: %s", ai::kName, words);
         }
         if (!logged || traverse != traverseWas) {
             Log("%s: files: auto_interact.txt %s, auto_mount.txt %s, auto_traverse.txt %s; the "
-                "prompts' detector %s (navigation flag %s, %d text id(s), %d icon(s), prompt %s)%s",
+                "prompts' detector %s (navigation flag %s, %d text id(s), %d icon(s), prompt %s); "
+                "%d talk icon(s), %d talk text(s); the tune %s%s",
                 ai::kName, interactFile ? "read" : "none", mountFile ? "read" : "none",
                 traverseFile ? "read" : "none", traverse.on ? "on" : "off",
                 traverse.byNavigation ? "used" : "NOT used", traverse.texts, traverse.icons,
-                traverse.hide ? "hidden" : "shown",
+                traverse.hide ? "hidden" : "shown", next.talkIcons, next.talkTexts,
+                ai::kOvertuned ? "OVERTUNED (Interaction.h tune block)" : "measured",
                 traverse.on && !handinteract::Hooked()
                     ? "; the game's interacts are NOT followed (no hook): no prompt is taken"
                     : "");
@@ -2440,6 +2469,8 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
     static armsprint::Config config;
     static armsprint::Detector detector;
     static armsprint::Clicker clicker;
+    static armsprint::Boost boost;  // the multiple sent, and the dash after a burst
+    static uint64_t burstSaid = 0;
     static bool wasSprint = false;
     static bool wasActive = false;
     static LARGE_INTEGER last{};
@@ -2492,6 +2523,17 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
     const armsprint::Speed speed = armsprint::Map(effort, r.active, wasSprint, config.max,
                                                     config.curve);
     wasSprint = speed.sprint;
+    // The multiple: what the arms' speed asks now (not the eased effort: a burst must rise fast),
+    // followed by the boost, which also carries a dash on after the arms stop (ArmSprint.h Boost).
+    const bool hard = armsprint::HardGate(r.gate) || !config.Acts();
+    const float asked = r.active ? armsprint::SprintMultiple(
+                                       armsprint::Detector::EffortOf(r.energy), config.max,
+                                       config.curve)
+                                 : 1.0f;
+    const float boosted = boost.Update(r.active, asked, hard, dt);
+    // Past the sprint's threshold, and through the dash, the arms push the stick all the way.
+    const float armsPush =
+        boost.keepsStick() || (r.active && boosted > 1.0f) ? 1.0f : speed.stick;
     float run = 0.0f, sprint = 0.0f;
     mushinloco::GaitSpeeds(&run, &sprint);
     const float jinSpeed = roommove::JinSpeed();
@@ -2499,24 +2541,40 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
     bool moved = false, click = false;
     if (acts) {
         float x = pad->leftStickX, y = pad->leftStickY;
-        moved = armsprint::Merge(&x, &y, speed.stick, config.direction, r.swingWay);
+        const float playerPush = std::sqrt(x * x + y * y);
+        moved = armsprint::Merge(&x, &y, armsPush, config.direction, r.swingWay);
         if (moved) {
             pad->leftStickX = x;
             pad->leftStickY = y;
             roommove::SetStick(std::sqrt(x * x + y * y));  // the combat pace sees the arms' push
         }
-        click = clicker.Update(speed.sprint && moved, dt, jinSpeed, run, sprint);
+        // The arms drive him whether they pushed the stick or the player's own push was already
+        // more (2026-12-10: a full stick plus arms counted as "not moved", so the multiple and the
+        // L3 click flickered off and on: "69 of 72 frames pushed the stick ... clicks 29").
+        const bool driving = moved || (armsPush > 0.0f && std::isfinite(playerPush) &&
+                                       playerPush >= armsprint::kStickDead);
+        click = clicker.Update(speed.sprint && driving, dt, jinSpeed, run, sprint);
         if (click) pad->leftThumb = true;  // the game's sprint (after the player's L3 was read)
-        // From the sprint's threshold up, his ground speed is the arms' (x the game's sprint).
-        roommove::SetArmSprint(speed.sprint && moved ? speed.stretch : 1.0f,
-                               speed.sprint && moved ? std::fmax(r.energy, 0.01f) : 0.0f);
+        // From the sprint's threshold up, his ground speed is the arms' (x the base: RoomMove.cpp
+        // ArmSprintStep, ArmSprint.h StepBase), whether the game sprints or not.
+        const bool boosting = driving && boosted > 1.0f;
+        roommove::SetArmSprint(boosting ? boosted : 1.0f,
+                               boosting ? std::fmax(r.energy, 0.01f) : 0.0f);
+        if (boost.burst() && (burstSaid == 0 || now - burstSaid >= 1000)) {
+            burstSaid = now;
+            Log("armsprint: dash burst: x%.2f as the arms stopped (most x%.2f, after %.1f s of "
+                "arms); it runs down to x1 over %.1f s, the stick kept pushed above x%.2f",
+                boost.from(), boost.peak(), boost.ranFor(), armsprint::kDashDecay,
+                armsprint::kDashKeep);
+        }
     } else {
         clicker.Update(false, dt, jinSpeed, run, sprint);
+        boost.Reset();
         roommove::SetArmSprint(1.0f);
     }
     // A light buzz in both hands as the sprint starts.
     static bool buzzed = false;
-    const bool sprinting = acts && speed.sprint && moved;
+    const bool sprinting = acts && speed.sprint && (moved || boosted > 1.0f);
     if (sprinting && !buzzed) {
         PulseHand(0, 0.25f, 30000000);
         PulseHand(1, 0.25f, 30000000);
@@ -2529,7 +2587,7 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
         pushed += moved ? 1 : 0;
         clicked += click ? 1 : 0;
         mostEffort = std::fmax(mostEffort, r.effort);
-        mostStretch = std::fmax(mostStretch, speed.sprint ? speed.stretch : 1.0f);
+        mostStretch = std::fmax(mostStretch, boosted);
     }
     if (config.Runs() && r.active != wasActive) {
         Log("armsprint: %s%s (energy %.2f m/s, opposite phase %.2f, balance %.2f, cadence %.2f "
@@ -2539,7 +2597,8 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
             run, sprint, jinSpeed);
     }
     wasActive = r.active;
-    const bool busy = r.active || r.energy > armsprint::kStopEnergy || effort > 0.0f;
+    const bool busy = r.active || r.energy > armsprint::kStopEnergy || effort > 0.0f ||
+                      boost.dashing();
     if (config.Runs() && (busy || config.probe) && now - lastLog >= 1000) {
         lastLog = now;
         char spread[400];
@@ -2553,14 +2612,15 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
         }
         if (at == 0) spread[0] = '\0';
         Log("armsprint%s: %s; energy %.2f m/s (x%.2f), opposite phase %.2f, balance %.2f, cadence "
-            "%.2f Hz, way %.0f deg; effort %.2f (most %.2f) -> stick %.2f%s, sprint %s, x%.2f "
+            "%.2f Hz, way %.0f deg; effort %.2f (most %.2f) -> stick %.2f%s, sprint %s, x%.2f%s "
             "(most x%.2f); %u of %u frames pushed the stick, %u with L3 (clicks %d); run %.0f / "
             "sprint %.0f cm/s%s, Jin %.0f cm/s; frames: %s",
             config.probe ? " PROBE (nothing sent)" : "", armsprint::GateName(r.gate), r.energy,
             config.sensitivity, r.anti, r.balance, r.cadence, r.swingWay * 57.2957795f, r.effort,
-            mostEffort, speed.stick, moved ? " (sent)" : "", speed.sprint ? "asked" : "no",
-            speed.stretch, mostStretch, pushed, frames, clicked, clicker.clicks(), run, sprint,
-            run > 0.0f ? "" : " (not read: no step past the sprint)", jinSpeed, spread);
+            mostEffort, armsPush, moved ? " (sent)" : "", speed.sprint ? "asked" : "no",
+            boosted, boost.dashing() ? " (dash)" : "", mostStretch, pushed, frames, clicked,
+            clicker.clicks(), run, sprint,
+            run > 0.0f ? "" : " (run not read: the step's base falls back)", jinSpeed, spread);
         for (uint32_t& g : gates) g = 0;
         frames = pushed = clicked = 0;
         mostEffort = 0.0f;
@@ -2568,11 +2628,18 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
     }
 }
 
-void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool blocked) {
+// `rightTrigger`: the player's own right trigger, before the fist gate and the mod's buttons;
+// `rightGrip`: his right grip squeezed (with the trigger, the fist's: never an interaction).
+void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool blocked,
+                      float rightTrigger, bool rightGrip) {
+    namespace da = directask;
     static ai::Config config;
     static ai::Registry registry;
     static autotraverse::Config words;  // the prompts' detector words (auto_traverse.txt)
     static int riding = -1;
+    static da::Flow mountFlow;          // the horse's call: the game's mount asked by key
+    static uint32_t mountNumber = 0;
+    static uint64_t padUntil[ai::kKindCount] = {};  // a call that could not be made: its button
     ReadAutoInteract(&config, &words);
     const uint64_t now = GetTickCount64();
     ai::Frame f;
@@ -2603,7 +2670,7 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     const bool bowUp = LeftTriggerHeld() || (bowTick != 0 && now - bowTick <= 200);
     const bool swordOut = sword.known && (!sword.stored || sword.moving || sword.tanto);
-    // The fist stance (FistGate.h): both hands free fists = hand-to-hand, no auto interact.
+    // The fist stance (FistGate.h): both hands free fists = hand-to-hand, no interaction.
     const bool fist = FistGateNow().stance;
     {
         ai::Blockers& b = f.blockers[static_cast<int>(ai::Kind::Horse)];
@@ -2612,17 +2679,13 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
         b.fist = fist;
         b.tooFast = seen.horseSpeed > automount::kHorseFast;
     }
-    // The prompts: the game's CURRENT interact, by what it is (AutoTraverse.h PromptOf).
+    // The prompts: the game's CURRENT interact, by what it is (Interaction.h PromptKind).
     handinteract::Scene scene;
     const bool sceneKnown = handinteract::LatestScene(&scene, 300);
     const int current = sceneKnown ? handinteract::Current(scene) : -1;
-    autotraverse::Prompt prompt = autotraverse::Prompt::None;
     const handinteract::Target* target = current >= 0 ? &scene.t[current] : nullptr;
-    if (target) prompt = autotraverse::PromptOf(words, target->facts);
-    const ai::Kind promptKind = prompt == autotraverse::Prompt::Squeeze ? ai::Kind::Squeeze
-                                : prompt == autotraverse::Prompt::Crawl ? ai::Kind::Crawl
-                                : prompt == autotraverse::Prompt::Door  ? ai::Kind::Door
-                                                                        : ai::Kind::Count;
+    const ai::Kind promptKind =
+        target ? ai::PromptKind(words, target->facts, config) : ai::Kind::Count;
     const float stick = std::fmin(1.0f, std::hypot(pad->leftStickX, pad->leftStickY));
     bool ridingNow = false;
     {
@@ -2647,15 +2710,58 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
         p.facingCos = placed && scene.jinKnown ? scene.facing[0] * target->toward[0] +
                                                      scene.facing[1] * target->toward[1]
                                                : NAN;
+        p.hold = target->facts.hold;
         ai::Blockers& b = f.blockers[static_cast<int>(promptKind)];
         b.notPlay = blocked;
-        b.busy = swordOut || bowUp;
+        b.busy = swordOut || bowUp || gadget;
         b.riding = ridingNow;
         b.fist = fist;
-        b.fight = r.on && InteractFight(now);
+        b.fight = r.on && r.autoOn && InteractFight(now);
     }
     ai::Decision d[ai::kKindCount];
-    registry.Update(config, f, now, d);
+    ai::TriggerIn trigger;
+    trigger.value = rightTrigger;
+    trigger.fist = rightGrip;
+    const ai::Result res = registry.Update(config, f, now, d, trigger);
+    // The right trigger is the interaction's: off the game's pad (a kind's own RT is put back
+    // below when that is its button).
+    if (res.took) pad->rightTrigger = 0.0f;
+    // What the trigger would do now, when it changes: a light tick in the right hand on coming
+    // into range, so the player knows the trigger has something.
+    static int inRangeWas = -1;
+    if (res.inRange != inRangeWas) {
+        if (res.inRange >= 0) {
+            const ai::Kind k = ai::kKinds[res.inRange].kind;
+            const ai::Rules& r = config.rules[res.inRange];
+            const ai::Sample& s = f.sample[res.inRange];
+            if (k == ai::Kind::Horse) {
+                Log("%s: horse IN range %.0f cm from the saddle (zone %.0f): the right trigger "
+                    "gets on", ai::kName, std::hypot(seen.place.forward, seen.place.left),
+                    r.radius);
+            } else {
+                Log("%s: %s target %llX in range (%s): the right trigger -> %s", ai::kName,
+                    ai::kKinds[res.inRange].name, static_cast<unsigned long long>(s.target),
+                    s.reach > 0.0f ? "placed" : "the game's own prompt",
+                    r.via == ai::Via::Call ? "the game's call" : ai::ButtonName(r.button));
+            }
+            static uint64_t ticked = 0;  // a flickering prompt ticks once
+            if (!r.probe && now - ticked >= 1500) {
+                ticked = now;
+                PulseHand(1, 0.15f, 15000000);
+            }
+        } else {
+            Log("%s: nothing in range: the right trigger is the game's", ai::kName);
+        }
+        inRangeWas = res.inRange;
+    }
+    static uint64_t nothingSaid = 0;
+    if (res.pressed && res.inRange < 0 && now - nothingSaid >= 2000) {
+        nothingSaid = now;
+        Log("%s: right trigger pressed with nothing in range: it goes to the game (horse %s, "
+            "prompt %s)", ai::kName,
+            !seen.horse ? "not found" : seen.riding != 0 ? "ridden or not known" : "out of range",
+            target ? ai::kKinds[static_cast<int>(promptKind)].name : "none");
+    }
     // Doing it, and the log (each kind's decisions: events at once, refusals and the state once a
     // second while its target is there).
     static uint64_t lastSaid[ai::kKindCount] = {};
@@ -2667,50 +2773,67 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
         const ai::Decision& o = d[i];
         const char* name = ai::kKinds[i].name;
         const bool horse = kind == ai::Kind::Horse;
-        char where[200] = "";
+        char where[220] = "";
         if (horse) {
             std::snprintf(where, sizeof(where),
                           "his feet %.0f fwd %.0f left %.0f up cm from the saddle (%s), %.2f of "
-                          "the full zone, toward it %.0f cm/s, up %.0f, facing cos %.2f, the "
-                          "horse %.0f cm/s",
+                          "the full zone (%.0f cm), toward it %.0f cm/s, up %.0f, facing cos "
+                          "%.2f, the horse %.0f cm/s",
                           seen.place.forward, seen.place.left, seen.place.up,
                           seen.fromWorld ? "his own horse, from the world" : "the last ridden",
-                          s.reach, s.approach, s.rise, s.facingCos, seen.horseSpeed);
+                          s.reach, r.radius, s.approach, s.rise, s.facingCos, seen.horseSpeed);
         } else {
             std::snprintf(where, sizeof(where),
-                          "interact %llX, %s, walking %.0f cm/s along his facing, stick %.2f",
+                          "interact %llX, %s, walking %.0f cm/s along his facing, stick %.2f, "
+                          "hold %.2f s",
                           static_cast<unsigned long long>(s.target),
-                          s.reach > 0.0f ? "placed" : "the game's own zone", s.approach, s.stick);
+                          s.reach > 0.0f ? "placed" : "the game's own zone", s.approach, s.stick,
+                          s.hold);
         }
+        const char* how = o.byTrigger ? "right trigger" : "walked in";
         switch (o.event) {
             case ai::Event::Act:
-            case ai::Event::Retry:
-                if (r.via == ai::Via::Call) {
+            case ai::Event::Retry: {
+                const char* what = o.event == ai::Event::Act ? "ACT" : "again";
+                if (o.call && horse) {
+                    const bool direct = da::On(da::Action::Mount);
+                    if (direct && mountFlow.Start(true, now, r.holdMs)) {
+                        mountNumber = da::Box().Post(da::Action::Mount);
+                    } else {
+                        padUntil[i] = now + r.holdMs;
+                    }
+                    Log("%s: horse %s (%s): %s (try %d of %d, gate %s): %s", ai::kName, what, how,
+                        direct ? "the game's mount asked by key, RT if it says no"
+                               : "RT (vr_input.txt mount_direct off)",
+                        o.tries, r.tries, ai::GateName(o.gate.state), where);
+                } else if (o.call) {
                     const AutoCall call = kAutoCalls[i];
                     const bool asked = call && call(o.target);
-                    Log("%s: %s: %s by the game's call (%s): %s", ai::kName, name,
-                        o.event == ai::Event::Act ? "ACT" : "again", asked ? "asked" : "NONE: nothing",
+                    if (!asked) padUntil[i] = now + ai::HoldMs(r, s);
+                    Log("%s: %s %s (%s): the game's call %s (try %d): %s", ai::kName, name, what,
+                        how, asked ? "asked" : "NOT available: its button instead", o.tries,
                         where);
                 } else {
-                    Log("%s: %s: %s, %s held %u ms (try %d of %d, gate %s): %s", ai::kName, name,
-                        o.event == ai::Event::Act ? "ACT" : "again", ai::ButtonName(r.button),
-                        r.holdMs, o.tries, r.tries, ai::GateName(o.gate.state), where);
+                    Log("%s: %s %s (%s): %s held %u ms (try %d of %d, gate %s): %s", ai::kName,
+                        name, what, how, ai::ButtonName(r.button), o.holdMs, o.tries, r.tries,
+                        ai::GateName(o.gate.state), where);
                 }
                 if (!horse) handinteract::NoteTaken(o.target);
-                if (horse && o.event == ai::Event::Act) {
+                if (o.event == ai::Event::Act) {
                     PulseHand(0, 0.3f, 25000000);
                     PulseHand(1, 0.3f, 25000000);
                 }
                 break;
+            }
             case ai::Event::Would:
-                Log("%s: %s: PROBE: would act now: %s", ai::kName, name, where);
+                Log("%s: %s: PROBE: would act now (%s): %s", ai::kName, name, how, where);
                 break;
             case ai::Event::Release:
                 Log("%s: %s: %s up", ai::kName, name, ai::ButtonName(r.button));
                 break;
             case ai::Event::Opposite:
                 Log("%s: %s: %s: gate SHUT for %.1f s, then %.0f%% of the zone and %.0f cm/s, "
-                    "the full zone after %.1f s more",
+                    "the full zone after %.1f s more (the right trigger works through it)",
                     ai::kName, name, ai::kKinds[i].opposite ? ai::kKinds[i].opposite : "opposite",
                     r.shut, r.hardScale * 100.0f, r.hardSpeed, r.ease);
                 break;
@@ -2719,18 +2842,22 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
                     ai::GateName(o.gate.state), o.off, o.gate.scale * 100.0f, o.gate.speed);
                 break;
             case ai::Event::Refused:
-                if (now - lastRefused[i] >= 1000) {
+                if (o.byTrigger) {
+                    Log("%s: %s: right trigger at it, but %s: the trigger is the game's: %s",
+                        ai::kName, name, ai::WhyText(o.why), where);
+                } else if (now - lastRefused[i] >= 1000) {
                     lastRefused[i] = now;
-                    Log("%s: %s: would act, but %s: %s", ai::kName, name, ai::WhyText(o.why), where);
+                    Log("%s: %s: would act, but %s: %s", ai::kName, name, ai::WhyText(o.why),
+                        where);
                 }
                 break;
             case ai::Event::Spent:
-                Log("%s: %s: %d tries and still there: leave it to try again", ai::kName, name,
-                    r.tries);
+                Log("%s: %s: %d tries and still there: leave it to try again, or the right trigger",
+                    ai::kName, name, r.tries);
                 break;
             case ai::Event::None: break;
         }
-        if (o.hold) PressAutoButton(pad, r.button);
+        if (o.hold || now < padUntil[i]) PressAutoButton(pad, r.button);
         // The state, once a second while the target is there (the horse: within two zones).
         const bool close = s.present && (!horse || s.reach <= 2.0f);
         if (r.on && close && o.event == ai::Event::None && now - lastSaid[i] >= 1000) {
@@ -2740,6 +2867,10 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
                 o.gate.speed, o.inZone ? "; IN the zone" : "",
                 o.approaching ? ", approaching" : "", where);
         }
+    }
+    // The horse's call: the game's answer, then RT if it said no or did not answer in time.
+    if (mountFlow.busy() && DirectPress(da::Action::Mount, &mountFlow, &mountNumber, now)) {
+        PressAutoButton(pad, horseRules.button);
     }
 }
 
@@ -4660,6 +4791,8 @@ void PollActions(XrTime time) {
     const bool rawShoulder[2] = {pad.leftShoulder, pad.rightShoulder};
     ingamemenu::XrOut inGame;
     vrmenu::Output menu;
+    // A menu has the pad (menugrip::Keep, below): the mod's grips stay as they were before it.
+    bool menuHoldsGrips = false;
     {
         const float grip[2] = {FloatState(g_gripAction, g_handPaths[0]),
                                FloatState(g_gripAction, g_handPaths[1])};
@@ -4762,6 +4895,8 @@ void PollActions(XrTime time) {
             pad = input::GamepadState{};
             menu.blockPad = true;
         }
+        menuHoldsGrips = menu.blockHands || menu.blockPad || bootMenu.shown || inGame.shown ||
+                         inGame.holdPad;
     }
     // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate): a free fist's grip takes
     // nothing and its trigger stays off the game's pad; an empty hand closing trigger-first takes
@@ -4785,8 +4920,23 @@ void PollActions(XrTime time) {
     sources.Note("the fist gate", pad);
     TakeReins(&pad);  // reins.txt: a grip that holds the reins reaches nothing else (Reins.h)
     sources.Note("the reins", pad);
-    g_gripTick[0].store(pad.leftShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
-    g_gripTick[1].store(pad.rightShoulder ? GetTickCount64() : 0, std::memory_order_relaxed);
+    // A menu never takes a weapon out of a hand (xr/MenuGrip.h; 2026-12-10, the VR menu dropped
+    // the held tanto at 14:31:09.746): the mod's grips are kept through it. The game's pad is not.
+    {
+        static menugrip::Keep keep;
+        const bool player[2] = {pad.leftShoulder, pad.rightShoulder};
+        bool held[2] = {};
+        const bool keptBefore[2] = {keep.kept(0), keep.kept(1)};
+        keep.Update(menuHoldsGrips, player, held);
+        for (int side = 0; side < 2; ++side) {
+            if (keptBefore[side] && !keep.kept(side) && !menuHoldsGrips) {
+                Log("input: the %s grip is the player's again after a menu (kept through it)",
+                    side == 0 ? "left" : "right");
+            }
+        }
+        g_gripTick[0].store(held[0] ? GetTickCount64() : 0, std::memory_order_relaxed);
+        g_gripTick[1].store(held[1] ? GetTickCount64() : 0, std::memory_order_relaxed);
+    }
     for (int side = 0; side < 2; ++side) {
         const bool fistGrip = (side == 0 ? pad.leftShoulder : pad.rightShoulder) ||
                               (gate.suppress[side] && ownGrip[side]);
@@ -4986,35 +5136,41 @@ void PollActions(XrTime time) {
         }
     }
     // The right stick click's tap (the owner, 2026-12-06): the game's crouch, toggled through
-    // the game's own pad object (input::ToggleCrouch), never R3. Chi-Homura first
-    // (ChiHomuraGame.h): a tap with the left grip on the scabbard and the right on the hilt is
-    // its; then Kage-Kubi (KageKubiGame.h): a tap with the tanto in the hand is the ability's.
-    // The hold (recenter) and the hold with the left stick (the D-pad) are StickShift's, as
-    // before.
+    // the game's own pad object (input::ToggleCrouch), never R3. Whose the tap is, is decided in
+    // one place (R3Tap.h): Chi-Homura's grip first (ChiHomuraGame.h); then Kage-Kubi may take it
+    // (the tanto in the right hand or at the hip): the pose job looks for its target and gives it
+    // back to the crouch when there is none (kagekubi::TakeCrouchBack, the next update); else
+    // the crouch at once. The hold (recenter) and the hold with the left stick (the D-pad) are
+    // StickShift's, as before.
     {
         static bool r3Was = false;
-        if (shift.r3 && !r3Was) {
-            if (chihomura::TakeClick()) {
-                Log("input: the right stick click's tap is %s's (the scabbard and the hilt "
-                    "gripped, on or near): no crouch",
-                    chihomura::kName);
-            } else if (kagekubi::TakeClick()) {
-                Log("input: the right stick click's tap is %s's (the tanto in the hand): no crouch",
-                    kagekubi::kName);
+        const auto crouchTap = [&]() {
+            const float speed = roommove::JinSpeed();
+            const int crouched = sneak::CrouchRead();
+            const sneak::RunCrouchEvent e = g_runCrouch.Tap(sneak::RunCrouchOn(), speed, crouched);
+            if (e == sneak::RunCrouchEvent::PressNow) {
+                input::ToggleCrouch();
             } else {
-                const float speed = roommove::JinSpeed();
-                const int crouched = sneak::CrouchRead();
-                const sneak::RunCrouchEvent e =
-                    g_runCrouch.Tap(sneak::RunCrouchOn(), speed, crouched);
-                if (e == sneak::RunCrouchEvent::PressNow) {
-                    input::ToggleCrouch();
-                } else {
-                    // Bout 230 (Sneak.h RunCrouch): at a run the game makes the crouch press a
-                    // quick dip and runs on; the run ends first, with the stick let go.
-                    Log("crouch: %s (%.0f cm/s, the stick %.2f, the crouch read %d)",
-                        sneak::RunCrouchName(e), speed, std::hypot(left.x, left.y), crouched);
-                }
+                // Bout 230 (Sneak.h RunCrouch): at a run the game makes the crouch press a
+                // quick dip and runs on; the run ends first, with the stick let go.
+                Log("crouch: %s (%.0f cm/s, the stick %.2f, the crouch read %d)",
+                    sneak::RunCrouchName(e), speed, std::hypot(left.x, left.y), crouched);
             }
+        };
+        if (shift.r3 && !r3Was) {
+            r3tap::Why why = r3tap::Why::Ask;
+            if (chihomura::TakeClick()) {
+                Log("r3: the tap goes to %s (%s): no crouch", chihomura::kName,
+                    r3tap::WhyText(r3tap::Why::ChiGrip));
+            } else if (kagekubi::TakeClick(&why) == r3tap::Owner::Ask) {
+                Log("r3: %s: decided on the next image", r3tap::WhyText(why));
+            } else {
+                Log("r3: crouch (%s)", r3tap::WhyText(why));
+                crouchTap();
+            }
+        }
+        if (kagekubi::TakeCrouchBack()) {
+            crouchTap();  // the pose job's "r3: crouch (...)" says why
         }
         r3Was = shift.r3;
         {
@@ -5142,7 +5298,8 @@ void PollActions(XrTime time) {
     sources.Note("the reins' button", pad);
     // auto_interact.txt (AutoInteract.h): his horse, squeeze-throughs, crawlspaces taken by
     // walking or jumping into them.
-    PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay);
+    PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay, ownTrigger[1],
+                     ownGrip[1]);
     sources.Note("the auto interactions", pad);
     // arm_sprint.txt (ArmSprint.h): running arms walk, run and sprint Jin; never in a menu, a
     // tutorial's freeze or with the left stick as the D-pad.
@@ -5165,6 +5322,9 @@ void PollActions(XrTime time) {
         }
     }
     BuzzHands();  // after the sword's pulses, which keep it waiting
+    // The double jump (jump.txt, game/BigJump.h): a press of A in the air in a jump is the mod's,
+    // not the game's (bout of 14:31:06: the game's ledge grab took his body instead).
+    pad.a = bigjump::XrA(pad.a);
     if (menu.blockPad) {  // the VR menu is open: a neutral pad, but the menu button
         const bool start = pad.start;
         pad = input::GamepadState{};
@@ -5764,6 +5924,17 @@ bool MakeSparks() {
     return false;
 }
 
+bool MakeFlame() {
+    flame::Error error;  // Chi-Homura's own fire (render/FlameMath.h): only it needs this
+    if (flame::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("flame: ready (Chi-Homura's own fire)");
+        return true;
+    }
+    Log("flame: NOT available, %s failed (0x%08X): Chi-Homura shows no fire of ours", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
 bool MakeGadgetMeshes() {
     gadgetmesh::Error error;  // the torso gadgets' meshes (torso_gadgets.txt)
     int fromGame = 0;
@@ -5862,6 +6033,7 @@ constexpr Overlay kOverlays[] = {
     {"stereo_reproject", MakeStereoReproject},  // only with native_stereo.txt at start
     {"highlight", MakeHighlight},
     {"sparks", MakeSparks},
+    {"flame", MakeFlame},
     {"gadget_meshes", MakeGadgetMeshes},
     {"hud", MakeHud},
     {"skip_ring", MakeSkipRing},
@@ -6530,7 +6702,114 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
 }
 
 
+// The frame-rate cap's state on the game thread (xr/FpsCap.h): the cap now (presents a second,
+// 0 none), the time the presents waited in this second, and whether the last view alternated
+// eyes (one eye a present).
+double g_capRate = 0.0;
+int64_t g_capWaitTicks = 0;
+bool g_capAlternating = false;
+
+void OnGameFrameBody(ID3D12Resource* backbuffer, uint32_t width, uint32_t height);
+
+// Sleeps the game's thread just before its present until the cap's next deadline: the waitable
+// timer (high resolution) for all but the last 0.8 ms, then a spin on the clock. Only while the
+// XR session runs; the flat game is never capped.
+void PaceGamePresent() {
+    static LARGE_INTEGER frequency{};
+    static fpscap::Pacer pacer;
+    static fpscap::Settings settings;
+    static uint64_t lastRead = 0;
+    static HANDLE timer = nullptr;
+    static bool timerTried = false;
+    static double loggedRate = -1.0;
+    static bool loggedAlternating = false;
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    const uint64_t tick = GetTickCount64();
+    if (lastRead == 0 || tick - lastRead >= 1000) {
+        lastRead = tick;
+        bool there = false;
+        const std::string text = switches::SwitchText(g_exeDir, fpscap::kFile, &there);
+        settings = fpscap::Parse(there, text);
+        g_backoffOn.store(settings.backoff, std::memory_order_relaxed);
+    }
+    // The mode (alternating eyes or not) moves only after 30 presents in a row agree, so a
+    // passing frame of the other kind neither restarts the grid nor logs.
+    static bool alternating = false;
+    static uint32_t disagree = 0;
+    if (g_capAlternating == alternating) {
+        disagree = 0;
+    } else if (++disagree >= 30) {
+        alternating = g_capAlternating;
+        disagree = 0;
+    }
+    const bool live = g_active.load(std::memory_order_relaxed) && !exitguard::Exiting();
+    const uint64_t periodNs = g_displayPeriodNs.load(std::memory_order_relaxed);
+    const double backoff = settings.backoff ? g_backoffCap.load(std::memory_order_relaxed) : 0.0;
+    const double rate =
+        live ? fpscap::Target(settings, periodNs, alternating, backoff) : 0.0;
+    g_capRate = rate;
+    if (live && (std::fabs(rate - loggedRate) >= 0.5 || alternating != loggedAlternating)) {
+        loggedRate = rate;
+        loggedAlternating = alternating;
+        const double hz = fpscap::RefreshHz(periodNs);
+        if (!settings.on) {
+            Log("fps cap: off (fps_cap.txt): the game presents as fast as it can");
+        } else if (rate <= 0.0) {
+            Log("fps cap: none until the headset's rate is known");
+        } else if (backoff > 0.0 && backoff <= rate + 0.01) {
+            Log("fps cap: %.0f presents/s (the stall backoff; %s)", rate,
+                alternating ? "alternate eye" : "one image a frame");
+        } else if (settings.rate > 0.0) {
+            Log("fps cap: %.0f presents/s (fps_cap.txt; the headset %.1f Hz, %s)", rate, hz,
+                alternating ? "alternate eye" : "one image a frame");
+        } else {
+            Log("fps cap: %.0f presents/s (%d x %.0f Hz, %s)", rate,
+                fpscap::PresentsPerFrame(alternating), hz,
+                alternating ? "alternate eye" : "one image a frame");
+        }
+    }
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    const int64_t deadline =
+        pacer.Next(now.QuadPart, fpscap::IntervalTicks(rate, frequency.QuadPart));
+    if (deadline <= now.QuadPart) {
+        return;
+    }
+    if (!timerTried) {
+        timerTried = true;
+        timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                       TIMER_ALL_ACCESS);
+        Log("fps cap: %s", timer ? "a high-resolution waitable timer paces the presents"
+                                 : "no high-resolution timer: the presents are paced by a spin");
+    }
+    const int64_t start = now.QuadPart;
+    const int64_t part = fpscap::TimerPart100ns(deadline - start, frequency.QuadPart);
+    if (timer && part > 0) {
+        LARGE_INTEGER due{};
+        due.QuadPart = -part;  // relative, in 100 ns
+        if (SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0)) {
+            WaitForSingleObject(timer, 100);
+        }
+    }
+    for (;;) {
+        QueryPerformanceCounter(&now);
+        if (now.QuadPart >= deadline) break;
+        if (!timer && deadline - now.QuadPart > frequency.QuadPart / 500) {
+            SwitchToThread();  // more than 2 ms left without the timer
+        } else {
+            YieldProcessor();
+        }
+    }
+    g_capWaitTicks += now.QuadPart - start;
+}
+
 void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, int) {
+    OnGameFrameBody(backbuffer, width, height);
+    // Last, just before the game's Present (the Present hook calls this first): the cap.
+    PaceGamePresent();
+}
+
+void OnGameFrameBody(ID3D12Resource* backbuffer, uint32_t width, uint32_t height) {
     focus::Tick();
     if (!backbuffer || !width || !height) {
         return;
@@ -6554,12 +6833,21 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     if (elapsedMs >= 1000.0) {
         const capture::Stats stats = capture::GetStats();
         static capture::Stats previous;
-        Log("game: present fps=%.1f %ux%u captured=%llu skipped=%llu shown=%llu repeated=%llu",
-            frames * 1000.0 / elapsedMs, width, height,
+        const double fps = frames * 1000.0 / elapsedMs;
+        g_presentRate.store(static_cast<float>(fps), std::memory_order_relaxed);
+        // The cap (xr/FpsCap.h): its rate (0 none) and the time a present waited for it.
+        const double waitedMs = frames ? static_cast<double>(g_capWaitTicks) * 1000.0 /
+                                             static_cast<double>(frequency.QuadPart) / frames
+                                       : 0.0;
+        g_capWaitTicks = 0;
+        Log("game: present fps=%.1f %ux%u captured=%llu skipped=%llu shown=%llu repeated=%llu "
+            "cap=%.0f waited=%.2f ms",
+            fps, width, height,
             static_cast<unsigned long long>(stats.submitted - previous.submitted),
             static_cast<unsigned long long>(stats.skipped - previous.skipped),
             static_cast<unsigned long long>(stats.shown - previous.shown),
-            static_cast<unsigned long long>(stats.repeated - previous.repeated));
+            static_cast<unsigned long long>(stats.repeated - previous.repeated), g_capRate,
+            waitedMs);
         previous = stats;
         frames = 0;
         last = now;
@@ -6588,6 +6876,9 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     }
     cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, static_cast<float>(width),
                               static_cast<float>(height), &view.tanH, &view.tanV);
+    // One eye a present (alternating eyes): the cap is twice the headset's rate. A whole pair a
+    // tick (native stereo's eyes=1) or one image: once.
+    g_capAlternating = view.vr && view.pair != 0 && !syncstereo::PairsPerTick();
     capture::Submit(backbuffer, probe::PresentQueue(), view, probe::FrameIndex());
 }
 
@@ -6665,7 +6956,8 @@ void RecordHud(bool haveGame) {
         if (nothing) Log("hud: nothing to show (the split has no pair: the game drew no HUD)");
     }
     hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing,
-                     beforeUi ? PromptLineShare() : 0.0f, g_frames[1].tint);
+                     beforeUi ? PromptLineShare() : 0.0f, g_frames[1].tint,
+                     g_frames[1].neutralUi);
 }
 
 // At the end of the frame: the quads, if they were drawn, at the live head.
@@ -6876,6 +7168,7 @@ bool MakeBlackCover() {
         }
         return false;
     }
+    layerstall::Chains().Create(layerstall::Chain::Cover);
     Log("seamless: the black quad is ready (16 x 16, fixed to the head, 20 m at 1 m)");
     return true;
 }
@@ -7416,9 +7709,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             if (eye == 1) {
                 XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 xrReleaseSwapchainImage(g_eyeSwapchain[0], &release);
+                layerstall::Chains().Release(layerstall::Chain::Eyes);
             }
             return false;
         }
+        layerstall::Chains().Acquire(layerstall::Chain::Eyes);
     }
     ID3D12Resource* const targets[2] = {g_eyeImages[0][imageIndex[0]].texture,
                                         g_eyeImages[1][imageIndex[1]].texture};
@@ -7617,6 +7912,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                                  capture::SlotTexture(meshFrame.slot),
                                  meshDepthTexture ? &meshDepthInput : nullptr);
                 sparks::Draw(g_list, shown.sparks);
+                flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.
@@ -7705,6 +8001,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     for (int eye = 0; eye < 2; ++eye) {
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         xrReleaseSwapchainImage(g_eyeSwapchain[eye], &release);
+        layerstall::Chains().Release(layerstall::Chain::Eyes);
     }
     hudlayer::Release();  // the HUD in VR
     clock.Lap(looptiming::Stage::Images);
@@ -7766,6 +8063,7 @@ bool TryCreateSession() {
     xrEnumerateInstanceExtensionProperties(nullptr, extensionCount, &written, extensions);
     bool d3d12 = false;
     bool cylinder = false;
+    bool refreshRate = false;
     for (uint32_t i = 0; i < written; ++i) {
         if (std::strcmp(extensions[i].extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) {
             d3d12 = true;
@@ -7773,6 +8071,10 @@ bool TryCreateSession() {
         if (std::strcmp(extensions[i].extensionName,
                         XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) {
             cylinder = true;
+        }
+        if (std::strcmp(extensions[i].extensionName,
+                        XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME) == 0) {
+            refreshRate = true;
         }
     }
     delete[] extensions;
@@ -7784,10 +8086,16 @@ bool TryCreateSession() {
     // The floating UI's curved screen is a cylinder layer (XR_KHR_composition_layer_cylinder):
     // asked for only when the runtime lists it, so a runtime without it still starts, with a
     // flat screen.
-    const char* enabled[] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME,
-                             XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME};
+    // XR_FB_display_refresh_rate, when listed: its event tells the frame-rate cap (xr/FpsCap.h)
+    // at once that the headset's rate changed; without it the cap follows xrWaitFrame's period.
+    const char* enabled[3] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
+    uint32_t enabledCount = 1;
+    if (cylinder) enabled[enabledCount++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
+    if (refreshRate) enabled[enabledCount++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
+    Log("xr: %s", refreshRate ? "XR_FB_display_refresh_rate on: the fps cap hears of rate changes"
+                              : "no XR_FB_display_refresh_rate: the fps cap follows the frame period");
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
-    createInfo.enabledExtensionCount = cylinder ? 2 : 1;
+    createInfo.enabledExtensionCount = enabledCount;
     createInfo.enabledExtensionNames = enabled;
     std::snprintf(createInfo.applicationInfo.applicationName,
                   XR_MAX_APPLICATION_NAME_SIZE, "TsushimaVR");
@@ -7929,6 +8237,14 @@ void PumpEvents(bool& running, bool& beginSession) {
                     break;
             }
         }
+        if (event.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
+            const auto* changed =
+                reinterpret_cast<XrEventDataDisplayRefreshRateChangedFB*>(&event);
+            g_fbRefreshHz.store(changed->toDisplayRefreshRate, std::memory_order_relaxed);
+            Log("xr: the runtime says the headset's rate went %.1f -> %.1f Hz",
+                static_cast<double>(changed->fromDisplayRefreshRate),
+                static_cast<double>(changed->toDisplayRefreshRate));
+        }
         event = {XR_TYPE_EVENT_DATA_BUFFER};
     }
 }
@@ -7965,6 +8281,84 @@ void StarveTick(uint64_t loopStart, pairpick::Why why, bool inPlay) {
     looptiming::Format(second, times, sizeof(times), counts, sizeof(counts));
     Log("%s", times);
     Log("%s", counts);
+}
+
+// The frame-rate cap's stall backoff (xr/FpsCap.h), once a second on the XR thread: stalls two
+// seconds in a row lower the game's cap below the rate it reached, to give the GPU room for the
+// streamer's encoder; stalls on while lowered: the game's GPU load is not the cause.
+void FpsBackoffTick(uint32_t stalled) {
+    if (!g_backoffOn.load(std::memory_order_relaxed)) {
+        g_backoffCap.store(0.0f, std::memory_order_relaxed);
+        return;
+    }
+    const double hz = fpscap::RefreshHz(g_displayPeriodNs.load(std::memory_order_relaxed));
+    const double floorRate = hz > 0.0 ? hz : 72.0;
+    const double rate = g_presentRate.load(std::memory_order_relaxed);
+    const fpscap::BackoffSettings settings;
+    const fpscap::Act act = g_fpsBackoff.Tick(settings, stalled, rate, floorRate);
+    g_backoffCap.store(static_cast<float>(g_fpsBackoff.Cap()), std::memory_order_relaxed);
+    switch (act) {
+        case fpscap::Act::Lower:
+            Log("fps cap: backoff: xrEndFrame stalled %u times in a second at %.0f presents/s: the "
+                "cap lowered to %.0f for %u s (lowered %u; fps_cap.txt backoff off keeps it)",
+                stalled, rate, g_fpsBackoff.Cap(), g_fpsBackoff.HoldS(), g_fpsBackoff.Lowers());
+            break;
+        case fpscap::Act::Restore:
+            Log("fps cap: backoff: no stalls with the lower cap: the cap back (lowered again for "
+                "longer if the stalls come back with it)");
+            break;
+        case fpscap::Act::Quit:
+            Log("fps cap: backoff: xrEndFrame stalled %u times in a second with the lower cap: the "
+                "game's GPU load is NOT the cause; the cap back, the backoff off for the session",
+                stalled);
+            break;
+        case fpscap::Act::None:
+            break;
+    }
+}
+
+// Each loop's xrEndFrame under its layers (xr/LayerStall.h); once a second, with any stall, a
+// line of which set of layers stalled and the swapchains' acquire/release balance, and the
+// stall guard's turn.
+void EndTick(const layerstall::Set& set, uint32_t endUs, bool inPlay) {
+    g_endMeter.Add(set, endUs, inPlay);
+    layerstall::Second second;
+    if (!g_endMeter.Roll(GetTickCount64(), &second)) {
+        return;
+    }
+    char chains[256];
+    layerstall::Chains().FormatAndReset(chains, sizeof(chains));
+    if (layerstall::WorthLogging(second)) {
+        char line[1024];
+        layerstall::Format(second, line, sizeof(line));
+        Log("%s; %s", line, chains);
+    }
+    FpsBackoffTick(second.stalled);
+    const bool guardOn = hudlayer::CurrentSettings().stallGuard;
+    if (!guardOn) {
+        return;
+    }
+    const layerstall::GuardSettings guard;
+    switch (g_stallGuard.Tick(guard, second.inPlay * 2 > second.loops, second.stalledInPlay,
+                              second.mostLayers)) {
+        case layerstall::Act::Cut:
+            Log("xr: stall guard: xrEndFrame stalled %u times in a second with %u layers in play: "
+                "the HUD's parts on one band quad for %u s (cut %u; hud.txt stall_guard = 0 keeps "
+                "the parts)",
+                second.stalledInPlay, second.mostLayers, g_stallGuard.HoldS(), g_stallGuard.Cuts());
+            break;
+        case layerstall::Act::Restore:
+            Log("xr: stall guard: no stalls with fewer layers: the HUD's parts back (they are cut "
+                "again for longer if the stalls come back with them)");
+            break;
+        case layerstall::Act::Quit:
+            Log("xr: stall guard: xrEndFrame stalled %u times in a second with only %u layers: the "
+                "layers are NOT the cause; the HUD's parts back, the guard off for the session",
+                second.stalledInPlay, second.mostLayers);
+            break;
+        case layerstall::Act::None:
+            break;
+    }
 }
 
 void ThreadMain() {
@@ -8025,6 +8419,19 @@ void ThreadMain() {
             continue;
         }
         clock.Lap(looptiming::Stage::Wait);
+        {
+            // The headset's rate, followed live (xr/FpsCap.h RefreshTracker): the runtime's event
+            // at once, else a stable change of the frame period.
+            const double before = g_refresh.Hz();
+            const float told = g_fbRefreshHz.exchange(0.0f, std::memory_order_relaxed);
+            const bool byEvent = told > 0.0f && g_refresh.Force(told);
+            if (byEvent ||
+                g_refresh.Update(static_cast<uint64_t>(frameState.predictedDisplayPeriod))) {
+                g_displayPeriodNs.store(g_refresh.PeriodNs(), std::memory_order_relaxed);
+                Log("xr: headset rate %.1f -> %.1f Hz (%s)", before, g_refresh.Hz(),
+                    byEvent ? "the runtime's event" : "xrWaitFrame's display period");
+            }
+        }
         XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
         if (XR_FAILED(xrBeginFrame(g_session, &beginInfo))) {
             Sleep(10);
@@ -8209,14 +8616,20 @@ void ThreadMain() {
             Log("xr: showing %s", loggedPair ? "matched stereo pairs" : "one image");
         }
 
-        // The seamless boot (seamless_boot.txt): its stages, before the image is drawn (the
-        // vignette's fade is this frame's), and the black quad while it holds.
-        const seamless::Frame boot = seamless::XrTick(
-            showVr && !diagnosticView, g_actionsReady && BoolState(g_bAction, g_handPaths[1]),
-            vignette::Ready());
-        // fade::ToBlack (xr/Fade.h) once fully black: the same quad, so the view is black even
-        // without the vignette's pipeline.
-        const bool fadeCover = !boot.cover && tsv::fade::FullBlack();
+        // The XR thread's feature rows (src/feature/Features.cpp, docs/FEATURE-BASE.md P6), at
+        // two points of the frame. Here: the seamless boot (seamless_boot.txt), its stages before
+        // the image is drawn (the vignette's fade is this frame's), and the black quad while it
+        // holds; then the mod's fade (fade::ToBlack, xr/Fade.h), asked when the boot does not
+        // cover: once fully black, the same quad, so the view is black even without the
+        // vignette's pipeline.
+        feature::XrFrameOut boot;
+        feature::XrCtx xrFrame;
+        xrFrame.out = &boot;
+        xrFrame.projection = showVr && !diagnosticView;
+        xrFrame.bDown = g_actionsReady && BoolState(g_bAction, g_handPaths[1]);
+        xrFrame.canFade = vignette::Ready();
+        feature::Table().Xr(xrFrame, feature::XrPoint::AfterViews);
+        const bool fadeCover = !boot.cover && boot.fadeBlack;
         const bool cover = (boot.cover || fadeCover) && MakeBlackCover();
 
         clock.Lap(looptiming::Stage::Acquire);  // with the native stereo bind and the boot
@@ -8289,6 +8702,10 @@ void ThreadMain() {
         // HUD's room. Not over the seamless boot's black.
         XrCompositionLayerQuad panelQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         bool panel = false;
+        // A new item's banner (item_banner.txt, game/ItemBanner.h): a strip of the panel's layer,
+        // on a quad of its own at the lower left, whether the panel is on or not.
+        XrCompositionLayerQuad bannerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        bool banner = false;
         if (rendered && !cover && g_maxLayers > 2 && viewCount >= 2) {
             const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
                                    (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
@@ -8296,8 +8713,10 @@ void ThreadMain() {
             const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
                                           views[0].pose.orientation.z, views[0].pose.orientation.w};
             panel = debugpanellayer::Layer(g_space, head, orientation, &panelQuad);
+            banner = g_maxLayers > 2u + (panel ? 1u : 0u) &&
+                     debugpanellayer::BannerLayer(g_space, head, orientation, &bannerQuad);
         }
-        const uint32_t panelRoom = panel ? 1u : 0u;
+        const uint32_t panelRoom = (panel ? 1u : 0u) + (banner ? 1u : 0u);
         // The in-game VR menu's panel and lasers (menu button, xr/MainMenuXr.h InGameLayers), over
         // everything; the HUD gives way to them.
         const XrCompositionLayerBaseHeader* inGameLayers[3] = {};
@@ -8305,25 +8724,33 @@ void ThreadMain() {
             rendered && !cover && g_maxLayers > 1 + panelRoom
                 ? mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))
                 : 0u;
-        const int hudRoom =
+        int hudRoom =
             static_cast<int>(g_maxLayers > 1 + panelRoom + inGameCount
                                  ? std::min<uint32_t>(g_maxLayers - 1 - panelRoom - inGameCount, hud::kMostQuads)
                                  : 0);
+        // The stall guard (xr/LayerStall.h): the HUD on its one band quad for a while.
+        if (g_stallGuard.Cut() && hudRoom > 1) hudRoom = 1;
         // None while the seamless boot's black or fade is on (the fade does not dim them).
         const int hudCount = rendered && showVr && !diagnosticView && boot.hud && !inGameCount
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
-        const XrCompositionLayerBaseHeader* firstPersonLayers[2 + hud::kMostQuads + 3] = {
+        const XrCompositionLayerBaseHeader* firstPersonLayers[3 + hud::kMostQuads + 3] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
             firstPersonLayers[1 + i] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
         }
-        const XrCompositionLayerBaseHeader* screenLayers[2 + 3] = {screenLayer, nullptr};
+        const XrCompositionLayerBaseHeader* screenLayers[3 + 3] = {screenLayer, nullptr};
         if (panel) {
             firstPersonLayers[1 + hudCount] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
             screenLayers[1] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
+        }
+        if (banner) {
+            const uint32_t at = panel ? 1u : 0u;
+            firstPersonLayers[1 + hudCount + at] =
+                reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
+            screenLayers[1 + at] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
         }
         for (uint32_t i = 0; i < inGameCount; ++i) {
             firstPersonLayers[1 + hudCount + panelRoom + i] = inGameLayers[i];
@@ -8356,21 +8783,36 @@ void ThreadMain() {
             endInfo.layerCount = 1u;
             endInfo.layers = &coverLayer;
         }
+        layerstall::Set layerSet;
+        if (menuCount) {
+            layerSet.Add(layerstall::Kind::Menu, menuCount);
+        } else if (cover) {
+            layerSet.Add(layerstall::Kind::Cover);
+        } else if (rendered) {
+            if (firstPerson) {
+                layerSet.Add(layerstall::Kind::Projection);
+                layerSet.Add(layerstall::Kind::Hud, static_cast<uint32_t>(hudCount));
+            } else {
+                layerSet.Add(layerstall::Kind::Screen);
+            }
+            if (panel) layerSet.Add(layerstall::Kind::Panel);
+            if (banner) layerSet.Add(layerstall::Kind::Banner);
+            layerSet.Add(layerstall::Kind::InGame, inGameCount);
+        }
+        const uint64_t endStartUs = NowUs();
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         clock.Lap(looptiming::Stage::End);
+        EndTick(layerSet, static_cast<uint32_t>(NowUs() - endStartUs), showVr && !diagnosticView);
         StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
-        {
-            // The debug panel's drawing and copy (debug_panel.txt), after the loop's timing:
-            // the next xrWaitFrame absorbs it.
-            debugpanellayer::Frame panelFrame;
-            panelFrame.rendered = rendered && XR_SUCCEEDED(endResult);
-            panelFrame.pair = showVr && !diagnosticView && ShowingPair();
-            panelFrame.reprojected = g_reproject;
-            panelFrame.displayPeriodNs = static_cast<uint64_t>(frameState.predictedDisplayPeriod);
-            panelFrame.eyeWidth = g_swapchainWidth;
-            panelFrame.eyeHeight = g_swapchainHeight;
-            debugpanellayer::Update(panelFrame);
-        }
+        // The rows after xrEndFrame and the loop's timing (the next xrWaitFrame absorbs them):
+        // the debug panel's drawing and copy (debug_panel.txt).
+        xrFrame.rendered = rendered && XR_SUCCEEDED(endResult);
+        xrFrame.pair = showVr && !diagnosticView && ShowingPair();
+        xrFrame.reprojected = g_reproject;
+        xrFrame.displayPeriodNs = static_cast<uint64_t>(frameState.predictedDisplayPeriod);
+        xrFrame.eyeWidth = g_swapchainWidth;
+        xrFrame.eyeHeight = g_swapchainHeight;
+        feature::Table().Xr(xrFrame, feature::XrPoint::AfterEndFrame);
         static bool firstFrame = false;
         // The launcher lets go of the headset at the first image with the game in it (not the
         // mod's own clear before the game's first image).
@@ -8388,8 +8830,10 @@ void ThreadMain() {
         static uint32_t lastEndLayerCount = 0xFFFFFFFFu;
         static bool lastEndProjection = false;
         static bool lastEndCover = false;
+        static layerstall::Set lastEndSet;
         if (endResult != lastEndResult || endInfo.layerCount != lastEndLayerCount ||
-            firstPerson != lastEndProjection || cover != lastEndCover) {
+            firstPerson != lastEndProjection || cover != lastEndCover || layerSet != lastEndSet) {
+            lastEndSet = layerSet;
             lastEndResult = endResult;
             lastEndLayerCount = endInfo.layerCount;
             lastEndProjection = firstPerson;
@@ -8398,8 +8842,10 @@ void ThreadMain() {
                                 : cover       ? (fadeCover ? "black quad (fade::ToBlack)" : "black quad (the seamless boot)")
                                 : firstPerson ? "projection (gameplay)"
                                               : "screen");
-            Log("xr: endFrame result=%d layers=%u projection=%d", static_cast<int>(endResult),
-                endInfo.layerCount, firstPerson ? 1 : 0);
+            char described[160];
+            layerstall::Describe(layerSet, described, sizeof(described));
+            Log("xr: endFrame result=%d layers=%u projection=%d %s", static_cast<int>(endResult),
+                endInfo.layerCount, firstPerson ? 1 : 0, described);
         }
 
         static LARGE_INTEGER frequency{};
@@ -8718,6 +9164,19 @@ void Start() {
     UseChosenRuntime();
     input::Start();
     probe::SetPresentCallback(&OnGameFrame);
+    // The feature table's XR rows (docs/FEATURE-BASE.md P6, InstallStage::XrThread): before the
+    // thread that runs them, whether the camera hooks went in or not (their calls ran in every
+    // XR frame before P6). They hook nothing; the table removes them at the camera's Stop.
+    {
+        feature::InstallCtx install;
+        install.base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        install.dir = g_exeDir;
+        install.stage = feature::InstallStage::XrThread;
+        std::vector<std::string> refused;
+        const int installed = feature::Table().InstallAll(install, &refused);
+        for (const std::string& n : refused) Log("features: %s: NOT installed (its Install said no)", n.c_str());
+        Log("features: %d installed from the table for the XR thread", installed);
+    }
     g_thread = std::thread(ThreadMain);
 }
 

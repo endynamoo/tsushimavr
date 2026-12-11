@@ -5,11 +5,14 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iterator>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/CombatArbiter.h"
 #include "game/DirectAsk.h"
 #include "game/DirectBlock.h"
@@ -2249,5 +2252,37 @@ void Update(bool swinging) {
         End();
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "fakeattack"; }
+    // Before the hit log (the table's `after`): its probes patch the start of +0xB164A0, which
+    // this checks.
+    bool Install(const feature::InstallCtx& c) override {
+        fakeattack::Install(c.base, switches::SwitchOn(c.dir, L"fake_attack.txt") ||
+                                        switches::SwitchOn(c.dir, L"plan_probe.txt") ||
+                                        switches::SwitchOn(c.dir, L"fake_guard.txt"));
+        return true;
+    }
+    void Remove() override {
+        fakeattack::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        fakeattack::SetOn(switches::SwitchOn(v.Dir(), L"fake_attack.txt"));
+        fakeattack::SetProbe(switches::SwitchOn(v.Dir(), L"plan_probe.txt"));
+        fakeattack::SetGuard(switches::SwitchOn(v.Dir(), L"fake_guard.txt"));
+        fakeattack::SetEvents(switches::SwitchOn(v.Dir(), L"fake_events.txt"));
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::fakeattack

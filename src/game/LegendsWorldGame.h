@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Legends' world look, the game's side (legends_world.txt; the rules in LegendsWorld.h, the
 // research in docs/LEGENDS-WORLD.md). A dev switch, off without its file. `probe` logs the look's
 // environment parameters (read only); `red` writes the Legends red into the blended environment,
@@ -25,5 +29,9 @@ void NoteView(const float eye[3], float yaw);
 // values); then the red is written at its weight (none in a cutscene, a menu, or while Mushin's
 // storm writes).
 void OnBlend(uint8_t* set, bool cutscene);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// every image (OnBlend stays in the hub until P4).
+feature::Feature& TableRow();
 
 }  // namespace tsv::legendsworld

@@ -71,6 +71,63 @@ groups, with physics ranges 0-0: a struck collider never falls in a row, so only
 the cut's log line names the row, its piece kind and how it was chosen, and says how to rename
 it if what fell was not the part. `head_row 0` or `head_row 1` is the quick A/B.
 
+## The head, 2026-12-10
+
+The owner: "The head doesn't come off, but the arms come off with the finisher ... it would be
+nice to have the head cut off finisher working for all enemies. Except for maybe the brute".
+
+**Root cause (the logs of 2026-12-10, tsushimavr.2.log):**
+
+- The two rows every basic class has (model F496EF4DCE: swordsmen, spearmen, the Halberdman),
+  `218BEF2E38174589` (piece kind 538) and `3D1DB7463D0B575C` (kind 573), are the **left and right
+  arm**, not a head. Each hides four groups: two of the class's own, whose hashes differ between
+  the rows by exactly `6 * 101^4` (the game's name hash `h = h * 101 + c`, with `l` against `r`
+  five letters from the end: `...l_xxxx` and `...r_xxxx`, on every class), and two shared by
+  every class (`C60389A33098BD01`, `8B24E4F8810B0E94` against `2114D7672729799F`,
+  `6321E1D9CCA24B7A`). The game arms them in his slots 0 and 1 at his spawn (`slots 2A609FCAA70
+  2A609FCAD10 0` = the rows' data) and its own finisher cuts them: the arms the owner saw. The mod
+  never cut anything (no `cut by swing` line in any log).
+- The game folder's dismember.txt has `row 218BEF2E38174589 head`: the left arm named the head.
+  So "the table says head" in the probe, and a neck cut could only have taken the left arm.
+- No row is a head on the basic classes. Only the Halberdman (prefab 2A6047C7E00) has a third
+  row, `0F7FD04893972489` (piece kind 14, two groups of 19 and 18 mesh parts), armed in his
+  slot 2: the only head candidate seen.
+- Every group's physics range is 0-0, so a struck collider is never in a row (`in no row`), and
+  the struck entry 4 of 17/18 is the chest: struck from 88 to 177 cm. Enemies are not Jin's rig,
+  so the neck was told by height only (145 cm and up, which takes in the shoulders).
+
+**What changed:**
+
+- The two arms are built in (`kKnownRows`, verified): dismember.txt cannot rename them (a `row`
+  line that does is logged as IGNORED), and `head_row` never takes a row the table names.
+- The neck by his own joints, on any rig: `c_head` (`0xF49650839C`, his joint 14 in the logs)
+  and the neck's base (`c_neck1`, `c_neck`, `c_neck2`..`c_neck4`, the first he has). Within
+  14 cm of the line from the neck's base up through the head joint (and 0.6 of the neck's length
+  past it), it is the neck at any height; at the head's height but away from it, the body.
+  Without a neck joint, within 18 cm of the head joint.
+- A neck cut takes a row named head, else his first row the table does not name (the
+  Halberdman's `0F7FD04893972489`, a guess, logged as such), else `head_row`. With none: `not
+  cut: he has no head row`.
+- `finisher keep` (the default): the game's finisher plays where it plays today; a qualifying
+  neck cut is queued, and his head comes off when he dies in the finisher (up to 4 s). A limb
+  cut is the finisher's own. `finisher replace` is bout 227's way.
+- The row's slot: the one the game armed with it already (the Halberdman's three are all taken),
+  else a free one with SETUP first.
+- Brutes keep their heads (`skip_brutes on`): his archetype's name has `Brute` (Brute, OniBrute,
+  OniBruteElite, BloodBrute).
+
+**What is still missing:** a head for the swordsmen and spearmen. Their definitions have no head
+row, so the game's DISMEMBER has no head piece to make for them. That needs a row of the mod's
+own (a fragment def hiding the head's groups, copied from an arm's and re-pointed), and which of
+their ~140 groups are the head is not known: the next research (log every group's hash and mesh
+range for a basic swordsman and match them to the head's mesh parts).
+
+**Logs:** `dismember: HEAD off <person> (<archetype>) by swing N in the game's finisher: row R
+<key>, piece kind K (<how>; collider entry E / joint J, neck joint N, D cm from the neck's line,
+by his neck joints), slot S (armed by the game | set up by the mod)`; refusals `dismember: head
+not cut: <person> (<archetype>) by swing N (...): <why>`; at the finisher, `finisher: swing N
+would kill X: the game's finisher plays, and his HEAD comes off when he dies in it (...)`.
+
 ## dismember.txt
 
 On **without the file** (probe and cut, following the game's Blood option). Words on any line:
@@ -93,6 +150,9 @@ On **without the file** (probe and cut, following the game's Blood option). Word
 | `parts head arms legs` | all | which may be cut |
 | `row <hex> <part>` | | that row is that part: `head`, `arm`, `arm_l`, `arm_r`, `leg`, `leg_l`, `leg_r` |
 | `head_row <i>` | -1 | with no row named head, a neck cut takes his row i (an A/B) |
+| `head on\|off` | on | a neck cut takes the head (where he has a head row) |
+| `skip_brutes on\|off` | on | brutes keep their heads |
+| `finisher keep\|replace` | keep | keep: the game's finisher plays and the head comes off in it; replace: the cut kills instead of the finisher |
 
 ## The logs
 

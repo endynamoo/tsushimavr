@@ -14,8 +14,9 @@
 // > you to the closest enemy and cuts their head off with that elite enemy animation."
 // > "It should also drop smoke on the decapitated enemy so it can start an assassination chain."
 //
-// The trigger: the tanto in Jin's right hand and a tap of the right stick click (the R3 tap of
-// StickShift.h, which the game then never sees). The target: the nearest enemy in front within
+// The trigger: the tanto in Jin's right hand (or at his hip, `autodraw`: snatched into the hand
+// in the blink) and a tap of the right stick click with an enemy targeted (R3Tap.h decides each
+// tap; no target, and it is the crouch's). The target: the nearest enemy in front within
 // `range` (Mushin's pick, the census and every enemy near, AllFoes.h). Refused with no enemy,
 // in a cutscene or a menu, on the horse, downed or dead, while a game move or a standoff has
 // Jin, while it cools down, and without the Resolve it costs (when Resolve can be read).
@@ -41,10 +42,27 @@ inline constexpr float kCostDefault = 1.0f;  // the game's Resolve unit (free wh
 inline constexpr float kCostMost = 10.0f;
 // The black-out: in over kFadeOutMs, held `fade` (long enough for an 8 m pull at the dash's
 // speed, StandoffDash.h kDashFastest), back over kFadeInMs. 0 turns it off.
-inline constexpr uint64_t kFadeDefaultMs = 350;
+// 2026-12-10, the owner: "The blink should be instant": the pull is the blink's own (kBlinkSpeed,
+// 8 m in about 0.1 s), so the black-out is short too.
+inline constexpr uint64_t kFadeDefaultMs = 150;
 inline constexpr uint64_t kFadeMostMs = 1500;
-inline constexpr uint64_t kFadeOutMs = 60;
-inline constexpr uint64_t kFadeInMs = 180;
+inline constexpr uint64_t kFadeOutMs = 40;
+inline constexpr uint64_t kFadeInMs = 150;
+// The blink's pull (OwnDash.h DashPull with these): at most `blink speed` (m/s), most of the gap
+// closed in kBlinkPullTime. The dash's own is 22 m/s and 0.05 s.
+inline constexpr float kBlinkSpeedDefault = 8000.0f;  // cm/s
+inline constexpr float kBlinkSpeedLeast = 2000.0f;
+inline constexpr float kBlinkSpeedMost = 20000.0f;
+inline constexpr float kBlinkPullTime = 0.012f;  // s
+// The slowdown (2026-12-10, the owner: "when you do this R3 click, you should get 3 seconds of
+// time slowdown so that you can aim your hit and hit it. And that way it drops smoke in slow
+// motion"): the world at `slow` from the tap for `slow_time`, Jin at his real speed (Mushin's
+// jin layer, the focus slot), then eased back over kSlowEaseMs. `slow 1` or `slow_time 0`: none.
+inline constexpr float kSlowDefault = 0.1f;
+inline constexpr float kSlowLeast = 0.05f;
+inline constexpr uint64_t kSlowTimeDefaultMs = 3000;
+inline constexpr uint64_t kSlowTimeMostMs = 10000;
+inline constexpr uint64_t kSlowEaseMs = 500;
 // The smoke chain: the smoke counts as live this long after it is dropped (the game's smoke
 // cloud lasts about that), within `smoke radius` of where it was dropped; meanwhile the next
 // Kage-Kubi waits `chain` instead of `cooldown`.
@@ -54,6 +72,39 @@ inline constexpr uint64_t kSmokeMostMs = 60000;
 inline constexpr float kSmokeRadiusDefault = 400.0f;  // cm
 inline constexpr float kSmokeRadiusLeast = 100.0f;
 inline constexpr float kSmokeRadiusMost = 1500.0f;
+
+// The tanto at the hip (2026-12-10, the owner: "I was in range of plenty of enemies and I didn't
+// teleport"): the tap is Kage-Kubi's with the tanto in the right hand OR in its sheath at the
+// hip (`autodraw`), and then the tanto is snatched into the right hand during the blink, as soon
+// as the right grip is down (within kAutoDrawMs of the start). `autodraw 0`: only in the hand.
+inline constexpr uint64_t kAutoDrawMs = 2000;
+
+// The smoke assassinations (2026-12-10, the owner: "it should teleport, assassinate the first
+// person it targets, and then when it drops a smoke bomb, that's when you would do VR
+// assassinations"): while Kage-Kubi's smoke lives, an enemy standing in it is blinded, and the
+// player's own stab of the tanto (or the katana, `smoke katana 1`) at his neck (any side) or into
+// his back (Jin behind him, the blade into his torso) kills him at once: the mod's killing hit
+// through his guard, no game move (Jin's body and the blade stay the player's). One after the
+// other, as long as the smoke lives (the chain).
+enum class SmokeKill : uint8_t { Off, Neck, Back, Both };
+inline constexpr float kSmokeNeckDefault = 30.0f;   // cm from his neck to where the blade met him
+inline constexpr float kSmokeNeckLeast = 5.0f;
+inline constexpr float kSmokeNeckMost = 60.0f;
+inline constexpr float kSmokeConeDefault = 80.0f;   // degrees round from the middle of his back
+inline constexpr float kSmokeConeLeast = 10.0f;
+inline constexpr float kSmokeConeMost = 180.0f;
+inline constexpr float kBackLow = 80.0f;    // cm over his feet: his back, hips to shoulders
+inline constexpr float kBackHigh = 175.0f;
+
+inline const char* SmokeKillName(SmokeKill k) {
+    switch (k) {
+        case SmokeKill::Off: return "off";
+        case SmokeKill::Neck: return "the neck";
+        case SmokeKill::Back: return "the back";
+        case SmokeKill::Both: return "the neck or the back";
+    }
+    return "?";
+}
 
 // What the cut is (docs/KAGE-KUBI.md "The cut").
 //   Stab (the default, after bout 213): no game move, so the tanto stays in the player's hand.
@@ -106,7 +157,32 @@ struct Settings {
     Head head = Head::Off;
     uint64_t headKey = 0;
     int headRow = 0;
+    bool autoDraw = true;     // "autodraw 0": the tanto must be in the hand already
+    SmokeKill smokeKill = SmokeKill::Both;
+    bool smokeKatana = true;  // "smoke katana 0": only the tanto assassinates in the smoke
+    float smokeNeck = kSmokeNeckDefault;
+    float smokeCone = kSmokeConeDefault;
+    float blinkSpeed = kBlinkSpeedDefault;
+    float slow = kSlowDefault;            // the world's scale in the slowdown (1: none)
+    uint64_t slowMs = kSlowTimeDefaultMs;  // how long, from the tap
 };
+
+// Whether the tap slows the world.
+inline bool Slows(const Settings& s) { return s.slow < 1.0f && s.slowMs > 0; }
+
+// The world's scale `ms` after the tap: `slow` through `slow_time`, then back to 1 over
+// kSlowEaseMs; 1 with no slowdown.
+inline float SlowScale(uint64_t ms, const Settings& s) {
+    if (!Slows(s)) return 1.0f;
+    if (ms < s.slowMs) return s.slow;
+    const uint64_t eased = ms - s.slowMs;
+    if (eased >= kSlowEaseMs) return 1.0f;
+    const float t = static_cast<float>(eased) / static_cast<float>(kSlowEaseMs);
+    return s.slow + (1.0f - s.slow) * t;
+}
+
+// The slowdown's whole length (the hold and the ease), 0 with none.
+inline uint64_t SlowAllMs(const Settings& s) { return Slows(s) ? s.slowMs + kSlowEaseMs : 0; }
 
 // Which of his `n` fragment rows (their keys) the head cut takes, or -1: none asked, or he has
 // no such row.
@@ -123,15 +199,17 @@ inline int PickHeadRow(const uint64_t* keys, int n, const Settings& s) {
 
 // Words on any line: "off", "range 8" (m), "cooldown 8" (s), "cost 1" (Resolve), "fade 0.35"
 // (s, 0 none), "pair finisher|heavy", "smoke 0|1", "smoke cost 0|1", "smoke time 10" (s),
-// "smoke radius 4" (m), "chain 1.5" (s), "head key <hex>", "head row <n>", "head off". A number
-// out of range leaves the default.
+// "smoke radius 4" (m), "chain 1.5" (s), "head key <hex>", "head row <n>", "head off",
+// "autodraw 0|1", "smoke kill neck|back|both|off", "smoke katana 0|1", "smoke neck 30" (cm),
+// "smoke cone 80" (deg), "blink speed 80" (m/s), "slow 0.1" (the world's scale, 1 none),
+// "slow_time 3" (s, 0 none). A number out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
         return s;
     }
     s.on = true;  // the file is there
-    constexpr int kMostWords = 40;
+    constexpr int kMostWords = 64;
     std::string words[kMostWords];
     int count = 0;
     std::string word;
@@ -205,6 +283,41 @@ inline Settings Parse(bool exists, const std::string& text) {
                 s.headRow = static_cast<int>(v);
             }
             i += 2;
+        } else if (w == "blink" && next && words[i + 1] == "speed" && i + 2 < count) {
+            if (mushin::Number(words[i + 2], &v) && v * 100.0 >= kBlinkSpeedLeast &&
+                v * 100.0 <= kBlinkSpeedMost) {
+                s.blinkSpeed = static_cast<float>(v * 100.0);
+            }
+            i += 2;
+        } else if (w == "slow" && next && mushin::Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= kSlowLeast && v <= 1.0) s.slow = static_cast<float>(v);
+        } else if ((w == "slow_time" || w == "slowtime") && next && mushin::Number(words[i + 1], &v)) {
+            ++i;
+            if (v >= 0.0 && v * 1000.0 <= kSlowTimeMostMs) s.slowMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+        } else if (w == "autodraw" && next && (words[i + 1] == "0" || words[i + 1] == "1")) {
+            s.autoDraw = words[i + 1] == "1";
+            ++i;
+        } else if (w == "smoke" && next && words[i + 1] == "kill" && i + 2 < count) {
+            const std::string& k = words[i + 2];
+            if (k == "off") s.smokeKill = SmokeKill::Off;
+            if (k == "neck") s.smokeKill = SmokeKill::Neck;
+            if (k == "back") s.smokeKill = SmokeKill::Back;
+            if (k == "both") s.smokeKill = SmokeKill::Both;
+            i += 2;
+        } else if (w == "smoke" && next && words[i + 1] == "katana" && i + 2 < count) {
+            if (words[i + 2] == "0" || words[i + 2] == "1") s.smokeKatana = words[i + 2] == "1";
+            i += 2;
+        } else if (w == "smoke" && next && words[i + 1] == "neck" && i + 2 < count) {
+            if (mushin::Number(words[i + 2], &v) && v >= kSmokeNeckLeast && v <= kSmokeNeckMost) {
+                s.smokeNeck = static_cast<float>(v);
+            }
+            i += 2;
+        } else if (w == "smoke" && next && words[i + 1] == "cone" && i + 2 < count) {
+            if (mushin::Number(words[i + 2], &v) && v >= kSmokeConeLeast && v <= kSmokeConeMost) {
+                s.smokeCone = static_cast<float>(v);
+            }
+            i += 2;
         } else if (w == "smoke" && next && (words[i + 1] == "0" || words[i + 1] == "1")) {
             s.smoke = words[i + 1] == "1";
             ++i;
@@ -215,10 +328,12 @@ inline Settings Parse(bool exists, const std::string& text) {
 
 // --- The trigger ------------------------------------------------------------------------------
 
-// Whether a tap of the right stick click is Kage-Kubi's (and so never the game's R3): the
-// switch on and the tanto in Jin's hand. A tap that is then refused is still taken: with the
-// tanto in the hand the click is the ability's, never sometimes the game's.
-inline bool TakesClick(bool on, bool tantoHeld) { return on && tantoHeld; }
+// Whether a tap of the right stick click may be Kage-Kubi's: the switch on and the tanto in Jin's
+// right hand, or at his hip with `autodraw`. Whether it is then decided by the pose job, which
+// picks the target (R3Tap.h): no target, and the tap is the crouch's after all.
+inline bool TakesClick(bool on, bool tantoHeld, bool tantoAtHip = false, bool autoDraw = false) {
+    return on && (tantoHeld || (tantoAtHip && autoDraw));
+}
 
 // --- Refusals ---------------------------------------------------------------------------------
 
@@ -244,7 +359,7 @@ inline const char* RefuseName(Refuse r) {
         case Refuse::None: return "none";
         case Refuse::Off: return "kage_kubi.txt says off";
         case Refuse::NotReady: return "the game's code is not as expected";
-        case Refuse::NoTanto: return "the tanto is not in the hand";
+        case Refuse::NoTanto: return "the tanto is neither in the hand nor at the hip";
         case Refuse::Dead: return "Jin is dead";
         case Refuse::Downed: return "Jin is downed";
         case Refuse::Cutscene: return "a cutscene";
@@ -445,9 +560,10 @@ public:
     }
     // The stab's window: `struck` the player's own stab landed on him (or he is dead already).
     // Kill: the cut is now (the caller makes the killing hit if he still lives).
-    Event Strike(uint64_t now, bool struck) {
+    // `stabMs`: the player's window (StabWindowMs: longer in the slowdown, to aim the hit).
+    Event Strike(uint64_t now, bool struck, uint64_t stabMs = kStabMs) {
         if (step_ != Step::Strike) return Event::Nothing;
-        if (!struck && now - pairAt_ < kStabMs) return Event::Nothing;
+        if (!struck && now - pairAt_ < stabMs) return Event::Nothing;
         ToDeath(now);
         return Event::Kill;
     }
@@ -502,6 +618,15 @@ private:
     uint64_t retryAt_ = 0;
     uint64_t target_ = 0;
 };
+
+// The player's window for his own stab, from the arrival (`tapToArrival` ms after the tap):
+// kStabMs, or in the slowdown what is left of its hold, at least kStabMs ("3 seconds ... so that
+// you can aim your hit and hit it"). After it, the mod's killing hit.
+inline uint64_t StabWindowMs(const Settings& s, uint64_t tapToArrival) {
+    if (!Slows(s) || tapToArrival >= s.slowMs) return kStabMs;
+    const uint64_t left = s.slowMs - tapToArrival;
+    return left > kStabMs ? left : kStabMs;
+}
 
 // --- The smoke bomb (the pad, HeadTracking.cpp) ------------------------------------------------
 //
@@ -609,5 +734,91 @@ inline bool Lob(const float from[3], const float to[3], float gz, float seconds,
     return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
 }
 inline constexpr float kLobSeconds = 0.35f;
+
+// --- The smoke assassinations (RealHit's hit path) ---------------------------------------------
+
+// The blade that met him.
+enum class Blade : uint8_t { Tanto, Katana, Other };
+
+enum class SmokeWhy : uint8_t {
+    Yes,
+    Off,        // kage_kubi.txt off, or `smoke kill off`
+    NoSmoke,    // he is not in a live Kage-Kubi smoke
+    Blade,      // not the tanto (nor the katana with `smoke katana 1`)
+    NotStab,    // a long or slow cut
+    Downed,     // he is down already (his suffering is the game's)
+    NotThere,   // not at his neck, and not into his back from behind (or not the part asked)
+};
+
+inline const char* SmokeWhyText(SmokeWhy w) {
+    switch (w) {
+        case SmokeWhy::Yes: return "a smoke assassination";
+        case SmokeWhy::Off: return "smoke assassinations are off";
+        case SmokeWhy::NoSmoke: return "he is not in Kage-Kubi's smoke";
+        case SmokeWhy::Blade: return "not the tanto or the katana";
+        case SmokeWhy::NotStab: return "not a stab (a long or slow cut)";
+        case SmokeWhy::Downed: return "he is down already";
+        case SmokeWhy::NotThere: return "neither at his neck nor into his back";
+    }
+    return "?";
+}
+
+struct SmokeHit {
+    bool inSmoke = false;       // his feet in the live smoke (InSmoke)
+    Blade blade = Blade::Other;
+    bool stab = false;          // a thrust, or a short hard cut (Backstab.h Stab)
+    bool downed = false;
+    float neck = NAN;           // cm from where the blade met him to his neck
+    float backAngle = NAN;      // Backstab.h BackAngle: 0 Jin straight behind him
+    float height = NAN;         // cm over his feet where the blade met him
+};
+
+// Where a smoke assassination landed, for the log: the neck first.
+enum class SmokePart : uint8_t { None, Neck, Back };
+inline const char* SmokePartName(SmokePart p) {
+    return p == SmokePart::Neck ? "neck" : p == SmokePart::Back ? "back" : "none";
+}
+
+// The whole rule, in this order (the first that fails is the reason); `part` the part it took.
+inline SmokeWhy JudgeSmoke(const Settings& s, const SmokeHit& in, SmokePart* part = nullptr) {
+    if (part) *part = SmokePart::None;
+    if (!s.on || s.smokeKill == SmokeKill::Off) return SmokeWhy::Off;
+    if (!in.inSmoke) return SmokeWhy::NoSmoke;
+    if (in.blade == Blade::Other || (in.blade == Blade::Katana && !s.smokeKatana)) {
+        return SmokeWhy::Blade;
+    }
+    if (!in.stab) return SmokeWhy::NotStab;
+    if (in.downed) return SmokeWhy::Downed;
+    const bool neckAsked = s.smokeKill == SmokeKill::Neck || s.smokeKill == SmokeKill::Both;
+    const bool backAsked = s.smokeKill == SmokeKill::Back || s.smokeKill == SmokeKill::Both;
+    const bool atNeck = std::isfinite(in.neck) && in.neck <= s.smokeNeck;
+    const bool behind = std::isfinite(in.backAngle) && in.backAngle <= s.smokeCone;
+    const bool torso = std::isfinite(in.height) && in.height >= kBackLow && in.height <= kBackHigh;
+    if (neckAsked && atNeck) {
+        if (part) *part = SmokePart::Neck;
+        return SmokeWhy::Yes;
+    }
+    if (backAsked && behind && torso) {
+        if (part) *part = SmokePart::Back;
+        return SmokeWhy::Yes;
+    }
+    return SmokeWhy::NotThere;
+}
+
+// The chain's count: the n-th smoke assassination since the smoke at `smokeAt` was dropped.
+class SmokeChain {
+public:
+    int Note(uint64_t smokeAt) {
+        if (smokeAt != at_) {
+            at_ = smokeAt;
+            count_ = 0;
+        }
+        return ++count_;
+    }
+
+private:
+    uint64_t at_ = 0;
+    int count_ = 0;
+};
 
 }  // namespace tsv::kagekubi

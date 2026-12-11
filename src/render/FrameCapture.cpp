@@ -22,6 +22,7 @@
 #include "render/HeadsetResolutionGame.h"
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
+#include "render/Flame.h"
 #include "render/Sparks.h"
 
 namespace tsv::capture {
@@ -74,6 +75,10 @@ struct State {
     gadgetmesh::Painter meshes;
     DXGI_FORMAT meshesFormat = DXGI_FORMAT_UNKNOWN;
     bool meshesReady = false;
+    // Chi-Homura's own fire in the window too (with the sparks' switch).
+    flame::Painter flames;
+    DXGI_FORMAT flamesFormat = DXGI_FORMAT_UNKNOWN;
+    bool flamesReady = false;
     // The controller overlay (controller_overlay.txt), in the window only.
     controlleroverlay::Painter controllers;
     DXGI_FORMAT controllersFormat = DXGI_FORMAT_UNKNOWN;
@@ -81,6 +86,10 @@ struct State {
     // The hit tint guard (render/HudTint.h): what the rows said, held; and room for one reading.
     hudtint::Guard tint;
     bool tintLogged = false;  // the episode's start was logged (its end is then logged too)
+    // A red image under the HUD (HudTint.h Survey), for the log: when it was last logged.
+    bool redLogged = false;
+    uint64_t redLog = 0;
+    bool neutralUi = false;  // the last image's frame.neutralUi, for that line
     hudtint::Sample tintSamples[kTintMost];
     bool tintUse[kTintMost];
 };
@@ -395,6 +404,26 @@ void ReadTints(State& s, uint64_t completed) {
         const hudtint::Verdict v = hudtint::Classify(s.tintSamples, n, s.tintUse);
         const uint64_t now = GetTickCount64();
         NoteTintChange(s, s.tint.Update(v, now), &v, slot.tintFrame, now);
+        // A red world under the HUD (the hit's flash): which image it is in, what the guard read,
+        // and what the see-through grey UI over it put on the quads (render/HudTint.h Survey).
+        // At most every hudtint::kLogGapMs.
+        const hudtint::RedWorld red = hudtint::Survey(s.tintSamples, n);
+        if (red.red() && (!s.redLogged || now - s.redLog >= hudtint::kLogGapMs)) {
+            s.redLogged = true;
+            s.redLog = now;
+            Log("hud: a red image (frame %llu): %.0f%% of the points red before the UI pass, %.0f%% "
+                "after it (%s); the UI pass changed %.0f%%, as a tint %.0f%% (%.0f%% on its lines, "
+                "colour %.2f %.2f %.2f: %s); see-through grey UI over it at %.1f%% of the points, "
+                "red on the quads up to %.2f without the fit, %.2f with it (%s; xr/HudLayout.h "
+                "NeutralUi)",
+                static_cast<unsigned long long>(slot.tintFrame), red.pre * 100.0f,
+                red.post * 100.0f,
+                red.pre >= hudtint::kRedShare ? "in the world, before the UI pass"
+                                              : "only in the UI pass",
+                v.changed * 100.0f, v.share * 100.0f, v.coherent * 100.0f, v.colour[0],
+                v.colour[1], v.colour[2], v.tint ? "a tint" : "no tint", red.seeThrough * 100.0f,
+                red.redBefore, red.redAfter, s.neutralUi ? "the fit on" : "the fit off");
+        }
     }
 }
 
@@ -524,6 +553,32 @@ std::wstring ExeDirectory() {
     std::wstring dir(path, n);
     const size_t cut = dir.find_last_of(L'\\');
     return cut == std::wstring::npos ? std::wstring() : dir.substr(0, cut + 1);
+}
+
+// Chi-Homura's own fire, for this format (once, as the sparks' painter).
+bool PrepareFlames(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines, as the sparks' painter
+    }
+    if (s.flamesFormat == DXGI_FORMAT_UNKNOWN && s.targets) {
+        s.flamesFormat = format;
+        // The same shaders as the headset's fire, so the same switches (CrashGuard.h).
+        if (!crash::PipelineAllowed("flame")) {
+            return false;
+        }
+        flame::Error error;
+        Log("pipeline: making window_flame");
+        crash::BeginPipeline("window_flame");
+        s.flamesReady = s.flames.Initialize(device, format, &error);
+        crash::EndPipeline("window_flame");
+        if (s.flamesReady) {
+            Log("flame: also in the window (format %d)", static_cast<int>(format));
+        } else {
+            Log("flame: NOT in the window, %s failed (0x%08X)", error.step,
+                static_cast<unsigned>(error.result));
+        }
+    }
+    return s.flamesReady && s.flamesFormat == format;
 }
 
 // The gadgets' meshes, for this format (once, as the sparks' painter).
@@ -818,6 +873,36 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                           static_cast<uint32_t>(shown.Height), slot.texture.Get());
         }
     }
+    // Chi-Homura's own fire, where the 3D view is (recordings: window_sparks.txt).
+    if (g_windowSparks.load(std::memory_order_relaxed) && view.vr && view.flame.strength > 0.0f &&
+        source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
+        const float width = static_cast<float>(shown.Width);
+        const float height = static_cast<float>(shown.Height);
+        float tanH = 0.0f, tanV = 0.0f;
+        cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, width, height, &tanH, &tanV);
+        float place[4];
+        if (sparks::Region(view.tanH, view.tanV, tanH, tanV, width, height, place) &&
+            PreparePainter(s, device.Get(), source.Format) &&
+            PrepareFlames(s, device.Get(), source.Format)) {
+            if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+                const D3D12_RESOURCE_BARRIER target =
+                    Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                slot.list->ResourceBarrier(1, &target);
+                last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            }
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = s.targets->GetCPUDescriptorHandleForHeapStart();
+            device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+            const D3D12_VIEWPORT viewport{place[0], place[1], place[2], place[3], 0.0f, 1.0f};
+            const D3D12_RECT scissor{static_cast<LONG>(std::floor(place[0])),
+                                     static_cast<LONG>(std::floor(place[1])),
+                                     static_cast<LONG>(std::ceil(place[0] + place[2])),
+                                     static_cast<LONG>(std::ceil(place[1] + place[3]))};
+            slot.list->RSSetViewports(1, &viewport);
+            slot.list->RSSetScissorRects(1, &scissor);
+            slot.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+            s.flames.Draw(slot.list.Get(), view.flame);
+        }
+    }
     // controller_overlay.txt: the Touch controllers in the lower corners, the same on every
     // image (both eyes'), and never over the eye tag's corner (ControllerOverlay.h Place).
     if (g_controllerOverlay.load(std::memory_order_relaxed) &&
@@ -917,6 +1002,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.clean = cleanWorld;
     for (int c = 0; c < 3; ++c) slot.frame.tint[c] = tintKept ? s.tint.colour()[c] : 0.0f;
     slot.frame.tint[3] = tintKept ? 1.0f : 0.0f;
+    slot.frame.neutralUi = tintGuard;
+    s.neutralUi = tintGuard;
     slot.frame.depth = depthCopied;
     slot.frame.view = view;
     ++s.stats.submitted;

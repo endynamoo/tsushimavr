@@ -31,13 +31,13 @@ void TestRegistry() {
     Kind k = Kind::Count;
     Check("registry: keys", KindByKey("horse", &k) && k == Kind::Horse && KindByKey("squeeze", &k) &&
                                 k == Kind::Squeeze && KindByKey("crawl", &k) && k == Kind::Crawl &&
-                                KindByKey("door", &k) && k == Kind::Door && !KindByKey("loot", &k));
+                                KindByKey("door", &k) && k == Kind::Door && !KindByKey("ladder", &k));
     Check("registry: only the horse has an opposite action",
           Info(Kind::Horse).opposite != nullptr && Info(Kind::Squeeze).opposite == nullptr);
 }
 
 void TestDefaults() {
-    const Config c;
+    const Config c(false);  // the measured tune (the tune block is interaction_selftest's)
     const Rules& h = c[Kind::Horse];
     Check("horse: on, 150 cm, 5 cm/s, a jump counts", h.on && !h.probe && h.radius == 150.0f &&
                                                           h.speed == 5.0f && h.jump);
@@ -86,18 +86,18 @@ void TestParse() {
     Check("crawl off", !c[Kind::Crawl].on);
     Check("door on with numbers", c[Kind::Door].on && c[Kind::Door].cooldown == 5.0f &&
                                       c[Kind::Door].rearm == 2.0f && c[Kind::Door].tries == 2);
-    const Config wild = Parse("horse radius 9000 speed -3 tries 9 button Z face 0.5\n");
+    const Config wild = Parse("horse radius 9000 speed -3 tries 9 button Z face 0.5\n", Config(false));
     Check("out of range keeps the value; an unknown button is skipped",
           wild[Kind::Horse].radius == 150.0f && wild[Kind::Horse].speed == 5.0f &&
               wild[Kind::Horse].tries == 3 && wild[Kind::Horse].button == Button::RT &&
               wild[Kind::Horse].face == 0.5f);
-    Check("a word on another line is not a kind's", Parse("radius 10\n")[Kind::Horse].radius == 150.0f);
-    Check("unknown kinds are skipped", Parse("loot on\n") == d);
+    Check("a word on another line is not a kind's", Parse("radius 10\n", Config(false))[Kind::Horse].radius == 150.0f);
+    Check("unknown kinds are skipped", Parse("ladder on\n") == d);
     Check("a later line wins", Parse("horse off\nhorse on\n")[Kind::Horse].on);
 }
 
 void TestOlderFiles() {
-    Config c;
+    Config c(false);
     ApplyMountFile("range 120 cooldown 2 ease 1\n", &c);
     Check("auto_mount.txt: range, cooldown (the shut), ease", c[Kind::Horse].radius == 120.0f &&
                                                                 c[Kind::Horse].shut == 2.0f &&
@@ -105,11 +105,11 @@ void TestOlderFiles() {
     Config off;
     ApplyMountFile("off", &off);
     Check("auto_mount.txt: off", !off[Kind::Horse].on && off[Kind::Squeeze].on);
-    Config probe;
+    Config probe(false);
     ApplyMountFile("probe range 9000", &probe);
     Check("auto_mount.txt: probe; an out-of-range range kept",
           probe[Kind::Horse].probe && probe[Kind::Horse].radius == 150.0f);
-    Config t;
+    Config t(false);
     ApplyTraverse(tsv::autotraverse::Parse(true, "setstate speed 60 reach 200 angle 45"), &t);
     Check("auto_traverse.txt: squeeze and crawl take its numbers and setstate (the call)",
           t[Kind::Squeeze].speed == 60.0f && t[Kind::Crawl].radius == 200.0f &&
@@ -130,7 +130,7 @@ void TestOlderFiles() {
 }
 
 void TestGate() {
-    const Rules h = Config()[Kind::Horse];
+    const Rules h = Config(false)[Kind::Horse];
     Check("gate: none this session: easy", GateAt(h, -1.0f).state == GateState::Easy &&
                                                GateAt(h, NAN).scale == 1.0f);
     const Gate shut = GateAt(h, 1.0f);
@@ -145,13 +145,13 @@ void TestGate() {
     const Gate easy = GateAt(h, 4.0f);
     Check("gate: easy after 4 s", easy.state == GateState::Easy && easy.scale == 1.0f &&
                                       easy.speed == 5.0f);
-    const Rules p = Config()[Kind::Squeeze];
+    const Rules p = Config(false)[Kind::Squeeze];
     Check("gate: a kind without one is always easy", GateAt(p, 0.0f).state == GateState::Easy);
 }
 
 // The horse, by its machine, at a place in its zone (reach) moving at it.
 struct Run {
-    Config c;
+    Config c = Config(false);  // the measured tune
     Machine m;
     uint64_t now = 10000;
     Sample s;
@@ -369,7 +369,7 @@ void TestPrompts() {
 }
 
 void TestRegistryArbiter() {
-    Config c;
+    Config c(false);
     Registry reg;
     Frame f;
     Sample& h = f.sample[static_cast<int>(Kind::Horse)];
@@ -414,7 +414,7 @@ void TestHorseSample() {
     p.forward = -139.0f;
     p.left = -12.0f;
     p.up = -186.0f;
-    const float reach = tsv::automount::Reach(p, Config()[Kind::Horse].radius);
+    const float reach = tsv::automount::Reach(p, Config(false)[Kind::Horse].radius);
     Check("horse sample: 139 cm behind (missed in the logs) is in the new zone", reach <= 1.0f);
     Run r;
     r.s.reach = reach;

@@ -7,6 +7,7 @@
 #include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
 #include "render/PairPick.h"
+#include "render/FlameMath.h"
 #include "render/SparkMath.h"
 #include "xr/FloatingUi.h"
 
@@ -40,6 +41,7 @@ struct RenderedView {
     glow::Glow mount;     // his horse's reins at the saddle, on foot: grab there to get on
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
+    flame::Shown flame;    // Chi-Homura's own fire (render/FlameMath.h), in this image
 };
 
 struct Frame {
@@ -60,6 +62,9 @@ struct Frame {
     // The hit tint guard (render/HudTint.h) for this image's HUD: the tint's colour, and 1 while
     // a tint the game draws in its UI pass (the low-health vignette) is kept out of the quads.
     float tint[4] = {};
+    // With the hit tint guard on: a see-through grey UI over a coloured world (the hit's red
+    // flash, drawn before the UI pass) is kept grey on the quads (xr/HudLayout.h NeutralUi).
+    bool neutralUi = false;
     bool depth = false;  // the game's main depth of the same frame is in SlotDepth (native stereo)
     RenderedView view;
 };

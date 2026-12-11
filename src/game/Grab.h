@@ -192,6 +192,15 @@ struct Handle {
     // under the weapon in it (-) (ScabbardDef.h GrabBias; the owner, 2026-12-08: "harder to grab
     // the scabbard and easier to grab the tanto"). 0 for the katana and its scabbard.
     float prefer = 0.0f;
+    // Either facing counts (the katana's hilt): a palm turned away is a reverse grip on the way,
+    // not a miss (the take snaps the grip forward or reverse by `along` anyway). The owner,
+    // 2026-12-10: "it's almost impossible to grab the katana out with my left hand to hold it in
+    // reverse grip".
+    bool anyFacing = false;
+    // A palm that lies within the handle's own span (its projection between `from` and `to`)
+    // gets Weights::onHandle off its score: on the hilt, not past its guard on the scabbard's
+    // mouth (the two lie end to end at the hip).
+    bool onSpan = false;
     uint8_t hands = kEitherHand;  // a declared ENGINE limit (the bow), never a preference
 };
 
@@ -280,6 +289,7 @@ inline bool Reachable(Body body, int side) {
 //   dwell <ms>        a challenger must stay best this long (0 to 1000; 100)
 //   fast <cm/s>       a hand faster than this changes nothing (20 to 1000; 100)
 //   across <cos>      a fist more across a handle than this takes its default way (0 to 1; 0.2)
+//   onhandle <x>      a palm within the hilt's span: this off its score (0 to 2; 0.3)
 //   <handle> <cm>     a handle's reach: hilt, mouth, tanto, sheath, bow, quiver, gadget (2 to 100)
 struct Weights {
     float distance = 1.0f;
@@ -291,6 +301,7 @@ struct Weights {
     uint32_t dwellMs = 100;
     float fastCmS = 100.0f;
     float across = 0.2f;
+    float onHandle = 0.3f;
 };
 
 // Each handle's reach (cm from the palm's centre to its surface). The old code measured from the
@@ -301,7 +312,9 @@ struct Reaches {
     float mouth = 18.0f;   // the old 24.2 from the wrist (kReach[0])
     float tanto = 9.0f;    // the old 12 from the wrist (tanto.txt reach)
     float sheath = 9.0f;   // the old 14 from the wrist (Scabbard.h kSheathReach)
-    float bow = 40.0f;     // the old 45 from the wrist (bow_grips.txt)
+    // The old 45 from the wrist (bow_grips.txt); 40 took the left hand's hip grabs from 34 cm
+    // (2026-12-10, the hilt with a saber in the right hand): 35, the palm a little past the wrist.
+    float bow = 35.0f;
     float quiver = 26.0f;  // the old 30 from the wrist
     float gadget = 12.0f;  // as the old (torso_gadgets.txt reach, from the controller's grip)
 };
@@ -372,6 +385,8 @@ inline Config Parse(bool exists, const std::string& text) {
             number(i + 1, 20.0f, 1000.0f, &g.fastCmS);
         } else if (w == "across") {
             number(i + 1, 0.0f, 1.0f, &g.across);
+        } else if (w == "onhandle") {
+            number(i + 1, 0.0f, 2.0f, &g.onHandle);
         } else {
             float* to = w == "hilt" ? &r.hilt : w == "mouth" ? &r.mouth : w == "tanto" ? &r.tanto
                       : w == "sheath" ? &r.sheath : w == "bow" ? &r.bow : w == "quiver" ? &r.quiver
@@ -394,6 +409,7 @@ struct Measure {
     bool hasAxis = false;
     float along = 0.0f;      // the fist's axis . dir: +1 thumb toward the guard, -1 toward the pommel
     float facing = 1.0f;     // the palm's normal . the way to the point: 1 facing it
+    bool inside = false;     // the palm's projection lies within the segment (not past an end)
 };
 
 inline Measure MeasureHandle(const Hand& h, const Item& it, const Handle& hd) {
@@ -413,7 +429,9 @@ inline Measure MeasureHandle(const Hand& h, const Item& it, const Handle& hd) {
             m.dir[k] = ab[k] / len;
         }
         m.hasAxis = true;
-        m.t = std::fmax(0.0f, std::fmin(len, Dot3(ah, m.dir)));
+        const float raw = Dot3(ah, m.dir);
+        m.inside = raw >= 0.0f && raw <= len;
+        m.t = std::fmax(0.0f, std::fmin(len, raw));
         m.along = Dot3(h.axis, m.dir);
     }
     for (int k = 0; k < 3; ++k) {
@@ -435,12 +453,17 @@ inline Measure MeasureHandle(const Hand& h, const Item& it, const Handle& hd) {
 
 // The score (lower is better): how far into its reach the palm is, how much the fist lies
 // across the handle (a point has no axis: no term), how much the palm faces away, minus the
-// handle's priority and its context bias while on.
+// handle's priority and its context bias while on. A handle held either way (`anyFacing`)
+// counts a palm turned away as one facing it; a palm within a handle's span (`onSpan`) gets
+// `w.onHandle` off. Both rules are the handle's data, the same for either hand.
 inline float Score(const Measure& m, const Handle& hd, const Weights& w) {
     const float alongTerm = m.hasAxis ? 1.0f - std::fabs(m.along) : 0.0f;
-    const float faceTerm = 0.5f * (1.0f - std::fmax(-1.0f, std::fmin(1.0f, m.facing)));
+    const float facing = std::fmax(-1.0f, std::fmin(1.0f, m.facing));
+    const float faceTerm = 0.5f * (1.0f - (hd.anyFacing ? std::fabs(facing) : facing));
+    const float on = hd.onSpan && m.hasAxis && m.inside ? w.onHandle : 0.0f;
     return m.distance / std::fmax(hd.reach, 0.1f) * w.distance + alongTerm * w.along +
-           faceTerm * w.facing - hd.priority * w.priority - (hd.biasOn ? hd.bias : 0.0f) - hd.prefer;
+           faceTerm * w.facing - hd.priority * w.priority - (hd.biasOn ? hd.bias : 0.0f) - hd.prefer -
+           on;
 }
 
 // Whether a hand may hover a handle of an item at all (not its reach). `secondary` gets whether
@@ -779,6 +802,8 @@ enum ItemId : int {
     kSmoke,
     kItemCount
 };
+// Hand::holding for a thing this core does not model (an enemy's weapon in the hand): busy.
+inline constexpr int kHoldsForeign = 100;
 
 inline const char* ItemName(int id) {
     switch (id) {
@@ -820,6 +845,8 @@ inline Item Katana(const float frame[16], State state, const Reaches& r) {
     h.slideHigh = 25.0f;
     h.reach = r.hilt;
     h.priority = 1.0f;
+    h.anyFacing = true;  // forward or reverse: the take snaps it either way
+    h.onSpan = true;     // a palm along the hilt is the hilt's, not the scabbard mouth's
     return it;
 }
 

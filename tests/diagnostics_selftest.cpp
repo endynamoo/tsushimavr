@@ -404,7 +404,28 @@ void TestPreflight() {
 
 }  // namespace
 
+// crash_dump.txt and the director listener (2026-12-10).
+void TestCrashDump() {
+    using namespace tsv::crash;
+    Check("dump: no file is indirect", ParseDumpKind(nullptr) == DumpKind::Indirect &&
+                                           ParseDumpKind("") == DumpKind::Indirect);
+    Check("dump: words", ParseDumpKind("full\r\n") == DumpKind::Full && ParseDumpKind("Small") == DumpKind::Small &&
+                             ParseDumpKind("indirect") == DumpKind::Indirect &&
+                             ParseDumpKind("whatever") == DumpKind::Indirect);
+    Check("dump: flags", DumpFlags(DumpKind::Small) == (0x1000u | 0x20u) &&
+                             DumpFlags(DumpKind::Indirect) == (0x1000u | 0x20u | 0x40u | 0x1u) &&
+                             (DumpFlags(DumpKind::Full) & 0x2u) != 0);
+    char name[64];
+    DumpName(name, sizeof(name), 2026, 12, 10, 18, 27, 6);
+    Check("dump: a name that sorts by time", std::strcmp(name, "tsushimavr_crash_20261210_182706.dmp") == 0);
+    Check("dump: the last 10 kept", DumpsToDelete(3) == 0 && DumpsToDelete(10) == 0 && DumpsToDelete(13) == 3);
+    Check("listener: the director's walks", DirectorRegister(0xA49D23) == 1 && DirectorRegister(0xA4B5F8) == 2 &&
+                                                DirectorRegister(0xA49D24) == 0 &&
+                                                std::strcmp(DumpKindName(DumpKind::Indirect), "indirect") == 0);
+}
+
 int main() {
+    TestCrashDump();
     TestPreflight();
     TestProgress();
     TestSafeModeDecision();

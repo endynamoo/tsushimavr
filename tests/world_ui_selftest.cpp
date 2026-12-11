@@ -139,10 +139,27 @@ void TestPromptLine() {
     Check("prompt line: downed even if the health is not read", line.Update(false, 0.0f, true, 2));
     Check("prompt line: never when dead (the game's death screen)",
           !line.Update(true, 0.0f, true, worldui::kLifeDead));
-    Check("prompt line: no health with no life state read",
-          line.Update(true, 0.0f, false, 0));
-    Check("prompt line: nothing read, nothing wanted", !line.Update(false, 0.0f, false, 0));
-    Check("prompt line: NAN health is not low", !line.Update(true, NAN, false, 0));
+    Check("prompt line: still dead on a frame whose life state is not read",
+          !line.Update(true, 0.0f, false, 0));
+    {
+        worldui::PromptLine never;
+        Check("prompt line: no health with no life state ever read", never.Update(true, 0.0f, false, 0));
+    }
+    // The UI audit (13:17 session): downed, then frames where nothing is read: the line stays
+    // (it flapped 78 times while Jin lay downed).
+    line.Update(true, 0.0f, true, worldui::kLifeDowned);
+    bool stays = true;
+    for (int i = 0; i < 20; ++i) {
+        stays = stays && line.Update(false, 1.0f, false, 0);
+        stays = stays && line.Update(true, 0.0f, true, worldui::kLifeDowned);
+    }
+    Check("prompt line: a frame not read keeps it (no flapping while downed)", stays);
+    Check("prompt line: got up and healed (read) lets it go",
+          !line.Update(true, 200.0f, true, 0));
+    Check("prompt line: still let go on a frame not read", !line.Update(false, 0.0f, false, 2));
+    worldui::PromptLine fresh;
+    Check("prompt line: nothing ever read, nothing wanted", !fresh.Update(false, 0.0f, false, 0));
+    Check("prompt line: NAN health is not low", !fresh.Update(true, NAN, false, 0));
     // The most seen grows with upgrades; a save loaded hurt is not taken for full.
     worldui::PromptLine hurt;
     Check("prompt line: loaded at 50, low against the start's 200", hurt.Update(true, 50.0f, true, 0));

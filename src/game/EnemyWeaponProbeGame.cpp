@@ -6,10 +6,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/DeathProbe.h"
 
 namespace tsv::enemyweapons {
@@ -534,5 +538,48 @@ bool NearestLoose(const float wrist[3], Loose* out) {
     *out = g_loose[best];
     return true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemyweapons"; }
+    // enemy_weapons.txt.
+    bool Install(const feature::InstallCtx& c) override {
+        enemyweapons::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemyweapons::Remove();
+    }
+    // The image's body block (P5): dead enemies' weapons followed.
+    void OnBody(const feature::BodyCtx& c) override {
+        enemyweapons::Step(c.jin);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // enemy_weapons.txt (off without it); the hub read it in one loop with ragdoll.txt,
+        // after it.
+        {
+            switches::Stream file(v.Dir(), L"enemy_weapons.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            enemyweapons::SetFile(exists, text);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemyweapons

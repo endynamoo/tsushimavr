@@ -174,3 +174,31 @@ Not built. The plan, with the facts we have:
   shown and the near plane (research Layer A) or a per-particle volume (Layer C).
 - Reflections are screen-space: what the view does not draw is not reflected (it never was).
 - The cost of two mid hooks on every draw while a part is hidden: to be measured.
+
+## 7. Other people's bodies against the view (2026-12-10, head_view.txt `bodies`)
+
+The owner, after tanto assassinations and close fights (log 14:30:44 and 14:30:53: "backstab:
+... the game said YES to its assassination", then "tanto: one of the game's moves has Jin's
+body"): the view went inside the enemy. Two answers, in `src/game/BodyView.h` (the rules,
+`tests/body_view_selftest.cpp`) and `BodyViewGame.cpp` (the game):
+
+- **Push (free play, on foot).** Each person near Jin (the roster's foes and allies within 3 m,
+  read ten times a second, each kept 8 s after it last listed him, so a man dying in a finisher
+  is still known) is two capsules from his own joints in the world: hips to neck (15 cm) and
+  neck to over his head joint (11 cm). His joints are found by the names of Jin's joints 3, 12
+  and 18 in his rig. Within `body_margin` (12 cm) of a surface the view (the anchor, after the
+  bubble; never Jin's game position) is pushed out the shortest way, eased in over 0.05 s and
+  out over 0.2 s, at most `body_push_most` (25 cm). The goal is measured from the eye before the
+  push, so it never feeds on itself.
+- **Hide (pair moves, and the fail-safe).** While the game has Jin's body (`arbiter::GameHasBody`:
+  its finishers and assassinations, our pairs; or room scale's pair state), nothing is pushed;
+  a person within `body_hide` (15 cm) of the eye is left out of the main view by the same draw
+  skips as Jin's head (A and B, main camera, through his eyes): his shadow keeps him. In free
+  play the same happens only when the push left the eye inside him. It is the whole person:
+  a draw record does not say which joints its part hangs on. A skip cannot fade; shown again
+  the moment the rule lets go (3 cm of edge against flicker).
+- The draw's owner is taken as the person (binding +0x68) or his +0x2E8, as for Jin: a guess for
+  others. If a hidden person has no draw skipped in a second the log says so ("NO draw of his
+  was skipped").
+- Words: `bodies both|push|hide|off`, `body_margin <cm>`, `body_hide <cm>`, `body_push_most <cm>`.
+  Log lines start with `view:`.

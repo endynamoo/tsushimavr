@@ -17,6 +17,7 @@
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/MushinGame.h"
+#include "game/R3Tap.h"
 #include "game/RealHit.h"
 #include "game/RoomMove.h"
 #include "game/SmokeAtPoint.h"
@@ -54,6 +55,12 @@ std::atomic<uintptr_t> g_target{0};     // for RealHit, once
 std::atomic<uint64_t> g_startedAt{0};   // the run's start, 0 none
 std::atomic<uint64_t> g_fadeAt{0};      // the black-out's start
 std::atomic<bool> g_running{false};
+std::atomic<bool> g_autoDraw{true};       // kage_kubi.txt `autodraw`
+std::atomic<uint64_t> g_crouchBack{0};   // the pose job gave the tap back to the crouch: when
+std::atomic<uint64_t> g_drawUntil{0};    // the tanto is snatched from the hip until then, 0 none
+SmokeChain g_chain;                        // g_lock
+std::atomic<uint64_t> g_slowAt{0};       // the slowdown's tap, 0 none
+std::atomic<float> g_slowNow{1.0f};      // the world's scale it wants now
 
 std::atomic<bool> g_smokeAsk{false};
 std::atomic<uint64_t> g_windowUntil{0};
@@ -180,12 +187,17 @@ void SetSettings(bool exists, const std::string& text) {
             plan.fuse);
     }
     g_on.store(s.on, std::memory_order_relaxed);
+    g_autoDraw.store(s.autoDraw, std::memory_order_relaxed);
     g_fadeMs.store(s.fadeMs, std::memory_order_relaxed);
     static bool told = false;
     if (!told || was.on != s.on || was.range != s.range || was.cooldownMs != s.cooldownMs ||
         was.cost != s.cost || was.fadeMs != s.fadeMs || was.pair != s.pair ||
         was.smoke != s.smoke || was.smokeCost != s.smokeCost || was.chainMs != s.chainMs ||
-        was.smokeMs != s.smokeMs || was.smokeRadius != s.smokeRadius) {
+        was.smokeMs != s.smokeMs || was.smokeRadius != s.smokeRadius ||
+        was.autoDraw != s.autoDraw || was.smokeKill != s.smokeKill ||
+        was.smokeKatana != s.smokeKatana || was.smokeNeck != s.smokeNeck ||
+        was.smokeCone != s.smokeCone || was.blinkSpeed != s.blinkSpeed || was.slow != s.slow ||
+        was.slowMs != s.slowMs) {
         told = true;
         Log("%s: kage_kubi.txt %s: %s; the tanto in the hand and a tap of the right stick click "
             "blink Jin to the nearest enemy in front within %.1f m (a %.2f s black-out) for the "
@@ -196,6 +208,23 @@ void SetSettings(bool exists, const std::string& text) {
             s.cost, s.smoke ? "dropped on him" : "NOT dropped (smoke 0)",
             s.smoke ? (s.smokeCost ? ", one of Jin's smoke bombs" : ", free") : "",
             s.smokeMs / 1000.0, s.smokeRadius / 100.0f, s.chainMs / 1000.0);
+        Log("%s: the tanto %s; in the smoke a stab of the tanto%s at %s (the neck within %.0f cm, "
+            "the back within %.0f deg of its middle) kills at once (kage_kubi.txt `autodraw 0|1`, "
+            "`smoke kill neck|back|both|off`, `smoke katana 0|1`, `smoke neck <cm>`, `smoke cone "
+            "<deg>`)",
+            kName,
+            s.autoDraw ? "in the right hand or at the hip (snatched into the hand in the blink)"
+                       : "in the right hand only (autodraw 0)",
+            s.smokeKatana ? " or the katana" : "", SmokeKillName(s.smokeKill),
+            static_cast<double>(s.smokeNeck), static_cast<double>(s.smokeCone));
+        Log("%s: the blink at %.0f m/s from the image that decides the tap; %s (kage_kubi.txt "
+            "`blink speed <m/s>`, `slow <x>`, `slow_time <s>`)",
+            kName, s.blinkSpeed / 100.0f,
+            Slows(s) ? "the world slowed for the aim, Jin at real speed" : "no slowdown");
+        if (Slows(s)) {
+            Log("%s: the slowdown: the world x%.2f for %.1f s, eased back over %.1f s",
+                kName, static_cast<double>(s.slow), s.slowMs / 1000.0, kSlowEaseMs / 1000.0);
+        }
     }
 }
 
@@ -204,18 +233,62 @@ Settings Current() {
     return g_settings;
 }
 
-bool TakeClick() {
-    const bool tanto = realhit::TantoInHand();
-    if (!TakesClick(g_on.load(std::memory_order_relaxed), tanto)) {
-        return false;
+r3tap::Owner TakeClick(r3tap::Why* why) {
+    r3tap::PadIn in;
+    in.kageOn = g_on.load(std::memory_order_relaxed);
+    in.tantoInHand = realhit::TantoInHand();
+    in.tantoAtHip = camera::TantoAtHip();
+    in.autoDraw = g_autoDraw.load(std::memory_order_relaxed);
+    const r3tap::Owner owner = r3tap::AtPad(in, why);
+    if (owner == r3tap::Owner::Ask) {
+        g_click.store(GetTickCount64(), std::memory_order_relaxed);
     }
-    g_click.store(GetTickCount64(), std::memory_order_relaxed);
-    return true;
+    return owner;
+}
+
+bool TakeCrouchBack() { return g_crouchBack.exchange(0, std::memory_order_relaxed) != 0; }
+
+bool AutoDrawWanted() {
+    const uint64_t until = g_drawUntil.load(std::memory_order_relaxed);
+    return until != 0 && GetTickCount64() < until;
+}
+
+void AutoDrawn(const char* how) {
+    if (g_drawUntil.exchange(0, std::memory_order_relaxed) != 0) {
+        Log("%s: the tanto %s", kName, how);
+    }
+}
+
+int NoteSmokeKill() {
+    std::lock_guard lock(g_lock);
+    return g_chain.Note(g_gate.smoke().at);
+}
+
+// The slowdown (KageKubi.h SlowScale), each image: the world's scale wanted in the focus slot.
+// Ended at once in a cutscene or a menu, when Jin dies, or when Mushin or a challenge takes over.
+void DriveSlow(uint64_t now) {
+    const uint64_t at = g_slowAt.load(std::memory_order_relaxed);
+    float scale = 1.0f;
+    if (at) {
+        const Settings s = Current();
+        const bool stop = clockslot::CutsceneNow(now) || clockslot::MenuNow(now) ||
+                          realhit::JinIsDead() || mushin::Active() || challenge::Slowed();
+        scale = stop ? 1.0f : SlowScale(now - at, s);
+        if (stop || now - at >= SlowAllMs(s)) {
+            g_slowAt.store(0, std::memory_order_relaxed);
+            Log("%s: the slowdown is over after %.2f s%s", kName, (now - at) / 1000.0,
+                stop ? " (ended early: a cutscene, a menu, Jin's death, Mushin or a challenge)" : "");
+            scale = 1.0f;
+        }
+    }
+    g_slowNow.store(scale, std::memory_order_relaxed);
+    clockslot::WantKage(scale);
 }
 
 void Drive(uintptr_t base, bool riding) {
     smokeatpoint::Watch();  // what the made smoke bombs did, for the log
     const uint64_t now = GetTickCount64();
+    DriveSlow(now);
     // Never stuck: a run RealHit never took, or that never ended.
     if (const uint64_t started = g_startedAt.load(std::memory_order_relaxed); started) {
         if (g_target.load(std::memory_order_relaxed) && now - started >= kTakeMostMs) {
@@ -230,7 +303,9 @@ void Drive(uintptr_t base, bool riding) {
         return;
     }
     if (now - click > kClickFreshMs) {
-        Log("%s: a click %llu ms old: not taken", kName, static_cast<unsigned long long>(now - click));
+        g_crouchBack.store(now, std::memory_order_relaxed);
+        Log("r3: crouch (the tap waited %llu ms for Kage-Kubi's checks: the pose job stalled)",
+            static_cast<unsigned long long>(now - click));
         return;
     }
     const Settings s = Current();
@@ -239,7 +314,9 @@ void Drive(uintptr_t base, bool riding) {
     in.now = now;
     // The blink needs the room's mover (its bytes checked), and Jin.
     in.ready = base != 0 && jin != 0 && roommove::Ready();
-    in.tantoHeld = realhit::TantoInHand();
+    const bool inHand = realhit::TantoInHand();
+    const bool atHip = camera::TantoAtHip();
+    in.tantoHeld = inHand || (atHip && s.autoDraw);
     in.dead = realhit::JinIsDead();
     in.downed = !in.dead && (realhit::JinIsDowned() || Downed(jin));
     in.cutscene = clockslot::CutsceneNow(now);
@@ -265,7 +342,9 @@ void Drive(uintptr_t base, bool riding) {
     debugtools::FoeCount counted;
     int dashable = 0;
     bool gazeKnown = false;
-    if (refused == Refuse::None) {
+    // The target is looked for unless Kage-Kubi can never go now (R3Tap.h): a wait (the
+    // cooldown, a game move, Resolve) still looks, since a target keeps the tap Kage-Kubi's.
+    if (refused == Refuse::None || r3tap::Waits(refused)) {
         static debugtools::NearFoe listed[kMostFoes];
         static mushin::Foe foes[kMostFoes];
         static uintptr_t who[kMostFoes];
@@ -282,9 +361,29 @@ void Drive(uintptr_t base, bool riding) {
         const int pick = PickTarget(foes, dashable, gazeKnown, gaze, s, &apart);
         if (pick >= 0 && who[pick]) {
             target = who[pick];
-        } else {
+        } else if (refused == Refuse::None) {
             refused = Refuse::NoEnemy;
         }
+    }
+    // The tap's owner (R3Tap.h): no target, or a state where Kage-Kubi never goes, and it is the
+    // crouch's after all (the pad's thread toggles it on its next update).
+    r3tap::Why why = r3tap::Why::Ask;
+    const r3tap::Owner owner = r3tap::AtJob(refused, target != 0, &why);
+    if (owner == r3tap::Owner::Crouch) {
+        g_crouchBack.store(now, std::memory_order_relaxed);
+        if (why == r3tap::Why::NoTarget) {
+            Log("r3: crouch (no target within %.1f m in front: %d near, %d on the flat; %d aware, "
+                "%d unaware; %d in the world%s)",
+                s.range / 100.0f, counted.listed, dashable, counted.aware, counted.unaware,
+                counted.world, gazeKnown ? "" : "; the gaze not known: any way");
+        } else {
+            Log("r3: crouch (%s: %s)", r3tap::WhyText(why), RefuseName(refused));
+        }
+        return;
+    }
+    if (owner == r3tap::Owner::KageRefused) {
+        Log("r3: the tap goes to %s (target %llX %.1f m), refused: no crouch", kName,
+            static_cast<unsigned long long>(target), apart / 100.0f);
     }
     if (refused != Refuse::None) {
         xr::CuePulse(0.25f, 60);  // a light buzz: not now
@@ -309,6 +408,28 @@ void Drive(uintptr_t base, bool riding) {
         std::lock_guard lock(g_lock);
         g_gate.Started(now);
     }
+    // The tanto at the hip: snatched into the right hand during the blink (CameraProbe.cpp, the
+    // tanto's draw), as soon as the right grip is down.
+    const bool draw = !inHand;
+    g_drawUntil.store(draw ? now + kAutoDrawMs : 0, std::memory_order_relaxed);
+    // The blink starts on this image, the one that decided the tap (the owner, 2026-12-10: "The
+    // blink should be instant"): the mover pulls Jin from its next step at the blink's speed;
+    // RealHit's camera update takes the run over (TakeTarget) and sets the same.
+    roommove::NoteFoe(target);
+    roommove::SetDash(target, s.blinkSpeed, kBlinkPullTime);
+    // The slowdown, from this image: Jin at real speed, the world at `slow`.
+    if (Slows(s)) {
+        g_slowAt.store(now, std::memory_order_relaxed);
+        clockslot::WantKage(s.slow);
+        g_slowNow.store(s.slow, std::memory_order_relaxed);
+        Log("%s: the world slowed to x%.2f for %.1f s (then eased back over %.1f s), Jin at his "
+            "real speed: aim the stab",
+            kName, static_cast<double>(s.slow), s.slowMs / 1000.0, kSlowEaseMs / 1000.0);
+    }
+    Log("r3: the tap goes to %s (target %llX %.1f m, %s)", kName,
+        static_cast<unsigned long long>(target), apart / 100.0f,
+        draw ? "the tanto drawn from the hip: close the right grip to hold it"
+             : "the tanto in the right hand");
     char cost[96] = "free (Resolve not known: mushin.txt's `resolve at`)";
     if (infinite) {
         std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
@@ -388,6 +509,8 @@ void Finished(uintptr_t target, bool killed, const float* place, const char* why
 }
 
 bool Running() { return g_running.load(std::memory_order_relaxed); }
+
+bool Slowed() { return g_slowNow.load(std::memory_order_relaxed) < 1.0f; }
 
 float FadeNow() {
     const uint64_t at = g_fadeAt.load(std::memory_order_relaxed);

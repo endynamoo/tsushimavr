@@ -2,6 +2,12 @@
 
 #include <string>
 
+#include "game/JinBuffs.h"
+
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Jin's buffs (jin_buffs.txt, off with no file; the rules in JinBuffs.h). Three mid hooks, Jin
 // only: the damage step's join (+0x854533), the stat getter (+0x8EB23E) and AddResolve's join
 // (+0x8E2A41). Each piece of the game's code is found first (at its place or by its pattern,
@@ -15,5 +21,15 @@ void Start(const std::wstring& dir, bool safeMode);
 void ReadSwitch(const std::wstring& dir);
 
 void Remove();
+
+// Another part's buffs on top of jin_buffs.txt's (JinBuffs.h Combine; `who` names it in the log):
+// the war table's upgrades and loadout (WarTableGame.cpp). Any thread; applied at the next
+// ReadSwitch, which puts the hooks in the first time anything changes (never in safe mode).
+// `extra.on` false: the file's alone again.
+void SetExtra(const Settings& extra, const std::string& who);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
+// P3): jin_buffs.txt's read, and its removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::jinbuffs

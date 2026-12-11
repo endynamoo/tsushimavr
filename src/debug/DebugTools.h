@@ -20,6 +20,8 @@
 #include <cstdint>
 #include <string>
 
+#include "game/NpcTrace.h"
+
 namespace tsv::debugtools {
 
 // After the game's other probes (supported build only); Stop before they go.
@@ -100,5 +102,15 @@ uintptr_t HeroHorseInWorld(const float around[3], float radius);
 // in Jin's ring of incoming attacks, his attack target or his pair partner. For the tanto's
 // assassination (Tanto.h), which is never on an enemy aware of Jin. Any thread.
 bool InFight(uintptr_t who);
+
+// battlefield.txt `probe` (game/NpcTrace.h): while on, the add-to-world hook keeps the game's
+// stack (return addresses and their functions, unwound by the game's own .pdata) of every
+// character it adds. Read only; off by default. Any thread.
+void TraceAdds(bool on);
+// The newest stack kept for `person` (false: added while the trace was off, or no hook).
+// `total` (optional): stacks kept so far. Any thread.
+bool AddedBy(uintptr_t person, npctrace::Added* out, uint64_t* total);
+// Whether the add and take hooks are in.
+bool WorldHooked();
 
 }  // namespace tsv::debugtools

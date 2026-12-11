@@ -5,11 +5,15 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/FortressGame.h"
 #include "game/GameSound.h"
@@ -531,5 +535,48 @@ void GameThreadStep() {
         kName, r.found, n, r.raised, r.already,
         r.found < n ? "; the others are in no encounter the mod reads: they come as they would" : "");
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "challenge"; }
+    std::wstring_view Switch() const override { return L"challenge.txt"; }
+    void OnImage(const feature::ImageCtx&) override {
+        challenge::GameThreadStep();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // challenge.txt: the challenge (ChallengeGame.h, docs/CHALLENGE.md), which replaced the
+        // scripted standoff (standoffs.txt, retired 2026-12-08: no longer read). Its words may be
+        // on any line, so the whole small file is read.
+        {
+            switches::Stream file(v.Dir(), L"challenge.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            challenge::SetSettings(exists, text);
+            // standoffs.txt is retired: said once if it is there, and never read.
+            static bool retiredSaid = false;
+            if (!retiredSaid && switches::SwitchOn(v.Dir(), L"standoffs.txt")) {
+                retiredSaid = true;
+                Log("challenge: standoffs.txt is retired and ignored (2026-12-08: no scripted "
+                    "standoff; challenge.txt starts the challenge)");
+            }
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::challenge

@@ -6,6 +6,10 @@
 #include "game/DeathProbe.h"
 #include "game/DismemberGame.h"  // Blow
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // death_probe.txt and death_anims.txt (DeathProbe.h, docs/RAGDOLL.md): the game's side.
 namespace tsv::deathprobe {
 
@@ -33,5 +37,8 @@ void Step(uintptr_t jin);
 // The pose hook, for every skeleton job but Jin's and a known horse's (any worker thread):
 // cheap unless a traced corpse's job.
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::deathprobe

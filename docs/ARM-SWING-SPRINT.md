@@ -8,7 +8,8 @@ people to move their arms."
 
 Switch: `arm_sprint.txt` (on with no file). Code: `src/game/ArmSprint.h` (pure logic, tested by
 `arm_sprint_selftest`), `src/xr/HeadTracking.cpp` `PlayArmSprint` (the pad), `src/game/RoomMove.cpp`
-`ArmSprintStep` (the step past the sprint). Status: headset-tested by the owner at the old 1.25x
+`ArmSprintStep` (the step past the sprint). Status (2026-12-10): the boost of 3.6 (x2.5 firm, x3 all-out, of his run when the game's sprint
+is not read; the dash burst) is built and selftested, **not headset-tested**. Before: headset-tested by the owner at the old 1.25x
 cap (2026-12-09, "works"); the 2x arm-speed mapping (3.3) is built and selftested, **not
 headset-tested**.
 
@@ -168,6 +169,57 @@ a row slower than 80% of the sprint but faster than half the run (a jump or a st
 sprint go). Not while standing. When the arms stop, the stick the arms gave fades out over
 ~0.25 s and Jin stops as at a let-go stick.
 
+### 3.6 The boost, 2026-12-10 (supersedes the multiples in 3.3)
+
+The owner, 2026-12-10: "I just tried to swing my arms to sprint, and it looks like it wasn't
+triggering, or if it was, the effect wasn't coming through. Same speed as the sprint speed. I'm
+envisioning that you should be able to go 2.5 times faster, up to 3 times faster if you swing your
+arms, but you have to swing them pretty fast to get up to that 3. Just to make it more like fun,
+if you want to do a quick manual dash, you can sprint your arms real quick, and it'll keep you
+active."
+
+**Why nothing happened.** The swings were detected (`armsprint: arms; ... effort 0.44 (most 0.58)
+-> stick 1.00 (sent), sprint asked, x1.20 ... clicks 29; run 599 / sprint 0 cm/s, Jin 599 cm/s`),
+but every step was left as the game's (`step x1.64 asked: 0 updates scaled ..., 101 no gait
+speeds; 599 -> 599 cm/s (sprint 0 cm/s)`). Three causes:
+1. The multiple was of the game's **sprint** speed, read from the walk/run skill (+0x94). Those
+   slots read as the live gait's speed, one at a time (`run 599 / sprint 0` running, `run 0 /
+   sprint 425`, `run 193 / sprint 193` walking), so the sprint was never known and the step's
+   `NoGait` gate stopped everything.
+2. The step was only stretched once Jin moved at 80% of that sprint; the game never sprinted, so
+   his run (599 cm/s) never qualified.
+3. With the player's own stick pushed fully, `Merge` reported "not moved", so the multiple and the
+   L3 ask flickered off and on (`69 of 72 frames pushed the stick ... clicks 29`), and each flicker
+   clicked L3 again, so a toggling click never held the game's sprint.
+
+**The base** (`StepBase`): the game's sprint when read **and** at least 1.05 x the run read; else
+the run read (>= 300 cm/s); else his own ground speed (taken while his steps are the game's, held
+while stretched, so it cannot run away); else 599 cm/s (his full-stick run, measured 2026-12-10).
+It is never unknown; the move hook logs which base it uses each time it changes (`armsprint: the
+multiple is of his run, 599 cm/s ...`). The step is stretched from his run up (>= 60% of the run).
+
+**The curve** (`SprintMultiple`, defaults `max 3`, `curve 1.6`, the live file's own words):
+
+| Effort | 0.3 | 0.425 | 0.55 (firm) | 0.7 | 0.8 | 0.9 | 1.0 |
+|---|---|---|---|---|---|---|---|
+| Arms (m/s x sensitivity) | 0.98 | 1.19 | 1.41 | 1.68 | 1.85 | 2.03 | 2.2 |
+| x the base | 1.0 | 1.75 | 2.5 | 2.59 | 2.70 | 2.83 | 3.0 |
+
+At 599 cm/s: x2.5 is 1500 cm/s, x3 is 1800 cm/s. The owner's swings on 2026-12-10 read effort
+0.44-0.61 ordinary, 0.75-0.96 hard (sensitivity 1 and 1.3).
+
+**The dash** (`Boost`): the multiple follows what the arms' speed asks now (not the eased effort),
+rising with a 0.12 s time constant, falling with 0.5 s while the arms still run. When the arms stop
+it runs down linearly to x1 over 1 s, and while it is above x1.05 the stick stays pushed, so a
+short burst of fast swings is a dash that carries on for about a second (`armsprint: dash burst:
+x2.43 as the arms stopped ...`). A hard gate (riding, Mushin, a menu, the fists, the bow, a blade
+in a fight, a strike, tracking lost) ends it at once. The step's own ease is 0.15 s (was 0.3).
+
+**The game's sprint** (L3): asked once per run of the arms; a new click only after the ask was gone
+for 0.6 s (`kRewantAfter`). The stretch no longer depends on it. Untested: whether the game's
+on-foot sprint starts from that click at all (no on-foot speed over ~604 cm/s was seen in the
+2026-12-10 log with 29 clicks).
+
 ### 3.4 Direction (`Merge`) and the left stick
 
 - **Stick pushed** (past 0.2): its way is kept; the arms only ever *raise* its push (a light push
@@ -209,8 +261,8 @@ No file or an empty file: **on** with the defaults. Words (lines or one line, an
 | Word | Default | Range | |
 |---|---|---|---|
 | `on` / `off` / `probe` | on | | `probe` runs the detector and logs; nothing reaches the pad or Jin |
-| `max <x>` | 2 | 1 - 3 | Jin's ground speed at full effort, x the game's sprint |
-| `curve <x>` | 1 | 0.5 - 3 | the arms' speed -> ground speed shape past the sprint: 1 in line, 2 the top end later, 0.5 sooner |
+| `max <x>` | 3 | 1 - 3 | Jin's ground speed at full effort, x the base (3.6); firm swings get 1 + 0.75 x (max - 1) |
+| `curve <x>` | 1.6 | 0.5 - 3 | the last stretch, firm swings -> `max`: 1 in line, 2 the top end later, 0.5 sooner |
 | `min_cadence <hz>` | 0.8 | 0.4 - 2.5 | the slowest arm cycle (forward + back) that counts |
 | `sensitivity <x>` | 1 | 0.25 - 4 | scales the arms' measured speed (and the cadence band) |
 | `direction head\|stick\|hands` | head | | the way when the stick is idle (3.4) |

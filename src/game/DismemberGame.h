@@ -5,6 +5,10 @@
 
 #include "game/Dismember.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // dismember.txt (Dismember.h, docs/DISMEMBER.md): the game's side. Install checks the game's
 // dismemberment code and hooks the moment DISMEMBER makes its piece (only to hand the piece to
 // the mod's own call). RealHit gives every real hit to NoteHit: the probe logs what it struck,
@@ -40,6 +44,7 @@ struct Blow {
     bool animal = false;
     bool horse = false;
     bool kageKubi = false;  // Kage-Kubi's target: it cuts the head itself (RealHit KageHead)
+    const char* archetype = "unknown";  // his archetype's name (AnimalKind.h): brutes keep heads
 };
 
 // base: the game's image.
@@ -50,14 +55,19 @@ Config Current();
 // The camera update only (the game's thread, where every hit is made).
 void NoteHit(const Blow& blow);
 // Whether this killing blow, as it lands, would take a part off (JudgeFinisherCut: the cut's
-// own tests, his state before his death, a row for the neck or limb struck): RealHit then makes
-// it the player's own killing hit instead of the game's finisher. `text` gets the reason, for
-// the log. Changes nothing. The camera update only.
+// own tests, his state before his death, a row for the neck or limb struck) AND replace the
+// game's finisher (`finisher replace`): RealHit then makes it the player's own killing hit.
+// With `finisher keep` (the default) it is always false: the finisher plays, and a qualifying
+// neck cut is queued so that his head comes off when he dies in it. `text` gets the reason, for
+// the log. The camera update only.
 bool Qualifies(const Blow& blow, char* text, size_t size);
 void Step(uint64_t now);
 // The backstab (Backstab.h): his neck in the world, the joint of his rig that has the name of Jin's
 // neck joint (13, else 12 or 14; any rig that shares the name, not only Jin's own). False if his
 // rig has none or it cannot be read (`joint` -1). The camera update only.
 bool NeckPoint(uintptr_t jin, uintptr_t person, float out[3], int* joint);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::dismember

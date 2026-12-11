@@ -9,12 +9,15 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "core/Signatures.h"
+#include "feature/Feature.h"
+#include "game/BodyViewGame.h"
 
 // Jin's hair, mask and helmet in the view only (Headwear.h has the rules and the static notes).
 namespace tsv::headwear {
@@ -198,6 +201,28 @@ void NoteProbe(const Facts& f, uint8_t jin, Pass pass, Part part, bool skipped) 
     if (g_viewCount < kMostViews) g_views[g_viewCount++] = {f.view, f.kind, 1};
 }
 
+// Another person's draw (BodyView.h's hide, 2026-12-10): skipped when he is hidden from the
+// view now (BodyViewGame.cpp decides who), the draw is in the main view, through Jin's eyes.
+// His shadow and every other pass keep him, as Jin's own head.
+bool OtherBody(uintptr_t binding, uintptr_t listSlot) {
+    uint64_t owner = 0;
+    if (!binding || !g_skipsReady.load(std::memory_order_relaxed) ||
+        !ReadValue(binding + kBindingOwner, &owner) || !bodyview::Hidden(owner)) {
+        return false;
+    }
+    const uint64_t now = GetTickCount64();
+    if (now - g_firstPersonTick.load(std::memory_order_relaxed) > kFirstPersonMs) return false;
+    uintptr_t list = 0;
+    uint64_t view = 0, mainCamera = 0;
+    int32_t kind = 0;
+    if (!ReadValue(listSlot, &list) || !list || !ReadValue(list, &view) || !view) return false;
+    ReadValue(view + kCameraKind, &kind);
+    if (g_found.mainView) ReadValue(g_base + g_found.mainView, &mainCamera);
+    if (PassOf(view, mainCamera, kind, HookConfig().kind) != Pass::Main) return false;
+    bodyview::NoteSkipped();
+    return true;
+}
+
 // One draw at a site (0 A, 1 B, 2 D, 3 E): true to skip it (set ZF on the game's je for an
 // empty mesh). `record`: the 0x80-byte draw record; `listSlot`: where the site keeps its draw
 // list (Headwear.h ListSlot).
@@ -207,7 +232,7 @@ bool Decide(int site, uintptr_t record, uintptr_t listSlot, bool observe = false
     uintptr_t binding = 0, part = 0, mesh = 0;
     if (!ReadValue(record + kRecordBinding, &binding)) return false;
     Facts f;
-    if (!ReadJin(binding, &f)) return false;
+    if (!ReadJin(binding, &f)) return !observe && OtherBody(binding, listSlot);
     if (!ReadValue(record + kRecordPart, &part) || !ReadValue(part, &mesh)) return false;
     const Config& c = HookConfig();
     const uint8_t jin = MatchJin(f.owner, f.link, f.hero, f.model);
@@ -576,6 +601,8 @@ void Poll(const std::wstring& dir) {
     bool hvExists = false;
     const std::string hvText = ReadText(dir + L"head_view.txt", &hvExists);
     const HeadView hv = hvExists ? ParseHeadView(hvText) : HeadView{};
+    // Other people's bodies against the view (BodyView.h): its words in the same file.
+    bodyview::SetFile(hvExists, hvText);
     if (!g_headViewSaid || hv != g_headView) {
         g_headViewSaid = true;
         g_headView = hv;
@@ -627,9 +654,10 @@ void Poll(const std::wstring& dir) {
             understood ? "" : "; a word of headwear.txt NOT understood");
     }
     const bool installed = g_installed.load(std::memory_order_acquire);
-    if (next.active()) MakeHooks(next);
+    const bool bodies = bodyview::HideWanted();  // other people's hide needs the skips too
+    if (next.active() || bodies) MakeHooks(next);
     g_probe.store(next.probe && installed, std::memory_order_relaxed);
-    g_active.store(next.active() && installed, std::memory_order_relaxed);
+    g_active.store((next.active() || bodies) && installed, std::memory_order_relaxed);
     NoteHeadViewState();
     if (!next.probe) return;
     const uint64_t now = GetTickCount64();
@@ -646,5 +674,31 @@ void NoteFirstPerson() {
     const uint64_t last = g_firstPersonTick.exchange(now, std::memory_order_relaxed);
     if (now - last > kFirstPersonMs) g_firstPersonSince.store(now, std::memory_order_relaxed);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "headwear"; }
+    // Jin's hair, mask and helmet in the view only: the empty-mesh skips.
+    bool Install(const feature::InstallCtx& c) override {
+        headwear::Install(c.base);
+        return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // Jin's hair, mask and helmet left out of the view only, his shadow keeping them, and
+        // the read-only probe (HeadwearGame.h): the launcher's three files, headwear.txt and
+        // headwear_probe.txt.
+        headwear::Poll(v.Dir());
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::headwear

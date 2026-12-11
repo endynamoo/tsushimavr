@@ -6,11 +6,15 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/ArmSprint.h"
 #include "game/CombatPace.h"
 #include "game/GhostHost.h"
@@ -53,6 +57,8 @@ std::atomic<ULONGLONG> g_stickTick{0};
 std::atomic<bool> g_free{false};
 std::atomic<bool> g_onFoot{false};  // not riding or climbing (Mushin's travel, SetOnFoot)
 std::atomic<uintptr_t> g_foe{0};          // in a finisher, the enemy
+std::atomic<float> g_dashFastest{0.0f};  // SetDash's: 0 the dash's own
+std::atomic<float> g_dashPullTime{0.0f};
 std::atomic<uintptr_t> g_dash{0};         // the mod's own dash (Mushin's, Kage-Kubi's): Jin to him, fast
 std::atomic<ULONGLONG> g_foeSeenTick{0};  // the enemy goes through this hook too
 std::atomic<float> g_foeAdd[2] = {};      // his share of the pull, for his next turn
@@ -207,6 +213,9 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
     static float most = 1.0f, before = 0.0f, after = 0.0f, time = 0.0f;
     static float arms = 0.0f, armsTime = 0.0f, target = 0.0f, targetTime = 0.0f;
     static bool was = false;
+    static ULONGLONG offAt = 0;
+    static int baseSaid = -1;
+    static ULONGLONG baseSaidAt = 0;
     armsprint::StepIn in;
     const ULONGLONG at = g_armTick.load(std::memory_order_relaxed);
     const bool fresh = at != 0 && tick - at <= kArmFreshMs;
@@ -217,17 +226,42 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
     in.dash = dash;
     in.mushin = mushin::Active();
     in.walkGround = walkGround;
-    float run = 0.0f;
-    mushinloco::GaitSpeeds(&run, &in.sprint);
+    mushinloco::GaitSpeeds(&in.run, &in.sprint);
     in.dt = dt;
     const float length = std::sqrt(step[0] * step[0] + step[1] * step[1]);
     const float scale = g_armSpeed.Update(step, in);
     // On while the arms sprint (from the game's sprint threshold up), so the log shows the
-    // mapping at x1 too.
-    const bool on = in.want > 1.0f || energy > 0.0f;
+    // mapping at x1 too; held 0.3 s so a flicker of the pad's thread is not an end.
+    const bool onNow = in.want > 1.0f || energy > 0.0f;
+    if (onNow) offAt = 0;
+    else if (was && offAt == 0) offAt = tick;
+    const bool on = onNow || (was && tick - offAt < 300);
+    // The base the multiple is of (ArmSprint.h StepBase): said once each time it changes (at
+    // most every 5 s), so a fallback is never silent.
+    if (onNow && g_armSpeed.gate() == armsprint::StepGate::Scaled) {
+        const armsprint::BaseSpeed& b = g_armSpeed.base();
+        if (static_cast<int>(b.kind) != baseSaid && (baseSaidAt == 0 || tick - baseSaidAt >= 5000)) {
+            baseSaid = static_cast<int>(b.kind);
+            baseSaidAt = tick;
+            Log("armsprint: the multiple is of his %s, %.0f cm/s (read: run %.0f, sprint %.0f "
+                "cm/s)%s",
+                armsprint::BaseName(b.kind), b.speed, in.run, in.sprint,
+                b.kind == armsprint::Base::Sprint || b.kind == armsprint::Base::Run
+                    ? ""
+                    : ": the gait speeds are not read, so a fallback");
+        }
+    }
     if (on) {
         ++gates[static_cast<int>(g_armSpeed.gate())];
         most = std::fmax(most, scale);
+        // The test sheet's proof: one line when his steps reach twice the sprint (30 s apart).
+        static ULONGLONG twiceSaid = 0;
+        if (armsprint::ReachedTwice(scale) && (twiceSaid == 0 || tick - twiceSaid >= 30000)) {
+            twiceSaid = tick;
+            Log("armsprint: x2 reached: his step x%.2f his own (%.0f cm/s %s base, arms %.2f m/s)",
+                scale, g_armSpeed.base().speed, armsprint::BaseName(g_armSpeed.base().kind),
+                energy);
+        }
         if (dt > 0.0f && dt <= 0.25f && std::isfinite(length)) {
             before += length;
             after += length * scale;
@@ -243,25 +277,28 @@ void ArmSprintStep(float step[2], float dt, bool walkGround, bool pair, bool das
     }
     const auto log = [&](const char* when) {
         // The mapping, the second's means: the arms' speed -> the ground speed wanted -> got.
-        Log("armsprint: arms %.2f m/s -> x%.2f the sprint = %.0f cm/s wanted (sprint %.0f); "
-            "ground %.0f cm/s (the game's %.0f)%s",
-            armsTime > 0.0f ? arms / armsTime : 0.0f, in.want,
-            targetTime > 0.0f ? target / targetTime : in.want * in.sprint, in.sprint,
+        const float meanArms = armsTime > 0.0f ? arms / armsTime : 0.0f;
+        const armsprint::BaseSpeed& b = g_armSpeed.base();
+        Log("armsprint: x%.2f (effort %.2f, arms %.2f m/s) of %.0f cm/s %s base -> %.0f cm/s "
+            "wanted; ground %.0f cm/s (the game's %.0f)%s",
+            in.want, armsprint::Detector::EffortOf(meanArms), meanArms, b.speed,
+            armsprint::BaseName(b.kind),
+            targetTime > 0.0f ? target / targetTime : in.want * b.speed,
             time > 0.0f ? after / time : 0.0f, time > 0.0f ? before / time : 0.0f, when);
         Log("armsprint: step x%.2f asked%s: %u updates scaled (up to x%.2f), left as the game's: "
-            "%u not sprinting yet, %u not his walk/run (jump, fall, dodge, roll, ...), %u a game "
-            "move's step, %u a pair, %u the dash, %u Mushin, %u not on foot, %u no gait speeds; "
-            "%.0f -> %.0f cm/s (sprint %.0f cm/s)",
+            "%u not running yet, %u not his walk/run (jump, fall, dodge, roll, ...), %u a game "
+            "move's step, %u a pair, %u the dash, %u Mushin, %u not on foot; "
+            "%.0f -> %.0f cm/s (run %.0f / sprint %.0f cm/s read)",
             in.want, when, gates[static_cast<int>(armsprint::StepGate::Scaled)], most,
-            gates[static_cast<int>(armsprint::StepGate::NotSprint)],
+            gates[static_cast<int>(armsprint::StepGate::NotRunning)],
             gates[static_cast<int>(armsprint::StepGate::NotWalk)],
             gates[static_cast<int>(armsprint::StepGate::GameMove)],
             gates[static_cast<int>(armsprint::StepGate::Pair)],
             gates[static_cast<int>(armsprint::StepGate::Dash)],
             gates[static_cast<int>(armsprint::StepGate::Mushin)],
             gates[static_cast<int>(armsprint::StepGate::NotFoot)],
-            gates[static_cast<int>(armsprint::StepGate::NoGait)],
-            time > 0.0f ? before / time : 0.0f, time > 0.0f ? after / time : 0.0f, in.sprint);
+            time > 0.0f ? before / time : 0.0f, time > 0.0f ? after / time : 0.0f, in.run,
+            in.sprint);
         for (uint32_t& g : gates) g = 0;
         most = 1.0f;
         before = after = time = 0.0f;
@@ -424,6 +461,139 @@ void DashHeight(uintptr_t object, const float now[2], const float next[2],
         Log("dash: done: %.2f s, the ground known in %d of %d frames, at most %.1f cm over it "
             "(%.1f on average), %.0f cm of rising ground followed; the game's height again",
             s.time, s.grounded, s.frames, s.most, s.time > 0.0f ? s.sum / s.time : 0.0f, s.rise);
+    }
+}
+
+// The attack lunge (Lunge.h, lunge.txt): asked by the camera update (Lunge), made in Jin's
+// move commit after every other add, so that its stop short of the target counts them. Under
+// g_lock.
+lunge::Push g_lunge;
+lunge::Request g_lungeAsk;
+bool g_lungeAsked = false;
+ULONGLONG g_lungeAskTick = 0;
+bool g_lungeWallWaits = false;  // the wall ray answered before the push began
+float g_lungeWallAt[3] = {};
+ULONGLONG g_lungeSeen = 0;      // his last update that stepped it
+int g_lungeLogs = 0;
+constexpr int kMostLungeLogs = 400;
+constexpr ULONGLONG kLungeAskMs = 200;   // an ask older than this is dropped
+constexpr ULONGLONG kLungeLostMs = 500;  // no update of his for this long ends the push
+
+// "<swing N (1450 cm/s)>" for the log.
+void LungeName(const lunge::Request& r, char* out, size_t size) {
+    std::snprintf(out, size, "%s %u (%.0f cm/s)", lunge::SourceName(r.source), r.number, r.speed);
+}
+
+// "toward 1A2B3C (his attack target)" or "along the gaze (no target)".
+void LungeToward(const lunge::Request& r, char* out, size_t size) {
+    if (r.aim.who) {
+        std::snprintf(out, size, "toward %llX (%s)", static_cast<unsigned long long>(r.aim.who),
+                      lunge::TowardName(r.aim.toward));
+    } else {
+        std::snprintf(out, size, "along %s", lunge::TowardName(r.aim.toward));
+    }
+}
+
+// One line for each lunge, when it is over.
+void LungeSay(const lunge::Push& p) {
+    if (g_lungeLogs >= kMostLungeLogs) return;
+    ++g_lungeLogs;
+    const lunge::Request& r = p.request();
+    char name[64], toward[96], how[128];
+    LungeName(r, name, sizeof(name));
+    LungeToward(r, toward, sizeof(toward));
+    switch (p.end()) {
+        case lunge::End::Short:
+            std::snprintf(how, sizeof(how), "stopped %.1f m short", r.stopShort / 100.0f);
+            break;
+        case lunge::End::Wall:
+            std::snprintf(how, sizeof(how), "stopped %.1f m short of a wall %.2f m along",
+                          lunge::kStandOff / 100.0f, p.wall() / 100.0f);
+            break;
+        case lunge::End::Gated:
+            std::snprintf(how, sizeof(how), "cut short: %s", lunge::GateName(p.gate()));
+            break;
+        case lunge::End::Lost:
+            std::snprintf(how, sizeof(how), "lost: no update of his");
+            break;
+        default:
+            if (p.gapLeft() >= 0.0f) {
+                std::snprintf(how, sizeof(how), "the whole push, %.2f m from him",
+                              p.gapLeft() / 100.0f);
+            } else {
+                std::snprintf(how, sizeof(how), "the whole push");
+            }
+            break;
+    }
+    Log("lunge: %s -> %.2f m %s over %.2f s (%s; asked %.2f m over %.2f s)", name,
+        p.pushed() / 100.0f, toward, p.elapsed(), how, r.distance / 100.0f, r.seconds);
+}
+
+void LungeApplyWall(const float at[3]) {
+    const float* start = g_lunge.start();
+    const float* way = g_lunge.way();
+    g_lunge.SetWall((at[0] - start[0]) * way[0] + (at[1] - start[1]) * way[1]);
+}
+
+// Each of Jin's updates: begins the lunge asked (or says why not), and adds its step to `add`.
+// `next`: where the game puts him, before `add`.
+void LungeStep(const float now[2], const float next[2], float add[2], float dt, ULONGLONG tick,
+               bool pair, bool finisher, bool dash, bool steady) {
+    if (!g_lungeAsked && !g_lunge.running()) return;
+    lunge::GateIn gates;
+    gates.onFoot = g_onFoot.load(std::memory_order_relaxed);
+    gates.pair = pair;
+    gates.finisher = finisher;
+    gates.dash = dash;
+    // Without the move solve's hooks his solves are not known: taken as on the ground.
+    gates.ground = steady || !movesolve::Ready();
+    gates.roomBlocked = g_strict && g_mover.blocked();
+    gates.roomWay[0] = g_mover.blockedWay()[0];
+    gates.roomWay[1] = g_mover.blockedWay()[1];
+    if (g_lungeAsked) {
+        g_lungeAsked = false;
+        if (tick - g_lungeAskTick <= kLungeAskMs) {
+            const lunge::Gate gate = lunge::GateOf(gates, g_lungeAsk.aim.way);
+            if (gate != lunge::Gate::Open) {
+                if (g_lungeLogs < kMostLungeLogs) {
+                    ++g_lungeLogs;
+                    char name[64], toward[96];
+                    LungeName(g_lungeAsk, name, sizeof(name));
+                    LungeToward(g_lungeAsk, toward, sizeof(toward));
+                    Log("lunge: %s -> none %s: %s", name, toward, lunge::GateName(gate));
+                }
+                g_lungeWallWaits = false;
+            } else {
+                if (g_lunge.running()) {
+                    g_lunge.Lose();
+                    LungeSay(g_lunge);
+                }
+                g_lunge.Begin(g_lungeAsk, now);
+                g_lungeSeen = tick;
+                if (g_lungeWallWaits) {
+                    LungeApplyWall(g_lungeWallAt);
+                    g_lungeWallWaits = false;
+                }
+            }
+        }
+    }
+    if (!g_lunge.running()) return;
+    if (tick - g_lungeSeen > kLungeLostMs) {
+        g_lunge.Lose();
+        LungeSay(g_lunge);
+        return;
+    }
+    g_lungeSeen = tick;
+    const float placed[2] = {next[0] + add[0], next[1] + add[1]};
+    const uint64_t who = g_lunge.request().aim.who;
+    float target[2] = {};
+    const bool known = who && ReadPlace(static_cast<uintptr_t>(who), target);
+    float step[2];
+    const lunge::End end = g_lunge.Step(placed, known, target, dt, gates, step);
+    add[0] += step[0];
+    add[1] += step[1];
+    if (end != lunge::End::Running) {
+        LungeSay(g_lunge);
     }
 }
 
@@ -678,6 +848,7 @@ void OnCopy(SafetyHookContext& ctx) {
     // after the collision. Any other move (a jump, a vault, ...) keeps the old stretch.
     const bool solved = movesolve::TakeCovered();
     const bool walkGround = movesolve::TakeWalkGround();  // Mushin's speed (MushinSpeed.h)
+    const bool steady = movesolve::TakeSteady();          // the attack lunge (Lunge.h)
     // Native locomotion (MushinLoco.h): his walk/run step is the game's own at his real speed, so
     // the combat pace judges it as outside the focus, and no momentum is built.
     const bool native = mushinloco::Native();
@@ -804,12 +975,18 @@ void OnCopy(SafetyHookContext& ctx) {
     float dashPlace[2];
     if (!foe && dash && ReadPlace(dash, dashPlace)) {
         float jinMove[2];
-        owndash::DashPull(now, dashPlace, dt, jinMove);
+        const float fastest = g_dashFastest.load(std::memory_order_relaxed);
+        const float pullTime = g_dashPullTime.load(std::memory_order_relaxed);
+        owndash::DashPull(now, dashPlace, dt, jinMove,
+                          fastest > 0.0f ? fastest : owndash::kDashFastest,
+                          pullTime > 0.0f ? pullTime : owndash::kDashPullTime);
         add[0] += jinMove[0];
         add[1] += jinMove[1];
         pullMoved[0] += jinMove[0];
         pullMoved[1] += jinMove[1];
     }
+    // The attack lunge (Lunge.h): last, so that its stop short of him counts every other add.
+    LungeStep(now, next, add, dt, tick, gameMoves, foe != 0, dash != 0 || g_dashing, steady);
     if (add[0] != 0.0f || add[1] != 0.0f) {
         next[0] += add[0];
         next[1] += add[1];
@@ -1046,9 +1223,44 @@ bool PairMoves() {
            g_pairMoves.load(std::memory_order_relaxed);
 }
 
-void SetDash(uintptr_t foe) {
+void SetDash(uintptr_t foe, float fastest, float pullTime) {
+    g_dashFastest.store(foe ? fastest : 0.0f, std::memory_order_relaxed);
+    g_dashPullTime.store(foe ? pullTime : 0.0f, std::memory_order_relaxed);
     if (g_dash.exchange(foe, std::memory_order_relaxed) != foe && foe) {
-        Log("pull: Jin dashes to %llX (the standoff chain)", static_cast<unsigned long long>(foe));
+        Log("pull: Jin dashes to %llX (%s)", static_cast<unsigned long long>(foe),
+            fastest > 0.0f ? "Kage-Kubi's blink" : "the standoff chain");
+    }
+}
+
+void Lunge(const lunge::Request& r) {
+    std::lock_guard guard(g_lock);
+    g_lungeAsk = r;
+    g_lungeAsked = true;
+    g_lungeAskTick = GetTickCount64();
+    g_lungeWallWaits = false;
+}
+
+void LungeRaise(lunge::Source source, uint32_t number, float distance, float seconds, float speed) {
+    std::lock_guard guard(g_lock);
+    if (g_lungeAsked && g_lungeAsk.source == source && g_lungeAsk.number == number) {
+        g_lungeAsk.distance = std::fmax(g_lungeAsk.distance, distance);
+        g_lungeAsk.seconds = std::fmax(g_lungeAsk.seconds, seconds);
+        g_lungeAsk.speed = std::fmax(g_lungeAsk.speed, speed);
+    }
+    g_lunge.Raise(source, number, distance, seconds, speed);
+}
+
+void LungeWall(lunge::Source source, uint32_t number, const float at[3]) {
+    if (!std::isfinite(at[0] + at[1] + at[2])) return;
+    std::lock_guard guard(g_lock);
+    if (g_lungeAsked && g_lungeAsk.source == source && g_lungeAsk.number == number) {
+        std::memcpy(g_lungeWallAt, at, sizeof(g_lungeWallAt));
+        g_lungeWallWaits = true;
+        return;
+    }
+    const lunge::Request& r = g_lunge.request();
+    if (g_lunge.running() && r.source == source && r.number == number) {
+        LungeApplyWall(at);
     }
 }
 
@@ -1122,5 +1334,31 @@ void Unlead(uintptr_t person) {
     }
     g_leading.store(CountLed(), std::memory_order_relaxed);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "roommove"; }
+    // Optional: without it, Jin does not follow the player's steps.
+    bool Install(const feature::InstallCtx& c) override {
+        roommove::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        roommove::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        roommove::SetPace(switches::SwitchOn(v.Dir(), L"combat_pace.txt"));
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::roommove

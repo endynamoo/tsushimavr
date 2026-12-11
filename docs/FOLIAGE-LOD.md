@@ -63,6 +63,7 @@ Words, in any order (`#` starts a comment). No file: the defaults.
 | `align on/off` | on | | the shader's ranges in line with the CPU's |
 | `centre on/off` | on | | both eyes' ring from the pair's centre |
 | `off` | | | the game's own distances (no align, no centring) |
+| `ride ...`, `ride_far`, `ride_bushes`, `ride_shadows`, `ride_speed`, `probe` | | | riding: the distances further on a moving horse, and the ride probe ([RIDE-POPIN.md](RIDE-POPIN.md)) |
 
 The launcher's Picture page has it as a choice: layered and aligned (no file), detailed grass only
 as before (`flowers 1`, `align off`, `centre off`, `blend 0`), and the game's own (`off`).

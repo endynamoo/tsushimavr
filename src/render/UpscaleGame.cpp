@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/SyncStereoGame.h"
 #include "render/FfxApi.h"
 
@@ -569,5 +570,24 @@ GameView Game() {
     std::lock_guard lock(g_viewLock);
     return g_view;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "upscale"; }
+    // upscale.txt (docs/UPSCALE.md): with `fsr`, a watch on the game's FidelityFX calls through
+    // its import table (logs only; nothing is changed in them).
+    bool Install(const feature::InstallCtx& c) override {
+        upscale::Install(c.base, c.dir);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::upscale

@@ -7,8 +7,10 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/ItemBannerGame.h"
 #include "render/ShaderSet.h"
 #include "xr/HudLayout.h"
+#include "xr/LayerStall.h"
 
 namespace tsv::xr::hudlayer {
 namespace {
@@ -55,6 +57,7 @@ ID3D12PipelineState* g_probePso = nullptr;
 bool g_probeTried = false;
 uint64_t g_probeFrames = 0;
 hud::CrossHold g_hold;
+hud::NoticeHold g_notice;  // a notice that never goes (the probe's banner region)
 int g_heldBits = 0;  // what Record gave the shader (extra.w), for the eyes too
 LARGE_INTEGER g_lastProbe{};
 
@@ -94,7 +97,7 @@ bool CreatePipeline(DXGI_FORMAT format) {
     parameter[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     parameter[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter[1].Constants.ShaderRegister = 0;
-    parameter[1].Constants.Num32BitValues = 16;
+    parameter[1].Constants.Num32BitValues = 20;
     parameter[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     parameter[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameter[2].DescriptorTable.NumDescriptorRanges = 1;
@@ -196,6 +199,7 @@ void DestroyProbe() {
     g_probePso = nullptr;
     g_probeFrames = 0;
     g_hold = hud::CrossHold{};
+    g_notice = hud::NoticeHold{};
     g_heldBits = 0;
     g_lastProbe.QuadPart = 0;
 }
@@ -270,7 +274,7 @@ bool CreateProbe() {
 
 // The probe's draw and copy for this frame, and the hold from kProbeSlots - 1 frames ago:
 // the held bits for the shader (extra.w). The root signature, heaps and tables are set.
-int Probe(ID3D12GraphicsCommandList* list, const float constants[16]) {
+int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
     if (!g_probeTried) {
         g_probeTried = true;
         CreateProbe();
@@ -300,9 +304,26 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[16]) {
                 (g_hold.held & hud::kCrossCard) ? "held on its own quad" : "gone (held time over)",
                 popup, banner);
         }
+        // A notice that never goes (HudLayout.h NoticeHold): the banner region's cover and
+        // signature, the same picture for notice_max s.
+        const float cover = sums[2] == sums[2] ? sums[2] : 0.0f;
+        const float weighted = sums[3] == sums[3] ? sums[3] : 0.0f;
+        const bool wasOff = g_notice.off;
+        g_notice.Update(cover, weighted, dt, g_settings.noticeMax);
+        if (wasOff != g_notice.off) {
+            if (g_notice.off) {
+                Log("hud: a notice in the banner's region stayed the same for %.0f s: taken out of "
+                    "the headset until it goes or changes (cover %.1f, signature %.3f, %d so far; "
+                    "notice_max = 0 in hud.txt keeps it)",
+                    g_settings.noticeMax, cover, g_notice.signature, g_notice.taken);
+            } else {
+                Log("hud: the notice taken out of the banner's region went or changed (cover %.1f)",
+                    cover);
+            }
+        }
     }
     ++g_probeFrames;
-    float probe[16];
+    float probe[20];
     std::memcpy(probe, constants, sizeof(probe));
     probe[7] = 3.0f;   // mask.w: the probe
     probe[11] = 0.0f;  // extra.w: nothing held
@@ -312,7 +333,7 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[16]) {
     D3D12_RECT scissor{0, 0, 1, 1};
     list->RSSetViewports(1, &viewport);
     list->RSSetScissorRects(1, &scissor);
-    list->SetGraphicsRoot32BitConstants(1, 16, probe, 0);
+    list->SetGraphicsRoot32BitConstants(1, 20, probe, 0);
     list->SetPipelineState(g_probePso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);
@@ -342,6 +363,7 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[16]) {
     list->ResourceBarrier(1, &barrier);
     int bits = g_hold.held;
     if (g_settings.cardScale > 0.0f) bits |= 8;  // the card on its own quad
+    if (g_notice.off) bits |= 16;                // a notice that never goes, taken out
     return bits;
 }
 
@@ -354,7 +376,7 @@ void ReadSettings() {
         "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
         "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d "
         "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s card_scale=%.2f "
-        "card_hold=%.2f s card_frames=%d",
+        "card_hold=%.2f s card_frames=%d stall_guard=%d notice_max=%.0f s",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
@@ -362,7 +384,7 @@ void ReadSettings() {
         g_settings.top, g_settings.mask, g_settings.fullLayer ? 1 : 0,
         g_settings.prompts ? 1 : 0, g_settings.fightClean ? 1 : 0, g_settings.fightRadius,
         g_settings.promptsEase, g_settings.cardScale, g_settings.cardHold,
-        g_settings.cardFrames);
+        g_settings.cardFrames, g_settings.stallGuard ? 1 : 0, g_settings.noticeMax);
 }
 
 }  // namespace
@@ -397,6 +419,7 @@ bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_
         g_swapchain = XR_NULL_HANDLE;
         return false;
     }
+    layerstall::Chains().Create(layerstall::Chain::Hud);
     uint32_t count = 0;
     result = xrEnumerateSwapchainImages(g_swapchain, 0, &count, nullptr);
     if (XR_SUCCEEDED(result) && count) {
@@ -474,7 +497,7 @@ bool Wanted() {
 
 bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             D3D12_GPU_DESCRIPTOR_HANDLE source, D3D12_GPU_DESCRIPTOR_HANDLE beforeUi,
-            bool haveBeforeUi, float promptShare, const float* tint) {
+            bool haveBeforeUi, float promptShare, const float* tint, bool neutralUi) {
     g_drawn = false;
     g_promptShare = 0.0f;
     g_bannerOn = false;
@@ -501,6 +524,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
         return false;
     }
     g_acquired = true;
+    layerstall::Chains().Acquire(layerstall::Chain::Hud);
     // Acquired in RENDER_TARGET (XR_KHR_D3D12_enable), released in it: no transition.
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
     rtv.ptr += static_cast<SIZE_T>(index) * g_rtvSize;
@@ -511,20 +535,22 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->SetGraphicsRootDescriptorTable(2, beforeUi);
     // shaders/hud.hlsl: info (band, opacity, key, layout), mask (on, threshold, full layer, -),
     // extra (the prompt line's share: only with the parts and the split's pair), tint (the hit
-    // tint guard's colour and level: render/HudTint.h, only with the pair).
+    // tint guard's colour and level: render/HudTint.h, only with the pair), fit (a see-through
+    // grey UI's world kept off the quads: HudLayout.h NeutralUi, with the pair and the guard on).
     const float prompt = g_settings.layout == 1 && haveBeforeUi && promptShare > 0.0f
                              ? (promptShare < 1.0f ? promptShare : 1.0f)
                              : 0.0f;
     const bool guard = haveBeforeUi && tint && tint[3] > 0.0f;
     const bool banner = BannerWanted(haveBeforeUi);
     const bool popup = PopupWanted(haveBeforeUi);
-    float constants[16] = {g_settings.band,   g_settings.opacity,
+    float constants[20] = {g_settings.band,   g_settings.opacity,
                                  g_settings.key,    static_cast<float>(g_settings.layout),
                                  haveBeforeUi ? 1.0f : 0.0f, g_settings.mask,
                                  g_settings.fullLayer ? 1.0f : 0.0f, 0.0f,
                                  prompt, banner ? 1.0f : 0.0f, popup ? 1.0f : 0.0f, 0.0f,
                                  guard ? tint[0] : 0.0f, guard ? tint[1] : 0.0f,
-                                 guard ? tint[2] : 0.0f, guard ? (tint[3] < 1.0f ? tint[3] : 1.0f) : 0.0f};
+                                 guard ? tint[2] : 0.0f, guard ? (tint[3] < 1.0f ? tint[3] : 1.0f) : 0.0f,
+                                 haveBeforeUi && neutralUi ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
     // The regions held (hud::CrossHold): only with the parts and the split's pair.
     g_heldBits = g_settings.layout == 1 && haveBeforeUi ? Probe(list, constants) : 0;
     constants[11] = static_cast<float>(g_heldBits);
@@ -536,7 +562,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     D3D12_RECT scissor{0, 0, static_cast<LONG>(g_width), static_cast<LONG>(g_height)};
     list->RSSetViewports(1, &viewport);
     list->RSSetScissorRects(1, &scissor);
-    list->SetGraphicsRoot32BitConstants(1, 16, constants, 0);
+    list->SetGraphicsRoot32BitConstants(1, 20, constants, 0);
     // Which way the HUD is cut, for the log when it changes.
     static int lastWay = -1;
     if (lastWay != (haveBeforeUi ? 1 : 0)) {
@@ -549,7 +575,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->DrawInstanced(3, 1, 0, 0);
     g_drawn = true;
     g_promptShare = prompt;
-    g_bannerOn = banner;
+    g_bannerOn = banner && !(g_heldBits & 16);  // a notice taken out: no banner quad
     g_popupOn = popup;
     g_cardOn = (g_heldBits & 8) && (g_heldBits & hud::kCrossCard);
     // The prompt line's quad comes and goes (worldui::PromptLine), for the log.
@@ -586,15 +612,17 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     // shaders/hud.hlsl: info (band, the UI's share, no key, layout), mask (the split's pair,
     // threshold, full layer, where: xr/WorldUi.h EyesMode), extra (no prompt line: the eyes
     // never leave it out; the banner and the pop-ups, which are on their own quads, are left
-    // out), tint (no guard: the eyes keep what the game shows).
+    // out), tint (no guard: the eyes keep what the game shows), fit (none: the eyes show the
+    // world under the UI anyway).
     const float share = weight > 1.0f ? 1.0f : weight;
-    const float constants[16] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
+    const float constants[20] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
                                  1.0f, g_settings.mask, g_settings.fullLayer ? 1.0f : 0.0f, mode,
                                  0.0f, BannerWanted(true) ? 1.0f : 0.0f,
                                  PopupWanted(true) ? 1.0f : 0.0f,
                                  static_cast<float>(g_heldBits),
+                                 0.0f, 0.0f, 0.0f, 0.0f,
                                  0.0f, 0.0f, 0.0f, 0.0f};
-    list->SetGraphicsRoot32BitConstants(1, 16, constants, 0);
+    list->SetGraphicsRoot32BitConstants(1, 20, constants, 0);
     list->SetPipelineState(g_eyePso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);
@@ -607,6 +635,7 @@ void Release() {
     }
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     xrReleaseSwapchainImage(g_swapchain, &release);
+    layerstall::Chains().Release(layerstall::Chain::Hud);
     g_acquired = false;
 }
 
@@ -659,6 +688,10 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         // A card held on its own quad (hud::CardBox): the quads whose rectangles meet it are
         // left out (they are empty then: the shader keeps their regions in the eyes).
         const bool card = g_cardOn;
+        // A new item's card (item_banner.txt, game/ItemBanner.h): kept off the headset, a banner
+        // says what came. The quads that meet it stay left out (empty), and the eyes leave the
+        // card's region out while it is held, so nothing of it shows.
+        const bool cardOff = itembanner::KeepCardOff(card);
         const hud::Part* parts = hud::Parts();
         int count = 0;
         for (int i = 0; i < hud::kParts; ++i) {
@@ -667,7 +700,7 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
                  hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, parts[i]),
                  parts[i].u0, parts[i].v0, parts[i].u1, parts[i].v1);
         }
-        if (card && count < maxQuads) {
+        if (card && !cardOff && count < maxQuads) {
             const hud::Part& c = hud::CardBox();
             fill(&quads[count++],
                  hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, c,
@@ -734,6 +767,7 @@ void Destroy() {
     g_acquired = false;
     if (g_swapchain != XR_NULL_HANDLE) {
         xrDestroySwapchain(g_swapchain);
+        layerstall::Chains().Destroy(layerstall::Chain::Hud);
         g_swapchain = XR_NULL_HANDLE;
     }
     g_images.clear();

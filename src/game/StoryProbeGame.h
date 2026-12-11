@@ -6,6 +6,10 @@
 
 #include "game/StoryProbe.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The story stamp's read-only probe (story.txt with `probe`; off with no file; the pure part is
 // StoryProbe.h, docs/STORY-STAMP.md). Every task's state once a second in every world, its
 // changes with where Jin stood, and whole snapshots of each new graph. Nothing is ever written
@@ -43,5 +47,9 @@ int JinRiding(uintptr_t* horse);
 uintptr_t RuntimeTask(uint32_t word, uint64_t id);
 // The node at `slot`, checked: a mission node (type 0) with id `id`.
 uintptr_t MissionNode(int16_t slot, uint64_t id);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// story.txt's probe: its read, and every image.
+feature::Feature& TableRow();
 
 }  // namespace tsv::storyprobe

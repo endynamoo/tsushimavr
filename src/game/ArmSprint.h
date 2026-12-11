@@ -27,8 +27,10 @@
 // The speed (Map): effort 0..1 from the energy between kStartEnergy and kFullEnergy. Below
 // kSprintEffort the arms push the stick from kWalkStick (a walk) to 1 (the game's run); at it
 // they ask for the game's sprint (its L3 click), and from there up Jin's ground speed is set by
-// the arms (SprintMultiple): the game's sprint at the threshold, rising with the arms' speed to
-// `max` x the sprint at full effort, shaped by `curve`. The owner, 2026-12-09: "When you use your
+// the arms (SprintMultiple): x1 the base (StepBase: the game's sprint when read, else his run) at
+// the threshold, x2.5 at firm swings, `max` (3) at full effort. It does not wait for the game's
+// sprint: his run is stretched too (2026-12-10). A burst of fast swings is a dash (Boost) that
+// runs down over kDashDecay after the arms stop. The owner, 2026-12-09: "When you use your
 // arms you should sprint even faster than Jin's sprint. Arms really fast = much faster. It's in
 // line with how fast your arms are moving - not additive, a threshold thing." So it is a mapping
 // (arm speed -> ground speed), not a bonus on top of whatever the game gives: Stretch scales his
@@ -63,10 +65,17 @@ inline const char* DirectionName(Direction d) {
     return "?";
 }
 
-inline constexpr float kMaxDefault = 2.0f;  // x the game's sprint at full effort (the owner)
+// x the base speed at full effort. The owner, 2026-12-10: "you should be able to go 2.5 times
+// faster, up to 3 times faster if you swing your arms, but you have to swing them pretty fast to
+// get up to that 3." So 3 at full effort, and 2.5 at firm swings (kFirmEffort, below).
+inline constexpr float kMaxDefault = 3.0f;
+// The log's proof for the test sheet (2026-12-10): a step scaled this far past the sprint is
+// "twice the sprint reached" (a little under 2: the stretch eases in).
+inline constexpr float kTwiceSeen = 1.9f;
+inline bool ReachedTwice(float scale) { return scale >= kTwiceSeen; }
 inline constexpr float kMaxLeast = 1.0f;
 inline constexpr float kMaxMost = 3.0f;
-inline constexpr float kCurveDefault = 1.0f;  // 1: in line with the arms; > 1 the top end later
+inline constexpr float kCurveDefault = 1.6f;  // the last stretch to `max`: > 1 the top end later
 inline constexpr float kCurveLeast = 0.5f;
 inline constexpr float kCurveMost = 3.0f;
 inline constexpr float kMinCadenceDefault = 0.8f;  // arm cycles a second (one forward + back)
@@ -220,6 +229,14 @@ inline const char* GateName(Gate g) {
         case Gate::Strike: return "strike";
     }
     return "?";
+}
+
+// A hard gate (riding, Mushin, a menu, the fists, the bow, a blade in a fight, a strike, off,
+// not tracked) ends the arms' push and any dash at once; the soft ones (idle, one hand, same
+// phase, no cadence) let it ease out.
+inline bool HardGate(Gate g) {
+    return g != Gate::Sprinting && g != Gate::Idle && g != Gate::OneHand &&
+           g != Gate::SamePhase && g != Gate::Cadence;
 }
 
 struct Frame {
@@ -389,9 +406,7 @@ public:
         r.gate = g;
         // A hard gate (riding, Mushin, a menu, the fists, the bow, a strike, ...) ends it at
         // once, with no tail: the arms' push is gone this frame.
-        const bool hard = g != Gate::Sprinting && g != Gate::Idle && g != Gate::OneHand &&
-                          g != Gate::SamePhase && g != Gate::Cadence;
-        if (hard) effort_ = 0.0f;
+        if (HardGate(g)) effort_ = 0.0f;
         // The effort, eased in and out (Map's kEaseIn / kEaseOut).
         const float want = r.active ? EffortOf(r.energy) : 0.0f;
         const float tau = want > effort_ ? kEaseIn : kEaseOut;
@@ -457,16 +472,30 @@ struct Speed {
     float stretch = 1.0f;  // Jin's ground speed wanted, x the game's sprint (1: the game's own)
 };
 
-// The arms' speed past the sprint threshold -> Jin's ground speed, x the game's sprint: 1 at
-// kSprintEffort, `max` at full effort, 1 + (max - 1) x u^curve between (u 0..1 from the threshold
-// to full effort; effort is linear in the arms' speed, so curve 1 is "in line with" them). 1
-// below the threshold.
+// The firm swing (the owner's "2.5 times faster"): at this effort (arms ~1.41 m/s x sensitivity)
+// the multiple is 1 + kFirmShare x (max - 1): x2.5 at max 3. The owner's swings on 2026-12-10 read
+// effort 0.44-0.61 for ordinary pumping, 0.75-0.96 for hard pumping.
+inline constexpr float kFirmEffort = 0.55f;
+inline constexpr float kFirmShare = 0.75f;
+
+// The arms' speed past the sprint threshold -> Jin's ground speed, x the base speed (the game's
+// sprint when read, else his run: StepBase). Two parts, so firm swings get most of it at once and
+// the top is hard to reach:
+//   kSprintEffort .. kFirmEffort: 1 -> 1 + kFirmShare x (max - 1), linear (a fast rise);
+//   kFirmEffort .. 1:             that -> `max`, shaped by `curve` (u^curve: > 1 the top later).
+// Defaults (max 3, curve 1.6): effort 0.3 x1.0, 0.425 x1.75, 0.55 x2.5, 0.7 x2.59, 0.8 x2.70,
+// 0.9 x2.83, 1.0 x3.0. 1 below the threshold.
 inline float SprintMultiple(float effort, float max, float curve) {
     if (!std::isfinite(effort) || effort <= kSprintEffort) return 1.0f;
     max = std::clamp(std::isfinite(max) ? max : kMaxDefault, kMaxLeast, kMaxMost);
     curve = std::clamp(std::isfinite(curve) ? curve : kCurveDefault, kCurveLeast, kCurveMost);
-    const float u = std::min((effort - kSprintEffort) / (1.0f - kSprintEffort), 1.0f);
-    return 1.0f + (max - 1.0f) * std::pow(u, curve);
+    effort = std::min(effort, 1.0f);
+    const float firm = 1.0f + kFirmShare * (max - 1.0f);
+    if (effort <= kFirmEffort) {
+        return 1.0f + (firm - 1.0f) * (effort - kSprintEffort) / (kFirmEffort - kSprintEffort);
+    }
+    const float u = (effort - kFirmEffort) / (1.0f - kFirmEffort);
+    return firm + (max - firm) * std::pow(u, curve);
 }
 
 // The arms' speed (energy, m/s x sensitivity) an effort comes from (Detector::EffortOf's
@@ -488,6 +517,83 @@ inline Speed Map(float effort, bool active, bool wasSprint, float max,
     if (s.sprint) s.stretch = SprintMultiple(effort, max, curve);
     return s;
 }
+
+// --- The boost and the dash burst ------------------------------------------------------------
+//
+// The owner, 2026-12-10: "if you want to do a quick manual dash, you can sprint your arms real
+// quick, and it'll keep you active." The multiple the arms ask (SprintMultiple of the effort
+// their speed gives now, not the eased one) is followed fast on the way up (kBoostRise) and more
+// gently while the arms slow but still run (kBoostFall). When the arms stop, the boost does not
+// drop at once: it runs down to x1 over kDashDecay, and while it is above kDashKeep the stick is
+// kept pushed (PlayArmSprint), so a short burst of fast swings is a dash that carries on for
+// about a second. A hard gate (HardGate) ends it at once; swinging again picks it up from where
+// it is.
+inline constexpr float kBoostRise = 0.12f;   // s: up
+inline constexpr float kBoostFall = 0.5f;    // s: down while the arms still run
+inline constexpr float kDashDecay = 1.0f;    // s: from the boost at the stop down to x1
+inline constexpr float kDashKeep = 1.05f;    // above this the dash keeps the stick pushed
+
+class Boost {
+public:
+    // `active` the arms drive now; `target` the multiple their speed asks now (1 below the
+    // sprint's threshold); `hard` a hard gate. Returns the multiple to send (1: none).
+    float Update(bool active, float target, bool hard, float dt) {
+        dt = dt > 0.0f && dt < 0.25f ? dt : 0.0f;
+        burst_ = false;
+        if (hard || !std::isfinite(target)) {
+            Reset();
+            return value_;
+        }
+        target = std::clamp(target, 1.0f, kMaxMost);
+        if (active) {
+            if (dashing_) runFor_ = 0.0f;  // the arms again: a new run, from the boost left
+            dashing_ = false;
+            const float tau = target > value_ ? kBoostRise : kBoostFall;
+            value_ += (target - value_) * (1.0f - std::exp(-dt / tau));
+            runFor_ += dt;
+            peak_ = std::max(peak_, value_);
+            return value_;
+        }
+        if (!dashing_ && value_ > 1.0f) {  // the arms just stopped: the dash
+            dashing_ = true;
+            burst_ = true;
+            from_ = value_;
+            ranFor_ = runFor_;
+        }
+        if (dashing_) {
+            value_ -= (from_ - 1.0f) * dt / kDashDecay;
+            if (value_ <= 1.0f) {
+                value_ = 1.0f;
+                dashing_ = false;
+                peak_ = 1.0f;
+            }
+        }
+        runFor_ = 0.0f;
+        return value_;
+    }
+    void Reset() {
+        value_ = from_ = peak_ = 1.0f;
+        dashing_ = burst_ = false;
+        runFor_ = ranFor_ = 0.0f;
+    }
+    float value() const { return value_; }
+    bool dashing() const { return dashing_; }
+    // The dash keeps the stick pushed while it is still worth it.
+    bool keepsStick() const { return dashing_ && value_ > kDashKeep; }
+    bool burst() const { return burst_; }  // the dash began this update
+    float from() const { return from_; }   // the boost as the arms stopped
+    float peak() const { return peak_; }   // the most since the arms began
+    float ranFor() const { return ranFor_; }  // s the arms ran before the dash
+
+private:
+    float value_ = 1.0f;
+    float from_ = 1.0f;
+    float peak_ = 1.0f;
+    float runFor_ = 0.0f;
+    float ranFor_ = 0.0f;
+    bool dashing_ = false;
+    bool burst_ = false;
+};
 
 // --- The stick --------------------------------------------------------------------------------
 
@@ -523,6 +629,11 @@ inline constexpr float kClickTime = 0.15f;     // s held: one click
 inline constexpr float kReclickAfter = 1.5f;   // s: not sprinting by then, click again
 inline constexpr float kSprintShare = 0.8f;    // of the sprint speed: he sprints
 inline constexpr float kMovingShare = 0.5f;    // of the run speed: he moves
+// s the ask must be gone before a new ask clicks again. 2026-12-10's log: "69 of 72 frames
+// pushed the stick, 11 with L3 (clicks 29)": the ask flickered (the stick pushed by the player
+// did not count as the arms' push) and every flicker clicked, so a toggling click never held
+// the game's sprint.
+inline constexpr float kRewantAfter = 0.6f;
 
 // Clicks L3 once as the sprint is asked (the game's sprint is a click while moving, not a hold),
 // and again while it is asked if Jin has moved slower than kSprintShare of the sprint speed (but
@@ -534,9 +645,11 @@ public:
     bool Update(bool want, float dt, float speed, float run, float sprint) {
         now_ += dt > 0.0f && dt < 1.0f ? dt : 0.0f;
         if (!want) {
-            wanted_ = false;
+            if (wanted_ && now_ - lostAt_ >= kRewantAfter && lostAt_ >= 0.0f) wanted_ = false;
+            if (lostAt_ < 0.0f) lostAt_ = now_;
             return now_ - clickAt_ < kClickTime;
         }
+        lostAt_ = -1.0f;
         if (!wanted_) {
             wanted_ = true;
             Click();
@@ -559,41 +672,94 @@ private:
     float now_ = 0.0f;
     float slowFor_ = 0.0f;
     float clickAt_ = -10.0f;
+    float lostAt_ = -1.0f;  // when the ask went (-1: asked now)
     bool wanted_ = false;
     int clicks_ = 0;
 };
 
-// --- The step past the sprint (RoomMove.cpp's move hook) --------------------------------------
+// --- The step (RoomMove.cpp's move hook) -------------------------------------------------------
+//
+// 2026-12-10, the owner: "it looks like it wasn't triggering ... Same speed as the sprint speed."
+// The log: "step x1.64 asked: 0 updates scaled ..., 101 no gait speeds; 599 -> 599 cm/s (sprint 0
+// cm/s)". The multiple was a multiple of the game's sprint speed, read from his walk/run skill
+// (+0x8C run, +0x94 sprint); but those read as the live gait's speed, one slot at a time ("run 599
+// / sprint 0" running, "run 0 / sprint 425", "run 193 / sprint 193" walking), so the sprint was
+// never known and every step was left as the game's. And the step was only stretched once he
+// moved at 80% of that sprint, which his run (the game never sprinted) never did. Now the base is
+// StepBase's: the game's sprint only when it reads plausibly over the run, else the run read,
+// else his own ground speed, else kRunDefault; and his run is enough to stretch.
 
 inline constexpr float kStepWindow = 0.1f;   // s over which his speed is judged
-inline constexpr float kStepEaseIn = 0.3f;   // s
+inline constexpr float kStepEaseIn = 0.15f;  // s (0.3 before 2026-12-10: a dash must rise fast)
 inline constexpr float kStepWarp = 100.0f;   // cm in one update: the game placed him
-inline constexpr float kStepGameMove = 2.08f; // x sprint (the game's own step): a game move's
-// step, not his run (1.3 x the old 1.6 cap; his own steps are never this fast before the stretch)
-inline constexpr float kStepMostScale = 3.5f; // the step's most stretch (kMaxMost / kSprintShare
-// would be 3.75: a sprint still speeding up is not chased that hard)
+inline constexpr float kStepGameMove = 2.08f; // x the base (at least kRunDefault): a game move's
+// step (a dodge's or a lunge's start), not his run; his own steps are never this fast before the
+// stretch
+inline constexpr float kStepMostScale = 3.5f; // the step's most stretch
+// His full-stick run on foot, measured 2026-12-10 ("run 599 / sprint 0 cm/s, Jin 599 cm/s"; 591
+// to 604 over the session): the base when nothing better is known.
+inline constexpr float kRunDefault = 599.0f;
+inline constexpr float kRunLeast = 300.0f;     // cm/s: a run read below this is a walk's (193)
+inline constexpr float kGaitMost = 5000.0f;    // cm/s: more is not a gait speed
+inline constexpr float kSprintOverRun = 1.05f;  // a sprint read must be this far over the run read
+inline constexpr float kRunShare = 0.6f;       // of the run (read, else kRunDefault): he runs
+
+enum class Base : uint8_t {
+    Sprint,    // the game's sprint, read (over the run read)
+    Run,       // the game's run, read
+    Ground,    // his own ground speed (the game's step, before the stretch)
+    Constant,  // kRunDefault
+};
+
+inline const char* BaseName(Base b) {
+    switch (b) {
+        case Base::Sprint: return "sprint";
+        case Base::Run: return "run";
+        case Base::Ground: return "ground";
+        case Base::Constant: return "default run";
+    }
+    return "?";
+}
+
+struct BaseSpeed {
+    float speed = kRunDefault;  // cm/s
+    Base kind = Base::Constant;
+};
+
+// The speed the arms' multiple is of (cm/s): never unknown, so the stretch never stops for want
+// of a gait speed. `run`, `sprint` read from the walk/run skill (0: not read), `ground` his own
+// speed now.
+inline BaseSpeed StepBase(float run, float sprint, float ground) {
+    const bool runOk = std::isfinite(run) && run >= kRunLeast && run <= kGaitMost;
+    if (runOk && std::isfinite(sprint) && sprint >= kSprintOverRun * run && sprint <= kGaitMost) {
+        return {sprint, Base::Sprint};
+    }
+    if (runOk) return {run, Base::Run};
+    if (std::isfinite(ground) && ground >= kRunLeast && ground <= kGaitMost) {
+        return {ground, Base::Ground};
+    }
+    return {kRunDefault, Base::Constant};
+}
 
 enum class StepGate : uint8_t {
-    Off,       // no stretch asked
-    Scaled,    // his sprint, made longer
-    NotSprint, // slower than kSprintShare of the sprint (not the game's sprint yet)
-    NoGait,    // the game's sprint speed not read
+    Off,        // no stretch asked
+    Scaled,     // his run or sprint, made longer
+    NotRunning, // slower than kRunShare of the run (a walk, a start)
     NotFoot,
-    NotWalk,   // a jump, a fall, a dodge, a roll (not his walk/run's solve)
+    NotWalk,    // a jump, a fall, a dodge, a roll (not his walk/run's solve)
     Pair,
     Dash,
     Mushin,
     GameMove,
     Reset,
 };
-inline constexpr int kStepGateCount = 11;
+inline constexpr int kStepGateCount = 10;
 
 inline const char* StepGateName(StepGate g) {
     switch (g) {
         case StepGate::Off: return "off";
         case StepGate::Scaled: return "scaled";
-        case StepGate::NotSprint: return "not sprinting";
-        case StepGate::NoGait: return "no gait speeds";
+        case StepGate::NotRunning: return "not running yet";
         case StepGate::NotFoot: return "not on foot";
         case StepGate::NotWalk: return "not his walk/run";
         case StepGate::Pair: return "a pair";
@@ -606,20 +772,21 @@ inline const char* StepGateName(StepGate g) {
 }
 
 struct StepIn {
-    float want = 1.0f;        // the arms' ground speed, x the game's sprint (1: none; stale: 1)
+    float want = 1.0f;        // the arms' ground speed, x the base (1: none; stale: 1)
     bool onFoot = false;
     bool pair = false;
     bool dash = false;
     bool mushin = false;
     bool walkGround = false;  // every solve since the last update was the walk/run's, none fell
-    float sprint = 0.0f;      // the game's sprint speed, cm/s (0: not known)
+    float run = 0.0f;         // the game's run speed read, cm/s (0: not known)
+    float sprint = 0.0f;      // the game's sprint speed read, cm/s (0: not known)
     float dt = 0.0f;
 };
 
-// Sets Jin's ground speed to want x the game's sprint: his step scaled by that speed over the
+// Sets Jin's ground speed to want x the base (StepBase): his step scaled by that speed over the
 // speed the game moves him at (judged over kStepWindow), eased over kStepEaseIn. Not a bonus on
-// the game's step: if the game's sprint is still speeding up or a slope slows it, the scale makes
-// up the difference, so the ground speed follows the arms alone.
+// the game's step: if the game's run is still speeding up or a slope slows it, the scale makes up
+// the difference, so the ground speed follows the arms alone.
 class Stretch {
 public:
     float Update(float step[2], const StepIn& in) {
@@ -638,6 +805,12 @@ public:
         moved_ = moved_ * keep + length;
         time_ = time_ * keep + in.dt;
         speed_ = time_ > 1e-4f ? moved_ / time_ : 0.0f;
+        // His own speed as a base is taken only while his steps are the game's (held while they
+        // are stretched, so a stretched step never raises its own base).
+        if (gate_ != StepGate::Scaled) ground_ = speed_;
+        base_ = StepBase(in.run, in.sprint, ground_);
+        const bool runOk = std::isfinite(in.run) && in.run >= kRunLeast && in.run <= kGaitMost;
+        const float run = runOk ? in.run : kRunDefault;
         const float want = std::isfinite(in.want) ? std::clamp(in.want, 1.0f, kMaxMost) : 1.0f;
         StepGate g = StepGate::Scaled;
         if (!(want > 1.0f)) g = StepGate::Off;
@@ -646,20 +819,19 @@ public:
         else if (in.pair) g = StepGate::Pair;
         else if (in.dash) g = StepGate::Dash;
         else if (!in.walkGround) g = StepGate::NotWalk;
-        else if (!(in.sprint > 50.0f) || in.sprint > 5000.0f || !std::isfinite(in.sprint))
-            g = StepGate::NoGait;
-        else if (length / in.dt > kStepGameMove * in.sprint) g = StepGate::GameMove;
-        else if (speed_ < kSprintShare * in.sprint) g = StepGate::NotSprint;
+        else if (length / in.dt > kStepGameMove * std::max(base_.speed, kRunDefault))
+            g = StepGate::GameMove;
+        else if (speed_ < kRunShare * run) g = StepGate::NotRunning;
         if (g != StepGate::Scaled) {
             scale_ = 1.0f;  // out at once
             target_ = 0.0f;
             gate_ = g;
             return 1.0f;
         }
-        // The speed wanted over the game's own (at least kSprintShare of the sprint here).
-        const float target = std::clamp(want * in.sprint / std::max(speed_, 1.0f), 1.0f,
+        // The speed wanted over the game's own (at least kRunShare of the run here).
+        const float target = std::clamp(want * base_.speed / std::max(speed_, 1.0f), 1.0f,
                                         kStepMostScale);
-        target_ = want * in.sprint;
+        target_ = want * base_.speed;
         scale_ += (target - scale_) * (1.0f - std::exp(-in.dt / kStepEaseIn));
         step[0] *= scale_;
         step[1] *= scale_;
@@ -668,11 +840,12 @@ public:
     }
     void Reset() {
         scale_ = 1.0f;
-        moved_ = time_ = speed_ = target_ = 0.0f;
+        moved_ = time_ = speed_ = target_ = ground_ = 0.0f;
     }
     float scale() const { return scale_; }
     float speed() const { return speed_; }    // the game's own, cm/s
     float target() const { return target_; }  // the ground speed wanted, cm/s (0: none)
+    const BaseSpeed& base() const { return base_; }  // the last update's base
     StepGate gate() const { return gate_; }
 
 private:
@@ -681,6 +854,8 @@ private:
     float time_ = 0.0f;
     float speed_ = 0.0f;
     float target_ = 0.0f;
+    float ground_ = 0.0f;  // his own speed while unstretched, cm/s
+    BaseSpeed base_;
     StepGate gate_ = StepGate::Off;
 };
 

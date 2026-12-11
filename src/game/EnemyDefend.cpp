@@ -5,11 +5,15 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/EnemyDodge.h"
 
@@ -879,5 +883,41 @@ void NoteRealHit(uintptr_t target) {
     ++f->hits;
     f->lastMs = now;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemydefend"; }
+    // Before fakeattack (the table's `after`): plan_probe.txt's hook takes the start of the
+    // same function.
+    bool Install(const feature::InstallCtx& c) override {
+        enemydefend::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemydefend::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        {
+            // enemy_defend.txt: real hits count toward the enemies' decision to defend (on with
+            // no file; "off", "game" or the most real hits; EnemyDefend.h).
+            switches::Stream file(v.Dir(), L"enemy_defend.txt");
+            std::string text;
+            if (file) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            enemydefend::Set(enemydefend::Parse(text, static_cast<bool>(file)));
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemydefend

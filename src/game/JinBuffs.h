@@ -218,6 +218,34 @@ inline const StatRule* RuleFor(const Settings& s, int id) {
     return nullptr;
 }
 
+// jin_buffs.txt's settings with another part's (the war table's upgrades and loadout,
+// WarUpgrades.h) on top: the scales multiply (kept in range), a stat both name is combined when
+// the ops agree (x times x, + plus +), else the file's rule wins; the other part's stats follow
+// the file's while there is room. The file's `log` is kept. Either one off: the other alone.
+inline Settings Combine(const Settings& file, const Settings& extra) {
+    if (!extra.on) return file;
+    Settings out = file.on ? file : Settings{};
+    out.on = true;
+    const auto clamp = [](float v, float hi) { return v < 0.0f ? 0.0f : v > hi ? hi : v; };
+    out.damageTaken = clamp(out.damageTaken * extra.damageTaken, kMostDamageScale);
+    out.guardTaken = clamp(out.guardTaken * extra.guardTaken, kMostDamageScale);
+    out.resolveGain = clamp(out.resolveGain * extra.resolveGain, kMostResolveScale);
+    for (int i = 0; i < extra.statCount; ++i) {
+        const StatRule& r = extra.stats[i];
+        StatRule* same = nullptr;
+        for (int k = 0; k < out.statCount; ++k) {
+            if (out.stats[k].id == r.id) same = &out.stats[k];
+        }
+        if (same) {
+            if (same->op == 'x' && r.op == 'x') same->value *= r.value;
+            if (same->op == '+' && r.op == '+') same->value += r.value;
+            continue;
+        }
+        if (out.statCount < kMostStats) out.stats[out.statCount++] = r;
+    }
+    return out;
+}
+
 inline std::string Describe(const Settings& s) {
     if (!s.on) return "off";
     char b[160];

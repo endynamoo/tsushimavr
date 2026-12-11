@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"  // kMount
 #include "game/GamePiecesGame.h"
 #include "game/IntroHorde.h"  // kLocalHero
@@ -529,5 +530,25 @@ void ReadSwitch(const std::wstring& dir) {
     }
     if (!log) Log("%s: story_probe_%d.log could NOT be written", kTag, g_session);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "storyprobe"; }
+    std::wstring_view Switch() const override { return L"story.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        storyprobe::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx&) override {
+        storyprobe::NoteImage();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::storyprobe

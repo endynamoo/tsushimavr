@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Overrun, the game side (overrun.txt; the rules and the words in Overrun.h). Off with no file;
 // the mod ships it on (core/ShippedDefaults.h): camps (only into the mod's own save), towns'
 // garrisons, the friendly pools capped and villagers refused at their roster's start.
@@ -29,5 +33,9 @@ bool RefuseStart(uint64_t kind);
 // the friendly NPCs out (pools or peds). The stamp keeps the story's and the side tales' missions
 // unavailable then; that is not done here.
 bool FriendliesOut();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// overrun.txt's read, and every image.
+feature::Feature& TableRow();
 
 }  // namespace tsv::overrun

@@ -9,7 +9,15 @@
 // holds black through the title and the loading screen, the title's Continue queues the load,
 // and the black lifts over a fade once Jin's eyes are in the headset. Without one, the black
 // lifts onto the title. Flat play is not changed (the headset side does it all).
+namespace tsv::feature {
+class Feature;
+}
+
 namespace tsv::seamless {
+
+// The feature table's row for the XR thread (src/feature/Features.cpp, docs/FEATURE-BASE.md
+// P6): XrTick each XR frame, its black and HUD handed back to the hub.
+feature::Feature& XrRow();
 
 // seamless_boot.txt in `dir`: read once a launch (the hold is decided at the start). Control
 // thread.

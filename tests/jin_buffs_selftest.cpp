@@ -104,7 +104,33 @@ void TestPieces() {
 
 }  // namespace
 
+void TestCombine() {
+    Settings file = Parse("damage_taken 0.5\nstat MaximumHealth x 2\nstat Defense + 1\nlog\n", true, nullptr);
+    Settings extra;
+    Check("combine: extra off is the file", Combine(file, extra).damageTaken == 0.5f);
+    extra.on = true;
+    extra.damageTaken = 0.5f;
+    extra.resolveGain = 2.0f;
+    extra.stats[0] = {0x76, 'x', 1.5f};
+    extra.stats[1] = {0x24, 'x', 3.0f};
+    extra.stats[2] = {0x55, '+', 0.25f};
+    extra.statCount = 3;
+    const Settings c = Combine(file, extra);
+    Check("combine: on", c.on && c.Changes());
+    Check("combine: scales multiply", c.damageTaken == 0.25f && c.resolveGain == 2.0f && c.guardTaken == 1.0f);
+    Check("combine: x and x multiply", RuleFor(c, 0x76) && RuleFor(c, 0x76)->value == 3.0f);
+    Check("combine: + and x: the file wins", RuleFor(c, 0x24) && RuleFor(c, 0x24)->op == '+' &&
+                                                 RuleFor(c, 0x24)->value == 1.0f);
+    Check("combine: a new stat follows", c.statCount == 3 && RuleFor(c, 0x55) && RuleFor(c, 0x55)->value == 0.25f);
+    Check("combine: the file's log kept", c.logAll);
+    const Settings alone = Combine(Settings{}, extra);
+    Check("combine: no file, the extra alone", alone.on && alone.damageTaken == 0.5f && alone.statCount == 3);
+    extra.damageTaken = 100.0f;
+    Check("combine: kept in range", Combine(file, extra).damageTaken == kMostDamageScale);
+}
+
 int main() {
+    TestCombine();
     TestFile();
     TestArithmetic();
     TestPieces();

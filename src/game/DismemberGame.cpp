@@ -7,11 +7,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 
 namespace tsv::dismember {
 namespace {
@@ -24,6 +28,9 @@ constexpr int32_t kDead = 3;
 // For his death after the killing hit: the game's script takes a hit an image or more after it
 // is made (docs/KAGE-KUBI.md, bout 213), as Kage-Kubi waits.
 constexpr uint64_t kWaitMs = 1500;
+// A neck cut that rides the game's finisher (`finisher keep`) waits for the finisher's kill,
+// which lands 15 to 650 ms after X and may end in a downed state first (bout logs 2026-12-10).
+constexpr uint64_t kRideWaitMs = 4000;
 constexpr uint64_t kPieceLifeMs = 20000;  // the game despawns a piece 10 to 20 s after the cut
 
 uintptr_t g_base = 0;
@@ -305,6 +312,38 @@ int NearestJoint(uintptr_t person, int32_t count, const float at[3], float* dist
     return best;
 }
 
+// His "c_head" joint and the neck's base (kNeckJoints, the first a rig has), by name, once per
+// rig (a few kept). -1 where the rig has none.
+struct NeckJoints {
+    uintptr_t hashes = 0;
+    int head = -1, neck = -1;
+};
+NeckJoints FindNeck(uintptr_t hashes, int32_t count) {
+    static NeckJoints known[16];
+    static int next = 0;
+    for (const NeckJoints& k : known) {
+        if (k.hashes && k.hashes == hashes) return k;
+    }
+    NeckJoints n;
+    n.hashes = hashes;
+    int neckRank = kNeckJointCount;
+    for (int j = 0; j < count; ++j) {
+        const uint64_t h = JointHash(hashes, count, j);
+        if (!h) continue;
+        if (h == kHeadJoint && n.head < 0) n.head = j;
+        for (int r = 0; r < neckRank; ++r) {
+            if (h == kNeckJoints[r]) {
+                n.neck = j;
+                neckRank = r;
+                break;
+            }
+        }
+    }
+    known[next] = n;
+    next = (next + 1) % 16;
+    return n;
+}
+
 // --- The probe ---------------------------------------------------------------------------------
 
 uintptr_t g_probed[64] = {};  // definitions logged already
@@ -395,6 +434,11 @@ struct Pending {
     float across = 0.0f;
     bool acrossKnown = false;
     bool live = false;
+    const char* by = "by height";  // how the part was told: the bone, his joints, or height
+    int neckJoint = -1;            // the neck's base, when his joints told the neck
+    float neckDistance = NAN;      // cm from the neck's line
+    uint64_t waitMs = kWaitMs;
+    bool ride = false;             // rides the game's finisher (`finisher keep`)
 };
 Pending g_pending[8];
 
@@ -418,6 +462,7 @@ void Prepare(const Blow& blow, const Rows& rows, bool read, Pending* out, Struck
     const bool jins = st->rig && SharesJinsRig(blow.jin, rigDef);
     const int32_t joints = st->joints;
     float boneD = NAN, along = 0.0f;
+    p.by = "by height";
     const int bone = jins ? PickBone(
                                 blow.at,
                                 [&](int j, float out[3]) {
@@ -436,11 +481,43 @@ void Prepare(const Blow& blow, const Rows& rows, bool read, Pending* out, Struck
             for (int k = 0; k < 3; ++k) axis[k] = z[k] - a[k];
         }
         p.joint = along < 0.5f ? kBones[bone].from : kBones[bone].to;
+        p.by = "the bone";
     } else {
         p.part = PartAtHeight(blow.height);
+        // Any rig: the neck by his own "c_head" and "c_neck*" joints (2026-12-10: enemies are
+        // not Jin's rig, and the struck collider says nothing of the neck). Near that line it
+        // is the neck whatever the height; a height of the head away from it is the body.
+        const NeckJoints n = st->rig ? FindNeck(st->hashes, joints) : NeckJoints{};
+        float head[3], neck[3];
+        if (n.head >= 0 && JointPlace(blow.target, joints, n.head, head)) {
+            const bool base = n.neck >= 0 && JointPlace(blow.target, joints, n.neck, neck);
+            float d = NAN, neckAxis[3];
+            if (AtNeck(blow.at, base ? neck : nullptr, head, &d, neckAxis)) {
+                p.part = Part::Head;
+                p.joint = n.head;
+                p.neckJoint = base ? n.neck : -1;
+                for (int k = 0; k < 3; ++k) axis[k] = neckAxis[k];
+                p.by = "by his neck joints";
+            } else if (p.part == Part::Head) {
+                p.part = Part::Body;
+                p.by = "by his neck joints: not the neck";
+            }
+            p.neckDistance = d;
+        }
     }
     p.across = AcrossDegrees(axis, blow.blade, blow.move, &p.acrossKnown);
     st->bone = bone;
+}
+
+// A killing cut waits for his death (Step); one per target, the oldest goes when all are taken.
+void Queue(const Pending& p) {
+    for (Pending& slot : g_pending) {
+        if (!slot.live || slot.blow.target == p.blow.target) {
+            slot = p;
+            return;
+        }
+    }
+    g_pending[0] = p;
 }
 
 uintptr_t g_cut[32] = {};  // targets cut already
@@ -470,12 +547,12 @@ int BloodOption() {
 }
 
 // SETUP then DISMEMBER(-1). 0: cut; 1: SETUP put no row in the slot; 2: a fault.
-int CallCut(uintptr_t person, int slot, uint64_t key, uintptr_t* piece) {
+int CallCut(uintptr_t person, int slot, uint64_t key, bool setup, uintptr_t* piece) {
     t_piece = 0;
     t_cutting = true;
     int result = 0;
     __try {
-        reinterpret_cast<SetupFn>(g_base + g_found.setup)(person, slot, key);
+        if (setup) reinterpret_cast<SetupFn>(g_base + g_found.setup)(person, slot, key);
         const uintptr_t set =
             *reinterpret_cast<const uintptr_t*>(person + kSlotsAt + slot * 8);
         if (set < 0x10000) {
@@ -541,10 +618,11 @@ bool CallBloodAt(uintptr_t person, uint64_t joint, const float* at, const float*
 }
 
 void NotCut(const Pending& p, Why why, const char* more = "") {
-    Log("%s: not cut: %llX by swing %u (%s, %s%s%s%s): %s%s", kName,
-        static_cast<unsigned long long>(p.blow.target), p.blow.swing, p.blow.via,
+    Log("%s: %snot cut: %llX (%s) by swing %u (%s, %s%s%s%s, %s): %s%s", kName,
+        p.part == Part::Head ? "head " : "", static_cast<unsigned long long>(p.blow.target),
+        p.blow.archetype ? p.blow.archetype : "unknown", p.blow.swing, p.blow.via,
         SideName(p.side), PartName(p.part), p.bone ? " at the " : "", p.bone ? p.bone : "",
-        WhyText(why), more);
+        p.by, WhyText(why), more);
 }
 
 // Who he is and the game's state, for JudgeVictim; `slot` the first free one, or -1.
@@ -555,6 +633,7 @@ Victim VictimOf(const Blow& b, const Rows& rows, bool read, uint64_t now, int* s
     v.animal = b.animal;
     v.horse = b.horse;
     v.kageKubi = b.kageKubi;
+    v.brute = IsBrute(b.archetype);
     v.rows = read ? rows.count : 0;
     uintptr_t slots[kSlots] = {1, 1, 1};
     Read(b.target + kSlotsAt, slots, sizeof(slots));
@@ -588,20 +667,36 @@ void RowList(const Rows& rows, char* list, size_t size) {
     }
 }
 
+// His slots, and whether the picked row is armed in one already (the game's own setup).
+void ArmedRow(const Blow& b, const Rows& rows, const RowPick& pick, Victim* v, SlotPick* sp) {
+    uint64_t slots[kSlots] = {1, 1, 1};
+    Read(b.target + kSlotsAt, slots, sizeof(slots));
+    const uint64_t data = pick.index >= 0 ? rows.row[pick.index].data : 0;
+    *sp = PickSlot(slots, data);
+    v->rowArmed = sp->slot >= 0 && !sp->setup;
+}
+
 void Cut(Pending& p, uint64_t now) {
     const Config c = Current();
     const Blow& b = p.blow;
     Rows rows;
     const bool read = ReadRows(b.target, &rows);
     int slot = -1;
-    const Victim v = VictimOf(b, rows, read, now, &slot);
+    Victim v = VictimOf(b, rows, read, now, &slot);
+    RowInfo infos[kMostRows];
+    for (int i = 0; i < rows.count; ++i) infos[i] = rows.row[i].info;
+    const RowPick pick = read ? ChooseRow(c, infos, rows.count, p.part, p.side, p.collider)
+                              : RowPick{};
+    SlotPick sp;
+    ArmedRow(b, rows, pick, &v, &sp);
     if (const Why why = JudgeVictim(c, v); why != Why::Cut) {
         NotCut(p, why);
         return;
     }
-    RowInfo infos[kMostRows];
-    for (int i = 0; i < rows.count; ++i) infos[i] = rows.row[i].info;
-    const RowPick pick = ChooseRow(c, infos, rows.count, p.part, p.side, p.collider);
+    if (p.part == Part::Head && v.brute && c.skipBrutes) {
+        NotCut(p, Why::Brute);
+        return;
+    }
     if (pick.index < 0) {
         char list[400];
         RowList(rows, list, sizeof(list));
@@ -609,9 +704,10 @@ void Cut(Pending& p, uint64_t now) {
         std::snprintf(more, sizeof(more),
                       " (collider %d; his rows %s; `row <hex> <part>` or `head_row <i>` names one)",
                       p.collider, list);
-        NotCut(p, Why::NoRow, more);
+        NotCut(p, p.part == Part::Head ? Why::NoHeadRow : Why::NoRow, more);
         return;
     }
+    slot = sp.slot;
     const Part part = pick.part;
     const bool known = part == Part::Head || part == Part::Arm || part == Part::Leg;
     if (known ? !PartAllowed(c, part) : !(c.head && c.arms && c.legs)) {
@@ -620,7 +716,7 @@ void Cut(Pending& p, uint64_t now) {
     }
     const RowRead& row = rows.row[pick.index];
     uintptr_t piece = 0;
-    const int result = CallCut(b.target, slot, row.key, &piece);
+    const int result = CallCut(b.target, slot, row.key, sp.setup, &piece);
     if (result == 2) {
         g_faulted = true;
         Log("%s: the game's SETUP_DISMEMBERMENT or DISMEMBER FAULTED on %llX (row %016llX, slot "
@@ -706,6 +802,16 @@ void Cut(Pending& p, uint64_t now) {
     for (char* ch = partName; *ch; ++ch) *ch = static_cast<char>(std::toupper(*ch));
     char list[400];
     RowList(rows, list, sizeof(list));
+    if (part == Part::Head) {
+        Log("%s: HEAD off %llX (%s) by swing %u%s: row %d %016llX, piece kind %d (%s; collider "
+            "entry %d / joint %d, neck joint %d, %.1f cm from the neck's line, %s), slot %d (%s)",
+            kName, static_cast<unsigned long long>(b.target),
+            b.archetype ? b.archetype : "unknown", b.swing,
+            p.ride ? " in the game's finisher" : "", pick.index,
+            static_cast<unsigned long long>(row.key), row.pieceKind, HowName(pick.how),
+            p.collider, p.joint, p.neckJoint, p.neckDistance, p.by, slot,
+            sp.setup ? "set up by the mod" : "armed by the game");
+    }
     Log("%s: %llX %s cut by swing %u (%s; power %.2f, %s%s%s; struck %s%s %s at %.0f cm): row %d "
         "%016llX, piece kind %d (%s) slot %d, %s; %s; his rows %s. If what fell is not his %s, "
         "name the row in dismember.txt (`row %016llX <part>`)",
@@ -775,9 +881,18 @@ void SetFile(bool exists, const std::string& text) {
     }
     g_said = true;
     g_config = next;
-    char words[800];
+    char words[1400];
     DescribeConfig(next, words, sizeof(words));
     Log("%s: %s%s", kName, words, exists ? " (dismember.txt)" : " (no dismember.txt: the defaults)");
+    for (int i = 0; i < next.rowCount; ++i) {
+        if (const RowEntry* known = Overruled(next.rows[i])) {
+            Log("%s: dismember.txt's `row %016llX %s%s` is IGNORED: that row is his %s%s (built in, "
+                "2026-12-10: the game's own finisher cuts it); remove the line",
+                kName, static_cast<unsigned long long>(next.rows[i].key),
+                SideName(next.rows[i].side), PartName(next.rows[i].part), SideName(known->side),
+                PartName(known->part));
+        }
+    }
 }
 
 Config Current() {
@@ -802,7 +917,6 @@ void NoteHit(const Blow& blow) {
     const int32_t entries = st.entries, joints = st.joints;
     const uintptr_t hashes = st.hashes;
     const bool rig = st.rig;
-    const int bone = st.bone;
     if (c.probe && read) {
         ProbeClass(blow.target, blow.jin, rows);
         float jointD = NAN;
@@ -817,15 +931,15 @@ void NoteHit(const Blow& blow) {
             }
         }
         Log("%s: probe hit %llX by swing %u (%s): collider %llX = entry %d of %d%s%s; nearest "
-            "joint %d (%016llX, %.1f cm); %s%s%s at %.0f cm; %s %.0f deg; power %.2f%s%s",
+            "joint %d (%016llX, %.1f cm); %s%s (%s) at %.0f cm; %s %.0f deg; power %.2f%s%s; %s",
             kName, static_cast<unsigned long long>(blow.target), blow.swing, blow.via,
             static_cast<unsigned long long>(blow.collider), collider, entries,
             collider < 0 ? " (NOT in his physics array)" : used ? ", in row(s) " : ", in no row",
             holders, joint, static_cast<unsigned long long>(JointHash(hashes, joints, joint)),
             jointD, SideName(p.side), PartName(p.part),
-            bone >= 0 ? " (bone)" : " (by height)", blow.height,
-            p.acrossKnown ? "across" : "across NOT known,", p.across, blow.power,
-            blow.thrust ? ", a thrust" : "", blow.killed ? ", KILLS" : "");
+            p.by, blow.height, p.acrossKnown ? "across" : "across NOT known,", p.across,
+            blow.power, blow.thrust ? ", a thrust" : "", blow.killed ? ", KILLS" : "",
+            blow.archetype ? blow.archetype : "unknown");
     }
     if (!c.cut || !blow.killed) {
         return;
@@ -844,13 +958,7 @@ void NoteHit(const Blow& blow) {
     }
     p.tick = GetTickCount64();
     p.live = true;
-    for (Pending& slot : g_pending) {
-        if (!slot.live || slot.blow.target == blow.target) {
-            slot = p;
-            return;
-        }
-    }
-    g_pending[0] = p;  // the oldest goes
+    Queue(p);
 }
 
 bool NeckPoint(uintptr_t jin, uintptr_t person, float out[3], int* joint) {
@@ -940,14 +1048,40 @@ bool Qualifies(const Blow& blow, char* text, size_t size) {
     s.across = p.across;
     s.acrossKnown = p.acrossKnown;
     int slot = -1;
-    const Victim v = VictimOf(blow, rows, read, GetTickCount64(), &slot);
+    Victim v = VictimOf(blow, rows, read, GetTickCount64(), &slot);
     RowInfo infos[kMostRows];
     for (int i = 0; i < rows.count; ++i) infos[i] = rows.row[i].info;
-    const RowPick pick = ChooseRow(c, infos, rows.count, p.part, p.side, p.collider);
+    const RowPick pick = read ? ChooseRow(c, infos, rows.count, p.part, p.side, p.collider)
+                              : RowPick{};
+    SlotPick sp;
+    ArmedRow(blow, rows, pick, &v, &sp);
     const Why why = JudgeFinisherCut(c, s, v, p.part, pick);
     char list[400];
     RowList(rows, list, sizeof(list));
     const Part part = pick.part != Part::None && pick.part != Part::Body ? pick.part : p.part;
+    // `finisher keep`: the finisher plays; a neck cut rides it and the head comes off at his
+    // death (Step), a limb is the finisher's own.
+    const bool ride = why == Why::Cut && c.keepFinisher && part == Part::Head;
+    if (ride) {
+        p.tick = GetTickCount64();
+        p.live = true;
+        p.ride = true;
+        p.waitMs = kRideWaitMs;
+        Queue(p);
+    }
+    if (text && size && why == Why::Cut && c.keepFinisher) {
+        std::snprintf(text, size,
+                      "%s (struck %s at %.0f cm, %s; power %.2f, across %.0f deg): row %d %016llX, "
+                      "piece kind %d (%s), slot %d (%s)",
+                      ride ? "the game's finisher plays, and his HEAD comes off when he dies in it"
+                           : "a cut that qualifies, but the game's finisher is kept (`finisher "
+                             "keep`): its own cut",
+                      PartName(part), blow.height, p.by, blow.power, p.across, pick.index,
+                      static_cast<unsigned long long>(rows.row[pick.index].key),
+                      rows.row[pick.index].pieceKind, HowName(pick.how), sp.slot,
+                      sp.setup ? "free" : "armed by the game");
+        return false;
+    }
     if (text && size) {
         if (why == Why::Cut) {
             std::snprintf(text, size,
@@ -955,7 +1089,7 @@ bool Qualifies(const Blow& blow, char* text, size_t size) {
                           "across %.0f deg): row %d %016llX, piece kind %d (%s)",
                           SideName(pick.side), PartName(part), SideName(p.side), PartName(p.part),
                           p.bone ? " at the " : "", p.bone ? p.bone : "", blow.height,
-                          p.bone ? "bone" : "by height", blow.power, p.across, pick.index,
+                          p.by, blow.power, p.across, pick.index,
                           static_cast<unsigned long long>(rows.row[pick.index].key),
                           rows.row[pick.index].pieceKind, HowName(pick.how));
         } else {
@@ -963,12 +1097,12 @@ bool Qualifies(const Blow& blow, char* text, size_t size) {
                           "no cut: %s (struck %s%s%s%s at %.0f cm, %s; power %.2f, across %.0f "
                           "deg%s; his rows %s)",
                           WhyText(why), SideName(p.side), PartName(p.part), p.bone ? " at the " : "",
-                          p.bone ? p.bone : "", blow.height, p.bone ? "bone" : "by height",
+                          p.bone ? p.bone : "", blow.height, p.by,
                           blow.power, p.across, p.acrossKnown ? "" : ", not known",
                           read ? list : "not read");
         }
     }
-    return why == Why::Cut;
+    return why == Why::Cut && !c.keepFinisher;
 }
 
 void Step(uint64_t now) {
@@ -983,7 +1117,7 @@ void Step(uint64_t now) {
         if (life == kDead || (noHealth && life != kDowned)) {
             p.live = false;
             Cut(p, now);
-        } else if (now - p.tick > kWaitMs) {
+        } else if (now - p.tick > p.waitMs) {
             p.live = false;
             char more[64];
             std::snprintf(more, sizeof(more), " (%.2f health, life state %d after %llu ms)",
@@ -992,5 +1126,45 @@ void Step(uint64_t now) {
         }
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "dismember"; }
+    // dismember.txt: the game's dismemberment and the piece's hook.
+    bool Install(const feature::InstallCtx& c) override {
+        dismember::Install(c.base);
+        return true;
+    }
+    // The image's body block (P5): a killing cut waits for his death, then the part comes off.
+    void OnBody(const feature::BodyCtx& c) override {
+        dismember::Step(c.tickMs);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // dismember.txt: on without it (the probe and the cut, following the game's Blood
+        // option), `off` or `probe` in it, and its words tune it (Dismember.h).
+        {
+            switches::Stream file(v.Dir(), L"dismember.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            dismember::SetFile(exists, text);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::dismember

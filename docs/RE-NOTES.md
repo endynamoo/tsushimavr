@@ -2285,6 +2285,14 @@ firing (`+0xA7DF39`). The game's melee hit adds its ability row's `+0x68` tag (`
 which `+0x8594A0` expands from the hit table (`[+0x34D81C0]+0x930`, also setting the amounts
 `+0xB0`/`+0xB8`); real hits had only the blade's tags. `enemy_defend.txt` adds it.
 
+## Jin's perfect dodge: the window (2026-12-10, static)
+
+Details in docs/DODGE-WINDOW.md. `+0xB20F30` grades Jin's dodge for each attacker (4 dodged, 5
+perfect, then the attacker's PerfectMiss and the slow motion); perfect when the dodge's time is at
+or after win[3] of `+0xB119E0`: the impact minus 0.183 / 0.083 / 0.050 / 0.050 s by difficulty
+(tables `+0x126B6D0` / `+0x126B730`, float 3 of each row of 6) minus Jin's stat 0x8D
+PerfectDodgeWindowMod. dodge_counter.txt `dodge_window` scales that length (hook `+0xB11C94`).
+
 ## Enemy sidesteps: the AI movement controller's dodge (2026-12-06, static)
 
 For enemy_dodge.txt (`src/game/EnemyDodge.cpp`, `src/game/EnemySidestep.h`). The facts came from
@@ -2449,3 +2457,48 @@ pair: the action is the enemy's alone.
   Death step. Both untested in the headset: the `reaction:` lines say each step.
 - Not used: ActionStop `+0x849E30(action)` (the mod never makes an action it does not launch:
   the sequence is built first).
+
+## Experience and technique points (2026-12-10, static, build v1053.9.1110.1020)
+
+For `progression.txt` (`noxp`, the default with `off`): `src/game/ProgressionXp.h`,
+`ProgressionXpGame.cpp`. All [static] (pefile and capstone on the player's own exe, read only);
+not seen in the game yet.
+
+- **The names.** The exe's natives include `GET_CURRENT_XP`, `SET_CURRENT_XP`, `ADJUST_XP`,
+  `ADJUST_XP_RAW`, then `ADJUST_HUP`, `CURRENT_HUP`, `SPENT_HUP` (HUP: hero upgrade points, the
+  technique points), and elsewhere `HERO_XP_CUR`, `RANK_FROM_XP`, `XP_FROM_RANK`, `XP_REWARD`,
+  the classes `CExperienceTable` / `SExperienceTableData` and the reward `OneTechniquePoint`.
+  Their registrations (`+0x3079E6`, `+0x307B65`, `+0x307CE4`, `+0x307E63`) store the name at a
+  descriptor's `+0` and the function at its `+0x28`, but the functions' behaviour reads one name
+  off (as the Resolve natives' "shift by one" above): `GET_CURRENT_XP`'s `+0xCF92E0` sets a total,
+  `ADJUST_HUP`'s `+0xCEBA10` is a getter. So the sites below are named by what they do.
+- **The one writer**, `+0x519030(save, track, delta, flag, context)`: `test r8d, r8d; je ret`;
+  the profile (`+0x523BC0(save)`, the save's inventory `+0x1CF52B0`) gets `[profile + 0x20 + 4 *
+  track] += delta`, never below 0. Before and after it reads `+0x5227F0(save, track)`: the
+  points from that XP (`+0x6CA650`, the experience table) minus the spent (`[profile + 0x58 + 4 *
+  track]`). When they differ it sends a telemetry row (event 0x69) and, for tracks 0 and 1 only,
+  the game's event 0xFB with the new count ("technique point earned"), marks the save dirty
+  (`+0x91318..+0x91324`) and calls `+0x525AB0`. Tracks 0 and 1 are the hero's: `+0x972310`
+  picks one (1 when the global `+0x1EF0998` is `0x1082A1`) for every play grant.
+- **Its eight callers** (return addresses, as `ProgressionXp.h` `kSources` names them):
+  `+0x69F134` track 8 +1 and `+0x69F2F8` track 9 +1 (counters); `+0x6BCB5F` a reward of kind
+  0x1B, its amount the XP table row `[item + 0x44]` (`+0xB61580`: 18 rows at `+0x35044F0`);
+  `+0x971228` (`+0x971210`, tail-called by the native `+0xCEB9B0`) and `+0x971250` (`+0x971230`,
+  from `+0xCF9210`, arguments swapped) the scripts' adjusts; `+0x9712C6` (`+0x971260(row,
+  track, scale)`: a table row times a scale; from the native `+0xCEB9C0`, from `+0x8A6DA8` and
+  from `+0xBE07FD`, row 10, just after a Resolve gain); `+0x97148F` a loadout's technique points
+  (`+0x9712E0`, flag 1, context -1: the delta is the target minus the points now); `+0x973BE1`
+  a set to a total (`+0x973B90`, from the native `+0xCF92E0`). No other code calls it, and the
+  only other writer of a like array is `+0x6BCB73` (`[obj + 0xCB4 + 4 * track]`, not the save:
+  the reward's other branch).
+- **The hook** (`XpAdjustHook`): a mid hook at `+0x519039`, past the zero test, where nothing is
+  pushed yet: edx = the track, r8d = the delta, r9b = the flag, `[rsp]` the caller, `[rsp +
+  0x28]` the context. For a table grant, `+0x971260`'s own caller is at `[rsp + 0x50]` and its
+  row in rdi. A blocked grant gets r8d = 0: the writer adds nothing, the points stay, and
+  nothing is posted or saved. Blocked: a positive delta on track 0 or 1 that is not the
+  loadout's. A spend, the counters and the XP already in the save stay as they are. The mod
+  checks `+0x519030`'s first 48 bytes (the je's target free); on another build it looks for the
+  signature and checks the bytes again; on neither it logs "NOT hooked".
+- **To confirm in the headset:** `progression: xp grant of N blocked (track T, source ...)` on
+  a kill, a found item and a finished tale; the Legend bar and the techniques' point count do
+  not move; `xpprobe` (log only) shows the same writes passing.

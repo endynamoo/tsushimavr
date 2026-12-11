@@ -117,6 +117,9 @@ moment later with the gesture: it goes in. `no_sheathe_guard.txt`: as before.
 
 ## L3: one arbitration point, the katana class's slide-up
 
+(The slide-up's own machine, since 2026-12-10: `src/game/Koiguchi.h`, docs/KOIGUCHI.md, pinned
+frame by frame by `koiguchi_selftest`. This section is the routing of L3 to it.)
+
 **Why (the owner, 2026-12-07):** "The L3 katana slide-up was verified. Let's make sure that when
 we add new skills or anything, it doesn't break this, because I noticed when we started doing
 other things, it broke the L3 katana slide-up. ... decouple it and couple it to katana-class
@@ -744,3 +747,99 @@ kick (probe K2): asked the game's kick C558A7367555F00A at ... the game said YES
 
 **Next (P3, not built):** Jin's real Typhoon Kick as a game move (`kick_move on`), only if K1 and
 K2 show the game starts it without drawing the katana, and K5 shows it is comfortable.
+
+## Either hand pulls alike: the press-aware contest (2026-12-10)
+
+**Why (the owner, 2026-12-10):** "Like I had to do left hand to force pull it when left or right
+hand should pull it", and later "Force pull needs to be as good in the right hand as it is in the
+left hand ... there are some angles where it'll still fight with you."
+
+**Evidence** (tsushimavr.log, 13:30:12 to 13:30:20): six right presses at an enemy's saber 108 to
+157 cm away, every one `an enemy's saber: the other hand takes it`; at 13:30:21 the LEFT press
+took it (`pull: the left grip takes enemy weapon 30FA11B8200 ... 183 cm`). `ChooseBoth` gave
+each thing to the hand that scored better, pressing or not: the idle left hand pointed at the
+saber a little better (15 to 21 degrees off against the right's 20 to 41), so the right hand's
+press never had it. The pure rules were already mirror-exact (force_pull_selftest TestMirror);
+the asymmetry was in what was fed to them.
+
+**Now:**
+
+- `ChooseBoth(..., pressing)` (ForcePull.h): a hand that presses always keeps its target over one
+  that does not; neither pressing, each hand keeps its own best (no press takes it, and a claim
+  read one image late, as the katana's and the tanto's are, is then the presser's); both pressing,
+  the plain contest. Wired with this image's presses for the whole table and the mod's own four.
+- One body list for both hands (`NearestOnBody`, AtBodyRegrip): the right hand counted the
+  katana's hilt and the tanto's handle as "a handle on his body", the left did not. With
+  dual_wield.txt's `left`, the left now counts the same two (the tanto's handle on the belt and
+  LeftHold's distance to the hilt), besides its own scabbard, the sheath and the gadgets.
+- `Fights` and a log line for every press that pulled nothing while a thing in reach was refused
+  for the aim, the body or the other hand:
+  `pull: FIGHT: the right press pulled nothing (the hand 9 cm from a handle on his body): an enemy's saber: aim too wide (154 cm; pointing 52, reach 48, best 48 over 45)`.
+
+**Tests:** force_pull_selftest TestPressing (the 13:30 scene for each hand as the presser: the
+plain contest reproduces the bug, the press-aware one gives it the presser, either hand),
+TestBodyAndFight. **Headset:** untested.
+
+## Enemy weapons inherit the weapon system (2026-12-10)
+
+**Why (the owner, 2026-12-10):** "It should be inheriting the weapon system class, but I'm seeing
+it doesn't have grips, the correct grips ... And then the grab anchors, same thing ... it should be
+something that is decoupled from the actual weapon, so when we instantiate these weapons, they can
+inherit those properties from the class."
+
+**Evidence:** every enemy take today came out forward: `the right grip takes enemy weapon
+30FA8C00000 (type 8, saber, 220 cm): forward grip (the hand never met the handle: its last grip,
+along -0.28)`. A pull from afar keeps the weapon's last grip (W2), but every enemy weapon shared
+ONE static last grip in CameraProbe.cpp's TakeLent, Forward until a near take changed it; the hand
+always held it at its origin (enemy_weapons.txt `slide`), wherever it closed on the handle; and
+the class numbers were three switch statements.
+
+**Now:**
+
+- `ForeignWeapon.h kClasses`: one row per class (katana 7, sabers 8 and 9, elite sword 49): names,
+  damage and weight shares, guard and pommel, default grip, `snapCos`, meet reach, throw scale.
+  `Make` turns a row and the game's box into a `weapon::WeaponDef` with both grips allowed. A new
+  class is a new row; spears and the rest (E4, E5) add rows with their own geometry.
+- Grab anchors are weapon-system data (`Weapon.h GrabAnchor`, `WeaponDef::anchors`), made from a
+  def's handle by `DefaultAnchors` (the katana's hilt and the tanto's handle get theirs the same
+  way; nothing reads those two yet, their verified paths are unchanged). `PickAnchor` gives, for
+  the palm in the weapon's own frame, the anchor and the fingers' middle on it (a whole fist on
+  the handle, `kGuardRoom` under the guard), or its authored place when the hand never met it.
+  The enemy take holds the weapon where the hand closed (`AskTake(..., holdAt)`), and logs
+  `grab: an enemy's saber anchor handle at -6.0 cm along it (where the hand closed; the palm 1.2 cm off it; its handle -22.0 to 8.0 cm)`.
+- The last grip a pull falls back on (`LastGripFor`, `LentGrips`): the weapon's own once taken
+  (kept per game object, eight at a time); a weapon never taken before, the grip this hand last
+  took ANY blade with (the katana, the tanto, an enemy's: `g_handLastGrip`); else its class's
+  default. The `pull:` line says which.
+
+**Tests:** foreign_weapon_selftest TestInherits (every row makes a def with both grips and an
+anchor; DecideGrip forward, reverse and the pull's last grip on each; PickAnchor on the handle,
+under the guard, never met; the held def slid to the anchor; LastGripFor and LentGrips).
+**Headset:** untested.
+
+## Death release: every held weapon let go at once (2026-12-10)
+
+**Why (the owner, 13:37):** when Jin dies, every held weapon (the katana, the tanto, an enemy's
+weapon) is let go at once like released grips, flying out with the hand's velocity and spin.
+
+**Evidence** (tsushimavr.log): `13:37:26.288 real hit: Jin is DOWNED` (life state 2: the game may
+still revive him; nothing changes), `13:37:30.625 real hit: Jin is dead: no hits, and his right
+hand lets go` (life state 3), `13:37:31.842 game menu: screen 77 MissionFail: SHOWN`. No `drop:`
+line followed: the katana stayed in his hand (`sword: 637 hand=1` at 13:37:31.014). Its machine
+(NativeDraw.h State::Held) only drops on a grip release seen with the hand known, and the death
+cleared the grip while his arms were the game's. W4 also skipped the death on purpose for every
+weapon (no hand motion, the old fling only).
+
+**Now:** at the death (life state 3, RealHit.cpp's `g_dead`, 1.2 s before the MissionFail
+screen):
+
+- the katana: `SwordDraw::Input::death` drops a held sword at once, whichever hand, known or not;
+  its launch is W4's (the hand's fitted velocity and spin), with the bout-203 fling on top;
+- the tanto: as before it falls on `dead`, now launched by W4 too;
+- an enemy's weapon: `MustLetGo` lets it go on the death (as before), now launched by W4;
+- one line as he dies (`ThrowRelease.h DeathEdge`, `DeathList`):
+  `death: Jin died: let go of the katana (right hand), an enemy's saber (left hand) at once, each with its hand's own motion (W4)`,
+  then each weapon's own `throw:` and `drop:`/`LET GO` lines.
+
+**Tests:** native_draw_selftest (a lost hand alone keeps the sword; the death drops it, the grip
+held and the hand lost), throw_release_selftest TestDeath. **Headset:** untested.

@@ -20,7 +20,7 @@ code moves. **Direct** means the offset is the match plus *at*. **RIP** means th
 instruction at the match plus *at* reaches the offset through its address (for
 globals, tables and vtables).
 
-**324 of 345** offsets have a unique pattern.
+**326 of 347** offsets have a unique pattern.
 
 | Name | Offset | Kind | Pattern | At | What | Used in |
 |---|---|---|---|---|---|---|
@@ -212,6 +212,8 @@ globals, tables and vtables).
 | ResolveSetStore | `+0x8FB6AD` | Direct | `F3 0F 11 89 A4 43 00 00 48 39 0D ?? ?? ?? ??` | 0 | hook: rcx = the hero, xmm1 = the new Resolve, xmm6 = the old one, r8 = the reason | `src/game/InfiniteResolve.h` |
 | ResolveAdjust | `+0x8E28E0` | Direct | `48 8B C4 48 89 58 10 48 89 68 18 56 48 81 EC 80 00 00 00` | 0 | ADJUST_ULTIMATE_CHARGES's native (hero, delta, reason, flag): a spend is 0 with ability 0x8F, a gain is scaled by stat 217 | `docs/RE-NOTES.md` |
 | ResolveCurrent | `+0x8EB250` | Direct | `48 89 5C 24 08 57 48 83 EC 20 80 B9 70 40 00 00 00 48 8B D9 74 ?? 48 8B 89 78 40 00 00 48 85 C9 74 ?? BA 8F 00 00 00` | 0 | ULTIMATE_CHARGES_CUR's getter: hero +0x43A4 (his most with ability 0x8F, InfiniteUltimate) | `docs/RE-NOTES.md` |
+| XpAdjust | `+0x519030` | Direct | `45 85 C0 0F 84 ?? ?? ?? ?? 48 8B C4 44 88 48 20` | 0 | adds experience (save 0x1CF52B0, track, delta, flag, context): the one writer of the profile's XP; tracks 0/1 give the technique points | `docs/RE-NOTES.md` |
+| XpAdjustHook | `+0x519039` | Direct | `48 8B C4 44 88 48 20 89 50 10 55 56` | 0 | hook: past the zero test; edx = the track, r8d = the delta, r9b = the flag, [rsp] = the caller | `src/game/ProgressionXp.h` |
 | ResolveMax | `+0x8EB310` | Direct | `40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? F3 0F 10 83 44 46 00 00` | 0 | ULTIMATE_CHARGES_MAX's getter: 3 + the hero's stat 167 (+0x4644) | `src/game/InfiniteResolve.h` |
 | ReviveCost | `+0x8E6E60` | Direct | `40 53 48 83 EC 30 48 8B D9 0F 29 74 24 20 48 8D 0D ?? ?? ?? ??` | 0 | the wounded revive's Resolve cost: {1, 2, 3, 3}[difficulty], times stat 98 when set | `docs/RE-NOTES.md` |
 | QuickFireChoiceGet | `+0x8E2C10` | Direct | `48 83 EC 28 48 8B 49 38 80 B9 70 40 00 00 00 75 ?? E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 84 C0 0F 45 0D ?? ?? ?? ?? 8B C1 48 83 C4 28 C3 B8 FF FF FF FF 48 83 C4 28 C3 CC CC CC CC CC CC CC CC CC CC 48 63 C2` | 0 | PREFERRED_QUICK_FIRE_AMMO's getter: Jin's saved quick-fire choice | `src/game/CameraProbe.cpp` |

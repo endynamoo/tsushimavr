@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 
@@ -13,6 +15,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/Fortress.h"
 #include "game/LegendsWorld.h"
@@ -422,5 +425,46 @@ void OnBlend(uint8_t* set, bool cutscene) {
     }
     g_redWriting = true;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "legendsworld"; }
+    std::wstring_view Switch() const override { return L"legends_world.txt"; }
+    void OnImage(const feature::ImageCtx& c) override {
+        legendsworld::NoteImage(c.gameplay, c.menu);
+    }
+    // The probe logs the look's parameters, then the Legends red is written near Oni-held
+    // camps (none in a cutscene, a menu, or while the storm writes); after the storm's writes,
+    // before steady render's pins.
+    void OnBlend(const feature::BlendCtx& c) override {
+        legendsworld::OnBlend(c.set, c.cutscene);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // legends_world.txt: Legends' world look (LegendsWorld.h): "probe" (read only) and "red"
+        // (the Legends red near Oni-held camps).
+        {
+            switches::Stream file(v.Dir(), L"legends_world.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            legendsworld::SetSettings(exists, text);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::legendsworld

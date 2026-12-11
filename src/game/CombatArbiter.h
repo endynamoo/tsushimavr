@@ -5,6 +5,10 @@
 #include <cstdint>
 #include <cstdio>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The combat arbiter. Bouts 91-92 (2026-12-03): several systems acted on the same VR swing
 // on their own, and "stepped all over each other": a foe's paired block held Jin's body for
 // 1.0 to 2.3 s, each swing in it started the pair again, and the bow came out while a pair
@@ -617,5 +621,9 @@ void SetTrace(bool on);
 bool BodyTraceDue(Owner* owner);
 // The player's right hand speed in the room (cm/s), for the 'body:' line.
 float HandSpeed();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P5): Update, at the
+// image's body point after the hub's DashGround, before realhit's.
+feature::Feature& TableRow();
 
 }  // namespace tsv::arbiter

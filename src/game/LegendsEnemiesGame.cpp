@@ -8,12 +8,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/EliteBoss.h"
 #include "game/GameMove.h"
@@ -1175,5 +1179,49 @@ void NoteSent(uintptr_t target, float amount) {
     std::lock_guard lock(g_lock);
     if (g_book.Find(target)) g_sent.Note(target, amount, GetTickCount64());
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "legends"; }
+    // Legends enemies in normal fights: SetArchetype checked, logged.
+    bool Install(const feature::InstallCtx& c) override {
+        legends::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        legends::Remove();
+    }
+    // The image's body block, after the horde (P5): legends_enemies.txt, the game's enemies
+    // swapped to their Oni archetypes, and back.
+    void OnBody(const feature::BodyCtx& c) override {
+        legends::Tick(c.jin, c.bodyHero);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // legends_enemies.txt: the game's enemies swapped to their Oni archetypes in normal
+        // fights (LegendsEnemiesGame.h, docs/LEGENDS-ENEMIES.md). Off with no file.
+        {
+            switches::Stream file(v.Dir(), L"legends_enemies.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            legends::SetSettings(exists, text);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::legends

@@ -11,6 +11,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
 
 namespace tsv::attackers {
 
@@ -277,6 +282,7 @@ inline int32_t RangedOrder(int32_t told, int busy, int atOnce, bool ready) {
 
 // What more_attackers.txt asks for: "<melee> <archers> <together> <free archers> <crowd>
 // <attacks> <at once> <often> <archer gap> <melee in ranged waves>", all optional.
+// Lines that start with a `rescue` word are the rescue's (Rescue.h), and their numbers are not these.
 inline constexpr float kDefaultMelee = 3.0f;    // added to each budget
 inline constexpr float kDefaultArchers = 2.0f;  // added to each archer count
 inline constexpr float kMostMelee = 20.0f;      // 20 or more lets any group of 4 attack
@@ -316,6 +322,10 @@ inline Settings Parse(const char* text) {
     float read[10] = {};
     int n = 0;
     while (n < 10 && *at) {
+        if (std::strncmp(at, "rescue", 6) == 0) {
+            while (*at && *at != '\n') ++at;  // the rescue's words and their numbers (Rescue.h)
+            continue;
+        }
         char* end = nullptr;
         const float value = std::strtof(at, &end);
         if (end == at) {
@@ -534,5 +544,13 @@ void Install(uintptr_t base);
 void Remove();  // gives the game its own tables back
 // From the control thread: whether more_attackers.txt is there, and what it asks for.
 void Set(bool on, const Settings& settings);
+
+// The rescue (RescueGame.cpp; the AI thread, in a director's update, where the game sets melee
+// waves itself): a melee wave on `director` with these attackers, through the same path as the
+// game's own SetMeleeWave (crowds, the wave lines). False when the wave hook is not in.
+bool RescueWave(uintptr_t director, const uintptr_t* actors, int count);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::attackers

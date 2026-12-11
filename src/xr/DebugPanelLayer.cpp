@@ -9,9 +9,11 @@
 
 #include "common/Log.h"
 #include "debug/DebugPanel.h"
+#include "feature/Feature.h"
 #include "game/SyncStereoGame.h"
 #include "render/FrameCapture.h"
 #include "render/UpscaleGame.h"
+#include "xr/LayerStall.h"
 
 namespace tsv::xr::debugpanellayer {
 namespace dp = tsv::debugpanel;
@@ -54,6 +56,7 @@ ID3D12GraphicsCommandList* g_list = nullptr;
 ID3D12Fence* g_fence = nullptr;
 uint64_t g_fenceValue = 0;
 bool g_hasImage = false;  // an image was released: the quad may be shown
+bool g_firstImageLogged = false;
 dp::Canvas g_canvas;
 dp::Follow g_follow;
 uint64_t g_lastLayerUs = 0;
@@ -88,6 +91,36 @@ uint32_t g_alertDrawn = 0;    // XR thread: the alert the swapchain's image hold
 uint64_t g_alertFirstUs = 0;  // XR thread: when it was first in the headset
 uint64_t g_alertMs = 0;       // XR thread: its time (g_alert.ms when drawn)
 dp::Follow g_alertFollow;
+
+// The banner (ShowBanner): asked on any thread, drawn into its strip under the panel's rows and
+// shown on the XR thread, on a quad of its own (BannerLayer).
+std::mutex g_bannerLock;
+struct Banner {
+    std::string text;
+    uint64_t ms = 0;
+    float yawDeg = 20.0f, pitchDeg = -30.0f;
+    uint32_t seq = 0;  // 0: none asked
+    bool keep = false; // UpdateBanner: the same banner's new text (its place and time kept)
+};
+Banner g_banner;                         // under g_bannerLock
+uint64_t g_itemUntilMs = 0;              // under g_bannerLock: ShowBanner's banner is up till then
+std::atomic<uint32_t> g_bannerSeq{0};
+std::atomic<bool> g_bannerPendingKeep{false};  // the asked one is UpdateBanner's
+dp::Canvas g_bannerCanvas;
+uint32_t g_bannerDrawn = 0;    // XR thread: the banner the strip holds
+uint64_t g_bannerFirstUs = 0;  // XR thread: when it was first in the headset
+uint64_t g_bannerShownMs = 0;  // XR thread
+uint64_t g_bannerMs = 0;       // XR thread: its time
+dp::Settings g_bannerSettings;
+dp::Follow g_bannerFollow;
+
+// XR thread: a banner to show now (asked, and not yet shown for its time).
+bool BannerWanted() {
+    const uint32_t seq = g_bannerSeq.load(std::memory_order_acquire);
+    if (seq == 0) return false;
+    if (seq != g_bannerDrawn) return true;
+    return g_bannerShownMs < g_bannerMs;
+}
 
 // XR thread: an alert to show now (asked, and not yet shown for its time).
 bool AlertWanted() {
@@ -148,6 +181,7 @@ void Release() {
     }
     if (g_swapchain != XR_NULL_HANDLE) {
         xrDestroySwapchain(g_swapchain);
+        layerstall::Chains().Destroy(layerstall::Chain::Panel);
         g_swapchain = XR_NULL_HANDLE;
     }
     g_images.clear();
@@ -180,7 +214,7 @@ bool Make() {
     info.format = static_cast<int64_t>(g_format);
     info.sampleCount = 1;
     info.width = dp::kWidth;
-    info.height = dp::kHeight;
+    info.height = dp::kHeight + dp::kBannerH;  // the panel's rows, then the banner's strip
     info.faceCount = 1;
     info.arraySize = 1;
     info.mipCount = 1;
@@ -190,6 +224,7 @@ bool Make() {
         g_swapchain = XR_NULL_HANDLE;
         return false;
     }
+    layerstall::Chains().Create(layerstall::Chain::Panel);
     uint32_t count = 0;
     result = xrEnumerateSwapchainImages(g_swapchain, 0, &count, nullptr);
     if (XR_SUCCEEDED(result) && count) {
@@ -235,6 +270,8 @@ bool Make() {
     }
     const bool bgra = g_format == DXGI_FORMAT_B8G8R8A8_UNORM || g_format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
     g_canvas = dp::Canvas(dp::kWidth, dp::kHeight, bgra);
+    g_bannerCanvas = dp::Canvas(dp::kWidth, dp::kBannerH, bgra);
+    g_bannerDrawn = 0;  // the strip is drawn again into the new buffer
     g_made = true;
     g_failed = false;
     g_lastTextUs = 0;  // the text at the first update
@@ -249,6 +286,16 @@ void Upload(int y0, int y1) {
     for (int y = y0; y < y1; ++y) {
         std::memcpy(g_mapped + g_footprint.Offset + static_cast<size_t>(y) * g_footprint.Footprint.RowPitch,
                     &g_canvas.pixels[static_cast<size_t>(y) * dp::kWidth], rowBytes);
+    }
+}
+
+// The banner's strip into the upload buffer, under the panel's rows.
+void UploadBanner() {
+    const size_t rowBytes = static_cast<size_t>(dp::kWidth) * 4;
+    for (int y = 0; y < dp::kBannerH; ++y) {
+        std::memcpy(g_mapped + g_footprint.Offset +
+                        static_cast<size_t>(dp::kHeight + y) * g_footprint.Footprint.RowPitch,
+                    &g_bannerCanvas.pixels[static_cast<size_t>(y) * dp::kWidth], rowBytes);
     }
 }
 
@@ -348,6 +395,7 @@ bool Send(uint64_t start) {
         if (++failures <= 3) Log("debug panel: wait failed (%d)", static_cast<int>(result));
         return false;
     }
+    layerstall::Chains().Acquire(layerstall::Chain::Panel);
     ID3D12Resource* image = g_images[index].texture;
     g_allocator->Reset();
     g_list->Reset(g_allocator, nullptr);
@@ -376,8 +424,10 @@ bool Send(uint64_t start) {
     g_queue->Signal(g_fence, ++g_fenceValue);
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     xrReleaseSwapchainImage(g_swapchain, &release);
-    if (!g_hasImage) {
-        g_hasImage = true;
+    layerstall::Chains().Release(layerstall::Chain::Panel);
+    g_hasImage = true;
+    if (!g_firstImageLogged) {
+        g_firstImageLogged = true;
         Log("debug panel: first image (%.0f us)", static_cast<double>(NowUs() - start));
     }
     return true;
@@ -411,21 +461,66 @@ void Update(const Frame& frame) {
     TickRates(start);
     ReadSettings();
     const bool alert = AlertWanted();
-    if (!dp::Shown(g_settings) && !alert) {
-        if (g_made) {
-            Release();
+    const bool banner = BannerWanted();
+    if (!dp::Shown(g_settings) && !alert && !banner) {
+        // Nothing to show: the layer is not submitted, but its swapchain is kept (made here
+        // once, before anything asks for it). Making and destroying it for every banner or
+        // Resolve pips cost a 5 ms stall each time on the XR thread, and a swapchain made or
+        // destroyed in play is what a runtime handles worst (docs/XR-ENDFRAME-STALL.md).
+        if (g_hasImage) {
+            g_hasImage = false;  // its image is stale: shown again only after the next Send
             g_alertDrawn = 0;
-            Log("debug panel: off: its layer let go");
+            Log("debug panel: nothing to show: its layer hidden (the swapchain kept)");
         }
+        Make();
         return;
     }
     if (!Make()) return;
     // The last copy has to be done before the upload buffer is written again (it was given to
     // the GPU a frame ago: done long since; if not, this frame's update is skipped).
     if (g_fence->GetCompletedValue() < g_fenceValue) return;
+    // A new banner: its strip, sent with whatever else is sent this frame.
+    bool bannerNew = false;
+    std::string bannerText;
+    const uint32_t bannerSeq = g_bannerSeq.load(std::memory_order_acquire);
+    if (banner && bannerSeq != g_bannerDrawn) {
+        Banner b;
+        {
+            std::lock_guard lock(g_bannerLock);
+            b = g_banner;
+        }
+        dp::DrawBanner(&g_bannerCanvas, b.text);
+        bannerText = b.text;
+        UploadBanner();
+        bannerNew = true;
+        // UpdateBanner while the strip is up: the same banner, new text; its place stays and its
+        // time runs on from now (no jump, no log line per update).
+        const bool keep = b.keep && g_bannerDrawn != 0 && g_bannerShownMs < g_bannerMs;
+        g_bannerDrawn = b.seq;
+        if (keep) {
+            g_bannerMs = g_bannerShownMs + b.ms;
+            bannerText.clear();
+        } else {
+            g_bannerMs = b.ms;
+            g_bannerFirstUs = 0;
+            g_bannerShownMs = 0;
+            g_bannerSettings = dp::BannerSettings(b.yawDeg, b.pitchDeg);
+            g_bannerFollow = dp::Follow{};
+        }
+    }
+    if (bannerNew && !bannerText.empty()) {
+        Log("debug panel: the banner is in the layer: %s", bannerText.c_str());
+    }
+    if (!dp::Shown(g_settings) && !alert) {  // the banner alone
+        if (bannerNew && !Send(start)) g_bannerDrawn = 0;  // drawn again next frame
+        return;
+    }
     if (alert) {
         const uint32_t seq = g_alertSeq.load(std::memory_order_acquire);
-        if (seq == g_alertDrawn) return;  // drawn: the image stays
+        if (seq == g_alertDrawn) {  // drawn: the image stays (a new banner's strip goes with it)
+            if (bannerNew && !Send(start)) g_bannerDrawn = 0;
+            return;
+        }
         Alert a;
         {
             std::lock_guard lock(g_alertLock);
@@ -500,6 +595,40 @@ bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
     return true;
 }
 
+bool BannerLayer(XrSpace space, const float head[3], const float headOrientation[4],
+                 XrCompositionLayerQuad* quad) {
+    if (!quad || !g_made || !g_hasImage || g_bannerDrawn == 0) return false;
+    // Not sent yet: hidden, unless it is UpdateBanner's new text (the old strip stays till then).
+    if (g_bannerDrawn != g_bannerSeq.load(std::memory_order_acquire) &&
+        !g_bannerPendingKeep.load(std::memory_order_acquire)) {
+        return false;
+    }
+    if (g_bannerShownMs >= g_bannerMs) return false;
+    const uint64_t now = NowUs();
+    static uint64_t lastUs = 0;
+    const float dt = lastUs ? static_cast<float>(now - lastUs) * 1.0e-6f : 0.0f;
+    lastUs = now;
+    float yaw = 0.0f, pitch = 0.0f;
+    dp::HeadYawPitch(headOrientation, &yaw, &pitch);
+    g_bannerFollow.Update(yaw, pitch, g_bannerSettings, dt);
+    const dp::Pose pose = dp::PlaceBanner(head, g_bannerFollow.yaw, g_bannerFollow.pitch, g_bannerSettings);
+    if (g_bannerFirstUs == 0) g_bannerFirstUs = now;
+    g_bannerShownMs = (now - g_bannerFirstUs) / 1000;
+    *quad = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+    quad->layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    quad->space = space;
+    quad->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    quad->subImage.swapchain = g_swapchain;
+    quad->subImage.imageRect.offset = {0, dp::kHeight};
+    quad->subImage.imageRect.extent = {dp::kWidth, dp::kBannerH};
+    quad->subImage.imageArrayIndex = 0;
+    quad->pose.position = {pose.position[0], pose.position[1], pose.position[2]};
+    quad->pose.orientation = {pose.orientation[0], pose.orientation[1], pose.orientation[2],
+                              pose.orientation[3]};
+    quad->size = {pose.width, pose.height};
+    return true;
+}
+
 void ToggleShown() {
     if (g_dir.empty()) {
         Log("debug panel: L3+R3 before the headset's first frames: nothing to show yet");
@@ -533,6 +662,33 @@ void ShowAlert(const std::string& title, const std::string& body, uint64_t ms) {
     g_alertSeq.store(g_alert.seq, std::memory_order_release);
 }
 
+void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg) {
+    std::lock_guard lock(g_bannerLock);
+    g_banner.text = text;
+    g_banner.ms = ms;
+    g_banner.yawDeg = yawDeg;
+    g_banner.pitchDeg = pitchDeg;
+    g_banner.keep = false;
+    g_itemUntilMs = GetTickCount64() + ms;
+    g_banner.seq = g_banner.seq + 1 == 0 ? 1 : g_banner.seq + 1;
+    g_bannerPendingKeep.store(false, std::memory_order_release);
+    g_bannerSeq.store(g_banner.seq, std::memory_order_release);
+}
+
+bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg) {
+    std::lock_guard lock(g_bannerLock);
+    if (GetTickCount64() < g_itemUntilMs) return false;  // an item's banner is up: it stays
+    g_banner.text = text;
+    g_banner.ms = ms;
+    g_banner.yawDeg = yawDeg;
+    g_banner.pitchDeg = pitchDeg;
+    g_banner.keep = true;
+    g_banner.seq = g_banner.seq + 1 == 0 ? 1 : g_banner.seq + 1;
+    g_bannerPendingKeep.store(true, std::memory_order_release);
+    g_bannerSeq.store(g_banner.seq, std::memory_order_release);
+    return true;
+}
+
 uint64_t AlertShownMs() {
     const uint32_t seq = g_alertSeq.load(std::memory_order_acquire);
     return seq != 0 && seq == g_alertDrawnSeen.load(std::memory_order_acquire)
@@ -543,8 +699,34 @@ uint64_t AlertShownMs() {
 void Destroy() {
     Release();
     g_alertDrawn = 0;
+    g_bannerDrawn = 0;
     g_failed = false;
+    g_firstImageLogged = false;
     g_session = XR_NULL_HANDLE;  // Init again with the next session
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P6): the panel's drawing and copy after
+// xrEndFrame, with the frame the hub gave it before.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "debugpanel"; }
+    void OnXr(const feature::XrCtx& c) override {
+        debugpanellayer::Frame panelFrame;
+        panelFrame.rendered = c.rendered;
+        panelFrame.pair = c.pair;
+        panelFrame.reprojected = c.reprojected;
+        panelFrame.displayPeriodNs = c.displayPeriodNs;
+        panelFrame.eyeWidth = c.eyeWidth;
+        panelFrame.eyeHeight = c.eyeHeight;
+        debugpanellayer::Update(panelFrame);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::xr::debugpanellayer

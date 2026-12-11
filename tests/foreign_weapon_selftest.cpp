@@ -373,7 +373,67 @@ void TestGripHold() {
     Check("grip hold: held for MustLetGo", MustLetGo(h, 0) == nullptr && MustLetGo(h, 1) == nullptr);
 }
 
+// 2026-12-10: every class a row of the weapon system: both grips, anchors from the def, the take's
+// place on the handle, and the last grip a pull falls back on.
+void TestInherits() {
+    for (const ClassSpec& c : kClasses) {
+        const Foreign f = Make(c.type, -20.0f, 86.0f);
+        Check("inherit: every row makes a def", f.ok && std::strcmp(f.def.name, c.name) == 0);
+        Check("inherit: both grips allowed", f.def.grips[0].allowed && f.def.grips[1].allowed);
+        Check("inherit: an anchor from its handle", f.def.anchorCount == 1 &&
+                                                     Near(f.def.anchors[0].from, f.def.spec.pommel, 1e-4f) &&
+                                                     Near(f.def.anchors[0].to, f.def.spec.guard, 1e-4f));
+        float why = 0.0f;
+        (void)why;
+        tsv::weapon::GripWhy w;
+        Check("inherit: thumb to the guard, met: forward",
+              tsv::weapon::DecideGrip(f.def, 0.9f, true, Grip::Reverse, &w) == Grip::Forward);
+        Check("inherit: thumb to the pommel, met: reverse",
+              tsv::weapon::DecideGrip(f.def, -0.9f, true, Grip::Forward, &w) == Grip::Reverse);
+        Check("inherit: a pull from afar keeps the last grip, reverse",
+              tsv::weapon::DecideGrip(f.def, 0.9f, false, Grip::Reverse, &w) == Grip::Reverse &&
+                  w == tsv::weapon::GripWhy::NotMet);
+    }
+    Check("inherit: the table names the takeable classes", Takeable(7) && Takeable(8) && Takeable(9) &&
+                                                             Takeable(49) && !Takeable(15));
+    // The anchor: a palm on the handle closes there; off the guard end it is kept under the guard.
+    const Foreign f = Make(8, -22.0f, 85.0f);
+    const float onHandle[3] = {1.0f, 0.0f, -6.0f};
+    const tsv::weapon::AnchorPick a = tsv::weapon::PickAnchor(f.def, onHandle);
+    Check("anchor: the palm on the handle: met, where it closed", a.index == 0 && a.met && Near(a.along, -6.0f, 1e-4f));
+    const float nearGuard[3] = {0.0f, 0.0f, 7.5f};
+    const tsv::weapon::AnchorPick g = tsv::weapon::PickAnchor(f.def, nearGuard);
+    Check("anchor: kept a whole fist under the guard",
+          g.met && Near(g.along, f.def.spec.guard - tsv::weapon::kFistHalf - tsv::weapon::kAnchorGuardRoom, 1e-3f));
+    const float far[3] = {80.0f, 0.0f, 30.0f};
+    const tsv::weapon::AnchorPick p = tsv::weapon::PickAnchor(f.def, far);
+    Check("anchor: a hand far off never met it: the authored place", !p.met && Near(p.along, 0.0f, 1e-4f));
+    Check("anchor: no palm: the authored place", Near(tsv::weapon::PickAnchor(f.def, nullptr).along, 0.0f, 1e-4f));
+    // Held where the anchor said: the fingers' middle at `holdAt` (the grip pose's slide).
+    const Foreign held = Make(8, -22.0f, 85.0f, 0.0f, 0.0f, 0.0f, -6.0f);
+    Check("anchor: held at the anchor", Near(held.def.spec.hand, -6.0f, 1e-4f) &&
+                                            Near(held.def.anchors[0].at, 0.0f, 1e-4f));
+    float poseAt[16];
+    GripPoseOf(false, 0.0f, -6.0f, poseAt);
+    Check("anchor: the forward pose slid", Near(held.def.grips[0].pose[14], poseAt[14], 1e-4f));
+    // The last grip: the weapon's own, else the hand's, else the class default.
+    using tsv::weapon::LastGripFor;
+    Check("last: the weapon's own", LastGripFor(true, Grip::Reverse, true, Grip::Forward, Grip::Forward) == Grip::Reverse);
+    Check("last: never taken: the hand's", LastGripFor(false, Grip::Forward, true, Grip::Reverse, Grip::Forward) == Grip::Reverse);
+    Check("last: nothing known: the default", LastGripFor(false, Grip::Reverse, false, Grip::Reverse, Grip::Forward) == Grip::Forward);
+    tsv::weapon::LentGrips lent;
+    Grip out = Grip::Forward;
+    Check("lent: unknown at first", !lent.Find(0x1234, &out));
+    lent.Note(0x1234, Grip::Reverse);
+    Check("lent: kept", lent.Find(0x1234, &out) && out == Grip::Reverse);
+    for (uintptr_t i = 1; i <= 8; ++i) {
+        lent.Note(0x9000 + i, Grip::Forward);
+    }
+    Check("lent: the oldest goes", !lent.Find(0x1234, &out));
+}
+
 int main() {
+    TestInherits();
     TestWords();
     TestDef();
     TestGrips();

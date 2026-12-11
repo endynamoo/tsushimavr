@@ -5,9 +5,13 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 
 namespace tsv::enemyreaction {
 namespace {
@@ -478,5 +482,45 @@ bool OnKicked(uintptr_t person, uintptr_t jin, int code) {
     }
     return Play(person, jin, code, "the parry kick");
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemyreaction"; }
+    // Optional: without it, a guarded swing shows only the sparks.
+    bool Install(const feature::InstallCtx& c) override {
+        enemyreaction::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemyreaction::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        {
+            // enemy_block_anim.txt (on with no file) and kage_kill_anim.txt (off with no file):
+            // an enemy plays his own Blocked or Kill reaction (EnemyReaction.h).
+            switches::Stream block(v.Dir(), L"enemy_block_anim.txt");
+            switches::Stream kill(v.Dir(), L"kage_kill_anim.txt");
+            std::string blockText, killText;
+            if (block) {
+                blockText.assign(std::istreambuf_iterator<char>(block), std::istreambuf_iterator<char>());
+            }
+            if (kill) {
+                killText.assign(std::istreambuf_iterator<char>(kill), std::istreambuf_iterator<char>());
+            }
+            enemyreaction::SetSwitches(enemyreaction::ParseBlock(blockText, static_cast<bool>(block)),
+                                       enemyreaction::ParseKill(killText, static_cast<bool>(kill)));
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemyreaction

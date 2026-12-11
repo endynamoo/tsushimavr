@@ -203,3 +203,117 @@ stroke ended, so no wipe ever finished, and even a finished one only sent the sh
 6. Grip (not trigger) at the hilt: the two-handed hold as before.
 7. Report: does it feel attached, is `drift` right, are the strokes too many or too few
    (`rate`), is the blade clean after DONE, and does the camera turn when the gesture runs.
+
+## The blade cleaning system (2026-12-10)
+
+The owner: "it is technically correct, but ... it doesn't clean enough. ... the game ... flicks the
+sword ... like fishing line ... -35-degree angle to 35-degree angle of just slapping it down. And it
+can happen during combat, but it shouldn't keep Jin in any kind of animation. ... then when you want
+to clean the hilt, that's when you rub the sword down. ... so that the hilt and the blade get clean.
+And we need to do that for all the weapons, so this needs to be a decoupled code that the weapons
+call." And earlier: clean the blade on the bicep too, "the blade is upside down so it's not the sharp
+end that you're slicing your arm with".
+
+What the logs showed before it (tsushimavr.2.log 14:14, tsushimavr.4.log 20:25): the wipe worked
+(`wipe: DONE (swept off the blade toward the tip ...)`, `gash: the wipe's clean: ... its level
+0.000 -> 0.000, 4 -> 0 spot(s) waiting`), but only that gesture ever cleaned anything: in a fight the
+blade stayed red until the player stopped to rub it.
+
+**Built** (`src/game/BladeCleaning.h`, pure, `blade_cleaning_selftest`; the game's side
+`src/game/BladeCleaningGame.*`; called once an image by `CleanBlades` in CameraProbe.cpp for every
+weapon in a hand: the katana on joint 637, the tanto as shown, an enemy's weapon from PoseForeign):
+
+- **One state per weapon** (`CleanState`: the blade's and the hilt's blood, the mod's count 0 to 1,
+  raised by every landed hit through gash's NoteHit). The game's blood is changed only through that
+  weapon's setters: negative spots (`gash::QueueWipe`) and `SET_BLOOD_LEVEL 0` (`gash::QueueClean`).
+  A weapon with no blood profile (an enemy's: WeaponBlood.h has none yet) is detected all the same and
+  logs once `clean: a flick (...): no blood setter for it`.
+- **FLICK (chiburi).** The held blade's turn rate (deg/s) from its way each image, in Jin's model space
+  (Z up). A flick starts at half of `flick_speed`, ends when it slows below a quarter, and counts when:
+  its peak is `flick_speed` (800) or faster; its arc is `flick_arc` (45) to 140 deg; the tip went DOWN
+  by at least half the arc and ends no higher than 25 deg; it took at most 0.3 s; the hand moved little
+  against the tip (the wrist, not the arm: the hand's speed over the turn's tip speed at most 0.45; an
+  arm swing is about 0.6 to 0.8); no hit by that blade landed within 250 ms; 0.4 s since the last. The
+  plane does not matter, so the right hand's cast and the left's mirror are the same. It takes
+  `flick_amount` (0.8) of the blade's blood: negative spots every 6 cm from 7 cm past the guard to the
+  tip (the hilt keeps its blood). Nothing of the game's runs: no animation, no input, no hit, never a
+  block. A pulse in that hand. The game's own blood-fling particle was not looked for (not found in
+  RE-NOTES.md); the blood just goes.
+- **WIPE** (the trigger pinch, unchanged gesture): DONE now also takes the HILT (strips from the hilt's
+  end, `hiltZ` in the profile: katana -20, tanto -10, to the guard), then the game's clean of the whole
+  model, and a second clean 300 ms later (spots the renderer had not taken, and the hand's blood the
+  game passes on to the hilt). `wipe_amount` below 1: strips over the blade and the hilt at that
+  strength, no SET_BLOOD_LEVEL.
+- **ARM WIPE.** The blade against the OTHER arm as drawn (its bicep capsule, shoulder to elbow, 5 cm; its
+  forearm, elbow to wrist, 4 cm): within 3 cm of the surface, with the SPINE toward the arm (the edge
+  within 60 deg of pointing away from it: `SpineFacing`), drawn over the arm along 45% of the blade: the
+  same as the wipe (blade and hilt). Strips every 3 cm where it touches. The edge toward the arm never
+  wipes (`clean: arm wipe: the katana's EDGE faces the left forearm ...: no wipe; turn the blade over`).
+  Not while the hand's wipe holds that blade or a second hand is on its handle.
+- **The edge** is the profile's `edge`: -Y in the blade's own frame for the katana ([static]: its curve
+  bends the tip to +Y, NativeDraw.h CurveY and its box ending at +5.6 cm on Y; the right hand's palm sits
+  on +Y and its fingers curl to -Y, HiltAnchor.h: a katana's back is the inside of its curve, the palm's
+  side) and, a guess, for the tanto (its held frame is the katana's grip frame). Its spots still sit on
+  the axis (`edgeOff` 0).
+
+**blade_wipe.txt words** (with the wipe's own; all optional): `flick on|off`, `flick_speed <deg/s>`
+(300 to 3000, 800), `flick_arc <deg>` (15 to 150, 45), `flick_amount <0-1>` (0.1 to 1, 0.8), `arm
+on|off`, `wipe_amount <0-1>` (0.1 to 1, 1). No file: the whole system is off.
+
+**Log lines**: `clean: the blade cleaning system ON ...`; `clean: FLICK (right hand, 1450 deg/s, 68 deg
+arc): the katana's blade 0.80 -> 0.16 (the mod's count; 13 strip(s) ...; the tip 35 -> -33 deg in 0.07
+s, the wrist's 0.12)`; `clean: not a flick (right hand, the katana, ...): <why>` (at most once a
+second: too short an arc, too wide an arc, too long, the tip did not snap down, the arm swung it, the
+blade met something, too soon); `clean: arm wipe: the katana's spine on the left bicep at 40 cm along
+it`; `clean: arm wipe (spine to the left forearm): the katana's blade 0.70 -> 0.00, its hilt 0.16 ->
+0.00 ...`; `clean: wipe: blade and hilt -> 0.00 and 0.00 (the katana, the left hand; ...)`; and gash's
+own `gash: the wipe took blood off ...` / `gash: the wipe's clean ...` (twice for a wipe).
+
+**Headset test** (untested):
+
+1. Fight, then flick the katana down hard from the wrist, tip from about +35 to -35 deg: `clean:
+   FLICK`, a pulse; **is most of the blade's blood gone, the hilt's kept, and did Jin do nothing?**
+   Do it mid-fight; a swing that hits must never log FLICK.
+2. Swing normally through the air: `clean: not a flick (...)` with its reason, never FLICK. If a real
+   flick is refused, its line says why: tune `flick_speed` / `flick_arc`.
+3. Pinch-wipe to DONE: `clean: wipe: blade and hilt -> 0.00 and 0.00`, then two `gash: the wipe's
+   clean` lines; **is the hilt clean too?**
+4. Lay the blade on the left bicep, spine down (edge up), and draw it along itself across the arm:
+   `clean: arm wipe ... spine`, then `clean: arm wipe (spine to the left bicep)`. Edge down: `EDGE
+   faces ...: no wipe`.
+5. The tanto, and an enemy's sword (`no blood setter for it`, once).
+
+## The tanto's blade blood and its cleaning range (2026-12-10)
+
+The owner: "The tanto also doesn't get bloody. The actual blade, the hilt does ... the same issue
+that we're running into with the katana blade and being able to clean that."
+
+What the logs showed (tsushimavr.5.log 13:45 to 14:36, every tanto hit): `gash: the tanto's blood: 4
+spot(s) ... spread from 36% to 87% of it (Z 13 to 31 cm along it, guard 0, tip 36.1) ... placed in the
+blade's own frame (... the ends 0.0 cm from its own frame: Z 0.0 0.0 1.0 and 0.0 -0.0 36.1); its level
+0.486 -> 1.000: RAISED`. So the spots are on the tanto's blade in its own frame (Z 13 to 31 of a 0 to
+36.1 blade, its box -9.4 to 36.1), the same frame the mesh is shown in: the placement and its axis are
+**not** wrong. Two real faults were found, both fixed:
+
+- **Its hilt got ten times the katana's hand blood.** The game passes Jin's hand's and arm's blood to
+  the blade in his hand (+0x5874D0, an actor on the request). blood.txt scaled that x`katana_hand`
+  (0.25) on the katana but let it through on the tanto as Jin's own, x`body` (2.5) amount and limits
+  (its level was already 0.486 before its first hit). Now the tanto's are the katana's
+  (`Blood.h BladeRequestKind`), and its model is known from the moment it is shown
+  (`gash::NoteBladeThing`), not only after its first hit.
+- **The cleaning spanned a shorter blade than the hits.** The hits fit the tanto to its box's tip
+  (36.1); the flick, the arm wipe and the hand's wipe used the profile's 26, so the strips stopped
+  short of the outer 10 cm. Now everything reads `weapon::LiveProfile` (the profile fitted to the tip
+  the pose notes, `NoteLiveTip`). The katana's range was checked the same way and was right: its spots
+  (Z 24 to 86) are inside its flick (16 to 85.6) and wipe (-20 to 85.6) strips.
+
+Why the blade itself shows less than the hilt is still **not proven**: with the hilt's x2.5 blood gone
+it may simply be that the hilt drowned it out. If the blade still shows nothing, the next suspect is
+the tanto's blade material not drawing the blood mask (the game's asset), which the mod cannot change.
+
+Log: `gash: the tanto's blood: 4 spot(s) at Z 13 to 31 cm (blade 0..36.1, hilt -10..0: all on the
+blade) on its model ...`; `blood: another blade's model ... (the tanto's)` as soon as it is shown;
+`clean: FLICK ... to the tip 36.1 cm`; `clean: wipe: ... (the blade 0..36.1)`.
+
+**Headset test** (untested): fight with the tanto, look at it: is the blade red and the hilt only a
+little? Flick it: does the blade clean to its tip? Pinch-wipe it to DONE: blade and hilt clean?

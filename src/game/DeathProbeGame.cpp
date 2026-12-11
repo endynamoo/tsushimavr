@@ -7,13 +7,17 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/EnemyDefendGame.h"
 #include "game/HeavySwing.h"
 
@@ -1029,5 +1033,52 @@ void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output) {
     }
     if (g_hunts.load(std::memory_order_relaxed) > 0) Hunt(job, output);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "deathprobe"; }
+    // death_probe.txt / death_anims.txt: DROP_GADGET's log-only hook.
+    bool Install(const feature::InstallCtx& c) override {
+        deathprobe::Install(c.base, c.dir);
+        return true;
+    }
+    void Remove() override {
+        deathprobe::Remove();
+    }
+    // The image's body block (P5): enemies dying near Jin, traced.
+    void OnBody(const feature::BodyCtx& c) override {
+        deathprobe::Step(c.jin);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // death_probe.txt (off without it) and death_anims.txt (on without it): deaths traced,
+        // and the mod's killing hits with the blade's real speed (DeathProbe.h).
+        for (const bool anims : {false, true}) {
+            switches::Stream file(v.Dir(), (anims ? L"death_anims.txt" : L"death_probe.txt"));
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            if (anims) {
+                deathprobe::SetAnimsFile(exists, text);
+            } else {
+                deathprobe::SetFile(exists, text);
+            }
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::deathprobe

@@ -2,6 +2,13 @@
 
 #include <cstdint>
 #include <cstring>
+#include <optional>
+
+#include "feature/FadeArbiter.h"
+
+namespace tsv::feature {
+class Feature;
+}
 
 // The mod's fade to black, as a call (docs/STORY-STAMP.md "Spirit start"). The headset draws it
 // with the vignette pass's fade (the whole view toward black, as the fade into Jin's eyes and
@@ -112,12 +119,63 @@ private:
     uint64_t start_ = 0, durationMs_ = 0, heldSince_ = 0;
 };
 
+// The fader with one owner at a time (feature/FadeArbiter.h): every ask goes to the arbiter
+// first, and only a granted one reaches the fader. When a higher owner takes the black over,
+// the owner pushed out has its reason dropped (the new reason is already held, so the level
+// does not move). Pure, as Fader; xr/Fade.cpp holds one under its mutex.
+class OwnedFader {
+public:
+    using Owner = feature::fadearb::Owner;
+    // `dropped`, if given, is set to whether a pushed-out owner's reason was dropped.
+    feature::fadearb::Decision ToBlack(Owner who, const char* reason, float seconds, uint64_t now,
+                                       bool* dropped = nullptr) {
+        if (dropped) *dropped = false;
+        const feature::fadearb::Decision d = arbiter_.ToBlack(who, now);
+        if (!d.granted) return d;
+        if (!reason) reason = "?";
+        fader_.ToBlack(reason, seconds, now);
+        char* mine = reasons_[static_cast<size_t>(who)];
+        size_t n = 0;
+        for (; n + 1 < kNameSize && reason[n]; ++n) mine[n] = reason[n];
+        mine[n] = '\0';
+        if (d.took) {
+            char* old = reasons_[static_cast<size_t>(*d.took)];
+            const bool had = old[0] && std::strcmp(old, mine) != 0 && fader_.FromBlack(old, seconds, now);
+            if (dropped) *dropped = had;
+            old[0] = '\0';
+        }
+        return d;
+    }
+    feature::fadearb::Decision FromBlack(Owner who, const char* reason, float seconds, uint64_t now) {
+        const feature::fadearb::Decision d = arbiter_.FromBlack(who, now);
+        if (!d.granted) return d;
+        fader_.FromBlack(reason, seconds, now);
+        reasons_[static_cast<size_t>(who)][0] = '\0';
+        return d;
+    }
+
+    Fader& fader() { return fader_; }
+    const Fader& fader() const { return fader_; }
+    std::optional<Owner> Holder(uint64_t now) { return arbiter_.Holder(now); }
+
+private:
+    static constexpr size_t kNameSize = 32;
+    Fader fader_;
+    feature::fadearb::FadeArbiter arbiter_;
+    char reasons_[static_cast<size_t>(Owner::Count)][kNameSize] = {};
+};
+
 // --- The game's calls (xr/Fade.cpp): any thread -----------------------------------------------
 
+// Who asks (feature/FadeArbiter.h): one owner holds the fade at a time. An ask the arbiter
+// refuses changes nothing and is logged once (a lower priority's ToBlack while another holds
+// the black, or any FromBlack of an owner that does not hold it).
+using Owner = feature::fadearb::Owner;
+
 // Toward black over `seconds`, held while `reason` is (a short name, also for the log).
-void ToBlack(float seconds, const char* reason = "mod");
+void ToBlack(float seconds, const char* reason = "mod", Owner who = Owner::Mod);
 // `reason` let go; with none left the view comes back over `seconds`.
-void FromBlack(float seconds, const char* reason = "mod");
+void FromBlack(float seconds, const char* reason = "mod", Owner who = Owner::Mod);
 // The vignette's pipeline will be needed soon (made ahead, so the first fade is smooth).
 void Prepare();
 
@@ -126,5 +184,9 @@ void Prepare();
 float Now();
 bool FullBlack();
 bool Wanted();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P6): FullBlack, each
+// XR frame, for the black quad (XR thread).
+feature::Feature& TableRow();
 
 }  // namespace tsv::fade

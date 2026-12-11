@@ -1,5 +1,6 @@
 #include "game/CutsceneSkipGame.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 
 #include <windows.h>
 
@@ -116,7 +117,7 @@ bool TrySkipCandidate(uint64_t now) {
         return false;
     }
     g_lastCandidatePress = now;
-    input::PressStart();
+    input::PressStart(input::PressWho::CutsceneSkip);
     Log("skip_candidate: A held: START pressed for the game's own skip (pause menu); the "
         "fast-forward is not started");
     return true;
@@ -141,6 +142,14 @@ Settings CurrentSettings() {
 // of its own, never the skip's (Mushin.h SlotOwner). In a standoff the standoff owns it.
 std::atomic<float> g_standoffWant{1.0f};
 std::atomic<float> g_mushinWant{1.0f};
+// Kage-Kubi's slowdown (clockslot::WantKage): on Mushin's side of the slot (the least of the two),
+// so Jin keeps his real speed in it as in Mushin's focus; never while Mushin runs (its gate).
+std::atomic<float> g_kageWant{1.0f};
+float MushinSideWant() {
+    const float m = g_mushinWant.load(std::memory_order_relaxed);
+    const float k = g_kageWant.load(std::memory_order_relaxed);
+    return k < m ? k : m;
+}
 std::atomic<bool> g_menuPause{false};  // clockslot::WantMenuPause: the focus slot at 0
 std::atomic<float> g_focusApplied{1.0f};  // FocusScale, for any thread
 int g_standoffSlot = -1;  // the focus slot
@@ -390,7 +399,7 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     }
     // The focus slot (the standoff's kick or Mushin), also put back if the game reset it.
     const mushin::SlotWant focus = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
-                                                     g_mushinWant.load(std::memory_order_relaxed));
+                                                     MushinSideWant());
     if (focus.owner != mushin::Owner::None) g_focusOwner = focus.owner;
     const bool menuPause = g_menuPause.load(std::memory_order_relaxed);
     const float standoff = menuPause ? 0.0f : focus.scale;
@@ -601,6 +610,26 @@ void RecoverMuteOnce(uint64_t now, uint64_t start, bool skipping) {
     }
 }
 
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "cutsceneskip"; }
+    std::wstring_view Switch() const override { return L"cutscene_skip.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        cutsceneskip::ReadSettings(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        cutsceneskip::NoteImage(c.cutscene, c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
+
 }  // namespace tsv::cutsceneskip
 
 namespace tsv::clockslot {
@@ -612,7 +641,7 @@ void WantFocus(mushin::Owner who, float scale) {
     // If the game's thread has not looked for a second (a loading screen), the end of the slow
     // motion is put back from here.
     const mushin::SlotWant want = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
-                                                    g_mushinWant.load(std::memory_order_relaxed));
+                                                    MushinSideWant());
     if (want.scale == 1.0f &&
         GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
         std::lock_guard lock(g_slotMutex);
@@ -624,6 +653,20 @@ void WantFocus(mushin::Owner who, float scale) {
 
 void WantStandoff(float scale) { WantFocus(mushin::Owner::Standoff, scale); }
 
+void WantKage(float scale) {
+    using namespace cutsceneskip;
+    if (g_kageWant.exchange(scale, std::memory_order_relaxed) == scale) return;
+    const mushin::SlotWant want =
+        mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed), MushinSideWant());
+    if (want.scale == 1.0f &&
+        GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
+        std::lock_guard lock(g_slotMutex);
+        if (g_standoffApplied != 1.0f) {
+            PutStandoff(1.0f, "the pose job, the game's thread was quiet");
+        }
+    }
+}
+
 void WantMenuPause(bool on) {
     using namespace cutsceneskip;
     if (g_menuPause.exchange(on, std::memory_order_relaxed) == on) return;
@@ -633,7 +676,7 @@ void WantMenuPause(bool on) {
     // Let go while the game's thread is quiet (a load): the slot back to what the others want.
     if (GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
         const mushin::SlotWant want = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
-                                                        g_mushinWant.load(std::memory_order_relaxed));
+                                                        MushinSideWant());
         std::lock_guard lock(g_slotMutex);
         if (g_standoffApplied != want.scale) PutStandoff(want.scale, "the VR menu, the game's thread was quiet");
     }

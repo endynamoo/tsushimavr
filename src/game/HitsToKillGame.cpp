@@ -5,9 +5,13 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 
 namespace tsv::hitskill {
 namespace {
@@ -177,5 +181,41 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
     const float out = Floored(target, (flags & kModHitFlag) != 0, amount);
     if (out != amount) WriteAmount(hit, out);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "hitskill"; }
+    // damage.txt: the game's difficulty for hits to kill.
+    bool Install(const feature::InstallCtx& c) override {
+        hitskill::Install(c.base);
+        return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // damage.txt: on without it, `hits off` in it turns it off, and its words set how many
+        // strikes kill each class (HitsToKill.h).
+        {
+            switches::Stream file(v.Dir(), L"damage.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            hitskill::SetFile(exists, text);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::hitskill

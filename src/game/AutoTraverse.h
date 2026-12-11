@@ -57,6 +57,7 @@ inline constexpr uintptr_t kData = 0x2D0;        // SInteractData, inside the CI
 inline constexpr uintptr_t kActionIcon = 0x2DC;  // ACTION_ICON (an enum, int)
 inline constexpr uintptr_t kNavigation = 0x2E4;  // IS_NAVIGATION (bool)
 inline constexpr uintptr_t kDefaultText = 0x2E8; // DEFAULT_TEXT (an 8-byte text id)
+inline constexpr uintptr_t kHoldTime = 0x350;    // HOLD_TIME_REQUIRED (float s; data +0x80, static)
 inline constexpr uintptr_t kPrompt = 0x5C0;      // UI_PROMPT (CUiPrompt*)
 inline constexpr uintptr_t kHidden = 0x5F7;      // IS_HIDDEN (bool); its setter below
 inline constexpr uint32_t kSetHiddenRva = 0x6B07E0;  // (interact, bool): stores, refreshes the prompt
@@ -202,6 +203,7 @@ struct Facts {
     bool crawlspace = false; // a CCrawlspaceExit in its owner chain
     bool door = false;       // a CDoor in it or pointed to
     bool container = false;  // a CItemContainer in its owner chain (loot)
+    float hold = 0.0f;       // HOLD_TIME_REQUIRED, s (0: a tap; read 0 to 10 only)
 };
 
 enum class Kind { Other, Traversal };

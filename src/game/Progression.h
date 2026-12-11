@@ -28,11 +28,17 @@
 // progression.txt: no file (or `off`, the default for 0.2): as above, the flat game's
 // progression cards are stamped out. `on`: the game's own cards stay (shown on the floating
 // screen, the player's buttons to the game). `probe`: the cards are logged only.
+//
+// The experience itself (ProgressionXp.h, ProgressionXpGame.cpp) follows the cards' word: `off`
+// stops it (no Legend level, no technique point from play), `on` leaves the game's, `probe` logs
+// every change. A word of its own overrides that: `noxp` stops it, `xp` leaves the game's,
+// `xpprobe` logs (so `on noxp` is the game's cards without the experience).
 
 #include <cstdint>
 #include <string>
 
 #include "game/GameMenu.h"
+#include "game/ProgressionXp.h"
 
 namespace tsv::progression {
 
@@ -40,8 +46,21 @@ enum class Mode { StampOut, Game, Probe };
 
 struct Config {
     Mode mode = Mode::StampOut;
+    bool xpGiven = false;  // a word of the experience's own
+    progressionxp::Mode xp = progressionxp::Mode::Block;
     bool unknown = false;
 };
+
+// The experience's mode: its own word, else the cards'.
+inline progressionxp::Mode XpMode(const Config& c) {
+    if (c.xpGiven) return c.xp;
+    switch (c.mode) {
+        case Mode::StampOut: return progressionxp::Mode::Block;
+        case Mode::Game: return progressionxp::Mode::Allow;
+        case Mode::Probe: return progressionxp::Mode::Probe;
+    }
+    return progressionxp::Mode::Block;
+}
 
 inline const char* ModeName(Mode m) {
     switch (m) {
@@ -57,11 +76,18 @@ inline Config Parse(const std::string& text) {
     Config c;
     std::string word;
     bool comment = false;
+    const auto Xp = [&](progressionxp::Mode m) {
+        c.xp = m;
+        c.xpGiven = true;
+    };
     const auto take = [&]() {
         if (word.empty()) return;
         if (word == "off" || word == "stamp" || word == "stampout") c.mode = Mode::StampOut;
         else if (word == "on" || word == "game") c.mode = Mode::Game;
         else if (word == "probe") c.mode = Mode::Probe;
+        else if (word == "noxp" || word == "xpoff") Xp(progressionxp::Mode::Block);
+        else if (word == "xp" || word == "xpon") Xp(progressionxp::Mode::Allow);
+        else if (word == "xpprobe") Xp(progressionxp::Mode::Probe);
         else c.unknown = true;
         word.clear();
     };
@@ -118,6 +144,13 @@ inline constexpr int kMostCloses = 4;            // then left to the player (the
 
 inline constexpr int kScreens = gamemenu::kScreenCount;
 
+// A new item's card with item_banner.txt on (ItemBanner.h; the owner, 2026-12-10: "no pause, no
+// full-screen popup"): 83 RewardCelebration and 85 ToolUnlockFullscreen get no A, and are closed
+// at kQuickCloseMs, then again every kQuickRetryMs while they stay (Hide, then SetActive(0)).
+inline constexpr uint64_t kQuickCloseMs = 150;
+inline constexpr uint64_t kQuickRetryMs = 200;
+inline bool QuickCard(int id) { return id == 83 || id == 85; }
+
 struct Decision {
     int tapFor = -1;       // press A for this card now
     int tapNumber = 0;
@@ -134,7 +167,9 @@ struct Decision {
 // per update (the next read does the next card).
 class Watch {
 public:
-    Decision Update(const gamemenu::Screen* screens, int count, uint64_t now, Mode mode) {
+    // `quick`: item_banner.txt is on (QuickCard's screens go at once, no A).
+    Decision Update(const gamemenu::Screen* screens, int count, uint64_t now, Mode mode,
+                    bool quick = false) {
         Decision d;
         const bool gameMenuOpen = count > kGameMenu && Up(screens[kGameMenu]);
         for (int id = 0; id < count && id < kScreens; ++id) {
@@ -161,14 +196,15 @@ public:
             if (acted) continue;
             const uint64_t age = now - since_[id];
             const bool pausing = Pausing(screens[id]);
-            if (pausing && taps_[id] < kMostTaps && id != kHeroUpgrades) {
+            const bool fast = quick && QuickCard(id);
+            if (pausing && !fast && taps_[id] < kMostTaps && id != kHeroUpgrades) {
                 if (age >= kFirstTapMs + static_cast<uint64_t>(taps_[id]) * kTapEveryMs) {
                     d.tapFor = id;
                     d.tapNumber = ++taps_[id];
                 }
                 continue;
             }
-            const uint64_t first = pausing ? kHideMs : kQuietHideMs;
+            const uint64_t first = fast ? kQuickCloseMs : pausing ? kHideMs : kQuietHideMs;
             if (age < first) continue;
             if (closes_[id] >= kMostCloses) {
                 if (!givenUp_[id]) {
@@ -177,7 +213,7 @@ public:
                 }
                 continue;
             }
-            if (lastClose_[id] && now - lastClose_[id] < kRetryMs) continue;
+            if (lastClose_[id] && now - lastClose_[id] < (fast ? kQuickRetryMs : kRetryMs)) continue;
             lastClose_[id] = now;
             d.closeNumber = ++closes_[id];
             // Hide while it is shown; a menu still active after its Hide gets SetActive(0).

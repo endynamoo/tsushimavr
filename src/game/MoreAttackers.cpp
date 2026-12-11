@@ -5,12 +5,17 @@
 
 #include <atomic>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
+#include "game/RescueGame.h"
 #include "game/WaveTrace.h"
 
 namespace tsv::attackers {
@@ -910,6 +915,15 @@ void OnSetArrowWave(uintptr_t director, const ListView* archers, const ListView*
 
 }  // namespace
 
+bool RescueWave(uintptr_t director, const uintptr_t* actors, int count) {
+    if (!g_hook || !actors || count < 1 || count > kMostCrowd) {
+        return false;
+    }
+    const ListView view{actors, count, 0};
+    OnSetMeleeWave(director, &view);
+    return true;
+}
+
 void Install(uintptr_t base) {
     g_base = base;
     wavetrace::Install(base);
@@ -1046,9 +1060,12 @@ void Install(uintptr_t base) {
         g_atOnceReady ? "ready" : "NOT ready (not as expected)",
         g_gapsReady ? "ready" : "NOT ready (not as expected)",
         g_staggerReady ? "ready" : "NOT ready (not as expected)");
+    // The rescue's hooks patch code checked above (+0xCCD40D): after the checks.
+    rescue::Install(base, static_cast<bool>(g_hook));
 }
 
 void Remove() {
+    rescue::Remove();
     wavetrace::Remove();
     g_together.store(false);
     g_free.store(false);
@@ -1194,5 +1211,52 @@ void Set(bool on, const Settings& settings) {
         !g_rangedHook ? "NOT ready" : (settings.ranged ? "ON" : "off"),
         settings.atOnce > kGameAtOnce ? settings.atOnce : kGameAtOnce);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "attackers"; }
+    bool Install(const feature::InstallCtx& c) override {
+        attackers::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        attackers::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // more_attackers.txt: "<melee> <archers> <together> <free archers> <crowd>
+        // <attacks> <at once> <often> <archer gap> <melee in ranged waves>", each optional. More melee enemies and
+        // archers attack at once, archers shoot while the melee enemies attack (off by
+        // default: the melee then only wait), archers are not counted in the melee attack
+        // slots, melee waves get up to <crowd> attackers and last <attacks> times as many
+        // attacks, <at once> of them swing at the same time, each enemy waits 1/<often> as
+        // long between attacks, and an arrow wave's archers draw one after another,
+        // <archer gap> seconds apart, and the melee attackers keep attacking while a ranged wave
+        // runs (<melee in ranged waves>, on unless 0) (MoreAttackers.h).
+        {
+            switches::Stream file(v.Dir(), L"more_attackers.txt");
+            const bool on = static_cast<bool>(file);
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            attackers::Set(on, attackers::Parse(text.c_str()));
+            // The rescue's words (`rescue on|off`, `rescue_count`, `rescue_range`, `rescue_alarm`;
+            // Rescue.h, docs/RESCUE-AGGRESSION.md).
+            rescue::SetSettings(on, rescue::Parse(text.c_str()));
+        }
+    }
+    // The rescue: Jin's kills and their rescuers, on the game's thread.
+    void OnImage(const feature::ImageCtx& ctx) override { rescue::OnImage(ctx); }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::attackers

@@ -6,9 +6,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/EffectCatalogue.h"
 #include "game/PsysLookupGame.h"
 
@@ -675,5 +679,49 @@ void GameTick() {
         Start(base, jin, sp, now);
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "grasstouch"; }
+    // The displacement effects on Jin's body, forearms and hands.
+    void OnBlend(const feature::BlendCtx&) override {
+        grasstouch::GameTick();
+    }
+    // The same particle code, checked and logged.
+    bool Install(const feature::InstallCtx& c) override {
+        grasstouch::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        grasstouch::Remove();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // grass_touch.txt: Jin's body, forearms and hands push the grass and the bushes aside
+        // through the game's displacement map (GrassTouchGame.h, docs/GRASS-TOUCH.md). A
+        // development switch: on with no file, "off" in it turns it off.
+        {
+            switches::Stream file(v.Dir(), L"grass_touch.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            grasstouch::SetSettings(exists, text);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::grasstouch

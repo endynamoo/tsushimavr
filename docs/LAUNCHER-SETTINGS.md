@@ -1,5 +1,11 @@
 # Settings for the launcher
 
+> **Superseded 2026-12-10.** The launcher no longer edits any mod setting (the owner: "the launcher
+> doesn't need to have any access to the mod settings"). Save, Play, installs and updates never write,
+> remove or rename a switch file; the Developer box on Help lists them read only. What each file does
+> and how to change it: [MOD-SETTINGS.md](MOD-SETTINGS.md), generated from `Settings()`. The history
+> below (run-only switches, the launcher's tested defaults, the Comfort page) is kept for reference.
+
 The launcher, `TsushimaVR.exe` (`src/launcher`), offers the settings in the tables with
 a file. **Add every new setting or adjusted value here, in the same commit, and a setting
 with a file to `Settings()` in `src/launcher/LauncherCore.h` and to the names in

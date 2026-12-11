@@ -3,9 +3,13 @@
 #include <windows.h>
 
 #include <atomic>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/FakeAttack.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
@@ -374,5 +378,29 @@ bool BodyTraceDue(Owner* owner) {
 }
 
 float HandSpeed() { return g_handSpeed.load(std::memory_order_relaxed); }
+
+// The feature table's row (docs/FEATURE-BASE.md P5): the hub's call, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "arbiter"; }
+    // Who has Jin's body now (it may end a pair of ours at its limit, or at the player's new
+    // swing), before the swing path (realhit's row) asks it.
+    void OnBody(const feature::BodyCtx&) override {
+        arbiter::Update();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // combat_trace.txt: the combat arbiter's 'body:' trace with no limit (CombatArbiter.h).
+        arbiter::SetTrace(switches::SwitchOn(v.Dir(), L"combat_trace.txt"));
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::arbiter

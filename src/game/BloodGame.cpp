@@ -6,12 +6,16 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "feature/Feature.h"
 
 // More blood (Blood.h has the rules and the static notes). The owner, 2026-12-06: "Can we
 // increase all blood effects by like 150%".
@@ -194,11 +198,21 @@ Kind KindOf(uintptr_t request, uintptr_t model, float* above, float* nearBlade,
             return Kind::Katana;
         }
     }
-    // Another blade (the tanto, WeaponBlood.h): its own requests, as the katana's.
-    if (const uintptr_t other = g_otherBladeModel.load(std::memory_order_relaxed);
-        other && model == other && actor == 0 && (onJoint || spot)) {
-        *nearBlade = 0.0f;
-        return Kind::Katana;
+    // Another blade (the tanto, WeaponBlood.h): its own requests, as the katana's; and, as on the
+    // katana, a body's passed on to it (Jin's hand's blood on its hilt) x`katana_hand`
+    // (BladeRequestKind). Until 2026-12-10 those fell through to Jin's own, x`body` (2.5): ten
+    // times the katana's hilt blood, so the tanto's hilt was the bloodiest part of it.
+    if (const uintptr_t other = g_otherBladeModel.load(std::memory_order_relaxed); other) {
+        switch (BladeRequestKind(model == other, actor >= 0x10000, actor == 0, onJoint || spot)) {
+            case BladeRequest::Hand:
+                *nearBlade = -1.0f;
+                return Kind::KatanaHand;
+            case BladeRequest::Own:
+                *nearBlade = 0.0f;
+                return Kind::Katana;
+            default:
+                break;
+        }
     }
     const float reach = g_katanaNear.load(std::memory_order_relaxed);
     // The game's blood on a blade (+0x781B70) and ADD_BLOOD_AT_FIXED_POS (+0x586B80, the gash's
@@ -554,5 +568,41 @@ float SpotRadiusFactor() {
     // ScaleRadius leaves the radius alone for a factor of 0 or less (or not a number).
     return k > 0.0f && std::isfinite(k) ? k : 1.0f;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "blood"; }
+    // blood.txt: more blood, through the game's blood scale's readers.
+    bool Install(const feature::InstallCtx& c) override {
+        blood::Install(c.base);
+        return true;
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
+        // `blood <x>` in it (Blood.h).
+        {
+            switches::Stream file(v.Dir(), L"blood.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            blood::SetFile(exists, text);
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::blood

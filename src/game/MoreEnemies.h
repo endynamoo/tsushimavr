@@ -40,7 +40,8 @@ inline constexpr uintptr_t kPoolMadeAt = 0x9F2086;
 // (camps, occupied places, roadblocks, story rosters), `animals <x>` (the hostile animals of a
 // group with no hostile people: bears, wolves, boars, Oni dogs; 2026-12-09), `cap <n>` (the most members the mod
 // added that live at once), `fps <n>` (no new member while the game makes fewer frames a
-// second). The owner's "triple everything" (2026-12-08): "48 24 12 size 3 garrison 3".
+// second), `person <0|1>` (0: members only, their people never asked; 2026-12-10). The owner's
+// "triple everything" (2026-12-08): "48 24 12 size 3 garrison 3".
 // The mod owns these (2026-12-09, the owner: the spawn system is the mod's, not the
 // launcher's): an empty more_enemies.txt, or one with no numbers, is the owner's "triple
 // everything". Before, the launcher wrote "16 8 4" into the file at every launch, over the
@@ -97,6 +98,9 @@ struct Settings {
     float animals = kDefaultAnimals;    // hostile animals (a group with no hostile people)
     int cap = kDefaultGroupCap;
     float fps = kDefaultGroupFps;
+    // `person 0`: the mod's members only, their people never asked of the game (as before
+    // 2026-12-10; docs/SPAWN-NEVER-APPEARS.md). On otherwise.
+    bool person = true;
 };
 
 // 1 is the game's own; less than 1 is 1, more than the most is the most.
@@ -142,7 +146,8 @@ inline Settings Parse(const char* text) {
             const bool animals = WordIs(word, wordEnd, "animals");
             const bool cap = WordIs(word, wordEnd, "cap");
             const bool fps = WordIs(word, wordEnd, "fps");
-            if (!size && !garrison && !animals && !cap && !fps) {
+            const bool person = WordIs(word, wordEnd, "person");
+            if (!size && !garrison && !animals && !cap && !fps && !person) {
                 // "inf" and "nan" are numbers (as before); other words are passed over.
                 char* end = nullptr;
                 const float value = std::strtof(word, &end);
@@ -162,6 +167,7 @@ inline Settings Parse(const char* text) {
             if (size) s.size = Valid(value, kDefaultSize, kMostSize);
             if (garrison) s.garrison = Valid(value, kDefaultGarrison, kMostSize);
             if (animals) s.animals = Valid(value, kDefaultAnimals, kMostSize);
+            if (person) s.person = !(std::isfinite(value) && value == 0.0f);
             if (cap) {
                 s.cap = !std::isfinite(value) ? kDefaultGroupCap
                         : value < 1.0f       ? 1
@@ -273,6 +279,10 @@ bool DeadCapHookReady();
 
 #include "game/IntroHorde.h"
 #include "game/SpawnSystem.h"
+
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
 
 namespace tsv::enemies {
 
@@ -469,4 +479,7 @@ inline bool WildFighter(int32_t archetype) {
 }
 
 }  // namespace groups
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
+
 }  // namespace tsv::enemies

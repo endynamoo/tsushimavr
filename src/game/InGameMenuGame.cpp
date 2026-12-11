@@ -337,13 +337,13 @@ XrOut XrUpdate(const XrIn& in) {
     // The picks done outside the lock.
     switch (action) {
         case Action::GameMenu:
-            input::PressStart();
+            input::PressStart(input::PressWho::InGameMenu);
             out.pressedStart = true;
             Log("vr menu (in game): Game menu: START sent once (the game's pause menu; the menu button or B closes "
                 "it, its screen on the floating screen)");
             break;
         case Action::Map:
-            input::PressBack();
+            input::PressBack(input::PressWho::InGameMenu);
             Log("vr menu (in game): Map: BACK sent once (the pad's touch pad: the game's map)");
             break;
         case Action::Quit: {

@@ -1130,6 +1130,18 @@ void OnTraceButton() {
     if (!MayTrigger(now, last)) return;
     uint64_t expected = last;
     if (!g_traceLast.compare_exchange_strong(expected, now)) return;
+    // At most kMostTraces a session (HudSplitRules.h UnderTraceCap): L3 is a game button too.
+    static std::atomic<int> started{0};
+    const int already = started.fetch_add(1, std::memory_order_relaxed);
+    if (!UnderTraceCap(already)) {
+        if (already == kMostTraces) {
+            Log("hud split: hud_trace: %d traces written this session, no more (remove "
+                "hud_trace.txt from the game folder when the trace is not wanted: each is about "
+                "20 MB)",
+                kMostTraces);
+        }
+        return;
+    }
     LARGE_INTEGER press;
     QueryPerformanceCounter(&press);
     Log("hud split: hud_trace: L3, the trace is written in %llu s",
@@ -1282,15 +1294,21 @@ void LogSecond(const Pair& pair, uint64_t presentFrame) {
     const uint64_t now = GetTickCount64();
     if (now - last < 1000) return;
     last = now;
+    // A second with every image paired is written only every kQuietLogMs (HudSplitRules.h
+    // LogSecondNow); its counts are kept until then, so the line covers that time.
+    static uint64_t lastLogged = 0;
+    if (!LogSecondNow(now - lastLogged, withCopy == presents && Working())) return;
+    const uint64_t span = lastLogged && now - lastLogged < 600000 ? (now - lastLogged + 500) / 1000 : 1;
+    lastLogged = now;
     const uint32_t byBarrier = g_afterByBarrier.exchange(0, std::memory_order_relaxed);
     const uint32_t byClose = g_afterByClose.exchange(0, std::memory_order_relaxed);
     const bool working = Working();
-    Log("hud split: in the last second %u UI depth clears, %u binds of a target with the UI "
+    Log("hud split: in the last %llu s %u UI depth clears, %u binds of a target with the UI "
         "depth (%u on a frame's second list), %u copies before the UI and %u after it (%u at a "
         "barrier, %u at the list's end), %u passes that drew nothing (both copies the world); %u "
         "of %u images had the pair%s; %u gave the eyes the world without the UI%s; %u had a tint "
         "kept out of the UI",
-        g_clears.exchange(0, std::memory_order_relaxed),
+        static_cast<unsigned long long>(span < 1 ? 1 : span), g_clears.exchange(0, std::memory_order_relaxed),
         g_uiBinds.exchange(0, std::memory_order_relaxed),
         g_otherListBinds.exchange(0, std::memory_order_relaxed),
         g_copies.exchange(0, std::memory_order_relaxed), byBarrier + byClose, byBarrier, byClose,

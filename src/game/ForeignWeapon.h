@@ -70,8 +70,46 @@ inline constexpr uintptr_t kWorldFlags = 0xE2;  // byte: bit 4 is "in the world"
 inline constexpr uint8_t kInWorld = 4;
 inline constexpr uintptr_t kTransformStamp = 0x1D4;  // uint32: the game's transform number
 
-// --- What E3 takes ---------------------------------------------------------------------------
-inline bool Takeable(int32_t type) { return type == 7 || type == 8 || type == 9 || type == 49; }
+// --- What E3 takes: one row per class (2026-12-10, the owner: "It should be inheriting the
+// weapon system class ... so when we instantiate these weapons, they can inherit those properties
+// from the class") ---------------------------------------------------------------------------------
+// Each class is DATA for the weapon system: its names, its share of the katana's hit and weight,
+// its geometry along its Z, both grips (forward and reverse, how clearly along the handle a hand
+// must lie to snap to one), its default grip, its meet reach and throw. Make turns a row and the
+// game's box into a weapon::WeaponDef, its grab anchors from its handle (Weapon.h
+// DefaultAnchors), and the take uses the weapon system's own rules on it (DecideGrip, PickAnchor,
+// LastGripFor, FrameFromHand, ThrowRelease): nothing here is per weapon code. A new class is a
+// new row.
+struct ClassSpec {
+    int32_t type = -1;
+    const char* name = "";      // "an enemy's saber"
+    const char* lit = "";       // as the highlight names it
+    float damage = 0.9f;        // of the katana's hit
+    float mass = 0.9f;          // of the katana's weight
+    float guardAbove = 8.0f;    // cm above the origin (research 4: "about +8")
+    float pommelDefault = -14.0f;
+    weapon::Grip defaultGrip = weapon::Grip::Forward;
+    float snapCos = 0.2f;       // the grab core's `across`, as the katana's
+    float meetReach = 15.0f;    // cm
+    float throwScale = 1.0f;
+};
+inline constexpr ClassSpec kClasses[] = {
+    {7, "an enemy's katana", "enemy's katana", 1.0f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f, 1.0f},
+    {8, "an enemy's saber", "enemy's saber", 0.9f, 0.9f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f, 1.0f},
+    {9, "an enemy's saber", "enemy's saber", 0.9f, 0.9f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f, 1.0f},
+    {49, "an enemy's elite sword", "enemy's elite sword", 1.0f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f,
+     15.0f, 1.0f},
+};
+inline const ClassSpec* ClassOf(int32_t type) {
+    for (const ClassSpec& c : kClasses) {
+        if (c.type == type) {
+            return &c;
+        }
+    }
+    return nullptr;
+}
+
+inline bool Takeable(int32_t type) { return ClassOf(type) != nullptr; }
 
 // Its class's numbers (research section 4): its share of the katana's hit and its weight.
 struct Numbers {
@@ -79,29 +117,19 @@ struct Numbers {
     float mass = 0.9f;
 };
 inline Numbers NumbersOf(int32_t type) {
-    if (type == 7 || type == 49) {
-        return {1.0f, 1.0f};  // a katana, the elite sword
-    }
-    return {0.9f, 0.9f};      // the sabers
+    const ClassSpec* c = ClassOf(type);
+    return c ? Numbers{c->damage, c->mass} : Numbers{};
 }
 
 inline const char* NameOf(int32_t type) {
-    switch (type) {
-        case 7: return "an enemy's katana";
-        case 8: case 9: return "an enemy's saber";
-        case 49: return "an enemy's elite sword";
-        default: return "an enemy's weapon";
-    }
+    const ClassSpec* c = ClassOf(type);
+    return c ? c->name : "an enemy's weapon";
 }
 
 // As the highlight names it ("the dropped enemy's saber lit").
 inline const char* LitOf(int32_t type) {
-    switch (type) {
-        case 7: return "enemy's katana";
-        case 8: case 9: return "enemy's saber";
-        case 49: return "enemy's elite sword";
-        default: return "enemy's weapon";
-    }
+    const ClassSpec* c = ClassOf(type);
+    return c ? c->lit : "enemy's weapon";
 }
 
 inline constexpr weapon::WeaponClass kForeignClass{"an enemy's sword", false};
@@ -146,9 +174,11 @@ inline void GripPoseOf(bool reverse, float turnDeg, float slide, float out[16]) 
 }
 
 // The def from the game's type and box (`low`, `high` along its Z), and enemy_weapons.txt's
-// `turn`, `slide` and `damage` (0: its class's).
+// `turn`, `slide` and `damage` (0: its class's). `holdAt`: where the fingers' middle is along its
+// Z (the take's anchor, Weapon.h PickAnchor); NAN: `slide`, its authored place (the origin, where
+// an enemy's fist holds it, moved by `slide`).
 inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, float slide = 0.0f,
-                    float damage = 0.0f) {
+                    float damage = 0.0f, float holdAt = NAN) {
     Foreign f;
     f.type = type;
     f.low = low;
@@ -163,16 +193,17 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
         f.why = "its box is not a sword's";
         return f;
     }
-    const Numbers n = NumbersOf(type);
-    f.damage = std::isfinite(damage) && damage > 0.0f ? damage : n.damage;
-    const float h = std::isfinite(slide) ? std::fmax(-20.0f, std::fmin(20.0f, slide)) : 0.0f;
+    const ClassSpec& c = *ClassOf(type);
+    f.damage = std::isfinite(damage) && damage > 0.0f ? damage : c.damage;
+    const float authored = std::isfinite(slide) ? std::fmax(-20.0f, std::fmin(20.0f, slide)) : 0.0f;
+    const float h = std::isfinite(holdAt) ? std::fmax(-35.0f, std::fmin(c.guardAbove, holdAt)) : authored;
 
     heldblade::Spec s = heldblade::Katana(0.0f);  // its radii; the rest below
-    s.pommel = low < kPommelLeast ? std::fmax(kPommelMost, low) : kPommelDefault;
+    s.pommel = low < kPommelLeast ? std::fmax(kPommelMost, low) : c.pommelDefault;
     s.hand = h;
-    s.guard = kGuardAbove;
+    s.guard = c.guardAbove;
     s.tip = high;
-    s.mass = n.mass;
+    s.mass = c.mass;
     s.balance = s.guard + 0.1f * (s.tip - s.guard);
     s.curved = false;
     s.swingFrom = std::fmax(s.hand + 3.0f, s.guard - 4.0f);
@@ -180,16 +211,24 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
     s.slide = 0.0f;
 
     weapon::WeaponDef& d = f.def;
-    d.name = NameOf(type);
+    d.name = c.name;
     d.spec = s;
     d.cls = kForeignClass;
     GripPoseOf(false, turnDeg, h, d.grips[0].pose);
     GripPoseOf(true, turnDeg, h, d.grips[1].pose);
-    d.defaultGrip = weapon::Grip::Forward;
+    for (weapon::GripPose& g : d.grips) {
+        g.snapCos = c.snapCos;
+        g.allowed = true;  // both grips, as the katana's
+    }
+    d.defaultGrip = c.defaultGrip;
     d.handle = weapon::HandleSpan{s.pommel, s.guard};
     d.slides = false;
-    d.meetReach = 15.0f;
-    d.throwScale = 1.0f;
+    d.meetReach = c.meetReach;
+    d.throwScale = c.throwScale;
+    // Its grab anchor (Weapon.h): its handle, its authored place (not the take's) for a pull.
+    d.spec.hand = authored;
+    weapon::DefaultAnchors(d, "handle");
+    d.spec.hand = h;
     f.ok = true;
     return f;
 }

@@ -5,6 +5,10 @@
 #include "game/AutoTraverse.h"
 #include "game/HandInteract.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // hand_interact.txt (HandInteract.h): the game's side. A log-only hook on the start of the
 // game's interact notifier (CInteract's vtable slot 62, +0x6AE4A0, called by SetState +0x6B02F0
 // after each change of +0x5E0) keeps the list of interacts that are on; each image the camera
@@ -39,5 +43,8 @@ bool RequestSetState(uintptr_t interact);
 // From the input thread: `interact` is being taken (a prompt hidden by `hide` is shown again
 // first, so the game's own checks see it as it was).
 void NoteTaken(uintptr_t interact);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::handinteract

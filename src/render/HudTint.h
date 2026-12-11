@@ -225,6 +225,63 @@ inline uint32_t RowY(int i, uint32_t height) {
     return row < height ? row : height - 1;
 }
 
+// --- A red world under the HUD (2026-12-10: the hit's flash on the HUD's panels) ---
+//
+// Which image the red of a hit is in, for the log (FrameCapture.cpp ReadTints): the image from
+// before the UI pass (the world: the flash; then the guard above has nothing to see, and the red
+// reached the quads through a see-through grey UI, xr/HudLayout.h NeutralUi), or only the one
+// from after it (a tint drawn in the UI pass: the guard's). A point is red when its red leads
+// its green and blue by kRedLead and is at least kRedBright.
+inline constexpr float kRedLead = 0.12f;
+inline constexpr float kRedBright = 0.20f;
+// A reading says so when at least kRedShare of its points are red in either image.
+inline constexpr float kRedShare = 0.15f;
+
+inline bool Red(const float c[3]) {
+    return c[0] >= kRedBright && c[0] - std::fmax(c[1], c[2]) >= kRedLead;
+}
+
+struct RedWorld {
+    float pre = 0.0f;   // of all points, red before the UI pass
+    float post = 0.0f;  // and after it
+    // Of all points, changed (kChange) and a fit see-through grey UI over a coloured world
+    // (hud::FitNeutral, weight at least 0.5, alpha under 0.9): where the quads took the world's
+    // colour before NeutralUi.
+    float seeThrough = 0.0f;
+    // The most red MaskPixel alone put on those points (its colour's red over its green and
+    // blue), and what NeutralUi leaves there.
+    float redBefore = 0.0f;
+    float redAfter = 0.0f;
+    int points = 0;
+    bool red() const { return pre >= kRedShare || post >= kRedShare; }
+};
+
+inline RedWorld Survey(const Sample* s, int n, float change = kChange) {
+    RedWorld r;
+    r.points = n;
+    if (!s || n <= 0) return r;
+    int pre = 0, post = 0, see = 0;
+    for (int p = 0; p < n; ++p) {
+        pre += Red(s[p].pre) ? 1 : 0;
+        post += Red(s[p].post) ? 1 : 0;
+        float most = 0.0f;
+        for (int c = 0; c < 3; ++c) most = std::fmax(most, std::fabs(s[p].post[c] - s[p].pre[c]));
+        if (most < change) continue;
+        const hud::Neutral fit = hud::FitNeutral(s[p].post, s[p].pre);
+        if (fit.weight < 0.5f || fit.alpha >= 0.9f) continue;
+        ++see;
+        float out[3];
+        const float a = hud::MaskPixel(s[p].post, s[p].pre, change, out);
+        r.redBefore = std::fmax(r.redBefore, out[0] - std::fmax(out[1], out[2]));
+        hud::NeutralUi(s[p].post, s[p].pre, a, out);
+        r.redAfter = std::fmax(r.redAfter, out[0] - std::fmax(out[1], out[2]));
+    }
+    r.pre = static_cast<float>(pre) / static_cast<float>(n);
+    r.post = static_cast<float>(post) / static_cast<float>(n);
+    r.seeThrough = static_cast<float>(see) / static_cast<float>(n);
+    return r;
+}
+
 // The guard: on with the first image that has a tint, held kHoldMs after the last one.
 inline constexpr uint64_t kHoldMs = 750;
 // The log's line for a tint at most this often (Guard::Report).

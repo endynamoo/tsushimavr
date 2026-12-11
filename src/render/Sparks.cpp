@@ -9,17 +9,18 @@ namespace {
 
 Painter g_headset;
 
-// A root signature has room for 64 values, so each draw has 8 of the sparks.
-constexpr int kEach = 8;
+// A root signature has room for 64 values, so each draw has 6 of the sparks (each with 8).
+constexpr int kEach = 6;
 struct Constants {
     float streak[kEach][4];
-    float look[kEach][2];
+    float look[kEach][4];  // radius, brightness, heat, ember
     float flash[4];
-    float info[4];  // the aspect, and the thinnest a streak can be
+    float info[4];  // the aspect, the thinnest a streak can be, glow and bright (sparks.txt)
     float box[4];   // what to draw: left, bottom, right, top
+    float pop[4];   // the pop's light (0 but in the first draw), and nothing
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
-static_assert(kValues == 60);
+static_assert(kValues == 64);
 static_assert(kSparks % kEach == 0);
 
 // The shaders: shaders/sparks.hlsl (render/ShaderSet.h).
@@ -107,9 +108,12 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown) const {
         std::memcpy(constants.look, shown.look + first, sizeof(constants.look));
         if (first == 0) {  // only once, as light is added
             std::memcpy(constants.flash, shown.flash, sizeof(constants.flash));
+            constants.pop[0] = shown.style[2];
         }
         constants.info[0] = shown.aspect;
         constants.info[1] = kThinnest;
+        constants.info[2] = shown.style[0];
+        constants.info[3] = shown.style[1];
         if (shown.aspect > 0.01f && Box(shown, first, kEach, first == 0, constants.box)) {
             list->SetGraphicsRoot32BitConstants(0, kValues, &constants, 0);
             list->DrawInstanced(4, 1, 0, 0);

@@ -73,7 +73,7 @@ $names = @(
     'tsushimavr.asi', 'tsushimavr.ini', 'tsushimavr_cbv.bin', 'tsushimavr_launcher.ini',
     'TsushimaVR.exe', 'TsushimaVR-INSTALL.md', 'TsushimaVR-safe-mode.bat', 'jin_body.obj', 'pose_trace.bin',
     # how far a start got, the crash handler's dump, safe mode and D3D12 breadcrumbs
-    'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'tsushimavr_write_test.tmp',
+    'tsushimavr_progress.txt', 'tsushimavr_crash.dmp', 'safe_mode.txt', 'dred.txt', 'crash_dump.txt', 'tsushimavr_write_test.tmp',
     # the mod's own state: the guide's first opening was turned off (guide_seen=1)
     'tsushimavr_state.txt',
     # the mod's shipped switches already offered (core/ShippedDefaults.h), and the launcher's
@@ -82,9 +82,9 @@ $names = @(
     # gear.txt's inventory (game/Gear.h): its save, a write in progress, a broken one set aside
     'tsushimavr_gear.json', 'tsushimavr_gear.json.tmp', 'tsushimavr_gear.json.bad',
     # where the game's saves are (game/ModSave.h): the switch only; the saves in 'TsushimaVR Save' stay (below)
-    'save.txt', 'tutorials.txt', 'progression.txt',
+    'save.txt', 'tutorials.txt', 'progression.txt', 'item_banner.txt',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)
-    'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_panel_pipeline.txt',
+    'no_highlight_pipeline.txt', 'no_sparks_pipeline.txt', 'no_flame_pipeline.txt', 'no_panel_pipeline.txt',
     'no_gadget_meshes_pipeline.txt', 'no_hud_pipeline.txt', 'no_calibration_panel_pipeline.txt', 'no_vignette_pipeline.txt', 'no_skip_ring_pipeline.txt', 'no_title_grade_pipeline.txt',
     'no_controller_overlay_pipeline.txt', 'no_vr_menu_pipeline.txt', 'no_stereo_reproject_pipeline.txt', 'no_sharpen_pipeline.txt', 'no_menu_realm_pipeline.txt',
     # native_stereo.txt `on`'s crash guard (its first stretch; game/SyncStereoGame.cpp), and why
@@ -113,9 +113,9 @@ $names = @(
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'foliage.txt', 'upscale.txt', 'vr_aa.txt', 'resolution.txt', 'tsushimavr_headset.txt', 'steady_render.txt', 'no_steady_render.txt', 'keep_tutorial_freeze.txt', 'prompt_stop.txt', 'more_attackers.txt',
     'more_enemies.txt', 'oni.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'map_scroll.txt', 'standoffs.txt', 'challenge.txt', 'mushin.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'sunshine.txt', 'legends_world.txt', 'kage_kubi.txt', 'iai.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt', 'chi_homura.txt', 'grass_touch.txt',
-    'damage_by_hit.txt', 'damage_power.txt', 'damage.txt', 'dismember.txt', 'no_glints.txt', 'attack_tell.txt', 'death_anims.txt', 'death_probe.txt', 'ragdoll.txt', 'enemy_weapons.txt', 'blood.txt', 'gash.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'animal_hits.txt', 'prop_hits.txt',
+    'damage_by_hit.txt', 'damage_power.txt', 'damage.txt', 'dismember.txt', 'no_glints.txt', 'attack_tell.txt', 'death_anims.txt', 'death_probe.txt', 'ragdoll.txt', 'enemy_weapons.txt', 'blood.txt', 'gash.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'lunge.txt', 'animal_hits.txt', 'prop_hits.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'infinite_resolve.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
-    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_hud_tint_guard.txt', 'hud_trace.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'title_scene.txt', 'systemic_dump.txt', 'game_menu.txt', 'jin_buffs.txt', 'story.txt', 'place.txt', 'battlefield.txt', 'legends_enemies.txt', 'cutscene_skip_muted.txt', 'flat_ff.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'menu_button.txt', 'auto_continue.txt', 'seamless_boot.txt', 'debug_panel.txt', 'boot_menu.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'fortress.txt', 'fortress_changes.txt', 'overrun.txt', 'overrun_state.txt', 'title_background.txt', 'gear.txt', 'equipment.txt',
+    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_hud_tint_guard.txt', 'hud_trace.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'title_scene.txt', 'systemic_dump.txt', 'game_menu.txt', 'jin_buffs.txt', 'wartable.txt', 'story.txt', 'spirit.txt', 'place.txt', 'battlefield.txt', 'legends_enemies.txt', 'appearance.txt', 'cutscene_skip_muted.txt', 'flat_ff.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'menu_button.txt', 'auto_continue.txt', 'seamless_boot.txt', 'debug_panel.txt', 'fps_cap.txt', 'boot_menu.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'fortress.txt', 'fortress_changes.txt', 'raids.txt', 'overrun.txt', 'overrun_state.txt', 'liberation.txt', 'title_background.txt', 'gear.txt', 'equipment.txt', 'jump.txt',
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',

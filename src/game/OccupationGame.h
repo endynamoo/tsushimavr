@@ -6,6 +6,10 @@
 
 #include "game/Occupation.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The Big Crunch's occupation, the game side (the rules and the switches in Occupation.h, the
 // research and the test steps in docs/CRUNCH-OCCUPATION-RESEARCH.md). Two dev switches, off
 // without their file: occupation_dump.txt (read only) and crunch_occupy.txt (requests the
@@ -54,5 +58,9 @@ bool RequestState(uintptr_t graphTask, int state);
 bool RunRequests();
 // A task's raw state now (0..4; kUnread when it did not read).
 int32_t StateNow(int16_t slot);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// occupation_dump.txt and crunch_occupy.txt's read, and every image.
+feature::Feature& TableRow();
 
 }  // namespace tsv::occupation

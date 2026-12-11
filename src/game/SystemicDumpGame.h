@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <string>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // Big Crunch 0.2's dynamic events, the read-only probe (systemic_dump.txt, off with no file;
 // the pure part and what it reads are in SystemicDump.h). Every piece of the game's code it
 // relies on is found first (at its place or by its pattern, logged); if one is missing, no
@@ -29,5 +33,9 @@ void Remove();
 // the title world or before it is made. The game's thread.
 bool FindPieces();
 uintptr_t ManagerNow();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
+// P3): systemic_dump.txt's read, every image, and its removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::systemicdump

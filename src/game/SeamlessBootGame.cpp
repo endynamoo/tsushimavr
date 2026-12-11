@@ -14,6 +14,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/GamePiecesGame.h"
 #include "game/MainMenuGame.h"
 #include "game/ModSaveGame.h"
@@ -504,5 +505,26 @@ bool BootLoadQueued() {
 float FadeNow() { return On() ? g_fade.load(std::memory_order_relaxed) : 0.0f; }
 
 bool FadeWanted() { return On(); }
+
+// The feature table's row (docs/FEATURE-BASE.md P6): the XR frame's boot stages, unchanged, from
+// the table; the black and the HUD go back to the hub for the frame's layers. A row of its own,
+// apart from seamless+mainmenu (MainMenuGame.cpp): it runs on the XR thread, installed from
+// xr::Start (InstallStage::XrThread) as XrTick ran whether the camera hooks were in or not.
+namespace {
+
+class XrRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "seamlessxr"; }
+    void OnXr(const feature::XrCtx& c) override {
+        const seamless::Frame boot = seamless::XrTick(c.projection, c.bDown, c.canFade);
+        c.out->cover = boot.cover;
+        c.out->hud = boot.hud;
+    }
+};
+XrRowFeature g_xrRow;
+
+}  // namespace
+
+feature::Feature& XrRow() { return g_xrRow; }
 
 }  // namespace tsv::seamless

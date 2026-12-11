@@ -36,6 +36,7 @@ Off without the file. The mod ships it as `probe reoccupy` (2026-12-09, "ship ev
 | `delay <s>`, `gap <s>` | To the first wave (45), and between waves (30). |
 | `waves <n>`, `size <n>` | How many waves (2) and Mongols in each (4). |
 | `kinds <k>...` | Which location kinds are fortresses (0 3 4 5 25: town, farmstead, roadblock, warcamp, castle). |
+| `camps` | Read only (research probe): after each load and on Ctrl+F11, log every streamed-in encampment by its mission and the camp Jin stands in ([CAMPS-AND-FORTRESSES.md](CAMPS-AND-FORTRESSES.md)). |
 
 **Ctrl+F11** writes the list of fortresses near Jin to the log.
 
@@ -100,6 +101,13 @@ liberation mission becoming available, by the research; dead rosters are also sa
 game completes the mission again at once, and whether a story mission that waited on a camp's
 liberation is locked again until it is freed (or restored). Restoring completes the liberation
 again, which may hand out its reward again.
+
+## Raids (0.2c)
+
+Raids ([RAIDS.md](RAIDS.md), `raids.txt`) reuse this loop: a raid's counter-attack starts on the
+raided place with its own numbers and for real whatever this file says (`StartRaid`), and a lost
+raid's camp is re-occupied as above (`RetakeForRaid`), through the task graph's gate. With
+fortress.txt off, the reader still runs for a raid, and only the raid's lines are written.
 
 ## Safety
 

@@ -560,6 +560,69 @@ void TestActivation() {
 
 }  // namespace
 
+// Our own fire (2026-12-10): where it comes from, and its words.
+void TestOwnFire() {
+    Settings s = Parse(false, "");
+    Check("fx: both by default, our fire at its size", s.fx == FxSource::Both && s.fxSize == 1.0f &&
+                                                           s.fxIntensity == 1.0f && s.fxKey == 0 &&
+                                                           s.fxPoints == kFxPointsDefault &&
+                                                           s.fxAura == kFxAuraDefault);
+    Check("fx: game", Parse(true, "fx game").fx == FxSource::Game);
+    Check("fx: own", Parse(true, "FX OWN").fx == FxSource::Own);
+    Check("fx: both", Parse(true, "fx own fx both").fx == FxSource::Both);
+    s = Parse(true, "fx size 2 fx intensity 1.5 fx points 6 fx aura 0");
+    Check("fx: size, intensity, points, aura", Near(s.fxSize, 2.0f) && Near(s.fxIntensity, 1.5f) &&
+                                                   s.fxPoints == 6 && s.fxAura == 0);
+    s = Parse(true, "fx_size 0.5 fx_intensity 3");
+    Check("fx: fx_size, fx_intensity", Near(s.fxSize, 0.5f) && Near(s.fxIntensity, 3.0f));
+    s = Parse(true, "fx size 9 fx intensity -1 fx points 0 fx points 15 fx aura 7 fx_size 0.1");
+    Check("fx: out of range leaves the defaults", s.fxSize == 1.0f && s.fxIntensity == 1.0f &&
+                                                      s.fxPoints == kFxPointsDefault &&
+                                                      s.fxAura == kFxAuraDefault);
+    Check("fx: aura off", Parse(true, "fx aura off").fxAura == 0);
+    Check("fx: the words after it still read", Parse(true, "fx size 2 time 20").timeMs == 20000);
+    Check("fx_key: hex", Parse(true, "fx_key 1C1967A7C7053839").fxKey == 0x1C1967A7C7053839ull);
+    Check("fx_key: a name is hashed", Parse(true, "fx_key fire_blade").fxKey == tsv::fxcat::NameHash("fire_blade"));
+    Check("fx_key: nothing readable, none", Parse(true, "fx_key").fxKey == 0);
+    // Its colour (live, `fx color`), black-red by default (the owner's pick).
+    Check("fx color: black-red by default", Parse(false, "").fxColor == tsv::flame::kRampDefault &&
+                                                std::strcmp(tsv::flame::kRamps[Parse(true, "").fxColor].name, "black-red") == 0);
+    Check("fx color: a preset", Parse(true, "fx color blue").fxColor == 1 &&
+                                    Parse(true, "fx colour spirit").fxColor == 6 &&
+                                    Parse(true, "fx color White-Gold").fxColor == 3 &&
+                                    Parse(true, "fx color crimson").fxColor == tsv::flame::kRampCrimson);
+    s = Parse(true, "fx color 0.2 0.4 1 time 20");
+    Check("fx color: r g b (0..1), and on", s.fxColor == -1 && Near(s.fxRgb[0], 0.2f) && Near(s.fxRgb[2], 1.0f) &&
+                                               s.timeMs == 20000);
+    s = Parse(true, "fx color 255 128 0");
+    Check("fx color: r g b (0..255)", s.fxColor == -1 && Near(s.fxRgb[0], 1.0f) && Near(s.fxRgb[1], 128.0f / 255.0f));
+    Check("fx color: unknown keeps it", Parse(true, "fx color pink").fxColor == tsv::flame::kRampDefault &&
+                                            Parse(true, "fx color 300 0 0").fxColor == tsv::flame::kRampDefault);
+    {
+        float color[3][3], dark = -1.0f, rim = -1.0f;
+        const char* name = FxColor(Parse(false, ""), color, &dark, &rim);
+        Check("fx color: the ramp handed over", std::strcmp(name, "black-red") == 0 && dark > 0.5f && rim > 0.5f &&
+                                                    color[2][0] == tsv::flame::kRamps[5].color[2][0]);
+        name = FxColor(Parse(true, "fx color 0 1 0"), color, &dark, &rim);
+        Check("fx color: one colour's ramp", color[2][1] == 1.0f && dark == 0.0f && std::strstr(name, "own"));
+    }
+    // Up and down the blade.
+    s = Parse(false, "");
+    Check("fx ignite/die: 0.4 and 0.6 s", Near(s.fxIgnite, 0.4f) && Near(s.fxDie, 0.6f));
+    s = Parse(true, "fx ignite 1 fx die 2");
+    Check("fx ignite/die: set", Near(s.fxIgnite, 1.0f) && Near(s.fxDie, 2.0f));
+    s = Parse(true, "fx ignite 9 fx die -1");
+    Check("fx ignite/die: out of range kept", Near(s.fxIgnite, 0.4f) && Near(s.fxDie, 0.6f));
+    // Which fire shows.
+    Check("source: own draws ours, never the game's", OwnFx(FxSource::Own, true) && !GameFx(FxSource::Own));
+    Check("source: both draws both", OwnFx(FxSource::Both, true) && GameFx(FxSource::Both));
+    Check("source: game, and ours only while the game's does not burn on the blade",
+          GameFx(FxSource::Game) && OwnFx(FxSource::Game, false) && !OwnFx(FxSource::Game, true));
+    Check("source: names", std::strcmp(FxSourceName(FxSource::Both), "both") == 0 &&
+                               std::strcmp(FxSourceName(FxSource::Game), "game") == 0 &&
+                               std::strcmp(FxSourceName(FxSource::Own), "own") == 0);
+}
+
 int main() {
     TestName();
     TestSettings();
@@ -573,6 +636,7 @@ int main() {
     TestNames();
     TestLibrary();
     TestActivation();
+    TestOwnFire();
     std::printf("chi_homura_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

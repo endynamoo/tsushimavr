@@ -1,4 +1,5 @@
 #include "game/BlockHit.h"
+#include "feature/Feature.h"
 #include "game/JinArms.h"
 #include "game/SlowMotion.h"
 
@@ -9,7 +10,10 @@
 #include <utility>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
@@ -22,9 +26,11 @@
 #include "game/DirectAsk.h"
 #include "game/DirectBlock.h"
 #include "game/GhostClones.h"
+#include "game/HitLog.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/NativeDrop.h"
+#include "game/ParryWindow.h"
 #include "game/PoleParry.h"
 #include "game/RealHit.h"
 #include "game/Recoil.h"
@@ -75,9 +81,9 @@ bool GuardForGame(unsigned ms, bool again, unsigned gapMs, bool keepLonger, cons
     }
     db::ExpectGuard(now);
     if (again) {
-        input::ReleaseThenHoldLeftShoulder(gapMs, ms, keepLonger);
+        input::ReleaseThenHoldLeftShoulder(gapMs, ms, keepLonger, input::PressWho::BlockHit);
     } else {
-        input::HoldLeftShoulder(ms);
+        input::HoldLeftShoulder(ms, input::PressWho::BlockHit);
     }
     return false;
 }
@@ -149,6 +155,8 @@ std::atomic<uint32_t> g_pendingNext{0};
 std::atomic<bool> g_gameParry{false};
 constexpr float kNearJin = 600.0f;  // cm: the attacker is no further than this
 constexpr unsigned kTapMs = 150;    // a parry
+constexpr float kPerfectAfterMs = 150.0f;  // a perfect's guard, after the blades meet
+constexpr float kPerfectMostMs = 700.0f;
 constexpr unsigned kHoldMs = 1600;  // a block: held through the hit, so not a parry
 constexpr float kComing = 150.0f;   // cm: an attack this near, closing in, is about to land
 // recoil.txt: when the game's guard lands, for the push. The game's block makes a hit on Jin
@@ -223,12 +231,19 @@ constexpr double kTooLate = 0.06;   // s: a hit this soon after the press, the g
 std::atomic<float> g_lead[3] = {0.10f, 0.25f, 1.20f};
 // parry_swing.txt: <soft> <perfect>, the swing speeds in cm/s.
 std::atomic<float> g_swing[2] = {blade::kSoftSwing, blade::kPerfectSwing};
+// The perfect parry's swing: perfect_speed (ParryWindow.h, the owner's 100 cm/s), else
+// parry_swing.txt's eased by parry_window, never below the soft one's.
+float PerfectSwing() {
+    return parrywindow::PerfectSpeedOr(g_swing[1].load(std::memory_order_relaxed), parrywindow::X(),
+                                       g_swing[0].load(std::memory_order_relaxed));
+}
 // pole_parry.txt (PoleParry.h): how a pole's thrust is parried.
 std::mutex g_poleLock;
 blade::PoleParry g_pole;
+// Eased by parry_window (ParryWindow.h): every grade of a pole's parry reads it here.
 blade::PoleParry Pole() {
     std::lock_guard lock(g_poleLock);
-    return g_pole;
+    return parrywindow::Pole(g_pole, parrywindow::X());
 }
 
 // Where the player's blade tip was just now, from its hilt, for how fast it turns. A push
@@ -561,6 +576,11 @@ bool HasBlade() { return g_bladeTick != 0 && GetTickCount64() - g_bladeTick <= k
 
 void NoteGuard(const Weapon* weapon, uintptr_t owner, blade::Guard guard, bool byMod,
                double now) {
+    // A perfect the mod judged: the game's grade of this attack makes it the game's perfect
+    // (ParryWindow.h ForcedStart, DodgeWindowGame.cpp), its slow motion and counter window.
+    if (guard == blade::Guard::Perfect && weapon && weapon->weapon) {
+        parrywindow::PerfectIntents().Note(weapon->weapon, GetTickCount64());
+    }
     g_lastGuard.at = now;
     g_lastGuard.owner = owner;
     g_lastGuard.weapon = weapon ? weapon->weapon : 0;
@@ -823,6 +843,14 @@ bool DodgedSince(const Weapon* weapon) {
 // Mushin's focus: LB is not pressed for the game (Press), said at most every 2 s.
 double g_mushinNoPressLog = -10.0;
 
+// A perfect's guard is held through the hit (the game grades it then: live 2026-12-10, LB
+// 263 ms before the hit and let go after 150 ms gave no perfect), and let go soon after for the
+// counter: the blades' meeting (`eta` s) plus kPerfectAfterMs, kTapMs to kPerfectMostMs.
+unsigned PerfectHoldMs(float eta) {
+    const float ms = std::isfinite(eta) ? eta * 1000.0f + kPerfectAfterMs : 0.0f;
+    return static_cast<unsigned>(std::fmin(std::fmax(ms, static_cast<float>(kTapMs)), kPerfectMostMs));
+}
+
 // game_parry.txt: the blade is set to meet this weapon's open attack, so press LB once for it.
 void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (!g_gameParry.load(std::memory_order_relaxed)) {
@@ -906,8 +934,8 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
         const float gSwing = defense::GradeSwing(rules, swing);
         const float gTurned = defense::GradeTurn(rules, turned);
         guard = blade::ClassifySwing(gOff, gSwing, g_twoHands && !second,
-                                     g_swing[0].load(std::memory_order_relaxed),
-                                     g_swing[1].load(std::memory_order_relaxed), gTurned);
+                                     g_swing[0].load(std::memory_order_relaxed), PerfectSwing(),
+                                     gTurned, parrywindow::X());
         MineAt(reverse, at.mine, mine);
         guard = pole ? blade::ClassifyPoleThrust(gOff, gSwing, gTurned, mine, at.move, poleParry)
                      : blade::Against(guard, mine, at.move);
@@ -966,9 +994,12 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     // one: LB is let go for the game's slow-motion counter, as before. By key (DirectBlock.h):
     // the guard asked again, a new start, the same hold.
     const bool byKey =
-        upgrade ? GuardForGame(kTapMs, true, kGapMs, guard == blade::Guard::Soft, blade::Name(guard))
-                : GuardForGame(guard == blade::Guard::Block ? kHoldMs : kTapMs, false, 0, false,
-                               blade::Name(guard));
+        upgrade ? GuardForGame(guard == blade::Guard::Perfect ? PerfectHoldMs(eta) : kTapMs, true, kGapMs,
+                               guard == blade::Guard::Soft, blade::Name(guard))
+                : GuardForGame(guard == blade::Guard::Block     ? kHoldMs
+                               : guard == blade::Guard::Perfect ? PerfectHoldMs(eta)
+                                                                : kTapMs,
+                               false, 0, false, blade::Name(guard));
     NoteGuard(weapon, owner, guard, false, now);
     if (!g_recoil.load(std::memory_order_relaxed)) {
         // With recoil.txt, when it lands (Land).
@@ -1040,7 +1071,8 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
         // The bare hands' block surface (HandWeapon.h), hand_to_hand.txt's numbers. Closing
         // in, it is graded before it is in reach (PressArm times LB by `coming`).
         const weapon::BlockSurface forearm =
-            unarmed::ForearmsOf(g_arms.reach, g_arms.soft, g_arms.perfect);
+            unarmed::ForearmsOf(g_arms.reach, g_arms.soft,
+                                parrywindow::PerfectSpeedOr(g_arms.perfect, parrywindow::X(), g_arms.soft));
         grade[side] = weapon::GuardGrade(forearm, crossed[side], move, g_arms.mayParry[side],
                                          closing ? 1.0e6f : ReachOf(*weapon), &swings[side]);
         hit.met = grade[side] != blade::Guard::None;
@@ -1329,8 +1361,8 @@ bool Meets(uintptr_t request) {
             const float gSwing = defense::GradeSwing(rules, swing);
             const float gTurned = defense::GradeTurn(rules, turned);
             guard = blade::ClassifySwing(gOff, gSwing, g_twoHands && !second,
-                                         g_swing[0].load(std::memory_order_relaxed),
-                                         g_swing[1].load(std::memory_order_relaxed), gTurned);
+                                         g_swing[0].load(std::memory_order_relaxed), PerfectSwing(),
+                                         gTurned, parrywindow::X());
             float mine[3];
             MineAt(reverse, at.mine, mine);
             guard = weapon->length > kPoleLength
@@ -1912,6 +1944,30 @@ void SetContactSparks(bool on) {
 
 bool ContactSparks() { return g_contactSparks.load(std::memory_order_relaxed); }
 
+namespace {
+std::mutex g_sparksLookMutex;
+sparks::Look g_sparksLook;
+bool g_sparksLookLogged = false;
+}  // namespace
+
+void SetSparksLook(const sparks::Look& look) {
+    bool changed = false;
+    {
+        std::lock_guard lock(g_sparksLookMutex);
+        changed = !g_sparksLookLogged || g_sparksLook != look;
+        g_sparksLook = look;
+        g_sparksLookLogged = true;
+    }
+    if (changed) {
+        Log("sparks: %s", sparks::LookText(look).c_str());
+    }
+}
+
+sparks::Look SparksLook() {
+    std::lock_guard lock(g_sparksLookMutex);
+    return g_sparksLook;
+}
+
 void Contact(const sparks::Burst* burst, int surface, bool person) {
     const int kind = surface >= 0 && surface < nativedrop::kSurfaceCount
                          ? surface
@@ -1984,5 +2040,114 @@ void LogSparks() {
         made[0] + made[1], ContactSparks() ? "" : " (sparks.txt is off, only counted)",
         met[0] ? text[0] : "nothing", met[1] ? text[1] : "nothing");
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "blockhit"; }
+    bool Install(const feature::InstallCtx& c) override {
+        blockhit::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        blockhit::Remove();
+    }
+    // The image's body block (P5): the sparks' log line.
+    void OnBody(const feature::BodyCtx&) override {
+        blockhit::LogSparks();
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        switch (v.Point()) {
+            case feature::SwitchPoint::AfterBlockEffects: {
+                // sparks.txt: sparks wherever the blade meets something solid (ContactSparks.h).
+                // Its words (glow, bright, flash, embers, size) are how all sparks look.
+                bool sparksOn = false;
+                const std::string sparksText = switches::SwitchText(v.Dir(), L"sparks.txt", &sparksOn);
+                blockhit::SetContactSparks(sparksOn);
+                blockhit::SetSparksLook(sparks::ParseLook(sparksText));
+                break;
+            }
+            case feature::SwitchPoint::AfterHaptics: {
+                // physical_blocks.txt makes the real blade block.
+                blockhit::SetOn(switches::SwitchOn(v.Dir(), L"physical_blocks.txt"));
+                break;
+            }
+            case feature::SwitchPoint::AfterHorde: {
+                // parry_timing.txt: <perfect> <soft> <block> seconds before the blades meet.
+                {
+                    float lead[3] = {0.10f, 0.25f, 1.20f};
+                    switches::Stream file(v.Dir(), L"parry_timing.txt");
+                    float in[3];
+                    if (file >> in[0] >> in[1] >> in[2]) {
+                        std::memcpy(lead, in, sizeof(lead));
+                    }
+                    blockhit::SetParryLeads(lead[0], lead[1], lead[2]);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterFirstPersonCameras: {
+                // parry_swing.txt: <soft> <perfect> swing speeds, cm/s.
+                {
+                    float in[2] = {blade::kSoftSwing, blade::kPerfectSwing};
+                    switches::Stream file(v.Dir(), L"parry_swing.txt");
+                    float read[2];
+                    if (file >> read[0] >> read[1]) {
+                        in[0] = read[0];
+                        in[1] = read[1];
+                    }
+                    blockhit::SetParrySwing(in[0], in[1]);
+                }
+                // pole_parry.txt: how a pole's thrust is parried, "name value" lines (PoleParry.h);
+                // the defaults without it.
+                {
+                    switches::Stream file(v.Dir(), L"pole_parry.txt");
+                    std::string text;
+                    if (file) {
+                        text.assign(std::istreambuf_iterator<char>(file), {});
+                    }
+                    blockhit::SetPoleParry(blade::ParsePoleParry(text));
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterTantoImpale: {
+                // recoil.txt: "<strength> <return seconds>" (1 and 0.3 without them). Blocks and
+                // parries push the blade and the hand by the weapon, its speed and the guard.
+                {
+                    const bool on = switches::SwitchOn(v.Dir(), L"recoil.txt");
+                    float strength = 1.0f, settle = recoil::kSettle;
+                    if (on) {
+                        switches::Stream file(v.Dir(), L"recoil.txt");
+                        float read = 0.0f;
+                        if (file >> read) {
+                            strength = read;
+                            if (file >> read) {
+                                settle = read;
+                            }
+                        }
+                    }
+                    blockhit::SetRecoil(on, strength, settle);
+                    hitlog::WatchBlocks(on);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterArrowDeflect: {
+                // game_parry.txt: the blade presses LB, and the game makes its own parry.
+                blockhit::SetGameParry(switches::SwitchOn(v.Dir(), L"game_parry.txt"));
+                break;
+            }
+            default:
+                break;
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::blockhit

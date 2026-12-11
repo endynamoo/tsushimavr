@@ -5,6 +5,10 @@
 
 #include "game/CutsceneSkip.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The game side of skipping a cutscene by holding A (game/CutsceneSkip.h has the logic,
 // docs/CUTSCENE-SKIP.md the design). Three threads use it:
 //
@@ -56,6 +60,10 @@ float GameScale();
 void MuteForSkip(bool mute);
 void RecoverMuteOnce(uint64_t now, uint64_t start, bool skipping);
 
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// the held A's settings (ReadSettings) and every image (NoteImage).
+feature::Feature& TableRow();
+
 }  // namespace tsv::cutsceneskip
 
 // The game's clock slots, shared (CutsceneSkipGame.cpp): the skip's fast-forward has one, the
@@ -75,6 +83,9 @@ namespace tsv::clockslot {
 void WantFocus(mushin::Owner who, float scale);
 // WantFocus(Owner::Standoff, scale).
 void WantStandoff(float scale);
+// Kage-Kubi's slowdown (KageKubi.h SlowScale), on Mushin's side of the focus slot (the least of
+// the two), Jin at his real speed in it as in Mushin's. Any thread, each image (1: none).
+void WantKage(float scale);
 // The in-game VR menu's pause (InGameMenuGame.cpp, menu_button.txt `pause`): while on, the focus
 // slot holds 0 (the game's time stopped, as its own pause does with slot 9), over the standoff's
 // and Mushin's wants; off, theirs again. If the game's thread is quiet for a second, the 1 is

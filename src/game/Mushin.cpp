@@ -6,16 +6,21 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DirectBlock.h"
 #include "game/CameraProbe.h"
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/ResolveHud.h"
 #include "game/Mushin.h"
 #include "game/MushinHilt.h"
 #include "game/MushinLayers.h"
@@ -491,6 +496,12 @@ void SetUnlocked(bool unlocked) { g_unlocked.store(unlocked, std::memory_order_r
 
 void SetSettings(bool exists, const std::string& text) {
     const Settings s = Parse(exists, text);
+    {
+        // Resolve shown in real time (ResolveHud.h): `resolve_hud on|off|game|pips`.
+        bool bad = false;
+        const resolvehud::Mode mode = resolvehud::ParseMode(text, &bad);
+        infiniteresolve::SetHudMode(static_cast<uint8_t>(mode), bad);
+    }
     Settings was;
     {
         std::lock_guard lock(g_settingsLock);
@@ -918,7 +929,7 @@ void Drive(uintptr_t base, const Hands& hands) {
                 // so the game sees LB up.
                 const bool asked = directblock::Held().Holding(GetTickCount64());
                 directblock::Held().End();
-                input::ReleaseThenHoldLeftShoulder(40, 0);
+                input::ReleaseThenHoldLeftShoulder(40, 0, false, input::PressWho::Mushin);
                 Log("%s: the mod's %s for the game let go (%llu ms of its hold were left): no "
                     "game block (a paired animation) takes Jin's body in the focus",
                     kName, asked ? "guard asked by key" : "LB", held);
@@ -1353,5 +1364,85 @@ void NoteDashStrike(uintptr_t target, const char* what) {
         "placeholder, a sharp pulse (the game's lightning is not reachable yet: docs/MUSHIN.md)",
         kName, static_cast<unsigned long long>(target), n, what, roll, chance);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "mushin"; }
+    // Mushin's gust (mushin_wind.txt, MushinWind.h): the world's wind, while one runs; then
+    // the storm (mushin.txt's storm and bolts words, MushinStorm.h): the sky, the flashes.
+    void OnBlend(const feature::BlendCtx& c) override {
+        mushin::ApplyWind(c.set);
+        mushin::ApplyStorm(c.set);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        switch (v.Point()) {
+            case feature::SwitchPoint::AfterChallenge: {
+                // mushin.txt: Mushin, the focus (MushinGame.h, docs/MUSHIN.md); its words on any line.
+                {
+                    switches::Stream file(v.Dir(), L"mushin.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    mushin::SetSettings(exists, text);
+                    mushin::SetStormSettings(exists, text);  // its "storm" and "bolts" words
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterFightBlur: {
+                // mushin_wind.txt: the focus's gust of the game's wind and the breath (MushinWind.h);
+                // on without it, "off" or its words on any line.
+                {
+                    switches::Stream file(v.Dir(), L"mushin_wind.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    mushin::SetWindSettings(exists, text);
+                }
+                // mushin_layers.txt: which systems keep real time in Mushin's focus (MushinLayers.h);
+                // the defaults without it (Jin, the wind and the leaves real, the rest slowed).
+                {
+                    switches::Stream file(v.Dir(), L"mushin_layers.txt");
+                    const bool exists = static_cast<bool>(file);
+                    std::string text;
+                    if (exists) {
+                        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                        if (text.size() > 4096) {
+                            text.resize(4096);
+                        }
+                    }
+                    mushin::SetLayers(exists, text);
+                }
+                break;
+            }
+            case feature::SwitchPoint::AfterMushinLock: {
+                // no_guard_cut.txt: real hits no longer cut through enemies' guards (still in Mushin).
+                mushin::SetGuardCut(!switches::SwitchOn(v.Dir(), L"no_guard_cut.txt"));
+                break;
+            }
+            default:
+                break;
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::mushin

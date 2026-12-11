@@ -144,6 +144,77 @@ If the scan finds `fire_blade`'s row but `not a psys` (another kind), or none of
 lines say which, and the next step is the owner chase's object (its vtable names the script or
 prefab that owns the fire) and `probe` with Way of the Flame.
 
+## Our own fire (2026-12-10): always visible feedback
+
+The owner, 2026-12-10, after lighting it (the haptics fired, `BEGINS ... 1.0 Resolve spent`):
+"There's no visual feedback right now ... We need some sort of crazy looking flame or something on it."
+
+**Why the game's fire still shows nothing** [log, 2026-12-10 13:17]. The global scan (`psys index:
+scan 1: 4438 MB ... 6 psys by their own name (1 distinct)`) found the rows of `fire_blade`,
+`arrow_fire` and `fire_glow`, but the resources they hold are of **kind 0x2D1** (one 0x2E7), not a
+psys (0x3C8): `row 1C1967A7C7053839 (fire_blade) at ...: holder ..., resource 0, kind 0x2D1: not a
+psys`. And the whole of the game's memory held only ONE distinct psys by the 0x3C8 layout. So the
+names are wrappers of another resource class (most likely an effect/prefab that owns the psys and is
+streamed in when used), and TRIGGER_PSYS cannot start them. Next steps on the game's side (not done):
+find what takes a kind 0x2D1 resource (a prefab spawn native) and whether its holder is loaded on
+demand. Static note: `C:\Apps\ghidra_projects\Got.exe` is NOT the pinned build (its kind check sits
+at +0x58D929, the pinned one at +0x58DA86), so offsets from it must be shifted.
+
+**Our fire** (`src/render/FlameMath.h`, `src/render/Flame.cpp`, `shaders/flame.hlsl`; tested in
+`tests/flame_selftest.cpp`, which also draws it on the software device): while it burns,
+
+- **the blade**: 12 tongues of fire (`fx points`) from the guard to the tip of the drawn katana (either
+  hand: `realhit::HeldBladeEnds`), placed again every image so they follow the blade; each rises
+  along the world's up, sways, flickers and throws two embers; the steel itself glows red-hot along
+  its line. Lit while the sword is sheathed (the owner's gesture), the blade's fire appears as it
+  comes out.
+- **the aura**: 6 tall tongues (`fx aura`) in a slowly turning ring 42 cm round Jin's feet (his
+  place, read on the game's thread), seen when looking down; shown from the moment it lights.
+- a flare as it lights (1.8x, 0.5 s) and a 0.4 s fade as it ends. Colours: a white-gold heart,
+  orange, crimson edges (the blood blaze). Light is added (as the sparks), in both eyes with one
+  time per stereo pair, over the world and under the HUD; **no depth test** (the sparks' path has
+  none; the blade is in the hand, in front of the world). Also in the window for recordings with
+  `window_sparks.txt`. Its pipeline is the overlay `flame` (`no_flame_pipeline.txt` leaves it out).
+
+The log: `Chi-Homura: fx own `blood blaze` (our shader, shaders/flame.hlsl) spawned at 12 points
+along the blade (guard to tip, following it each image) and 6 round Jin; size 1.00, intensity 1.00
+(fx both, no game psys)`; sheathed: `fx own: the blade is not in a hand (sheathed): 6 flame(s) round
+Jin now, the blade's when it is drawn`; a game psys: `fx game <hash> (<name>) spawned at 1 point
+along the blade (the katana's origin: the psys places itself)`.
+
+**It no longer ends at every kill move.** `ENDS (the pose job stalled)` was logged 32 times on
+2026-12-10: while the game has Jin's body (a pair, a finisher) the draw is not posed, Drive was
+not called and after 1 s the burn ended. That branch now keeps it alive (`PoseJobAlive`).
+
+| Word (chi_homura.txt) | Default | |
+|---|---|---|
+| `fx game` / `own` / `both` | both | game: the game's psys, ours only while none burns on the blade; own: ours only (the game's not looked up) |
+| `fx_key <hex|name>` | none | a game psys for the blade before all else (then the catalogue) |
+| `fx size <x>` (`fx_size`) | 1 | 0.25 to 4: the tongues' size |
+| `fx intensity <x>` (`fx_intensity`) | 1 | 0 to 4: their light |
+| `fx points <n>` | 12 | 1 to 14 along the blade |
+| `fx aura <n>`, `fx aura off` | 6 | 0 to 6 round Jin |
+| `fx color <name>` | black-red | crimson, blue, violet, white-gold, green, black-red, spirit (read live) |
+| `fx color <r g b>` | | one colour, 0..1 or 0..255: it at the edge, lighter inside |
+| `fx ignite <s>` | 0.4 | 0 to 3: the fire runs up the blade, guard to tip |
+| `fx die <s>` | 0.6 | 0 to 5: it dies down the blade, tip to guard, embers left 0.5 s |
+
+**2026-12-10 evening** (the owner, seen live: "Beautiful"). The colours are a ramp the shader
+takes as root constants (`flame::kRamps`: heart, middle, edge). **Black-red is the default** (the
+owner's pick): the core hides the world behind it (the blend is now colour + world x (1 - alpha);
+alpha is 0 for every other colour, so they stay plain added light) and gives no light, a deep red
+rim runs round its outline and a red halo outside it, so it reads as fire against a bright sky
+(checked over white on the software device: `flame_selftest` "dark core"). **In and out**
+(`flame::FrontAt`, `ApplyFronts`): no all-at-once start. As it lights, a front runs up the blade
+from the guard in `ignite` s; each tongue grows as the front passes it, brightest at the leading
+edge, and the steel's glow follows the front. Lit sheathed, the blade's front starts as it is
+drawn (again at each draw). At the end a front runs down from the tip in `die` s; each tongue
+shrinks and fades as it passes, its embers last 0.5 s more. Sheathed at the end, the blade's fire
+goes with the blade. The aura's ring takes the same timing round the ring.
+
+Test (untested in the headset): light it (or `test`), look at the blade and down at the feet; the
+log line above says how many points; if nothing shows, look for `flame: ready` / `pipeline: flame`.
+
 ## How it is lit (2026-12-08): the hold, `test`
 
 Bouts 236 and 237: every R3 tap was refused (`the sword is neither sheathed nor in the hand`),

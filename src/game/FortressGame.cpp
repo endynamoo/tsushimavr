@@ -1,5 +1,6 @@
 #include "game/FortressGame.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 
 #include <windows.h>
 
@@ -17,13 +18,15 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/Camps.h"
 #include "game/Fortress.h"
 #include "game/IntroHorde.h"
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
 #include "game/RealHit.h"
-#include "game/StoryStampGame.h"
+#include "game/TaskGraphGateGame.h"
+#include "game/TerritoryGame.h"
 
 namespace tsv::fortress {
 namespace {
@@ -202,6 +205,8 @@ Tracker g_tracker;
 uint64_t g_nextRead = 0;
 bool g_keyWas = false;
 bool g_listDue = false;
+bool g_campsDue = false;            // the camp catalogue probe (`camps`), after a load or Ctrl+F11
+const char* g_campsWhy = "";
 const char* g_listWhy = "";
 bool g_saidLayout = false, g_saidEncounters = false;
 // The garrison seen while a fortress was occupied: its rosters (and their encounters), kept
@@ -214,6 +219,33 @@ struct Check {
     int made = 0;
 };
 std::vector<Check> g_checks;
+
+// Raids (raids.txt, RaidsGame.cpp): the game's thread only, like the tracker.
+std::atomic<bool> g_raidsOn{false};
+std::map<uint64_t, uint64_t> g_raidIds;               // fortress key -> the raid's place id
+std::map<uint64_t, std::set<uintptr_t>> g_raidRosters;  // fortress key -> the rosters its waves filled
+std::vector<RaidNews> g_raidNews;
+std::vector<View> g_lastForts;                        // the last reading's fortresses
+struct RaidRetake {
+    uint64_t id = 0;
+    float pos[3] = {};
+    bool real = false;
+};
+std::vector<RaidRetake> g_raidRetakes;
+
+void RaidNote(uint64_t key, Step step, int made) {
+    const auto it = g_raidIds.find(key);
+    if (it == g_raidIds.end()) return;
+    RaidNews n;
+    n.id = it->second;
+    n.step = step == Step::Wave ? 1 : (step == Step::Held ? 2 : 3);
+    n.made = made;
+    if (g_raidNews.size() < 64) g_raidNews.push_back(n);
+    if (step != Step::Wave) {
+        g_raidRosters.erase(key);
+        g_raidIds.erase(it);
+    }
+}
 
 std::vector<uintptr_t> Objects(uint32_t classId) {
     std::vector<uintptr_t> out;
@@ -278,6 +310,227 @@ void ReadEncounters(Reading* rd) {
         }
     }
     rd->encountersRead = true;
+}
+
+// --- The camp catalogue probe (`camps`, read only; Camps.h, docs/CAMPS-AND-FORTRESSES.md) ------
+//
+// Every live roster and encounter grouped by the mission its owning task word (+0xD8) resolves
+// to, linked to the map location that registers that mission. Static, build v1053.9.1110.1020:
+//  - +0x846910, the only writer of +0xD8/+0xDA (the prefab instancer hands the parent's word to
+//    every child object): mov [rcx+0xD8],dx; mov [rcx+0xDA],r8w; ret.
+//  - +0x6CD560, word -> mission (the roster's +0xB4AF70 jumps here): task = [+0x33C9D18][word];
+//    slot = task+0xA; node = [+0x33C9D28][slot]; up node+0xC until byte node+8 == 0. The two
+//    arrays are taken from this code's own rip displacements.
+//  - +0x8B3AB0, an encounter's ALL_ROSTERS: [rcx+0x740], count [rcx+0x748] (checked live: the
+//    probe counts the entries that are rosters).
+constexpr uintptr_t kOwnerWord = 0xD8;
+constexpr uintptr_t kNodeKind = 0x40;  // a mission node's MSNK (Fortress.h)
+constexpr uintptr_t kEncAllRosters = 0x740, kEncAllRosterCount = 0x748;
+constexpr uint32_t kRosterClass = 0x1AD;
+constexpr uint8_t kOwnerSetCode[] = {0x66, 0x89, 0x91, 0xD8, 0x00, 0x00, 0x00, 0x66,
+                                     0x44, 0x89, 0x81, 0xDA, 0x00, 0x00, 0x00, 0xC3};
+constexpr uint8_t kMissionOfCode[] = {
+    0x4C, 0x8B, 0xC9, 0x66, 0x83, 0xFA, 0xFF, 0x74, 0x40, 0x48, 0x8B, 0x05, 0xA8, 0xC7, 0xCF, 0x02,
+    0x48, 0x0F, 0xBF, 0xD2, 0x4C, 0x8B, 0x04, 0xD0, 0x4D, 0x85, 0xC0, 0x74, 0x2C, 0x49, 0x0F, 0xBF,
+    0x40, 0x0A, 0x66, 0x83, 0xF8, 0xFF, 0x74, 0x21, 0x48, 0x8B, 0x15, 0x99, 0xC7, 0xCF, 0x02, 0x48,
+    0x8B, 0x0C, 0xC2, 0x48, 0x85, 0xC9, 0x74, 0x11, 0x80, 0x79, 0x08, 0x00, 0x74, 0x0E, 0x48, 0x0F,
+    0xBF, 0x41, 0x0C, 0x66, 0x83, 0xF8, 0xFF, 0x75, 0xE6, 0x33, 0xC0, 0xC3};
+constexpr uint8_t kAllRostersCode[] = {0x48, 0x8B, 0x91, 0x40, 0x07, 0x00, 0x00, 0x41, 0xB1, 0x01,
+                                       0x8B, 0x89, 0x48, 0x07, 0x00, 0x00, 0x41, 0xB0, 0x1A};
+constexpr uintptr_t kOwnerSetFn = 0x846910, kMissionOfFn = 0x6CD560, kAllRostersFn = 0x8B3AB0;
+
+bool CodeIs(uintptr_t at, const uint8_t* code, size_t n) {
+    uint8_t got[128] = {};
+    return n <= sizeof(got) && Copy(Base() + at, got, n) && std::memcmp(got, code, n) == 0;
+}
+
+struct MissionRead {
+    uint64_t id = 0;
+    int32_t msnk = -1;
+    int32_t state = -1;
+};
+
+// The mission a task word belongs to, as +0x6CD560 walks it (0 id: not resolved).
+MissionRead MissionOf(uint16_t word, uintptr_t tasks, uintptr_t nodes, std::map<uint16_t, MissionRead>* cache) {
+    if (word == 0xFFFF || word >= 0x8000) return {};
+    const auto it = cache->find(word);
+    if (it != cache->end()) return it->second;
+    MissionRead m;
+    const uintptr_t task = Get<uintptr_t>(tasks + static_cast<uintptr_t>(word) * 8, 0);
+    int16_t slot = HeapLike(task) ? Get<int16_t>(task + 0xA, -1) : -1;
+    for (int step = 0; slot >= 0 && step < 64; ++step) {
+        const uintptr_t node = Get<uintptr_t>(nodes + static_cast<uintptr_t>(slot) * 8, 0);
+        if (!HeapLike(node)) break;
+        if (Get<uint8_t>(node + 8, 1) == 0) {
+            m.id = Get<uint64_t>(node, 0);
+            m.msnk = Get<int32_t>(node + kNodeKind, -1);
+            m.state = occupation::StateNow(slot);
+            break;
+        }
+        slot = Get<int16_t>(node + 0xC, -1);
+    }
+    (*cache)[word] = m;
+    return m;
+}
+
+void CampsProbe(const char* why) {
+    if (g_readOk.load(std::memory_order_relaxed) != 1) {
+        Say(std::string("camps: ") + why + ": not read (the encounters' code was not found)");
+        return;
+    }
+    const bool ownerOk = CodeIs(kOwnerSetFn, kOwnerSetCode, sizeof(kOwnerSetCode));
+    const bool missionOk = CodeIs(kMissionOfFn, kMissionOfCode, sizeof(kMissionOfCode));
+    const bool allOk = CodeIs(kAllRostersFn, kAllRostersCode, sizeof(kAllRostersCode));
+    if (!ownerOk || !missionOk) {
+        Say(std::string("camps: ") + why + ": not read: the owner word's code (" + (ownerOk ? "ok" : "differs") +
+            ") or the word-to-mission walk (" + (missionOk ? "ok" : "differs") + ") is not this build's");
+        return;
+    }
+    // The two arrays, from +0x6CD560's own `mov rax,[rip+d]` (+0x6CD569) and `mov rdx,[rip+d]`
+    // (+0x6CD588).
+    const uintptr_t base = Base();
+    const uintptr_t tasksAt = base + 0x6CD570 + static_cast<uintptr_t>(static_cast<intptr_t>(Get<int32_t>(base + 0x6CD56C, 0)));
+    const uintptr_t nodesAt = base + 0x6CD58F + static_cast<uintptr_t>(static_cast<intptr_t>(Get<int32_t>(base + 0x6CD58B, 0)));
+    const uintptr_t tasks = Get<uintptr_t>(tasksAt, 0), nodes = Get<uintptr_t>(nodesAt, 0);
+    if (!HeapLike(tasks) || !HeapLike(nodes)) {
+        Say(std::string("camps: ") + why + ": not read: the task graph is not up");
+        return;
+    }
+    const uintptr_t jinObj = occupation::JinNow();
+    float jin[3] = {};
+    if (!jinObj || !occupation::PlaceOf(jinObj, jin)) {
+        Say(std::string("camps: ") + why + ": not read: Jin's place did not read");
+        return;
+    }
+    std::map<uint16_t, MissionRead> cache;
+    std::vector<camps::Group> groups;
+    const uint8_t heroTeam = Get<uint8_t>(base + kHeroTeam, 0xFF);
+    // Rosters, and every member pointer (to tell what an encounter's +0x2A0 list holds).
+    std::set<uintptr_t> rosterSet, memberSet;
+    int rosterObjects = 0, notRosters = 0, unresolved = 0;
+    for (uintptr_t r : Objects(kRosterClass)) {
+        ++rosterObjects;
+        if (Get<uintptr_t>(r, 0) != base + kRosterVtable) {
+            ++notRosters;
+            continue;
+        }
+        rosterSet.insert(r);
+        const uintptr_t list = Get<uintptr_t>(r + kMembers, 0);
+        const int n = std::min<int>(Get<int32_t>(r + kMemberCount, 0), kMostMembers);
+        for (int i = 0; HeapLike(list) && i < n; ++i) {
+            const uintptr_t m = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+            if (HeapLike(m)) memberSet.insert(m);
+        }
+        RosterSeen seen;
+        ReadRoster(r, heroTeam, &seen);
+        camps::Group g;
+        g.word = Get<uint16_t>(r + kOwnerWord, 0xFFFF);
+        const MissionRead m = MissionOf(g.word, tasks, nodes, &cache);
+        g.mission = m.id;
+        g.msnk = m.msnk;
+        g.state = m.state;
+        g.total = seen.total;
+        g.undefeated = seen.undefeated;
+        g.enemies = seen.sides.enemies;
+        g.allies = seen.sides.allies;
+        g.placed = seen.placed;
+        std::memcpy(g.at, seen.at, sizeof(g.at));
+        if (!g.mission) ++unresolved;
+        groups.push_back(g);
+    }
+    // Encounters, and what their two lists hold.
+    int encounters = 0, allEntries = 0, allRosters = 0, oddEntries = 0, oddRosters = 0, oddMembers = 0;
+    for (uint32_t id : {kEncounter, kDefendEncounter}) {
+        for (uintptr_t e : Objects(id)) {
+            ++encounters;
+            camps::Group g;
+            g.encounter = true;
+            g.word = Get<uint16_t>(e + kOwnerWord, 0xFFFF);
+            const MissionRead m = MissionOf(g.word, tasks, nodes, &cache);
+            g.mission = m.id;
+            g.msnk = m.msnk;
+            g.state = m.state;
+            const int32_t alarm = Get<int32_t>(e + kEncAlarm, -1);
+            g.alarm = alarm >= 0 && alarm <= 3 ? alarm : -1;
+            g.placed = occupation::PlaceOf(e, g.at);
+            if (!g.mission) ++unresolved;
+            groups.push_back(g);
+            if (allOk) {
+                const uintptr_t list = Get<uintptr_t>(e + kEncAllRosters, 0);
+                const int n = Get<int32_t>(e + kEncAllRosterCount, 0);
+                for (int i = 0; HeapLike(list) && n > 0 && i < std::min(n, kMostRosters); ++i) {
+                    ++allEntries;
+                    if (rosterSet.count(Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0))) ++allRosters;
+                }
+            }
+            const uintptr_t odd = Get<uintptr_t>(e + kEncRosters, 0);
+            const int n = Get<int32_t>(e + kEncRosterCount, 0);
+            for (int i = 0; HeapLike(odd) && n > 0 && i < std::min(n, kMostRosters); ++i) {
+                const uintptr_t p = Get<uintptr_t>(odd + static_cast<uintptr_t>(i) * 8, 0);
+                ++oddEntries;
+                if (rosterSet.count(p)) ++oddRosters;
+                if (memberSet.count(p)) ++oddMembers;
+            }
+        }
+    }
+    // The markers: every location that registers a mission.
+    std::vector<occupation::Location> locations;
+    int bad = 0;
+    std::vector<camps::Marker> markers;
+    const bool locOk = occupation::ReadLocations(&locations, &bad);
+    for (const occupation::Location& l : locations) {
+        camps::Marker mk;
+        for (int slot = 0; slot < 2; ++slot) {
+            const occupation::Task& t = l.task[slot];
+            if (t.set && t.read) mk.ids[slot] = t.id;
+        }
+        if (!mk.ids[0] && !mk.ids[1]) continue;
+        mk.kind = l.kind;
+        mk.occupied = l.occupiedRead ? l.occupied : -9;
+        mk.placed = l.posRead;
+        std::memcpy(mk.at, l.pos, sizeof(mk.at));
+        markers.push_back(mk);
+    }
+    std::vector<camps::Camp> catalogue = camps::Build(groups, markers);
+    camps::SortByDistance(&catalogue, jin);
+    char b[512];
+    std::snprintf(b, sizeof(b),
+                  "camps: %s: %d roster objects (%d not rosters), %d encounters, %zu locations read%s; "
+                  "%zu camps (%s); %d groups with no mission; Jin at (%.0f, %.0f, %.0f)",
+                  why, rosterObjects, notRosters, encounters, locations.size(), locOk ? "" : " (NOT read)",
+                  catalogue.size(), camps::CountByClass(catalogue).c_str(), unresolved, jin[0], jin[1], jin[2]);
+    Say(b);
+    std::snprintf(b, sizeof(b),
+                  "camps: lists: ALL_ROSTERS (+0x740) entries that are rosters: %d of %d%s; +0x2A0 entries: "
+                  "%d rosters, %d roster members, %d neither, of %d",
+                  allRosters, allEntries, allOk ? "" : " (its code differs: not read)", oddRosters, oddMembers,
+                  oddEntries - oddRosters - oddMembers, oddEntries);
+    Say(b);
+    const int shown = std::min<int>(static_cast<int>(catalogue.size()), 40);
+    for (int i = 0; i < shown; ++i) {
+        const camps::Camp& c = catalogue[static_cast<size_t>(i)];
+        Say("camps:   " + camps::Line(c, jin, MissionKindName(c.msnk), KindName(c.markerKind)));
+    }
+    if (static_cast<int>(catalogue.size()) > shown) {
+        Say("camps:   ... and " + std::to_string(catalogue.size() - static_cast<size_t>(shown)) + " farther");
+    }
+    float d = 0.0f;
+    const int in = camps::JinIn(catalogue, jin, 40.0f, &d);  // 40 m past its spread
+    if (in >= 0) {
+        const camps::Camp& c = catalogue[static_cast<size_t>(in)];
+        std::snprintf(b, sizeof(b), "camps: Jin is IN %s, %.0f m from its centre (radius %.0f m): ", camps::ClassName(c.cls),
+                      d, c.radiusM);
+        Say(b + camps::Line(c, jin, MissionKindName(c.msnk), KindName(c.markerKind)));
+    } else {
+        const int nearest = camps::Nearest(catalogue, jin, &d);
+        if (nearest >= 0) {
+            const camps::Camp& c = catalogue[static_cast<size_t>(nearest)];
+            std::snprintf(b, sizeof(b), "camps: Jin is in no camp; the nearest, %.0f m: ", d);
+            Say(b + camps::Line(c, jin, MissionKindName(c.msnk), KindName(c.markerKind)));
+        } else {
+            Say("camps: Jin is in no camp, and no camp is placed");
+        }
+    }
 }
 
 bool Take(const Settings& s, Reading* rd, std::string* why) {
@@ -365,7 +618,8 @@ std::vector<const RosterSeen*> LiveGarrison(const Reading& rd, uint64_t key) {
     return out;
 }
 
-void Wave(const Settings& s, const Reading& rd, const Event& e, uint64_t now) {
+// Returns the Mongols made, or -1 when the wave was only logged or could not be sent.
+int Wave(const Settings& s, const Reading& rd, const Event& e, uint64_t now) {
     const View* v = Find(rd, e.key);
     const std::string name = v ? Name(*v) : occupation::Hex64(e.key);
     // Its garrison seen while it was occupied, if still live; else hostile rosters standing in
@@ -398,12 +652,12 @@ void Wave(const Settings& s, const Reading& rd, const Event& e, uint64_t now) {
         Say(std::string(head) + "would send " + std::to_string(s.size) + " Mongols into " +
             std::to_string(garrison.size()) + " live roster(s) of " + source +
             (s.alarm ? " and raise the alarm" : "") + (s.counter ? " (probe: log only)" : " (probe)"));
-        return;
+        return -1;
     }
     if (garrison.empty()) {
         Say(std::string(head) + "NOT sent: no live Mongol group within " +
             std::to_string(static_cast<int>(s.radiusM)) + " m (its garrison unloaded or never seen)");
-        return;
+        return 0;
     }
     int made = 0;
     std::string whys;
@@ -418,6 +672,7 @@ void Wave(const Settings& s, const Reading& rd, const Event& e, uint64_t now) {
         const int got = enemies::ReinforceRoster(r->roster, want, e.wave, &why);
         made += got;
         check.rosters.push_back(r->roster);
+        if (e.raid && got > 0) g_raidRosters[e.key].insert(r->roster);
         if (got < want && why && *why) whys += std::string(" [") + why + "]";
         if (s.alarm && got > 0 && !Alarmed(r->alarm) && g_writeOk.load(std::memory_order_relaxed) == 1 &&
             alarmed.insert(r->encounter).second) {
@@ -431,6 +686,7 @@ void Wave(const Settings& s, const Reading& rd, const Event& e, uint64_t now) {
         " Mongols made in " + std::to_string(garrison.size()) + " roster(s) of " + source +
         (alarmed.empty() ? "" : ", the alarm raised on " + std::to_string(alarmed.size()) + " encounter(s)") +
         whys + "; checked in 5 s");
+    return made;
 }
 
 void RunChecks(uint64_t now) {
@@ -628,6 +884,11 @@ void StartReoccupy(const Settings& s, const std::set<uint64_t>& only, const char
     std::vector<Job> jobs;
     for (const Place& p : places) {
         if (!only.empty() && !only.count(p.c.key)) continue;
+        // 0.2b: a camp the territory book holds freed stays free (liberation.txt).
+        if (territory::KeepsFreed(p.c.key)) {
+            Say("fortress:   left: " + PlaceName(p.c) + ": freed in the territory book (liberation.txt)");
+            continue;
+        }
         const RePlan plan = PlanReoccupy(p.c, s);
         ++count[static_cast<int>(plan.why)];
         const std::string where = PlaceName(p.c) + " (liberation: " + MissionText(p.c.occ) +
@@ -656,7 +917,7 @@ void StartReoccupy(const Settings& s, const std::set<uint64_t>& only, const char
             Say("fortress:   left: " + where + ": " + ReWhyText(ReWhy::NoGraphTask));
             continue;
         }
-        const bool queued = occupation::RequestState(occTask, kReqAvailable);
+        const bool queued = taskgate::RequestState(taskgate::Writer::Fortress, occTask, kReqAvailable);
         Record(ChangeLine(true, p.c.occ.id, p.c.occ.state, kReqAvailable, p.c.key, p.c.kind, p.c.pos));
         Say("fortress:   re-occupy: " + where + ": liberation mission requested Available" +
             (queued ? "" : " (NOT queued: the graph is not ready or an exception)"));
@@ -675,7 +936,7 @@ void StartReoccupy(const Settings& s, const std::set<uint64_t>& only, const char
     }
     Say(line);
     if (!real || jobs.empty()) return;
-    const bool ran = occupation::RunRequests();
+    const bool ran = taskgate::RunRequests(taskgate::Writer::Fortress);
     Say(std::string("fortress: re-occupy: the graph's queue ") + (ran ? "ran" : "FAILED to run") +
         "; checked in 2 s, then the NotOccupied missions");
     g_jobs = std::move(jobs);
@@ -739,7 +1000,7 @@ void StartRestore(const Settings& s, uint64_t now) {
             continue;
         }
         const uintptr_t task = occupation::GraphTask(*node);
-        if (!task || !occupation::RequestState(task, item.request)) {
+        if (!task || !taskgate::RequestState(taskgate::Writer::Fortress, task, item.request)) {
             Say(std::string(head) + ": NOT queued (its graph task, or the graph not ready)");
             continue;
         }
@@ -752,7 +1013,7 @@ void StartRestore(const Settings& s, uint64_t now) {
     Say("fortress: restore: " + std::to_string(items.size()) + " change(s) to put back, " +
         std::to_string(jobs.size()) + " requested" + (real ? "" : " (probe: logged only)"));
     if (jobs.empty()) return;
-    const bool ran = occupation::RunRequests();
+    const bool ran = taskgate::RunRequests(taskgate::Writer::Fortress);
     Say(std::string("fortress: restore: the graph's queue ") + (ran ? "ran" : "FAILED to run") + "; checked in 2 s");
     g_restoreJobs = std::move(jobs);
     g_phase = Phase::CheckRestore;
@@ -769,7 +1030,7 @@ void RunPhase(const Settings& s, uint64_t now) {
             std::string line = "fortress:   " + PlaceName(j.c) + ": liberation mission Complete -> " +
                                TaskStateName(st) + (j.occTook ? "" : " (REFUSED by the game: the camp stays free)");
             if (j.occTook && j.wantNotOcc) {
-                if (occupation::RequestState(j.notOccTask, kReqUnavailable)) {
+                if (taskgate::RequestState(taskgate::Writer::Fortress, j.notOccTask, kReqUnavailable)) {
                     Record(ChangeLine(false, j.c.notOcc.id, j.c.notOcc.state, kReqUnavailable, j.c.key, j.c.kind,
                                       j.c.pos));
                     line += std::string("; its NotOccupied mission (") + TaskStateName(j.c.notOcc.state) +
@@ -782,7 +1043,7 @@ void RunPhase(const Settings& s, uint64_t now) {
             Say(line);
         }
         if (lowered) {
-            const bool ran = occupation::RunRequests();
+            const bool ran = taskgate::RunRequests(taskgate::Writer::Fortress);
             Say(std::string("fortress: re-occupy: the graph's queue ") + (ran ? "ran" : "FAILED to run") +
                 " for " + std::to_string(lowered) + " NotOccupied mission(s)");
         }
@@ -842,7 +1103,9 @@ void RunPhase(const Settings& s, uint64_t now) {
 }  // namespace
 
 void NoteImage(bool gameplay, bool menu) {
-    if (!g_on.load(std::memory_order_relaxed)) return;
+    // fortress.txt off: only a raid keeps the reader running, and only the raid's lines are said.
+    const bool fortOn = g_on.load(std::memory_order_relaxed);
+    if (!fortOn && !g_raidsOn.load(std::memory_order_relaxed)) return;
     CheckCode();
     Settings s;
     {
@@ -862,32 +1125,45 @@ void NoteImage(bool gameplay, bool menu) {
         g_retakes.clear();
         g_phase = Phase::Idle;
         g_reoccupyDue = g_restoreDue = false;
+        g_raidIds.clear();
+        g_raidRosters.clear();
+        g_raidNews.clear();
+        g_raidRetakes.clear();
+        g_lastForts.clear();
     }
     const bool settled = g_watch.Update(now, jin, jin != 0, play, 5000);
     if (settled) {
         g_listDue = true;
         g_listWhy = "the fortresses near Jin after the load";
         g_nextRead = 0;
+        g_campsDue = true;
+        g_campsWhy = "the camps after the load";
     }
     // Re-occupation and restore: once per load, and at once when fortress.txt gains the word.
     const uint32_t generation = g_generation.load(std::memory_order_relaxed);
     const bool changed = generation != g_seenGeneration;
     g_seenGeneration = generation;
-    if (settled || (changed && jin && !g_watch.armed)) {
+    if (fortOn && (settled || (changed && jin && !g_watch.armed))) {
         g_restoreDue = s.restore;
         g_reoccupyDue = !s.restore && s.reoccupy;
         g_dueWhy = settled ? "after the load" : "fortress.txt changed";
     }
-    if (KeyPressed()) {
+    if (KeyPressed() && fortOn) {
         g_listDue = true;
         g_listWhy = "the fortresses near Jin (Ctrl+F11)";
         g_nextRead = 0;
+        g_campsDue = true;
+        g_campsWhy = "the camps (Ctrl+F11)";
+    }
+    if (g_campsDue && play && jin) {
+        g_campsDue = false;
+        if (fortOn && s.camps) CampsProbe(g_campsWhy);
     }
     if (play && jin) RunPhase(s, now);
-    // Not while the spirit start is armed or a story stamp runs (StoryStampGame.h): the requests
-    // wait, still due.
+    // Not while another part holds the task graph's gate (the story stamp, through the spirit
+    // start: TaskGraphGateGame.h): the requests wait, still due.
     if (play && jin && g_phase == Phase::Idle && (g_restoreDue || g_reoccupyDue) &&
-        !storystamp::HoldsWorldRequests()) {
+        taskgate::Allows(taskgate::Writer::Fortress)) {
         if (g_restoreDue) {
             StartRestore(s, now);
         } else {
@@ -900,6 +1176,36 @@ void NoteImage(bool gameplay, bool menu) {
         g_retakes.erase(g_retakes.begin());
         const bool real = why == static_cast<int>(RetakeWhy::Lost) ? s.LostReoccupies() : s.Repeats();
         StartReoccupy(s, {key}, RetakeWhyText(why), real, now);
+    }
+    // A lost raid's camp (RetakeForRaid): its key by the place's id, else the fortress nearest
+    // its place within `camp`.
+    if (play && jin && g_phase == Phase::Idle && !g_raidRetakes.empty() &&
+        taskgate::Allows(taskgate::Writer::Fortress)) {
+        const RaidRetake r = g_raidRetakes.front();
+        g_raidRetakes.erase(g_raidRetakes.begin());
+        std::vector<Place> places;
+        std::string bad;
+        uint64_t key = 0;
+        float best = s.campM;
+        if (ReadPlaces(s, &places, &bad)) {
+            for (const Place& p : places) {
+                if (p.c.key == r.id) {
+                    key = p.c.key;
+                    break;
+                }
+                const float m = FlatMeters(p.c.pos, r.pos);
+                if (m <= best) {
+                    best = m;
+                    key = p.c.key;
+                }
+            }
+        }
+        if (!key) {
+            Say("raids: retake of " + occupation::Hex64(r.id) + ": NOT done: no fortress location at its place (" +
+                (bad.empty() ? std::string("none within the garrison distance") : bad) + "); the map stays as it is");
+        } else {
+            StartReoccupy(s, {key}, "a raid lost", r.real, now);
+        }
     }
     if (!play || !jin || now < g_nextRead) return;
     g_nextRead = now + 1000;
@@ -918,15 +1224,42 @@ void NoteImage(bool gameplay, bool menu) {
             "be wrong");
     }
     Remember(rd);
+    // A raid's waves went into donor rosters that may stand away from the place: their
+    // undefeated count with the place's own, so HELD waits for them.
+    for (View& v : rd.forts) {
+        const auto it = g_raidRosters.find(v.key);
+        if (it == g_raidRosters.end()) continue;
+        std::set<uintptr_t> counted;
+        for (size_t i : rd.garrison[v.key]) counted.insert(rd.rosters[i].roster);
+        for (const RosterSeen& r : rd.rosters) {
+            if (it->second.count(r.roster) && counted.insert(r.roster).second) {
+                v.alive += std::max(0, r.undefeated);
+                v.total += std::max(0, r.total);
+            }
+        }
+    }
+    g_lastForts = rd.forts;
     const std::vector<Event> events = g_tracker.Update(now, rd.forts, s);
     const bool listed = g_listDue;
-    if (g_listDue) {
+    if (g_listDue && fortOn) {
         g_listDue = false;
         List(s, rd, g_listWhy);
     }
     for (const Event& e : events) {
         const View* v = Find(rd, e.key);
         const std::string name = v ? Name(*v) : "fortress " + occupation::Hex64(e.key);
+        if (e.kind == EventKind::Step && e.raid) {
+            // A raid's counter-attack: its own numbers (Fortress.h ForCounter), told to the raid.
+            const auto& rec = g_tracker.forts[e.key];
+            if (e.step == Step::Wave) {
+                RaidNote(e.key, e.step, Wave(ForCounter(s, rec.counter), rd, e, now));
+            } else {
+                Say(std::string("fortress: raid on ") + name + ": " + StepName(e.step));
+                RaidNote(e.key, e.step, 0);
+            }
+            continue;
+        }
+        if (!fortOn) continue;
         switch (e.kind) {
             case EventKind::Seen:
                 if (v && !listed) Say("fortress: near: " + Line(*v));  // else in the list
@@ -1042,6 +1375,74 @@ void ReadSwitch(const std::wstring& dir) {
     }
 }
 
+void WantRaids(bool on) { g_raidsOn.store(on, std::memory_order_relaxed); }
+
+bool StartRaid(const RaidOrder& order) {
+    Settings s;
+    {
+        std::lock_guard lock(g_mutex);
+        s = g_settings;
+    }
+    // The place's own fortress by key, else the nearest one read within `camp` of its place.
+    uint64_t key = 0;
+    float best = s.campM;
+    for (const View& v : g_lastForts) {
+        if (v.key == order.id) {
+            key = v.key;
+            break;
+        }
+        const float m = FlatMeters(v.pos, order.pos);
+        if (m <= best) {
+            best = m;
+            key = v.key;
+        }
+    }
+    if (!key) {
+        Say("raids: no fortress location read within " + std::to_string(static_cast<int>(s.campM)) +
+            " m of " + occupation::Hex64(order.id) + ": its attackers cannot be sent");
+        return false;
+    }
+    auto& r = g_tracker.forts[key];
+    r.counter.StartRaid(GetTickCount64(), order.real, order.waves, order.size, order.gapMs, order.holdM);
+    g_raidIds[key] = order.id;
+    g_raidRosters.erase(key);
+    char b[200];
+    std::snprintf(b, sizeof(b), "fortress: raid on %s%s: %d wave(s) of %d, %.0f s apart, held within %.0f m",
+                  occupation::Hex64(key).c_str(), order.real ? "" : " (probe: logged only)", order.waves, order.size,
+                  order.gapMs / 1000.0, order.holdM);
+    Say(b);
+    return true;
+}
+
+void EndRaid(uint64_t id) {
+    for (auto it = g_raidIds.begin(); it != g_raidIds.end();) {
+        if (it->second != id) {
+            ++it;
+            continue;
+        }
+        const auto rec = g_tracker.forts.find(it->first);
+        if (rec != g_tracker.forts.end() && rec->second.counter.raid) rec->second.counter = Counter();
+        g_raidRosters.erase(it->first);
+        it = g_raidIds.erase(it);
+    }
+}
+
+std::vector<RaidNews> TakeRaidNews() {
+    std::vector<RaidNews> out;
+    out.swap(g_raidNews);
+    return out;
+}
+
+void RetakeForRaid(uint64_t id, const float pos[3], bool real) {
+    RaidRetake r;
+    r.id = id;
+    r.pos[0] = pos[0];
+    r.pos[1] = pos[1];
+    r.pos[2] = pos[2];
+    r.real = real;
+    if (g_raidRetakes.size() < 16) g_raidRetakes.push_back(r);
+}
+
 AlarmResult RaiseAlarmFor(const uintptr_t* people, int n) {
     AlarmResult r;
     CheckCode();
@@ -1088,5 +1489,25 @@ AlarmResult RaiseAlarmFor(const uintptr_t* people, int n) {
     r.found = static_cast<int>(found.size());
     return r;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "fortress"; }
+    std::wstring_view Switch() const override { return L"fortress.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        fortress::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        fortress::NoteImage(c.gameplay, c.menu);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::fortress

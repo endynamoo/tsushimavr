@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "feature/Feature.h"
 #include "game/IntroHorde.h"
 #include "game/MoreEnemies.h"
 #include "game/RealHit.h"
@@ -752,5 +753,22 @@ void NoteAttack(uintptr_t attacker, uintptr_t weapon) {
             archetype, static_cast<unsigned long long>(key));
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "ghostclones"; }
+    bool Install(const feature::InstallCtx& c) override {
+        ghostclones::Install(c.base);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::ghostclones

@@ -6,7 +6,17 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.35, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.36, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+
+> **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
+>
+> **Testers, please try the new stuff in this update:**
+> - **Swing your arms to run.** Walk, run and sprint by how fast you swing, and past a sprint faster arms take Jin up to twice his sprint speed. How does it feel?
+> - **Try every weapon style.** Katana, tanto, both blades in one fist (Ikken Nitō), sword and fist, bare hands, enemy swords. Which feel good, and which don't?
+> - **Look over the skills** and how they work (Mushin, Chi-Homura, Iai Flash, Kage-Kubi, Onryō's Leap). Should any of them get a buff?
+> - **Enemy difficulty is lowered for now** while we fix a bug in the spawner; it goes back up once that's fixed. It's still balanced and fun as it is.
+> - **Perfect parries are experimental** right now: they're being tuned, and some the mod sees as perfect still count as a plain block in the game. A fix comes as a hotfix, maybe tonight, or with tomorrow's big update. We don't want them too easy, so tell us how they feel.
+> - **Got a skill idea?** Lightning striking enemies from a jutsu, or anything you'd want to see: leave it as a feature request in the [Issues](https://github.com/endynamoo/tsushimavr/issues).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -197,7 +207,7 @@ off by default (turn it on in the launcher or with its settings file).
 - 🧪 FSR per eye (Picture → Sharpness, testing): the game's FSR with its own history for each eye, with that test mode
 - 🧪 Headset-shaped resolution, **experimental**: the game renders at your eye's own size and shape (2880p on the
   owner's Quest), and the launcher has a picker per headset
-- 🟡 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
+- 🧪 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
   busy game in big fights
 - ✅ A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
 - 🟡 The HUD stays clean when Jin is hit: the red flash stays in the world
@@ -216,11 +226,11 @@ off by default (turn it on in the launcher or with its settings file).
 - ✅ Fingers that bend round what you hold, and hands that stop at solid things and buzz when they touch
 - ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half speed
 - ✅ New: a small push toward your target with every melee swing or punch, never with the bow (`lunge.txt`)
-- 🟡 New: **Onryō's Leap**: Jin jumps about 2.5 times higher, leaps once more in mid-air, and takes no fall damage (`jump.txt`)
+- 🧪 New: **Onryō's Leap**: Jin jumps about 2.5 times higher, leaps once more in mid-air, and takes no fall damage (`jump.txt`)
 - 🟡 Squeeze gaps and crawlspaces taken by walking into them, with no button (loot, doors and shrines are left alone)
-- 🟡 Run by swinging your arms: walk, run and sprint by how fast you swing; new: past a sprint, faster arms take Jin
+- ✅ Run by swinging your arms: walk, run and sprint by how fast you swing; new: past a sprint, faster arms take Jin
   up to twice his sprint speed
-- 🟡 Downed is not dead: the game has his body until he gets up, and the sword flies from his hand when he dies
+- ✅ Downed is not dead: the game has his body until he gets up, and the sword flies from his hand when he dies (no way to bring him back yet)
 
 ### The weapon system
 
@@ -235,9 +245,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 Force pull for every weapon, enemies' swords included, with either hand, aimed where your controller points
   (palm up, down or sideways); a weapon stuck in the ground always comes out
 - ✅ Enemies' swords: pull one in, and it follows your hand until you let go
-- 🟡 Force pull at any angle of the wrist, aimed by your reach as well as where you point
+- ✅ Force pull at any angle of the wrist, aimed by your reach as well as where you point
 - ✅ Two-handing without snaps: the blade stays where it is when the leading hand changes
-- 🟡 Clean forward and reverse grips for either hand, and the left hand as the main hand
+- ✅ Clean forward and reverse grips for either hand, and the left hand as the main hand
 - ✅ **Ikken Nitō** (一拳二刀, "one fist, two blades"): hold the katana and pinch the tanto with the trigger.
   *Musashi held a sword in each hand; the onryō holds both in one.*
 - 🟡 Every weapon stops at Jin's body, walls, rocks and trees; a weapon that sinks into the ground is lifted back out
@@ -295,7 +305,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
   For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
   game's own fire (the fire is new and untested)
-  - 🟡 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
+  - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
 - 🟡 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front, kill him and drop smoke for a chain of assassinations
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
@@ -363,7 +373,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 ### Cutscenes and the story
 
 - 🟡 **Being stamped out, in progress:** the intro stamped, the skills, level-up and experience pop-ups stamped, and
-  much more to be rebuilt for VR (experience still adds up quietly in the background for now)
+  much more to be rebuilt for VR. New, untested: experience itself is stopped, so no Legend level or technique
+  point comes from play (`progression.txt`; `xp` lets it add up again)
 - ✅ New in 0.2, **the spirit start:** a New game plays the intro ride in VR. When the horse goes down, the screen
   fades to black, the prologue is completed for you, and you wake on the shore after the bridge as the spirit of
   Jin, an adult and alone, with your katana, tanto and armour. Iki Island's opening stays closed, and the game's

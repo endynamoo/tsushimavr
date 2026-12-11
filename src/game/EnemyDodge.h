@@ -33,6 +33,10 @@
 
 #include <cstdint>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 namespace tsv::enemydodge {
 
 // base: the game's image. If any of the game's code is not as expected, nothing is hooked.
@@ -55,5 +59,8 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind, const flo
 using NodeWatcher = void (*)(uintptr_t node);
 void SetNodeWatcher(NodeWatcher watcher);
 bool NodeWatchReady();
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::enemydodge

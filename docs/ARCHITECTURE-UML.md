@@ -1,6 +1,6 @@
 # Architecture in UML
 
-**As of v0.2.0, the Samurai update, 2026-12-09** (sections 1 to 3 as of v0.1.445 + rolling-22; section 4 adds 0.2). The diagrams below are kept current with each
+**As of v0.2.13, the Samurai update, 2026-12-10** (sections 1 to 3 as of v0.1.445 + rolling-22; section 4 adds 0.2 and its hotfixes). The diagrams below are kept current with each
 release (see [How to update this diagram](#how-to-update-this-diagram-with-each-release)).
 The written design is in [ARCHITECTURE.md](ARCHITECTURE.md); the feature docs are listed in
 [STATUS.md](STATUS.md#documentation). GitHub draws the Mermaid blocks below as pictures.
@@ -362,6 +362,81 @@ classDiagram
         +int waitMs
     }
 
+    class Feature {
+        <<feature abstract>>
+        +Name() string_view
+        +Switch() wstring_view
+        +Install(InstallCtx) bool
+        +Remove()
+        +ReadSwitch(SwitchView)
+        +OnImage(ImageCtx)
+        +OnBlend(BlendCtx)
+        +OnBody(BodyCtx)
+        +OnXr(XrCtx)
+        +Health() FeatureHealth
+    }
+    class FeatureRegistry {
+        <<feature Registry>>
+        +Add(Feature*, Order) bool
+        +Validate() list
+        +InstallAll(InstallCtx) int
+        +RemoveAll()
+        +ReadSwitches(dir)
+        +Image(ImageCtx)
+        +Blend(BlendCtx)
+        +Body(BodyCtx, BodyPoint)
+        +Xr(XrCtx, XrPoint)
+        +OrderNames() list
+    }
+    class XrCtx {
+        <<feature snapshot>>
+        +bool projection
+        +bool bDown
+        +bool canFade
+        +XrFrameOut* out
+        +bool rendered
+        +uint64 displayPeriodNs
+    }
+    class ImageCtx {
+        <<feature snapshot>>
+        +View view
+        +bool gameplay
+        +bool menu
+        +bool cutscene
+        +uint64 nowMs
+    }
+    class Arbiter~Owner~ {
+        <<feature template>>
+        +Ask(owner, priority, nowMs, untilMs) Lease
+        +Release(Lease) bool
+        +Owner(nowMs) Owner
+        +Allows(owner, nowMs) bool
+    }
+    class TaskGraphGate {
+        <<taskgraph Gate>>
+        +Hold(writer, nowMs, untilMs) Lease
+        +Allows(writer, nowMs) bool
+        +Request(writer, task, state, nowMs, wait) Decision
+        +RequestRun(writer, nowMs, wait) Decision
+        +TakeQueued(nowMs, epoch) list
+    }
+    class FadeArbiter {
+        <<fadearb FadeArbiter>>
+        +ToBlack(owner, nowMs) Decision
+        +FromBlack(owner, nowMs) Decision
+        +Holder(nowMs) Owner
+    }
+    class OwnedFader {
+        <<fade OwnedFader>>
+        +ToBlack(owner, reason, seconds, now) Decision
+        +FromBlack(owner, reason, seconds, now) Decision
+    }
+    class PadPressObserver {
+        <<padpress Observer>>
+        +Note(who, button, nowMs, holdMs) Overlap
+        +Holder(group, nowMs) Who
+    }
+
     ObjectTable "1" *-- "many" ObjectDef
     WeaponObjectsFns ..> ObjectTable : reads
     WeaponObjectsFns ..> PullItem : builds
@@ -378,6 +453,13 @@ classDiagram
     FistGate ..> FistStance : published as
     LauncherSetting ..> RunOverrideLine : runOnly writes
     ShippedDefault ..> LauncherSetting : known lists kept apart
+    FeatureRegistry o-- Feature : runs in table order
+    FeatureRegistry ..> ImageCtx : hands each row
+    FeatureRegistry ..> XrCtx : hands the XR rows
+    TaskGraphGate *-- Arbiter : the story stamp's hold
+    FadeArbiter *-- Arbiter : one owner of the black
+    OwnedFader *-- FadeArbiter : asks first
+    PadPressObserver *-- Arbiter : one lease per button group
 ```
 
 Notes on the diagram:
@@ -389,6 +471,29 @@ Notes on the diagram:
 - The weapon table's first four entries are the katana, its scabbard, the tanto and its
   sheath; loose enemy weapons are dynamic entries after them (`WithDynamic`).
 - `FistStance` is what the XR thread publishes for the rest of the mod (`xr::FistGateNow()`).
+- The feature base (docs/FEATURE-BASE.md): `Feature` is `tsv::feature::Feature`, `FeatureRegistry`
+  is `tsv::feature::Registry` (the hub's one table is `feature::Table()` in `Features.cpp`), and
+  `TaskGraphGate` is `tsv::feature::taskgraph::Gate`. Every write to the story task graph (story
+  stamp, tutorials, fortress, overrun, crunch_occupy) goes through it (`tsv::taskgate`,
+  `TaskGraphGateGame.cpp`); the story stamp holds it through the spirit start.
+- Since P2 the table has 22 rows: the gate, then 21 features whose switch reads and per-image
+  calls the hub used to make by hand (the cutscene skip, the title menu and seamless boot,
+  occupation, fortress, overrun, the world look, the story probe and stamp, tutorials, Jin's
+  place and others). Each row is a `TableRowFeature` in the feature's own `FooGame.cpp` that
+  calls its free functions; the hub makes one `ReadSwitches` call on the control thread and one
+  `Image` call per image.
+- Since P6 the XR thread's frame (`HeadTracking.cpp`, the second hub) calls the table at two
+  points (`Xr(ctx, AfterViews)`, `Xr(ctx, AfterEndFrame)`): the seamless boot's `XrTick`, the
+  fade's full-black check and the debug panel's `Update` are rows (`seamlessxr`, `fade`,
+  `debugpanel`), installed from `xr::Start`. `OnXr` runs on the XR thread only.
+- **The fade has one owner** (`tsv::feature::fadearb::FadeArbiter`, applied by
+  `tsv::fade::OwnedFader` in `xr/Fade.h`): `fade::ToBlack`/`FromBlack` name their owner; a
+  lower priority cannot darken or lift another owner's black (refused, logged once), and a
+  higher one takes it over without it lifting. Today only the spirit start fades.
+- **The mod's pad presses are observed** (`tsv::feature::padpress::Observer`, in
+  `ViGEmGamepad.cpp`): each one-shot press (`PressA`, `HoldLeftShoulder`, `PressAttack`...) names
+  its part; two parts pressing in the same button group and window are logged (`pad press:
+  OVERLAP`). It blocks nothing.
 
 ## 3. Sequences
 
@@ -588,8 +693,8 @@ flowchart LR
         AS[ArmSprint: speed by the arms]
         BD[BattlefieldDead: the dead pools]
         HK[HitsToKill: 5 6 8 9 8 6]
-        ME[MoreEnemies: war scale x9] --> SPW[SpawnSystem]
-        ONI[OniGroups: 4 groups of 6] --> SPW
+        ME[MoreEnemies: triple, size 3 garrison 3] --> SPW[SpawnSystem]
+        ONI[OniGroups: 2 groups of 3, every 45 s] --> SPW
     end
 ```
 

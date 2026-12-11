@@ -1,5 +1,6 @@
 #include "game/CombatFxProbeGame.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 
 #include <windows.h>
 #include <psapi.h>
@@ -621,5 +622,28 @@ void Remove() {
         g_thread = nullptr;
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "combatfxprobe"; }
+    std::wstring_view Switch() const override { return L"combat_fx_probe.txt"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        combatfxprobe::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        combatfxprobe::NoteImage(c.gameplay);
+    }
+    void Remove() override {
+        combatfxprobe::Remove();
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::combatfxprobe

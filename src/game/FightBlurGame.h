@@ -4,6 +4,10 @@
 
 #include "xr/CombatFx.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // The game's fight-start smear held off in VR play, and the watch that checks it (the rules and
 // the static notes in FightBlur.h; docs/COMBAT-ENTRY-FX.md).
 namespace tsv::fightblur {
@@ -19,5 +23,9 @@ void NoteImage(bool gameplay, bool menu);
 // set is still the game's own. The watch reads it; then RADIAL_BLUR_STRENGTH and _MAX are held at
 // 0 when FightBlur.h's Hold says so (`vr`: the headset's stereo view is on).
 void OnBlend(uintptr_t owner, uint8_t* set, bool cutscene, bool vr);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
+// every image (OnBlend stays in the hub until P4).
+feature::Feature& TableRow();
 
 }  // namespace tsv::fightblur

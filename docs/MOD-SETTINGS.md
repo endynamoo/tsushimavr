@@ -1,0 +1,278 @@
+# Mod settings
+
+<!-- Generated from src/launcher/LauncherCore.h Settings() by
+     build/bin/launcher_selftest.exe --write-mod-settings docs/MOD-SETTINGS.md
+     (launcher_selftest fails while this file is out of date). Do not edit by hand. -->
+
+The mod's settings are small text files in the game folder, next to `GhostOfTsushima.exe`
+(for Steam, usually `C:\Program Files (x86)\Steam\steamapps\common\Ghost of Tsushima DIRECTOR'S CUT`).
+The mod owns them. The launcher (`TsushimaVR.exe`) never writes, removes or rewrites one;
+its Developer box (on Help) lists them, read only, with buttons that open the folder or a file.
+
+## How to change one
+
+- **On/off switch** (kind `on`): the file being there turns it on, whatever it holds. Create an
+  empty `<name>.txt` to turn it on; delete it (or rename it to `<name>.txt.off`) to turn it off.
+- **Off switch** (kind `off`, the `no_...` files): the feature is on without the file; the file turns it off.
+- **Numbers** (kind `numbers`): the file holds one or two numbers; no file is the default.
+- **Choice** (kind `choice`): the file holds one of the lines listed; no file is the first choice.
+  Many files also take more words; their docs say which.
+
+Save the file and the mod picks it up: most are read again while you play; a few only when the
+game starts, so restart the game if a change does not show. A file the mod does not understand
+is the default, and the log (`tsushimavr.log`) says what it read.
+
+## Defaults
+
+The mod writes its shipped defaults (`src/core/ShippedDefaults.h`) once, the first time it meets
+the folder or the switch, and lists them in `tsushimavr_shipped.txt`. A file you change or delete
+stays as you left it. The **Shipped** column below gives the text the mod writes; `-` means it
+ships no file (the default is the feature's own).
+
+To undo every change: uninstall from the launcher (Help) and install again; the uninstaller
+removes all of these files.
+
+## Sword
+
+| File | Kind | What it does | Shipped |
+|---|---|---|---|
+| `no_sword_draw.txt` | off | Draw, put away and drop the katana by hand | - |
+| `realistic_grab.txt` | on | Realistic grab (within 45 cm) instead of force pull | - |
+| `force_pull_speed.txt` | numbers | Force pull speed (cm/s) (20 to 1000; default 290) | - |
+| `sword_weight.txt` | numbers | Blade weight (0 is off, 1 is normal) (0 to 2; default 1) | - |
+| `no_ground_rays.txt` | off | Dropped items lie along the ground | - |
+| `no_blade_stick.txt` | off | The katana can stick in the ground | - |
+| `weapon_physics.txt` | choice | Weapon physics: a thrown or dropped katana, tanto or scabbard spins, bounces off walls and the ground by what they are, slides and settles, and sticks point first in earth and wood. No file: On; `bounce 1.6`: Lively (bouncier); `walls 0`: Without walls; `off`: Off (the old drop) | - |
+| `physical_sword.txt` | on | The drawn katana stops at solid things | empty file |
+| `blade_wipe.txt` | on | Clean the blade: flick it (the tip snapping down) to fling the blood off; the free hand's trigger, or the spine drawn along the other arm, wipes the blade and the hilt | empty file |
+| `tanto.txt` | on | The tanto by hand: crouch and grip it at the waist, hold it to an unaware enemy's neck to assassinate | empty file |
+| `no_sword_body.txt` | off | The drawn katana stops at Jin's own body | - |
+| `no_highlight.txt` | off | Highlight on the scabbard | - |
+| `no_heavy_swing.txt` | off | A big, hard swing is Jin's heavy attack (Y) | - |
+| `no_sword_hold.txt` | off | Keep the sword in the moved hand | - |
+| `no_sword_turn.txt` | off | Turn the sword and scabbard half way | - |
+| `sword_curve.txt` | numbers | Blade curve: radius, and where it is level (cm) (-10000 to 10000, -50 to 100; default 600 16) | - |
+
+## Combat
+
+| File | Kind | What it does | Shipped |
+|---|---|---|---|
+| `no_arrow_assist.txt` | off | An arrow near an enemy is helped onto him a little | - |
+| `real_hits.txt` | on | Real swings of the katana hit enemies | empty file |
+| `physical_blocks.txt` | on | Block and parry with the real blade | empty file |
+| `game_parry.txt` | on | The blade makes the game's own blocks and parries (it presses LB) | empty file |
+| `damage_by_hit.txt` | on | Damage by how hard and where a swing hits | empty file |
+| `finishers.txt` | on | Killing swings become the game's finishers and executions | empty file |
+| `combat_pace.txt` | on | Keep Jin's own pace in a fight | empty file |
+| `lunge.txt` | on | Attack lunge: each sword swing or punch pushes Jin a little toward the enemy you fight (never with the bow) | `on` |
+| `animal_hits.txt` | on | Real cuts and stabs hit animals | empty file |
+| `prop_hits.txt` | on | Real cuts break crates, pots and lanterns | empty file |
+| `arrow_deflect.txt` | on | Swat arrows away with the blade | empty file |
+| `no_block_effects.txt` | off | Sparks and a push when the blade blocks | - |
+| `sparks.txt` | on | Sparks where the blade meets something solid. Words for their look: glow, bright, flash, embers, size | empty file |
+| `recoil.txt` | on | Blocks push the blade and hand back by the enemy's weapon | empty file |
+| `more_attackers.txt` | on | More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers) | `8 8 0 1 8 3 6 4` |
+| `more_enemies.txt` | on | More enemies in the open world, groups tripled | `48 24 12 size 3 garrison 3 person 0` |
+| `intro_horde.txt` | on | Story battles: more enemies, the allies fall | `10 14 1 72 3 2 8 20 100 1` |
+| `vr_bow.txt` | on | VR archery: draw the bow with the hands, aim along them | empty file |
+| `quiver_mesh.txt` | on | Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken) | empty file |
+| `challenge.txt` | on | Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time) | empty file |
+| `mushin.txt` | on | Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed | empty file |
+| `no_guard_cut.txt` | off | Real hits cut through enemies' guards | - |
+| `infinite_arrows.txt` | on | Arrows and other ammunition are never used up | - |
+| `fake_attack.txt` | on | Enemies react to VR swings as to Jin's own attacks | empty file |
+| `fake_guard.txt` | on | Enemies take VR swings in their paired reactions (guard, stagger) | empty file |
+| `fake_events.txt` | on | Enemies answer the end of each VR swing (they may raise their guard) | empty file |
+| `enemy_dodge.txt` | on | Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0) | `1 1200 0` |
+| `window_sparks.txt` | on | Sparks in the game's window too (for recordings) | - |
+
+## Hands
+
+| File | Kind | What it does | Shipped |
+|---|---|---|---|
+| `anchors.txt` | on | Hands use the game's grips on the hilt and scabbard | empty file |
+| `no_rein_anchors.txt` | off | Hands go onto the reins that a grip holds (with the reins) | - |
+| `no_reins_follow_hands.txt` | off | The reins follow your hands (off: the hands go to the saddle) | - |
+| `hand_touch.txt` | on | Hands stop at solid things | empty file |
+| `self_touch.txt` | on | Empty hands stop at Jin's body, each other and the sword | empty file |
+| `open_hand.txt` | on | Empty hands are open | empty file |
+| `fingers.txt` | on | Fingers get ready for surfaces | empty file |
+| `map_scroll.txt` | choice | Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). No file: Off; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
+| `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | empty file |
+| `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on Jin and in his hand | - |
+| `no_touch_haptics.txt` | off | Controllers buzz when a hand touches something | - |
+| `haptics.txt` | choice | Combat haptics: feel contact and impacts (the blade turning, blocks by how good the guard was, hits, damage). No file: On; `contact 0.5; impact 0.7; damage 0.7`: Gentle; `contact 1.5; impact 1.5; damage 1.5`: Strong; `off`: Off | - |
+| `no_vr_menu.txt` | off | Motion controls guide in game: it opens by itself once, after the prologue (the prayer clap is now the seal stance's) | - |
+| `no_prayer_pose.txt` | off | While the motion controls guide is open, Jin's hands are held together in prayer | - |
+
+## Body
+
+| File | Kind | What it does | Shipped |
+|---|---|---|---|
+| `no_jin_arms.txt` | off | Jin's arms follow yours | - |
+| `no_body_follow.txt` | off | His chest and spine follow | - |
+| `no_leg_follow.txt` | off | His legs follow | - |
+| `no_body_turn.txt` | off | His body turns with you | - |
+| `no_walk_turn.txt` | off | He turns toward where you walk | - |
+| `no_reach_buffer.txt` | off | His arms can stretch a little | - |
+| `show_head.txt` | on | Show his head | - |
+| `hide_hair.txt` | on | With his head shown: hide his hair from your view (his shadow keeps it) | - |
+| `hide_mask.txt` | on | With his head shown: hide his mask from your view (his shadow keeps it) | - |
+| `hide_helmet.txt` | on | With his head shown: hide his helmet or hat from your view (his shadow keeps it) | - |
+| `eye_offset.txt` | numbers | Eyes from the head joint: forward, up (cm) (-50 to 50, -50 to 50; default 0 8) | - |
+| `no_calibration_prompt.txt` | off | Calibrate on start | - |
+| `auto_calibrate.txt` | on | Auto calibration | - |
+| `reach.txt` | numbers | Reach scale (0.75 to 1.3; default 1) | - |
+| `hand_offset.txt` | numbers | Controller to wrist: length, depth (cm) (-30 to 30, -30 to 30; default 2 3) | - |
+| `elbow_lift.txt` | numbers | Wrist bend that starts and ends the elbow lift (deg) (0 to 180, 0 to 180; default 25 80) | - |
+
+## Movement
+
+| File | Kind | What it does | Shipped |
+|---|---|---|---|
+| `room_scale.txt` | on | Room scale: Jin follows your real steps | empty file |
+| `no_room_steps.txt` | off | His legs step as he follows | - |
+| `no_saddle_lead.txt` | off | Room scale on the horse: your head stays in a box over the saddle | - |
+| `no_mount_lead_zero.txt` | off | Room scale: getting on or off the horse starts from where you are (no slide) | - |
+| `no_upright.txt` | off | Keep him upright, with auto-centre | - |
+| `no_riding_upright.txt` | off | Keep him upright on the horse | - |
+| `no_horse_back.txt` | off | Pull back on the horse to walk it backward | - |
+| `reins.txt` | on | Hold the reins with your hands on the horse | empty file |
+| `no_rein_mount.txt` | off | Grab the reins to get on the horse; Y gets off | - |
+| `auto_mount.txt` | choice | Get on the horse by walking or jumping to it (right after getting off it takes a few seconds). No file: On; `probe`: Probe (logs only); `off`: Off | - |
+| `arm_sprint.txt` | choice | Arm-swing sprint: swing both arms like running to move Jin; past his run, the faster your arms the faster he runs (firm swings 2.5x, all-out 3x; a quick burst is a dash). No file: On: swing your arms to run, harder to sprint (the stick's way if pushed, else ahead); `direction stick`: Only with the stick pushed (the arms add speed); `probe`: Probe (logs only); `off`: Off | - |
+| `horse_sword.txt` | on | Draw the katana by hand in the saddle | empty file |
+| `dismount_draw.txt` | on | Draw the katana by hand in the air (jumping off the horse) | empty file |
+| `no_climb_release.txt` | off | The game has his arms while climbing | - |
+| `no_roll_release.txt` | off | The game has his arms in a roll | - |
+| `no_thatch_hop.txt` | off | Hop off low thatched roofs | - |
+| `turn_mode.txt` | choice | Turning. No file: Smooth; `snap 30`: Snap 30°; `snap 45`: Snap 45°; `snap 60`: Snap 60°; `snap 90`: Snap 90° | - |
+| `snap_fade.txt` | on | Snap fade | - |
+| `comfort_vignette.txt` | choice | Vignette. No file: Off; `low`: Low; `medium`: Medium; `high`: High | - |
+| `no_combat_fx.txt` | off | A fight's start: a quick dark-red pulse at the view's edges (0.3 s, the middle clear) | - |
+
+## Picture
+
+| File | Kind | What it does | Shipped |
+|---|---|---|---|
+| `camera_boom.txt` | on | Head anchor fallback: forward from the game camera (cm) | `300` |
+| `camera_eye.txt` | on | Head anchor fallback: left (cm) | `70` |
+| `camera_up.txt` | on | Head anchor fallback: up (cm) | `60` |
+| `stereo_ipd.txt` | on | Stereo half spacing (cm) | `0.01` |
+| `stereo_toe.txt` | on | Stereo toe-in (degrees) | `0.05` |
+| `stereo_on.txt` | on | Stereo in matched pairs (needs twice the headset's rate) | empty file |
+| `native_stereo.txt` | choice | Both eyes in each frame (early test, not true native stereo yet). No file: Off; `on`: On (if it fails, the game says why and closes); `on fallback`: On, alternating eyes if it fails | - |
+| `no_floating_ui.txt` | off | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you | - |
+| `no_hud_split.txt` | off | The HUD shows only its own pixels (copied before the game's UI pass) | - |
+| `no_clean_world.txt` | off | The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD) | - |
+| `hud.txt` | on | The HUD in front of you even with the floating UI off (numbers in the file) | - |
+| `no_view_fill.txt` | off | Fill the headset's view | - |
+| `no_cutscene_pov.txt` | off | Cutscenes from Jin's eyes when he is in them (else on the screen) | - |
+| `cutscene_arms.txt` | numbers | Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off) (0 to 1; default 0.5) | - |
+| `shadow_distance.txt` | numbers | Sun shadow distance (times the game's own) (0.5 to 4; default 2) | - |
+| `grass_detail.txt` | numbers | Detailed grass distance (times the game's own) (1 to 4; default 4) | - |
+| `upscale.txt` | choice | Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 checked in the log. No file: Off; `sharpen 0.3`: Sharpen, light; `sharpen 0.6`: Sharpen, medium; `sharpen 1`: Sharpen, strong; `fsr sharpen 0.3`: The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly; `fsr per_eye sharpen 0.3`: Testing: the game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly | `sharpen 0.6` |
+| `vr_aa.txt` | choice | VR anti-aliasing and upscaler over the automatic choice (FSR, DLSS, XeSS or SMAA). No file: Automatic: by the stereo and the GPU; `smaa`: SMAA, no upscaler; `fsr`: The game's FSR at Quality (FSR 4 on a Radeon RX 9000); `dlss`: The game's DLSS at Quality (NVIDIA RTX); `dlaa`: The game's DLAA, no upscaler (NVIDIA RTX); `xess`: The game's XeSS at Quality; `fsr_native`: The game's FSR native AA, no upscaler (FSR 4 on a Radeon RX 9000) | - |
+| `resolution.txt` | choice | EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (Borderless or Window). No file: Off: the Resolution on the Graphics page; `match`: The headset's shape at the same cost (match); `eye`: The eye's own size (2880p on a Quest 3: 2688 x 2880, about 2.1x the cost); `scale 50`: The headset's shape, 50% of its pixels per side; `scale 60`: The headset's shape, 60% per side; `scale 70`: The headset's shape, 70% per side; `scale 85`: The headset's shape, 85% per side; `scale 100`: The headset's shape, 100% (very heavy) | - |
+| `foliage.txt` | choice | Grass and flower distances in the headset. No file: Layered and aligned; `flowers 1; align off; centre off; blend 0`: Detailed grass only, as before 2026-12-07; `off`: The game's own distances | `flowers 6; far 1.5; battle 4; still 20` |
+| `steady_render.txt` | on | Steady performance: gameplay graphics in Jin's eyes during cutscenes | `1 2` |
+
+## Debug
+
+| File | Kind | What it does | Shipped |
+|---|---|---|---|
+| `hit_log.txt` | on | Every hit that reaches a person or Jin: its flags and amounts (snapshots in hit_snaps.bin) | - |
+| `melee_tags.txt` | on | The reaction tags of the game's melee hits, the last foe's tags, and where each holds the other | - |
+| `pair_trace.txt` | on | How an enemy's move makes its target guard: move states, plans and pair rows | - |
+| `plan_probe.txt` | on | Every plan the game weighs for Jin (X, Y, abilities) with its rows: thousands of lines | - |
+| `combat_trace.txt` | on | The combat arbiter's decisions, swing by swing (CombatArbiter) | - |
+| `record_states.txt` | on | Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log | - |
+| `gadget_probe.txt` | on | Jin's quick-fire tool, his ammo counts, and every ammo launched near him | - |
+| `death_probe.txt` | on | Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall | - |
+| `enemy_weapons.txt` | on | Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword to fight with it | `take` |
+| `standoff_probe.txt` | on | Standoff states, and Y and D-pad up as they go up (read when the game starts) | - |
+| `wave_trace.txt` | on | The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot) | - |
+| `enemy_census.txt` | on | Every second: the enemies near Jin, their class, health, guard points, move and pair state, distance | - |
+| `enemy_scan.txt` | on | One search of memory for characters near the view (used up; results in enemy_scan_<tick>.txt) | - |
+| `headwear_probe.txt` | on | Jin's draws every 2 s: each part's key (face, hair, mask, helmet or other), its passes (the main view, shadows), what was hidden, and the views he is drawn in (docs/HEADWEAR.md) | - |
+| `tanto_probe.txt` | on | Jin's carried things every 2 s: type, joint, place and box, to confirm which is the tanto | - |
+| `movement_probe.txt` | on | One line per move of Jin's through the game's move solve to movement_probe_<date>.csv: who moved him, the time step, root motion, velocity, controller mode | - |
+| `jin_states.txt` | on | Jin's move, pair, partner, action, health and horse as they change: who has his body | - |
+| `pose_trace.txt` | on | 20 s of camera updates and presents to pose_trace.bin: the pose's latency (used up) | - |
+| `rig_scan.txt` | on | Searches once a second for camera and rig objects near the head | - |
+| `bone_parent_probe.txt` | on | The bone parents of each new pose job | - |
+| `sync_marks.txt` | on | A 'mark: N' line every second, and one when a switch file comes or goes, to line a video up with the log | - |
+| `miss_mark.txt` | on | L3 after a swing that should have hit: the last 1.5 s of the blade, the nearest enemy, and why no hit | - |
+| `input_probe.txt` | on | The game's pad object: its bits per frame, the moves' presses, the sticks, the devices and main pad, the virtual pad's lag in frames, and who reads input directly (read at start) | - |
+| `draw_trace.txt` | on | The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start) | - |
+| `hud_trace.txt` | on | L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start) | - |
+| `crash_dump.txt` | on | How much the crash handler's minidump holds: small, indirect (no file: the memory near every stack and register pointer) or full; to D:\TsushimaVR-recordings\crash_dumps when that folder is there (the last 10) | - |
+| `dred.txt` | on | D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash | - |
+| `debug_overlay.txt` | on | The body's debug lines over the view in the headset | - |
+| `debug_panel.txt` | on | A see-through panel lower left in the headset: the stereo (native pairs, alternating eyes, mono), frame generation, upscaling, the frame rates and a graph of frame times; words: on, off, hidden, left, right, low, high, alpha <0..1>, scale <x>, distance <m>; both stick clicks together (within 50 ms) show or hide it (xr/DebugPanelLayer.h) | `on` |
+| `fps_cap.txt` | on | The game's frame-rate cap while the headset runs: on without the file, at the headset's rate (twice it with alternating eyes, 144 for 72 Hz); words: on, off, rate auto or <N> presents a second, backoff on\|off (off by default: lowering the frame rate in the headset makes people sick, xr/FpsCap.h) | - |
+| `audio_probe.txt` | on | The game's audio listener and the sounds around it, once a second (read when the game starts) | - |
+| `sound_probe.txt` | on | The game's Wwise events, RTPCs and states around each slow motion (a perfect parry): the IDs for mushin_sound.txt and sound_block.txt, and each event the first time it plays (read when the game starts) | - |
+| `combat_fx_probe.txt` | on | The picture around each fight's start and each L3, 1.5 s before to 2.5 s after, to combat_fx_probe_<n>.log: time scale, fight flag, census, fader, and the floats it finds rising with the fight (it looks through memory: a short bout only) | - |
+| `camera_legacy.txt` | on | The old camera: the view placed as before the eye anchor (no crouch follow, the whole head hidden) | - |
+
+## Shipped by the mod, not in the tables above
+
+| File | Shipped |
+|---|---|
+| `head_view.txt` | `on` |
+| `tanto_impale.txt` | empty file |
+| `dual_wield.txt` | `left_roll -90; flip_spin 3.3` |
+| `grab_system.txt` | empty file |
+| `prayer_pose.txt` | `apart 0 tilt 0` |
+| `hand_to_hand.txt` | `damage 0.65; wear 0.2` |
+| `hand_signs.txt` | `probe; step 90; tolerance 22; hold 0.2; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90` |
+| `ghost_host.txt` | `visible` |
+| `dismember.txt` | `row 218BEF2E38174589 head; power 0.8` |
+| `ragdoll.txt` | `probe live` |
+| `kage_kubi.txt` | empty file |
+| `legends_enemies.txt` | `looks_probe; looks mongols_heavy_oni_mask; looks mongols_melee_oni_mask_01; looks mongols_ranged_oni_mask_01; looks mongols_melee_oni_mask_02` |
+| `oni.txt` | `groups 2; size 3; every 45; near 40; far 150` |
+| `fortress.txt` | `probe reoccupy` |
+| `raids.txt` | `on` |
+| `jump.txt` | `on` |
+| `overrun.txt` | `camps towns no_friendlies` |
+| `liberation.txt` | `on` |
+| `battlefield.txt` | `dead_spacing 30; dead_cap 16` |
+| `gear.txt` | `on` |
+| `equipment.txt` | `on` |
+| `save.txt` | `carry` |
+| `tutorials.txt` | `off` |
+| `progression.txt` | `off` |
+| `item_banner.txt` | `off` |
+| `cutscene_skip.txt` | `off` |
+| `story.txt` | `stamp` |
+| `spirit.txt` | `on; smoke auto; sound legends; final_death on; hard off` |
+| `vr_input.txt` | `horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on` |
+| `game_depth.txt` | empty file |
+| `sunshine.txt` | `hour 12; weather clear; probe` |
+| `legends_world.txt` | `red; strength 0.7` |
+| `sound_block.txt` | empty file |
+| `main_menu.txt` | `vr on` |
+| `menu_button.txt` | `vr; pause on; screen on` |
+| `wartable.txt` | `on` |
+| `auto_continue.txt` | empty file |
+| `seamless_boot.txt` | `arrival probe` |
+
+## The launcher's own files
+
+The only files the launcher writes in the game folder (besides the mod's binaries when it
+installs or updates). None of them is a mod setting. One exception, by your own action: when
+you hold the T-pose in the headset before the game starts (docs/AUTO-CALIBRATION.md), that
+calibration writes your body's measurements (`camera_*.txt`, `reach.txt` and the like) the same
+way the mod's calibration in the game does.
+
+| File | Why |
+|---|---|
+| `tsushimavr_launcher.ini` | the launcher's own settings: graphics profiles, Skip launcher, Auto update, Developer |
+| `flat_mode.txt` | Play flat or Play in VR: how the launcher starts the game (core/ModSwitches.h) |
+| `xr_runtime.txt` | the headset software picked on the Graphics page (core/ModSwitches.h) |
+| `launcher_run.txt` | safe mode's switches off for one start; the mod reads it and takes it away (core/RunOverride.h) |
+| `safe_mode.txt` | this start is in safe mode; removed when the launcher opens again (core/LaunchProgress.h) |
+| `calibrate_now.txt` | Calibrate (Help): a command, the T-pose panel once more; the mod takes it away |
+| `native_stereo_failed.txt` | native stereo's failure seen (a record the mod writes; the launcher marks it seen) |

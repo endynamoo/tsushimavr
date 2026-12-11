@@ -247,11 +247,11 @@ void TestDecision() {
 
 void TestRows() {
     RowInfo rows[2];
-    rows[0].key = 0x218BEF2E38174589ULL;
+    rows[0].key = 0x1111AAAA2222BBBBULL;
     rows[0].ranges = 1;
     rows[0].lo[0] = 10;
     rows[0].hi[0] = 14;
-    rows[1].key = 0x3D1DB7463D0B575CULL;
+    rows[1].key = 0x3333CCCC4444DDDDULL;
     rows[1].ranges = 2;
     rows[1].lo[0] = 20;
     rows[1].hi[0] = 22;
@@ -264,11 +264,14 @@ void TestRows() {
     p = ChooseRow(c, rows, 2, Part::Body, Side::Any, 30);
     Check("row: learned, a second range", p.index == 1 && p.how == How::Collider &&
                                               p.part == Part::Body);
-    p = ChooseRow(c, rows, 2, Part::Head, Side::Any, 14);
+    p = ChooseRow(c, rows, 2, Part::Arm, Side::Any, 14);
     Check("row: the range's end is not in it", p.index == -1 && p.how == How::None);
     p = ChooseRow(c, rows, 2, Part::Head, Side::Any, -1);
-    Check("row: no collider, no table: none", p.index == -1);
-    const Config t = Parse("row 3D1DB7463D0B575C head row 218BEF2E38174589 arm_r");
+    Check("row: no collider, no table: the head's guess, his first unnamed row",
+          p.index == 0 && p.how == How::Unnamed);
+    p = ChooseRow(c, rows, 2, Part::Arm, Side::Any, -1);
+    Check("row: no collider, no table: no arm", p.index == -1);
+    const Config t = Parse("row 3333CCCC4444DDDD head row 1111AAAA2222BBBB arm_r");
     p = ChooseRow(t, rows, 2, Part::Head, Side::Any, 12);
     Check("row: the table first, over the collider", p.index == 1 && p.how == How::Table &&
                                                          p.part == Part::Head);
@@ -285,8 +288,8 @@ void TestRows() {
     Check("row: holds", HoldsCollider(rows[1], 20) && !HoldsCollider(rows[1], 22) &&
                             !HoldsCollider(rows[1], -1));
     RowEntry e;
-    Check("no built-in rows yet (the probe tells)", !TablePart(c, 0, &e) &&
-                                                        !TablePart(c, rows[0].key, &e));
+    Check("no built-in row for an unknown key", !TablePart(c, 0, &e) &&
+                                                    !TablePart(c, rows[0].key, &e));
 }
 
 // --- 5. The push -------------------------------------------------------------------------------
@@ -528,18 +531,18 @@ void TestGame(const std::string& path) {
 // Bout 227: a killing cut that qualifies beats the game's finisher; `head_row` picks the head.
 void TestFinisherCut() {
     RowInfo rows[2];
-    rows[0].key = 0x218BEF2E38174589ULL;
-    rows[1].key = 0x3D1DB7463D0B575CULL;
+    rows[0].key = 0x1111AAAA2222BBBBULL;
+    rows[1].key = 0x3333CCCC4444DDDDULL;
     const Config none = Parse("power 0.8");
     Check("head_row: none by default", none.headRow == -1);
-    Check("head_row: no row named, no head row",
-          ChooseRow(none, rows, 2, Part::Head, Side::Any, -1).index < 0);
+    Check("head_row: no row named: the first unnamed row, a guess",
+          ChooseRow(none, rows, 2, Part::Head, Side::Any, -1).how == How::Unnamed);
     const Config hr = Parse("power 0.8 head_row 1");
     RowPick p = ChooseRow(hr, rows, 2, Part::Head, Side::Any, -1);
     Check("head_row 1: a neck cut takes row 1", hr.headRow == 1 && p.index == 1 &&
                                                     p.how == How::HeadRow && p.part == Part::Head);
     Check("head_row: not for a leg", ChooseRow(hr, rows, 2, Part::Leg, Side::Any, -1).index < 0);
-    const Config named = Parse("row 218BEF2E38174589 head head_row 1");
+    const Config named = Parse("row 1111AAAA2222BBBB head head_row 1");
     p = ChooseRow(named, rows, 2, Part::Head, Side::Any, -1);
     Check("head_row: a row named head wins", p.index == 0 && p.how == How::Table);
     Check("head_row: out of range is ignored", Parse("head_row 40").headRow == -1);
@@ -553,7 +556,7 @@ void TestFinisherCut() {
     Victim v;
     v.rows = 2;
     v.bloodOption = 1;
-    const Config c = Parse("power 0.8 row 218BEF2E38174589 head");
+    const Config c = Parse("power 0.8 row 1111AAAA2222BBBB head");
     const RowPick head = ChooseRow(c, rows, 2, Part::Head, Side::Any, -1);
     Check("finisher cut: a firm neck cut takes the head",
           JudgeFinisherCut(c, s, v, Part::Head, head) == Why::Cut);
@@ -582,10 +585,156 @@ void TestFinisherCut() {
     off.bloodOption = 0;
     Check("finisher cut: the Blood option off stays the finisher",
           JudgeFinisherCut(c, s, off, Part::Head, head) == Why::BloodOff);
-    const Config noHead = Parse("power 0.8 row 218BEF2E38174589 head parts arms legs");
+    const Config noHead = Parse("power 0.8 row 1111AAAA2222BBBB head parts arms legs");
     Check("finisher cut: the head not in parts",
           JudgeFinisherCut(noHead, s, v, Part::Head, head) == Why::PartOff);
     Check("finisher cut: the reason has words", std::strlen(WhyText(Why::NotLimb)) > 10);
+}
+
+// 2026-12-10: the head. The basic classes' two rows are the arms; the neck is told by his own
+// joints; a neck cut takes a head row (named, or his unnamed row) and rides the game's finisher;
+// brutes keep their heads.
+void TestHead() {
+    // The game's name hash, as the probe's logs and EffectCatalogue.h have it.
+    Check("hash: c_head is enemies' joint 14 (0xF49650839C)", GameHash("c_head") == 0xF49650839CULL);
+    Check("hash: c_neck4 (0x607F72FB42DB) and c_hips (0xF4965128FA)",
+          GameHash("c_neck4") == 0x607F72FB42DBULL && GameHash("C_HIPS") == 0xF4965128FAULL);
+    Check("hash: the head joint constant", kHeadJoint == 0xF49650839CULL &&
+                                               kNeckJoints[kNeckJointCount - 1] == 0x607F72FB42DBULL);
+    // The arm rows: their first groups differ by 'l' against 'r' five letters from the end.
+    const uint64_t left = 0x71FDF2A39879982AULL, right = 0x71FDF2A3BDB09BD0ULL;
+    uint64_t pow4 = 101ULL * 101ULL * 101ULL * 101ULL;
+    Check("arms: the groups differ by ('r' - 'l') * 101^4", right - left == 6ULL * pow4);
+    const Config c = Parse("power 0.8");
+    RowEntry e;
+    Check("arms: 218BEF2E38174589 is the left arm, built in",
+          TablePart(c, 0x218BEF2E38174589ULL, &e) && e.part == Part::Arm && e.side == Side::Left &&
+              e.verified);
+    Check("arms: 3D1DB7463D0B575C is the right arm, built in",
+          TablePart(c, 0x3D1DB7463D0B575CULL, &e) && e.part == Part::Arm && e.side == Side::Right);
+    // The deployed dismember.txt named the left arm the head: overruled.
+    const Config wrong = Parse("row 218BEF2E38174589 head power 0.8");
+    Check("arms: dismember.txt cannot name an arm the head",
+          TablePart(wrong, 0x218BEF2E38174589ULL, &e) && e.part == Part::Arm &&
+              Overruled(wrong.rows[0]) != nullptr);
+    Check("arms: naming it an arm is no overrule", Overruled(Parse("row 218BEF2E38174589 arm").rows[0]) ==
+                                                       nullptr);
+    Check("arms: the wrong side is an overrule",
+          Overruled(Parse("row 218BEF2E38174589 arm_r").rows[0]) != nullptr);
+
+    // A basic swordsman: two arms, no head row.
+    RowInfo basic[2];
+    basic[0].key = 0x218BEF2E38174589ULL;
+    basic[1].key = 0x3D1DB7463D0B575CULL;
+    RowPick p = ChooseRow(wrong, basic, 2, Part::Head, Side::Any, 4);
+    Check("head: a swordsman has no head row, even with the old dismember.txt", p.index < 0);
+    p = ChooseRow(Parse("head_row 0"), basic, 2, Part::Head, Side::Any, -1);
+    Check("head: `head_row` never takes an arm", p.index < 0);
+    p = ChooseRow(c, basic, 2, Part::Arm, Side::Right, -1);
+    Check("arms: a right arm cut takes the right arm", p.index == 1 && p.how == How::Table);
+    // The Halberdman: 0F7FD04893972489 (piece kind 14) and the two arms.
+    RowInfo halberd[3];
+    halberd[0].key = 0x0F7FD04893972489ULL;
+    halberd[1].key = 0x218BEF2E38174589ULL;
+    halberd[2].key = 0x3D1DB7463D0B575CULL;
+    p = ChooseRow(c, halberd, 3, Part::Head, Side::Any, 4);
+    Check("head: the Halberdman's unnamed row is the head's guess",
+          p.index == 0 && p.how == How::Unnamed && p.part == Part::Head);
+    p = ChooseRow(c, halberd, 3, Part::Arm, Side::Left, -1);
+    Check("head: an arm cut never takes the unnamed row", p.index == 1);
+    p = ChooseRow(c, halberd, 3, Part::Body, Side::Any, -1);
+    Check("head: the body takes no row", p.index < 0);
+    p = ChooseRow(Parse("row 0F7FD04893972489 leg"), halberd, 3, Part::Head, Side::Any, -1);
+    Check("head: a row named a leg is no head", p.index < 0);
+    p = ChooseRow(Parse("row 0F7FD04893972489 head"), halberd, 3, Part::Head, Side::Any, -1);
+    Check("head: a row named head is the table's", p.index == 0 && p.how == How::Table);
+
+    // The decision: a firm neck cut.
+    Swing s;
+    s.killed = true;
+    s.power = 1.2f;
+    s.across = 70.0f;
+    s.acrossKnown = true;
+    Victim v;
+    v.rows = 3;
+    v.bloodOption = 1;
+    v.freeSlots = 0;  // the game armed all three
+    v.rowArmed = true;
+    const RowPick head = ChooseRow(c, halberd, 3, Part::Head, Side::Any, -1);
+    Check("head: the Halberdman's head, his slots all armed by the game",
+          JudgeFinisherCut(c, s, v, Part::Head, head) == Why::Cut);
+    Victim full = v;
+    full.rowArmed = false;
+    Check("head: all slots taken and the row not armed: slots full",
+          JudgeFinisherCut(c, s, full, Part::Head, head) == Why::SlotsFull);
+    Victim brute = v;
+    brute.brute = true;
+    Check("head: a brute keeps his head", JudgeFinisherCut(c, s, brute, Part::Head, head) ==
+                                              Why::Brute);
+    Check("head: `skip_brutes off` cuts a brute's head too",
+          JudgeFinisherCut(Parse("power 0.8 skip_brutes off"), s, brute, Part::Head, head) ==
+              Why::Cut);
+    const RowPick arm = ChooseRow(c, halberd, 3, Part::Arm, Side::Left, -1);
+    Check("head: a brute's arm is still cut", JudgeFinisherCut(c, s, brute, Part::Arm, arm) ==
+                                                  Why::Cut);
+    const RowPick none = ChooseRow(c, basic, 2, Part::Head, Side::Any, -1);
+    Victim sw = v;
+    sw.rows = 2;
+    Check("head: a swordsman's neck cut: no head row",
+          JudgeFinisherCut(c, s, sw, Part::Head, none) == Why::NoHeadRow);
+    Check("head: `head off`", JudgeFinisherCut(Parse("power 0.8 head off"), s, v, Part::Head,
+                                               head) == Why::PartOff);
+    Check("head: the reasons have words", std::strlen(WhyText(Why::NoHeadRow)) > 20 &&
+                                              std::strlen(WhyText(Why::Brute)) > 10);
+    Check("brutes: by name", IsBrute("Brute") && IsBrute("OniBrute") && IsBrute("OniBruteElite") &&
+                                 IsBrute("BloodBrute") && !IsBrute("Halberdman") &&
+                                 !IsBrute("HeavyShieldman") && !IsBrute(nullptr));
+
+    // The words.
+    Check("words: head on, skip_brutes on, finisher keep by default",
+          c.head && c.skipBrutes && c.keepFinisher);
+    const Config w = Parse("head off skip_brutes off finisher replace");
+    Check("words: head off, skip_brutes off, finisher replace",
+          !w.head && !w.skipBrutes && !w.keepFinisher && w.arms && w.legs);
+    Check("words: head on after parts", Parse("parts arms head on").head);
+    Check("words: `parts head arms` still a list", Parse("parts head arms").head &&
+                                                     Parse("parts head arms").arms &&
+                                                     !Parse("parts head arms").legs);
+    Check("words: in equality", !(Parse("skip_brutes off") == Parse("")) &&
+                                    !(Parse("finisher replace") == Parse("")) &&
+                                    !(Parse("head off") == Parse("")));
+    char text[1400];
+    const int n = DescribeConfig(c, text, sizeof(text));
+    Check("words: described", n > 0 && n < static_cast<int>(sizeof(text)) &&
+                                  std::strstr(text, "never on a brute") &&
+                                  std::strstr(text, "finisher kept"));
+
+    // The slot: the one armed with the row, else a free one with SETUP.
+    const uint64_t armed[kSlots] = {0xA0, 0xB0, 0xC0};
+    SlotPick sp = PickSlot(armed, 0xC0);
+    Check("slot: the row's own armed slot, no SETUP", sp.slot == 2 && !sp.setup);
+    sp = PickSlot(armed, 0xD0);
+    Check("slot: none free, not armed", sp.slot < 0);
+    const uint64_t two[kSlots] = {0xA0, 0xB0, 0};
+    sp = PickSlot(two, 0xD0);
+    Check("slot: the free one, with SETUP", sp.slot == 2 && sp.setup);
+
+    // The neck by joints: base at 140 cm, head joint at 158 cm.
+    const float neck[3] = {0, 0, 140}, top[3] = {0, 0, 158};
+    float d = 0.0f, axis[3] = {};
+    const float atNeck[3] = {8, 0, 148};
+    Check("neck: 8 cm beside the neck", AtNeck(atNeck, neck, top, &d, axis) && Near(d, 8.0f) &&
+                                            Near(axis[2], 18.0f));
+    const float atCrown[3] = {0, 5, 166};
+    Check("neck: the top of the head", AtNeck(atCrown, neck, top, &d, axis));
+    const float atShoulder[3] = {22, 0, 146};
+    Check("neck: a shoulder at the head's height is not the neck",
+          !AtNeck(atShoulder, neck, top, &d, axis) && Near(d, 22.0f));
+    const float atChest[3] = {0, 6, 125};
+    Check("neck: the chest below the neck", !AtNeck(atChest, neck, top, &d, axis));
+    Check("neck: no base, within 18 cm of the head joint",
+          AtNeck(atNeck, nullptr, top, &d, axis) && Near(axis[2], 1.0f) &&
+              !AtNeck(atChest, nullptr, top, &d, axis));
 }
 
 int main(int argc, char** argv) {
@@ -594,6 +743,7 @@ int main(int argc, char** argv) {
     TestDecision();
     TestRows();
     TestFinisherCut();
+    TestHead();
     TestPush();
     TestLocate();
     std::string exe = argc > 1 ? argv[1] : "";

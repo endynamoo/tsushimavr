@@ -292,7 +292,9 @@ shows it and the player's buttons go to the game. `on` leaves the game's own car
 only logs them. The story stamp's gifts are off by default for 0.2 (`gifts` in story.txt asks
 for them).
 
-**Not done tonight: the gain itself.** The XP and Legend rank are not found in the exe yet. The
+**The gain itself (found 2026-12-10, untested):** the one experience writer `+0x519030` is hooked and
+stopped with `off` or `noxp` (docs/RE-NOTES.md "Experience and technique points"). The earlier plan, before it was
+found: the XP and Legend rank were not found in the exe yet. The
 way in: the HUD's XP / rank bar is a HUD screen, so watch which task or native fills it when an
 enemy dies (story.txt `probe` shows the task rows that complete; a level-up is a `huptask_*` /
 legend-rank row). Then either hook the native that adds XP and zero it for Jin, or complete the
@@ -311,6 +313,40 @@ as they come, and the technique points pile up unspent (harmless).
   presses the prompt: menus, not pop-ups;
 - the game's own stance wheel and tool wheel (25 ToolSelect, StanceSelect: HUD wheels on a held
   button).
+
+## 5.2 New items without a stop (item_banner.txt, 2026-12-10)
+
+**What happened** (tsushimavr.log, 13:18:47): a new item's trainer stopped the world's time
+(dilation 1, factor 0, an endless hold); the mod pressed A six times over 2.4 s with the time
+stopped, then took the stop away, and the card stayed on its HUD quad for 13 s ("hud: a card held
+on its own quad" .. "a card gone (held time over)"). The owner: no freeze, no pause, no
+full-screen card; a small banner at the lower left instead.
+
+**What is built** (`ItemBanner.h`, `ItemBannerGame.cpp`; item_banner.txt, shipped `on`, untested
+in the headset). The phase-2 toast of 4.3, at its simplest:
+
+- A script's time stop in play is taken away at 100 ms (`kStopReleaseMs`), with no A
+  (PromptStopGame.cpp asks `PromptStop.h` Release with that time; `prompt_stop.txt probe` still
+  only logs).
+- 83 RewardCelebration and 85 ToolUnlockFullscreen get no A and are closed at 150 ms with the
+  game's Hide, then SetActive(0) (the unpause), retried every 200 ms (`Progression.h` `quick`;
+  only while progression.txt is `off`).
+- The HUD's card (`HudLayer.cpp`'s card quad) that comes within 3 s of one of those is left off
+  the headset until it goes; the eyes already leave the card's region out while it is held.
+- A banner, "Got: new item" / "Got: new tool", for 4 s at 20 deg left and 30 deg down: a strip
+  under the debug panel's rows in its swapchain, on a quad of its own (`DebugPanelLayer.h`
+  ShowBanner / BannerLayer), so the panel is untouched and it shows with the panel off too.
+- A stop with no card (a fight's tutorial prompt) gets no banner; its stop goes all the same.
+
+**The name.** Nothing in the mod reads the card's text or the granted item yet (4.2 and question
+1 below), so the banner says a generic name. `itembanner::Show(name)` takes a real one; the
+Legends-style equipment system that replaces the default items is meant to call it.
+
+**Headset check:** the beach ride's gear grant (or any new item): no freeze; the log has
+`itembanner: a script's time stop (dilation N) taken away at once`, then `itembanner: the HUD's
+card kept off the headset` and `itembanner: "Got: new item" shown as a banner`. Look for: the card
+not seen at all, the banner at the lower left, and whether the trainer's card ever goes (`the
+kept-off HUD card went`) without its A.
 
 ## 6. Open questions
 

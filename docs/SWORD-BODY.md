@@ -40,6 +40,48 @@ On by default. `no_sword_body.txt` in the game folder turns it off (the launcher
 - It comes first, then the world's stop (`physical_sword.txt`) starts from the blade it
   left. On the horse it stays on (his legs over the saddle stop it too).
 
+## His armour (2026-12-10)
+
+The owner: "The blades can still go through Jin, but I think it's because of his armor, so we
+just need to make his actual physical mesh a collider layer." The capsules above were his bare
+body; the drawn armour stands out of it, so a blade stopped at the bare body looked as if it
+went into the breastplate, the shoulder guards and the skirt's plates.
+
+Now the capsules are his bare body plus how far his armour stands out, by region
+(`SwordBody.h` `Armour`), for every held blade (the katana, the tanto, an enemy weapon in the
+hand) in either hand:
+
+| Region | Default (cm) | Where it comes from |
+|---|---|---|
+| `torso` | 3 | added to both torso tubes all round |
+| `chest` | 3 | the tubes moved forward: the front is 20.5 cm from the spine, where the gadgets were measured on the armour (19 to 21 cm, bouts 68 and 101; at 14 to 16 they were inside it) |
+| `shoulder` | 5 | the shoulder guards: a capsule from 3 to 15 cm down each upper arm, 6 + 5 thick |
+| `arm` | 1.5 | the upper arms (sleeves) |
+| `forearm` | 1.5 | the bracers: 6.5 cm from the forearm's line, as measured (bouts 116 to 118) |
+| `skirt` | 5 | the skirt's plates: a capsule from each hip joint to 45% down the thigh, 8.5 + 5 thick |
+| `thigh` | 2.5 | the thigh plates |
+| `shin` | 1.5 | the greaves |
+
+The shoulders, the skirt, the thighs and the shins are not measured: the defaults are generous.
+The palms are not padded. The exemptions are as before and carry to the armour: never the
+forearm and palm of a hand on the weapon (the holding hand, a second hand on the hilt, the
+wipe's pinch), and in a reverse grip neither the upper arm nor the shoulder guard of the hand
+that holds it; never his body within 7 cm of the scabbard's path; not stopped by what the
+blade starts in (a draw across his belly) until it is out.
+
+`blade_layers.txt` (the collision layers' switch) takes these words:
+
+```
+body armour off        # his bare body, the capsules as before (on by default)
+body_pad shoulder 8    # cm, by region: torso chest shoulder arm forearm skirt thigh shin, or all
+```
+
+The log says `swordbody: the held blades stop at his armour, round his bare body: torso 3.0,
+chest 3.0, ...` when the file is read or changes, and once a second at most
+`collide: the katana stopped at his left shoulder guard (pad 5.0 cm); 0 held back` at a new
+part's first touch. Which armour he wears is not read yet (the armour probe in `gear.txt` can
+find his chest piece); one set of pads serves every outfit until per-outfit pads are measured.
+
 ## The scabbard, the tanto's sheath and the other blade (bout 169)
 
 The owner: "The katana and the scabbard don't have physical colliders for each other. They

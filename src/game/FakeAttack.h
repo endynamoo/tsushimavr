@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // fake_attack.txt: a VR swing looks to enemies like a real attack of Jin's, without Jin
 // running a game move (the owner, 2026-12-02: "use what we have, we just need all the
 // hooks"). A real entry goes into each foe's own ring of incoming attacks (+0xB164A0, closed
@@ -122,5 +126,8 @@ int EndHeldPairs();
 // weapon (+0x570, +0x678, +0x28). `startMs` is when Jin's pair began (first seen). Never ended
 // by us: the game ends it.
 bool GamePairOnJin(PairView* out);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
+feature::Feature& TableRow();
 
 }  // namespace tsv::fakeattack

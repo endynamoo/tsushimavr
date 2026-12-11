@@ -63,12 +63,16 @@ inline constexpr float kPerfectSwing = 2400.0f * (2.0f - kEasier);  // 1680
 inline constexpr float kPerfectTurn = 45.0f * (2.0f - kEasier);  // 31.5
 inline constexpr float kPerfectOff = 35.0f * kEasier;  // degrees from a right angle, at most
 
+// `ease` (ParryWindow.h, parry_window): the perfect parry's angle times it (at most kBlock), its
+// turn divided by it; the caller divides `perfect` itself.
 inline Guard ClassifySwing(float off, float swing, bool /*twoHands*/, float soft = kSoftSwing,
-                           float perfect = kPerfectSwing, float turned = 180.0f) {
+                           float perfect = kPerfectSwing, float turned = 180.0f, float ease = 1.0f) {
     if (!(off >= 0.0f && off <= kBlock) || !(swing >= 0.0f)) {
         return Guard::None;
     }
-    if (swing >= perfect && off <= kPerfectOff && turned >= kPerfectTurn) {
+    if (!(ease >= 0.5f && ease <= 3.0f)) ease = 1.0f;
+    const float perfectOff = std::fmin(kPerfectOff * ease, kBlock);
+    if (swing >= perfect && off <= perfectOff && turned >= kPerfectTurn / ease) {
         return Guard::Perfect;
     }
     return swing >= soft ? Guard::Soft : Guard::Block;

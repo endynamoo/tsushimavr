@@ -113,7 +113,16 @@ void TestFaceAndKatana() {
                                   Resolve(Parse("katana_hand 99")).katanaHand == kMost);
     Check("katana_hand: not with blood off", Resolve(Parse("off")).katanaHand == 1.0f);
     Check("katana_hand: in equality", !(Parse("katana_hand 0.5") == Parse("")));
-    Check("describe: the hilt", std::strstr(text, "the katana (its hilt) x0.25") != nullptr);
+    Check("describe: the hilt", std::strstr(text, "the katana or the tanto (its hilt) x0.25") != nullptr);
+    // 2026-12-10 (the owner: "the tanto ... the hilt does [get bloody]"): on the tanto's model a
+    // body's request (an actor: Jin's hand's blood) is the hilt's, x`katana_hand` as the katana's,
+    // never Jin's own x`body`; its own (no actor, placed) are a blade's; elsewhere neither.
+    Check("tanto: the hand's blood on its hilt", BladeRequestKind(true, true, false, true) == BladeRequest::Hand &&
+                                                     BladeRequestKind(true, true, false, false) == BladeRequest::Hand);
+    Check("tanto: its own blood", BladeRequestKind(true, false, true, true) == BladeRequest::Own);
+    Check("tanto: no place, no actor", BladeRequestKind(true, false, true, false) == BladeRequest::None);
+    Check("tanto: another model", BladeRequestKind(false, true, false, true) == BladeRequest::None &&
+                                      BladeRequestKind(false, false, true, true) == BladeRequest::None);
     float amount = 0.8f, limit = 0.6f, read = 1.0f;
     Check("katana_hand: the amount and the limits x0.25",
           ScaleRequest(0.25f, 0.25f, &amount, &limit, &read) && Near(amount, 0.2f) &&

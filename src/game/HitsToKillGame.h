@@ -5,6 +5,10 @@
 
 #include "game/HitsToKill.h"
 
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
 // damage.txt (HitsToKill.h): the game's side. The difficulty is the game's own getter
 // (+0x51F3A0, checked by its bytes); each strike's least is noted by RealHit's MakeHit and made
 // good at the game's damage function (the damage hook, or legends' for a swapped Oni, whose
@@ -27,5 +31,8 @@ void NoteLeast(uintptr_t target, float least);
 float Floored(uintptr_t target, bool mod, float amount);
 // The game's thread, at the start of the damage function (after legends' OnDamage).
 void OnDamage(uintptr_t target, uintptr_t hit);
+
+// The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
+feature::Feature& TableRow();
 
 }  // namespace tsv::hitskill

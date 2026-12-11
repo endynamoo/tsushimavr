@@ -1,5 +1,6 @@
 #include "game/MainMenuGame.h"
 #include "core/SwitchFiles.h"
+#include "feature/Feature.h"
 #include "game/GameSound.h"
 
 #include <windows.h>
@@ -544,9 +545,9 @@ bool PressStep(int way, PressKind kind, unsigned ms) {
         if (kind == PressKind::Stick) {
             input::PushLeftStick(0.0f, way > 0 ? -1.0f : 1.0f, ms);
         } else if (way > 0) {
-            input::PressDpadDown(ms);
+            input::PressDpadDown(ms, input::PressWho::MainMenu);
         } else {
-            input::PressDpadUp(ms);
+            input::PressDpadUp(ms, input::PressWho::MainMenu);
         }
         return true;
     }
@@ -1370,7 +1371,7 @@ void InstallEarly() {
 // game's own window.
 bool PressConfirm(ConfirmKey key, const char** how) {
     if (input::Active()) {
-        input::PressA();
+        input::PressA(input::PressWho::MainMenu);
         *how = "the virtual pad's A";
         return true;
     }
@@ -1582,10 +1583,10 @@ bool Redo(uintptr_t box, uint64_t tbid) {
 bool PressMenuKey(bool close, int tries, const char** how) {
     if (input::Active()) {
         if (close && tries > 1) {
-            input::PressB();  // START did not close it: B backs out of the menu (bout 197)
+            input::PressB(input::PressWho::MainMenu);  // START did not close it: B backs out of the menu (bout 197)
             *how = "the virtual pad's B";
         } else {
-            input::PressStart();
+            input::PressStart(input::PressWho::MainMenu);
             *how = "the virtual pad's START";
         }
         return true;
@@ -2409,5 +2410,31 @@ bool GameMenuUp(int* count, int* screen) {
     if (screen) *screen = read ? first : -1;
     return gamemenu::GameMenuDecision(read, up, n);
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "seamless+mainmenu"; }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        seamless::ReadSwitch(v.Dir());  // first: main_menu.txt's read uses it
+        mainmenu::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        mainmenu::NoteImage(c.gameplay, c.menu);  // first: it takes the seamless boot's load
+        seamless::NoteImage(c.gameplay, c.cutscene, c.menu);
+    }
+    // The image's body block, after Jin is read (P5): seamless_boot.txt "arrival" (S2), the
+    // game's get-up started on Jin in the black, and followed while it plays.
+    void OnBody(const feature::BodyCtx& c) override {
+        seamless::GameTick(c.jin, c.onFoot);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::mainmenu

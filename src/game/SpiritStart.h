@@ -96,15 +96,44 @@ inline const char* DismountMarker(const std::vector<Row>& rows) {
 // ride began (row 30), Jin rode a few seconds the wrong way, stopped, and 15 s later the game's
 // MissionFail: no dismount, so no spirit start. The game's checkpoint put the rows back to 16 and
 // the replayed ride reached the dismount (17:47:38, done 12 s later). So a held-A skip that ends at
-// the ride (kRideRows or more complete, within kSkipLatchMs of the skip's last image) is the
-// trigger too: the player who skips the ride's cutscene gets the spirit start there.
-// The skips before it end at 5 .. 13 rows (that run's skips 1 to 4); the ride is row 30.
+// the ride (within kSkipLatchMs of the skip's last image) is the trigger too: the player who
+// skips the ride's cutscene gets the spirit start there (then the dismount step takes him off).
+// That first version counted rows (29, then 25 complete); the skips before end at 5 .. 16 rows.
 // HOTFIX 2026-12-09 (bout 261, orchestrator): the same skip ended at 14 rows, then 27 and 28 in
-// the next 0.6 s, and stayed at 28: 29 was one run's count, not the ride's start, so the skip
-// path never fired. The skips before the ride end at 13 to 16 rows (16 = the checkpoint), so 25
-// is clear of them; the latch is 10 s so a slow row count after the skip still counts.
-// TODO after 0.2: read the ride's own row (its task id) instead of a row count.
-inline constexpr int kRideRows = 25;
+// the next 0.6 s, and stayed at 28: 29 was one run's count, not the ride's start, so the count
+// was moved to 25. A row count stays fragile (it varies per run and the checkpoint resets it).
+//
+// 2026-12-10: the ride's own rows instead of a count. The story probe's four runs of 2026-12-09
+// (story_probe_7, _12, _14, _16; skipped and played) all start the ride the same way: word 2545,
+// t_ride_through_cavalry_first_beachhead, goes active the moment Jin rides (67.7 s, 214.2 s right
+// after skip 5, 58.5 s right after the skip, 213.2 s played), and the beach charge's rows follow it
+// (2546 t_REFORM_cavalry_on_beach .. 2552 t_beachcharge_final_events) before the dismount (2551).
+// After the MissionFail of run 12 the checkpoint put the ride row back to none (254.3 s) and it
+// went active again with the replayed ride (273.4 s). The skips before the ride (the ridge's
+// cutscenes, t_polycut_invasion_komoda_ridge_d10 at 2529) leave it none. So: a held-A skip within
+// kSkipLatchMs, with any of these rows of m_gp_invasion active or complete, is the trigger.
+// (Names from the package's task table, docs/STORY-STAMP.md.)
+inline constexpr Named kRideMarkers[] = {
+    {0xB0C0BF04FDD3D607ull, "t_ride_through_cavalry_first_beachhead"},
+    {0x3261ADC1239E2065ull, "t_REFORM_cavalry_on_beach"},
+    {0xB04F1B29BBA01BCBull, "t_beach_charge_sequence"},
+    {0x55F499BBC5BF85F2ull, "t_beachcharge_one_third_trigger"},
+    {0x041C0B2A229F04B5ull, "t_beachcharge_two_thirds_trigger"},
+    {0x3965AA6880CFF0FDull, "t_beachcharge_final_events"},
+};
+
+// The first ride marker of m_gp_invasion active or complete (nullptr: the ride not begun).
+inline const char* RideMarker(const std::vector<Row>& rows) {
+    const uint64_t invasion = storystamp::kMissions[storystamp::kInvasion].id;
+    for (const Named& m : kRideMarkers) {
+        for (const Row& r : rows) {
+            if (r.id != m.id || r.mission != invasion) continue;
+            if (r.row == kRowActive || r.row == storystamp::kRowComplete) return m.name;
+        }
+    }
+    return nullptr;
+}
+
 inline constexpr uint64_t kSkipLatchMs = 10000;
 
 enum class Trigger { None, Dismount, Grant, PastBeach, Skip };
@@ -117,8 +146,8 @@ struct Found {
 // What starts the black, once armed: the dismount (m_gp_invasion Active); the grant's markers
 // as a fallback (m_gp_invasion Active too, so a whole-graph change does not count); or
 // m_gp_invasion no longer Active (the beach is over without either: stamp anyway, loudly).
-// `skippedLately`: a held-A skip ran within kSkipLatchMs; with kRideRows or more of m_gp_invasion's
-// rows complete (Active) it is the trigger too (the skip past the ride's cutscene, above).
+// `skippedLately`: a held-A skip ran within kSkipLatchMs; with the ride begun (a ride marker
+// active or complete, m_gp_invasion Active) it is the trigger too (the skip to the ride, above).
 inline Found FindTrigger(const std::vector<Row>& rows, bool skippedLately = false) {
     Found f;
     int n = 0, done = 0;
@@ -132,12 +161,12 @@ inline Found FindTrigger(const std::vector<Row>& rows, bool skippedLately = fals
         } else if (const char* g = GrantMarker(rows)) {
             f.trigger = Trigger::Grant;
             f.why = std::string("the grant (no dismount seen): ") + g + " complete";
-        } else if (skippedLately && done >= kRideRows) {
-            char b[160];
+        } else if (const char* ride = skippedLately ? RideMarker(rows) : nullptr) {
+            char b[200];
             std::snprintf(b, sizeof(b),
-                          "a cutscene skipped (held A) to the ride: m_gp_invasion has %d rows complete "
-                          "(%d or more): starting here, not at the dismount",
-                          done, kRideRows);
+                          "a cutscene skipped (held A) to the ride: %s (m_gp_invasion has %d rows "
+                          "complete): starting here, not at the dismount",
+                          ride, done);
             f.trigger = Trigger::Skip;
             f.why = b;
         }

@@ -22,6 +22,7 @@
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "core/Signatures.h"
+#include "feature/Feature.h"
 #include "game/CameraProbe.h"
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
@@ -1596,5 +1597,24 @@ UpscaleMarks Marks() {
     m.ownPrev[1] = g_ownPrev[1].load(std::memory_order_acquire);
     return m;
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "syncstereo"; }
+    // Optional (SyncStereo.h): native stereo's probe and second render, only with a word in
+    // native_stereo.txt at start; every place checked by its bytes first.
+    bool Install(const feature::InstallCtx& c) override {
+        syncstereo::Install(c.base, c.dir);
+        return true;
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::syncstereo

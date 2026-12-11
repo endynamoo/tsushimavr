@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstring>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 
@@ -14,6 +16,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/LegendsWorldGame.h"
 #include "game/OniGroupsGame.h"
@@ -127,7 +130,8 @@ void SetEax(SafetyHookContext& ctx, int32_t value) {
     ctx.rax = (ctx.rax & ~uintptr_t{0xFFFFFFFF}) | static_cast<uint32_t>(value);
 }
 
-// A pool has spawned: its cooldown is shortened. At most one line a second in the log.
+// A pool's cooldown is rolled (every try, spawned or not): it is shortened. At most one line a
+// second in the log.
 void OnCooldown(SafetyHookContext& ctx) {
     if (!g_on.load(std::memory_order_relaxed)) {
         return;
@@ -151,8 +155,11 @@ void OnCooldown(SafetyHookContext& ctx) {
     Read(pool + kPoolLive, &live, 4);
     int32_t pawns = 0;
     Read(g_base + kPawnCount, &pawns, 4);
-    Log("enemies: pool %p spawned (%llu): next in %.1f s, not %.1f (its cooldown %.1f..%.1f s; "
-        "%d of %d live; %d pawns)",
+    // Not a spawn: the manager rolls a pool's cooldown on every try (state 3, +0x9FCFB2), before
+    // it knows whether the pool has room or the place is masked (RE-NOTES "Open-world spawns"),
+    // so the count is of tries, all pools together (docs/NPC-SPAWN-TRACE.md).
+    Log("enemies: pool %p tried (%llu tries in all, spawned or not): next in %.1f s, not %.1f "
+        "(its cooldown %.1f..%.1f s; %d of %d live; %d pawns)",
         reinterpret_cast<void*>(pool), static_cast<unsigned long long>(n),
         static_cast<double>(static_cast<int64_t>(shorter) - now) / kTicksPerSecond,
         static_cast<double>(static_cast<int64_t>(until) - now) / kTicksPerSecond, least, most,
@@ -433,6 +440,7 @@ void OnRosterStart(SafetyHookContext& ctx) {
     if (evicted || g_rosterList.count() != was) {
         ++g_rostersSeen;
     }
+    onigroups::AtRosterStart(roster);  // a systemic roster may become an Oni group's own
 }
 
 void Forget(uintptr_t roster) {
@@ -441,15 +449,33 @@ void Forget(uintptr_t roster) {
 }
 
 // The roster's start asked MaySpawn for an entry's kind ([r14]) and has the answer in al.
+// An Oni group's own roster (OniGroupsGame.cpp): the entry MakeMember is given (r9 = r14 next)
+// is a copy with an Oni kind, and the answer the spawn manager's for that kind. rbp is the roster,
+// ebx the entry's index (the start's loop).
 void OnMayStart(SafetyHookContext& ctx) {
     if (!(ctx.rax & 0xFF)) return;
+    uintptr_t oniEntry = 0;
+    bool oniMay = false;
+    if (onigroups::EntryAtStart(static_cast<uintptr_t>(ctx.rbp),
+                                static_cast<int>(static_cast<uint32_t>(ctx.rbx)),
+                                static_cast<uintptr_t>(ctx.r14), &oniEntry, &oniMay)) {
+        if (oniMay && oniEntry) {
+            ctx.r14 = oniEntry;
+        } else {
+            ctx.rax &= ~static_cast<uintptr_t>(0xFF);  // no Oni kind for it: no member
+        }
+        return;
+    }
     const uint64_t kind = *reinterpret_cast<const uint64_t*>(ctx.r14);  // the game just read it
     if (overrun::RefuseStart(kind)) ctx.rax &= ~static_cast<uintptr_t>(0xFF);
 }
 
 void OnRosterEnd(SafetyHookContext& ctx) {
     std::lock_guard lock(g_hordeLock);
+    // The members the spawn system left in it go with it (its cleanup).
+    spawnsys::RosterEnded(static_cast<uintptr_t>(ctx.rcx));
     Forget(static_cast<uintptr_t>(ctx.rcx));
+    onigroups::AtRosterEnd(static_cast<uintptr_t>(ctx.rcx));
 }
 
 bool IsOursAny(uintptr_t member) { return spawnsys::IsOurs(member); }
@@ -893,7 +919,8 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
     int madeNow = 0, wanting = 0, nearCount = 0, systemic = 0, wildlife = 0;
     for (int r = 0; r < g_rosterList.count(); ++r) {
         const uintptr_t roster = g_rosterList.at(r);
-        if (!IsRoster(roster)) continue;
+        // An Oni group's own roster is not made bigger with copies of its Mongol data entries.
+        if (!IsRoster(roster) || onigroups::OwnsRoster(roster)) continue;
         const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
         const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
         int hostile = 0, donors = 0, beasts = 0, beastDonors = 0;
@@ -1001,8 +1028,9 @@ void GroupTick(const float eye[3], float yaw, bool playing) {
             continue;
         }
         if (batchLeft <= 0) continue;
-        // In view, or nearer than horde::kNearestCm (the place first seen; the game spawns the
-        // copies at the entry's own spawn): waits kWaitInViewMs, too near twice that. Before
+        // In view, or nearer than horde::kNearestCm (the place first seen; the spawn system puts
+        // each copy's person beside a living member of the group, SpawnSystem.h PersonSpot):
+        // waits kWaitInViewMs, too near twice that. Before
         // 2026-12-09 a group first seen within 12 m of the eye never got any.
         const float score = horde::SpotScore(g->at, eye, yaw);
         const uint64_t waited = now - g->firstMs;
@@ -1259,7 +1287,7 @@ int HostileRostersNear(const float jinAt[3], float farCm, HostileRoster* out, in
     int n = 0;
     for (int r = 0; r < g_rosterList.count() && n < most; ++r) {
         const uintptr_t roster = g_rosterList.at(r);
-        if (!IsRoster(roster)) continue;
+        if (!IsRoster(roster) || onigroups::OwnsRoster(roster)) continue;  // an Oni group's own
         const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
         const int32_t members = Get<int32_t>(roster + horde::kMemberCount, 0);
         HostileRoster h;
@@ -1794,10 +1822,11 @@ void Install(uintptr_t base) {
         } else {
             g_mayStartHook = safetyhook::create_mid(
                 reinterpret_cast<void*>(base + horde::kStartLoop + kMayAnswerAt), &OnMayStart);
-            Log("horde: the roster start's spawn answer hook %s (overrun.txt peds)",
+            Log("horde: the roster start's spawn answer hook %s (overrun.txt peds, Oni groups)",
                 g_mayStartHook ? "ready" : "NOT ready (hook failed)");
         }
     }
+    onigroups::Install(g_hordeReady && static_cast<bool>(g_mayStartHook));
     Log("horde: story roster hooks %s (intro_horde.txt turns it on)",
         g_hordeReady ? "ready" : (code ? "NOT ready (hook failed)" : "NOT ready (code differs)"));
     // The spawn system makes every member through the calls checked above.
@@ -1810,6 +1839,7 @@ void Remove() {
     g_harmBig.store(false);
     g_hordeReady = false;
     spawnsys::SetGame(g_base, false);
+    onigroups::Remove();
     g_cooldownHook = {};
     g_suppressHook = {};
     g_unspawnHook = {};
@@ -1841,6 +1871,8 @@ void Set(bool on, const Settings& settings) {
     const float oldFps = g_groupFps.exchange(settings.fps);
     // The one cap and frame-rate guard of every caller's members (SpawnSystem.h).
     spawnsys::SetLimits(settings.cap, settings.fps);
+    // `person`: each new member's person asked of the game (docs/SPAWN-NEVER-APPEARS.md).
+    spawnsys::SetPersonMode(settings.person);
     if (was == on && oldOften == often && oldMany == many && oldGroups == groups &&
         oldSize == size && oldGarrison == garrison && oldAnimals == animals &&
         oldCap == settings.cap &&
@@ -1875,5 +1907,72 @@ void Set(bool on, const Settings& settings) {
             g_hordeReady ? "" : " (NOT ready: the roster code is not as expected, nothing is added)");
     }
 }
+
+// The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
+namespace {
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "enemies"; }
+    bool Install(const feature::InstallCtx& c) override {
+        enemies::Install(c.base);
+        return true;
+    }
+    void Remove() override {
+        enemies::Remove();
+    }
+    // The image's body block, after the gaze (P5): intro_horde.txt, more Mongols in the big
+    // story battles, where the head does not look.
+    void OnBody(const feature::BodyCtx& c) override {
+        enemies::HordeTick(c.eye, c.gaze, c.bodyHero);
+    }
+    // The control thread's reads of this feature's files (P7), at its points (Features.cpp
+    // `.reads`), moved from the hub as they were.
+    void ReadSwitch(const feature::SwitchView& v) override {
+        // more_enemies.txt: "<how often> <how many> <groups>", each optional. The open
+        // world's wandering groups and ambushes spawn more often, more of them, and more
+        // of each pool at once (MoreEnemies.h).
+        // The launcher's developer mode may turn it on or off for this run (launcher_run.txt):
+        // on with no file is the mod's own numbers (MoreEnemies.h).
+        {
+            std::ifstream file(v.Dir() + L"more_enemies.txt");
+            const bool own = static_cast<bool>(file);
+            std::string text;
+            if (own) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            const runoverride::Say say = runoverride::Find(switches::Load(v.Dir()), "more_enemies.txt");
+            const bool on = say == runoverride::Say::None ? own : say == runoverride::Say::On;
+            static std::string logged;
+            std::string mine = own ? "on \"" + text + "\"" : std::string("off (no file)");
+            for (char& c : mine) if (c == '\r' || c == '\n') c = ' ';
+            const std::string line = mine + "|" + runoverride::Name(say);
+            if (line != logged) {
+                logged = line;
+                Log("settings: more_enemies.txt: the mod's own %s, the launcher's override for this run %s",
+                    mine.c_str(), say == runoverride::Say::None ? "none" : runoverride::Name(say));
+            }
+            enemies::Set(on, enemies::ParseFile(on ? text.c_str() : ""));
+        }
+        // intro_horde.txt: "<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most>
+        // <ally harm> <keep>", each optional. In a story battle with samurai allies, such as
+        // the intro's beach, the Mongol rosters get more members, in waves, out of view, and
+        // the Mongols' hits on the allies do more damage: no ally is added (IntroHorde.h).
+        {
+            switches::Stream file(v.Dir(), L"intro_horde.txt");
+            const bool on = static_cast<bool>(file);
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            enemies::SetHorde(on, horde::Parse(text.c_str()));
+        }
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::enemies
