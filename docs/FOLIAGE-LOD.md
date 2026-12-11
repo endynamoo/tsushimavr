@@ -1,5 +1,7 @@
 # Foliage layers: the grass system's distances in the headset (`foliage.txt`)
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: grass and flowers aligned for VR, blends over 3 s). The "not tested" note below is from 2026-12-07. Riding: [RIDE-POPIN.md](RIDE-POPIN.md).
+
 Built 2026-12-07 after bout 227 ("the flower fields ... popping up and also a graphical artifact
 in the distance"). **Not tested in the headset yet.** Research, the marks and the frames:
 `build/housekeeping/captures/FOLIAGE-LOD-RESEARCH-2026-12-07.md`.

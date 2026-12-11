@@ -1,5 +1,7 @@
 # UI audit: every surface, every issue, the target, the plan (2026-12-10)
 
+> **Status (2026-12-10):** Research and a ranked fix plan. Some P1 fixes are built and untested in the headset; the rest is open.
+
 The owner (2026-12-10): "Can you spin up an agent to do deep research on fixing our UI? We need
 to get it perfect. I mean, there's just issues all over the place with it."
 

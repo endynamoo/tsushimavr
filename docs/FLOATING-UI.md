@@ -1,5 +1,7 @@
 # The floating UI
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: the HUD on floating panels; menus, maps and loading on a floating screen). Open issues and the next plan: [UI-AUDIT.md](UI-AUDIT.md).
+
 The owner, 2026-12-03: "we need that floating UI the CP2077 VR mod has". In the Cyberpunk
 2077 PC VR mods, the menus, the map, the inventory, the dialogue choices and the loading
 screens are shown on a big screen that floats in front of the player, fixed in the room and

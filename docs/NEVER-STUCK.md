@@ -1,5 +1,7 @@
 # Never stuck: a way to draw and to put away, always
 
+> **Status (2026-12-10):** Built. Drawing and sheathing the katana are ✅ in the README.
+
 The owner (2026-12-04): "Make sure we never gate ourselves out of being able to sheathe or
 unsheathe and end up stuck in a loop where we can't go one way and have to go the other way."
 

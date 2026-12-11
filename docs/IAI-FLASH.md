@@ -1,5 +1,7 @@
 # Iai Flash (居合): the draw that is the cut
 
+> **Status (2026-12-10):** 🟡 built and on, not confirmed in the headset (README). In a challenge every draw is a flash (✅).
+
 In a challenge every draw is a flash, whatever its speed: [CHALLENGE.md](CHALLENGE.md).
 
 **Reworked 2026-12-07** on branch `feat/iai-rework` (from main e940c00): phase 1 of

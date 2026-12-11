@@ -1,5 +1,7 @@
 # POV cutscenes
 
+> **Status (2026-12-10):** Seen in the headset on the intro (bout 131). In 0.2 the spirit start replaces most of the story's cutscenes, so this mostly matters for what is left.
+
 The owner (2026-12-03): cutscenes should put the camera in Jin's head "for the ones we can",
 with the player's head turning the view while the scene's animation plays. Anything we can't
 do this way stays on the screen (the virtual screen on `main`, the floating screen on

@@ -1,5 +1,7 @@
 # The big jump, the double jump and no fall damage (jump.txt)
 
+> **Status (2026-12-10):** 🧪 experimental (README: Onryō's Leap). On in the shipped defaults (`jump.txt`); not confirmed in the headset.
+
 The owner, 2026-12-10:
 
 - "Let's also make Jin jump about 2.5 times higher, and then let him double jump 1 time higher

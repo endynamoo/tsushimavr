@@ -1,5 +1,7 @@
 # Sneaking
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: crouching for real crouches Jin; a crouched Jin is noticed at half speed).
+
 The owner, 2026-12-04 (bout 174): "It's rough trying to sneak. I hit the crouch button, but I
 still get detected like I'm not crouching. Adjust it so it's easier to sneak."
 

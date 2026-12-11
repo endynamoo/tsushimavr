@@ -1,5 +1,7 @@
 # Gadgets and healing on the body (design)
 
+> **Status (2026-12-10):** ✅ gadgets on Jin's body are confirmed in the headset (README). The map scroll is 🧪.
+
 The owner, 2026-12-02: "start designing the XR physical systems on the torso to access
 gadgets and healing gourd." The player reaches to a place on Jin's body, takes the thing
 with the grip, and uses it with the hands: the gourd is drunk at the mouth, a kunai or a

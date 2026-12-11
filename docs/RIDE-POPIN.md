@@ -1,5 +1,7 @@
 # Pop-in on horseback (`foliage.txt`'s ride words)
 
+> **Status (2026-12-10):** 🟡 built, being tested (README: a riding tune for pop-in).
+
 The owner, in the headset on 2026-12-10, testing test/combined-2026-12-10 (59897539): "Look over
 grass, flowers while walking is fine. Riding the horse, you're going to see a lot of pop in, so we
 need to tune it for both. ... It has to be something with the draw distance and maybe the shadow

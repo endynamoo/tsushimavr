@@ -1,5 +1,7 @@
 # The VR main menu: a Legends-style space instead of the black boot (research and design, 2026-12-09)
 
+> **Status (2026-12-10):** ✅ built and confirmed in the headset (README: the red, Legends-style realm and its panel). The "research and design only" note below is from before the build.
+
 Branch `research/vr-main-menu`, from `test/rolling-24` (df1315f). **Research and design only:
 no code changed.** Target: the beta, Fri 2026-12-18.
 

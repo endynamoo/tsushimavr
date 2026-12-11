@@ -1,5 +1,7 @@
 # The "Entered combat" effect in VR
 
+> **Status (2026-12-10):** 🟡 built and on, not confirmed in the headset (README: the dark-red edge pulse; the game's fight-start blur held off).
+
 The owner (2026-12-07): the game's combat-entry effect "smears all of the view [...] I do like
 how it gives you a bit of that anxiety of like, oh no, I'm in combat. So maybe if we smoothed
 out the smeariness and we just made it really fast, like maybe 200 milliseconds, 400

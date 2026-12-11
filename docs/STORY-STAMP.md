@@ -1,5 +1,7 @@
 # The story stamp: a new game in our world (research and design, 2026-12-09)
 
+> **Status (2026-12-10):** Research and design; the spirit start built from it is ✅ in the README. The rest is open.
+
 Branch `research/story-stamp`, from `test/rolling-24` (df1315f). Target: the beta, Fri 2026-12-18.
 Part of the Big Crunch ([BIG-CRUNCH-0.2.md](BIG-CRUNCH-0.2.md)).
 

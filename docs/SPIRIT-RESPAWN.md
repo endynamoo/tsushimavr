@@ -1,5 +1,7 @@
 # The vengeful spirit: the Legends spawn smoke, final death, hard mode (spirit.txt)
 
+> **Status (2026-12-10):** 🟡 built and on in the shipped defaults (`spirit.txt`), not confirmed in the headset. Hard mode is off.
+
 The owner, 2026-12-10: "pull the animation that the legends get when in the multiplayer mode.
 When you spawn in, there's this sort of smoky thing that happens. We should do the same thing
 every time Jin spawns in ... not on the intro scene, but after the spirit intro ... to represent

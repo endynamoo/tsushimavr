@@ -1,5 +1,7 @@
 # The attack lunge (lunge.txt)
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README). On by default (`lunge.txt`).
+
 The owner, 2026-12-10: "when you swing, you get a soft push towards your target whenever you
 attack. Except not with the bow ... whether it's your hands or any other weapon ... the raycast
 that we're engaged on for the enemy, that's where we want to move when we swing."

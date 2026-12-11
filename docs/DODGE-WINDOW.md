@@ -1,5 +1,7 @@
 # The perfect dodge's window (dodge_window, 2026-12-10)
 
+> **Status (2026-12-10):** 🧪 experimental (README: perfect parries twice as easy, perfect dodges 15% easier). Static research plus a build; not confirmed in the headset.
+
 The owner: "Can you make dodges 15% easier to be able to do more perfect dodges?"
 
 Static RE of the game build on disk (GhostOfTsushima.exe size 29413840, v1053.9.1110.1020), our

@@ -1,5 +1,7 @@
 # Dual wield: either blade in either hand, held either way
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: dual-wield, either grip in either hand, tosses between hands).
+
 The owner, 2026-12-06: "Make sure both weapons can be held both ways, so reverse grip and
 forward grip. That way, if you want to dual wield them in any kind of way, you can. And you
 should be able to block and attack with either one." And later the same evening, in the

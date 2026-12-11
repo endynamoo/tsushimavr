@@ -1,5 +1,7 @@
 # The tanto
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: the tanto in a reverse grip, sneak stabs, assassinations, the impale).
+
 The owner, 2026-12-04: "Get the tanto 100% parity with the katana: grab the smaller white sword
 like the katana. It should be really hard for it to interfere with the katana: the preference
 should be the katana, unless you're crouched, then the preference is the tanto." And: "Use the

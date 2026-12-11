@@ -1,5 +1,7 @@
 # Chi-Homura (血焔, "blood blaze"): the blade's life-stealing fire (UNTESTED IN GAME)
 
+> **Status (2026-12-10):** ✅ the skill is confirmed in the headset (README). 🧪 The black and red fire on the blade is new and not confirmed. The title's "untested" is from 2026-12-06.
+
 The owner, 2026-12-06: "Research what the Legends samurai drain health skill is. I want to use its
 sword graphics for a skill that needs a name relating to life steal and fire. Left grip on
 scabbard, right grip on katana, R3 click and the effect starts on sword and around Jin to give

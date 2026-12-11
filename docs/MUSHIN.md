@@ -1,5 +1,7 @@
 # Mushin (無心): Jin's first ability
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README), including the normal-speed Jin and the Resolve drain. The "untested" notes below are from before those headset runs.
+
 2026-12-04, branch `feat/mushin` (from `feat/alpha-next`). Nothing here has run in the game yet:
 everything is **UNTESTED IN GAME**, built and checked offline (`mushin_selftest`, 96 checks).
 

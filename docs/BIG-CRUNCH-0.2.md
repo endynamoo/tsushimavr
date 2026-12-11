@@ -1,5 +1,7 @@
 # The Big Crunch: Genkō: Fallen Tsushima 0.2
 
+> **Status (2026-12-10):** Plan of record for 0.2. Parts are built and not yet run in the game: [LIBERATION.md](LIBERATION.md), [RAIDS.md](RAIDS.md), [WAR-TABLE.md](WAR-TABLE.md), [FORTRESS.md](FORTRESS.md); the spirit start is ✅ ([STORY-STAMP.md](STORY-STAMP.md)).
+
 **Goal (the owner, 2026-12-05):** rebuild the game around the combat. The story mode is ripped out:
 its NPCs, quests, cutscenes and scripted tutorials. You start at a coastal village, and the rest of
 Tsushima is overrun by the Mongols. Far Cry style, you clear the whole map, plus our extra locations,

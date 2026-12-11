@@ -1,5 +1,7 @@
 # Equipment persistence: what Jin had, per save (equipment.txt)
 
+> **Status (2026-12-10):** 🟡 built and on (`equipment.txt`), not confirmed in the headset (README).
+
 The owner, 2026-12-09 (headset): "I hit Continue and spawned with the sword and the tanto. When
 we have our equipment system the save must read and note what equipment we have at the time,
 with counts and everything, so we don't load with a sword when we didn't have one. If we have a

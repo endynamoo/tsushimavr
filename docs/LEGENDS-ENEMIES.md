@@ -1,5 +1,7 @@
 # Legends enemies in single player (phase 1)
 
+> **Status (2026-12-10):** 🟡 Legends Oni in single player built and on (README). 🧪 Oni in groups of their own is experimental ([SPAWN-NEVER-APPEARS.md](SPAWN-NEVER-APPEARS.md)).
+
 The owner (2026-12-07): "start looking at how to wire Legends enemies into single player, and just
 start wiring them into these normal fights that we're doing so we can see how it feels."
 

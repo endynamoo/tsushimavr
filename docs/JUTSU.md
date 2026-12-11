@@ -1,5 +1,7 @@
 # Jutsu: hand-sign spells for the beta (research and design, 2026-12-09)
 
+> **Status (2026-12-10):** 🟡 the seal stance and the five beta spells are built and on, not confirmed in the headset (README).
+
 Beta gate (Fri 2026-12-18): "jutsu spells". Branch `research/jutsu` from `test/rolling-23`.
 This is the design; the only code on the branch is a small, safe fix to the seal stance's
 feedback (section 1.4). Nothing here has run in the game yet.

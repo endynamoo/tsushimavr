@@ -1,5 +1,7 @@
 # The grab system: one rule for both hands
 
+> **Status (2026-12-10):** Built. The selection (`grab_system.txt`) is on in the shipped defaults since 0.2 (2026-12-09). Not separately confirmed in the headset; the grips it drives are ✅ in the README.
+
 The owner, 2026-12-06: "For the physical gripping system, you need to research and implement a
 system that gives modern VR equipping controls. We can't fake this system. With left hand,
 right hand magic."
@@ -20,7 +22,8 @@ written from that note only: no other game's files or code were looked at.
 
 **Status (2026-12-06): phases 0 to 3 are built and selftested; none of it has been in the
 headset yet.** By default nothing a player does changes: the shadow only logs. The selection is
-behind `grab_system.txt`.
+behind `grab_system.txt`. (Since 0.2, 2026-12-09, `grab_system.txt` is in the shipped defaults,
+so the selection is on.)
 
 ## The model (`src/game/Grab.h`, pure, `grab_selftest`)
 
@@ -176,7 +179,7 @@ frame in each line is what the next fixtures need (`tools/grab_fixtures.py` read
 (the test form), and tune `grab_system.txt` (the weights, the reaches) until the presses he meant
 agree. Then turn the selection on.
 
-### Phase 3: the selection (`grab_system.txt`, off by default)
+### Phase 3: the selection (`grab_system.txt`, on in the shipped defaults since 0.2)
 
 With `grab_system.txt` in the game folder, a press takes **only the handle the core hovers** for
 that hand, through the old paths, which still do the taking and the holding:

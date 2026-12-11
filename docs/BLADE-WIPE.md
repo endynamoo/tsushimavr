@@ -1,5 +1,7 @@
 # Wiping the blade (blade_wipe.txt)
 
+> **Status (2026-12-10):** 🧪 experimental (README): a pinch of the left trigger wipes the blade (`blade_wipe.txt`). Not confirmed in the headset.
+
 2026-12-04. Marks as in RE-NOTES.md: **[static]** read in the exe or the code, **[guess]**
 inferred, not seen live, **[web]** from player guides, not checked in the game.
 

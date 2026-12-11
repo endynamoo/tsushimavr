@@ -1,5 +1,7 @@
 # Rescue: enemies keep attacking during Jin's kills (2026-12-10)
 
+> **Status (2026-12-10):** 🧪 experimental (README: enemies rush in during finishers and assassinations). Not confirmed in the headset.
+
 The owner: "Make it so enemies don't stop attacking you just because you're doing an assassination
 or a finisher. They should become even more aggressive and be trying to help their friend not get
 killed."

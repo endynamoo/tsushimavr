@@ -1,5 +1,7 @@
 # Enemies deciding to defend against real hits (2026-12-05)
 
+> **Status (2026-12-10):** ✅ confirmed in the headset (README: enemies block, sidestep and parry you).
+
 The owner, 2026-12-05: "enemies take too many hits before deciding to defend. It sorta works
 now though." (JANK-LIST.md item 4.) This is the research, the fix (`enemy_defend.txt`, on by
 default) and what to check in the headset.

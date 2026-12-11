@@ -1,5 +1,7 @@
 # The blade at trees and props
 
+> **Status (2026-12-10):** 🧪 experimental (README): every weapon stops at Jin's body, walls, rocks and trees. Not confirmed in the headset.
+
 2026-12-04. The owner, in the headset: "the sword collides with the environment, but some
 trees and stuff are missing. I just poked a tree and it went straight through", and "can we
 get collisions on the bamboo interactable, and the other material interactables?" Nothing

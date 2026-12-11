@@ -1,5 +1,7 @@
 # Steady render
 
+> **Status (2026-12-10):** Built and on by default (`steady_render.txt`). No separate headset confirmation is recorded.
+
 `steady_render.txt` (on in the launcher's tested settings; `no_steady_render.txt` turns it off):
 
 1. While a cutscene is shown **in Jin's eyes**, the game's cutscene quality boost is
