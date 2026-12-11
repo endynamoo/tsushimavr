@@ -75,6 +75,18 @@ constexpr uintptr_t kWalkRosterAt = 0xA49D20;
 constexpr uint8_t kWalkRosterCode[] = {0x48, 0x8B, 0x06, 0x48, 0x8B, 0x98, 0x20, 0x02, 0x00, 0x00};
 constexpr uintptr_t kWalkNextAt = 0xA49E61;
 constexpr uint8_t kWalkNextCode[] = {0x48, 0x83, 0xC6, 0x08, 0x48, 0x3B, 0xF5, 0x0F, 0x85};
+// The script waits' net (crash 2026-12-11 16:43:54, after Jin's final death): the game's task
+// pass (+0x6C83FA) posts event 0xA9 on the global dispatcher (+0x4E5580, +0x1CF2A30); a script's
+// wait for it (vtable +0x1135D48, its handler +0x575780) turns its list of the script VM's ids
+// into objects with the VM's id lookup (+0x716FF0, null for an id no longer in its table) and
+// then reads each one's +0x108 (+0x7168A0) with no check: an id gone since it was listed read
+// [0+0x108]. The game's own clean-up loop after it (+0x575A20) passes nulls over; this does the
+// same at the read (+0x5759B0 `mov rsi,[rbx]; mov rcx,rsi; call +0x7168A0`): a null goes on to the
+// loop's next entry (+0x575A0B `add rbx,8; cmp rbx,rdi; jne`).
+constexpr uintptr_t kWaitObjectAt = 0x5759B0;
+constexpr uint8_t kWaitObjectCode[] = {0x48, 0x8B, 0x33, 0x48, 0x8B, 0xCE, 0xE8, 0xE5, 0x0E, 0x1A, 0x00};
+constexpr uintptr_t kWaitNextAt = 0x575A0B;
+constexpr uint8_t kWaitNextCode[] = {0x48, 0x83, 0xC3, 0x08, 0x48, 0x3B, 0xDF, 0x75, 0x9C};
 
 // The game's weak slots (+0x8427A0 registers `slot` with `holder` = object+0x10, +0x842890 takes it
 // out; the end of the object, +0x848450, clears every slot still registered with it).
@@ -174,6 +186,9 @@ uint64_t g_listOut = 0, g_nullsOut = 0, g_weakFaults = 0;  // under g_lock: take
 SafetyHookMid g_walkGuard;              // the second net (kWalkRosterAt)
 std::atomic<uint64_t> g_walkNulls{0};   // null rosters the second net passed over
 std::atomic<uint64_t> g_walkLineMs{0};  // its last line
+SafetyHookMid g_waitGuard;              // the script waits' net (kWaitObjectAt)
+std::atomic<uint64_t> g_waitNulls{0};   // gone ids it passed over
+std::atomic<uint64_t> g_waitLineMs{0};  // its last line
 SafetyHookMid g_rosterFreeGuard;        // crash 13 (kRosterFreeAt)
 std::atomic<bool> g_slotsReady{false};  // the per-member array's resize and read are as expected
 SafetyHookMid g_slotNet;                // crash 13's root, the net (kSlotNetAt)
@@ -614,6 +629,23 @@ void OnWalkRoster(SafetyHookContext& ctx) {
             "%p; %llu so far): a roster left an encounter's list with no end the mod saw",
             reinterpret_cast<void*>(ctx.r13), reinterpret_cast<void*>(ctx.rsi),
             static_cast<unsigned long long>(n));
+    }
+}
+
+// The script waits' net at +0x5759B0 (the game's thread): an id gone from the script VM's
+// table is passed over, not read.
+void OnWaitObject(SafetyHookContext& ctx) {
+    uintptr_t object = 1;
+    if (!Read(static_cast<uintptr_t>(ctx.rbx), &object, sizeof(object)) || object) return;
+    ctx.rip = Base() + kWaitNextAt;
+    const uint64_t n = g_waitNulls.fetch_add(1, std::memory_order_relaxed) + 1;
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_waitLineMs.load(std::memory_order_relaxed);
+    if ((n == 1 || now - last >= 10000) && g_waitLineMs.compare_exchange_strong(last, now)) {
+        Log("spawn: a script's wait (+0x5759B0, event handler +0x575780) passed over an id gone from "
+            "the script VM's table (entry %p; %llu so far): it would have read [0+0x108] (crash "
+            "16:43:54)",
+            reinterpret_cast<void*>(ctx.rbx), static_cast<unsigned long long>(n));
     }
 }
 
@@ -1363,6 +1395,16 @@ void SetGame(uintptr_t base, bool ready) {
                CodeMatches(kWalkNextAt, kWalkNextCode, sizeof(kWalkNextCode))) {
         g_walkGuard = safetyhook::create_mid(reinterpret_cast<void*>(base + kWalkRosterAt), &OnWalkRoster);
     }
+    // The script waits' net (crash 2026-12-11 16:43:54), with or without persons.
+    if (!ready) {
+        g_waitGuard = {};
+    } else if (!g_waitGuard && CodeMatches(kWaitObjectAt, kWaitObjectCode, sizeof(kWaitObjectCode)) &&
+               CodeMatches(kWaitNextAt, kWaitNextCode, sizeof(kWaitNextCode))) {
+        g_waitGuard = safetyhook::create_mid(reinterpret_cast<void*>(base + kWaitObjectAt), &OnWaitObject);
+    }
+    Log("spawn: the script waits' net (+0x5759B0: an id gone from the script VM's table is passed "
+        "over, logged) %s",
+        g_waitGuard ? "installed" : "NOT installed");
     // Crash 13's guard: no roster destroyed before its end.
     if (!ready) {
         g_rosterFreeGuard = {};
