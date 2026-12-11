@@ -337,6 +337,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   at the middle of your chest, then tip it forward (Ghost Host), back (Kemuri) or in (Chi-Homura); two-hand
   spells are out, then a second tip: out + forward Genjutsu, out + back Hachiman, out + in Spirit Dog,
   out + out the guide (docs/JUTSU.md)
+- 🧪 **Fist seal:** in hand-to-hand, both fists knuckle to knuckle at your chest, then tip them the same way. A
+  two-hand cast (the fist seal or the clap) is **empowered**: more ghosts, twice the heal, three smoke bombs, five
+  Hachiman cuts, a 30 s dog, a Genjutsu that heals you to half; it costs a quarter more Ki
 - 🟡 **Ghost Host:** a toggle: echoes of Jin that fight on your side until you make its sign again (or Ki runs
   out); they strike every few seconds and with each of your swings, in a puff of spirit smoke
 - 🟡 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish

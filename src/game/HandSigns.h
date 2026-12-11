@@ -589,6 +589,9 @@ struct Input {
     bool turnValid[2] = {false, false};
     float turn[2][4] = {{0, 0, 0, 1}, {0, 0, 0, 1}};  // each controller's raw orientation
     Busy busy;
+    // The hands are knuckle to knuckle (OneHandSeal.h Knuckles: the fist seal's shape), not
+    // palm to palm: the clap does not form.
+    bool fistShape = false;
 };
 
 struct HandState {
@@ -677,9 +680,9 @@ public:
             }
         }
         if (state_ == State::Idle || state_ == State::Building) {
-            const bool forming = allowed && !busy && any && TogetherAtChest(in.hands) &&
+            const bool forming = allowed && !busy && !in.fistShape && any && TogetherAtChest(in.hands) &&
                                  in.hands.valid[0] && in.hands.valid[1];
-            const bool clap = allowed && !busy &&
+            const bool clap = allowed && !busy && !in.fistShape &&
                               vrmenu::Check(in.hands, in.busy.hands) == vrmenu::Why::Clap &&
                               in.turnValid[0] && in.turnValid[1];
             if (clap) {

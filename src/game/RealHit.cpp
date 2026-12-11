@@ -4606,9 +4606,10 @@ void ChainDashStep(uintptr_t jin, uintptr_t ignore, bool dead, bool ready) {
 std::atomic<uint64_t> g_furyAsk{0};    // when (ms), 0 none
 std::atomic<bool> g_furySpend{false};
 std::atomic<float> g_furyResolve{0.0f};
+std::atomic<float> g_furyPower{1.0f};  // Jutsu.h PowerOf: an empowered cast plans more cuts
 struct Fury {
     jutsu::hachiman::Chain chain;
-    uintptr_t targets[jutsu::hachiman::kMostCuts] = {};
+    uintptr_t targets[jutsu::hachiman::kMostCutsEmpowered] = {};
     uintptr_t cutTarget = 0;
     uint64_t at = 0;
 };
@@ -4677,6 +4678,8 @@ void BeginFury(uintptr_t jin, uintptr_t ignore, uint64_t now, uint64_t askedAt) 
     namespace hm = jutsu::hachiman;
     const bool spend = g_furySpend.load(std::memory_order_relaxed);
     const float resolve = g_furyResolve.load(std::memory_order_relaxed);
+    const float power = g_furyPower.load(std::memory_order_relaxed);
+    const int most = jutsu::Empowered(hm::kMostCuts, power, hm::kMostCutsEmpowered);
     auto refuse = [&](const char* why) {
         jutsu::Refund(jutsu::Spell::Hachiman, why);
         xr::CuePulse(0.2f, 40);
@@ -4697,14 +4700,14 @@ void BeginFury(uintptr_t jin, uintptr_t ignore, uint64_t now, uint64_t askedAt) 
     // The plan: the living enemies in reach.
     static debugtools::NearFoe listed[32];
     static hm::Foe foes[32];
-    const int n = debugtools::AllFoesNear(listed, 32, hm::kReachCm * hm::kMostCuts, nullptr);
+    const int n = debugtools::AllFoesNear(listed, 32, hm::kReachCm * most, nullptr);
     for (int i = 0; i < n; ++i) {
         foes[i].dx = listed[i].dx;
         foes[i].dy = listed[i].dy;
         foes[i].ok = allfoes::Dashable(listed[i].dz) && StrikableNow(listed[i].who);
     }
-    int order[hm::kMostCuts] = {};
-    const int cuts = hm::Plan(foes, n, order);
+    int order[hm::kMostCutsEmpowered] = {};
+    const int cuts = hm::Plan(foes, n, order, most);
     if (cuts == 0) {
         char why[96];
         std::snprintf(why, sizeof(why), "no enemy within %.0f m (%d near)", hm::kReachCm / 100.0f, n);
@@ -4749,8 +4752,9 @@ void BeginFury(uintptr_t jin, uintptr_t ignore, uint64_t now, uint64_t askedAt) 
         std::snprintf(flurry, sizeof(flurry), "the flurry's ask: %s",
                       askWhy ? askWhy : yes ? "?" : "the game said no to reasons 123 and 117");
     }
-    Log("%s: CAST by %s (%s): %d cut(s) planned, %d enemies near; the cost: %s", hm::kName,
-        hm::PathName(hm::Path::Dashes), flurry, cuts, n, paid);
+    Log("%s: CAST by %s (%s): %d cut(s) planned (at most %d, power x%.2f), %d enemies near; the "
+        "cost: %s",
+        hm::kName, hm::PathName(hm::Path::Dashes), flurry, cuts, most, power, n, paid);
 }
 
 void HachimanStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
@@ -9237,6 +9241,8 @@ void SwapTrack(Track& t) {
 std::mutex g_ghostLock;
 ghosthost::Config g_ghostConfig;  // ghost_host.txt (SetGhostHost)
 std::atomic<bool> g_ghostAsk{false};
+std::atomic<float> g_ghostAskPower{1.0f};  // the cast's (Jutsu.h PowerOf)
+float g_ghostPower = 1.0f;                 // the live host's: more ghosts (the camera update)
 std::atomic<bool> g_ghostUp{false};  // g_ghost.live, for any thread (the toggle)
 std::atomic<uint32_t> g_jinStruck{0};  // hits on Jin with damage (NoteJinStruck)
 
@@ -9277,7 +9283,8 @@ void GhostList(const ghosthost::Config& c, GhostRun& r) {
     debugtools::NearFoe listed[32];
     debugtools::FoeCount count;
     const int n = debugtools::AllFoesNear(listed, 32, c.range * 100.0f, &count);
-    for (int i = 0; i < n && r.count < c.most && r.count < ghosthost::kMostGhosts; ++i) {
+    const int most = jutsu::Empowered(c.most, g_ghostPower, ghosthost::kMostGhosts);
+    for (int i = 0; i < n && r.count < most; ++i) {
         const uintptr_t who = listed[i].who;
         if (!who || !(listed[i].aware || FoughtLately(who) || debugtools::InFight(who))) continue;
         if (ghostclones::IsClone(who)) continue;
@@ -9603,6 +9610,14 @@ void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
                 ghosthost::kName);
             jutsu::Refund(jutsu::Spell::GhostHost, "the real hits are not ready");
         } else {
+            // A cast (not the toggle's off): its power, for this host.
+            if (!g_ghost.live) {
+                g_ghostPower = g_ghostAskPower.load(std::memory_order_relaxed);
+                if (g_ghostPower != 1.0f) {
+                    Log("%s: EMPOWERED (two hands): up to %d ghosts (x%.1f)", ghosthost::kName,
+                        jutsu::Empowered(c.most, g_ghostPower, ghosthost::kMostGhosts), g_ghostPower);
+                }
+            }
             GhostStart(jin, c, now, dead);
         }
     }
@@ -9689,7 +9704,10 @@ void SetGhostHost(bool exists, const std::string& text) {
     }
 }
 
-void CastGhostHost() { g_ghostAsk.store(true, std::memory_order_relaxed); }
+void CastGhostHost(float power) {
+    g_ghostAskPower.store(power, std::memory_order_relaxed);
+    g_ghostAsk.store(true, std::memory_order_relaxed);
+}
 
 bool GhostHostUp() { return g_ghostUp.load(std::memory_order_relaxed); }
 
@@ -9698,7 +9716,8 @@ void AskChainDash(uintptr_t target, bool sure) {
     g_chainAsk.store(target, std::memory_order_relaxed);
 }
 
-void CastHachiman(bool spend, float resolve) {
+void CastHachiman(bool spend, float resolve, float power) {
+    g_furyPower.store(power, std::memory_order_relaxed);
     g_furySpend.store(spend, std::memory_order_relaxed);
     g_furyResolve.store(resolve, std::memory_order_relaxed);
     g_furyAsk.store(GetTickCount64(), std::memory_order_relaxed);

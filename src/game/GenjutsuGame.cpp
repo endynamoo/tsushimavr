@@ -41,6 +41,7 @@ std::atomic<uintptr_t> g_lastAttacker{0};  // NoteAttacker
 std::atomic<uint64_t> g_lastAttackerAt{0};
 std::atomic<bool> g_payAsk{false};
 std::atomic<float> g_payResolve{0.0f};
+std::atomic<float> g_power{1.0f};  // the armed cast's (Jutsu.h PowerOf): over 1, a heal at the swap
 
 // The trigger, from the damage step to the camera update.
 std::atomic<uint64_t> g_trigAt{0};
@@ -124,6 +125,27 @@ float Guard(uintptr_t jin, float damage) {
     return spared;
 }
 
+// An empowered cast's heal (Genjutsu.h HealTo), the camera update at the swap: Jin up to
+// kKeepShare x the power of his most health.
+void Heal(uintptr_t jin) {
+    const float power = g_power.exchange(1.0f, std::memory_order_relaxed);
+    if (!(power > 1.0f) || !jin) return;
+    float health = 0.0f, most = 0.0f;
+    if (!ReadValue(jin + kHealth, &health) || !ReadValue(jin + kMost, &most)) return;
+    const float to = HealTo(health, most, kKeepShare * power);
+    bool wrote = false;
+    if (to > health) {
+        __try {
+            *reinterpret_cast<volatile float*>(jin + kHealth) = to;
+            wrote = true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            wrote = false;
+        }
+    }
+    Log("%s: EMPOWERED (two hands, x%.1f): Jin healed %.1f -> %.1f of %.1f%s", kName, power, health,
+        wrote ? to : health, most, to > health ? (wrote ? "" : " (the write FAILED)") : " (he had that much)");
+}
+
 // The smoke (the game's own smoke bomb, set off at once: SmokeAtPoint.h) at `place`.
 bool Smoke(const float place[3], const char* where) {
     bool fused = false;
@@ -199,7 +221,7 @@ void RunSwap(uintptr_t jin, uint64_t trigAt, uint64_t now) {
 
 }  // namespace
 
-bool Arm(bool spend, float resolve) {
+bool Arm(bool spend, float resolve, float power) {
     if (realhit::JinIsDead() || realhit::JinIsDowned()) {
         Log("%s: NOT armed: Jin is down", kName);
         return false;
@@ -219,11 +241,13 @@ bool Arm(bool spend, float resolve) {
     g_armJin.store(JinNow(), std::memory_order_relaxed);
     g_payResolve.store(resolve, std::memory_order_relaxed);
     g_payAsk.store(spend, std::memory_order_relaxed);
+    g_power.store(power, std::memory_order_relaxed);
     xr::CuePulse(0.5f, 150);
     xr::debugpanellayer::ShowBanner("Genjutsu: the illusion is cast", 2000, ki::kYawDeg, ki::kPitchDeg);
-    Log("%s: ARMED: the next hit that would kill Jin is spared, and he and his killer swap places "
-        "(the sign again ends it)",
-        kName);
+    Log("%s: ARMED%s: the next hit that would kill Jin is spared, and he and his killer swap places "
+        "(the sign again ends it)%s",
+        kName, power > 1.0f ? " EMPOWERED (two hands)" : "",
+        power > 1.0f ? "; at the swap Jin is also healed to half his health" : "");
     return true;
 }
 
@@ -277,6 +301,7 @@ void GameStep(uintptr_t jin, bool dead, uint64_t now) {
                 kName, (now - at) / 1000.0);
         } else {
             RunSwap(jin, at, now);
+            Heal(jin);
         }
     }
     if (g_strikeTarget && StrikeDue(g_swappedAt, now)) {

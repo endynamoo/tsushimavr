@@ -87,11 +87,14 @@ enum class Do : uint8_t {
 
 class Life {
 public:
-    void Made(uint64_t now) {
+    // `outMs`: how long it stays out (kOutMs; an empowered cast's longer, Jutsu.h PowerOf).
+    void Made(uint64_t now, uint64_t outMs = kOutMs) {
         state_ = State::Waiting;
         madeAt_ = now;
         outAt_ = 0;
+        outMs_ = outMs;
     }
+    uint64_t outMs() const { return outMs_; }
     State state() const { return state_; }
     uint64_t outAt() const { return outAt_; }
 
@@ -119,7 +122,7 @@ public:
                     state_ = State::Idle;
                     return Do::Gone;
                 }
-                if (in.jinDown || (in.now >= outAt_ && in.now - outAt_ >= kOutMs)) {
+                if (in.jinDown || (in.now >= outAt_ && in.now - outAt_ >= outMs_)) {
                     state_ = State::Idle;
                     return Do::Release;
                 }
@@ -132,6 +135,7 @@ private:
     State state_ = State::Idle;
     uint64_t madeAt_ = 0;
     uint64_t outAt_ = 0;
+    uint64_t outMs_ = kOutMs;
 };
 
 }  // namespace tsv::jutsu::spiritdog

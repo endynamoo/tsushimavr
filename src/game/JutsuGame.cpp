@@ -38,6 +38,7 @@ Book g_book;
 std::atomic<uint64_t> g_kemuriAsk{0};  // when, 0 none
 std::atomic<uint8_t> g_kemuriPay{0};    // Pay
 std::atomic<float> g_kemuriResolve{0.0f};
+std::atomic<float> g_kemuriPower{1.0f};  // Jutsu.h PowerOf: that many smoke bombs
 constexpr uint64_t kKemuriFreshMs = 1000;
 constexpr uintptr_t kPlace = 0x180;  // a person's feet, the world (cm)
 
@@ -46,6 +47,7 @@ constexpr uintptr_t kPlace = 0x180;  // a person's feet, the world (cm)
 std::atomic<uint64_t> g_dogAsk{0};
 std::atomic<bool> g_dogSpend{false};
 std::atomic<float> g_dogResolve{0.0f};
+std::atomic<float> g_dogPower{1.0f};  // Jutsu.h PowerOf: out that much longer
 std::atomic<uintptr_t> g_dogPerson{0};  // IsSpiritDog
 spiritdog::Life g_dogLife;               // the game's thread
 uintptr_t g_dogMember = 0;
@@ -89,14 +91,15 @@ Situation Read(uint64_t now) {
 }
 
 // The effect itself. False: it could not start (its own switch off).
-bool Start(Spell spell, const Decision& d) {
+bool Start(Spell spell, const Decision& d, float power) {
     switch (spell) {
         case Spell::GhostHost:
-            realhit::CastGhostHost();  // the camera update starts it (GhostHost.h, ghost_host.txt)
+            realhit::CastGhostHost(power);  // the camera update starts it (GhostHost.h, ghost_host.txt)
             return true;
         case Spell::ChiHomura:
-            return chihomura::CastFromSign();  // the pose job lights it, its own gate decides
+            return chihomura::CastFromSign(power);  // the pose job lights it, its own gate decides
         case Spell::Kemuri:
+            g_kemuriPower.store(power, std::memory_order_relaxed);
             g_kemuriPay.store(static_cast<uint8_t>(d.pay), std::memory_order_relaxed);
             g_kemuriResolve.store(d.resolve, std::memory_order_relaxed);
             g_kemuriAsk.store(GetTickCount64(), std::memory_order_relaxed);
@@ -104,16 +107,17 @@ bool Start(Spell spell, const Decision& d) {
         case Spell::Guide:
             return true;  // the caller opens the VR menu
         case Spell::SpiritDog:
+            g_dogPower.store(power, std::memory_order_relaxed);
             g_dogSpend.store(d.pay == Pay::Resolve, std::memory_order_relaxed);
             g_dogResolve.store(d.resolve, std::memory_order_relaxed);
             g_dogAsk.store(GetTickCount64(), std::memory_order_relaxed);
             return true;
         case Spell::Genjutsu:
             // Armed now; the cost is taken on the camera update (genjutsu::GameStep).
-            return genjutsu::Arm(d.pay == Pay::Resolve, d.resolve);
+            return genjutsu::Arm(d.pay == Pay::Resolve, d.resolve, power);
         case Spell::Hachiman:
             // The camera update plans the chain and pays (RealHit.cpp HachimanStep).
-            realhit::CastHachiman(d.pay == Pay::Resolve, d.resolve);
+            realhit::CastHachiman(d.pay == Pay::Resolve, d.resolve, power);
             return true;
         default:
             return false;
@@ -172,7 +176,8 @@ void MakeDog(uintptr_t jin, bool dead, uint64_t now, uint64_t ask) {
     }
     g_dogMember = member;
     g_dogArchetype = candidates[pick].archetype;
-    g_dogLife.Made(now);
+    const float power = g_dogPower.exchange(1.0f, std::memory_order_relaxed);
+    g_dogLife.Made(now, static_cast<uint64_t>(static_cast<double>(sd::kOutMs) * (power > 1.0f ? power : 1.0f)));
     Log("%s: a %s (kind %016llX) asked through the spawn system as an ally: member %llX; it is "
         "turned to Jin's side when it appears",
         sd::kName, sd::ArchetypeName(g_dogArchetype),
@@ -218,7 +223,7 @@ void DogStep(uintptr_t jin, bool dead, uint64_t now) {
             xr::CuePulse(0.8f, 200);
             Log("%s: CAST: the %s %llX appeared and is turned%s: %s; out for %.0f s; the cost: %s",
                 sd::kName, sd::ArchetypeName(g_dogArchetype), static_cast<unsigned long long>(person),
-                turned ? "" : " (the turn FAILED: it may fight Jin)", said, sd::kOutMs / 1000.0, paid);
+                turned ? "" : " (the turn FAILED: it may fight Jin)", said, g_dogLife.outMs() / 1000.0, paid);
             break;
         }
         case sd::Do::Release: {
@@ -280,7 +285,7 @@ void SetSettings(bool exists, const std::string& text) {
     }
 }
 
-bool Ask(const std::string& effect) {
+bool Ask(const std::string& effect, bool empowered) {
     Spell spell = Spell::Count;
     if (!SpellOfId(effect, &spell)) {
         Log("%s: %s is no spell the mod knows: nothing happens (refused)", kName, effect.c_str());
@@ -319,7 +324,7 @@ bool Ask(const std::string& effect) {
                 if (a != ki::Ability::Count) costs.rules[i].cost = ki::Cost(a, costs.rules[i].cost);
             }
         }
-        d = g_book.Decide(spell, costs, in);
+        d = g_book.Decide(spell, costs, in, empowered);
         if (d.refusal == Refusal::None) g_book.Commit(spell, g_config, now);
     }
     char have[96];
@@ -348,7 +353,8 @@ bool Ask(const std::string& effect) {
             d.need, have);
         return false;
     }
-    if (!Start(spell, d)) {
+    const float power = PowerOf(spell, empowered);
+    if (!Start(spell, d, power)) {
         Refund(spell, RefusalName(Refusal::EffectOff));
         return false;
     }
@@ -357,8 +363,9 @@ bool Ask(const std::string& effect) {
         std::lock_guard lock(g_lock);
         cooldown = g_book.LeftS(spell, now);
     }
-    Log("%s: %s CAST: the cost %s%s (%s); again in %.0f s", kName, SpellName(spell), PayName(d.pay),
-        d.pay == Pay::Resolve ? " (spent when it goes)" : "", have, cooldown);
+    Log("%s: %s CAST %s x%.2f: the cost %s%s%s (%s); again in %.0f s", kName, SpellName(spell),
+        PowerWord(empowered), power, PayName(d.pay), d.pay == Pay::Resolve ? " (spent when it goes)" : "",
+        empowered ? " (x1.25 for two hands)" : "", have, cooldown);
     return true;
 }
 
@@ -406,6 +413,20 @@ void GameStep(uintptr_t jin, bool dead, uint64_t now) {
         Refund(Spell::Kemuri, "the game made no smoke bomb");
         xr::CuePulse(0.2f, 40);
         return;
+    }
+    // Empowered (two hands, Jutsu.h PowerOf x3): two more, kKemuriSpreadCm to either side.
+    const int bombs = Empowered(1, g_kemuriPower.exchange(1.0f, std::memory_order_relaxed), 3);
+    int more = 0;
+    for (int i = 1; i < bombs; ++i) {
+        float at[3] = {feet[0] + (i == 1 ? kKemuriSpreadCm : -kKemuriSpreadCm), feet[1], feet[2]};
+        if (smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, at, smokeatpoint::kLiftDefault, 0.0f,
+                                "kemuri, empowered, beside Jin")) {
+            ++more;
+        }
+    }
+    if (bombs > 1) {
+        Log("%s: KEMURI EMPOWERED (two hands): %d more smoke bomb(s) of %d, %.0f cm to either side",
+            kName, more, bombs - 1, kKemuriSpreadCm);
     }
     char paid[128] = "";
     if (pay == Pay::SmokeBomb) {

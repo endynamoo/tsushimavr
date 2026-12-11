@@ -28,6 +28,8 @@ namespace tsv::jutsu::hachiman {
 
 inline constexpr const char* kName = "hachiman";
 inline constexpr int kMostCuts = 3;
+// An empowered cast (Jutsu.h PowerOf, two hands): up to this many; the arrays are this big.
+inline constexpr int kMostCutsEmpowered = 5;
 inline constexpr float kReachCm = 800.0f;     // the first from Jin, each next from the last
 inline constexpr uint64_t kAskFreshMs = 1000;  // a cast not seen by the camera update by then
 inline constexpr uint64_t kGapMs = 120;        // between one cut's end and the next dash
@@ -63,12 +65,14 @@ inline float Flat(float ax, float ay, float bx, float by) {
 // Up to kMostCuts of `foes` in the chain's order (indices into `foes`): the nearest to Jin within
 // kReachCm first, then the nearest to the last one within kReachCm of it, each once. Returns the
 // count (0: nothing to strike, the spell is refused and its cooldown given back).
-inline int Plan(const Foe* foes, int n, int* order) {
+inline int Plan(const Foe* foes, int n, int* order, int most = kMostCuts) {
+    if (most < 1) most = 1;
+    if (most > kMostCutsEmpowered) most = kMostCutsEmpowered;
     int count = 0;
     float fromX = 0.0f, fromY = 0.0f;
     bool used[64] = {};
     if (n > 64) n = 64;
-    while (count < kMostCuts) {
+    while (count < most) {
         int best = -1;
         float bestCm = kReachCm;
         for (int i = 0; i < n; ++i) {
@@ -95,7 +99,7 @@ struct StepIn {
     uint64_t now = 0;
     bool dashLive = false;          // the current cut's dash still runs (OwnDash)
     bool dashOurs = true;           // ... and it is still this chain's (not Mushin's own since)
-    bool strikable[kMostCuts] = {}; // each planned target, now
+    bool strikable[kMostCutsEmpowered] = {}; // each planned target, now
 };
 
 enum class Act : uint8_t {
@@ -117,7 +121,7 @@ class Chain {
 public:
     void Start(int cuts, uint64_t now) {
         *this = Chain();
-        cuts_ = cuts < 0 ? 0 : cuts > kMostCuts ? kMostCuts : cuts;
+        cuts_ = cuts < 0 ? 0 : cuts > kMostCutsEmpowered ? kMostCutsEmpowered : cuts;
         startAt_ = now;
         live_ = cuts_ > 0;
     }
@@ -129,7 +133,10 @@ public:
     StepOut Step(const StepIn& in) {
         StepOut out;
         if (!live_) return out;
-        if (in.now >= startAt_ && in.now - startAt_ > kChainMostMs) {
+        // kChainMostMs for three cuts; an empowered chain's more cuts get as much more.
+        const uint64_t most = cuts_ > kMostCuts ? kChainMostMs * static_cast<uint64_t>(cuts_) / kMostCuts
+                                                : kChainMostMs;
+        if (in.now >= startAt_ && in.now - startAt_ > most) {
             live_ = false;
             out.act = Act::TimedOut;
             out.letGo = dashing_;

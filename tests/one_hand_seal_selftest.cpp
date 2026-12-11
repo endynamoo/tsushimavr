@@ -2,15 +2,22 @@
 // weapon in the other hand, the tips measured in the head's level frame whatever the hand's own
 // turn, in and out by the hand's side, the mapping (every effect a spell the jutsu rules know, no
 // single tip a prefix of a longer chain), Genjutsu as out then forward with the katana in the
-// other hand, the grip kept from the game, fizzles and cancels.
+// other hand, the grip kept from the game, fizzles and cancels. The fist seal (knuckle to knuckle
+// at the chest) against the clap and Raiken's stance, its tips and its empowered casts; the
+// empowered powers (Jutsu.h PowerOf), their cost, Hachiman's five cuts, the dog's longer time and
+// Genjutsu's heal.
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
 
+#include "game/Genjutsu.h"
+#include "game/Hachiman.h"
+#include "game/HandSigns.h"
 #include "game/Jutsu.h"
 #include "game/OneHandSeal.h"
+#include "game/SpiritDog.h"
 
 using namespace tsv;
 namespace oh = tsv::onehandseal;
@@ -277,6 +284,232 @@ void TestRefusals() {
     }
 }
 
+
+// Both fists knuckle to knuckle at the chest: the left controller pointing right (-Z to +X), the
+// right one pointing left, 10 cm apart.
+oh::Input Fists() {
+    oh::Input in;
+    in.on = true;
+    in.inPlay = true;
+    in.hold = 0.2f;
+    vrmenu::Hands& h = in.hands;
+    h.valid[0] = h.valid[1] = true;
+    h.headValid = true;
+    h.head[1] = 1.6f;
+    const float at[2][3] = {{-0.05f, 1.32f, -0.20f}, {0.05f, 1.32f, -0.20f}};
+    std::memcpy(h.at, at, sizeof(at));
+    h.grip[0] = h.grip[1] = h.trigger[0] = h.trigger[1] = 1.0f;
+    in.free[0] = in.free[1] = true;
+    in.turnValid[0] = in.turnValid[1] = true;
+    AxisAngle(0.0f, 1.0f, 0.0f, -90.0f, in.turn[0]);
+    AxisAngle(0.0f, 1.0f, 0.0f, 90.0f, in.turn[1]);
+    return in;
+}
+
+// Both fists turned in the world (as Tipped, from the fists' own turns).
+oh::Input FistsTipped(oh::Input in, float fwd, float right) {
+    const oh::Input base = Fists();
+    for (int s = 0; s < 2; ++s) {
+        float f[4], r[4], t[4];
+        AxisAngle(1.0f, 0.0f, 0.0f, -fwd, f);
+        AxisAngle(0.0f, 0.0f, 1.0f, -right, r);
+        handsigns::Multiply(f, base.turn[s], t);
+        handsigns::Multiply(r, t, in.turn[s]);
+    }
+    return in;
+}
+
+// Raiken's stance (RAIKEN-POSE-2026-12-11.md; feat/raiken Raiken.h: each fist 10-36 cm to its own
+// side of the head, -10..20 cm ahead, 28-60 cm below, the ranges scaled 0.75..1.35): both fists
+// chambered at the ribs, 44 cm apart.
+oh::Input Raiken() {
+    oh::Input in = Fists();
+    const float at[2][3] = {{-0.20f, 1.16f, -0.02f}, {0.24f, 1.19f, -0.06f}};
+    std::memcpy(in.hands.at, at, sizeof(at));
+    float down[4];
+    AxisAngle(1.0f, 0.0f, 0.0f, -60.0f, down);  // the fists ahead, knuckles forward and down
+    std::memcpy(in.turn[0], down, sizeof(down));
+    std::memcpy(in.turn[1], down, sizeof(down));
+    return in;
+}
+
+// Raiken.h's stance ranges (copied: not on this branch), at its smallest scale: whether a hand at
+// `at` (the head at 0, 1.6, 0 looking down -Z) is in them.
+bool InRaikenRange(const float at[3], int side) {
+    const float scale = 0.75f;
+    const float ahead = -at[2] * 100.0f, out = (side == 0 ? -at[0] : at[0]) * 100.0f,
+                below = (1.6f - at[1]) * 100.0f;
+    return ahead >= -10.0f * 1.35f && ahead <= 20.0f * 1.35f && out >= 10.0f * scale &&
+           out <= 36.0f * 1.35f && below >= 28.0f * scale && below <= 60.0f * 1.35f;
+}
+
+void TestFistSeal() {
+    const oh::Input fists = Fists();
+    Check("fist: the shape", oh::Knuckles(fists.hands, fists.turn) && oh::FistsAtChest(fists.hands, fists.turn));
+    {
+        // Palms together (both pointing ahead) is the clap's, not the fists'.
+        oh::Input clap = fists;
+        AxisAngle(0.0f, 1.0f, 0.0f, 0.0f, clap.turn[0]);
+        AxisAngle(0.0f, 1.0f, 0.0f, 0.0f, clap.turn[1]);
+        Check("fist: palms together is not knuckles", !oh::Knuckles(clap.hands, clap.turn));
+    }
+    {
+        const oh::Input r = Raiken();
+        Check("fist: Raiken's stance is not the fist seal", !oh::Knuckles(r.hands, r.turn));
+        oh::Recognizer rec;
+        Check("fist: Raiken's stance never enters", !Run(&rec, r, 1.0f).entered);
+        Check("fist: Raiken's capture is in Raiken's ranges (the mirror is right)",
+              InRaikenRange(r.hands.at[0], 0) && InRaikenRange(r.hands.at[1], 1));
+        Check("fist: the fist seal is out of Raiken's ranges (each fist 5 cm off the middle)",
+              !InRaikenRange(fists.hands.at[0], 0) && !InRaikenRange(fists.hands.at[1], 1));
+    }
+    {
+        // The clap's recognizer: the same buttons and place, side by side, so without the gate it
+        // would take the fists as a clap.
+        handsigns::Recognizer clap;
+        handsigns::Config config = handsigns::Parse(true, handsigns::kBetaTable);
+        clap.SetConfig(config);
+        handsigns::Input in;
+        in.inPlay = true;
+        in.hands = fists.hands;
+        in.turnValid[0] = in.turnValid[1] = true;
+        std::memcpy(in.turn, fists.turn, sizeof(in.turn));
+        in.dt = kFrame;
+        bool entered = false;
+        for (int i = 0; i < 60; ++i) entered = entered || clap.Update(in).entered;
+        Check("fist: without the gate the clap would take the fists", entered);
+        handsigns::Recognizer gated;
+        gated.SetConfig(config);
+        in.fistShape = true;
+        entered = false;
+        for (int i = 0; i < 60; ++i) {
+            const handsigns::Output o = gated.Update(in);
+            entered = entered || o.entered || gated.state() != handsigns::State::Idle;
+        }
+        Check("fist: with the fist shape the clap never forms", !entered);
+    }
+    {
+        oh::Recognizer r;
+        Seen s = Run(&r, fists, 0.4f);
+        Check("fist: the seal begins", s.entered && r.fist());
+        Check("fist: both hands kept from the game", s.out.block[0] && s.out.block[1] && s.out.fist);
+        s = Run(&r, FistsTipped(fists, 90.0f, 0.0f), 0.4f);
+        Check("fist: both forward casts ghost_host", s.cast == "ghost_host");
+    }
+    {
+        oh::Recognizer r;
+        Run(&r, fists, 0.4f);
+        bool empowered = false;
+        oh::Input step = FistsTipped(fists, 0.0f, 90.0f);
+        step.dt = kFrame;
+        for (int i = 0; i < 36; ++i) empowered = empowered || r.Update(step).empowered;
+        Check("fist: to the right is out (waits)", r.chain().size() == 1 && r.chain()[0] == oh::Tip::Out);
+        Run(&r, fists, 0.2f);
+        step = FistsTipped(fists, 90.0f, 0.0f);
+        step.dt = kFrame;
+        const char* cast = nullptr;
+        for (int i = 0; i < 36; ++i) {
+            const oh::Output o = r.Update(step);
+            if (o.cast) {
+                cast = o.cast;
+                empowered = o.empowered;
+            }
+        }
+        Check("fist: out then forward casts genjutsu, empowered",
+              cast && std::string(cast) == "genjutsu" && empowered);
+    }
+    {
+        oh::Recognizer r;
+        oh::Input in = Point(1);
+        Run(&r, in, 0.4f);
+        bool empowered = true;
+        oh::Input step = Tip(in, 1, 90.0f, 0.0f);
+        step.dt = kFrame;
+        for (int i = 0; i < 36; ++i) {
+            const oh::Output o = r.Update(step);
+            if (o.cast) empowered = o.empowered;
+        }
+        Check("fist: a one-hand cast is not empowered", !empowered);
+    }
+    {
+        oh::Recognizer r;
+        Run(&r, fists, 0.4f);
+        oh::Input open = fists;
+        open.hands.trigger[0] = 0.0f;
+        Check("fist: a fist opened ends it", Run(&r, open, 0.1f).cancelled == oh::Cancel::Grip);
+    }
+    {
+        oh::Recognizer r;
+        oh::Input in = fists;
+        in.free[0] = false;
+        Check("fist: a hand that holds something: no fist seal", !Run(&r, in, 0.6f).entered);
+    }
+}
+
+void TestEmpowered() {
+    using jutsu::Spell;
+    Check("power: plain is x1", jutsu::PowerOf(Spell::Hachiman, false) == 1.0f);
+    Check("power: ghost host 6 -> 8 ghosts (capped)",
+          jutsu::Empowered(6, jutsu::PowerOf(Spell::GhostHost, true), 8) == 8);
+    Check("power: ghost host 4 -> 6 ghosts", jutsu::Empowered(4, jutsu::PowerOf(Spell::GhostHost, true), 8) == 6);
+    Check("power: hachiman 3 -> 5 cuts",
+          jutsu::Empowered(jutsu::hachiman::kMostCuts, jutsu::PowerOf(Spell::Hachiman, true),
+                           jutsu::hachiman::kMostCutsEmpowered) == 5);
+    Check("power: kemuri three smoke bombs", jutsu::Empowered(1, jutsu::PowerOf(Spell::Kemuri, true), 3) == 3);
+    Check("power: kemuri plain one", jutsu::Empowered(1, jutsu::PowerOf(Spell::Kemuri, false), 3) == 1);
+    Check("power: chi-homura heal 25% -> 50%",
+          std::fabs(jutsu::EmpoweredShare(0.25f, jutsu::PowerOf(Spell::ChiHomura, true)) - 0.5f) < 1e-4f);
+    Check("power: a share at most 1", jutsu::EmpoweredShare(0.8f, 2.0f) == 1.0f);
+    Check("power: guide x1", jutsu::PowerOf(Spell::Guide, true) == 1.0f);
+    // The cost: x1.25 when empowered.
+    jutsu::Config c;
+    jutsu::Book book;
+    jutsu::Situation in;
+    in.resolveKnown = true;
+    in.resolve = 3.5f;
+    Check("cost: hachiman plain 3 of 3.5", book.Decide(Spell::Hachiman, c, in).refusal == jutsu::Refusal::None &&
+                                              std::fabs(book.Decide(Spell::Hachiman, c, in).resolve - 3.0f) < 1e-4f);
+    const jutsu::Decision d = book.Decide(Spell::Hachiman, c, in, true);
+    Check("cost: hachiman empowered needs 3.75", d.refusal == jutsu::Refusal::Resolve && std::fabs(d.need - 3.75f) < 1e-4f);
+    in.resolve = 4.0f;
+    Check("cost: hachiman empowered spends 3.75",
+          std::fabs(book.Decide(Spell::Hachiman, c, in, true).resolve - 3.75f) < 1e-4f);
+    // Hachiman's plan: five foes in a line, 3 planned plain, 5 empowered.
+    namespace hm = jutsu::hachiman;
+    hm::Foe foes[6];
+    for (int i = 0; i < 6; ++i) {
+        foes[i].dx = 300.0f * static_cast<float>(i + 1);
+        foes[i].dy = 0.0f;
+        foes[i].ok = true;
+    }
+    int order[hm::kMostCutsEmpowered] = {};
+    Check("hachiman: plain plans 3", hm::Plan(foes, 6, order) == 3);
+    Check("hachiman: empowered plans 5", hm::Plan(foes, 6, order, 5) == 5 && order[4] == 4);
+    hm::Chain chain;
+    chain.Start(5, 1000);
+    Check("hachiman: a chain of 5", chain.cuts() == 5);
+    hm::StepIn step;
+    step.now = 1000 + hm::kChainMostMs + 1;
+    Check("hachiman: 5 cuts get more time", chain.Step(step).act != hm::Act::TimedOut);
+    // The dog: 30 s when empowered.
+    namespace sd = jutsu::spiritdog;
+    sd::Life life;
+    life.Made(0, static_cast<uint64_t>(sd::kOutMs * 1.5));
+    sd::In a;
+    a.now = 1000;
+    a.appeared = true;
+    life.Step(a);
+    sd::In later;
+    later.now = 1000 + sd::kOutMs + 1;
+    Check("dog: empowered still out after 20 s", life.Step(later) == sd::Do::Nothing);
+    later.now = 1000 + static_cast<uint64_t>(sd::kOutMs * 1.5);
+    Check("dog: empowered let go at 30 s", life.Step(later) == sd::Do::Release);
+    // Genjutsu's heal.
+    namespace gj = tsv::genjutsu;
+    Check("genjutsu: healed to half", std::fabs(gj::HealTo(10.0f, 120.0f, gj::kKeepShare * 2.0f) - 60.0f) < 1e-3f);
+    Check("genjutsu: never down", gj::HealTo(90.0f, 120.0f, 0.5f) == 90.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -285,6 +518,8 @@ int main() {
     TestGenjutsuWithKatana();
     TestSingles();
     TestRefusals();
+    TestFistSeal();
+    TestEmpowered();
     std::printf("one_hand_seal_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -44,6 +44,18 @@
 // While the point forms at the chest, the seal, and until the grip is let go after, that hand's
 // grip and trigger are kept from the game (the left grip is the game's block).
 //
+// The fist seal (2026-12-11, for hand-to-hand): both FREE hands are fists (grip and trigger) held
+// knuckle to knuckle at the middle of the chest kHoldS: the controllers within kFistApart of each
+// other, each pointing at the other (its -Z, where a straight index would point, within kAim of
+// the level right: the left one to the right, the right one to the left). The clap (palms
+// together) points both the same way, so the two never mix (HandSigns.h Input::fistShape keeps
+// the clap from forming on this shape). Raiken's stance (fists chambered at the ribs, 20-24 cm to
+// each side, 44 cm apart, RAIKEN-POSE-2026-12-11.md) is never within kFistApart. Then the fists
+// tip together (or one of them) with the same tips and the same mapping, read from both hands'
+// mean turn with the right hand's in and out (to the player's right is out, to the left in).
+// A fist-seal cast is EMPOWERED (two hands: Jutsu.h PowerOf), as the clap's is. It ends when a
+// fist opens (a grip or trigger let go), the fists part (kLeave), or a hand takes something.
+//
 // Pure: tests/one_hand_seal_selftest.cpp; xr/HeadTracking.cpp runs it on the XR thread.
 namespace tsv::onehandseal {
 
@@ -56,6 +68,8 @@ inline constexpr float kChestSide = 0.12f;   // m across from the body's middle
 inline constexpr float kLeave = 0.25f;       // m from where the seal began
 inline constexpr float kLeaveS = 0.30f;
 inline constexpr int kMaxTips = 2;
+inline constexpr float kFistApart = 0.16f;   // m between the fists' controllers at most
+inline constexpr float kAim = 0.5f;          // each pointing at the other (cos 60 deg)
 
 enum class Tip { None, Forward, Back, In, Out };
 
@@ -173,6 +187,39 @@ inline bool PointAtChest(const vrmenu::Hands& h, int side) {
            up >= -vrmenu::kChestBelow;
 }
 
+// The fists' shape (no buttons): both tracked, the controllers within kFistApart, their middle at
+// the chest, each pointing at the other (knuckle to knuckle). `turn`: each controller's raw turn.
+inline bool Knuckles(const vrmenu::Hands& h, const float turn[2][4]) {
+    if (!h.valid[0] || !h.valid[1] || !h.headValid) return false;
+    float gap[3];
+    for (int i = 0; i < 3; ++i) gap[i] = h.at[1][i] - h.at[0][i];
+    if (!(std::sqrt(vrmenu::Dot3(gap, gap)) <= kFistApart)) return false;
+    float forward[3], right[3];
+    vrmenu::Level(h.headQ, forward, right);
+    float d[3];
+    for (int i = 0; i < 3; ++i) d[i] = 0.5f * (h.at[0][i] + h.at[1][i]) - h.head[i];
+    d[1] += vrmenu::kChestDown;
+    const float ahead = vrmenu::Dot3(d, forward), across = vrmenu::Dot3(d, right);
+    if (!(ahead <= vrmenu::kChestAhead) || !(ahead >= -vrmenu::kChestBehind) ||
+        !(std::fabs(across) <= kChestSide) || !(d[1] <= vrmenu::kChestUp) ||
+        !(d[1] >= -vrmenu::kChestBelow)) {
+        return false;
+    }
+    static constexpr float kPoint[3] = {0.0f, 0.0f, -1.0f};
+    float aim[2][3];
+    for (int s = 0; s < 2; ++s) {
+        float q[4];
+        if (!handsigns::Normalized(turn[s], q)) return false;
+        cameramath::Rotate(q, kPoint, aim[s]);
+    }
+    return vrmenu::Dot3(aim[0], right) >= kAim && vrmenu::Dot3(aim[1], right) <= -kAim;
+}
+
+// Both hands are fists (grip and trigger) knuckle to knuckle at the chest.
+inline bool FistsAtChest(const vrmenu::Hands& h, const float turn[2][4]) {
+    return vrmenu::AllPressed(h) && Knuckles(h, turn);
+}
+
 struct Busy {
     bool riding = false;
     bool down = false;
@@ -230,6 +277,8 @@ inline const char* CancelName(Cancel c) {
 
 struct Output {
     bool entered = false;
+    bool fist = false;          // the fist seal (both hands), not the one-hand one
+    bool empowered = false;     // a cast now is empowered (the fist seal: two hands)
     int side = -1;              // the sealing hand (0 left, 1 right), -1 none
     Tip accepted = Tip::None;   // a tip accepted now
     const char* cast = nullptr; // the effect cast now
@@ -247,6 +296,7 @@ class Recognizer {
 public:
     State state() const { return state_; }
     int side() const { return side_; }
+    bool fist() const { return fist_; }
     const std::vector<Tip>& chain() const { return chain_; }
 
     Output Update(const Input& in) {
@@ -259,21 +309,30 @@ public:
         if (state_ == State::Seal) {
             Seal(in, dt, allowed, busy, &out);
         } else if (state_ == State::After) {
-            if (!(in.hands.grip[side_] >= vrmenu::kRelease) &&
-                !(in.hands.trigger[side_] >= vrmenu::kRelease)) {
-                state_ = State::Idle;
+            bool held = false;
+            for (int s = 0; s < 2; ++s) {
+                if (!fist_ && s != side_) continue;
+                held = held || in.hands.grip[s] >= vrmenu::kRelease ||
+                       in.hands.trigger[s] >= vrmenu::kRelease;
             }
+            if (!held) state_ = State::Idle;
         }
         if (state_ == State::Idle || state_ == State::Forming) {
             int at = -1;
-            for (int s = 0; s < 2 && allowed && !busy; ++s) {
+            const bool fists = allowed && !busy && in.free[0] && in.free[1] && in.turnValid[0] &&
+                               in.turnValid[1] && FistsAtChest(in.hands, in.turn);
+            for (int s = 0; s < 2 && allowed && !busy && !fists; ++s) {
                 if (in.free[s] && in.turnValid[s] && PointAtChest(in.hands, s)) {
                     // Both at once is the clap's (or nothing): neither.
                     at = at < 0 ? s : 2;
                 }
             }
-            if (at == 0 || at == 1) {
-                if (state_ != State::Forming || side_ != at) held_ = 0.0f;
+            if (fists) at = 3;
+            if (at == 0 || at == 1 || at == 3) {
+                const bool fist = at == 3;
+                if (state_ != State::Forming || fist_ != fist || (!fist && side_ != at)) held_ = 0.0f;
+                fist_ = fist;
+                if (fist) at = 1;  // the fist seal reads in and out as the right hand's
                 state_ = State::Forming;
                 side_ = at;
                 held_ += dt;
@@ -285,7 +344,9 @@ public:
         }
         out.seal = state_ == State::Seal;
         out.side = state_ == State::Idle ? -1 : side_;
+        out.fist = state_ != State::Idle && fist_;
         if (state_ != State::Idle && side_ >= 0) out.block[side_] = true;
+        if (out.fist) out.block[0] = out.block[1] = true;
         out.fwd = fwd_;
         out.sideDeg = sideDeg_;
         out.chain = static_cast<int>(chain_.size());
@@ -299,8 +360,10 @@ private:
         state_ = State::Seal;
         held_ = 0.0f;
         handsigns::Normalized(in.turn[side_], base_);
+        handsigns::Normalized(in.turn[0], baseL_);
         vrmenu::Level(in.hands.headQ, forward_, right_);
         std::memcpy(at_, in.hands.at[side_], sizeof(at_));
+        std::memcpy(atL_, in.hands.at[0], sizeof(atL_));
         chain_.clear();
         upright_ = true;
         stable_ = Tip::None;
@@ -310,6 +373,7 @@ private:
         leftFor_ = 0.0f;
         fwd_ = sideDeg_ = 0.0f;
         out->entered = true;
+        out->fist = fist_;
     }
 
     void End() {
@@ -324,7 +388,11 @@ private:
             End();
             return;
         }
-        if (in.hands.grip[s] < vrmenu::kRelease) {
+        const bool opened = fist_ ? in.hands.grip[0] < vrmenu::kRelease || in.hands.grip[1] < vrmenu::kRelease ||
+                                        in.hands.trigger[0] < vrmenu::kRelease ||
+                                        in.hands.trigger[1] < vrmenu::kRelease
+                                  : in.hands.grip[s] < vrmenu::kRelease;
+        if (opened) {
             out->cancelled = Cancel::Grip;
             End();
             return;
@@ -335,15 +403,21 @@ private:
             End();
             return;
         }
-        if (!in.free[s]) {
+        if (!in.free[s] || (fist_ && !in.free[0])) {
             out->cancelled = Cancel::NotFree;
             End();
             return;
         }
-        float gap[3];
+        float gap[3], gapL[3];
         for (int i = 0; i < 3; ++i) gap[i] = in.hands.at[s][i] - at_[i];
-        const bool tracked = in.hands.valid[s] && in.turnValid[s];
-        if (!tracked || !(std::sqrt(vrmenu::Dot3(gap, gap)) <= kLeave)) {
+        for (int i = 0; i < 3; ++i) gapL[i] = in.hands.at[0][i] - atL_[i];
+        bool tracked = in.hands.valid[s] && in.turnValid[s];
+        bool stayed = std::sqrt(vrmenu::Dot3(gap, gap)) <= kLeave;
+        if (fist_) {
+            tracked = tracked && in.hands.valid[0] && in.turnValid[0];
+            stayed = stayed && std::sqrt(vrmenu::Dot3(gapL, gapL)) <= kLeave;
+        }
+        if (!tracked || !stayed) {
             leftFor_ += dt;
             if (leftFor_ >= kLeaveS) {
                 out->cancelled = Cancel::Left;
@@ -369,6 +443,12 @@ private:
         if (!tracked) return;
         float fwd = 0.0f, sd = 0.0f;
         if (!TipAngles(base_, in.turn[s], forward_, right_, &fwd, &sd)) return;
+        if (fist_) {  // both fists' mean tip
+            float fwdL = 0.0f, sdL = 0.0f;
+            if (!TipAngles(baseL_, in.turn[0], forward_, right_, &fwdL, &sdL)) return;
+            fwd = 0.5f * (fwd + fwdL);
+            sd = 0.5f * (sd + sdL);
+        }
         fwd_ = fwd;
         sideDeg_ = sd;
         bool upright = false;
@@ -392,6 +472,7 @@ private:
         const char* effect = EffectOf(chain_, &longer);
         if (effect && !longer) {
             out->cast = effect;
+            out->empowered = fist_;
             End();
             return;
         }
@@ -404,7 +485,10 @@ private:
     State state_ = State::Idle;
     int side_ = -1;
     float held_ = 0.0f;
+    bool fist_ = false;
     float base_[4] = {0, 0, 0, 1};
+    float baseL_[4] = {0, 0, 0, 1};  // the fist seal: the left fist's
+    float atL_[3] = {};
     float forward_[3] = {0, 0, -1};
     float right_[3] = {1, 0, 0};
     float at_[3] = {};

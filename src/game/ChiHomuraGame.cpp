@@ -178,6 +178,8 @@ std::atomic<uint64_t> g_click{0};
 std::atomic<bool> g_clickSword{false};  // g_click came from the sword's trigger hold
 std::atomic<bool> g_triggerSpent{false};  // TriggerSpent: this right trigger press is another's
 std::atomic<uint64_t> g_signClick{0};  // CastFromSign: when, 0 none
+std::atomic<float> g_signPower{1.0f};  // CastFromSign's (Jutsu.h PowerOf)
+std::atomic<float> g_burnPower{1.0f};  // the burn's: an empowered one steals more (the heal)
 std::atomic<bool> g_active{false};
 std::atomic<uint64_t> g_activeTick{0};  // the pose job's last look while it burns
 constexpr uint64_t kPoseFreshMs = 250;
@@ -1112,7 +1114,8 @@ void TriggerSpent(const char* by) {
     }
 }
 
-bool CastFromSign() {
+bool CastFromSign(float power) {
+    g_signPower.store(power, std::memory_order_relaxed);
     if (!g_on.load(std::memory_order_relaxed)) {
         Log("%s: a sign asked for it: %s", kName, RefuseName(Refuse::Off));
         return false;
@@ -1399,6 +1402,8 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     g_stolenTotal.store(0.0f, std::memory_order_relaxed);
     g_activeTick.store(now, std::memory_order_relaxed);
     g_active.store(true, std::memory_order_relaxed);
+    g_burnPower.store(fromSign ? g_signPower.exchange(1.0f, std::memory_order_relaxed) : 1.0f,
+                      std::memory_order_relaxed);
     g_ask.store(1, std::memory_order_relaxed);
     play(Feel::Lit);  // both hands, long and strong: it lights
     gamesound::PlayFocusStart();
@@ -1415,6 +1420,11 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
                            : "on the ground",
         cost, lasts,
         s.steal * 100.0f, g_ready.load() == 1 ? "" : "; NO effects (the particle code not found)");
+    const float power = g_burnPower.load(std::memory_order_relaxed);
+    if (power > 1.0f) {
+        Log("%s: EMPOWERED (two hands, x%.1f): %.0f%% of each hit's damage back to Jin", kName, power,
+            jutsu::EmpoweredShare(s.steal, power) * 100.0f);
+    }
 }
 
 void GameTick() {
@@ -1562,7 +1572,7 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
     uint64_t drain = 0;
     {
         std::lock_guard lock(g_lock);
-        steal = g_settings.steal;
+        steal = jutsu::EmpoweredShare(g_settings.steal, g_burnPower.load(std::memory_order_relaxed));
         drain = g_settings.drain || g_settings.drainFx >= 0 ? 1 : 0;  // a sound or a psys to show
     }
     float jinHealth = 0.0f, most = 0.0f;

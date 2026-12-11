@@ -299,7 +299,7 @@ void TestHachimanChain() {
     c.Start(0, 0);
     Check("chain: no cuts, not live", !c.live() && c.Step(in).act == hm::Act::Wait);
     c.Start(9, 0);
-    Check("chain: at most three", c.cuts() == hm::kMostCuts);
+    Check("chain: at most five (an empowered chain)", c.cuts() == hm::kMostCutsEmpowered);
     // The path: the game's flurry only with a key the katana has and the ask ready.
     Check("path: no key, dashes", !hm::TryFlurry(0, true, true));
     Check("path: key not on the katana, dashes", !hm::TryFlurry(0x1234, false, true));

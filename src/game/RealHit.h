@@ -141,13 +141,13 @@ void NoteGameHit(uintptr_t target, uint32_t flags);
 // reads it); the cast (any thread: the camera update starts it); a hit with damage on Jin
 // (HitLog's damage hook: it drains Resolve while the spell is up).
 void SetGhostHost(bool exists, const std::string& text);
-void CastGhostHost();
+void CastGhostHost(float power = 1.0f);  // power: Jutsu.h PowerOf (more ghosts)
 // Any thread: Ghost Host is up now (a cast then turns it off: the toggle, 2026-12-11).
 bool GhostHostUp();
 // Hachiman's Fury (Hachiman.h) from a hand sign (any thread): the camera update plans the chain;
 // `spend`: `resolve` Resolve is taken when it begins (nothing, and the cooldown refunded, if no
 // enemy is in reach or Jin is busy).
-void CastHachiman(bool spend, float resolve);
+void CastHachiman(bool spend, float resolve, float power = 1.0f);  // power: more cuts
 // Genjutsu (GenjutsuGame.cpp), any thread: Jin's stab on `target` from behind after the swap. The
 // camera update asks the game's stealth kill at him, else makes the mod's own killing hit, and
 // answers by genjutsu::Struck.
