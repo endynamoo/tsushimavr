@@ -86,6 +86,7 @@ inline constexpr uintptr_t kTransformStamp = 0x1D4;  // uint32: the game's trans
 // DefaultAnchors), and the take uses the weapon system's own rules on it (DecideGrip, PickAnchor,
 // LastGripFor, FrameFromHand, ThrowRelease): nothing here is per weapon code. A new class is a
 // new row.
+// 2026-12-11: the poles' weight x1.2 (the owner: "give it 20% more weight, that glaive class").
 struct ClassSpec {
     int32_t type = -1;
     const char* name = "";      // "an enemy's saber"
@@ -116,15 +117,15 @@ inline constexpr ClassSpec kClasses[] = {
     // The poles (P1): forward grip only to start (the head away from the body), the whole haft
     // one long grab anchor, the head's cut, the point's thrust and the haft's shove. Lengths seen
     // (research 1.2): spear 262 to 268 cm, halberd 255, pike 268, a 187 cm glaive or halberd.
-    {15, "an enemy's spear", "enemy's spear", 0.8f, 1.2f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
+    {15, "an enemy's spear", "enemy's spear", 0.8f, 1.44f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
      0.8f, 30.0f, 1.2f, kHaftShare},
-    {16, "an enemy's halberd", "enemy's halberd", 1.1f, 1.4f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+    {16, "an enemy's halberd", "enemy's halberd", 1.1f, 1.68f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
      kPoleMeetReach, 0.7f, 45.0f, 1.0f, kHaftShare},
-    {48, "an enemy's pike", "enemy's pike", 0.7f, 1.3f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
+    {48, "an enemy's pike", "enemy's pike", 0.7f, 1.56f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
      0.7f, 25.0f, 1.2f, kHaftShare},
-    {53, "an enemy's glaive", "enemy's glaive", 1.1f, 1.3f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+    {53, "an enemy's glaive", "enemy's glaive", 1.1f, 1.56f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
      kPoleMeetReach, 0.7f, 50.0f, 0.9f, kHaftShare},
-    {59, "an enemy's bladed staff", "enemy's bladed staff", 1.0f, 1.2f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+    {59, "an enemy's bladed staff", "enemy's bladed staff", 1.0f, 1.44f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
      kPoleMeetReach, 0.8f, 40.0f, 1.0f, kHaftShare},
 };
 inline const ClassSpec* ClassOf(int32_t type) {
