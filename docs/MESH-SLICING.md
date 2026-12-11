@@ -1,0 +1,433 @@
+# Mesh slicing: cut an enemy along the blade's plane (research, 2026-12-11)
+
+> **Status (2026-12-11):** research only. Nothing built; no src changes. Tags: **[static]** read in the
+> exe (`GhostOfTsushima.exe` v1053.9.1110.1020) or the mod's code, **[trace]** from
+> `draw_trace_1.log` (2026-12-03) and `draw_trace_2.log` (2026-12-05) in the game folder, **[live]**
+> from the game folder's `tsushimavr*.log` (10 logs, read 2026-12-11), **[hypothesis]** not checked.
+
+The owner: "Research how we can extend dismemberment to cut meshes and split them when in mushin and
+when swinging hard enough 2 handed."
+
+So: beyond the game's fixed fragment rows (arms, the Halberdman's head: [DISMEMBER.md](DISMEMBER.md),
+[DECAPITATION.md](DECAPITATION.md)), cut an enemy's body along the blade's real plane, for example
+diagonally through the torso, and let the two halves come apart. Only for a Mushin kill or a hard
+two-handed killing swing.
+
+Builds on: [DISMEMBER.md](DISMEMBER.md), [DECAPITATION.md](DECAPITATION.md),
+[HIT-REACTIONS.md](HIT-REACTIONS.md) (the pose hook `+0xB2E6AC`), [LIVE-RAGDOLL.md](LIVE-RAGDOLL.md),
+[RAGDOLL.md](RAGDOLL.md), [HEADWEAR.md](HEADWEAR.md) and [HEAD-SHADOW-PLAN.md](HEAD-SHADOW-PLAN.md)
+(the game's draw-record loops and the per-draw skip), [BODY-CULL-PLAN.md](BODY-CULL-PLAN.md) (a second
+palette, the trace), [GAME-DEPTH-PLAN.md](GAME-DEPTH-PLAN.md), [MUSHIN.md](MUSHIN.md),
+[SPAWN-NEVER-APPEARS.md](SPAWN-NEVER-APPEARS.md), `src/game/HeavySwing.h`, `src/game/DamagePower.h`.
+
+## Summary
+
+- **Recommended: a render-time "fake slice" with one injected geometry-shader stage.** The victim's
+  own draws, in every pass, are drawn with a pipeline variant: the game's VS and PS unchanged, plus a
+  mod geometry shader (GS). The GS emits each triangle twice:
+  - the **lower copy** as it is, with `SV_ClipDistance0` keeping what is below the cut plane;
+  - the **upper copy** moved by the rigid transform `T(t)`, keeping what was above the plane.
+
+  One draw, one pose, no spawned object, no mesh copied. The clip is exact along any plane, so it is
+  not limited to the joint seams. Caps come from a second variant: the same GS, front faces culled,
+  and a small mod PS that paints the back faces seen through the cut as flesh, at the plane's depth.
+- **Motion:** the lower half is the game's death (or the mod's corpse ragdoll). The upper half is the
+  same animated pose plus `T(t)`: it slides along the cut plane with the swing, falls, tumbles and
+  lands, on the world clock, so Mushin's x0.1 slows it.
+- **Rejected for now:**
+  - Real CPU splitting of the skinned mesh (section 1c). The meshes are GPU-resident and drawn by
+    the GPU-driven path, so it would mean re-implementing the game's renderer for one mesh.
+  - A pose-only split at a joint seam (section 1d). The skin stretches across the seam and the cut
+    is horizontal.
+- **The hard parts are not the GS.** These are not known yet:
+  1. Which D3D12 draws are the victim's. The engine knows the owner per draw record (sites A/B);
+     D3D12 does not.
+  2. Getting the GS's constants (plane, `T`, each view's matrix) to the GPU without breaking the
+     game's root signatures.
+  3. Building the variant pipelines without a hitch (the headset frame rate is never lowered).
+
+  Stage 0 is a read-only trace that answers all three.
+- **Triggers** (all through the existing `dismember::NoteHit` path):
+  - any killing Mushin strike or Mushin-focus kill (power 0.8 or more, not a thrust);
+  - a killing real hit with both hands on the hilt, the tip at 2500 cm/s or more over 120 cm
+    (`HeavySwing.h` `kTwoHandSpeed`/`kTwoHandSweep`) and DamagePower 1.0 or more;
+  - the torso only (pelvis to collar). The neck stays with decapitation, the limbs with the rows.
+
+## 0. What the mod already has
+
+| Need | Exists | Where |
+|---|---|---|
+| The blade's plane at the hit | ✅ the blade (hilt to tip) and its motion at the contact; `across` is already the angle between a limb and this plane | `dismember::Blow`, `Dismember.h` |
+| Grip, speed, power | ✅ both hands (`two-hand:` lines), tip speed in cm/s, DamagePower with the two-hand gain (`kTwoHandGain 1.15`) and heavy | `RealHit.cpp`, `HeavySwing.h`, `DamagePower.h` |
+| Mushin's kills as cuts | ✅ the own dash hit goes to `ToDismember` as a cut along the dash at 3000 cm/s or the tip's speed | MUSHIN.md "The strike's kill effects" |
+| His joints by name | ✅ `c_head`, `c_neck*`, spine by hash; `[person+0x278]+0x40` is his pose job | `Dismember.h`, LIVE-RAGDOLL.md |
+| Writing his pose after animation | ✅ `+0xB2E6AC` (`OnModelPoseDone`), model space, every job, corpses included [live, LIVE-RAGDOLL.md] | `CameraProbe.cpp`, `RagdollDrive.h Clock` |
+| A corpse ragdoll | ✅ the mod's XPBD ragdoll, 14 bodies, corpse-only (built, untested in the headset) | `Ragdoll.h`, LIVE-RAGDOLL.md |
+| His draws, by owner, per pass, at the engine level | ✅ mid hooks on the two skinned draw-record loops (A `+0x647341`, B `+0xAAFC74`): record `+0x10` binding (owner `+0x68`), `+0x18` part, `+0x40` world matrix; the pass from the draw list's camera against the main camera, kind 1 = shadow. **Used today to skip** another person's main-view draws (BodyView) | `HeadwearGame.cpp` `Decide`/`OtherBody` [static, screen for Jin] |
+| The skin palette binder | ✅ `+0xAAD940` (context, renderer, binding, extra, part, mesh, moving, origin): writes a 0x94-byte per-draw constant block with the palette's offset and stores it at context `+0x22B0`/`+0x2390`; two callers | HEADWEAR.md [static] |
+| D3D12 command-list hooks | ⚠️ read-only, and only with `draw_trace.txt` (`DrawTrace.cpp`); `Probe.cpp`'s `HookList` is off for cost | `src/platform/DrawTrace.*` |
+| The game's depth for mod meshes | ✅ reverse-Z, near 10 cm (`game_depth.txt`, on) | `render/GameDepth.h` |
+| Blood on a body at a point | ✅ Gash (`ADD_BLOOD_AT_POS_JOINT` spots along a cut), `SET_BLOOD_LEVEL` | `Gash.h`, `GashGame.cpp` |
+
+### What the traces say about how characters reach D3D12 [trace]
+
+- **The main pass:** about 550 draws a frame. Its depth target is 2560x1440 `D32_FLOAT_S8X24_UINT`
+  and its single colour target is `R16G16B16A16_FLOAT`, which suggests a forward renderer with one
+  HDR target.
+- **The shadow cascades:** 3072x3072 `D32_FLOAT`, about 8 to 20 draws each.
+- **Draw kinds,** per frame:
+  - about 400 non-indexed `DrawInstanced` calls of 60 to 114 vertices;
+  - about 120 `DrawIndexedInstanced`, mostly 6 indices (quads), plus groups of 1512, 1536 and
+    24576;
+  - about 10 `ExecuteIndirect` with a `DrawIndexed` signature (stride 20, `maxCount 1`, no root
+    arguments in the signature);
+  - about 19 `ExecuteIndirect` dispatches.
+- **No draw matched** the head's index counts from the GLB. The likely reason is that character
+  meshes go through `ExecuteIndirect` (counts in GPU memory) or are split differently
+  (BODY-CULL-PLAN.md).
+- **No D3D12 call in the skinned draw function:** site B's function `+0xAAE0C0` makes none. Its
+  callees write into an engine state cache: for example, `+0x9A2450` compares floats into a block and
+  sets a dirty byte `[+0x404]` [static]. So the engine has its own command layer between the draw
+  record and the D3D12 call. It is **not known** whether that layer runs on the same thread right
+  away. Stage 0 measures this.
+- **Root signatures:** the game loads `D3D12SerializeRootSignature` by name. The string is in the
+  exe; there is no import, because d3d12 is loaded at run time [static]. This means the game builds
+  version 1.0 root signatures at run time. That points to a classic descriptor-table binding model,
+  not SM 6.6 bindless [hypothesis].
+
+## 1. Techniques, ranked for this engine and a mod
+
+### (a) Render-time slicing: clip planes on the victim's own draws (recommended)
+
+The "fake slice": the mesh is never cut. It is drawn so that what is on one side of a plane is
+discarded, and a second copy shows the other side somewhere else. Many games do cuts this way. It is
+also how CAD and medical viewers draw cross-sections (sources). Here it has to be injected into a
+D3D12 game whose shaders we cannot recompile.
+
+**Why a geometry shader.** D3D12 has no fixed-function user clip planes. The ways to get one into
+the game's skinned draws are:
+
+| Way | Needs | Verdict |
+|---|---|---|
+| Patch the game's VS to output `SV_ClipDistance` | Rewriting DXIL (LLVM bitcode) or DXBC, then re-signing | Too hard and fragile |
+| Replace the PS with one that discards | Re-implementing the game's lighting PS | No |
+| Stencil volumes of the half-space | Free stencil bits in the game's PSO, and a depth pre-pass order | Fragile: a forward renderer with its own stencil use; leaves depth ghosts |
+| **Add a GS stage** to a copy of the game's PSO: same VS, same PS, same root signature, same states, plus our GS | The VS's output signature (read from its bytecode's signature part), our GS compiled to match it, and the PSO's description (captured when the game creates it) | **Chosen.** The game's shaders stay untouched. A GS may write `SV_ClipDistance` as the last stage before the rasteriser |
+
+**What the GS does** (per triangle, `maxvertexcount 6`):
+
+- `x = InvVP * SV_Position` is the world position. `VP` is the matrix of the view this draw is in.
+- **Lower copy:** emit the three vertices unchanged, with `SV_ClipDistance0 = -dot(P, x)`. Only
+  what is below the plane `P` is kept.
+- **Upper copy:** emit the vertices at `VP * T * x`, with `SV_ClipDistance0 = +dot(P, x)`. The
+  plane test uses the position **before** the move, so exactly what was above the plane is moved.
+- **The other outputs** (normals, UVs, colours) pass through. A normal in world space would need
+  `T`'s rotation. That matters for lighting on a tumbling half: which output is the normal shows
+  in the signature's semantic names [hypothesis].
+- **Motion vectors:** if the VS outputs a previous-frame position, the GS moves it by the previous
+  frame's `T`. Otherwise the upscaler or TAA smears the moving half for a few frames.
+
+**The plane sticks to the flesh.** At the cut, `P` is stored in the frame of the spine joint
+nearest the contact (`P_local = J(t0)^-1 P`). Each job it is put back into the world from the pose
+(`P(t) = J(t) P_local`). The cut then follows the body as his death animation bends it.
+
+**The constants.** For each view: `VP`, `InvVP`, `P(t)`, `T(t)` and the previous frame's `T`, about
+60 floats. Ways to get them to the GS:
+
+1. **Append one root CBV to every graphics root signature the game creates (preferred).**
+   - Hook `ID3D12Device::CreateRootSignature` at start-up, deserialize the blob
+     (`D3D12CreateRootSignatureDeserializer`), add one root CBV at the **end** (2 DWORDs,
+     visibility GS), and re-serialize.
+   - The game's own parameter indices do not move, so its `SetGraphicsRoot*` calls and its command
+     signatures stay valid.
+   - A root signature already at the 64-DWORD limit is left alone, and its draws are never sliced
+     (logged).
+   - Then, before a victim's draw, one `SetGraphicsRootConstantBufferView(last, ourVA)` on that
+     list. The constants live in a small upload ring of ours, one slot per (view, victim) per
+     frame.
+   - This must be in place before the game creates its root signatures, so it is a start-up hook
+     (the loader's early init, as `drawtrace::HookDevice`).
+2. **SM 6.6 `ResourceDescriptorHeap[i]`** only if the trace shows the game's root signatures carry
+   `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`. Unlikely (version 1.0 serialize).
+3. **Swapping the root signature per draw** means replaying every root argument. That needs full
+   shadow tracking of the list. Rejected.
+
+**Each view's matrix.**
+
+- The main view: the mod sets the eye's camera itself (AER: one eye per frame; native stereo later:
+  one entry per camera). The projection is known (GameDepth.h: reverse-Z, near 10 cm).
+- The shadow cascades: each kind-1 camera's view-projection is **not found** yet [hypothesis: on
+  the camera object next to `+0x660` kind and the projection fields `+0x664`/`+0x668`]. Until it is,
+  the shadow pass draws the victim **whole** (the variant is used in the main view only). His shadow
+  then lies whole under the halves for the effect's seconds: acceptable for stage 1, fixed in stage 3.
+
+**Telling the victim's draws at the D3D12 level (the crux).** The engine knows the owner per draw
+record (sites A/B: binding `+0x68`). D3D12 sees only addresses. In order of preference:
+
+1. **The per-draw constant block's GPU address.**
+   - The binder `+0xAAD940` writes his 0x94-byte block, which differs per person because it holds
+     his palette offset, and stores its pointer at context `+0x22B0`/`+0x2390` [static].
+   - If the block sits in an upload ring, its GPU address is the ring's base GPU address plus (CPU
+     pointer minus the ring's CPU base).
+   - The D3D12 hook on `SetGraphicsRootConstantBufferView` (or a descriptor table) sees that address
+     bound before his draw, and marks the next draw or ExecuteIndirect on that list as his.
+   - This does not depend on threads.
+2. **A thread-local tag** set at site A/B (or the binder) and consumed by the next draw on the same
+   thread. It works only if the engine's command layer emits D3D12 calls on the recording thread
+   right away. The 18 threads recording lists in trace 2 make that plausible, but `+0x9A2450`'s
+   state cache says the call may come later.
+3. **An engine-level swap:** replace the record's material or pipeline with an engine pipeline object
+   wrapping our variant. The most robust, and the most reverse engineering. Kept as the fallback.
+
+Whichever works, the hide list's machinery is reused: BodyView keeps a small, lock-free list of
+owners (the person and his model), refreshed every 100 ms. A "slice list" of at most 2 people uses
+the same pattern.
+
+**The variant pipelines.**
+
+- Hook `CreateGraphicsPipelineState` and `CreatePipelineState` (stream). Also
+  `ID3D12PipelineLibrary` if the trace shows it is used.
+- Keep each PSO's description: shader bytecode pointers copied, and the input layout and root
+  signature kept alive with AddRef.
+- A variant is built on a **worker thread**, never in the draw hook. A PSO compile takes tens to
+  hundreds of ms.
+- **Warm-up:** when Mushin begins, or a two-handed grip starts in combat, build the variants for the
+  character PSOs of the enemies near Jin (their PSOs, seen bound to their draws in the last frames).
+  Mushin's slow motion leaves the time.
+- If a variant is not ready at the cut, the slice waits up to the dismember's 1.5 s window. Otherwise
+  it falls back to the plain dismember path, logged `slice: not ready`.
+- **The GS bytecode:** stage 0 logs the character VS output signatures (the `OSG1`/`OSG5` part of
+  the container, parsed by hand, no compiler needed). The GS is then compiled **offline** for each
+  signature seen and shipped as bytecode in the DLL. That is the mod's own code, not game data.
+- An unknown signature is never sliced (logged). DXIL against DXBC must match the game's container
+  (stage 0 logs it). Both can be built offline.
+
+### (b) Caps for the cut faces
+
+| Cap | How | Verdict |
+|---|---|---|
+| **Back-face cap at the plane's depth (recommended)** | A second variant per PSO: our GS (same clips), front faces culled, and **our PS**. It outputs a flesh colour (with a few darker bands from a world-space noise), and `SV_Depth` = where the view ray meets the cut plane (`InvVP`, the plane), so the cap is flat and lies exactly in the cut, not deep inside the body. Through the cut the player sees the inner side of the back faces; that is exactly the cut's outline, for a closed mesh. The PS writes every render target of the game's PSO with matching formats (the HDR colour plus whatever the trace shows) | Good look, no geometry. Open meshes (cloth layers, single-sided armour) cap only where they are closed; their inside shows, which reads as armour |
+| Stencil capping (classic: back faces increment, front faces decrement, a plane quad where non-zero) | Free stencil bits, and our own quad drawn in the game's pass | The game's stencil use is unknown; the back-face cap needs no stencil. Fallback |
+| The game's own stump groups | Show `*_neck_stump_grp` (`+0x5875A0`) | Neck only (DECAPITATION.md b0). No torso stumps exist |
+| The mod's own overlay mesh after the frame (GadgetMesh with game depth) | A flat disc in the plane, clipped by the game's depth | Not clipped to his outline, and wrong under fog and the upscaler. No |
+
+**Blood:**
+
+- `SET_BLOOD_LEVEL(person, 1, x)` (built).
+- Gash spots along the cut line on both halves (`ADD_BLOOD_AT_POS_JOINT` at the joints either side
+  of the plane, built for gashes).
+- A spray of the mod's own particles from the cut. The Sparks renderer can draw red streaks with the
+  game's depth.
+
+Everything follows the game's Blood option, as dismember.txt does. With the option off: no slice,
+as no dismember.
+
+### (c) Real CPU mesh splitting (rejected)
+
+A real slicer:
+
+1. snapshots the skinned vertices at the cut;
+2. splits every triangle the plane crosses (new vertices, interpolated weights and UVs);
+3. triangulates the cap polygon;
+4. builds two new meshes;
+5. gives each a skeleton or a rigid body.
+
+That is what the public skinned-mesh slicers do (sources). For this game, in a mod:
+
+- **The data is on the GPU.** Vertex and index buffers are default-heap resources, drawn partly
+  through `ExecuteIndirect` with counts in GPU memory [trace]. Reading them back means mapping GPU
+  addresses to resources, copying, and waiting frames. The vertex format is unknown.
+- **The cost.** Torso meshes are tens of thousands of indices: the head alone is 82,452 at LOD 1536
+  (trace header). Skinning, splitting and capping on the CPU is a few ms on a worker, but the result
+  must be drawn.
+- **Drawing it** needs the game's PSO, root signature, every binding (lighting, shadows, materials),
+  inserted into the right passes. That is re-implementing the game's draw of one character. Or the
+  mod draws the pieces itself after the frame, which gives the wrong lighting and fog and no
+  shadow.
+- **Crash risk:** game resources referenced across frames while the game streams LODs and frees
+  corpses.
+
+It is only worth it if a cut piece must outlive the body as its own object, and it never needs to.
+
+### (d) The motion of the halves
+
+**The lower half:** what the body does anyway, which is the game's death animation (there is no game
+ragdoll, RAGDOLL.md), or the mod's corpse ragdoll when it is on. Nothing is written for it.
+
+**The upper half:** `T(t)`, a rigid transform on top of the shared pose:
+
+- **Start:** at the cut, with velocity `push` × the blade's speed **projected onto the cut plane**,
+  so it slides along the cut, the look of a clean cut.
+  - At most `push_most` (DISMEMBER's 0.3 and 900 cm/s), plus `apart` (60 cm/s) along the plane's
+    normal, away from the lower half, plus `lift` (100 cm/s).
+  - A spin about `normal × motion` of 90 to 180 deg/s, by speed.
+- **Flight:** gravity on the world clock (`RagdollDrive.h Clock`), so Mushin's x0.1 shows the slide
+  for seconds.
+- **Ground:** each job, the lowest of the upper half's joints (chest, shoulders, head, hands) after
+  `T` is tested against the ground under it (the mod's GroundRay). `T` is raised so nothing goes
+  under, then the spin and slide are damped to rest within about 0.6 s.
+- **The pose under it keeps animating** (his arms fall with the death). If the death animation also
+  throws the whole body down, the ground test keeps the upper half on the ground. Its tilt may look
+  doubled; stage 2 compares this with freezing the upper chain's pose (a pose write above the cut
+  joint, holding the joints' matrices from the cut relative to the cut joint).
+- **Bounded:** the separation stays within `fly_most` (120 cm). The game culls the victim by his
+  bounds, so a half far outside them would vanish when the body leaves the screen; the copy is only
+  drawn when he is.
+- **Physics:** nothing is spawned and no collider changes. His game colliders stay where the body is,
+  and the upper half has none, so arrows and the blade pass through it. Corpses are not hit targets
+  anyway.
+
+**The pose-only alternative (rejected):** split the ragdoll or pose at the joint seam nearest the
+plane, and move the chain above it.
+
+- The vertices weighted across the seam stretch like taffy.
+- The cut is wherever the seam is, not the blade's line.
+- Clipping the stretched band with two planes (one on each half) discards the geometry above a
+  diagonal plane that is skinned below the seam. That leaves a wedge missing from the upper half.
+- It is only useful as a quick visual test of `T`'s motion, with no render work.
+
+## 2. What breaks, and the answers
+
+| Risk | Answer |
+|---|---|
+| **Shadows** | The variant is used in every pass the victim's draws are in, with each view's matrix, so the shadow is cut too. Until the shadow cameras' matrices are found, the main view only, and his shadow stays whole for the seconds of the effect (stage 3 fixes it) |
+| **LOD** | Plane-based, so any LOD works the same; no per-LOD data. A LOD switch mid-flight is invisible because the plane and `T` are the same |
+| **Culling** | The copy is drawn only when the body's bounds pass. `fly_most` 120 cm keeps the half near them. GPU-driven (`ExecuteIndirect`) culling uses the same bounds [hypothesis] |
+| **Armour, cloth, hair, helmet** | Every draw whose binding owner is him **or his model** (BodyView's pair) gets the variant, so every layer is cut by the same plane. Attached props on their own bindings (a straw hat, a quiver, his sword) are other owners: listed by the person's attachment children (DISMEMBER's walk over `person+0x2C8`) and either cut too or left on the lower half. The game moves its own attachments only for its pieces |
+| **Both eyes** | AER: one eye per frame. `P(t)` and `T(t)` come from the world clock, and only `VP` differs per eye, so both eyes see the same cut in the same place. Native stereo (two cameras in one frame) needs one constant slot per camera: the ring is keyed by camera |
+| **Frame rate** (never lower the headset rate) | A GS on one or two characters' draws for a few seconds: about 2x their triangles, well under a millisecond on the GPUs this runs on [hypothesis, stage 1 measures `slice: gpu`]. The hook cost: a `SetGraphicsRootConstantBufferView` and a PSO swap on his draws only. Every other draw pays one lock-free list check in the draw hook. PSO compiles happen **only** on a worker, warmed early; a cut never waits on a compile in the draw path. At most 2 sliced bodies (`max`) |
+| **Upscaler and TAA** | The moving half's motion vectors (section 1a). Without them, a few frames of smear on the half |
+| **The game's hooks layered over D3D12** (the mod's own, SL/DLSS interposer, AMD FidelityFX, overlays) | The device and list hooks sit where DrawTrace's already do. The root-signature append is the only global change: behind `slice.txt`, read at start-up. Without the file the game's root signatures are never touched |
+| **Crashes** | Nothing is spawned or freed; no game object is built (the SPAWN-NEVER-APPEARS lesson: partial spawns skip bookkeeping and crash later). The slice is a per-person entry, dropped when his job stops matching `[person+0x278]+0x40`, when he leaves the list, on a load or fast travel, or after `time` (default: until the corpse despawns, at most 60 s). Every read in a hook is SEH-wrapped (as `HeadwearGame.cpp`). The first fault turns slicing off until restart, logged |
+| **The game's own dismember on the same body** | A sliced body takes no row cut: the slice wins for the torso, and a neck or limb cut keeps its own path. The game's finisher pairs are never sliced (`finisher keep`: the game owns the body) |
+
+## 3. Triggers
+
+**The cut's plane:**
+
+- `n = normalize(blade × motion)` at the contact, through the contact point. `blade` is hilt to tip
+  and `motion` is the tip's velocity (already computed for `across`).
+- A thrust (motion along the blade) has no plane: it is never sliced (the existing thrust test).
+
+**Where on him:** the torso. Both are needed:
+
+- the plane crosses his spine chain between the pelvis and the collar (by his joints, as the neck
+  test);
+- the contact is not the neck (14 cm of the neck line) and not a limb bone. Those keep their own
+  systems.
+
+The angle between the spine's axis and the plane must be `across` (30 deg) or more. A cut almost
+along the spine would split him lengthways: an MGR-style vertical halving, left for later
+(`vertical on`).
+
+**When:**
+
+| Trigger | Rule | From the logs [live] |
+|---|---|---|
+| **Mushin** | Any killing Mushin strike (the own dash hit: a cut along the dash at 3000 cm/s or faster) or any killing real hit in the focus; power ≥ `mushin_power` (0.8); the plane from the blade at the contact, or for the dash, the dash and the blade | 10 Mushin strike probe lines: 9 killed, power median 1.10 (0.42 to 1.22) |
+| **Two hands** | A killing real hit with both hands on the hilt (`two-hand:` grip), the tip at `speed` (2500 cm/s) or more over 120 cm, i.e. HeavySwing's two-handed heavy; DamagePower ≥ `power` (1.0) | 137 real-hit speeds: median 1635, p75 2739, p90 3458, max 4898 cm/s. Two-handed heavies logged 2558 to 3937 cm/s, one-handed heavies 4003+. Killing real hits had power median 0.97 (0.42 to 1.32). So 2500 cm/s with power 1.0 is roughly the top quarter of swings: a deliberate big two-handed cut |
+| **Never** | One-handed swings, whatever the speed (the owner's "2 handed"); the Iai Flash, the challenge chain-slash (until asked); thrusts; the game's finishers | |
+
+**Who:**
+
+- **Never:**
+  - Jin, allies, horses, Kage-Kubi's target;
+  - bosses, duels and named story enemies (EliteBoss.h, as HeadLaunch);
+  - anyone in a pair move;
+  - anyone when the game's Blood option is off.
+- **Brutes:** `skip_brutes on` by default, as decapitation (the owner excluded them there). Their
+  armour is thick and their meshes are unseen.
+- **Animals:** off in stage 1 (other rigs; the spine test needs their joint names, HIT-REACTIONS'
+  animal table).
+
+**Rate:**
+
+- `max` 2 sliced bodies at once;
+- `gap` 400 ms between slices;
+- in a Mushin chain, every strike may slice, up to `max`. The oldest slice is kept as it is, and
+  the next cut falls back to the plain dismember.
+
+## 4. `slice.txt` (proposed)
+
+A new switch file, registered in `src/launcher/LauncherCore.h` and `tools/uninstall.ps1`
+(launcher_selftest). It is separate from dismember.txt because it changes start-up hooks.
+
+| Word | Default | What |
+|---|---|---|
+| `off` / `probe` / `on` | stage-dependent (`probe` in stage 0) | nothing / the read-only trace and logs / slicing |
+| `fixed` | | stage 1: a fixed plane at his death (horizontal, through his chest joint), no trigger rules |
+| `mushin on\|off` | on | Mushin kills slice |
+| `two_hand on\|off` | on | two-handed heavy kills slice |
+| `speed <cm/s>` | 2500 | the least tip speed for a two-handed slice |
+| `power <x>` | 1.0 | the least DamagePower power, two hands |
+| `mushin_power <x>` | 0.8 | the least power in Mushin |
+| `across <deg>` | 30 | the least angle between the spine and the plane |
+| `push <x>`, `push_most <cm/s>`, `apart <cm/s>`, `lift <cm/s>` | 0.3, 900, 60, 100 | the upper half's start |
+| `spin <deg/s>` | 120 | its tumble |
+| `fly_most <cm>` | 120 | its farthest from the body |
+| `cap on\|off` | on | the flesh cap |
+| `shadow on\|off` | on once the shadow matrices are found | cut his shadow too |
+| `max <n>`, `gap <ms>` | 2, 400 | the rate |
+| `skip_brutes on\|off` | on | |
+
+## 5. Staged plan
+
+| Stage | What | Effort | Selftests | Log lines to verify live |
+|---|---|---|---|---|
+| **0** | **Read-only probe** (`slice.txt probe`). Extend DrawTrace to record:<br>• the root arguments (`SetGraphicsRootConstantBufferView`/`ShaderResourceView`/`DescriptorTable` with GPU addresses), as BODY-CULL-PLAN b2 step 2 already plans;<br>• the PSO bound to each draw, and the root signature's flags and size.<br>Log, without changing a call:<br>• every PSO's VS output signature (`OSG1`/`OSG5`) and container kind (DXIL/DXBC);<br>• for one marked enemy: his binder calls' constant-block pointers, the GPU address they map to, and whether a D3D12 draw on the same list follows with that address bound, or on the same thread right after site A/B;<br>• which passes (depth targets) his draws are in;<br>• whether `CreatePipelineState`/pipeline libraries are used. | 1 day + one bout | `drawtrace_format` checks for the new record kinds; a pure signature parser (`slice_selftest`) | `slice probe: his draws: N in the main pass, N shadow; tagged by constant address N of N (thread N of N); PSOs P (VS signature S: 7 outputs SV_Position TEXCOORD0..5, DXIL); root signature R: 41 of 64 DWORDs, flags F` |
+| **1** | **The smallest proof.** `slice.txt fixed`: at a killed enemy's death, a fixed horizontal plane through his chest joint.<br>• The root-CBV append at start-up.<br>• The variant built on a worker (warmed at his first hit).<br>• His main-view draws drawn with the variant, **lower copy only** (the upper half simply gone).<br>• Logged: GPU time of his draws, frame time.<br>No caps, no motion, no shadow. | 2 to 3 days | `slice_selftest`: plane math (world, joint frame), the GS's clip sign (a CPU mirror of the GS), constant packing, the list of owners, the root-signature append (parse and serialize a sample blob, the 64-DWORD refusal) | `slice: X sliced (fixed plane at chest joint J, 142 cm): 31 of 31 draws variant (0 refused: ...), variants ready in 84 ms (worker)`; `slice: gpu +0.12 ms, frame 11.1 ms (90 Hz held)`; refusals `slice: X not sliced: <no variant \| unknown VS signature \| root signature full \| not tagged>` |
+| **2** | **The moving halves.** The GS's upper copy with `T(t)`; the plane in the cut joint's frame; the world clock; the ground test; `fly_most`; motion vectors | 2 days | the flight on the world clock (slow motion, pause), ground contact, the bound, the stuck plane under a moving joint | `slice: X upper half flies: v (x,y,z) cm/s along the cut, spin S deg/s; lands at D cm after T ms` |
+| **3** | **Caps, blood, shadows.** The back-face cap variant with plane depth; gash spots along the cut on both halves; the mod's spray; the shadow cameras' matrices (RE) and the variant in shadow passes | 2 to 3 days | cap depth math against GameDepth.h (reverse-Z), the ray-plane depth | `slice: X capped (N draws), blood: N spots; shadow: cascades 0-3 cut` |
+| **4** | **The triggers** (section 3) through `dismember::NoteHit`: Mushin and two-handed rules, the plane from the blade, the torso test, exclusions, the rate | 1 day | the rules (`slice_selftest`), against hits replayed from today's logs | `slice: swing N (both hands, 2840 cm/s, power 1.12) cuts X across the torso at 31 deg to his spine: sliced`; `slice: not sliced: one hand \| 2210 cm/s < 2500 \| the neck (decapitation) \| a brute` |
+| 5 | Later, if asked: the vertical halving, brutes, animals per rig, a cut that does not kill (a wound only) | | | |
+
+**Stage 1's first live run.**
+
+1. Put `slice.txt` with `fixed` in the game folder. Start from the launcher and record the bout.
+2. Kill a swordsman with any hit.
+3. Look for:
+   - his body above the chest gone from both eyes;
+   - his shadow whole (expected in stage 1);
+   - no flicker when he changes LOD;
+   - the frame rate held.
+4. Read the stage-1 lines.
+
+**Stop rule:** if stage 0 shows neither the constant address nor the thread tags the victim's D3D12
+draws, stop before stage 1. The engine-level swap (1a, way 3) is then a separate research task.
+
+## 6. Prior art (ideas only, clean room)
+
+- **Metal Gear Rising: Revengeance, Blade Mode.** The player aims a free cutting plane and the game
+  cuts enemies along it in real time. The first strike follows the on-screen line. The developers
+  said cutting was hard to build because of memory, and that they limited how fast cuts may follow
+  each other so as not to strain the system. That fits a rate limit like `gap` here.
+  ([Wikipedia](https://en.wikipedia.org/wiki/Metal_Gear_Rising:_Revengeance),
+  [Siliconera](https://www.siliconera.com/the-challenges-of-creating-metal-gear-risings-blade-mode/),
+  [Softpedia](https://games.softpedia.com/blog/Metal-Gear-Rising-Revengeance-Cutting-Mechanics-Were-Hard-to-Implement-330508.shtml),
+  [Kotaku](https://kotaku.com/metal-gear-rising-revengeance-tutorial-teaches-you-to-5927694))
+- **Fruit Ninja-style slicing:** a swipe line becomes a plane, and the object becomes two halves
+  with a flat flesh face that fly apart along the swipe. The halves only need to read as halves for
+  a second.
+- **Clip planes with caps** (cross-section rendering): the stencil capping method (back faces
+  increment, front faces decrement, a cap plane where non-zero), and its limits (closed meshes only).
+  ([SIGGRAPH 99 advanced OpenGL notes](https://ii.uni.wroc.pl/~anl/cgfiles/Sig99AdvOpenGLnotes/node21.html),
+  [clipping-with-caps](https://github.com/daign/clipping-with-caps),
+  [three.js discussion](https://discourse.threejs.org/t/clipping-plane-stencil-capping/74018),
+  [BioDigital cross-section write-up](https://shrekshao.github.io/2016/08/27/BioDigital-Intern-Review-3-Cross-Section))
+- **Real skinned-mesh slicing** in engines (a copy of the character mesh cut by a plane into two
+  skinned meshes, each with its own skeleton or ragdoll). This shows the memory and duplication cost
+  that 1c rejects.
+  ([80.lv: real-time slicing and dismemberment in UE5](https://80.lv/articles/elevate-your-ue5-game-s-interactivity-with-real-time-slicing-dismemberment),
+  [80.lv: dismemberment gore in Unity](https://80.lv/articles/creating-realistic-dismemberment-gore-effects-in-unity),
+  [Unreal forum: slicing skeletal meshes](https://forums.unrealengine.com/t/testing-slice-and-cut-meshes-and-skeletal-meshes/92325?page=5),
+  [GutBox devlog](https://luzemrik.itch.io/gutbox/devlog/475023/some-info-on-the-gore-tech))
+- **VR melee games** (Blade & Sorcery, GORN, and similar) sever limbs on hard, well-aimed hits. At a
+  high level, the same gates as here apply: speed, edge alignment, and a kill or a weak joint. No
+  public technical detail of their cut was found, so nothing here is taken from them. Half-Life: Alyx
+  has no blade slicing.
+
+## Sources
+
+Public pages are linked in section 6. Everything else is this repository's code and docs, the game
+folder's logs and draw traces, and read-only disassembly of the installed exe (`+0xAAE0C0`'s calls,
+`+0x9A2450`'s state cache, the exe's strings).
