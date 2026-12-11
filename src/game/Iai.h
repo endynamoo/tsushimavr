@@ -91,7 +91,9 @@ inline constexpr float kSpeedLeast = 10.0f;
 inline constexpr float kSpeedMost = 4000.0f;
 // Degrees off the draw line (the scabbard's axis) the hand must move: a pull straight along it
 // is about 0, a sweeping cut 40 to 90.
-inline constexpr float kAcrossDefault = 10.0f;  // 2026-12-10 (was 30): the owner's live tune
+// 2026-12-11 (was 10): the owner, "Iai Flash should always trigger when you draw fast no matter
+// what": by default the speed alone decides (`across` may still ask for a cut across the line).
+inline constexpr float kAcrossDefault = 0.0f;
 // cm on the ground: how far the enemy may be. The counter covers no distance, and real parries
 // were 0.8 to 1.3 m apart; 1 to 3 m.
 inline constexpr float kReachDefault = 300.0f;  // 2026-12-10 (was 2.5 m): the owner's live tune
@@ -107,6 +109,12 @@ inline constexpr float kDashReachMost = 2000.0f;  // the census lists 20 m (AllF
 inline constexpr float kDashConeDefault = 60.0f;
 inline constexpr float kDashConeLeast = 10.0f;
 inline constexpr float kDashConeMost = 90.0f;
+// In the air (2026-12-11, the owner: "even in the air"): a dash may go to an enemy this far below
+// Jin's feet (a jump, a fall, a leap off a roof), as well as AllFoes.h kDashHeight above or below.
+inline constexpr float kDashBelow = 1500.0f;
+inline bool DashableFromJin(float dz, float level) {
+    return std::isfinite(dz) && dz <= level && dz >= -(level > kDashBelow ? level : kDashBelow);
+}
 // The fallback hit: only this near (the blade's reach, OwnDash.h kArrive), never a pull.
 inline constexpr float kBladeReach = owndash::kArrive;
 // The fallback hit: times the weapon's damage.

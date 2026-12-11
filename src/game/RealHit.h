@@ -124,6 +124,9 @@ bool AskGuard(GuardAsk* out);
 // Any thread: Mushin's strike is not over: its game move (the dive or X) still has Jin's body,
 // or its late hit is still to come. The chain re-arms only after (Mushin.h FocusInput).
 bool MushinStrikeBusy();
+// Iai's empty flash (a fast draw with no enemy to dash to): a glint off the blade's tip. Any
+// thread.
+void EmptyFlash();
 // Any thread: Mushin's strike has Jin's body now (the dive or X): the game's animation takes his
 // arms at once (NativeFinisher.h SetQuickLetGo), as a pair of ours does.
 bool MushinStrikeHolds();

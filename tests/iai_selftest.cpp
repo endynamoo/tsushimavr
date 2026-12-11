@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 #include "game/Iai.h"
 
@@ -36,7 +37,7 @@ void TestSettings() {
     Settings s = Parse(false, "");
     Check("settings: on with no file", s.on);
     Check("settings: the defaults",
-          Near(s.speed, 35.0f) && Near(s.across, 10.0f) && Near(s.reach, 300.0f) &&
+          Near(s.speed, 35.0f) && Near(s.across, 0.0f) && Near(s.reach, 300.0f) &&
               s.cooldownMs == 6000 && Near(s.cost, 0.0f) && s.key == 0xC35806AF769BB7FFull &&
               s.strike == StrikeKind::Own && !s.keySet && AskKey(s) == 0 &&
               !s.kill && s.fallback == Fallback::Own && Near(s.damage, 4.0f) && !s.probe &&
@@ -59,7 +60,7 @@ void TestSettings() {
           s.fallback == Fallback::Own && s.key == kCounterAsk && !s.badKey);
     s = Parse(true, "speed 5 across 120 reach 0.5 damage 0.5 cost 50 cooldown 500");
     Check("settings: out of range keeps the defaults",
-          Near(s.speed, 35.0f) && Near(s.across, 10.0f) && Near(s.reach, 300.0f) &&
+          Near(s.speed, 35.0f) && Near(s.across, 0.0f) && Near(s.reach, 300.0f) &&
               Near(s.damage, 4.0f) && Near(s.cost, 0.0f) && s.cooldownMs == 6000);
     s = Parse(true, "reach 10.5");
     Check("settings: reach at most 10 m", Near(s.reach, 300.0f));
@@ -175,9 +176,17 @@ void TestExit() {
                                              Near(e.bestAcross, 20.0f));
     }
     {
-        // 2026-12-10: across 10 by default: the 16-degree draw of 14:13:58 is a flash; 5 is not.
-        Check("exit: 16 deg across is a flash now", ExitWatch::Qualifies(900.0f, 16.0f, s));
-        Check("exit: 5 deg across is still a pull", !ExitWatch::Qualifies(1000.0f, 5.0f, s));
+        // 2026-12-11: across 0 by default: every fast draw flashes, straight or across; `across
+        // 10` (the 2026-12-10 tune) still makes 5 degrees a pull.
+        Check("exit: 16 deg across is a flash", ExitWatch::Qualifies(900.0f, 16.0f, s));
+        Check("exit: straight along the line is a flash now", ExitWatch::Qualifies(1000.0f, 0.0f, s));
+        Check("exit: across 10: 5 deg is a pull", !ExitWatch::Qualifies(1000.0f, 5.0f, Parse(true, "across 10")));
+        Check("exit: slow is still no flash", !ExitWatch::Qualifies(20.0f, 60.0f, s));
+        Check("air: an enemy far below may be dashed to", DashableFromJin(-900.0f, 250.0f));
+        Check("air: not too far below", !DashableFromJin(-1600.0f, 250.0f));
+        Check("air: not a tower above", !DashableFromJin(400.0f, 250.0f));
+        Check("air: on the flat", DashableFromJin(-100.0f, 250.0f) && DashableFromJin(200.0f, 250.0f));
+        Check("air: NaN is not", !DashableFromJin(std::numeric_limits<float>::quiet_NaN(), 250.0f));
     }
     {
         ExitWatch w;
