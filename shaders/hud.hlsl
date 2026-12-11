@@ -200,8 +200,20 @@ float Edge16(float4 e, float i, float t, float3 colour, float full) {
 float NoticeWeight(float2 at) {
     return frac(sin(at.x * 12.9898 + at.y * 78.233) * 43758.5453);
 }
+// Any change the UI made (brighter or darker), past the fitted wash: the notice's card is an
+// opaque grey paper and a dark strip, so Changed (brightening only) saw it or not by what was
+// behind it, and its cover jumped with every turn of the head (2026-12-10: notice_max never
+// fired in the headset).
+float ChangedAny(float2 at, float t, float3 colour, float full) {
+    float3 x = beforeUi.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 y = source.SampleLevel(linearSampler, at, 0.0).rgb;
+    float3 to = colour - x;
+    float a = saturate(dot(y - x, to) / max(dot(to, to), 0.0001));
+    float3 d = abs(y - (x + full * a * to));
+    return smoothstep(t, 4.0 * t, max(d.r, max(d.g, d.b)));
+}
 float2 NoticeAt(float2 at, float t, float3 colour, float full) {
-    float c = Changed(at, t, colour, full);
+    float c = ChangedAny(at, t, colour, full);
     return float2(c, c * NoticeWeight(at));
 }
 // One row of HudLayout.h NoticePoint's grid (kNoticeGrid 8 over BannerPart u 0.65 to 1.00).

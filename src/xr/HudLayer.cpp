@@ -309,7 +309,19 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
         const float cover = sums[2] == sums[2] ? sums[2] : 0.0f;
         const float weighted = sums[3] == sums[3] ? sums[3] : 0.0f;
         const bool wasOff = g_notice.off;
+        const float ageBefore = g_notice.age;
         g_notice.Update(cover, weighted, dt, g_settings.noticeMax);
+        // For the next session's reading (2026-12-10: it never fired, and nothing said why): once
+        // every 30 s, what the probe saw in the banner's region.
+        static float sinceLine = 0.0f;
+        sinceLine += dt;
+        if (sinceLine >= 30.0f && !g_notice.off && g_settings.noticeMax > 0.0f) {
+            sinceLine = 0.0f;
+            Log("hud: the banner's region: cover %.1f of %d points (under %.0f: nothing), "
+                "signature %.3f, the same picture for %.1f s (was %.1f)",
+                cover, hud::kNoticeGrid * hud::kNoticeGrid, hud::kNoticeLeast,
+                cover > 0.0f ? weighted / cover : 0.0f, g_notice.age, ageBefore);
+        }
         if (wasOff != g_notice.off) {
             if (g_notice.off) {
                 Log("hud: a notice in the banner's region stayed the same for %.0f s: taken out of "

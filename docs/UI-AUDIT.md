@@ -109,7 +109,18 @@ logs, tooling.
 - **Fix.** (a) Shipped on this branch: a generic "notice that never goes" rule
   (`HudLayout.h` NoticeHold, `hud.txt notice_max`, default 8 s): the same still picture in the
   banner region for 8 s is taken out of the quads and the eyes until it goes or changes [code,
-  untested in the headset]. (b) Root fix (plan P2-1): confirm a ToolUnlockFullscreen card the
+  untested in the headset]. **It never fired live (2026-12-10 20:00 run: no `a notice in the
+  banner's region` line)**: the probe counted only what the UI *brightened* (`Changed`), and the
+  card is an opaque grey paper with a dark strip, so its cover rose and fell with whatever was
+  behind it and the "same picture" never lasted 8 s. Fixed: the notice's points use `ChangedAny`
+  (brighter or darker, past the fitted wash), and a line every 30 s logs what the probe sees.
+  (c) Shipped with it, at the source: `GameMenuGame.cpp` HideNotice looks through the shown
+  non-menu screens' UI trees every second for a text box saying "ghost weapon" / "menu to
+  unlock" (`GameMenu.h` StuckNoticeText), takes the notice's own widget (`NoticeTarget`: the
+  highest CUi above it holding only the notice) and hides it with the game's Hide, again whenever
+  the game shows it; with no widget of its own its words are faded. Logs `hud notice: the game's
+  stuck notice (...) found on screen N ...` once; `keep_notice` in `game_menu.txt` keeps it.
+  (b) Root fix (plan P2-1): confirm a ToolUnlockFullscreen card the
   game's way (its accept action, or let the VR menu's "Game menu" open the Gear tab once) so the
   unlock is acknowledged in the save; then stop treating the first START as "the pause menu".
 
