@@ -280,6 +280,9 @@ bool JinIsDead();
 // Downed: no health, his life state 2 (waiting for a revive or death): not dead, but no
 // swings, no real hits, and the game has his body and arms (bout 207).
 bool JinIsDowned();
+// Downed or dead (JinDown.h): he holds no weapon, and the mod guards, parries, counters and
+// swings nothing for him.
+bool JinIsDown();
 // JinState (Jin's health and life state, for the HUD) is declared in game/JinState.h.
 
 // Allies (Sides.h). `attacker`'s attack was on Jin (BlockHit: its hit request, or a hit the

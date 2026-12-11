@@ -13,6 +13,7 @@
 #include "game/GameMove.h"
 #include "game/IntroHorde.h"
 #include "game/JinBuffsGame.h"
+#include "game/JinDown.h"
 #include "game/JutsuGame.h"
 #include "game/KageKubiGame.h"
 #include "game/KiGame.h"
@@ -91,7 +92,9 @@ float Guard(uintptr_t jin, float damage) {
     float health = 0.0f, most = 0.0f;
     int32_t life = 0;
     if (!ReadValue(jin + kHealth, &health) || !ReadValue(jin + kMost, &most)) return damage;
-    if (ReadValue(jin + gamemove::kLifeState, &life) && life != 0) return damage;  // down already
+    // Down already (JinDown.h): the killing hit came before; every later one is the game's.
+    const bool lifeRead = ReadValue(jin + gamemove::kLifeState, &life);
+    if (!jindown::LethalGuardMay(lifeRead, life)) return damage;
     if (!Lethal(health, damage)) return damage;
     Verdict v = Verdict::Pass;
     {

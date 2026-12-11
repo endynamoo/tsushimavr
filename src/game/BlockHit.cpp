@@ -48,6 +48,15 @@ namespace tsv::blockhit {
 bool GuardForGame(unsigned ms, bool again, unsigned gapMs, bool keepLonger, const char* what) {
     namespace db = directblock;
     const uint64_t now = GetTickCount64();
+    // Downed or dead (JinDown.h): no guard asked, no LB (an arrow's swat too).
+    if (realhit::JinIsDown()) {
+        static int refused = 0;
+        if (++refused <= 8 || refused % 50 == 0) {
+            Log("direct: the guard for %s NOT asked and no LB: Jin is %s (%d so far)", what,
+                realhit::JinIsDead() ? "dead" : "DOWNED", refused);
+        }
+        return false;
+    }
     uint64_t keys[2] = {};
     const int n = db::KeysToAsk(db::LearnedKey(db::Slot::Press), db::LearnedKey(db::Slot::Down), keys);
     const bool padHolding = input::LeftShoulderHoldLeft() > 0 && !db::Held().Holding(now);
@@ -112,6 +121,7 @@ constexpr ULONGLONG kAfterDodgeMs = 700;  // no LB this soon after B
 constexpr int kWeapons = 16;
 constexpr ULONGLONG kFollowMs = 60000;
 constexpr ULONGLONG kFreshMs = 100;
+constexpr unsigned kDownLetGoMs = 150;  // LB kept up this long from each image Jin is down
 
 struct Weapon {
     uintptr_t weapon = 0;
@@ -1446,6 +1456,17 @@ bool Meets(uintptr_t request) {
         return false;
     }
     realhit::NoteAttackerOfJin(owner);  // his hit is on Jin: an enemy (Sides.h)
+    // Downed or dead (JinDown.h): no hit on him is met or dropped by the mod; the game's own down
+    // plays out (2026-12-11: the mod's guard kept him in his dying state).
+    if (realhit::JinIsDown()) {
+        static uint32_t passed = 0;
+        if (++passed <= 8 || passed % 50 == 0) {
+            Log("block: a hit on Jin by %llX passed to the game: Jin is %s, the mod meets nothing "
+                "(%u so far)",
+                static_cast<unsigned long long>(owner), realhit::JinIsDead() ? "dead" : "DOWNED", passed);
+        }
+        return false;
+    }
     ghostclones::NoteAttack(owner, address);  // Ghost Host's clones learn his attack's key
     Weapon* weapon = Follow(address);
     dodgewindow::NoteParryHit(address);  // a judged perfect's answer: its hit came
@@ -2079,6 +2100,37 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
         }
         g_checkTick = 0;
         g_jin = jin;
+    }
+    // Downed or dead (JinDown.h): no guard of his. The mod's LB let go and kept up (the player's
+    // too), its asked guard let go, no attack followed, no blade or forearm meets one, no parry.
+    {
+        static bool wasDown = false;
+        const bool down = jin && realhit::JinIsDown();
+        if (down) {
+            input::LetGoOfLeftShoulder(kDownLetGoMs);
+            const bool asked = directblock::Held().Holding(GetTickCount64());
+            directblock::Held().End();
+            if (!wasDown) {
+                int followed = 0;
+                for (Weapon& weapon : g_weapons) {
+                    followed += weapon.weapon != 0;
+                    weapon = Weapon();
+                }
+                Log("block: Jin is %s: the mod's guard stops until he is up (LB let go and kept up%s; "
+                    "%d attack(s) no longer followed; no blade or forearm meets a hit, no parry, no "
+                    "counter)",
+                    realhit::JinIsDead() ? "dead" : "DOWNED",
+                    asked ? ", the asked guard let go" : "", followed);
+            }
+            wasDown = true;
+            g_bladeTick = 0;
+            g_checkTick = 0;
+            return;
+        }
+        if (wasDown) {
+            Log("block: Jin is up again: the mod's guard follows attacks again");
+        }
+        wasDown = false;
     }
     if (!jin || !On()) {
         g_bladeTick = 0;

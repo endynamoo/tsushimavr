@@ -1951,6 +1951,10 @@ tsv_selftest(dodge_window_selftest)
 # (src/game/ParryCounter.h). Run: build\bin\parry_counter_selftest.exe
 tsv_selftest(parry_counter_selftest)
 
+# Offline checks for Jin's down (src/game/JinDown.h): downed lets go of his weapons and stops the
+# mod's guard, as his death. Run: build\bin\jin_down_selftest.exe
+tsv_selftest(jin_down_selftest)
+
 # Offline checks for deflecting arrows with the blade (src/game/ArrowPath.h). Run:
 #   build\bin\arrow_selftest.exe
 add_executable(arrow_selftest tests/arrow_selftest.cpp)

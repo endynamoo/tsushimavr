@@ -90,6 +90,9 @@ void ReleaseThenHoldLeftShoulder(unsigned gapMs, unsigned ms, bool keepLonger = 
 // How much longer the mod itself holds LB (ms), or a guard it asked by key (DirectBlock.h), 0 if
 // it does not.
 unsigned long long LeftShoulderHoldLeft();
+// Lets go of the mod's LB now, and keeps LB up for `ms` (the player's own too): Jin is downed or
+// dead (game/JinDown.h), so no guard of his may be up.
+void LetGoOfLeftShoulder(unsigned ms);
 // A guard asked of the game by key in place of an LB press (DirectBlock.h): noted as the LB
 // press would have been (LastGuardPress, LastGuardWasDodge).
 void NoteDirectGuard();
