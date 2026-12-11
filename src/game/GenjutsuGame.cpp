@@ -72,6 +72,9 @@ bool g_skyWriting = false;
 // The camera update's own.
 uintptr_t g_strikeTarget = 0;
 uint64_t g_swappedAt = 0;
+// The swap's new facing for the view (TakeSwapFacing): the tick it was set (0: none) and radians.
+std::atomic<uint64_t> g_swapFacingTick{0};
+std::atomic<float> g_swapFacing{0.0f};
 
 template <typename T>
 bool ReadValue(uintptr_t address, T* out) {
@@ -220,6 +223,10 @@ void RunSwap(uintptr_t jin, uint64_t trigAt, uint64_t now) {
         const bool movedJin = placejin::PlaceNow(jin, sw.jinTo, sw.jinYaw, saidJin, sizeof(saidJin));
         g_strikeTarget = killer;
         g_swappedAt = now;
+        if (movedJin && std::isfinite(sw.jinYaw)) {
+            g_swapFacing.store(sw.jinYaw * kPi / 180.0f, std::memory_order_relaxed);
+            g_swapFacingTick.store(GetTickCount64(), std::memory_order_release);
+        }
         Log("%s: THE SWAP with %llX (%.1f m apart): he %s; Jin %s; the smoke %s at Jin's spot, %s "
             "at his; the world %s; the stab in %.2f s",
             kName, static_cast<unsigned long long>(killer), in.apartCm / 100.0f,
@@ -445,6 +452,14 @@ void Struck(uintptr_t target, bool landed, const char* how) {
     if (landed) xr::CuePulse(0.9f, 200);
     Log("%s: the stab in his back on %llX: %s (%s); the fight goes on", kName,
         static_cast<unsigned long long>(target), landed ? "LANDED" : "did not land", how ? how : "?");
+}
+
+bool TakeSwapFacing(float* radians) {
+    if (g_swapFacingTick.load(std::memory_order_relaxed) == 0) return false;
+    const uint64_t tick = g_swapFacingTick.exchange(0, std::memory_order_acquire);
+    if (tick == 0 || GetTickCount64() - tick > 1000) return false;
+    *radians = g_swapFacing.load(std::memory_order_relaxed);
+    return true;
 }
 
 }  // namespace tsv::genjutsu

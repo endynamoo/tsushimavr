@@ -84,6 +84,7 @@
 #include "game/BattlefieldDeadGame.h"
 #include "game/OverrunGame.h"
 #include "game/GearGame.h"
+#include "game/GenjutsuGame.h"
 #include "game/EquipmentGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
@@ -21322,6 +21323,19 @@ void OnSetPose(SafetyHookContext& ctx) {
                 Log("camlock: returned, yaw=%.1f deg, facing=%.1f game camera=%.1f",
                     recenter.yaw * 57.2957795f, front * 57.2957795f,
                     heading * 57.2957795f);
+            }
+            // Genjutsu's swap turned Jin to face the killer's back: the view turns with him at
+            // once, so the stab is seen ahead and not behind (the swap is under 3 m, no teleport).
+            float swapFacing = 0.0f;
+            const bool swapped = genjutsu::TakeSwapFacing(&swapFacing);
+            if (swapped) {
+                const float was = viewHeading.Turn(0.0f);  // the view before (unchanged)
+                viewHeading.Reset();
+                facing = viewHeading.Update(heading, xr::SmoothTurning(), swapFacing);
+                Log("camlock: genjutsu swap, the view turned %.1f deg to face %.1f (Jin's body "
+                    "%.1f)",
+                    cameramath::WrapRadians(swapFacing - was) * 57.2957795f,
+                    swapFacing * 57.2957795f, front * 57.2957795f);
             }
             // Smooth turn: the view follows the game camera's turn. Snap turn: the view turns
             // by the step at once, and the game camera is not turned (turn_mode.txt).

@@ -41,4 +41,9 @@ void OnBlend(uint8_t* set, bool cutscene);
 // The camera update (RealHit's GenjutsuStrikeStep): how the stab on `target` went.
 void Struck(uintptr_t target, bool landed, const char* how);
 
+// The camera hook, once per image: true once after the swap placed Jin, with the way he now
+// faces (`radians` about +Z, the game's heading), so the view turns to face it (the killer's
+// back) for the stab. A swap over a second old is passed over.
+bool TakeSwapFacing(float* radians);
+
 }  // namespace tsv::genjutsu
