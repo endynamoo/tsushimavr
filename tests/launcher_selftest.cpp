@@ -1357,7 +1357,7 @@ void TestGuardAndHeadset() {
     Check("vr aa: vr_aa.txt is over the rule", forced.aa == VrAa::Dlss && forced.forced &&
                                                    ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Smaa).aa == VrAa::Smaa);
     Check("vr aa: vr_aa.txt's words", ParseVrAa("fsr\n") == VrAa::Fsr && ParseVrAa("DLSS") == VrAa::Dlss &&
-                                          ParseVrAa("dlaa") == VrAa::Dlaa && ParseVrAa("xess") == VrAa::Xess &&
+                                          ParseVrAa("dlaa") == VrAa::Dlaa && ParseVrAa("xess") == VrAa::Xess && ParseVrAa("fsr_native") == VrAa::FsrNative &&
                                           ParseVrAa("smaa") == VrAa::Smaa && ParseVrAa("auto") == VrAa::Keep &&
                                           ParseVrAa("") == VrAa::Keep && ParseVrAa("fsr1") == VrAa::Keep);
     // FSR per eye (upscale.txt `fsr per_eye`): native stereo gets the game's FSR on any GPU.

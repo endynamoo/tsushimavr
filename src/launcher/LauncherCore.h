@@ -170,6 +170,7 @@ inline const std::vector<Choice>& VrAaChoices() {
         {L"The game's DLSS at Quality (NVIDIA RTX)", "dlss\n"},
         {L"The game's DLAA, no upscaler (NVIDIA RTX)", "dlaa\n"},
         {L"The game's XeSS at Quality", "xess\n"},
+        {L"The game's FSR native AA, no upscaler (FSR 4 on a Radeon RX 9000)", "fsr_native\n"},
     };
     return all;
 }
@@ -1411,7 +1412,7 @@ inline bool TemporalProfile(const Profile& p) { return p.upscaler != 0 || p.aa >
 // Performance, 1 Performance, 2 Balanced, 3 Quality, 4 Ultra Quality, 5 Ultra Quality Plus.
 // Docs: docs/UPSCALE.md, docs/HEADSET-RESOLUTION.md.
 
-enum class VrAa { Keep, Smaa, Fsr, Dlss, Dlaa, Xess };
+enum class VrAa { Keep, Smaa, Fsr, Dlss, Dlaa, Xess, FsrNative };
 
 // The main GPU, for the choice: the DXGI adapter's vendor id and its name.
 enum class GpuKind { Other, Amd, NvidiaRtx, NvidiaOther, IntelArc, IntelOther };
@@ -1465,7 +1466,7 @@ inline bool NativeStereoOn(const std::string& text) {
     return on;
 }
 
-// vr_aa.txt's word: auto (or no file), smaa, fsr, dlss, dlaa, xess. Keep stands for auto.
+// vr_aa.txt's word: auto (or no file), smaa, fsr, fsr_native (FSR at native resolution as the AA, no upscaler), dlss, dlaa, xess. Keep stands for auto.
 inline VrAa ParseVrAa(const std::string& text) {
     std::istringstream in(text);
     std::string word;
@@ -1476,6 +1477,7 @@ inline VrAa ParseVrAa(const std::string& text) {
     if (word == "dlss") return VrAa::Dlss;
     if (word == "dlaa") return VrAa::Dlaa;
     if (word == "xess") return VrAa::Xess;
+    if (word == "fsr_native" || word == "fsrnative") return VrAa::FsrNative;
     return VrAa::Keep;
 }
 
@@ -1527,6 +1529,7 @@ inline const wchar_t* VrAaName(VrAa aa) {
         case VrAa::Dlss: return L"the game's DLSS at Quality";
         case VrAa::Dlaa: return L"the game's DLAA";
         case VrAa::Xess: return L"the game's XeSS at Quality";
+        case VrAa::FsrNative: return L"the game's FSR native AA, no upscaler";
         default: return L"the profile's own";
     }
 }
@@ -1562,6 +1565,10 @@ inline void ApplyVrAa(VrAa aa, std::vector<std::pair<const wchar_t*, uint32_t>>*
         case VrAa::Dlaa:
             set(L"UpscaleMethod", 0, false);
             set(L"AA", 4, false);
+            break;
+        case VrAa::FsrNative:
+            set(L"UpscaleMethod", 0, false);
+            set(L"AA", 5, false);
             break;
         case VrAa::Xess:
             set(L"UpscaleMethod", 3, false);
