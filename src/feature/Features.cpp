@@ -25,6 +25,7 @@
 #include "game/FortressGame.h"
 #include "game/RaidsGame.h"
 #include "game/RaikenGame.h"
+#include "game/IbukiGame.h"
 #include "game/GameSound.h"
 #include "game/GashGame.h"
 #include "game/GearGame.h"
@@ -157,6 +158,9 @@ void Build(Registry& r) {
     r.Add(&grasstouch::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
     // Raiken's electricity on Jin's joints (RaikenGame.h): the same particle code, after grass touch.
     r.Add(&raiken::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
+    // Ibuki's wind pulse (IbukiGame.h): the same particle code, after Raiken's; its gust is the
+    // blend's last wind write, so it wins over Mushin's for its second and a half.
+    r.Add(&ibuki::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
     // The fight-start blur: the blend's first call (OnBlendFirst), before the hub's own.
     r.Add(&fightblur::TableRow(), {.reads = {AfterMushin}});
     r.Add(&challenge::TableRow(), {.reads = {AfterTanto}});

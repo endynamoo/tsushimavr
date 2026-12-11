@@ -21,6 +21,7 @@
 #include "xr/StickChord.h"
 #include "xr/StickShift.h"
 #include "game/R3Tap.h"
+#include "game/IbukiGame.h"
 #include "game/RaikenGame.h"
 #include "xr/FreezePrompt.h"
 #include "xr/WorldUi.h"
@@ -4854,6 +4855,11 @@ void UpdateRaikenStance(bool blocked) {
                             : -1;
     }
     raiken::UpdateStance(in);
+    // Ibuki (Ibuki.h): the same rib chamber with the thumbs off the rests fills Ki. Both hands
+    // free fists by both tests (the fist gate's FREE FIST above and camera::HandFree): with a
+    // weapon, a gadget or anything else in a hand it never fires.
+    for (int side = 0; side < 2; ++side) in.free[side] = in.free[side] && camera::HandFree(side);
+    ibuki::UpdatePose(in);
 }
 
 // The fist gate (game/FistGate.h): the player's grips and triggers as they reach the pad here

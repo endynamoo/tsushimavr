@@ -50,7 +50,7 @@ inline constexpr int kAbilities = static_cast<int>(Ability::Count);
 
 enum class Source : uint8_t {
     PerfectParry, PerfectDodge, Parry, Kill, CleanKill, Decapitation, HandToHand, StandoffWin,
-    Regen, Count
+    Regen, Ibuki, Count
 };
 inline constexpr int kSources = static_cast<int>(Source::Count);
 
@@ -100,6 +100,7 @@ inline const char* SourceId(Source s) {
         case Source::HandToHand: return "hand_to_hand";
         case Source::StandoffWin: return "standoff_win";
         case Source::Regen: return "regen";
+        case Source::Ibuki: return "ibuki";
         default: return "?";
     }
 }
@@ -115,6 +116,7 @@ inline const char* SourceName(Source s) {
         case Source::HandToHand: return "a hand-to-hand kill";
         case Source::StandoffWin: return "a standoff won";
         case Source::Regen: return "out of combat";
+        case Source::Ibuki: return "Ibuki";
         default: return "?";
     }
 }
@@ -195,6 +197,7 @@ inline float DefaultGain(Source s) {
         case Source::HandToHand: return 0.35f;
         case Source::StandoffWin: return 1.00f;
         case Source::Regen: return 0.05f;  // Ki per second, out of combat
+        case Source::Ibuki: return 0.0f;   // not a table gain: Ibuki fills the pool (Pool::Fill)
         default: return 0.0f;
     }
 }
@@ -306,7 +309,7 @@ inline Config Parse(const std::string& text) {
             } else if (w == "cooldown" && AbilityOfId(words[1], &a) && v >= 0.0 && v <= 600.0) {
                 c.costs[static_cast<int>(a)].cooldownMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
                 ok = true;
-            } else if (w == "gain" && SourceOfId(words[1], &s) && s != Source::Regen && v >= 0.0 &&
+            } else if (w == "gain" && SourceOfId(words[1], &s) && s != Source::Regen && s != Source::Ibuki && v >= 0.0 &&
                        v <= kMostGain) {
                 c.gains[static_cast<int>(s)] = static_cast<float>(v);
                 ok = true;
@@ -419,6 +422,12 @@ public:
     float Earn(Source s) {
         std::lock_guard lock(lock_);
         return AddLocked(config_.gain(s));
+    }
+
+    // Ibuki (Ibuki.h): the pool to `most` at once. Returns what was added (0: it was full).
+    float Fill() {
+        std::lock_guard lock(lock_);
+        return AddLocked(config_.most - have_);
     }
 
     // Out of combat: `ms` of the regen, up to `regenTo` keys (never takes Ki away).

@@ -140,6 +140,9 @@ inline constexpr Control kControls[] = {
     // Raiken (Raiken.h): Mushin for the fists.
     {Group::Basics, L"Raiken", L"Fists at ribs, thumbs on rests", L"None",
      Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"raiken.txt", Status::New, Default::On, nullptr},
+    // Ibuki (Ibuki.h): the breath that fills Ki.
+    {Group::Basics, L"Ibuki", L"Fists at ribs, thumbs up", L"None",
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"ibuki.txt", Status::New, Default::On, nullptr},
     // --- Comfort -----------------------------------------------------------------------------
     {Group::Comfort, L"Recenter", L"Hold right stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"recenter.gif"},

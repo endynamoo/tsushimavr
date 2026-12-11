@@ -99,6 +99,9 @@ inline const std::vector<Default>& All() {
         // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:
         // on, with its defaults.
         {L"raiken.txt", ""},
+        // Ibuki (Ibuki.h, docs/IBUKI.md; 2026-12-11, the owner): the breath that fills Ki. Empty:
+        // on, with its defaults.
+        {L"ibuki.txt", ""},
         // Kage-Kubi (KageKubi.h; 2026-12-10, the owner tapped R3 among enemies and nothing came:
         // the log said "kage_kubi.txt not there ... off"). Empty: on, with its defaults.
         {L"kage_kubi.txt", ""},

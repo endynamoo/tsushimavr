@@ -158,6 +158,24 @@ void Earn(Source s, const char* what) {
         added <= 0.0f ? " (full)" : "");
 }
 
+float Fill(Source s, const char* what) {
+    if (!On()) return 0.0f;
+    const float before = The().Have();
+    const float added = The().Fill();
+    const float after = The().Have();
+    if (KeysOf(after) > KeysOf(before)) g_keyGained.store(true, std::memory_order_relaxed);
+    Log("%s: +%.2f for %s%s%s: FILLED (%.2f -> %.2f, keys %d/%d)", kName, added, SourceName(s),
+        what ? ": " : "", what ? what : "", before, after, KeysOf(after), MostKeys());
+    return added;
+}
+
+void Announce(const char* text) {
+    if (!text || !*text) return;
+    std::lock_guard lock(g_refuseLock);
+    g_refusal = text;
+    g_refusalNew = true;
+}
+
 void SetSettings(bool exists, const std::string& text) {
     static bool first = true;
     const Config c = Parse(exists ? text : std::string());
@@ -182,7 +200,7 @@ void SetSettings(bool exists, const std::string& text) {
     std::string gains;
     for (int i = 0; i < kSources; ++i) {
         const Source s = static_cast<Source>(i);
-        if (s == Source::Regen) continue;
+        if (s == Source::Regen || s == Source::Ibuki) continue;
         char one[48];
         std::snprintf(one, sizeof(one), "%s%s %g", gains.empty() ? "" : ", ", SourceId(s),
                       static_cast<double>(c.gain(s)));
