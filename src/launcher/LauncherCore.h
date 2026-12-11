@@ -503,6 +503,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The game's own item grants (ItemGrants.h): `grants block` (the default, also with no
         // file) keeps the story's helmets, masks, charms, armour and horse gear out of the
         // inventory; `blockall` every gear kind; `allow` the game's own; `probe` logs only.
+        // `notices stamp` (the default) keeps the game's item, unlock and tutorial notices off the
+        // HUD at their source; `notices keep|probe`, `stamp <kind>`, `show <kind>`.
         L"items.txt",
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",

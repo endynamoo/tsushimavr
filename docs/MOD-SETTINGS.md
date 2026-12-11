@@ -249,7 +249,7 @@ removes all of these files.
 | `tutorials.txt` | `off` |
 | `progression.txt` | `off` |
 | `item_banner.txt` | `off` |
-| `items.txt` | `grants block` |
+| `items.txt` | `grants block; notices stamp` |
 | `cutscene_skip.txt` | `off` |
 | `story.txt` | `stamp` |
 | `spirit.txt` | `on; spawn_fx legends; sound legends; final_death on; hard off` |

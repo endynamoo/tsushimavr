@@ -44,6 +44,21 @@ void TestParse() {
     Check("parse: a word not understood", ib::Parse(true, "on banana").unknown);
     Check("parse: a number's word with no number", ib::Parse(true, "seconds").unknown);
     Check("parse: a bad number", ib::Parse(true, "seconds x").unknown);
+    Check("parse: game banners not by default", !empty.gameBanners);
+    Check("parse: game", ib::Parse(true, "on game").gameBanners && !ib::Parse(true, "on game").unknown);
+    // The banner only for the mod's loot (2026-12-11); the game's own items with `game`.
+    ib::Verdict named;
+    named.banner = true;
+    named.source = ib::Source::Named;
+    ib::Verdict stop;
+    stop.banner = true;
+    stop.source = ib::Source::PromptStop;
+    ib::Verdict quiet;
+    quiet.source = ib::Source::Named;
+    Check("banner: the mod's loot", ib::ShowsBanner(named, empty));
+    Check("banner: not the game's item", !ib::ShowsBanner(stop, empty));
+    Check("banner: the game's item with game", ib::ShowsBanner(stop, ib::Parse(true, "game")));
+    Check("banner: nothing asked", !ib::ShowsBanner(quiet, ib::Parse(true, "game")));
 }
 
 void TestText() {

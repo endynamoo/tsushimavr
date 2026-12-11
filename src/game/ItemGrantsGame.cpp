@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "game/HudNoticesGame.h"
 
 namespace tsv::itemgrants {
 namespace {
@@ -166,6 +167,9 @@ void ReadSwitch(const std::wstring& dir) {
     const Config c = Parse(text);
     const int before = g_mode.exchange(static_cast<int>(c.mode), std::memory_order_relaxed);
     std::call_once(g_installOnce, Install);
+    // The game's item, unlock and tutorial notices on the HUD (HudNotices.h): the other half of
+    // the stamp, for what comes without a gear grant (ammo, techniques, tutorials, dyes).
+    hudnotice::Apply(c.notices, c.kinds);
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true) || before != static_cast<int>(c.mode)) {
         const char* what = c.mode == Mode::Block      ? "the game's helmets, masks, charms, armour and horse gear "
@@ -175,7 +179,8 @@ void ReadSwitch(const std::wstring& dir) {
                            : c.mode == Mode::Allow    ? "the game's own grants"
                                                       : "the game's grants logged only";
         Log("items: grants %s (items.txt%s): %s%s%s", ModeName(c.mode), there ? "" : " not there: the default",
-            what, c.unknown ? "; words not understood in it (grants block|blockall|allow|probe)" : "",
+            what, c.unknown ? "; words not understood in it (grants block|blockall|allow|probe, notices stamp|keep|probe, "
+                                       "stamp <kind>, show <kind>)" : "",
             g_hook ? "" : " (NOT in effect: the grant is not hooked)");
     }
 }

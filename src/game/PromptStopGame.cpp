@@ -8,6 +8,7 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "game/ItemBanner.h"
+#include "game/HudNoticesGame.h"
 #include "game/ItemBannerGame.h"
 #include "game/PromptStop.h"
 #include "xr/ViGEmGamepad.h"
@@ -104,8 +105,12 @@ int g_quiet = 0;        // taken away and not logged since the last line
 bool OnGameThread(bool play, uint64_t now) {
     const Mode fileMode = static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
     if (fileMode == Mode::Off || !CodeReady()) return false;
-    // item_banner.txt on: a stop goes at once, no A (the game never stops for the player).
-    const bool quick = fileMode != Mode::Probe && itembanner::On();
+    // item_banner.txt on: a stop goes at once, no A (the game never stops for the player). The
+    // same for a stop that comes with a notice stamped out at the source (items.txt, HudNotices.h):
+    // its card never shows, so no A is pressed for it.
+    const bool banner = itembanner::On();
+    const bool stamped = hudnotice::Near(now, hudnotice::LastStampTick(), hudnotice::kStopPairMs);
+    const bool quick = fileMode != Mode::Probe && (banner || stamped);
     const Mode mode = quick ? Mode::Release : fileMode;
     const uintptr_t base = Base();
     Entry entries[kMostEntries];
@@ -146,8 +151,14 @@ bool OnGameThread(bool play, uint64_t now) {
             continue;
         }
         ++g_taken;
-        if (quick) {
+        if (quick && banner) {
             itembanner::NoteStop(id);  // logs it; a banner if a HUD card comes with it
+            continue;
+        }
+        if (quick) {
+            Log("prompt stop: a script's time stop (dilation %d) taken away at once, no A: it came "
+                "with a notice stamped out at the source (items.txt notices)",
+                id);
             continue;
         }
         if (now - g_lastLog >= 1000) {

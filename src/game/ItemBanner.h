@@ -31,8 +31,13 @@
 // A script stop with no card (a fight's tutorial prompt) gets no banner: only a stop that a HUD
 // card or a reward screen comes with is an item. Its time stop is taken away all the same.
 //
+// Since 2026-12-11 (the owner: the banner only for genuinely new mod loot) the game's own items
+// get no banner: their notices are stamped out at the source (items.txt, HudNotices.h) and a card
+// that still comes is only kept off the headset. The word `game` brings the generic banner back.
+//
 // item_banner.txt words: `on` (an empty file is on) or `off` (the old handling: A for the
-// cards, prompt_stop.txt and progression.txt as they say); `seconds <1..15>` the banner's time;
+// cards, prompt_stop.txt and progression.txt as they say); `game` (a generic "Got: new item"
+// banner for the game's own items too); `seconds <1..15>` the banner's time;
 // `yaw <deg>` left of the view's centre and `pitch <deg>` (negative: down) for its place.
 // `#` starts a comment.
 
@@ -57,6 +62,7 @@ struct Config {
     float seconds = 4.0f;
     float yawDeg = 20.0f;    // left of the view's centre
     float pitchDeg = -30.0f; // below it
+    bool gameBanners = false; // `game`: the game's own items get the generic banner too
     bool unknown = false;    // a word not understood (logged)
 };
 
@@ -94,6 +100,8 @@ inline Config Parse(bool there, const std::string& text) {
             c.on = true;
         } else if (word == "off" || word == "0" || word == "no") {
             c.on = false;
+        } else if (word == "game") {
+            c.gameBanners = true;
         } else if (word == "seconds" || word == "yaw" || word == "pitch") {
             pending = word;
         } else {
@@ -184,6 +192,12 @@ struct Verdict {
     bool cardHidden = false;  // the card was first kept off now (logged)
     bool cardBack = false;    // a kept-off card went (logged)
 };
+
+// Whether a verdict's banner is drawn: the mod's own named loot always; the game's own items (a
+// stop's card, a reward or tool screen) only with `game`.
+inline bool ShowsBanner(const Verdict& v, const Config& c) {
+    return v.banner && (v.source == Source::Named || c.gameBanners);
+}
 
 // Pairs the game's signs of a new item: a script stop taken away (game thread), a reward or tool
 // screen (game thread), and the HUD's card (XR thread). The caller holds a lock around it. A HUD

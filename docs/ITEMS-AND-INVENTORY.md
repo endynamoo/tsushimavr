@@ -405,6 +405,63 @@ grant (the Traveler's Attire, the Director's Cut set's charm and armour), no "ne
 them, Jin still with his katana; the gear menu (START, Gear) shows none of the blocked pieces.
 Any `itembanner: slipped past` line names what still came.
 
+## 5.4 The game's notices stamped out at the source (items.txt `notices`, 2026-12-11)
+
+**What still came.** The live log of 2026-12-11 15:10:27 (a loaded save, the build with 5.3's
+block): `itembanner: a script's time stop (dilation 1) taken away at once`, then `"Got: new item"
+shown as a banner` and `slipped past the item block (... 0 of the game's grants blocked so far)`.
+No `SetGearAcquired` call at all in the session; in the same frame the half bow's arrows went 0 ->
+5 and Resolve 3 -> 4. So the card was not a gear grant: it was a HUD message a script queued
+(most likely `AmmoUnlocked` or a `Tutorial`), which 5.3's hook never sees.
+
+**The path** [static, build v1053.9.1110.1020; pefile and capstone on the player's own exe]:
+
+- Every HUD message is one of 83 kinds (the exe's names at `+0x17BC2A0`; `HudNotices.h` has them).
+  A message is made by `CreateMessage +0x6E6490(kind, layout hash, data, arg)` (or a script's own
+  object) and shown by **ENQUEUE `+0x6E5EF0(message, kind)`**: it stores the kind (`+0x30`), finds
+  the letterbox with `+0x6EFAC0` (the message's override `+0x54`, else the kind's row in the UI
+  manager `+0x348F7E0 + 0x598 + kind*0x18`; past 0x13 is none) and, when there is one, inserts the
+  message with `+0x6E6000` at `+0x6E5FEA`, **that function's only caller**.
+- A kind with no letterbox is the game's own case: `test rax, rax; je +0x6E5FEF` skips the
+  insert, the message lives on and is simply not shown. Kind 42's row (GameMenuGame.cpp) already
+  used this.
+
+**Where it is stamped.** A mid hook at `+0x6E5FE4` (just before the insert; the 21 bytes from
+`+0x6E5FDA` checked, another build is not hooked and logged). For a stamped kind it resumes at
+`+0x6E5FEF`, the game's own "no letterbox" way: no card on the HUD, nothing queued, the script
+that made it goes on as for a kind the HUD does not show. There is no letterbox race after a load
+(the row approach re-checks once a second; this sees every insert).
+
+- `notices stamp` (the default, and with no file) stamps: items `GearReceived` 1,
+  `QuestItemReceived` 4, `GearCosmeticAcquired` 45 (dyes), `GiftNew` 46, `GiftAvailable` 47;
+  unlocks `AmmoUnlocked` 2, `CharmSlotUnlocked` 3, `TalentAwarded` 5 (techniques),
+  `GhostToolUnlockReminder` 42, `GearUpgradeAvailable` 44; tutorials `OmiTraining` 17,
+  `MenuTutorial` 32, `Tutorial` 54, `Reminder` 55, `ContextualTip` 56. The pick-up tickers
+  (`Loot*`), objectives, prompts, dialogue and the story's titles stay. `stamp <kind>` / `show
+  <kind>` (number or name) change the set (`show 42` with game_menu.txt's `keep_notice`);
+  `notices keep` the game's own; `notices probe` logs only.
+- A script's time stop that comes within 3 s of a stamped notice is taken away at once with no A
+  (PromptStopGame.cpp), item_banner.txt or not.
+- The banner (item_banner.txt) is now only for the mod's own loot (`itembanner::Show`); a game
+  item's card that still comes is kept off the headset with no "Got: new item" (`game` brings the
+  generic banner back).
+- **Log:** `hud notice: the HUD's message insert hooked (+0x6E5FE4 ...)`, `hud notice: notices
+  stamp (items.txt): ...; 15 kind(s): ...`, then the first 6 of each kind: `hud notice: kind 2
+  AmmoUnlocked (unlock) into letterbox 19 Trainer: STAMPED OUT at the source (...; N stamped so
+  far); message ..., layout ...; from +0x6DA019 (+0x0) [stack ...]` or `... shown (the game's)`.
+  The `from` and `stack` addresses name the script native or the HUD code that queued it. A card
+  that still slips past logs `itembanner: slipped past ... the HUD's last message kind K NAME`.
+
+**Still not blocked (the inventory side):** the dyes' and tier upgrades' own writes, the craft
+counts (arrows, supplies: the bow and gadgets need them) and abilities stay the game's; only their
+notices are stamped. The item's name is not read (the message's data object `+0x40` holds it by
+key; not mapped yet).
+
+**Headset check:** load the 15:10 save (or a new game to the shore) and play to the bow. Expect
+`hud notice: kind N ... STAMPED OUT` at the moment the card used to come, no card, no time stop,
+no banner. Any `hud notice: kind ... shown (the game's)` line for a card still seen names the kind
+to add with `stamp <kind>`.
+
 ## 6. Open questions
 
 1. Which screen draws the cards (`RewardCelebration` or the trainer's prompt): a UI probe of the

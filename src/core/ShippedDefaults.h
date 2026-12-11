@@ -164,8 +164,9 @@ inline const std::vector<Default>& All() {
         {L"item_banner.txt", "off\n"},  // off for the release (2026-12-10): needs more testing
         // The game's own item grants blocked at the source (ItemGrants.h; the owner, 2026-12-11:
         // "maybe we completely block it and let's make our own"): the story's helmets, masks,
-        // charms, armour and horse gear never reach the inventory. The same with no file.
-        {L"items.txt", "grants block\n"},
+        // charms, armour and horse gear never reach the inventory; the game's item, unlock and
+        // tutorial notices never reach the HUD (HudNotices.h, 2026-12-11). The same with no file.
+        {L"items.txt", "grants block\nnotices stamp\n"},
         // The held-A cutscene skip OFF for 0.2 (the owner, 2026-12-09: ship it off; its spirit-start
         // path needs more testing). "on" or an empty file turns it back on.
         {L"cutscene_skip.txt", "off\n"},

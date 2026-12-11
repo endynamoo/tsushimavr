@@ -17,6 +17,8 @@
 #include <sstream>
 #include <string>
 
+#include "game/HudNotices.h"
+
 namespace tsv::itemgrants {
 
 // items.txt's `grants` word.
@@ -39,11 +41,16 @@ inline const char* ModeName(Mode m) {
 
 struct Config {
     Mode mode = Mode::Block;
+    // The game's HUD notices (HudNotices.h): `notices stamp|keep|probe`, `stamp <kind>`,
+    // `show <kind>` (a kind's number or the game's name for it).
+    hudnotice::Mode notices = hudnotice::Mode::Stamp;
+    hudnotice::Kinds kinds = hudnotice::Kinds::Defaults();
     bool unknown = false;  // a word not understood
 };
 
-// items.txt's text: `grants block|blockall|allow|probe` (or the bare word); `#` starts a comment.
-// No file, or an empty one, is `grants block`.
+// items.txt's text: `grants block|blockall|allow|probe` (or the bare word), `notices
+// stamp|keep|probe`, `stamp <kind>`, `show <kind>`; `#` starts a comment. No file, or an empty
+// one, is `grants block` and `notices stamp`.
 inline Config Parse(const std::string& text) {
     Config c;
     std::istringstream lines(text);
@@ -53,14 +60,32 @@ inline Config Parse(const std::string& text) {
         if (hash != std::string::npos) line.resize(hash);
         std::istringstream in(line);
         std::string w;
+        std::string pending;  // `notices`, `stamp` or `show`: the next word is theirs
         while (in >> w) {
+            if (pending == "notices") {
+                pending.clear();
+                if (w == "stamp") c.notices = hudnotice::Mode::Stamp;
+                else if (w == "keep") c.notices = hudnotice::Mode::Keep;
+                else if (w == "probe") c.notices = hudnotice::Mode::Probe;
+                else c.unknown = true;
+                continue;
+            }
+            if (pending == "stamp" || pending == "show") {
+                const int kind = hudnotice::KindFromWord(w.c_str());
+                if (kind < 0) c.unknown = true;
+                else c.kinds.Set(kind, pending == "stamp");
+                pending.clear();
+                continue;
+            }
             if (w == "grants") continue;
-            if (w == "block") c.mode = Mode::Block;
+            if (w == "notices" || w == "stamp" || w == "show") pending = w;
+            else if (w == "block") c.mode = Mode::Block;
             else if (w == "blockall") c.mode = Mode::BlockAll;
             else if (w == "allow") c.mode = Mode::Allow;
             else if (w == "probe") c.mode = Mode::Probe;
             else c.unknown = true;
         }
+        if (!pending.empty()) c.unknown = true;  // `notices` or `stamp` with nothing after it
     }
     return c;
 }

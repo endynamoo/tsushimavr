@@ -86,12 +86,71 @@ void TestDecide() {
                                            Decide(Mode::BlockAll, G(-1)) == Verdict::Pass);
 }
 
+namespace hn = tsv::hudnotice;
+
+void TestNotices() {
+    // The kinds' names: the exe's table (+0x17BC2A0), spot checks at both ends and the known ones.
+    Check("notice: 83 kinds", hn::kKinds == 83);
+    Check("notice: names", std::string(hn::KindName(0)) == "SimpleDialog" &&
+                               std::string(hn::KindName(2)) == "AmmoUnlocked" &&
+                               std::string(hn::KindName(42)) == "GhostToolUnlockReminder" &&
+                               std::string(hn::KindName(54)) == "Tutorial" &&
+                               std::string(hn::KindName(82)) == "LegendsSecretSkin" &&
+                               std::string(hn::KindName(83)) == "?" && std::string(hn::KindName(-1)) == "?");
+    // The default set: items, unlocks and tutorials; the tickers, objectives, prompts and titles stay.
+    const hn::Kinds d = hn::Kinds::Defaults();
+    const int stamped[] = {1, 2, 3, 4, 5, 17, 32, 42, 44, 45, 46, 47, 54, 55, 56};
+    bool all = true;
+    for (int k : stamped) all = all && d.Has(k);
+    Check("notice: item, unlock and tutorial kinds stamped", all);
+    Check("notice: default count", d.Count() == 15);
+    Check("notice: loot tickers kept", !d.Has(26) && !d.Has(27) && !d.Has(30));
+    Check("notice: objectives kept", !d.Has(35) && !d.Has(36) && !d.Has(34));
+    Check("notice: prompts and dialog kept", !d.Has(0) && !d.Has(10) && !d.Has(11) && !d.Has(15));
+    Check("notice: story titles kept", !d.Has(68) && !d.Has(70) && !d.Has(6) && !d.Has(7));
+    Check("notice: groups", hn::GroupOf(1) == hn::Group::Item && hn::GroupOf(2) == hn::Group::Unlock &&
+                                hn::GroupOf(54) == hn::Group::Tutorial && hn::GroupOf(36) == hn::Group::Other);
+    // A kind by number or by name.
+    Check("notice: kind by number", hn::KindFromWord("54") == 54 && hn::KindFromWord("0") == 0);
+    Check("notice: kind by name", hn::KindFromWord("showstopper") == 6 &&
+                                      hn::KindFromWord("AmmoUnlocked") == 2);
+    Check("notice: not a kind", hn::KindFromWord("83") == -1 && hn::KindFromWord("banana") == -1 &&
+                                    hn::KindFromWord("") == -1 && hn::KindFromWord("Tutorials") == -1);
+    // items.txt's notice words.
+    const ig::Config none = ig::Parse("");
+    Check("notice parse: no file stamps", none.notices == hn::Mode::Stamp && none.kinds.Count() == 15);
+    Check("notice parse: shipped text", !ig::Parse("grants block\nnotices stamp\n").unknown &&
+                                            ig::Parse("grants block\nnotices stamp\n").mode == ig::Mode::Block);
+    Check("notice parse: keep", ig::Parse("notices keep").notices == hn::Mode::Keep);
+    const ig::Config probe = ig::Parse("grants block\nnotices probe");
+    Check("notice parse: probe is the notices' here", probe.notices == hn::Mode::Probe &&
+                                                         probe.mode == ig::Mode::Block && !probe.unknown);
+    const ig::Config edits = ig::Parse("stamp showstopper\nshow 54 # the tutorials back\nstamp 6");
+    Check("notice parse: stamp and show", edits.kinds.Has(6) && !edits.kinds.Has(54) &&
+                                              edits.kinds.Has(2) && !edits.unknown);
+    Check("notice parse: a bad kind", ig::Parse("stamp banana").unknown);
+    Check("notice parse: a word with nothing after", ig::Parse("notices").unknown && ig::Parse("show\n54").unknown);
+    Check("notice parse: a bad mode", ig::Parse("notices maybe").unknown);
+    // The verdict.
+    Check("notice decide: stamped", hn::Decide(hn::Mode::Stamp, d, 2) == hn::Verdict::Stamp);
+    Check("notice decide: other shown", hn::Decide(hn::Mode::Stamp, d, 36) == hn::Verdict::Show);
+    Check("notice decide: keep shows", hn::Decide(hn::Mode::Keep, d, 2) == hn::Verdict::Show);
+    Check("notice decide: probe", hn::Decide(hn::Mode::Probe, d, 54) == hn::Verdict::WouldStamp &&
+                                      hn::Decide(hn::Mode::Probe, d, 36) == hn::Verdict::Show);
+    Check("notice decide: not a kind shown", hn::Decide(hn::Mode::Stamp, d, -1) == hn::Verdict::Show &&
+                                                 hn::Decide(hn::Mode::Stamp, d, 200) == hn::Verdict::Show);
+    // A stop paired with a stamped notice (PromptStopGame.cpp): within 3 s either way.
+    Check("notice near", hn::Near(10000, 8000, hn::kStopPairMs) && hn::Near(8000, 10000, hn::kStopPairMs) &&
+                             !hn::Near(20000, 8000, hn::kStopPairMs) && !hn::Near(5000, 0, hn::kStopPairMs));
+}
+
 }  // namespace
 
 int main() {
     TestParse();
     TestGroups();
     TestDecide();
+    TestNotices();
     std::printf("item_grants_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
