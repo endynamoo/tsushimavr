@@ -1300,7 +1300,7 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_endLines.skipped()), kMemberLines,
         static_cast<unsigned long long>(kMemberLineMs / 1000));
     Log("spawn: our persons: %d live in the table (%llu not kept: full), %llu ended with their roster, "
-        "%llu ended when calm play stopped, %llu end faults; rosters held %d (%llu taken, %llu let go, "
+        "%llu left to the game when calm play stopped, %llu end faults; rosters held %d (%llu taken, %llu let go, "
         "%llu NOT held); roster ends seen %llu",
         g_people.count(), static_cast<unsigned long long>(g_people.full()),
         static_cast<unsigned long long>(g_endedWithRoster),
@@ -1559,25 +1559,26 @@ void Tick(bool playing) {
     const uintptr_t jin = Get<uintptr_t>(base + horde::kLocalHero, 0);
     g_calm.Update(playing && jin && PersonAlive(jin), now);
     const bool calm = g_calm.Ok(now);
-    // Calm play stopped (Jin down or dead, a warp, out of play): all our persons end now, before
-    // the world's teardown can meet them (crashes 8 and 10).
+    // Calm play stopped (Jin down or dead, a warp, out of play): our persons are let go of, NOT
+    // ended. They are left to the game, which ends them with their roster or in the world's unload,
+    // as it does its own people.
+    // Ending them here with the game's entity end (+0x849E30), from outside the game's own order,
+    // was the common root of the death and teardown crashes: 2026-12-10 19:29 (crash 13), and
+    // 2026-12-11 15:14:43, 16:43:54 and 17:02:42. Each came 5 to 54 s after this end of 6 to 14 of
+    // our persons, and no session without it crashed. What the game still held of them turned
+    // into freed memory: a CUi's animation list called a freed element's [vtable+0x48] = 0
+    // (15:14), a script wait read an id gone from the script VM (16:43), and the small-block heap's
+    // free list was corrupted (17:02, a link with its byte +4 zeroed). The ending was a workaround
+    // for crashes 8 and 10, whose root was a roster destroyed before its end (crash 13), held by
+    // RescuedRosters since.
     if (CalmEnded(g_wasCalm, calm) || (!playing && g_people.count())) {
         uintptr_t ps[MadePeople::kSize] = {};
         const int n = g_people.Take(0, 0, ps, MadePeople::kSize);
-        int ended = 0;
-        for (int i = 0; i < n; ++i) {
-            if (!IsPerson(ps[i])) continue;
-            if (CallEndEntity(ps[i])) {
-                ++ended;
-            } else {
-                ++g_endFaults;
-            }
-        }
-        g_endedOutOfPlay += static_cast<uint64_t>(ended);
+        g_endedOutOfPlay += static_cast<uint64_t>(n);
         if (n) {
-            Log("spawn: calm play stopped (Jin down or dead, or out of play): %d of our %d person(s) "
-                "ended before the world can be torn down",
-                ended, n);
+            Log("spawn: calm play stopped (Jin down or dead, or out of play): %d person(s) of ours let "
+                "go of, left to the game (their roster's end or the world's unload ends them)",
+                n);
         }
     }
     g_wasCalm = calm;
