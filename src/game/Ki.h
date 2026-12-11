@@ -514,17 +514,17 @@ inline int MeterText(float have, float most, char* out, size_t size) {
     return std::snprintf(out, size, "Ki [%s] %d/%d, next %d%%", bar, keys, slots, part);
 }
 
-// "1 key", "2 keys", "0.5 keys".
+// "1 Ki", "2 Ki", "0.5 Ki" (2026-12-11, the owner: just "Ki", never "keys").
 inline int KeysText(float need, char* out, size_t size) {
     const float whole = std::round(need);
     if (std::fabs(need - whole) < kSlack) {
         const int n = static_cast<int>(whole);
-        return std::snprintf(out, size, "%d key%s", n, n == 1 ? "" : "s");
+        return std::snprintf(out, size, "%d Ki", n);
     }
-    return std::snprintf(out, size, "%.1f keys", need);
+    return std::snprintf(out, size, "%.1f Ki", need);
 }
 
-// The refusal's banner: "Chi-Homura: 1 key, you have 0 (+0.9)" or "Chi-Homura: 4.2 s".
+// The refusal's banner: "Chi-Homura: 1 Ki, you have 0 (+0.9)" or "Chi-Homura: 4.2 s".
 inline int RefuseText(const char* name, const Ask& ask, char* out, size_t size) {
     if (ask.why == Refusal::Cooldown) {
         return std::snprintf(out, size, "%s: %.1f s", name, ask.leftMs / 1000.0);
@@ -598,8 +598,8 @@ public:
                 std::snprintf(text, size, "%s", refusal_.c_str());
             } else {
                 const int n = MeterText(in.have, in.most, text, size);
-                if (in.now < keyUntil_ && n > 0 && static_cast<size_t>(n) + 7 < size) {
-                    std::snprintf(text + n, size - static_cast<size_t>(n), "  +key");
+                if (in.now < keyUntil_ && n > 0 && static_cast<size_t>(n) + 8 < size) {
+                    std::snprintf(text + n, size - static_cast<size_t>(n), "  +1 Ki");
                 }
             }
             const std::string now(text);

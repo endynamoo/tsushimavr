@@ -203,11 +203,11 @@ void TestTexts() {
     ask.have = 0.9f;
     ask.need = 1.0f;
     RefuseText("Chi-Homura", ask, text, sizeof(text));
-    Check("refuse: the owner's case", std::strcmp(text, "Chi-Homura: 1 key, you have 0 (+0.9)") == 0);
+    Check("refuse: the owner's case", std::strcmp(text, "Chi-Homura: 1 Ki, you have 0 (+0.9)") == 0);
     ask.have = 1.0f;
     ask.need = 3.0f;
     RefuseText("Hachiman's Fury", ask, text, sizeof(text));
-    Check("refuse: keys", std::strcmp(text, "Hachiman's Fury: 3 keys, you have 1") == 0);
+    Check("refuse: keys", std::strcmp(text, "Hachiman's Fury: 3 Ki, you have 1") == 0);
     ask.why = Refusal::Cooldown;
     ask.leftMs = 4200;
     RefuseText("Chi-Homura", ask, text, sizeof(text));
@@ -253,7 +253,7 @@ void TestReadout() {
     in.keyGained = true;
     in.have = 3.0f;
     out = r.Update(in, text, sizeof(text));
-    Check("readout: running, +key", out.show && std::strcmp(text, "Ki [###--] 3/5  +key") == 0);
+    Check("readout: running, +key", out.show && std::strcmp(text, "Ki [###--] 3/5  +1 Ki") == 0);
 }
 
 }  // namespace
