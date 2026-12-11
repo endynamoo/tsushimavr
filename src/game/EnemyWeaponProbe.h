@@ -20,8 +20,14 @@
 //   `watch` s, which then only bounds the once-a-second lines). Its numbers: "turn 0" (degrees
 //   round its blade in the hand), "slide 0" (cm: the hand along its handle, + toward the tip),
 //   "damage 0" (of the katana's hit; 0: its class's own, ForeignWeapon.h).
+// - `probe` (docs/MORE-WEAPONS.md P0, log only, for P1 to P3): at the death, each followed
+//   weapon's box on all three axes, its thin and long axes, where the enemy's two hands (joints
+//   632 and 634) and the joint it hangs on are in its frame and along its length from the butt;
+//   for a shield, which way its face (the thin axis) points against his facing. Then followed
+//   until the game removes it (not only `watch` s): while Jin holds it, "still mine" every 5 s,
+//   or "GONE while held"; once gone, how long it lived, lay and was held.
 //
-// Words: "off", "pull", "take", "range 15" (m), "watch 120" (s), "every 1" (s), "max 8" (weapons
+// Words: "off", "probe", "pull", "take", "range 15" (m), "watch 120" (s), "every 1" (s), "max 8" (weapons
 // followed), "turn 0", "slide 0", "damage 0".
 
 #include <cmath>
@@ -33,6 +39,7 @@
 #include "game/EnemyGuard.h"  // IsWeapon, IsShield
 #include "game/ForcePull.h"
 #include "game/Recoil.h"      // ClassOf
+#include "game/WeaponTypes.h"
 
 namespace tsv::enemyweapons {
 
@@ -66,6 +73,7 @@ struct Switch {
     bool on = false;
     bool pull = false;
     bool take = false;      // E3: take them (implies pull)
+    bool probe = false;     // P0: the lines for P1 to P3 (log only)
     float range = 1500.0f;  // cm
     float watch = 120.0f;   // s
     float every = 1.0f;     // s
@@ -91,7 +99,8 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
             return false;
         };
         if (word == "off") s.on = false;
-        else if (word == "on" || word == "probe") s.on = true;
+        else if (word == "on") s.on = true;
+        else if (word == "probe") s.on = s.probe = true;
         else if (word == "pull") s.pull = true;
         else if (word == "take") s.take = s.pull = true;
         else if (word == "turn" && number(-180.0f, 180.0f)) s.turn = v;
@@ -102,14 +111,23 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "every" && number(0.1f, 60.0f)) s.every = v;
         else if (word == "max" && number(1.0f, static_cast<float>(kMostFollowed))) s.most = static_cast<int>(v);
     }
-    if (!s.on) s.pull = s.take = false;
+    if (!s.on) s.pull = s.take = s.probe = false;
     return s;
 }
 
 inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
     if (!s.on) return std::snprintf(out, size, "off");
+    int n = 0;
+    if (s.probe) {
+        n = std::snprintf(out, size,
+                          "PROBE (log only: each type's box, hands and face, followed until the game "
+                          "removes it, held or not); ");
+        if (n < 0 || static_cast<size_t>(n) >= size) return n;
+        out += n;
+        size -= static_cast<size_t>(n);
+    }
     if (s.take) {
-        return std::snprintf(out, size,
+        return n + std::snprintf(out, size,
                              "ON, TAKE: the weapons of enemies dying within %.0f m, followed (lines for "
                              "%.0f s, every %.1f s), at most %d; a grip at a dead swordsman's sword or a "
                              "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
@@ -117,7 +135,7 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                              s.range / 100.0f, s.watch, s.every, s.most, s.turn, s.slide,
                              s.damage > 0.0f ? "" : "its class's, not ", s.damage);
     }
-    return std::snprintf(out, size,
+    return n + std::snprintf(out, size,
                          "ON (read only): the weapons of enemies dying within %.0f m, followed for "
                          "%.0f s (a line every %.1f s), at most %d; the force pull %s",
                          s.range / 100.0f, s.watch, s.every, s.most,
@@ -141,27 +159,8 @@ inline Class ClassOfType(int32_t type, float length) {
         default: return Class::Sword;
     }
 }
-inline const char* TypeName(int32_t type) {
-    switch (type) {
-        case 7: return "katana";
-        case 8: case 9: return "saber";
-        case 15: return "spear";
-        case 16: return "halberd";
-        case 17: return "round shield";
-        case 18: return "tall shield";
-        case 56: return "buckler";
-        case 33: return "mace";
-        case 44: case 45: return "hook sword";
-        case 48: return "pike";
-        case 49: return "elite sword";
-        case 50: return "heavy axe";
-        case 53: return "glaive";
-        case 59: return "bladed staff";
-        case 10: return "bow";
-        case 20: return "an archer's (20, not in the table)";
-        default: return "?";
-    }
-}
+// As the logs name it (WeaponTypes.h: the game's own list of 80).
+inline const char* TypeName(int32_t type) { return weapontypes::NameOf(type); }
 // The force pull may see it (E3 takes swords first; poles and heavy ones are seen too).
 inline bool Pullable(Class c) { return c == Class::Sword || c == Class::Pole || c == Class::Heavy; }
 
@@ -290,6 +289,98 @@ private:
     float stillFrom_ = -1.0f;
     float restAt_[3] = {};
     bool moved_ = false;
+};
+
+// --- The P0 probe (docs/MORE-WEAPONS.md section 6) ------------------------------------------------
+
+// Its box on all three axes: the sizes (cm), the thinnest (a shield's face is across it) and the
+// longest. An axis whose size is not a number counts as neither.
+struct Axes {
+    float size[3] = {NAN, NAN, NAN};
+    int thin = -1;
+    int longest = -1;
+};
+inline Axes AxesOf(const float low[4], const float high[4]) {
+    Axes a;
+    for (int k = 0; k < 3; ++k) {
+        const float d = high[k] - low[k];
+        if (!std::isfinite(d) || !(d >= 0.0f)) continue;
+        a.size[k] = d;
+        if (a.thin < 0 || d < a.size[a.thin]) a.thin = k;
+        if (a.longest < 0 || d > a.size[a.longest]) a.longest = k;
+    }
+    return a;
+}
+inline char AxisName(int k) { return k == 0 ? 'X' : k == 1 ? 'Y' : k == 2 ? 'Z' : '?'; }
+
+// A point's place along its Z from the butt (cm), and that as a share of its length (0 the butt,
+// 1 the tip). NAN when the box cannot be read.
+inline float FromButt(float z, float low, float high) {
+    return std::isfinite(z + low + high) && high > low ? z - low : NAN;
+}
+inline float AlongShare(float z, float low, float high) {
+    const float b = FromButt(z, low, high);
+    return std::isfinite(b) ? b / (high - low) : NAN;
+}
+
+// Which way the axis `k` of `matrix` (a row-major world matrix, rows X Y Z place) points against
+// `facing` (his +0x150 row), seen from above: the cosine, + where he faces. NAN when either is
+// flat or unread. A shield's face is its thin axis.
+inline float FaceCosine(const float matrix[16], int k, const float facing[3]) {
+    if (k < 0 || k > 2) return NAN;
+    const float ax = matrix[k * 4], ay = matrix[k * 4 + 1];
+    const float a = std::sqrt(ax * ax + ay * ay), f = std::sqrt(facing[0] * facing[0] + facing[1] * facing[1]);
+    if (!std::isfinite(a + f) || !(a > 0.05f) || !(f > 0.05f)) return NAN;
+    return (ax * facing[0] + ay * facing[1]) / (a * f);
+}
+
+// Jin's hold on a followed weapon over its life: when it is taken and let go, a "still mine" line
+// every kHeldEvery s, and whether it was held when the game removed it.
+inline constexpr float kHeldEvery = 5.0f;  // s
+enum class HoldEvent : uint8_t { None, Taken, StillMine, LetGo, GoneWhileHeld };
+class Hold {
+public:
+    // One look `t` s after the death: `taken` (in Jin's hand), `readable` (still the game's).
+    HoldEvent Update(float t, bool taken, bool readable) {
+        if (done_) return HoldEvent::None;
+        if (!readable) {
+            done_ = true;
+            if (from_ >= 0.0f) {
+                total_ += t - from_;
+                goneHeld_ = true;
+                return HoldEvent::GoneWhileHeld;
+            }
+            return HoldEvent::None;
+        }
+        if (taken && from_ < 0.0f) {
+            from_ = t;
+            line_ = t;
+            ++times_;
+            return HoldEvent::Taken;
+        }
+        if (!taken && from_ >= 0.0f) {
+            total_ += t - from_;
+            last_ = t - from_;
+            from_ = -1.0f;
+            return HoldEvent::LetGo;
+        }
+        if (taken && t - line_ >= kHeldEvery) {
+            line_ = t;
+            return HoldEvent::StillMine;
+        }
+        return HoldEvent::None;
+    }
+    bool held() const { return from_ >= 0.0f; }
+    float since() const { return from_; }
+    float last() const { return last_; }      // s: the hold that just ended
+    float total() const { return total_; }    // s held, every hold
+    int times() const { return times_; }
+    bool goneHeld() const { return goneHeld_; }
+
+private:
+    float from_ = -1.0f, line_ = -1.0f, total_ = 0.0f, last_ = 0.0f;
+    int times_ = 0;
+    bool done_ = false, goneHeld_ = false;
 };
 
 // --- The force pull sees it ----------------------------------------------------------------------

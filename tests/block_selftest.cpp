@@ -661,7 +661,7 @@ void TestDodgeCounter() {
 void TestGuardTypes() {
     using namespace tsv::enemyguard;
     const int shields[] = {17, 18, 56};
-    const int weapons[] = {7, 8, 9, 15, 16, 33, 44, 45, 48, 49, 50, 53, 59};
+    const int weapons[] = {7, 8, 9, 15, 16, 33, 44, 45, 46, 47, 48, 49, 50, 53, 54, 59};  // WeaponTypes.h
     for (int type = -2; type <= 80; ++type) {
         bool shield = false, weapon = false;
         for (const int t : shields) {

@@ -78,7 +78,8 @@ few). All of them, read from the installed exe (build v1053.9.1110.1020):
 (60 to 79 are mode and mission flags: HardEnemies, LethalEnemies, wave counts, Hwacha, EyesOfIyo,
 RightHand 77, LeftHand 78, Storage 79.) Bold: an object an enemy can hold.
 
-**Corrections for the code** (a follow-up, not done here): `EnemyWeaponProbe.h TypeName` calls 20
+**Corrections for the code** (done in P0, `feat/weapons-p0`: one table, `src/game/WeaponTypes.h`,
+that `TypeName`, `IsWeapon`, `IsShield` and `Recoil.h ClassOf` all ask; `weapon_types_selftest`): `EnemyWeaponProbe.h TypeName` calls 20
 "an archer's (20, not in the table)": it is `LongbowMongol`. 19, 21, 27, 46, 47, 52 and 54 have no
 name there, and `Recoil.h ClassOf` / `EnemyGuard.h IsWeapon` do not know 46, 47 or 54 (the
 default puts them by length).
