@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.42, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.43, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 > **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
 >
@@ -522,6 +522,14 @@ gadgets, and in menus.
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+
+![Jin sprints down a wooden bridge and a dirt path while the player's arms pump in view, faster with each swing](assets/arm-sprint.gif)
+
+*Run by swinging your arms: the faster you pump them, the faster Jin goes, up to twice his sprint (2026-12-10, bout 290).*
+
+![Jin leaps high over the treetops on a hillside, leaps again in mid-air, and lands on the beach below with no fall damage](assets/onryo-leap-2.gif)
+
+*Onryō's Leap: over the trees, a second leap in mid-air the way you look, and down to the beach with no fall damage (2026-12-10, bout 290).*
 
 ![Under a stormy sky, Jin pulls a fallen Mongol's saber into his hand, then cuts down an enemy with it](assets/enemy-sword.gif)
 
