@@ -1,0 +1,365 @@
+# Hit reactions: a hit enemy's body gives with the blow (research, 2026-12-11)
+
+> **Status (2026-12-11):** research only. Nothing built; no src changes. Every address below is
+> [static] unless marked [live] or [screen], from `GhostOfTsushima.exe` v1053.9.1110.1020.
+
+The owner: "Research how we can implement hit reactions to manipulate the meshes of hit enemies and
+animals so that a slight physics actions in conducted on the mesh in accordance with the angle and
+swing. These hit reactions would scale in strength with the strength of you swing. If I punch a enemy
+in the face, their head should kick back from the force, if I slice an enemy, the mesh should pull with
+the blade in accordance to the physic. This is meant to be subtle and help connect the player and the
+enemy more intimately."
+
+## Summary
+
+- **Recommended:** (a) a procedural, additive spring-damper on the struck bone chain. It is written into
+  the enemy's model-space pose at the pose hook `+0xB2E6AC` (`OnModelPoseDone`), after the game's
+  animation and before skinning. It is a few degrees of rotation about the chain's pivots that decay in
+  about 250 to 400 ms, on top of whatever the game plays (his Flinch/Stumble, which every real hit already
+  asks for).
+- **The hook point:**
+  - **Verified for Jin [screen]:** RE-NOTES "Jin's skeleton".
+  - **Proven to fire for every living enemy's job [live]:** LIVE-RAGDOLL.md, 2026-12-08.
+  - **Not verified on screen for an enemy:** the ragdoll's "write sticks" check has never run.
+  Stage 1 makes that check its first gate.
+- **Nothing new to reverse:** the hit data (`dismember::Blow`), the person-to-job match (`[person+0x278]+0x40`),
+  the enemy's joints by Jin's joint names (`dismember::NeckPoint`), the subtree rotation
+  (`headfollow::TurnJoints`), the world clock with slow motion (`RagdollDrive.h Clock`) and the write check
+  (`StickCheck`) all exist.
+- **The game's own system (b) exists but is authored, not continuous.** It has animation layers named
+  `FlinchAdditive` and `DampedAdditive`, an action kind `ANIMATION_JOLT` (`CAnimJolt`), and the script
+  natives `TRIGGER_JOLT`, `IGNORE_JOLTS`, `BEGIN_FLINCH_REACTION_CATEGORY` and `ADD_FLINCH_REACTION_PARAMS`.
+  The `FLINCH` native is the mod's own Stumble setter `+0x85A6D0`. These pick clips by category. They
+  cannot give "this much, this way, at this bone", so they are a complement, not the answer.
+
+## 1. Technique options, ranked
+
+### (a) Additive spring-damper on the pose (recommended)
+
+An impulse at the struck bone becomes a small rotation of its chain about each pivot. It spreads up the
+chain with a falloff, then springs back. It is applied to the game's freshly animated pose every job.
+
+**Where to hook:**
+
+- **The point:** `+0xB2E6AC`, the end of `+0xEF1D90`, which turns the job's TRS (`[job+0x168]`) into
+  model-space matrices in a temporary buffer (`rsi`). Then the loop at `+0xB2E240` multiplies them by the
+  job's world matrix into the output (`[job+0x98]`, count `[job+0xF8]`).
+- **The evidence:** an edit here moves the drawn Jin. The same edit at `+0xB2E7F9` does not [screen].
+  `CameraProbe.cpp OnModelPoseDone` already sends every non-Jin, non-horse job to
+  `deathprobe::OnPoseJob` and `ragdoll::OnPoseJob`. A hit-react `OnPoseJob` goes next to them.
+- **Which job is his:** the slot's output pointer `[person+0x278] + 0x40`, matched against `[job+0x98]`,
+  as the ragdoll does [live, 2026-12-08: "living people's jobs go through the same hook"].
+- **The format:** row-major 4x4 floats, 0x40 apart, in game cm and his root frame (`RagdollRig.h` header).
+  The matrices are **absolute model space, not local**. So a bone's turn must be applied to it **and every
+  joint below it**: `headfollow::TurnJoints(joints, count, first, last, pivot, delta)`, which Jin's head
+  follow uses for joints 17 to 493.
+- **Stereo:** with AER the job runs once per image (RE-NOTES: a right-eye-only edit showed in the right
+  image only [screen]). The game rewrites the buffer every job, so the offset is applied fresh each job,
+  from the world clock. Both eyes get the same pose for the same moment, and nothing accumulates.
+
+**Can Jin's palette path be pointed at an enemy?** The hook is the same one, and the write is a plain
+memory write into the hook's `rsi` buffer. The differences:
+
+| | Jin | Enemy |
+|---|---|---|
+| Rig | 655 joints, mapped (BONE-MAP.md) | 653 (Mongols), 637 / 641 (bandits): not mapped by index (`RagdollRig.h`) |
+| Joints by name | | The rig's joint hashes are at `[[def+0x190]+0x18]+0x20`. `NeckPoint` already finds his joint named as Jin's 13/12/14 (backstab, punch head) |
+| Subtrees | Contiguous: head 17-493, neck 12-493, chest 10-590, arms 499-537 / 546-585 | **Hypothesis:** the same blocks, found by mapping Jin's first and last joint names. Guard it with a size and distance check (stage 1) |
+| Parent table | Not needed (blocks known) | `[job+0xB0]` is not his (4 entries, LIVE-RAGDOLL). The rig-header search `ParentsFrom` is unverified. The by-name blocks avoid needing it |
+| Write seen | [screen] | **Never confirmed.** `StickCheck` exists in RagdollGame and has not run |
+
+**Cost:** each live reaction turns at most about 480 joints a job (the head block), and each turn is one
+3x3 times 4x4. That is a few µs. Four slots stay well under 0.1 ms a frame, and the work is in the job
+itself, so it adds nothing on the XR thread.
+
+**Risks:**
+
+- **Desync with the game's collision.** The hit is already registered when the reaction starts, so
+  nothing is lost. Later rays meet the game's colliders (person `+0x300`), which may or may not follow the
+  written pose. At a few cm and degrees either way is harmless, and the clamps keep it there.
+- **The write does not stick.** Something after the hook could rebuild the output from another source.
+  Stage 1's first gate checks this, and the slot is given back if it fails.
+- **Culling and LOD.** Distant or off-screen people may skip jobs or run fewer of them. A reaction is
+  time-based, so a skipped job only skips a sample. Reactions are for melee range anyway. With no job for
+  100 ms, the slot is released.
+- **Animals:** see stage 3. Their rigs share no names with Jin's.
+- **Fights with other writers:** the ragdoll owns a corpse, and the live ragdoll owns a knocked-down man.
+  Hit-react steps aside while either holds him (one owner per output).
+- **Single player, no network:** nothing to sync.
+- **Motion vectors and upscaler ghosting:** the edit is continuous and smooth, so last frame's palette is
+  only a few degrees off. Expect no artefact, but watch for one.
+
+### (b) The game's own reactions
+
+- **What it already does.** Every mod hit already carries the hit-record flag `0x1000`, the **Stumble**
+  with a way at `+0xD0`, set by `+0x85A6D0(hit, way)` (LIVE-RAGDOLL section 4). The script native
+  **`FLINCH`** is a bare `jmp +0x85A6D0` (native function `+0xCF6BD0`, descriptor `+0x1893440`). So the
+  game's directional flinch already plays on real hits, and what is missing is the strength and the bone.
+- **Animation layers.** A name table at `+0x17CAF60..+0x17CB0B8` lists the pose layers: `BindFace`,
+  `HoldProp1/2`, `FullBody`, `Partial`, `Injury`, `LandAdditive`, `Additive`, `BalanceAdditive`,
+  `BobbleAdditive`, `TurnInPlaceAdditive`, `AimAdditive`, `AimPartial`, **`DampedAdditive`**,
+  **`FlinchAdditive`**, `TorsoPartial`, `HeadPartial`, `Expression`, `Dialogue`, `LipFlap`, `EyeAdditive`,
+  `TiltAdditive`, `Blink`, `Cutscene` and `UiAnim0..12`. `DampedAdditive` is also loaded by code at
+  `+0x82A065`. So the engine blends an additive flinch layer, and probably a damped (spring-like) additive
+  layer.
+- **Jolts.** The action kind `ANIMATION_JOLT` (`CAnimJolt`, data `SAnimJoltData`) sits beside
+  `CAnimTumble`, `CAnimStumble` and `CAnimFallDown`. There is also `JOLT_OBJECT` (`CJoltObject`). The
+  natives:
+  - `TRIGGER_JOLT` (`+0xCF96F0` → `+0xA1A4E0(obj, id)`) finds an entry by id in a list at `obj+0x610`
+    (count `+0x618`).
+  - `IGNORE_JOLTS`.
+  - `JOLT`, `START_CONTINUOUS_JOLT` and `STOP_JOLT` have no function. They are properties or events, kept
+    beside `StartRumble`, so possibly the controller's rumble and not the body.
+- **Flinch tuning.** `BEGIN_FLINCH_REACTION_CATEGORY` (`+0xCFDF70`) and `ADD_FLINCH_REACTION_PARAMS` are
+  script-authored flinch categories with parameters. The hit flag name `PreferFlinch` (`+0x830468`)
+  belongs with them.
+- **Verdict.** All of these pick **authored clips and categories**, and they are what makes his Flinch
+  and Stumble look right. Driving `DampedAdditive` with our own target would mean finding its node's
+  input fields, which is a multi-session reverse. A later complement could ask for a heavier flinch
+  category on a hard hit. The live ragdoll's path (`+0x9EBC40`, `EnemyReaction.h`) can already start an
+  action resource by hash. **Ranked second:** the right look, but no per-bone, per-strength control.
+- **The live ragdoll** (`LiveRagdoll.h`, XPBD over his clip) is the powered-ragdoll form of this. It is
+  far heavier: a rig map, a tree, ground rays, 8 substeps, and it is blocked on the same unconfirmed
+  write. Keep it for knock-downs. For subtle reactions, (a) gives the same look at a fraction of the risk.
+
+### (c) Cloth and jiggle bones
+
+No sign of a general jiggle-bone system. The exe has no physics middleware names (LIVE-RAGDOLL section 2).
+`BobbleAdditive` and `BalanceAdditive` are authored layers. Hair, cloth and armour tassels follow the
+palette, so (a) moves them for free, and they keep their own motion if they have any. **Ranked third:**
+nothing to drive.
+
+## 2. The physics model
+
+The inputs come from one real hit, `dismember::Blow` (RealHit gives every real hit to
+`dismember::NoteHit`, `RealHit.cpp ToDismember`):
+
+- `at`: the contact point;
+- `move`: the blade's or fist's velocity there, cm/s;
+- `blade` and `hilt`;
+- `power`: DamagePower;
+- `height`, `thrust`, `killed`, `animal` and `archetype`;
+- the struck collider.
+
+Punches come through `RealHit HeadPunch`, with the fist's velocity.
+
+**Strength, with a soft knee.** With `s` = |move| in cm/s:
+
+```
+S(s) = 0                                   s < s0      (s0 = 150: a tap does nothing)
+S(s) = (s - s0) / (k - s0)                 s0..k       (k = 500: the knee)
+S(s) = 1 + 0.5 * (1 - exp(-(s - k) / 600)) s > k       (approaches 1.5, never more)
+```
+
+Multiply by `power` clamped to 0.5..1.5. A two-hand heavy blow then reads stronger than a flick at the
+same speed.
+
+**The way:**
+
+- **Punch or thrust:** the push is `d = move / |move|`, mostly along the fist's line.
+- **Slice:** the drag is the blade's motion with its component along the blade removed:
+  `t = move - (move · b̂) b̂`, with `b̂` = hilt to tip. The body is pulled with the edge, not along the
+  steel. Mix in 30% of `d` for the push.
+
+**From a push to a turn, per chain link.** For each pivot `P` up the chain, the turn axis is
+`axis = normalize((at - P) × dir)`. The angle has a peak
+
+```
+θpeak = clamp(S × gain[group] × falloff^link / size[kind], 0, max[group])
+```
+
+and runs over time as an underdamped spring started by an impulse (zero angle, so it never pops):
+
+```
+g(t) = e^(-ζ ωn t) × sin(ωd t),   ωd = ωn √(1-ζ²),   ωn = 2π f
+θ(t) = θpeak × g(t) / max(g)          (max(g) at t* = atan(√(1-ζ²)/ζ) / ωd)
+```
+
+The peak comes about a quarter period in, with one small overshoot back. ζ = 0.55 to 0.7. The time is the
+world clock (`RagdollDrive.h Clock`: the gap between jobs times the time scale `+0x149EE00`). In Mushin
+or slow motion the reaction slows too, and nothing moves while paused.
+
+**Per bone group** (first values; all in `hit_react.txt`):
+
+| Group | Pivot chain (Jin's names → his joints) | gain (deg at S=1) | max | f (Hz) | ζ | falloff |
+|---|---|---|---|---|---|---|
+| Head (punch, head cut) | skull 17, then neck 12, then chest 10 | 12 | 18 | 3.0 | 0.55 | 0.35 |
+| Torso | chest 10, then 7, then 5 | 5 | 8 | 2.0 | 0.65 | 0.5 |
+| Arm | upper arm 499/546, then clavicle 498/545 | 10 | 15 | 3.5 | 0.6 | 0.3 |
+| Leg | none (feet are planted; turning hips slides feet). A thigh hit goes to the torso at 0.3 | | | | | |
+| Guard arm (blocked) | forearm 505/553 | 3 | 5 | 4.0 | 0.7 | 0 |
+
+**Per enemy size** (`size`: higher means stiffer). The archetype is at person `+0x3E84` (`AnimalKind.h`):
+
+| Kind | size |
+|---|---|
+| Normal (Skirmisher, Spearman, Archer, PedMale...) | 1.0 |
+| Shieldman, Samurai, DualSword | 1.2 |
+| Elite (`EliteBoss.h`) | 1.5 |
+| Brute | 2.2 |
+| Boss / duel | 2.5 |
+| Dog, Wolf, Fox and the small wild ones | 0.8 |
+| Deer, Serow | 1.0 |
+| Boar | 1.6 |
+| Bear, Ox, Horse | 3.0 |
+
+**The rules that keep it subtle:**
+
+- **Clamps:**
+  - `max` per group;
+  - reactions stack, up to 3 a chain, and their sum is clamped to 1.3 × max;
+  - the moved joints must stay finite and within 40 cm of where the game put them, or nothing is written
+    that job.
+- **Blocked hits:** nothing on the body. The guard arm gets the small kick, but only when
+  `BlockHit`/`BladeBlock` names the arm or weapon that stopped it. Parries also get nothing.
+- **Killing hits:** no reaction when the ragdoll or the death animation takes him. If he is not ragdolled,
+  a reaction already running may finish; it is under 400 ms.
+- **Not while** he is in a paired move (finisher, Kage-Kubi, assassination), is Jin's ally, or is a horse
+  Jin rides.
+- **A punch to the face:** dir = the fist's way, so the skull turns back and away about the neck, and the
+  chest follows at 35%. 600 cm/s gives S ≈ 1.06, so about 12.7° at the skull and 4.5° at the chest; the
+  face moves about 4 cm. That is visible but subtle.
+- **A slice across the belly:** the chest turns with the blade, about 3-5° at the knee speed, and is back
+  in about 350 ms.
+
+## 3. Prior art (public sources, ideas only)
+
+- **NaturalMotion Euphoria** (GTA IV, Red Dead): behaviour-driven, powered characters whose reactions
+  differ for each hit. It is the full end of the scale: a simulated body with motor goals.
+  [Wikipedia: Euphoria (software)](https://en.wikipedia.org/wiki/Euphoria_(software)).
+- **Unreal's physical animation:** a physics blend weight ramped up and down after a hit, with motors
+  holding the body to the animation (strength multipliers per body).
+  [Physics-driven animation](https://dev.epicgames.com/documentation/unreal-engine/physics-driven-animation-in-unreal-engine),
+  [Physics components](https://dev.epicgames.com/documentation/en-us/unreal-engine/physics-components-in-unreal-engine).
+  Our (a) is the same envelope idea without the simulation.
+- **Just Cause 2, "Physics Meets Animation" (CEDEC 2010):** a ragdoll driven toward the animation pose
+  with impulses or motors, with extra impulses for explosions. It notes that ragdolls need constant
+  maintenance for stability, which is why (a) avoids a solver.
+  [Slides (PDF)](https://2018.cedec.cesa.or.jp/2010/archive/files/C10_I0052/C10_I0052.pdf).
+- **David Rosen, "Animation Bootcamp: An Indie Approach to Procedural Animation" (GDC 2014, Overgrowth):**
+  few key poses plus springs and procedural layering.
+  [GDC Vault](https://gdcvault.com/play/1020583).
+- **Daniel Holden, "Spring-It-On: The Game Developer's Spring-Roll-Call" (2021):** damped springs for
+  animation, including closed-form springs that are stable at any frame rate. That is the model in
+  section 2. [theorangeduck.com](https://theorangeduck.com/page/spring-roll-call).
+- **Respawn, physical animation for Force powers (Jedi: Fallen Order, GDC talk):** ragdoll physics mixed
+  into animation cycles for variety.
+  [Game Developer write-up](https://gamedeveloper.com/programming/leveraging-physical-animation-to-sell-force-powers-in-i-jedi-fallen-order-i-).
+- **Erin Catto, ragdolls in Diablo III (GDC 2012):** most of the work is outside the solver.
+  [Slides (PDF)](https://box2d.org/files/ErinCatto_Ragdolls_GDC2012.pdf).
+- **VR melee:**
+  - *The Walking Dead: Saints & Sinners*: an active ragdoll on the upper body during unconstrained
+    movement. [Unreal tech blog](https://www.unrealengine.com/tech-blog/skydance-interactive-shows-how-it-injected-vr-physicality-and-melee-combat-in-the-walking-dead-saints-sinners).
+  - Blade & Sorcery and Boneworks: fully physical, active-ragdoll enemies, the far end of the scale
+    (player-facing descriptions only; general background: [Ragdoll physics](https://en.wikipedia.org/wiki/Ragdoll_physics)).
+  - Half-Life: Alyx: keeps enemies animated, with physics mainly at death.
+  - The lesson for a game that was not built for it: an upper-body, additive, decaying reaction gives
+    most of the "I hit him" feeling without fighting the game's own animation and AI.
+
+## 4. Staged plan
+
+All of it goes behind `hit_react.txt`. Register it in `src/launcher/LauncherCore.h` and
+`tools/uninstall.ps1`, and add a `ShippedDefaults.h` entry once stage 1 is confirmed. The logic goes in a
+pure header with a selftest.
+
+### Stage 1: the head kick on a punch (about one day, test included)
+
+**Files:**
+
+- `src/game/HitReact.h` (pure):
+  - `Parse`, `Strength`, `SpringAt`, the group and size tables;
+  - `ChainTurns`: the pivots, axes and angles for a push;
+  - `ApplyTurns`: on top of `headfollow::TurnJoints`, with the 40 cm and finite guard;
+  - `HeadBlock`: the by-name range check.
+- `src/game/HitReactGame.cpp/.h`:
+  - `Note(const dismember::Blow&)` and a punch entry from `RealHit HeadPunch`;
+  - 4 slots keyed by output `[person+0x278]+0x40`;
+  - `OnPoseJob(job, joints, output)`, called from `CameraProbe.cpp OnModelPoseDone` after
+    `ragdoll::OnPoseJob`;
+  - a stick check on the camera update.
+- `tests/hit_react_selftest.cpp`.
+
+**The enemy's head block:**
+
+1. Map Jin's joints 12, 17 and 493 (first and last of the head block) by hash to his rig, as `NeckPoint`
+   does.
+2. Accept the range only if:
+   - its size is within ±10% of Jin's 482;
+   - at least 90% of its hashes are in Jin's 12..493 hash set;
+   - every joint in it lies within 40 cm of his skull in model space.
+3. Otherwise log why and do nothing. This is the hypothesis test for contiguous blocks on 653/637/641
+   rigs.
+
+**Switch:**
+
+- `hit_react.txt` = `off | probe | on`. `probe` computes and logs everything and writes nothing. `on`
+  writes.
+- Tuning: `head <deg>`, `max <deg>`, `knee <cm/s>`, `hz <f>`.
+
+**Log lines** (each must pass `tools/check_formats.ps1`):
+
+- `hit react: X punched at 152 cm (head; neck joint 13 by name, head block 12-493, 482 joints): fist 640 cm/s along (0.8,-0.5,0.1): strength 1.08 x size 1.0: peak 12.9 deg at the skull, 4.5 at the chest, 3.0 Hz: TAKEN slot 1`
+- `hit react: X NOT taken: <his rig has no neck by name | head block 12-497 fails the check (71% names) | no job of his in 100 ms | the ragdoll owns him | 4 slots busy | blocked>`
+- `hit react: X the write STICKS (skull 4.1 cm off the game's, 4.0 written; 10 checks)` or `does NOT stick`.
+  A failure releases all slots and turns `on` into `probe` until the game restarts.
+- `hit react: X over after 0.38 s: 27 jobs, most 12.6 deg, 0 refused writes`
+
+**Selftest checks:**
+
+- `S` is 0 below s0, rises steadily and is capped at 1.5;
+- blocked hits give 0;
+- the spring starts at 0, peaks at about a quarter period, and is under 0.1° by 450 ms;
+- slow motion stretches it, and a pause holds it;
+- a punch along +X moves the skull toward +X;
+- joints outside the block are unchanged to the bit;
+- NaN in, nothing written;
+- two jobs at the same clock (both eyes) give the same pose;
+- the block check rejects a shifted range;
+- stacking stays at or under 1.3 × max.
+
+**Headset** (record each bout; features on):
+
+1. Run `probe` first: punch 5 heads, soft and hard. The lines must show the block check passing on each
+   rig seen.
+2. Then `on`: the head snaps back along the punch and settles in under half a second. A hard punch
+   visibly more than a soft one. No pop, no neck stretch, the helmet and mask following. Look for
+   `the write STICKS` in the log.
+
+### Stage 2: slices and the torso and arms (about 1 to 1.5 days)
+
+- The torso (chest 10, 7, 5) and arm blocks (499-537, 546-585, plus clavicles) get the same by-name block
+  check.
+- The bone is chosen from `Blow.height` and the nearest mapped joint to `at` (as Dismember chooses a
+  limb).
+- The slice's tangential drag `t`, and the guard-arm kick on a blocked hit, come from
+  `BlockHit`/`BladeBlock` naming the weapon arm.
+- Thrusts push along `d` at the chest.
+- The selftest adds: the drag direction for a slice across the body against one along the blade, the arm
+  block's independence, the guard kick only on the guard side, and the stacking of three hits in a combo.
+- Headset: belly cuts, shoulder cuts, thrusts, blocked swings; the chest is pulled with the edge, then
+  returns.
+
+### Stage 3: animals (about 1 to 2 days, mostly mapping)
+
+- Animals' rigs share no names with Jin's, and only the horse is mapped (`NativeHorse.h`: 122 joints,
+  neck 21-24, head 26, the neck block to 61).
+- **Horses and other mapped rigs:** a named head and neck chain table per rig, as NativeHorse does.
+- **The fallback for any rig, with no tree:** a radial displacement field. Every joint within `r` (25 cm)
+  of the contact point moves along the push by
+  `A × S / size × (1 - (dist/r)²)²` (at most 3 cm), with the same spring in time.
+  - It only moves joints (no turn), so the skin between them stretches by fractions of a cm.
+  - It is the rig-agnostic "dent" for deer, boars, wolves and bears, and a safe fallback for an
+    unmapped human rig.
+  - It needs only `[job+0xF8]` and the joints, and these are already read.
+- First, log each animal kind's joint count and the joint nearest a hit (`animal_hits.txt` already sends
+  them through RealHit), then map heads by kind for the chain version.
+
+## What we know and what we must find
+
+| Known | Must find (stage 1 tells) |
+|---|---|
+| The hook `+0xB2E6AC` edits the drawn pose (Jin [screen]) | An edit to an **enemy's** job sticks on screen (`StickCheck`) |
+| Living enemies' jobs pass the hook; the job ↔ person match [live] | Whether enemy rigs keep Jin's contiguous blocks (by-name block check) |
+| His joints by Jin's names (`NeckPoint`, in use) | Whether attachments (helmets, masks, hats) on enemies follow his palette as Jin's do [screen for Jin] |
+| `Blow` gives the point, the velocity, the blade, the power and the kind | Whether the game's colliders follow the written pose (harmless at these sizes; log a ray's hit against the joint for one bout) |
+| Every real hit already asks the game's directional Stumble (`+0x85A6D0`, = the script's `FLINCH`) | (b), later: the `DampedAdditive` / `FlinchAdditive` node inputs, and the jolt ids at `obj+0x610` |
