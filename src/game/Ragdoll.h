@@ -417,7 +417,17 @@ struct Config {
     float staticFriction = 0.9f, dynamicFriction = 0.7f, restitution = 0.05f;
     bool selfCollision = true;  // capsule against capsule, not between neighbours
 
-    float maxSpeed = 25.0f, maxSpin = 40.0f;  // m/s, rad/s: safety caps
+    // Safety caps (m/s, rad/s), on every body after every substep. 25 and 40 until 2026-12-11, and
+    // only on impulses: the live test then had a corpse slide at 7 m/s and one rise 1 m, both from
+    // the ground's push-out (below). The throw is at most 6 m/s (+1.5 up), so 9 stays above it.
+    float maxSpeed = 9.0f, maxSpin = 30.0f;
+    // The most speed the ground may give a body pushing it out (m/s). An unbounded push-out turns
+    // a deep contact (a ground grid that jumped under him: a ray on another man's shoulder) into
+    // depth / substep: 1 m in 1/720 s is 720 m/s, "flew off into space".
+    float maxPushOut = 2.0f;
+    // The most speed a body starts with from the clip's two first poses (m/s): a game move that
+    // snapped him between them is not a velocity.
+    float initMostSpeed = 4.0f;
     // Sleep: every body under these for `sleepTime` (and the drives off).
     float sleepSpeed = 0.05f, sleepSpin = 0.5f, sleepTime = 0.5f;
 };
@@ -564,6 +574,8 @@ public:
                 Quat dq = b.q * Conj(q0);
                 b.w = RotationVector(dq) * (1.0f / dt);
                 CapVelocity(b);
+                const float sp = Length(b.v);
+                if (sp > cfg_.initMostSpeed) b.v = b.v * (cfg_.initMostSpeed / sp);
             }
         }
         BuildPairs();
@@ -607,6 +619,26 @@ public:
         const Vec3 j = KillImpulse(bladeVelocity, power, t);
         if (Length(j) > 0.0f) ApplyImpulse(at, j, -1, t.spread);
         return j;
+    }
+
+    // The leash (2026-12-11): when the pelvis is over `radius` (m, along the ground) from `centre`
+    // (the clip's pelvis), every body's speed away from it is taken out and the rest kept by
+    // `keep`. A sanity check that calms instead of giving the body back. True when it pulled.
+    bool Leash(Vec3 centre, float radius, float keep) {
+        if (!ready_ || !Finite(centre) || !(radius > 0.0f)) return false;
+        const Vec3 d = body_[kBPelvis].x - centre;
+        const Vec3 flat = V3(d.x, d.y, 0.0f);
+        const float l = Length(flat);
+        if (!(l > radius)) return false;
+        const Vec3 out = flat * (1.0f / l);
+        keep = Clamp(keep, 0.0f, 1.0f);
+        for (Body& b : body_) {
+            const float away = Dot(b.v, out);
+            if (away > 0.0f) b.v -= out * away;
+            b.v = b.v * keep;
+            b.w = b.w * keep;
+        }
+        return true;
     }
 
     // Advances by `dt` of the world's clock (Mushin's slow time included). Call it only when the
@@ -854,6 +886,9 @@ private:
         const Quat t = d * b.q;
         b.q = Normalized({b.q.w + 0.5f * t.w, b.q.x + 0.5f * t.x, b.q.y + 0.5f * t.y, b.q.z + 0.5f * t.z});
     }
+    float h_ = 0.0f;  // the substep now (GroundContacts' push-out cap)
+    static constexpr float kRestingSlop = 0.02f;  // m
+
     void CapVelocity(Body& b) const {
         const float v = Length(b.v), w = Length(b.w);
         if (v > cfg_.maxSpeed) b.v = b.v * (cfg_.maxSpeed / v);
@@ -891,6 +926,7 @@ private:
     }
 
     void Substep(float h) {
+        h_ = h;
         const float h2 = h * h;
         // Integrate.
         for (Body& b : body_) {
@@ -934,6 +970,7 @@ private:
             b.w = V3(dq.x, dq.y, dq.z) * (2.0f * inv);
         }
         VelocityPass(h);
+        for (Body& b : body_) CapVelocity(b);
     }
 
     void JoinAll() {
@@ -1039,8 +1076,22 @@ private:
             Vec3 n;
             if (!ground_.At(p.x, p.y, &h, &n)) continue;
             const float dist = Dot(p - V3(p.x, p.y, h), n);
-            const float pen = b.radius - dist;
+            float pen = b.radius - dist;
             if (pen <= 0.0f) continue;
+            // This substep's own sink is undone whole (a landing); what was already deep before it
+            // (the ground changed under him) comes out at most maxPushOut, over several substeps,
+            // never as a launch.
+            if (h_ > 0.0f) {
+                const Vec3 pb = b.xPrev + Rotate(b.qPrev, l);
+                float hb;
+                Vec3 nb;
+                float before = 0.0f;
+                if (ground_.At(pb.x, pb.y, &hb, &nb)) before = b.radius - Dot(pb - V3(pb.x, pb.y, hb), nb);
+                const float deep = before > kRestingSlop ? before : 0.0f;  // a resting contact's mm come out whole
+                const float most = pen - (deep > 0.0f ? deep : 0.0f) + cfg_.maxPushOut * h_;
+                if (pen > most) pen = most > 0.0f ? most : 0.0f;
+                if (pen <= 0.0f) continue;
+            }
             const Vec3 r = Rotate(b.q, l) - n * b.radius;
             const float lambda = Positional(&b, r, nullptr, Vec3{}, n * pen, 0.0f);
             // Static friction: undo the contact point's slide this substep while the needed

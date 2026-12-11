@@ -230,7 +230,7 @@ struct alignas(64) Slot {
     int8_t owner[kMostRigJoints] = {};
     float buf[kMostRigJoints * 16] = {};
     // Published to the camera.
-    uint32_t jobs = 0, steps = 0, writes = 0, owned = 0;
+    uint32_t jobs = 0, steps = 0, writes = 0, owned = 0, leashes = 0;
     double simSeconds = 0.0, simMost = 0.0;
     float clipPelvis[3] = {}, ragPelvis[3] = {}, writtenPelvis[3] = {};
     bool wrote = false;
@@ -328,10 +328,10 @@ void Release(int i, const char* why) {
     if (s.output.exchange(0, std::memory_order_acq_rel)) g_live.fetch_sub(1, std::memory_order_relaxed);
     if (g_tracks[i].on) {
         const double avg = s.steps ? s.simSeconds / s.steps : 0.0;
-        Log("%s: %llX released (%s) at %.1f s: %u jobs, %u steps, %u writes; %.0f us a step (most "
-            "%.0f); %s",
+        Log("%s: %llX released (%s) at %.1f s: %u jobs, %u steps, %u writes, %u leash pulls; %.0f us a step "
+            "(most %.0f); %s",
             kSwitchName, static_cast<unsigned long long>(s.person), why, s.time, s.jobs, s.steps,
-            s.writes, avg * 1e6, s.simMost * 1e6,
+            s.writes, s.leashes, avg * 1e6, s.simMost * 1e6,
             s.writes ? "the game's own pose comes back now" : "nothing was written");
     }
     g_tracks[i] = Track{};
@@ -493,7 +493,7 @@ bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const
         s.clock = Clock{};
         s.havePrev = false;
         s.treeTried = s.treeOk = false;
-        s.jobs = s.steps = s.writes = s.owned = 0;
+        s.jobs = s.steps = s.writes = s.owned = s.leashes = 0;
         s.simSeconds = s.simMost = 0.0;
         s.wrote = false;
         s.pelvisJoint = static_cast<uint32_t>(rig.map.role[kPelvis]);
@@ -712,6 +712,8 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
             GiveBack(s, "the solver failed (a NaN): undone");
             return;
         }
+        // The leash: a body over kLeashM from the clip's pelvis is calmed, not given back.
+        if (!s.live && s.rd.Leash(local.bone[kPelvis].p, kLeashM, kLeashKeep)) ++s.leashes;
         if (dt > 0.0f) {
             ++s.steps;
             s.simSeconds += took;

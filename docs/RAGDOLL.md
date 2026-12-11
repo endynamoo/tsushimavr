@@ -491,8 +491,40 @@ die"). The blow alone moved the body's pelvis 0.21 m/s for a 25 m/s cut. Now the
 gets `ThrowOf`: 0.8 m/s x (the blow's speed / 8 m/s, held 0.6-1.5) x its power x `hit`, at most
 6 m/s, half along the blow and half away from Jin, a quarter of it up. A kill of the game's gets
 0.6 x `hit` m/s from Jin. At `hit 2.5` a 10 m/s cut throws him at 2.5 m/s: the synthetic man's
-pelvis ends 2.1 m away (0.8 m with the blow alone). The TAKEN line ends `thrown at X m/s (Y up)`.
+pelvis ends 1.9 m away at gravity 13 (1.2 m with the blow alone). The TAKEN line ends `thrown at X m/s (Y up)`.
 
 **Slots.** The cap is 6 (`max 6`). When it is full, a corpse that writes nothing gives its slot
 first, else the farthest asleep one beyond 8 m (`SlotToFree`); an asleep corpse beyond 20 m gives
 its slot back on its own (`ReleaseFar`).
+
+### 2026-12-11 14:10: the blow-ups
+
+The first live run with writes (gravity 9.81, `hit 2`): every write stuck, and the owner: "Really
+good ragdoll physics", but "one enemy flew off into space when I hit him".
+- `49C82882000` (thrown at 2.5 m/s) slid along the ground at about 7 m/s for a whole world second.
+  Its pelvis was 61 cm from the clip's at 0.12 s and 490 cm at 1.24 s. It was then given back,
+  because a joint was over 6 m from his root. `49C8285F000` was given back the same way at 0.6 s.
+  `49C82896000` rose 1 m (z 2158 → 2262 cm) in 0.3 s while hardly moving sideways.
+- The two "asleep and over 20 m from Jin" releases (4.6 s and 8.5 s) were not blow-ups. Those
+  pelvises lay still, 88 and 182 cm from their clips. Jin had run off (the census at 14:10:20 has
+  them 9.5 and 16 m away, and the corpses were the farthest). That release is by design.
+
+**Cause.** The ground's push-out had no limit. The solver moves a body out of the ground in one
+substep, and XPBD turns that move into velocity: depth / substep. A 3x3 grid that jumps under him
+(a re-cast ray on another man's shoulder or a crate, or a spike that makes a ramp between the
+rays) puts a body 0.5-1 m "under" the ground. That came out as tens to hundreds of m/s. The speed
+cap (25 m/s) was applied only to impulses, never after a substep. The selftest (the ground raised
+1 m under a lying man): the pelvis rose at 95 m/s before the fix and 3.4 m/s after.
+
+**Fix (at the root, then the belts).**
+- The push-out undoes this substep's own sink whole (a landing). Anything deeper than 2 cm that
+  was already there before the substep comes out at most `maxPushOut` 2 m/s.
+- The grid drops a ray hit over 40 cm above the grid's middle hit. It counts as a hole
+  (`kGroundSpikeM`).
+- Every body is capped at 9 m/s and 30 rad/s after every substep. The first two poses give at
+  most 4 m/s (`initMostSpeed`: a snap of the game's is not a velocity).
+- The leash: a pelvis over 3 m from the clip's loses its speed away from it, and the rest is halved
+  each job (`Ragdoll::Leash`). So a body is calmed, not given back. The release line counts the
+  `leash pulls`.
+- Gravity is 13 by default (heavier falls; the owner tried 16 live). The throw stays at about
+  1.9 m.
