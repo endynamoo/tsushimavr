@@ -308,11 +308,18 @@ L-90R-90 it is Hachiman's second.
 ### 2.3b The one-hand seal (2026-12-11, `OneHandSeal.h`)
 
 The owner: jutsu must be castable while holding weapons and in hand-to-hand. **Any free hand
-POINTS** (the grip alone: grip squeezed, trigger let go; Jin's fingers show the index out) and
-is held at the middle of the chest 0.3 s, like a one-hand ninja seal: a short buzz on that hand.
-The other hand may hold the katana, the tanto, a spear, or be a fist between punches. Then
+makes a FIST with the thumb on the thumb rest** (grip, trigger and the rest's touch: three
+buttons, not two) and holds it **still** on the chest's centre line (within 10 cm of the middle)
+0.3 s: a short buzz on that hand. The owner, 2026-12-11: "you'll be looking for 3 buttons, not
+2" - the first version took the grip alone (a point), which is every grab's, and sealed instead
+of two-handing the katana. The grip alone never seals now, so grabbing a hilt, the reins or a
+haft is untouched. A controller with no thumb-rest sensor: the grip and trigger held 0.5 s
+(the log says so). A fist moving faster than 0.4 m/s, or within 0.4 s of a punch (1.5 m/s),
+does not arm. The other hand may hold the katana, the tanto or a spear; a free fist near it
+(35 cm) is the fist seal forming (2.3c), and Raiken's stance (both fists at the ribs, 20-24 cm
+to each side) is off the centre line. Then
 **tip that hand about 90°** and hold it `hold` s (hand_signs.txt's, 0.2 s in the beta table);
-the hum and the half-way tick are the clap's. While the point forms and the seal lasts (and
+the hum and the half-way tick are the clap's. While the fist forms and the seal lasts (and
 until that grip is let go after it), that hand's grip and trigger are kept from the game (the
 left grip is the game's block).
 

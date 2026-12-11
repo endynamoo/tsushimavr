@@ -339,8 +339,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🧪 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
   you feel a hum in the controllers. Each spell costs Ki; no spell or skill has a cooldown (you cool down when
   you die)
-- 🧪 **One-hand seal:** with a sword in the other hand or between punches, point one free hand (grip only)
-  at the middle of your chest, then tip it forward (Ghost Host), back (Kemuri) or in (Chi-Homura); two-hand
+- 🧪 **One-hand seal:** with a sword in the other hand or between punches, make a fist with one free hand
+  (grip, trigger and your thumb on the thumb rest: all three, so grabbing never seals) and hold it still at
+  the middle of your chest, then tip it forward (Ghost Host), back (Kemuri) or in (Chi-Homura); two-hand
   spells are out, then a second tip: out + forward Genjutsu, out + back Hachiman, out + in Spirit Dog,
   out + out the guide (docs/JUTSU.md)
 - 🧪 **Fist seal:** in hand-to-hand, both fists knuckle to knuckle at your chest, then tip them the same way. A

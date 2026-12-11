@@ -1,4 +1,5 @@
-// Offline checks for the one-hand seal (src/game/OneHandSeal.h): the point at the chest with a
+// Offline checks for the one-hand seal (src/game/OneHandSeal.h): the fist (grip, trigger and the
+// thumb rest) at the chest with a
 // weapon in the other hand, the tips measured in the head's level frame whatever the hand's own
 // turn, in and out by the hand's side, the mapping (every effect a spell the jutsu rules know, no
 // single tip a prefix of a longer chain), Genjutsu as out then forward with the katana in the
@@ -65,8 +66,8 @@ void Tipped(int side, float fwd, float right, float q[4]) {
     handsigns::Multiply(r, t, q);
 }
 
-// The left hand (`side` 0) or right points at the chest; the other holds the katana (grip and
-// trigger down, not free).
+// The left hand (`side` 0) or right is a fist with the thumb on the rest at the chest; the other
+// holds the katana (grip and trigger down, not free).
 oh::Input Point(int side) {
     oh::Input in;
     in.on = true;
@@ -82,7 +83,8 @@ oh::Input Point(int side) {
     std::memcpy(h.at[side], chest, sizeof(chest));
     std::memcpy(h.at[other], sword, sizeof(sword));
     h.grip[side] = 1.0f;
-    h.trigger[side] = 0.0f;
+    h.trigger[side] = 1.0f;
+    in.rest[side] = 1;
     h.grip[other] = h.trigger[other] = 1.0f;
     in.free[side] = true;
     in.free[other] = false;
@@ -176,7 +178,7 @@ void TestAngles() {
 }
 
 void TestGenjutsuWithKatana() {
-    // The katana in the right hand, the left points at the chest: out (left), upright, forward.
+    // The katana in the right hand, the left a fist at the chest: out (left), upright, forward.
     oh::Recognizer r;
     const oh::Input in = Point(0);
     Seen s = Run(&r, in, 0.4f);
@@ -189,7 +191,7 @@ void TestGenjutsuWithKatana() {
     Check("katana: out then forward casts genjutsu", s.cast == "genjutsu");
     Check("katana: the seal ends after the cast", r.state() == oh::State::After);
     oh::Input let = in;
-    let.hands.grip[0] = 0.0f;
+    let.hands.grip[0] = let.hands.trigger[0] = 0.0f;
     Run(&r, let, 0.1f);
     Check("katana: let go: idle", r.state() == oh::State::Idle);
 }
@@ -234,17 +236,79 @@ void TestRefusals() {
     {
         oh::Recognizer r;
         oh::Input in = Point(0);
-        in.hands.trigger[0] = 1.0f;
-        Check("refuse: a fist, not a point", !Run(&r, in, 0.6f).entered);
+        in.hands.trigger[0] = 0.0f;
+        in.rest[0] = 0;
+        Check("refuse: the grip alone (a grab's), not a fist", !Run(&r, in, 0.6f).entered);
+        in.rest[0] = -1;
+        Check("refuse: the grip alone with no thumb-rest sensor", !Run(&r, in, 0.6f).entered);
+    }
+    {
+        // 16:10:17: the right hand holds the katana in front of the chest, the left closes its
+        // grip on the hilt 2 cm from it to two-hand it (the trigger let go): a grab, never a seal.
+        oh::Recognizer r;
+        oh::Input in = Point(0);
+        const float hilt[3] = {0.0f, 1.30f, -0.30f};
+        std::memcpy(in.hands.at[1], hilt, sizeof(hilt));
+        in.hands.at[0][0] = 0.0f;
+        in.hands.at[0][1] = 1.30f;
+        in.hands.at[0][2] = -0.28f;
+        in.hands.trigger[0] = 0.0f;
+        in.rest[0] = 0;
+        const Seen s = Run(&r, in, 1.0f);
+        Check("refuse: two-handing the katana's hilt (the logged case)", !s.entered);
+        Check("refuse: two-handing: the left grip goes to the game", !s.out.block[0] && !s.out.block[1]);
+        in.rest[0] = 1;
+        Check("refuse: two-handing with the thumb on the rest but no trigger", !Run(&r, in, 1.0f).entered);
     }
     {
         oh::Recognizer r;
         oh::Input in = Point(0);
+        in.rest[0] = 0;
+        Check("refuse: a fist with the thumb off the rest", !Run(&r, in, 0.6f).entered);
+    }
+    {
+        oh::Recognizer r;
+        oh::Input in = Point(0);
+        in.rest[0] = -1;
+        Check("no sensor: the fist at 0.35 s is not yet a seal", !Run(&r, in, 0.35f).entered);
+        Check("no sensor: the fist held 0.5 s seals", Run(&r, in, 0.25f).entered);
+    }
+    {
+        // A fist that moves through the chest (a punch's path) is not held still.
+        oh::Recognizer r;
+        oh::Input in = Point(0);
+        in.dt = kFrame;
+        bool entered = false;
+        for (int i = 0; i < 60; ++i) {
+            in.hands.at[0][2] = -0.15f + 0.01f * static_cast<float>(i % 4);  // 0.9 m/s back and forth
+            entered = entered || r.Update(in).entered;
+        }
+        Check("refuse: a fist moving at the chest", !entered);
+    }
+    {
+        // A punch, then the fist straight back at the chest: not before kPunchS.
+        oh::Recognizer r;
+        oh::Input in = Point(0);
+        in.dt = kFrame;
+        oh::Input punch = in;
+        punch.hands.at[0][2] = -0.55f;
+        r.Update(in);
+        r.Update(punch);  // 36 m/s
+        bool early = false;
+        for (int i = 0; i < 30; ++i) early = early || r.Update(in).entered;  // 0.33 s
+        Check("refuse: just after a punch", !early);
+        Check("after a punch: held on, it seals", Run(&r, in, 0.4f).entered);
+    }
+    {
+        // Both fists at the chest but not knuckle to knuckle: the fist seal forming, not one hand.
+        oh::Recognizer r;
+        oh::Input in = Point(0);
         in.free[1] = true;
-        in.hands.trigger[1] = 0.0f;
+        in.rest[1] = 1;
         std::memcpy(in.hands.at[1], in.hands.at[0], sizeof(in.hands.at[0]));
-        in.hands.at[1][0] = 0.02f;
-        Check("refuse: both hands pointing at the chest", !Run(&r, in, 0.6f).entered);
+        in.hands.at[1][0] = 0.12f;
+        const Seen s = Run(&r, in, 0.6f);
+        Check("refuse: the other free fist near (the fist seal's)", !s.entered);
     }
     {
         oh::Recognizer r;
@@ -358,6 +422,15 @@ void TestFistSeal() {
         Check("fist: Raiken's stance is not the fist seal", !oh::Knuckles(r.hands, r.turn));
         oh::Recognizer rec;
         Check("fist: Raiken's stance never enters", !Run(&rec, r, 1.0f).entered);
+        oh::Input thumbs = r;
+        thumbs.rest[0] = thumbs.rest[1] = 1;
+        oh::Recognizer rec2;
+        Check("fist: Raiken's stance with the thumbs on the rests never enters (one hand or two)",
+              !Run(&rec2, thumbs, 1.0f).entered);
+        oh::Input one = thumbs;  // one fist chambered, the other holding the katana
+        one.free[1] = false;
+        oh::Recognizer rec3;
+        Check("fist: one fist chambered at the ribs is not the one-hand seal", !Run(&rec3, one, 1.0f).entered);
         Check("fist: Raiken's capture is in Raiken's ranges (the mirror is right)",
               InRaikenRange(r.hands.at[0], 0) && InRaikenRange(r.hands.at[1], 1));
         Check("fist: the fist seal is out of Raiken's ranges (each fist 5 cm off the middle)",
@@ -390,8 +463,10 @@ void TestFistSeal() {
     }
     {
         oh::Recognizer r;
-        Seen s = Run(&r, fists, 0.4f);
-        Check("fist: the seal begins", s.entered && r.fist());
+        oh::Input withRests = fists;
+        withRests.rest[0] = withRests.rest[1] = 1;
+        Seen s = Run(&r, withRests, 0.4f);
+        Check("fist: the seal begins (thumbs on the rests: still the fist seal)", s.entered && r.fist());
         Check("fist: both hands kept from the game", s.out.block[0] && s.out.block[1] && s.out.fist);
         s = Run(&r, FistsTipped(fists, 90.0f, 0.0f), 0.4f);
         Check("fist: both forward casts ghost_host", s.cast == "ghost_host");
@@ -442,7 +517,9 @@ void TestFistSeal() {
         oh::Recognizer r;
         oh::Input in = fists;
         in.free[0] = false;
-        Check("fist: a hand that holds something: no fist seal", !Run(&r, in, 0.6f).entered);
+        // The right fist alone on the centre line, the left holding: the one-hand seal, never the fist's.
+        const Seen s = Run(&r, in, 0.6f);
+        Check("fist: a hand that holds something: no fist seal", !s.out.fist && !r.fist());
     }
 }
 
