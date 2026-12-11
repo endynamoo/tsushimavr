@@ -78,6 +78,19 @@ void TestJob() {
         Check("job: Waits", Waits(r));
     }
     Check("job: a state is not a wait", !Waits(Refuse::Dead) && !Waits(Refuse::None));
+    // 2026-12-11: the tanto IN the hand and no target is Kage-Kubi's refusal, never a crouch.
+    Check("job: the tanto in the hand, no target: Kage-Kubi refused, no crouch",
+          AtJob(Refuse::NoEnemy, false, &why, true) == Owner::KageRefused && why == Why::NoTarget);
+    Check("job: the tanto in the hand, no target, nothing refused: refused, no crouch",
+          AtJob(Refuse::None, false, &why, true) == Owner::KageRefused && why == Why::NoTarget);
+    Check("job: the tanto in the hand, a wait and no target: refused, no crouch",
+          AtJob(Refuse::Cooldown, false, &why, true) == Owner::KageRefused);
+    Check("job: the tanto at the hip, no target: still the crouch",
+          AtJob(Refuse::NoEnemy, false, &why, false) == Owner::Crouch && why == Why::NoTarget);
+    Check("job: the tanto in the hand, a never-state: still the crouch",
+          AtJob(Refuse::Mounted, false, &why, true) == Owner::Crouch && why == Why::Situation);
+    Check("job: the tanto in the hand and a target: Kage-Kubi",
+          AtJob(Refuse::None, true, &why, true) == Owner::KageKubi);
 }
 
 void TestNames() {

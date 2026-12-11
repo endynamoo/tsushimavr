@@ -212,6 +212,10 @@ void TestTexts() {
     ask.leftMs = 4200;
     RefuseText("Chi-Homura", ask, text, sizeof(text));
     Check("refuse: cooldown", std::strcmp(text, "Chi-Homura: 4.2 s") == 0);
+    ask.why = Refusal::NoTarget;  // Kage-Kubi with the tanto in the hand (2026-12-11)
+    RefuseText("Kage-Kubi", ask, text, sizeof(text));
+    Check("refuse: no target", std::strcmp(text, "Kage-Kubi: no target in front") == 0 &&
+                                   std::strcmp(RefusalName(Refusal::NoTarget), "no target in front") == 0);
     ask.why = Refusal::NotEnough;
     ask.have = 0.9f;
     ask.need = 1.0f;
