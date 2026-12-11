@@ -477,18 +477,19 @@ void TestPoles() {
             bool rising = true;
             for (int i = 0; i < tsv::swing::kPoints; ++i) {
                 const float z = SwingZ(f, i);
-                rising = rising && z > last && z > d.spec.hand;
+                rising = rising && z > last;
                 last = z;
             }
-            Check("poles: the swing points rise from ahead of the hand to the tip",
-                  rising && Near(last, b[1], 1e-4f));
+            Check("poles: the swing points rise from the butt to the tip (P1b: the whole haft hits and blocks)",
+                  rising && Near(SwingZ(f, 0), b[0] + kButtPoint, 1e-4f) && Near(last, b[1], 1e-4f) &&
+                      SwingZ(f, 0) < d.spec.hand);
             const Shares s = SharesOf(f);
             int head = 0;
             for (int i = 0; i < tsv::swing::kPoints; ++i) {
                 head += !s.blunt[i] ? 1 : 0;
             }
-            Check("poles: the head has at least two swing points, the tip one of them",
-                  head >= 2 && !s.blunt[tsv::swing::kPoints - 1]);
+            Check("poles: the head has four swing points, the tip one of them",
+                  head == tsv::swing::kPoints - kHaftPoints && !s.blunt[tsv::swing::kPoints - 1]);
             Check("poles: the tip's thrust is the point's, its cut the head's",
                   s.on && Near(s.thrust[tsv::swing::kPoints - 1], c.thrust, 1e-6f) &&
                       Near(s.cut[tsv::swing::kPoints - 1], c.damage, 1e-6f));
@@ -532,6 +533,105 @@ void TestPoles() {
     Check("poles: a sword lit as before", Near(lit[0], -22.0f, 1e-4f) && Near(lit[1], kGuardAbove + 4.0f, 1e-4f));
 }
 
+// P1b: which end is the head (`pole_head low`), and what the collision layer needs of a pole.
+void TestStops() {
+    using tsv::enemyweapons::ParseSwitch;
+    Check("p1b: pole_head high by default", !ParseSwitch(true, "take").poleHeadLow);
+    Check("p1b: pole_head low", ParseSwitch(true, "take pole_head low").poleHeadLow &&
+                                    ParseSwitch(true, "take pole_head low").poles);
+    Check("p1b: pole_head high", !ParseSwitch(true, "take pole_head high").poleHeadLow);
+    Check("p1b: pole_head with no value leaves the next word", !ParseSwitch(true, "take pole_head nopoles").poles &&
+                                                                  !ParseSwitch(true, "take pole_head nopoles").poleHeadLow);
+    // A flipped halberd: the def runs the other way, its head at the game's low end.
+    const Foreign up = Make(16, -115.0f, 140.0f);
+    const Foreign down = Make(16, -115.0f, 140.0f, 0.0f, 0.0f, 0.0f, NAN, true);
+    Check("p1b: not flipped by default", up.ok && !up.flipped);
+    Check("p1b: flipped: its def's box mirrored", down.ok && down.flipped && Near(down.low, -140.0f, 1e-4f) &&
+                                                     Near(down.high, 115.0f, 1e-4f));
+    Check("p1b: flipped: its head at the game's low end",
+          Near(down.def.headFrom, 115.0f - 45.0f, 1e-3f) && Near(down.def.spec.tip, 115.0f, 1e-4f));
+    Check("p1b: a sword is never flipped", !Make(8, -22.0f, 85.0f, 0.0f, 0.0f, 0.0f, NAN, true).flipped);
+    // The flip is its own inverse, rigid, and keeps the place.
+    float g[16], d[16], back[16];
+    Frame(0.4f, 0.9f, 10.0f, -20.0f, 30.0f, g);
+    FlipFrame(true, g, d);
+    FlipFrame(true, d, back);
+    bool same = true;
+    for (int i = 0; i < 16; ++i) same = same && Near(back[i], g[i], 1e-6f);
+    Check("p1b: flip twice is none", same);
+    Check("p1b: flip is rigid, the place kept",
+          tsv::nativesword::Rigid(d) && d[12] == g[12] && d[13] == g[13] && d[14] == g[14]);
+    // A point at the def's head is at the game's low end: the same place in the world.
+    const float headDef[3] = {0.0f, 0.0f, 100.0f};
+    float headGame[3], a[3], b[3];
+    FlipPoint(true, headDef, headGame);
+    tsv::nativedraw::ToModel(headDef, d, a);
+    tsv::nativedraw::ToModel(headGame, g, b);
+    Check("p1b: the def's point and the game's are one place", Near(a[0], b[0], 1e-3f) && Near(a[1], b[1], 1e-3f) &&
+                                                                   Near(a[2], b[2], 1e-3f) && headGame[2] == -100.0f);
+    FlipFrame(false, g, d);
+    same = true;
+    for (int i = 0; i < 16; ++i) same = same && d[i] == g[i];
+    Check("p1b: not flipped: a copy", same);
+    float lit[2];
+    LitRange(16, -115.0f, 140.0f, lit, true);
+    Check("p1b: lit from the low end, flipped", Near(lit[0], -115.0f, 1e-4f) && Near(lit[1], 130.0f, 1e-4f));
+    // Its body shape: a pole's whole length, the haft thin; a sword's as the katana's.
+    const tsv::swordbody::Shape ps = BodyShapeOf(up);
+    Check("p1b: a pole's body shape runs butt to tip",
+          Near(ps.local[0][2], up.def.spec.pommel, 1e-4f) &&
+              Near(ps.local[tsv::swordbody::kSamples - 1][2], up.def.spec.tip, 1e-4f) &&
+              Near(ps.radius[0], kHaftRadius, 1e-6f) && Near(ps.hand[2], up.def.spec.hand, 1e-4f));
+    Check("p1b: it lets through only further, by its length", ps.most > 3.0f * tsv::swordbody::kMost);
+    const Foreign sword = Make(8, -22.0f, 85.0f);
+    const tsv::swordbody::Shape ss = BodyShapeOf(sword);
+    const tsv::swordbody::Shape ks = tsv::heldblade::BodyShape(sword.def.spec);
+    Check("p1b: a sword's body shape as before",
+          Near(ss.local[0][2], ks.local[0][2], 1e-6f) && Near(ss.most, ks.most, 1e-6f));
+    // The stops' change: from before to after, applied to the same frame gives after; a hand
+    // moved by it keeps its place on the weapon.
+    float before[16], after[16], delta[16], again[16];
+    Frame(0.3f, -0.6f, 5.0f, 7.0f, 100.0f, before);
+    Frame(0.5f, -0.4f, 12.0f, 3.0f, 96.0f, after);
+    Check("p1b: a change", RigidDelta(before, after, delta));
+    tsv::nativedraw::Compose(before, delta, again);
+    same = true;
+    for (int i = 0; i < 16; ++i) same = same && Near(again[i], after[i], 1e-4f);
+    Check("p1b: the change brings before to after", same);
+    float wrist[3] = {1.0f, 2.0f, 3.0f}, fingers[3] = {0.0f, 0.0f, 1.0f}, thumb[3] = {1.0f, 0.0f, 0.0f};
+    float onBefore[3];
+    tsv::nativedraw::ToLocal(wrist, before, onBefore);
+    MoveByDelta(delta, wrist, fingers, thumb);
+    float onAfter[3];
+    tsv::nativedraw::ToLocal(wrist, after, onAfter);
+    Check("p1b: the support hand stays where it holds", Near(onBefore[0], onAfter[0], 1e-3f) &&
+                                                          Near(onBefore[1], onAfter[1], 1e-3f) &&
+                                                          Near(onBefore[2], onAfter[2], 1e-3f));
+    Check("p1b: its ways stay unit", Near(std::hypot(fingers[0], fingers[1], fingers[2]), 1.0f, 1e-4f));
+    const float bent[16] = {1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Check("p1b: not rigid, no change", !RigidDelta(before, bent, delta));
+    // A correction moves the frame as it moves the player's weapon's points.
+    tsv::bladetouch::Correction c;
+    c.turn[2] = 0.3f;
+    c.move[0] = 4.0f;
+    const float pivot[3] = {5.0f, 7.0f, 100.0f};
+    float moved[16];
+    Corrected(c, pivot, before, moved);
+    const float tipLocal[3] = {0.0f, 0.0f, 140.0f};
+    float tip[3], tipMoved[3], tipPlaced[3];
+    tsv::nativedraw::ToModel(tipLocal, before, tip);
+    tsv::nativedraw::ToModel(tipLocal, moved, tipMoved);
+    tsv::bladetouch::Place(c, pivot, tip, tipPlaced);
+    Check("p1b: corrected as the points are", tsv::nativesword::Rigid(moved) && Near(tipMoved[0], tipPlaced[0], 1e-3f) &&
+                                                Near(tipMoved[1], tipPlaced[1], 1e-3f) &&
+                                                Near(tipMoved[2], tipPlaced[2], 1e-3f));
+    tsv::bladetouch::Correction none;
+    Corrected(none, pivot, before, moved);
+    same = true;
+    for (int i = 0; i < 16; ++i) same = same && Near(moved[i], before[i], 1e-5f);
+    Check("p1b: no correction, no change", same);
+}
+
 int main() {
     TestInherits();
     TestWords();
@@ -545,6 +645,7 @@ int main() {
     TestHeldForEveryGate();
     TestGripHold();
     TestPoles();
+    TestStops();
     std::printf("foreign_weapon_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
