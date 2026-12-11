@@ -327,6 +327,18 @@ public:
     void SetMenu(bool up) { menu_ = up; }
     bool menu() const { return menu_; }
 
+    // The auto load's cancel (B, or the box unticked, VrMainMenu.h AutoRun): the menu comes up
+    // in its place only if the game's load was not taken or queued yet and
+    // the boot still holds before the load. True: the menu holds the boot (no load is taken
+    // while it is up). False: too late, nothing changed.
+    bool CancelForMenu() {
+        if (loadTaken_ || queuedAt_) return false;
+        if (stage_ != Stage::Hold && stage_ != Stage::Title) return false;
+        menu_ = true;
+        return true;
+    }
+    bool loadTaken() const { return loadTaken_ || queuedAt_ != 0; }
+
     // A pick queued the game's own load (Continue, Load, New game): the stages go on from
     // Loading. The player images of a world already up (the hold-B menu over a load that had
     // finished) are not counted until the new load's warp shows (the world-mode byte not 2)

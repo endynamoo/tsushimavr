@@ -22,7 +22,9 @@ bool Wanted();
 bool YardWanted();
 // The menu is up: the seamless boot holds for a pick (any thread).
 bool MenuUp();
-// Holding B during the auto load (seamless::XrTick): the menu comes up.
+// The auto load's panel is up (its spinner; a tap of B is its cancel). Any thread.
+bool AutoRunning();
+// Holding B during the auto load with no panel (seamless::XrTick's fallback): the menu comes up.
 void OpenMenu(const char* why);
 // The realm lifted (Escape, a cap): the menu goes with it.
 void CloseMenu(const char* why);

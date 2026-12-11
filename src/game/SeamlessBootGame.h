@@ -75,6 +75,18 @@ void MenuResume(const char* why);
 void MenuLift(const char* why);
 bool BootLoadQueued();
 
+// The auto load's run (VrMainMenu.h AutoRun; any thread): what the boot is doing, and the
+// cancel. CancelAutoLoad: the menu holds the boot in the load's place if the game's load was
+// not taken yet (true), else nothing changes (false: too late, the caller restarts the game).
+struct AutoInfo {
+    bool holding = false;    // the realm still covers the game
+    bool loadTaken = false;  // the game's load was taken or queued
+    bool menuLoad = false;   // ... by a menu pick
+    bool arriving = false;   // Jin's image is in: the settle before the fade
+};
+AutoInfo Info();
+bool CancelAutoLoad();
+
 // The vignette pass's whole-view fade (0 clear, 1 black), and whether the pass is needed (made
 // during the black, not at the fade).
 float FadeNow();

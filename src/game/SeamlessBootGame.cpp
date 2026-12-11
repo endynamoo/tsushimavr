@@ -381,7 +381,9 @@ Frame XrTick(bool projection, bool bDown, bool canFade) {
     if (menuOn) {
         static vrmainmenu::HoldB holdB;
         const bool fired = holdB.Update(bDown, now);
-        if (fired && g_machine.Holding() && g_machine.stage() != Stage::Settle && !vrmainmenu::MenuUp()) {
+        // With the auto load's panel up B is its (a tap cancels): the hold is only the fallback.
+        if (fired && g_machine.Holding() && g_machine.stage() != Stage::Settle && !vrmainmenu::MenuUp() &&
+            !vrmainmenu::AutoRunning()) {
             vrmainmenu::OpenMenu(g_machine.queuedAt() ? "B held 0.5 s while the newest save loads"
                                                       : "B held 0.5 s before the load");
         }
@@ -500,6 +502,26 @@ bool BootLoadQueued() {
     if (!On()) return false;
     std::lock_guard lock(g_mutex);
     return g_machine.queuedAt() != 0;
+}
+
+AutoInfo Info() {
+    AutoInfo i;
+    if (!On()) return i;
+    std::lock_guard lock(g_mutex);
+    i.holding = g_machine.Holding();
+    i.loadTaken = g_machine.loadTaken();
+    i.menuLoad = g_machine.menuLoad();
+    i.arriving = g_machine.stage() == Stage::Settle;
+    return i;
+}
+
+bool CancelAutoLoad() {
+    if (!On()) return false;
+    std::lock_guard lock(g_mutex);
+    const bool ok = g_machine.CancelForMenu();
+    Log("seamless: the auto load's cancel at %llu ms: %s", SinceLaunchMs(),
+        ok ? "in time (no load taken): the menu holds the boot" : "too late (the game's load was taken)");
+    return ok;
 }
 
 float FadeNow() { return On() ? g_fade.load(std::memory_order_relaxed) : 0.0f; }
