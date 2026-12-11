@@ -762,6 +762,223 @@ void HideNotice(uint64_t now, bool hideOk) {
     }
 }
 
+// --- The Ghost Weapon reminder at its source (GameMenu.h reminder; docs/UI-AUDIT.md I-1b) ------
+//
+// The bytes checked: ENQUEUE's start (cmp edx, 52h ... cmp [rcx+30h], edx), DEQUEUE's start up
+// to its entry walk (msg+0x48, the letterbox's +0x7E0 / +0x7E8, entry+8), the letterbox lookup
+// +0x6EFAC0 from +0x6EFACF (both lea's of the manager, the row's +0x598, the slot's +0x3B8, the
+// 0x13 checks) and the queue's insert reading entry+0x18 (+0x6E6090).
+constexpr uintptr_t kEnqueue = 0x6E5EF0;
+constexpr uint8_t kEnqueueBytes[] = {0x83, 0xFA, 0x52, 0x0F, 0x87, 0xFB, 0x00, 0x00, 0x00, 0x53,
+                                     0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0x39, 0x51, 0x30};
+constexpr uintptr_t kDequeue = 0x6E3530;
+constexpr uint8_t kDequeueBytes[] = {
+    0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x79, 0x48, 0x0F, 0xB6,
+    0xF2, 0x48, 0x85, 0xFF, 0x74, 0x65, 0x48, 0x8B, 0x87, 0xE0, 0x07, 0x00, 0x00, 0x4C, 0x63, 0x87,
+    0xE8, 0x07, 0x00, 0x00, 0x4E, 0x8D, 0x04, 0xC0, 0x49, 0x3B, 0xC0, 0x74, 0x4E, 0x48, 0x89, 0x5C,
+    0x24, 0x30, 0x48, 0x8B, 0x18, 0x48, 0x39, 0x4B, 0x08, 0x74, 0x19};
+constexpr uintptr_t kFindLetterboxAt = 0x6EFACF;
+constexpr uint8_t kFindLetterboxBytes[] = {
+    0x83, 0xF8, 0x13, 0x77, 0x6F, 0x48, 0x8D, 0x15, 0x05, 0xFD, 0xD9, 0x02, 0xEB, 0x21, 0x48,
+    0x63, 0x41, 0x30, 0x83, 0xF8, 0x52, 0x77, 0x5D, 0x48, 0x8D, 0x0C, 0x40, 0x48, 0x8D, 0x15,
+    0xEF, 0xFC, 0xD9, 0x02, 0x48, 0x63, 0x84, 0xCA, 0x98, 0x05, 0x00, 0x00, 0x83, 0xF8, 0x13,
+    0x77, 0x45, 0x48, 0x8D, 0x1C, 0x40, 0x48, 0x8B, 0x9C, 0xDA, 0xB8, 0x03, 0x00, 0x00};
+constexpr uintptr_t kInsertKindAt = 0x6E6090;
+constexpr uint8_t kInsertKindBytes[] = {0x48, 0x8B, 0x33, 0x48, 0x63, 0x46, 0x18, 0x83,
+                                        0xF8, 0x52, 0x77, 0x0E, 0x48, 0x8D, 0x0C, 0x40,
+                                        0x41, 0x8B, 0x84, 0xCB, 0x80, 0xFD, 0x48, 0x03};
+static_assert(reminder::kManager + 0x18 == kUiMaps, "the UI manager's screens' table");
+using DequeueFn = void(__fastcall*)(uintptr_t message, bool now);
+
+constexpr uint64_t kReminderRowMs = 1000;   // the row re-checked (a world load re-registers it)
+constexpr uint64_t kReminderSweepMs = 250;  // the letterboxes looked through for kind 42
+constexpr uint64_t kReminderWaitMs = 120000;  // "never filled" logged after this
+constexpr int kReminderMostLines = 8;         // later lines of each kind are counted, not logged
+
+int g_reminderCode = -1;  // -1 not checked, 0 not this build's, 1 ready
+uint64_t g_reminderRow = 0, g_reminderSweep = 0, g_reminderFirst = 0;
+int g_reminderOriginal = reminder::kNoLetterbox;  // the letterbox the row routed kind 42 to
+int g_reminderUnroutes = 0;   // times the row was set to -1
+int g_reminderRemoved = 0;    // queued copies dequeued
+int g_reminderLate = 0;       // copies found after the row was cleared (an override, or a race)
+bool g_reminderRowLogged = false, g_reminderWaitLogged = false, g_reminderKeptLogged = false;
+bool g_reminderOffLogged = false;
+
+bool ReminderCodeReady() {
+    if (g_reminderCode >= 0) return g_reminderCode == 1;
+    const uintptr_t b = Base();
+    const bool enqueue = Same(b + kEnqueue, kEnqueueBytes, sizeof(kEnqueueBytes));
+    const bool dequeue = Same(b + kDequeue, kDequeueBytes, sizeof(kDequeueBytes));
+    const bool find = Same(b + kFindLetterboxAt, kFindLetterboxBytes, sizeof(kFindLetterboxBytes));
+    const bool insert = Same(b + kInsertKindAt, kInsertKindBytes, sizeof(kInsertKindBytes));
+    g_reminderCode = enqueue && dequeue && find && insert ? 1 : 0;
+    if (g_reminderCode == 1) {
+        Log("hud notice: the HUD message queues found (ENQUEUE +0x%X, DEQUEUE +0x%X, manager +0x%X): "
+            "the Ghost Weapon reminder (kind %d) is taken off at its source",
+            static_cast<unsigned>(kEnqueue), static_cast<unsigned>(kDequeue),
+            static_cast<unsigned>(reminder::kManager), reminder::kKind);
+    } else {
+        Log("hud notice: the HUD message queues are NOT this build's (ENQUEUE %s, DEQUEUE %s, "
+            "letterbox lookup %s, queue insert %s): the Ghost Weapon reminder is left to the "
+            "widget hide and the pixel fallback",
+            enqueue ? "ok" : "differs", dequeue ? "ok" : "differs", find ? "ok" : "differs",
+            insert ? "ok" : "differs");
+    }
+    return g_reminderCode == 1;
+}
+
+bool WriteInt(uintptr_t address, int32_t value) {
+    __try {
+        *reinterpret_cast<volatile int32_t*>(address) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallDequeue(uintptr_t message) {
+    __try {
+        reinterpret_cast<DequeueFn>(Base() + kDequeue)(message, true);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Every kind-42 message queued in the letterboxes (only `only` when 0..19), dequeued at once.
+// Returns how many; *where the letterbox of the first.
+int SweepReminders(int only, int* where) {
+    const uintptr_t mgr = Base() + reminder::kManager;
+    int removed = 0;
+    for (int lb = 0; lb < reminder::kLetterboxes; ++lb) {
+        if (reminder::IsLetterbox(only) && lb != only) continue;
+        const uintptr_t box = P(mgr + reminder::SlotAt(lb));
+        if (!box) continue;
+        const uintptr_t list = P(box + reminder::kEntries);
+        int32_t count = 0;
+        if (!list || !R(box + reminder::kEntryCount, &count) || !reminder::CountOk(count) || !count) continue;
+        uintptr_t pointers[reminder::kMostEntries] = {};
+        if (!Rd(list, pointers, sizeof(uintptr_t) * static_cast<size_t>(count))) continue;
+        std::vector<reminder::Entry> entries;
+        for (int k = 0; k < count; ++k) {
+            const uintptr_t entry = pointers[k] >= 0x10000 && (pointers[k] & 7) == 0 ? pointers[k] : 0;
+            if (!entry) continue;
+            reminder::Entry e;
+            int32_t kind = -1;
+            if (!R(entry + reminder::kEntryKind, &kind)) continue;
+            e.kind = kind;
+            if (kind != reminder::kKind) continue;  // only kind 42 is read further
+            e.message = P(entry + reminder::kEntryMessage);
+            int32_t messageKind = -1;
+            if (e.message && R(e.message + reminder::kMessageKind, &messageKind)) e.messageKind = messageKind;
+            e.inThisLetterbox = e.message && P(e.message + reminder::kMessageLetterbox) == box;
+            entries.push_back(e);
+        }
+        for (uintptr_t message : reminder::ToRemove(entries)) {
+            if (!CallDequeue(message)) {
+                Log("hud notice: DEQUEUE of a Ghost Weapon reminder (%s) in letterbox %d failed",
+                    Ptr(message).c_str(), lb);
+                continue;
+            }
+            if (!removed && where) *where = lb;
+            ++removed;
+        }
+    }
+    return removed;
+}
+
+void Reminder(uint64_t now, bool keep) {
+    if (!ReminderCodeReady()) return;
+    if (!g_reminderFirst) g_reminderFirst = now;
+    const uintptr_t row = Base() + reminder::kManager + reminder::RowAt(reminder::kKind);
+    if (!g_reminderRow || now - g_reminderRow >= kReminderRowMs) {
+        g_reminderRow = now;
+        uint8_t bytes[reminder::kRowSize] = {};
+        if (!Rd(row, bytes, sizeof(bytes))) return;
+        int32_t current = 0;
+        std::memcpy(&current, bytes, sizeof(current));
+        const reminder::Row state = reminder::ReadRow(bytes, sizeof(bytes));
+        if (state == reminder::Row::Empty) {
+            if (!g_reminderWaitLogged && now - g_reminderFirst > kReminderWaitMs) {
+                g_reminderWaitLogged = true;
+                Log("hud notice: kind %d's row (+0x%X) still empty after %d s: the HUD's message "
+                    "rows not registered yet; the Ghost Weapon reminder is left to the pixel "
+                    "fallback until they are",
+                    reminder::kKind, static_cast<unsigned>(row - Base()),
+                    static_cast<int>(kReminderWaitMs / 1000));
+            }
+            return;
+        }
+        if (state == reminder::Row::Routed) {
+            g_reminderOriginal = current;
+            if (!g_reminderRowLogged) {
+                g_reminderRowLogged = true;
+                Log("hud notice: message kind %d GhostToolUnlockReminder is routed to letterbox %d %s "
+                    "(row +0x%X)",
+                    reminder::kKind, current, reminder::LetterboxName(current),
+                    static_cast<unsigned>(row - Base()));
+            }
+        } else if (!g_reminderOffLogged && g_reminderUnroutes == 0 && !keep) {
+            g_reminderOffLogged = true;
+            Log("hud notice: kind %d's row (+0x%X) already reads %d (no letterbox): nothing to "
+                "un-route; queued copies are still removed",
+                reminder::kKind, static_cast<unsigned>(row - Base()), current);
+        }
+        int write = 0;
+        if (reminder::NextRow(state, current, g_reminderOriginal, keep, &write)) {
+            if (!WriteInt(row, write)) {
+                Log("hud notice: kind %d's row (+0x%X) could not be written",
+                    reminder::kKind, static_cast<unsigned>(row - Base()));
+                return;
+            }
+            if (keep) {
+                Log("hud notice: keep_notice: the Ghost Weapon reminder routed back to letterbox %d %s",
+                    write, reminder::LetterboxName(write));
+                return;
+            }
+            ++g_reminderUnroutes;
+            int where = -1;
+            const int removed = SweepReminders(current, &where);
+            g_reminderRemoved += removed;
+            g_reminderSweep = now;
+            if (g_reminderUnroutes == 1) {
+                Log("hud notice: the Ghost Weapon reminder (message kind %d, letterbox %d) taken off "
+                    "the HUD at the source; %d queued %s removed (keep_notice in game_menu.txt keeps it)",
+                    reminder::kKind, current, removed, removed == 1 ? "copy" : "copies");
+            } else if (g_reminderUnroutes <= kReminderMostLines) {
+                Log("hud notice: kind %d routed again to letterbox %d (the HUD registered again): "
+                    "taken off again (%d times; %d queued copies removed in all)",
+                    reminder::kKind, current, g_reminderUnroutes, g_reminderRemoved);
+            }
+        }
+    }
+    if (keep) {
+        if (!g_reminderKeptLogged) {
+            g_reminderKeptLogged = true;
+            Log("hud notice: keep_notice (game_menu.txt): the Ghost Weapon reminder is left on the HUD");
+        }
+        return;
+    }
+    if (now - g_reminderSweep < kReminderSweepMs) return;
+    g_reminderSweep = now;
+    // Copies queued in spite of the row: the message's own letterbox override (msg+0x54), or one
+    // enqueued before the row was cleared.
+    int where = -1;
+    const int removed = SweepReminders(-1, &where);
+    if (removed > 0) {
+        g_reminderRemoved += removed;
+        g_reminderLate += removed;
+        if (g_reminderLate <= kReminderMostLines) {
+            Log("hud notice: %d Ghost Weapon %s queued in letterbox %d %s %s: removed (%d late, "
+                "%d in all)",
+                removed, removed == 1 ? "reminder" : "reminders", where, reminder::LetterboxName(where),
+                g_reminderUnroutes > 0 ? "after its row was cleared (its own letterbox override?)"
+                                       : "(its row not cleared)",
+                g_reminderLate, g_reminderRemoved);
+        }
+    }
+}
+
 }  // namespace
 
 void OnGameThread(uint64_t now) {
@@ -787,6 +1004,7 @@ void OnGameThread(uint64_t now) {
         static int hideOk = -1;
         if (hideOk < 0) hideOk = Same(Base() + kHide, kHideBytes, sizeof(kHideBytes)) ? 1 : 0;
         if (!keep) HideNotice(now, hideOk == 1);
+        Reminder(now, keep);  // its source: HUD message kind 42 (docs/UI-AUDIT.md I-1b)
     }
     if (!g_on.load(std::memory_order_relaxed)) return;
     Settings settings;
