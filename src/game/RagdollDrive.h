@@ -315,6 +315,10 @@ struct Blocks {
     int joint = -1;  // the failing joint of his (or -1)
     int16_t last[kRoles] = {};
     int own = 0;     // his joints named as none of Jin's
+    // His joints named as one of Jin's root-level joints (outside Jin's pelvis block: the sockets on
+    // the root, 637-654 on Jin): they end no block and stay on the clip (OwnersByBlocks).
+    uint8_t rootLevel[kMostRigJoints] = {};
+    int rootLevels = 0;
     bool ok() const { return why == BlockWhy::Ok; }
 };
 
@@ -342,7 +346,19 @@ inline Blocks BlocksByName(const uint64_t* his, uint32_t count, const RigMap& ri
         return b;
     }
     const std::vector<int16_t> ji = JinIndexOf(his, count, jin, jinCount);
-    for (uint32_t i = 0; i < count; ++i) b.own += ji[i] < 0 ? 1 : 0;
+    // 2026-12-11 14:26: the 637-joint bandit rig has some of Jin's root sockets before its right
+    // leg's tail ("a joint named as one of Jin's in a role's block lies outside his block (pelvis,
+    // joint 633)"). A root-level name says nothing of the blocks around it.
+    const int pelvisFirst = jinRig.role[kPelvis], pelvisLast = jinLast[kPelvis];
+    std::vector<int16_t> named(ji);
+    for (uint32_t i = 0; i < count; ++i) {
+        b.own += ji[i] < 0 ? 1 : 0;
+        if (ji[i] >= 0 && (ji[i] < pelvisFirst || ji[i] > pelvisLast)) {
+            b.rootLevel[i] = 1;
+            ++b.rootLevels;
+            named[i] = -1;
+        }
+    }
     for (int r = 0; r < kRoles; ++r) {
         const int a = rig.role[r], jr = jinRig.role[r], e = jinLast[r];
         if (a < 0 || jr < 0 || e < jr || static_cast<uint32_t>(e) >= jinCount || ji[a] != jr) {
@@ -351,13 +367,13 @@ inline Blocks BlocksByName(const uint64_t* his, uint32_t count, const RigMap& ri
         }
         uint32_t end = count;
         for (uint32_t i = static_cast<uint32_t>(a) + 1; i < count; ++i) {
-            if (ji[i] >= 0 && (ji[i] < jr || ji[i] > e)) {
+            if (named[i] >= 0 && (named[i] < jr || named[i] > e)) {
                 end = i;
                 break;
             }
         }
         for (uint32_t i = 0; i < count; ++i) {
-            if (ji[i] >= jr && ji[i] <= e && (i < static_cast<uint32_t>(a) || i >= end)) {
+            if (named[i] >= jr && named[i] <= e && (i < static_cast<uint32_t>(a) || i >= end)) {
                 b.why = BlockWhy::Outside;
                 b.role = r;
                 b.joint = static_cast<int>(i);
@@ -387,6 +403,10 @@ inline bool TreeFromBlocks(const Blocks& b, const RigMap& rig, uint32_t count, i
     if (!b.ok() || !parents || count < 2 || rig.joints != count) return false;
     parents[0] = -1;
     for (uint32_t j = 1; j < count; ++j) {
+        if (b.rootLevel[j]) {  // one of Jin's root sockets: on the root, as on Jin
+            parents[j] = 0;
+            continue;
+        }
         int best = -1;
         for (int r = 0; r < kRoles; ++r) {
             const int a = rig.role[r];
@@ -423,6 +443,61 @@ inline int FarOwned(const float* joints, uint32_t count, const int8_t* owner, co
 }
 // At most one owned joint in 50 may be that far (a prop on a long socket); more is a wrong tree.
 inline bool OwnersReach(int beyond, uint32_t count) { return beyond * 50 <= static_cast<int>(count); }
+
+// --- Plausible owners (2026-12-11 14:24) ------------------------------------------------------------
+// The owner: "I also still saw meshes getting mangled". Every 653-joint corpse logged "the farthest
+// 165 cm from its role's joint": a joint (a weapon, cloth or quiver socket) moved by a body part
+// it does not sit on stretches the skin. So on the first pose, a joint over kPlausibleCm (x the
+// rig's size: his pelvis-to-head against kPelvisHeadCm) from its owner's joint is re-owned to the
+// role whose joint is nearest, if that one is within it, else left on the clip (-1). His joints
+// named as Jin's root sockets stay on the clip. Role joints keep their roles.
+inline constexpr float kPlausibleCm = 60.0f;
+inline constexpr float kPelvisHeadCm = 65.0f;
+struct Reowned {
+    int reowned = 0, left = 0, rootLevel = 0;
+    float scale = 1.0f;
+};
+inline Reowned ReownImplausible(const float* joints, uint32_t count, const RigMap& rig, const uint8_t* rootLevel,
+                                int8_t* owner) {
+    Reowned out;
+    const auto at = [&](int j) { return joints + static_cast<size_t>(j) * 16 + 12; };
+    const auto apart = [&](int a, int b) {
+        const float* p = at(a);
+        const float* q = at(b);
+        const float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+    const float ph = apart(rig.role[kPelvis], rig.role[kHead]);
+    out.scale = std::isfinite(ph) ? Clamp(ph / kPelvisHeadCm, 0.8f, 1.3f) : 1.0f;
+    const float most = kPlausibleCm * out.scale;
+    bool isRole[kMostRigJoints] = {};
+    for (int r = 0; r < kRoles; ++r) isRole[rig.role[r]] = true;
+    for (uint32_t j = 0; j < count; ++j) {
+        if (isRole[j]) continue;
+        if (rootLevel && rootLevel[j]) {
+            if (owner[j] >= 0) ++out.rootLevel;
+            owner[j] = -1;
+            continue;
+        }
+        const int r = owner[j];
+        if (r < 0) continue;
+        const float d = apart(static_cast<int>(j), rig.role[r]);
+        if (d <= most) continue;
+        int best = -1;
+        float bestCm = most;
+        for (int k = 0; k < kRoles; ++k) {
+            const float dk = apart(static_cast<int>(j), rig.role[k]);
+            if (dk <= bestCm) {
+                bestCm = dk;
+                best = k;
+            }
+        }
+        owner[j] = static_cast<int8_t>(best);
+        if (best >= 0) ++out.reowned;
+        else ++out.left;
+    }
+    return out;
+}
 
 // --- Matrices (row-major 4x4, row vectors: rows X, Y, Z, place) ----------------------------------------
 
