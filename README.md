@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.38, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.39, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 > **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
 >
@@ -267,7 +267,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the controllers
 - ✅ Finishers and executions
 - ✅ The tanto's perfect parry, then a stab: the game's own impale, with the tanto kept in your hand
-- 🟡 A set number of hits to kill: 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for Oni
+- 🧪 A set number of hits to kill: 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for Oni
   brutes (a head hit counts double); open-world fights no longer cut your damage to a third
 - ✅ Backstabs: a tanto stab at the neck kills from any side, aware or not, bosses included; tanto stabs hit as hard as
   the katana
