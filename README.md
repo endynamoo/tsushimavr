@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.47, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.48, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -172,7 +172,7 @@ Onryō update.
 - ✅ Grass that bends away from Jin's body and hands as you walk through it
 - ✅ Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
   (tune it on the launcher's Picture page)
-- 🟡 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness)
+- 🔧 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness): backlogged
 - ✅ **Alternate eye rendering (AER)** is how 0.2 renders: one eye per game frame.
 - 🔜 **Native stereo** (both eyes rendered at the same moment, every headset refresh) is being worked on and is planned
   for the next update. The launcher's Picture page has an early "both eyes in each frame" test mode; it isn't true
@@ -183,14 +183,14 @@ Onryō update.
 - 🧪 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
   busy game in big fights
 - ✅ A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
-- 🟡 The HUD stays clean when Jin is hit: the red flash stays in the world
+- 🔜 The HUD stays clean when Jin is hit: the red flash stays in the world
 - ✅ The game's pop-ups and its notification banner are smaller and closer to the centre, each on its own panel
 - 🟡 The game's level-up and new-item cards held on a small panel of their own, with no flicker (the item banner is
   turned off in this update)
 - ✅ No tutorial pop-ups (they can be turned back on)
 - 🟡 The flat game's progression cards (unlocks, rewards, level-ups) stamped out (`progression.txt`); see
   [Cutscenes and the story](#cutscenes-and-the-story) for experience itself
-- 🟡 A quick dark-red edge pulse when a fight starts, and the game's fight-start blur is now held off entirely
+- ✅ A quick dark-red edge pulse when a fight starts, and the game's fight-start blur is now held off entirely
 - ✅ Seamless boot (`seamless_boot.txt`): with a save, from calibration to black, then a fade straight into Jin, with
   no title, menu or loading screen
 
