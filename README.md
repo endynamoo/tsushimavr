@@ -328,6 +328,11 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   your fists. No one-hit kills: punch as fast as you like, and every punch aimed at an enemy out of reach dashes
   Jin into him and lands, chaining from enemy to enemy; lightning crackles along Jin's body. Hold the stance
   again for a second, or take up a weapon, to end it
+- 🧪 New: **Ibuki (息吹)**, the breath of life ([how it works](docs/IBUKI.md), `ibuki.txt`): *"Breathe in the storm;
+  let it fill you."* Raiken's rib chamber with the thumbs OFF the thumb rests, nothing in either hand: hold the
+  fists still at your ribs for a moment while Ki is not full and it fills at once, with one strong pulse and a
+  circular wind pulse from Jin that pushes the grass outward. Already full: a light buzz and "Ibuki: Ki is full".
+  No cooldown
 - 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front. Time slows for 3 s, Jin kills him, and a smoke bomb goes off where he lands, for a chain of assassinations
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard

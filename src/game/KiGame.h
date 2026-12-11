@@ -48,6 +48,14 @@ inline void Refuse(Ability a, Refusal why, float have, float need, uint64_t left
 // A gain (any thread): the table's amount for `s`, logged with `what`.
 void Earn(Source s, const char* what);
 
+// Ibuki (IbukiGame.h): the pool filled to `most` at once, logged as `s` (Source::Ibuki).
+// Returns what was added (0: full, or ki.txt off: nothing is filled then).
+float Fill(Source s, const char* what);
+
+// A short line over the Ki readout (the refusal's place, kRefuseMs), no pulse: "Ibuki: Ki full".
+// Any thread.
+void Announce(const char* text);
+
 // ki.txt read (the XR thread, when it changed).
 void SetSettings(bool exists, const std::string& text);
 

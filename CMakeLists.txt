@@ -107,6 +107,7 @@ add_library(tsushimavr SHARED
     src/game/ChiHomuraGame.cpp
     src/game/GrassTouchGame.cpp
     src/game/RaikenGame.cpp
+    src/game/IbukiGame.cpp
     src/game/PsysLookupGame.cpp
     src/game/PsysIndexGame.cpp
     src/game/LegendsEnemiesGame.cpp
@@ -2400,6 +2401,18 @@ add_executable(raiken_selftest tests/raiken_selftest.cpp)
 target_include_directories(raiken_selftest PRIVATE src)
 target_compile_options(raiken_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(raiken_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Ibuki's pose, its settings, its breath's rule and its wind pulse (header
+# only). Run:
+#   build\bin\ibuki_selftest.exe
+add_executable(ibuki_selftest tests/ibuki_selftest.cpp)
+target_include_directories(ibuki_selftest PRIVATE src)
+target_compile_options(ibuki_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ibuki_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
