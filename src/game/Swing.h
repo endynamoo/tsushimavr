@@ -320,6 +320,21 @@ inline float CutNeeded(float run) {
     return std::fmax(kCutRunning, kCut - kRunShare * r);
 }
 inline constexpr float kHand = 20.0f;  // cm
+// Running, the hand may move less too, for a sweep at least a standing cut's (kCut): the
+// bandits, 2026-12-11 16:09: cuts of 139, 102, 90 and 145 cm at 719, 397, 344 and 131 cm/s
+// were called flicks with 6, 8, 18 and 18 cm by the hand, while the sweep was enough. Less
+// kHandRunShare cm for each cm/s he runs, down to kHandRunning. A shake of the wrist (under
+// kCut each way) and a wrist turn standing still still need kHand.
+inline constexpr float kHandRunShare = 0.035f;
+inline constexpr float kHandRunning = 5.0f;
+inline float HandNeeded(float run, float swept, float scale = 1.0f) {
+    const float r = std::isfinite(run) ? std::fmax(0.0f, run) : 0.0f;
+    const float sc = std::isfinite(scale) && scale > 0.0f && scale < 1.0f ? scale : 1.0f;
+    if (!(swept >= kCut * sc)) {
+        return kHand;
+    }
+    return std::fmax(kHandRunning, kHand - kHandRunShare * r);
+}
 inline constexpr double kAgain = 0.4;  // s before the same target can be hit again
 inline constexpr int kLately = 16;     // targets that this is kept for
 inline constexpr float kStill = 0.05f;    // s without a new place: it does not move
@@ -389,7 +404,7 @@ public:
                 judged.stroke = Stroke::Thrust;
                 judged.reach = !(deep >= kDeep);
             }
-        } else if (swept_ >= CutNeeded(run) * sc && hand_ >= kHand) {
+        } else if (swept_ >= CutNeeded(run) * sc && hand_ >= HandNeeded(run, swept_, sc)) {
             judged.stroke = Stroke::Cut;
         } else if (thrusts && deep >= kDeep) {
             judged.stroke = Stroke::Thrust;

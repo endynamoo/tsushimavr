@@ -1946,6 +1946,7 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
 // late (once his move is over), so that the strike always lands (Mushin.h).
 std::atomic<uint64_t> g_lateHitAt{0};
 bool g_pendingKills = false;  // under g_moveLock: the strike meant to kill
+const char* g_lateHitWho = nullptr;  // under g_moveLock: the move whose missed hit g_lateHitAt makes
 // Mushin's dive (Mushin.h StrikeMove::Dive, docs/MUSHIN.md "The dive strike"): the camera
 // update's own, under g_moveLock. The ability asked, how often and since when; X goes instead
 // (g_diveFallback, after the lock) when the game refused it.
@@ -3322,10 +3323,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         if (GetTickCount64() - logged >= 500) {
             logged = GetTickCount64();
             Log("real hit: none, only a %s (%.0f cm swept, %.0f by the hand, %.0f forward with "
-                "%.0f by the hand, %.0f deep; %.0f needed, running %.0f cm/s)",
+                "%.0f by the hand, %.0f deep; %.0f needed with %.0f by the hand, running %.0f "
+                "cm/s)",
                 g_swing.thrust() ? "poke" : "flick", g_swing.swept(), g_swing.hand(),
                 g_swing.travel(), g_swing.thrustHand(), deep, swing::CutNeeded(run) * g_bladeScale,
-                run);
+                swing::HandNeeded(run, g_swing.swept(), g_bladeScale), run);
         }
         Tally(g_swing.thrust() ? "only a poke" : "only a flick");
         debugtools::SwingRefused(g_swing.thrust() ? "only a poke" : "only a flick", target);
@@ -4009,6 +4011,12 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         // Ending his suffering has no hit of the player's to fall back on: he has no health.
         StartMove(kind, target, suffering ? nullptr : &hit, letGo);
+        {
+            // A finisher that starts and misses: the player's hit made after it kills, as the
+            // finisher would have (GameMove.h LateHitAfterMiss). Nothing else is meant to kill.
+            std::lock_guard guard(g_moveLock);
+            g_pendingKills = kind == gamemove::Kind::Finisher && kills && !suffering;
+        }
         if (kind == gamemove::Kind::EndSuffering) {
             Log("finisher: swing %u into a suffering enemy: X held for the game's end-suffering "
                 "on %llX (life state %d, %.2f health)",
@@ -6079,6 +6087,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
             g_dive = DiveAsk{};
             g_pendingHit = fallback ? *fallback : Hit{};
             g_pendingKnown = fallback != nullptr;
+            g_pendingKills = false;  // the caller says so after (a late hit after a miss)
             g_finishTarget.store(target, std::memory_order_relaxed);
             const uint64_t now = GetTickCount64();
             g_moveXAt.store(now, std::memory_order_relaxed);
@@ -6109,6 +6118,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
         g_dive = DiveAsk{};  // X: no dive runs
         g_pendingHit = fallback ? *fallback : Hit{};
         g_pendingKnown = fallback != nullptr;
+        g_pendingKills = false;  // the caller says so after (a late hit after a miss)
         g_finishTarget.store(target, std::memory_order_relaxed);
         g_moveXAt.store(GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0),
                         std::memory_order_relaxed);
@@ -10135,16 +10145,14 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                         : g_dive.yesReason == mushin::kDiveReasonDodge ? "yes to reason 117"
                                                                        : "no to reasons 123 and 117",
                         static_cast<unsigned long long>(g_dive.katanaMove));
-                } else if (started &&
-                           (gamemove::IsMushin(g_move.kind()) ||
-                            g_move.kind() == gamemove::Kind::KageKubi ||
-                            g_move.kind() == gamemove::Kind::Backstab) &&
-                           g_pendingKnown) {
+                } else if (gamemove::LateHitAfterMiss(g_move.kind(), started, g_pendingKnown)) {
                     const uint64_t wait = g_move.missedByJinsMove() ? 0 : 400;
                     g_lateHitAt.store(now + wait, std::memory_order_relaxed);
+                    g_lateHitWho = name;
                     Log("finisher: the game's %s: %s: handed back; it always lands: the player's "
-                        "hit in %llu ms, once Jin's move is over",
-                        name, why, static_cast<unsigned long long>(wait));
+                        "hit in %llu ms, once Jin's move is over%s",
+                        name, why, static_cast<unsigned long long>(wait),
+                        g_pendingKills ? " (a kill)" : "");
                 } else if (started) {
                     Log("finisher: the game's %s: %s: handed back, no hit of the player's (the "
                         "game's move had started)",
@@ -10175,6 +10183,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                     g_pendingKnown && g_pendingKills &&
                     g_move.landedAfter() > 0 && Health(target) > 0.0f && LifeOf(target) == 0) {
                     g_lateHitAt.store(now, std::memory_order_relaxed);
+                    g_lateHitWho = nullptr;  // Mushin's
                     Log("%s: the game's %s landed but left %llX standing (%.2f health): the "
                         "player's hit now",
                         mushin::kName, name, static_cast<unsigned long long>(target),
@@ -10307,9 +10316,16 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 g_pendingHit.amount = left + 1.0f;
             }
             const bool made = MakeHit(g_pendingHit);
-            Log("%s: the strike's hit on %llX made late (%.1f into %.2f health)%s", mushin::kName,
+            Log("%s: the strike's hit on %llX made late (%.1f into %.2f health)%s",
+                g_lateHitWho ? g_lateHitWho : mushin::kName,
                 static_cast<unsigned long long>(target), g_pendingHit.amount, left,
                 made ? "" : ": FAILED");
+            if (made) {
+                g_followed = target;  // its health a moment after this hit
+                g_followedKind = nullptr;
+                g_before = left;
+                g_followTick = now;
+            }
         }
     }
     // Mushin: the draw-cut chose an enemy in front for the dash (MushinGame.h).
