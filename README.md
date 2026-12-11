@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.48, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.49, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -185,10 +185,10 @@ Onryō update.
 - ✅ A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
 - 🔜 The HUD stays clean when Jin is hit: the red flash stays in the world
 - ✅ The game's pop-ups and its notification banner are smaller and closer to the centre, each on its own panel
-- 🟡 The game's level-up and new-item cards held on a small panel of their own, with no flicker (the item banner is
+- 🔜 The game's level-up and new-item cards held on a small panel of their own, with no flicker (the item banner is
   turned off in this update)
 - ✅ No tutorial pop-ups (they can be turned back on)
-- 🟡 The flat game's progression cards (unlocks, rewards, level-ups) stamped out (`progression.txt`); see
+- 🔜 The flat game's progression cards (unlocks, rewards, level-ups) stamped out (`progression.txt`); see
   [Cutscenes and the story](#cutscenes-and-the-story) for experience itself
 - ✅ A quick dark-red edge pulse when a fight starts, and the game's fight-start blur is now held off entirely
 - ✅ Seamless boot (`seamless_boot.txt`): with a save, from calibration to black, then a fade straight into Jin, with
