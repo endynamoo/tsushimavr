@@ -215,7 +215,9 @@ void SetScabbard(const ScabbardFeed& feed);
 // BlockHit (blockhit::SetArmGuards).
 struct FistFeed {
     unarmed::Config config;
-    bool fist[2] = {};              // a closed fist (unarmed::FistFor), 0 the left
+    bool fist[2] = {};              // a hand that may punch (an empty hand), 0 the left
+    int tier[2] = {2, 2};           // its closure (PunchAssist.h Tier): 0 open, 1 one button, 2 both
+    bool armSprint = false;         // the arm sprint drives his steps: no punches
     float knuckles[2][2][3] = {};   // [side][from the wrist's side, to the fingers']
     bool arm[2] = {};               // the forearm's place is known
     bool guards[2] = {};            // and it guards now (unarmed::ArmInFront)

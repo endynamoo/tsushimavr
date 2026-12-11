@@ -277,6 +277,7 @@ std::atomic<bool> g_floatingUi{true};
 bool g_cylinderExtension = false;
 uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
+std::atomic<uint64_t> g_armSprintTick{0};       // GetTickCount64 while the arm sprint drives, or 0
 std::atomic<uint64_t> g_triggerTick[2] = {0, 0};  // the same for each trigger (pulled past half)
 // The fist gate (game/FistGate.h): the player's own grips for the fists (g_gripTick is the grip
 // for grabs, 0 while the gate keeps it), the pose job's feed, and the gate's last answer.
@@ -2572,6 +2573,10 @@ void PlayArmSprint(input::GamepadState* pad, const SwordState& sword, bool block
         boost.Reset();
         roommove::SetArmSprint(1.0f);
     }
+    // The arms drive his steps now: no fist punches or lunges (PunchAssist.h; bout 292, 11:23:00:
+    // every running arm swing was a "right punch" lunge along the gaze).
+    g_armSprintTick.store(acts && (r.active || boost.keepsStick()) ? now : 0,
+                          std::memory_order_relaxed);
     // A light buzz in both hands as the sprint starts.
     static bool buzzed = false;
     const bool sprinting = acts && speed.sprint && (moved || boosted > 1.0f);
@@ -9388,6 +9393,11 @@ bool GripHeld(int hand) {
     }
     const uint64_t tick = g_gripTick[hand].load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool ArmSprintDriving() {
+    const uint64_t tick = g_armSprintTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 300;
 }
 
 bool FistGripHeld(int hand) {

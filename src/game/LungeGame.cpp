@@ -18,6 +18,7 @@ bool Same(const lunge::Config& a, const lunge::Config& b) {
     return a.on == b.on && a.least == b.least && a.most == b.most && a.quick == b.quick &&
            a.slow == b.slow && a.bladeMin == b.bladeMin && a.fistMin == b.fistMin &&
            a.bladeHard == b.bladeHard && a.fistHard == b.fistHard && a.stopShort == b.stopShort &&
+           a.fistStopShort == b.fistStopShort &&
            a.cooldown == b.cooldown && a.reach == b.reach;
 }
 
@@ -42,10 +43,10 @@ void ReadSwitch(const std::wstring& dir) {
         return;
     }
     Log("lunge: on: each melee swing pushes Jin %.2f to %.2f m toward his target over %.2f to "
-        "%.2f s (blade %.0f to %.0f cm/s, fists %.0f to %.0f), %.2f m short of him, a target "
-        "within %.1f m, %.2f s between lunges",
+        "%.2f s (blade %.0f to %.0f cm/s, fists %.0f to %.0f), %.2f m short of him (fists "
+        "%.2f m), a target within %.1f m, %.2f s between lunges",
         c.least / 100.0f, c.most / 100.0f, c.quick, c.slow, c.bladeMin, c.bladeHard, c.fistMin,
-        c.fistHard, c.stopShort / 100.0f, c.reach / 100.0f, c.cooldown);
+        c.fistHard, c.stopShort / 100.0f, c.fistStopShort / 100.0f, c.reach / 100.0f, c.cooldown);
 }
 
 lunge::Config Settings() {

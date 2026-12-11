@@ -38,6 +38,7 @@
 #include "game/FistGate.h"
 #include "game/HeadKnock.h"
 #include "game/HeadLaunch.h"
+#include "game/PunchAssist.h"
 #include "game/PunchHead.h"
 #include "game/HandWeapon.h"
 #include "game/Weapon.h"
@@ -97,6 +98,12 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //                        0.5); a number also turns it on
 //   head_launch_speed <cm/s> the slowest head punch that launches (100 to 3000; 700)
 //   head_launch_quiet <ms>   one launch a person this often at most (0 to 10000; 2000)
+// The punch assist and the open hand (PunchAssist.h, the owner 2026-12-11):
+//   assist <x>           the magnet: 0 off (the knuckles' rays alone) to 1 (1)
+//   assist_reach <m>     an enemy this near Jin may draw a punch (0.5 to 3; 1.3)
+//   assist_speed <cm/s>  the slowest punch peak the magnet takes (50 to 3000; 300)
+//   open_hand <none> [<one>]  a punch's share with neither grip nor trigger, and with one of
+//                        them (0 to 1; 0.33 0.67); both is the whole punch, the critical
 // Where a punch met him (PunchHead.h, the live test of 2026-12-10: head punches read as the body):
 //   head_joint on|off    his neck joint decides the head first (on)
 //   head_reach <cm>      a fist this close to his neck joint, or above it, is on his head (5 to
@@ -141,6 +148,7 @@ struct Config {
     headknock::Settings head;   // head_ragdoll, head_knock (HeadKnock.h)
     headlaunch::Settings headLaunch;  // head_launch (HeadLaunch.h)
     punchhead::Settings headPart;     // head_joint, head_reach, head_at (PunchHead.h)
+    punchassist::Settings assist;     // assist, assist_reach, assist_speed, open_hand (PunchAssist.h)
 };
 
 // `exists`: the file is in the game folder; `text`, what is in it.
@@ -258,6 +266,17 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "launch") {
             number(i + 1, 0.0f, 30.0f, &c.charge.launch);
             number(i + 2, 0.1f, 3.0f, &c.charge.launchTime);
+        } else if (w == "assist") {
+            number(i + 1, 0.0f, 1.0f, &c.assist.assist);
+        } else if (w == "assist_reach") {
+            float m = NAN;
+            number(i + 1, 0.5f, 3.0f, &m);
+            if (std::isfinite(m)) c.assist.reach = m * 100.0f;
+        } else if (w == "assist_speed") {
+            number(i + 1, 50.0f, 3000.0f, &c.assist.speed);
+        } else if (w == "open_hand") {
+            number(i + 1, 0.0f, 1.0f, &c.assist.none);
+            number(i + 2, 0.0f, 1.0f, &c.assist.one);
         }
     }
     // The scale must rise: light, then firm, then hard; else all three are the defaults.
@@ -470,9 +489,16 @@ public:
                 ++number_;
             }
             count_ = 0;
+            peak_ = 0.0f;
+        } else if (fastest > peak_) {
+            peak_ = fastest;
         }
     }
     bool fast() const { return fast_; }
+    // The punch's fastest so far (cm/s; 0 between punches): its damage, stagger and knock-down
+    // read this, not the speed at contact (PunchAssist.h).
+    float peak() const { return peak_; }
+    int hits() const { return count_; }
     unsigned number() const { return number_; }
     bool May(uint64_t target) const {
         if (!fast_ || target == 0) {
@@ -496,6 +522,7 @@ private:
     int count_ = 0;
     uint64_t hit_[kMost] = {};
     unsigned number_ = 0;
+    float peak_ = 0.0f;
 };
 
 // --- The arm guards -----------------------------------------------------------------------------

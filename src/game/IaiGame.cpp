@@ -88,6 +88,8 @@ struct Census {
     uintptr_t who[kMostFoes] = {};
     int n = 0;
     int listed = 0;
+    int high = 0;         // listed, but more than allfoes::kDashHeight above or below Jin
+    int unstrikable = 0;  // listed, but not strikable now (an ally, or his life state not 0)
     float radius = 0.0f;
 };
 
@@ -98,9 +100,17 @@ void TakeCensus(const Settings& s, Census* c) {
     const int listedCount = debugtools::AllFoesNear(listed, kMostFoes, c->radius, &counted);
     c->n = 0;
     c->listed = counted.listed;
+    c->high = 0;
+    c->unstrikable = 0;
     for (int i = 0; i < listedCount; ++i) {
-        if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: not on the flat
-        if (!realhit::StrikableNow(listed[i].who)) continue;
+        if (!allfoes::Dashable(listed[i].dz)) {  // a tower's archer: not on the flat
+            ++c->high;
+            continue;
+        }
+        if (!realhit::StrikableNow(listed[i].who)) {
+            ++c->unstrikable;
+            continue;
+        }
         c->foes[c->n].dx = listed[i].dx;
         c->foes[c->n].dy = listed[i].dy;
         c->foes[c->n].attacking = listed[i].attacking;
@@ -300,8 +310,10 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
                           s.dashReach / 100.0f, s.dashCone);
         }
         Log("%s: not a flash by %s: %s: no enemy within %.1f m in front%s (%d near, %d alive on "
-            "the flat%s); %s: a plain draw, no cooldown spent",
-            kName, hand, words, s.reach / 100.0f, dash, census.listed, n,
+            "the flat, %d too high or low, %d not strikable now%s); %s: a plain draw, no cooldown "
+            "spent",
+            kName, hand, words, s.reach / 100.0f, dash, census.listed, n, census.high,
+            census.unstrikable,
             gazeKnown ? "" : "; the gaze not known: any way", nearest);
         return;
     }
