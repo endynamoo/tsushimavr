@@ -224,10 +224,18 @@ number after those that take one (out of range keeps the default):
 | `dwell` | 100 | ms a challenger must stay best (0 to 1000) |
 | `fast` | 100 | cm/s above which a hand changes nothing (20 to 1000) |
 | `across` | 0.2 | a fist more across a handle than this takes its default way (0 to 1) |
-| `hilt`, `mouth`, `tanto`, `sheath`, `bow`, `quiver`, `gadget` | 16, 18, 9, 9, 40, 26, 12 | each handle's reach, cm from the palm's centre to its surface (2 to 100; the gourd 5 more) |
+| `onhandle` | 0.3 | off the katana hilt's score while the palm lies within its span (0 to 2) |
+| `hilt`, `mouth`, `tanto`, `sheath`, `bow`, `quiver`, `gadget` | 16, 18, 9, 9, 35, 26, 12 | each handle's reach, cm from the palm's centre to its surface (2 to 100; the gourd 5 more) |
 
 The reaches are the old ones (measured from the wrist, or the controller's grip for the gadgets)
 made a little shorter for the palm's centre and a segment; the shadow's lines will tune them.
+
+The katana's hilt (2026-12-10, the left hand at it with a saber in the right): either facing counts
+(a palm turned away is a reverse grip on its way; the take snaps forward or reverse by the fist),
+a palm within the hilt's span gets `onhandle` off (the hilt, not the scabbard's mouth past its
+guard), and the bow's reach is 35 (40 took hip grabs from 34 cm). The same for either hand. A hand
+that holds an enemy's weapon hovers nothing. The hover line names the runner-up when it was within
+0.3.
 
 ## What is next (not started)
 

@@ -889,6 +889,126 @@ void TestFixtureReplay() {
 
 }  // namespace
 
+// --- The left hand at the hilt with the right hand busy (2026-12-10) ------------------------------
+// The owner, a Mongol saber in the right hand: "it's almost impossible to grab the katana out
+// with my left hand to hold it in reverse grip". tsushimavr.log 19:51:02.111: the left hand at
+// the hilt 15 cm, along 0.82, facing -0.36 (score 1.30, the palm turned away); the scabbard's
+// mouth took it at 18 cm with facing 0.94 (0.97, 19:50:48), the bow at 34 cm (1.16, 19:51:00).
+Measure Logged(float distance, float along, float facing, bool hasAxis, bool inside) {
+    Measure m;
+    m.ok = true;
+    m.distance = distance;
+    m.along = along;
+    m.facing = facing;
+    m.hasAxis = hasAxis;
+    m.inside = inside;
+    return m;
+}
+
+// A hand of `side` beside a hilt along +Z at the origin: its palm `off` cm from the axis at
+// height `z`, its fist `along` up the sword, its palm `facing` the hilt (the two at right angles).
+Hand BesideHilt(int side, float off, float z, float along, float facing) {
+    const float sinA = std::sqrt(std::fmax(0.0f, 1.0f - along * along));
+    const float sinF = std::sqrt(std::fmax(0.0f, 1.0f - facing * facing));
+    const float at[3] = {off, 0.0f, z};
+    const float normal[3] = {-facing, sinF, 0.0f};  // toward the hilt is -X
+    const float axis[3] = {sinA * sinF, sinA * facing, along};
+    return MakeTestHand(side, at, axis, normal);
+}
+
+void TestLeftHiltBusyRight() {
+    Reaches r;
+    Weights w;
+    float id[16];
+    Identity(id);
+    const Item katana = Katana(id, State::InSlot, r);
+    const Item scabbard = Scabbard(id, State::InSlot, r);
+    const Item bow = AtPlace(kBow, id, State::InSlot, Body::Back, r.bow, 1.0f / 3.0f, kLeftHand);
+    {
+        // The logged numbers themselves.
+        const float hiltNow = Score(Logged(15.0f, 0.82f, -0.36f, true, true), katana.handles[0], w);
+        const float mouth = Score(Logged(18.0f, 0.85f, 0.94f, true, false), scabbard.handles[0], w);
+        const float bowAt34 = Score(Logged(34.0f, 0.0f, -0.37f, false, false), bow.handles[0], w);
+        Handle oldHilt = katana.handles[0];
+        oldHilt.anyFacing = false;
+        oldHilt.onSpan = false;
+        Handle oldBow = bow.handles[0];
+        oldBow.reach = 40.0f;
+        const float hiltWas = Score(Logged(15.0f, 0.82f, -0.36f, true, true), oldHilt, w);
+        const float bowWas = Score(Logged(34.0f, 0.0f, -0.37f, false, false), oldBow, w);
+        std::printf("left hilt: 19:51:02 hilt %.2f (was %.2f), mouth 18 cm %.2f, bow 34 cm %.2f "
+                    "(was %.2f)\n", hiltNow, hiltWas, mouth, bowAt34, bowWas);
+        Check("left hilt: the cause: the palm turned away lost to the bow at 34 cm", bowWas < hiltWas);
+        Check("left hilt: 19:51:02 beats the scabbard's mouth by the hover's margin",
+              hiltNow + w.margin <= mouth);
+        Check("left hilt: 19:51:02 beats the bow at 34 cm by the hover's margin",
+              hiltNow + w.margin <= bowAt34);
+        Check("left hilt: the bow's reach is 35 (34 cm still in it)", Near(r.bow, 35.0f));
+        // Either facing, the same score: forward or reverse alike.
+        const float flipped = Score(Logged(15.0f, 0.82f, 0.36f, true, true), katana.handles[0], w);
+        const float reverse = Score(Logged(15.0f, -0.82f, -0.36f, true, true), katana.handles[0], w);
+        Check("left hilt: the palm turned away scores as the palm toward it", Near(hiltNow, flipped));
+        Check("left hilt: a reverse fist scores as a forward one", Near(hiltNow, reverse));
+        // The mouth keeps its own: a palm turned away from it still counts against it.
+        const float mouthAway = Score(Logged(18.0f, 0.85f, -0.94f, true, false), scabbard.handles[0], w);
+        Check("left hilt: the mouth's facing rule is unchanged", mouthAway > mouth + 0.4f);
+    }
+    // The geometry: the hilt (-18 to 7) and the mouth (10 to 26) end to end along +Z, the bow on
+    // his back 34 cm from the palm. A palm 16.5 cm off the hilt (15 from its surface), turned away.
+    for (int side = 0; side < 2; ++side) {
+        for (int way = 0; way < 2; ++way) {
+            const float along = way == 0 ? 0.82f : -0.82f;
+            const Hand h = BesideHilt(side, 16.5f, 4.0f, along, -0.36f);
+            Item items[3] = {katana, scabbard, bow};
+            float place[3];
+            for (int k = 0; k < 3; ++k) {
+                place[k] = h.at[k] + 34.0f * (-0.37f * h.normal[k] + 0.929f * h.axis[k]);
+            }
+            std::memcpy(items[2].frame + 12, place, sizeof(place));
+            const Ranking rk = Rank(h, items, 3, w);
+            const bool hilt = rk.best.valid() && items[rk.best.item].id == kKatana;
+            char name[160];
+            std::snprintf(name, sizeof(name),
+                          "left hilt: the %s hand, %s, palm turned away 15 cm off the hilt: the hilt "
+                          "(%s %.2f; runner-up %s %.2f)",
+                          SideName(side), WayName(along > 0 ? Way::Forward : Way::Reverse),
+                          rk.best.valid() ? ItemName(items[rk.best.item].id) : "nothing",
+                          rk.best.score,
+                          rk.second.valid() ? ItemName(items[rk.second.item].id) : "nothing",
+                          rk.second.score);
+            Check(name, hilt);
+            if (hilt) {
+                Check("left hilt: the take's way follows the fist",
+                      TakeWay(rk.best.m.along, katana.handles[0], w.across) ==
+                          (along > 0 ? Way::Forward : Way::Reverse));
+            }
+        }
+    }
+    // The scabbard draw is not weakened: a palm on the mouth (past the guard) is the mouth's,
+    // either hand.
+    for (int side = 0; side < 2; ++side) {
+        const Hand h = BesideHilt(side, 3.0f, 18.0f, 0.85f, 0.94f);
+        const Item items[2] = {katana, scabbard};
+        const Ranking rk = Rank(h, items, 2, w);
+        Check(side == 0 ? "left hilt: the left palm on the mouth is the mouth's"
+                        : "left hilt: the right palm on the mouth is the mouth's",
+              rk.best.valid() && items[rk.best.item].id == kScabbard);
+    }
+    // A hand that holds an enemy's weapon hovers nothing (19:51:02: the left hand with a saber).
+    {
+        Hand h = BesideHilt(0, 2.0f, 0.0f, 0.9f, 0.9f);
+        h.holding = kHoldsForeign;
+        const Item items[1] = {katana};
+        Check("left hilt: a hand with an enemy's weapon in it hovers nothing",
+              !Rank(h, items, 1, w).best.valid());
+    }
+    {
+        const Config c = Parse(true, "onhandle 0.5");
+        Check("left hilt: grab_system.txt onhandle", Near(c.weights.onHandle, 0.5f));
+        Check("left hilt: onhandle's default 0.3", Near(Weights{}.onHandle, 0.3f));
+    }
+}
+
 int main() {
     TestFrames();
     TestMakeHand();
@@ -899,6 +1019,7 @@ int main() {
     TestMirror();
     TestTake();
     TestHiltOrMouth();
+    TestLeftHiltBusyRight();
     TestPressWatch();
     TestFixtureWays();
     TestFixtureFists();
