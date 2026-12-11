@@ -433,15 +433,16 @@ so the head's kick rides on the body's turn.
   his stiffness (`SizeFor`). Defaults are small: **4 deg** at the struck spine joint at strength 1 (at
   most 7), **6 deg** at a pulled shoulder (at most 10); spine 2.0 Hz, zeta 0.65 (ends at 0.68 s);
   shoulder 3.5 Hz, zeta 0.6. Up to 3 stacked, each link capped at 1.3 x its max.
-- **Safety:** the same by-name rule as stage 1 (`MapRig`: every joint found, in Jin's order, the region
-  and both arm blocks within 10% of Jin's size, 90% of the region's names Jin's), then a pose check at
+- **Safety:** stage 1's fixed rule (a0a8ebef) on each block (`MapRig`: every joint found in Jin's order;
+  the region and each arm block 90% to 125% of Jin's size, holding at least 85% of Jin's joints of that
+  block by name and none of Jin's from outside it; his own joints allowed: the live 656-joint rig's
+  region is 631 joints, 89% of its names Jin's, and passes), then a pose check at
   the first job (spine steps and chest-to-clavicle under 30 cm, clavicle-to-upper-arm under 25 cm, every
   region joint within 150 cm of the chest). Every write keeps finite values within 40 cm of the game's.
   Its own write check (the arm joint farthest from the low spine) demotes `on` to `probe` for both stages.
   Not for animals, horses, allies, Kage-Kubi's target, a killing blow, a ragdolled man or a finisher's.
-- **DEPENDENCY:** the enemy's joints come from `BodyRigOf` (HitReactBodyGame.cpp), the same by-name
-  lookup that rejected every enemy live in stage 1. fix/hit-react-rig is fixing that lookup; `BodyRigOf`
-  is the one place to switch to it.
+- **The lookup:** `BodyRigOf` (HitReactBodyGame.cpp) uses the rule above, the same kind as the head
+  block's after fix/hit-react-rig; the old "90% of his names Jin's" rule refused every live enemy.
 - **Not built:** the guard-arm kick on a blocked hit (needs `BlockHit`/`BladeBlock` to name the arm).
 
 `hit_react.txt` words added: `body <deg>` (4; `body 0 shoulder 0` turns stage 2 off), `shoulder <deg>`
@@ -449,7 +450,7 @@ so the head's kick rides on the body's turn.
 
 Log lines (prefix `hit react body:`):
 
-- `the 653-joint rig (hashes ...): spine 5/7/10, clavicles 496-535 and 543-583, region 5-592, 100% of its names Jin's: the body passes`
+- `the 656-joint rig (hashes ...): spine 2/4/7, clavicles 536-575 and 583-623, region 2-632: at least 95% of Jin's joints in each block, 68 of his own in the region (89% of its names Jin's): the body passes` (indices from the selftest's model of that rig; the live body indices are not yet seen)
 - `<who> slice by a real hit at 120 cm (region 5-592): 640 cm/s, power 1.00, along (...): amount 1.10 (size 1.0): up to 4.4 deg at the spine, 6.6 at a shoulder: TAKEN slot 1 (probe: nothing written)`
 - `<who> NOT taken: <the blow killed him | a tap | the ragdoll owns him | a finisher holds him | his rig lacks a spine or shoulder joint by name (...) | his body 5-592 fails the pose check (joint n is 52 cm off) | 4 body slots busy>`
 - `<who> the write STICKS (the arm's tip, joint n: ...)` or `does NOT stick` (`on` only)

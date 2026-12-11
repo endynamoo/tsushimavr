@@ -478,19 +478,11 @@ std::vector<uint64_t> JinHashes() {
     for (int i = 0; i < kJinJoints; ++i) h[i] = 0x1000u + static_cast<uint64_t>(i);
     return h;
 }
-void JinTables(uint64_t names[kNames], std::vector<uint64_t>* region) {
-    const std::vector<uint64_t> h = JinHashes();
-    for (int k = 0; k < kNames; ++k) names[k] = h[kJinIndex[k]];
-    region->assign(h.begin() + kJinRegionFirst, h.begin() + kJinRegionLast + 1);
-    std::sort(region->begin(), region->end());
+Rig Map(const std::vector<uint64_t>& his) {
+    const std::vector<uint64_t> jin = JinHashes();
+    return MapRig(his.data(), static_cast<int>(his.size()), jin.data(), kJinJoints);
 }
-Rig JinRig() {
-    uint64_t names[kNames];
-    std::vector<uint64_t> region;
-    JinTables(names, &region);
-    const std::vector<uint64_t> h = JinHashes();
-    return MapRig(h.data(), kJinJoints, names, region.data(), static_cast<int>(region.size()));
-}
+Rig JinRig() { return Map(JinHashes()); }
 void Place(std::vector<float>* pose, int i, float x, float y, float z) {
     float* m = pose->data() + static_cast<size_t>(i) * 16;
     std::memset(m, 0, 64);
@@ -581,37 +573,68 @@ void TestWay() {
 }
 
 void TestMap() {
-    uint64_t names[kNames];
-    std::vector<uint64_t> region;
-    JinTables(names, &region);
-    std::vector<uint64_t> h = JinHashes();
+    const std::vector<uint64_t> h = JinHashes();
     const Rig jin = JinRig();
     Check("map: Jin's own rig passes", jin.ok() && jin.first() == 5 && jin.last() == 594 && jin.at[kChest] == 10 &&
-                                           jin.at[kClavR] == 545 && Near(jin.shared, 1.0f, 1e-6f));
+                                           jin.at[kClavR] == 545 && Near(jin.shared, 1.0f, 1e-6f) &&
+                                           Near(jin.covered, 1.0f, 1e-6f) && jin.own == 0);
     Check("map: link blocks", jin.Pivot(kLinkChest) == 10 && jin.BlockLast(kLinkChest) == 590 &&
                                   jin.Pivot(kLinkLow) == 5 && jin.BlockLast(kLinkLow) == 594 &&
                                   jin.Pivot(kLinkLeft) == 498 && jin.BlockLast(kLinkLeft) == 537);
     // A rig with two fewer face joints (an enemy's 653): everything shifts by 2 after the head.
     std::vector<uint64_t> enemy(h);
     enemy.erase(enemy.begin() + 100, enemy.begin() + 102);
-    const Rig e = MapRig(enemy.data(), static_cast<int>(enemy.size()), names, region.data(), static_cast<int>(region.size()));
+    const Rig e = Map(enemy);
     Check("map: an enemy's 653 by name", e.ok() && e.at[kChest] == 10 && e.at[kClavL] == 496 && e.last() == 592);
+    // The live 656-joint rig (2026-12-11): its head block 9-531 (skull 14), 523 joints, 455 of
+    // Jin's 482 head joints and 68 of its own (87% of its names Jin's). Built from Jin's: 3 fewer
+    // joints before the neck, 27 of Jin's head joints gone and 68 of his own in, 37 fewer leg joints.
+    std::vector<uint64_t> live;
+    live.push_back(h[0]);
+    for (int i = 4; i < 12; ++i) live.push_back(h[i]);  // Jin's 1, 2, 3 gone: the neck at 9
+    for (int i = 12; i <= 493; ++i) {
+        const bool gone = i > 17 && i < 493 && (i % 17) == 0;  // 27 of Jin's face joints
+        if (!gone) live.push_back(h[i]);
+        if (i > 17 && i < 493 && (i % 7) == 0 && live.size() < 600) live.push_back(0x9000u + static_cast<uint64_t>(i));
+    }
+    int ownHead = 0;
+    for (uint64_t v : live) ownHead += v >= 0x9000u ? 1 : 0;
+    while (ownHead < 68) live.insert(live.begin() + 300, 0xA000u + static_cast<uint64_t>(ownHead++));
+    const int lastHead = static_cast<int>(live.size()) - 1;
+    for (int i = 494; i < kJinJoints; ++i) {
+        if (!(i >= 600 && i < 637)) live.push_back(h[i]);  // 37 leg joints gone
+    }
+    Check("map: the live rig's layout", live.size() == 656 && lastHead == 531 && live[9] == h[12] && live[14] == h[17]);
+    const Rig l = Map(live);
+    Check("map: the live 656-joint rig passes", l.ok() && l.at[kLow] == 2 && l.at[kChest] == 7 &&
+                                                    l.at[kClavL] == 536 && l.shared < 0.90f && l.own == 68 &&
+                                                    l.covered >= 0.85f);
+    // A shifted range: his last spine joint after two leg joints takes Jin's legs into the region.
+    std::vector<uint64_t> shifted(h);
+    std::rotate(shifted.begin() + 594, shifted.begin() + 595, shifted.begin() + 597);  // 595, 596, then 594
+    const Rig sh = Map(shifted);
+    Check("map: a region shifted into the legs fails", sh.why == RigWhy::Foreign && sh.failed == 0 && sh.foreign == 2);
+    // An arm block shifted onto the chest: the left clavicle's last joint after the right clavicle.
+    std::vector<uint64_t> arm(h);
+    std::rotate(arm.begin() + 537, arm.begin() + 538, arm.begin() + 541);  // 538..540 before 537
+    const Rig sa = Map(arm);
+    Check("map: an arm block taking another's joints fails", sa.why == RigWhy::Foreign && sa.failed == 1);
     std::vector<uint64_t> missing(h);
     missing[546] = 0x99999;
-    Check("map: no right upper arm fails", MapRig(missing.data(), kJinJoints, names, region.data(),
-                                                  static_cast<int>(region.size())).why == RigWhy::Missing);
+    Check("map: no right upper arm fails", Map(missing).why == RigWhy::Missing);
     std::vector<uint64_t> swapped(h);
     std::swap(swapped[498], swapped[545]);
-    Check("map: shoulders out of order fail", MapRig(swapped.data(), kJinJoints, names, region.data(),
-                                                     static_cast<int>(region.size())).why == RigWhy::Order);
+    Check("map: shoulders out of order fail", Map(swapped).why == RigWhy::Order);
     std::vector<uint64_t> fat(h);
-    fat.insert(fat.begin() + 520, 20, 0x5000u);  // 20 foreign joints in the left arm
-    Check("map: an arm block too big fails", MapRig(fat.data(), static_cast<int>(fat.size()), names, region.data(),
-                                                    static_cast<int>(region.size())).why == RigWhy::Size);
-    std::vector<uint64_t> foreign(h);
-    for (int i = 20; i < 100; ++i) foreign[i] = 0x7000u + static_cast<uint64_t>(i);  // 80 strangers
-    Check("map: foreign names fail", MapRig(foreign.data(), kJinJoints, names, region.data(),
-                                            static_cast<int>(region.size())).why == RigWhy::Names);
+    fat.insert(fat.begin() + 520, 20, 0x5000u);  // 20 of his own in the left arm: 60 of Jin's 40
+    const Rig f = Map(fat);
+    Check("map: an arm block too big fails", f.why == RigWhy::Size && f.failed == 1);
+    std::vector<uint64_t> few(h);
+    for (int i = 20; i < 120; ++i) few[i] = 0x7000u + static_cast<uint64_t>(i);  // 100 strangers: 83% of Jin's
+    Check("map: too few of Jin's joints fails", Map(few).why == RigWhy::Names);
+    std::vector<uint64_t> some(h);
+    for (int i = 20; i < 80; ++i) some[i] = 0x7000u + static_cast<uint64_t>(i);  // 60 of his own: 90%
+    Check("map: his own joints allowed", Map(some).ok());
 }
 
 void TestPose() {

@@ -75,10 +75,10 @@ Mode Effective(const Settings& s) { return s.mode == Mode::On && Demoted() ? Mod
 
 // --- His joints by Jin's names (the game's thread only) ------------------------------------------
 //
-// DEPENDENCY: this is the by-name lookup stage 1 uses, which live rejected every enemy (2026-12-11).
-// fix/hit-react-rig is fixing that lookup; when it lands, BodyRigOf is the one function to move to
-// it. Whatever it becomes, it must only return a Rig whose every joint is positively his
-// (MapRig's order and size rules, then CheckPose's distances at the first job, stay as the guard).
+// The by-name rule is stage 1's head block's kind (a0a8ebef, fix/hit-react-rig): block sizes 90% to
+// 125% of Jin's, 85% of Jin's block joints in each, none of Jin's from outside it, his own joints
+// allowed (HitReactBody.h MapRig). CheckPose's distances at the first job and ApplyTurns' guard
+// stay: only a Rig whose every joint is positively his is ever written.
 
 bool RigOf(uintptr_t person, int32_t* count, uintptr_t* hashes) {
     uintptr_t def = 0, skeleton = 0, rig = 0;
@@ -89,8 +89,7 @@ bool RigOf(uintptr_t person, int32_t* count, uintptr_t* hashes) {
 
 uintptr_t g_jin = 0;
 bool g_jinKnown = false;
-uint64_t g_jinNames[kNames] = {};
-uint64_t g_jinRegion[kJinRegion] = {};
+uint64_t g_jinAll[kJinJoints] = {};  // Jin's hashes in his rig's order
 
 void LearnJin(uintptr_t jin) {
     if (!jin || jin == g_jin) return;
@@ -98,22 +97,17 @@ void LearnJin(uintptr_t jin) {
     g_jinKnown = false;
     int32_t count = 0;
     uintptr_t hashes = 0;
-    static uint64_t all[kJinJoints];
-    if (!RigOf(jin, &count, &hashes) || count != kJinJoints || !Read(hashes, all, sizeof(all))) {
+    uint64_t* all = g_jinAll;
+    if (!RigOf(jin, &count, &hashes) || count != kJinJoints || !Read(hashes, all, sizeof(g_jinAll))) {
         Log("%s: Jin's rig NOT read (%d joints): no body can be mapped", kName, count);
         return;
     }
     bool named = true;
-    for (int k = 0; k < kNames; ++k) {
-        g_jinNames[k] = all[kJinIndex[k]];
-        named = named && g_jinNames[k] != 0;
-    }
-    std::memcpy(g_jinRegion, all + kJinRegionFirst, sizeof(g_jinRegion));
-    std::sort(std::begin(g_jinRegion), std::end(g_jinRegion));
+    for (int k = 0; k < kNames; ++k) named = named && all[kJinIndex[k]] != 0;
     g_jinKnown = named;
     Log("%s: Jin's body by name: spine %016llX, chest %016llX, clavicles %016llX / %016llX (%d joints)%s", kName,
-        static_cast<unsigned long long>(g_jinNames[kLow]), static_cast<unsigned long long>(g_jinNames[kChest]),
-        static_cast<unsigned long long>(g_jinNames[kClavL]), static_cast<unsigned long long>(g_jinNames[kClavR]),
+        static_cast<unsigned long long>(all[kJinIndex[kLow]]), static_cast<unsigned long long>(all[kJinIndex[kChest]]),
+        static_cast<unsigned long long>(all[kJinIndex[kClavL]]), static_cast<unsigned long long>(all[kJinIndex[kClavR]]),
         kJinRegion, named ? "" : ": NOT all read");
 }
 
@@ -143,12 +137,14 @@ bool BodyRigOf(uintptr_t person, Rig* out, int32_t* joints) {
     g_rigNext = (g_rigNext + 1) % 16;
     r.hashes = hashes;
     r.count = count;
-    r.rig = MapRig(all, count, g_jinNames, g_jinRegion, kJinRegion);
-    Log("%s: the %d-joint rig (hashes %llX): spine %d/%d/%d, clavicles %d-%d and %d-%d, region %d-%d, %.0f%% of its "
-        "names Jin's: %s",
+    r.rig = MapRig(all, count, g_jinAll, kJinJoints);
+    static constexpr const char* kBlockNames[3] = {"the region", "the left arm", "the right arm"};
+    Log("%s: the %d-joint rig (hashes %llX): spine %d/%d/%d, clavicles %d-%d and %d-%d, region %d-%d: at least "
+        "%.0f%% of Jin's joints in each block, %d of his own in the region (%.0f%% of its names Jin's): %s%s%s",
         kName, count, static_cast<unsigned long long>(hashes), r.rig.at[kLow], r.rig.at[kMid], r.rig.at[kChest],
         r.rig.at[kClavL], r.rig.at[kClavLLast], r.rig.at[kClavR], r.rig.at[kClavRLast], r.rig.at[kLow],
-        r.rig.at[kLowLast], r.rig.shared * 100.0f, RigWhyName(r.rig.why));
+        r.rig.at[kLowLast], r.rig.covered * 100.0f, r.rig.own, r.rig.shared * 100.0f, RigWhyName(r.rig.why),
+        r.rig.failed >= 0 ? ": " : "", r.rig.failed >= 0 ? kBlockNames[r.rig.failed] : "");
     *out = r.rig;
     return true;
 }
@@ -334,8 +330,8 @@ void Take(uintptr_t jin, uintptr_t person, Kind kind, const float atCm[3], const
     if (!BodyRigOf(person, &rig, &joints)) return notTaken("his rig cannot be read");
     if (!rig.ok()) {
         char why[160];
-        std::snprintf(why, sizeof(why), "%s (region %d-%d, %.0f%% names)", RigWhyName(rig.why), rig.at[kLow],
-                      rig.at[kLowLast], rig.shared * 100.0f);
+        std::snprintf(why, sizeof(why), "%s (region %d-%d, %.0f%% of Jin's joints, %d of Jin's from outside)",
+                      RigWhyName(rig.why), rig.at[kLow], rig.at[kLowLast], rig.covered * 100.0f, rig.foreign);
         return notTaken(why);
     }
     float way[3];

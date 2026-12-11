@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 #include "game/HeadFollow.h"  // TurnJoints, FromAxisAngle, Cross, Dot, Normalize
 #include "game/HitReact.h"    // Settings, Strength, SpringAt, SpringEnd, kDegree
@@ -56,14 +57,21 @@ inline constexpr int kJinRegionFirst = 5;
 inline constexpr int kJinRegionLast = 594;
 inline constexpr int kJinRegion = kJinRegionLast - kJinRegionFirst + 1;  // 590
 inline constexpr int kJinArmBlock[2] = {537 - 498 + 1, 585 - 545 + 1};    // 40, 41
-inline constexpr int kMostRegion = 640;  // a region bigger than this is refused (buffer size)
+inline constexpr int kMostRegion = 760;  // a region bigger than this is refused (buffer size; 125% of 590 fits)
 
 inline constexpr int kLinks = 5;
 enum Link : int { kLinkChest, kLinkMid, kLinkLow, kLinkLeft, kLinkRight };
 inline constexpr int kSpineLinks = 3;
 
-inline constexpr float kSizeTolerance = 0.10f;   // the region's and arms' sizes within +-10% of Jin's
-inline constexpr float kNamesShared = 0.90f;     // at least 90% of the region's names in Jin's
+// The by-name rule, the same kind as stage 1's head block (a0a8ebef, HitReact.h CheckBlock): enemy
+// rigs are not Jin's (the live 656-joint rig's head block is 523 joints, 41 of them its own), so
+// the share of HIS names that are Jin's is NOT a check. Each block (the region, each arm) must be
+// 90% to 125% of Jin's size, hold at least 85% of Jin's joints of that block by name, and NONE of
+// Jin's joints from outside it (a shifted or wrong range takes one in). His own joints (names Jin
+// has nowhere) are allowed; CheckPose and ApplyTurns guard them.
+inline constexpr float kSizeLess = 0.10f;
+inline constexpr float kSizeMore = 0.25f;
+inline constexpr float kNamesCovered = 0.85f;
 inline constexpr float kNearChestCm = 150.0f;    // every region joint this close to his chest
 inline constexpr float kSpineStepCm = 30.0f;     // low-mid, mid-chest, chest-clavicle at most this apart
 inline constexpr float kClavStepCm = 25.0f;      // clavicle to upper arm at most this apart
@@ -79,15 +87,16 @@ inline constexpr float kStackCap = 1.3f;
 
 // --- His rig by name --------------------------------------------------------------------------
 
-enum class RigWhy : uint8_t { Ok, Missing, Order, Size, Names };
+enum class RigWhy : uint8_t { Ok, Missing, Order, Size, Names, Foreign };
 
 inline const char* RigWhyName(RigWhy w) {
     switch (w) {
         case RigWhy::Ok: return "the body passes";
         case RigWhy::Missing: return "his rig lacks a spine or shoulder joint by name";
         case RigWhy::Order: return "his spine and shoulder joints are out of Jin's order";
-        case RigWhy::Size: return "his body's blocks are not Jin's size";
-        case RigWhy::Names: return "his body's names are not Jin's";
+        case RigWhy::Size: return "his body's blocks are not a body's size";
+        case RigWhy::Names: return "his body's blocks hold too few of Jin's joints";
+        case RigWhy::Foreign: return "his body's blocks hold a joint of Jin's from outside them (a shifted range)";
     }
     return "?";
 }
@@ -97,7 +106,11 @@ inline const char* RigWhyName(RigWhy w) {
 struct Rig {
     RigWhy why = RigWhy::Missing;
     int at[kNames] = {};
-    float shared = 0.0f;
+    float shared = 0.0f;   // of his region's names, the share in Jin's region (logged, not checked)
+    float covered = 0.0f;  // the least, over the region and both arms, of Jin's block names in his
+    int own = 0;           // his region's names that are none of Jin's (his own joints)
+    int foreign = 0;       // names of Jin's from outside the block, in the failing block (or 0)
+    int failed = -1;       // the block that failed: 0 the region, 1 the left arm, 2 the right arm
     int first() const { return at[kLow]; }
     int last() const { return at[kLowLast]; }
     int size() const { return at[kLowLast] - at[kLow] + 1; }
@@ -113,15 +126,34 @@ struct Rig {
     }
 };
 
-// The by-name map (the same rule as stage 1's head block): every joint found by Jin's name, in
-// Jin's order, the region and both arm blocks within +-10% of Jin's size, and at least 90% of the
-// region's names in Jin's region. `jinNames`: Jin's hashes at kJinIndex; `jinRegion`: Jin's
-// hashes 5..594, sorted. The pose check (CheckPose) follows at the first job.
-inline Rig MapRig(const uint64_t* hashes, int count, const uint64_t jinNames[kNames], const uint64_t* jinRegion,
-                  int jinRegionSize) {
+// What a block of his holds against Jin's block [jinFirst..jinLast] (Jin's indices): `jinIn` the
+// block's Jin hashes sorted, `jinAll` all of Jin's hashes sorted.
+struct BlockNames {
+    int in = 0, foreign = 0, own = 0;
+};
+inline BlockNames CountNames(const uint64_t* hashes, int first, int last, const std::vector<uint64_t>& jinIn,
+                             const std::vector<uint64_t>& jinAll) {
+    BlockNames c;
+    for (int i = first; i <= last; ++i) {
+        if (std::binary_search(jinIn.begin(), jinIn.end(), hashes[i])) {
+            ++c.in;
+        } else if (std::binary_search(jinAll.begin(), jinAll.end(), hashes[i])) {
+            ++c.foreign;
+        } else {
+            ++c.own;
+        }
+    }
+    return c;
+}
+
+// The by-name map: every joint found by Jin's name, in Jin's order; then the region (his low spine
+// to its last joint) and each arm block (clavicle to its last joint) pass the rule above. `jin`:
+// Jin's `jinCount` hashes in his rig's order. The pose check (CheckPose) follows at the first job.
+inline Rig MapRig(const uint64_t* hashes, int count, const uint64_t* jin, int jinCount) {
     Rig r;
+    if (!jin || jinCount <= kJinRegionLast) return r;
     for (int k = 0; k < kNames; ++k) {
-        r.at[k] = IndexOf(hashes, count, jinNames[k]);
+        r.at[k] = IndexOf(hashes, count, jin[kJinIndex[k]]);
         if (r.at[k] < 0) {
             r.why = RigWhy::Missing;
             return r;
@@ -135,23 +167,43 @@ inline Rig MapRig(const uint64_t* hashes, int count, const uint64_t jinNames[kNa
             return r;
         }
     }
-    const auto within = [](int size, int jin) {
-        return size >= jin * (1.0f - kSizeTolerance) && size <= jin * (1.0f + kSizeTolerance);
+    std::vector<uint64_t> all(jin, jin + jinCount);
+    std::sort(all.begin(), all.end());
+    struct Want {
+        int first, last;        // his
+        int jinFirst, jinLast;  // Jin's
     };
-    const int arms[2] = {r.at[kClavLLast] - r.at[kClavL] + 1, r.at[kClavRLast] - r.at[kClavR] + 1};
-    if (!within(r.size(), kJinRegion) || r.size() > kMostRegion || !within(arms[0], kJinArmBlock[0]) ||
-        !within(arms[1], kJinArmBlock[1])) {
-        r.why = RigWhy::Size;
-        return r;
-    }
-    int shared = 0;
-    for (int i = r.first(); i <= r.last(); ++i) {
-        if (std::binary_search(jinRegion, jinRegion + jinRegionSize, hashes[i])) ++shared;
-    }
-    r.shared = static_cast<float>(shared) / static_cast<float>(r.size());
-    if (r.shared < kNamesShared) {
-        r.why = RigWhy::Names;
-        return r;
+    const Want blocks[3] = {{r.at[kLow], r.at[kLowLast], kJinRegionFirst, kJinRegionLast},
+                            {r.at[kClavL], r.at[kClavLLast], kJinIndex[kClavL], kJinIndex[kClavLLast]},
+                            {r.at[kClavR], r.at[kClavRLast], kJinIndex[kClavR], kJinIndex[kClavRLast]}};
+    r.covered = 1.0f;
+    for (int b = 0; b < 3; ++b) {
+        const Want& w = blocks[b];
+        const int size = w.last - w.first + 1, jinSize = w.jinLast - w.jinFirst + 1;
+        std::vector<uint64_t> in(jin + w.jinFirst, jin + w.jinLast + 1);
+        std::sort(in.begin(), in.end());
+        const BlockNames c = CountNames(hashes, w.first, w.last, in, all);
+        const float covered = static_cast<float>(c.in) / static_cast<float>(jinSize);
+        r.covered = std::fmin(r.covered, covered);
+        if (b == 0) {
+            r.shared = static_cast<float>(c.in) / static_cast<float>(size);
+            r.own = c.own;
+        }
+        RigWhy why = RigWhy::Ok;
+        if (size < jinSize * (1.0f - kSizeLess) || size > jinSize * (1.0f + kSizeMore) ||
+            (b == 0 && size > kMostRegion)) {
+            why = RigWhy::Size;
+        } else if (c.foreign > 0) {
+            why = RigWhy::Foreign;
+        } else if (covered < kNamesCovered) {
+            why = RigWhy::Names;
+        }
+        if (why != RigWhy::Ok) {
+            r.why = why;
+            r.failed = b;
+            r.foreign = c.foreign;
+            return r;
+        }
     }
     r.why = RigWhy::Ok;
     return r;
