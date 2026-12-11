@@ -144,6 +144,10 @@ struct Weapon {
     // was pressed for (PressArm), or -1.
     blade::Recent arms[2];
     int pressArm = -1;
+    // Its last hit on Jin that the blade did not meet (Now()), or below 0; and the attack whose
+    // too-late guard was said (BladeBlock.h HitCameUnmet).
+    double unmetAt = -1.0;
+    uint32_t lateId = kNoId;
 };
 
 // Windows that opened or closed, from any thread, for the camera update to pick up. Every
@@ -153,6 +157,12 @@ struct Weapon {
 constexpr int kPending = 64;
 std::atomic<uint64_t> g_pending[kPending];  // the weapon, and bit 0 = open
 std::atomic<uint32_t> g_pendingNext{0};
+// Weapons whose attack on Jin the game began to grade (NoteAttackComing, any thread): followed
+// from then on, before any hit window or hit (a red thrust's window came never: live 2026-12-11
+// 12:25:48.254, the spear first seen at its hit, with one sample of it).
+constexpr int kComingSlots = 16;
+std::atomic<uint64_t> g_coming[kComingSlots];
+std::atomic<uint32_t> g_comingNext{0};
 std::atomic<bool> g_gameParry{false};
 constexpr float kNearJin = 600.0f;  // cm: the attacker is no further than this
 constexpr unsigned kTapMs = 150;    // a parry
@@ -762,11 +772,28 @@ Weapon* Follow(uintptr_t address) {
     use->arms[0].Clear();
     use->arms[1].Clear();
     use->pressArm = -1;
+    use->unmetAt = -1.0;
+    use->lateId = kNoId;
     return use;
 }
 
 // Windows that opened or closed since the last frame. Enemies' only, and near Jin.
 void TakeWindows(uintptr_t jin, double now) {
+    // The attacks the game grades on Jin: followed now, so the blade's history of them is there
+    // by their hit (and LB may be judged before it).
+    for (std::atomic<uint64_t>& slot : g_coming) {
+        const uintptr_t address = static_cast<uintptr_t>(slot.exchange(0, std::memory_order_acquire));
+        const uintptr_t owner = address ? OwnerOf(address) : 0;
+        float a[3] = {}, b[3] = {};
+        if (!owner || owner == jin || realhit::IsAlly(owner) || !Read(owner + 0x180, a, sizeof(a)) ||
+            !Read(jin + 0x180, b, sizeof(b))) {
+            continue;
+        }
+        const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+        if (dx * dx + dy * dy + dz * dz <= kNearJin * kNearJin) {
+            Follow(address);
+        }
+    }
     for (std::atomic<uint64_t>& slot : g_pending) {
         const uint64_t value = slot.exchange(0, std::memory_order_acquire);
         if (!value) {
@@ -878,6 +905,17 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
             Log("parry: no LB for the game against %llX: the mod met this attack %.0f ms ago, "
                 "and the rest of it is the mod's until its window shuts",
                 static_cast<unsigned long long>(owner), (now - weapon->metAt) * 1000.0);
+        }
+        return;
+    }
+    // Its hit already came, and the blade did not meet it: a guard now is too late (BladeBlock.h
+    // HitCameUnmet), not a parry of a blow that has landed.
+    if (blade::HitCameUnmet(now - weapon->unmetAt)) {
+        if (weapon->lateId != weapon->id) {
+            weapon->lateId = weapon->id;
+            Log("parry: no guard against %llX: its hit came %.0f ms ago and the blade did not meet it "
+                "(too late)",
+                static_cast<unsigned long long>(owner), (now - weapon->unmetAt) * 1000.0);
         }
         return;
     }
@@ -1154,7 +1192,7 @@ void LogArm(int side, blade::Guard guard, uintptr_t owner, const blade::Crossing
 void PressArm(Weapon* weapon, uintptr_t owner, double now) {
     if (!unarmed::ArmMayPressLB(g_arms.katanaDrawn && HasBlade(),
                                 g_gameParry.load(std::memory_order_relaxed)) ||
-        !ArmsOn() || weapon->pressed || SlowMotion() ||
+        !ArmsOn() || weapon->pressed || SlowMotion() || blade::HitCameUnmet(now - weapon->unmetAt) ||
         (mushin::Active() && mushin::StrikeMoveNow() == mushin::StrikeMove::Own) ||
         MetHolds(weapon, now) ||
         (input::LastGuardWasDodge() && GetTickCount64() - input::LastGuardPress() < kAfterDodgeMs)) {
@@ -1336,6 +1374,19 @@ bool Meets(uintptr_t request) {
     Weapon* weapon = Follow(address);
     dodgewindow::NoteParryHit(address);  // a judged perfect's answer: its hit came
     const double now = Now();
+    // A dead man's hit (the mod's own counter killed him a frame before it came): no hit.
+    float hisHealth = 0.0f, hisMost = 0.0f;
+    if (ReadValue(owner + 0x1974, &hisHealth) && ReadValue(owner + 0x1970, &hisMost) &&
+        blade::DeadAttacker(hisHealth, hisMost)) {
+        if (weapon->id != id) {
+            weapon->id = id;
+            Log("block: the hit on Jin by %llX dropped: he has no health left (%.1f of %.1f): a dead "
+                "man's blow",
+                static_cast<unsigned long long>(owner), hisHealth, hisMost);
+        }
+        ++g_rest;
+        return true;
+    }
     // The rest of an attack the mod met itself: dropped too, whatever LB does now (bout 227).
     if (weapon->metId == id && MetHolds(weapon, now)) {
         ++g_rest;
@@ -1403,13 +1454,34 @@ bool Meets(uintptr_t request) {
         const bool second = weapon->bySecond && g_secondBlade;  // dual_wield.txt
         // The hand's weapon by its own row (DefenseEvents.h: the katana's is 1, as before).
         const defense::Rules& rules = RulesOfHand(second);
-        guard = blade::Meet(weapon->recent, now, g_twoHands, &at,
-                            defense::GradeReach(rules, ReachOf(*weapon)));
+        const float meetReach = defense::GradeReach(rules, ReachOf(*weapon));
+        guard = blade::Meet(weapon->recent, now, g_twoHands, &at, meetReach);
         reverse = g_reverse[second ? 1 : 0].load(std::memory_order_relaxed);
         metSwing = -1.0f;
+        const bool gameParry = g_gameParry.load(std::memory_order_relaxed);
+        // A pole's attack within its reach is graded by the pole's own rule, not Meet's sword
+        // angle (BladeBlock.h GradeAtHit).
+        const bool pole = weapon->length > kPoleLength;
+        bool grade = gameParry && blade::GradeAtHit(guard, pole, at.distance, blade::kNear * meetReach);
+        // The blade a frame or two from meeting it as its hit comes (BladeBlock.h MeetsSoon).
+        double soonMs = -1.0;
+        if (guard == blade::Guard::None && !grade) {
+            blade::Crossing latest;
+            float eta = 0.0f;
+            if (weapon->recent.Closing(now, &latest, &eta) &&
+                blade::MeetsSoon(latest.distance, eta, blade::kNear * meetReach)) {
+                at = latest;
+                soonMs = eta * 1000.0;
+                if (gameParry) {
+                    grade = true;
+                } else {
+                    guard = blade::Classify(latest.off, g_twoHands);
+                }
+            }
+        }
         // With the game's parry, the grade is by the swing there too, not the angle alone:
         // a blade held still is a block.
-        if (guard != blade::Guard::None && g_gameParry.load(std::memory_order_relaxed)) {
+        if (grade) {
             const UseTips tips(second);
             const float swing = Swing(now);
             const float turned = Turned(now);
@@ -1421,11 +1493,12 @@ bool Meets(uintptr_t request) {
                                          gTurned, parrywindow::X());
             float mine[3];
             MineAt(reverse, at.mine, mine);
-            guard = weapon->length > kPoleLength
-                        ? blade::ClassifyPoleThrust(gOff, gSwing, gTurned, mine, at.move, Pole())
-                        : blade::Against(guard, mine, at.move);
+            guard = pole ? blade::ClassifyPoleThrust(gOff, gSwing, gTurned, mine, at.move, Pole())
+                         : blade::Against(guard, mine, at.move);
             metSwing = swing;
-            Log("block: no LB in time, so the mod meets it: swing %.0f cm/s", swing);
+            Log("block: no LB in time, so the mod meets it: swing %.0f cm/s%s%s", swing,
+                pole ? " (a pole's: by the pole's rule)" : "",
+                soonMs >= 0.0 ? " (the blade closing in, a frame or two from it)" : "");
         }
         PublishGuard(guard, HandWeapon(second), second ? 1 : 0, owner, at.distance, at.off,
                      metSwing);
@@ -1500,6 +1573,7 @@ bool Meets(uintptr_t request) {
     }
     if (guard == blade::Guard::None) {
         NoteHitNotMet(owner, held ? "the blade did not meet it" : "no blade", -1.0, now);
+        weapon->unmetAt = now;  // it struck: no guard is judged against it now (Press)
         return false;
     }
     NoteGuard(weapon, owner, guard, true, now);
@@ -1753,6 +1827,15 @@ void WindowChanged(uintptr_t weapon, bool open) {
     const uint32_t slot = g_pendingNext.fetch_add(1, std::memory_order_relaxed) % kPending;
     g_pending[slot].store((static_cast<uint64_t>(weapon) & ~1ull) | (open ? 1 : 0),
                           std::memory_order_release);
+}
+
+void NoteAttackComing(uintptr_t weapon) {
+    if (!g_gameParry.load(std::memory_order_relaxed) || !g_on.load(std::memory_order_relaxed) ||
+        !weapon) {
+        return;
+    }
+    const uint32_t slot = g_comingNext.fetch_add(1, std::memory_order_relaxed) % kComingSlots;
+    g_coming[slot].store(static_cast<uint64_t>(weapon), std::memory_order_release);
 }
 
 void NoteSwordLeft(const char* why) {
