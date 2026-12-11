@@ -37,7 +37,7 @@ void TestSettings() {
     Settings s = Parse(false, "");
     Check("settings: no file is ON (a development switch)", s.on);
     Check("settings: the defaults", s.timeMs == 12000 && Near(s.steal, 0.25f) &&
-                                        s.cooldownMs == 30000 && Near(s.cost, 1.0f) &&
+                                        s.cooldownMs == 0 && Near(s.cost, 1.0f) &&
                                         s.sheatheEnds && s.blade.count == 0 && s.aura.count == 0 &&
                                         s.drain == kBloodShot && s.bladePoints == 3 &&
                                         Near(s.bladeFrom, 20.0f) && Near(s.bladeTo, 80.0f) &&
@@ -54,7 +54,7 @@ void TestSettings() {
                                        !s.sheatheEnds && s.everyMs == 250 && Near(s.fade, 1.0f));
     s = Parse(true, "time 0.2 steal 9 cooldown 9999 cost 50 every 0.001 fade 9");
     Check("settings: out of range keeps the defaults",
-          s.timeMs == 12000 && Near(s.steal, 0.25f) && s.cooldownMs == 30000 &&
+          s.timeMs == 12000 && Near(s.steal, 0.25f) && s.cooldownMs == 0 &&
               Near(s.cost, 1.0f) && s.everyMs == 400 && Near(s.fade, 0.4f));
     s = Parse(true, "effect 0xAABBCCDD11223344 effect 5 aura 0x1234 drain 0x77");
     Check("settings: the IDs", s.blade.count == 2 && s.blade.id[0] == 0xAABBCCDD11223344ull &&
@@ -229,6 +229,7 @@ Situation Ready(uint64_t now) {
 
 void TestGate() {
     Settings s;
+    s.cooldownMs = 30000;  // set by the player (none by default since 2026-12-11)
     Burn burn;
     Situation in = Ready(1000);
     Check("gate: all clear", burn.Check(in, s) == Refuse::None);
@@ -642,7 +643,7 @@ void TestActivation() {
     TestSwordTrigger();
 
     // `test`: lit whenever the katana is drawn in the hand.
-    Settings t = Parse(true, "test");
+    Settings t = Parse(true, "test cooldown 30");
     Check("test: drawn and not burning lights", TestLights(t, true, true, false));
     Check("test: not drawn, burning, not known, off, or no test: not",
           !TestLights(t, true, false, false) && !TestLights(t, true, true, true) &&

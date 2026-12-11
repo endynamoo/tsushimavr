@@ -26,7 +26,7 @@
 // by key, reason 123 then 117 (RealHit.cpp AskDive, the call Mushin's dive uses), and the game
 // plays it at the world's own speed. No dash, no pull, no hitch, no time slowed by the mod. If the
 // game starts nothing, `fallback own`: the mod's own hit, only if he is within the blade's 1.6 m,
-// `damage` times the weapon's. Then `cooldown` (6 s), given back when nothing at all happened.
+// `damage` times the weapon's. Then `cooldown` (default 0: none), given back when nothing at all happened.
 //
 // Rework 2 (2026-12-08, bout 230). The one flash of the session (12:06:36, exit 794 cm/s, an
 // enemy 1.7 m away) was refused: the parry counter (reasons 123 and 117 both "no") exists only
@@ -113,7 +113,7 @@ inline constexpr float kBladeReach = owndash::kArrive;
 inline constexpr float kDamageDefault = 4.0f;
 inline constexpr float kDamageLeast = 1.0f;
 inline constexpr float kDamageMost = 100.0f;
-inline constexpr uint64_t kCooldownDefaultMs = 6000;
+inline constexpr uint64_t kCooldownDefaultMs = 0;  // none (2026-12-11: Ki is the only limiter)
 inline constexpr uint64_t kCooldownMostMs = 120000;
 inline constexpr float kCostDefault = 0.0f;  // the game's Resolve unit; 0: free
 inline constexpr float kCostMost = 10.0f;

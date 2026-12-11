@@ -37,7 +37,7 @@ void TestSettings() {
     Check("settings: on with no file", s.on);
     Check("settings: the defaults",
           Near(s.speed, 35.0f) && Near(s.across, 10.0f) && Near(s.reach, 300.0f) &&
-              s.cooldownMs == 6000 && Near(s.cost, 0.0f) && s.key == 0xC35806AF769BB7FFull &&
+              s.cooldownMs == 0 && Near(s.cost, 0.0f) && s.key == 0xC35806AF769BB7FFull &&
               s.strike == StrikeKind::Own && !s.keySet && AskKey(s) == 0 &&
               !s.kill && s.fallback == Fallback::Own && Near(s.damage, 4.0f) && !s.probe &&
               s.removed == 0 && !s.badKey && s.dash && Near(s.dashReach, 800.0f) &&
@@ -60,7 +60,7 @@ void TestSettings() {
     s = Parse(true, "speed 5 across 120 reach 0.5 damage 0.5 cost 50 cooldown 500");
     Check("settings: out of range keeps the defaults",
           Near(s.speed, 35.0f) && Near(s.across, 10.0f) && Near(s.reach, 300.0f) &&
-              Near(s.damage, 4.0f) && Near(s.cost, 0.0f) && s.cooldownMs == 6000);
+              Near(s.damage, 4.0f) && Near(s.cost, 0.0f) && s.cooldownMs == 0);
     s = Parse(true, "reach 10.5");
     Check("settings: reach at most 10 m", Near(s.reach, 300.0f));
     s = Parse(true, "reach 10");
@@ -220,7 +220,9 @@ void TestExit() {
 }
 
 void TestGate() {
-    const Settings s = Parse(false, "");
+    Check("gate: no cooldown by default", Parse(false, "").cooldownMs == 0);
+    Settings s = Parse(false, "");
+    s.cooldownMs = 6000;  // set by the player (none by default since 2026-12-11)
     Cooldown c;
     GateInput in;
     in.now = 10000;
