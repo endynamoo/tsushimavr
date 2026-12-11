@@ -1,4 +1,4 @@
-> **📣 The pre-beta, v0.3.x "the Shura update" (修羅), is out today, Friday 2026-12-11, with a new trailer tonight.** The spawner crash is fixed at its root, perfect parries now count as the game's own, and the stuck "New Ghost Weapon" card is gone for good. New and experimental: decapitations, hit reactions and more. [Release notes](docs/release-notes/pre-beta-draft.md).
+> **📣 Coming in about 30–45 minutes: the pre-beta, v0.3.0 "the Shura update" (修羅), with the trailer "Legends Never Die".** New: Genjutsu (cast it, and while the sky is black you cannot die), Ibuki, Raiken, Ki instead of cooldowns, decapitations, hit reactions, enemy weapons you can pick up, and fixes for the crashes after dying. Jutsu are 🧪 experimental. [Release notes](docs/release-notes/pre-beta-draft.md).
 
 <p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
@@ -13,7 +13,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.51, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling pre-beta: v0.3.0, the Shura update (修羅)** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
