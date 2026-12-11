@@ -477,6 +477,10 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![In Mushin's slowed storm, Jin swings a fallen Mongol's long pike two-handed through a group of enemies under the trees](assets/pike-mushin.gif)
+
+*A fallen enemy's pike in Mushin: two hands steer it along the haft, the head cuts and the haft shoves (2026-12-11, bout 303).*
+
 ![Jin picks up a fallen Mongol's spear and carries it through the village, the long shaft and steel head in his hand](assets/enemy-spear.gif)
 
 *Enemy weapons are in, the halberd included: take a fallen enemy's spear, halberd or sword and fight with it, with the katana's own handling; two hands steer a pole along its haft (2026-12-11, bout 294).*
