@@ -283,6 +283,60 @@ void Request(float x, float y, float z, float yaw, bool hasYaw, const char* who,
 
 bool Busy() { return g_busy.load(std::memory_order_relaxed); }
 
+bool PlaceNow(uintptr_t person, const float at[3], float yaw, char* said, size_t saidSize) {
+    auto say = [&](const char* text) {
+        if (said && saidSize) std::snprintf(said, saidSize, "%s", text);
+        return false;
+    };
+    if (g_safe.load(std::memory_order_relaxed)) return say("safe mode");
+    if (!FindCode()) return say("the game's placing code is not found");
+    if (person < 0x10000 || (person & 7)) return say("no one to place");
+    Spot s;
+    s.x = at[0];
+    s.y = at[1];
+    s.z = at[2];
+    s.yaw = yaw;
+    s.hasYaw = true;
+    std::string why;
+    if (!Sane(s, &why)) return say(why.c_str());
+    const char* notReady = nullptr;
+    const uintptr_t jin = ReadyJin(&notReady);
+    const bool isJin = person == Get<uintptr_t>(g_base + horde::kLocalHero);
+    if (isJin && jin != person) return say(notReady ? notReady : "Jin is not ready");
+    // The ground under the spot, by the game's own ray (Jin left out), when it can be cast now.
+    float z = s.z;
+    bool ground = false;
+    if (jin && groundray::CanCast()) {
+        const uintptr_t body = Get<uintptr_t>(jin + kBody);
+        const uintptr_t ignore = body ? Get<uintptr_t>(body + kBodyIgnore) : 0;
+        const float from[3] = {s.x, s.y, s.z + kRayAbove};
+        const float to[3] = {s.x, s.y, s.z - kRayAbove};
+        float hit[3] = {}, normal[3] = {};
+        int surface = -1;
+        if (ignore && groundray::CastSolid(from, to, ignore, groundray::kGroundFlags, hit, normal,
+                                           &surface) &&
+            std::isfinite(hit[2])) {
+            z = hit[2] + kStandAbove;
+            ground = true;
+        }
+    }
+    const float p[3] = {s.x, s.y, z};
+    alignas(16) float m[16];
+    YawMatrix(yaw, p, m);
+    bool ok = false;
+    if (isJin) {
+        ok = CallPlace(person, m, true, At(kSetWorldMatrix), At(kSetVelocity), At(kSetSpin),
+                       At(kHeroReset));
+    } else {
+        ok = CallPlaceMount(person, m, At(kSetWorldMatrix), At(kSetVelocity), At(kSetSpin)) > 0;
+    }
+    if (said && saidSize) {
+        std::snprintf(said, saidSize, "%s at (%.0f, %.0f, %.0f) facing %.0f deg%s", ok ? "placed" : "a call FAULTED",
+                      p[0], p[1], p[2], yaw, ground ? ", on the ground the ray found" : ", no ground ray");
+    }
+    return ok;
+}
+
 Outcome LastOutcome() {
     std::lock_guard lock(g_mutex);
     return g_outcome;

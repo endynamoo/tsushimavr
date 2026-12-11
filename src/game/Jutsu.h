@@ -24,6 +24,9 @@
 //               begins (refunded with no enemy in reach).
 //   spirit_dog  The Spirit Dog (SpiritDog.h): one dog made on Jin's side for 20 s. 2 Resolve,
 //               spent when it is made.
+//   genjutsu    Genjutsu (Genjutsu.h): armed until a hit would kill Jin, then he and his killer
+//               swap places and Jin stabs him in the back. 2 Resolve, spent when it is armed; the
+//               sign again ends it (a toggle, nothing given back).
 // No spell has a cooldown by default (2026-12-11): Ki (or Resolve) is the only limiter; a spell
 // that is still running (Ghost Host up, Chi-Homura burning) refuses a recast until it ends.
 //
@@ -38,7 +41,9 @@
 // Pure: tests/jutsu_selftest.cpp; JutsuGame.cpp asks it.
 namespace tsv::jutsu {
 
-enum class Spell : uint8_t { GhostHost, ChiHomura, Kemuri, Guide, Hachiman, SpiritDog, Count };
+enum class Spell : uint8_t {
+    GhostHost, ChiHomura, Kemuri, Guide, Hachiman, SpiritDog, Genjutsu, Count
+};
 inline constexpr int kSpells = static_cast<int>(Spell::Count);
 
 inline const char* SpellId(Spell s) {
@@ -49,6 +54,7 @@ inline const char* SpellId(Spell s) {
         case Spell::Guide: return "guide";
         case Spell::Hachiman: return "hachiman";
         case Spell::SpiritDog: return "spirit_dog";
+        case Spell::Genjutsu: return "genjutsu";
         default: return "?";
     }
 }
@@ -61,6 +67,7 @@ inline const char* SpellName(Spell s) {
         case Spell::Guide: return "Guide";
         case Spell::Hachiman: return "Hachiman's Fury";
         case Spell::SpiritDog: return "Spirit Dog";
+        case Spell::Genjutsu: return "Genjutsu";
         default: return "?";
     }
 }
@@ -94,6 +101,7 @@ inline Rule DefaultRule(Spell s) {
         case Spell::Kemuri: return Rule{1.0f, 0.0f, true, false};
         case Spell::Hachiman: return Rule{3.0f, 0.0f, false, false};
         case Spell::SpiritDog: return Rule{2.0f, 0.0f, false, false};
+        case Spell::Genjutsu: return Rule{2.0f, 0.0f, false, false};
         default: return Rule{};
     }
 }

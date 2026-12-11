@@ -145,6 +145,10 @@ bool GhostHostUp();
 // `spend`: `resolve` Resolve is taken when it begins (nothing, and the cooldown refunded, if no
 // enemy is in reach or Jin is busy).
 void CastHachiman(bool spend, float resolve);
+// Genjutsu (GenjutsuGame.cpp), any thread: Jin's stab on `target` from behind after the swap. The
+// camera update asks the game's stealth kill at him, else makes the mod's own killing hit, and
+// answers by genjutsu::Struck.
+void GenjutsuStrike(uintptr_t target);
 // The challenge's chain-slash (ChallengeGame.cpp), any thread: a link on `target`: the camera
 // update runs Mushin's own dash and hit on him (`sure`: a kill) and answers by challenge::CutOver.
 void AskChainDash(uintptr_t target, bool sure);

@@ -90,8 +90,14 @@ inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 // opens the VR menu, and the spells: Ghost Host the right hand tipped forward, Chi-Homura
 // the left forward, Kemuri the right back, the guide the left back, Hachiman's Fury both
 // hands back, then both forward (two signs), and the Spirit Dog the left back with the right
-// forward.
+// forward, and Genjutsu (Genjutsu.h, 2026-12-11) both hands forward at once (not Hachiman's first
+// sign, so it casts by itself; after both back it is Hachiman's second).
 inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n";
+// The six-spell table shipped by this branch before Genjutsu: read as kBetaTable too.
+inline constexpr const char* kBetaSix =
     "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
     "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
     "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\n";
@@ -135,7 +141,7 @@ inline std::string Lines(const std::string& text) {
 inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     const std::string lines = Lines(text);
     const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
-                     lines == Lines(kBetaFive);
+                     lines == Lines(kBetaFive) || lines == Lines(kBetaSix);
     if (migrated) *migrated = old;
     return old ? std::string(kBetaTable) : text;
 }

@@ -6,9 +6,10 @@
 //
 // One pool the mod owns (a float, never written to the game): each whole unit is a key, at most
 // `most` (5). Abilities cost whole keys by default (Mushin 1 to begin, then its drain; Kage-Kubi 1;
-// Chi-Homura 1; kemuri 1 without a smoke bomb; Ghost Host 2; spirit dog 2; Hachiman 3). Ki fills
-// from skilful acts (a perfect parry 0.5, a perfect dodge 0.4, a parry 0.1, a kill 0.25) and,
-// out of combat, slowly back up to 1 key. After a load or a respawn it is at least `floor` keys.
+// Chi-Homura 1; kemuri 1 without a smoke bomb; Ghost Host 2; spirit dog 2; Genjutsu 2;
+// Hachiman 3). Ki fills from skilful acts (a perfect parry 0.5, a perfect dodge 0.4, a parry
+// 0.1, a kill 0.25) and, out of combat, slowly back up to 1 key. After a load or a respawn it is
+// at least `floor` keys.
 // The game's own Resolve (the heal, the revive) is not touched.
 //
 // ki.txt (the game folder; the defaults without it), words on any line, `#` a comment:
@@ -21,6 +22,7 @@
 //   regen <Ki/s>             out of combat only (0.05), up to `regen_to` keys (1)
 //   calm <s>                 out of combat: no aware enemy for this long (10)
 //   cost <ability> <keys>    mushin kage_kubi iai chi_homura ghost_host kemuri hachiman spirit_dog
+//                            genjutsu
 //   cooldown <ability> <s>   Ki's own cooldown (0: the ability's own only, stage 1)
 //   gain <source> <Ki>       perfect_parry perfect_dodge parry kill clean_kill decapitation
 //                            hand_to_hand standoff_win
@@ -42,7 +44,7 @@ namespace tsv::ki {
 inline constexpr const char* kName = "ki";
 
 enum class Ability : uint8_t {
-    Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Count
+    Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Genjutsu, Count
 };
 inline constexpr int kAbilities = static_cast<int>(Ability::Count);
 
@@ -65,6 +67,7 @@ inline const char* AbilityId(Ability a) {
         case Ability::Kemuri: return "kemuri";
         case Ability::Hachiman: return "hachiman";
         case Ability::SpiritDog: return "spirit_dog";
+        case Ability::Genjutsu: return "genjutsu";
         default: return "?";
     }
 }
@@ -79,6 +82,7 @@ inline const char* AbilityName(Ability a) {
         case Ability::Kemuri: return "Kemuri";
         case Ability::Hachiman: return "Hachiman's Fury";
         case Ability::SpiritDog: return "Spirit Dog";
+        case Ability::Genjutsu: return "Genjutsu";
         default: return "?";
     }
 }
@@ -172,6 +176,7 @@ inline Cost DefaultCost(Ability a) {
         case Ability::Kemuri: return Cost{1.0f, 0};
         case Ability::Hachiman: return Cost{3.0f, 0};
         case Ability::SpiritDog: return Cost{2.0f, 0};
+        case Ability::Genjutsu: return Cost{2.0f, 0};
         default: return Cost{};
     }
 }
