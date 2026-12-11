@@ -166,21 +166,33 @@ inline int ForcedStart(int start, const int win[5], bool intent) { return ForceG
 enum class Outcome : uint8_t {
     Waiting,     // nothing yet
     Graded,      // the game graded the attack on Jin, his guard not up
+    GuardUp,     // his guard up (its tag), but the attack unblockable (+0x87AA70 -1)
+    Blockable,   // his guard up and the attack blockable, the judgment not claimed (another strike)
     NoWindow,    // his guard up, but +0xB119E0 gave no window (no strike time)
     Forced,      // the window test ran with the forced start: perfect follows
     Perfect,     // the game's perfect branch (+0x86F308)
     Plain,       // the game's plain parry branch (+0x86F316) after all
 };
 
-// Why the game's perfect did not come, for the log (Outcome at the end, and whether the mod met
-// the hit itself, dropping it before the game saw it).
-inline const char* WhyNot(Outcome o, bool byMod) {
+// Why the game's perfect did not come, for the log (Outcome at the end; whether the mod met the hit
+// itself, dropping it before the game saw it; whether a hit of that weapon reached Jin after the
+// judgment; whether the judgment came inside the attack's hit window, after its last grade).
+// Live 2026-12-10 20:39: the game grades an attack (+0x86F0F0) while it winds up (states 0 and 1)
+// and when Jin's guard starts, never at the hit: a judgment inside the hit window is too late, and
+// most "never graded" ones were judged against an enemy that was not attacking at all.
+inline const char* WhyNot(Outcome o, bool byMod, bool hit = false, bool late = false) {
     switch (o) {
         case Outcome::Waiting:
-            return byMod ? "the mod met the hit itself and dropped it: the game never graded it"
-                         : "the game never graded that attack on Jin (it missed, or the mod met it)";
+            if (byMod) return "the mod met the hit itself, with no guard of the game's up at the strike: the game never graded it";
+            if (late) return "judged inside the attack's hit window, after the game's last grade of it: too late for the game's perfect";
+            if (hit) return "its hit reached Jin, but the game graded none of it after the judgment";
+            return "no attack of that enemy came at Jin then (he was not attacking, or it missed): nothing to grade";
         case Outcome::Graded:
-            return "the game graded it with his guard down (no guard of the game's when it landed)";
+            return "every grade of the attack found Jin's guard down (the game's guard came too late, or was let go before the strike)";
+        case Outcome::GuardUp:
+            return "the attack is unblockable (his guard was up, the game lets no guard stop it): a dodge only";
+        case Outcome::Blockable:
+            return "the game graded it with his guard up, but for another strike of that weapon than the one judged";
         case Outcome::NoWindow:
             return "his guard was up, but the attack had no parry window then (+0xB119E0 said no)";
         case Outcome::Plain:
@@ -199,7 +211,7 @@ inline const char* WhyNot(Outcome o, bool byMod) {
 // strike (the game grades an attack several times) are forced too, another strike is not.
 class Intents {
 public:
-    void Note(uintptr_t weapon, uint64_t tick, bool byMod = false) {
+    void Note(uintptr_t weapon, uint64_t tick, bool byMod = false, bool late = false) {
         if (!weapon) return;
         Slot* s = nullptr;
         for (Slot& t : slots_) {
@@ -214,9 +226,33 @@ public:
         s->impact.store(kNone, std::memory_order_relaxed);
         s->outcome.store(static_cast<uint8_t>(Outcome::Waiting), std::memory_order_relaxed);
         s->byMod.store(byMod, std::memory_order_relaxed);
+        s->late.store(late, std::memory_order_relaxed);
+        s->hit.store(false, std::memory_order_relaxed);
         s->granted.store(false, std::memory_order_relaxed);
         s->logged.store(false, std::memory_order_relaxed);
         s->tick.store(tick, std::memory_order_relaxed);
+    }
+    // A judgment again for a weapon whose judgment still stands, not answered yet (the press, then
+    // the mod at the hit, or a press again): the game's grades so far are kept (the log's answer
+    // and the hit's hand-off read them), and the strike is bound anew by the next grade. Else a
+    // new judgment (Note).
+    void NoteAgain(uintptr_t weapon, uint64_t tick, bool byMod = false, bool late = false, uint64_t ms = kIntentMs) {
+        Slot* s = Find(weapon, tick, ms);
+        if (!s || s->logged.load(std::memory_order_relaxed)) {
+            Note(weapon, tick, byMod, late);
+            return;
+        }
+        if (byMod) s->byMod.store(true, std::memory_order_relaxed);
+        s->impact.store(kNone, std::memory_order_relaxed);
+    }
+    // A hit of `weapon` reached Jin (BlockHit's request hook) while its judgment stands.
+    void NoteHit(uintptr_t weapon, uint64_t now, uint64_t ms = kIntentMs) {
+        if (Slot* s = Find(weapon, now, ms)) s->hit.store(true, std::memory_order_relaxed);
+    }
+    // The furthest the game's grades of a judged attack got so far (Waiting: none, or no judgment).
+    Outcome Seen(uintptr_t weapon, uint64_t now, uint64_t ms = kIntentMs) {
+        Slot* s = Find(weapon, now, ms);
+        return s ? static_cast<Outcome>(s->outcome.load(std::memory_order_relaxed)) : Outcome::Waiting;
     }
     // Does a judged perfect stand for this grade of `weapon`'s attack? `now` in ms, `impact` the
     // grade's strike time (kNone: not known), `gameNow` the game's clock (1/1440 s).
@@ -254,6 +290,8 @@ public:
         bool yes = false;
         bool granted = false;
         bool byMod = false;
+        bool hit = false;
+        bool late = false;
         Outcome outcome = Outcome::Waiting;
     };
     bool NextAnswer(uint64_t now, Answer* out, uint64_t ms = kIntentMs) {
@@ -269,6 +307,8 @@ public:
             out->yes = o == Outcome::Perfect;
             out->granted = s.granted.load(std::memory_order_relaxed);
             out->byMod = s.byMod.load(std::memory_order_relaxed);
+            out->hit = s.hit.load(std::memory_order_relaxed);
+            out->late = s.late.load(std::memory_order_relaxed);
             return true;
         }
         return false;
@@ -282,6 +322,8 @@ private:
         std::atomic<int> impact{kNone};
         std::atomic<uint8_t> outcome{0};
         std::atomic<bool> byMod{false};
+        std::atomic<bool> late{false};
+        std::atomic<bool> hit{false};
         std::atomic<bool> granted{false};
         std::atomic<bool> logged{true};
     };
@@ -297,6 +339,43 @@ private:
     Slot slots_[kSlots];
     std::atomic<unsigned> next_{0};
 };
+
+// The game's grades of an attack: it is coming at Jin (graded at all), and the game saw his guard
+// (it would block it at least, so its hit may go to the game: below GuardUp the game's own
+// outcome, fixed before the hit, is a hit on Jin).
+inline bool AttackComing(Outcome o) { return o >= Outcome::Graded; }
+inline bool GuardSeen(Outcome o) { return o >= Outcome::Blockable; }
+
+// A perfect's guard held until its strike (live 2026-12-10 20:39:28: LB 176 ms before the
+// predicted meeting, held 326 ms, and the hit window opened 669 ms after LB: every grade found the
+// guard down). While the game grades that attack on Jin and its window has not opened, the guard
+// is kept up (at most kPerfectWaitMost after the press), then kPerfectAfterOpen past the window's
+// opening (the grade before the strike), then let go for the counter. The judgment's thresholds
+// are not touched: only how long the guard it asked for stays up.
+inline constexpr double kPerfectWaitMost = 1.0;    // s after the press
+inline constexpr double kPerfectAfterOpen = 0.15;  // s past the window's opening
+inline constexpr unsigned kPerfectKeepMs = 80;     // the hold kept this far ahead
+// How long from now the guard should still be held (ms), 0: no more than its own hold.
+// `sinceOpen` < 0: its hit window has not opened since the press.
+inline unsigned PerfectGuardMoreMs(double sincePress, double sinceOpen, bool coming) {
+    if (!(sincePress >= 0.0)) return 0;
+    if (sinceOpen >= 0.0) {
+        return sinceOpen < kPerfectAfterOpen ? static_cast<unsigned>((kPerfectAfterOpen - sinceOpen) * 1000.0) + 1 : 0;
+    }
+    if (!coming || sincePress >= kPerfectWaitMost) return 0;
+    return kPerfectKeepMs;
+}
+
+// A parry pressed for the game earlier whose guard was let go before its attack's hit window
+// opened (the strike came later than the blades' predicted meeting; 20:39:40.227: a soft parry's
+// guard 812 ms before the strike, then the mod met it as a perfect): the guard may be asked again
+// before the strike, for a perfect only, at least kPressAgainAfter after the first press. Blocks
+// and soft parries as before.
+inline constexpr double kPressAgainAfter = 0.3;  // s
+inline bool MayPressAgainForPerfect(bool pressed, bool pressedBlock, bool guardUp, bool windowOpen,
+                                    double sincePress) {
+    return pressed && !pressedBlock && !guardUp && !windowOpen && sincePress >= kPressAgainAfter;
+}
 
 inline Intents& PerfectIntents() {
     static Intents i;

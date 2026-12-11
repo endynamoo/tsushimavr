@@ -249,6 +249,75 @@ void TestParry() {
         Check("answer: a mark for a weapon not judged does nothing", (a.Mark(0x2000, 4020, pw::Outcome::Perfect),
                                                                      !a.NextAnswer(4020, &ans)));
     }
+    {
+        // Live 2026-12-10 20:39: the reasons, and a judgment again keeping the grades so far.
+        pw::Intents a;
+        pw::Intents::Answer ans;
+        a.NoteAgain(0x3000, 1000);
+        Check("again: a first judgment is a new one", a.Seen(0x3000, 1000) == pw::Outcome::Waiting);
+        a.Claim(0x3000, 1010, 5000, 4800);
+        a.Mark(0x3000, 1020, pw::Outcome::Graded);
+        a.Mark(0x3000, 1030, pw::Outcome::Blockable);
+        Check("seen: the guard seen", pw::GuardSeen(a.Seen(0x3000, 1030)) && pw::AttackComing(a.Seen(0x3000, 1030)));
+        a.NoteAgain(0x3000, 1200, true, true);  // the mod at the hit
+        Check("again: the grades so far kept", a.Seen(0x3000, 1200) == pw::Outcome::Blockable);
+        Check("again: the strike bound anew", a.Claim(0x3000, 1210, 9000, 8800));
+        Check("again: no answer yet", !a.NextAnswer(1300, &ans));
+        Check("again: the answer when it runs out, by the mod", a.NextAnswer(1001 + pw::kIntentMs, &ans) && ans.byMod &&
+                                                                  ans.outcome == pw::Outcome::Blockable);
+        a.NoteAgain(0x3000, 5000);  // answered: a new judgment
+        Check("again: after its answer, a new one", a.Seen(0x3000, 5000) == pw::Outcome::Waiting);
+        Check("seen: none for a weapon not judged", a.Seen(0x9999, 5000) == pw::Outcome::Waiting &&
+                                                        !pw::AttackComing(a.Seen(0x9999, 5000)));
+        a.Mark(0x3000, 5010, pw::Outcome::Graded);
+        Check("seen: graded, guard down: coming, not seen", pw::AttackComing(a.Seen(0x3000, 5010)) &&
+                                                               !pw::GuardSeen(a.Seen(0x3000, 5010)));
+        a.Mark(0x3000, 5020, pw::Outcome::GuardUp);
+        Check("seen: unblockable is not the guard seen", !pw::GuardSeen(a.Seen(0x3000, 5020)));
+        Check("why: unblockable", std::strstr(pw::WhyNot(pw::Outcome::GuardUp, false), "unblockable") != nullptr);
+        pw::Intents b4;
+        b4.Note(0x4000, 6000, false, false);
+        b4.NoteHit(0x4000, 6100);
+        Check("why: its hit came, no grade", b4.NextAnswer(6001 + pw::kIntentMs, &ans) && ans.hit && !ans.late &&
+                                                 std::strstr(pw::WhyNot(ans.outcome, ans.byMod, ans.hit, ans.late),
+                                                             "hit reached Jin") != nullptr);
+        pw::Intents b5;
+        b5.Note(0x5000, 7000, false, true);
+        Check("why: judged in the hit window", b5.NextAnswer(7001 + pw::kIntentMs, &ans) && ans.late &&
+                                                   std::strstr(pw::WhyNot(ans.outcome, ans.byMod, ans.hit, ans.late),
+                                                               "too late") != nullptr);
+        pw::Intents b6;
+        b6.Note(0x6000, 8000);
+        Check("why: no attack came", b6.NextAnswer(8001 + pw::kIntentMs, &ans) && !ans.hit &&
+                                         std::strstr(pw::WhyNot(ans.outcome, ans.byMod, ans.hit, ans.late),
+                                                     "no attack") != nullptr);
+        Check("why: the mod met it first", std::strstr(pw::WhyNot(pw::Outcome::Waiting, true, true, true),
+                                                       "the mod met the hit") != nullptr);
+        Check("why: guard down", std::strstr(pw::WhyNot(pw::Outcome::Graded, false), "guard down") != nullptr);
+        Check("why: every outcome but perfect has one",
+              *pw::WhyNot(pw::Outcome::Blockable, false) && *pw::WhyNot(pw::Outcome::NoWindow, false) &&
+                  *pw::WhyNot(pw::Outcome::Forced, false) && *pw::WhyNot(pw::Outcome::Plain, false));
+        Check("order: furthest steps", pw::Outcome::Graded < pw::Outcome::GuardUp &&
+                                           pw::Outcome::GuardUp < pw::Outcome::Blockable &&
+                                           pw::Outcome::Blockable < pw::Outcome::NoWindow);
+    }
+    // A perfect's guard held until its strike (bout 20:39:28: the window opened 669 ms after LB).
+    Check("hold: kept while it is graded and its window shut", pw::PerfectGuardMoreMs(0.5, -1.0, true) == pw::kPerfectKeepMs);
+    Check("hold: not for an attack the game is not grading", pw::PerfectGuardMoreMs(0.5, -1.0, false) == 0);
+    Check("hold: not past the most", pw::PerfectGuardMoreMs(pw::kPerfectWaitMost, -1.0, true) == 0);
+    Check("hold: past the window's opening, a little", pw::PerfectGuardMoreMs(0.7, 0.05, true) >= 100 &&
+                                                          pw::PerfectGuardMoreMs(0.7, 0.05, true) <= 101);
+    Check("hold: then let go", pw::PerfectGuardMoreMs(0.8, pw::kPerfectAfterOpen, true) == 0);
+    Check("hold: past the window's opening, even late", pw::PerfectGuardMoreMs(1.2, 0.0, false) > 0);
+    Check("hold: nonsense", pw::PerfectGuardMoreMs(-1.0, -1.0, true) == 0 &&
+                                pw::PerfectGuardMoreMs(std::nan(""), -1.0, true) == 0);
+    // A parry's guard let go before its strike: again, for a perfect only (20:39:40.227).
+    Check("again: a soft parry let go, before the window", pw::MayPressAgainForPerfect(true, false, false, false, 0.8));
+    Check("again: not a block", !pw::MayPressAgainForPerfect(true, true, false, false, 0.8));
+    Check("again: not while the guard is up", !pw::MayPressAgainForPerfect(true, false, true, false, 0.8));
+    Check("again: not in the window", !pw::MayPressAgainForPerfect(true, false, false, true, 0.8));
+    Check("again: not just after the press", !pw::MayPressAgainForPerfect(true, false, false, false, 0.2));
+    Check("again: not without a press", !pw::MayPressAgainForPerfect(false, false, false, false, 0.8));
     in.Note(0xB000, 1000);
     Check("intent: stale after 1.5 s", !in.Take(0xB000, 1000 + pw::kIntentMs + 1));
     Check("intent: another weapon", !in.Take(0xC000, 1000));
