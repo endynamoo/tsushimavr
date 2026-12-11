@@ -32,6 +32,8 @@ enum class Why : uint8_t {
     Unfocused,   // the headset's session has no focus (the runtime's own menu, headset off)
     Unreadable,  // the gameplay camera was there but its numbers or the head could not be read
     Stale,       // the last pose the mod set is older than kStaleFrames images
+    Waiting,     // posed from the head, but the game waits for the player: flat_ui.txt (FlatUi.h)
+                 // or a game menu screen in play; the image after the UI pass is on the screen
 };
 
 inline const char* WhyName(Why why) {
@@ -43,6 +45,7 @@ inline const char* WhyName(Why why) {
         case Why::Unfocused: return "the headset has no focus";
         case Why::Unreadable: return "camera or head not readable";
         case Why::Stale: return "menu, map or loading (camera not posed for a while)";
+        case Why::Waiting: return "the game waits for the player (a card, a prompt, a game menu in play)";
     }
     return "?";
 }

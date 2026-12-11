@@ -649,6 +649,8 @@ gamehud::Mode GameHudMode() {
     return g_gameHud;
 }
 
+bool CardHeld() { return (g_heldBits & hud::kCrossCard) != 0; }
+
 bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
                 D3D12_GPU_DESCRIPTOR_HANDLE after, D3D12_GPU_DESCRIPTOR_HANDLE before,
                 float weight, float mode) {
