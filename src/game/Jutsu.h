@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "game/GenjutsuSky.h"
+
 // Jutsu: the hand-sign spells' shared rules (docs/JUTSU.md 2.4, 2026-12-09). The signs are
 // HandSigns.h's; this says whether a spell cast by them may go now, what it costs, how long
 // until it may be cast again, and why it was refused. It also says when the seal stance's
@@ -166,6 +168,7 @@ struct Config {
     bool on = true;  // "off": no costs, no cooldowns
     Rule rules[kSpells];
     uint64_t flurryKey = 0;  // "key hachiman <hex>": the game's flurry's ability key (0: none)
+    genjutsu::Sky sky;       // "genjutsu sky ...": Genjutsu's black sky (GenjutsuSky.h)
     int badLines = 0;
     std::string firstBad;
     Config() {
@@ -231,6 +234,8 @@ inline Config Parse(const std::string& text) {
         if (w.size() == 1 && w[0] == "off") {
             c.on = false;
             ok = true;
+        } else if (!w.empty() && w[0] == "genjutsu") {
+            ok = genjutsu::SkyLine(w, &c.sky);
         } else if (w.size() == 3 && SpellOfId(w[1], &s)) {
             Rule& r = c.rules[static_cast<int>(s)];
             if (w[0] == "cost") ok = Number(w[2], 0.0f, kMostCost, &r.cost);
