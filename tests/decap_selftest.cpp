@@ -40,9 +40,17 @@ bool Near(float a, float b, float tol) { return std::fabs(a - b) <= tol; }
 void TestWords() {
     const tsv::dismember::Config d = tsv::dismember::Parse("");
     Check("words: puppet by default", d.fly.fly == Fly::Puppet);
-    Check("words: defaults", d.fly.flyMost == 150.0f && d.fly.push == 0.35f && d.fly.pushMost == 600.0f &&
-                                 d.fly.lift == 220.0f && d.fly.spin == 720.0f && d.fly.seam == Seam::Upper &&
-                                 d.fly.bleed && d.fly.bleedMs == 1500);
+    Check("words: defaults (bout 293's live file)", d.fly.flyMost == 350.0f && d.fly.push == 0.6f &&
+                                                        d.fly.pushMost == 1000.0f && d.fly.lift == 450.0f &&
+                                                        d.fly.spin == 720.0f && d.fly.seam == Seam::Upper &&
+                                                        d.fly.bleed && d.fly.bleedMs == 1500);
+    Check("words: pop, collapse, spray by default", d.fly.pop == 10.0f && d.fly.popMs == 60 && d.fly.collapse &&
+                                                        d.fly.spray && d.fly.sprayKind == -1 && d.fly.trail);
+    const tsv::dismember::Config n = tsv::dismember::Parse(
+        "head_pop 20 pop_ms 100 neck_collapse off head_spray off spray_kind 3 head_trail off");
+    Check("words: the new ones", n.fly.pop == 20.0f && n.fly.popMs == 100 && !n.fly.collapse && !n.fly.spray &&
+                                     n.fly.sprayKind == 3 && !n.fly.trail);
+    Check("words: spray_kind out of range", tsv::dismember::Parse("spray_kind 9").fly.sprayKind == -1);
     const tsv::dismember::Config w = tsv::dismember::Parse(
         "power 0.8 head_fly hide fly_most 90 head_push 0.5 head_push_most 800 head_lift 100 head_spin 360 "
         "head_seam skull head_bleed off bleed_ms 2000 head_across 25");
@@ -53,8 +61,8 @@ void TestWords() {
     Check("words: the others still read", w.power == 0.8f && w.headAcross == 25.0f);
     const tsv::dismember::Config bad =
         tsv::dismember::Parse("fly_most 900 head_push 5 head_lift -1 head_seam nowhere bleed_ms x power 0.9");
-    Check("words: out of range keeps the default", bad.fly.flyMost == 150.0f && bad.fly.push == 0.35f &&
-                                                       bad.fly.lift == 220.0f && bad.fly.seam == Seam::Upper &&
+    Check("words: out of range keeps the default", bad.fly.flyMost == 350.0f && bad.fly.push == 0.6f &&
+                                                       bad.fly.lift == 450.0f && bad.fly.seam == Seam::Upper &&
                                                        bad.fly.bleedMs == 1500);
     Check("words: a bad value does not eat the next word", bad.power == 0.9f);
     Check("words: head_seam base", tsv::dismember::Parse("head_seam base").fly.seam == Seam::Base);
@@ -63,7 +71,9 @@ void TestWords() {
                                              tsv::dismember::Parse("") == d);
     char text[400];
     Describe(d.fly, text, sizeof(text));
-    Check("words: described", std::strstr(text, "puppet") && std::strstr(text, "150") && std::strstr(text, "1500"));
+    Check("words: described", std::strstr(text, "puppet") && std::strstr(text, "350") && std::strstr(text, "1500") &&
+                                  std::strstr(text, "pops") && std::strstr(text, "collapsed") &&
+                                  std::strstr(text, "spray"));
     Describe(w.fly, text, sizeof(text));
     Check("words: hide described", std::strstr(text, "hide") && std::strstr(text, "does not bleed"));
 }
@@ -73,14 +83,14 @@ void TestLaunch() {
     float v[3];
     const float move[3] = {1000.0f, 0.0f, 0.0f};
     const float speed = LaunchVelocity(s, move, v);
-    Check("launch: along the blade at push", Near(v[0], 350.0f, 0.01f) && Near(v[1], 0.0f, 0.01f));
-    Check("launch: lifted", Near(v[2], 220.0f, 0.01f) && Near(speed, std::sqrt(350.0f * 350.0f + 220.0f * 220.0f), 0.1f));
+    Check("launch: along the blade at push", Near(v[0], 600.0f, 0.01f) && Near(v[1], 0.0f, 0.01f));
+    Check("launch: lifted", Near(v[2], 450.0f, 0.01f) && Near(speed, std::sqrt(600.0f * 600.0f + 450.0f * 450.0f), 0.1f));
     const float fast[3] = {0.0f, 5000.0f, 0.0f};
     LaunchVelocity(s, fast, v);
-    Check("launch: capped at head_push_most", Near(v[1], 600.0f, 0.01f));
+    Check("launch: capped at head_push_most", Near(v[1], 1000.0f, 0.01f));
     const float none[3] = {0.0f, 0.0f, 0.0f};
     LaunchVelocity(s, none, v);
-    Check("launch: no blade motion: only lifted", v[0] == 0.0f && v[1] == 0.0f && v[2] == 220.0f);
+    Check("launch: no blade motion: only lifted", v[0] == 0.0f && v[1] == 0.0f && v[2] == 450.0f);
     float axis[3];
     const float vel[3] = {300.0f, 0.0f, 100.0f}, blade[3] = {0, 0, 1}, mv[3] = {1, 0, 0};
     SpinAxis(vel, blade, mv, axis);
@@ -186,16 +196,47 @@ void TestFlight() {
     float g[3];
     Guess(l, g);
     Check("flight: the ray's spot is the landing", Near(g[0], f.landed[0], 0.01f) && Near(g[1], f.landed[1], 0.01f));
+    // The pop: straight up off the neck first, then the arc from there, continuous.
+    Launch pl = l;
+    pl.pop = 10.0f;
+    pl.popS = 0.06f;
+    const Flight pf = Plan(pl);
+    At(pf, 0.0f, p, &a);
+    Check("pop: starts at the cut", Near(p[2], l.at[2], 1e-3f) && Near(p[0], l.at[0], 1e-3f));
+    At(pf, 0.03f, p, &a);
+    Check("pop: rises straight up, no tumble yet", Near(p[0], l.at[0], 1e-3f) && p[2] > l.at[2] + 5.0f &&
+                                                       p[2] < l.at[2] + 10.0f && a == 0.0f);
+    float before[3], after[3];
+    At(pf, 0.06f - 1e-4f, before, &a);
+    At(pf, 0.06f + 1e-4f, after, &b);
+    Check("pop: the arc starts at its top", Near(before[2], l.at[2] + 10.0f, 0.05f) && Apart(before, after) < 0.5f);
+    Check("pop: the times shifted", Near(pf.landAt, Plan([&] { Launch t = l; t.at[2] += 10.0f; return t; }()).landAt + 0.06f, 1e-3f));
+    Check("pop: still within fly_most", pf.reach <= pl.most + 0.01f);
+    // The owner's live numbers: a 1000 cm/s swing at the defaults flies far, inside fly_most.
+    Settings sd;
+    Launch live = l;
+    const float swing[3] = {1000.0f, 0.0f, 0.0f};
+    LaunchVelocity(sd, swing, live.vel);
+    live.most = sd.flyMost;
+    const Flight lf = Plan(live);
+    Check("live: flies well past bout 293's 84 cm", lf.landAt > 0.0f &&
+                                                       std::hypot(lf.landed[0] - live.at[0], lf.landed[1] - live.at[1]) > 150.0f &&
+                                                       lf.reach <= sd.flyMost + 0.01f);
 }
 
 void TestBlock() {
     Block b = PickBlock(Seam::Upper, 9, 14, 531);
     Check("block: upper starts above the neck's base", b.ok() && b.first == 10 && b.skull == 14 && b.last == 531 &&
-                                                          b.size() == 522);
+                                                          b.moved() == 522);
+    Check("block: the neck's base is the body's side, written", b.low == 9 && b.size() == 523);
+    Check("block: roles", RoleOf(b, 9) == Role::Body && RoleOf(b, 10) == Role::Neck && RoleOf(b, 13) == Role::Neck &&
+                              RoleOf(b, 14) == Role::Head && RoleOf(b, 531) == Role::Head);
     b = PickBlock(Seam::Base, 9, 14, 531);
-    Check("block: base", b.ok() && b.first == 9);
+    Check("block: base (no body side)", b.ok() && b.first == 9 && b.low == 9);
     b = PickBlock(Seam::Skull, -1, 14, 531);
-    Check("block: skull needs no neck", b.ok() && b.first == 14);
+    Check("block: skull needs no neck", b.ok() && b.first == 14 && b.low == 14);
+    b = PickBlock(Seam::Skull, 9, 14, 531);
+    Check("block: skull with a neck: the neck is the body's side", b.ok() && b.low == 9 && RoleOf(b, 13) == Role::Body);
     Check("block: no skull", PickBlock(Seam::Upper, 9, -1, 531).why == BlockWhy::NoSkull);
     Check("block: no last", PickBlock(Seam::Upper, 9, 14, -1).why == BlockWhy::NoLast);
     Check("block: no neck", PickBlock(Seam::Upper, -1, 14, 531).why == BlockWhy::NoNeck);
@@ -295,6 +336,57 @@ void TestRigid() {
     Check("rigid: a degenerate body refuses", !FromRigid(degenerate, r[0], now, axis, 0.0f, m));
 }
 
+// A vertex skinned to joints (each a model matrix and its inverse bind, here the identity) with
+// weights: the game's linear blend.
+void Skin(const float* const* joints, const float* weights, int n, const float v[3], float out[3]) {
+    out[0] = out[1] = out[2] = 0.0f;
+    for (int j = 0; j < n; ++j) {
+        float p[3];
+        ModelToWorld(joints[j], v, p);
+        for (int k = 0; k < 3; ++k) out[k] += weights[j] * p[k];
+    }
+}
+
+void TestCollapse() {
+    // The cut's two sides: the body's neck joint at P, the head's neck joint flown to Q (far away).
+    // Without the collapse a vertex weighted to both is drawn between them: a stretched sheet. With
+    // it, every such vertex lies on PQ: its triangles have no area.
+    float body[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 150, 1};
+    float head[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 120, 40, 30, 1};  // flown and turned
+    const float* js[2] = {body, head};
+    const float tri[3][3] = {{4, 0, 152}, {-4, 2, 153}, {0, -4, 155}};
+    const float w[3][2] = {{0.7f, 0.3f}, {0.4f, 0.6f}, {0.5f, 0.5f}};
+    float drawn[3][3];
+    for (int i = 0; i < 3; ++i) Skin(js, w[i], 2, tri[i], drawn[i]);
+    const auto area = [](float a[3], float b[3], float c[3]) {
+        const float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        float x[3];
+        Cross(u, v, x);
+        return 0.5f * Length(x);
+    };
+    const float sheet = area(drawn[0], drawn[1], drawn[2]);
+    Check("collapse: without it, the seam's triangle is a stretched sheet", sheet > 1.0f);
+    const float P[3] = {0, 0, 150}, Q[3] = {120, 40, 30};
+    Collapse(body, P);
+    Collapse(head, Q);
+    for (int i = 0; i < 3; ++i) Skin(js, w[i], 2, tri[i], drawn[i]);
+    // What is left is the 1e-4 scale of the vertices' bind-space places (here the model's own, up to
+    // 155 cm: a sliver under 0.05 cm wide), a thousandth of the sheet.
+    Check("collapse: with it, no area to speak of", area(drawn[0], drawn[1], drawn[2]) < 0.001f * sheet);
+    float pq[3] = {Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]};
+    Normalize(pq);
+    bool onLine = true;
+    for (int i = 0; i < 3; ++i) {
+        const float d[3] = {drawn[i][0] - P[0], drawn[i][1] - P[1], drawn[i][2] - P[2]};
+        float x[3];
+        Cross(d, pq, x);
+        onLine &= Length(x) < 0.05f;
+    }
+    Check("collapse: every seam vertex on the line PQ", onLine);
+    Check("collapse: the rows ~0, the place the point", Near(body[0], kCollapseScale, 1e-9f) && body[12] == 0.0f &&
+                                                           body[14] == 150.0f && Near(head[1], kCollapseScale, 1e-9f));
+}
+
 void TestCheckAndBlood() {
     StickCheck c;
     c.Add(1.0f, 3.0f);  // too small an offset: not counted
@@ -317,6 +409,7 @@ int main() {
     TestFlight();
     TestBlock();
     TestRigid();
+    TestCollapse();
     TestCheckAndBlood();
     std::printf("decap_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

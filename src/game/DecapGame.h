@@ -39,8 +39,11 @@ bool CanFly(const Settings& s, char* why, size_t size);
 // hides the head as stage 1 does). `ignore`: the game's ground filter's (GroundRay.h).
 bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, char* text, size_t size);
 // The camera update: the neck bleeds (Settings.bleed): two spots of the game's blood at the cut now,
-// then pulses at the stump for `bleed_ms`. `text` gets what was done, for the HEAD off line.
-void Bleed(const Cut& cut, const Settings& s, char* text, size_t size);
+// then pulses at the stump for `bleed_ms`; with the game's Blood option on (`bloodOption` 1) and
+// `head_spray on`, the game's blood particle system on his chest's joint at the cut and at each
+// pulse, and on the flying head (`flying`, `head_trail on`) for the first pulses. `text` gets what
+// was done, for the HEAD off line.
+void Bleed(const Cut& cut, const Settings& s, bool flying, int bloodOption, char* text, size_t size);
 // The camera update: the write check, the landings, the stump's pulses, slots given back.
 void Step(uint64_t now);
 // The camera update, after Step: a head that will not fly after all (its slot given back while he

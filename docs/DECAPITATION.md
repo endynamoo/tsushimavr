@@ -348,3 +348,70 @@ neck; blood at the stump and the head's cut. Look for: neck skin stretched betwe
 body (then try `head_seam base` or `head_seam skull`), a head that snaps back at a distance (culling
 or LOD), a helmet or hat left floating at the neck, and a head through the ground on slopes.
 
+## After the first live look (bout 293, 2026-12-11, feat/decap-3)
+
+The owner: "decapitation works, but it's a little janky. Let's see if we can figure out why the
+meshes are stretching. ... It also needs to pop off and fly, and some blood effects coming out of
+the neck would be good." The log: a Spearman, head block 11-531, launched 505 cm/s, landed 84 cm
+out after 391 ms, rested at 132 cm; the write STICKS; the stump bled 5 of 5 pulses.
+
+**The stretch, its root cause.** The skin is blended across several joints, and the neck's skin
+(part of the head's mesh group, which the game hides whole in its own decapitation) is weighted
+across the cut: to the neck's lowest joint (10 on the Spearman), which stayed with the body, and to
+the joints above it (11-13), which flew. Each such vertex was drawn between the two places: a sheet
+of skin from the stump to the flying head. No seam alone ends it: the neck's lowest joint also holds
+the body's collar and the stump, so it cannot fly; and the skull's own subtree as the seam (Jin's
+17..493) leaves the joints between the neck and the skull on the body, the same sheet from there.
+
+**The fix: the seam's collapse (`neck_collapse on`, the default).** As `CollapseHead` hides Jin's
+own head in first person (every head joint onto one point at the neck's base, rows x 1e-4, the skin
+closing over a short distance), each side of the cut is collapsed onto one point every pose job:
+
+- the body's side (the neck's lowest joint by name, `c_neck` before `c_neck1`) onto its own place P;
+- the head's neck (the joints between it and the skull, moved with the head) onto the moved first
+  joint's place Q.
+
+A vertex weighted to both sides is then drawn on the line PQ, and its triangles have no area
+(`decap_selftest` "collapse": a 3-vertex seam triangle has area before, none after). A vertex
+weighted to the body's side and the chest pinches toward P over a few cm (the collar closes over the
+stump); one weighted to the head's neck and the skull pinches toward Q (the flying head's neck closes
+under the jaw). Picked over the other two options because it ends every vertex that spans the cut
+whatever the weights, without knowing them: a seam choice cannot (above), and hiding the neck's
+mesh groups would hide the face with them (the neck is in the head's group). Not reached: a vertex
+weighted to a moved joint and an unmoved one outside the neck (the spine's top); the headset shows it.
+
+**Pop off and fly.** The defaults are the owner's live file: `head_push 0.6`, `head_push_most
+1000`, `head_lift 450`, `fly_most 350`. A pop comes first: `head_pop 10` cm straight up off the
+neck in `pop_ms 60`, easing out, no tumble yet; the arc starts at its top.
+
+**Blood out of the neck: the game's own blood particle system.** Read from the exe (static,
+v1053.9.1110.1020): `SET_WEAPON_BLOOD_PSYS` (+0xCF30C0 -> +0x657660 -> +0x635FC0) stores a psys
+in the blood manager's table (+0x14ACE68, +0x88 + i * 8, kinds 0..8). The blood manager's event
++0x636610 ends (+0x637490) by starting its kind's psys on the person: +0x5A3760(psys, 0x102, 0)
+makes the instance, +0x849830(it, person, 0x20) puts it on him, +0x74D730(it, -1) starts it, and it
+plays out on its own. DISMEMBER attaches its piece to one of his joints instead (+0x68F7A6):
++0x58AD60(person, joint name hash) is the joint's index and +0x93E340(it, person, index, 0x13)
+attaches it. The spray is the event's three calls with that joint attach (each prologue byte-checked
+at start; SEH; a fault turns sprays off until the game restarts): at the cut and at each 250 ms pulse
+for `bleed_ms`, on his chest's highest spine joint by name (`c_spine5` .. `c_spine2`, `c_chest`;
+the neck's own are collapsed, and a collapsed joint would shrink the effect to nothing), and for the
+first 3 pulses on the flying head's skull (`head_trail`). Only with the game's Blood option on.
+`spray_kind <0..8>` picks the table's entry (default: the first set); which kind looks like a spurt
+is the headset's call. The spray's direction is the effect's own on that joint (the event never
+aims it); aiming it along the neck would need the instance's transform, not researched.
+
+**What one neck kill logs now** (grep `dismember\|decap`):
+
+1. At the start: `decap: the spray's code found (... the blood manager +0x14ACE68)`.
+2. At the first spray: `decap: the game's blood psys table (blood manager +0x88, by kind 0-8; name
+   hash): 0:psys ... 1:none ...`.
+3. `dismember: HEAD off X ...: his HEAD FLIES (... head block F-L (...; seam COLLAPSED: body side
+   L-F-1 onto the stump's point, head's neck F-S-1 onto the head's), pops 10 cm in 60 ms, launched
+   ...); ...; the neck bleeds: 2 spot(s) ..., then 5 pulse(s) ...; the spray STARTED on his chest
+   (joint J) (blood psys K), and on the flying head`.
+4. `decap: X the flying head's write STICKS`, `decap: X head lands ...`, `decap: X head rests ...`.
+5. `decap: X the stump bled 5 of 5 pulse(s); sprays: 5 of 5 on his chest, 2 on the flying head`.
+
+On screen: no sheet of skin between the stump and the head (the neck closes on both sides), the head
+pops up then flies 2 to 3.5 m, the game's blood effect at the neck in pulses and briefly on the head.
+
