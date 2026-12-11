@@ -855,8 +855,14 @@ new word below is off by default. **Not tried in the headset** (built and self-t
   `history_cut=right` writes the game's own camera cut (the word `+0x7D8` and the byte `+0x7DC`,
   as set cut `+0x806D80` does) before each right eye's render, so its temporal passes start over
   instead of blending the left eye's image; `both` does it before each eye (no temporal history
-  at all). What each pass does on a cut is the game's own [guess: as at a cutscene's cut];
-  expect noisier fog, and with `both` perhaps a jumpier exposure. `none` (the default) as before.
+  at all). [static] The cut byte is read by about ten render functions (`+0x60CA75`, `+0x61925B`
+  by AA resolve, `+0x642538`, `+0x6439B1`, `+0x741E87`, `+0x74F4E7`, `+0x77352B`, `+0x7845B0`,
+  `+0x785793`, `+0xB00C11` by the screen effect), and the tick clears the word and the byte at
+  step 47 (`+0x59F410` on the game's camera `[+0x1ED1FD0 + 0x1EA08]`), after step 46 has waited
+  for the render jobs: a cut written before a render lasts through all of its passes.
+  What each pass does on a cut is the game's own [guess: as at a cutscene's cut];
+  expect noisier fog, and with `both` perhaps a jumpier exposure; grass or objects that fade in after a cut may pop. `none` (the
+  default) as before.
 
 **The log:** at start `sync stereo: the bone job's list (+0x1EF2340, ...) found ...`; at each
 change of the words `sync stereo: B11 words: gpu_wait=N (...), skin_wait=N (...),
