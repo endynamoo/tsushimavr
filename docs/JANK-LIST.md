@@ -1,5 +1,7 @@
 # The jank list (2026-12-03 to 2026-12-06, bouts 94 to 217)
 
+> **Status (2026-12-10):** Historical record of bouts 94 to 217 (2026-12-03 to 12-06). Many items are fixed since; see CHANGELOG.md.
+
 The README says: "Their guard is not all the way wired yet, so you will run into animation
 locks, and crashes on animations I haven't found yet." This is everything in the bout logs
 that matches: each L3 mark, each time the game held Jin's body over about 1 s, and each

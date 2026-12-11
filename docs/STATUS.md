@@ -473,23 +473,5 @@ sending a PR. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 > `src/game/CameraProbe.cpp`, `src/game/CameraMath.h`, `src/game/NativeArms.h`,
 > `src/game/NativeSpine.h` and `src/render/FrameCapture.h`.
 
-- [Parity plan](CYBERPUNK-PARITY-PLAN.md) — CyberpunkVRPort comparison,
-  target architecture, milestones, decisions, risks and first work items
-- [Roadmap](ROADMAP.md) — phases, gates, effort, fallbacks
-- [Alpha criteria](ALPHA-CRITERIA.md) / [A2 beta tasks](archive/A2-BETA-TASKS.md)
-- [Architecture](ARCHITECTURE.md) — how the pieces fit, reuse map, ADRs
-- [XR pipeline](XR-PIPELINE.md) / [VR input](VR-INPUT.md)
-- [Camera injection](CAMERA-INJECTION.md) — matrix conventions and hooks
-- [Combat design](COMBAT-DESIGN.md) — physical sword/bow model, styles
-- [Proxy body plan](PROXY-BODY-PLAN.md) / [IK body design](IK-BODY-DESIGN.md)
-- [Research](RESEARCH.md) — game facts, reference projects, licenses
-- [RE notes](RE-NOTES.md) — signatures, offsets, structures (per game build)
-- [Mushin](MUSHIN.md) / [Kage-Kubi](KAGE-KUBI.md) / [Enemy defend](ENEMY-DEFEND.md) /
-  [Title menu](MAIN-MENU.md) / [Jank list](JANK-LIST.md)
-- [The Big Crunch, 0.2](BIG-CRUNCH-0.2.md) and its
-  [occupation research](CRUNCH-OCCUPATION-RESEARCH.md)
-- [Debug tools](DEBUG-TOOLS.md) — the launcher's Debug page, a debug bout step by step, and
-  the scripts that read its log, crash dump and video (`tools/debug/`)
-- [Builds](BUILDS.md) — pinned game builds and compatibility
-- [Signatures](SIGNATURES.md) / [Pointer chains](POINTER-CHAINS.md) — finding every
-  offset again after a game update
+Every document, by area, with its status: [docs/README.md](README.md). Old records are in
+[docs/archive/](archive/).

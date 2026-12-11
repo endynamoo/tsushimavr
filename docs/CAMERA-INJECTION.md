@@ -1,5 +1,7 @@
 # Camera injection
 
+> **Status (2026-12-10):** Historical (2026-11). The "palette camera" turned out to be skeleton data. The camera now: [EYE-ANCHOR.md](EYE-ANCHOR.md), [CAMERA-ANCHOR.md](CAMERA-ANCHOR.md), [NATIVE-STEREO.md](NATIVE-STEREO.md).
+
 Status: a **live camera transform has been found and written to**. This document
 records what that means and how to turn it into head tracking without corrupting
 the game's camera rig.

@@ -1,5 +1,7 @@
 # TsushimaVR v0.1.263: the open alpha
 
+> **Status (2026-12-10):** Historical: the release notes of the open alpha. Newer releases: CHANGELOG.md.
+
 > **Released 2026-12-05 as v0.1.263, the open alpha.** The intro mission is cut from the alpha:
 > play it **flat** (the launcher's Flat preset) until you are in the open world, then switch to VR
 > and play the open world. Report which missions work and which break on GitHub issues. The

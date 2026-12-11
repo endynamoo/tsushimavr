@@ -1,5 +1,7 @@
 # VRIK review 2 — yaw-dependent hand intrusion
 
+> **Status (2026-12-10):** Historical code review of 2026-11-27 (the proxy body era). The mod now poses the game's own Jin.
+
 Date: 2026-11-27  
 Scope: read-only review of `2491540` (clean checkout) plus an independent scalar reproduction of the transform algebra. No game source, assets, configuration, or runtime state was changed. No new headset run was performed.
 

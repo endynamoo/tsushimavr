@@ -1,5 +1,7 @@
 # VR interactions: plan
 
+> **Status (2026-12-10):** Superseded by the interaction system: [INTERACTION.md](INTERACTION.md).
+
 **Status 2026-12-08 (`feat/hand-interact`, not tried in the headset):** built behind
 `hand_interact.txt` (off without it): a grip at the game's current interact holds Y, an open
 hand pushed at a door's taps it, palms together at the chest near a shrine hold it; `probe`

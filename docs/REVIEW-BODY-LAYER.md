@@ -1,5 +1,7 @@
 ﻿# Review: projection layer, proxy world anchor, and body yaw
 
+> **Status (2026-12-10):** Historical code review of 2026-11-27 (the proxy body era). The mod now poses the game's own Jin.
+
 Date: 2026-11-27  
 Scope: read-only static review of the current working tree. The only live evidence supplied was the reported headset behaviour and `xr: layer projection (gameplay anchorDist=686678cm)`; no new headset run was performed. **Confirmed** below means directly established by the code. **Inference** means a likely explanation that still needs the stated experiment.
 

@@ -1,5 +1,7 @@
 # Proxy input and body anchor
 
+> **Status (2026-12-10):** Historical (2026-11). `ProxyInput` still exists, but the skinned proxy it fed is not the body the player sees now.
+
 Status: **implemented, build-only validation**. `src/game/ProxyInput.{h,cpp}`
 reads the XR and camera-pose inputs once per game frame and publishes the head,
 controller and body anchor for the skinned proxy. It never writes game memory.

@@ -1,5 +1,7 @@
 # Alpha criteria
 
+> **Status (2026-12-10):** Historical: the open alpha shipped as v0.1.263 on 2026-12-05 ([RELEASE-NOTES-v0.1.263.md](RELEASE-NOTES-v0.1.263.md)).
+
 **The open alpha is planned for Friday, 2026-12-04.** It is a small release that will not
 be advertised. These are its goals as of 2026-12-01, with the additions of 2026-12-02, updated after the combat update (PR #19). They replace the list of
 2026-11-21, which is in the history of this file.

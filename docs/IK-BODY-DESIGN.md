@@ -1,5 +1,7 @@
 # IK / body design — Jin skeleton
 
+> **Status (2026-12-10):** Historical design (2026-11, game build v1053.9.0623.1807; its offsets are for that build, see [SIGNATURES.md](SIGNATURES.md)). The body IK is built: Jin's arms and body follow yours (✅ in the README).
+
 Status: **design only**. No game source was changed and the game was not restarted.
 Target build: `v1053.9.0623.1807` (Steam). All module offsets below are build-pinned.
 

@@ -1,5 +1,7 @@
 # Ghost of Tsushima VR — CyberpunkVRPort parity plan
 
+> **Status (2026-12-10):** Historical engineering roadmap of 2026-11-27. Much of it is built or replaced; the current state is the README, [STATUS.md](STATUS.md) and [BIG-CRUNCH-0.2.md](BIG-CRUNCH-0.2.md).
+
 **Status:** engineering roadmap, 2026-11-27. **Target:** a production, first-person, native-feeling VR conversion, not a larger pile of probes.
 
 ## 0. Evidence, baseline and definition of done

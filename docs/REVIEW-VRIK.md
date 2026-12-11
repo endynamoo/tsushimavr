@@ -1,5 +1,7 @@
 # VRIK arms/hands review — make the pose measurable before making it pretty
 
+> **Status (2026-12-10):** Historical code review of 2026-11-27 (the proxy body era). The mod now poses the game's own Jin; arms and body follow yours (✅ in the README).
+
 Status: **read-only code review and implementation proposal**. No source, asset, configuration, or runtime state was changed. Line references are to the current checkout. Statements marked **Inference** are hypotheses to disprove with the checks below, not observed runtime facts.
 
 Reference note: the requested `src/Hooks/Pose.cpp` is named `src/Hooks/AnimPose.cpp` in the supplied Cyberpunk reference checkout; that file was reviewed instead.

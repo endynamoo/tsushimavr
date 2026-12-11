@@ -1,5 +1,7 @@
 # Skinned Proxy Body — Fallback Plan
 
+> **Status (2026-12-10):** Historical fallback plan (2026-11). Not the path taken: the mod poses the game's own Jin, and no game-derived mesh may ship ([ASSET-PIPELINE.md](ASSET-PIPELINE.md)).
+
 Status: **prototype complete, design only**. No game source was changed, no
 process was restarted, nothing was deployed.
 
