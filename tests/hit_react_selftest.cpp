@@ -282,48 +282,97 @@ void TestFrames() {
 }
 
 void TestBlock() {
-    // Jin's 655 names (any unique values), his block 12..493 sorted.
+    // Jin's 655 names (any unique values), his block 12..493 sorted, his body (the rest) sorted.
     std::vector<uint64_t> jin(kJinJoints);
     for (int i = 0; i < kJinJoints; ++i) jin[i] = 0x1000 + static_cast<uint64_t>(i) * 7919u;
     std::vector<uint64_t> block(jin.begin() + kJinNeck, jin.begin() + kJinLastHead + 1);
     std::sort(block.begin(), block.end());
+    std::vector<uint64_t> body(jin.begin(), jin.begin() + kJinNeck);
+    body.insert(body.end(), jin.begin() + kJinLastHead + 1, jin.end());
+    std::sort(body.begin(), body.end());
+    Check("Jin's body is 173 joints", static_cast<int>(body.size()) == kJinBody);
     const uint64_t neck = jin[kJinNeck], skull = jin[kJinSkull], last = jin[kJinLastHead];
-    Block own = CheckBlock(jin.data(), kJinJoints, block.data(), kJinBlock, neck, skull, last);
+    const auto check = [&](const std::vector<uint64_t>& rig) {
+        return CheckBlock(rig.data(), static_cast<int>(rig.size()), block.data(), kJinBlock, body.data(), kJinBody,
+                          neck, skull, last);
+    };
+    Block own = check(jin);
     Check("Jin's own block passes", own.ok() && own.first == 12 && own.skull == 17 && own.last == 493 &&
-                                        own.size == 482 && own.shared == 1.0f);
+                                        own.size == 482 && own.shared == 1.0f && own.covered == 1.0f &&
+                                        own.own == 0 && own.body == 0);
     // An enemy's 653-joint rig: the same names, two fewer joints elsewhere, shifted by 3.
     std::vector<uint64_t> enemy(653, 0);
     for (int i = 0; i < 653; ++i) enemy[i] = 0x900000 + i;
     for (int i = kJinNeck; i <= kJinLastHead; ++i) enemy[i + 3] = jin[i];
-    Block shifted = CheckBlock(enemy.data(), 653, block.data(), kJinBlock, neck, skull, last);
+    Block shifted = check(enemy);
     Check("the same block, shifted in his rig, passes", shifted.ok() && shifted.first == 15 && shifted.last == 496);
-    // 40 of his own joints inside the block, the names otherwise Jin's: 92% passes; 60: 88% fails.
+
+    // The live 656-joint enemy rig (2026-12-11, tsushimavr.log): head block 9-531 (skull 14), 523
+    // joints, 87% of its names Jin's: the old 90% rule refused every punch. Built here as 455 of
+    // Jin's 482 head joints in order plus 68 of his own (helmet, beard, ...) spread through it.
+    std::vector<uint64_t> live(656);
+    for (int i = 0; i < 656; ++i) live[i] = 0xA00000 + i;  // his own body joints: none of Jin's names
+    {
+        int at = 9, jinAt = kJinNeck, ownLeft = 68, mine = 0;
+        while (at <= 531) {
+            // Jin's neck..skull first (9..14 = Jin's 12..17), then one of his own after every 6th.
+            const bool takeOwn = at > 14 && at < 531 && ownLeft > 0 && (at % 7 == 0);
+            if (takeOwn) {
+                live[at++] = 0xB00000 + mine++;
+                --ownLeft;
+            } else if (jinAt <= kJinLastHead) {
+                if (at == 531) jinAt = kJinLastHead;  // the last head joint closes the block
+                live[at++] = jin[jinAt++];
+            } else {
+                live[at++] = 0xB00000 + mine++;
+            }
+        }
+    }
+    const Block liveBlock = check(live);
+    Check("the live 656-joint rig's block passes", liveBlock.ok() && liveBlock.first == 9 && liveBlock.skull == 14 &&
+                                                       liveBlock.last == 531 && liveBlock.size == 523 &&
+                                                       liveBlock.body == 0);
+    Check("the live rig: under 90% of its names Jin's, over 85% of Jin's head in it",
+          liveBlock.shared < 0.90f && liveBlock.covered >= kNamesCovered && liveBlock.own > 0);
+
+    // A body joint of Jin's (his hand) inside the block: refused, even with every head joint there.
+    std::vector<uint64_t> hand = enemy;
+    hand[200] = jin[540];
+    const Block withHand = check(hand);
+    Check("a body joint of Jin's in the block fails", !withHand.ok() && withHand.why == BlockWhy::Body &&
+                                                          withHand.body == 1);
+    // A range shifted into the body: the neck's name a few joints too early takes in Jin's spine.
+    std::vector<uint64_t> early = enemy;
+    std::swap(early[kJinNeck + 3], early[kJinNeck - 2]);
+    early[kJinNeck - 1] = jin[kJinNeck - 1];  // Jin's spine joint, now inside the range
+    const Block intoBody = check(early);
+    Check("a range shifted into the body fails", !intoBody.ok() && intoBody.why == BlockWhy::Body);
+    // 60 of Jin's head joints missing (his own instead): 88% of Jin's head in it passes; 80 missing fails.
     std::vector<uint64_t> some = enemy;
-    for (int i = 0; i < 40; ++i) some[100 + i] = 0x777000 + i;
-    Check("92% names passes", CheckBlock(some.data(), 653, block.data(), kJinBlock, neck, skull, last).ok());
-    for (int i = 40; i < 60; ++i) some[100 + i] = 0x777000 + i;
-    const Block few = CheckBlock(some.data(), 653, block.data(), kJinBlock, neck, skull, last);
-    Check("88% names fails", !few.ok() && few.why == BlockWhy::Names && Near(few.shared, 0.876f, 0.01f));
+    for (int i = 0; i < 60; ++i) some[100 + i] = 0x777000 + i;
+    const Block most = check(some);
+    Check("88% of Jin's head joints passes", most.ok() && Near(most.covered, 0.876f, 0.01f) && most.own == 60);
+    for (int i = 60; i < 80; ++i) some[100 + i] = 0x777000 + i;
+    const Block few = check(some);
+    Check("83% of Jin's head joints fails", !few.ok() && few.why == BlockWhy::Names && Near(few.covered, 0.834f, 0.01f));
     // The last joint's name far off: a block too big.
     std::vector<uint64_t> big = enemy;
     std::swap(big[kJinLastHead + 3], big[640]);
-    const Block wide = CheckBlock(big.data(), 653, block.data(), kJinBlock, neck, skull, last);
+    const Block wide = check(big);
     Check("a block too big fails", !wide.ok() && wide.why == BlockWhy::Size);
     // A shifted range: the last head joint's name near the neck (a short block).
     std::vector<uint64_t> shortRig = enemy;
     std::swap(shortRig[kJinLastHead + 3], shortRig[300]);
-    const Block small = CheckBlock(shortRig.data(), 653, block.data(), kJinBlock, neck, skull, last);
+    const Block small = check(shortRig);
     Check("a short block fails", !small.ok() && small.why == BlockWhy::Size);
     // No neck by name (an animal's rig).
     std::vector<uint64_t> beast(122);
     for (int i = 0; i < 122; ++i) beast[i] = 0x5000 + i;
-    Check("no neck by name", CheckBlock(beast.data(), 122, block.data(), kJinBlock, neck, skull, last).why ==
-                                 BlockWhy::NoNeck);
+    Check("no neck by name", check(beast).why == BlockWhy::NoNeck);
     // Out of order.
     std::vector<uint64_t> order = enemy;
     std::swap(order[kJinNeck + 3], order[kJinLastHead + 3]);
-    Check("out of order", CheckBlock(order.data(), 653, block.data(), kJinBlock, neck, skull, last).why ==
-                              BlockWhy::Order);
+    Check("out of order", check(order).why == BlockWhy::Order);
     // The distance check.
     std::vector<float> rig = Rig();
     int which = -1;

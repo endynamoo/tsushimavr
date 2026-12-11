@@ -48,8 +48,15 @@ inline constexpr int kJinBlock = kJinLastHead - kJinNeck + 1;  // 482
 inline constexpr int kJinJoints = 655;
 inline constexpr int kMostBlock = 640;   // a block bigger than this is refused (buffer size)
 
-inline constexpr float kSizeTolerance = 0.10f;  // the block's size within +-10% of Jin's 482
-inline constexpr float kNamesShared = 0.90f;    // at least 90% of its names in Jin's block
+inline constexpr int kJinBody = kJinJoints - kJinBlock;  // 173: Jin's joints outside his head block
+// The block's size: at least 90% of Jin's 482, at most 125% (an enemy's own helmet, mask, hair and
+// beard joints sit in his head block: the 656-joint rig's is 523, 41 more than Jin's).
+inline constexpr float kSizeTolerance = 0.10f;
+inline constexpr float kSizeMore = 0.25f;
+// At least 85% of Jin's head joints by name in his block (the 656-joint rig holds 455 of 482, 94%).
+// The share of HIS block's names that are Jin's is NOT a check: his own head joints lower it (87% on
+// the 656-joint rig, which the old 90% rule refused, 2026-12-11).
+inline constexpr float kNamesCovered = 0.85f;
 inline constexpr float kNearSkullCm = 40.0f;    // every block joint this close to his skull
 inline constexpr float kMostMoveCm = 40.0f;     // a written joint at most this far from the game's
 inline constexpr int kMostImpulses = 3;         // stacked reactions on one head
@@ -241,13 +248,16 @@ inline bool Over(const Impulse& m, const Settings& s) { return !m.used || m.age 
 
 // --- The head block -------------------------------------------------------------------------------
 
-enum class BlockWhy : uint8_t { Ok, NoNeck, NoSkull, NoLast, Order, Size, Names };
+enum class BlockWhy : uint8_t { Ok, NoNeck, NoSkull, NoLast, Order, Size, Names, Body };
 
 struct Block {
     BlockWhy why = BlockWhy::NoNeck;
     int first = -1, skull = -1, last = -1;  // his joints named as Jin's 12, 17 and 493
     int size = 0;
-    float shared = 0.0f;  // of his block's names, the share in Jin's block
+    float shared = 0.0f;   // of his block's names, the share in Jin's block (logged, not checked)
+    float covered = 0.0f;  // of Jin's block's names, the share in his block
+    int own = 0;           // his block's names that are none of Jin's (his own head joints)
+    int body = 0;          // his block's names that are Jin's body joints (outside Jin's head block)
     bool ok() const { return why == BlockWhy::Ok; }
 };
 
@@ -258,8 +268,9 @@ inline const char* BlockWhyName(BlockWhy w) {
         case BlockWhy::NoSkull: return "his rig has no skull by name";
         case BlockWhy::NoLast: return "his rig has no last head joint by name";
         case BlockWhy::Order: return "the neck, skull and last head joint are out of order";
-        case BlockWhy::Size: return "the head block's size is not Jin's";
-        case BlockWhy::Names: return "the head block's names are not Jin's";
+        case BlockWhy::Size: return "the head block's size is not a head's";
+        case BlockWhy::Names: return "the head block holds too few of Jin's head joints";
+        case BlockWhy::Body: return "the head block holds a body joint of Jin's (not a head's)";
     }
     return "?";
 }
@@ -273,11 +284,14 @@ inline int IndexOf(const uint64_t* hashes, int count, uint64_t h) {
 }
 
 // The by-name block check (HIT-REACTIONS.md 4, stage 1): his joints named as Jin's 12, 17 and 493
-// make a block whose size is within +-10% of Jin's 482 and whose names are at least 90% Jin's own
-// block's. `jinBlock`: Jin's hashes 12..493, sorted. The distance check (every joint near his
-// skull) needs his pose: NearSkull, at the first job.
+// bound a block (in that order) of 90% to 125% of Jin's 482 joints that holds at least 85% of Jin's
+// head joints by name and NONE of Jin's body joints (`jinBody`: Jin's hashes outside 12..493, sorted):
+// a wrong or shifted range takes in a body joint or misses the head's. His own joints (names Jin has
+// nowhere: a helmet, a beard) are allowed: enemy rigs are not Jin's. They are guarded by the distance
+// check (every joint near his skull, NearSkull at the first job) and by ApplyTurns. `jinBlock`: Jin's
+// hashes 12..493, sorted.
 inline Block CheckBlock(const uint64_t* hashes, int count, const uint64_t* jinBlock, int jinBlockSize,
-                        uint64_t neck, uint64_t skull, uint64_t last) {
+                        const uint64_t* jinBody, int jinBodySize, uint64_t neck, uint64_t skull, uint64_t last) {
     Block b;
     b.first = IndexOf(hashes, count, neck);
     b.skull = IndexOf(hashes, count, skull);
@@ -289,12 +303,20 @@ inline Block CheckBlock(const uint64_t* hashes, int count, const uint64_t* jinBl
     b.size = b.last - b.first + 1;
     int shared = 0;
     for (int i = b.first; i <= b.last; ++i) {
-        if (std::binary_search(jinBlock, jinBlock + jinBlockSize, hashes[i])) ++shared;
+        if (std::binary_search(jinBlock, jinBlock + jinBlockSize, hashes[i])) {
+            ++shared;
+        } else if (jinBody && std::binary_search(jinBody, jinBody + jinBodySize, hashes[i])) {
+            ++b.body;
+        } else {
+            ++b.own;
+        }
     }
     b.shared = static_cast<float>(shared) / static_cast<float>(b.size);
-    const float lo = kJinBlock * (1.0f - kSizeTolerance), hi = kJinBlock * (1.0f + kSizeTolerance);
+    b.covered = jinBlockSize > 0 ? static_cast<float>(shared) / static_cast<float>(jinBlockSize) : 0.0f;
+    const float lo = kJinBlock * (1.0f - kSizeTolerance), hi = kJinBlock * (1.0f + kSizeMore);
     if (b.size < lo || b.size > hi || b.size > kMostBlock) { b.why = BlockWhy::Size; return b; }
-    if (b.shared < kNamesShared) { b.why = BlockWhy::Names; return b; }
+    if (b.body > 0) { b.why = BlockWhy::Body; return b; }
+    if (b.covered < kNamesCovered) { b.why = BlockWhy::Names; return b; }
     b.why = BlockWhy::Ok;
     return b;
 }

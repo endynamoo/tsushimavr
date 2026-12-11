@@ -285,9 +285,15 @@ pure header with a selftest.
 1. Map Jin's joints 12, 17 and 493 (first and last of the head block) by hash to his rig, as `NeckPoint`
    does.
 2. Accept the range only if:
-   - its size is within ±10% of Jin's 482;
-   - at least 90% of its hashes are in Jin's 12..493 hash set;
+   - its size is 90% to 125% of Jin's 482;
+   - it holds at least 85% of Jin's 12..493 hashes;
+   - it holds none of Jin's body hashes (0..11, 494..654): a shifted or wrong range takes one in;
    - every joint in it lies within 40 cm of his skull in model space.
+
+   Joints whose names Jin has nowhere (an enemy's own helmet, mask, beard) are allowed. The first
+   rule, "at least 90% of HIS block's names are Jin's", refused every real enemy: the live 656-joint
+   rig (2026-12-11) has head block 9-531 (skull 14), 523 joints, 87% of its names Jin's, so no punch
+   was ever taken.
 3. Otherwise log why and do nothing. This is the hypothesis test for contiguous blocks on 653/637/641
    rigs.
 
@@ -397,10 +403,10 @@ Log lines (`tsushimavr.log`, prefix `hit react:`):
 - `hit react: probe: a punched head turns 12 deg at strength 1 (at most 18), nothing under 150 cm/s, ...`
   (the switch, at start and on a change)
 - `hit react: Jin's head block by name: neck ..., skull ..., last ... (482 joints)` (once per Jin)
-- `hit react: the 653-joint rig (hashes ...): head block 12-493 (skull 17), 482 joints, 100% of its names Jin's: the head block passes`
+- `hit react: the 656-joint rig (hashes ...): head block 9-531 (skull 14), 523 joints: 94% of Jin's head joints in it, 68 of his own, 0 of Jin's body (87% of its names Jin's head's): the head block passes`
   (once per enemy rig: the contiguous-block hypothesis, answered)
 - `hit react: <who> punched at 152 cm (head; skull joint 17 by name, head block 12-493, 482 joints): fist 640 cm/s along (0.8,-0.5,0.1): strength 1.10 x size 1.0: peak 13.2 deg at the skull, 4.6 at the neck, 3.0 Hz: TAKEN slot 1 (probe: nothing written)`
-- `hit react: <who> NOT taken: <the punch killed him | a tap (under the floor) | the ragdoll owns him | a finisher holds him | his rig has no neck by name | head block a-b fails the check (71% names, 530 joints) | head block a-b fails the check (joint n is 52 cm from his skull) | no job of his in 100 ms | 4 slots busy>`
+- `hit react: <who> NOT taken: <the punch killed him | a tap (under the floor) | the ragdoll owns him | a finisher holds him | his rig has no neck by name | head block a-b fails the check (the head block holds a body joint of Jin's (not a head's): 95% of Jin's head joints, 2 body joints, 530 joints) | head block a-b fails the check (joint n is 52 cm from his skull) | no job of his in 100 ms | 4 slots busy>`
 - `hit react: <who> the write STICKS (the head's tip, joint n: 4.1 cm off the game's, 4.0 written; 10 of 10 checks)`
   or `does NOT stick ... until the game restarts` (`on` only)
 - `hit react: <who> over after 0.45 s: 40 jobs, 38 writes, most 12.9 deg (the head 4.8 cm), 0 refused writes; the head block's farthest joint 24 cm from his skull`

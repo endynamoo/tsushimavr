@@ -95,10 +95,12 @@ bool RigOf(uintptr_t person, int32_t* count, uintptr_t* hashes) {
            *count <= kMostRigJoints && ReadValue(rig + 0x20, hashes) && *hashes >= 0x10000;
 }
 
-// Jin's head block by name: his hashes 12..493, sorted, and the three that bound it.
+// Jin's head block by name: his hashes 12..493, sorted, and the three that bound it; and his body
+// (every other hash, sorted): no enemy's head block may hold one of those.
 uintptr_t g_jin = 0;
 bool g_jinKnown = false;
 uint64_t g_jinBlock[kJinBlock] = {};
+uint64_t g_jinBody[kJinBody] = {};
 uint64_t g_neckHash = 0, g_skullHash = 0, g_lastHash = 0;
 
 void LearnJin(uintptr_t jin) {
@@ -108,7 +110,10 @@ void LearnJin(uintptr_t jin) {
     int32_t count = 0;
     uintptr_t hashes = 0;
     if (!RigOf(jin, &count, &hashes) || count != kJinJoints ||
-        !Read(hashes + static_cast<uintptr_t>(kJinNeck) * 8, g_jinBlock, sizeof(g_jinBlock))) {
+        !Read(hashes + static_cast<uintptr_t>(kJinNeck) * 8, g_jinBlock, sizeof(g_jinBlock)) ||
+        !Read(hashes, g_jinBody, static_cast<size_t>(kJinNeck) * 8) ||
+        !Read(hashes + static_cast<uintptr_t>(kJinLastHead + 1) * 8, g_jinBody + kJinNeck,
+              static_cast<size_t>(kJinJoints - kJinLastHead - 1) * 8)) {
         Log("%s: Jin's rig NOT read (%d joints): no head can be mapped", kSwitchName, count);
         return;
     }
@@ -116,6 +121,7 @@ void LearnJin(uintptr_t jin) {
     g_skullHash = g_jinBlock[kJinSkull - kJinNeck];
     g_lastHash = g_jinBlock[kJinBlock - 1];
     std::sort(std::begin(g_jinBlock), std::end(g_jinBlock));
+    std::sort(std::begin(g_jinBody), std::end(g_jinBody));
     g_jinKnown = g_neckHash && g_skullHash && g_lastHash;
     Log("%s: Jin's head block by name: neck %016llX, skull %016llX, last %016llX (%d joints)%s", kSwitchName,
         static_cast<unsigned long long>(g_neckHash), static_cast<unsigned long long>(g_skullHash),
@@ -148,10 +154,12 @@ bool BlockOf(uintptr_t person, Block* out, int32_t* joints) {
     g_rigNext = (g_rigNext + 1) % 16;
     r.hashes = hashes;
     r.count = count;
-    r.block = CheckBlock(all, count, g_jinBlock, kJinBlock, g_neckHash, g_skullHash, g_lastHash);
-    Log("%s: the %d-joint rig (hashes %llX): head block %d-%d (skull %d), %d joints, %.0f%% of its names Jin's: %s",
+    r.block = CheckBlock(all, count, g_jinBlock, kJinBlock, g_jinBody, kJinBody, g_neckHash, g_skullHash, g_lastHash);
+    Log("%s: the %d-joint rig (hashes %llX): head block %d-%d (skull %d), %d joints: %.0f%% of Jin's head joints "
+        "in it, %d of his own, %d of Jin's body (%.0f%% of its names Jin's head's): %s",
         kSwitchName, count, static_cast<unsigned long long>(hashes), r.block.first, r.block.last, r.block.skull,
-        r.block.size, r.block.shared * 100.0f, BlockWhyName(r.block.why));
+        r.block.size, r.block.covered * 100.0f, r.block.own, r.block.body, r.block.shared * 100.0f,
+        BlockWhyName(r.block.why));
     *out = r.block;
     return true;
 }
@@ -369,9 +377,11 @@ void NotePunch(uintptr_t jin, uintptr_t person, const float atCm[3], const float
     if (!BlockOf(person, &block, &joints)) return notTaken("his rig cannot be read");
     if (!block.ok()) {
         char why[160];
-        if (block.why == BlockWhy::Size || block.why == BlockWhy::Names) {
-            std::snprintf(why, sizeof(why), "head block %d-%d fails the check (%.0f%% names, %d joints)", block.first,
-                          block.last, block.shared * 100.0f, block.size);
+        if (block.why == BlockWhy::Size || block.why == BlockWhy::Names || block.why == BlockWhy::Body) {
+            std::snprintf(why, sizeof(why),
+                          "head block %d-%d fails the check (%s: %.0f%% of Jin's head joints, %d body joints, %d joints)",
+                          block.first, block.last, BlockWhyName(block.why), block.covered * 100.0f, block.body,
+                          block.size);
         } else {
             std::snprintf(why, sizeof(why), "%s", BlockWhyName(block.why));
         }
