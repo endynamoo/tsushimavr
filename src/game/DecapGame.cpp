@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <mutex>
 
@@ -98,19 +99,31 @@ bool JointWorld(uintptr_t person, int joint, float out[3]) {
 }
 
 // Jin's last head joint's name (his joint 493), the end of the head block on any rig.
+// And Jin's head (his skull's subtree, 17..493) and neck (12..16) by name, sorted (Decap.h Classify).
 uintptr_t g_jin = 0;
 uint64_t g_lastHash = 0;
+constexpr int kJinNeck = 12, kJinSkull = 17;
+constexpr int kJinHeads = kJinLastHead - kJinSkull + 1;  // 477
+constexpr int kJinNecks = kJinSkull - kJinNeck;          // 5
+uint64_t g_jinHead[kJinHeads] = {};
+uint64_t g_jinNeck[kJinNecks] = {};
 void LearnJin(uintptr_t jin) {
     if (!jin || (jin == g_jin && g_lastHash)) return;
     g_jin = jin;
     g_lastHash = 0;
     int32_t count = 0;
     uintptr_t hashes = 0;
-    if (RigOf(jin, &count, &hashes) && count == kJinJoints) {
-        ReadValue(hashes + static_cast<uintptr_t>(kJinLastHead) * 8, &g_lastHash);
+    if (RigOf(jin, &count, &hashes) && count == kJinJoints &&
+        Read(hashes + static_cast<uintptr_t>(kJinSkull) * 8, g_jinHead, sizeof(g_jinHead)) &&
+        Read(hashes + static_cast<uintptr_t>(kJinNeck) * 8, g_jinNeck, sizeof(g_jinNeck))) {
+        g_lastHash = g_jinHead[kJinHeads - 1];
+        std::sort(std::begin(g_jinHead), std::end(g_jinHead));
+        std::sort(std::begin(g_jinNeck), std::end(g_jinNeck));
     }
-    Log("%s: Jin's last head joint by name: %016llX (%d joints)%s", kName,
-        static_cast<unsigned long long>(g_lastHash), count, g_lastHash ? "" : ": NOT read, no head can fly");
+    Log("%s: Jin's head by name: %d head joints (17-493, his skull's subtree), %d neck joints (12-16), the last "
+        "%016llX (%d joints)%s",
+        kName, kJinHeads, kJinNecks, static_cast<unsigned long long>(g_lastHash), count,
+        g_lastHash ? "" : ": NOT read, no head can fly");
 }
 
 int IndexOf(uintptr_t hashes, int32_t count, uint64_t h) {
@@ -177,6 +190,7 @@ struct SprayCode {
     bool ok = false;
 };
 SprayCode g_spray;
+uint32_t g_imageSize = 0;  // the image's size (its headers), for Playable
 bool g_sprayFaulted = false;  // the camera's
 bool g_sprayTableSaid = false;
 
@@ -201,6 +215,11 @@ bool Matches(uintptr_t at, const char* pattern) {
 
 void FindSpray(uintptr_t base) {
     SprayCode& c = g_spray;
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS64 nt{};
+    if (ReadValue(base, &dos) && ReadValue(base + static_cast<uintptr_t>(dos.e_lfanew), &nt)) {
+        g_imageSize = nt.OptionalHeader.SizeOfImage;
+    }
     const bool setter = Matches(base + c.setter, "4C 8B C2 8B D1 48 8D 0D ?? ?? ?? ?? E9");
     const bool store = Matches(base + c.store, "48 63 C2 4C 89 84 C1 88 00 00 00 C3");
     const bool make = Matches(base + c.make, "48 89 74 24 10 57 48 83 EC 20 48 8B 01 48 63 F2 49 8B D0 FF 90 C0 01 00 00");
@@ -210,7 +229,7 @@ void FindSpray(uintptr_t base) {
     const bool start = Matches(base + c.start, "48 89 5C 24 08 57 48 83 EC 20 0F B6 81 E2 00 00 00 8B FA 48 8B D9");
     int32_t rel = 0;
     if (setter && ReadValue(base + c.setter + 8, &rel)) c.manager = base + c.setter + 12 + rel;
-    c.ok = setter && store && make && index && attach && start && c.manager;
+    c.ok = setter && store && make && index && attach && start && c.manager && g_imageSize;
     Log("%s: the spray's code %s (the blood psys table's setter +0x%X %s, store +0x%X %s, make +0x%X %s, joint "
         "index +0x%X %s, joint attach +0x%X %s, start +0x%X %s; the blood manager +0x%llX)%s",
         kName, c.ok ? "found" : "NOT found", c.setter, setter ? "ok" : "NOT", c.store, store ? "ok" : "NOT", c.make,
@@ -221,16 +240,30 @@ void FindSpray(uintptr_t base) {
 
 // The table's psys for `kind` (-1: the first set), checked to be a particle system (kind 0x3C8 at
 // +0x10). `*used` the entry. 0 when none.
+//
+// Bout 303: every entry set (0, 2-4, 6-8) failed the psys resource's kind check (0x3C8 at +0x10, name
+// 0 at +0x18): the table does not hold the psys resource itself but an object the game makes its
+// instance from through its own vtable (+0x5A3760: `call [vtable + 0x1C0]`). So an entry is taken as
+// the game takes it: an object whose vtable lies in the image and whose +0x1C0 is the image's code.
+bool Playable(uintptr_t entry, uintptr_t* vtable) {
+    uintptr_t vt = 0, make = 0;
+    *vtable = 0;
+    if (entry < 0x10000 || !ReadValue(entry, &vt) || vt < g_base || vt - g_base >= g_imageSize ||
+        !ReadValue(vt + 0x1C0, &make) || make < g_base || make - g_base >= g_imageSize) {
+        return false;
+    }
+    *vtable = vt;
+    return true;
+}
+
 uintptr_t SprayPsys(int kind, int* used) {
     *used = -1;
     if (!g_spray.ok) return 0;
     for (int i = kind < 0 ? 0 : kind; i <= (kind < 0 ? 8 : kind); ++i) {
-        uintptr_t psys = 0;
-        int32_t type = 0;
-        if (ReadValue(g_spray.manager + 0x88 + static_cast<uintptr_t>(i) * 8, &psys) && psys >= 0x10000 &&
-            ReadValue(psys + 0x10, &type) && type == 0x3C8) {
+        uintptr_t entry = 0, vt = 0;
+        if (ReadValue(g_spray.manager + 0x88 + static_cast<uintptr_t>(i) * 8, &entry) && Playable(entry, &vt)) {
             *used = i;
-            return psys;
+            return entry;
         }
     }
     return 0;
@@ -240,24 +273,21 @@ uintptr_t SprayPsys(int kind, int* used) {
 void SayTable() {
     if (g_sprayTableSaid || !g_spray.ok) return;
     g_sprayTableSaid = true;
-    char line[600];
+    char line[800];
     size_t used = 0;
     line[0] = '\0';
     for (int i = 0; i < 9 && used + 64 < sizeof(line); ++i) {
-        uintptr_t psys = 0;
+        uintptr_t entry = 0, vt = 0;
         int32_t type = 0;
-        uint64_t name = 0;
-        ReadValue(g_spray.manager + 0x88 + static_cast<uintptr_t>(i) * 8, &psys);
-        if (psys >= 0x10000) {
-            ReadValue(psys + 0x10, &type);
-            ReadValue(psys + 0x18, &name);
-        }
-        const int n = std::snprintf(line + used, sizeof(line) - used, "%s%d:%s%016llX", i ? " " : "", i,
-                                    psys < 0x10000 ? "none " : type == 0x3C8 ? "psys " : "NOT-psys ",
-                                    static_cast<unsigned long long>(name));
+        ReadValue(g_spray.manager + 0x88 + static_cast<uintptr_t>(i) * 8, &entry);
+        const bool playable = Playable(entry, &vt);
+        if (entry >= 0x10000) ReadValue(entry + 0x10, &type);
+        const int n = std::snprintf(line + used, sizeof(line) - used, "%s%d:%s(vtable +0x%llX, +0x10 %X)", i ? " " : "",
+                                    i, entry < 0x10000 ? "none" : playable ? "PLAYABLE" : "not playable",
+                                    static_cast<unsigned long long>(vt ? vt - g_base : 0), type);
         used += n > 0 ? static_cast<size_t>(n) : 0;
     }
-    Log("%s: the game's blood psys table (blood manager +0x88, by kind 0-8; name hash): %s", kName, line);
+    Log("%s: the game's blood psys table (blood manager +0x88, by kind 0-8): %s", kName, line);
 }
 
 using MakeFn = uintptr_t(__fastcall*)(uintptr_t psys, int32_t kind, uintptr_t zero);
@@ -289,7 +319,7 @@ bool Spray(const Settings& s, uintptr_t person, uint64_t joint, char* why, size_
     SayTable();
     int used = -1;
     const uintptr_t psys = SprayPsys(s.sprayKind, &used);
-    if (!psys) return std::snprintf(why, size, "no blood psys in the table (kind %d)", s.sprayKind), false;
+    if (!psys) return std::snprintf(why, size, "no playable blood psys in the table (kind %d)", s.sprayKind), false;
     const int r = CallSpray(psys, person, joint);
     if (r < 0) {
         g_sprayFaulted = true;
@@ -326,7 +356,9 @@ struct alignas(64) Slot {
     float shift[3] = {};  // the skull's place at the first job less the planned start
     float age = 0.0f;
     int headJoints = 0;
-    uint8_t head[kMostBlock] = {};
+    uint8_t role[kMostBlock] = {};  // Decap.h Role, by name at the take, extras placed at the first job
+    int named = 0;                  // joints named as Jin's head
+    int extrasFlew = 0, extrasStayed = 0, farStayed = 0;
     Rigid rigid[kMostBlock];
     float buf[kMostBlock * 16] = {};
     // Published to the camera.
@@ -433,17 +465,44 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     if (!s.started) {
         // The head as it was at the cut, in the world: each joint's rows and its place from the
         // skull's. From here on the body may fall as it will; the head is the flight's.
-        s.headJoints = MarkHead(s.buf + static_cast<size_t>(mv) * 16, moved, skull - mv, s.head + mv);
-        if (s.headJoints < 0 || s.headJoints < static_cast<int>(kLeastHeadShare * static_cast<float>(moved))) {
+        // Which joints fly (Decap.h, bout 303): Jin's head names within kNearSkullCm of his skull,
+        // and his own extras above the neck's middle near the skull; the rest stay with his body.
+        const float* base = s.buf + 12;  // his neck's lowest joint (the block's `low`)
+        const float* skullAt = s.buf + static_cast<size_t>(skull) * 16 + 12;
+        s.headJoints = 0;
+        for (int i = mv; i < n; ++i) {
+            const float* p = s.buf + static_cast<size_t>(i) * 16 + 12;
+            if (!std::isfinite(p[0] + p[1] + p[2])) {
+                std::snprintf(s.why, sizeof(s.why), "joint %d of his head block has no place", s.block.low + i);
+                s.state = State::Released;
+                return;
+            }
+            Role r = static_cast<Role>(s.role[i]);
+            if (r == Role::Extra) {
+                const bool head = ExtraIsHead(p, base, skullAt);
+                r = head ? Role::Head : Role::Stay;
+                ++(head ? s.extrasFlew : s.extrasStayed);
+            } else if (r == Role::Head && i != skull && Apart(p, skullAt) > kNearSkullCm) {
+                r = Role::Stay;
+                ++s.farStayed;
+            }
+            s.role[i] = static_cast<uint8_t>(r);
+            if (r == Role::Head) ++s.headJoints;
+        }
+        const int namedNear = s.headJoints - s.extrasFlew;
+        if (namedNear < static_cast<int>(kLeastHeadShare * static_cast<float>(s.named))) {
             std::snprintf(s.why, sizeof(s.why),
-                          "the head block %d-%d is not a head (%d of %d joints within %.0f cm of his skull)",
-                          s.block.first, s.block.last, s.headJoints, moved, kNearSkullCm);
+                          "the head block %d-%d is not a head (%d of %d joints named as Jin's head within %.0f cm "
+                          "of his skull)",
+                          s.block.first, s.block.last, namedNear, s.named, kNearSkullCm);
             s.state = State::Released;
             return;
         }
-        for (int i = 0; i < mv; ++i) s.head[i] = 0;
         for (int i = mv; i < n; ++i) {
-            if (s.head[i]) ToRigid(world, s.buf + static_cast<size_t>(i) * 16, gameSkull, &s.rigid[i]);
+            const Role r = static_cast<Role>(s.role[i]);
+            if (r == Role::Head || r == Role::Neck) {
+                ToRigid(world, s.buf + static_cast<size_t>(i) * 16, gameSkull, &s.rigid[i]);
+            }
         }
         for (int k = 0; k < 3; ++k) s.shift[k] = gameSkull[k] - s.launchAt[k];
         s.started = true;
@@ -459,7 +518,8 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     float body[3];
     std::memcpy(body, s.buf + 12, sizeof(body));
     for (int i = mv; i < n; ++i) {
-        if (!s.head[i]) continue;  // not the head: the game's own, written back as read
+        const Role r = static_cast<Role>(s.role[i]);
+        if (r != Role::Head && r != Role::Neck) continue;  // stays: the game's own, written back as read
         if (!FromRigid(world, s.rigid[i], pos, s.flight.axis, angle, s.buf + static_cast<size_t>(i) * 16)) {
             ++s.refused;
             return;  // nothing written this job
@@ -469,9 +529,10 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         // Q: the head's neck, the moved first joint's place.
         float neck[3];
         std::memcpy(neck, s.buf + static_cast<size_t>(mv) * 16 + 12, sizeof(neck));
-        for (int i = 0; i < skull; ++i) {
-            if (i >= mv && !s.head[i]) continue;
-            Collapse(s.buf + static_cast<size_t>(i) * 16, i < mv ? body : neck);
+        for (int i = 0; i < n; ++i) {
+            const Role r = static_cast<Role>(s.role[i]);
+            if (r == Role::Body) Collapse(s.buf + static_cast<size_t>(i) * 16, body);
+            else if (r == Role::Neck) Collapse(s.buf + static_cast<size_t>(i) * 16, neck);
         }
     }
     if (s.giveBack.load(std::memory_order_relaxed)) return;
@@ -537,6 +598,12 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, char* text, size_
                       neck, skull, last, count);
         return refuse(why);
     }
+    // The joints' roles by name (Decap.h Classify, bout 303).
+    static uint64_t all[kMostRigJoints];
+    static uint8_t roles[kMostBlock];
+    int counts[5] = {};
+    if (!Read(hashes, all, static_cast<size_t>(count) * 8)) return refuse("his rig's names cannot be read");
+    Classify(block, all, g_jinHead, kJinHeads, g_jinNeck, kJinNecks, roles, counts);
     uintptr_t palette = 0;
     if (!ReadValue(cut.person + kPalette, &palette) || palette < 0x10000) return refuse("his pose cannot be found");
     const uintptr_t output = palette + kPaletteFirst;
@@ -611,6 +678,9 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, char* text, size_
         slot.block = block;
         slot.flight = f;
         slot.collapse = s.collapse;
+        std::memcpy(slot.role, roles, static_cast<size_t>(block.size()));
+        slot.named = counts[static_cast<int>(Role::Head)];
+        slot.extrasFlew = slot.extrasStayed = slot.farStayed = 0;
         std::memcpy(slot.launchAt, l.at, sizeof(l.at));
         slot.takeTick = GetTickCount64();
         slot.started = false;
@@ -627,12 +697,14 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, char* text, size_
     slot.output.store(output, std::memory_order_release);
     g_active.fetch_add(1, std::memory_order_relaxed);
     std::snprintf(text, size,
-                  "slot %d, head block %d-%d (skull %d, %d joints, the neck's %s; seam %s: body side %d-%d "
+                  "slot %d, head block %d-%d (skull %d, %d joints: by name %d head, %d neck, %d his own (placed at the first "
+                  "job: they fly only above the neck's middle near the skull); the neck's %s; seam %s: body side %d-%d "
                   "onto the stump's point, head's neck %d-%d onto the head's), pops %.0f cm in %d ms, launched "
                   "%.0f cm/s (%.0f %.0f %.0f), tumble %.0f deg/s; plans to land %.0f cm out after %.0f ms, %d "
                   "bounce(s), rest %.0f cm from the neck after %.0f ms (across the ground x%.2f for `fly_most` "
                   "%.0f); ground %s",
-                  si + 1, block.first, block.last, block.skull, block.moved(), SeamName(s.seam),
+                  si + 1, block.first, block.last, block.skull, block.moved(), counts[static_cast<int>(Role::Head)],
+                  counts[static_cast<int>(Role::Neck)], counts[static_cast<int>(Role::Extra)], SeamName(s.seam),
                   s.collapse ? "COLLAPSED" : "NOT collapsed", block.low, block.first - 1, block.first,
                   block.skull - 1, s.pop, s.popMs, speed, l.vel[0], l.vel[1], l.vel[2], l.spin / kDegree,
                   f.landAt >= 0.0f ? std::hypot(f.landed[0] - l.at[0], f.landed[1] - l.at[1]) : 0.0f,
@@ -728,10 +800,16 @@ void Step(uint64_t now) {
             continue;
         }
         if (now < b.start + static_cast<uint64_t>(b.next) * kPulseMs) continue;
-        float at[1][3];
+        float at[2][3];
         if (JointWorld(b.person, b.joint, at[0])) {
             char why[96] = "";
-            if (gash::NeckSpots(b.person, at, 1, 7.0f, PulseAmount(b.next, b.pulses), why, sizeof(why)) > 0) {
+            // No spray playing (none playable, or it refused): the gash's blood alone, more of it,
+            // running down from the stump.
+            const int spots = b.spray ? 1 : 2;
+            std::memcpy(at[1], at[0], sizeof(at[0]));
+            at[1][2] -= 10.0f;
+            if (gash::NeckSpots(b.person, at, spots, b.spray ? 7.0f : 9.0f,
+                                PulseAmount(b.next, b.pulses) * (b.spray ? 1.0f : 1.5f), why, sizeof(why)) > 0) {
                 ++b.placed;
             } else {
                 std::snprintf(b.last, sizeof(b.last), "%s", why);
@@ -761,7 +839,7 @@ void Step(uint64_t now) {
         float age = 0.0f;
         bool wrote = false;
         float written[3], earlier[3], game[3], launch[3];
-        int skull = -1, headJoints = 0, size = 0;
+        int skull = -1, headJoints = 0, size = 0, extrasFlew = 0, extrasStayed = 0, farStayed = 0;
         Flight f;
         {
             std::lock_guard guard(s.lock);
@@ -781,6 +859,9 @@ void Step(uint64_t now) {
             std::memcpy(launch, s.launchAt, sizeof(launch));
             skull = s.block.skull;
             headJoints = s.headJoints;
+            extrasFlew = s.extrasFlew;
+            extrasStayed = s.extrasStayed;
+            farStayed = s.farStayed;
             size = s.block.size();
             f = s.flight;
         }
@@ -844,9 +925,11 @@ void Step(uint64_t now) {
         if (!s.landSaid && f.landAt >= 0.0f && age >= f.landAt) {
             s.landSaid = true;
             Log("%s: %llX head lands %.0f cm from the neck after %.0f ms (%u jobs, %u writes, %d of %d block "
-                "joints moved, %u refused)",
+                "joints flew as the head; of his own joints %d flew and %d STAYED with his body (below the neck's "
+                "middle or far from the skull: collar and shoulder armour), %d named as Jin's head stayed (far); %u "
+                "refused)",
                 kName, who, std::hypot(f.landed[0] - launch[0], f.landed[1] - launch[1]), f.landAt * 1000.0f, jobs,
-                writes, headJoints, size, refused);
+                writes, headJoints, size, extrasFlew, extrasStayed, farStayed, refused);
         }
         if (!s.restSaid && age >= f.restAt) {
             s.restSaid = true;
