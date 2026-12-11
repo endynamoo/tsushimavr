@@ -1,4 +1,4 @@
-> **📣 Coming in about 30–45 minutes (around 6:45 pm ET): the pre-beta, v0.3.0 "the Shura update" (修羅), with the trailer "Legends Never Die".** New: Genjutsu (cast it, and while the sky is black you cannot die), Ibuki, Raiken, Ki instead of cooldowns, decapitations, hit reactions, enemy weapons you can pick up, and fixes for the crashes after dying. Jutsu are 🧪 experimental. [Release notes](docs/release-notes/pre-beta-draft.md).
+> **📣 Out now: the pre-beta, v0.3.0 "the Shura update" (修羅), with the trailer "Legends Never Die".** New: hand-sign jutsu you can cast with two hands, one hand or two fists (Genjutsu: cast it, and while the sky is black you cannot die), Ki instead of cooldowns, Ibuki, Raiken, parries only, dash-kills after a perfect parry or dodge, decapitations, enemy swords, spears and pikes you can pick up, and fixes for the crashes after dying. Jutsu are 🧪 experimental. [Release notes](docs/release-notes/pre-beta-draft.md) · [the jutsu controls](#jutsu-hand-signs).
 
 <p align="center">
   <img src="assets/prebeta-reel.gif" width="98%" alt="The pre-beta in ten seconds: a flurry of punches, a roll under an attack, and two Kage-Kubi kills that take the head off">
@@ -25,12 +25,13 @@
 
 > **Fixed in the pre-beta:** the extra-enemies spawner's crash (it ran in the headset with no sign of it), perfect parries counted by the game, and the stuck "New Ghost Weapon" card. **Still off:** the small item banner.
 >
-> **Abilities are free for now** while their Resolve costs are replaced by a new Ki system.
+> **Ki (気) replaces cooldowns.** Skills and jutsu cost Ki, and nothing has a cooldown: you "cool down" when you die. See [Ki](#ki-instead-of-cooldowns).
 >
 > **Testers, please try the new stuff in this update:**
+> - **Cast every jutsu** with two hands, one hand and the fist seal ([the table](#jutsu-hand-signs)). Which signs are hard to make, and which spells feel weak?
 > - **Swing your arms to run.** Walk, run and sprint by how fast you swing, and past a sprint faster arms take Jin up to twice his sprint speed. How does it feel?
 > - **Try every weapon style.** Katana, tanto, both blades in one fist (Ikken Nitō), sword and fist, bare hands, enemy swords. Which feel good, and which don't?
-> - **Look over the skills** and how they work (Mushin, Chi-Homura, Iai Flash, Kage-Kubi, Onryō's Leap). Should any of them get a buff?
+> - **Look over the skills** and how they work (Mushin, Raiken, Ibuki, Chi-Homura, Iai Flash, Kage-Kubi, Onryō's Leap). Should any of them get a buff?
 > - **Enemy difficulty is lowered for now** while we fix a bug in the spawner; it goes back up once that's fixed. It's still balanced and fun as it is.
 > - **Perfect parries now count in the game.** A parry the mod sees as perfect is the game's own perfect parry. We don't want parries too easy, so tell us how they feel.
 > - **Iai Flash works, but triggers too rarely** for now; a fix is in progress. Tell us when it fails.
@@ -56,7 +57,7 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
 
-## The latest release: v0.3.x, the Shura update (the pre-beta)
+## The latest release: v0.3.0, the Shura update (the pre-beta)
 
 The pre-beta (2026-12-11) is a full release on top of the Onryō update; its
 [release notes](docs/release-notes/pre-beta-draft.md) and [the changelog](CHANGELOG.md) list everything. Fixes after
@@ -65,6 +66,14 @@ it ship as rolling updates (the version on the top line). The highlights:
 - **The spawner crash fixed at its root,** and a crash at Jin's death guarded against.
 - **Perfect parries count in the game:** the mod's perfect is the game's own perfect parry (seen in the headset).
 - **The stuck "New Ghost Weapon" card is gone,** switched off where the game makes it.
+- 🧪 **Jutsu:** seven hand-sign spells, cast with both hands (empowered), one hand while the other holds a weapon,
+  or two fists in hand-to-hand. Genjutsu is new: the next blow that would kill you swaps you with your killer.
+- 🧪 **Ki instead of cooldowns:** one pool of up to 5 Ki for every skill and jutsu, earned by fighting well.
+- 🧪 **Raiken** (Mushin for your fists) and **Ibuki** (a breath that fills your Ki), from a karate stance.
+- 🧪 **Parries only:** a still blade no longer blocks; swing into the attack to parry.
+- 🧪 **Dash-kills:** after a perfect parry or a perfect dodge, your next swing dashes Jin in and kills.
+- 🧪 **The punch dash:** punch at an enemy a few metres away and Jin dashes in with the blow.
+- 🧪 **Enemy weapons:** swords, spears, halberds, pikes, glaives and bladed staffs, two hands steering a pole.
 - 🧪 **Decapitations:** a hard killing cut across the neck takes the head off (not brutes, bosses or duelists).
 - 🧪 **The view in finishers and assassinations:** an enemy's head or body that comes into the eye is
   gently pushed out of the view and hidden until the kill ends, instead of being cut open.
@@ -87,12 +96,6 @@ it ship as rolling updates (the version on the top line). The highlights:
 The update before it, **0.2, the Samurai update** (2026-12-09), brought the spirit start, bigger enemy groups, the
 challenge's chain-slash and the mod's own VR menu.
 
-> **In testing now (built 2026-12-10, not yet confirmed):** a steady view after many reloads; the right trigger (or
-> walking in) mounts the horse and takes loot, doors and prompts; arm swings carry Jin up to twice his sprint, with a quick
-> dash; a hard head punch launches a normal enemy; enemies' swords with both grips; an easier tanto sheathe; weapons
-> fly from Jin's hands when he dies; a riding tune for pop-in. Being built: Kage-Kubi's blink and smoke
-> assassinations, the view kept out of enemies' bodies, and the spirit respawn.
-
 ## Download and play
 
 **Get the newest release:** [Releases](https://github.com/endynamoo/tsushimavr/releases/latest). Each one has the
@@ -103,11 +106,11 @@ You need Ghost of Tsushima: Director's Cut on PC, an OpenXR headset with motion 
 render the game twice. The launcher checks the game's version, the gamepad driver (ViGEmBus) and the OpenXR runtime
 before you play.
 
-**It's a rolling alpha.** Fixes and features ship as soon as they're made, as numbered releases (0.2.x now). In the
+**It's a rolling pre-beta.** Fixes and features ship as soon as they're made, as numbered releases (0.3.x now). In the
 launcher, tick **Auto update (recommended)** on the home screen, or use **Settings → Help → Check updates**. The
 version you're on is shown under the launcher's name.
 
-> **⚠️ Back up your save.** 0.2 and the coming updates (the Big Crunch) change the game's own progress. They complete
+> **⚠️ Back up your save.** 0.2, 0.3 and the coming updates (the Big Crunch) change the game's own progress. They complete
 > story tasks (0.2's spirit start completes the prologue), free and retake villages, and keep their own save next to
 > the game's. Back up your save folder before playing (`Documents\Ghost of Tsushima DIRECTOR'S CUT\`, one folder per
 > Steam account; with OneDrive it's under `OneDrive\Documents`), and use a **fresh save slot** for the mod, not your
@@ -132,32 +135,95 @@ Leave **frame generation off** in VR: it gives the headset nothing (see [Known i
 
 ## Controls
 
+### Moving, menus and riding
+
 | Controller | Action |
 |---|---|
 | Left stick | Move where you look |
 | Right stick | Turn |
-| Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes) |
+| Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes). With the tanto in hand and an enemy in front: Kage-Kubi |
 | Hold the right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
-| Left stick click | L3 (run, gallop). With the left grip on the scabbard: Mushin on and off |
-| Right trigger held 0.5 s with a sword in the right hand (katana or a taken enemy sword, not the tanto) | Chi-Homura |
-| Right stick click with the tanto in hand | Kage-Kubi (with `kage_kubi.txt`) |
+| Left stick click | L3 (run, gallop). With the left grip on the scabbard and the sword in it: Mushin on and off |
+| Both stick clicks (L3 + R3) | Hide or show the frame-rate panel |
 | Left menu button | The mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit); press again or B to close |
-| A / B (right), X / Y (left) | A / B, X / Y |
+| A quick clap (both grips and triggers, palms together at your chest, let go at once) | Also opens the VR menu |
+| A / B (right), X / Y (left) | A / B, X / Y (A jumps; A again in the air is Onryō's second leap) |
 | Triggers | LT, RT |
-| Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
-| Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
-| Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
-| The left grip on the scabbard, the left thumb on the thumb rest | Start a challenge: the enemies within 40 m come at you |
-| Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut him down (up to five) |
-| Both grips and triggers, hands together at your chest | Open the controls guide in VR |
 | Hold A for 2 s in a cutscene | Fast-forward it (B stops); off by default, turn it on with `cutscene_skip.txt` or the launcher |
+| Swing your arms | Walk, run and sprint by how fast you swing; past a sprint, faster arms take Jin up to twice his sprint |
+| Crouch for real, or tap the right stick click | Crouch and sneak: enemies notice a crouched Jin more slowly |
 | Walk or jump into the saddle, or RT near your horse | Mount |
 | Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
 | D-pad left, or a thumb on a thumb rest with the hand at your mouth | Call the horse |
-| Left grip behind the left shoulder, right grip behind the right hip | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot |
-| Swing your arms past a sprint | Run faster, up to twice Jin's sprint, the faster your arms move |
 | Left grip on the scroll on the right forearm (with `map_scroll.txt`) | Open the map; let go to close it |
+
+### Weapons, fists and gadgets
+
+| Controller | Action |
+|---|---|
+| Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
+| Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
+| Point at a dead enemy's sword, spear, halberd, pike, glaive or bladed staff and grip | 🧪 Pull it into your hand; a pole is steered with both hands along its haft |
+| Swing into an attack | Parry. 🧪 Parries only: a blade or forearm held still in the way no longer blocks |
+| After a perfect parry (katana) or a perfect dodge, swing | 🧪 Dash-kill: Jin dashes to the attacker and kills him (elites and bosses take a heavy hit instead) |
+| Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
+| Punch at an enemy a few metres away | 🧪 The punch dash: Jin dashes in and the punch lands; the next punch soon after chains to another enemy |
+| Hold the trigger with the tanto out, then stab the neck or head | The game's own assassination, from either hand |
+| Right trigger held 0.5 s with a sword in the right hand (the katana or a taken sword, not the tanto) | 🧪 Chi-Homura on and off |
+| Draw the katana fast and across, at an enemy in front | Iai Flash |
+| The left grip on the scabbard, the left thumb on the thumb rest | Start a challenge: the enemies within 40 m come at you |
+| Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut him down (up to five) |
+| Both fists (grip and trigger), thumbs ON the thumb rests, chambered at your ribs | 🧪 Raiken on; the same stance held 1 s, or taking a weapon, ends it |
+| Both fists (grip and trigger), thumbs OFF the thumb rests, still at your ribs, nothing in your hands | 🧪 Ibuki: fills your Ki at once |
+| Left grip behind the left shoulder, right grip behind the right hip | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot |
 | Right grip at the left forearm / right hip / chest / over the right shoulder | Take a kunai / the healing gourd / a sticky bomb / a smoke bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
+
+### Ki instead of cooldowns
+
+🧪 **Ki (気)** is the mod's own pool for its skills and jutsu. You hold up to **5 Ki** and start a session with 3.
+**Nothing has a cooldown:** Ki is the only limit, and you "cool down" when you die (after a respawn or a load you
+have at least 2 Ki). You earn Ki by fighting well: a perfect parry 0.5, a perfect dodge 0.4, a parry 0.1, a kill
+0.25, a decapitation 0.5, a hand-to-hand kill 0.35. Out of combat it slowly fills back up to 1. **Ibuki** fills it
+at once. The game's own Resolve (healing, reviving) is separate and untouched. Tune it in `ki.txt`
+([mod settings](docs/MOD-SETTINGS.md)).
+
+| Skill | How | Ki |
+|---|---|---|
+| 🧪 **Mushin** (無心) | Left grip on the scabbard (sword sheathed), click the left stick: a toggle; click again or sheathe to end | 1 |
+| 🧪 **Raiken** (雷拳) | The fists chambered at your ribs, thumbs on the thumb rests: a toggle | 1 |
+| 🧪 **Ibuki** (息吹) | The same chamber, thumbs off the thumb rests, while Ki isn't full | free (fills Ki) |
+| 🧪 **Kage-Kubi** (影首) | The tanto in hand, tap the right stick click | 1 |
+| **Iai Flash** (居合) | Draw the katana fast at an enemy | free |
+| 🧪 **Chi-Homura** (血焔) | Right trigger held 0.5 s with a sword in the right hand, or its sign: a toggle | 1 |
+| 🧪 **Jutsu** | Hand signs (below) | 1 to 3 |
+
+### Jutsu (hand signs)
+
+🧪 Every jutsu is experimental. There are three ways to cast them:
+
+- **Two hands (the clap): EMPOWERED.** With nothing in your hands, hold both grips and both triggers with the palms
+  together in front of your chest for a moment; a hum in the controllers says the seal is ready. Then tip a hand
+  about 90° (the fingertips **forward**, away from your chest, or **back** toward you) and hold it a moment. Let a
+  grip go to cancel. A two-hand cast is **empowered**: a much stronger spell for about a quarter more Ki.
+- **One-hand seal: plain.** For when the other hand holds a sword or a spear, or between punches. Make a fist with
+  one free hand, with **all three**: grip, trigger and your thumb on the thumb rest (so grabbing never seals). Hold it
+  still at the **centre of your chest**, then tip it **forward**, **back**, **in** (toward your body's middle) or
+  **out**. The two-hand spells are a tip **out** first, then a second tip.
+- **Fist seal: EMPOWERED.** In hand-to-hand, both fists (grip and trigger) knuckle to knuckle at the middle of your
+  chest, then tip them the same way as the one-hand seal. It counts as a two-hand cast.
+
+| Jutsu | Two-hand sign (the clap) | One-hand seal and fist seal | What it does | Ki | Empowered (two hands) |
+|---|---|---|---|---|---|
+| **Ghost Host** | Right hand forward | Forward | A toggle: echoes of Jin fight on your side, striking every few seconds and with each of your swings, until you make the sign again or Ki runs out (each echo hit and each hit you take costs a little Ki) | 2 | 1.5× the ghosts |
+| **Kemuri** (煙) | Right hand back | Back | A smoke bomb at your feet, to vanish | One of your smoke bombs, or 1 without one | Three bombs: a wall of smoke |
+| **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals Jin by a quarter of its damage. Also the right trigger with a sword | 1 | Twice the heal |
+| **Genjutsu** (幻術) | Both hands forward | Out, then forward | The sky turns black. The next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab him in the back. The fight goes on. The sign again ends it | 2 | You're left with half your health, not a quarter |
+| **Hachiman's Fury** | Both hands back, then both forward | Out, then back | A chain of dash-cuts through up to 3 enemies | 3 | Up to 5 enemies |
+| **Spirit Dog** | Left hand back, right hand forward | Out, then in | A dog fights on your side for 20 s | 2 | 30 s |
+| **Guide** (the VR menu) | Left hand back | Out, then out | Opens the mod's VR menu | free | — |
+
+A spell that is still running (Ghost Host up, Chi-Homura burning) is turned off by casting it again. The signs are
+in `hand_signs.txt` and the costs in `ki.txt` ([how jutsu work](docs/JUTSU.md)).
 
 The settings files, and what each one does, are in the [current status](docs/STATUS.md#live-settings) and
 [mod settings](docs/MOD-SETTINGS.md). The launcher changes them too.
@@ -187,9 +253,9 @@ gadgets, and in menus.
 
 ## Features
 
-**✅** has been confirmed in the headset. **🟡** is built and on, but not confirmed yet. **🧪** is experimental and
-off by default (turn it on in the launcher or with its settings file). **🔜** is coming. **New:** is new in the
-Onryō update.
+**✅** has been confirmed in the headset. **🟡** is built and on, but not confirmed yet. **🧪** is experimental: new, not fully
+tested, and it may change (where it's off by default, turn it on with its settings file). **🔜** is coming.
+**New:** is new in the Onryō update; **Pre-beta:** is new in the Shura update.
 
 ### VR and the view
 
@@ -256,6 +322,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🧪 Force pull for every weapon, enemies' swords included, with either hand, aimed where your controller points
   (palm up, down or sideways); a weapon stuck in the ground always comes out
 - ✅ Enemies' swords: pull one in, and it follows your hand until you let go
+- 🧪 Pre-beta: **enemies' pole weapons** (`enemy_weapons.txt`: `take`, on): spears, halberds, pikes, glaives and
+  bladed staffs, taken like a sword. Both hands steer a pole along its haft; the head cuts, the point stabs and the
+  haft shoves (`nopoles` keeps to swords)
 - ✅ Force pull at any angle of the wrist, aimed by your reach as well as where you point
 - ✅ Two-handing without snaps: the blade stays where it is when the leading hand changes
 - ✅ Clean forward and reverse grips for either hand, and the left hand as the main hand
@@ -272,8 +341,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 ### Combat
 
 - ✅ Real hits: damage by how hard and where you swing, with stabs, heavy swings and thrusts
-- ✅ The game's own blocks, parries, perfect parries, slow motion and counters, from the real blade, with one hand
-  or two
+- ✅ The game's own parries, perfect parries, slow motion and counters, from the real blade, with one hand or two
 - ✅ Enemies block, sidestep and parry you, and several attack at once
 - ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the controllers
 - ✅ Finishers and executions
@@ -287,7 +355,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ The mod's perfect parry counted as the game's own perfect parry (pre-beta, seen in the headset)
 - 🧪 New: perfect parries twice as easy and perfect dodges 15% easier
 - 🧪 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
-- 🧪 New: parries only. Holding the blade (or a forearm) still in an attack's path no longer blocks it: the hit
+- 🧪 Pre-beta: parries only (no guard). Holding the blade (or a forearm) still in an attack's path no longer blocks it: the hit
   lands. Swing into the attack to parry; the word `guard` in `physical_blocks.txt` brings plain blocks back
 - 🧪 Spears: a swing into the shaft parries, a small flick into it is a perfect parry, and a met parry
   never leaks damage
@@ -297,6 +365,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🧪 Pre-beta: hit reactions (`hit_react.txt`, off by default): a punch snaps an enemy's head back with the blow
 - 🧪 Blood and gashes: a wound where each cut lands, and both blades get bloodier with every hit
 - ✅ Perfect dodge with the katana, then a swing: the counter strike (the game still refuses its dive strike)
+- 🧪 Pre-beta: **dash-kills** (`dodge_counter.txt`). After a perfect parry with the katana (whether the game slowed
+  time or not) or a perfect dodge, your next real swing, in any direction, dashes Jin to the attacker (or the
+  nearest enemy in view) and kills him through his guard; elites and bosses take a heavy hit instead
 - 🧪 Swatting arrows away with the blade
 - ✅ Animals can be fought with real cuts and stabs (never your own horse)
 
@@ -308,6 +379,10 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🧪 Punches do light damage, wear down a guard and stagger; a hard punch to the head stuns and knocks him back
   (elites lose their guard, bosses stagger)
 - 🧪 A hard head punch knocks a normal enemy down, with the game's own fall and get-up (elites stumble)
+- 🧪 Pre-beta: **the punch dash** (`hand_to_hand.txt` `dash`): a fast punch aimed at an enemy a few metres away dashes
+  Jin to him in real time and the punch lands as he arrives; the next punch soon after chains to another enemy.
+  Not while you run by swinging your arms
+- 🧪 Pre-beta: **Raiken** and **Ibuki**, the fist skills (see [Skills](#skills))
 - 🔜 Coming: the charged punch, Jin's launching kick after a perfect forearm parry, and hand-to-hand weapons such as
   iron claws and gauntlets with retractable blades
 
@@ -321,7 +396,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   - 🧪 New: a toggle: it costs 1 Ki once and runs until you click it off (`mushin_drain`/`mushin_swing` in ki.txt
     bring back a running cost)
 - ✅ **Iai Flash:** draw the katana at an enemy within about 4 m in front for your own cut, or up to 20 m away
-  for a dash and cut (`iai.txt`). New: sheathing after a parry no longer waits 1.5 s, so the next flash is ready sooner
+  for a dash and cut (`iai.txt`); it costs no Ki. New: sheathing after a parry no longer waits 1.5 s, so the next flash is ready sooner
 - ✅ **Chi-Homura**, the blood blaze: with a sword in the right hand (the katana or a taken enemy sword, not the
   tanto), hold the right trigger for half a second; no scabbard grip. No cooldown: Ki is the only limit.
   It is a toggle: until you hold the trigger again (or make its sign again) every hit you land heals Jin by a
@@ -339,8 +414,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   fists still at your ribs for a moment while Ki is not full and it fills at once, with one strong pulse and a
   circular wind pulse from Jin that pushes the grass outward. Already full: a light buzz and "Ibuki: Ki is full".
   No cooldown
-- 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
-  front. Time slows for 3 s, Jin kills him, and a smoke bomb goes off where he lands, for a chain of assassinations
+- 🧪 **Kage-Kubi** (影首, `kage_kubi.txt`, on): with the tanto in hand, tap the right stick click to blink to the
+  nearest enemy in front, for 1 Ki. Time slows for 3 s, Jin kills him (taking his head off), and a smoke bomb goes
+  off where he lands, for a chain of assassinations. With no enemy in front, the tap is a crouch
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
   and the left thumb on the thumb rest call the enemies within 40 m, and the enemies watching Jin spot him at once.
   Your first cut kills the nearest, dashing in to him if he's past 2 m; after that, any draw or pull is an Iai Flash.
@@ -349,26 +425,18 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 ### Jutsu (hand-sign spells)
 
-- 🧪 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
-  you feel a hum in the controllers. Each spell costs Ki; no spell or skill has a cooldown (you cool down when
-  you die)
-- 🧪 **One-hand seal:** with a sword in the other hand or between punches, make a fist with one free hand
-  (grip, trigger and your thumb on the thumb rest: all three, so grabbing never seals) and hold it still at
-  the middle of your chest, then tip it forward (Ghost Host), back (Kemuri) or in (Chi-Homura); two-hand
-  spells are out, then a second tip: out + forward Genjutsu, out + back Hachiman, out + in Spirit Dog,
-  out + out the guide (docs/JUTSU.md)
-- 🧪 **Fist seal:** in hand-to-hand, both fists knuckle to knuckle at your chest, then tip them the same way. A
-  two-hand cast (the fist seal or the clap) is **empowered**: more ghosts, twice the heal, three smoke bombs, five
-  Hachiman cuts, a 30 s dog, a Genjutsu that heals you to half; it costs a quarter more Ki
-- 🧪 **Ghost Host:** a toggle: echoes of Jin that fight on your side until you make its sign again (or Ki runs
-  out); they strike every few seconds and with each of your swings, in a puff of spirit smoke
-- 🧪 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish
-- 🧪 **Guide:** a sign that opens the VR menu
-- 🧪 **Hachiman's Fury:** a chain of dash-cuts from two signs
-- 🧪 **Spirit Dog:** a dog on Jin's side for 20 s
-- 🧪 **Genjutsu (幻術):** both hands tipped forward casts the illusion (2 Ki); the next blow that would kill you
-  doesn't: you and your killer swap places in smoke and slow motion, and you stab him in the back as he thinks
-  he stabbed you. The fight goes on. Make the sign again to end it
+All 🧪 experimental. How to cast each one, with two hands, one hand or two fists, is in the
+[jutsu table](#jutsu-hand-signs) under Controls, and the design is in [docs/JUTSU.md](docs/JUTSU.md).
+
+- 🧪 Pre-beta: **three ways to cast:** the clap (two hands, empowered), the one-hand seal (a weapon in the other hand,
+  or between punches) and the fist seal (two fists in hand-to-hand, empowered)
+- 🧪 Pre-beta: **Ki, no cooldowns:** each spell costs Ki (1 to 3); an empowered cast costs about a quarter more and is
+  much stronger
+- 🧪 **Ghost Host** (a toggle), **Kemuri** (a smoke vanish), **Chi-Homura** from a sign, **Hachiman's Fury** (a chain
+  of dash-cuts), the **Spirit Dog**, and the **guide** sign that opens the VR menu
+- 🧪 Pre-beta: **Genjutsu (幻術):** both hands tipped forward casts the illusion (2 Ki) and the sky turns black; the
+  next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab him
+  in the back as he thinks he stabbed you. The fight goes on. Make the sign again to end it
 
 ### Enemies
 
@@ -451,7 +519,6 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
 - **Frame generation: leave it OFF in VR.** The launcher turns it off when you Play in VR, and if it's turned on in the game's menu, the mod now holds AMD's FSR frame generation off in the headset (not yet tested in the headset). NVIDIA's DLSS frame generation isn't held off yet. In AMD Adrenalin, turn Fluid Motion Frames (AFMF) off for the game too.
-- **Abilities are free for now** while their Resolve costs are replaced by a new Ki system.
 - **Iai Flash** works but triggers too rarely; a fix is in progress.
 - **Known bugs I'm still investigating:** soft shadows, pop-in, and a black screen at boot that can last a while
   (possibly the game compiling its shaders). **The seamless boot** can hold that black screen for a while after
@@ -460,7 +527,7 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **The cutscene skip** is off by default (it broke the new start). If you turn it back on, skipping just before the
   ride starts the spirit start right there, and you skip the ride. Please report where else it breaks.
 - **Stuck on the shore** (no walking, no sword): restart the game. It should work the first time.
-- **Much of 0.2 is new.** Many of its features were built and tested in one long day; if one misbehaves, switch it
+- **Much of 0.3 is new.** Many of its features were built and tested in one long day; if one misbehaves, switch it
   off in the launcher's settings and tell us.
 - **Story missions are being stamped out.** After the spirit start, the game's own story and its NPCs may still show
   up in places while we replace them with our own events.
@@ -496,7 +563,7 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 The beta is where Genkō turns into its own game. It's gated on these features:
 
 - ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where you swing. This is done and confirmed in the headset.
-- 🥷 **Jutsu spells:** hand signs made with your controllers: seven spells built, from **Ghost Host** allies to **Hachiman's Fury** and **Genjutsu** (untested).
+- 🥷 **Jutsu spells:** hand signs made with your controllers: seven spells in the pre-beta (🧪 experimental), from **Ghost Host** allies to **Hachiman's Fury** and **Genjutsu**, cast with two hands, one hand or two fists.
 - 👹 **New enemies**, from the Legends mode.
 - ⚔️ **New weapons:** enemies' dropped weapons, and hand-to-hand weapons such as iron claws and gauntlets with retractable blades.
 - 🌍 **A more physical world:** ragdoll deaths, reins in your hands, and weapons that stick, bounce and roll.
@@ -506,7 +573,7 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 **Coming next:**
 
-- **Native stereo:** both eyes rendered at the same moment, planned for the next update (0.2 uses alternate eye
+- **Native stereo:** both eyes rendered at the same moment, planned for the next update (the mod uses alternate eye
   rendering).
 - **The game's menus in VR:** every tab (map, gear, skills, options) read and driven from our own VR panels.
 - **A 3D lobby in the game:** the main menu inside the game's own world, with a samurai standing in it, instead of the
