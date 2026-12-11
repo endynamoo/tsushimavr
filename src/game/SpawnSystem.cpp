@@ -576,6 +576,8 @@ bool SetCount(uintptr_t object, int32_t count) {
 // Crash 13: a roster destroyed at count 0 without ever being ended is kept (count back to 1, the
 // destructor returns at once), and let go in Tick once the game has ended it. Any thread.
 void OnRosterFreeHook(SafetyHookContext& ctx) {
+    // Persons off (the shipped `person 0`): no work, the game's destructor runs as in the unmodded game.
+    if (!g_personOn.load(std::memory_order_relaxed)) return;
     const uintptr_t roster = static_cast<uintptr_t>(ctx.rcx);
     const bool isRoster = VtableRva(roster) == horde::kRosterVtable;
     const uint8_t flags = Get<uint8_t>(roster + kEntityFlags, kEndedBit);

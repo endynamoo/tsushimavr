@@ -1,6 +1,6 @@
 # Why the mod's members never appear (2026-12-10, fix/spawns-never-appear)
 
-> **Status (2026-12-10):** 🟡 the fix is built and in testing (README: the groups' extra members finally appear). Crash 13 and its fix are on the unmerged branch `fix/roster-null-slots`; they join this page when it merges.
+> **Status (2026-12-10):** 🟡 the fix is built and in testing (README: the groups' extra members finally appear). Crash 13 and its guard are below (on main from fix/spawn-crash13-main).
 
 The owner, playtesting test/combined-2026-12-10: "I am still not seeing the correct number of
 spawns." Tags: **[live]** read from the game's log, **[static]** read from the player's own exe
@@ -691,7 +691,8 @@ reference) and the destructor returns at once (`rax` = the roster). It is kept i
 freed memory. The mod lets go of its reference (the game's release, on the game's thread, each
 look) once the game has ended it (bit 8: its group's end or the unload). That is the game's own
 order: end first, then free. An ended roster is destroyed as usual, and so is any object that is
-not a roster.
+not a roster. With persons off (`more_enemies.txt` `person 0`, the shipped default) the hook
+returns at once and does nothing: every roster is destroyed as in the unmodded game.
 
 Logs: `spawn: roster R was being DESTROYED without ever being ended (flags F, encounter E): kept
 until the game ends it (N so far; thread T; callers +0x... )` (the first 4, then one every 10 s),
