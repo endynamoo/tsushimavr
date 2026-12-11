@@ -21,6 +21,7 @@
 #include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
 #include "game/Backstab.h"
+#include "game/StabAnim.h"
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
 #include "game/Broken.h"
@@ -2610,7 +2611,9 @@ backstab::HeavyQuiet g_backstabQuiet;  // the camera update's own
 // The camera update: the game's assassination asked at `target` (the dive's ask, AskDive's, on
 // the type-5 thing), with the stealth check's awareness test skipped for him. True if it could
 // be asked; `yesKey` the key the game said yes to, or 0.
-bool AskBackstab(uintptr_t jin, uintptr_t target, const char** why, uint64_t* yesKey) {
+// `keys` (count `keyCount`): the keys to ask, in order (StabAnim.h KeysFor); null: kBackstabKeys.
+bool AskBackstab(uintptr_t jin, uintptr_t target, const char** why, uint64_t* yesKey,
+                 const uint64_t* keys = nullptr, int keyCount = 0) {
     *why = nullptr;
     *yesKey = 0;
     if (!DiveCode()) {
@@ -2630,7 +2633,12 @@ bool AskBackstab(uintptr_t jin, uintptr_t target, const char** why, uint64_t* ye
     const uint64_t now = GetTickCount64();
     fakeattack::AllowAssassination(now + kBackstabMoveMs);
     fakeattack::AllowStealthKill(target, now + kBackstabMoveMs);
-    for (const uint64_t key : kBackstabKeys) {
+    if (!keys || keyCount <= 0) {
+        keys = kBackstabKeys;
+        keyCount = static_cast<int>(sizeof(kBackstabKeys) / sizeof(kBackstabKeys[0]));
+    }
+    for (int k = 0; k < keyCount; ++k) {
+        const uint64_t key = keys[k];
         const int answer = CallDiveAsk(thing, key, mushin::kDiveReason);
         if (answer < 0) {
             *why = "the ask threw (the game's asks are off until it restarts)";
@@ -2850,13 +2858,21 @@ uint64_t g_tantoHoldTick = 0;          // g_tantoHoldLock
 backstab::Hold g_assassinBefore;       // g_tantoHoldLock
 std::atomic<bool> g_moveAssassin{false};  // the game's move is the tanto's assassination
 
+// Kage-Kubi's run (below, g_kage): whether `target` is its target in the stab's window, and the
+// stab handed to the game's move (StabAnim.h: its own animation) so the run waits for it.
+bool KageStabWindow(uintptr_t target);
+void KageStabIsGameMove(uintptr_t target, uint64_t now);
+// The hidden tanto's rows, logged once a session (`stab anim: probe`): its stealth-kill keys.
+void ProbeHiddenTanto(uintptr_t jin);
+
 // The hit path, a real hit of the tanto in the hand (either hand, dual wielding too): a lethal
 // stab (Backstab.h PartOf, Choose)? None: not one, the swing goes on as before. GameMove: the
 // trigger asked the game's assassination and it took it (Jin's body is the game's, the move
 // watched as any other, with `hit` made killing behind it). OwnHit: `hit` was made the mod's
 // killing or heavy hit (`landed` with it); `stagger` set for a heavy one.
+// `guardBroken`: his guard is broken now (the stab's animation's Staggered).
 BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Landed* landed,
-                        bool thrust, float before, bool* stagger) {
+                        bool thrust, float before, bool* stagger, bool guardBroken) {
     *stagger = false;
     tanto::Config config;
     {
@@ -2938,8 +2954,32 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
                                                                : backstab::Rank::Normal;
     const uint64_t now = GetTickCount64();
     const bool quiet = g_backstabQuiet.Allows(target, now);
-    const backstab::Act act = backstab::Choose(c, part, wants, rank, quiet, thrust);
+    const backstab::Act base = backstab::Choose(c, part, wants, rank, quiet, thrust);
     const bool aware = FoughtLately(target) || debugtools::InFight(target);
+    // The stab's own animation (StabAnim.h): its kind, whether it is a kill the game's move may
+    // play, and the move: a kill-eligible stab asks the game's assassination whatever the trigger.
+    stabanim::Stab sa;
+    sa.part = part;
+    sa.backAngle = place.backAngle;
+    sa.underNeck = std::isfinite(neck[2]) ? neck[2] - landed->at[2] : NAN;
+    for (int k = 0; k < 3; ++k) sa.move[k] = landed->move[k];
+    const stabanim::Kind kind = stabanim::Classify(sa);
+    stabanim::Target st;
+    st.kageCut = KageStabWindow(target);
+    st.unaware = !aware;
+    st.staggered = guardBroken;
+    st.kills = base == backstab::Act::Kill || landed->killed;
+    const stabanim::Reason reason = stabanim::ReasonOf(st);
+    const stabanim::Request request = stabanim::RequestOf(config.anim, kind, reason, true);
+    const backstab::Act act = stabanim::Upgrade(base, request);
+    ProbeHiddenTanto(jin);
+    Log("stab anim: %llX: swing %u, a %s %s; %s (way down %.2f, %.0f cm under his neck, Jin %.0f "
+        "deg from the middle of his back): %s -> %s%s",
+        static_cast<unsigned long long>(target), g_swing.number(), thrust ? "thrust" : "short cut",
+        landed->killed ? "that kills by its own damage" : "", stabanim::KindName(kind),
+        stabanim::DownOf(sa.move), sa.underNeck, place.backAngle, stabanim::ReasonName(reason),
+        stabanim::RequestName(request),
+        act != base ? " (instead of the lethal tanto's own rule)" : "");
     char where[200];
     std::snprintf(where, sizeof(where),
                   "swing %u, a %s at %.0f cm/s into %s; Jin %.0f deg from the middle of his back; "
@@ -3004,8 +3044,15 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
             g_moveAssassin.store(true, std::memory_order_relaxed);
             g_moving.store(true, std::memory_order_relaxed);
         }
+        // Kage-Kubi's slowdown would play his half of the pair at a tenth of the speed: it ends
+        // first (the game's moves are never started in it, StartMove).
+        if (kagekubi::Slowed()) {
+            kagekubi::EndSlow("the stab's game animation (StabAnim.h)");
+        }
         // Outside the lock: the ask runs the game's plan and start, and its hooks.
-        asked = AskBackstab(jin, target, &askWhy, &yesKey);
+        uint64_t keys[stabanim::kMostKeys] = {};
+        const int keyCount = stabanim::KeysFor(config.anim, kind, keys);
+        asked = AskBackstab(jin, target, &askWhy, &yesKey, keys, keyCount);
         const fakeattack::StealthChecks checks = fakeattack::StealthCheckCounts();
         if (yesKey) {
             const bool started = g_jinMoves.load(std::memory_order_relaxed) != moveTick;
@@ -3013,6 +3060,12 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
                 std::lock_guard guard(g_moveLock);
                 g_move.NoteStarted(now);
             }
+            if (st.kageCut) {
+                KageStabIsGameMove(target, now);
+            }
+            Log("stab anim: %llX: the game PLAYS its move for the %s stab (%s): %016llX",
+                static_cast<unsigned long long>(target), stabanim::KindWord(kind),
+                stabanim::ReasonName(reason), static_cast<unsigned long long>(yesKey));
             Log("lethal tanto: %llX: the game said YES to its assassination %016llX (the stealth "
                 "check ran %u time(s) for him, %u yes%s); %s; the weapons before: %s (kept in the "
                 "hands through it); if it never lands, the mod's killing hit",
@@ -3031,10 +3084,14 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
             g_pendingKnown = false;
             g_pendingKills = false;
         }
+        Log("stab anim: %llX: the game REFUSED its move for the %s stab (%s): the mod's killing "
+            "hit instead",
+            static_cast<unsigned long long>(target), stabanim::KindWord(kind),
+            stabanim::ReasonName(reason));
         Log("lethal tanto: %llX: the game REFUSED its assassination (%s; the stealth check ran %u "
             "time(s) for him, %u yes%s): the mod's killing hit instead",
             static_cast<unsigned long long>(target),
-            asked ? "no to both keys by reason 123" : (askWhy ? askWhy : "not asked"),
+            asked ? "no to every key by reason 123" : (askWhy ? askWhy : "not asked"),
             checks.asked, checks.yes, checks.hooked ? "" : ", its hook NOT in");
     }
     if (act == backstab::Act::Heavy) {
@@ -3049,6 +3106,48 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
     landed->amount = own.amount;
     landed->killed = !(before > own.amount);
     return BackstabResult::OwnHit;
+}
+
+// The stab's own animation (StabAnim.h) for the katana: its kind and the move its finisher path
+// asks (the end of suffering, the execution, the finisher), for the log; `chosen` that path took
+// it, `kind` the game's move it chose.
+void LogKatanaStab(uintptr_t jin, uintptr_t target, const damage::Landed& landed, bool thrust,
+                   bool kills, bool broken, bool suffering, bool chosen, gamemove::Kind move) {
+    if (!thrust || !(kills || broken || suffering)) {
+        return;
+    }
+    float forward[3] = {}, him[3] = {}, me[3] = {};
+    stabanim::Stab sa;
+    if (Read(target + 0x150, forward, sizeof(forward)) && Read(target + 0x180, him, sizeof(him)) &&
+        Read(jin + 0x180, me, sizeof(me))) {
+        sa.backAngle = backstab::BackAngle(forward, him, me);
+    }
+    float neck[3] = {NAN, NAN, NAN};
+    int joint = -1;
+    if (!dismember::NeckPoint(jin, target, neck, &joint)) {
+        backstab::NeckByHeight(him, neck);
+    }
+    sa.underNeck = neck[2] - landed.at[2];
+    const float distance = backstab::Distance(landed.at, neck);
+    for (int k = 0; k < 3; ++k) sa.move[k] = landed.move[k];
+    sa.part = distance <= backstab::kReachDefault ? backstab::Part::Neck
+              : sa.underNeck < 0.0f              ? backstab::Part::Head
+              : stabanim::FromFront(sa.backAngle) ? backstab::Part::Body
+                                                  : backstab::Part::Back;
+    const stabanim::Kind kind = stabanim::Classify(sa);
+    stabanim::Target st;
+    st.downed = suffering;
+    st.staggered = broken;
+    st.kills = kills;
+    const stabanim::Reason reason = stabanim::ReasonOf(st);
+    stabanim::Config c;
+    const stabanim::Request request = stabanim::RequestOf(c, kind, reason, false);
+    Log("stab anim: %llX: the katana's thrust into the %s (%s, %.0f cm from his neck, way down "
+        "%.2f): %s; the finisher path %s",
+        static_cast<unsigned long long>(target), stabanim::KindWord(kind),
+        stabanim::ReasonName(reason), distance, stabanim::DownOf(sa.move),
+        stabanim::RequestName(request),
+        chosen ? gamemove::ProfileOf(move).name : "makes no game move (the player's own hit)");
 }
 
 // Kage-Kubi's smoke (KageKubi.h JudgeSmoke): an enemy in its live smoke is blinded, and a stab
@@ -3687,11 +3786,47 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // not, the trigger asking the game's assassination. In either hand, dual wielding too (the
     // tanto is the second track beside a held katana). Not in a counter window (the tanto
     // impale's), Mushin's focus, a challenge's slow beat, or on a downed enemy.
+    // The stab's own animation (StabAnim.h), a downed enemy: the tanto's stab ends his suffering,
+    // the game's move on the hidden tanto (the tanto has no other finisher: below).
+    if (!smokeKill && g_trackTanto && suffering && !g_secondTrack && !mushin::Active() &&
+        !challenge::Slowed() && !kagekubi::Slowed() && !g_moving.load(std::memory_order_relaxed)) {
+        tanto::Config tc;
+        {
+            std::lock_guard guard(g_tantoLock);
+            tc = g_tanto.config;
+        }
+        const bool stab = backstab::Stab(thrust, landed.speed, g_swing.swept(), tc.backstab.cut);
+        stabanim::Target st;
+        st.downed = true;
+        const stabanim::Request request = stabanim::RequestOf(
+            tc.anim, stab ? stabanim::Kind::Above : stabanim::Kind::None, stabanim::ReasonOf(st),
+            true);
+        Log("stab anim: %llX: swing %u, the tanto's %s into a DOWNED enemy (life state %d, way "
+            "down %.2f): %s",
+            static_cast<unsigned long long>(target), g_swing.number(),
+            stab ? (thrust ? "thrust" : "short cut") : "long or slow cut", LifeOf(target),
+            stabanim::DownOf(landed.move), stabanim::RequestName(request));
+        if (tc.on && request == stabanim::Request::EndSuffering) {
+            {
+                std::lock_guard guard(g_tantoHoldLock);
+                g_assassinBefore = g_tantoHold;
+            }
+            if (StartMove(gamemove::Kind::EndSuffering, target, nullptr, false)) {
+                g_moveAssassin.store(true, std::memory_order_relaxed);  // the blades kept
+                arbiter::NoteHit();
+                xr::HitLanded(1.0f, true);
+                KiKill(target, "the tanto's end of suffering");
+                return true;
+            }
+            Log("stab anim: %llX: the end of suffering could not start: the tanto's own hit",
+                static_cast<unsigned long long>(target));
+        }
+    }
     bool backstabStagger = false;
     if (!smokeKill && g_trackTanto && !suffering && !mushin::Active() &&
         !challenge::Slowed() && !blockhit::CounterWindow()) {
         const BackstabResult stab =
-            Backstab(jin, target, &hit, &landed, thrust, g_before, &backstabStagger);
+            Backstab(jin, target, &hit, &landed, thrust, g_before, &backstabStagger, guardBroken);
         if (stab == BackstabResult::GameMove) {
             arbiter::NoteHit();  // handed to the game's assassination
             xr::HitLanded(1.0f, true);
@@ -3770,6 +3905,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
                                    thrust, guardBroken, gameKills, &kind, suffering);
+    if (!g_trackTanto && g_trackForeign <= 0.0f && jin) {
+        LogKatanaStab(jin, target, landed, thrust, kills, guardBroken, suffering, chosen, kind);
+    }
     // Bout 227: every killing swing became the game's finisher, so the cut never had the kill
     // and nobody lost a head. A killing cut that takes a part off (DismemberGame.h Qualifies:
     // not a thrust, power and angle as dismember.txt sets them, the neck or a limb, a row for
@@ -5176,6 +5314,57 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
 kagekubi::Run g_kage;
 std::atomic<bool> g_kageY{false};  // StartMove: Y instead of X for Kind::KageKubi
 bool g_kageHeadDone = false;       // this run's head: looked at once, at the kill
+
+bool KageStabWindow(uintptr_t target) {
+    return target && g_kage.step() == kagekubi::Step::Strike &&
+           static_cast<uintptr_t>(g_kage.target()) == target;
+}
+
+void KageStabIsGameMove(uintptr_t target, uint64_t now) {
+    if (KageStabWindow(target) && g_kage.StrikeToPair(now)) {
+        Log("%s: the player's stab on %llX is the game's move (StabAnim.h): the run waits for it, "
+            "then makes sure of his death",
+            kagekubi::kName, static_cast<unsigned long long>(target));
+    }
+}
+
+bool g_hiddenTantoProbed = false;  // the camera update's own
+
+void ProbeHiddenTanto(uintptr_t jin) {
+    if (g_hiddenTantoProbed || !jin) {
+        return;
+    }
+    g_hiddenTantoProbed = true;
+    const uintptr_t thing = GadgetOfType(jin, tanto::kAssassinationThing);
+    uintptr_t data = 0, table = 0;
+    int32_t rows = 0;
+    if (!thing || !ReadValue(thing + 0x28, &data) || !ReadValue(data + 0x350, &table) ||
+        !ReadValue(data + 0x358, &rows) || !table || rows <= 0 || rows > 4096) {
+        Log("stab anim: probe: Jin's hidden tanto (type %d, %llX) has no ability rows to read",
+            tanto::kAssassinationThing, static_cast<unsigned long long>(thing));
+        return;
+    }
+    char line[8 * 18 + 8] = "";
+    int inLine = 0, family = 0;
+    for (int32_t i = 0; i < rows; ++i) {
+        uint64_t k = 0;
+        if (!ReadValue(table + static_cast<uintptr_t>(i) * 0xE0, &k)) break;
+        if (stabanim::StealthFamily(k)) ++family;
+        char one[20];
+        std::snprintf(one, sizeof(one), "%s%016llX", inLine ? " " : "",
+                      static_cast<unsigned long long>(k));
+        std::strncat(line, one, sizeof(line) - std::strlen(line) - 1);
+        if (++inLine == 8 || i + 1 == rows) {
+            Log("stab anim: probe: Jin's hidden tanto %llX rows %d-%d of %d: %s",
+                static_cast<unsigned long long>(thing), i + 1 - inLine, i, rows, line);
+            line[0] = '\0';
+            inLine = 0;
+        }
+    }
+    Log("stab anim: probe: %d of the hidden tanto's %d rows are stealth kills (0F2E52D4...): "
+        "`anim <kind> <hex>` in tanto.txt asks them per kind",
+        family, rows);
+}
 
 // The game's dismemberment natives (docs/STANDOFF-STATUS.md "Dismemberment", static,
 // re-checked 2026-12-06): SETUP_DISMEMBERMENT puts the fragment row `key` of his

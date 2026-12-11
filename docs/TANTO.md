@@ -443,3 +443,37 @@ should be at the top of the scabbard under the guard."
   `spot: the left hand in the tanto's sheath (...): wrist (1.2, -3.4, 5.6) cm, fingers (...), thumb (...) | the left hand in the tanto (...): ... | the sheath's grip now: the fingers' middle 3.6 cm below its mouth`.
   Paste those into the defs next build. The chord is free: the jank mark is both sticks, R3 alone
   is the game's, and the triggers alone take nothing.
+
+## The stab's own animation (2026-12-11, feat/stab-anim, UNTESTED IN GAME)
+
+The owner after bout 293 (12:27:15, a Kage-Kubi blink to a Halberdman, a front tanto thrust into
+his throat in the slowdown): "can you look at how I try to stab that guy in the neck? I wanted it
+to play an animation from that kind of stab." The log said `a thrust at 767 cm/s into the NECK;
+Jin 178 deg from the middle of his back ... the right trigger not held: LETHAL: the mod's killing
+hit, no animation`: the lethal tanto asked the game's assassination only with the trigger.
+
+`src/game/StabAnim.h` (`stab_anim_selftest`):
+
+- **The kind** (`Classify`, from Backstab.h's part, his facing and the blade's way): THROAT (the
+  neck from his front half), NAPE (from his back half), HEAD, HEART (the chest from the front, to
+  40 cm under the neck), BELLY, BACK, ABOVE (the blade going down at 45 degrees or more into the
+  neck, shoulders or chest).
+- **The reason** (strongest first): Kage-Kubi's cut (a stab on its target in its window), he is
+  down, unaware, his guard broken, or the stab kills (a lethal neck or head stab, or its own
+  damage). With a reason the tanto asks the game's assassination whatever the trigger; a downed
+  enemy gets the game's end of suffering (the hidden tanto's 7C81438F87D68CB5). Refused: the mod's
+  killing hit, as before. The katana's thrusts are classified and logged; its finisher path picks
+  the finisher, execution or end of suffering as before.
+- **What the game offers**: the stealth kills are one or two ability keys on the hidden tanto
+  (0F2E52D49C0F3A98, 0F2E52D4830016D5); the same key played from the front and from behind, so the
+  paired clip for the side is the game's own pick. The mod chooses which key it asks first per
+  kind (`anim <kind> <hex> ...`); the first stab logs the hidden tanto's rows once (`stab anim:
+  probe:`) to find more stealth-kill keys.
+- **Kage-Kubi**: the slowdown ends at once before the ask (his half of the pair would play at a
+  tenth of the speed), and the run waits for the move as for a pair, then makes sure of his death.
+- tanto.txt: `anim on|off`, `anim lethal on|off` (off: 2026-12-10's trade-off, a lethal stab
+  without the trigger kills with no animation), `anim suffering on|off`, `anim <kind> <hex> ...`.
+
+To check in the headset: a front throat stab, a nape stab, a heart stab and a Kage-Kubi stab each
+log `stab anim: ... -> the game's ASSASSINATION` then `the game PLAYS its move` or `REFUSED`; which
+clip plays from the front; the `stab anim: probe:` rows.

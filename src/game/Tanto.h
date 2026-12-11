@@ -34,6 +34,7 @@
 #include <string>
 
 #include "game/Backstab.h"
+#include "game/StabAnim.h"
 #include "game/DrawSheathe.h"
 #include "game/ForcePull.h"
 #include "game/WeaponObjects.h"
@@ -83,6 +84,8 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //                 (Backstab.h: a head or neck stab is lethal; the trigger held asks the game's
 //                 assassination for it, or for a back stab), body_assassinate on|off (a thrust
 //                 from the neck down asks the game's assassination without the trigger)
+//   anim on|off, anim lethal on|off, anim suffering on|off, anim <kind> <hex> ...: the stab's
+//                 own animation (StabAnim.h: a kill-eligible stab asks the game's move for it)
 // The force pull and its sheath (the owner, 2026-12-06: "Tanto needs force pull and tanto
 // scabbard should also be grippable and droppable"; ChoosePull, Scabbard.h SheathHold):
 //   pull <x>      how fast it (and its sheath) comes to the hand, of the katana's force pull's
@@ -123,6 +126,8 @@ struct Config {
     float aim = kAimDefault;
     float sheathDrop = kSheathDropDefault;
     backstab::Config backstab;
+    // `anim ...` (StabAnim.h): the stab's own animation, the game's move for a kill-eligible stab.
+    stabanim::Config anim;
     // Its sheathe's catch (DrawSheathe.h TuneSheathe, 2026-12-10): NAN keeps TantoSheathe's.
     float sheatheMouth = NAN;  // `sheathe_mouth <cm>`
     float sheatheAlign = NAN;  // `sheathe_align <deg>`
@@ -232,6 +237,8 @@ inline Config Parse(bool exists, const std::string& text) {
             } else if (b == "heavy") {
                 number(i + 2, 0.05f, 1.0f, &c.backstab.heavy);
             }
+        } else if (w == "anim") {
+            i += stabanim::ParseWords(words, count, i, &c.anim);
         } else if (w == "nopull") {
             c.pull = false;
         } else if (w == "pull") {

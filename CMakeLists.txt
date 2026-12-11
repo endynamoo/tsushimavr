@@ -1157,6 +1157,18 @@ set_target_properties(backstab_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the stab's own animation (StabAnim.h): the kind of stab, the kill reason,
+# the game's move asked and tanto.txt's `anim` words (header only). Run:
+#   build/bin/stab_anim_selftest.exe
+add_executable(stab_anim_selftest tests/stab_anim_selftest.cpp)
+target_include_directories(stab_anim_selftest PRIVATE src)
+target_compile_options(stab_anim_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(stab_anim_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin, the focus (header only). Run:
 #   build\bin\mushin_selftest.exe
 add_executable(mushin_selftest tests/mushin_selftest.cpp)

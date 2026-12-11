@@ -567,6 +567,15 @@ public:
         ToDeath(now);
         return Event::Kill;
     }
+    // The player's stab in the window became one of the game's moves (StabAnim.h: the stab's
+    // own animation): the run waits for it as for a pair (PairOver), then makes sure of his death.
+    bool StrikeToPair(uint64_t now) {
+        if (step_ != Step::Strike) return false;
+        step_ = Step::Pair;
+        gameMove_ = true;
+        pairAt_ = now;
+        return true;
+    }
     // The game's move is over (it landed and played out, or missed), or took too long.
     bool PairOver(uint64_t now, bool moveRunning) {
         if (step_ != Step::Pair) return false;
