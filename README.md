@@ -1,4 +1,4 @@
-> **📣 The pre-beta (v0.2.x) is out today, Friday 2026-12-11, with a new trailer tonight.** The spawner crash is fixed at its root, perfect parries now count as the game's own, and the stuck "New Ghost Weapon" card is gone for good. New and experimental: decapitations, hit reactions and more. [Release notes](docs/release-notes/pre-beta-draft.md).
+> **📣 The pre-beta, v0.3.x "the Shura update" (修羅), is out today, Friday 2026-12-11, with a new trailer tonight.** The spawner crash is fixed at its root, perfect parries now count as the game's own, and the stuck "New Ghost Weapon" card is gone for good. New and experimental: decapitations, hit reactions and more. [Release notes](docs/release-notes/pre-beta-draft.md).
 
 <p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
@@ -50,7 +50,7 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
 
-## The latest release: v0.2.x, the pre-beta
+## The latest release: v0.3.x, the Shura update (the pre-beta)
 
 The pre-beta (2026-12-11) is a full release on top of the Onryō update; its
 [release notes](docs/release-notes/pre-beta-draft.md) and [the changelog](CHANGELOG.md) list everything. Fixes after

@@ -6,7 +6,7 @@ has releases.
 
 ## [Unreleased]
 
-### v0.2.x: the pre-beta (2026-12-11)
+### v0.3.x: the Shura update, the pre-beta (2026-12-11)
 
 The pre-beta, on top of the Onryō update (the version number is set at release). Release notes:
 [docs/release-notes/pre-beta-draft.md](docs/release-notes/pre-beta-draft.md). Marks as in the README.

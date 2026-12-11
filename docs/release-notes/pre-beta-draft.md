@@ -1,4 +1,4 @@
-# Genkō: Fallen Tsushima: pre-beta (v0.2.x)
+# Genkō: Fallen Tsushima: the Shura update (修羅), pre-beta v0.3.x
 
 *Release notes for the pre-beta, 2026-12-11. The exact version number is set when the release is published.*
 

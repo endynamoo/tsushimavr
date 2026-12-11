@@ -1,6 +1,6 @@
 # Current status
 
-> **Now: the pre-beta (v0.2.x, 2026-12-11), after v0.2.36 (the Onryō update) and v0.2.0 (the Samurai update,
+> **Now: the pre-beta, v0.3.x the Shura update (2026-12-11), after v0.2.36 (the Onryō update) and v0.2.0 (the Samurai update,
 > 2026-12-09); much of it is untested.** The pre-beta's [release notes](release-notes/pre-beta-draft.md) list its
 > fixes (the spawner crash, perfect parries counted by the game, the "New Ghost Weapon" card) and its experimental
 > additions (decapitation, hit reactions, weapon types, the slicing probe, the Legends spawn-in effect). The
