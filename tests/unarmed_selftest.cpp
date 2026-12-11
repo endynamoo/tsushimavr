@@ -32,6 +32,10 @@ bool Near(float a, float b, float within = 1.0e-3f) { return std::fabs(a - b) <=
 void TestConfig() {
     const u::Config none = u::Parse(false, "");
     Check("config: off without the file (until the owner's test)", !none.on && !u::Punches(none) && !u::Guards(none));
+    {
+        const u::Config c = u::Parse(true, "damage 0.65\n# the magnet reaches further, off by nothing\nreach 45\n");
+        Check("config: a comment's words are not read (its \"off\" too)", c.on && c.reach == 45.0f);
+    }
     const u::Config plain = u::Parse(true, "");
     {
         u::PunchSwing easy;
