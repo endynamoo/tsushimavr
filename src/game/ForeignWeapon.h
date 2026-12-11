@@ -169,6 +169,7 @@ inline constexpr weapon::WeaponClass kForeignClass{"an enemy's sword", false};
 inline constexpr weapon::WeaponClass kPoleClass{"an enemy's pole", false};
 
 inline constexpr float kPoleShortest = 150.0f;  // cm: BlockHit.cpp's poles are over 150 cm
+inline constexpr float kHaftRadius = 2.0f;      // cm: a pole's haft, for the stops (P1b)
 
 // Its geometry along its Z (the blade's way; its origin, the game's handle, is where an
 // enemy's fist holds it: research 1.2).
@@ -184,6 +185,10 @@ struct Foreign {
     float low = 0.0f, high = 0.0f;  // its box along its Z
     float damage = 1.0f;            // of the katana's hit (a pole's head's cut)
     bool pole = false;              // P1: a pole (HitShare by zone, both hands steer)
+    // P1b: enemy_weapons.txt `pole_head low`: the pole's head is at the box's LOW end. Its def
+    // then runs the other way (its +Z from the butt to the head as always): the def's frame is
+    // the game's turned half round its X (FlipFrame), and `low`/`high` are the def's.
+    bool flipped = false;
     float thrust = 0.0f;            // a pole's: a thrust with its head
     float haft = 0.0f;              // a pole's: its haft
     weapon::WeaponDef def;
@@ -284,8 +289,10 @@ inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slid
 // `turn`, `slide` and `damage` (0: its class's). `holdAt`: where the fingers' middle is along its
 // Z (the take's anchor, Weapon.h PickAnchor); NAN: `slide`, its authored place (the origin, where
 // an enemy's fist holds it, moved by `slide`).
+// `headLow` (P1b, enemy_weapons.txt `pole_head low`): a pole's head at its box's low end; then
+// `holdAt` is along the def's Z (FlipAlong of the game's).
 inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, float slide = 0.0f,
-                    float damage = 0.0f, float holdAt = NAN) {
+                    float damage = 0.0f, float holdAt = NAN, bool headLow = false) {
     Foreign f;
     f.type = type;
     f.low = low;
@@ -295,6 +302,11 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
         return f;
     }
     if (IsPole(type)) {
+        if (headLow) {
+            f.flipped = true;
+            f.low = -high;
+            f.high = -low;
+        }
         return MakePole(f, *ClassOf(type), turnDeg, slide, damage, holdAt);
     }
     const float lowBox[4] = {0.0f, 0.0f, low, 1.0f}, highBox[4] = {0.0f, 0.0f, high, 1.0f};
@@ -344,7 +356,23 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
 }
 
 // The places along it that real hits and blocks follow (swing::kPoints, the tip last), on its Z.
-inline float SwingZ(const Foreign& f, int i) { return heldblade::SwingZ(f.def.spec, i); }
+// A pole's (P1b, the owner: "they should meet enemies, hits along the shaft and head"): the
+// first kHaftPoints along the haft from its butt (a butt or haft strike, a block anywhere on
+// it), the rest in its head, close together (the head's cut and the point's thrust).
+inline constexpr int kHaftPoints = 5;
+inline constexpr float kButtPoint = 5.0f;  // cm in from the butt end
+inline float SwingZ(const Foreign& f, int i) {
+    if (!f.pole || !std::isfinite(f.def.headFrom)) {
+        return heldblade::SwingZ(f.def.spec, i);
+    }
+    const heldblade::Spec& s = f.def.spec;
+    const float from = s.pommel + kButtPoint, head = f.def.headFrom, tip = s.tip;
+    if (i < kHaftPoints) {
+        return from + (head - from) * static_cast<float>(i) / static_cast<float>(kHaftPoints);
+    }
+    const int headPoints = swing::kPoints - kHaftPoints;
+    return head + (tip - head) * static_cast<float>(i - kHaftPoints) / static_cast<float>(headPoints - 1);
+}
 
 // --- Where a real hit lands on it (P1: the hit zones) ---------------------------------------------
 // A sword is one blade: every point its share. A pole (research 2.1): the HEAD (its swing points
@@ -402,14 +430,112 @@ inline Shares SharesOf(const Foreign& f) {
 
 // Where the highlight lights a loose one along its Z (`out` from, to): a sword round its handle
 // and guard, as the katana's (its origin is the enemy's fist); a pole along its haft.
-inline void LitRange(int32_t type, float low, float high, float out[2]) {
+inline void LitRange(int32_t type, float low, float high, float out[2], bool headLow = false) {
     if (IsPole(type) && std::isfinite(low) && std::isfinite(high) && high > low) {
-        out[0] = low + kButtRoom;
-        out[1] = high;
+        out[0] = headLow ? low : low + kButtRoom;  // the game's Z: the butt end left unlit
+        out[1] = headLow ? high - kButtRoom : high;
         return;
     }
     out[0] = std::fmax(low, kPommelMost);
     out[1] = kGuardAbove + 4.0f;
+}
+
+// --- P1b: which end is the head, and the collision layer -------------------------------------
+// The def's frame from the game's object frame, or back (the same turn): half round its X, so
+// its Y and Z rows change sign. Only for a `flipped` pole; else a copy.
+inline void FlipFrame(bool flipped, const float in[16], float out[16]) {
+    float m[16];
+    for (int i = 0; i < 16; ++i) {
+        m[i] = in[i];
+    }
+    if (flipped) {
+        for (int k = 4; k < 12; ++k) {
+            m[k] = -m[k];
+        }
+    }
+    for (int i = 0; i < 16; ++i) {
+        out[i] = m[i];
+    }
+}
+// A point in the game's object frame into the def's (or back).
+inline void FlipPoint(bool flipped, const float in[3], float out[3]) {
+    out[0] = in[0];
+    out[1] = flipped ? -in[1] : in[1];
+    out[2] = flipped ? -in[2] : in[2];
+}
+
+// Its shape for the stop at Jin's body (SwordBody.h): a sword's blade as the katana's; a pole's
+// WHOLE length, the butt end too (held at the hip it must not pass through him), the haft thin,
+// the head as a blade. The player's own hands and forearms on it are left out by the caller
+// (WeaponCollide.h ArmStopsFor).
+inline swordbody::Shape BodyShapeOf(const Foreign& f) {
+    if (!f.pole) {
+        return heldblade::BodyShape(f.def.spec);
+    }
+    const heldblade::Spec& s = f.def.spec;
+    swordbody::Shape shape;
+    const float from = s.pommel, to = s.tip;
+    for (int i = 0; i < swordbody::kSamples; ++i) {
+        const float z = from + (to - from) * static_cast<float>(i) / (swordbody::kSamples - 1);
+        shape.local[i][2] = z;
+        const bool head = std::isfinite(f.def.headFrom) && z >= f.def.headFrom;
+        shape.radius[i] = i == swordbody::kSamples - 1 ? s.tipRadius : head ? s.bladeRadius : kHaftRadius;
+    }
+    shape.hand[2] = s.hand;
+    shape.most = swordbody::kMost * std::fmax(1.0f, (to - from) / (swordbody::kTo - swordbody::kFrom));
+    return shape;
+}
+
+// A frame moved as a stop's correction moves the player's weapon (BladeTouch.h Place, round
+// `pivot`, the player's hand point on it).
+inline void Corrected(const bladetouch::Correction& c, const float pivot[3], const float in[16], float out[16]) {
+    float m[16];
+    for (int i = 0; i < 16; ++i) {
+        m[i] = in[i];
+    }
+    bladetouch::Place(c, pivot, in + 12, m + 12);
+    for (int r = 0; r < 3; ++r) {
+        bladetouch::PlaceDirection(c, in + r * 4, m + r * 4);
+    }
+    for (int i = 0; i < 16; ++i) {
+        out[i] = m[i];
+    }
+}
+
+// The rigid change from `before` to `after` (both frames in one space): `after` = Compose(before,
+// out), so a frame placed at `before` this image is moved as the stops moved the other. False
+// when either is not rigid.
+inline bool RigidDelta(const float before[16], const float after[16], float out[16]) {
+    if (!nativesword::Rigid(before) || !nativesword::Rigid(after)) {
+        return false;
+    }
+    // before's inverse: its rows' transpose, and the place brought back.
+    float inv[16] = {};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            inv[r * 4 + c] = before[c * 4 + r];
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        inv[12 + k] = -(before[12] * inv[k] + before[13] * inv[4 + k] + before[14] * inv[8 + k]);
+    }
+    inv[15] = 1.0f;
+    nativedraw::Compose(inv, after, out);
+    return nativesword::Rigid(out);
+}
+// A hand (its wrist point and two ways) moved by that change.
+inline void MoveByDelta(const float delta[16], float wrist[3], float fingers[3], float thumb[3]) {
+    float w[3];
+    nativedraw::ToModel(wrist, delta, w);
+    for (int k = 0; k < 3; ++k) {
+        wrist[k] = w[k];
+    }
+    for (float* way : {fingers, thumb}) {
+        const float v[3] = {way[0], way[1], way[2]};
+        for (int k = 0; k < 3; ++k) {
+            way[k] = v[0] * delta[k] + v[1] * delta[4 + k] + v[2] * delta[8 + k];
+        }
+    }
 }
 
 // --- The take ---------------------------------------------------------------------------------

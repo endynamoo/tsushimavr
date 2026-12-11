@@ -29,7 +29,9 @@
 //
 // Words: "off", "probe", "pull", "take", "range 15" (m), "watch 120" (s), "every 1" (s), "max 8" (weapons
 // followed), "turn 0", "slide 0", "damage 0", "nopoles" (docs/MORE-WEAPONS.md P1: `take` takes the
-// poles too, spears, halberds, pikes, glaives and bladed staffs; `nopoles` keeps it to swords).
+// poles too, spears, halberds, pikes, glaives and bladed staffs; `nopoles` keeps it to swords),
+// "pole_head high" (P1b: which end of a pole's box its head is at; `low` turns every pole round,
+// should the headset show the haft's butt ahead of the hand).
 
 #include <cmath>
 #include <cstdint>
@@ -75,6 +77,7 @@ struct Switch {
     bool pull = false;
     bool take = false;      // E3: take them (implies pull)
     bool poles = false;     // P1: take poles too (on with `take`; `nopoles`: swords only)
+    bool poleHeadLow = false;  // P1b: `pole_head low`: a pole's head is at its box's low end
     bool probe = false;     // P0: the lines for P1 to P3 (log only)
     float range = 1500.0f;  // cm
     float watch = 120.0f;   // s
@@ -108,6 +111,14 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "take") s.take = s.pull = true;
         else if (word == "poles") s.take = s.pull = true;
         else if (word == "nopoles") noPoles = true;
+        else if (word == "pole_head") {
+            const size_t back = at;
+            if (deathprobe::NextWord(text, &at, &value) && (value == "low" || value == "high")) {
+                s.poleHeadLow = value == "low";
+            } else {
+                at = back;
+            }
+        }
         else if (word == "turn" && number(-180.0f, 180.0f)) s.turn = v;
         else if (word == "slide" && number(-20.0f, 20.0f)) s.slide = v;
         else if (word == "damage" && number(0.0f, 3.0f)) s.damage = v;
@@ -139,7 +150,9 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                              "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
                              "damage %s%.2f)",
                              s.range / 100.0f, s.watch, s.every, s.most,
-                             s.poles ? " or spearman's pole (both hands steer it)" : " (nopoles: no poles)",
+                             !s.poles ? " (nopoles: no poles)"
+                             : s.poleHeadLow ? " or spearman's pole (both hands steer it; pole_head low: its head at its box's low end)"
+                                             : " or spearman's pole (both hands steer it)",
                              s.turn, s.slide, s.damage > 0.0f ? "" : "its class's, not ", s.damage);
     }
     return n + std::snprintf(out, size,

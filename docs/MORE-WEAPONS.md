@@ -348,8 +348,35 @@ system for weapon handling": a pole is rows of data in the katana's weapon syste
 - Highlight: a loose pole lit along its haft (`LitRange`).
 - Not yet: the haft's hit still bleeds and may dismember (the blood and dismember paths are not
   told the zone); the main hand is not turned to the haft's line (the fist lies along the hand's
-  own way); handing over to the support hand when the real one lets go (it drops); collision of
-  the 2.6 m pole with Jin and walls (held foreign weapons have none yet).
+  own way); handing over to the support hand when the real one lets go (it drops).
+
+**P1b, 2026-12-11 (`feat/weapons-p1b`), untested in the game.** The owner, from the headset:
+"Spears were missing collisions as well when I tried it earlier, we should check the halberd as
+well." Log of that bout: `foreign: TOOK 4E8A0CD0000 (an enemy's spear, type 15, box -126..142,
+268 cm)` and `two-hand: an enemy's spear right + left at 37.1 cm along the haft`, with no
+`swordbody:`/`swordtouch:` line for it: held enemy weapons were placed from the player's hand
+and never went through the katana's stops.
+
+- **The same stops as the katana** (`CameraProbe.cpp StopForeign`): a third touch slot
+  (`kForeignSlot`) for `TouchSword`/`TouchSwordWorld` (walls, rocks, trees, the ground: the
+  BladeTouch rays along the whole shape, butt to tip) and `StopSwordAtBody<kForeignSlot>` (his
+  body, his scabbard and sheath; a pole never "goes in" a scabbard). Both now take the weapon's
+  own frame. PoseForeign gives the frame in the holding hand's joint (both palms included); the
+  next image's arms build it from the player's hand, stop it, move the real hand (by the stops)
+  and a pole's support hand (`ForeignWeapon.h RigidDelta`, `MoveByDelta`), and PoseForeign
+  places the weapon by the same change. The contact buzz goes to the hands that hold it.
+- **Shape**: `BodyShapeOf`, a pole's whole length (the butt too), haft radius 2 cm, the head as a
+  blade; `TouchShape` already runs butt, hand, head start, head, tip.
+- **Meeting enemies**: a pole's swing points (`SwingZ`) now run from 5 cm in from the butt (five
+  along the haft) to the tip (four in the head), so real hits and blocks follow the whole pole:
+  the haft shoves at 0.4, the head cuts, the point thrusts.
+- **Which end is the head**: still assumed the box's high end (no log line can tell). If the
+  headset shows the butt ahead of the hand, `enemy_weapons.txt` `pole_head low` turns every pole
+  round (`FlipFrame` at the game's object: the take, the glide's start, each write), no rebuild.
+- Live checks: the pole stops at walls, trees and the ground and at Jin's torso and legs (log
+  `swordtouch:`/`swordbody:`/`collide:` lines); BladeTouch lets go at 60 cm of any point
+  (`kMost`), which a 140 cm reach past the hand may reach quickly; the support hand stays on the
+  haft while it is stopped.
 
 - **Data:** `kClasses` rows for 15, 16, 48, 53, 59: damage 0.9 (thrust 1.2, halberd cut 1.1),
   mass 1.25 (halberd 1.4), forward grip, `handle` = the haft, one long anchor, the head's swing

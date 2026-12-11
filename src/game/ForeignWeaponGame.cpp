@@ -333,7 +333,7 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
             SideName(side), static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type));
         return false;
     }
-    const Foreign f = Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage, holdAt);
+    const Foreign f = Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage, holdAt, sw.poleHeadLow);
     if (!f.ok) {
         Log("%s: the %s grip at %llX (type %d, %s, box %.0f..%.0f): not taken: %s", kName, SideName(side),
             static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type), l.low, l.high, f.why);
@@ -374,7 +374,7 @@ bool NowTaken(Now* out) {
     out->take = g_take;
     if (out->phase == Phase::Idle) return false;
     out->foreign = g_foreign;
-    std::memcpy(out->from, g_from, sizeof(g_from));
+    FlipFrame(g_foreign.flipped, g_from, out->from);  // the def's frame (P1b `pole_head low`)
     return true;
 }
 
@@ -390,7 +390,7 @@ void Arrived(uint32_t take) {
 void Place(uint32_t take, const float world[16]) {
     std::lock_guard guard(g_lock);
     if (take != g_take || !g_holder.Holding() || !nativesword::Rigid(world)) return;
-    std::memcpy(g_place, world, sizeof(g_place));
+    FlipFrame(g_foreign.flipped, world, g_place);  // the game's object frame (P1b `pole_head low`)
     g_placeKnown = true;
     g_placeTick = GetTickCount64();  // the game's thread writes it (Step)
 }
