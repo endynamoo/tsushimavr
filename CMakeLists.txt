@@ -148,6 +148,7 @@ add_library(tsushimavr SHARED
     src/platform/DriverStack.cpp
     src/platform/DrawTrace.cpp
     src/platform/SliceProbe.cpp
+    src/render/SliceVariant.cpp
     src/render/HudSplit.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
@@ -1033,6 +1034,28 @@ add_executable(slice_selftest tests/slice_selftest.cpp tests/slice_vtable.cpp)
 target_include_directories(slice_selftest PRIVATE src)
 target_compile_options(slice_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(slice_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Mesh slicing's stage 1 on the software device (WARP): the GS written from a VS's outputs links
+# to it (fxc, and dxc from the SDK when it is there), the cut's root constants append, a captured
+# pipeline plus the GS draws only what is below the plane (src/render/SliceCut.h,
+# src/render/SliceVariant.cpp). Run:
+#   build\bin\slice_gs_selftest.exe
+add_executable(slice_gs_selftest tests/slice_gs_selftest.cpp src/render/SliceVariant.cpp)
+target_include_directories(slice_gs_selftest PRIVATE src)
+target_compile_definitions(slice_gs_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+if(TSV_DXC)
+    get_filename_component(TSV_DXC_DIR "${TSV_DXC}" DIRECTORY)
+    file(TO_NATIVE_PATH "${TSV_DXC_DIR}" TSV_DXC_DIR_NATIVE)
+    string(REPLACE "\\" "\\\\" TSV_DXC_DIR_ESCAPED "${TSV_DXC_DIR_NATIVE}")
+    target_compile_definitions(slice_gs_selftest PRIVATE "TSV_DXC_DIR=L\"${TSV_DXC_DIR_ESCAPED}\"")
+endif()
+target_compile_options(slice_gs_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(slice_gs_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(slice_gs_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

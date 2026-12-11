@@ -34,11 +34,12 @@ constexpr size_t kLoadPipeline = 13;                 // ID3D12PipelineLibrary1
 
 // ------------------------------------------------------------------ slice.txt
 
-enum class Mode : uint8_t { Off, Probe };
+enum class Mode : uint8_t { Off, Probe, On };
 
-// The file's words. Stage 0 only has the probe: a file with no word, or with `probe`, is the
-// probe; `off` turns it off. `on` and `fixed` are stage 1's (not built yet): read as the probe,
-// with `*later` set so the log can say so. Any other word sets `*unknown`.
+// The file's mode word only (render/SliceCut.h ParseConfig reads every word): no word, or
+// `probe`, is stage 0's probe; `on` and `fixed` are stage 1 (the probe as well); `off` turns it
+// off. The last mode word wins. `*later` is kept for old callers and is always false now;
+// `*unknown` is set by ParseConfig's words only (ParseMode skips the others).
 inline Mode ParseMode(const std::string& text, bool* later = nullptr, bool* unknown = nullptr) {
     if (later) *later = false;
     if (unknown) *unknown = false;
@@ -60,15 +61,12 @@ inline Mode ParseMode(const std::string& text, bool* later = nullptr, bool* unkn
         }
         const std::string word = text.substr(i, j - i);
         i = j;
-        if (word.empty()) continue;
         if (word == "off") {
             mode = Mode::Off;
         } else if (word == "probe") {
             mode = Mode::Probe;
         } else if (word == "on" || word == "fixed") {
-            if (later) *later = true;
-        } else if (unknown) {
-            *unknown = true;
+            mode = Mode::On;
         }
     }
     return mode;
@@ -145,7 +143,7 @@ inline bool ForEachPart(const uint8_t* data, size_t size, Fn&& part) {
 inline void ParseSignature(const char fourcc[4], const uint8_t* p, uint32_t size, ShaderInfo* out) {
     if (size < 8) return;
     const bool five = std::memcmp(fourcc, "OSG5", 4) == 0;
-    const bool one = std::memcmp(fourcc, "OSG1", 4) == 0;
+    const bool one = std::memcmp(fourcc, "OSG1", 4) == 0 || std::memcmp(fourcc, "ISG1", 4) == 0;
     const uint32_t stride = one ? 32 : five ? 28 : 24;
     const uint32_t count = Read32(p);
     const uint32_t first = Read32(p + 4);
@@ -355,6 +353,17 @@ inline bool ParseRootSignature(const uint8_t* blob, size_t size, RootSigInfo* ou
     return ParseRts0(blob, size, out);
 }
 
+// A root signature blob that is a whole shader (a root signature taken from a shader's RTS0):
+// the container has program code too. Stage 1 leaves those as they are.
+inline bool ShaderInside(const uint8_t* blob, size_t size) {
+    bool code = false;
+    ForEachPart(blob, size, [&](const uint8_t* head, const uint8_t*, uint32_t) {
+        code = code || std::memcmp(head, "DXIL", 4) == 0 || std::memcmp(head, "SHEX", 4) == 0 ||
+               std::memcmp(head, "SHDR", 4) == 0;
+    });
+    return code;
+}
+
 inline bool RoomForRootCbv(const RootSigInfo& r) {
     return r.parsed && r.dwords + kRootCbvDwords <= kRootDwordLimit && r.params < 64;
 }
@@ -364,6 +373,7 @@ constexpr uint32_t kFlagInputLayout = 0x1;
 constexpr uint32_t kFlagDenyVs = 0x2;
 constexpr uint32_t kFlagDenyGs = 0x10;
 constexpr uint32_t kFlagDenyPs = 0x20;
+constexpr uint32_t kFlagLocal = 0x80;            // LOCAL_ROOT_SIGNATURE (ray tracing)
 constexpr uint32_t kFlagHeapIndexed = 0x400;     // CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED (SM 6.6)
 constexpr uint32_t kFlagSamplerIndexed = 0x800;  // SAMPLER_HEAP_DIRECTLY_INDEXED
 

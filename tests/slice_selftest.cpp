@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "render/Slice.h"
+#include "render/SliceCut.h"
 
 using namespace tsv::slice;
 
@@ -289,8 +290,9 @@ void TestPassesAndMode() {
     Check("mode: probe", ParseMode("probe\r\n") == Mode::Probe);
     Check("mode: off", ParseMode("  off ") == Mode::Off);
     Check("mode: comment", ParseMode("# off\nprobe") == Mode::Probe);
-    Check("mode: stage 1 words", ParseMode("fixed", &later, &unknown) == Mode::Probe && later && !unknown);
-    Check("mode: unknown word", ParseMode("probe banana", &later, &unknown) == Mode::Probe && unknown);
+    Check("mode: stage 1 words", ParseMode("fixed", &later, &unknown) == Mode::On && !later &&
+                                     ParseMode("on visual on") == Mode::On);
+    Check("mode: the last mode word wins", ParseMode("on off") == Mode::Off && ParseMode("off probe") == Mode::Probe);
 }
 
 void TestVerdict() {
@@ -318,6 +320,256 @@ void TestVerdict() {
 
 }  // namespace
 
+struct P3 {
+    float v[3];
+    operator const float*() const { return v; }
+};
+
+void TestConfig() {
+    Config c = ParseConfig("");
+    Check("config: empty is the probe, visual off", c.mode == Mode::Probe && !c.visual && !Active(c));
+    c = ParseConfig("on");
+    Check("config: on", Active(c) && !c.fixed && !c.visual && c.mushin && c.twoHand);
+    Check("config: the doc's defaults", c.speed == 2500.0f && c.sweep == 120.0f && c.power == 1.0f &&
+                                            c.mushinPower == 0.8f && c.across == 30.0f && c.gapMs == 400 &&
+                                            c.skipBrutes && c.tell == Tell::Address);
+    c = ParseConfig("fixed visual on height 110 # a comment\nspeed 3000 power 1.2 mushin off tell either gap 0");
+    Check("config: words and numbers", Active(c) && c.fixed && c.visual && c.height == 110.0f &&
+                                           c.speed == 3000.0f && c.power == 1.2f && !c.mushin &&
+                                           c.tell == Tell::Either && c.gapMs == 0 && !c.unknown);
+    c = ParseConfig("on cap on push 0.4 banana");
+    Check("config: later words, unknown words", c.later && c.unknown && Active(c));
+    c = ParseConfig("on visual");
+    Check("config: `visual` without on/off is unknown", c.unknown && !c.visual);
+    Check("config: described", DescribeConfig(ParseConfig("on")).find("visual off") != std::string::npos &&
+                                   DescribeConfig(ParseConfig("")) == "probe only (stage 0)");
+}
+
+void TestPlane() {
+    const float at[3] = {0, 0, 120};
+    const float level[3] = {0, 100, 0}, across[3] = {100, 0, 0};  // a level swing
+    Plane p = FromBlade(at, level, across);
+    Check("plane: a level swing is a level plane", p.valid && std::fabs(p.n[2] - 1.0f) < 1e-5f &&
+                                                       std::fabs(p.d + 120.0f) < 1e-3f);
+    Check("plane: above is cut", Side(p, P3{{0, 0, 150}}) > 0.0f &&
+                                     Side(p, P3{{0, 0, 90}}) < 0.0f);
+    Check("plane: 90 deg to the spine", std::fabs(AngleToSpine(p) - 90.0f) < 0.01f);
+    // The same swing the other way round still keeps the head's side above.
+    const float back[3] = {-100, 0, 0};
+    p = FromBlade(at, level, back);
+    Check("plane: n points up whichever way the swing went", p.valid && p.n[2] > 0.99f);
+    // A diagonal: blade along y, motion down and across at 45 deg.
+    const float diag[3] = {100, 0, -100};
+    p = FromBlade(at, level, diag);
+    Check("plane: a 45 deg cut", p.valid && std::fabs(AngleToSpine(p) - 45.0f) < 0.1f);
+    // A thrust: motion along the blade.
+    const float along[3] = {0, 300, 5};
+    Check("plane: a thrust has none", !FromBlade(at, level, along).valid);
+    Check("plane: no motion has none", !FromBlade(at, level, P3{{0, 0, 0}}).valid);
+    // Vertical: blade up, motion across: along the spine.
+    p = FromBlade(at, P3{{0, 0, 100}}, across);
+    Check("plane: a vertical cut is 0 deg to the spine", p.valid && AngleToSpine(p) < 0.01f);
+    Check("plane: level", Level(130.0f).valid && Side(Level(130.0f), P3{{5, 5, 131}}) > 0.0f);
+}
+
+void TestGate() {
+    const Config on = ParseConfig("on");
+    HitFacts f;
+    f.killed = true;
+    f.height = 110.0f;
+    f.at[2] = 110.0f;
+    f.blade[1] = 100.0f;
+    f.move[0] = 2000.0f;
+    f.move[2] = -1000.0f;
+    f.power = 1.1f;
+    f.peak = 2800.0f;
+    f.swept = 140.0f;
+    f.twoHands = true;
+    Check("gate: a hard two-handed kill across the torso", Judge(f, on).slice() &&
+                                                            Judge(f, on).trigger == Trigger::TwoHands);
+    Check("gate: off without `on`", Judge(f, ParseConfig("probe")).why == Why::Off);
+    HitFacts g = f;
+    g.killed = false;
+    Check("gate: not a kill", Judge(g, on).why == Why::NotKilled);
+    g = f;
+    g.twoHands = false;
+    Check("gate: one hand never", Judge(g, on).why == Why::OneHand);
+    g.peak = 4800.0f;
+    Check("gate: one hand never, however fast", Judge(g, on).why == Why::OneHand);
+    g = f;
+    g.peak = 2400.0f;
+    Check("gate: slow", Judge(g, on).why == Why::Slow);
+    g = f;
+    g.swept = 100.0f;
+    Check("gate: short", Judge(g, on).why == Why::Short);
+    g = f;
+    g.power = 0.97f;
+    Check("gate: weak (the median kill)", Judge(g, on).why == Why::Weak);
+    g = f;
+    g.twoHands = false;
+    g.peak = 0.0f;
+    g.mushin = true;
+    g.power = 0.9f;
+    Check("gate: Mushin, one hand, slow, power 0.9", Judge(g, on).slice() && Judge(g, on).trigger == Trigger::Mushin);
+    g.power = 0.5f;
+    Check("gate: Mushin, too weak", Judge(g, on).why == Why::MushinWeak);
+    g.power = 0.9f;
+    Check("gate: Mushin off", Judge(g, ParseConfig("on mushin off")).why == Why::MushinOff);
+    g = f;
+    g.thrust = true;
+    Check("gate: a thrust", Judge(g, on).why == Why::Thrust);
+    g = f;
+    g.height = 160.0f;
+    Check("gate: the neck is decapitation's", Judge(g, on).why == Why::Neck);
+    g.height = 60.0f;
+    Check("gate: the legs", Judge(g, on).why == Why::Legs);
+    g = f;
+    g.blade[1] = 0.0f;
+    g.blade[2] = 100.0f;  // blade up, swung across: along the spine
+    g.move[2] = 0.0f;
+    Check("gate: along the spine", Judge(g, on).why == Why::Along);
+    g = f;
+    g.brute = true;
+    Check("gate: brutes skipped", Judge(g, on).why == Why::Brute);
+    Check("gate: brutes cut with skip_brutes off", Judge(g, ParseConfig("on skip_brutes off")).slice());
+    g = f;
+    g.boss = true;
+    Check("gate: bosses", Judge(g, on).why == Why::Boss);
+    g = f;
+    g.ally = true;
+    Check("gate: allies", Judge(g, on).why == Why::Ally);
+    g = f;
+    g.kageKubi = true;
+    Check("gate: Kage-Kubi's target", Judge(g, on).why == Why::KageKubi);
+    g = f;
+    g.thrust = true;
+    g.twoHands = false;
+    g.height = 100.0f;
+    g.at[2] = 100.0f;
+    const Decision fixed = Judge(g, ParseConfig("fixed"));
+    Check("gate: `fixed` cuts any kill level at 120 cm above his feet",
+          fixed.slice() && fixed.trigger == Trigger::Fixed && std::fabs(fixed.plane.d + 120.0f) < 1e-3f);
+    Check("gate: `fixed` still skips allies", Judge(f, ParseConfig("fixed")).slice() && [&] {
+        HitFacts a = f;
+        a.ally = true;
+        return Judge(a, ParseConfig("fixed")).why == Why::Ally;
+    }());
+    Check("gate: described", DescribeDecision(f, Judge(f, on)).find("sliced") != std::string::npos);
+    Check("gate: the rate", Admit(1000, 0, on) && !Admit(1300, 1000, on) && Admit(1400, 1000, on));
+    IsBrute("OniBruteElite") ? Check("gate: brute names", true) : Check("gate: brute names", false);
+}
+
+void TestClip() {
+    // A row-vector view-projection: camera at the origin looking along +y, Z up.
+    const float s = 1.5f, n = 10.0f, fz = 1e7f;
+    const float V[16] = {1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1};
+    const float P[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, n / (n - fz), 1, 0, 0, -n * fz / (n - fz), 0};
+    float vp[16];
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            float sum = 0;
+            for (int k = 0; k < 4; ++k) sum += V[r * 4 + k] * P[k * 4 + c];
+            vp[r * 4 + c] = sum;
+        }
+    }
+    float inv[16];
+    Check("clip: the reverse-Z projection inverts", Invert4(vp, inv));
+    const float at[3] = {0, 300, 100}, blade[3] = {0, 50, 0}, move[3] = {100, 0, -60};
+    const Plane p = FromBlade(at, blade, move);
+    float clip[4];
+    Check("clip: the plane in clip space", ClipPlane(vp, p, clip));
+    bool agree = true;
+    int checked = 0;
+    for (int i = 0; i < 200; ++i) {
+        const float x[3] = {-200.0f + 2.0f * i, 150.0f + 3.0f * (i % 50), -50.0f + 1.5f * i};
+        float c[4];
+        Project(vp, x, c);
+        const float side = Side(p, x);
+        if (std::fabs(side) < 0.5f) continue;
+        const float dist = LowerClipDistance(clip, c);
+        agree = agree && ((dist >= 0.0f) == (side < 0.0f)) && std::fabs(dist + side) < 0.01f * (1.0f + std::fabs(side));
+        ++checked;
+    }
+    Check("clip: the GS's clip distance is the world's, negated (kept below)", agree && checked > 150);
+    const float singular[16] = {};
+    Check("clip: a singular matrix refused", !ClipPlane(singular, p, clip));
+    Check("clip: no plane refused", !ClipPlane(vp, Plane{}, clip));
+}
+
+void TestAppendAndGs() {
+    RootSigInfo r;
+    r.parsed = true;
+    r.version = 1;
+    r.params = 5;
+    r.dwords = 40;
+    r.flags = kFlagDenyGs | kFlagInputLayout;
+    AppendPlan a = PlanAppend(r, false);
+    Check("append: fits, last, GS allowed", a.ok && a.param == 5 && a.dwordsAfter == 44 && a.clearDenyGs);
+    r.dwords = 61;
+    Check("append: 61 + 4 does not fit", !PlanAppend(r, false).ok);
+    r.dwords = 60;
+    Check("append: 60 + 4 fits exactly", PlanAppend(r, false).ok);
+    Check("append: its space taken", !PlanAppend(r, true).ok);
+    r.version = 3;
+    Check("append: version 1.2 refused", !PlanAppend(r, false).ok);
+    r.version = 2;
+    r.flags = kFlagLocal;
+    Check("append: a local root signature refused", !PlanAppend(r, false).ok);
+    Check("append: not parsed", !PlanAppend(RootSigInfo{}, false).ok);
+
+    ShaderInfo vs;
+    vs.kind = Container::Dxbc;
+    vs.programType = 1;
+    std::memcpy(vs.outputPart, "OSGN", 5);
+    auto add = [&](const char* name, uint32_t index, uint32_t sv, uint32_t type, uint32_t reg, uint8_t mask) {
+        SigElement& e = vs.out[vs.outputs++];
+        std::snprintf(e.name, sizeof(e.name), "%s", name);
+        e.index = index;
+        e.systemValue = sv;
+        e.componentType = type;
+        e.reg = reg;
+        e.mask = mask;
+    };
+    add("TEXCOORD", 1, 0, 3, 1, 0xC);
+    add("SV_Position", 0, 1, 3, 2, 0xF);
+    add("TEXCOORD", 0, 0, 3, 1, 0x3);
+    add("TEXCOORD", 2, 0, 1, 0, 0x1);
+    Check("gs: a fine signature", GsRefusal(vs) == nullptr);
+    const std::string src = GsSource(vs, false);
+    Check("gs: register order (TEXCOORD2 r0, TEXCOORD0 r1.xy, TEXCOORD1 r1.zw, SV_Position r2)",
+          src.find("uint e0 : TEXCOORD2;") != std::string::npos &&
+              src.find("float2 e1 : TEXCOORD0;") != std::string::npos &&
+              src.find("float2 e2 : TEXCOORD1;") != std::string::npos &&
+              src.find("float4 e3 : SV_Position0;") != std::string::npos);
+    Check("gs: clips by the position", src.find("-dot(g_plane, v[i].e3)") != std::string::npos &&
+                                           src.find("space7401") != std::string::npos &&
+                                           src.find("SV_ClipDistance0") != std::string::npos);
+    const std::string link = GsSource(vs, true);
+    Check("gs: the link test has no constants", link.find("cbuffer") == std::string::npos &&
+                                                    link.find("sliceClip = 1.0") != std::string::npos);
+    ShaderInfo bad = vs;
+    bad.out[0].mask = 0x5;
+    Check("gs: a gap in a mask refused", GsRefusal(bad) != nullptr);
+    bad = vs;
+    bad.out[3].systemValue = 2;
+    Check("gs: clip distances already refused", GsRefusal(bad) != nullptr);
+    bad = vs;
+    bad.out[1].systemValue = 0;
+    Check("gs: no SV_Position refused", GsRefusal(bad) != nullptr);
+    bad = vs;
+    bad.programType = 0;
+    Check("gs: a pixel shader refused", GsRefusal(bad) != nullptr);
+    bad = vs;
+    std::snprintf(bad.out[0].name, sizeof(bad.out[0].name), "TEX COORD");
+    Check("gs: a name HLSL cannot write refused", GsRefusal(bad) != nullptr);
+
+    CutTally t;
+    t.his = 31;
+    t.cut = 20;
+    t.notMain = 11;
+    Check("tally: described", DescribeCutTally(t).find("his draws 31: cut 20") != std::string::npos);
+}
+
 int main() {
     Check("vtable: slots and numbers match the SDK", VtableChecks() == 1);
     TestShaders();
@@ -325,6 +577,11 @@ int main() {
     TestMatrices();
     TestPassesAndMode();
     TestVerdict();
+    TestConfig();
+    TestPlane();
+    TestGate();
+    TestClip();
+    TestAppendAndGs();
     std::printf("slice: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

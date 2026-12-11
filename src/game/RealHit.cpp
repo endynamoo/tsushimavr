@@ -37,6 +37,7 @@
 #include "game/HitReactBodyGame.h"
 #include "game/HitReactGame.h"
 #include "game/DismemberGame.h"
+#include "platform/SliceProbe.h"
 #include "game/DodgeCounter.h"
 #include "game/DodgeWindowGame.h"
 #include "game/ParryCounter.h"
@@ -5301,6 +5302,10 @@ int ToDismember(const Hit& hit, bool thrust, float speed, bool killed, float bef
     const dismember::Blow b =
         BlowOf(hit, thrust, speed, killed, before, hilt, tip, via, animal, horse);
     dismember::NoteHit(b);
+    // slice.txt `on`/`fixed` (docs/MESH-SLICING.md stage 1): the gate needs the stroke's grip,
+    // peak and sweep, which the blow does not carry.
+    sliceprobe::NoteBlow(b, g_heavy.number() == g_swing.number() && g_heavy.verdict().twoHands,
+                         std::fmax(g_swing.peak(), speed), g_swing.swept());
     const int spots = gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
     deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
     ragdoll::NoteHit(b);  // ragdoll.txt: the killing blow's push (RagdollGame.h)

@@ -418,29 +418,51 @@ HRESULT STDMETHODCALLTYPE HookReset(List* self, ID3D12CommandAllocator* allocato
         self, allocator, pso);
 }
 
-// The marked enemy's draw (slice.txt): a line before it in the trace.
-void MarkSlice(List* self, int kind) {
-    const uint32_t mark = sliceprobe::OnDraw(self, kind);
+// The marked enemy's draw (slice.txt): a line before it in the trace. Stage 1 (`visual on`,
+// during a cut): `swap` gets the variant to draw his main-pass draw with.
+void MarkSlice(List* self, int kind, sliceprobe::Swap* swap) {
+    const uint32_t mark = sliceprobe::OnDraw(self, kind, swap);
     if (mark && Capturing()) Put(kSliceDraw, self, mark & 0xFF, mark >> 8);
+}
+
+// The swap around one draw, through the originals (the probe's own hooks never see it, so the
+// list's state as the game set it stays what the probe tracks): the variant and the cut's
+// constants before, the game's pipeline after. The game's root signature and arguments stay.
+void SwapIn(List* self, const sliceprobe::Swap& swap) {
+    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12PipelineState*)>(self, kSlotPipeline)(self,
+                                                                                         swap.pso);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, const void*, UINT)>(self, kSlotRoot32s)(
+        self, swap.param, 4, swap.plane, 0);
+}
+
+void SwapOut(List* self, const sliceprobe::Swap& swap) {
+    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12PipelineState*)>(self, kSlotPipeline)(
+        self, swap.restore);
 }
 
 void STDMETHODCALLTYPE HookDraw(List* self, UINT vertices, UINT instances, UINT firstVertex,
                                 UINT firstInstance) {
-    MarkSlice(self, 0);
+    sliceprobe::Swap swap;
+    MarkSlice(self, 0, &swap);
     if (Capturing()) Put(kDraw, self, vertices, instances, firstVertex, firstInstance);
+    if (swap.pso) SwapIn(self, swap);
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, UINT)>(self, kSlotDraw)(
         self, vertices, instances, firstVertex, firstInstance);
+    if (swap.pso) SwapOut(self, swap);
 }
 
 void STDMETHODCALLTYPE HookDrawIndexed(List* self, UINT indices, UINT instances, UINT firstIndex,
                                        INT baseVertex, UINT firstInstance) {
-    MarkSlice(self, 1);
+    sliceprobe::Swap swap;
+    MarkSlice(self, 1, &swap);
     if (Capturing()) {
         Put(kDrawIndexed, self, indices, instances, firstIndex,
             static_cast<uint32_t>(baseVertex), firstInstance);
     }
+    if (swap.pso) SwapIn(self, swap);
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, INT, UINT)>(self, kSlotDrawIndexed)(
         self, indices, instances, firstIndex, baseVertex, firstInstance);
+    if (swap.pso) SwapOut(self, swap);
 }
 
 void STDMETHODCALLTYPE HookPipeline(List* self, ID3D12PipelineState* pso) {
@@ -559,14 +581,17 @@ void STDMETHODCALLTYPE HookEndEvent(List* self) {
 void STDMETHODCALLTYPE HookIndirect(List* self, ID3D12CommandSignature* signature, UINT maxCount,
                                     ID3D12Resource* arguments, UINT64 argumentOffset,
                                     ID3D12Resource* countBuffer, UINT64 countOffset) {
-    MarkSlice(self, 2);
+    sliceprobe::Swap swap;
+    MarkSlice(self, 2, &swap);
     if (Capturing()) {
         Put(kIndirect, self, Ptr(signature), maxCount, Ptr(arguments), argumentOffset,
             Ptr(countBuffer));
     }
+    if (swap.pso) SwapIn(self, swap);
     Original<void(STDMETHODCALLTYPE*)(List*, ID3D12CommandSignature*, UINT, ID3D12Resource*, UINT64,
                                       ID3D12Resource*, UINT64)>(self, kSlotIndirect)(
         self, signature, maxCount, arguments, argumentOffset, countBuffer, countOffset);
+    if (swap.pso) SwapOut(self, swap);
 }
 
 // The game's barriers, discards and copies: only for the depth targets' states
