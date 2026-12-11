@@ -51,7 +51,8 @@ enum class Source : uint8_t {
 };
 inline constexpr int kSources = static_cast<int>(Source::Count);
 
-enum class Refusal : uint8_t { None, NotEnough, Cooldown, Off };
+// NoTarget: an ability that needs a target found none (Kage-Kubi with the tanto in the hand).
+enum class Refusal : uint8_t { None, NotEnough, Cooldown, Off, NoTarget };
 
 inline const char* AbilityId(Ability a) {
     switch (a) {
@@ -117,6 +118,7 @@ inline const char* RefusalName(Refusal r) {
         case Refusal::NotEnough: return "not enough Ki";
         case Refusal::Cooldown: return "cooldown";
         case Refusal::Off: return "off";
+        case Refusal::NoTarget: return "no target in front";
     }
     return "?";
 }
@@ -530,6 +532,7 @@ inline int RefuseText(const char* name, const Ask& ask, char* out, size_t size) 
         return std::snprintf(out, size, "%s: %.1f s", name, ask.leftMs / 1000.0);
     }
     if (ask.why == Refusal::Off) return std::snprintf(out, size, "%s: off", name);
+    if (ask.why == Refusal::NoTarget) return std::snprintf(out, size, "%s: no target in front", name);
     char need[24];
     KeysText(ask.need, need, sizeof(need));
     const int keys = KeysOf(ask.have);

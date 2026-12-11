@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 #include "game/Mushin.h"
@@ -479,6 +480,147 @@ inline int PickTarget(const mushin::Foe* foes, int n, bool headingKnown, float h
                       const Settings& s, float* apart = nullptr) {
     return mushin::PickDashTarget(foes, n, headingKnown, heading, s.range, apart);
 }
+
+// --- The target while Jin moves (2026-12-11) ---------------------------------------------------
+//
+// The owner: "The Kage-Kubi spell only works when you're not moving, and it should work while
+// you're moving as well." The log (12:27:05-12:27:14, running up a slope at 3.2-6.2 m/s toward a
+// group): six taps found "no target within 8.0 m in front", and the census a second later had the
+// nearest at 16.1, 12.4, 9.4 m; the halberdman the 7th tap took at 6.6 m was at 9.5 m 0.8 s before
+// (an 8 m reach the enemies walk into when Jin stands, but that a running Jin taps from just
+// outside), and 3 or 4 listed within 20 m were "not on the flat" (more than 2.5 m up the slope).
+// The gaze was known and the cone was not the cause (the one taken was in it).
+// So, while Jin moves: the reach grows by what he covers in kLeadS (at most kLeadMostCm), and
+// the height allowed grows with the distance on a slope (kSlope, at most kHeightMostCm), never
+// below the flat dash's 2.5 m (AllFoes.h kDashHeight), so a tower's archer is still left out.
+inline constexpr float kLeadS = 0.75f;          // s of Jin's own speed added to the reach
+inline constexpr float kLeadMostCm = 400.0f;    // at most this much more
+inline constexpr float kMovingCmS = 80.0f;      // slower than this: standing (no lead)
+inline constexpr float kHeightLeastCm = 250.0f;  // AllFoes.h kDashHeight
+inline constexpr float kSlope = 0.35f;           // cm up per cm on the flat (about 19 degrees)
+inline constexpr float kHeightMostCm = 500.0f;
+
+// The reach for a tap with Jin moving at `speedCmS` on the flat.
+inline float Reach(float range, float speedCmS) {
+    if (!(speedCmS >= kMovingCmS) || !std::isfinite(speedCmS)) return range;
+    const float lead = speedCmS * kLeadS;
+    return range + (lead < kLeadMostCm ? lead : kLeadMostCm);
+}
+
+// How far above or below Jin's feet one `flat` cm away may stand and still be a target.
+inline float HeightAllowed(float flat) {
+    const float slope = flat * kSlope;
+    if (!(slope > kHeightLeastCm)) return kHeightLeastCm;
+    return slope < kHeightMostCm ? slope : kHeightMostCm;
+}
+
+// Each listed enemy's verdict, for the pick and for the log.
+enum class Miss : uint8_t { Target, Far, Height, Behind, Unread };
+
+inline const char* MissName(Miss m) {
+    switch (m) {
+        case Miss::Target: return "in front, in reach";
+        case Miss::Far: return "too far";
+        case Miss::Height: return "too high or low";
+        case Miss::Behind: return "off the gaze";
+        case Miss::Unread: return "his place not read";
+    }
+    return "?";
+}
+
+struct Seen {
+    float dx = 0.0f, dy = 0.0f, dz = 0.0f;  // from Jin's feet, cm
+};
+
+// One enemy: `flat` cm on the flat, `offDeg` degrees off the gaze (0 with no gaze).
+inline Miss Judge(const Seen& e, bool headingKnown, float heading, float reach, float* flat = nullptr,
+                  float* offDeg = nullptr) {
+    const float cm = std::sqrt(e.dx * e.dx + e.dy * e.dy);
+    if (flat) *flat = cm;
+    if (offDeg) *offDeg = 0.0f;
+    if (!std::isfinite(cm) || !std::isfinite(e.dz)) return Miss::Unread;
+    float cosOff = 1.0f;
+    if (headingKnown && cm > 1.0f) {
+        cosOff = (e.dx * std::cos(heading) + e.dy * std::sin(heading)) / cm;
+        if (offDeg) {
+            const float c = cosOff > 1.0f ? 1.0f : (cosOff < -1.0f ? -1.0f : cosOff);
+            *offDeg = std::acos(c) * 57.29578f;
+        }
+    }
+    if (cm > reach) return Miss::Far;
+    if (std::fabs(e.dz) > HeightAllowed(cm)) return Miss::Height;
+    if (cosOff < mushin::kConeCos) return Miss::Behind;
+    return Miss::Target;
+}
+
+// The nearest Target of `n`, or -1; `why` (optional, n long) gets each one's verdict.
+inline int Pick(const Seen* seen, int n, bool headingKnown, float heading, float reach,
+                Miss* why = nullptr, float* apart = nullptr) {
+    int best = -1;
+    float bestCm = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        float cm = 0.0f;
+        const Miss m = Judge(seen[i], headingKnown, heading, reach, &cm);
+        if (why) why[i] = m;
+        if (m == Miss::Target && (best < 0 || cm < bestCm)) {
+            best = i;
+            bestCm = cm;
+        }
+    }
+    if (apart && best >= 0) *apart = bestCm;
+    return best;
+}
+
+// One enemy for the log: "A27000 9.6 m, 12 deg off, +0.3 m: too far".
+inline int SeenText(char* out, size_t size, uint64_t who, float flat, float dz, float offDeg, Miss m) {
+    return std::snprintf(out, size, "%06llX %.1f m, %.0f deg off, %+.1f m: %s",
+                         static_cast<unsigned long long>(who & 0xFFFFFF), flat / 100.0f, offDeg,
+                         dz / 100.0f, MissName(m));
+}
+
+// Jin's speed on the flat from his feet each image: smoothed over about kSmoothMs; a jump
+// faster than kJumpCmS (a blink, a load) or a gap over kGapMs starts it again.
+class MoveSpeed {
+public:
+    static constexpr uint64_t kSmoothMs = 150;
+    static constexpr uint64_t kGapMs = 500;
+    static constexpr float kJumpCmS = 2500.0f;
+
+    float Note(uint64_t now, float x, float y) {
+        if (!std::isfinite(x) || !std::isfinite(y)) return speed_;
+        if (!known_ || now - at_ > kGapMs) {  // the first, after a gap, or the clock went back
+            speed_ = 0.0f;
+            Keep(now, x, y);
+            return speed_;
+        }
+        if (now == at_) return speed_;  // the same tick of the clock (~16 ms): wait for the next
+        const float dt = static_cast<float>(now - at_);
+        const float dx = x - x_, dy = y - y_;
+        const float v = std::sqrt(dx * dx + dy * dy) * 1000.0f / dt;
+        Keep(now, x, y);
+        if (!(v <= kJumpCmS)) {
+            speed_ = 0.0f;
+            return speed_;
+        }
+        const float a = dt / (dt + static_cast<float>(kSmoothMs));
+        speed_ += (v - speed_) * a;
+        return speed_;
+    }
+    // The speed now, 0 if the last image is older than kGapMs.
+    float At(uint64_t now) const { return known_ && now - at_ <= kGapMs ? speed_ : 0.0f; }
+
+private:
+    void Keep(uint64_t now, float x, float y) {
+        known_ = true;
+        at_ = now;
+        x_ = x;
+        y_ = y;
+    }
+    bool known_ = false;
+    uint64_t at_ = 0;
+    float x_ = 0.0f, y_ = 0.0f;
+    float speed_ = 0.0f;
+};
 
 // --- The black-out on the headset -------------------------------------------------------------
 
