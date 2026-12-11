@@ -11059,7 +11059,11 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     if (!(control > 0.0f) && !(leftControl > 0.0f)) {
         // Mushin's focus goes on without the hands (MushinGame.h Drive): its sound and hits.
         mushin::Drive(g_mainImageBase, mushin::Hands{});
-        return {};  // climbing or rolling: the game has his arms
+        // A finisher has both arms too (control and leftControl 0, no pair): the pose job
+        // still runs, so the burn is not stalled (bout 293, 12:47:19: Chi-Homura ENDED 1.2 s
+        // into a finisher because only the pair's return below said so).
+        chihomura::PoseJobAlive();
+        return {};  // climbing, rolling or a finisher: the game has his arms
     }
     ProbeReinJoints(joints, count, false);  // bout 139
     nativearms::HandTarget targets[2]{};
