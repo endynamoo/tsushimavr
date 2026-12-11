@@ -461,7 +461,8 @@ All [static], read from the player's exe (v1053.9.1110.1020), our own disassembl
   destroy and free), a magic at `+0xC`, and a **weak-slot holder at `+0x10`**.
 - `+0x8427A0(obj+0x10, &slot)` registers a pointer slot with the object (the holder keeps one
   slot at `[+0x10]`, more in an array at `[+0x18]`); `+0x842890(obj+0x10, &slot)` takes it out.
-  When the object dies, every slot still registered with it is set to 0. A weak pointer is
+  When the object dies, every slot still registered with it is set to 0. **Correction (crash 12,
+  verified):** already when the object *ends* (`+0x848450`), whatever its count. A weak pointer is
   therefore valid or null, never stale, as long as every move of a slot is re-registered.
 - Weak, not counted: an encounter's roster lists, `roster+0x250` (its encounter), `member+0x28`
   (its roster), `member+0x70` (its person), a request's `+0x28` (its roster).
@@ -564,3 +565,79 @@ last 10 kept), else to the game folder as before. At the director's walks (`+0xA
 `r13`; `+0xA4B5F8`, in `r14`) the crash report logs, before the dump, the director, its encounter
 and both roster lists with each entry's vtable (`crash: listener: ...`): the next crash there names
 the null entry and its neighbours by itself.
+
+## Crash 12 (19:00:46.564, test/combined-2026-12-10c abbc824a): a cross-listed roster ended
+
+`+0xA49D23` reading `0x220`, rsi = `...B1E8` = slot [5] of encounter `0x25B8B390000`'s `+0x740`
+list (`...B1C0`, count 8); the listener: `[0..3]` = `...D700 DE80 D980 DC00` (the four systemic
+groups we multiplied; `+0x758` has only these four), `[4]` `...CF80`, `[5]` 0, `[6]` 0, `[7]`
+`...E100`. Two persons of ours were made in `...D700` at 19:00:39.750 (the game was in its menu
+from 19:00:20.4 to 19:00:40.3, so about 6 s of play before the crash).
+
+What occupied [5] and [6], and who emptied them:
+
+- **[live, the minidump]** The holds table in the mod's data (`RosterHolds`, filled by
+  `HoldEncounterOf(...D700)` in the order of the encounter's list) holds `...D700 DE80 D980 DC00
+  CF80 D200 D480 E100`: at 19:00:39.750 slot [5] was roster `0x25B8DE5D200` and [6]
+  `0x25B8DE5D480`, both live rosters (the person was asked only after both lists had read whole
+  for 3 s) and both held (+1 on their count; 0 holds failed).
+- **[live, the minidump]** The horde's tracked-roster table (`g_rosterList`, 128 slots) has count
+  126 and, where `...D200` and `...D480` were (indices 44, 45), the table's last two entries
+  (`...BA50F00`, `...BA50C80`), exactly what two `Remove`s leave. Only `Forget` removes, from the
+  roster end hook (`OnRosterEnd`, +0xB4AE80) or from `Look` for a roster whose vtable is gone;
+  held rosters keep their memory, so it was the end hook: **the game ended both rosters** (their
+  entity tree's end) between 19:00:39.75 and 19:00:46.56.
+- **[live]** Nothing of the mod's ended them: the mod ends only its own persons with +0x849E30,
+  and both of ours are still in `MadePeople` in the dump (person, roster `...D700`, encounter
+  `...B390000`); no seamless stop, no calm-stop line, no defeat (never called since cab40329).
+- **[live]** Their end did not end our persons: `RosterEnded` takes the persons of the ending
+  roster or of **its own** encounter (`roster+0x250`); our persons are still in the table, so
+  `...D200`'s and `...D480`'s own encounter was not `...B390000`. They were rosters of other
+  groups that `...B390000` also lists in `+0x740` (not in `+0x758`).
+- **[static, verified]** The end of an entity (`+0x848450`, the base end called at the end of the
+  roster's end `+0xB4AE80`) clears **every weak slot registered with it at that moment**
+  (`+0x84856E..+0x8485ED`: a plain slot is set to 0 and unregistered with `+0x842890`, a tagged one
+  gets its callback), whatever its count. The destructor (`+0x7E0420 -> +0x572D20`) does the same
+  for anything registered later. So "a weak pointer goes null when its object dies" (above) is
+  wrong: it goes null when its object **ends**, and **the holds never kept a slot**: a held
+  roster that ends still leaves a null in every list that names it. This is why crash 11 (no holds)
+  and crash 12 (holds) are the same crash.
+- **[static]** The two lists differ: `+0x897020` adds a group's rosters to both `+0x740` and
+  `+0x758`; `+0x8970B0` (a data setter, registered at `+0x26DC13`) adds to `+0x740` alone. That
+  is how other groups' rosters get into an encounter's `+0x740`.
+- **[static]** The director's update (`+0xA47070`) calls `+0xA49CE0` every time; it walks
+  `[encounter+0x740]` (count `+0x748`, end pointer taken once at the start) and reads each entry's
+  `+0x220` with no null test. The director runs for an encounter in state 1 or 2 (`+0x5A8`; the
+  dump: 1) whose entity is live (`+0x8CCC04..+0x8CD4E4`).
+- **[hypothesis]** Why the game's own play does not trip on it: an encounter whose `+0x740` names
+  another group's roster is not active while that group unloads (it unloads with the area, or
+  only later). Our two persons were made 74 m from Jin in `...D700`, and in crashes 11 and 12 the
+  crash came ~6.5 s of play after our persons appeared in that encounter: either our persons keep
+  the encounter active (state 1/2) while the systemic streaming unloads the neighbouring groups,
+  or the added pawns push the pools to unload groups sooner. Not settled; the fix does not depend
+  on it.
+
+The fix (`SpawnSystem.h` `WeakRemoveAt`, `WeakTakeOut`, `OurEncounters`; `SpawnSystem.cpp`):
+
+1. **At a roster's end** (the end hook runs before the base end clears the slots), it is taken
+   out of **every encounter where persons of ours stand that lists it** (both lists), not only out
+   of its own encounter, the game's own way of taking an entry out of a weak list
+   (`+0x8CCF70..+0x8CD00D`: later entries move down with their registrations, `+0x842890` out,
+   `+0x8427A0` in; the last slot's registration out, the count lowered). So the base end finds no
+   slot of that list to clear. Our persons still leave with their own group (unchanged).
+2. **Each look** (4 per second, the game's thread), any null still in such an encounter's lists
+   (a roster that ended with no end the mod saw) is taken out the same way.
+3. **Second net** at `+0xA49D20` (mid hook): a null slot goes on to the walk's next roster
+   (`+0xA49E61`), as a roster with no members does; logged (first, then at most every 10 s). The
+   backstop at `+0xA4B5F5` stays. Neither is the fix: they cover a roster that ends and is walked
+   before the next look.
+4. The weak calls' bytes are checked (`+0x8427A0`, `+0x842890`); without them no person is asked.
+   The encounters are found through our persons' rosters (`MadePeople` -> live roster -> its weak
+   `+0x250`), an encounter only while its object reads live (the magic at `+0xC`, a count above 0).
+
+Logs to watch live: `spawn: roster R ended: taken out of encounter E's lists (N slot(s); its own
+encounter O), where persons of ours stood` (the fix working, O differs from E for a cross-listed
+roster), `spawn: encounter E (persons of ours): N null roster slot(s) taken out`, the 10 s line
+`spawn: encounter lists: A ended-roster slot(s) and B null slot(s) taken out ... (F faults); the
+walk's second net passed C null(s) (on)`, and `spawn: the director's walk (+0xA49D20) passed over
+a NULL roster slot` (the net fired: something slipped past 1 and 2; F and C should stay 0).

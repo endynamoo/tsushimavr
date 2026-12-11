@@ -628,11 +628,83 @@ public:
         return false;
     }
     uint64_t full() const { return full_; }
+    template <typename F>
+    void ForEach(F f) const {
+        for (const Entry& e : at_) {
+            if (e.person) f(e);
+        }
+    }
 
 private:
     Entry at_[kSize] = {};
     uint64_t full_ = 0;
 };
+
+// --- No dead slot in a live encounter's roster lists (crash 12, 19:00:46.564) -----------------
+//
+// An encounter's +0x740 list can name rosters of OTHER groups (its four own rosters are also in
+// +0x758; the rest come from data, +0x8970B0 adds to +0x740 alone), and the end of ANY entity
+// (+0x848450, from a roster's end +0xB4AE80) clears every weak slot registered with it right
+// then (+0x84856E..+0x8485ED), whatever its count: a reference (the holds) does not keep the slot.
+// Crash 12: rosters ...D200 and ...D480 ([5], [6] of encounter ...B390000, where two persons of
+// ours stood) ended; their own encounter (+0x250) was another, so the end hook neither saw that
+// encounter nor ended our persons, and its director walked the two nulls (+0xA49D23).
+// So the mod takes an ending roster out of every encounter of ours that lists it, from the end
+// hook (before the base end clears the slots), and takes any null out of those encounters at each
+// look, the game's own way of taking an entry out of a weak list (+0x8CCF70..+0x8CD00D): each
+// later entry moves down one slot with its registration (+0x842890 takes a slot out of an
+// object's weak list at +0x10, +0x8427A0 puts one in), the last slot's registration is taken out
+// and the count lowered.
+//
+// `unreg(object, slot)` / `reg(object, slot)` are the game's two calls. Returns whether `index`
+// was taken out.
+template <typename Unreg, typename Reg>
+inline bool WeakRemoveAt(uintptr_t* list, int32_t* count, int index, Unreg unreg, Reg reg) {
+    if (!list || !count || index < 0 || index >= *count) return false;
+    const int n = *count;
+    for (int j = index; j < n - 1; ++j) {
+        const uintptr_t old = list[j], next = list[j + 1];
+        if (old) unreg(old, &list[j]);
+        list[j] = next;
+        if (next) reg(next, &list[j]);
+    }
+    if (list[n - 1]) unreg(list[n - 1], &list[n - 1]);
+    list[n - 1] = 0;
+    *count = n - 1;
+    return true;
+}
+
+// Every entry equal to `target` (0: every null) taken out of a weak list (WeakRemoveAt). How many
+// went. `ok()` is asked between removals (false: stop, a call faulted).
+template <typename Unreg, typename Reg, typename Ok>
+inline int WeakTakeOut(uintptr_t* list, int32_t* count, uintptr_t target, Unreg unreg, Reg reg, Ok ok) {
+    if (!list || !count || *count < 0 || *count > kMostEncounterRosters) return 0;
+    int out = 0;
+    for (int i = 0; i < *count && ok();) {
+        if (list[i] == target && WeakRemoveAt(list, count, i, unreg, reg)) {
+            ++out;
+            continue;
+        }
+        ++i;
+    }
+    return out;
+}
+
+// The encounters to keep null-free, from our persons' table: each person's roster's encounter
+// (`encounterOf(roster)`, 0 when its roster or encounter is gone), once each, at most `most`.
+template <typename EncounterOf>
+inline int OurEncounters(const MadePeople& people, EncounterOf encounterOf, uintptr_t* out, int most) {
+    int n = 0;
+    people.ForEach([&](const MadePeople::Entry& e) {
+        const uintptr_t enc = encounterOf(e.roster);
+        if (!enc || n >= most) return;
+        for (int i = 0; i < n; ++i) {
+            if (out[i] == enc) return;
+        }
+        out[n++] = enc;
+    });
+    return n;
+}
 
 // Holds again (crash 11, 18:27:06.760, 76796807): the crashing encounter was ours (its director's
 // caller frame holds encounter 0x3C7AC498200, the encounter of roster ...EC080 in which two persons
@@ -1177,8 +1249,9 @@ const char* Release(uintptr_t member, const char* who);
 // forgotten. Under Lock().
 void ForgetRoster(uintptr_t roster);
 // The game ended `roster` (its end hook only): the members the mod left in it go with it (the
-// cleanup's (a), LeftMembers), and our persons of its encounter (its group) are ended with it
-// (MadePeople). The game's thread.
+// cleanup's (a), LeftMembers), our persons of its encounter (its group) are ended with it
+// (MadePeople), and it is taken out of every encounter of ours that lists it (WeakTakeOut, crash
+// 12). The game's thread.
 void RosterEnded(uintptr_t roster);
 
 // The game's MaySpawn for a kind (read only). False when not ready.

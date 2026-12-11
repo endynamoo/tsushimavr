@@ -848,8 +848,95 @@ void TestPerson() {
 
 }
 
+// Crash 12: the game's way out of a weak list (WeakRemoveAt, WeakTakeOut) and our encounters.
+void TestWeakLists() {
+    // A fake of the game's weak lists: which slot each object has registered.
+    struct Reg {
+        uintptr_t object;
+        uintptr_t* slot;
+    };
+    static Reg regs[64];
+    static int nregs;
+    static bool mismatch;
+    nregs = 0;
+    mismatch = false;
+    const auto reg = [](uintptr_t o, uintptr_t* s) { regs[nregs++] = {o, s}; };
+    const auto unreg = [](uintptr_t o, uintptr_t* s) {
+        for (int i = 0; i < nregs; ++i) {
+            if (regs[i].object == o && regs[i].slot == s) {
+                regs[i] = regs[--nregs];
+                return;
+            }
+        }
+        mismatch = true;  // an unregister of a slot never registered
+    };
+    // Crash 12's +0x740 list: four own rosters, one other, two ended (null), one other.
+    uintptr_t list[8] = {0xD700, 0xDE80, 0xD980, 0xDC00, 0xCF80, 0, 0, 0xE100};
+    int32_t count = 8;
+    for (int i = 0; i < 8; ++i) {
+        if (list[i]) reg(list[i], &list[i]);
+    }
+    const auto consistent = [&]() {
+        int live = 0;
+        for (int i = 0; i < count; ++i) {
+            if (!list[i]) return false;
+            ++live;
+            bool found = false;
+            for (int r = 0; r < nregs; ++r) found = found || (regs[r].object == list[i] && regs[r].slot == &list[i]);
+            if (!found) return false;
+        }
+        return live == nregs && !mismatch;
+    };
+    const auto ok = [] { return true; };
+    Check("weak: the crash's nulls taken out, the order kept",
+          WeakTakeOut(list, &count, 0, unreg, reg, ok) == 2 && count == 6 && list[4] == 0xCF80 &&
+              list[5] == 0xE100 && list[6] == 0 && list[7] == 0 && consistent());
+    Check("weak: an ending roster taken out (the end hook)",
+          WeakTakeOut(list, &count, 0xD980, unreg, reg, ok) == 1 && count == 5 && list[2] == 0xDC00 &&
+              list[4] == 0xE100 && consistent());
+    Check("weak: one not listed: nothing", WeakTakeOut(list, &count, 0xBEEF, unreg, reg, ok) == 0 && count == 5);
+    Check("weak: no nulls: nothing", WeakTakeOut(list, &count, 0, unreg, reg, ok) == 0 && consistent());
+    Check("weak: the last taken out", WeakRemoveAt(list, &count, 4, unreg, reg) && count == 4 && consistent());
+    Check("weak: not an index", !WeakRemoveAt(list, &count, 4, unreg, reg) && !WeakRemoveAt(list, &count, -1, unreg, reg) &&
+                                    !WeakRemoveAt(nullptr, &count, 0, unreg, reg) && count == 4);
+    Check("weak: a stop between removals",
+          [&] {
+              uintptr_t l2[3] = {0, 0, 0};
+              int32_t c2 = 3;
+              int asked = 0;
+              return WeakTakeOut(l2, &c2, 0, unreg, reg, [&] { return asked++ < 1; }) == 1 && c2 == 2;
+          }());
+    Check("weak: a bad count: nothing", [&] {
+        int32_t bad = kMostEncounterRosters + 1;
+        return WeakTakeOut(list, &bad, 0, unreg, reg, ok) == 0;
+    }());
+    Check("weak: down to none", WeakTakeOut(list, &count, 0xD700, unreg, reg, ok) == 1 &&
+                                    WeakTakeOut(list, &count, 0xDE80, unreg, reg, ok) == 1 &&
+                                    WeakTakeOut(list, &count, 0xDC00, unreg, reg, ok) == 1 &&
+                                    WeakTakeOut(list, &count, 0xCF80, unreg, reg, ok) == 1 && count == 0 &&
+                                    nregs == 0 && !mismatch);
+
+    // Our encounters: each person's roster's encounter once; a gone roster or encounter skipped.
+    MadePeople people;
+    people.Add(0x1000, 0xD700, 0xE0);
+    people.Add(0x2000, 0xD700, 0xE0);
+    people.Add(0x3000, 0xA000, 0xE1);
+    people.Add(0x4000, 0xB000, 0xE2);  // its roster gone
+    const auto encounterOf = [](uintptr_t r) -> uintptr_t {
+        return r == 0xD700 ? 0xE0 : r == 0xA000 ? 0xE1 : 0;
+    };
+    uintptr_t encs[8] = {};
+    const int n = OurEncounters(people, encounterOf, encs, 8);
+    Check("encounters: once each, the gone skipped", n == 2 && encs[0] == 0xE0 && encs[1] == 0xE1);
+    Check("encounters: at most `most`", OurEncounters(people, encounterOf, encs, 1) == 1);
+    int each = 0;
+    people.ForEach([&](const MadePeople::Entry&) { ++each; });
+    Check("people: ForEach visits the live entries", each == 4);
+}
+
 int main() {
     TestPerson();
+    TestWeakLists();
     TestFactions();
     TestAlly();
     TestPolicy();
