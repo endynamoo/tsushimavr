@@ -844,6 +844,7 @@ void TestGame(const std::string& path) {
             Check("pinned exe: a moved shadow frame call refused", !CheckShadowFrame(fetchMoved));
         }
         Check("pinned exe: the bone job's list (B11)", CheckSkinList(fetch));
+        Check("pinned exe: the sun's cascade fits and list", CheckCascades(fetch));
         {
             std::vector<uint8_t> moved(text.data, text.data + text.size);
             const auto fetchMoved = [&](uint32_t rva, size_t size) -> const uint8_t* {
@@ -852,6 +853,12 @@ void TestGame(const std::string& path) {
             };
             moved[kSkinListLoad + 3 - text.rva] ^= 0x08;  // the list's global moved
             Check("pinned exe: a moved bone job list refused (B11)", !CheckSkinList(fetchMoved));
+            moved[kSkinListLoad + 3 - text.rva] ^= 0x08;
+            moved[kFitCalls + 15 + 6 - text.rva] ^= 0x01;  // the second view's lea moved
+            Check("pinned exe: a moved shadow view refused", !CheckCascades(fetchMoved));
+            moved[kFitCalls + 15 + 6 - text.rva] ^= 0x01;
+            moved[kCascadeListLoop + 12 - text.rva] ^= 0x10;  // +0x64CB50's call moved
+            Check("pinned exe: a moved cascade test refused", !CheckCascades(fetchMoved));
         }
         Check("pinned exe: a moved call refused by name",
               !broken.ok && std::strcmp(broken.failed, "36 frame view") == 0 &&
@@ -989,8 +996,213 @@ void TestNoSilentFallback() {
     Check("failure file: none", !ParseFailure(false, "reason=x\n").there);
 }
 
+// --- The sun's cascades (SyncStereo.h kCascadeFitDone, B10) ----------------------------------
+
+// A made memory: the four shadow views at their places from `base`, their cascades and cameras.
+struct FakeMemory {
+    struct Region {
+        uintptr_t from;
+        std::vector<uint8_t> bytes;
+    };
+    uintptr_t base = 0x140000000ull;
+    std::vector<Region> regions;
+    bool failReads = false;
+    uint8_t* At(uintptr_t a, size_t n) {
+        for (Region& r : regions) {
+            if (a >= r.from && a + n <= r.from + r.bytes.size()) return r.bytes.data() + (a - r.from);
+        }
+        return nullptr;
+    }
+    bool Read(uintptr_t a, void* out, size_t n) {
+        uint8_t* p = At(a, n);
+        if (!p || failReads) return false;
+        std::memcpy(out, p, n);
+        return true;
+    }
+    bool Write(uintptr_t a, const void* in, size_t n) {
+        uint8_t* p = At(a, n);
+        if (!p) return false;
+        std::memcpy(p, in, n);
+        return true;
+    }
+    void Put(uintptr_t a, const void* in, size_t n) { Write(a, in, n); }
+    template <typename T>
+    void PutValue(uintptr_t a, T v) { Put(a, &v, sizeof(v)); }
+    float FloatAt(uintptr_t a) {
+        float f = 0.0f;
+        Read(a, &f, sizeof(f));
+        return f;
+    }
+};
+
+// Views 0 (the sun) with 4 cascades and 2 with 2; views 1 and 3 empty. Each cascade's camera
+// holds floats that depend on where they are.
+uintptr_t CascadeList(int v) { return 0x150000000ull + static_cast<uintptr_t>(v) * 0x10000; }
+uintptr_t CascadeCamera(int v, int c) {
+    return 0x150100000ull + static_cast<uintptr_t>(v) * 0x10000 + static_cast<uintptr_t>(c) * 0x1000;
+}
+
+FakeMemory MakeCascades() {
+    FakeMemory m;
+    m.regions.push_back({m.base + 0x33B0000, std::vector<uint8_t>(0x20000, 0)});
+    m.regions.push_back({CascadeList(0), std::vector<uint8_t>(0x40000, 0)});
+    m.regions.push_back({CascadeCamera(0, 0), std::vector<uint8_t>(0x40000, 0)});
+    const int counts[kShadowViewCount] = {4, 0, 2, 0};
+    for (int v = 0; v < kShadowViewCount; ++v) {
+        const uintptr_t view = m.base + kShadowViews[v];
+        m.PutValue<uintptr_t>(view + kViewCascades, counts[v] ? CascadeList(v) : 0);
+        m.PutValue<int32_t>(view + kViewCascadeCount, counts[v]);
+        for (int c = 0; c < counts[v]; ++c) {
+            const uintptr_t entry = CascadeList(v) + static_cast<uintptr_t>(c) * kCascadeStride;
+            m.PutValue<uintptr_t>(entry + kCascadeCamera, CascadeCamera(v, c));
+            m.PutValue<uintptr_t>(entry + kCascadeView, view);
+            for (uint32_t i = 0x10; i < 0x90; i += 4) {
+                m.PutValue<float>(entry + i, static_cast<float>(v * 1000 + c * 100) + i * 0.5f);
+            }
+            for (uint32_t i = 0x100; i < 0x980; i += 4) {
+                m.PutValue<float>(CascadeCamera(v, c) + i, static_cast<float>(c) * 0.25f + i);
+            }
+        }
+    }
+    return m;
+}
+
+void TestCascades() {
+    // The words.
+    const Settings d = ParseSwitch(true, "on\n");
+    Check("cascades: left by default", d.cascadesLeft && ParseSwitch(false, "").cascadesLeft);
+    Check("shadow_maps: each by default", !d.shadowMapsLeft && !ParseSwitch(false, "").shadowMapsLeft);
+    Check("cascades=each, cascades 0, CASCADES=Off",
+          !ParseSwitch(true, "on\ncascades=each\n").cascadesLeft &&
+              !ParseSwitch(true, "on\ncascades 0\n").cascadesLeft &&
+              !ParseSwitch(true, "on\nCASCADES=Off\n").cascadesLeft);
+    Check("cascades: a bad word keeps left", ParseSwitch(true, "on\ncascades=maybe\n").cascadesLeft);
+    Check("shadow_maps=left, shadow_maps 1, then each",
+          ParseSwitch(true, "on\nshadow_maps=left\n").shadowMapsLeft &&
+              ParseSwitch(true, "on\nshadow_maps 1\n").shadowMapsLeft &&
+              !ParseSwitch(true, "on\nshadow_maps=left\nshadow_maps=each\n").shadowMapsLeft);
+    Check("the words do not touch the shadow frame",
+          ParseSwitch(true, "on\ncascades=each\nshadow_maps=left\n").shadowFrameLeft);
+
+    // The layout.
+    Check("cascade shot: 0x68 of the cascade and 0x640 of its camera",
+          kCascadeBytes == 0x68 && kCascadeCameraBytes == 0x640 &&
+              kCascadeShotBytes == 0x6A8);
+    uint32_t at = 0;
+    Check("shot offset: the cascade's first float", !ShotOffset(0, &at) && at == 0x10);
+    Check("shot offset: the cascade's distances", !ShotOffset(0x48, &at) && at == 0x70);
+    Check("shot offset: the camera's first", ShotOffset(0x68, &at) && at == 0x100);
+    Check("shot offset: the camera's VP (+0x430)", ShotOffset(0x68 + 0x330, &at) && at == 0x430);
+    Check("shot offset: the camera's near (+0x664)", ShotOffset(0x68 + 0x5A0 + 4, &at) && at == 0x664);
+    Check("shot offset: the camera's box (+0x920)", ShotOffset(0x68 + 0x5E0, &at) && at == 0x920);
+
+    // The gap of two floats.
+    Check("gap: equal 0", FloatGap(1.5f, 1.5f) == 0.0f);
+    Check("gap: a NaN against itself 0", FloatGap(NAN, NAN) == 0.0f);
+    Check("gap: a NaN against a number", std::isinf(FloatGap(NAN, 1.0f)));
+    Check("gap: an infinity against a number", std::isinf(FloatGap(INFINITY, 1.0f)));
+    Check("gap: 0.25", Near(FloatGap(1.0f, 1.25f), 0.25f));
+    Check("gap: -0 and +0 differ by 0", FloatGap(-0.0f, 0.0f) == 0.0f);
+
+    // Two takes of the same memory: nothing differs, nothing put back.
+    FakeMemory m = MakeCascades();
+    const auto read = [&m](uintptr_t a, void* out, size_t n) { return m.Read(a, out, n); };
+    const auto write = [&m](uintptr_t a, const void* in, size_t n) { return m.Write(a, in, n); };
+    static CascadeShot left, right;
+    TakeCascades(m.base, 77, read, &left);
+    Check("take: the views' counts", left.valid && left.counter == 77 && left.count[0] == 4 &&
+                                         left.count[1] == 0 && left.count[2] == 2 &&
+                                         left.count[3] == 0);
+    Check("take: the sun's cameras", left.camera[0][3] == CascadeCamera(0, 3) &&
+                                         left.entry[0][1] == CascadeList(0) + kCascadeStride);
+    TakeCascades(m.base, 77, read, &right);
+    CascadeDiff same = CompareCascades(left, right);
+    Check("compare: the same fit", same.compared == 6 && same.differing == 0 && same.worst == 0.0f &&
+                                       same.unmatched == 0 && same.view < 0);
+    Check("restore: nothing to put back", RestoreCascades(left, right, write) == 0);
+
+    // The right eye's fit moved one cascade's VP by 0.5 and another's distance by 2.
+    const uintptr_t vp = CascadeCamera(0, 2) + 0x430 + 12;
+    const float vpLeft = m.FloatAt(vp);
+    m.PutValue<float>(vp, vpLeft + 0.5f);
+    const uintptr_t dist = CascadeList(2) + kCascadeStride + 0x74;
+    const float distLeft = m.FloatAt(dist);
+    m.PutValue<float>(dist, distLeft - 2.0f);
+    TakeCascades(m.base, 77, read, &right);
+    const CascadeDiff d2 = CompareCascades(left, right);
+    Check("compare: two cascades differ", d2.compared == 6 && d2.differing == 2);
+    Check("compare: the worst is the distance, in view 2's cascade 1",
+          Near(d2.worst, 2.0f) && d2.view == 2 && d2.cascade == 1 && !d2.inCamera &&
+              d2.offset == 0x74);
+    Check("restore: both put back", RestoreCascades(left, right, write) == 2);
+    Check("restore: the values are the left's", m.FloatAt(vp) == vpLeft && m.FloatAt(dist) == distLeft);
+    Check("restore: the pointers kept", [&] {
+        uintptr_t cam = 0;
+        m.Read(CascadeList(0) + 2 * kCascadeStride + kCascadeCamera, &cam, sizeof(cam));
+        return cam == CascadeCamera(0, 2);
+    }());
+    TakeCascades(m.base, 77, read, &right);
+    Check("restore: then the same", CompareCascades(left, right).differing == 0);
+
+    // Only the camera's VP: found in its camera, at +0x43C.
+    m.PutValue<float>(vp, vpLeft + 0.125f);
+    TakeCascades(m.base, 77, read, &right);
+    const CascadeDiff d3 = CompareCascades(left, right);
+    Check("compare: the camera's VP", d3.differing == 1 && d3.view == 0 && d3.cascade == 2 &&
+                                          d3.inCamera && d3.offset == 0x43C &&
+                                          Near(d3.worst, 0.125f));
+    RestoreCascades(left, right, write);
+
+    // Another count: that view is not compared and not put back.
+    m.PutValue<int32_t>(m.base + kShadowViews[2] + kViewCascadeCount, 1);
+    m.PutValue<float>(dist, distLeft + 9.0f);
+    TakeCascades(m.base, 77, read, &right);
+    const CascadeDiff d4 = CompareCascades(left, right);
+    Check("another count: unmatched, the rest compared", d4.unmatched == 1 && d4.compared == 4);
+    Check("another count: nothing of it put back",
+          RestoreCascades(left, right, write) == 0 && m.FloatAt(dist) == distLeft + 9.0f);
+    m.PutValue<int32_t>(m.base + kShadowViews[2] + kViewCascadeCount, 2);
+    m.PutValue<float>(dist, distLeft);
+
+    // Another camera object: not put back over it.
+    m.PutValue<uintptr_t>(CascadeList(0) + kCascadeCamera, CascadeCamera(1, 0));
+    TakeCascades(m.base, 77, read, &right);
+    Check("another camera: the view unmatched", CompareCascades(left, right).unmatched == 1 &&
+                                                    !SameCascades(left, right, 0));
+    m.PutValue<uintptr_t>(CascadeList(0) + kCascadeCamera, CascadeCamera(0, 0));
+
+    // A count out of range, and unreadable memory: not read.
+    m.PutValue<int32_t>(m.base + kShadowViews[0] + kViewCascadeCount, 40);
+    TakeCascades(m.base, 77, read, &right);
+    Check("a count of 40: not read", right.count[0] == -1 && CompareCascades(left, right).unmatched == 1);
+    m.PutValue<int32_t>(m.base + kShadowViews[0] + kViewCascadeCount, 4);
+    m.failReads = true;
+    TakeCascades(m.base, 77, read, &right);
+    Check("unreadable: nothing read", right.count[0] == -1 && right.count[2] == -1);
+    m.failReads = false;
+    Check("unreadable: nothing put back", RestoreCascades(left, right, write) == 0);
+
+    // A cascade without a camera: its camera's part is zeros and never written.
+    m.PutValue<uintptr_t>(CascadeList(2) + kCascadeCamera, 0);
+    TakeCascades(m.base, 78, read, &left);
+    m.PutValue<float>(CascadeList(2) + 0x10, -5.0f);
+    TakeCascades(m.base, 78, read, &right);
+    Check("no camera: compared, the cascade put back",
+          CompareCascades(left, right).differing == 1 && RestoreCascades(left, right, write) == 1 &&
+              m.FloatAt(CascadeList(2) + 0x10) != -5.0f);
+
+    // shadow_maps=left keeps only the sun's.
+    Check("maps: the sun's view kept", KeepsLeftMap(m.base, m.base + kSunView));
+    Check("maps: the other views drawn", !KeepsLeftMap(m.base, m.base + kShadowViews[1]) &&
+                                             !KeepsLeftMap(m.base, m.base + kShadowViews[2]) &&
+                                             !KeepsLeftMap(m.base, m.base + kShadowViews[3]) &&
+                                             !KeepsLeftMap(m.base, 0));
+    Check("maps: the sun is the first view fitted", kShadowViews[0] == kSunView);
+}
+
 int main(int argc, char** argv) {
     TestSwitch();
+    TestCascades();
     TestPlaces();
     TestMath();
     TestSecondRender();

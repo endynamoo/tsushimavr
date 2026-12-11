@@ -115,6 +115,27 @@ struct GpuFence {
     bool broken = false;
 };
 GpuFence g_gpu;
+// The sun's cascades (SyncStereo.h kCascadeFitDone, kCascadeSubmit). Game thread only.
+safetyhook::MidHook g_cascadeFitHook;     // after frame view's four fits
+safetyhook::MidHook g_cascadeSubmitHook;  // where a cascade is put on the list to draw
+std::atomic<bool> g_cascadesHooked{false};
+std::atomic<bool> g_cascadesLeft{true};     // cascades=left
+std::atomic<bool> g_shadowMapsLeft{false};  // shadow_maps=left
+CascadeShot g_leftCascades;   // the first render's fit, this tick
+CascadeShot g_rightCascades;  // the second render's own fit
+struct CascadeStats {
+    uint32_t compared = 0;     // second renders whose fit was compared with the left's
+    uint32_t differed = 0;     // of them, with a cascade that differed
+    uint32_t cascades = 0;     // cascades compared
+    uint32_t cascadesOff = 0;  // of them, different
+    uint32_t restored = 0;     // cascades put back to the left's
+    uint32_t unmatched = 0;    // views not the same objects in both renders
+    uint32_t noLeft = 0;       // second renders without the left's fit of this tick
+    uint32_t mapsKept = 0;     // sun cascades not drawn again (shadow_maps=left)
+    float worst = 0.0f;
+    CascadeDiff worstAt;
+};
+CascadeStats g_cascadeStats;  // 10 s, game thread
 std::atomic<uint32_t> g_flipSeq{0};     // flips seen
 std::atomic<uint32_t> g_madeAtFlip{0};  // jobs made as the last flip read it
 uint32_t g_lastFlipSeq = 0;             // game thread: g_flipSeq at the last frame end
@@ -270,7 +291,8 @@ bool Same(const Settings& a, const Settings& b) {
            a.probeEvery == b.probeEvery && a.eyes == b.eyes && a.particles == b.particles &&
            a.fallback == b.fallback && a.eyeHistory == b.eyeHistory && a.waitMs == b.waitMs &&
            a.shadowFrameLeft == b.shadowFrameLeft && a.gpuWait == b.gpuWait &&
-           a.skinWait == b.skinWait && a.historyCut == b.historyCut;
+           a.skinWait == b.skinWait && a.historyCut == b.historyCut &&
+           a.cascadesLeft == b.cascadesLeft && a.shadowMapsLeft == b.shadowMapsLeft;
 }
 
 void Apply(const Settings& s) {
@@ -284,10 +306,11 @@ void Apply(const Settings& s) {
     g_fallbackWord.store(s.fallback, std::memory_order_relaxed);
     g_probe.left = s.mode == Mode::Probe ? s.probeFrames : 0;
     Log("sync stereo: native_stereo.txt %s: %s (probe_frames=%d probe_every=%d eyes=%d "
-        "particles=%d eye_history=%d wait_ms=%d shadow_frame=%s)%s%s",
+        "particles=%d eye_history=%d wait_ms=%d shadow_frame=%s cascades=%s shadow_maps=%s)%s%s",
         s.there ? "is there" : "is gone", ModeName(s.mode), s.probeFrames, s.probeEvery,
         s.eyes ? 1 : 0, s.particles ? 1 : 0, s.eyeHistory ? 1 : 0, s.waitMs,
-        s.shadowFrameLeft ? "left" : "each",
+        s.shadowFrameLeft ? "left" : "each", s.cascadesLeft ? "left" : "each",
+        s.shadowMapsLeft ? "left" : "each",
         s.mode == Mode::On && !g_planOk.load()
             ? ": the second render's calls were not all found, so `on` only probes"
             : "",
@@ -328,6 +351,18 @@ void Apply(const Settings& s) {
             s.shadowFrameLeft ? "the right eye keeps the left eye's (shadow_frame=left)"
                               : "each eye makes its own, the old way (shadow_frame=each)",
             g_shadowFrameHooked.load() ? "" : " (its call was NOT found: each eye makes its own)");
+    }
+    g_cascadesLeft.store(s.cascadesLeft, std::memory_order_relaxed);
+    g_shadowMapsLeft.store(s.shadowMapsLeft, std::memory_order_relaxed);
+    if (s.cascadesLeft != before.cascadesLeft || s.shadowMapsLeft != before.shadowMapsLeft ||
+        !before.there) {
+        Log("sync stereo: sun cascades: %s; sun shadow maps: %s%s",
+            s.cascadesLeft ? "the right eye's put back to the left eye's fit (cascades=left)"
+                           : "each eye's own fit (cascades=each)",
+            s.shadowMapsLeft ? "the right eye samples the left eye's, not drawn again "
+                               "(shadow_maps=left)"
+                             : "drawn again for the right eye (shadow_maps=each)",
+            g_cascadesHooked.load() ? "" : " (their places were NOT found: each eye its own)");
     }
     g_health = HealthWindow{};
     g_judge = HealthJudge{};
@@ -679,6 +714,60 @@ void OnShadowFrame(SafetyHookContext& ctx) {
     ctx.rip = g_base + kShadowFrameAfter;
 }
 
+// After frame view's four cascade fits (SyncStereo.h kCascadeFitDone). The first render keeps
+// its fit; the second compares its own with it and, with cascades=left, puts the left's back.
+void OnCascadeFitDone(SafetyHookContext&) {
+    if (!SecondWanted()) return;
+    uint32_t counter = 0;
+    ReadValue(g_base + g_found.frameCounter, &counter);
+    const auto read = [](uintptr_t at, void* out, size_t n) { return ReadBytes(at, out, n); };
+    if (g_phase.load(std::memory_order_relaxed) == 0) {
+        TakeCascades(g_base, counter, read, &g_leftCascades);
+        return;
+    }
+    CascadeStats& st = g_cascadeStats;
+    if (!g_leftCascades.valid || g_leftCascades.counter != counter) {
+        ++st.noLeft;
+        return;
+    }
+    TakeCascades(g_base, counter, read, &g_rightCascades);
+    const CascadeDiff d = CompareCascades(g_leftCascades, g_rightCascades);
+    ++st.compared;
+    st.cascades += static_cast<uint32_t>(d.compared);
+    st.cascadesOff += static_cast<uint32_t>(d.differing);
+    st.unmatched += static_cast<uint32_t>(d.unmatched);
+    if (d.differing) {
+        ++st.differed;
+        if (d.worst > st.worst || st.worstAt.view < 0) {
+            st.worst = std::fmax(st.worst, d.worst);
+            st.worstAt = d;
+        }
+    }
+    if (d.differing && g_cascadesLeft.load(std::memory_order_relaxed)) {
+        const auto write = [](uintptr_t at, const void* in, size_t n) {
+            return WriteBytes(at, in, n);
+        };
+        st.restored += static_cast<uint32_t>(RestoreCascades(g_leftCascades, g_rightCascades, write));
+    }
+}
+
+// Where a cascade is put on the list of views to draw (SyncStereo.h kCascadeSubmit; rbp is the
+// cascade, al +0x64CB50's answer). shadow_maps=left: the sun's are not drawn again in the
+// second render.
+void OnCascadeSubmit(SafetyHookContext& ctx) {
+    if (g_phase.load(std::memory_order_relaxed) != 1 ||
+        !g_shadowMapsLeft.load(std::memory_order_relaxed) || (ctx.rax & 0xFF) == 0) {
+        return;
+    }
+    uintptr_t view = 0;
+    if (!ReadValue(static_cast<uintptr_t>(ctx.rbp) + kCascadeView, &view) ||
+        !KeepsLeftMap(g_base, view)) {
+        return;
+    }
+    ctx.rax &= ~static_cast<uintptr_t>(0xFF);
+    ++g_cascadeStats.mapsKept;
+}
+
 void OnStorePrev(SafetyHookContext& ctx) {
     CountIfMain(ctx, g_prevCalls);
 }
@@ -860,6 +949,32 @@ double Ms(const LARGE_INTEGER& a, const LARGE_INTEGER& b) {
 
 enum class Second : uint8_t { Ran, Busy, NotVr, NoClock, Fault };
 
+// The sun's cascades for the 10 s line, then cleared: how often the right eye's own fit differed
+// from the left eye's, by how much and where, what was put back and what was kept.
+std::string CascadeLine() {
+    CascadeStats& st = g_cascadeStats;
+    if (!g_cascadesHooked.load(std::memory_order_relaxed)) {
+        st = CascadeStats{};
+        return "; sun cascades: their places NOT found (each eye its own)";
+    }
+    char where[96] = "";
+    if (st.worstAt.view >= 0) {
+        snprintf(where, sizeof(where), " (view %d cascade %d, %s +0x%X)", st.worstAt.view,
+                 st.worstAt.cascade, st.worstAt.inCamera ? "its camera" : "the cascade",
+                 st.worstAt.offset);
+    }
+    char line[400];
+    snprintf(line, sizeof(line),
+             "; sun cascades %s: %u second renders compared, %u with a fit that differed from "
+             "the left eye's (%u of %u cascades, worst %.3g%s), %u cascades put back, %u views "
+             "not matched, %u without the left's fit; sun maps %s (%u cascades not drawn again)",
+             g_cascadesLeft.load() ? "left" : "each", st.compared, st.differed, st.cascadesOff,
+             st.cascades, st.worst, where, st.restored, st.unmatched, st.noLeft,
+             g_shadowMapsLeft.load() ? "left" : "each", st.mapsKept);
+    st = CascadeStats{};
+    return line;
+}
+
 // Every 10 s while `on`: the frame rate, the second render's cost and the headset's share of
 // pairs.
 void SecondSummary(uint64_t now) {
@@ -898,7 +1013,7 @@ void SecondSummary(uint64_t now) {
         "opened after frame end, %llu no scheduler flip seen), %llu no clock; jobs waited for in "
         "%llu (avg %.2f ms, worst %.2f ms); %llu not a pair's left eye (%llu of them the camera not "
         "posed: a menu, the pause screen or a cutscene); headset %.1f fps, %.0f%% of them pairs; "
-        "SetPose in the second render %u; shadow frame %s (%u kept the left eye's)%s",
+        "SetPose in the second render %u; shadow frame %s (%u kept the left eye's)%s%s",
         PerSecond(r.frameEnds, span), PerSecond(st.ran, span), PerSecond(st.ran, span),
         eyes ? "pairs" : "repeats", eyes ? PerSecond(st.ran, span) : PerSecond(r.frameEnds, span),
         PerSecond(presents - r.presents0, span), u(asked), u(st.ran),
@@ -911,7 +1026,7 @@ void SecondSummary(uint64_t now) {
         !g_shadowFrameHooked.load() ? "not found"
         : g_shadowFrameLeft.load() ? "left"
                                    : "each",
-        g_shadowFrameSkips.exchange(0, std::memory_order_relaxed), state);
+        g_shadowFrameSkips.exchange(0, std::memory_order_relaxed), state, CascadeLine().c_str());
     // B11's words, on a line of its own.
     Log("sync stereo: B11 10 s: gpu_wait=%d: waited %llu (avg %.2f ms, worst %.2f ms, %llu ran out "
         "at %u ms, %llu could not wait), %.1f submits per wait after frame end; skin_wait=%d: %llu "
@@ -1578,6 +1693,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         kSkinCount, kSkinReadyAt,
         g_skinFound ? "found: skinning not ready is counted (skin_wait=1 skips such ticks)"
                     : "NOT found: skin_wait= does nothing");
+    const bool cascadesFound = CheckCascades(fetch);
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -1609,6 +1725,26 @@ void Install(uintptr_t base, const std::wstring& dir) {
                 reinterpret_cast<void*>(base + kShadowFrameSite), &OnShadowFrame);
         }
         g_shadowFrameHooked.store(static_cast<bool>(g_shadowFrameHook), std::memory_order_release);
+        // The sun's cascades (kCascadeFitDone, kCascadeSubmit): optional, both or neither;
+        // without them each eye fits and draws its own, as before.
+        if (cascadesFound) {
+            g_cascadeFitHook = safetyhook::create_mid(
+                reinterpret_cast<void*>(base + kCascadeFitDone), &OnCascadeFitDone);
+            g_cascadeSubmitHook = safetyhook::create_mid(
+                reinterpret_cast<void*>(base + kCascadeSubmit), &OnCascadeSubmit);
+            if (!g_cascadeFitHook || !g_cascadeSubmitHook) {
+                g_cascadeFitHook = {};
+                g_cascadeSubmitHook = {};
+            }
+        }
+        g_cascadesHooked.store(static_cast<bool>(g_cascadeFitHook), std::memory_order_release);
+        Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X) %s", kCascadeFitDone,
+            kCascadeSubmit,
+            g_cascadesHooked.load() ? "found and hooked: cascades=left puts the right eye's fit "
+                                      "back to the left eye's, shadow_maps=left keeps the left "
+                                      "eye's maps"
+            : cascadesFound        ? "found but NOT hooked: each eye its own"
+                                   : "NOT found: each eye its own");
         Log("sync stereo: the shadow frame's call (+0x%X -> +0x%X) %s", kShadowFrameSite,
             kShadowFrame,
             g_shadowFrameHooked.load() ? "found and hooked: shadow_frame=left skips it in the "
@@ -1670,6 +1806,9 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_flipHook = {};
         g_shadowFrameHook = {};
         g_shadowFrameHooked.store(false);
+        g_cascadeFitHook = {};
+        g_cascadeSubmitHook = {};
+        g_cascadesHooked.store(false);
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");

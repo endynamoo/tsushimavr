@@ -73,6 +73,12 @@ struct Settings {
                               // before the right eye's render (right) or before both eyes'
                               // (both), so the game's temporal passes start over instead of
                               // blending the other eye's last image
+    bool cascadesLeft = true;     // cascades=left (the default): the second render's sun cascades
+                                  // are put back to the left eye's fit; cascades=each: its own
+                                  // (kCascadeFitDone below)
+    bool shadowMapsLeft = false;  // shadow_maps=left: the second render does not draw the sun's
+                                  // cascade maps again, the right eye samples the left eye's;
+                                  // shadow_maps=each (the default): drawn again (kCascadeSubmit)
 };
 
 // history_cut= (Settings::historyCut).
@@ -192,6 +198,18 @@ inline Settings ParseSwitch(bool there, const std::string& text) {
                     s.historyCut = static_cast<uint8_t>(HistoryCut::Right);
                 } else if (value == "both") {
                     s.historyCut = static_cast<uint8_t>(HistoryCut::Both);
+                }
+            } else if (key == "cascades") {
+                if (value == "left" || value == "1" || value == "on") {
+                    s.cascadesLeft = true;
+                } else if (value == "each" || value == "0" || value == "off") {
+                    s.cascadesLeft = false;
+                }
+            } else if (key == "shadow_maps") {
+                if (value == "left" || value == "1" || value == "on") {
+                    s.shadowMapsLeft = true;
+                } else if (value == "each" || value == "0" || value == "off") {
+                    s.shadowMapsLeft = false;
                 }
             } else if (key == "wait_ms") {
                 const long n = std::strtol(v, &stop, 10);
@@ -1010,6 +1028,265 @@ inline constexpr uint32_t kGpuWaitMostMs = 25;
 // when the second render skips the shadow frame (nothing there reads it then).
 inline bool RewindsStamp(const Stamp& s, bool skipShadowFrame) {
     return !(skipShadowFrame && s.stampAt && s.stamp == kShadowFrameStamp);
+}
+
+// --- The sun's cascades (2026-12-09 evening, docs/NATIVE-STEREO.md B10) ------------------------
+// The owner, in the headset with `on`: the sun's shadows, the dappled shadows of leaves most,
+// still flicker with shadow_frame=left; native stereo switched off live (the eyes alternate),
+// they were steady. Every graphics setting (AA, SMAA, bloom) made no difference.
+//
+// [static] Frame view (step 36, +0x5A0950) calls +0x5A06A0 at +0x5A0B20. It fits the cascades
+// of the four shadow views from the main camera, +0x653E50(view, camera) at +0x5A0734..+0x5A0761
+// for +0x33B2E80 (the sun: type 0 at +0x1C0, its light from +0x33C8BA0, the CSM distances),
+// +0x33C8370, +0x33B2C50 and +0x33C8580. A view keeps its cascades at [view+0x18], 0x100 bytes
+// each, [view+0x20] of them; a cascade's own camera is at +0xE0 (the fit, +0x648B00: a box
+// around the main camera's frustum slice in the light's space, its centre snapped to the map's
+// texels), its draw object at +0xE8, its view at +0xA0. Then each registered cascade is put on
+// the tick's list of views to draw (+0x5A07C0) when +0x64CB50 says so (its camera's +0x19B4,
+// which the fit sets). The sun's maps are two textures, +0x33B32E8 (even cascades) and
+// +0x33B3910 (odd), not one per frame parity.
+//
+// The second render runs all of it again: the fit from the camera as the second render has it,
+// and every sun map drawn again into the very textures the left eye's lighting sampled. If
+// anything there differs (the fit, a cascade's draw list, the casters' wind, a pass the GPU
+// overlaps), the eyes see different leaf shadows, every tick.
+//
+// cascades=left (the default): at +0x5A0766, after the four fits and before anything reads
+// them, the second render's cascades are compared with the left render's and put back to them,
+// so both eyes look up one fit. The 10 s line says how often, and by how much, the right eye's
+// own fit differed (the evidence for the next step).
+// shadow_maps=left: at +0x5A07D0 (where +0x64CB50's answer is tested) the sun view's cascades
+// are left off the second render's list: the sun's maps are not drawn again, and the right eye
+// samples the maps the left eye drew a moment before.
+inline constexpr uint32_t kCascadeFit = 0x653E50;           // (view, camera)
+inline constexpr uint32_t kFitCalls = 0x5A072A;             // 4 x (mov rdx, rbp; lea rcx; call)
+inline constexpr uint32_t kCascadeFitDone = 0x5A0766;       // lea rcx, manager (hook)
+inline constexpr uint32_t kShadowManager = 0x33B3080;
+inline constexpr uint32_t kShadowManagerUpdate = 0x641D20;
+inline constexpr uint32_t kCascadeListLoop = 0x5A07C0;      // mov rbp, [r13 + r14*8 + 0x118]
+inline constexpr uint32_t kCascadeSubmit = 0x5A07D0;        // test al, al (hook; rbp = cascade)
+inline constexpr uint32_t kCascadeWanted = 0x64CB50;
+inline constexpr uint32_t kSunView = 0x33B2E80;
+inline constexpr uint32_t kShadowViews[] = {0x33B2E80, 0x33C8370, 0x33B2C50, 0x33C8580};
+inline constexpr int kShadowViewCount = static_cast<int>(std::size(kShadowViews));
+inline constexpr Piece kCascadePieces[] = {
+    {kFitCalls,
+     "48 8B D5 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B D5 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? "
+     "48 8B D5 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B D5 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? "
+     "48 8D 0D ?? ?? ?? ?? E8"},
+    {kCascadeListLoop, "4B 8B AC F5 18 01 00 00 48 8B CD E8 ?? ?? ?? ?? 84 C0 0F 84"},
+    {kCascadeWanted,
+     "48 83 B9 E8 00 00 00 00 75 03 32 C0 C3 48 8B 81 E0 00 00 00 0F B6 80 B4 19 00 00 C3"},
+    {kCascadeFit, "40 55 53 56 41 55 41 57 48 8D AC 24 90 FE FF FF"},
+};
+
+template <typename Fetch>
+bool CheckCascades(Fetch&& fetch) {
+    for (const Piece& g : kCascadePieces) {
+        if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) return false;
+    }
+    for (int i = 0; i < kShadowViewCount; ++i) {
+        const uint32_t at = kFitCalls + static_cast<uint32_t>(i) * 15;
+        if (RelTarget(at + 3, 3, 7, fetch) != kShadowViews[i] ||
+            RelTarget(at + 10, 1, 5, fetch) != kCascadeFit) {
+            return false;
+        }
+    }
+    return RelTarget(kCascadeFitDone, 3, 7, fetch) == kShadowManager &&
+           RelTarget(kCascadeFitDone + 7, 1, 5, fetch) == kShadowManagerUpdate &&
+           RelTarget(kCascadeListLoop + 11, 1, 5, fetch) == kCascadeWanted;
+}
+
+// The layout the fit uses [static: +0x653E50, +0x64AFB0, +0x64CB50].
+inline constexpr uint32_t kViewCascades = 0x18;      // pointer to the cascades
+inline constexpr uint32_t kViewCascadeCount = 0x20;  // int
+inline constexpr uint32_t kCascadeStride = 0x100;
+inline constexpr uint32_t kCascadeView = 0xA0;       // the view it belongs to
+inline constexpr uint32_t kCascadeCamera = 0xE0;     // its camera (the fit)
+inline constexpr int kMostCascades = 8;
+
+// What a cascade's fit leaves, all floats: in the cascade, the light's matrix and its range
+// (+0x10..+0x57) and its distances (+0x70..+0x8F); in its camera, the camera's matrices, origin,
+// planes and frustum (+0x100..+0x69F, the same fields as the main camera's) and the box the
+// shadow's constants read (+0x920..+0x97F, +0x6463A0 and +0x64AFB0). No pointers.
+struct Span {
+    uint32_t at;
+    uint32_t size;
+};
+inline constexpr Span kCascadeSpans[] = {{0x10, 0x48}, {0x70, 0x20}};
+inline constexpr Span kCascadeCameraSpans[] = {{0x100, 0x5A0}, {0x660, 0x40}, {0x920, 0x60}};
+
+template <size_t N>
+constexpr size_t SpansBytes(const Span (&spans)[N]) {
+    size_t n = 0;
+    for (const Span& s : spans) n += s.size;
+    return n;
+}
+inline constexpr size_t kCascadeBytes = SpansBytes(kCascadeSpans);
+inline constexpr size_t kCascadeCameraBytes = SpansBytes(kCascadeCameraSpans);
+inline constexpr size_t kCascadeShotBytes = kCascadeBytes + kCascadeCameraBytes;
+
+// One render's cascades, as its fit left them.
+struct CascadeShot {
+    bool valid = false;
+    uint32_t counter = 0;                       // the frame counter it was taken in
+    int count[kShadowViewCount] = {};           // cascades per view; -1: not read
+    uintptr_t entry[kShadowViewCount][kMostCascades] = {};
+    uintptr_t camera[kShadowViewCount][kMostCascades] = {};  // 0: none
+    uint8_t bytes[kShadowViewCount][kMostCascades][kCascadeShotBytes] = {};
+};
+
+// `read(address, out, size)` -> bool. A view whose cascades cannot all be read is -1.
+template <typename Read>
+void TakeCascades(uintptr_t base, uint32_t counter, Read&& read, CascadeShot* s) {
+    s->valid = true;
+    s->counter = counter;
+    for (int v = 0; v < kShadowViewCount; ++v) {
+        s->count[v] = -1;
+        const uintptr_t view = base + kShadowViews[v];
+        uintptr_t list = 0;
+        int32_t count = 0;
+        if (!read(view + kViewCascades, &list, sizeof(list)) ||
+            !read(view + kViewCascadeCount, &count, sizeof(count)) || count < 0 ||
+            count > kMostCascades || (count > 0 && list == 0)) {
+            continue;
+        }
+        bool ok = true;
+        for (int c = 0; c < count && ok; ++c) {
+            const uintptr_t entry = list + static_cast<uintptr_t>(c) * kCascadeStride;
+            uintptr_t camera = 0;
+            ok = read(entry + kCascadeCamera, &camera, sizeof(camera));
+            s->entry[v][c] = entry;
+            s->camera[v][c] = camera;
+            uint8_t* out = s->bytes[v][c];
+            for (const Span& sp : kCascadeSpans) {
+                ok = ok && read(entry + sp.at, out, sp.size);
+                out += sp.size;
+            }
+            for (const Span& sp : kCascadeCameraSpans) {
+                if (camera) {
+                    ok = ok && read(camera + sp.at, out, sp.size);
+                } else {
+                    std::memset(out, 0, sp.size);
+                }
+                out += sp.size;
+            }
+        }
+        if (ok) s->count[v] = count;
+    }
+}
+
+// How far apart two floats are: bit-equal is 0 (a NaN too); a NaN against anything else, or
+// an infinity against a number, is infinite.
+inline float FloatGap(float a, float b) {
+    uint32_t ia = 0, ib = 0;
+    std::memcpy(&ia, &a, sizeof(ia));
+    std::memcpy(&ib, &b, sizeof(ib));
+    if (ia == ib) return 0.0f;
+    if (std::isnan(a) || std::isnan(b) || std::isinf(a) || std::isinf(b)) return INFINITY;
+    return std::fabs(a - b);
+}
+
+// Whether a view's cascades are the same objects in both shots (so one can be put back over
+// the other).
+inline bool SameCascades(const CascadeShot& a, const CascadeShot& b, int v) {
+    if (a.count[v] < 0 || a.count[v] != b.count[v]) return false;
+    for (int c = 0; c < a.count[v]; ++c) {
+        if (a.entry[v][c] != b.entry[v][c] || a.camera[v][c] != b.camera[v][c]) return false;
+    }
+    return true;
+}
+
+struct CascadeDiff {
+    int compared = 0;    // cascades in views that are the same objects in both
+    int differing = 0;   // of them, the ones whose fit differs
+    int unmatched = 0;   // views read in one shot that are not the same in the other
+    float worst = 0.0f;  // the largest gap of one float
+    int view = -1;       // where it is
+    int cascade = -1;
+    uint32_t offset = 0;  // in the cascade, or in its camera
+    bool inCamera = false;
+};
+
+// Where byte `i` of a cascade's shot is: in the cascade (false) or its camera (true), at `*at`.
+inline bool ShotOffset(size_t i, uint32_t* at) {
+    size_t from = 0;
+    for (const Span& sp : kCascadeSpans) {
+        if (i < from + sp.size) {
+            *at = sp.at + static_cast<uint32_t>(i - from);
+            return false;
+        }
+        from += sp.size;
+    }
+    for (const Span& sp : kCascadeCameraSpans) {
+        if (i < from + sp.size) {
+            *at = sp.at + static_cast<uint32_t>(i - from);
+            return true;
+        }
+        from += sp.size;
+    }
+    *at = 0;
+    return true;
+}
+
+inline CascadeDiff CompareCascades(const CascadeShot& left, const CascadeShot& right) {
+    CascadeDiff d;
+    for (int v = 0; v < kShadowViewCount; ++v) {
+        if (!SameCascades(left, right, v)) {
+            if (left.count[v] > 0 || right.count[v] > 0) ++d.unmatched;
+            continue;
+        }
+        for (int c = 0; c < left.count[v]; ++c) {
+            ++d.compared;
+            bool differs = false;
+            for (size_t i = 0; i + sizeof(float) <= kCascadeShotBytes; i += sizeof(float)) {
+                float a = 0.0f, b = 0.0f;
+                std::memcpy(&a, left.bytes[v][c] + i, sizeof(a));
+                std::memcpy(&b, right.bytes[v][c] + i, sizeof(b));
+                const float gap = FloatGap(a, b);
+                if (gap == 0.0f) continue;
+                differs = true;
+                if (gap > d.worst || d.view < 0) {
+                    d.worst = std::fmax(d.worst, gap);
+                    d.view = v;
+                    d.cascade = c;
+                    d.inCamera = ShotOffset(i, &d.offset);
+                }
+            }
+            if (differs) ++d.differing;
+        }
+    }
+    return d;
+}
+
+// Puts `left`'s cascades back where `now` (the second render's) has the same objects. `write(
+// address, in, size)` -> bool. Returns the cascades written.
+template <typename Write>
+int RestoreCascades(const CascadeShot& left, const CascadeShot& now, Write&& write) {
+    int written = 0;
+    for (int v = 0; v < kShadowViewCount; ++v) {
+        if (!SameCascades(left, now, v)) continue;
+        for (int c = 0; c < left.count[v]; ++c) {
+            if (std::memcmp(left.bytes[v][c], now.bytes[v][c], kCascadeShotBytes) == 0) continue;
+            const uint8_t* in = left.bytes[v][c];
+            bool ok = true;
+            for (const Span& sp : kCascadeSpans) {
+                ok = write(left.entry[v][c] + sp.at, in, sp.size) && ok;
+                in += sp.size;
+            }
+            for (const Span& sp : kCascadeCameraSpans) {
+                if (left.camera[v][c]) ok = write(left.camera[v][c] + sp.at, in, sp.size) && ok;
+                in += sp.size;
+            }
+            if (ok) ++written;
+        }
+    }
+    return written;
+}
+
+// shadow_maps=left: a cascade of the sun's view is not drawn again by the second render.
+inline bool KeepsLeftMap(uintptr_t base, uintptr_t cascadeView) {
+    return cascadeView != 0 && cascadeView == base + kSunView;
 }
 
 // The clock's floats the second render freezes (as the frozen tick does), by index of 4 bytes
