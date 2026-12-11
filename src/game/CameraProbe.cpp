@@ -12049,15 +12049,40 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
         std::lock_guard lock(g_sneakMutex);
         settings = g_sneak;
     }
-    const bool crouched = sense.Update(hipsUp, onFoot, dt);
-    // The enemies' noticing (SneakNotice.cpp) is scaled while this reads him crouched.
-    sneak::PublishCrouch(crouched && onFoot && sense.known(), onFoot && sense.firm(), hipsUp);
+    // His own speed tells a run (hips 82 to 85) from the crouch-walk (about 82): Sneak.h ReadHips.
+    const float speed = roommove::JinSpeed();
+    const bool crouched = sense.Update(hipsUp, onFoot, dt, speed);
+    // The enemies' noticing (SneakNotice.cpp) is scaled by this read and his speed.
+    sneak::PublishCrouch(crouched && onFoot && sense.known(), onFoot && sense.firm(), hipsUp,
+                         speed);
     const int now = !sense.known() || !onFoot ? -1 : crouched ? 1 : 0;
     if (now != said && now >= 0) {
-        Log("sneak: the game's crouch %s (hips %.0f cm up; crouched at or under %.0f for %.2f "
-            "s, standing over %.0f)",
-            now ? "ON" : "off", hipsUp, sneak::kCrouchIn, sneak::kSettleIn, sneak::kCrouchOut);
+        Log("sneak: the game's crouch %s (hips %.0f cm up, %.0f cm/s; crouched at or under %.0f "
+            "or a walk between the lines for %.2f s, standing over %.0f or at %.0f cm/s)",
+            now ? "ON" : "off", hipsUp, speed, sneak::kCrouchIn, sneak::kSettleIn,
+            sneak::kCrouchOut, sneak::kRunSpeed);
     }
+    // The player's standing eye height (over the floor), for body_ratio.
+    static sneak::StandingEye standingEye;
+    {
+        cameramath::HeadSample head;
+        const float floorM = xr::FloorHeightMetres();
+        if (std::isfinite(floorM) && xr::LatestHead(&head)) {
+            standingEye.Update(100.0f * (floorM + head.position[1]),
+                               g_crouchDrop.load(std::memory_order_relaxed), dt);
+        }
+    }
+    const float bodyDrop = sneak::BodyDropFor(settings, standingEye.eye());
+    {
+        static float saidDrop = -1.0f;
+        if (std::fabs(bodyDrop - saidDrop) >= 2.0f) {
+            saidDrop = bodyDrop;
+            Log("sneak: the player's own crouch: the head %.0f cm down (standing eye %.0f cm, "
+                "body_ratio %.2f, body_drop %.0f cm)",
+                bodyDrop, standingEye.eye(), settings.bodyRatio, settings.bodyDrop);
+        }
+    }
+    settings.bodyDrop = bodyDrop;
     said = now;
     const uint64_t button = input::LastStandButton();
     sneak::Input in;
@@ -12074,7 +12099,14 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
         crouchButton == 0 ? 1e9f : static_cast<float>(GetTickCount64() - crouchButton) / 1000.0f;
     in.dt = dt;
     const sneak::Why why = keeper.Update(settings, in);
-    if (why != sneak::Why::None) {
+    if (why != sneak::Why::None && std::isfinite(speed) && speed >= sneak::kRunSpeed) {
+        // At a run a press is the run's quick dip (bout 230): the right stick tap's way, the run
+        // ended first (HeadTracking.cpp, Sneak.h RunCrouch).
+        sneak::RequestTap();
+        Log("sneak: %s at a run (%.0f cm/s): as the right stick's tap, the run ended first (the "
+            "player's head %.0f cm down, hips %.0f cm up, try %d)",
+            sneak::WhyName(why), speed, in.drop, hipsUp, keeper.tries());
+    } else if (why != sneak::Why::None) {
         input::PressB(input::PressWho::Sneak);
         Log("sneak: B pressed: %s (the player's head %.0f cm down, hips %.0f cm up, try %d)",
             sneak::WhyName(why), in.drop, hipsUp, keeper.tries());
@@ -23999,14 +24031,16 @@ void ControlThread() {
                 g_sneak = settings;
                 g_sneakSaid = true;
             }
-            sneak::SetNotice(settings.notice);
+            sneak::SetNotice(settings.notice, settings.noticeStand, settings.noticeRun);
             sneak::SetRunCrouch(settings.runCrouch);
             if (changed) {
-                Log("sneak: keep=%d body=%d body_drop=%.0f cm notice=%.2f (the rate the enemies' "
-                    "awareness of Jin fills, times notice while he is crouched) run_crouch=%d "
-                    "(a crouch tap at a run ends the run first)",
-                    settings.keep ? 1 : 0, settings.body ? 1 : 0, settings.bodyDrop,
-                    settings.notice, settings.runCrouch ? 1 : 0);
+                Log("sneak: keep=%d body=%d body_ratio=%.2f body_drop=%.0f cm notice=%.2f "
+                    "notice_stand=%.2f notice_run=%.2f (the rate the enemies' awareness of Jin "
+                    "fills: times notice crouched, notice_stand standing, notice_run at a run) "
+                    "run_crouch=%d (a crouch tap at a run ends the run first)",
+                    settings.keep ? 1 : 0, settings.body ? 1 : 0, settings.bodyRatio,
+                    settings.bodyDrop, settings.notice, settings.noticeStand, settings.noticeRun,
+                    settings.runCrouch ? 1 : 0);
             }
         }
         // lean_body.txt: the spine lean's limit, fade and ease, and the eye's guard

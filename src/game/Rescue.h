@@ -54,11 +54,20 @@ inline const char* KillName(gamemove::Kind kind) {
 }
 
 // A kill that is fought in the open: the enemies are in a fight with Jin whether or not the
-// census has them (an assassination or a backstab may be quiet).
+// census has them (an assassination, a backstab or a Kage-Kubi cut may be quiet).
+// 2026-12-11 (the owner: "the enemies, they basically auto-detect you"): the Kage-Kubi cut, a
+// blink and a stab from the smoke, was counted as in the open, so each one alarmed the nearest
+// three's encounters even with nobody aware of Jin; and every quiet kill sent the nearest three
+// in to attack (13:09:51.8: "Jin's backstab of 4E8B88FD000: 2 enemies sent in").
 inline bool OpenKill(gamemove::Kind kind) {
     return kind == gamemove::Kind::Finisher || kind == gamemove::Kind::Execution ||
-           kind == gamemove::Kind::EndSuffering || kind == gamemove::Kind::KageKubi;
+           kind == gamemove::Kind::EndSuffering;
 }
+
+// Whether the rescuers are sent in at all: a kill in the open, or a quiet one (an assassination,
+// a backstab, a Kage-Kubi cut) with some enemy near already aware of Jin. A quiet kill nobody is
+// aware of stays quiet: nobody is sent in, no alarm.
+inline bool SendsRescuers(gamemove::Kind kind, bool anyAware) { return OpenKill(kind) || anyAware; }
 
 namespace detail {
 inline bool IsSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '='; }

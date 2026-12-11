@@ -456,7 +456,9 @@ void Start(const Settings& s, uintptr_t jin) {
         foes[i] = Foe{seen[i].who, seen[i].dx, seen[i].dy, seen[i].aware};
         anyAware = anyAware || (seen[i].aware && seen[i].who != g_window.victim());
     }
-    g_rescuerCount = Choose(foes, n, g_window.victim(), s.count, s.rangeM, g_rescuers);
+    // A quiet kill nobody is aware of sends nobody in (Rescue.h SendsRescuers).
+    const bool sends = SendsRescuers(g_window.kind(), anyAware);
+    g_rescuerCount = sends ? Choose(foes, n, g_window.victim(), s.count, s.rangeM, g_rescuers) : 0;
     for (int i = 0; i < kMostRescuers; ++i) {
         g_who[i].store(i < g_rescuerCount ? g_rescuers[i].who : 0, std::memory_order_relaxed);
     }
@@ -512,9 +514,10 @@ void Start(const Settings& s, uintptr_t jin) {
     const char* name = KillName(g_window.kind());
     if (g_rescuerCount == 0) {
         Log("rescue: Jin's %s of %llX: nobody to send in (%d enemies within %.0f m, the victim "
-            "left out)",
+            "left out%s)",
             name ? name : "kill", static_cast<unsigned long long>(g_window.victim()), n,
-            static_cast<double>(s.rangeM));
+            static_cast<double>(s.rangeM),
+            sends ? "" : "; a quiet kill and nobody near aware of Jin: it stays quiet");
         return;
     }
     Log("rescue: Jin's %s of %llX: %d enemies sent in (%s), the hold lifted (%s m away; of %d "

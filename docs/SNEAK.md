@@ -74,8 +74,58 @@ the file, the defaults:
 | `keep` | 1 | Put back a crouch that ended with no button (0: off) |
 | `body` | 1 | The player's own crouch crouches Jin (0: off, "looks only" as before) |
 | `body_drop` | 25 | cm the player's head is down for "crouched" (10 to 80) |
-| `notice` | 0.5 | How fast the enemies' awareness of Jin fills while he is crouched (0.1 to 1; 1: the game's own) |
+| `notice` | 0.3 | How fast the enemies' awareness of Jin fills while he is crouched (0.1 to 1; 1: the game's own) |
+| `notice_stand` | 0.5 | The same, standing or walking |
+| `notice_run` | 0.8 | The same, at a run or a sprint (330 cm/s and over) |
 | `run_crouch` | 1 | A crouch tap at a run ends the run first (0: the tap crouches at once, as before) |
+| `body_ratio` | 0.8 | The player's own crouch: the head at or under this share of their standing eye height (0.5 to 0.95; 0: `body_drop` alone) |
+
+## Stealth tuning (2026-12-11)
+
+The owner: "We need the crouch button to work and to actually be able to physically crouch. And
+to be able to sneak around. Right now the enemies, they basically auto-detect you."
+
+What the log of 2026-12-11 (12:19 and 13:08 sessions) showed, and what changed:
+
+- **The crouch read failed at a walk or a run.** 12:27:05-12:27:13: five right stick taps, each
+  pressed after the run's stop at 229 to 238 cm/s; each time his hips went to 76 and then 82
+  while he ran on at 318 to 427 cm/s. The read needed 75 or under for 0.45 s, so it stayed
+  "standing" or "not known" (`R3 tap toggles crouch ON/off (not known which)`), and the next
+  tap toggled the wrong way. His hips at a run (82 to 85) and in the crouch-walk (about 82,
+  12:22:45-49 at 160 to 250 cm/s) are both between the lines: his own speed now tells them
+  apart (`Sneak.h ReadHips`): 330 cm/s and over is never the crouch (a sprint's dip to 73 is
+  not one either), between the lines at 40 to 280 cm/s is the crouch-walk. The read is then
+  firm at a run and in the crouch-walk, so the toggle knows which way it goes, the keeper can
+  stand Jin up from a crouch-walk, and the noticing is scaled while he crouch-walks.
+- **The crouch press at a run.** The stop before the press now waits for 150 cm/s (it was 240;
+  the crouch that held, 12:22:44.9, was pressed at 87 cm/s), at least 0.2 s and at most 0.7 s;
+  a press that never held while he ran on again is pressed once more after a 1.4 s stop.
+- **The player's own crouch** is by height: the head at or under `body_ratio` (0.8) of the
+  player's standing eye height (learnt over the floor while the head is up; `body_drop` cm when
+  not known). At a run it goes the right stick tap's way (the run ended first). Rules with the
+  tap: a physical crouch crouches a standing Jin; standing up stands him only if the body
+  crouched him; a tap while the player is down wins until they stand up; a tap's crouch stays
+  when the player stands up.
+- **The mod alerted enemies on quiet kills.** The rescue (more_attackers.txt) sent the nearest
+  three in to attack on every assassination, backstab and Kage-Kubi cut (13:09:51.8: "Jin's
+  backstab of 4E8B88FD000: 2 enemies sent in"), and counted a Kage-Kubi cut as a kill in the
+  open, which raised the alarm of their encounters. Now a quiet kill nobody near is aware of
+  sends nobody and alarms nobody (`Rescue.h SendsRescuers`). The challenge's call (a deliberate
+  alert) and the fortress counter-attack still alarm, by design.
+- **The game's own perception, tuned down.** Every fill of an onlooker's meter for Jin is
+  scaled: `notice` crouched, `notice_stand` standing, `notice_run` at a run. Each meter of Jin's
+  crossing half or full is logged: `sneak: SPOTTED by <who> at <m> m (crouched|standing|running,
+  <cm/s>): his meter 0.97 -> 1.00, filling 0.150/s (the game's 0.500/s x0.30)`.
+- **The game's own stealth, read from its code [static]:** the sight rate `+0x94EAE0` multiplies
+  by curves of Jin's stats 0x35 and 0xC3 (`+0x8EB220`), caps with status 0x9D (`+0x8E87A0`), and
+  multiplies by tuning `[+0x35034A0] + 0x2F0` when `+0x8E8C80(Jin)` is true (his hero skill,
+  class 0x21E: `+0x8ED760` gives 1 or 2, or his controller mode `+0x658` is marked in the
+  table `+0x1214E20`). Which of these is the crouch or tall grass is not known live yet: the
+  mod's scale sits after all of them, so the game's own bonuses stay.
+
+Needs a live check: the crouch-walk hips (about 82) and its speed under 280 cm/s; that a press
+at 150 cm/s holds; the `SPOTTED` lines (the meter at `+0xA8`, the onlooker at the awareness
+object's `+0x8`).
 
 ## The crouch at a run (bout 230, 2026-12-08)
 
