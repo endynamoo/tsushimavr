@@ -61,6 +61,8 @@ void TestParse() {
           !d.spot && !d.ignoreBloodOption && d.head && d.arms && d.legs && d.rowCount == 0);
     const Config off = Parse("off");
     Check("off: nothing", !off.probe && !off.cut);
+    const Config noted = Parse("# the head pops off and flies further"+std::string("\npower 0.8\n"));
+    Check("a comment's \"off\" is not read", noted.probe && noted.cut && noted.power == 0.8f);
     const Config probe = Parse("probe");
     Check("probe: the logs, no cut", probe.probe && !probe.cut);
     const Config on = Parse("ON");

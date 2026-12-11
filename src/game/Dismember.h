@@ -357,8 +357,14 @@ inline Config Parse(const std::string& text) {
     std::string words[96];
     int count = 0;
     std::string word;
+    // A '#' starts a comment to the end of its line (2026-12-11: a comment's "off" turned every
+    // cut off for a headset session).
+    bool comment = false;
     for (size_t i = 0; i <= text.size() && count < 96; ++i) {
-        const char ch = i < text.size() ? text[i] : ' ';
+        char ch = i < text.size() ? text[i] : ' ';
+        if (ch == '#') comment = true;
+        if (ch == '\n' || ch == '\r') comment = false;
+        if (comment) ch = ' ';
         if (std::isspace(static_cast<unsigned char>(ch)) || ch == ',') {
             if (!word.empty()) {
                 words[count++] = word;
