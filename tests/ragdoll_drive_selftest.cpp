@@ -12,10 +12,13 @@
 // 7. The world's clock: stalls, pauses, Mushin's x0.10, no catch-up.
 // 8. The ground grid from rays, holes filled.
 // 9. The write check, and the blow's units.
+// 10. The tree by Jin's names (the 653- and 650-joint rigs of the 2026-12-11 log), the owners'
+//     reach, the death's throw (how far a hard cut pushes him) and freeing slots.
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "game/RagdollDrive.h"
@@ -107,7 +110,7 @@ void TestWords() {
                                     s.gravity == 12.0f && s.substeps == 4 && Near(s.stall, 0.1f, 1e-6f) &&
                                     s.hit == 2.0f && s.quiet);
     const Switch bad = ParseSwitch(true, "max 9 range 0 substeps 40 gravity x stall 5");
-    Check("words: out of range ignored", bad.most == 4 && bad.range == 3000.0f && bad.substeps == 8 &&
+    Check("words: out of range ignored", bad.most == 6 && bad.range == 3000.0f && bad.substeps == 8 &&
                                              bad.gravity == 9.81f && bad.stall == 0.25f);
     const Config c = ConfigOf(s);
     Check("words: the solver's config", c.substeps == 4 && c.gravity.z == -12.0f);
@@ -389,6 +392,246 @@ void TestStickAndBlow() {
     Check("blow: no power counts as 1", Near(BlowFrom(at, move, 0.0f, 1.0f).power, 1.0f, 1e-6f));
 }
 
+
+// --- The tree by Jin's names (2026-12-11) ---------------------------------------------------------------
+// The live log of 2026-12-11 13:34-13:36: seven corpses, "the job's parent table has 4 entries,
+// not 653" (and "not 650"), none in the rig's header, nothing written. The 653- and 650-joint rigs
+// mapped by Jin's hashes as: pelvis 2, abdomen 4, chest 8, neck 9, head 14, left upper arm 533,
+// forearm 538, hand 544, right upper arm 568, forearm 573, hand 579, left thigh 602, shin 603,
+// foot 604, right thigh 617, shin 618, foot 619.
+constexpr int16_t kLogged[kRoles] = {2, 4, 8, 9, 14, 533, 538, 544, 568, 573, 579, 602, 603, 604, 617, 618, 619};
+
+uint64_t JinHash(int j) { return 0x1000000ull + static_cast<uint64_t>(j) * 7919ull; }
+uint64_t OwnHash(int k) { return 0xABC0000000ull + static_cast<uint64_t>(k); }
+
+// Jin: 655 joints with kJinRig's roles and kJinRoleLast's blocks (a tree of that shape).
+struct JinRigT {
+    std::vector<uint64_t> hashes;
+    std::vector<int32_t> parents;
+    std::vector<int8_t> owner;
+};
+JinRigT MakeJin() {
+    JinRigT j;
+    for (uint32_t i = 0; i < kJinRig.joints; ++i) j.hashes.push_back(JinHash(static_cast<int>(i)));
+    Blocks b;
+    b.why = BlockWhy::Ok;
+    for (int r = 0; r < kRoles; ++r) b.last[r] = kJinRoleLast[r];
+    j.parents.resize(kJinRig.joints);
+    j.owner.resize(kJinRig.joints);
+    TreeFromBlocks(b, kJinRig, kJinRig.joints, j.parents.data());
+    Owners(j.parents.data(), kJinRig.joints, kJinRig, j.owner.data());
+    return j;
+}
+
+// An enemy rig of `count` joints in Jin's order whose roles land on kLogged: between two roles
+// (in Jin's order) his joints are Jin's of that gap, `own` of his own right after the role's
+// joint when the gap is longer (a helmet under the head), the gap's last Jin joints dropped when
+// shorter; after the last role, Jin's tail cut to fit. `jinOf` gets each joint's Jin index (-1 own).
+std::vector<uint64_t> MakeEnemy(uint32_t count, std::vector<int>* jinOf) {
+    std::vector<int> order;  // roles by Jin index
+    for (int r = 0; r < kRoles; ++r) order.push_back(r);
+    for (size_t a = 0; a < order.size(); ++a)
+        for (size_t b = a + 1; b < order.size(); ++b)
+            if (kJinRig.role[order[b]] < kJinRig.role[order[a]]) std::swap(order[a], order[b]);
+    std::vector<int> out;
+    int own = 0;
+    // Before the first role.
+    const int first = kJinRig.role[order[0]], firstHis = kLogged[order[0]];
+    for (int j = 0; j < first && static_cast<int>(out.size()) < firstHis; ++j) {
+        if (j == 0 || first - j <= firstHis - static_cast<int>(out.size())) out.push_back(j);
+    }
+    for (size_t k = 0; k < order.size(); ++k) {
+        const int jr = kJinRig.role[order[k]];
+        out.push_back(jr);
+        const int nextJin = k + 1 < order.size() ? kJinRig.role[order[k + 1]] : static_cast<int>(kJinRig.joints);
+        const int nextHis = k + 1 < order.size() ? kLogged[order[k + 1]] : static_cast<int>(count);
+        const int jinGap = nextJin - jr - 1, hisGap = nextHis - static_cast<int>(out.size());
+        for (int e = 0; e < hisGap - jinGap; ++e) out.push_back(-1 - own++);
+        for (int j = jr + 1; j < nextJin && static_cast<int>(out.size()) < nextHis; ++j) out.push_back(j);
+    }
+    std::vector<uint64_t> h;
+    jinOf->clear();
+    for (int v : out) {
+        h.push_back(v >= 0 ? JinHash(v) : OwnHash(-1 - v));
+        jinOf->push_back(v >= 0 ? v : -1);
+    }
+    return h;
+}
+
+void TestBlocks() {
+    const JinRigT jin = MakeJin();
+    Check("blocks: Jin's shape is a tree that fits his roles",
+          ParentsValid(jin.parents.data(), kJinRig.joints) && jin.owner[513] == kHandL && jin.owner[494] == kChest &&
+              jin.owner[540] == kChest && jin.owner[620] == kFootR && jin.owner[640] == -1);
+    for (uint32_t count : {653u, 650u}) {
+        std::vector<int> jinOf;
+        const std::vector<uint64_t> his = MakeEnemy(count, &jinOf);
+        bool placed = his.size() == count;
+        RigMap rig{};
+        uint64_t roleHash[kRoles];
+        for (int r = 0; r < kRoles; ++r) roleHash[r] = JinHash(kJinRig.role[r]);
+        placed = placed && MapByHash(his.data(), count, roleHash, "enemy", &rig);
+        for (int r = 0; r < kRoles && placed; ++r) placed = rig.role[r] == kLogged[r];
+        char name[96];
+        std::snprintf(name, sizeof(name), "blocks %u: the rig maps as the log's", count);
+        Check(name, placed);
+        if (!placed) continue;
+        // The job's table had 4 entries: the old path had nothing. The blocks by name:
+        const Blocks b = BlocksByName(his.data(), count, rig, jin.hashes.data(), kJinRig.joints, kJinRig, kJinRoleLast);
+        std::snprintf(name, sizeof(name), "blocks %u: found", count);
+        Check(name, b.ok());
+        std::vector<int32_t> parents(count);
+        std::vector<int8_t> owner(count);
+        std::snprintf(name, sizeof(name), "blocks %u: a tree that fits the roles", count);
+        Check(name, TreeFromBlocks(b, rig, count, parents.data()) && Owners(parents.data(), count, rig, owner.data()));
+        int wrong = 0, ownHead = 0, owned = 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (jinOf[i] >= 0) wrong += owner[i] != jin.owner[jinOf[i]] ? 1 : 0;
+            else if (i > static_cast<uint32_t>(kLogged[kHead]) && i < 60) ownHead += owner[i] == kHead ? 1 : 0;
+            owned += owner[i] >= 0 ? 1 : 0;
+        }
+        std::snprintf(name, sizeof(name), "blocks %u: every joint of Jin's name owned as on Jin", count);
+        Check(name, wrong == 0);
+        std::snprintf(name, sizeof(name), "blocks %u: his own joints under the head go with the head (%d)", count, b.own);
+        Check(name, b.own > 30 && ownHead == b.own);
+        std::printf("blocks %u: %d of his own, head %d..%d, chest %d..%d, left leg %d..%d, %d of %u owned\n", count,
+                    b.own, rig.role[kHead], b.last[kHead], rig.role[kChest], b.last[kChest], rig.role[kThighL],
+                    b.last[kThighL], owned, count);
+    }
+    // A joint of Jin's head block moved after the left arm: refused (Outside).
+    {
+        std::vector<int> jinOf;
+        std::vector<uint64_t> his = MakeEnemy(653, &jinOf);
+        RigMap rig{};
+        uint64_t roleHash[kRoles];
+        for (int r = 0; r < kRoles; ++r) roleHash[r] = JinHash(kJinRig.role[r]);
+        MapByHash(his.data(), 653, roleHash, "enemy", &rig);
+        std::swap(his[100], his[560]);  // a head joint into the left arm's block and back
+        const Blocks b = BlocksByName(his.data(), 653, rig, jin.hashes.data(), kJinRig.joints, kJinRig, kJinRoleLast);
+        Check("blocks: a joint of a block's name outside it refused", !b.ok() && b.why == BlockWhy::Outside);
+        Check("blocks: no tree from refused blocks", !TreeFromBlocks(b, rig, 653, std::vector<int32_t>(653).data()));
+        Check("blocks: no Jin refused",
+              BlocksByName(his.data(), 653, rig, nullptr, kJinRig.joints, kJinRig, kJinRoleLast).why == BlockWhy::Input);
+        Check("blocks: named", std::strlen(BlockWhyName(BlockWhy::Crossed)) > 5);
+    }
+    // The synthetic 30-joint rig as both Jin and him: its own tree back.
+    {
+        int16_t last[kRoles];
+        for (int r = 0; r < kRoles; ++r) {
+            int e = kSynth.role[r];
+            for (uint32_t j = kSynth.role[r] + 1; j < kN && Above(kParents, kN, kSynth.role[r], static_cast<int>(j)); ++j)
+                e = static_cast<int>(j);
+            last[r] = static_cast<int16_t>(e);
+        }
+        uint64_t h[kN];
+        for (uint32_t j = 0; j < kN; ++j) h[j] = JinHash(static_cast<int>(j));
+        const Blocks b = BlocksByName(h, kN, kSynth, h, kN, kSynth, last);
+        int32_t parents[kN];
+        int8_t mine[kN], theirs[kN];
+        const bool ok = b.ok() && TreeFromBlocks(b, kSynth, kN, parents) && Owners(parents, kN, kSynth, mine) &&
+                        Owners(kParents, kN, kSynth, theirs) && std::memcmp(mine, theirs, kN) == 0;
+        Check("blocks: the synthetic rig's owners back from its blocks", ok);
+        // Crossed: Jin's left forearm block made to run into the right arm (past its upper arm's).
+        int16_t bad[kRoles];
+        std::memcpy(bad, last, sizeof(bad));
+        bad[kForearmL] = 20;
+        const Blocks c = BlocksByName(h, kN, kSynth, h, kN, kSynth, bad);
+        Check("blocks: crossed blocks refused", c.why == BlockWhy::Crossed);
+    }
+}
+
+void TestOwnersReach() {
+    Rigged r = MakeRigged();
+    int8_t owner[kN];
+    Owners(kParents, kN, kSynth, owner);
+    int worst = -1;
+    float cm = 0.0f;
+    const int beyond = FarOwned(r.joints.data(), kN, owner, kSynth, kOwnReachCm, &worst, &cm);
+    Check("reach: a body's owners are near their roles", beyond == 0 && cm < 60.0f && OwnersReach(beyond, kN));
+    std::vector<float> moved = r.joints;
+    moved[15 * 16 + 12] += 400.0f;  // a finger 4 m off its hand
+    const int far2 = FarOwned(moved.data(), kN, owner, kSynth, kOwnReachCm, &worst, &cm);
+    Check("reach: a joint 4 m from its role is counted", far2 == 1 && worst == 15 && cm > 300.0f);
+    Check("reach: one in 30 is too many", !OwnersReach(far2, kN));
+    Check("reach: one in 653 is a prop", OwnersReach(1, 653) && !OwnersReach(14, 653));
+}
+
+// --- The death's throw ---------------------------------------------------------------------------------
+void TestThrow() {
+    const float at[3] = {0, 0, 130}, cut[3] = {0, 1000, 0};  // a 10 m/s cut across, him in +X from Jin
+    const Blow b = BlowFrom(at, cut, 1.0f, 2.5f);
+    const Vec3 t = ThrowOf(b, V3(150, 0, 0), 2.5f);
+    const float flat = Length(V3(t.x, t.y, 0));
+    Check("throw: hit 2.5, a 10 m/s cut: 2.5 m/s", Near(flat, 2.5f, 1e-3f) && Near(t.z, 0.25f * 2.5f, 1e-3f));
+    Check("throw: half the blade's way, half away from Jin", t.x > 1.0f && t.y > 1.0f && Near(t.x, t.y, 1e-3f));
+    const Blow none{};
+    const Vec3 g = ThrowOf(none, V3(0, -300, 0), 2.5f);
+    Check("throw: the game's kill, from Jin at 1.5 m/s", Near(g.y, -1.5f, 1e-4f) && Near(g.x, 0.0f, 1e-4f));
+    Check("throw: no way, no throw", Length(ThrowOf(none, V3(0, 0, 0), 2.5f)) == 0.0f);
+    Check("throw: hit 0 is none", Length(ThrowOf(b, V3(1, 0, 0), 0.0f)) == 0.0f);
+    const float fast[3] = {3000, 0, 0};
+    const Vec3 m = ThrowOf(BlowFrom(at, fast, 3.0f, 4.0f), V3(1, 0, 0), 4.0f);
+    Check("throw: capped at 6 m/s", Near(Length(V3(m.x, m.y, 0)), kThrowMost, 1e-3f));
+    Check("throw: a NaN way from Jin still throws along the blade",
+          Length(ThrowOf(b, V3(NAN, 0, 0), 2.5f)) > 2.0f);
+
+    // How far it throws a body: the synthetic man, a 10 m/s cut of power 1 at hit 2.5, 4 s.
+    Rigged r = MakeRigged();
+    Pose clip;
+    ReadPose(r.joints.data(), kN, r.world, kSynth, 0.01f, &clip);
+    const auto run = [&](Vec3 throwV, Vec3 blade, float power) {
+        Ragdoll rd;
+        const Config c = ConfigOf(ParseSwitch(true, "on"));
+        rd.Init(clip, nullptr, 0.0f, c, Ground::Flat(0.0f));
+        if (Length(blade) > 0.0f) rd.ApplyHit(clip.bone[kChest].p, blade, power);
+        if (Length(throwV) > 0.0f) rd.ApplyImpulse(clip.bone[kPelvis].p, throwV * rd.config().mass, -1, 1.0f);
+        for (int f = 0; f < 360; ++f) {
+            rd.SetTargets(clip);
+            rd.Step(1.0f / 90.0f);
+        }
+        Pose p;
+        rd.GetPose(&p);
+        const Vec3 d = p.bone[kPelvis].p - clip.bone[kPelvis].p;
+        return std::sqrt(d.x * d.x + d.y * d.y);
+    };
+    const Vec3 blade = b.velocity;
+    const Vec3 thrown = ThrowOf(b, V3(1, 0, 0), 2.5f);
+    const float before = run(Vec3{}, blade, b.power), after = run(thrown, blade, b.power);
+    std::printf("throw: a 10 m/s cut at hit 2.5 moves the pelvis %.2f m without the throw, %.2f m with it (%.1f m/s)\n",
+                before, after, Length(thrown));
+    Check("throw: the body is pushed 1 to 2.5 m", after >= 1.0f && after <= 2.5f);
+    Check("throw: farther than the blow alone", after > before + 0.5f);
+}
+
+void TestFreeing() {
+    SlotView v[6];
+    Check("free: none used, none freed", SlotToFree(v, 6) < 0);
+    for (int i = 0; i < 6; ++i) {
+        v[i].used = v[i].judged = v[i].writes = true;
+        v[i].start = 10.0 + i;
+        v[i].distanceCm = 300.0f;
+    }
+    Check("free: all writing and near, none freed", SlotToFree(v, 6) < 0);
+    v[4].asleep = true;
+    v[4].distanceCm = 900.0f;
+    v[2].asleep = true;
+    v[2].distanceCm = 1500.0f;
+    Check("free: the farthest asleep beyond 8 m", SlotToFree(v, 6) == 2);
+    v[5].writes = false;
+    v[3].writes = false;
+    Check("free: one writing nothing first, the oldest", SlotToFree(v, 6) == 3);
+    v[3].live = true;
+    Check("free: never a live one", SlotToFree(v, 6) == 5);
+    v[5].judged = false;
+    Check("free: nor one not judged yet", SlotToFree(v, 6) == 2);
+    Check("free: asleep at 15 m stays", !ReleaseFar(v[2]));
+    v[2].distanceCm = 2100.0f;
+    Check("free: asleep at 21 m goes", ReleaseFar(v[2]));
+    v[2].asleep = false;
+    Check("free: awake at 21 m stays", !ReleaseFar(v[2]));
+    Check("free: the cap is 6 by default", ParseSwitch(true, "on").most == 6 && kMostLive >= 6);
+}
+
 }  // namespace
 
 int main() {
@@ -401,6 +644,10 @@ int main() {
     TestClock();
     TestGround();
     TestStickAndBlow();
+    TestBlocks();
+    TestOwnersReach();
+    TestThrow();
+    TestFreeing();
     std::printf("ragdoll_drive_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
