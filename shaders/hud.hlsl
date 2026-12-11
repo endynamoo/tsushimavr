@@ -101,6 +101,10 @@ struct VSOut {
     // The seams' sums (x the banner's, y the pop-ups'), for the probe; z: 1 draws the card
     // (CardPart, CardFoot) for its own quad, or leaves it out of the eyes.
     nointerpolation float4 seam : TEXCOORD13;
+    // HudLayout.h NoticeSums over the banner's region (x the cover, y the weighted sum), for the
+    // probe; z: 1 takes the banner's region out of the quads and the eyes (NoticeHold, held bit
+    // 16 from the CPU: a notice that never goes).
+    nointerpolation float4 notice : TEXCOORD14;
 };
 
 // HudLayout.h Seams(): each edge sampled just inside and just outside (kSeamGap).
@@ -192,6 +196,27 @@ float Edge16(float4 e, float i, float t, float3 colour, float full) {
 }
 
 
+// HudLayout.h NoticeWeight: a fixed weight of a point's place.
+float NoticeWeight(float2 at) {
+    return frac(sin(at.x * 12.9898 + at.y * 78.233) * 43758.5453);
+}
+float2 NoticeAt(float2 at, float t, float3 colour, float full) {
+    float c = Changed(at, t, colour, full);
+    return float2(c, c * NoticeWeight(at));
+}
+// One row of HudLayout.h NoticePoint's grid (kNoticeGrid 8 over BannerPart u 0.65 to 1.00).
+float2 NoticeRow(float v, float t, float3 colour, float full) {
+    float2 s = float2(0.0, 0.0);
+    s += NoticeAt(float2(0.671875, v), t, colour, full);
+    s += NoticeAt(float2(0.715625, v), t, colour, full);
+    s += NoticeAt(float2(0.759375, v), t, colour, full);
+    s += NoticeAt(float2(0.803125, v), t, colour, full);
+    s += NoticeAt(float2(0.846875, v), t, colour, full);
+    s += NoticeAt(float2(0.890625, v), t, colour, full);
+    s += NoticeAt(float2(0.934375, v), t, colour, full);
+    s += NoticeAt(float2(0.978125, v), t, colour, full);
+    return s;
+}
 VSOut VSMain(uint id : SV_VertexID) {
     float2 uv = float2((id << 1) & 2, id & 2);
     VSOut o;
@@ -304,6 +329,9 @@ VSOut VSMain(uint id : SV_VertexID) {
     // HudLayout.h CrossHold from the CPU (extra.w): held for card_hold after it was last seen, so a
     // card fading in and out does not jump between the eyes and the quads each frame.
     float bits = extra.w;
+    // 16: a notice that never goes, taken out (HudLayout.h NoticeHold).
+    float noticeOff = step(15.5, bits);
+    bits = bits - 16.0 * noticeOff;
     float cardQuad = step(7.5, bits);
     bits = bits - 8.0 * cardQuad;
     float heldCard = step(3.5, bits);
@@ -323,6 +351,17 @@ VSOut VSMain(uint id : SV_VertexID) {
     // there then); the eyes leave it out from the first frame it is seen.
     float eyes = step(0.5, mask.w);
     o.seam = float4(seam.x, seam.y, cardQuad * lerp(heldCard * on, card, eyes), 0.0);
+    // HudLayout.h NoticeSums: v 0.36 to 0.72 in kNoticeGrid rows.
+    float2 notice = float2(0.0, 0.0);
+    notice += NoticeRow(0.3825, t, colour, full);
+    notice += NoticeRow(0.4275, t, colour, full);
+    notice += NoticeRow(0.4725, t, colour, full);
+    notice += NoticeRow(0.5175, t, colour, full);
+    notice += NoticeRow(0.5625, t, colour, full);
+    notice += NoticeRow(0.6075, t, colour, full);
+    notice += NoticeRow(0.6525, t, colour, full);
+    notice += NoticeRow(0.6975, t, colour, full);
+    o.notice = float4(notice.x, notice.y, noticeOff * on, 0.0);
     return o;
 }
 
@@ -503,7 +542,9 @@ float4 PSMain(VSOut input) : SV_Target {
     float a = lerp(keyAlpha, maskAlpha, useMask);
     float3 color = lerp(keyColor, maskColor, useMask);
     float keep = where * info.y;
+    // A notice that never goes (HudLayout.h NoticeHold): its region out of the quads and the eyes.
+    keep = keep * (1.0 - input.notice.z * PartAlpha(uv, float4(0.65, 0.36, 1.00, 0.72)));
     // The probe (mask.w 3): the seams' sums for HudLayout.h CrossHold, in a float target.
     float probe = step(2.5, mask.w);
-    return lerp(float4(color * keep, a * keep), float4(input.seam.x, input.seam.y, 0.0, 1.0), probe);
+    return lerp(float4(color * keep, a * keep), float4(input.seam.x, input.seam.y, input.notice.x, input.notice.y), probe);
 }

@@ -913,7 +913,101 @@ void TestHold() {
           text.find("tintKeep = tintKeep * (1.0 - reddish * middle * (1.0 - step(0.5, mask.w)));") !=
               std::string::npos);
     Check("shader: the probe writes the sums",
-          text.find("float4(input.seam.x, input.seam.y, 0.0, 1.0), probe)") != std::string::npos);
+          text.find("float4(input.seam.x, input.seam.y, input.notice.x, input.notice.y), probe)") !=
+              std::string::npos);
+}
+
+// A notice that never goes (the UI audit, bouts 270 to 281: "NEW GHOST WEAPON AVAILABLE").
+void TestNotice() {
+    Near("notice: default notice_max", Settings{}.noticeMax, 8.0f);
+    Near("notice: parsed", Parse("notice_max = 20\n").noticeMax, 20.0f);
+    Near("notice: 0 keeps it", Parse("notice_max=0").noticeMax, 0.0f);
+    Near("notice: clamped", Parse("notice_max=-3").noticeMax, 0.0f);
+    // The weight: fixed, in [0, 1).
+    bool inRange = true;
+    for (int j = 0; j < kNoticeGrid; ++j) {
+        for (int i = 0; i < kNoticeGrid; ++i) {
+            float u = 0, v = 0;
+            NoticePoint(i, j, &u, &v);
+            const float w = NoticeWeight(u, v);
+            inRange = inRange && w >= 0.0f && w < 1.0f && u > BannerPart().u0 &&
+                      u < BannerPart().u1 && v > BannerPart().v0 && v < BannerPart().v1;
+        }
+    }
+    Check("notice: points inside the banner, weights in [0, 1)", inRange);
+    // The ghost weapon card (u 0.665 to 1.00, v 0.52 to 0.70) as the probe sees it.
+    const auto card = [](float u, float v) {
+        return (u >= 0.665f && v >= 0.52f && v <= 0.70f) ? 1.0f : 0.0f;
+    };
+    float cover = 0, weighted = 0;
+    NoticeSums(card, &cover, &weighted);
+    Check("notice: the card covers the grid", cover >= kNoticeLeast);
+    const float dt = 1.0f / 90.0f;
+    {
+        NoticeHold h;
+        bool keptOn = true;
+        for (int f = 0; f < 90 * 7; ++f) keptOn = keptOn && !h.Update(cover, weighted, dt, 8.0f);
+        Check("notice: on the headset for its first seconds", keptOn);
+        for (int f = 0; f < 90 * 2; ++f) h.Update(cover, weighted, dt, 8.0f);
+        Check("notice: the same card after 8 s is taken out", h.off && h.taken == 1);
+        // A blink (the "Press" icon) under kNoticeGoneS keeps it out.
+        for (int f = 0; f < 20; ++f) h.Update(0.0f, 0.0f, dt, 8.0f);
+        Check("notice: a short gap keeps it out", h.off);
+        h.Update(cover, weighted, dt, 8.0f);
+        Check("notice: still out when it comes back the same", h.off);
+        // Gone for good: reset, and a new card gets its own time.
+        for (int f = 0; f < 60; ++f) h.Update(0.0f, 0.0f, dt, 8.0f);
+        Check("notice: gone resets", !h.off && !h.there);
+        Check("notice: a card back after it went is shown again", !h.Update(cover, weighted, dt, 8.0f));
+    }
+    {
+        // A prompt in the world moving with the head: a small mark that slides across.
+        NoticeHold h;
+        bool everOff = false;
+        for (int f = 0; f < 90 * 20; ++f) {
+            const float x = 0.70f + 0.25f * (0.5f + 0.5f * std::sin(f * 0.01f));
+            const auto mark = [x](float u, float v) {
+                return (std::fabs(u - x) < 0.06f && v >= 0.45f && v <= 0.62f) ? 1.0f : 0.0f;
+            };
+            float c = 0, w = 0;
+            NoticeSums(mark, &c, &w);
+            everOff = h.Update(c, w, dt, 8.0f) || everOff;
+        }
+        Check("notice: a moving prompt in the world is never taken out", !everOff);
+    }
+    {
+        // notice_max 0: never; a NaN reading and a bad clock add no time.
+        NoticeHold h;
+        bool everOff = false;
+        for (int f = 0; f < 90 * 20; ++f) everOff = h.Update(cover, weighted, dt, 0.0f) || everOff;
+        Check("notice: notice_max 0 keeps it", !everOff);
+        NoticeHold g;
+        g.Update(cover, weighted, dt, 8.0f);
+        g.Update(cover, weighted, 1.0e9f, 8.0f);
+        g.Update(cover, weighted, -1.0f, 8.0f);
+        Check("notice: a bad dt is no time", !g.off && g.age < 0.1f);
+    }
+    // shaders/hud.hlsl: the same grid, weight, and the bit.
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    bool grid = true;
+    char buf[96];
+    for (int k = 0; k < kNoticeGrid; ++k) {
+        float u = 0, v = 0;
+        NoticePoint(k, k, &u, &v);
+        std::snprintf(buf, sizeof(buf), "NoticeAt(float2(%.6f, v)", u);
+        grid = grid && text.find(buf) != std::string::npos;
+        std::snprintf(buf, sizeof(buf), "NoticeRow(%.4f, t", v);
+        grid = grid && text.find(buf) != std::string::npos;
+    }
+    Check("shader: the notice grid matches NoticePoint", grid);
+    Check("shader: the notice weight matches NoticeWeight",
+          text.find("frac(sin(at.x * 12.9898 + at.y * 78.233) * 43758.5453)") != std::string::npos);
+    Check("shader: bit 16 takes the banner's region out",
+          text.find("float noticeOff = step(15.5, bits);") != std::string::npos &&
+              text.find("keep = keep * (1.0 - input.notice.z * PartAlpha(uv, float4(0.65, 0.36, 1.00, 0.72)));") !=
+                  std::string::npos);
 }
 
 }  // namespace
@@ -932,6 +1026,7 @@ int main() {
     TestPopups();
     TestWhole();
     TestHold();
+    TestNotice();
     std::printf("hud_layout_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

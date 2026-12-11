@@ -93,6 +93,12 @@ struct Settings {
     // while (fewer layers), then come back; it stops for the session if the stalls go on without
     // them. `stall_guard = 0` keeps the parts always.
     bool stallGuard = false;  // off for the release (2026-12-10): it changes the HUD; `stall_guard = 1` tries it
+    // A notice that never goes (the UI audit, 2026-12-10, docs/UI-AUDIT.md: "NEW GHOST WEAPON
+    // AVAILABLE / Open the menu to unlock / Press (>) to view" sat in the banner's region for
+    // every second of bouts 270 to 281): the same still picture in the banner's region for
+    // `notice_max` s is taken out of the quads and the eyes until it goes or changes
+    // (NoticeHold). 0 keeps it, as before.
+    float noticeMax = 8.0f;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -127,6 +133,7 @@ inline Settings Valid(Settings s) {
     s.cardScale = Clamp(s.cardScale, 0.0f, 1.0f);
     s.cardHold = Clamp(s.cardHold, 0.0f, 10.0f);
     s.cardFrames = s.cardFrames < 1 ? 1 : (s.cardFrames > 30 ? 30 : s.cardFrames);
+    s.noticeMax = Clamp(s.noticeMax, 0.0f, 600.0f);
     return s;
 }
 
@@ -179,6 +186,7 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "stall_guard")) s.stallGuard = value != 0.0f;
         else if (!std::strcmp(name, "card_frames"))
             s.cardFrames = value == value ? static_cast<int>(Clamp(value, 1.0f, 30.0f) + 0.5f) : 1;
+        else if (!std::strcmp(name, "notice_max")) s.noticeMax = value;
     }
     return Valid(s);
 }
@@ -621,6 +629,117 @@ inline float BandAlpha(float u, float v, float band) {
     const float t = Clamp((edge - (band - feather)) / feather, 0.0f, 1.0f);
     return 1.0f - t * t * (3.0f - 2.0f * t);
 }
+
+// --- A notice that never goes (the UI audit, 2026-12-10) -------------------------------------
+//
+// bouts 270 to 281 (2026-12-10): the game's "NEW GHOST WEAPON AVAILABLE / OPEN THE MENU TO UNLOCK
+// / PRESS (>) TO VIEW" card sat at u 0.665 to 1.00, v 0.52 to 0.70 (in the banner's region,
+// BannerPart) for whole sessions: the game keeps it up until its own menu is opened, and the
+// menu button opens the mod's VR menu instead (docs/UI-AUDIT.md, hypothesis). The item banner
+// (game/ItemBanner.h) only hides a card that comes with a time stop or a reward screen.
+//
+// So the probe (xr/HudLayer.cpp, mask.w 3) also measures the banner's region: kNoticeGrid x
+// kNoticeGrid points of the UI's own change (the shader's Changed), their sum (`cover`) and a
+// signature (the sum of each point's change times a fixed weight of its place, NoticeWeight,
+// over the sum). A notice that stays is the same picture: the same cover and signature, frame
+// after frame. A prompt in the world (an objective's marker, the interact prompt) moves with
+// the head, so its signature moves; a sliding or fading card changes its cover. The same
+// picture for `notice_max` s is taken out (the quads' and the eyes' banner region) until it
+// goes for kNoticeGoneS or changes; a new picture starts its time again.
+inline constexpr int kNoticeGrid = 8;              // points a side over BannerPart
+inline constexpr float kNoticeLeast = 3.0f;        // cover under this: nothing there
+inline constexpr float kNoticeCoverShare = 0.25f;  // cover this far off the reference: changed
+inline constexpr float kNoticeSignature = 0.03f;   // signature this far off: changed (moved)
+inline constexpr float kNoticeGoneS = 0.5f;        // s with nothing there: gone
+
+// A point's weight in the signature, from its place (u, v): a fixed pseudo-random number in
+// [0, 1), the shader's NoticeWeight (the same expression).
+inline float NoticeWeight(float u, float v) {
+    const float x = std::sin(u * 12.9898f + v * 78.233f) * 43758.5453f;
+    return x - std::floor(x);
+}
+
+// The grid's point (i, j) in the banner's region (0 to kNoticeGrid - 1 each).
+inline void NoticePoint(int i, int j, float* u, float* v) {
+    const Part& b = BannerPart();
+    *u = b.u0 + (b.u1 - b.u0) * (static_cast<float>(i) + 0.5f) / static_cast<float>(kNoticeGrid);
+    *v = b.v0 + (b.v1 - b.v0) * (static_cast<float>(j) + 0.5f) / static_cast<float>(kNoticeGrid);
+}
+
+// The probe's two numbers for an image whose UI brightened it by changed(u, v) (0 to 1): the
+// cover and the weighted sum (the signature is weighted / cover).
+template <class Changed>
+inline void NoticeSums(const Changed& changed, float* cover, float* weighted) {
+    float c = 0.0f, w = 0.0f;
+    for (int j = 0; j < kNoticeGrid; ++j) {
+        for (int i = 0; i < kNoticeGrid; ++i) {
+            float u = 0.0f, v = 0.0f;
+            NoticePoint(i, j, &u, &v);
+            const float a = changed(u, v);
+            c += a;
+            w += a * NoticeWeight(u, v);
+        }
+    }
+    *cover = c;
+    *weighted = w;
+}
+
+struct NoticeHold {
+    bool there = false;      // a picture in the region now (gaps under kNoticeGoneS included)
+    bool off = false;        // taken out
+    float cover = 0.0f;      // the reference picture's
+    float signature = 0.0f;
+    float age = 0.0f;        // s the same picture has stayed
+    float gone = 0.0f;       // s with nothing there
+    int taken = 0;           // times a notice was taken out, for the log
+
+    // One probe reading (cover and weighted sum, NoticeSums), dt s after the last; `most` is
+    // notice_max (0: never take one out). Returns whether the region is taken out now.
+    bool Update(float sumCover, float sumWeighted, float dt, float most) {
+        if (!(dt >= 0.0f) || dt > 1.0f) dt = 0.0f;  // a stall or a bad clock: no time passed
+        if (!(sumCover == sumCover)) sumCover = 0.0f;
+        if (!(sumWeighted == sumWeighted)) sumWeighted = 0.0f;
+        if (!(most > 0.0f)) {
+            Reset();
+            return false;
+        }
+        if (sumCover < kNoticeLeast) {
+            gone += dt;
+            if (gone >= kNoticeGoneS) Reset();
+            return off;
+        }
+        gone = 0.0f;
+        const float signatureNow = sumWeighted / sumCover;
+        const bool same = there &&
+                          std::fabs(sumCover - cover) <= kNoticeCoverShare * cover &&
+                          std::fabs(signatureNow - signature) <= kNoticeSignature;
+        if (!same) {
+            // A new picture (or the first): its own time, and back on the headset.
+            there = true;
+            off = false;
+            cover = sumCover;
+            signature = signatureNow;
+            age = 0.0f;
+            return false;
+        }
+        age += dt;
+        if (!off && age >= most) {
+            off = true;
+            ++taken;
+        }
+        return off;
+    }
+
+    // Nothing there (the count of notices taken out is kept).
+    void Reset() {
+        there = false;
+        off = false;
+        cover = 0.0f;
+        signature = 0.0f;
+        age = 0.0f;
+        gone = 0.0f;
+    }
+};
 
 // --- Only the HUD's own pixels (render/HudSplit.h) -------------------------------------------
 //

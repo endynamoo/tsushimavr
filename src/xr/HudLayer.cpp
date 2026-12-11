@@ -57,6 +57,7 @@ ID3D12PipelineState* g_probePso = nullptr;
 bool g_probeTried = false;
 uint64_t g_probeFrames = 0;
 hud::CrossHold g_hold;
+hud::NoticeHold g_notice;  // a notice that never goes (the probe's banner region)
 int g_heldBits = 0;  // what Record gave the shader (extra.w), for the eyes too
 LARGE_INTEGER g_lastProbe{};
 
@@ -198,6 +199,7 @@ void DestroyProbe() {
     g_probePso = nullptr;
     g_probeFrames = 0;
     g_hold = hud::CrossHold{};
+    g_notice = hud::NoticeHold{};
     g_heldBits = 0;
     g_lastProbe.QuadPart = 0;
 }
@@ -302,6 +304,23 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
                 (g_hold.held & hud::kCrossCard) ? "held on its own quad" : "gone (held time over)",
                 popup, banner);
         }
+        // A notice that never goes (HudLayout.h NoticeHold): the banner region's cover and
+        // signature, the same picture for notice_max s.
+        const float cover = sums[2] == sums[2] ? sums[2] : 0.0f;
+        const float weighted = sums[3] == sums[3] ? sums[3] : 0.0f;
+        const bool wasOff = g_notice.off;
+        g_notice.Update(cover, weighted, dt, g_settings.noticeMax);
+        if (wasOff != g_notice.off) {
+            if (g_notice.off) {
+                Log("hud: a notice in the banner's region stayed the same for %.0f s: taken out of "
+                    "the headset until it goes or changes (cover %.1f, signature %.3f, %d so far; "
+                    "notice_max = 0 in hud.txt keeps it)",
+                    g_settings.noticeMax, cover, g_notice.signature, g_notice.taken);
+            } else {
+                Log("hud: the notice taken out of the banner's region went or changed (cover %.1f)",
+                    cover);
+            }
+        }
     }
     ++g_probeFrames;
     float probe[20];
@@ -344,6 +363,7 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
     list->ResourceBarrier(1, &barrier);
     int bits = g_hold.held;
     if (g_settings.cardScale > 0.0f) bits |= 8;  // the card on its own quad
+    if (g_notice.off) bits |= 16;                // a notice that never goes, taken out
     return bits;
 }
 
@@ -357,6 +377,7 @@ void ReadSettings() {
         "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d "
         "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s card_scale=%.2f "
         "card_hold=%.2f s card_frames=%d stall_guard=%d",
+        "card_hold=%.2f s card_frames=%d notice_max=%.0f s",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
@@ -365,6 +386,7 @@ void ReadSettings() {
         g_settings.prompts ? 1 : 0, g_settings.fightClean ? 1 : 0, g_settings.fightRadius,
         g_settings.promptsEase, g_settings.cardScale, g_settings.cardHold,
         g_settings.cardFrames, g_settings.stallGuard ? 1 : 0);
+        g_settings.cardFrames, g_settings.noticeMax);
 }
 
 }  // namespace
@@ -555,7 +577,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->DrawInstanced(3, 1, 0, 0);
     g_drawn = true;
     g_promptShare = prompt;
-    g_bannerOn = banner;
+    g_bannerOn = banner && !(g_heldBits & 16);  // a notice taken out: no banner quad
     g_popupOn = popup;
     g_cardOn = (g_heldBits & 8) && (g_heldBits & hud::kCrossCard);
     // The prompt line's quad comes and goes (worldui::PromptLine), for the log.

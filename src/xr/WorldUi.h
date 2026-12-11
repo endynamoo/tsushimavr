@@ -97,15 +97,28 @@ inline constexpr float kStartHealth = 200.0f;
 inline constexpr int kLifeDowned = 2;  // gamemove::kDowned
 inline constexpr int kLifeDead = 3;    // gamemove::kDead
 
+//
+// The UI audit (2026-12-10, docs/UI-AUDIT.md): in the 13:17 session the quad went on and off 78
+// times while Jin was downed, every 15 to 80 ms ("hud: Jin needs the game's prompt line ...
+// life state 2" then "hud: Jin is past it (... life state 0, not read)" 27 ms later): on the
+// frames where Jin's state was not read, the line counted as not needed. Now a value not read
+// this time is the last one read: only a read says Jin got up or healed.
 class PromptLine {
 public:
     // healthRead / lifeRead: whether those were read this time.
     bool Update(bool healthRead, float health, bool lifeRead, int life) {
-        const bool known = healthRead && std::isfinite(health);
-        if (known && health > most_) most_ = health;
-        const bool dead = lifeRead && life == kLifeDead;
-        const bool downed = lifeRead && life == kLifeDowned;
-        const bool low = known && health <= kLowHealth * most_;  // no health too
+        if (healthRead && std::isfinite(health)) {
+            healthKnown_ = true;
+            health_ = health;
+            if (health > most_) most_ = health;
+        }
+        if (lifeRead) {
+            lifeKnown_ = true;
+            life_ = life;
+        }
+        const bool dead = lifeKnown_ && life_ == kLifeDead;
+        const bool downed = lifeKnown_ && life_ == kLifeDowned;
+        const bool low = healthKnown_ && health_ <= kLowHealth * most_;  // no health too
         need_ = !dead && (downed || low);
         return need_;
     }
@@ -115,6 +128,10 @@ public:
 private:
     float most_ = kStartHealth;
     bool need_ = false;
+    bool healthKnown_ = false;
+    float health_ = 0.0f;
+    bool lifeKnown_ = false;
+    int life_ = 0;
 };
 
 // The prompt line's share on its quad: only where the eyes do not show the game's UI (the
