@@ -477,6 +477,10 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![Jin picks up a fallen Mongol's spear and carries it through the village, the long shaft and steel head in his hand](assets/enemy-spear.gif)
+
+*Enemy weapons are in, the halberd included: take a fallen enemy's spear, halberd or sword and fight with it, with the katana's own handling; two hands steer a pole along its haft (2026-12-11, bout 294).*
+
 ![The pre-beta in ten seconds: a flurry of punches, a roll under an attack, and two Kage-Kubi kills that take the head off](assets/prebeta-reel.gif)
 
 *The pre-beta in ten seconds: punches, a roll, and Kage-Kubi taking heads (2026-12-11, bout 294).*
