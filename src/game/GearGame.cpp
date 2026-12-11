@@ -282,7 +282,8 @@ std::vector<BladeSeen> ReadBlades() {
         BladeSeen b;
         b.weapon = all[i].weapon;
         b.owner = all[i].owner;
-        b.takeable = foreignweapon::Takeable(all[i].type);
+        // A sword only: a gear katana rides on a dropped blade, never on a pole (P1).
+        b.takeable = foreignweapon::Takeable(all[i].type, false);
         b.loose = all[i].loose;
         b.taken = all[i].taken;
         std::memcpy(b.at, all[i].place, sizeof(b.at));

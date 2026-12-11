@@ -28,7 +28,8 @@
 //   or "GONE while held"; once gone, how long it lived, lay and was held.
 //
 // Words: "off", "probe", "pull", "take", "range 15" (m), "watch 120" (s), "every 1" (s), "max 8" (weapons
-// followed), "turn 0", "slide 0", "damage 0".
+// followed), "turn 0", "slide 0", "damage 0", "nopoles" (docs/MORE-WEAPONS.md P1: `take` takes the
+// poles too, spears, halberds, pikes, glaives and bladed staffs; `nopoles` keeps it to swords).
 
 #include <cmath>
 #include <cstdint>
@@ -73,6 +74,7 @@ struct Switch {
     bool on = false;
     bool pull = false;
     bool take = false;      // E3: take them (implies pull)
+    bool poles = false;     // P1: take poles too (on with `take`; `nopoles`: swords only)
     bool probe = false;     // P0: the lines for P1 to P3 (log only)
     float range = 1500.0f;  // cm
     float watch = 120.0f;   // s
@@ -88,6 +90,7 @@ inline constexpr int kMostFollowed = 16;
 inline Switch ParseSwitch(bool exists, const std::string& text) {
     Switch s;
     s.on = exists;
+    bool noPoles = false;
     size_t at = 0;
     std::string word, value;
     while (deathprobe::NextWord(text, &at, &word)) {
@@ -103,6 +106,8 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "probe") s.on = s.probe = true;
         else if (word == "pull") s.pull = true;
         else if (word == "take") s.take = s.pull = true;
+        else if (word == "poles") s.take = s.pull = true;
+        else if (word == "nopoles") noPoles = true;
         else if (word == "turn" && number(-180.0f, 180.0f)) s.turn = v;
         else if (word == "slide" && number(-20.0f, 20.0f)) s.slide = v;
         else if (word == "damage" && number(0.0f, 3.0f)) s.damage = v;
@@ -111,7 +116,8 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "every" && number(0.1f, 60.0f)) s.every = v;
         else if (word == "max" && number(1.0f, static_cast<float>(kMostFollowed))) s.most = static_cast<int>(v);
     }
-    if (!s.on) s.pull = s.take = s.probe = false;
+    s.poles = s.take && !noPoles;
+    if (!s.on) s.pull = s.take = s.probe = s.poles = false;
     return s;
 }
 
@@ -129,11 +135,12 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
     if (s.take) {
         return n + std::snprintf(out, size,
                              "ON, TAKE: the weapons of enemies dying within %.0f m, followed (lines for "
-                             "%.0f s, every %.1f s), at most %d; a grip at a dead swordsman's sword or a "
+                             "%.0f s, every %.1f s), at most %d; a grip at a dead swordsman's sword%s or a "
                              "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
                              "damage %s%.2f)",
-                             s.range / 100.0f, s.watch, s.every, s.most, s.turn, s.slide,
-                             s.damage > 0.0f ? "" : "its class's, not ", s.damage);
+                             s.range / 100.0f, s.watch, s.every, s.most,
+                             s.poles ? " or spearman's pole (both hands steer it)" : " (nopoles: no poles)",
+                             s.turn, s.slide, s.damage > 0.0f ? "" : "its class's, not ", s.damage);
     }
     return n + std::snprintf(out, size,
                          "ON (read only): the weapons of enemies dying within %.0f m, followed for "

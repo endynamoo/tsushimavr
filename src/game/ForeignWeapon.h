@@ -21,8 +21,13 @@
 // Fail safe: anything not as expected (its vtable, its parent, the setter's bytes, the motion
 // kind not taking) is logged and the item is left alone.
 //
-// E3 takes the sword class only (katana 7, sabers 8 and 9, the elite sword 49). Spears and
-// halberds (E4), axes, maces and shields (E5) are seen by the pull but not taken yet.
+// E3 takes the sword class (katana 7, sabers 8 and 9, the elite sword 49); docs/MORE-WEAPONS.md
+// P1 adds the poles (spear 15, halberd 16, pike 48, glaive 53, bladed staff 59) through the SAME
+// weapon system (the owner, 2026-12-11: "we'll use the same system for weapon handling"): a pole
+// is a row of data, held, two-handed, swung, blocked with, dropped and pulled as the swords are,
+// with two differences the row turns on: both hands steer it (Weapon.h steersWithBoth) and its
+// real hits are the head's, the point's or the haft's (HitShare). Maces, axes and shields (P2,
+// P3) are seen by the pull but not taken yet.
 
 #include <cmath>
 #include <cstdint>
@@ -34,6 +39,7 @@
 #include "game/HiltAnchor.h"
 #include "game/Swing.h"
 #include "game/Weapon.h"
+#include "game/WeaponTypes.h"
 
 namespace tsv::foreignweapon {
 
@@ -84,7 +90,7 @@ struct ClassSpec {
     int32_t type = -1;
     const char* name = "";      // "an enemy's saber"
     const char* lit = "";       // as the highlight names it
-    float damage = 0.9f;        // of the katana's hit
+    float damage = 0.9f;        // of the katana's hit (a pole's: its head's cut)
     float mass = 0.9f;          // of the katana's weight
     float guardAbove = 8.0f;    // cm above the origin (research 4: "about +8")
     float pommelDefault = -14.0f;
@@ -92,13 +98,34 @@ struct ClassSpec {
     float snapCos = 0.2f;       // the grab core's `across`, as the katana's
     float meetReach = 15.0f;    // cm
     float throwScale = 1.0f;
+    // docs/MORE-WEAPONS.md P1, the poles (WeaponTypes.h Kind::Pole); 0 for a sword.
+    float head = 0.0f;          // cm: its head (blade or point) back from its tip
+    float thrust = 0.0f;        // of the katana's hit: a thrust that lands with the head
+    float haft = 0.0f;          // of the katana's hit: the haft (a shove, no edge)
 };
+// Every pole's haft: a blunt shove (research 2.1: "the haft 0.4 (no blood)").
+inline constexpr float kHaftShare = 0.4f;
+inline constexpr float kPoleMeetReach = 25.0f;  // cm (research P1: `meetReach` 25 cm)
+inline constexpr float kButtRoom = 10.0f;       // cm of the butt end no hand holds
 inline constexpr ClassSpec kClasses[] = {
     {7, "an enemy's katana", "enemy's katana", 1.0f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f, 1.0f},
     {8, "an enemy's saber", "enemy's saber", 0.9f, 0.9f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f, 1.0f},
     {9, "an enemy's saber", "enemy's saber", 0.9f, 0.9f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f, 1.0f},
     {49, "an enemy's elite sword", "enemy's elite sword", 1.0f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f,
      15.0f, 1.0f},
+    // The poles (P1): forward grip only to start (the head away from the body), the whole haft
+    // one long grab anchor, the head's cut, the point's thrust and the haft's shove. Lengths seen
+    // (research 1.2): spear 262 to 268 cm, halberd 255, pike 268, a 187 cm glaive or halberd.
+    {15, "an enemy's spear", "enemy's spear", 0.8f, 1.2f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
+     0.8f, 30.0f, 1.2f, kHaftShare},
+    {16, "an enemy's halberd", "enemy's halberd", 1.1f, 1.4f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     kPoleMeetReach, 0.7f, 45.0f, 1.0f, kHaftShare},
+    {48, "an enemy's pike", "enemy's pike", 0.7f, 1.3f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
+     0.7f, 25.0f, 1.2f, kHaftShare},
+    {53, "an enemy's glaive", "enemy's glaive", 1.1f, 1.3f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     kPoleMeetReach, 0.7f, 50.0f, 0.9f, kHaftShare},
+    {59, "an enemy's bladed staff", "enemy's bladed staff", 1.0f, 1.2f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     kPoleMeetReach, 0.8f, 40.0f, 1.0f, kHaftShare},
 };
 inline const ClassSpec* ClassOf(int32_t type) {
     for (const ClassSpec& c : kClasses) {
@@ -109,7 +136,13 @@ inline const ClassSpec* ClassOf(int32_t type) {
     return nullptr;
 }
 
+// A pole of the table (WeaponTypes.h Kind::Pole) with a row here.
+inline bool IsPole(int32_t type) { return ClassOf(type) != nullptr && weapontypes::Is(type, weapontypes::Kind::Pole); }
+
+// Any class with a row (swords and poles).
 inline bool Takeable(int32_t type) { return ClassOf(type) != nullptr; }
+// As enemy_weapons.txt has it: `poles` (on with `take`; `nopoles` keeps to swords) for a pole.
+inline bool Takeable(int32_t type, bool poles) { return Takeable(type) && (poles || !IsPole(type)); }
 
 // Its class's numbers (research section 4): its share of the katana's hit and its weight.
 struct Numbers {
@@ -133,6 +166,9 @@ inline const char* LitOf(int32_t type) {
 }
 
 inline constexpr weapon::WeaponClass kForeignClass{"an enemy's sword", false};
+inline constexpr weapon::WeaponClass kPoleClass{"an enemy's pole", false};
+
+inline constexpr float kPoleShortest = 150.0f;  // cm: BlockHit.cpp's poles are over 150 cm
 
 // Its geometry along its Z (the blade's way; its origin, the game's handle, is where an
 // enemy's fist holds it: research 1.2).
@@ -146,7 +182,10 @@ struct Foreign {
     bool ok = false;
     int32_t type = -1;
     float low = 0.0f, high = 0.0f;  // its box along its Z
-    float damage = 1.0f;            // of the katana's hit
+    float damage = 1.0f;            // of the katana's hit (a pole's head's cut)
+    bool pole = false;              // P1: a pole (HitShare by zone, both hands steer)
+    float thrust = 0.0f;            // a pole's: a thrust with its head
+    float haft = 0.0f;              // a pole's: its haft
     weapon::WeaponDef def;
     const char* why = "";           // when not ok
 };
@@ -173,6 +212,74 @@ inline void GripPoseOf(bool reverse, float turnDeg, float slide, float out[16]) 
     out[15] = 1.0f;
 }
 
+// A pole's def (P1), from Make: the same weapon system as a sword's, with its own geometry.
+// Its +Z runs from the butt to the head (as a sword's from the pommel to the tip; a live check:
+// research 1.2 saw a pole's origin near its middle, -115 to 140 cm, or near its butt, -22 to
+// 165, and the head is taken to be at the high end). Its haft is one long grab anchor from
+// kButtRoom above the butt to where the head begins; the hand holds at the origin (where the
+// enemy's fist was: its balance) or, met, where it closed. Forward grip only. Its swing points
+// run from just ahead of the hand to the tip: blocks guard with that length of haft and head,
+// and real hits take the head's, the point's or the haft's share (HitShare).
+inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slide, float damage, float holdAt) {
+    const float low = f.low, high = f.high;
+    const float lowBox[4] = {0.0f, 0.0f, low, 1.0f}, highBox[4] = {0.0f, 0.0f, high, 1.0f};
+    const float length = enemyweapons::BoxLength(lowBox, highBox);
+    if (!std::isfinite(length) || !(length >= kPoleShortest)) {
+        f.why = "its box is not a pole's";
+        return f;
+    }
+    const float headLen = std::fmin(c.head, 0.4f * length);
+    const float headFrom = high - headLen;
+    const weapon::HandleSpan haft{low + kButtRoom, headFrom};
+    const float holdLow = haft.from + 0.5f * weapon::kFist, holdHigh = haft.to - 0.5f * weapon::kFist;
+    if (!(holdHigh - holdLow >= 2.0f * weapon::kFist)) {
+        f.why = "its box is not a pole's";
+        return f;
+    }
+    const auto onHaft = [&](float z) { return std::fmax(holdLow, std::fmin(holdHigh, z)); };
+    const float scale = std::isfinite(damage) && damage > 0.0f ? damage / c.damage : 1.0f;
+    f.pole = true;
+    f.damage = c.damage * scale;
+    f.thrust = c.thrust * scale;
+    f.haft = c.haft * scale;
+    const float authored = onHaft(std::isfinite(slide) ? std::fmax(-20.0f, std::fmin(20.0f, slide)) : 0.0f);
+    const float h = std::isfinite(holdAt) ? onHaft(holdAt) : authored;
+
+    heldblade::Spec s = heldblade::Katana(0.0f);  // its radii; the rest below
+    s.pommel = low;
+    s.hand = h;
+    s.guard = headFrom;
+    s.tip = high;
+    s.mass = c.mass;
+    s.balance = onHaft(0.0f);  // the origin, where the enemy held it
+    s.curved = false;
+    s.swingFrom = std::fmin(h + 0.5f * weapon::kFist + 2.0f, headFrom - 20.0f);
+    s.swingTo = high;
+    s.slide = 0.0f;
+
+    weapon::WeaponDef& d = f.def;
+    d.name = c.name;
+    d.spec = s;
+    d.cls = kPoleClass;
+    GripPoseOf(false, turnDeg, h, d.grips[0].pose);
+    GripPoseOf(true, turnDeg, h, d.grips[1].pose);
+    d.grips[0].snapCos = d.grips[1].snapCos = c.snapCos;
+    d.grips[0].allowed = true;
+    d.grips[1].allowed = false;  // the head behind (a butt strike): later
+    d.defaultGrip = weapon::Grip::Forward;
+    d.handle = haft;
+    d.slides = false;
+    d.meetReach = c.meetReach;
+    d.throwScale = c.throwScale;
+    d.steersWithBoth = true;
+    d.headFrom = headFrom;
+    d.spec.hand = authored;
+    weapon::DefaultAnchors(d, "haft");
+    d.spec.hand = h;
+    f.ok = true;
+    return f;
+}
+
 // The def from the game's type and box (`low`, `high` along its Z), and enemy_weapons.txt's
 // `turn`, `slide` and `damage` (0: its class's). `holdAt`: where the fingers' middle is along its
 // Z (the take's anchor, Weapon.h PickAnchor); NAN: `slide`, its authored place (the origin, where
@@ -184,8 +291,11 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
     f.low = low;
     f.high = high;
     if (!Takeable(type)) {
-        f.why = "not a sword (E3 takes swords only)";
+        f.why = "not a class the weapon system takes yet (swords and poles)";
         return f;
+    }
+    if (IsPole(type)) {
+        return MakePole(f, *ClassOf(type), turnDeg, slide, damage, holdAt);
     }
     const float lowBox[4] = {0.0f, 0.0f, low, 1.0f}, highBox[4] = {0.0f, 0.0f, high, 1.0f};
     const float length = enemyweapons::BoxLength(lowBox, highBox);
@@ -235,6 +345,72 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
 
 // The places along it that real hits and blocks follow (swing::kPoints, the tip last), on its Z.
 inline float SwingZ(const Foreign& f, int i) { return heldblade::SwingZ(f.def.spec, i); }
+
+// --- Where a real hit lands on it (P1: the hit zones) ---------------------------------------------
+// A sword is one blade: every point its share. A pole (research 2.1): the HEAD (its swing points
+// from where its head begins, `def.headFrom`, to the tip) cuts with its class's share; a THRUST
+// (Swing.h's stroke) that lands with the head is the point's share; anything behind the head is
+// the HAFT, a blunt shove at kHaftShare, never a cut (no blood: the caller's).
+enum class Zone : uint8_t { Blade, Head, Point, Haft };
+inline const char* ZoneName(Zone z) {
+    switch (z) {
+        case Zone::Blade: return "the blade";
+        case Zone::Head: return "the head";
+        case Zone::Point: return "the point";
+        case Zone::Haft: return "the haft";
+    }
+    return "?";
+}
+inline Zone ZoneOf(const Foreign& f, int point, bool thrust) {
+    if (!f.pole) {
+        return Zone::Blade;
+    }
+    const int i = point < 0 ? 0 : point >= swing::kPoints ? swing::kPoints - 1 : point;
+    const bool head = std::isfinite(f.def.headFrom) && SwingZ(f, i) >= f.def.headFrom - 0.5f;
+    return !head ? Zone::Haft : thrust ? Zone::Point : Zone::Head;
+}
+inline float ShareOf(const Foreign& f, Zone z) {
+    switch (z) {
+        case Zone::Point: return f.thrust;
+        case Zone::Haft: return f.haft;
+        default: return f.damage;
+    }
+}
+
+// Its share of the katana's hit at each swing point, for a cut and for a thrust (RealHit.h
+// BladeShares): what the real hit multiplies by, `point` the swing point it landed with.
+struct Shares {
+    bool on = false;
+    float cut[swing::kPoints] = {};
+    float thrust[swing::kPoints] = {};
+    bool blunt[swing::kPoints] = {};  // the haft: no cut, no blood
+};
+inline Shares SharesOf(const Foreign& f) {
+    Shares s;
+    if (!f.ok) {
+        return s;
+    }
+    s.on = f.pole;
+    for (int i = 0; i < swing::kPoints; ++i) {
+        const Zone cut = ZoneOf(f, i, false), thrust = ZoneOf(f, i, true);
+        s.cut[i] = ShareOf(f, cut);
+        s.thrust[i] = ShareOf(f, thrust);
+        s.blunt[i] = cut == Zone::Haft;
+    }
+    return s;
+}
+
+// Where the highlight lights a loose one along its Z (`out` from, to): a sword round its handle
+// and guard, as the katana's (its origin is the enemy's fist); a pole along its haft.
+inline void LitRange(int32_t type, float low, float high, float out[2]) {
+    if (IsPole(type) && std::isfinite(low) && std::isfinite(high) && high > low) {
+        out[0] = low + kButtRoom;
+        out[1] = high;
+        return;
+    }
+    out[0] = std::fmax(low, kPommelMost);
+    out[1] = kGuardAbove + 4.0f;
+}
 
 // --- The take ---------------------------------------------------------------------------------
 enum class Phase : uint8_t {
