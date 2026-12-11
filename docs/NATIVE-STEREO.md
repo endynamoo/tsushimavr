@@ -9,6 +9,11 @@
 > frame (early test, not true native stereo yet)". True native stereo (both eyes from one
 > moment, each with its own shadow and history state) is planned for the next update. What
 > depends on it today (FSR per eye, docs/UPSCALE.md) is a test with it, not a 0.2 feature.
+>
+> **2026-12-11 (B11):** branch `feat/native-stereo-2` brings B10's sun cascades in and adds three
+> opt-in words for the flicker and ghosting (`gpu_wait=`, `skin_wait=`, `history_cut=`), each
+> logged, with a 3-minute headset A/B. The aim: `on fallback` as an opt-in experimental mode,
+> AER still the default. Not tried in the headset yet.
 
 Two ways, one switch file: **part A** (sections 1-7) makes both eyes from one rendered view and
 its depth; **part B** (2026-12-06, after section 7) renders both eyes in one game tick, the
@@ -638,7 +643,9 @@ after a native tick starts a pair even when the eyes go back to alternating (bef
 right after a native tick made its first alternating pose a right eye).
 
 The new keys of `native_stereo.txt` (after the word `on`): `eyes=0` (the first gate),
-`eye_history=1`, `wait_ms=N`, `shadow_frame=left|each` (B9), and as before `particles=1`,
+`eye_history=1`, `wait_ms=N`, `shadow_frame=left|each` (B9), `cascades=left|each` and
+`shadow_maps=left|each` (B10), `gpu_wait=1`, `skin_wait=1`, `history_cut=none|right|both`
+(B11), and as before `particles=1`,
 `probe_frames=`, `probe_every=`.
 Tests: `sync_stereo_selftest` 149 checks (the eyes and the no-pair warning added) (the jobs after the flip and the backoff added) (the words and keys, a hooked first instruction refused
 in memory, `TextOfFile` on a made PE and on the exe, the health verdicts and the twice-in-a-row
@@ -755,6 +762,157 @@ playing: add a line `shadow_frame=each` (the old way), save, look 20 s; change i
 If both flicker the same, try `native_stereo.txt` `off` live (the eyes alternate): flicker that
 stays is not native stereo's.
 
+## B10. The sun's cascades (2026-12-09 evening, `cascades=`, `shadow_maps=`)
+
+The owner, in the headset with `on` and B9's `shadow_frame=left`: the sun's shadows, the dappled
+shadows of tree leaves most, still flicker badly; every graphics setting (AA including SMAA,
+bloom) made no difference. Native stereo switched `off` live (the eyes alternate): the leaf
+shadows were steady. So it is the second render, not the shadow distance (`shadow_distance.txt`
+was not there: the mod's default 2x) or the sun (sunshine's hold).
+
+**What the second render does to the sun's shadows [static]:** frame view (step 36) calls
+`+0x5A06A0` at `+0x5A0B20`, which fits the cascades of four shadow views from the main camera,
+`+0x653E50(view, camera)` at `+0x5A0734..+0x5A0761`: `+0x33B2E80` (the sun's: type 0 at +0x1C0,
+its light from `+0x33C8BA0`, the CSM split distances through `+0x807F20`/`+0x806BD0` on the
+camera's near/far), `+0x33C8370`, `+0x33B2C50`, `+0x33C8580`. A view's cascades are at
+[view+0x18] (0x100 bytes each, [view+0x20] of them); each has its own camera at +0xE0. The fit
+(`+0x64AFB0` -> `+0x648B00`) takes the main camera's frustum slice (slot 41, `+0x8042C0`: the
+planes from the culling copy +0x850 and tanH/tanV), boxes it in the light's space and snaps the
+centre to the map's texels (`cvttss2si` by the map's size), then sets the cascade camera's
++0x19B4, which `+0x64CB50` reads when `+0x5A07C0` puts the cascade on the tick's list of views
+to draw. The sun's maps are two textures (`+0x33B32E8` even cascades, `+0x33B3910` odd), not
+one per frame parity. In the second render all of it runs again: a new fit, and every sun map
+drawn again into the very textures the left eye's lighting has just sampled. By our reading the
+fit's inputs are the same in both renders (the right eye differs only in its VP, which the fit
+does not read), but that is not measured; anything that differs there (the fit, the draw list,
+the casters' wind, a pass the GPU overlaps) gives each eye a different leaf pattern every tick.
+
+**The fix, two words in `native_stereo.txt` (read twice a second, live):**
+- `cascades=left` (the default): a mid hook at `+0x5A0766` (after the four fits, before anything
+  reads them). The first render keeps its cascades (the cascade's light matrix and distances, its
+  camera's matrices, planes and box: `kCascadeSpans`, `kCascadeCameraSpans`); the second render
+  compares its own with them and, where they differ, puts the left eye's back. Both eyes then
+  look up one fit. `cascades=each` only compares (the old way).
+- `shadow_maps=left` (off by default): a mid hook at `+0x5A07D0` (the test of `+0x64CB50`'s
+  answer) leaves the sun view's cascades off the second render's list: the sun's maps are not
+  drawn again, and the right eye samples the maps the left eye drew (nothing redraws them in
+  between). Also saves the second render's shadow passes. `shadow_maps=each`: drawn again.
+- Both places are checked in the exe at start (`CheckCascades`: the four fits and their views,
+  the manager's update, the list's test); not found: each eye its own, logged.
+
+**The 10 s line** (`second render 10 s: ...`) now ends with `sun cascades left: N second renders
+compared, M with a fit that differed from the left eye's (a of b cascades, worst X (view v
+cascade c, its camera +0xOFF)), K cascades put back, ...; sun maps each|left (S cascades not drawn
+again)`. `M = 0` means the two fits were the same and the flicker is in the maps' drawing: use
+`shadow_maps=left`.
+
+**A/B (headset):** native stereo `on`, outdoors in sun under trees (dappled shadows on the
+ground), stand still, then turn the head slowly; 20 s each, editing `native_stereo.txt` live:
+1. as it is (`cascades=left`, the default): flicker?
+2. add `shadow_maps=left`: flicker?
+3. `cascades=each` and `shadow_maps=each` (the old way), to confirm it comes back.
+The log says `sync stereo: sun cascades: ...; sun shadow maps: ...` at each change.
+
+`sync_stereo_selftest`: the words, the shot's layout and offsets, the float gap (NaN, infinity),
+take / compare / put back on a made memory (other counts, other cameras, unreadable memory and a
+cascade without a camera are never written), the sun-only map rule, and the places in the exe
+(a moved view or a moved test refused).
+
+## B11. Toward an opt-in mode for the update (2026-12-11, `gpu_wait=`, `skin_wait=`, `history_cut=`)
+
+The owner (2026-12-11): "Can we also get native stereo working? Before the update release?" The
+goal for tonight: `native_stereo.txt` `on` good enough to ship as an **opt-in experimental mode**,
+with AER (alternate eye rendering) still the default. Nothing here changes the default path:
+without `native_stereo.txt` at start the mod makes no native stereo hook at all (B4), and every
+new word below is off by default. **Not tried in the headset** (built and self-tested only).
+
+**What this branch (`feat/native-stereo-2`) has:**
+- **B10's sun cascades are merged in** (`fix/sun-shadow-maps`, f47a8f48, not tested in the
+  headset before today): `cascades=left` (the default) puts the right eye's cascade fit back to
+  the left eye's; `shadow_maps=left` (opt-in) does not draw the sun's maps again for the right
+  eye. This is the fix aimed at the flicker that B9's `shadow_frame=left` did not end.
+- **`gpu_wait=1`**: the race on the CPU-written buffers both renders share (B6: the AA object's
+  instance streams, the shadow and light buffers) [spec, not verified by us]. Before the second
+  render starts, a fence is signalled on the game's present queue (`probe::PresentQueue()`) and
+  the game's thread waits until the GPU has passed it, at most `kGpuWaitMostMs` (25 ms); a wait
+  that runs out lets the second render go on (counted). The right eye's CPU half then cannot
+  rewrite a buffer the GPU has not yet read for the left eye. Its cost is the overlap of the CPU
+  and the GPU within a pair (the frame rate may drop): it is an A/B to tell whether the race is
+  what flickers, not the final fix (that is the right render's own buffers, B6). The 10 s line
+  also says how many command lists the game submitted between frame end and the wait: if that is
+  0 and the wait is always 0 ms, the left eye's lists were not yet on the queue when it waited
+  (the wait then proves nothing; say so).
+- **Skinning not ready** (B6) [static]: the bone job `+0x59EC90` (handed out by `+0x59F7A0`)
+  takes the list of skinned objects at `[+0x1EF2340]` (count at `+0x1EF2348`), spins on each
+  object's byte `+0x3B` until it is not 0, then writes its bones relative to the camera's
+  `+0x550`. Every second render now first counts the objects not ready (always on, logged), and
+  **`skin_wait=1`** skips such a tick's second render (it shows the last pair, as any skipped
+  tick). Checked in the exe at start (`CheckSkinList`); not found: not counted, logged.
+- **`history_cut=right|both`**: the ghosting of the game's own temporal passes. Today's picture
+  under native stereo is SMAA (no history; the launcher writes it, docs/UPSCALE.md) or FSR per
+  eye, so the anti-aliasing does not blend the eyes any more; the passes that still keep one
+  history for both eyes (volumetric fog, the screen effect, the lighting's history; B6) do.
+  `history_cut=right` writes the game's own camera cut (the word `+0x7D8` and the byte `+0x7DC`,
+  as set cut `+0x806D80` does) before each right eye's render, so its temporal passes start over
+  instead of blending the left eye's image; `both` does it before each eye (no temporal history
+  at all). [static] The cut byte is read by about ten render functions (`+0x60CA75`, `+0x61925B`
+  by AA resolve, `+0x642538`, `+0x6439B1`, `+0x741E87`, `+0x74F4E7`, `+0x77352B`, `+0x7845B0`,
+  `+0x785793`, `+0xB00C11` by the screen effect), and the tick clears the word and the byte at
+  step 47 (`+0x59F410` on the game's camera `[+0x1ED1FD0 + 0x1EA08]`), after step 46 has waited
+  for the render jobs: a cut written before a render lasts through all of its passes.
+  What each pass does on a cut is the game's own [guess: as at a cutscene's cut];
+  expect noisier fog, and with `both` perhaps a jumpier exposure; grass or objects that fade in after a cut may pop. `none` (the
+  default) as before.
+
+**The log:** at start `sync stereo: the bone job's list (+0x1EF2340, ...) found ...`; at each
+change of the words `sync stereo: B11 words: gpu_wait=N (...), skin_wait=N (...),
+history_cut=... (...)`; every 10 s, after the `second render 10 s:` line, `sync stereo: B11 10 s:
+gpu_wait=N: waited W (avg X ms, worst Y ms, T ran out at 25 ms, C could not wait), S submits per
+wait after frame end; skin_wait=N: K ticks with skinning not ready (J skipped), U list unread;
+history_cut=...: cuts L left, R right`.
+
+**Not done tonight** (B6 stays the list): the right render's own buffers (the real fix behind
+`gpu_wait`), the used-up view constants, the right eye's geometry (the sky's sun and moon query,
+the fog's ray origin, particle light planes, object fades, CPU occlusion), per-eye histories in
+the passes (instead of `history_cut`), the off-axis projection per eye, size and pace, present
+keying by the engine's frame id.
+
+### Headset test (about 3 minutes)
+
+Before: `native_stereo.txt` in the game folder with these lines (the launcher's Picture page,
+"Both eyes in each frame": "On, alternating eyes if it fails", writes this line):
+
+```
+on fallback
+```
+
+Start from the launcher, load a save outdoors in the sun, near trees (dappled shadows on the
+ground) and a fence or a post 1-3 m away. Edit `native_stereo.txt` while playing (it is read
+twice a second); about 20 s per step, standing still, then turning the head slowly:
+
+1. **As it is** (`on fallback` only; B10's `cascades=left` is the default). Look at the leaf
+   shadows on the ground and on Jin's arms. Close one eye, then the other: each eye sharp, no
+   double edges? Flicker?
+2. **Add `shadow_maps=left`.** Leaf shadows steadier?
+3. **Add `gpu_wait=1`.** Flicker gone? Note the frame rate (the debug panel or the feel). If
+   it drops badly, take it out again.
+4. **Add `history_cut=right`.** Look at the right eye alone (close the left): does the ghost or
+   smear behind moving things (Jin's sword, grass, a horse) go? Fog noisier? Then try
+   `history_cut=both`, then take it out.
+5. **Add `skin_wait=1`**, walk past people or a horse: any stutter? (It only skips ticks whose
+   skinning is not ready; the log says how many.)
+6. **Back to AER**: change `on fallback` to `off`: the eyes alternate. Was native stereo better
+   or worse?
+
+Send the log (`tsushimavr.log`). The lines to look at: `sync stereo: second render 10 s:` (pairs
+per second, the headset's fps, the sun cascades' part: how often the right eye's fit differed),
+`sync stereo: B11 10 s:` (the waits, the skinning, the cuts), and any `FAULTED`, `health:`,
+`PAUSED` or `NATIVE STEREO FAILED`. With `on fallback` a failure goes back to AER with a message
+in the headset instead of closing the game.
+
+What decides the shipped words: the steps that helped become the defaults of `on` (each still
+its own word), those that did not stay off.
+
 ## B6. What remains (in order)
 
 - **Run in the headset** (2026-12-09, the 0.2 release candidate): both eyes render, but the
@@ -769,10 +927,12 @@ stays is not native stereo's.
   different halves; whether the streams follow that parity or the frame counter is not known.
   The spec's fix: the right render's own 2 x 12 streams and its own two buffers (engine
   constructor `+0x7E2340`, allocator `+0x7E2A20`), or a wait for the left eye's GPU fence.
+  The wait is built as `gpu_wait=1` (B11, an A/B); the own buffers are not.
 - **The used-up values** [spec]: view constants `+0x34B73D0` +0x2E8/+0x3270/+0x3318 and
   `+0x1EF1370`/`+0x1EF13B0`, banked at the first frame begin and restored before the second: not
   done (no direct reference to the last two found in the code; their sizes not known).
-- **Skinning not ready** (`+0x1EF2340`): the spec skips the second render then; not done.
+- **Skinning not ready** (`+0x1EF2340`): the spec skips the second render then; counted, and
+  skipped with `skin_wait=1` (B11).
 - **The right eye's geometry fixes** [spec]: the sky's celestial query projects a unit quad with
   +0x430 (with the fold it can fall behind the eye: no sun or moon in the right eye), fog builds
   rays without the origin (bent fog in the right eye), particle light planes are the left's,
@@ -780,6 +940,8 @@ stays is not native stereo's.
 - **Per-eye histories in the passes**: TAA history texture (AA_Resolve `+0x615010`), shadow mask,
   volumetric fog, screen effect: today both eyes' passes share one history texture, so with
   `eyes=1` the right eye blends the left's image (ghosting) even though the cameras are banked.
+  The AA itself is SMAA (no history) or FSR per eye under native stereo; `history_cut=` (B11)
+  makes the other passes start over at each eye instead (a stopgap, not per-eye histories).
 - **The per-eye projection**: the off-axis frustum (`EyeProjection`) is ready but not written;
   today both eyes use the game's symmetric frustum widened to cover both (correct, wasteful).
 - **Size and pace**: render at the headset's per-eye size, cap the game to the headset's rate

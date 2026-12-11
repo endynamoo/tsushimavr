@@ -244,6 +244,31 @@ inline const std::vector<Choice>& AutoMountChoices() {
 // native_stereo.txt (game/SyncStereo.h, docs/NATIVE-STEREO.md): both eyes rendered in each
 // tick. Off with no file. When it cannot run, the game says why and closes (the owner,
 // 2026-12-09: no silent fall-back), or with `on fallback` the eyes alternate for that run.
+// game_hud.txt (xr/GameHud.h; the owner, 2026-12-11: "disable the UI ... build our own new UI
+// on top"): which of the game's own HUD the headset shows. Menus, map, cutscenes and the mod's
+// own banners are never touched; the flat window keeps the game's HUD. Not headset-tested yet.
+inline const std::vector<Choice>& GameHudChoices() {
+    static const std::vector<Choice> all = {
+        {L"On: the game's HUD in front of you, as before", nullptr},
+        {L"Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world", "minimal\n"},
+        {L"Off: none of the game's HUD (no subtitles, prompts or markers either)", "off\n"},
+    };
+    return all;
+}
+
+// flat_ui.txt (xr/FlatUi.h; the owner, 2026-12-11: "We need that flat screen UI showing up in
+// the XR view"): while the game waits for the player in play (a card, a tutorial's time stop, a
+// confirm box, a choice), its flat image with its UI on the floating screen until dismissed.
+// Auto with no file. Not headset-tested yet.
+inline const std::vector<Choice>& FlatUiChoices() {
+    static const std::vector<Choice> all = {
+        {L"Auto: when the game waits for you (a card, a prompt, a confirm box, a choice)", nullptr},
+        {L"Always: also whenever a card is on the game's HUD", "always\n"},
+        {L"Never: Jin's eyes stay, the cards only on the HUD", "never\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& NativeStereoChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -344,7 +369,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"record_states.txt", DebugGroup::Combat, L"Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log"},
         {L"gadget_probe.txt", DebugGroup::Combat, L"Jin's quick-fire tool, his ammo counts, and every ammo launched near him"},
         {L"death_probe.txt", DebugGroup::Combat, L"Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall"},
-        {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword to fight with it"},
+        {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole; nopoles: swords only)"},
         {L"standoff_probe.txt", DebugGroup::Combat, L"Standoff states, and Y and D-pad up as they go up (read when the game starts)"},
         // Enemy AI and directors
         {L"wave_trace.txt", DebugGroup::Enemies, L"The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot)"},
@@ -364,6 +389,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"input_probe.txt", DebugGroup::Markers, L"The game's pad object: its bits per frame, the moves' presses, the sticks, the devices and main pad, the virtual pad's lag in frames, and who reads input directly (read at start)"},
         // Rendering, audio and crashes
         {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
+        {L"slice.txt", DebugGroup::Rendering, L"Mesh slicing (read at start; off without the file). No word: a read-only probe of one enemy's draws, root signatures, vertex shader outputs and shadow matrices, in the log. `on`: also judges every kill (Mushin, or a hard two-handed swing across the torso) and builds his pipelines' cut variants as a link test; `fixed`: any kill, a level cut at his chest. `visual on` draws the cut (the lower part only); off by default"},
         {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
         {L"crash_dump.txt", DebugGroup::Rendering, L"How much the crash handler's minidump holds: small, indirect (no file: the memory near every stack and register pointer) or full; to D:\\TsushimaVR-recordings\\crash_dumps when that folder is there (the last 10)"},
         {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},
@@ -445,12 +471,14 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"parry_kick.txt",    // a perfect arm parry, then a swing, kicks him; `probe` logs only (ParryKick.h)
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
         L"jutsu.txt",  // the hand-sign spells' costs and cooldowns (Jutsu.h): cost <spell> <Resolve>, cooldown <spell> <s>, key hachiman <hex>, off; the defaults without it
+        L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, most, start, floor, regen, cost <ability> <keys>, gain <source> <Ki>; on without it
         L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3), visible, visible probe, attack <key>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"damage.txt",  // hits to kill: a strike does at least most health / N by class, on without it; hits off, hits <class> <n>, bonus, difficulty (HitsToKill.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
         L"ragdoll.txt",  // the ragdoll on enemies' deaths: probe (logs) or on (writes); off without it (RagdollGame.h)
+        L"hit_react.txt",  // a punched head kicks back, a struck body yields, a slice pulls the shoulder: on (writes), off; probe (logs only) without it; body/shoulder <deg> (HitReact.h, HitReactBody.h)
         L"blood.txt",  // more blood (x2.5), on without it (Blood.h)
         L"no_glints.txt",  // the red and blue glints refused at the source, on without it; off shows them (NoGlints.h)
         L"attack_tell.txt",  // a buzz for an attack at Jin (two: red, one: blue), on without it; off, red/blue <effect> (NoGlints.h)
@@ -485,6 +513,12 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // a banner at the lower left says what came; the mod ships it on, off with no file.
         // Words: on, off, seconds <s>, yaw <deg>, pitch <deg>.
         L"item_banner.txt",
+        // The game's own item grants (ItemGrants.h): `grants block` (the default, also with no
+        // file) keeps the story's helmets, masks, charms, armour and horse gear out of the
+        // inventory; `blockall` every gear kind; `allow` the game's own; `probe` logs only.
+        // `notices stamp` (the default) keeps the game's item, unlock and tutorial notices off the
+        // HUD at their source; `notices keep|probe`, `stamp <kind>`, `show <kind>`.
+        L"items.txt",
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
         L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",
@@ -610,8 +644,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // to black, stamps, moves Jin to the shore and fades back in; `at_start` stamps at once.
         // Off with no file.
         L"story.txt",
-        // The vengeful spirit (docs/SPIRIT-RESPAWN.md): after the spirit start, the Legends spawn
-        // smoke on Jin at each spawn (`smoke auto|psys|bomb|off`, `effect <hex|name>`, `delay <ms>`,
+        // The vengeful spirit (docs/SPIRIT-RESPAWN.md): after the spirit start, the Legends spawn-in
+        // effect on Jin at each spawn (`spawn_fx legends|legends_only|smoke|off`: the hero's own
+        // effect, the game's smoke bomb as the fallback; `effect <hex|name>`, `delay <ms>`,
         // `wake on|off`; `sound legends|bomb|off`, `sound_event <hex|name>`: the Legends spawn-in
         // sound instead of the bomb's), death final (`final_death on|off`: the game's revive never offered), and
         // `hard` (the weapons dropped at a death stay where they fell). The mod ships it on.
@@ -698,7 +733,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"sword_curve.txt", Kind::Numbers, L"Blade curve: radius, and where it is level (cm)", 2, {600.0f, 16.0f}, {-10000.0f, -50.0f}, {10000.0f, 100.0f}, Rule::Curve, true, false},
         // Combat
         {Tab::Combat, L"real_hits.txt", Kind::On, L"Real swings of the katana hit enemies", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"physical_blocks.txt", Kind::On, L"Block and parry with the real blade", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"physical_blocks.txt", Kind::On, L"Parry with the real blade: a guard held still blocks nothing (the word guard brings plain blocks back)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"game_parry.txt", Kind::On, L"The blade makes the game's own blocks and parries (it presses LB)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"damage_by_hit.txt", Kind::On, L"Damage by how hard and where a swing hits", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"finishers.txt", Kind::On, L"Killing swings become the game's finishers and executions", 0, {}, {}, {}, Rule::None, false, true},
@@ -732,6 +767,12 @@ inline const std::vector<Setting>& Settings() {
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
+        // Raiken (2026-12-11, the owner; docs/RAIKEN.md): Mushin for the fists. On by default
+        // (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"raiken.txt", Kind::On, L"Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it", 0, {}, {}, {}, Rule::None, false, true},
+        // Ibuki (2026-12-11, the owner; docs/IBUKI.md): the breath that fills Ki. On by default
+        // (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"ibuki.txt", Kind::On, L"Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin", 0, {}, {}, {}, Rule::None, false, true},
         // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
         {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
@@ -837,6 +878,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"no_hud_split.txt", Kind::Off, L"The HUD shows only its own pixels (copied before the game's UI pass)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
+        // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
+        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
+        {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},
         {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.
@@ -1742,6 +1786,22 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrA
         v.insert(v.end(), lens.begin(), lens.end());
     }
     return v;
+}
+
+// The player's own settings (`own`) in VR: kept, but frame generation off as in every VR
+// profile (GraphicsValues): its made-up frames mix the eyes. Flat puts the player's own back.
+inline void FrameGenOffForVr(Values* values) {
+    const auto set = [&](const wchar_t* key) {
+        for (auto& [name, v] : *values) {
+            if (std::wcscmp(name, key) == 0) {
+                v = 0;
+                return;
+            }
+        }
+        values->push_back({key, 0u});
+    };
+    set(L"FrameGen");
+    set(L"DLSSG");
 }
 
 // A profile as one line of the launcher's own file, and back. Bad lines give `fallback`.

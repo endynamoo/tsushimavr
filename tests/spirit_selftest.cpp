@@ -90,17 +90,16 @@ void TestNames() {
     Check("names: vanish_appear", tsv::fxcat::NameHash("fx_legends_vanish_appear") == 0xB338A33F3676CCA7ull);
     uint64_t keys[8];
     const char* names[8];
+    // The names are audio cues (section 8): no psys is looked up by them any more.
     int n = SmokeKeys(Parse(true, ""), keys, names, 8);
-    Check("keys: the three names in order", n == 3 && keys[0] == 0xF55643D1C0466E41ull &&
-                                                keys[1] == 0xC27FF682353088D0ull && keys[2] == 0xB338A33F3676CCA7ull);
+    Check("keys: none by default (the names are sounds)", n == 0);
     n = SmokeKeys(Parse(true, "effect 0x1234567890"), keys, names, 8);
-    Check("keys: the file's effect first", n == 4 && keys[0] == 0x1234567890ull &&
-                                               std::strcmp(names[0], "spirit.txt's effect") == 0);
+    Check("keys: the file's effect", n == 1 && keys[0] == 0x1234567890ull &&
+                                         std::strcmp(names[0], "spirit.txt's effect") == 0);
     n = SmokeKeys(Parse(true, "effect fx_legends_warp_player"), keys, names, 8);
-    Check("keys: the effect named once", n == 3 && keys[0] == 0xC27FF682353088D0ull &&
-                                             keys[1] == 0xF55643D1C0466E41ull && keys[2] == 0xB338A33F3676CCA7ull);
-    n = SmokeKeys(Parse(true, ""), keys, names, 2);
-    Check("keys: room respected", n == 2);
+    Check("keys: the effect by name", n == 1 && keys[0] == 0xC27FF682353088D0ull);
+    n = SmokeKeys(Parse(true, "effect 0x1234567890"), keys, names, 0);
+    Check("keys: room respected", n == 0);
 }
 
 void TestGate() {
@@ -343,6 +342,160 @@ void TestSound() {
                                      !PlaysLegendsSound(SoundWay::Bomb));
 }
 
+void TestSpawnFx() {
+    using namespace tsv::spirit::fx;
+    int bad = -1;
+    // The words.
+    Settings s = Parse(true, "spawn_fx legends", &bad);
+    Check("spawn_fx legends: the hero's effect, the smoke as fallback", s.smoke == SmokeWay::Auto && bad == 0);
+    s = Parse(true, "spawn_fx smoke", &bad);
+    Check("spawn_fx smoke: the smoke bomb only", s.smoke == SmokeWay::Bomb && bad == 0);
+    s = Parse(true, "spawn_fx off", &bad);
+    Check("spawn_fx off", s.smoke == SmokeWay::Off && bad == 0);
+    s = Parse(true, "spawn_fx legends_only", &bad);
+    Check("spawn_fx legends_only: no fallback", s.smoke == SmokeWay::Psys && bad == 0);
+    s = Parse(true, "spawn_fx LEGENDS", &bad);
+    Check("spawn_fx: any case", s.smoke == SmokeWay::Auto && bad == 0);
+    s = Parse(true, "spawn_fx sparkles", &bad);
+    Check("spawn_fx: an unknown word counted, the default kept", s.smoke == SmokeWay::Auto && bad == 1);
+    s = Parse(true, "spawn_fx", &bad);
+    Check("spawn_fx: none given", bad == 1);
+    Check("spawn_fx: names round", SpawnFxOfSmoke(SmokeOfSpawnFx(SpawnFx::Smoke)) == SpawnFx::Smoke &&
+                                       SpawnFxOfSmoke(SmokeWay::Auto) == SpawnFx::Legends &&
+                                       std::strcmp(SpawnFxName(SpawnFxOfSmoke(SmokeWay::Off)), "off") == 0);
+    // The hero's members (the hashes in hero.xpps's member table, docs/SPIRIT-RESPAWN.md section 8).
+    Check("fx: fxp_spawn's hash", HeroFxKey(kSpawnIn) == 0x0F8227C061954A06ull);
+    Check("fx: fxp_spawn_out's hash", tsv::fxcat::NameHash("fxp_spawn_out") == 0x52376DC6FD3AA59Dull);
+    Check("fx: fxp_wounded's hash", tsv::fxcat::NameHash("fxp_wounded") == 0xF96204CB1CFD5537ull);
+    Check("fx: fxp_chr_teleport's hash", tsv::fxcat::NameHash("fxp_chr_teleport") == 0xE6D7412D9DCB70F4ull);
+    Check("fx: out of the table", HeroFxKey(-1) == 0 && HeroFxKey(kHeroFxCount) == 0);
+    // A class's rows (0x18 bytes: hash, offset +8, flags +0xC), searched as +0x843B40 does.
+    uint8_t rows[3 * kRowSize] = {};
+    const uint64_t ids[3] = {0x1111, HeroFxKey(kSpawnIn), HeroFxKey(kSpawnIn)};
+    const int32_t offs[3] = {0x10, 0x48, 0x80}, flags[3] = {0x2000, 0x2000, 0};
+    for (int i = 0; i < 3; ++i) {
+        std::memcpy(rows + i * kRowSize, &ids[i], 8);
+        std::memcpy(rows + i * kRowSize + 8, &offs[i], 4);
+        std::memcpy(rows + i * kRowSize + 0xC, &flags[i], 4);
+    }
+    Check("rows: the first match", FindRow(rows, 3, HeroFxKey(kSpawnIn)) == 1);
+    Check("rows: its offset and flags", RowAt(rows, 1).offset == 0x48 && RowAt(rows, 1).flags == 0x2000);
+    Check("rows: not there", FindRow(rows, 3, 0x2222) == -1 && FindRow(rows, 0, 0x1111) == -1 &&
+                                 FindRow(nullptr, 3, 0x1111) == -1);
+    Check("rows: count believed", CountBelievable(1) && CountBelievable(kMostRows) && !CountBelievable(0) &&
+                                      !CountBelievable(kMostRows + 1) && !CountBelievable(-5));
+    // The flags as +0x843B40 reads them.
+    Check("flags: none", KindOfFlags(-1) == -1);
+    Check("flags: bit 15", KindOfFlags(0x8000) == 0x19);
+    Check("flags: an object", KindOfFlags(0x2000) == 0x1A && KindOfFlags(0x2123) == 0x1A);
+    Check("flags: kind 0x12", KindOfFlags(0x1000) == 0x12);
+    Check("flags: the small kinds", KindOfFlags(0x3000) == 7 && KindOfFlags(0x3001) == 8 && KindOfFlags(0x3002) == 9 &&
+                                        KindOfFlags(0x3005) == -1);
+    Check("flags: the table not decoded", KindOfFlags(0x0005) == 0);
+    // A member's value.
+    Check("value: empty", Classify(0, false, 0) == Value::Empty);
+    Check("value: a hash", Classify(0xF55643D1C0466E41ull, false, 0) == Value::Hash);
+    Check("value: odd is not a pointer", Classify(0x7FF612345671ull, true, 0x3C8) == Value::Hash);
+    Check("value: unread", Classify(0x1D0000000ull, false, 0) == Value::Unread);
+    Check("value: a psys", Classify(0x1D0000000ull, true, 0x3C8) == Value::Psys);
+    Check("value: a node", Classify(0x1D0000000ull, true, 0x2D1) == Value::Node);
+    Check("value: another kind", Classify(0x1D0000000ull, true, 0x3E9) == Value::OtherKind);
+    // The resident table: looked for again on each new Jin, at most kMostTriesPerJin times on one.
+    Resident r[2];
+    NewJin(r, 2, 0xA);
+    Check("resident: a new Jin looks", ShouldLook(r[0], 0xA) && r[0].worlds == 1 && r[0].jin == 0xA);
+    r[0].tries = kMostTriesPerJin;
+    r[0].state = State::Missing;
+    Check("resident: missing after the tries", !ShouldLook(r[0], 0xA));
+    r[1].state = State::Found;
+    r[1].tries = 1;
+    Check("resident: found is not looked for again", !ShouldLook(r[1], 0xA));
+    NewJin(r, 2, 0xA);
+    Check("resident: the same Jin keeps its rows", r[1].state == State::Found && r[0].tries == kMostTriesPerJin);
+    NewJin(r, 2, 0xB);
+    Check("resident: the next Jin (a respawn) looks again", ShouldLook(r[0], 0xB) && ShouldLook(r[1], 0xB) &&
+                                                               r[1].state == State::Unknown && r[0].worlds == 2 &&
+                                                               r[1].tries == 0);
+    Check("resident: another Jin always looks", ShouldLook(r[1], 0xC));
+}
+
+// Stage 2: the memory scan's pure part (SpiritFx.h).
+void TestFxScan() {
+    using namespace tsv::spirit::fx;
+    int bad = -1;
+    Settings s = Parse(true, "spawn_fx probe", &bad);
+    Check("spawn_fx probe: the smoke shown, the search logged", s.smoke == SmokeWay::Probe && bad == 0);
+    Check("spawn_fx probe: names round", SpawnFxOfSmoke(SmokeOfSpawnFx(SpawnFx::Probe)) == SpawnFx::Probe &&
+                                             std::strcmp(SmokeWayName(SmokeWay::Probe), "probe") == 0 &&
+                                             std::strcmp(SpawnFxName(SpawnFx::Probe), "probe") == 0);
+    // The 12 hashes: the named ones agree with the game's hash, all are distinct.
+    Check("scan: 12 hashes", kHeroFxHashCount == 12);
+    Check("scan: fxp_spawn first", kHeroFxHashes[0] == HeroFxKey(kSpawnIn) && HeroFxHashIndex(HeroFxKey(kSpawnIn)) == 0);
+    Check("scan: the named ones", HeroFxHashIndex(tsv::fxcat::NameHash("fxp_spawn_out")) == 1 &&
+                                      HeroFxHashIndex(tsv::fxcat::NameHash("fxp_wounded")) == 2 &&
+                                      HeroFxHashIndex(tsv::fxcat::NameHash("fxp_chr_teleport")) == 7);
+    bool distinct = true;
+    for (int i = 0; i < kHeroFxHashCount; ++i) {
+        for (int k = i + 1; k < kHeroFxHashCount; ++k) distinct = distinct && kHeroFxHashes[i] != kHeroFxHashes[k];
+    }
+    Check("scan: distinct", distinct && HeroFxHashIndex(0) == -1 && HeroFxHashIndex(0x1234) == -1);
+    Check("scan: names", std::strcmp(HeroFxHashName(0), "fxp_spawn") == 0 &&
+                             std::strcmp(HeroFxHashName(7), "fxp_chr_teleport") == 0);
+    // The shapes: hero.xpps's own row (5c 00 44 01 45 01 4a 00), a runtime row, a pointer, other.
+    Check("shape: the package's table", ShapeOf(0x004A01450144005Cull) == Shape::FileRow);
+    Check("shape: a member row (offset 0x48, flags 0x2000)", ShapeOf(0x0000200000000048ull) == Shape::MemberRow);
+    Check("shape: a member row (flags -1)", ShapeOf(0xFFFFFFFF00000010ull) == Shape::MemberRow);
+    Check("shape: a member row at offset 0", ShapeOf(0) == Shape::MemberRow);
+    Check("shape: a pointer", ShapeOf(0x000001D012345678ull) == Shape::NamedRow);
+    Check("shape: a script op after an immediate", ShapeOf(0x00021ADC00000824ull) == Shape::Other);
+    Check("shape: an odd big word", ShapeOf(0x9371'6ABB'3550'42BFull) == Shape::Other);
+    // Pass 2: the rows' start before a hit.
+    Check("rows back: the first row", RowIndexOf(0x1D000000000ull, 0x1D000000000ull) == 0);
+    Check("rows back: row 324", RowIndexOf(0x1D000000000ull, 0x1D000000000ull + 324 * kRowSize) == 324);
+    Check("rows back: not on a row", RowIndexOf(0x1D000000008ull, 0x1D000000000ull + 3 * kRowSize) == -1);
+    Check("rows back: after the hit", RowIndexOf(0x1D000000100ull, 0x1D000000000ull) == -1);
+    Check("rows back: too far", RowIndexOf(0x1D000000000ull, 0x1D000000000ull + kMostRowsBack * kRowSize) == -1);
+    Check("rows back: not a pointer", RowIndexOf(0x10, 0x10 + kRowSize) == -1);
+    Check("class count fits", ClassCountFits(336, 324) && !ClassCountFits(324, 324) && !ClassCountFits(0, 0) &&
+                                  !ClassCountFits(kMostRows + 1, 3) && !ClassCountFits(10, -1));
+    // The cases.
+    ScanFound f;
+    Check("case: nothing", CaseOf(f) == ScanCase::Nowhere);
+    ScanHit h;
+    h.hash = 0;
+    h.shape = Shape::FileRow;
+    f.Hit(h);
+    Check("case: only the package's table", CaseOf(f) == ScanCase::FileOnly && f.hitsSeen == 1 &&
+                                                f.spawnShapes[static_cast<int>(Shape::FileRow)] == 1);
+    h.hash = 3;
+    h.shape = Shape::MemberRow;
+    f.Hit(h);
+    Check("case: another member's hit is not fxp_spawn's", f.spawnShapes[static_cast<int>(Shape::MemberRow)] == 0 &&
+                                                               f.shapes[static_cast<int>(Shape::MemberRow)] == 1);
+    ScanClass c;
+    c.cls = 0x1D000000000ull;
+    c.row = 324;
+    c.count = 336;
+    f.AddClass(c);
+    f.AddClass(c);
+    Check("case: the class, no context", CaseOf(f) == ScanCase::ClassOnly && f.classCount == 1 && f.HasClass(c.cls));
+    f.AddContext(0x1E000000000ull);
+    f.AddContext(0x1E000000000ull);
+    Check("case: a context", CaseOf(f) == ScanCase::Context && f.contextCount == 1);
+    f.named = 0x1F000000000ull;
+    Check("case: a playable row first", CaseOf(f) == ScanCase::Playable);
+    ScanFound full;
+    for (int i = 0; i < kMostScanHits + 5; ++i) full.Hit(h);
+    for (int i = 0; i < kMostScanClasses + 2; ++i) {
+        c.cls = 0x1000 * (i + 1);
+        full.AddClass(c);
+    }
+    Check("found: bounded", full.hitCount == kMostScanHits && full.hitsSeen == kMostScanHits + 5 &&
+                                full.classCount == kMostScanClasses);
+    Check("case names", std::strncmp(ScanCaseName(ScanCase::ClassOnly), "B:", 2) == 0 &&
+                            std::strncmp(ScanCaseName(ScanCase::Context), "A:", 2) == 0);
+}
+
 void TestShipped() {
     bool found = false;
     for (const auto& d : tsv::shipped::All()) {
@@ -369,6 +522,8 @@ int main() {
     TestSpawns();
     TestAfter();
     TestSound();
+    TestSpawnFx();
+    TestFxScan();
     TestShipped();
     std::printf("spirit_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

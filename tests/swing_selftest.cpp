@@ -12,6 +12,7 @@
 #include "game/Damage.h"
 #include "game/HitRefusals.h"
 #include "game/Swing.h"
+#include "game/GameMove.h"
 
 using namespace tsv::swing;
 
@@ -1299,6 +1300,80 @@ void TestBladeScale() {
           tsv::swing::CutNeeded(10000.0f) * BladeScale(26.0f) == 30.0f);
 }
 
+// The bandits, 2026-12-11 16:09: cuts that swept enough while Jin ran were called flicks for the
+// hand (139 cm with 6 by the hand at 719 cm/s, 102 with 8 at 397, 90 with 18 at 344, 145 with 18
+// at 131). Running, the hand may move less for a sweep of a standing cut's length at least; a
+// wrist shake, short sweeps and a wrist turn standing still stay refused.
+void TestRunningHand() {
+    using tsv::swing::HandNeeded;
+    using tsv::swing::CutNeeded;
+    Check("run hand: standing still needs the whole hand", HandNeeded(0.0f, 139.0f) == kHand);
+    Check("run hand: a short sweep needs the whole hand running too",
+          HandNeeded(719.0f, 84.0f) == kHand && HandNeeded(719.0f, 54.0f) == kHand &&
+              HandNeeded(719.0f, kNan) == kHand);
+    Check("run hand: never under kHandRunning", HandNeeded(100000.0f, 200.0f) == tsv::swing::kHandRunning &&
+                                                   HandNeeded(kNan, 139.0f) == kHand);
+    struct Logged {
+        float swept, hand, run;
+    };
+    const Logged cuts[] = {{139.0f, 6.0f, 719.0f}, {102.0f, 8.0f, 397.0f}, {90.0f, 18.0f, 344.0f},
+                           {145.0f, 18.0f, 131.0f}};
+    for (const Logged& c : cuts) {
+        Check("run hand: the bandits' refused cuts now pass",
+              c.swept >= CutNeeded(c.run) && c.hand >= HandNeeded(c.run, c.swept));
+    }
+    // Refused flicks of the same fight stay flicks (16:07:55, 16:08:01, 16:09:34 to 16:09:40).
+    const Logged flicks[] = {{32.0f, 13.0f, 500.0f}, {10.0f, 4.0f, 687.0f}, {54.0f, 6.0f, 641.0f},
+                             {33.0f, 15.0f, 578.0f}, {12.0f, 6.0f, 546.0f}};
+    for (const Logged& f : flicks) {
+        Check("run hand: the short flicks stay flicks",
+              !(f.swept >= CutNeeded(f.run) && f.hand >= HandNeeded(f.run, f.swept)));
+    }
+    // The swing itself: 140 cm by the wrist alone (hand under 10 cm) is no cut standing, and a
+    // cut sprinting at 719 cm/s.
+    Blade wrist;
+    wrist.Move(0.0f, 4);
+    wrist.Move(900.0f, 18);
+    Check("run hand: the wrist's 140 cm", wrist.swing.swept() > 135.0f && wrist.swing.hand() > 5.0f &&
+                                             wrist.swing.hand() < 10.0f);
+    Check("run hand: no cut standing still", !wrist.swing.MayHit(0.0f, 0.0f));
+    Check("run hand: no cut walking (100 cm/s)", !wrist.swing.MayHit(0.0f, 100.0f));
+    Check("run hand: a cut sprinting (719 cm/s)",
+          wrist.swing.Judge(0.0f, 719.0f).stroke == tsv::swing::Stroke::Cut);
+    // A shake of the wrist, however fast he runs, never hits.
+    for (const float tip : {700.0f, 2000.0f, 3500.0f}) {
+        Blade shake;
+        shake.Move(0.0f, 4);
+        bool may = false;
+        for (int n = 0; n < 60; ++n) {
+            shake.Move(n % 2 == 0 ? tip : -tip, 2);
+            may = may || shake.swing.MayHit(80.0f, 719.0f) || shake.swing.MayHit(-60.0f, 719.0f);
+        }
+        Check("run hand: a wrist shake never hits running", !may);
+    }
+}
+
+// A finisher of the game's that started and missed: the player's hit is made after it (the
+// bandits, 2026-12-11 16:07:55 and 16:08:01: 20.33 to 20.33 and 3.28 to 3.28 health).
+void TestLateHitAfterMiss() {
+    namespace gm = tsv::gamemove;
+    Check("late hit: a missed finisher makes the player's hit",
+          gm::LateHitAfterMiss(gm::Kind::Finisher, true, true));
+    Check("late hit: the counter and the dash strike too",
+          gm::LateHitAfterMiss(gm::Kind::Counter, true, true) &&
+              gm::LateHitAfterMiss(gm::Kind::DodgeDash, true, true));
+    Check("late hit: Mushin, Kage-Kubi and the backstab as before",
+          gm::LateHitAfterMiss(gm::Kind::Mushin, true, true) &&
+              gm::LateHitAfterMiss(gm::Kind::KageKubi, true, true) &&
+              gm::LateHitAfterMiss(gm::Kind::Backstab, true, true));
+    Check("late hit: not the execution (paired) or ending his suffering",
+          !gm::LateHitAfterMiss(gm::Kind::Execution, true, true) &&
+              !gm::LateHitAfterMiss(gm::Kind::EndSuffering, true, true));
+    Check("late hit: only after a start, with a hit to make",
+          !gm::LateHitAfterMiss(gm::Kind::Finisher, false, true) &&
+              !gm::LateHitAfterMiss(gm::Kind::Finisher, true, false));
+}
+
 void TestRefusals() {
     tsv::hitrefusals::Tally t;
     Check("refusals: the first call starts the clock", !t.Due(1000));
@@ -1349,6 +1424,8 @@ int main() {
     TestJumps();
     TestBad();
     TestReach();
+    TestRunningHand();
+    TestLateHitAfterMiss();
     std::printf("swing: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

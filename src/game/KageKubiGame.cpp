@@ -16,6 +16,7 @@
 #include "game/GameMove.h"
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/KiGame.h"
 #include "game/MushinGame.h"
 #include "game/R3Tap.h"
 #include "game/RealHit.h"
@@ -61,6 +62,7 @@ std::atomic<uint64_t> g_drawUntil{0};    // the tanto is snatched from the hip u
 SmokeChain g_chain;                        // g_lock
 std::atomic<uint64_t> g_slowAt{0};       // the slowdown's tap, 0 none
 std::atomic<float> g_slowNow{1.0f};      // the world's scale it wants now
+MoveSpeed g_speed;                         // Jin's speed on the flat (the pose job's only)
 
 std::atomic<bool> g_smokeAsk{false};
 std::atomic<uint64_t> g_windowUntil{0};
@@ -298,6 +300,12 @@ void Drive(uintptr_t base, bool riding) {
             EndRun("the watchdog: it ran too long");
         }
     }
+    // Jin's speed each image (KageKubi.h MoveSpeed): a moving Jin's reach leads (Reach).
+    const uintptr_t jinNow = Jin(base);
+    float feet[3] = {};
+    if (jinNow && ReadValue(jinNow + 0x180, &feet)) {  // his feet (BlinkBegan reads the same)
+        g_speed.Note(now, feet[0], feet[1]);
+    }
     const uint64_t click = g_click.exchange(0, std::memory_order_relaxed);
     if (!click) {
         return;
@@ -309,7 +317,7 @@ void Drive(uintptr_t base, bool riding) {
         return;
     }
     const Settings s = Current();
-    const uintptr_t jin = Jin(base);
+    const uintptr_t jin = jinNow;
     Situation in;
     in.now = now;
     // The blink needs the room's mover (its bytes checked), and Jin.
@@ -326,15 +334,19 @@ void Drive(uintptr_t base, bool riding) {
     in.busy = realhit::Finishing();
     float resolve = 0.0f;
     // infinite_resolve.txt keeps Resolve full: nothing is spent (bout 213 spent 6 -> 5 with it on).
-    const bool infinite = infiniteresolve::On();
-    in.resolveKnown = !infinite && mushin::ReadJinResolve(base, &resolve);
+    // Ki (KiGame.h): its keys and its cost while on (ki.txt `free` frees it); the game's
+    // Resolve and infinite_resolve.txt with ki.txt `off`.
+    const bool infinite = ki::Free();
+    in.resolveKnown = !infinite && ki::Read(base, &resolve);
     in.resolve = resolve;
+    Settings paying = s;
+    paying.cost = ki::Cost(ki::Ability::KageKubi, s.cost);
     uint64_t left = 0;
     Refuse refused;
     bool chainWait = false;
     {
         std::lock_guard lock(g_lock);
-        refused = g_gate.Check(in, s, &left);
+        refused = g_gate.Check(in, paying, &left);
         chainWait = CooldownMs(g_gate.smoke(), now, s) < s.cooldownMs;
     }
     uintptr_t target = 0;
@@ -342,63 +354,101 @@ void Drive(uintptr_t base, bool riding) {
     debugtools::FoeCount counted;
     int dashable = 0;
     bool gazeKnown = false;
+    const float speed = g_speed.At(now);
+    const float reach = Reach(s.range, speed);
+    char seenText[640] = "";
     // The target is looked for unless Kage-Kubi can never go now (R3Tap.h): a wait (the
     // cooldown, a game move, Resolve) still looks, since a target keeps the tap Kage-Kubi's.
     if (refused == Refuse::None || r3tap::Waits(refused)) {
         static debugtools::NearFoe listed[kMostFoes];
-        static mushin::Foe foes[kMostFoes];
-        static uintptr_t who[kMostFoes];
+        static Seen seen[kMostFoes];
+        static Miss verdict[kMostFoes];
         const int listedCount =
             debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
         for (int i = 0; i < listedCount; ++i) {
-            if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: not on the flat
-            foes[dashable].dx = listed[i].dx;
-            foes[dashable].dy = listed[i].dy;
-            who[dashable++] = listed[i].who;
+            seen[i].dx = listed[i].dx;
+            seen[i].dy = listed[i].dy;
+            seen[i].dz = listed[i].dz;
+            if (allfoes::Dashable(listed[i].dz)) ++dashable;  // for the log, as before
         }
         float gaze = 0.0f;
         gazeKnown = realhit::Gaze(&gaze);
-        const int pick = PickTarget(foes, dashable, gazeKnown, gaze, s, &apart);
-        if (pick >= 0 && who[pick]) {
-            target = who[pick];
-        } else if (refused == Refuse::None) {
-            refused = Refuse::NoEnemy;
+        // The nearest within the gaze's cone and the moving reach; a slope's height allowed.
+        const int pick = Pick(seen, listedCount, gazeKnown, gaze, reach, verdict, &apart);
+        if (pick >= 0 && listed[pick].who) {
+            target = listed[pick].who;
+        } else {
+            if (refused == Refuse::None) refused = Refuse::NoEnemy;
+            // Each one's reason, as listed (at most 8), for the log.
+            size_t used = 0;
+            for (int i = 0; i < listedCount && i < 8 && used + 1 < sizeof(seenText); ++i) {
+                float flat = 0.0f, off = 0.0f;
+                Judge(seen[i], gazeKnown, gaze, reach, &flat, &off);
+                char one[96];
+                SeenText(one, sizeof(one), listed[i].who, flat, seen[i].dz, off, verdict[i]);
+                const int wrote = std::snprintf(seenText + used, sizeof(seenText) - used, "%s%s",
+                                                used ? "; " : ": ", one);
+                if (wrote <= 0) break;
+                used += static_cast<size_t>(wrote);
+                if (used >= sizeof(seenText)) used = sizeof(seenText) - 1;
+            }
         }
     }
     // The tap's owner (R3Tap.h): no target, or a state where Kage-Kubi never goes, and it is the
     // crouch's after all (the pad's thread toggles it on its next update).
     r3tap::Why why = r3tap::Why::Ask;
-    const r3tap::Owner owner = r3tap::AtJob(refused, target != 0, &why);
+    // The tanto IN the hand and no target: the tap was meant for Kage-Kubi, refused, no crouch.
+    const r3tap::Owner owner = r3tap::AtJob(refused, target != 0, &why, inHand);
     if (owner == r3tap::Owner::Crouch) {
         g_crouchBack.store(now, std::memory_order_relaxed);
         if (why == r3tap::Why::NoTarget) {
-            Log("r3: crouch (no target within %.1f m in front: %d near, %d on the flat; %d aware, "
-                "%d unaware; %d in the world%s)",
-                s.range / 100.0f, counted.listed, dashable, counted.aware, counted.unaware,
-                counted.world, gazeKnown ? "" : "; the gaze not known: any way");
+            Log("r3: crouch (the tanto at the hip; no target within %.1f m in front (%.1f m and "
+                "%.1f m/s moving): %d near, %d on the flat; %d aware, %d unaware; %d in the "
+                "world%s%s)",
+                reach / 100.0f, s.range / 100.0f, speed / 100.0f, counted.listed, dashable,
+                counted.aware, counted.unaware, counted.world,
+                gazeKnown ? "" : "; the gaze not known: any way", seenText);
         } else {
             Log("r3: crouch (%s: %s)", r3tap::WhyText(why), RefuseName(refused));
         }
         return;
     }
-    if (owner == r3tap::Owner::KageRefused) {
+    if (owner == r3tap::Owner::KageRefused && target) {
         Log("r3: the tap goes to %s (target %llX %.1f m), refused: no crouch", kName,
             static_cast<unsigned long long>(target), apart / 100.0f);
     }
+    if (owner == r3tap::Owner::KageRefused && !target) {
+        // Never silent, never a crouch: the haptic and the banner (Ki.h Refusal::NoTarget).
+        ki::Refuse(ki::Ability::KageKubi, ki::Refusal::NoTarget, resolve, paying.cost);
+        Log("r3: the tap goes to %s (the tanto in the hand), refused: no target within %.1f m in "
+            "front (%.1f m and %.1f m/s moving): %d near, %d on the flat; %d aware, %d unaware; "
+            "%d in the world%s%s; no crouch",
+            kName, reach / 100.0f, s.range / 100.0f, speed / 100.0f, counted.listed, dashable,
+            counted.aware, counted.unaware, counted.world,
+            gazeKnown ? "" : "; the gaze not known: any way", seenText);
+        return;
+    }
     if (refused != Refuse::None) {
-        xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        // Never silent (Ki.h): a cost or a cooldown has its own feel and the banner.
+        if (refused == Refuse::Resolve) {
+            ki::Refuse(ki::Ability::KageKubi, ki::Refusal::NotEnough, resolve, paying.cost);
+        } else if (refused == Refuse::Cooldown) {
+            ki::Refuse(ki::Ability::KageKubi, ki::Refusal::Cooldown, resolve, paying.cost, left);
+        } else {
+            xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        }
         if (refused == Refuse::Cooldown) {
             Log("%s: the click refused: %s (%.1f s left%s)", kName, RefuseName(refused),
                 left / 1000.0, chainWait ? ", the smoke's chain" : "");
         } else if (refused == Refuse::Resolve) {
-            Log("%s: the click refused: %s (%.1f of %.1f)", kName, RefuseName(refused), resolve,
-                s.cost);
+            Log("%s: the click refused: %s (%.1f of %.1f %s)", kName, RefuseName(refused), resolve,
+                paying.cost, ki::Unit());
         } else if (refused == Refuse::NoEnemy) {
             Log("%s: the click refused: %s (%.1f m; %d near, %d on the flat; %d aware, %d "
-                "unaware; %d in the world%s)",
-                kName, RefuseName(refused), s.range / 100.0f, counted.listed, dashable,
+                "unaware; %d in the world%s%s)",
+                kName, RefuseName(refused), reach / 100.0f, counted.listed, dashable,
                 counted.aware, counted.unaware, counted.world,
-                gazeKnown ? "" : "; the gaze not known: any way");
+                gazeKnown ? "" : "; the gaze not known: any way", seenText);
         } else {
             Log("%s: the click refused: %s", kName, RefuseName(refused));
         }
@@ -432,12 +482,13 @@ void Drive(uintptr_t base, bool riding) {
              : "the tanto in the right hand");
     char cost[96] = "free (Resolve not known: mushin.txt's `resolve at`)";
     if (infinite) {
-        std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
-    } else if (in.resolveKnown && s.cost > 0.0f) {
-        const bool spent = mushin::SpendJinResolve(base, s.cost);
-        std::snprintf(cost, sizeof(cost), spent ? "%.1f Resolve spent (%.1f -> %.1f)"
-                                                : "spending %.1f Resolve FAILED (%.1f, %.1f)",
-                      s.cost, resolve, resolve - s.cost < 0.0f ? 0.0f : resolve - s.cost);
+        std::snprintf(cost, sizeof(cost), "free (%s)", ki::On() ? "ki.txt free" : "infinite_resolve.txt");
+    } else if (in.resolveKnown && paying.cost > 0.0f) {
+        const bool spent = ki::Pay(base, ki::Ability::KageKubi, paying.cost);
+        std::snprintf(cost, sizeof(cost), spent ? "%.1f %s spent (%.1f -> %.1f)"
+                                                : "spending %.1f %s FAILED (%.1f, %.1f)",
+                      paying.cost, ki::Unit(), resolve,
+                      resolve - paying.cost < 0.0f ? 0.0f : resolve - paying.cost);
     } else if (in.resolveKnown) {
         std::snprintf(cost, sizeof(cost), "free (cost 0)");
     }
@@ -447,10 +498,10 @@ void Drive(uintptr_t base, bool riding) {
     g_target.store(target, std::memory_order_relaxed);
     xr::CuePulse(0.8f, 120);  // both hands: it begins
     gamesound::PlayFocusStart();
-    Log("%s: BEGINS on %llX, %.1f m away in front (%d near, %d on the flat): %s; the black-out "
-        "%.2f s, the blink, then the cut: %s",
-        kName, static_cast<unsigned long long>(target), apart / 100.0f, counted.listed, dashable,
-        cost, s.fadeMs / 1000.0, PairName(s.pair));
+    Log("%s: BEGINS on %llX, %.1f m away in front (reach %.1f m, Jin at %.1f m/s; %d near, %d "
+        "on the flat): %s; the black-out %.2f s, the blink, then the cut: %s",
+        kName, static_cast<unsigned long long>(target), apart / 100.0f, reach / 100.0f,
+        speed / 100.0f, counted.listed, dashable, cost, s.fadeMs / 1000.0, PairName(s.pair));
 }
 
 uintptr_t TakeTarget() { return g_target.exchange(0, std::memory_order_relaxed); }
@@ -511,6 +562,28 @@ void Finished(uintptr_t target, bool killed, const float* place, const char* why
 bool Running() { return g_running.load(std::memory_order_relaxed); }
 
 bool Slowed() { return g_slowNow.load(std::memory_order_relaxed) < 1.0f; }
+
+void EndSlow(const char* why) {
+    const uint64_t at = g_slowAt.exchange(0, std::memory_order_relaxed);
+    const bool was = g_slowNow.exchange(1.0f, std::memory_order_relaxed) < 1.0f;
+    if (!at && !was) {
+        return;
+    }
+    clockslot::WantKage(1.0f);
+    Log("%s: the slowdown is over after %.2f s (ended early: %s)", kName,
+        at ? (GetTickCount64() - at) / 1000.0 : 0.0, why);
+}
+
+bool StartSlow(const char* who) {
+    const Settings s = Current();
+    if (!Slows(s)) return false;
+    g_slowAt.store(GetTickCount64(), std::memory_order_relaxed);
+    clockslot::WantKage(s.slow);
+    g_slowNow.store(s.slow, std::memory_order_relaxed);
+    Log("%s: the world slowed to x%.2f for %.1f s for %s", kName, static_cast<double>(s.slow),
+        s.slowMs / 1000.0, who ? who : "?");
+    return true;
+}
 
 float FadeNow() {
     const uint64_t at = g_fadeAt.load(std::memory_order_relaxed);

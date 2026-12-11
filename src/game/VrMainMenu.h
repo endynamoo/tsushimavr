@@ -128,21 +128,234 @@ inline std::string WithAutoLoad(const std::string& text, bool on) {
     return out + prefix + (on ? "1" : "0") + "\n";
 }
 
+// --- The menu this once: menu_once= in tsushimavr_state.txt --------------------------------
+// B pressed after the game's own load had begun: the game restarts (AutoRun below), and the
+// next start shows the menu once, whatever menu_auto_load= says. The start reads it and drops
+// it (one start only); the Auto load box is not changed by it.
+
+inline constexpr const char* kMenuOnceKey = "menu_once";
+
+// menu_once=1 in the state file's text (the last one wins).
+inline bool MenuOnceFromText(const std::string& text) {
+    const std::string prefix = std::string(kMenuOnceKey) + "=";
+    bool out = false;
+    size_t from = 0;
+    while (from < text.size()) {
+        size_t to = text.find('\n', from);
+        if (to == std::string::npos) to = text.size();
+        const std::string line = detail::Trim(text.substr(from, to - from));
+        from = to + 1;
+        if (line.compare(0, prefix.size(), prefix) != 0) continue;
+        out = line.substr(prefix.size()) == "1";
+    }
+    return out;
+}
+
+// The state file's text with menu_once=1 (`set`) or with no menu_once= line at all; the other
+// lines kept.
+inline std::string WithMenuOnce(const std::string& text, bool set) {
+    const std::string prefix = std::string(kMenuOnceKey) + "=";
+    std::string out;
+    size_t from = 0;
+    while (from < text.size()) {
+        size_t to = text.find('\n', from);
+        if (to == std::string::npos) to = text.size();
+        std::string line = text.substr(from, to - from);
+        from = to + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty() && line.compare(0, prefix.size(), prefix) != 0) out += line + "\n";
+    }
+    return set ? out + prefix + "1\n" : out;
+}
+
 // --- The boot's decision ----------------------------------------------------------------
 
 struct Boot {
     bool menu = false;     // the realm and the menu panel; nothing loads until a pick
-    bool autoLoad = false; // the newest save loads in the realm (hold B: the menu)
+    bool autoLoad = false; // the newest save loads in the realm, the panel up with its spinner
     const char* why = "";
 };
 
-// `vr`: main_menu.txt's switch; `hasSave`: the scan found a save to go on with.
-inline Boot Decide(bool vr, AutoLoad autoLoad, bool hasSave) {
+// `vr`: main_menu.txt's switch; `hasSave`: the scan found a save to go on with; `menuOnce`:
+// menu_once=1 (the last start's auto load was cancelled with a restart).
+inline Boot Decide(bool vr, AutoLoad autoLoad, bool hasSave, bool menuOnce = false) {
     if (!vr) return {false, false, "the VR main menu is off (main_menu.txt: vr off): the seamless boot as before"};
     if (!hasSave) return {true, false, "no save: the menu (New game)"};
     if (autoLoad == AutoLoad::Unset) return {true, false, "the first launch (no menu_auto_load= yet): the menu"};
     if (autoLoad == AutoLoad::Off) return {true, false, "Auto load is off: the menu"};
-    return {false, true, "Auto load is on: the newest save loads in the realm; hold B for the menu"};
+    if (menuOnce) {
+        return {true, false, "the last start's auto load was cancelled (menu_once=1): the menu this once; Auto load stays ticked"};
+    }
+    return {false, true, "Auto load is on: the newest save loads in the realm with the panel up (B cancels)"};
+}
+
+// --- The auto load's run (the panel up with a spinner while it loads) ----------------------
+// Waiting: before the game's own load is taken (the title is still coming). B (or unticking
+// the box) cancels it in time: the menu, nothing loads. Loading: the game's load runs; B
+// restarts the game into the menu (menu_once=1), after kRestartNoticeMs with "Cancelling:
+// restarting to the menu" on the panel. Arriving: Jin is in, the fade is due: B does nothing.
+// Done: the fade began (the game has the view), or a pick from the menu took over.
+
+enum class AutoState { Idle, Waiting, Loading, Arriving, Cancelled, Restarting, Restarted, Done };
+
+inline const char* AutoStateName(AutoState s) {
+    switch (s) {
+        case AutoState::Idle: return "idle";
+        case AutoState::Waiting: return "waiting for the game's load";
+        case AutoState::Loading: return "the game's load runs";
+        case AutoState::Arriving: return "arriving";
+        case AutoState::Cancelled: return "cancelled (the menu)";
+        case AutoState::Restarting: return "restarting to the menu";
+        case AutoState::Restarted: return "restart asked";
+        case AutoState::Done: return "done";
+    }
+    return "?";
+}
+
+// The notice's time on the panel before the game closes.
+inline constexpr uint64_t kRestartNoticeMs = 1500;
+
+struct AutoStep {
+    bool changed = false;   // the state changed this call (log it, redraw)
+    bool restart = false;   // close the game now and start it again (once a launch)
+    bool showMenu = false;  // cancelled in time: the full menu
+    const char* why = "";
+};
+
+class AutoRun {
+public:
+    void Start() {
+        state_ = AutoState::Waiting;
+        restartAt_ = 0;
+        asked_ = false;
+    }
+
+    // Each frame, with the seamless boot's state: `loadTaken` the game's load was taken or
+    // queued (not by a menu pick), `arriving` Jin's image is in (the settle), `holding` the
+    // realm still covers the game.
+    AutoStep Update(uint64_t now, bool loadTaken, bool arriving, bool holding) {
+        AutoStep s;
+        switch (state_) {
+            case AutoState::Waiting:
+            case AutoState::Loading:
+            case AutoState::Arriving:
+                if (!holding) return To(AutoState::Done, "the realm handed the view to the game");
+                if (arriving && state_ != AutoState::Arriving) return To(AutoState::Arriving, "Jin is in: the fade is due");
+                if (loadTaken && state_ == AutoState::Waiting) return To(AutoState::Loading, "the game's load is queued");
+                break;
+            case AutoState::Cancelled:
+                // A load taken after the cancel (the early load's request was already on its way).
+                if (loadTaken) {
+                    restartAt_ = now;
+                    return To(AutoState::Restarting, "a load came after the cancel: restarting to the menu");
+                }
+                break;
+            case AutoState::Restarting:
+                if (!asked_ && now >= restartAt_ && now - restartAt_ >= kRestartNoticeMs) {
+                    asked_ = true;
+                    s = To(AutoState::Restarted, "the notice was shown: the game closes and starts again");
+                    s.restart = true;
+                    return s;
+                }
+                break;
+            default:
+                break;
+        }
+        return s;
+    }
+
+    // B pressed (or the box unticked: `untick`). `inTime`: the seamless boot refused the load
+    // for the menu (asked only while Waiting; the caller passes false otherwise).
+    AutoStep Cancel(uint64_t now, bool inTime, bool untick) {
+        switch (state_) {
+            case AutoState::Waiting:
+                if (inTime) {
+                    AutoStep s = To(AutoState::Cancelled, untick ? "the box unticked before the game's load: the menu"
+                                                                 : "B before the game's load: the menu");
+                    s.showMenu = true;
+                    return s;
+                }
+                if (untick) return AutoStep{false, false, false, "the box unticked as the load began: it goes on"};
+                restartAt_ = now;
+                return To(AutoState::Restarting, "B as the game's load began: restarting to the menu");
+            case AutoState::Loading:
+                if (untick) return AutoStep{false, false, false, "the box unticked while the game loads: from the next start"};
+                restartAt_ = now;
+                return To(AutoState::Restarting, "B while the game loads: restarting to the menu");
+            case AutoState::Arriving:
+                return AutoStep{false, false, false, "B as Jin arrives: the fade is due, nothing to cancel"};
+            default:
+                return AutoStep{false, false, false, "B again: already handled"};
+        }
+    }
+
+    // A pick from the menu (after a cancel) loads: the run is over.
+    AutoStep Finish(const char* why) {
+        if (state_ == AutoState::Idle || state_ == AutoState::Done) return {};
+        return To(AutoState::Done, why);
+    }
+
+    // The restart could not be done (no launcher, the state file not written): back to the
+    // load as it was, or the menu.
+    AutoStep RestartFailed() { return To(AutoState::Done, "the restart could not be done: the load goes on"); }
+
+    AutoState state() const { return state_; }
+    // The panel is the run's (its spinner, the other rows greyed).
+    bool Running() const {
+        return state_ == AutoState::Waiting || state_ == AutoState::Loading || state_ == AutoState::Arriving ||
+               state_ == AutoState::Restarting || state_ == AutoState::Restarted;
+    }
+
+private:
+    AutoStep To(AutoState s, const char* why) {
+        state_ = s;
+        AutoStep out;
+        out.changed = true;
+        out.why = why;
+        return out;
+    }
+
+    AutoState state_ = AutoState::Idle;
+    uint64_t restartAt_ = 0;
+    bool asked_ = false;
+};
+
+// The line under the Auto load box while the run is up (`save`: what it loads; `ticked`: the
+// box as it is now).
+inline std::string AutoLine(AutoState s, const std::string& save, bool ticked) {
+    const std::string next = ticked ? "" : " Auto load is off from the next start.";
+    switch (s) {
+        case AutoState::Waiting: return "Auto load: " + save + " in a moment. B cancels." + next;
+        case AutoState::Loading: return "Auto load: loading " + save + ". B cancels." + next;
+        case AutoState::Arriving: return "Arriving..." + next;
+        case AutoState::Restarting:
+        case AutoState::Restarted: return "Cancelling: restarting to the menu.";
+        default: return "";
+    }
+}
+
+// The launcher's restart: TsushimaVR.exe --restart-game <pid> waits for that game process to
+// end, then starts the game again through Steam.
+inline constexpr const wchar_t* kRestartGameArg = L"--restart-game";
+// How long the launcher waits for the old game to end before it gives up (not started).
+inline constexpr unsigned kRestartWaitMs = 30000;
+// After it ended: Steam's own note that the game stopped.
+inline constexpr unsigned kRestartSettleMs = 2500;
+
+// The pid after --restart-game in the launcher's arguments, or 0 (none, or not a number).
+inline unsigned long RestartPid(const std::vector<std::wstring>& args) {
+    for (size_t i = 0; i + 1 < args.size(); ++i) {
+        if (args[i] != kRestartGameArg) continue;
+        const std::wstring& v = args[i + 1];
+        if (v.empty() || v.size() > 10) return 0;
+        unsigned long long n = 0;
+        for (wchar_t c : v) {
+            if (c < L'0' || c > L'9') return 0;
+            n = n * 10 + static_cast<unsigned long long>(c - L'0');
+        }
+        return n > 0 && n <= 0xFFFFFFFFull ? static_cast<unsigned long>(n) : 0;
+    }
+    return 0;
 }
 
 // Holding B this long during an auto load shows the menu.
@@ -310,21 +523,24 @@ struct View {
     size_t saves = 0;         // the Load page's rows (kMaxSaveRows at most are shown)
     bool startFresh = true;   // Start fresh lit (only with the mod's own save in use)
     bool yard = false;        // Practice yard lit (main_menu.txt `yard on`, and a save to load)
+    bool autoRun = false;     // the auto load runs: only the Auto load box is lit
 };
 
 inline std::vector<Button> Buttons(const View& v) {
     std::vector<Button> out;
     switch (v.page) {
-        case Page::Main:
-            out.push_back({Item::Continue, -1, 40, 96, 600, 196, v.hasSave});
-            out.push_back({Item::Load, -1, 40, 212, 600, 272, v.hasSave});
-            out.push_back({Item::NewGame, -1, 40, 288, 600, 348, true});
-            out.push_back({Item::StartFresh, -1, 40, 364, 600, 424, v.startFresh});
-            out.push_back({Item::PracticeYard, -1, 40, 440, 600, 500, v.yard && v.hasSave});
-            out.push_back({Item::Settings, -1, 640, 96, 920, 156, true});
-            out.push_back({Item::Quit, -1, 640, 172, 920, 232, true});
+        case Page::Main: {
+            const bool lit = !v.autoRun;
+            out.push_back({Item::Continue, -1, 40, 96, 600, 196, lit && v.hasSave});
+            out.push_back({Item::Load, -1, 40, 212, 600, 272, lit && v.hasSave});
+            out.push_back({Item::NewGame, -1, 40, 288, 600, 348, lit});
+            out.push_back({Item::StartFresh, -1, 40, 364, 600, 424, lit && v.startFresh});
+            out.push_back({Item::PracticeYard, -1, 40, 440, 600, 500, lit && v.yard && v.hasSave});
+            out.push_back({Item::Settings, -1, 640, 96, 920, 156, lit});
+            out.push_back({Item::Quit, -1, 640, 172, 920, 232, lit});
             out.push_back({Item::AutoLoad, -1, 40, 548, 920, 616, true});
             break;
+        }
         case Page::Load: {
             const size_t rows = v.saves < static_cast<size_t>(kMaxSaveRows) ? v.saves : kMaxSaveRows;
             for (size_t i = 0; i < rows; ++i) {
@@ -401,6 +617,7 @@ struct Output {
     int clickHand = -1;        // the hand whose trigger clicked (-1: none, 2: the stick's A)
     bool hoverTick[2] = {false, false};  // a hand's laser came onto a new lit button
     bool refused = false;      // a click on a greyed button (a dull tick)
+    bool cancel = false;       // B while the auto load runs (the game side decides what it does)
     Item clicked = Item::None;
     bool changed = false;      // the panel's image changed (redraw)
 };
@@ -424,7 +641,36 @@ public:
         hover_[0] = hover_[1] = -1;
         focus_ = FirstLit();
         status_.clear();
+        autoRun_ = false;
+        busyNote_.clear();
     }
+
+    // Opened for the auto load: the main page with only the Auto load box lit, a spinner by it
+    // and `line` under it (SetAutoLine); B cancels (Output::cancel).
+    void OpenAuto(bool hasSave, const std::vector<SaveEntry>& saves, bool startFresh, bool yard,
+                  const std::string& line) {
+        Open(hasSave, true, saves, startFresh, yard);
+        autoRun_ = true;
+        autoLine_ = line;
+        focus_ = FirstLit();
+    }
+    // The auto load was cancelled in time: the full menu, `status` under the rows.
+    void EndAuto(const std::string& status) {
+        autoRun_ = false;
+        autoLine_.clear();
+        Go(Page::Main);
+        status_ = status;
+    }
+    // The game restarts into the menu: the busy page with `status` and `note`.
+    void ShowRestart(const std::string& status, const std::string& note) {
+        page_ = Page::Busy;
+        status_ = status;
+        busyNote_ = note;
+        hover_[0] = hover_[1] = -1;
+        focus_ = -1;
+    }
+    void SetAutoLine(const std::string& line) { autoLine_ = line; }
+    void SetSpin(int spin) { spin_ = spin; }
 
     Output Update(const Input& in) {
         Output out;
@@ -467,7 +713,10 @@ public:
         }
         const bool bClick = in.b && bArmed_;
         bArmed_ = !in.b;
-        if (bClick && out.clicked == Item::None && (page_ == Page::Load || page_ == Page::ConfirmNew)) {
+        if (bClick && autoRun_) {
+            out.cancel = true;
+            out.changed = true;
+        } else if (bClick && out.clicked == Item::None && (page_ == Page::Load || page_ == Page::ConfirmNew)) {
             out.clicked = Item::Back;
             Go(Page::Main);
             out.changed = true;
@@ -486,10 +735,14 @@ public:
     void SetStatus(const std::string& s) { status_ = s; }
 
     Page page() const { return page_; }
-    View view() const { return View{page_, hasSave_, saves_.size(), startFresh_, yard_}; }
+    View view() const { return View{page_, hasSave_, saves_.size(), startFresh_, yard_, autoRun_}; }
     int hover(int hand) const { return hand == 0 || hand == 1 ? hover_[hand] : -1; }
     int focus() const { return focus_; }
     bool autoLoad() const { return autoLoad_; }
+    bool autoRun() const { return autoRun_; }
+    const std::string& autoLine() const { return autoLine_; }
+    int spin() const { return spin_; }
+    const std::string& busyNote() const { return busyNote_; }
     bool hasSave() const { return hasSave_; }
     const std::vector<SaveEntry>& saves() const { return saves_; }
     const std::string& status() const { return status_; }
@@ -628,6 +881,10 @@ private:
     int hover_[2] = {-1, -1};
     int focus_ = -1;
     std::string status_;
+    bool autoRun_ = false;
+    std::string autoLine_;
+    int spin_ = 0;
+    std::string busyNote_;
 };
 
 }  // namespace tsv::vrmainmenu

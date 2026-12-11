@@ -236,6 +236,22 @@ inline bool EndsWithJinsMove(Kind kind) {
            IsMushin(kind) || kind == Kind::IaiCounter || kind == Kind::TantoImpale;
 }
 
+// A move of the game's that started (Jin's action changed after X) and then missed: whether the
+// player's own hit is made once Jin's move is over (RealHit.cpp g_lateHitAt). Mushin's strikes,
+// Kage-Kubi and the backstab always did. The finisher, the counter and the dash strike too since
+// the bandits, 2026-12-11 16:07:55 and 16:08:01: two killing cuts on a BanditArcher (20.33 and
+// 3.28 health) were handed to the game's finisher, which started and missed, and nothing was
+// made: "went from 20.33 to 20.33 health (the game's move is still on)". They are Jin's own
+// attack, not a paired move, so the hit after it is safe. Not the execution (a paired move: bout
+// 23's crash), nor ending his suffering (no hit to make).
+inline bool LateHitAfterMiss(Kind kind, bool started, bool pendingKnown) {
+    if (!started || !pendingKnown) {
+        return false;
+    }
+    return IsMushin(kind) || kind == Kind::KageKubi || kind == Kind::Backstab ||
+           kind == Kind::Finisher || kind == Kind::Counter || kind == Kind::DodgeDash;
+}
+
 // A hit the game itself made by Jin (the damage step's request, not one of the mod's: those carry
 // flag 0x10000000) is the move landing, whatever it did to his health. Bout 108: the dash strike
 // hit another enemy than the one watched, and was taken for a miss; a blocked hit leaves his

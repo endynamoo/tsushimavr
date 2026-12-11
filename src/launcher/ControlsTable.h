@@ -137,6 +137,12 @@ inline constexpr Control kControls[] = {
      Hand::None, Part::None, Spot::None, Motion::Crouch, L"no_leg_follow.txt", Status::New, Default::On, L"crouch.gif"},
     {Group::Basics, L"D-pad", L"Hold right stick in, tilt left", L"D-pad",
      Hand::Both, Part::DPad, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
+    // Raiken (Raiken.h): Mushin for the fists.
+    {Group::Basics, L"Raiken", L"Fists at ribs, thumbs on rests", L"None",
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"raiken.txt", Status::New, Default::On, nullptr},
+    // Ibuki (Ibuki.h): the breath that fills Ki.
+    {Group::Basics, L"Ibuki", L"Fists at ribs, thumbs up", L"None",
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"ibuki.txt", Status::New, Default::On, nullptr},
     // --- Comfort -----------------------------------------------------------------------------
     {Group::Comfort, L"Recenter", L"Hold right stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"recenter.gif"},
@@ -185,8 +191,8 @@ inline constexpr Control kControls[] = {
     {Group::Sword, L"Kage-Kubi", L"Tanto in hand, tap stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     // chi_homura.txt is a development switch (on with no file), not one the launcher writes.
-    {Group::Sword, L"Chi-Homura", L"Scabbard + hilt, hold trigger", L"None",
-     Hand::Both, Part::GripTrigger, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
+    {Group::Sword, L"Chi-Homura", L"Sword in hand, hold trigger", L"None",
+     Hand::Right, Part::Trigger, Spot::None, Motion::Still, nullptr, Status::New, Default::On, nullptr},
     // --- Defence -----------------------------------------------------------------------------
     {Group::Defence, L"Block", L"Blade across the attack", L"LB",
      Hand::Right, Part::Grip, Spot::None, Motion::Still, L"game_parry.txt", Status::Tested, Default::On, L"block.gif"},

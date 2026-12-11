@@ -18,8 +18,10 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Run | Press left stick in | L3 | Left, StickClick | - | On | Tested |
 | Jump, climb | A button | A | Right, A | - | On | Tested |
 | Interact | Y button | Y | Left, Y | - | On | Tested |
-| Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi; with the scabbard and the hilt gripped it is Chi-Homura) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
+| Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi; with `chi_homura.txt` `gesture click` and the scabbard and the hilt gripped it is Chi-Homura) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
 | D-pad | Hold right stick in, tilt left | D-pad | Both, DPad | - | On | Tested |
+| Raiken | Fists at ribs, thumbs on rests | None | Both, GripTrigger | `raiken.txt` | On | New |
+| Ibuki | Fists at ribs, thumbs up | None | Both, GripTrigger | `ibuki.txt` | On | New |
 
 ## Comfort
 
@@ -53,7 +55,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Wipe blade | Left trigger on blade, slide | D-pad right + right stick | Left, Trigger | `blade_wipe.txt` | On | New |
 | Draw tanto | Crouch, grip at waist, pull ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` | On | New |
 | Kage-Kubi | Tanto in hand, tap stick in: the right stick click, kept from the game ([KAGE-KUBI.md](KAGE-KUBI.md)) | None | Right, Stick click | `kage_kubi.txt` (a development switch, off without the file; the file turns it on) | On | New |
-| Chi-Homura | Grip scabbard + hilt, tap R3: the left grip on the scabbard, the right on the hilt (sheathed or drawn), then a tap of the right stick click, kept from the game; the blade burns and each hit heals Jin ([CHI-HOMURA.md](CHI-HOMURA.md)) | None | Both, Stick click | `chi_homura.txt` (a development switch, on without the file; "off" in it turns it off) | On | New |
+| Chi-Homura | Sword in hand, hold trigger: the right trigger held 0.5 s, still, with a sword-class weapon in the right hand (the katana drawn, or a taken enemy sword; not the tanto, not bare hands); no scabbard grip. On cooldown: two short ticks in the right hand and "Chi-Homura: cooling down, N s" on the banner. The old scabbard + hilt pose is `gesture pose`, the R3 tap `gesture click` ([CHI-HOMURA.md](CHI-HOMURA.md)) | None | Right, Trigger | `chi_homura.txt` (a development switch, on without the file; "off" in it turns it off) | On | New |
 
 ## Defence
 
@@ -116,6 +118,15 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Heal | Gourd at mouth, trigger | D-pad down | Right, Trigger | `torso_gadgets.txt` | On | Tested |
 | Put back | Let go slowly | None | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Chosen tool | Empty right grip | RB | Right, Grip | - | On | Tested |
+
+## Jutsu
+
+| Control | How | Replaces | Hand, part | Setting | Default | Status |
+|---|---|---|---|---|---|---|
+| Seal stance (clap) | Both grips and triggers, controllers together at the chest, empty hands, 0.3 s; then tip a hand about 90° and hold ([JUTSU.md](JUTSU.md) 2.3) | None | Both, Grip + Trigger | `hand_signs.txt` | On | Changing |
+| One-hand seal | Any free hand a fist with the thumb on the rest (grip, trigger and thumb rest) held still at the middle of the chest, 0.3 s (no thumb-rest sensor: grip and trigger, 0.5 s); then tip it forward, back, in or out and hold; the other hand may hold a weapon ([JUTSU.md](JUTSU.md) 2.3b) | None | Either, Grip + Trigger + Thumb rest | `hand_signs.txt` | On | New |
+| Fist seal | Both free fists knuckle to knuckle at the chest, 0.3 s; then tip them together (right is out, left is in); the same spells, empowered ([JUTSU.md](JUTSU.md) 2.3c) | None | Both, Grip + Trigger | `hand_signs.txt` | On | New |
+| One-hand spells | Forward Ghost Host, back Kemuri, in Chi-Homura; out then forward Genjutsu, out then back Hachiman's Fury, out then in Spirit Dog, out then out the guide | None | Either, Grip | `hand_signs.txt` | On | New |
 
 ## Menus
 

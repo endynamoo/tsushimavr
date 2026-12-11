@@ -763,6 +763,97 @@ private:
 
 inline bool MayLetGo(bool oursIn, bool listed) { return !oursIn && !listed; }
 
+// --- No roster destroyed before its end (crash 13, 19:29:00.640) ------------------------------
+//
+// After Jin's final death the world's unload (+0x9A0AA0) ended its root entities with +0x849E30;
+// one root, roster ...3980 (its encounter at +0x250 the same as a live roster's), was freed memory
+// (header zeroed) and +0xBCFC1D called through its null vtable. Its "ended" bit (+0xE2 & 8, set by
+// +0x84A161 right before an entity's end, vtable +0x130) was clear and its +0x90 link (cleared by
+// the base end +0x8484EA) still set: the roster was DESTROYED (count 0, vtable +0x10 = +0xB499E0)
+// WITHOUT EVER BEING ENDED, while the unload list still had it. The horde's table lost two rosters
+// with no end seen at 19:27:21..45, right after persons of ours were made in that encounter, the
+// same time the encounter lists of ours had their 2 nulls (a destructor clears weak slots too).
+// Crashes 8 and 10 (the unload) and the in-play nulls (9, 11) fit the same event.
+// So the roster's destructor is hooked: a roster at count 0 that was never ended is NOT destroyed
+// (its count set back to 1 by the mod, the call returns), kept in `RescuedRosters`, and let go
+// (the mod's 1 released through the game's release) only once the game has ended it (the unload
+// or its group's end): end first, then free, the game's own order. The callers are logged.
+enum class RosterFree { Destroy, Rescue };
+inline constexpr uint8_t kEndedBit = 8;  // +0xE2
+inline RosterFree OnRosterFree(bool isRoster, uint8_t flags, int32_t count, bool room) {
+    if (!isRoster || (flags & kEndedBit) || count != 0 || !room) return RosterFree::Destroy;
+    return RosterFree::Rescue;
+}
+
+class RescuedRosters {
+public:
+    static constexpr int kSize = 128;
+    bool Has(uintptr_t r) const {
+        for (uintptr_t x : at_) {
+            if (r && x == r) return true;
+        }
+        return false;
+    }
+    bool Room() const { return count() < kSize; }
+    bool Add(uintptr_t r) {
+        if (!r || Has(r)) return false;
+        for (uintptr_t& x : at_) {
+            if (!x) {
+                x = r;
+                return true;
+            }
+        }
+        return false;
+    }
+    // Takes out (into `out`) the rescued rosters `ended(r)` says the game has ended now.
+    template <typename Ended>
+    int TakeEnded(Ended ended, uintptr_t* out, int most) {
+        int n = 0;
+        for (uintptr_t& x : at_) {
+            if (x && n < most && ended(x)) {
+                out[n++] = x;
+                x = 0;
+            }
+        }
+        return n;
+    }
+    int count() const {
+        int n = 0;
+        for (uintptr_t x : at_) n += x ? 1 : 0;
+        return n;
+    }
+
+private:
+    uintptr_t at_[kSize] = {};
+};
+
+// --- The roster's per-member array (crash 13's root, docs/SPAWN-NEVER-APPEARS.md) --------------
+//
+// A roster keeps one 16-byte entry (two counted pointers) per member at +0x180 (count +0x188,
+// capacity +0x194), sized to the member count (+0x228) only when a request links or unlinks
+// (+0xB4C07F -> +0xB4D4F0). Members the mod adds after the start are past its end, and the person
+// bind's +0xB4C490 (no bounds check) released the two pointers lying there. So:
+// 1. after each member the mod adds, the array grows to the member count (the game's resize);
+// 2. a net at +0xB4C490 grows it before an index past its end is read (logged: 0 expected);
+// 3. the save component's entry write +0xCA3E50 (from +0xB4D920) is skipped for an index past
+//    its own array (+0xCA3E30 returns -1 for those, so the game would write out of bounds).
+inline constexpr int32_t kMostSlots = 4096;  // a sane roster: never more members than this
+// The size the per-member array must grow to after a member is added, or 0 if none.
+inline int32_t SlotsGrowTo(int32_t slots, int32_t members) {
+    if (members <= 0 || members > kMostSlots || slots < 0) return 0;
+    return slots < members ? members : 0;
+}
+// The net: index `index` is about to be read from an array of `slots` in a roster of `members`.
+// The size to grow to first, or 0 if the read is in bounds (or the numbers are not sane: the
+// game's code runs unchanged).
+inline int32_t SlotsGrowForIndex(int32_t index, int32_t slots, int32_t members) {
+    if (index < 0 || slots < 0 || index < slots) return 0;
+    const int32_t want = members > index ? members : index + 1;
+    return want <= kMostSlots ? want : 0;
+}
+// The save component's write (+0xCA3E50) runs only for an index inside its array.
+inline bool SaveSlotInRange(int32_t index, int32_t count) { return index >= 0 && index < count; }
+
 // Calm play stopped since the last look (it was on, it is off): end all the mod's persons now.
 inline bool CalmEnded(bool wasCalm, bool calm) { return wasCalm && !calm; }
 

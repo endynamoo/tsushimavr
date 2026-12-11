@@ -59,7 +59,7 @@ removes all of these files.
 |---|---|---|---|
 | `no_arrow_assist.txt` | off | An arrow near an enemy is helped onto him a little | - |
 | `real_hits.txt` | on | Real swings of the katana hit enemies | empty file |
-| `physical_blocks.txt` | on | Block and parry with the real blade | empty file |
+| `physical_blocks.txt` | on | Parry with the real blade: a guard held still blocks nothing (the word guard brings plain blocks back) | empty file |
 | `game_parry.txt` | on | The blade makes the game's own blocks and parries (it presses LB) | empty file |
 | `damage_by_hit.txt` | on | Damage by how hard and where a swing hits | empty file |
 | `finishers.txt` | on | Killing swings become the game's finishers and executions | empty file |
@@ -78,6 +78,8 @@ removes all of these files.
 | `quiver_mesh.txt` | on | Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken) | empty file |
 | `challenge.txt` | on | Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time) | empty file |
 | `mushin.txt` | on | Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed | empty file |
+| `raiken.txt` | on | Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it | empty file |
+| `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin | empty file |
 | `no_guard_cut.txt` | off | Real hits cut through enemies' guards | - |
 | `infinite_arrows.txt` | on | Arrows and other ammunition are never used up | - |
 | `fake_attack.txt` | on | Enemies react to VR swings as to Jin's own attacks | empty file |
@@ -165,6 +167,8 @@ removes all of these files.
 | `no_floating_ui.txt` | off | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you | - |
 | `no_hud_split.txt` | off | The HUD shows only its own pixels (copied before the game's UI pass) | - |
 | `no_clean_world.txt` | off | The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD) | - |
+| `game_hud.txt` | choice | The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it). No file: On: the game's HUD in front of you, as before; `minimal`: Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world; `off`: Off: none of the game's HUD (no subtitles, prompts or markers either) | - |
+| `flat_ui.txt` | choice | The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes). No file: Auto: when the game waits for you (a card, a prompt, a confirm box, a choice); `always`: Always: also whenever a card is on the game's HUD; `never`: Never: Jin's eyes stay, the cards only on the HUD | - |
 | `hud.txt` | on | The HUD in front of you even with the floating UI off (numbers in the file) | - |
 | `no_view_fill.txt` | off | Fill the headset's view | - |
 | `no_cutscene_pov.txt` | off | Cutscenes from Jin's eyes when he is in them (else on the screen) | - |
@@ -189,7 +193,7 @@ removes all of these files.
 | `record_states.txt` | on | Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log | - |
 | `gadget_probe.txt` | on | Jin's quick-fire tool, his ammo counts, and every ammo launched near him | - |
 | `death_probe.txt` | on | Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall | - |
-| `enemy_weapons.txt` | on | Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword to fight with it | `take` |
+| `enemy_weapons.txt` | on | Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole; nopoles: swords only) | `take` |
 | `standoff_probe.txt` | on | Standoff states, and Y and D-pad up as they go up (read when the game starts) | - |
 | `wave_trace.txt` | on | The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot) | - |
 | `enemy_census.txt` | on | Every second: the enemies near Jin, their class, health, guard points, move and pair state, distance | - |
@@ -205,6 +209,7 @@ removes all of these files.
 | `miss_mark.txt` | on | L3 after a swing that should have hit: the last 1.5 s of the blade, the nearest enemy, and why no hit | - |
 | `input_probe.txt` | on | The game's pad object: its bits per frame, the moves' presses, the sticks, the devices and main pad, the virtual pad's lag in frames, and who reads input directly (read at start) | - |
 | `draw_trace.txt` | on | The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start) | - |
+| `slice.txt` | on | Mesh slicing (read at start; off without the file). No word: a read-only probe of one enemy's draws, root signatures, vertex shader outputs and shadow matrices, in the log. 'on': also judges every kill (Mushin, or a hard two-handed swing across the torso) and builds his pipelines' cut variants as a link test; 'fixed': any kill, a level cut at his chest. 'visual on' draws the cut (the lower part only); off by default | - |
 | `hud_trace.txt` | on | L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start) | - |
 | `crash_dump.txt` | on | How much the crash handler's minidump holds: small, indirect (no file: the memory near every stack and register pointer) or full; to D:\TsushimaVR-recordings\crash_dumps when that folder is there (the last 10) | - |
 | `dred.txt` | on | D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash | - |
@@ -226,15 +231,16 @@ removes all of these files.
 | `grab_system.txt` | empty file |
 | `prayer_pose.txt` | `apart 0 tilt 0` |
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |
-| `hand_signs.txt` | `probe; step 90; tolerance 22; hold 0.2; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90` |
+| `hand_signs.txt` | `probe; step 90; tolerance 22; hold 0.2; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90` |
 | `ghost_host.txt` | `visible` |
-| `dismember.txt` | `row 218BEF2E38174589 head; power 0.8` |
+| `ki.txt` | empty file |
+| `dismember.txt` | `power 0.8` |
 | `ragdoll.txt` | `probe live` |
 | `kage_kubi.txt` | empty file |
 | `legends_enemies.txt` | `looks_probe; looks mongols_heavy_oni_mask; looks mongols_melee_oni_mask_01; looks mongols_ranged_oni_mask_01; looks mongols_melee_oni_mask_02` |
 | `oni.txt` | `groups 2; size 3; every 45; near 40; far 150` |
 | `fortress.txt` | `probe reoccupy` |
-| `raids.txt` | `on` |
+| `raids.txt` | `on; no_alert` |
 | `jump.txt` | `on` |
 | `overrun.txt` | `camps towns no_friendlies` |
 | `liberation.txt` | `on` |
@@ -245,9 +251,10 @@ removes all of these files.
 | `tutorials.txt` | `off` |
 | `progression.txt` | `off` |
 | `item_banner.txt` | `off` |
+| `items.txt` | `grants block; notices stamp` |
 | `cutscene_skip.txt` | `off` |
 | `story.txt` | `stamp` |
-| `spirit.txt` | `on; smoke auto; sound legends; final_death on; hard off` |
+| `spirit.txt` | `on; spawn_fx legends; sound legends; final_death on; hard off` |
 | `vr_input.txt` | `horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on` |
 | `game_depth.txt` | empty file |
 | `sunshine.txt` | `hour 12; weather clear; probe` |

@@ -1,0 +1,56 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "game/Decap.h"
+
+// Decapitation stages 2 and 3 (Decap.h, docs/DECAPITATION.md): the game's side. dismember.txt's
+// neck kill (DismemberGame.cpp, the mod's own head) hands his head here: Take maps his head block
+// by name, plans the flight (one ground ray at the landing, on the camera update) and takes one of
+// 8 slots keyed by his pose job's output ([person+0x278]+0x40). The pose hook (+0xB2E6AC, after
+// hit_react's) moves the block along the flight every job and writes it into his model pose. The
+// camera update checks that the write shows in his palette (once: a write that does not show
+// turns the flight off until the game restarts, and every flying head is hidden as stage 1 hides
+// it), logs the landing and the rest, bleeds the stump, and hands any head that cannot fly (or
+// stops flying while he is still there) back to dismember to be hidden. No game assets, no spawns.
+namespace tsv::decap {
+
+void Install(uintptr_t base);
+void Remove();
+
+// The neck kill, as dismember has it. Places in the world (cm), motion in cm/s.
+struct Cut {
+    uintptr_t person = 0;
+    uintptr_t jin = 0;
+    int skull = -1;      // his c_head joint
+    int neck = -1;       // his neck's base joint (c_neck1 ...), or -1
+    float move[3] = {};  // the blade's motion where it met
+    float blade[3] = {}; // hilt to tip
+    unsigned swing = 0;
+    const char* archetype = "unknown";
+};
+
+// The camera update: whether puppet heads may fly now (installed, `head_fly puppet`, the write not
+// shown to fail). `why` gets the reason when not.
+bool CanFly(const Settings& s, char* why, size_t size);
+// The camera update: his head flies. True: taken (the caller shows the stump and leaves his head
+// groups shown); `text` gets the flight for the log. False: refused, `text` the reason (the caller
+// hides the head as stage 1 does). `ignore`: the game's ground filter's (GroundRay.h).
+bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, char* text, size_t size);
+// The camera update: the neck bleeds (Settings.bleed): two spots of the game's blood at the cut now,
+// then pulses at the stump for `bleed_ms`; with the game's Blood option on (`bloodOption` 1) and
+// `head_spray on`, the game's blood particle system on his chest's joint at the cut and at each
+// pulse, and on the flying head (`flying`, `head_trail on`) for the first pulses. `text` gets what
+// was done, for the HEAD off line.
+void Bleed(const Cut& cut, const Settings& s, bool flying, int bloodOption, char* text, size_t size);
+// The camera update: the write check, the landings, the stump's pulses, slots given back.
+void Step(uint64_t now);
+// The camera update, after Step: a head that will not fly after all (its slot given back while he
+// is still there): dismember hides it. False when none waits.
+bool NextHide(uintptr_t* person, char* why, size_t size);
+// The pose hook, for every job but Jin's and a known horse's (any worker thread): one atomic load
+// unless a flying head's job.
+void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
+
+}  // namespace tsv::decap

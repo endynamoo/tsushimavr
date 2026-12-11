@@ -720,6 +720,179 @@ void TestSeamlessMenuLift() {
     Check("seamless+menu: after the lift a pick changes nothing", d.stage() == sb::Stage::Done);
 }
 
+
+// --- The auto load's run (the panel up, B cancels) ------------------------------------------
+
+void TestMenuOnce() {
+    Check("menu once: none", !vm::MenuOnceFromText("menu_auto_load=1\n"));
+    Check("menu once: set", vm::MenuOnceFromText("guide_seen=1\r\nmenu_once=1\r\n"));
+    Check("menu once: 0 is not set", !vm::MenuOnceFromText("menu_once=1\nmenu_once=0\n"));
+    const std::string set = vm::WithMenuOnce("menu_auto_load=1\nmenu_once=1\nplayed_s=5\n", true);
+    Check("menu once: one line, others kept", set == "menu_auto_load=1\nplayed_s=5\nmenu_once=1\n");
+    const std::string gone = vm::WithMenuOnce(set, false);
+    Check("menu once: dropped, others kept", gone == "menu_auto_load=1\nplayed_s=5\n");
+    Check("menu once: the box is not changed by it", vm::AutoLoadFromText(gone) == vm::AutoLoad::On);
+    vm::Boot b = vm::Decide(true, vm::AutoLoad::On, true, true);
+    Check("decide: menu once over Auto load: the menu this once", b.menu && !b.autoLoad);
+    b = vm::Decide(true, vm::AutoLoad::On, true, false);
+    Check("decide: no menu once: the auto load", !b.menu && b.autoLoad);
+}
+
+void TestAutoRunInTime() {
+    vm::AutoRun r;
+    Check("auto run: idle before the start", r.state() == vm::AutoState::Idle && !r.Running());
+    r.Start();
+    Check("auto run: waiting", r.state() == vm::AutoState::Waiting && r.Running());
+    vm::AutoStep s = r.Update(100, false, false, true);
+    Check("auto run: nothing yet", !s.changed);
+    s = r.Cancel(200, true, false);
+    Check("auto run: B in time: the menu", s.changed && s.showMenu && r.state() == vm::AutoState::Cancelled &&
+                                               !r.Running());
+    s = r.Cancel(250, true, false);
+    Check("auto run: B again: nothing", !s.changed && r.state() == vm::AutoState::Cancelled);
+    // A pick from the menu: over, and its load never restarts the game.
+    s = r.Finish("a pick");
+    Check("auto run: a pick ends it", s.changed && r.state() == vm::AutoState::Done);
+    s = r.Update(300, true, false, true);
+    Check("auto run: the pick's load restarts nothing", !s.changed && !s.restart);
+}
+
+void TestAutoRunUntick() {
+    vm::AutoRun r;
+    r.Start();
+    vm::AutoStep s = r.Cancel(100, true, true);
+    Check("auto run: unticked in time: the menu", s.showMenu && r.state() == vm::AutoState::Cancelled);
+    vm::AutoRun l;
+    l.Start();
+    l.Update(100, true, false, true);
+    Check("auto run: the game's load queued: loading", l.state() == vm::AutoState::Loading);
+    s = l.Cancel(200, false, true);
+    Check("auto run: unticked while it loads: no restart, it goes on", !s.changed && l.state() == vm::AutoState::Loading);
+    vm::AutoRun w;
+    w.Start();
+    s = w.Cancel(100, false, true);
+    Check("auto run: unticked as the load began: it goes on", !s.changed && w.state() == vm::AutoState::Waiting);
+}
+
+void TestAutoRunRestart() {
+    vm::AutoRun r;
+    r.Start();
+    r.Update(100, true, false, true);
+    vm::AutoStep s = r.Cancel(1000, false, false);
+    Check("auto run: B while it loads: restarting", s.changed && !s.showMenu && r.state() == vm::AutoState::Restarting &&
+                                                     r.Running());
+    Check("auto run: the line says so", vm::AutoLine(r.state(), "x", true) == "Cancelling: restarting to the menu.");
+    s = r.Cancel(1100, false, false);
+    Check("auto run: a quick second B: nothing", !s.changed && r.state() == vm::AutoState::Restarting);
+    s = r.Update(1000 + vm::kRestartNoticeMs - 1, true, false, true);
+    Check("auto run: the notice shows first", !s.restart);
+    s = r.Update(1000 + vm::kRestartNoticeMs, true, false, true);
+    Check("auto run: then the restart, once", s.restart && r.state() == vm::AutoState::Restarted);
+    int more = 0;
+    for (uint64_t t = 3000; t < 20000; t += 100) more += r.Update(t, true, false, true).restart ? 1 : 0;
+    more += r.Cancel(20000, false, false).changed ? 1 : 0;
+    Check("auto run: never a second restart", more == 0);
+    // B the moment the load is taken (the boot refused the cancel): a restart, not the menu.
+    vm::AutoRun late;
+    late.Start();
+    s = late.Cancel(500, false, false);
+    Check("auto run: B as the load began: restarting", late.state() == vm::AutoState::Restarting && !s.showMenu);
+    // The early load's request already on its way when B came: the load after the cancel.
+    vm::AutoRun race;
+    race.Start();
+    race.Cancel(100, true, false);
+    s = race.Update(150, true, false, true);
+    Check("auto run: a load after the cancel: restarting", s.changed && race.state() == vm::AutoState::Restarting);
+    s = race.RestartFailed();
+    Check("auto run: a failed restart ends the run", race.state() == vm::AutoState::Done && !race.Running());
+}
+
+void TestAutoRunArrive() {
+    vm::AutoRun r;
+    r.Start();
+    r.Update(100, true, false, true);
+    vm::AutoStep s = r.Update(200, true, true, true);
+    Check("auto run: Jin in: arriving", s.changed && r.state() == vm::AutoState::Arriving);
+    s = r.Cancel(300, false, false);
+    Check("auto run: B as Jin arrives: nothing", !s.changed && r.state() == vm::AutoState::Arriving);
+    s = r.Update(400, true, false, false);
+    Check("auto run: the realm lifted: done", s.changed && r.state() == vm::AutoState::Done && !r.Running());
+    Check("auto run: lines", vm::AutoLine(vm::AutoState::Waiting, "Autosave", true).find("B cancels") != std::string::npos &&
+                                 vm::AutoLine(vm::AutoState::Loading, "Autosave", false).find("next start") != std::string::npos);
+}
+
+void TestMachineAuto() {
+    vm::Machine m;
+    m.OpenAuto(true, Saves(), true, false, "Auto load: Autosave in a moment. B cancels.");
+    Check("machine auto: the run is up", m.autoRun() && m.autoLoad() && m.page() == vm::Page::Main);
+    const std::vector<vm::Button> b = vm::Buttons(m.view());
+    int lit = 0;
+    for (const vm::Button& x : b) lit += x.enabled ? 1 : 0;
+    Check("machine auto: only the box is lit", lit == 1 && b[static_cast<size_t>(Find(b, vm::Item::AutoLoad))].enabled);
+    Check("machine auto: the focus is on the box", m.focus() == Find(b, vm::Item::AutoLoad));
+    vm::Output o = Stick(m, 0.0f, false, true);
+    Check("machine auto: B held at the opening does not cancel", !o.cancel);
+    o = Click(m, vm::Item::Continue);
+    Check("machine auto: Continue is greyed", o.refused && o.action == vm::Action::None);
+    Stick(m, 0.0f, false, false);
+    o = Stick(m, 0.0f, false, true);
+    Check("machine auto: a tap of B cancels", o.cancel);
+    o = Stick(m, 0.0f, false, true);
+    Check("machine auto: B held: once", !o.cancel);
+    o = Click(m, vm::Item::AutoLoad);
+    Check("machine auto: the box unticks", o.action == vm::Action::AutoLoadOff && !m.autoLoad());
+    m.EndAuto("Auto load cancelled");
+    Check("machine auto: the full menu after", !m.autoRun() && m.status() == "Auto load cancelled" &&
+                                                   vm::Buttons(m.view())[0].enabled);
+    Stick(m, 0.0f, false, false);
+    o = Stick(m, 0.0f, false, true);
+    Check("machine auto: B is no cancel after", !o.cancel);
+    vm::Machine r;
+    r.OpenAuto(true, Saves(), true, false, "x");
+    r.ShowRestart("Cancelling: restarting to the menu", "note");
+    Check("machine auto: the restart's page", r.page() == vm::Page::Busy && r.busyNote() == "note" &&
+                                                  vm::Buttons(r.view()).empty());
+    tsv::debugpanel::Canvas c(vm::kWidth, vm::kHeight, false);
+    vm::Hand hands[2];
+    vm::Machine d;
+    d.OpenAuto(true, Saves(), true, false, "Auto load: loading Autosave. B cancels.");
+    d.SetSpin(3);
+    vm::Draw(&c, d, hands);
+    const vm::Button box = vm::Buttons(d.view())[static_cast<size_t>(Find(vm::Buttons(d.view()), vm::Item::AutoLoad))];
+    // The spinner's bright dot at step 3 of 8: 135 degrees round from the top.
+    const int cx = box.x1 - 34, cy = (box.y0 + box.y1) / 2;
+    const int x = cx + static_cast<int>(std::lround(std::sin(6.2831853f * 3 / 8) * 20.0f));
+    const int y = cy - static_cast<int>(std::lround(std::cos(6.2831853f * 3 / 8) * 20.0f));
+    Check("draw: the spinner's bright dot", c.At(x, y) == c.Pack(vm::kPaper));
+    vm::Draw(&c, r, hands);
+}
+
+void TestRestartPid() {
+    using A = std::vector<std::wstring>;
+    Check("restart pid: there", vm::RestartPid(A{L"x.exe", L"--restart-game", L"1234"}) == 1234);
+    Check("restart pid: none", vm::RestartPid(A{L"x.exe", L"--page", L"2"}) == 0);
+    Check("restart pid: no value", vm::RestartPid(A{L"x.exe", L"--restart-game"}) == 0);
+    Check("restart pid: not a number", vm::RestartPid(A{L"x.exe", L"--restart-game", L"12a"}) == 0);
+    Check("restart pid: zero", vm::RestartPid(A{L"x.exe", L"--restart-game", L"0"}) == 0);
+    Check("restart pid: too big", vm::RestartPid(A{L"x.exe", L"--restart-game", L"99999999999"}) == 0);
+}
+
+void TestSeamlessCancelForMenu() {
+    sb::Machine m;
+    m.Start(Boot(), true, 1000);
+    Check("seamless cancel: in time before the title", m.CancelForMenu() && m.menu());
+    m.NoteTitleRow(2000, true);
+    Check("seamless cancel: then no load is taken", !m.TakeLoad(5000) && !m.loadTaken());
+    sb::Machine t;
+    t.Start(Boot(), true, 1000);
+    t.NoteTitleRow(2000, true);
+    Check("seamless cancel: the load taken", t.TakeLoad(5000) && t.loadTaken());
+    Check("seamless cancel: too late after it", !t.CancelForMenu() && !t.menu());
+    sb::Machine e;
+    e.Start(Boot(), true, 1000);
+    e.NoteEarly(1500);
+    Check("seamless cancel: too late after the early load", !e.CancelForMenu() && e.loadTaken());
+}
 }  // namespace
 
 int main() {
@@ -749,6 +922,14 @@ int main() {
     TestSeamlessMenuLoad();
     TestSeamlessMenuOverAutoLoad();
     TestSeamlessMenuLift();
+    TestMenuOnce();
+    TestAutoRunInTime();
+    TestAutoRunUntick();
+    TestAutoRunRestart();
+    TestAutoRunArrive();
+    TestMachineAuto();
+    TestRestartPid();
+    TestSeamlessCancelForMenu();
     std::printf("vr_main_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

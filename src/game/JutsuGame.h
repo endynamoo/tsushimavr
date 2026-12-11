@@ -25,7 +25,8 @@ void SetSettings(bool exists, const std::string& text);
 // The XR thread: the signs cast `effect`. True if it goes (the cost and cooldown taken, the
 // effect started or asked); false if it was refused (logged with the reason; the caller
 // buzzes the refusal). `guide` goes with nothing started here: the caller opens the menu.
-bool Ask(const std::string& effect);
+// `empowered`: cast with both hands (the clap, the fist seal): Jutsu.h PowerOf, the cost x1.25.
+bool Ask(const std::string& effect, bool empowered = false);
 
 // Any thread: the effect of a cast that went could not start after all (logged with `why`):
 // its cooldown is cleared.

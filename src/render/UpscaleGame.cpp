@@ -8,11 +8,13 @@
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <type_traits>
 
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/SyncStereoGame.h"
 #include "render/FfxApi.h"
+#include "render/FrameGenPolicy.h"
 
 namespace tsv::upscale {
 namespace {
@@ -164,6 +166,118 @@ struct PerEye {
 };
 PerEye g_eye;
 
+// The game's frame generation in VR (render/FrameGenPolicy.h, docs/UPSCALE.md "Frame generation
+// in VR"): its configure calls, held in pass-through; the presents' thread; where the cap waits.
+bool g_vr = false;          // Install ran: the mod is in VR (flat_mode.txt never gets here)
+bool g_upscaleWatch = false;  // upscale.txt `fsr`: the upscale part of the watch
+std::atomic<void (*)()> g_gamePacer{nullptr};
+std::atomic<bool> g_paceOnGame{false};
+std::atomic<DWORD> g_fgThread{0};  // the thread of the game's last frame-generation configure
+
+struct FrameGenWatch {
+    std::mutex lock;
+    bool seen = false;           // a frame-generation configure call came
+    bool gameOn = false;         // the game's last call asked for it on
+    bool loggedHold = false;
+    bool loggedFirst = false;
+    const char* loggedWhy = nullptr;  // the last "left alone" reason logged
+    uint64_t since = 0;
+    // For the 5 s line (cleared after each).
+    struct Counts {
+        int configures = 0, held = 0, alreadyOff = 0, leftAlone = 0;
+        int presents = 0, presentsGame = 0, presentsOther = 0;
+    } n;
+    // The cap's window (FrameGenPolicy.h ChoosePace).
+    uint32_t windowPresents = 0, windowOther = 0, windowConfigures = 0;
+    DWORD presentThread = 0;
+    int threadChanges = 0;
+};
+FrameGenWatch g_fg;
+
+const char* ThreadLabel(DWORD thread) {
+    const DWORD fg = g_fgThread.load(std::memory_order_relaxed);
+    if (!fg) return "no frame-generation calls seen";
+    return thread == fg ? "the game's own (its frame-generation calls' thread)"
+                        : "not the game's frame-generation thread: AMD's presenter";
+}
+
+// The game's frame-generation configure call: logged, and in VR held in pass-through.
+// Returns the description to send on (the game's own, or `copy`).
+const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::ConfigureDescFrameGen* copy) {
+    const auto* d = reinterpret_cast<const framegen::ConfigureDescFrameGen*>(desc);
+    const framegen::Decision decision = framegen::Decide(g_vr, desc, d);
+    if (decision.verdict == framegen::Verdict::NotFrameGen) return desc;
+    const DWORD thread = GetCurrentThreadId();
+    g_fgThread.store(thread, std::memory_order_relaxed);
+    const bool known = decision.verdict == framegen::Verdict::HoldOff ||
+                       decision.verdict == framegen::Verdict::AlreadyOff ||
+                       decision.verdict == framegen::Verdict::Flat;
+    const bool on = known && d->frameGenerationEnabled != 0;
+    bool first = false, changed = false, hold = false;
+    const char* why = nullptr;
+    {
+        std::lock_guard lock(g_fg.lock);
+        first = !g_fg.loggedFirst;
+        g_fg.loggedFirst = true;
+        changed = !first && known && on != g_fg.gameOn;
+        if (known) g_fg.gameOn = on;
+        g_fg.seen = true;
+        ++g_fg.n.configures;
+        ++g_fg.windowConfigures;
+        switch (decision.verdict) {
+            case framegen::Verdict::HoldOff:
+                ++g_fg.n.held;
+                hold = !g_fg.loggedHold;
+                g_fg.loggedHold = true;
+                break;
+            case framegen::Verdict::AlreadyOff: ++g_fg.n.alreadyOff; break;
+            case framegen::Verdict::Unknown:
+                ++g_fg.n.leftAlone;
+                if (g_fg.loggedWhy != decision.why) {
+                    g_fg.loggedWhy = decision.why;
+                    why = decision.why;
+                }
+                break;
+            default: break;
+        }
+    }
+    {
+        std::lock_guard lock(g_viewLock);
+        g_view.frameGenSeen = true;
+        g_view.frameGenHeld = decision.verdict == framegen::Verdict::HoldOff;
+        g_view.frameGenLeftAlone = decision.verdict == framegen::Verdict::Unknown;
+    }
+    if (first) {
+        if (known) {
+            Log("framegen: the game's first frame-generation configure: frame generation %s (thread %lu, "
+                "async %u, only generated %u, flags 0x%X, rect %dx%d, swapchain %p)",
+                on ? "ON" : "off", thread, d->allowAsyncWorkloads, d->onlyPresentGenerated, d->flags,
+                d->generationRect.width, d->generationRect.height, d->swapChain);
+        } else {
+            Log("framegen: the game's first frame-generation configure (thread %lu) does not read as "
+                "AMD's layout", thread);
+        }
+    }
+    if (changed) Log("framegen: the game turned its frame generation %s (thread %lu)", on ? "ON" : "off", thread);
+    if (hold) Log("framegen: the game's frame generation is ON; the mod keeps it in passthrough in VR");
+    if (why) {
+        Log("framegen: a frame-generation configure call was LEFT ALONE: %s. Frame generation may make "
+            "frames in VR: turn it off in the game's menu (Settings, Graphics)", why);
+    }
+    if (decision.verdict == framegen::Verdict::HoldOff) {
+        *copy = framegen::HeldOff(*d);
+        return &copy->header;
+    }
+    return desc;
+}
+
+// The cap's wait on the game's own thread (FrameGenPolicy.h ChoosePace), at its configure call.
+void PaceOnGameThread() {
+    if (!g_paceOnGame.load(std::memory_order_relaxed)) return;
+    void (*pace)() = g_gamePacer.load(std::memory_order_acquire);
+    if (pace) pace();
+}
+
 void LogProvider(ffx::Context* context, const char* when, bool twin = false) {
     if (!g_query || !context) return;
     ffx::QueryGetProviderVersion query{};
@@ -231,7 +345,32 @@ void MakeTwin(ffx::Context game, ffx::Header* desc, const void* memCb) {
 
 ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void* memCb) {
     const ffx::ReturnCode result = g_create(context, desc, memCb);
-    if (desc && (desc->type & ffx::kEffectMask) == ffx::kEffectUpscale &&
+    if (const char* fgName = desc ? framegen::CreateName(desc->type) : nullptr) {
+        // Frame generation's contexts: logged (its thread, and the proxy swapchain it made).
+        const DWORD thread = GetCurrentThreadId();
+        if (desc->type == framegen::kCreateFrameGen) {
+            const auto* fg = reinterpret_cast<const framegen::CreateDescFrameGen*>(desc);
+            Log("framegen: the game made its %s context (%u) on thread %lu: display %ux%u, render up to "
+                "%ux%u, format %u, flags 0x%X",
+                fgName, static_cast<unsigned>(result), thread, fg->displaySize.width, fg->displaySize.height,
+                fg->maxRenderSize.width, fg->maxRenderSize.height, fg->backBufferFormat, fg->flags);
+        } else if ((desc->type & ffx::kEffectMask) == framegen::kEffectSwapchain) {
+            // Each of the three swapchain descriptions has the swapchain's out pointer first.
+            struct SwapchainOut {
+                ffx::Header header;
+                void** swapchain;
+            };
+            const auto* sc = reinterpret_cast<const SwapchainOut*>(desc);
+            Log("framegen: the game made its %s context (%u) on thread %lu: proxy swapchain %p%s",
+                fgName, static_cast<unsigned>(result), thread,
+                result == ffx::kOk && sc->swapchain ? *sc->swapchain : nullptr,
+                g_vr ? "; in VR the mod keeps frame generation in passthrough" : "");
+        } else {
+            Log("framegen: the game made its %s context (%u) on thread %lu", fgName,
+                static_cast<unsigned>(result), thread);
+        }
+    }
+    if (g_upscaleWatch && desc && (desc->type & ffx::kEffectMask) == ffx::kEffectUpscale &&
         desc->type == ffx::kCreateContextUpscale) {
         const auto* up = reinterpret_cast<const ffx::CreateContextDescUpscale*>(desc);
         Log("upscale: fsr: the game made its upscale context (%u): up to %ux%u -> %ux%u, flags 0x%X",
@@ -284,6 +423,14 @@ ffx::ReturnCode HookDestroy(ffx::Context* context, const void* memCb) {
 // The game's settings of its context (ffxConfigure) go to the twin too, so both eyes' FSR
 // is configured alike.
 ffx::ReturnCode HookConfigure(ffx::Context* context, const ffx::Header* desc) {
+    if (desc && desc->type == framegen::kConfigureFrameGen) {
+        // Frame generation's settings (once a frame in AMD's samples): held in pass-through in
+        // VR, then the cap's wait when it waits on the game's thread.
+        framegen::ConfigureDescFrameGen copy;
+        const ffx::Header* send = FrameGenConfigure(desc, &copy);
+        PaceOnGameThread();
+        return g_configure(context, send);
+    }
     const ffx::ReturnCode result = g_configure(context, desc);
     ffx::Context twin = nullptr;
     {
@@ -495,36 +642,58 @@ bool Patch(void** slot, void* hook, void** original) {
     return *original != nullptr;
 }
 
-void InstallWatch(uintptr_t base) {
+// The watch: with `fsr`, the upscale calls (create, destroy, dispatch; configure with per eye);
+// in VR always, frame generation's create and configure calls (FrameGenPolicy.h). Each
+// original is kept before its slot is changed, so a call that comes at once finds it.
+void InstallWatch(uintptr_t base, bool upscaleWatch) {
     constexpr const char kDll[] = "amd_fidelityfx_dx12.dll";
     void** create = ImportSlot(base, kDll, "ffxCreateContext");
     void** destroy = ImportSlot(base, kDll, "ffxDestroyContext");
     void** query = ImportSlot(base, kDll, "ffxQuery");
     void** dispatch = ImportSlot(base, kDll, "ffxDispatch");
     void** configure = ImportSlot(base, kDll, "ffxConfigure");
-    if (!create || !destroy || !query || !dispatch) {
+    if (upscaleWatch && (!create || !destroy || !query || !dispatch)) {
         Log("upscale: fsr: the game's imports of %s were not all found: no watch", kDll);
-        return;
+        upscaleWatch = false;
     }
-    g_query = reinterpret_cast<ffx::PfnQuery>(*query);  // called, not replaced
+    g_upscaleWatch = upscaleWatch;
+    if (!upscaleWatch) g_perEye = false;
     void* original = nullptr;
-    bool ok = Patch(create, reinterpret_cast<void*>(&HookCreate), &original);
-    g_create = reinterpret_cast<ffx::PfnCreateContext>(original);
-    ok = ok && Patch(destroy, reinterpret_cast<void*>(&HookDestroy), &original);
-    g_destroy = reinterpret_cast<ffx::PfnDestroyContext>(original);
-    ok = ok && Patch(dispatch, reinterpret_cast<void*>(&HookDispatch), &original);
-    g_dispatch = reinterpret_cast<ffx::PfnDispatch>(original);
-    if (ok && g_perEye) {
-        if (configure && Patch(configure, reinterpret_cast<void*>(&HookConfigure), &original)) {
-            g_configure = reinterpret_cast<ffx::PfnConfigure>(original);
-        } else {
+    const auto keep = [&](void** slot, void* hook, auto* fn) {
+        using Fn = std::remove_reference_t<decltype(*fn)>;
+        *fn = reinterpret_cast<Fn>(*slot);
+        return Patch(slot, hook, &original);
+    };
+    bool createOk = false;
+    if (create && (upscaleWatch || configure)) {
+        createOk = keep(create, reinterpret_cast<void*>(&HookCreate), &g_create);
+    }
+    bool configureOk = false;
+    if (configure && createOk) {
+        configureOk = keep(configure, reinterpret_cast<void*>(&HookConfigure), &g_configure);
+    }
+    if (configureOk) {
+        Log("framegen: watching the game's frame-generation calls (import table; AMD's DLL untouched): "
+            "in VR its frame generation is kept in passthrough");
+    } else {
+        Log("framegen: the game's ffxCreateContext/ffxConfigure imports of %s were not found or could not "
+            "be changed: its frame generation is NOT held off in VR (keep it off in the game's menu)", kDll);
+    }
+    if (upscaleWatch) {
+        g_query = reinterpret_cast<ffx::PfnQuery>(*query);  // called, not replaced
+        bool ok = createOk && keep(destroy, reinterpret_cast<void*>(&HookDestroy), &g_destroy);
+        ok = ok && keep(dispatch, reinterpret_cast<void*>(&HookDispatch), &g_dispatch);
+        if (ok && g_perEye && !configureOk) {
             Log("upscale: fsr per eye: the game's ffxConfigure was not found: its settings are not "
                 "copied to the right eye's context");
         }
+        if (!ok) {
+            g_perEye = false;
+            g_upscaleWatch = false;
+        }
+        Log(ok ? "upscale: fsr: watching the game's FidelityFX calls (import table; AMD's DLL untouched)"
+               : "upscale: fsr: the import table could not be changed: no watch");
     }
-    if (!ok) g_perEye = false;
-    Log(ok ? "upscale: fsr: watching the game's FidelityFX calls (import table; AMD's DLL untouched)"
-           : "upscale: fsr: the import table could not be changed: no watch");
 }
 
 }  // namespace
@@ -542,9 +711,9 @@ void Install(uintptr_t base, const std::wstring& dir) {
             ? "on: the game's FSR context gets a twin for the right eye when it is made (read at start)"
             : "asked, but native stereo is not on: one context, as the game makes it");
     }
-    if (s.mode == Mode::Fsr && base) {
-        InstallWatch(base);
-    }
+    // The mod is in VR here (flat_mode.txt and an unsupported build never start it).
+    g_vr = true;
+    if (base) InstallWatch(base, s.mode == Mode::Fsr);
 }
 
 void Poll() {
@@ -571,6 +740,75 @@ GameView Game() {
     return g_view;
 }
 
+void SetGamePacer(void (*pace)()) { g_gamePacer.store(pace, std::memory_order_release); }
+
+bool NotePresent() {
+    const DWORD thread = GetCurrentThreadId();
+    const DWORD fgThread = g_fgThread.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    bool firstThread = false, threadChanged = false, paceChanged = false, report = false;
+    framegen::PaceAt pace = g_paceOnGame.load(std::memory_order_relaxed) ? framegen::PaceAt::GameThread
+                                                                          : framegen::PaceAt::Present;
+    FrameGenWatch::Counts n;
+    DWORD oldThread = 0;
+    {
+        std::lock_guard lock(g_fg.lock);
+        if (!g_fg.presentThread) {
+            firstThread = true;
+        } else if (thread != g_fg.presentThread) {
+            oldThread = g_fg.presentThread;
+            threadChanged = ++g_fg.threadChanges <= 20;  // logged for the first 20; the 5 s line counts
+        }
+        g_fg.presentThread = thread;
+        const bool other = fgThread && thread != fgThread;
+        ++g_fg.n.presents;
+        ++(other ? g_fg.n.presentsOther : g_fg.n.presentsGame);
+        ++g_fg.windowPresents;
+        if (other) ++g_fg.windowOther;
+        if (g_fg.windowPresents >= framegen::kPaceWindow) {
+            framegen::PaceIn in;
+            in.frameGenSeen = g_fg.seen;
+            in.presentOnGameThread = g_fg.windowOther == 0;
+            in.presents = g_fg.windowPresents;
+            in.configures = g_fg.windowConfigures;
+            const framegen::PaceAt next = framegen::ChoosePace(in);
+            paceChanged = next != pace;
+            pace = next;
+            g_fg.windowPresents = g_fg.windowOther = g_fg.windowConfigures = 0;
+        }
+        if (g_fg.seen) {
+            if (!g_fg.since) g_fg.since = now;
+            if (now - g_fg.since >= 5000) {
+                report = true;
+                n = g_fg.n;
+                g_fg.n = FrameGenWatch::Counts{};
+                g_fg.since = now;
+            }
+        }
+    }
+    if (firstThread) Log("present: the first present is on thread %lu (%s)", thread, ThreadLabel(thread));
+    if (threadChanged) {
+        Log("present: now on thread %lu (%s; was %lu)", thread, ThreadLabel(thread), oldThread);
+    }
+    if (paceChanged) {
+        g_paceOnGame.store(pace == framegen::PaceAt::GameThread, std::memory_order_relaxed);
+        Log(pace == framegen::PaceAt::GameThread
+                ? "fps cap: the presents come from AMD's presenter thread: the cap waits on the game's own "
+                  "thread (its frame-generation call, once a frame), at the same rate"
+                : "fps cap: the cap waits at the present again");
+    }
+    if (report) {
+        const double perFrame = n.configures ? static_cast<double>(n.presents) / n.configures : 0.0;
+        Log("framegen: 5 s: %d configure calls (%d held off, %d already off, %d left alone); %d presents "
+            "(%d on the game's thread, %d on another); %.2f presents a game frame%s; the cap waits %s",
+            n.configures, n.held, n.alreadyOff, n.leftAlone, n.presents, n.presentsGame, n.presentsOther,
+            perFrame,
+            perFrame > 1.5 ? " (MADE-UP FRAMES ARE COUNTED: frame generation is making frames)" : "",
+            pace == framegen::PaceAt::GameThread ? "on the game's thread" : "at the present");
+    }
+    return pace == framegen::PaceAt::Present;
+}
+
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
 namespace {
 
@@ -578,7 +816,7 @@ class TableRowFeature final : public feature::Feature {
 public:
     std::string_view Name() const override { return "upscale"; }
     // upscale.txt (docs/UPSCALE.md): with `fsr`, a watch on the game's FidelityFX calls through
-    // its import table (logs only; nothing is changed in them).
+    // its import table (logs only); in VR always, frame generation kept in passthrough.
     bool Install(const feature::InstallCtx& c) override {
         upscale::Install(c.base, c.dir);
         return true;

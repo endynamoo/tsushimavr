@@ -9,6 +9,7 @@
 #include "common/Log.h"
 #include "game/ItemBannerGame.h"
 #include "render/ShaderSet.h"
+#include "xr/GameHud.h"
 #include "xr/HudLayout.h"
 #include "xr/LayerStall.h"
 
@@ -72,6 +73,38 @@ bool PopupWanted(bool haveBeforeUi) {
 
 bool g_floating = true;  // the floating UI is on: the HUD is shown without hud.txt
 bool g_fileThere = false;  // hud.txt
+
+// game_hud.txt (xr/GameHud.h): which of the game's HUD the headset shows. Read on the render
+// thread (Wanted, GameHudMode), looked at once a second, logged at load and on each change.
+gamehud::Mode g_gameHud = gamehud::Mode::On;
+
+void PollGameHud() {
+    static uint64_t lastCheck = 0;
+    static FILETIME lastWrite{};
+    static bool lastThere = false;
+    static bool read = false;
+    const uint64_t now = GetTickCount64();
+    if (read && now - lastCheck < 1000) return;
+    lastCheck = now;
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    const bool there = !g_dir.empty() &&
+                       GetFileAttributesExW((g_dir + L"game_hud.txt").c_str(),
+                                            GetFileExInfoStandard, &data) != 0;
+    const bool changed = !read || there != lastThere ||
+                         (there && CompareFileTime(&data.ftLastWriteTime, &lastWrite) != 0);
+    lastThere = there;
+    lastWrite = there ? data.ftLastWriteTime : FILETIME{};
+    // The run's override counts too (core/SwitchFiles.h): read at load even with no file.
+    if (!changed) return;
+    read = true;
+    const gamehud::Config config = gamehud::Parse(switches::SwitchText(g_dir, L"game_hud.txt"));
+    const gamehud::Mode before = g_gameHud;
+    g_gameHud = config.mode;
+    Log("game hud: %s (game_hud.txt %s%s): %s", gamehud::Name(g_gameHud),
+        there ? "there" : "not there", config.unknown ? ", a word not understood" : "",
+        gamehud::Describe(g_gameHud));
+    if (before != g_gameHud) g_anchor = hud::Anchor{};
+}
 
 // The shaders: shaders/hud.hlsl (render/ShaderSet.h), DXIL built with the mod. They used to be
 // compiled here from HLSL to DXBC at run time, with a branch, which is what a tester's NVIDIA
@@ -309,16 +342,33 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
         const float cover = sums[2] == sums[2] ? sums[2] : 0.0f;
         const float weighted = sums[3] == sums[3] ? sums[3] : 0.0f;
         const bool wasOff = g_notice.off;
+        const float ageBefore = g_notice.age;
         g_notice.Update(cover, weighted, dt, g_settings.noticeMax);
+        // For the next session's reading (2026-12-10: it never fired, and nothing said why): once
+        // every 30 s, what the probe saw in the banner's region.
+        static float sinceLine = 0.0f;
+        sinceLine += dt;
+        if (sinceLine >= 30.0f && !g_notice.off && g_settings.noticeMax > 0.0f) {
+            sinceLine = 0.0f;
+            Log("hud: the banner's region: cover %.1f of %d points (under %.0f: nothing), "
+                "signature %.3f, the same picture for %.1f s (was %.1f)",
+                cover, hud::kNoticeGrid * hud::kNoticeGrid, hud::kNoticeLeast,
+                cover > 0.0f ? weighted / cover : 0.0f, g_notice.age, ageBefore);
+        }
         if (wasOff != g_notice.off) {
             if (g_notice.off) {
-                Log("hud: a notice in the banner's region stayed the same for %.0f s: taken out of "
-                    "the headset until it goes or changes (cover %.1f, signature %.3f, %d so far; "
-                    "notice_max = 0 in hud.txt keeps it)",
-                    g_settings.noticeMax, cover, g_notice.signature, g_notice.taken);
+                Log("hud: a notice in the banner's region stayed the same for %.1f s: taken out of "
+                    "the quads and the eyes until it goes or changes (%s; cover %.1f, signature "
+                    "%.3f, %d so far; notice_max = 0 in hud.txt keeps it)",
+                    g_notice.age,
+                    g_notice.card ? "the stuck card's size and place: its rows only"
+                                  : "an unknown picture: the whole region",
+                    cover, g_notice.signature, g_notice.taken);
             } else {
-                Log("hud: the notice taken out of the banner's region went or changed (cover %.1f)",
-                    cover);
+                Log("hud: the notice taken out of the banner's region %s (cover %.1f, signature "
+                    "%.3f)",
+                    g_notice.there ? "changed for 0.5 s" : "went", cover,
+                    cover > 0.0f ? weighted / cover : 0.0f);
             }
         }
     }
@@ -364,6 +414,7 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
     int bits = g_hold.held;
     if (g_settings.cardScale > 0.0f) bits |= 8;  // the card on its own quad
     if (g_notice.off) bits |= 16;                // a notice that never goes, taken out
+    if (g_notice.off && g_notice.card) bits |= 32;  // the stuck card: only its rows
     return bits;
 }
 
@@ -465,6 +516,7 @@ void SetFloating(bool on) {
 }
 
 bool Wanted() {
+    PollGameHud();
     static uint64_t lastCheck = 0;
     static FILETIME lastWrite{};
     static bool read = false;
@@ -575,7 +627,8 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->DrawInstanced(3, 1, 0, 0);
     g_drawn = true;
     g_promptShare = prompt;
-    g_bannerOn = banner && !(g_heldBits & 16);  // a notice taken out: no banner quad
+    // A notice taken out: no banner quad, unless only the card's rows are out (hud.hlsl bit 32).
+    g_bannerOn = banner && (!(g_heldBits & 16) || (g_heldBits & 32));
     g_popupOn = popup;
     g_cardOn = (g_heldBits & 8) && (g_heldBits & hud::kCrossCard);
     // The prompt line's quad comes and goes (worldui::PromptLine), for the log.
@@ -590,6 +643,13 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
 }
 
 const hud::Settings& CurrentSettings() { return g_settings; }
+
+gamehud::Mode GameHudMode() {
+    PollGameHud();
+    return g_gameHud;
+}
+
+bool CardHeld() { return (g_heldBits & hud::kCrossCard) != 0; }
 
 bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
                 D3D12_GPU_DESCRIPTOR_HANDLE after, D3D12_GPU_DESCRIPTOR_HANDLE before,
@@ -693,14 +753,19 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         // card's region out while it is held, so nothing of it shows.
         const bool cardOff = itembanner::KeepCardOff(card);
         const hud::Part* parts = hud::Parts();
+        // game_hud.txt (xr/GameHud.h): what is drawn but not submitted. Everything above still
+        // runs (the card's tracking, the item banner's pairing), only the quads are left out.
+        const gamehud::Mode mode = g_gameHud;
+        const auto shown = [mode](gamehud::Piece p) { return gamehud::PieceShown(mode, p); };
         int count = 0;
         for (int i = 0; i < hud::kParts; ++i) {
             if (card && hud::Overlap(parts[i], hud::CardBox())) continue;
+            if (!shown(gamehud::PartPiece(i))) continue;
             fill(&quads[count++],
                  hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, parts[i]),
                  parts[i].u0, parts[i].v0, parts[i].u1, parts[i].v1);
         }
-        if (card && !cardOff && count < maxQuads) {
+        if (card && !cardOff && shown(gamehud::Piece::Card) && count < maxQuads) {
             const hud::Part& c = hud::CardBox();
             fill(&quads[count++],
                  hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, c,
@@ -709,7 +774,8 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
                                  -1.0f),
                  c.u0, c.v0, c.u1, c.v1);
         }
-        if (g_promptShare > 0.0f && !card && count < maxQuads) {
+        if (g_promptShare > 0.0f && !card && shown(gamehud::Piece::PromptLine) &&
+            count < maxQuads) {
             const hud::Part& line = hud::PromptPart();
             fill(&quads[count++],
                  hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, line), line.u0,
@@ -740,14 +806,14 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
                 image, -by, bp, p.u0, p.u1, p.v0, p.v1, (p.u1 - p.u0) * popupDeg,
                 100.0f * popupDeg / image, py, pp);
         }
-        if (g_bannerOn && !card && count < maxQuads) {
+        if (g_bannerOn && !card && shown(gamehud::Piece::Banner) && count < maxQuads) {
             const hud::Part& b = hud::BannerPart();
             fill(&quads[count++],
                  hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, b, bannerDeg,
                                  g_settings.bannerYaw),
                  b.u0, b.v0, b.u1, b.v1);
         }
-        if (g_popupOn && !card && count < maxQuads) {
+        if (g_popupOn && !card && shown(gamehud::Piece::Popups) && count < maxQuads) {
             const hud::Part& p = hud::PopupPart();
             fill(&quads[count++],
                  hud::PlacePopup(g_settings, g_anchor, head, imageTanH, imageTanV, p, popupDeg,
@@ -756,6 +822,7 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         }
         return count;
     }
+    if (!gamehud::PieceShown(g_gameHud, gamehud::Piece::Band)) return 0;
     fill(&quads[0], hud::Place(g_settings, g_anchor, head, imageTanH, imageTanV), 0.0f, 0.0f,
          1.0f, 1.0f);
     return 1;

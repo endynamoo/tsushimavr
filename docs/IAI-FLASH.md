@@ -61,7 +61,7 @@ Jin's chest). Now:
 - **Speed 300** by default then (35 cm/s since 2026-12-08, the owner: "bring that all the way
   down"; `Iai.h` `kSpeedDefault`): bout 230's casual draws left the scabbard at 30 to 252 cm/s, the
   meant ones at 411 to 794. **Reach 2.5 m**; the own cut after an ask goes to the reach + 0.5 m.
-  The 6 s cooldown stays.
+  The cooldown (if one is set) stays.
 - The log: `Iai: FLASH by ...: the mod's own cut at once (no game move); cooldown 6.0 s, ...`,
   then `Iai: the OWN CUT on X 1.7 m by a ray from his chest (no game move: Jin keeps his body):
   100.0 damage ... a kill (0.00 left), his reaction the game's own to the hit` (or `... by no ray
@@ -117,7 +117,7 @@ cooldown.
    300 ms after LB, before any X), so the asked counter should run at 1.00. If the log shows less,
    phase 2 compensates (the research's section 2.6).
 5. **A sharp pulse** in both hands (70 ms) at the flash.
-6. **The cooldown:** 6 s from a flash that struck (`cooldown`). It is given back when nothing at
+6. **The cooldown:** `cooldown` s (default 0 since 2026-12-11: none) from a flash that struck (`cooldown`). It is given back when nothing at
    all happened. `cost 1` makes it spend Resolve too (none while infinite_resolve.txt is on).
 
 An ask that throws turns the ask off until the game restarts, for Mushin's dive too (as
@@ -143,7 +143,7 @@ A development switch: on with no file; `off` in it turns it off. Words on any li
 | `dash_reach` | 8 | 2 to 20 m | how far the dash goes |
 | `dash_cone` | 60 | 10 to 90 deg | either side of the gaze, for the dash |
 | `strike` | own | own, dive, counter | the own cut at once; or the dash strike, or the parry counter, asked first |
-| `cooldown` | 6 | 0 to 120 s | after a flash that struck |
+| `cooldown` | 0 (none, 2026-12-11) | 0 to 120 s | after a flash that struck |
 | `cost` | 0 | 0 to 10 | Resolve per flash |
 | `key` | the strike's | hex, not 0 | the ability asked with `strike dive` or `counter` (a bad one keeps the default, logged) |
 | `kill` | off | | his health lowered just before the ask so the counter kills, only if `damage` times the weapon's would kill him too (a brute keeps his) |
@@ -198,3 +198,21 @@ What each result means:
   a deeper change.
 
 With `probe` in iai.txt the same draws also log the time scale every 100 ms.
+
+## Every fast draw flashes (2026-12-11)
+
+The owner: "Iai Flash should always trigger when you draw fast no matter what, even in the air."
+
+- `across` is 0 by default (was 10): the exit speed alone decides. A live iai.txt that still says
+  `across 10` keeps the old test.
+- The game's counter window and a dash already out no longer refuse the draw (the window's swing
+  is the dash-kill now, ParryCounter.h; a dash already out gives the cooldown back). A finisher
+  or Kage-Kubi that holds Jin's body still does, with its log line.
+- `strike own` (the default) is the dash-kill, near or far: Mushin's own dash to him (no distance
+  inside the blade's reach), a sure kill (`damage` times the weapon's on an elite or a boss),
+  always connecting (the own cut finds him if no ray does), and the draw's own blade and motion
+  put on his body for dismember.txt's `across` and `head_across`.
+- In the air: the census takes enemies up to 15 m below Jin's feet (a jump, a fall, a leap off a
+  roof); the dash pulls him across while the game keeps his fall and landing (jump.txt: no fall
+  damage). Not tried in the headset yet.
+- No enemy in reach: an empty flash, a glint off the blade's tip and a sharp pulse; no cooldown.

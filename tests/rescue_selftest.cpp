@@ -125,6 +125,17 @@ int main() {
         Check("a finisher is in the open", rescue::OpenKill(Kind::Finisher));
         Check("an assassination may be quiet", !rescue::OpenKill(Kind::Assassination) &&
                                                    !rescue::OpenKill(Kind::Backstab));
+        // 2026-12-11: a Kage-Kubi cut is a stab from the smoke, quiet like a backstab.
+        Check("a Kage-Kubi cut may be quiet", !rescue::OpenKill(Kind::KageKubi));
+        Check("a quiet kill nobody is aware of sends nobody",
+              !rescue::SendsRescuers(Kind::Backstab, false) &&
+                  !rescue::SendsRescuers(Kind::Assassination, false) &&
+                  !rescue::SendsRescuers(Kind::KageKubi, false));
+        Check("a quiet kill with someone aware sends them",
+              rescue::SendsRescuers(Kind::Backstab, true) &&
+                  rescue::SendsRescuers(Kind::KageKubi, true));
+        Check("a finisher always sends them", rescue::SendsRescuers(Kind::Finisher, false) &&
+                                                  rescue::SendsRescuers(Kind::Execution, false));
     }
 
     // --- Who is sent in ---

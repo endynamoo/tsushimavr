@@ -40,11 +40,16 @@ struct Hands {
     bool katanaRight = true;   // the katana is the right hand's (not dual wield's left)
     bool grip[2] = {};         // the sword's grips pressed (left, right)
     float reach[2] = {-1.0f, -1.0f};  // cm from each hand to where it takes hold (NativeDraw)
+    RightHand right;           // what the right hand holds (`gesture trigger`: a sword-class weapon)
 };
 
 // The pose job, each image: the pose published for the pad, a click waiting checked (the gate,
 // the Resolve), the burn's end watched.
 void Drive(uintptr_t base, const Hands& hands, bool riding);
+
+// The pose job: another feature took this right trigger press (the dual wield pinch took the
+// tanto with it): the sword's trigger hold waits for the trigger to be let go. `by` is logged.
+void TriggerSpent(const char* by);
 
 // The pad's thread, as the right stick click's tap begins: whether it is Chi-Homura's (the
 // switch on, the pose held). Then neither the crouch nor Kage-Kubi gets it.
@@ -53,7 +58,8 @@ bool TakeClick();
 // The XR thread: the hand signs cast it (hand_signs.txt `chi_homura`, Jutsu.h): lit as the R3
 // click lights it, but with no pose (the hands are empty in the seal stance; the blade burns once
 // drawn). Its own gate still decides (cost, cooldown, a cutscene...). False: chi_homura.txt off.
-bool CastFromSign();
+// `power` (Jutsu.h PowerOf): an empowered (two-hand) cast steals more of each hit back (the heal).
+bool CastFromSign(float power = 1.0f);
 
 // The game's thread, each tick (the steady blend hook): the effects started, kept, stopped.
 void GameTick();
@@ -84,6 +90,11 @@ bool FlameScene(uint64_t now, flame::Scene* out);
 // (another build), -2 the game's call failed.
 int PsysPlayOnce(uintptr_t jin, uintptr_t entity, uint64_t hash, uintptr_t* object, bool* kept,
                  char* where, size_t whereSize);
+// The game's thread: the psys RESOURCE `res` (kind 0x3C8, checked at +0x10) started on `entity`
+// with the game's TriggerPsys (+0x747E30), as PsysPlayOnce does once it found one (the spirit's
+// Legends spawn-in, SpiritFxGame.cpp). 1 started (`*object`, `*kept` for PsysLetGo), 0 not a psys,
+// -1 the psys code not found, -2 the game's call failed.
+int PsysPlayResource(uintptr_t entity, uintptr_t res, uintptr_t* object, bool* kept);
 // The game's thread: a psys PsysPlayOnce started given back (its count; never stopped: it plays
 // out). False when it could not be.
 bool PsysLetGo(uintptr_t object, bool kept);

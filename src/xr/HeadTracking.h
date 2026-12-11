@@ -74,10 +74,16 @@ bool AimInGrip(int hand, float out[3]);
 bool TriggerHeld(int hand);
 // The seal stance (game/HandSigns.h) forms or lasts, or ended under 0.3 s ago: no punches.
 bool HandSignsMuteFists();
+// The seal stance's finger shape for a hand (game/SignPose.h Shape, as an int): true while the
+// stance lasts with hand_signs.txt's poses. Any thread.
+bool SignPose(int side, int* shape);
 // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate). GripHeld is the grip for GRABS:
 // false while the gate suppresses that hand's grip (a free fist, or an empty hand closing into
 // a fist trigger-first). FistGripHeld is the player's own grip, for the fists.
 bool FistGripHeld(int hand);
+// The arm sprint (ArmSprint.h) drives his steps now, or did in the last 0.3 s: running arm
+// swings, so no fist punches or lunges (PunchAssist.h).
+bool ArmSprintDriving();
 // The pose job, each image: the gate's settings (`on`: hand_to_hand.txt is on) and whether each
 // hand holds nothing (no katana, tanto, scabbard, sheath, bow, taken gadget, rein, pull).
 void SetFistGate(const handtohand::Settings& settings, bool on, const bool empty[2]);

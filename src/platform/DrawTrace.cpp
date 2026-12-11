@@ -21,6 +21,7 @@
 
 #include "common/Log.h"
 #include "platform/DrawTraceFormat.h"
+#include "platform/SliceProbe.h"
 #include "platform/VTable.h"
 
 namespace tsv::drawtrace {
@@ -346,6 +347,14 @@ enum Slot : int {
     kSlotCopyRegion,
     kSlotCopyResource,
     kSlotBarrier7,  // only on lists that are ID3D12GraphicsCommandList7
+    // The graphics root arguments (mesh slicing's stage 0, docs/MESH-SLICING.md).
+    kSlotRootSig,
+    kSlotRootTable,
+    kSlotRoot32,
+    kSlotRoot32s,
+    kSlotRootCbv,
+    kSlotRootSrv,
+    kSlotRootUav,
     kSlotCount
 };
 
@@ -358,7 +367,11 @@ constexpr size_t kSlotIndex[kSlotCount] = {
     slot::kRSSetViewports,  slot::kSetMarker,       slot::kBeginEvent,
     slot::kEndEvent,        slot::kExecuteIndirect, slot::kResourceBarrier,
     slot::kDiscardResource, slot::kCopyTextureRegion, slot::kCopyResource,
-    slot::kBarrier7};
+    slot::kBarrier7,
+    slot::kSetGraphicsRootSignature, slot::kSetGraphicsRootDescriptorTable,
+    slot::kSetGraphicsRoot32BitConstant, slot::kSetGraphicsRoot32BitConstants,
+    slot::kSetGraphicsRootConstantBufferView, slot::kSetGraphicsRootShaderResourceView,
+    slot::kSetGraphicsRootUnorderedAccessView};
 
 struct ListHooks {
     std::atomic<void**> vtable{nullptr};
@@ -399,30 +412,62 @@ HRESULT STDMETHODCALLTYPE HookClose(List* self) {
 HRESULT STDMETHODCALLTYPE HookReset(List* self, ID3D12CommandAllocator* allocator,
                                     ID3D12PipelineState* pso) {
     if (Capturing()) Put(kReset, self, Ptr(pso));
+    sliceprobe::OnReset(self, pso);
     return Original<HRESULT(STDMETHODCALLTYPE*)(List*, ID3D12CommandAllocator*,
                                                 ID3D12PipelineState*)>(self, kSlotReset)(
         self, allocator, pso);
 }
 
+// The marked enemy's draw (slice.txt): a line before it in the trace. Stage 1 (`visual on`,
+// during a cut): `swap` gets the variant to draw his main-pass draw with.
+void MarkSlice(List* self, int kind, sliceprobe::Swap* swap) {
+    const uint32_t mark = sliceprobe::OnDraw(self, kind, swap);
+    if (mark && Capturing()) Put(kSliceDraw, self, mark & 0xFF, mark >> 8);
+}
+
+// The swap around one draw, through the originals (the probe's own hooks never see it, so the
+// list's state as the game set it stays what the probe tracks): the variant and the cut's
+// constants before, the game's pipeline after. The game's root signature and arguments stay.
+void SwapIn(List* self, const sliceprobe::Swap& swap) {
+    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12PipelineState*)>(self, kSlotPipeline)(self,
+                                                                                         swap.pso);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, const void*, UINT)>(self, kSlotRoot32s)(
+        self, swap.param, 4, swap.plane, 0);
+}
+
+void SwapOut(List* self, const sliceprobe::Swap& swap) {
+    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12PipelineState*)>(self, kSlotPipeline)(
+        self, swap.restore);
+}
+
 void STDMETHODCALLTYPE HookDraw(List* self, UINT vertices, UINT instances, UINT firstVertex,
                                 UINT firstInstance) {
+    sliceprobe::Swap swap;
+    MarkSlice(self, 0, &swap);
     if (Capturing()) Put(kDraw, self, vertices, instances, firstVertex, firstInstance);
+    if (swap.pso) SwapIn(self, swap);
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, UINT)>(self, kSlotDraw)(
         self, vertices, instances, firstVertex, firstInstance);
+    if (swap.pso) SwapOut(self, swap);
 }
 
 void STDMETHODCALLTYPE HookDrawIndexed(List* self, UINT indices, UINT instances, UINT firstIndex,
                                        INT baseVertex, UINT firstInstance) {
+    sliceprobe::Swap swap;
+    MarkSlice(self, 1, &swap);
     if (Capturing()) {
         Put(kDrawIndexed, self, indices, instances, firstIndex,
             static_cast<uint32_t>(baseVertex), firstInstance);
     }
+    if (swap.pso) SwapIn(self, swap);
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, INT, UINT)>(self, kSlotDrawIndexed)(
         self, indices, instances, firstIndex, baseVertex, firstInstance);
+    if (swap.pso) SwapOut(self, swap);
 }
 
 void STDMETHODCALLTYPE HookPipeline(List* self, ID3D12PipelineState* pso) {
     if (Capturing()) Put(kPipeline, self, Ptr(pso));
+    sliceprobe::OnPipeline(self, pso);
     Original<void(STDMETHODCALLTYPE*)(List*, ID3D12PipelineState*)>(self, kSlotPipeline)(self, pso);
 }
 
@@ -464,6 +509,11 @@ void RecordTargets(List* self, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* rt
 void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs,
                                    BOOL single, const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) {
     if (Capturing()) RecordTargets(self, count, rtvs, single, dsv);
+    if (sliceprobe::Probing()) {
+        uint64_t resource = 0, view = 0, slice = 0;
+        FindView(dsv ? dsv->ptr : 0, &resource, &view, &slice);
+        sliceprobe::OnTargets(self, resource, view);
+    }
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*, BOOL,
                                       const D3D12_CPU_DESCRIPTOR_HANDLE*)>(self, kSlotTargets)(
         self, count, rtvs, single, dsv);
@@ -531,13 +581,17 @@ void STDMETHODCALLTYPE HookEndEvent(List* self) {
 void STDMETHODCALLTYPE HookIndirect(List* self, ID3D12CommandSignature* signature, UINT maxCount,
                                     ID3D12Resource* arguments, UINT64 argumentOffset,
                                     ID3D12Resource* countBuffer, UINT64 countOffset) {
+    sliceprobe::Swap swap;
+    MarkSlice(self, 2, &swap);
     if (Capturing()) {
         Put(kIndirect, self, Ptr(signature), maxCount, Ptr(arguments), argumentOffset,
             Ptr(countBuffer));
     }
+    if (swap.pso) SwapIn(self, swap);
     Original<void(STDMETHODCALLTYPE*)(List*, ID3D12CommandSignature*, UINT, ID3D12Resource*, UINT64,
                                       ID3D12Resource*, UINT64)>(self, kSlotIndirect)(
         self, signature, maxCount, arguments, argumentOffset, countBuffer, countOffset);
+    if (swap.pso) SwapOut(self, swap);
 }
 
 // The game's barriers, discards and copies: only for the depth targets' states
@@ -628,6 +682,59 @@ void STDMETHODCALLTYPE HookCopyResource(List* self, ID3D12Resource* to, ID3D12Re
         self, kSlotCopyResource)(self, to, from);
 }
 
+// The graphics root arguments: recorded, and handed to the slice probe (both read only).
+void STDMETHODCALLTYPE HookRootSig(List* self, ID3D12RootSignature* root) {
+    if (Capturing()) Put(kRootSignature, self, Ptr(root));
+    sliceprobe::OnRootSignature(self, root);
+    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12RootSignature*)>(self, kSlotRootSig)(self, root);
+}
+
+void STDMETHODCALLTYPE HookRootTable(List* self, UINT param, D3D12_GPU_DESCRIPTOR_HANDLE base) {
+    if (Capturing()) Put(kRootArg, self, kArgTable, param, base.ptr);
+    sliceprobe::OnRootArgument(self, sliceprobe::kRootTable, param, base.ptr);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, D3D12_GPU_DESCRIPTOR_HANDLE)>(
+        self, kSlotRootTable)(self, param, base);
+}
+
+void STDMETHODCALLTYPE HookRoot32(List* self, UINT param, UINT value, UINT at) {
+    if (Capturing()) Put(kRootArg, self, kArgConstant, param, value, at);
+    sliceprobe::OnRootArgument(self, sliceprobe::kRootConstant, param, value);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT)>(self, kSlotRoot32)(self, param,
+                                                                                   value, at);
+}
+
+void STDMETHODCALLTYPE HookRoot32s(List* self, UINT param, UINT count, const void* data, UINT at) {
+    if (Capturing()) {
+        uint64_t first = 0;
+        if (data && count) std::memcpy(&first, data, count >= 2 ? 8 : 4);
+        Put(kRootArg, self, kArgConstants, param, at, count, first);
+    }
+    sliceprobe::OnRootArgument(self, sliceprobe::kRootConstants, param, count);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, const void*, UINT)>(self, kSlotRoot32s)(
+        self, param, count, data, at);
+}
+
+void STDMETHODCALLTYPE HookRootCbv(List* self, UINT param, D3D12_GPU_VIRTUAL_ADDRESS va) {
+    if (Capturing()) Put(kRootArg, self, kArgCbv, param, va);
+    sliceprobe::OnRootArgument(self, sliceprobe::kRootCbv, param, va);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, D3D12_GPU_VIRTUAL_ADDRESS)>(self, kSlotRootCbv)(
+        self, param, va);
+}
+
+void STDMETHODCALLTYPE HookRootSrv(List* self, UINT param, D3D12_GPU_VIRTUAL_ADDRESS va) {
+    if (Capturing()) Put(kRootArg, self, kArgSrv, param, va);
+    sliceprobe::OnRootArgument(self, sliceprobe::kRootSrv, param, va);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, D3D12_GPU_VIRTUAL_ADDRESS)>(self, kSlotRootSrv)(
+        self, param, va);
+}
+
+void STDMETHODCALLTYPE HookRootUav(List* self, UINT param, D3D12_GPU_VIRTUAL_ADDRESS va) {
+    if (Capturing()) Put(kRootArg, self, kArgUav, param, va);
+    sliceprobe::OnRootArgument(self, sliceprobe::kRootUav, param, va);
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, D3D12_GPU_VIRTUAL_ADDRESS)>(self, kSlotRootUav)(
+        self, param, va);
+}
+
 void* const kDetours[kSlotCount] = {
     reinterpret_cast<void*>(&HookClose),       reinterpret_cast<void*>(&HookReset),
     reinterpret_cast<void*>(&HookDraw),        reinterpret_cast<void*>(&HookDrawIndexed),
@@ -639,6 +746,10 @@ void* const kDetours[kSlotCount] = {
     reinterpret_cast<void*>(&HookBarrier),     reinterpret_cast<void*>(&HookDiscard),
     reinterpret_cast<void*>(&HookCopyRegion),  reinterpret_cast<void*>(&HookCopyResource),
     reinterpret_cast<void*>(&HookBarrier7),
+    reinterpret_cast<void*>(&HookRootSig),     reinterpret_cast<void*>(&HookRootTable),
+    reinterpret_cast<void*>(&HookRoot32),      reinterpret_cast<void*>(&HookRoot32s),
+    reinterpret_cast<void*>(&HookRootCbv),     reinterpret_cast<void*>(&HookRootSrv),
+    reinterpret_cast<void*>(&HookRootUav),
 };
 
 bool Seen(void** vtable) {
@@ -768,6 +879,8 @@ void Flush(bool timedOut) {
         }
     }
     std::fprintf(file, "\n");
+    const std::string slices = sliceprobe::TraceHeader();
+    std::fwrite(slices.data(), 1, slices.size(), file);
     const std::string summary = Summarize(records);
     std::fwrite(summary.data(), 1, summary.size(), file);
     std::fprintf(file, "\n## trace (seq, thread, list, call)\n");
@@ -835,13 +948,22 @@ void Worker() {
 
 void Init(const std::wstring& dir) {
     g_dir = dir;
-    g_enabled = switches::SwitchOn(g_dir, L"draw_trace.txt");
+    const bool file = switches::SwitchOn(g_dir, L"draw_trace.txt");
+    // slice.txt's probe (SliceProbe.h) reads the same calls: the hooks go in for it too, and a
+    // draw_trace.txt put in the game folder later still records a trace.
+    g_enabled = file || sliceprobe::Wanted();
     if (!g_enabled) {
         return;
     }
-    Log("draw trace: draw_trace.txt is there: command-list hooks will be installed (read-only); "
-        "save the file again in game to record %u frames to draw_trace_<n>.log",
-        kFrames);
+    if (file) {
+        Log("draw trace: draw_trace.txt is there: command-list hooks will be installed (read-only); "
+            "save the file again in game to record %u frames to draw_trace_<n>.log",
+            kFrames);
+    } else {
+        Log("draw trace: command-list hooks will be installed for slice.txt's probe (read-only); "
+            "put draw_trace.txt in the game folder to record %u frames to draw_trace_<n>.log",
+            kFrames);
+    }
     g_running.store(true, std::memory_order_relaxed);
     g_worker = std::thread(Worker);
 }

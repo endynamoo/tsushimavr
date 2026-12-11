@@ -104,11 +104,15 @@ bool RigOf(uintptr_t person, int32_t* count, uintptr_t* hashes, uintptr_t* base 
 uintptr_t g_hashJin = 0;
 uint64_t g_roleHash[kRoles] = {};
 bool g_roleHashKnown = false;
+// All of Jin's joint hashes (his rig's order): an enemy's blocks are found by them (BlocksByName).
+uint64_t g_jinHashes[kMostRigJoints] = {};
+bool g_jinHashesKnown = false;
 
 void LearnJin(uintptr_t jin) {
     if (!jin || jin == g_hashJin) return;
     g_hashJin = jin;
     g_roleHashKnown = false;
+    g_jinHashesKnown = false;
     int32_t count = 0;
     uintptr_t hashes = 0;
     if (!RigOf(jin, &count, &hashes) || static_cast<uint32_t>(count) != kJinRig.joints) {
@@ -122,6 +126,7 @@ void LearnJin(uintptr_t jin) {
               g_roleHash[r] != 0 && all;
     }
     g_roleHashKnown = all;
+    g_jinHashesKnown = Read(hashes, g_jinHashes, static_cast<size_t>(count) * 8);
     char line[17 * 20] = "";
     size_t used = 0;
     for (int r = 0; r < kRoles && used + 20 < sizeof(line); ++r) {
@@ -139,6 +144,7 @@ struct RigEntry {
     int32_t count = 0;
     bool ok = false;
     RigMap map{};
+    Blocks blocks{};  // the roles' blocks by Jin's names: the tree when the game's is not found
 };
 RigEntry g_rigs[16];
 int g_rigNext = 0;
@@ -159,6 +165,10 @@ const RigEntry* MapRig(uintptr_t person) {
     e.hashes = hashes;
     e.count = count;
     e.ok = MapByHash(all, static_cast<uint32_t>(count), g_roleHash, "by hash", &e.map);
+    if (e.ok && g_jinHashesKnown) {
+        e.blocks = BlocksByName(all, static_cast<uint32_t>(count), e.map, g_jinHashes, kJinRig.joints, kJinRig,
+                                kJinRoleLast);
+    }
     char roles[17 * 28] = "";
     size_t used = 0;
     for (int r = 0; r < kRoles && used + 28 < sizeof(roles); ++r) {
@@ -169,6 +179,20 @@ const RigEntry* MapRig(uintptr_t person) {
     Log("%s: the %d-joint rig (hashes %llX) %s by Jin's hashes: %s", kSwitchName, count,
         static_cast<unsigned long long>(hashes), e.ok ? "MAPPED" : "NOT mapped (a role missing or twice)",
         roles);
+    if (e.ok) {
+        const Blocks& b = e.blocks;
+        if (b.ok()) {
+            Log("%s: the %d-joint rig's blocks by Jin's names: %d of its joints his own; the head's %d..%d, the "
+                "chest's %d..%d, the arms' %d..%d and %d..%d, the legs' %d..%d and %d..%d",
+                kSwitchName, count, b.own, e.map.role[kHead], b.last[kHead], e.map.role[kChest], b.last[kChest],
+                e.map.role[kUpperArmL], b.last[kUpperArmL], e.map.role[kUpperArmR], b.last[kUpperArmR],
+                e.map.role[kThighL], b.last[kThighL], e.map.role[kThighR], b.last[kThighR]);
+        } else {
+            Log("%s: the %d-joint rig's blocks by Jin's names NOT found: %s (%s, joint %d)%s", kSwitchName, count,
+                BlockWhyName(b.why), b.role >= 0 ? kRoleNames[b.role] : "-", b.joint,
+                g_jinHashesKnown ? "" : "; Jin's hashes not read");
+        }
+    }
     return &e;
 }
 
@@ -185,6 +209,8 @@ struct alignas(64) Slot {
     uintptr_t person = 0;
     uintptr_t rigBase = 0;  // the rig's header (a parent table may be found there)
     RigMap rig{};
+    Blocks blocks{};        // the roles' blocks by Jin's names (the tree when no table is found)
+    Reowned reown{};        // the first pose's implausible owners, re-owned or left on the clip
     // A living man's moment of ragdoll (LiveRagdoll.h), not a corpse's.
     bool live = false;
     liveragdoll::Settings liveSet{};
@@ -205,7 +231,7 @@ struct alignas(64) Slot {
     int8_t owner[kMostRigJoints] = {};
     float buf[kMostRigJoints * 16] = {};
     // Published to the camera.
-    uint32_t jobs = 0, steps = 0, writes = 0, owned = 0;
+    uint32_t jobs = 0, steps = 0, writes = 0, owned = 0, leashes = 0;
     double simSeconds = 0.0, simMost = 0.0;
     float clipPelvis[3] = {}, ragPelvis[3] = {}, writtenPelvis[3] = {};
     bool wrote = false;
@@ -214,7 +240,7 @@ struct alignas(64) Slot {
     bool asleep = false;
     char why[160] = "";  // set when the hook gave the body back
     bool whySaid = false;
-    char tree[160] = "";
+    char tree[320] = "";
     bool treeSaid = false;
 };
 Slot g_slots[kMostLive];
@@ -303,10 +329,10 @@ void Release(int i, const char* why) {
     if (s.output.exchange(0, std::memory_order_acq_rel)) g_live.fetch_sub(1, std::memory_order_relaxed);
     if (g_tracks[i].on) {
         const double avg = s.steps ? s.simSeconds / s.steps : 0.0;
-        Log("%s: %llX released (%s) at %.1f s: %u jobs, %u steps, %u writes; %.0f us a step (most "
-            "%.0f); %s",
+        Log("%s: %llX released (%s) at %.1f s: %u jobs, %u steps, %u writes, %u leash pulls; %.0f us a step "
+            "(most %.0f); %s",
             kSwitchName, static_cast<unsigned long long>(s.person), why, s.time, s.jobs, s.steps,
-            s.writes, avg * 1e6, s.simMost * 1e6,
+            s.writes, s.leashes, avg * 1e6, s.simMost * 1e6,
             s.writes ? "the game's own pose comes back now" : "nothing was written");
     }
     g_tracks[i] = Track{};
@@ -330,6 +356,29 @@ bool CastGround(float cx, float cy, float z, uintptr_t ignore, Ground* out) {
         }
     }
     return FieldFromRays(heights, cx, cy, kGroundSpacing, 0.01f, out);
+}
+
+// A slot as SlotToFree / ReleaseFar see it.
+SlotView ViewOf(int i, uintptr_t jin) {
+    Slot& s = g_slots[i];
+    SlotView v;
+    v.used = s.output.load(std::memory_order_acquire) != 0;
+    if (!v.used) return v;
+    uintptr_t who = 0;
+    {
+        std::lock_guard guard(s.lock);
+        v.live = s.live;
+        v.asleep = s.asleep;
+        v.judged = s.treeTried;
+        v.writes = s.sw.mode == Mode::On && s.treeOk;
+        who = s.person;
+    }
+    v.start = g_tracks[i].start;
+    float there[3], jinPlace[3];
+    if (jin && Read(who + kPlace, there, sizeof(there)) && Read(jin + kPlace, jinPlace, sizeof(jinPlace))) {
+        v.distanceCm = Apart(there, jinPlace);
+    }
+    return v;
 }
 
 void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, uintptr_t ignore,
@@ -363,24 +412,18 @@ void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, ui
         }
     }
     d.modKill = hit.tick && hit.blow.killed && tick - hit.tick <= 300;
-    // Full: an asleep corpse beyond the range gives its slot up (it is far: no one sees the pop).
+    // Full: a corpse that writes nothing, else the farthest asleep one beyond 8 m, gives its slot up
+    // (SlotToFree).
     if (d.live >= sw.most) {
-        for (int i = 0; i < kMostLive; ++i) {
-            Slot& s = g_slots[i];
-            bool asleep = false;
-            uintptr_t who = 0;
-            {
-                std::lock_guard guard(s.lock);
-                asleep = s.asleep;
-                who = s.person;
-            }
-            float there[3];
-            if (s.output.load() && asleep && Read(who + kPlace, there, sizeof(there)) && placed &&
-                jin && Read(jin + kPlace, jinPlace, sizeof(jinPlace)) && Apart(there, jinPlace) > sw.range) {
-                Release(i, "far and asleep: its slot went to a new death");
-                d.live = g_live.load(std::memory_order_relaxed);
-                break;
-            }
+        SlotView views[kMostLive];
+        for (int i = 0; i < kMostLive; ++i) views[i] = ViewOf(i, jin);
+        const int i = SlotToFree(views, kMostLive);
+        if (i >= 0) {
+            g_slots[i].giveBack.store(true, std::memory_order_relaxed);
+            Release(i, views[i].judged && !views[i].writes
+                           ? "it wrote nothing: its slot went to a new death"
+                           : "far and asleep: its slot went to a new death");
+            d.live = g_live.load(std::memory_order_relaxed);
         }
     }
     Skip skip = Judge(sw, d);
@@ -404,14 +447,20 @@ void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, ui
         }
         return;
     }
-    const Blow blow = hit.tick ? BlowFrom(hit.blow.at, hit.blow.move, hit.blow.power, sw.hit) : Blow{};
+    Blow blow = hit.tick ? BlowFrom(hit.blow.at, hit.blow.move, hit.blow.power, sw.hit) : Blow{};
+    Vec3 fromJin{};
+    if (placed && jin && Read(jin + kPlace, jinPlace, sizeof(jinPlace))) {
+        fromJin = V3(place[0] - jinPlace[0], place[1] - jinPlace[1], 0.0f);
+    }
+    blow.throwV = ThrowOf(blow, fromJin, sw.hit);
     const bool cast = Take(si, person, *rig, sw, blow, place, placed, ignore, palette, false, Vec3{}, Vec3{});
     Slot& s = g_slots[si];
     Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: TAKEN (%s) on the %u-joint rig; ground %s; "
-        "the blow %s",
+        "the blow %s; thrown at %.1f m/s (%.1f up)",
         kSwitchName, static_cast<unsigned long long>(person), from, to, d.distance, ModeName(sw.mode),
         rig->map.joints, cast ? "from a 3x3 grid of rays" : "flat at his feet (no rays)",
-        s.blow.known ? (hit.blow.killed ? "the mod's killing hit" : "the mod's last hit") : "none (the game's kill)");
+        s.blow.known ? (hit.blow.killed ? "the mod's killing hit" : "the mod's last hit") : "none (the game's kill)",
+        Length(V3(blow.throwV.x, blow.throwV.y, 0.0f)), blow.throwV.z);
 }
 
 // Hands slot `si` to `person` (a corpse's, or with `live` a living man's moment). True if the
@@ -430,6 +479,7 @@ bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const
         s.person = person;
         s.rigBase = rigBase;
         s.rig = rig.map;
+        s.blocks = rig.blocks;
         s.sw = sw;
         s.blow = blow;
         s.live = live;
@@ -444,7 +494,7 @@ bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const
         s.clock = Clock{};
         s.havePrev = false;
         s.treeTried = s.treeOk = false;
-        s.jobs = s.steps = s.writes = s.owned = 0;
+        s.jobs = s.steps = s.writes = s.owned = s.leashes = 0;
         s.simSeconds = s.simMost = 0.0;
         s.wrote = false;
         s.pelvisJoint = static_cast<uint32_t>(rig.map.role[kPelvis]);
@@ -492,6 +542,29 @@ int RigParents(const Slot& s, uint32_t count, int32_t* parents, int* width, uint
     return -1;
 }
 
+// The owners' pose check (FarOwned) on the game's first pose; false with `s.tree` saying why.
+bool OwnersNear(Slot& s, uint32_t count, const char* source) {
+    int worst = -1;
+    float worstCm = 0.0f;
+    const int beyond = FarOwned(s.buf, count, s.owner, s.rig, kOwnReachCm, &worst, &worstCm);
+    if (OwnersReach(beyond, count)) return true;
+    std::snprintf(s.tree, sizeof(s.tree),
+                  "%s: %d joints over %.0f cm from their role's joint (joint %d at %.0f cm): not a body's tree",
+                  source, beyond, kOwnReachCm, worst, worstCm);
+    return false;
+}
+
+// The plausible owners (ReownImplausible), then the count.
+void CountOwned(Slot& s, uint32_t count, const uint8_t* rootLevel = nullptr) {
+    s.reown = ReownImplausible(s.buf, count, s.rig, rootLevel, s.owner);
+    s.owned = 0;
+    for (uint32_t j = 0; j < count; ++j) s.owned += s.owner[j] >= 0 ? 1u : 0u;
+}
+
+// The rig's tree, in this order: the job's parent table when it has the rig's count (Jin's); the
+// rig header's (never found yet); the roles' blocks by Jin's names (BlocksByName: the enemies' on
+// 2026-12-11, whose job table had 4 entries). Each must fit the roles and pass the pose check.
+// `s.buf` holds the game's model pose (RunJob reads it first).
 bool ReadTree(Slot& s, uintptr_t job, uint32_t count) {
     uintptr_t table = 0;
     uint32_t n = 0;
@@ -502,19 +575,35 @@ bool ReadTree(Slot& s, uintptr_t job, uint32_t count) {
         uintptr_t found = 0;
         const int off = RigParents(s, count, parents, &width, &found);
         if (off >= 0 && Owners(parents, count, s.rig, s.owner)) {
-            s.owned = 0;
-            for (uint32_t j = 0; j < count; ++j) s.owned += s.owner[j] >= 0 ? 1u : 0u;
+            CountOwned(s, count);
+            if (!OwnersNear(s, count, "the rig header's tree")) return false;
             std::snprintf(s.tree, sizeof(s.tree),
                           "the tree read from the rig's header +0x%X (int%d at %llX; the job's table has %u "
                           "entries), %u of %u joints owned by a role",
                           off, width, static_cast<unsigned long long>(found), jobRead ? n : 0u, s.owned, count);
             return true;
         }
+        if (TreeFromBlocks(s.blocks, s.rig, count, parents) && Owners(parents, count, s.rig, s.owner)) {
+            CountOwned(s, count, s.blocks.rootLevel);
+            if (!OwnersNear(s, count, "the blocks by Jin's names")) return false;
+            int worst = -1;
+            float worstCm = 0.0f;
+            FarOwned(s.buf, count, s.owner, s.rig, kOwnReachCm, &worst, &worstCm);
+            std::snprintf(s.tree, sizeof(s.tree),
+                          "the tree read from the blocks by Jin's names (the job's table has %u entries, not %u), "
+                          "%u of %u joints owned by a role (over %.0f cm from it: %d re-owned to the nearest role, "
+                          "%d left on the clip; %d root sockets on the clip), the farthest now %.0f cm (joint %d)",
+                          jobRead ? n : 0u, count, s.owned, count, kPlausibleCm * s.reown.scale, s.reown.reowned,
+                          s.reown.left, s.reown.rootLevel, worstCm, worst);
+            return true;
+        }
         if (!jobRead) {
-            std::snprintf(s.tree, sizeof(s.tree), "the job's parent table not read, none in the rig's header");
+            std::snprintf(s.tree, sizeof(s.tree), "the job's parent table not read, none in the rig's header, %s",
+                          s.blocks.ok() ? "the blocks do not fit the roles" : BlockWhyName(s.blocks.why));
         } else {
             std::snprintf(s.tree, sizeof(s.tree),
-                          "the job's parent table has %u entries, not %u; none in the rig's header", n, count);
+                          "the job's parent table has %u entries, not %u; none in the rig's header; by Jin's names: %s",
+                          n, count, s.blocks.ok() ? "the blocks do not fit the roles" : BlockWhyName(s.blocks.why));
         }
         return false;
     }
@@ -538,8 +627,8 @@ bool ReadTree(Slot& s, uintptr_t job, uint32_t count) {
                       static_cast<unsigned long long>(table));
         return false;
     }
-    s.owned = 0;
-    for (uint32_t j = 0; j < count; ++j) s.owned += s.owner[j] >= 0 ? 1u : 0u;
+    CountOwned(s, count);
+    if (!OwnersNear(s, count, "the job's tree")) return false;
     std::snprintf(s.tree, sizeof(s.tree), "the tree read (int%d, %u of %u joints owned by a role)", width,
                   s.owned, count);
     return true;
@@ -606,8 +695,12 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         }
         if (s.live) {
             s.rd.ApplyImpulse(s.liveAt - s.anchor, s.liveImpulse, -1, 0.2f);
-        } else if (s.blow.known) {
-            s.rd.ApplyHit(s.blow.at - s.anchor, s.blow.velocity, s.blow.power);
+        } else {
+            if (s.blow.known) s.rd.ApplyHit(s.blow.at - s.anchor, s.blow.velocity, s.blow.power);
+            // The throw: every body by its mass (spread 1), so the whole man goes (ThrowOf).
+            if (Length(s.blow.throwV) > 0.0f) {
+                s.rd.ApplyImpulse(local.bone[kPelvis].p, s.blow.throwV * s.rd.config().mass, -1, 1.0f);
+            }
         }
         s.state = State::Running;
     } else {
@@ -624,6 +717,8 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
             GiveBack(s, "the solver failed (a NaN): undone");
             return;
         }
+        // The leash: a body over kLeashM from the clip's pelvis is calmed, not given back.
+        if (!s.live && s.rd.Leash(local.bone[kPelvis].p, kLeashM, kLeashKeep)) ++s.leashes;
         if (dt > 0.0f) {
             ++s.steps;
             s.simSeconds += took;
@@ -672,12 +767,12 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
 
 // --- The camera's per-slot work --------------------------------------------------------------------
 
-void Follow(int i, const Switch& sw, uintptr_t ignore, double now) {
+void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now) {
     Slot& s = g_slots[i];
     Track& t = g_tracks[i];
     if (!s.output.load(std::memory_order_acquire) || !t.on) return;
     // Snapshot.
-    char why[160] = "", tree[160] = "";
+    char why[160] = "", tree[320] = "";
     bool released = false, wrote = false, asleep = false, sayTree = false;
     uintptr_t person = 0, output = 0;
     float rag[3], clip[3], written[3];
@@ -761,6 +856,12 @@ void Follow(int i, const Switch& sw, uintptr_t ignore, double now) {
                 return;
             }
         }
+    }
+    // Asleep and far: the slot goes back (ReleaseFar; no one sees the pop at 20 m).
+    if (asleep && ReleaseFar(ViewOf(i, jin))) {
+        s.giveBack.store(true, std::memory_order_relaxed);
+        Release(i, "asleep and over 20 m from Jin");
+        return;
     }
     // The ground under him again, once he moved 60 cm from the last grid (not asleep).
     if (!asleep && now - t.lastGround >= 0.25 && Apart(rag, t.groundAt) > 60.0f && std::isfinite(rag[0])) {
@@ -906,7 +1007,7 @@ void Step(uintptr_t jin, uintptr_t ignore) {
     for (const Pending& p : waiting) {
         if (p.person && tick - p.tick <= kPendingMs && sw.live) TakeLive(p, sw, jin, ignore);
     }
-    for (int i = 0; i < kMostLive; ++i) Follow(i, sw, ignore, now);
+    for (int i = 0; i < kMostLive; ++i) Follow(i, sw, jin, ignore, now);
 }
 
 const char* StartLive(uintptr_t person, uintptr_t jin, const float atCm[3], const float fistCmS[3]) {
@@ -946,6 +1047,14 @@ void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output) {
             return;
         }
     }
+}
+
+bool Owns(uintptr_t output) {
+    if (!output || g_live.load(std::memory_order_relaxed) == 0) return false;
+    for (const Slot& s : g_slots) {
+        if (s.output.load(std::memory_order_acquire) == output) return true;
+    }
+    return false;
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.

@@ -38,7 +38,7 @@ void TestSettings() {
     Check("settings: no file is off", !s.on);
     s = Parse(true, "");
     Check("settings: an empty file is on with the defaults",
-          s.on && Near(s.slow, 0.1f) && s.timeMs == 15000 && s.cooldownMs == 8000 &&
+          s.on && Near(s.slow, 0.1f) && s.timeMs == 15000 && s.cooldownMs == 0 &&
               Near(s.damage, kDamageDefault) && Near(s.resolve, 1.0f) &&
               s.resolveAt == kResolveAtDefault && !s.resolveAtGiven && !s.resolveInt &&
               s.dash && s.tag == 0 && Near(s.reach, 800.0f));

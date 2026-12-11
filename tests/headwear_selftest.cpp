@@ -506,6 +506,51 @@ void TestHeadView() {
     HeadView any;
     any.radiusCm = 0.0f;
     Check("near: radius 0, any distance", NearHead(any, 1000.0f));
+    // 2026-12-11: the eye to his skull in cm as the game has them (not x100).
+    {
+        const float skull[3] = {-149512.0f, -271541.0f, 3651.0f};
+        const float eye8[3] = {-149512.0f, -271541.0f, 3659.0f};  // the cutscene eye, 8 cm up
+        const float eye30[3] = {-149512.0f, -271511.0f, 3651.0f};
+        const float far[3] = {-149512.0f, -270000.0f, 3651.0f};
+        Check("eye to skull: 8 cm is 8 cm (was read as 800)",
+              std::fabs(EyeToSkullCm(skull, eye8) - 8.0f) < 0.05f && NearHead(d, EyeToSkullCm(skull, eye8)));
+        Check("eye to skull: 30 cm", std::fabs(EyeToSkullCm(skull, eye30) - 30.0f) < 0.05f);
+        Check("eye to skull: over 10 m is a misread (hidden)",
+              EyeToSkullCm(skull, far) < 0.0f && NearHead(d, EyeToSkullCm(skull, far)));
+    }
+    // 2026-12-11, the New Game intro: the radius is for on-foot room scale only.
+    Check("near: on foot, the radius applies", !NearHead(d, 53.0f, EyeAt::OnFoot) &&
+                                                   NearHead(d, 40.0f, EyeAt::OnFoot) &&
+                                                   NearHead(d, -1.0f, EyeAt::OnFoot));
+    Check("near: a cutscene from his eyes, any distance read (the intro's 11.6 m shot)",
+          NearHead(d, 999.0f, EyeAt::Cutscene) && NearHead(d, 80.0f, EyeAt::Cutscene) &&
+              NearHead(d, -1.0f, EyeAt::Cutscene));
+    Check("near: in the saddle, any distance read", NearHead(d, 70.0f, EyeAt::Saddle) &&
+                                                       NearHead(d, 400.0f, EyeAt::Saddle));
+    Check("near: radius applies only on foot", RadiusApplies(EyeAt::OnFoot) &&
+                                                   !RadiusApplies(EyeAt::Saddle) &&
+                                                   !RadiusApplies(EyeAt::Cutscene));
+    {
+        Config c;
+        c.head = true;
+        Draw draw;
+        draw.jin = kOwnerHero;
+        draw.pass = Pass::Main;
+        draw.firstPerson = true;
+        draw.part = Part::Helmet;
+        draw.nearHead = NearHead(d, 480.0f, EyeAt::Cutscene);
+        Check("skip: his helmet in a cutscene from his eyes, the view read metres off", Skip(c, draw));
+        draw.nearHead = NearHead(d, 480.0f, EyeAt::OnFoot);
+        Check("skip: on foot metres away (room scale), his helmet shows", !Skip(c, draw));
+        draw.nearHead = true;
+        draw.pass = Pass::Shadow;
+        Check("skip: never his shadow, in a cutscene either", !Skip(c, draw));
+        draw.pass = Pass::Main;
+        draw.firstPerson = false;
+        Check("skip: never the game's own cutscene camera (not his eyes)", !Skip(c, draw));
+    }
+    Check("eye names", std::strcmp(EyeAtName(EyeAt::Cutscene), "a cutscene from his eyes") == 0 &&
+                           std::strcmp(EyeAtName(EyeAt::Saddle), "in the saddle") == 0);
 
     const uint64_t t = 100000;
     Check("state: off", HeadViewStateOf(ParseHeadView("off"), true, t, t, t) == HeadViewState::Off);

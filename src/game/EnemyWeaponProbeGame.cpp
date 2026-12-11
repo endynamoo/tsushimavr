@@ -15,6 +15,7 @@
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
 #include "game/DeathProbe.h"
+#include "game/WeaponTypes.h"
 
 namespace tsv::enemyweapons {
 namespace {
@@ -30,6 +31,9 @@ using deathprobe::kPlace;
 
 constexpr float kAwayCm = 5000.0f;  // Jin this far from a weapon, then back: "after Jin was away"
 constexpr float kTakeDropCm = 10000.0f;  // `take`: followed until gone, or Jin this far from it
+constexpr int32_t kRightHand = 632;  // an enemy's joints (research 1.2: every drawn melee weapon)
+constexpr int32_t kLeftHand = 634;   // the bow, the shield
+constexpr uintptr_t kFacing = 0x150;  // a person's matrix: its first row is where he faces
 
 uintptr_t g_base = 0;
 std::atomic<bool> g_installed{false};
@@ -92,6 +96,7 @@ struct Followed {
     float axis[3] = {0.0f, 0.0f, 1.0f};
     float frame[16] = {};
     bool frameKnown = false;
+    Hold hold;  // `probe`: Jin's hold on it
 };
 Followed g_followed[kMostFollowed];
 
@@ -184,6 +189,52 @@ void SayFull(Followed& f, float t, uintptr_t jin) {
     (void)t;
 }
 
+// `probe`: a joint of his in the weapon's frame, as text ("joint 632 at x y z, N cm from the butt
+// (P%)"), or why not.
+void JointIn(uintptr_t palette, int32_t joint, const float m[16], const float low[4], const float high[4],
+             char* out, size_t size) {
+    float jm[16], rel[16];
+    if (joint < 0 || joint >= 2048 || !Read(palette + static_cast<uintptr_t>(joint + 1) * 0x40, jm, sizeof(jm)) ||
+        !HandInWeapon(jm, m, rel)) {
+        std::snprintf(out, size, "joint %d NOT read", joint);
+        return;
+    }
+    std::snprintf(out, size, "joint %d at %.1f %.1f %.1f (%.0f cm from the butt, %.0f%% of it; its X %.2f %.2f %.2f)",
+                  joint, rel[12], rel[13], rel[14], FromButt(rel[14], low[2], high[2]),
+                  100.0f * AlongShare(rel[14], low[2], high[2]), rel[0], rel[1], rel[2]);
+}
+
+// `probe` (MORE-WEAPONS P0): a followed weapon at its owner's death: the box on all three axes,
+// his hands along it, and a shield's face.
+void SayProbe(uintptr_t person, uintptr_t palette, uintptr_t w, int32_t type, int32_t joint, bool drawn,
+              const float low[4], const float high[4], const float m[16]) {
+    const Axes a = AxesOf(low, high);
+    const weapontypes::Row* row = weapontypes::Find(type);
+    char right[160], left[160], hung[160];
+    JointIn(palette, kRightHand, m, low, high, right, sizeof(right));
+    JointIn(palette, kLeftHand, m, low, high, left, sizeof(left));
+    JointIn(palette, joint, m, low, high, hung, sizeof(hung));
+    Log("%s probe: %llX type %d (%s, the game's %s, %s)%s: box X %.1f..%.1f Y %.1f..%.1f Z %.1f..%.1f "
+        "(%.1f x %.1f x %.1f cm; thin %c, long %c); his right hand %s; his left hand %s; it hangs on %s",
+        kName, static_cast<unsigned long long>(w), type, TypeName(type), weapontypes::GameNameOf(type),
+        row ? weapontypes::KindName(row->kind) : "unknown", drawn ? " DRAWN" : "", low[0], high[0], low[1],
+        high[1], low[2], high[2], a.size[0], a.size[1], a.size[2], AxisName(a.thin), AxisName(a.longest),
+        right, left, hung);
+    if (!weapontypes::IsShield(type)) return;
+    float facing[3] = {NAN, NAN, NAN};
+    Read(person + kFacing, facing, sizeof(facing));
+    const int k = a.thin;
+    const float cosine = FaceCosine(m, k, facing);
+    Log("%s probe: shield %llX (type %d, %s): its face is across %c, which points %.2f %.2f %.2f in the "
+        "world; his facing %.2f %.2f %.2f; cosine %.2f (%s)",
+        kName, static_cast<unsigned long long>(w), type, TypeName(type), AxisName(k),
+        k >= 0 ? m[k * 4] : NAN, k >= 0 ? m[k * 4 + 1] : NAN, k >= 0 ? m[k * 4 + 2] : NAN, facing[0],
+        facing[1], facing[2], cosine,
+        !std::isfinite(cosine) ? "not known" : cosine > 0.5f ? "+ faces out, with him"
+                                : cosine < -0.5f              ? "- faces out, + toward him"
+                                                              : "sideways at the death");
+}
+
 // At his death: each weapon object among his things, with the game's grip (the joint it hangs on
 // relative to the weapon).
 void Snapshot(uintptr_t person, int32_t archetype, const Switch& sw, double now) {
@@ -248,8 +299,9 @@ void Snapshot(uintptr_t person, int32_t archetype, const Switch& sw, double now)
             if (f.on && f.weapon == w) slot = &f;  // already followed
         }
         if (slot) continue;
-        if (active >= sw.most && sw.take) {
-            // `take` keeps them until they are gone: the oldest one not in Jin's hand makes room.
+        if (active >= sw.most && (sw.take || sw.probe)) {
+            // `take` and `probe` keep them until they are gone: the oldest one not in Jin's hand
+            // makes room.
             Followed* oldest = nullptr;
             for (Followed& f : g_followed) {
                 if (f.on && !IsTaken(f.weapon) && (!oldest || f.start < oldest->start)) oldest = &f;
@@ -283,6 +335,7 @@ void Snapshot(uintptr_t person, int32_t archetype, const Switch& sw, double now)
         slot->cls = cls;
         slot->drawn = w == drawn;
         ++followed;
+        if (sw.probe) SayProbe(person, palette, w, type, joint, w == drawn, low, high, m);
     }
     Log("%s: %llX (archetype %d) died with %d thing(s), drawn %llX; weapon objects: %s; %d followed", kName,
         static_cast<unsigned long long>(person), archetype, n, static_cast<unsigned long long>(drawn),
@@ -352,7 +405,7 @@ void SetFile(bool exists, const std::string& text) {
     if (g_said && next == g_switch) return;
     g_said = true;
     g_switch = next;
-    char words[320];
+    char words[640];
     DescribeSwitch(next, words, sizeof(words));
     Log("%s: %s%s", kName, words, exists ? " (enemy_weapons.txt)" : " (no enemy_weapons.txt)");
 }
@@ -427,6 +480,28 @@ void Step(uintptr_t jin) {
         // is let go.
         const bool taken = IsTaken(f.weapon);
         const Event e = taken ? (l.readable ? Event::None : f.life.Update(t, l)) : f.life.Update(t, l);
+        if (sw.probe) {
+            const float since = f.hold.since();
+            switch (f.hold.Update(t, taken, l.readable)) {
+                case HoldEvent::Taken:
+                    Log("%s: %llX (type %d, %s) taken by Jin at %.1f s", kName, static_cast<unsigned long long>(f.weapon),
+                        f.type, TypeName(f.type), t);
+                    break;
+                case HoldEvent::StillMine:
+                    Log("%s: %llX (type %d) still mine at %.1f s (held since %.1f s)", kName,
+                        static_cast<unsigned long long>(f.weapon), f.type, t, f.hold.since());
+                    break;
+                case HoldEvent::LetGo:
+                    Log("%s: %llX (type %d) let go by Jin at %.1f s, after %.1f s held", kName,
+                        static_cast<unsigned long long>(f.weapon), f.type, t, f.hold.last());
+                    break;
+                case HoldEvent::GoneWhileHeld:
+                    Log("%s: %llX (type %d, %s) GONE while held at %.1f s (held since %.1f s)", kName,
+                        static_cast<unsigned long long>(f.weapon), f.type, TypeName(f.type), t, since);
+                    break;
+                default: break;
+            }
+        }
         if (l.readable && std::isfinite(l.place[0])) std::memcpy(f.place, l.place, sizeof(f.place));
         float m[16];
         if (l.readable && Read(f.weapon + kMatrix, m, sizeof(m))) {
@@ -440,6 +515,13 @@ void Step(uintptr_t jin) {
                 f.type, static_cast<unsigned long long>(f.owner), EventName(e), t,
                 e == Event::Rest ? " (still for 0.3 s)" : "");
         }
+        if (e == Event::Gone && sw.probe) {
+            Log("%s probe: %llX type %d (%s, %.0f cm) removed by the game %.2f s after the death; let go at "
+                "%.2f s, at rest from %.2f s; held by Jin %d time(s), %.1f s in all%s",
+                kName, static_cast<unsigned long long>(f.weapon), f.type, TypeName(f.type), f.length, t,
+                f.life.letGo(), f.life.rest(), f.hold.times(), f.hold.total(),
+                f.hold.goneHeld() ? ", IN HIS HAND when it went" : "");
+        }
         const float fromJin = jinKnown && std::isfinite(f.place[0]) ? Apart(f.place, jinAt) : NAN;
         if (std::isfinite(fromJin)) {
             if (fromJin > f.farthest) f.farthest = fromJin;
@@ -450,8 +532,9 @@ void Step(uintptr_t jin) {
             }
         }
         // `take`: followed while it is there and Jin is within kTakeDropCm, so it stays pullable.
-        const bool over = sw.take ? (std::isfinite(fromJin) && fromJin > kTakeDropCm && !taken)
-                                  : t >= sw.watch;
+        // `probe`: the same, so the game's own removal is seen.
+        const bool over = sw.take || sw.probe ? (std::isfinite(fromJin) && fromJin > kTakeDropCm && !taken)
+                                              : t >= sw.watch;
         if (f.life.Gone() || over) {
             if (!f.life.Gone()) {
                 Log("%s: %llX (type %d) done at %.0f s: still there (%s), %.0f cm from Jin", kName,

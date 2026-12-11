@@ -23,7 +23,11 @@
 //                          next image (KageKubiGame.cpp Drive), and:
 //   4. crouch              a state where Kage-Kubi can never go (Jin dead or downed, a cutscene,
 //                          a menu, on the horse, a standoff or Mushin, its code not as expected);
-//   5. crouch              no enemy in front within `range`;
+//   5. crouch              no enemy in front within `range`, with the tanto at the hip only;
+//   5b. Kage-Kubi, refused no enemy in front with the tanto IN the right hand (2026-12-11, the
+//                          owner: Kage-Kubi failed while running and every tap crouched): the
+//                          tap was meant for him, so the haptic and "Kage-Kubi: no target in
+//                          front", never a crouch toggle;
 //   6. Kage-Kubi, refused  an enemy is targeted but it waits (cooling down, a game move has Jin,
 //                          not enough Resolve): a light buzz, no crouch (the tap was meant for
 //                          him, and a crouch in front of an enemy is never what was meant);
@@ -106,8 +110,8 @@ inline bool Waits(kagekubi::Refuse r) {
 }
 
 // The pose job: `refused` Kage-Kubi's gate (KageKubi.h Gate, before the target), `targeted` an
-// enemy in front within range.
-inline Owner AtJob(kagekubi::Refuse refused, bool targeted, Why* why) {
+// enemy in front within range, `tantoInHand` the tanto in the right hand now (not at the hip).
+inline Owner AtJob(kagekubi::Refuse refused, bool targeted, Why* why, bool tantoInHand = false) {
     if (refused != kagekubi::Refuse::None && refused != kagekubi::Refuse::NoEnemy &&
         !Waits(refused)) {
         *why = refused == kagekubi::Refuse::Off ? Why::KageOff
@@ -117,7 +121,7 @@ inline Owner AtJob(kagekubi::Refuse refused, bool targeted, Why* why) {
     }
     if (!targeted) {
         *why = Why::NoTarget;
-        return Owner::Crouch;
+        return tantoInHand ? Owner::KageRefused : Owner::Crouch;
     }
     if (Waits(refused)) {
         *why = Why::Waits;

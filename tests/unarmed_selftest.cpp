@@ -32,6 +32,10 @@ bool Near(float a, float b, float within = 1.0e-3f) { return std::fabs(a - b) <=
 void TestConfig() {
     const u::Config none = u::Parse(false, "");
     Check("config: off without the file (until the owner's test)", !none.on && !u::Punches(none) && !u::Guards(none));
+    {
+        const u::Config c = u::Parse(true, "damage 0.65\n# the magnet reaches further, off by nothing\nreach 45\n");
+        Check("config: a comment's words are not read (its \"off\" too)", c.on && c.reach == 45.0f);
+    }
     const u::Config plain = u::Parse(true, "");
     {
         u::PunchSwing easy;
@@ -125,9 +129,66 @@ void TestInFront() {
     const float hangFrom[3] = {0, -25, 110}, hangTo[3] = {3, -25, 85};
     Check("in front: an arm hanging at his side does not",
           !u::ArmInFront(hangFrom, hangTo, chest, forward, up, hips, false));
+    Check("place: hanging at his side is named so",
+          u::ArmPlaceOf(hangFrom, hangTo, chest, forward, up, hips, false) == u::ArmPlace::Hanging);
+    // The owner, 2026-12-11: a hand put down against a spear's low sweep must guard.
     const float lowFrom[3] = {20, -10, 90}, lowTo[3] = {40, 0, 80};
-    Check("in front: below the hips does not", !u::ArmInFront(lowFrom, lowTo, chest, forward, up, hips, false));
+    Check("low: a forearm reaching forward below the hips guards (a hand put down)",
+          u::ArmInFront(lowFrom, lowTo, chest, forward, up, hips, false) &&
+              u::ArmPlaceOf(lowFrom, lowTo, chest, forward, up, hips, false) == u::ArmPlace::Low);
+    const float kneeFrom[3] = {15, -15, 70}, kneeTo[3] = {30, -10, 45};
+    Check("low: down by the knee, in front, guards",
+          u::ArmPlaceOf(kneeFrom, kneeTo, chest, forward, up, hips, false) == u::ArmPlace::Low);
+    const float sideFrom[3] = {0, -30, 90}, sideTo[3] = {2, -45, 75};
+    Check("low: held out to the side guards",
+          u::ArmPlaceOf(sideFrom, sideTo, chest, forward, up, hips, false) == u::ArmPlace::LowSide);
+    const float floorFrom[3] = {20, 0, 25}, floorTo[3] = {40, 0, 15};
+    Check("low: under his shins does not",
+          u::ArmPlaceOf(floorFrom, floorTo, chest, forward, up, hips, false) == u::ArmPlace::TooLow &&
+              !u::ArmInFront(floorFrom, floorTo, chest, forward, up, hips, false));
+    const float behindFrom[3] = {-10, -20, 130}, behindTo[3] = {-5, -20, 110};
+    Check("place: above the hips, not in front, does not",
+          u::ArmPlaceOf(behindFrom, behindTo, chest, forward, up, hips, false) == u::ArmPlace::Behind);
+    const float bad[3] = {NAN, 0, 0};
+    Check("place: not finite is not known",
+          u::ArmPlaceOf(bad, lowTo, chest, forward, up, hips, false) == u::ArmPlace::Unknown);
     Check("in front: `always` counts anywhere", u::ArmInFront(hangFrom, hangTo, chest, forward, up, hips, true));
+    Check("place: names", std::strcmp(u::PlaceName(u::ArmPlace::Low), "low, in front") == 0 &&
+                              u::Guards(u::ArmPlace::LowSide) && !u::Guards(u::ArmPlace::Hanging));
+    // The guard's capsule reaches over the hand.
+    const weapon::WeaponDef d = u::HandsDef();
+    const float elbow[3] = {0, 0, 100}, wrist[3] = {24, 0, 100};
+    float from[3], to[3];
+    Check("hand guard: the elbow to over the hand",
+          u::GuardForearm(d, elbow, wrist, from, to) && Near(from[0], 0.0f) && Near(to[0], 24.0f + u::kHandGuard));
+    Check("hand guard: too short is none", !u::GuardForearm(d, elbow, elbow, from, to));
+}
+
+void TestPoleArm() {
+    const u::Config c = u::Parse(true, "light 300 reach 45 soft 200 perfect 420");  // the live file
+    const weapon::BlockSurface s = u::ForearmsOf(c);
+    blade::Crossing at;
+    at.distance = 30.0f;
+    at.move[1] = -600.0f;  // the sweep comes along -Y
+    const float still[3] = {0, 0, 0}, flick[3] = {0, 500, 0}, flickAlong[3] = {0, -500, 0};
+    Check("pole: a forearm held across it, a soft parry",
+          u::PoleArmGrade(s, at, still, true) == blade::Guard::Soft);
+    Check("pole: a quick flick into it, a perfect parry",
+          u::PoleArmGrade(s, at, flick, true) == blade::Guard::Perfect);
+    Check("pole: a flick along with it, still soft",
+          u::PoleArmGrade(s, at, flickAlong, true) == blade::Guard::Soft);
+    Check("pole: a hand holding something only blocks",
+          u::PoleArmGrade(s, at, flick, false) == blade::Guard::Block);
+    at.distance = 50.0f;
+    Check("pole: past the reach (45), none", u::PoleArmGrade(s, at, still, true) == blade::Guard::None);
+    Check("pole: a pole's reach is 15% more",
+          u::PoleArmGrade(s, at, still, true, blade::kPoleReach) == blade::Guard::Soft);
+    at.distance = NAN;
+    Check("pole: not crossed, none", u::PoleArmGrade(s, at, still, true) == blade::Guard::None);
+    float swing = -1.0f;
+    at.distance = 10.0f;
+    u::PoleArmGrade(s, at, flick, true, 1.0f, &swing);
+    Check("pole: its swing", Near(swing, 500.0f));
 }
 
 void TestPunch() {
@@ -300,6 +361,7 @@ int main() {
     TestSwing();
     TestTrack();
     TestArmGrade();
+    TestPoleArm();
     TestNoLBStored();
     std::printf("unarmed_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -104,6 +104,34 @@ void TestFormat() {
     r.a[0] = 999;
     Check("format: no tag", !Has(FormatRecord(r), "HEAD"));
 
+    // Mesh slicing's stage 0 (slice.txt): root arguments and the marked enemy's draws.
+    Record root;
+    root.seq = 8;
+    root.list = 0xABC;
+    root.kind = kRootSignature;
+    root.a[0] = 0x1234;
+    Check("format: root signature", Has(FormatRecord(root), "ROOTSIG 0x1234"));
+    root.kind = kRootArg;
+    root.a[0] = kArgCbv;
+    root.a[1] = 3;
+    root.a[2] = 0xFF00;
+    Check("format: root CBV", Has(FormatRecord(root), "ROOT[3] CBV 0xFF00"));
+    root.a[0] = kArgTable;
+    Check("format: root table", Has(FormatRecord(root), "ROOT[3] TABLE 0xFF00"));
+    root.a[0] = kArgConstants;
+    root.a[2] = 4;
+    root.a[3] = 12;
+    root.a[4] = 0xAB;
+    Check("format: root constants", Has(FormatRecord(root), "ROOT[3] CONSTS n=12 at=4 first=0xAB"));
+    root.kind = kSliceDraw;
+    root.a[0] = 3;
+    root.a[1] = 2;
+    const std::string his = FormatRecord(root);
+    Check("format: his draw by both", Has(his, "by his block's address") && Has(his, "by the thread tag") &&
+                                          Has(his, "(param 2)"));
+    root.a[0] = 2;
+    Check("format: his draw by tag only", !Has(FormatRecord(root), "address"));
+
     r.kind = kTargets;
     r.a[0] = 2 | 0x100;
     r.a[1] = 0x5000;

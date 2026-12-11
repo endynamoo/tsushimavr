@@ -43,8 +43,10 @@ bool HeadViewWorking();
 // unless `follow off`); `neckLimitDeg` gets `neck_limit` (default 60).
 bool HeadFollow(float* neckLimitDeg);
 // From Jin's pose hook through his eyes: the distance from the main camera to his skull, cm
-// (head_view.txt's radius).
-void NoteEyeToHead(float cm);
+// (head_view.txt's radius), and where the eye is: the radius applies only on foot (Headwear.h
+// EyeAt). `placedCm`: in a cutscene from his eyes, the eye the mod places from his skull (the
+// log's, -1 unknown).
+void NoteEyeToHead(float cm, EyeAt at = EyeAt::OnFoot, float placedCm = -1.0f);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();

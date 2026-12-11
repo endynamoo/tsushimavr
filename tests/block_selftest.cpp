@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <limits>
+#include <string>
 
 #include "game/BladeBlock.h"
 #include "game/DodgeCounter.h"
@@ -12,6 +13,7 @@
 #include "game/SlowMotion.h"
 #include "game/Clash.h"
 #include "game/EnemyGuard.h"
+#include "game/ParriesOnly.h"
 #include "game/Recoil.h"
 #include "game/Sides.h"
 #include "xr/PadHold.h"
@@ -661,7 +663,7 @@ void TestDodgeCounter() {
 void TestGuardTypes() {
     using namespace tsv::enemyguard;
     const int shields[] = {17, 18, 56};
-    const int weapons[] = {7, 8, 9, 15, 16, 33, 44, 45, 48, 49, 50, 53, 59};
+    const int weapons[] = {7, 8, 9, 15, 16, 33, 44, 45, 46, 47, 48, 49, 50, 53, 54, 59};  // WeaponTypes.h
     for (int type = -2; type <= 80; ++type) {
         bool shield = false, weapon = false;
         for (const int t : shields) {
@@ -1057,6 +1059,166 @@ void TestMotionAt() {
                                                              std::fabs(at.along - 0.5f) < 1e-4f);
 }
 
+// Live 2026-12-11 12:25:47-:49 (the owner: "I think I parried and died at the same time"),
+// several spearmen at once. The hit-time rules (BlockHit.cpp Meets and Press).
+void TestParryAtTheHit() {
+    const PoleParry p;
+    const float poleMeet = kNear * p.reach;  // a pole's reach, as Meets grades it
+    // :48.254, the spear's red thrust, first seen at its hit: one sample, 28.2 cm, 45.9 deg.
+    Recent spear;
+    Crossing hit;
+    hit.distance = 28.2f;
+    hit.off = 45.9f;
+    spear.Add(48.254, hit);
+    Crossing at;
+    const Guard meet = Meet(spear, 48.254, false, &at, p.reach);
+    Check("hit: the sword's 45-degree gate says none for the spear at 45.9 deg", meet == Guard::None);
+    Check("hit: a pole within its reach goes on to the pole's rule",
+          GradeAtHit(meet, true, at.distance, poleMeet));
+    const float still[3] = {0.0f, 0.0f, 0.0f}, unknown[3] = {0.0f, 0.0f, 0.0f};
+    Check("hit: the pole's rule meets it (45.9 deg is inside its 50)",
+          ClassifyPoleThrust(45.9f, 328.0f, 15.0f, still, unknown, p) != Guard::None);
+    Check("hit: a sword at the same place is not graded on (its own gate)",
+          !GradeAtHit(meet, false, at.distance, kNear));
+    Check("hit: a pole out of its reach is not graded on", !GradeAtHit(Guard::None, true, 80.0f, poleMeet));
+    Check("hit: a pole not read is not graded on", !GradeAtHit(Guard::None, true, -1.0f, poleMeet) &&
+                                                       !GradeAtHit(Guard::None, true, kNan, poleMeet));
+    Check("hit: a guard Meet found is graded on, as before", GradeAtHit(Guard::Block, false, 30.0f, kNear));
+    // :48.827, the sword that downed Jin: 60.2 cm at its hit, closing (12.2 cm 48 ms later).
+    Recent sword;
+    Crossing c;
+    c.off = 6.9f;
+    c.distance = 90.2f;
+    sword.Add(48.797, c);
+    c.distance = 60.2f;
+    sword.Add(48.827, c);
+    Check("hit: 0.2 cm past the reach, the angle gate says none", Meet(sword, 48.827, false, &at) == Guard::None);
+    Crossing latest;
+    float eta = 0.0f;
+    Check("hit: the sword's blade is closing", sword.Closing(48.827, &latest, &eta) && latest.distance == 60.2f);
+    Check("hit: a frame or two from meeting it: met", MeetsSoon(latest.distance, eta, kNear));
+    Check("hit: already within the reach is met", MeetsSoon(30.0f, 0.03f, kNear));
+    Check("hit: 100 ms from the reach is a miss", !MeetsSoon(160.0f, 0.16f, kNear));  // 1000 cm/s
+    Check("hit: just inside the look-ahead", MeetsSoon(100.0f, 0.1f, kNear) && !MeetsSoon(111.0f, 0.111f, kNear));
+    Check("hit: not closing, or unknown, is a miss",
+          !MeetsSoon(61.0f, 1.0e9f, kNear) && !MeetsSoon(61.0f, kNan, kNear) &&
+              !MeetsSoon(kNan, 0.01f, kNear) && !MeetsSoon(61.0f, 0.0f, kNear));
+    // :48.287, a "perfect parry" judged 33 ms after the spear's unmet hit: too late now.
+    Check("press: 33 ms after an unmet hit no guard is judged", HitCameUnmet(48.287 - 48.254));
+    Check("press: 48 ms after the sword's unmet hit, none either", HitCameUnmet(48.875 - 48.827));
+    Check("press: the next attack of a series (0.48 s) may be guarded", !HitCameUnmet(0.48));
+    Check("press: no unmet hit (below 0) does not stop it", !HitCameUnmet(1000.0 - (-1.0)) &&
+                                                               !HitCameUnmet(-0.01) &&
+                                                               !HitCameUnmet(std::nan("")));
+    // :48.245 the mod's counter killed him (36.9 health, 50 dealt); his hit at :48.254 is none.
+    Check("hit: a dead attacker's hit is dropped", DeadAttacker(0.0f, 70.0f) && DeadAttacker(-13.1f, 70.0f));
+    Check("hit: a living one's hurts", !DeadAttacker(36.9f, 70.0f) && !DeadAttacker(0.01f, 70.0f));
+    Check("hit: health not read does not drop it", !DeadAttacker(0.0f, 0.0f) && !DeadAttacker(kNan, 70.0f));
+}
+
+// Live 2026-12-11 14:11:53.894 and :54.121: Jin's stab at a Shieldman judged a perfect parry with
+// the blades 62.0 cm apart 100 ms before meeting, and 87.9 cm 177 ms before: the dash-kill
+// through his guard followed. A perfect needs the blades to meet and an attack coming at Jin.
+void TestPerfectGeometry() {
+    using tsv::blade::PerfectMeets;
+    using tsv::blade::PerfectWhy;
+    const float fast = 600.0f;  // cm/s of the attacker's blade toward Jin
+    Check("perfect: 62.0 cm apart, 100 ms before (live :53.894) is not",
+          PerfectMeets(62.0f, 0.100f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: 87.9 cm apart, 177 ms before (live :54.121) is not",
+          PerfectMeets(87.9f, 0.177f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: 62.0 cm even 20 ms before is not",
+          PerfectMeets(62.0f, 0.020f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: the blades meeting (12 cm) is",
+          PerfectMeets(12.0f, 0.015f, 1.0f, false, true, fast) == PerfectWhy::Meets);
+    Check("perfect: 25 cm is, 26 is not yet",
+          PerfectMeets(25.0f, 0.2f, 1.0f, false, true, fast) == PerfectWhy::Meets &&
+              PerfectMeets(26.0f, 0.2f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: 40 cm closing fast, meeting in 25 ms (between two frames), is",
+          PerfectMeets(40.0f, 0.025f, 1.0f, false, true, fast) == PerfectWhy::Meets);
+    Check("perfect: a pole's reach scales it (28 cm at 1.15)",
+          PerfectMeets(28.0f, 0.2f, 1.15f, false, true, fast) == PerfectWhy::Meets &&
+              PerfectMeets(28.0f, 0.2f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    Check("perfect: a thrust by its point, by its line only",
+          PerfectMeets(20.0f, 0.3f, 1.15f, true, true, fast) == PerfectWhy::Meets &&
+              PerfectMeets(40.0f, 0.02f, 1.15f, true, true, fast) == PerfectWhy::Apart);
+    Check("perfect: no attack (no window, no grade) is not, even meeting",
+          PerfectMeets(10.0f, 0.01f, 1.0f, false, false, fast) == PerfectWhy::NoAttack);
+    Check("perfect: a held blade (Jin's swing into a guard) is not, even meeting",
+          PerfectMeets(10.0f, 0.01f, 1.0f, false, true, 30.0f) == PerfectWhy::NotAtJin &&
+              PerfectMeets(10.0f, 0.01f, 1.0f, false, true, -400.0f) == PerfectWhy::NotAtJin &&
+              PerfectMeets(10.0f, 0.01f, 1.0f, false, true, std::nanf("")) == PerfectWhy::NotAtJin);
+    Check("perfect: at the hit only the distance is asked",
+          PerfectMeets(20.0f, 1.0e9f, 1.0f, false, true, tsv::blade::kTowardNotAsked) == PerfectWhy::Meets &&
+              PerfectMeets(55.0f, 1.0e9f, 1.0f, false, true, tsv::blade::kTowardNotAsked) == PerfectWhy::Apart);
+    Check("perfect: unreadable distances are not",
+          PerfectMeets(std::nanf(""), 0.01f, 1.0f, false, true, fast) == PerfectWhy::Apart &&
+              PerfectMeets(-1.0f, 0.01f, 1.0f, false, true, fast) == PerfectWhy::Apart);
+    const float at[3] = {0.0f, 100.0f, 150.0f}, chest[3] = {0.0f, 0.0f, 130.0f};
+    const float toward[3] = {0.0f, -800.0f, 0.0f}, away[3] = {0.0f, 800.0f, 0.0f}, across[3] = {800.0f, 0.0f, 0.0f};
+    Check("toward: a cut at Jin comes toward him",
+          tsv::blade::TowardPoint(at, toward, chest) > 700.0f &&
+              tsv::blade::TowardPoint(at, away, chest) < -700.0f &&
+              std::fabs(tsv::blade::TowardPoint(at, across, chest)) < 1.0f);
+    Check("toward: at his chest itself, not known",
+          std::isnan(tsv::blade::TowardPoint(chest, toward, chest)));
+}
+
+// Parries only (ParriesOnly.h, physical_blocks.txt, the owner 2026-12-11): a guard held still
+// blocks nothing; only a parry counts.
+void TestParriesOnly() {
+    Check("parries only: the default (an empty file)", ParseParriesOnly(""));
+    Check("parries only: its own word", ParseParriesOnly("parries_only\n"));
+    Check("parries only: guard brings plain blocks back", !ParseParriesOnly("guard\n"));
+    Check("parries only: guard on, and blocks, too", !ParseParriesOnly("Guard on") && !ParseParriesOnly("blocks"));
+    Check("parries only: a word that only holds guard is not it", ParseParriesOnly("guarding_foes 1"));
+    // The sword at the hit: held still at a right angle was a block; now nothing, the hit lands.
+    const Guard still = ClassifySwing(0.0f, 0.0f, true);
+    Check("parries only: a still blade was a block", still == Guard::Block);
+    Check("parries only: a still blade is no guard",
+          ParriesOnlyGrade(still, 0.0f, kSoftSwing) == Guard::None);
+    Check("parries only: a slow blade is no guard",
+          ParriesOnlyGrade(ClassifySwing(10.0f, 500.0f, true), 500.0f, kSoftSwing) == Guard::None);
+    Check("parries only: with guard, a still blade still blocks",
+          ParriesOnlyGrade(still, 0.0f, kSoftSwing, false) == Guard::Block);
+    // A swing into it at the soft speed is a soft parry, a perfect stays perfect.
+    const Guard soft = ClassifySwing(10.0f, kSoftSwing + 10.0f, true);
+    Check("parries only: a soft parry stays", soft == Guard::Soft &&
+          ParriesOnlyGrade(soft, kSoftSwing + 10.0f, kSoftSwing) == Guard::Soft);
+    Check("parries only: a perfect stays",
+          ParriesOnlyGrade(Guard::Perfect, kPerfectSwing, kSoftSwing) == Guard::Perfect);
+    Check("parries only: nothing stays nothing",
+          ParriesOnlyGrade(Guard::None, 0.0f, kSoftSwing) == Guard::None);
+    Check("parries only: a dropped guard is said", ParriesOnlyDropped(Guard::Block, Guard::None) &&
+          !ParriesOnlyDropped(Guard::None, Guard::None) && !ParriesOnlyDropped(Guard::Soft, Guard::Soft));
+    // A forearm held across a pole was a soft parry, held still: no more; swung into it, it is.
+    Check("parries only: a still forearm's soft is none",
+          ParriesOnlyGrade(Guard::Soft, 20.0f, 300.0f) == Guard::None);
+    Check("parries only: a swung forearm's soft stays",
+          ParriesOnlyGrade(Guard::Soft, 350.0f, 300.0f) == Guard::Soft);
+    Check("parries only: not a number is still", ParriesOnlyGrade(Guard::Soft, kNan, 300.0f) == Guard::None &&
+          std::string(NotParryWhy(kNan, 300.0f)) == "still");
+    Check("parries only: the log's reasons", std::string(NotParryWhy(20.0f, 840.0f)) == "still" &&
+          std::string(NotParryWhy(500.0f, 840.0f)) == "slow" &&
+          std::string(NotParryWhy(900.0f, 840.0f)) == "not into the attack");
+    // A pole's thrust: a blade held still across its line was a soft parry; now a block, so none.
+    const PoleParry pole;
+    const float noMove[3] = {0.0f, 0.0f, 0.0f};
+    const float thrust[3] = {0.0f, 400.0f, 0.0f};
+    Check("parries only: a still blade across a pole was soft",
+          ClassifyPoleThrust(10.0f, 0.0f, 0.0f, noMove, thrust, pole) == Guard::Soft);
+    const PoleParry only = ParriesOnlyPole(pole);
+    const Guard held = ClassifyPoleThrust(10.0f, 0.0f, 0.0f, noMove, thrust, only);
+    Check("parries only: a still blade across a pole is no guard",
+          ParriesOnlyGrade(held, 0.0f, kSoftSwing) == Guard::None);
+    const float flick[3] = {400.0f, 0.0f, 0.0f};
+    Check("parries only: a flick into the shaft stays perfect",
+          ClassifyPoleThrust(10.0f, 600.0f, 20.0f, flick, thrust, only) == Guard::Perfect);
+    Check("parries only: a swing into the shaft stays soft",
+          ClassifyPoleThrust(10.0f, 600.0f, 2.0f, flick, thrust, only) == Guard::Soft);
+    Check("parries only: with guard, the pole rule is kept", ParriesOnlyPole(pole, false).still);
+}
+
 int main() {
     TestNoGuardWithoutPose();
     TestSides();
@@ -1082,6 +1244,9 @@ int main() {
     TestPoleParry();
     TestDodgeCounter();
     TestMotionAt();
+    TestParryAtTheHit();
+    TestPerfectGeometry();
+    TestParriesOnly();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

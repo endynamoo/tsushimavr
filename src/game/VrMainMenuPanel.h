@@ -182,6 +182,20 @@ inline void Dot(dp::Canvas* c, int cx, int cy, int r, uint32_t v) {
     }
 }
 
+// The auto load's spinner: kSpinDots dots round (cx, cy), the one at `spin` (mod kSpinDots)
+// bright and the two behind it fading.
+inline constexpr int kSpinDots = 8;
+inline void Spinner(dp::Canvas* c, int cx, int cy, int r, int spin, uint32_t bright, uint32_t dim) {
+    const int head = ((spin % kSpinDots) + kSpinDots) % kSpinDots;
+    for (int i = 0; i < kSpinDots; ++i) {
+        const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(kSpinDots);
+        const int x = cx + static_cast<int>(std::lround(std::sin(a) * static_cast<float>(r)));
+        const int y = cy - static_cast<int>(std::lround(std::cos(a) * static_cast<float>(r)));
+        const int behind = (head - i + kSpinDots) % kSpinDots;
+        Dot(c, x, y, behind == 0 ? 6 : behind <= 2 ? 5 : 4, behind <= 2 ? bright : dim);
+    }
+}
+
 // The text a button shows (Continue's second line apart).
 inline std::string Label(const Button& b, const Machine& m) {
     switch (b.item) {
@@ -233,8 +247,15 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2]) {
             const int box = 40, bx = b.x0 + 10, by = b.y0 + (b.y1 - b.y0 - box) / 2;
             Frame(c, bx, by, bx + box, by + box, c->Pack(lit ? kPaper : kEdge), 4);
             if (m.autoLoad()) c->Fill(bx + 10, by + 10, bx + box - 10, by + box - 10, c->Pack(kRowLit));
+            if (m.autoRun()) {
+                // The run: the spinner at the row's right end, what it does under the words.
+                c->Text(bx + box + 20, b.y0 + 6, "Auto load", text, 3, b.x1 - 70);
+                Spinner(c, b.x1 - 34, (b.y0 + b.y1) / 2, 20, m.spin(), c->Pack(kPaper), c->Pack(kEdge));
+                c->Text(bx + box + 20, b.y0 + 40, m.autoLine(), c->Pack(kNote), 2, b.x1 - 70);
+                continue;
+            }
             c->Text(bx + box + 20, b.y0 + 6, "Auto load", text, 3, b.x1 - 10);
-            c->Text(bx + box + 20, b.y0 + 40, "Next time, load the newest save at once (hold B for this menu).",
+            c->Text(bx + box + 20, b.y0 + 40, "Next time, load the newest save at once (B cancels it).",
                     c->Pack(kDim), 2, b.x1 - 10);
             continue;
         }
@@ -271,7 +292,8 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2]) {
         c->Text(40, y, m.status(), c->Pack(kNote), scale, c->width - 40);
     }
     if (page == Page::Busy) {
-        c->Text(40, 560, "The realm stays until you are in the world.", c->Pack(kDim), 2, c->width - 40);
+        c->Text(40, 560, m.busyNote().empty() ? std::string("The realm stays until you are in the world.") : m.busyNote(),
+                c->Pack(kDim), 2, c->width - 40);
     }
     // The lasers' dots.
     for (int h = 0; h < 2; ++h) {

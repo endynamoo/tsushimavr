@@ -348,6 +348,120 @@ card kept off the headset` and `itembanner: "Got: new item" shown as a banner`. 
 not seen at all, the banner at the lower left, and whether the trainer's card ever goes (`the
 kept-off HUD card went`) without its A.
 
+## 5.3 The game's grants blocked at the source (items.txt, 2026-12-11)
+
+**What happened.** In today's intro the items still came: the mod only hid them (item_banner.txt
+took the time stop away and showed a banner; prompt_stop.txt pressed A). The owner: "maybe we get
+rid of all items, like that system that gives you items, maybe we completely block it and let's
+make our own."
+
+**The grant path** [static, build v1053.9.1110.1020; pefile and capstone on the player's own exe]:
+
+- A task changing state runs its properties in one pass, `+0x6C8B90(graph, task, old state, new
+  state, flag)`: a switch over the property kinds (`GIVE_GEAR_ON_*`, `GRANT_GEAR`, equip, tier,
+  trophies ...). The gear case (`+0x6C9E21`) reads the property's `{kind +4, state +8}` and, when
+  the task crosses that state upwards, calls **SetGearAcquired `+0x52D5D0(inventory +0x1CF52B0,
+  kind, 1, flag)`** (back down: 0).
+- `+0x52D5D0` picks the bank (`+0x59A960`: story `+0xE70`, Legends `+0x3160`), **compares the
+  acquired byte `bank + 0x64 + kind` with the new value and returns when equal**; otherwise it
+  writes the byte, marks the save changed (`or [inv+0x91324], 2`) and posts the game's event
+  0x23A `{kind, value, flag}` (`+0x4E5580`, 0x47): the "new gear" notice. Its only caller is
+  `+0x6C9E56`. The neighbours on the same pass: `+0x52D770` (the equipped kind per slot) and
+  `+0x52D8C0` (a per-kind int at `+0xE70 + 0x16D0`, set to 0 here), `+0x7C8830` the trophies.
+
+**Where it is blocked.** A mid hook at `+0x52D5D0`'s entry (the first 43 bytes checked; another
+build is not hooked, and logged). For a grant (value 1) of a kind that neither bank owns yet and
+that the mode blocks, r8b is set to 0: the function's own compare finds the byte already 0 and
+returns. No byte, no save change, no event. **The task itself completes as before**: the property
+pass goes on to the task's other properties and the graph's rules, so no quest script waits on a
+grant (scripts wait on task states, not on the inventory). A script that later asks
+`IS_GEAR_ACQUIRED` gets false, as for a player who never found it.
+
+- `items.txt` `grants block` (the default, and with no file): helmets and masks (kinds 0..160),
+  charms (161..269), armour (270..291), the saddle and horse armour (333, 334). Weapons
+  (swords, scabbards, the tanto, bows: 292..312), tools (313..317), abilities (318..332) and the
+  saddlebag stay the game's: Jin keeps his katana and bow whatever the story's tasks say.
+  `blockall` every kind; `allow` the game's own; `probe` logs only.
+- A take-away (value 0) and a kind already owned always pass. The mod's own call passes inside an
+  `itemgrants::OwnGrant` scope (thread-local). The mod's loot does not use it today: Legends
+  gear, the enemy katanas and the gadget pouches live in `tsushimavr_gear.json` (Gear.h), picked
+  up and placed on the body by the mod and shown through the display path (`+0x590520`), never
+  the game's inventory, so the block does not touch them.
+- **Log:** `items: the game's gear grant hooked (SetGearAcquired +0x52D5D0)`, `items: grants
+  block (items.txt ...)`, then one line per grant: `items: the game's grant of ChestTraveler
+  (gear kind 281, armour) blocked (a task's gear grant +0x6C9E5B, flag 0): not in the inventory,
+  no notice; N blocked so far`, or `... passed (a weapon, tool or ability stays the game's ...)`.
+
+**Not covered (the fallback stays):** the dyes (`cosmetic_*` tasks: another property), the tier
+upgrades (`guptask_*_upgrade_NN`), the craft counts (arrows, supplies: the adjust `+0x8E26C0`,
+left alone because the bow and the gadgets need them), the script natives' own writes, and the
+trainers (`t_train_*`, `RUN_TRAINER_ON_AVAILABLE`): a trainer's card can still stop time. Those go
+through item_banner.txt and prompt_stop.txt as before, and the banner's log now says
+`itembanner: slipped past the item block (items.txt hooked; N of the game's grants blocked so
+far, the last gear kind K)`.
+
+**Headset check:** a new game to the beach ride. Expect `items: ... blocked` lines at the gear
+grant (the Traveler's Attire, the Director's Cut set's charm and armour), no "new gear" card for
+them, Jin still with his katana; the gear menu (START, Gear) shows none of the blocked pieces.
+Any `itembanner: slipped past` line names what still came.
+
+## 5.4 The game's notices stamped out at the source (items.txt `notices`, 2026-12-11)
+
+**What still came.** The live log of 2026-12-11 15:10:27 (a loaded save, the build with 5.3's
+block): `itembanner: a script's time stop (dilation 1) taken away at once`, then `"Got: new item"
+shown as a banner` and `slipped past the item block (... 0 of the game's grants blocked so far)`.
+No `SetGearAcquired` call at all in the session; in the same frame the half bow's arrows went 0 ->
+5 and Resolve 3 -> 4. So the card was not a gear grant: it was a HUD message a script queued
+(most likely `AmmoUnlocked` or a `Tutorial`), which 5.3's hook never sees.
+
+**The path** [static, build v1053.9.1110.1020; pefile and capstone on the player's own exe]:
+
+- Every HUD message is one of 83 kinds (the exe's names at `+0x17BC2A0`; `HudNotices.h` has them).
+  A message is made by `CreateMessage +0x6E6490(kind, layout hash, data, arg)` (or a script's own
+  object) and shown by **ENQUEUE `+0x6E5EF0(message, kind)`**: it stores the kind (`+0x30`), finds
+  the letterbox with `+0x6EFAC0` (the message's override `+0x54`, else the kind's row in the UI
+  manager `+0x348F7E0 + 0x598 + kind*0x18`; past 0x13 is none) and, when there is one, inserts the
+  message with `+0x6E6000` at `+0x6E5FEA`, **that function's only caller**.
+- A kind with no letterbox is the game's own case: `test rax, rax; je +0x6E5FEF` skips the
+  insert, the message lives on and is simply not shown. Kind 42's row (GameMenuGame.cpp) already
+  used this.
+
+**Where it is stamped.** A mid hook at `+0x6E5FE4` (just before the insert; the 21 bytes from
+`+0x6E5FDA` checked, another build is not hooked and logged). For a stamped kind it resumes at
+`+0x6E5FEF`, the game's own "no letterbox" way: no card on the HUD, nothing queued, the script
+that made it goes on as for a kind the HUD does not show. There is no letterbox race after a load
+(the row approach re-checks once a second; this sees every insert).
+
+- `notices stamp` (the default, and with no file) stamps: items `GearReceived` 1,
+  `QuestItemReceived` 4, `GearCosmeticAcquired` 45 (dyes), `GiftNew` 46, `GiftAvailable` 47;
+  unlocks `AmmoUnlocked` 2, `CharmSlotUnlocked` 3, `TalentAwarded` 5 (techniques),
+  `GhostToolUnlockReminder` 42, `GearUpgradeAvailable` 44; tutorials `OmiTraining` 17,
+  `MenuTutorial` 32, `Tutorial` 54, `Reminder` 55, `ContextualTip` 56. The pick-up tickers
+  (`Loot*`), objectives, prompts, dialogue and the story's titles stay. `stamp <kind>` / `show
+  <kind>` (number or name) change the set (`show 42` with game_menu.txt's `keep_notice`);
+  `notices keep` the game's own; `notices probe` logs only.
+- A script's time stop that comes within 3 s of a stamped notice is taken away at once with no A
+  (PromptStopGame.cpp), item_banner.txt or not.
+- The banner (item_banner.txt) is now only for the mod's own loot (`itembanner::Show`); a game
+  item's card that still comes is kept off the headset with no "Got: new item" (`game` brings the
+  generic banner back).
+- **Log:** `hud notice: the HUD's message insert hooked (+0x6E5FE4 ...)`, `hud notice: notices
+  stamp (items.txt): ...; 15 kind(s): ...`, then the first 6 of each kind: `hud notice: kind 2
+  AmmoUnlocked (unlock) into letterbox 19 Trainer: STAMPED OUT at the source (...; N stamped so
+  far); message ..., layout ...; from +0x6DA019 (+0x0) [stack ...]` or `... shown (the game's)`.
+  The `from` and `stack` addresses name the script native or the HUD code that queued it. A card
+  that still slips past logs `itembanner: slipped past ... the HUD's last message kind K NAME`.
+
+**Still not blocked (the inventory side):** the dyes' and tier upgrades' own writes, the craft
+counts (arrows, supplies: the bow and gadgets need them) and abilities stay the game's; only their
+notices are stamped. The item's name is not read (the message's data object `+0x40` holds it by
+key; not mapped yet).
+
+**Headset check:** load the 15:10 save (or a new game to the shore) and play to the bow. Expect
+`hud notice: kind N ... STAMPED OUT` at the moment the card used to come, no card, no time stop,
+no banner. Any `hud notice: kind ... shown (the game's)` line for a card still seen names the kind
+to add with `stamp <kind>`.
+
 ## 6. Open questions
 
 1. Which screen draws the cards (`RewardCelebration` or the trainer's prompt): a UI probe of the

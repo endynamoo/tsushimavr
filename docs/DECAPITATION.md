@@ -1,6 +1,20 @@
 # Decapitation: a killing cut across the neck takes the head off (research, 2026-12-11)
 
-> **Status (2026-12-11):** research only. Nothing built; no src changes. Addresses are [static]
+> **Status (2026-12-11, feat/decap-1):** stages 0 and 1 BUILT, untested live. Stage 0: fb4613ce's
+> own head rebased onto main (the shipped `dismember.txt` is `power 0.8`, no `row ... head`); the
+> Halberdman keeps the game's head row (a flying head with its helmet). Stage 1: `head_across 30`,
+> `head_power` (default: `power`), `head_gap 750` in `dismember.txt`; Mushin's strike (any hit in its
+> focus) needs no power or angle; bosses and duelists (EliteBoss.h Rank::Boss) and animals keep
+> their heads, as brutes do; Kage-Kubi's kill goes through `dismember::KageKubiCut` unless
+> `kage_kubi.txt` names `head key|row`. Each neck kill logs `HEAD off ... a neck kill TAKEN by the
+> mod's own head|the game's head row` or `HEAD not cut (a neck kill REFUSED) ...: <why>`.
+> Stages 2 to 5 are not built. The research as written follows.
+>
+> **Status (2026-12-11, feat/decap-2):** stages 2 and 3 BUILT, untested live. See "Stages 2 and 3,
+> as built" at the end: a flying head for every enemy kind that has no game head row (the puppet
+> head, b1), and blood from the neck.
+>
+> Research status: nothing built at the time of writing. Addresses are [static]
 > in `GhostOfTsushima.exe` v1053.9.1110.1020 unless marked [live]. The SETUP/DISMEMBER entry bytes
 > and DISMEMBER's call sequence were read again today (below, "Re-checked today").
 
@@ -265,3 +279,180 @@ registering in `LauncherCore.h` and `uninstall.ps1`, and the head is a part of t
   https://steamcommunity.com/app/2215430/discussions/0/7093810350793761902
 - Everything else is this repository's own static analysis of the installed exe and the player's
   own unpacked data (hashes only; nothing of it is in the repository).
+
+## Stages 2 and 3, as built (2026-12-11, feat/decap-2)
+
+Code: `src/game/Decap.h` (pure: the words, the launch, the flight, the head block, the rigid move,
+the write check, the pulses; `tests/decap_selftest.cpp`), `src/game/DecapGame.cpp` (the slots, the
+pose hook, the camera's checks), `DismemberGame.cpp` `CutOwnHead` (the hand-over), and
+`GashGame.cpp` `NeckSpots` (the blood).
+
+**The flying head (b1).** A neck kill on a man with no game head row (every kind but the
+Halberdman) no longer hides his head. His neck stump is shown, his head groups stay shown, and his
+head block flies:
+
+- The block: his joints from the seam (`head_seam upper`, the default: the joint above his neck's
+  base, c_neck1 or c_neck by name; `base`, or `skull` for c_head) to his joint named as Jin's 493
+  (the last head joint). Joints of it farther than 40 cm from his skull at the first job stay where
+  the game puts them; at least 70% must be the head, or it does not fly.
+- The flight: planned once at the cut, on the world clock (slow motion stretches it, a pause holds
+  it, both eyes see the same pose). It leaves his skull along the blade at `head_push` 0.35 of its
+  speed (at most `head_push_most` 600 cm/s) plus `head_lift` 220 cm/s up, falls at 9.8 m/s2,
+  bounces (restitution 0.3, below 60 cm/s it slides), slides to rest, and tumbles across its path at
+  up to `head_spin` 720 deg/s by the swing's speed. Its rest is within `fly_most` 150 cm across the
+  ground (the speed across the ground is scaled down to fit).
+- The ground: one ray down at the planned landing (the camera update, `groundray::CastSolid`
+  with the ground flags), kept if within -150..+100 cm of his feet, else his feet.
+- The write: each pose job, the head's joints at the cut (world rows and places from the skull)
+  are turned and moved to the flight's place and put back into his model space with this job's
+  world matrix, so the body may fall, turn or ragdoll as it will. Written after `hit_react`'s and
+  the ragdoll's writes. It goes on after the rest, every job, until he is gone, so the head never
+  snaps back.
+- Fallbacks (each logged; the head is then hidden as stage 1 hides it): the block fails the name
+  or distance check, no pose job of his within 150 ms, his job changes, the write cannot be made,
+  or the first flight's write does not show in his palette (6 checks of the drawn skull against the
+  written one; then no flight until the game restarts). Eight heads at once at most; a ninth hides
+  the oldest's.
+- `head_fly hide` turns the flight off (stage 1's look).
+
+**Blood from the neck (stage 2).** With the game's Blood option on: two spots of the game's blood
+(gash.txt's ADD_BLOOD_AT_FIXED_POS, the call the gashes use live) at the cut, between his neck's
+base and skull (the stump's top and the head's underside, together at that moment) and at the base,
+9 cm, amount 1.5; then a pulse at the stump every 250 ms for `bleed_ms` 1500, smaller each time.
+Also on the Halberdman's game head row. `head_bleed off` turns it off. Not built: a spray (the
+blood shot entity CBloodShot +0xC3A700 and the psys list are not researched yet).
+
+**The trigger.** Unchanged from stage 1. A note from the live log of 2026-12-11: the one refusal
+quoted ("across 35 deg of 45") was an Iai dash at the Archer's body (112 cm, by height), so the
+limbs' `across` 45, not the neck's `head_across` 30. No neck kill was refused by its angle today.
+
+**What a single neck kill logs (live check).** Kill a swordsman, spearman or bandit with a firm
+swing across the neck (or in the game's finisher after one), then grep `dismember\|decap`:
+
+1. `dismember: HEAD off X (...) ...: his HEAD FLIES (the mod's puppet head, no spawn: ...; slot 1,
+   head block F-L (skull S, N joints, the neck's upper), launched V cm/s (...), tumble T deg/s; plans
+   to land D cm out after M ms, B bounce(s), rest R cm from the neck after M2 ms (...); ground ...);
+   showed 1 neck stump(s) of 1; ...; the neck bleeds: 2 spot(s) ..., then 5 pulse(s) ...`.
+2. Once per game: `decap: X the flying head's write STICKS (... 6 of 6 checks)`. "does NOT stick"
+   means the pose write does not reach his skin: every head is hidden from then on.
+3. `decap: X head lands D cm from the neck after M ms (J jobs, W writes, H of N block joints moved,
+   0 refused)` and `decap: X head rests R cm from the neck after M2 ms, B bounce(s); C cm drawn from
+   where the game has his skull`.
+4. `decap: X the stump bled 5 of 5 pulse(s)`.
+5. If the head cannot fly: `decap: X head NOT flown: <why> ... his head is hidden on his body
+   instead` and `dismember: HEAD of X hidden after all (...)`, or in the HEAD off line itself `his
+   head HIDDEN, no flight (<why>)`.
+
+On screen: the head leaves the neck along the swing, tumbles, lands and rests; the body has a capped
+neck; blood at the stump and the head's cut. Look for: neck skin stretched between the head and the
+body (then try `head_seam base` or `head_seam skull`), a head that snaps back at a distance (culling
+or LOD), a helmet or hat left floating at the neck, and a head through the ground on slopes.
+
+## After the first live look (bout 293, 2026-12-11, feat/decap-3)
+
+The owner: "decapitation works, but it's a little janky. Let's see if we can figure out why the
+meshes are stretching. ... It also needs to pop off and fly, and some blood effects coming out of
+the neck would be good." The log: a Spearman, head block 11-531, launched 505 cm/s, landed 84 cm
+out after 391 ms, rested at 132 cm; the write STICKS; the stump bled 5 of 5 pulses.
+
+**The stretch, its root cause.** The skin is blended across several joints, and the neck's skin
+(part of the head's mesh group, which the game hides whole in its own decapitation) is weighted
+across the cut: to the neck's lowest joint (10 on the Spearman), which stayed with the body, and to
+the joints above it (11-13), which flew. Each such vertex was drawn between the two places: a sheet
+of skin from the stump to the flying head. No seam alone ends it: the neck's lowest joint also holds
+the body's collar and the stump, so it cannot fly; and the skull's own subtree as the seam (Jin's
+17..493) leaves the joints between the neck and the skull on the body, the same sheet from there.
+
+**The fix: the seam's collapse (`neck_collapse on`, the default).** As `CollapseHead` hides Jin's
+own head in first person (every head joint onto one point at the neck's base, rows x 1e-4, the skin
+closing over a short distance), each side of the cut is collapsed onto one point every pose job:
+
+- the body's side (the neck's lowest joint by name, `c_neck` before `c_neck1`) onto its own place P;
+- the head's neck (the joints between it and the skull, moved with the head) onto the moved first
+  joint's place Q.
+
+A vertex weighted to both sides is then drawn on the line PQ, and its triangles have no area
+(`decap_selftest` "collapse": a 3-vertex seam triangle has area before, none after). A vertex
+weighted to the body's side and the chest pinches toward P over a few cm (the collar closes over the
+stump); one weighted to the head's neck and the skull pinches toward Q (the flying head's neck closes
+under the jaw). Picked over the other two options because it ends every vertex that spans the cut
+whatever the weights, without knowing them: a seam choice cannot (above), and hiding the neck's
+mesh groups would hide the face with them (the neck is in the head's group). Not reached: a vertex
+weighted to a moved joint and an unmoved one outside the neck (the spine's top); the headset shows it.
+
+**Pop off and fly.** The defaults are the owner's live file: `head_push 0.6`, `head_push_most
+1000`, `head_lift 450`, `fly_most 350`. A pop comes first: `head_pop 10` cm straight up off the
+neck in `pop_ms 60`, easing out, no tumble yet; the arc starts at its top.
+
+**Blood out of the neck: the game's own blood particle system.** Read from the exe (static,
+v1053.9.1110.1020): `SET_WEAPON_BLOOD_PSYS` (+0xCF30C0 -> +0x657660 -> +0x635FC0) stores a psys
+in the blood manager's table (+0x14ACE68, +0x88 + i * 8, kinds 0..8). The blood manager's event
++0x636610 ends (+0x637490) by starting its kind's psys on the person: +0x5A3760(psys, 0x102, 0)
+makes the instance, +0x849830(it, person, 0x20) puts it on him, +0x74D730(it, -1) starts it, and it
+plays out on its own. DISMEMBER attaches its piece to one of his joints instead (+0x68F7A6):
++0x58AD60(person, joint name hash) is the joint's index and +0x93E340(it, person, index, 0x13)
+attaches it. The spray is the event's three calls with that joint attach (each prologue byte-checked
+at start; SEH; a fault turns sprays off until the game restarts): at the cut and at each 250 ms pulse
+for `bleed_ms`, on his chest's highest spine joint by name (`c_spine5` .. `c_spine2`, `c_chest`;
+the neck's own are collapsed, and a collapsed joint would shrink the effect to nothing), and for the
+first 3 pulses on the flying head's skull (`head_trail`). Only with the game's Blood option on.
+`spray_kind <0..8>` picks the table's entry (default: the first set); which kind looks like a spurt
+is the headset's call. The spray's direction is the effect's own on that joint (the event never
+aims it); aiming it along the neck would need the instance's transform, not researched.
+
+**What one neck kill logs now** (grep `dismember\|decap`):
+
+1. At the start: `decap: the spray's code found (... the blood manager +0x14ACE68)`.
+2. At the first spray: `decap: the game's blood psys table (blood manager +0x88, by kind 0-8; name
+   hash): 0:psys ... 1:none ...`.
+3. `dismember: HEAD off X ...: his HEAD FLIES (... head block F-L (...; seam COLLAPSED: body side
+   L-F-1 onto the stump's point, head's neck F-S-1 onto the head's), pops 10 cm in 60 ms, launched
+   ...); ...; the neck bleeds: 2 spot(s) ..., then 5 pulse(s) ...; the spray STARTED on his chest
+   (joint J) (blood psys K), and on the flying head`.
+4. `decap: X the flying head's write STICKS`, `decap: X head lands ...`, `decap: X head rests ...`.
+5. `decap: X the stump bled 5 of 5 pulse(s); sprays: 5 of 5 on his chest, 2 on the flying head`.
+
+On screen: no sheet of skin between the stump and the head (the neck closes on both sides), the head
+pops up then flies 2 to 3.5 m, the game's blood effect at the neck in pulses and briefly on the head.
+
+## Bout 303: the collar armour, and the spray's table (2026-12-11, fix/decap-4)
+
+The owner: "Can you see why the neck mesh is still getting exploded? It's getting all mangled."
+The log (16:40:33.944): an EliteSwordman in the game's finisher, head block 10-531 (skull 14), seam
+collapsed (body side 9, head's neck 10-13), flown 310 cm, the write STICKS.
+
+**What the recording shows** (bout303_part1.mp4 at 705.3-709.5 s, frames read): a wide sheet of
+his red lacquered armour with its gold trim, from his shoulders up to the flying head, metres long;
+then a long gold and brown strip across the field from the body to the head for as long as the head
+lies there. Not the neck's skin: the collapse closed that.
+
+**Root cause.** The block was every joint between his neck and his joint named as Jin's last head
+joint, by index. On his rig that range is 522 joints where Jin's is 482, and only 87% of the names
+are Jin's (hit_react's census of the same 656-joint rig): about 70 of his own joints sit among the
+head's in his rig's order, and 521 of the 523 were within 40 cm of his skull, so all of them flew.
+His collar and shoulder armour's joints are among them, and that armour's skin is also weighted to
+his chest and shoulders: every such vertex was drawn between his body and the head.
+
+**The fix: the head by Jin's names, his own joints by place.** Jin's 17..493 is his skull's own
+subtree (read from the skeleton's parents, CameraProbe.cpp), so only a joint named as one of them
+flies as the head; one named as Jin's 12..16 is the neck (collapsed as before). A joint Jin does not
+have is placed at the first job: it flies only above the neck's middle (along the neck from its base
+to the skull, at least 0.5) and within 30 cm of the skull (a helmet's, a hat's, a topknot's); else it
+stays with the body, written back as the game has it. Picked over the other two: finding the shared
+ring by motion needs history of the joints' motion before the cut (the job gives one pose), and a
+distance cap would still draw a sheet, only shorter. Hiding groups cannot help: the armour is a body
+group. The finisher is not the cause: the game animates the body there, and the head's write comes
+after it every job (the write STICKS).
+
+Log: `... head block 10-531 (skull 14, 522 joints: by name H head, N neck, E his own (placed at the
+first job ...)` and at the landing `... of his own joints F flew and S STAYED with his body ...`.
+What it can still miss: a helmet's neck guard hanging below the neck's middle stays with the body,
+so it would stretch from the body to the flying helmet. Look at helmeted kills.
+
+**The spray's table was not empty.** The log's `0:NOT-psys ... 2:NOT-psys ...` showed entries 0,
+2-4 and 6-8 set; the check was wrong. The table does not hold psys resources (kind 0x3C8 at +0x10)
+but objects the game makes the instance from through their own vtable (+0x5A3760: `call [vtable +
+0x1C0]`). An entry is now taken as the game takes it: an object whose vtable and its +0x1C0 lie in the
+image. The table's line now reads `k:PLAYABLE(vtable +0x..., +0x10 ...)`. When no spray plays, each
+pulse puts two of the gash's spots (9 cm, 1.5 x) at the stump and 10 cm below it instead of one.
+

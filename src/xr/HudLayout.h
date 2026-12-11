@@ -324,6 +324,8 @@ inline constexpr int kParts = 5;
 // the bottom in the middle. The parts below are lower than the ones above, where the eyes
 // glance down without the head (a dashboard's place); none is in the middle of the view.
 // The shader (shaders/hud.hlsl) has the same rectangles: change both together.
+// Their order is also gamehud::Piece's first five (xr/GameHud.h, game_hud.txt picks which are
+// shown; game_hud_selftest checks the names): change those together too.
 //
 // The bottom corners start at 0.66 of the image's height (they started at 0.70 until bout 202):
 // the bow's and the arrow's names ("HALF BOW", "ARROW") are drawn on banners from 0.672 to
@@ -651,6 +653,40 @@ inline constexpr float kNoticeLeast = 3.0f;        // cover under this: nothing 
 inline constexpr float kNoticeCoverShare = 0.25f;  // cover this far off the reference: changed
 inline constexpr float kNoticeSignature = 0.03f;   // signature this far off: changed (moved)
 inline constexpr float kNoticeGoneS = 0.5f;        // s with nothing there: gone
+// s a reading must differ from the reference before it is a new picture. 2026-12-10 20:39:46
+// (tsushimavr.log): the card was taken out after 8 s and came back 0.25 s later ("went or
+// changed", cover 29.8 then 28.0) and never went out again in the 80 s left: one odd frame (a
+// red hit flash was on the screen) started its time again. The 30 s lines showed the same:
+// "the same picture for 2.7 s", "3.2 s", while the card sat there the whole time.
+inline constexpr float kNoticeChangeS = 0.5f;
+// s to follow a slow drift of the same picture (the reference eases towards each reading).
+inline constexpr float kNoticeFollowS = 1.0f;
+// The stuck "NEW GHOST WEAPON AVAILABLE" card as the GPU probe measures it (tsushimavr.log
+// 2026-12-10 20:39: cover 28.5, 31.3, 29.8 of 64; signature 0.403, 0.411, 0.417). The probe's
+// weights are the GPU's sin, so the numbers come from the log, not from NoticeWeight on the CPU.
+// A picture like it is taken out after kNoticeCardS, not notice_max, so the card leaves the
+// headset within about 3 s of play. A notice of the same size and place (the game's other
+// cards in the banner, e.g. "MAP AND JOURNAL NOW AVAILABLE") looks the same to the probe and
+// is cut after kNoticeCardS too; unknown pictures keep notice_max.
+inline constexpr float kNoticeCardCover0 = 24.0f;
+inline constexpr float kNoticeCardCover1 = 36.0f;
+inline constexpr float kNoticeCardSignature = 0.41f;
+inline constexpr float kNoticeCardSignatureOff = 0.025f;
+inline constexpr float kNoticeCardS = 2.0f;
+// What is taken out of the quads and the eyes for such a card: only the card's rows (the game's
+// banner cards sit at v 0.52 to 0.70, bouts 257 and 275), so the rest of the region (a prompt or
+// a marker in the world, in the eyes) stays; an unknown picture takes out all of BannerPart.
+// The shader (shaders/hud.hlsl, bit 32) has the same rectangle.
+inline const Part& NoticeCardPart() {
+    static const Part part = {"notice card", 0.65f, 0.50f, 1.00f, 0.72f, true};
+    return part;
+}
+
+// Whether a reading (cover, signature) is the stuck card's.
+inline bool NoticeIsCard(float cover, float signature) {
+    return cover >= kNoticeCardCover0 && cover <= kNoticeCardCover1 &&
+           std::fabs(signature - kNoticeCardSignature) <= kNoticeCardSignatureOff;
+}
 
 // A point's weight in the signature, from its place (u, v): a fixed pseudo-random number in
 // [0, 1), the shader's NoticeWeight (the same expression).
@@ -687,10 +723,12 @@ inline void NoticeSums(const Changed& changed, float* cover, float* weighted) {
 struct NoticeHold {
     bool there = false;      // a picture in the region now (gaps under kNoticeGoneS included)
     bool off = false;        // taken out
-    float cover = 0.0f;      // the reference picture's
+    bool card = false;       // the reference is the stuck card's (NoticeIsCard): its rows only
+    float cover = 0.0f;      // the reference picture's (easing towards the readings)
     float signature = 0.0f;
     float age = 0.0f;        // s the same picture has stayed
     float gone = 0.0f;       // s with nothing there
+    float differ = 0.0f;     // s the readings have differed from the reference
     int taken = 0;           // times a notice was taken out, for the log
 
     // One probe reading (cover and weighted sum, NoticeSums), dt s after the last; `most` is
@@ -710,34 +748,54 @@ struct NoticeHold {
         }
         gone = 0.0f;
         const float signatureNow = sumWeighted / sumCover;
-        const bool same = there &&
-                          std::fabs(sumCover - cover) <= kNoticeCoverShare * cover &&
-                          std::fabs(signatureNow - signature) <= kNoticeSignature;
-        if (!same) {
-            // A new picture (or the first): its own time, and back on the headset.
-            there = true;
-            off = false;
-            cover = sumCover;
-            signature = signatureNow;
-            age = 0.0f;
+        if (!there) {
+            Start(sumCover, signatureNow);
             return false;
         }
+        const bool same = std::fabs(sumCover - cover) <= kNoticeCoverShare * cover &&
+                          std::fabs(signatureNow - signature) <= kNoticeSignature;
+        if (!same) {
+            // An odd frame (a hit's flash, a prompt passing) keeps the picture and its time;
+            // only a difference that lasts kNoticeChangeS is a new picture.
+            differ += dt;
+            if (differ >= kNoticeChangeS) Start(sumCover, signatureNow);
+            return off;
+        }
+        differ = 0.0f;
+        const float k = Clamp(dt / kNoticeFollowS, 0.0f, 1.0f);
+        cover += (sumCover - cover) * k;
+        signature += (signatureNow - signature) * k;
+        card = NoticeIsCard(cover, signature);
         age += dt;
-        if (!off && age >= most) {
+        const float hold = card && kNoticeCardS < most ? kNoticeCardS : most;
+        if (!off && age >= hold) {
             off = true;
             ++taken;
         }
         return off;
     }
 
+    // A new picture (or the first): its own time, and back on the headset.
+    void Start(float sumCover, float signatureNow) {
+        there = true;
+        off = false;
+        cover = sumCover;
+        signature = signatureNow;
+        card = NoticeIsCard(cover, signature);
+        age = 0.0f;
+        differ = 0.0f;
+    }
+
     // Nothing there (the count of notices taken out is kept).
     void Reset() {
         there = false;
         off = false;
+        card = false;
         cover = 0.0f;
         signature = 0.0f;
         age = 0.0f;
         gone = 0.0f;
+        differ = 0.0f;
     }
 };
 

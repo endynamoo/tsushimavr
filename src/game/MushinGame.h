@@ -71,6 +71,9 @@ bool KickTakesL3();
 
 // Any thread: the focus runs.
 bool Active();
+// Any thread: the focus that runs is Raiken's (Raiken.h: begun by the fists' stance; no
+// draw-cut, no one-hit kill, the fists' flurry and its dashes, the electricity on Jin).
+bool RaikenOn();
 // Any thread: the strike's (and the focus's hits') damage, times the weapon's.
 float Damage();
 // Any thread: the strike dashes (the mod's pull); "nodash" in mushin.txt: the blade's own hit only.

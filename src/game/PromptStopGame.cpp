@@ -8,6 +8,7 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "game/ItemBanner.h"
+#include "game/HudNoticesGame.h"
 #include "game/ItemBannerGame.h"
 #include "game/PromptStop.h"
 #include "xr/ViGEmGamepad.h"
@@ -33,6 +34,7 @@ using RemoveDilationFn = void(__fastcall*)(void* list, int id);
 
 std::atomic<int> g_mode{static_cast<int>(Mode::Confirm)};
 std::atomic<int> g_closedCount{0};
+std::atomic<int> g_standing{0};   // script stops standing in play at the last image
 std::atomic<uint64_t> g_closedTick{0};
 std::atomic<int> g_code{-1};  // -1 not checked, 0 not this build's, 1 ready
 
@@ -103,16 +105,27 @@ int g_quiet = 0;        // taken away and not logged since the last line
 
 bool OnGameThread(bool play, uint64_t now) {
     const Mode fileMode = static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
-    if (fileMode == Mode::Off || !CodeReady()) return false;
-    // item_banner.txt on: a stop goes at once, no A (the game never stops for the player).
-    const bool quick = fileMode != Mode::Probe && itembanner::On();
+    if (fileMode == Mode::Off || !CodeReady()) {
+        g_standing.store(0, std::memory_order_relaxed);
+        return false;
+    }
+    // item_banner.txt on: a stop goes at once, no A (the game never stops for the player). The
+    // same for a stop that comes with a notice stamped out at the source (items.txt, HudNotices.h):
+    // its card never shows, so no A is pressed for it.
+    const bool banner = itembanner::On();
+    const bool stamped = hudnotice::Near(now, hudnotice::LastStampTick(), hudnotice::kStopPairMs);
+    const bool quick = fileMode != Mode::Probe && (banner || stamped);
     const Mode mode = quick ? Mode::Release : fileMode;
     const uintptr_t base = Base();
     Entry entries[kMostEntries];
     const int count = ReadChain(base, entries, kMostEntries);
-    if (count < 0) return true;  // not read this image: the game's stop stands
+    if (count < 0) {
+        g_standing.store(0, std::memory_order_relaxed);
+        return true;  // not read this image: the game's stop stands
+    }
     const Decision d =
         g_watch.Update(entries, count, play, now, mode, quick ? itembanner::kStopReleaseMs : kSettleMs);
+    g_standing.store(play ? d.stops : 0, std::memory_order_relaxed);
     if (d.ended > 0 && mode != Mode::Probe) {
         g_closedTick.store(now, std::memory_order_relaxed);
         const int total = g_closedCount.fetch_add(d.ended, std::memory_order_relaxed) + d.ended;
@@ -146,8 +159,14 @@ bool OnGameThread(bool play, uint64_t now) {
             continue;
         }
         ++g_taken;
-        if (quick) {
+        if (quick && banner) {
             itembanner::NoteStop(id);  // logs it; a banner if a HUD card comes with it
+            continue;
+        }
+        if (quick) {
+            Log("prompt stop: a script's time stop (dilation %d) taken away at once, no A: it came "
+                "with a notice stamped out at the source (items.txt notices)",
+                id);
             continue;
         }
         if (now - g_lastLog >= 1000) {
@@ -166,6 +185,8 @@ bool OnGameThread(bool play, uint64_t now) {
     }
     return true;
 }
+
+int Standing() { return g_standing.load(std::memory_order_relaxed); }
 
 Closed ClosedSoFar() {
     Closed c;

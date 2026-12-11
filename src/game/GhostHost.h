@@ -20,6 +20,12 @@
 // known) and ends when Resolve is spent, after `time` s, or when Jin is down, rides, or a
 // cutscene or a menu comes. infinite_resolve.txt makes it free.
 //
+// A toggle (the owner, 2026-12-11: "Make the spell last forever until you turn it off"): with
+// `time` 0 (the default) it has no time limit; casting it again while it is up turns it off
+// (the ghosts go in a puff of smoke, a pulse and the banner "Ghost Host: off"). It still ends
+// when Jin is down, rides, in a cutscene or a menu, or when Ki runs out from the drains (a hit
+// of a swing's echo dealt, a hit taken). With no enemy near it stays up, waiting for the next.
+//
 // ghost_host.txt (the game folder; on with no file, the spell itself needs hand_signs.txt):
 //   off              the spell does nothing
 //   dry              P2: each swing logs the enemies it would echo (distance, guard, amount,
@@ -28,6 +34,21 @@
 //                    bar: does it move?)
 //   echo <0..2>  time <s>  range <m>  most <n>  cost <r>  per hit <r>  per taken <r>
 //   speed <cm/s>  anchor <cm>
+//   strike <s>       the ghosts also strike on their own every <s> (0: only on Jin's swings; 4 by
+//                    default): with the sword sheathed or not, each ghosted enemy takes an echo
+//                    hit from his ghost (free: the cast paid for them; a swing's echo costs
+//                    `per hit` as before)
+//   smoke <s>        the spirit smoke: the game's smoke bomb set off where a ghost appears (the
+//                    cast) and where it strikes, at most once in <s> at one ghost (0: none; 4 by
+//                    default); each strike also plays the Legends spawn-in's sound at him and
+//                    bleeds him (the game's own hit)
+//
+// Why it "did nothing" (the owner, 2026-12-11, log 12:28:41): the echo only struck on Jin's
+// swings (his sword stayed sheathed, so none came), its sparks show only with sparks.txt, and
+// the visible clones were given up at 6 s while the spawn system needs 6.5 to 9 s for a member
+// (its encounter whole for kStableMs 3 s, at its looks; its own kAppearMs is 12 s): all five
+// were retired before their persons were asked. Now the ghosts strike on their own, each strike
+// is seen and heard, and a clone is waited for until the spawn system itself gives up.
 //   visible          the clones are real people of the game's (GhostClones.cpp, research
 //                    build/housekeeping/captures/GHOST-HOST-VISIBLE-RESEARCH-2026-12-08.md):
 //                    one per ghosted enemy, made as a roster member (MoreEnemies.cpp), turned
@@ -54,7 +75,7 @@ struct Config {
     bool dry = false;
     bool resolveProbe = false;
     float echo = 0.6f;       // of the weapon's damage
-    float time = 20.0f;      // s
+    float time = 0.0f;       // s (0: until it is turned off)
     float range = 15.0f;     // m
     int most = 6;
     float cost = 1.0f;       // Resolve to cast
@@ -62,6 +83,8 @@ struct Config {
     float perTaken = 0.25f;  // Resolve per hit Jin takes
     float speed = 700.0f;    // cm/s: the swing's peak tip speed at least
     float anchor = 130.0f;   // cm in front of him
+    float strike = 4.0f;     // s between the ghosts' own strikes (0: none)
+    float smoke = 4.0f;      // s: the spirit smoke at one ghost at most once in this (0: none)
     bool visible = false;     // real clones (GhostClones.cpp)
     bool visibleProbe = false;  // read only: what a clone would be made from
     uint64_t attackKey = 0;   // 0: learned (AttackKeys)
@@ -141,7 +164,7 @@ inline Config Parse(bool exists, const std::string& text) {
             ok = HexKey(w[1], &c.attackKey);
         } else if (w.size() == 2) {
             if (w[0] == "echo") ok = Number(w[1], 0.0f, 2.0f, &c.echo);
-            else if (w[0] == "time") ok = Number(w[1], 1.0f, 300.0f, &c.time);
+            else if (w[0] == "time") ok = Number(w[1], 0.0f, 3600.0f, &c.time);
             else if (w[0] == "range") ok = Number(w[1], 1.0f, 60.0f, &c.range);
             else if (w[0] == "most" && Number(w[1], 1.0f, static_cast<float>(kMostGhosts), &v) &&
                      v == std::floor(v)) {
@@ -150,6 +173,8 @@ inline Config Parse(bool exists, const std::string& text) {
             } else if (w[0] == "cost") ok = Number(w[1], 0.0f, 10.0f, &c.cost);
             else if (w[0] == "speed") ok = Number(w[1], 0.0f, 6000.0f, &c.speed);
             else if (w[0] == "anchor") ok = Number(w[1], 30.0f, 400.0f, &c.anchor);
+            else if (w[0] == "strike") ok = Number(w[1], 0.0f, 60.0f, &c.strike);
+            else if (w[0] == "smoke") ok = Number(w[1], 0.0f, 60.0f, &c.smoke);
         } else if (w.size() == 3 && w[0] == "per") {
             if (w[1] == "hit") ok = Number(w[2], 0.0f, 5.0f, &c.perHit);
             else if (w[1] == "taken") ok = Number(w[2], 0.0f, 5.0f, &c.perTaken);
@@ -224,8 +249,44 @@ private:
     uint64_t qualifiedAt_ = 0;
 };
 
+// The ghosts' own strike (`strike`): due when `strike` s passed since the last strike or echo
+// (`lastMs`, the cast's time at first), the spell up and a ghost to strike.
+inline bool StrikeDue(const Config& c, uint64_t lastMs, uint64_t nowMs, int ghosts) {
+    if (!(c.strike > 0.0f) || c.dry || ghosts <= 0 || nowMs < lastMs) return false;
+    return static_cast<double>(nowMs - lastMs) >= static_cast<double>(c.strike) * 1000.0;
+}
+
+// The spirit smoke's gate: at one ghost at most once in `smoke` s, and never two smokes closer
+// than kSmokeGapMs (the cast's ghosts appear one after another, not in one frame's burst).
+inline constexpr uint64_t kSmokeGapMs = 150;
+
+class SmokeGate {
+public:
+    void Reset() { *this = SmokeGate{}; }
+    // Whether ghost `slot` may smoke now; when true, it is counted as smoked.
+    bool Allow(int slot, uint64_t nowMs, float smokeS) {
+        if (!(smokeS > 0.0f) || slot < 0 || slot >= kMostGhosts) return false;
+        if (any_ && nowMs < last_ + kSmokeGapMs) return false;
+        const uint64_t every = static_cast<uint64_t>(static_cast<double>(smokeS) * 1000.0 + 0.5);
+        if (at_[slot] != 0 && nowMs < at_[slot] + every) return false;
+        at_[slot] = nowMs ? nowMs : 1;
+        last_ = nowMs;
+        any_ = true;
+        return true;
+    }
+    // Ghost `slot` stands for someone else now: its smoke may come again at once.
+    void Forget(int slot) {
+        if (slot >= 0 && slot < kMostGhosts) at_[slot] = 0;
+    }
+
+private:
+    uint64_t at_[kMostGhosts] = {};
+    uint64_t last_ = 0;
+    bool any_ = false;
+};
+
 // Why it ends, or None.
-enum class End { None, Time, Resolve, Down, Riding, Cutscene, Menu, NoFoes, Off };
+enum class End { None, Time, Resolve, Down, Riding, Cutscene, Menu, NoFoes, Off, Toggled };
 
 inline const char* EndName(End why) {
     switch (why) {
@@ -237,6 +298,7 @@ inline const char* EndName(End why) {
         case End::Menu: return "a menu";
         case End::NoFoes: return "no enemy left in the fight";
         case End::Off: return "ghost_host.txt \"off\"";
+        case End::Toggled: return "turned off by its sign";
         default: return "";
     }
 }
@@ -259,9 +321,11 @@ inline End EndNow(const Config& c, const World& w, uint64_t sinceMs) {
     if (w.riding) return End::Riding;
     if (w.cutscene) return End::Cutscene;
     if (w.menu) return End::Menu;
-    if (static_cast<double>(sinceMs) >= static_cast<double>(c.time) * 1000.0) return End::Time;
+    if (c.time > 0.0f && static_cast<double>(sinceMs) >= static_cast<double>(c.time) * 1000.0) {
+        return End::Time;
+    }
     if (!c.dry && !w.free && w.resolveKnown && !(w.resolve > 0.001f)) return End::Resolve;
-    if (w.foes <= 0 && sinceMs >= 1500) return End::NoFoes;  // a moment for the list
+    // No enemy near is no end (a toggle): the ghosts wait for the next (End::NoFoes unused).
     return End::None;
 }
 
@@ -453,7 +517,10 @@ inline const char* CloneName(Clone c) {
     }
 }
 
-inline constexpr uint64_t kAppearMs = 6000;   // a member whose person is not there by then fails
+// A clone not there by then fails. Longer than the spawn system's own kAppearMs (12 s, checked in
+// GhostClones.cpp): its members wait for their encounter to be whole for 3 s, at its looks, and
+// appeared 3.5 to 8.5 s after they were made in the owner's log (2026-12-11); 6 s gave them up.
+inline constexpr uint64_t kAppearMs = 13000;
 inline constexpr float kLeashCm = 60.0f;      // within this of the anchor, the clone is left be
 inline constexpr float kWalkCmS = 450.0f;     // led back to it at this speed
 inline constexpr float kJumpCm = 2500.0f;     // farther (appeared at its roster's place): moved

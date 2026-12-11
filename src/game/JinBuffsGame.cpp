@@ -67,25 +67,37 @@ bool Say(std::atomic<int>& firstLines, const Settings& s) {
     return firstLines.fetch_add(1, std::memory_order_relaxed) < kMostFirstLines;
 }
 
+std::atomic<LethalGuard> g_guard{nullptr};  // Genjutsu's (SetLethalGuard)
+
 // The damage step's join (+0x854533): r12 the target, r13 it again when it is a hero, xmm7 the
-// health damage, xmm9 the block damage.
+// health damage, xmm9 the block damage. jin_buffs.txt's scaling first, then the lethal guard.
 void OnDamage(safetyhook::Context& ctx) {
     const Settings* s = g_live.load(std::memory_order_acquire);
-    if (!s->on || (s->damageTaken == 1.0f && s->guardTaken == 1.0f)) return;
+    const LethalGuard guard = g_guard.load(std::memory_order_acquire);
+    const bool scales = s->on && (s->damageTaken != 1.0f || s->guardTaken != 1.0f);
+    if (!scales && !guard) return;
     const uintptr_t jin = Jin();
     if (!jin || ctx.r12 != jin || ctx.r13 != jin) return;
-    const float hp = ctx.xmm7.f32[0], block = ctx.xmm9.f32[0];
-    const float hpNow = ScaleDamage(hp, s->damageTaken);
-    const float blockNow = ScaleDamage(block, s->guardTaken);
-    if (hpNow == hp && blockNow == block) return;
-    ctx.xmm7.f32[0] = hpNow;
-    ctx.xmm9.f32[0] = blockNow;
-    g_damageHits.fetch_add(1, std::memory_order_relaxed);
-    Add(g_damageWas, hp > 0.0f ? hp : 0.0f);
-    Add(g_damageNow, hpNow > 0.0f ? hpNow : 0.0f);
-    if (Say(g_damageLines, *s)) {
-        Log("%s: a hit on Jin: health damage %.1f -> %.1f (x%.2f), guard %.1f -> %.1f (x%.2f)",
-            kTag, hp, hpNow, s->damageTaken, block, blockNow, s->guardTaken);
+    if (scales) {
+        const float hp = ctx.xmm7.f32[0], block = ctx.xmm9.f32[0];
+        const float hpNow = ScaleDamage(hp, s->damageTaken);
+        const float blockNow = ScaleDamage(block, s->guardTaken);
+        if (hpNow != hp || blockNow != block) {
+            ctx.xmm7.f32[0] = hpNow;
+            ctx.xmm9.f32[0] = blockNow;
+            g_damageHits.fetch_add(1, std::memory_order_relaxed);
+            Add(g_damageWas, hp > 0.0f ? hp : 0.0f);
+            Add(g_damageNow, hpNow > 0.0f ? hpNow : 0.0f);
+            if (Say(g_damageLines, *s)) {
+                Log("%s: a hit on Jin: health damage %.1f -> %.1f (x%.2f), guard %.1f -> %.1f (x%.2f)",
+                    kTag, hp, hpNow, s->damageTaken, block, blockNow, s->guardTaken);
+            }
+        }
+    }
+    if (guard) {
+        const float hp = ctx.xmm7.f32[0];
+        const float spared = guard(jin, hp);
+        if (spared != hp && std::isfinite(spared)) ctx.xmm7.f32[0] = spared;
     }
 }
 
@@ -129,25 +141,47 @@ void OnResolve(safetyhook::Context& ctx) {
     }
 }
 
+bool g_looked = false;  // g_installMutex: the pieces looked for
+
+// The pieces, once (g_installMutex held).
+void LookOnce() {
+    if (g_looked) return;
+    g_looked = true;
+    g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    pieces::FindAll(kTag, kPieces, kPieceCount, g_found);
+}
+
+uint32_t DamageJoin() { return g_found[kDamageJoin].at + kDamageHookFrom; }
+
+bool DamageFound() {
+    const auto ok = [](PieceId id) { return g_found[id].ok(kPieces[id]); };
+    return ok(kDamageTarget) && ok(kDamageJoin) &&
+           DamageJoin() - g_found[kDamageTarget].at == kDamageTargetFrom;
+}
+
+// The damage hook, if it is not in yet (g_installMutex held, LookOnce done).
+void HookDamage() {
+    if (g_damageHook || !DamageFound()) return;
+    g_damageHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + DamageJoin()), &OnDamage);
+}
+
 void Install() {
     std::lock_guard lock(g_installMutex);
     if (g_installTried) return;
     g_installTried = true;
-    g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    pieces::FindAll(kTag, kPieces, kPieceCount, g_found);
+    LookOnce();
     const auto ok = [](PieceId id) { return g_found[id].ok(kPieces[id]); };
-    const uint32_t join = g_found[kDamageJoin].at + kDamageHookFrom;
-    const bool damage = ok(kDamageTarget) && ok(kDamageJoin) &&
-                        join - g_found[kDamageTarget].at == kDamageTargetFrom;
+    const uint32_t join = DamageJoin();
+    const bool damage = DamageFound();
     const bool stat = ok(kStatGetter);
     const bool resolve = ok(kResolveAdd) && ok(kResolveJoin) &&
                          g_found[kResolveJoin].at - g_found[kResolveAdd].at == kResolveJoinFrom;
-    if (damage) g_damageHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + join), &OnDamage);
-    if (stat) {
+    HookDamage();
+    if (stat && !g_statHook) {
         g_statHook = safetyhook::create_mid(
             reinterpret_cast<void*>(g_base + g_found[kStatGetter].at + kStatHookFrom), &OnStat);
     }
-    if (resolve) {
+    if (resolve && !g_resolveHook) {
         g_resolveHook = safetyhook::create_mid(
             reinterpret_cast<void*>(g_base + g_found[kResolveJoin].at), &OnResolve);
     }
@@ -244,7 +278,30 @@ void ReadSwitch(const std::wstring& dir) {
     }
 }
 
+bool SetLethalGuard(LethalGuard guard) {
+    if (!guard) {
+        g_guard.store(nullptr, std::memory_order_release);
+        return true;
+    }
+    if (g_safe.load(std::memory_order_relaxed)) return false;
+    {
+        std::lock_guard lock(g_installMutex);
+        LookOnce();
+        const bool was = static_cast<bool>(g_damageHook);
+        HookDamage();
+        if (!was) {
+            Log("%s: the damage step's join (+0x%X) %s for the lethal guard (Genjutsu)", kTag,
+                DamageJoin(),
+                !DamageFound() ? "NOT found" : g_damageHook ? "hooked" : "the hook FAILED");
+        }
+        if (!g_damageHook) return false;
+    }
+    g_guard.store(guard, std::memory_order_release);
+    return true;
+}
+
 void Remove() {
+    g_guard.store(nullptr, std::memory_order_release);
     g_damageHook = {};
     g_statHook = {};
     g_resolveHook = {};

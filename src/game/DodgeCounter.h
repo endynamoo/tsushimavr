@@ -34,6 +34,15 @@ namespace tsv::dodgecounter {
 
 inline constexpr char kName[] = "dodge counter";
 
+// After a perfect parry with the katana (ParryCounter.h, 2026-12-11; the owner: "I got a perfect
+// parry, but it didn't kick off the actual attack", then "it should just always hit the enemy"):
+// `Own` (the default) makes the first swing after it the mod's dash-kill (Mushin's own dash, a
+// sure kill), whether the game honoured the parry (its slow motion) or not; `Game`: the game's
+// counter alone, as before (a swing must meet him in its slow motion).
+enum class ParryCounter : uint8_t { Own, Game };
+
+inline const char* ParryCounterName(ParryCounter p) { return p == ParryCounter::Own ? "own" : "game"; }
+
 struct Config {
     bool on = true;
     float speed = 600.0f;  // cm/s of the tip, at least
@@ -49,10 +58,23 @@ struct Config {
     float parryWindow = 1.2f;
     // The swing (cm/s) a perfect parry needs, for every guard (ParryWindow.h); 0: each file's own.
     float perfectSpeed = 100.0f;
+    // The mod's dash-kill after a perfect parry (ParryCounter.h): a swing of `counterSpeed` cm/s
+    // or more in any direction dashes Jin to the attacker (else the nearest in the view) within
+    // `parryCounterReach` cm and kills him; an elite or a boss takes `parryCounterDamage` times
+    // the katana's hit instead, through his guard. `dodgeDash`: the same after a perfect dodge
+    // (Own), or the game's dive asked as before (Game).
+    ParryCounter parryCounter = ParryCounter::Own;
+    ParryCounter dodgeDash = ParryCounter::Own;
+    float counterSpeed = 400.0f;
+    float parryCounterReach = 500.0f;
+    float parryCounterDamage = 4.0f;
     bool operator==(const Config& o) const {
         return on == o.on && speed == o.speed && reach == o.reach && cone == o.cone &&
                slashKey == o.slashKey && thrustKey == o.thrustKey && window == o.window &&
-               parryWindow == o.parryWindow && perfectSpeed == o.perfectSpeed;
+               parryWindow == o.parryWindow && perfectSpeed == o.perfectSpeed &&
+               parryCounter == o.parryCounter && dodgeDash == o.dodgeDash &&
+               counterSpeed == o.counterSpeed && parryCounterReach == o.parryCounterReach &&
+               parryCounterDamage == o.parryCounterDamage;
     }
 };
 
@@ -61,7 +83,11 @@ struct Config {
 // "thrust_key <hex>"; "dodge_window <x>" (0.5 to 3, the game's perfect-dodge window times x;
 // 1 the game's own); "parry_window <x>" (0.5 to 3, perfect parries easier by x: ParryWindow.h).
 // "perfect_speed <cm/s>" (0 to 5000; 0 each file's own): the swing of a perfect parry.
-// No file: the defaults (on, dodge_window 1.15, parry_window 1.2, perfect_speed 100).
+// "parry_counter own|game|off" and "dodge_dash own|game|off" (ParryCounter.h; off is game: the
+// game's counter or dive alone); "counter_speed <cm/s>" (100 to 3000, the swing that starts the
+// dash-kill); "parry_counter_reach <cm>" (100 to 1000); "parry_counter_damage <x>" (0.5 to 20,
+// on an elite or a boss). No file: the defaults (on, dodge_window 1.15, parry_window 1.2,
+// perfect_speed 100, parry_counter own, dodge_dash own, counter_speed 400, reach 500, damage 4).
 inline Config Parse(const std::string& text) {
     Config c;
     std::string words[32];
@@ -96,7 +122,18 @@ inline Config Parse(const std::string& text) {
     };
     for (int i = 0; i < count; ++i) {
         const std::string& w = words[i];
-        if (w == "off") c.on = false;
+        if (w == "parry_counter" || w == "dodge_dash") {
+            // Its word is its own (the next word is not the dash strike's).
+            ParryCounter& m = w == "parry_counter" ? c.parryCounter : c.dodgeDash;
+            if (i + 1 < count) {
+                const std::string& v = words[++i];
+                if (v == "own" || v == "on") m = ParryCounter::Own;
+                else if (v == "game" || v == "off") m = ParryCounter::Game;
+            }
+        } else if (w == "counter_speed") number(i + 1, 100.0f, 3000.0f, &c.counterSpeed);
+        else if (w == "parry_counter_reach") number(i + 1, 100.0f, 1000.0f, &c.parryCounterReach);
+        else if (w == "parry_counter_damage") number(i + 1, 0.5f, 20.0f, &c.parryCounterDamage);
+        else if (w == "off") c.on = false;
         else if (w == "on") c.on = true;
         else if (w == "speed") number(i + 1, 100.0f, 5000.0f, &c.speed);
         else if (w == "reach") number(i + 1, 100.0f, 1000.0f, &c.reach);
@@ -179,7 +216,7 @@ inline int Pick(const Foe* foes, int n, bool headingKnown, float heading, float 
     return best;
 }
 
-inline int Describe(const Config& c, char* out, size_t size) {
+inline int DescribeMain(const Config& c, char* out, size_t size) {
     if (!c.on) {
         return std::snprintf(out, size,
                              "OFF: a swing in a dodge's window must meet him; the game's "
@@ -197,6 +234,23 @@ inline int Describe(const Config& c, char* out, size_t size) {
                          static_cast<unsigned long long>(c.slashKey),
                          static_cast<unsigned long long>(c.thrustKey), c.window, c.parryWindow,
                          c.perfectSpeed);
+}
+
+inline int DescribeParryCounter(const Config& c, char* out, size_t size) {
+    return std::snprintf(out, size,
+                         "; the dash-kill (a swing of %.0f cm/s or more, any way, dashes Jin to the "
+                         "attacker or the nearest within %.1f m: a sure kill, %.1fx the katana's "
+                         "hit on an elite or a boss): after a perfect parry %s, after a perfect "
+                         "dodge %s",
+                         c.counterSpeed, c.parryCounterReach / 100.0f, c.parryCounterDamage,
+                         c.parryCounter == ParryCounter::Own ? "yes" : "no (the game's counter)",
+                         c.dodgeDash == ParryCounter::Own ? "yes" : "no (the game's dive)");
+}
+
+inline int Describe(const Config& c, char* out, size_t size) {
+    const int n = DescribeMain(c, out, size);
+    if (n < 0 || static_cast<size_t>(n) >= size) return n;
+    return n + DescribeParryCounter(c, out + n, size - static_cast<size_t>(n));
 }
 
 }  // namespace tsv::dodgecounter

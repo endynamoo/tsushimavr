@@ -6,7 +6,9 @@
 // The watch replaces the game's import-table entries for amd_fidelityfx_dx12.dll's
 // ffxCreateContext, ffxDestroyContext and ffxDispatch with the mod's, which log and call the
 // game's own. Nothing in AMD's signed DLL is touched (the driver's FSR 4 upgrade works on
-// it), and no call is changed. It logs which upscaler the context really is (FSR 3.1 or the
+// it), and no upscale call is changed. In VR, without `fsr` too, ffxCreateContext and
+// ffxConfigure are watched for frame generation: its configure call goes on with frame
+// generation false (AMD's passthrough; render/FrameGenPolicy.h, docs/UPSCALE.md). It logs which upscaler the context really is (FSR 3.1 or the
 // driver's FSR 4, "fsr: the game's upscaler is ..."), and every 5 s how many dispatches, how
 // big, the jitter and the game's own sharpening.
 //
@@ -48,8 +50,23 @@ struct GameView {
     uint32_t renderWidth = 0, renderHeight = 0, upscaleWidth = 0, upscaleHeight = 0;
     bool perEye = false;          // upscale.txt `fsr per_eye`: the right eye's context exists
     char twinProvider[64] = "";   // its provider (FSR 4 from the driver, like the game's)
+    // The game's frame generation in VR (render/FrameGenPolicy.h), from its configure calls.
+    bool frameGenSeen = false;       // its frame-generation configure calls arrive
+    bool frameGenHeld = false;       // the last asked for it ON and the mod kept it in passthrough
+    bool frameGenLeftAlone = false;  // the last did not read as AMD's layout: sent on untouched
 };
 GameView Game();
+
+// The frame-rate cap's wait (xr/HeadTracking.cpp PaceGamePresent), for when it waits on the
+// game's own thread: called at the game's frame-generation configure call (FrameGenPolicy.h
+// ChoosePace). Null: none.
+void SetGamePacer(void (*pace)());
+
+// From the Present hook, every present: logs the presenting thread (once, and when it
+// changes), counts the presents against the game's frame-generation calls, and says whether
+// the cap waits here at the present (true) or on the game's own thread (false). The cap's rate
+// is the same either way.
+bool NotePresent();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();

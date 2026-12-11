@@ -572,6 +572,59 @@ calls and the device's `CreateGraphicsPipelineState`; without it none of that is
 The trace takes about 30 MB while on. The log says `hud split: hud_trace.txt ON ...` at start,
 `hud split: hud_trace: L3 ...` at a press and `... written, N events` when it is written.
 
+### The flat UI when the game waits (flat_ui.txt, 2026-12-11)
+
+The owner, 2026-12-11: "We need that flat screen UI showing up in the XR view ... figure out how
+to get the flat screen to show up on the XR view." In play the eyes get the world without the
+game's UI (the HUD split's CleanWorld) and the HUD's parts on quads; a modal card, a tutorial's
+time stop, a confirm box or a choice was on the flat window but not in the headset (the release
+notes' known issue: "Item pop-ups ... show on the flat screen but not in the headset. If the game
+seems to pause or wait for you, just keep pressing A").
+
+Now, while the game waits for the player in play, the headset shows the **game's whole flat
+image, its UI pass composited as the window shows it**, on the floating screen in front of the
+player (placed, followed and curved as for menus), and goes back to Jin's eyes when it is
+dismissed. The image is the HUD split's copy from after the UI pass (`capture::Frame` SRV
+`2 * kSlots + slot`), since the slot itself holds the world without the UI; the head's overlays
+(highlights, gadget meshes, sparks, the game's UI in the eyes, the vignette, the VR menu, the
+proxy body) are left off it. The same image now also goes on the screen for a game menu screen
+up in play (menu_button.txt `screen`, e.g. 85 ToolUnlockFullscreen with its menu active), which
+before showed the clean world without the card.
+
+What counts as the game waiting (`src/xr/FlatUi.h`, all logged by name):
+
+| Trigger | Source |
+|---|---|
+| a modal screen up: 73 HaikuMenu, 74 PlayerChoiceMenu, 75 StartMissionMenu, 76 SurveyLandscapeMenu, 77 MissionFail, 82 ConfirmationPopup, 83 RewardCelebration, 85 ToolUnlockFullscreen, 86 UpsellNotification, 87 LegendsInvite (a CMenu: its menu active; any other: shown and active) | `gamemenu::ModalScreen()`, read every image on the game's thread (GameMenuGame.cpp) |
+| a game menu screen on the floating screen | `ingamemenu::GameMenuScreen()` |
+| the game's time stopped in play for 0.5 s (a tutorial's prompt) | `freeze::Prompt` (FreezePrompt.h), input thread |
+| a script's prompt stop standing in play (a new item's card) | `promptstop::Standing()` (PromptStopGame.cpp) |
+| a card on the HUD (the card detection, `hud::kCrossCard`) | `hudlayer::CardHeld()`; in `auto` it only keeps the screen up after another trigger, at most 8 s |
+
+A trigger must stand 300 ms first (a card the mod stamps out in 100-150 ms, item_banner.txt,
+never shows it), and the screen stays 600 ms after the last one, so a card followed by the next
+does not flicker. Never while the mod's own VR menu is up, and nothing to decide out of play
+(menus, the map and cutscenes are on the screen anyway).
+
+`flat_ui.txt` (launcher, Picture page): no file or `auto`: as above. `always`: a card on the HUD
+alone shows it too (the card detection has false hits, UI-AUDIT.md I-5, so this can cover play
+for a second; not with game_hud.txt `off`, where the player asked for no game HUD). `never`: the
+headset as before. game_hud.txt (our HUD choice) is otherwise left as it is: the flat screen is
+only up while the game waits for input, and the HUD's quads come back with Jin's eyes.
+
+Log lines:
+
+- `flat ui: auto (flat_ui.txt: no file, the default): ...` at start and when the file changes.
+- `flat ui: SHOWN: the game's flat image on the floating screen (the game waits: a modal screen
+  (ToolUnlockFullscreen), the game's time stopped in play (a prompt waits))`.
+- `flat ui: held by a card on the HUD` when what holds it changes.
+- `flat ui: hidden: back to Jin's eyes (dismissed)` (or `out of play`, `the mod's VR menu is up`).
+- `floating ui: play -> the game waits for the player (a card, a prompt, a game menu in play)`.
+
+Tests: `build\bin\flat_ui_selftest.exe` (the words, the modal screens by name, the triggers, the
+settle, the hold, the card's cap, `never`, out of play), and launcher_selftest (the setting).
+Not headset-tested yet: see the test step below.
+
 ## When it switches, and the log
 
 Each game image carries the reason it is not shown from the head (`floatui::Why`,
@@ -653,6 +706,13 @@ Log lines (all start with `floating ui:`):
 
 Bout 126 saw the first version: the layout too high, and the scene showing on the HUD's
 parts. Nothing since then has been seen in a headset. In particular:
+
+00000. **The flat UI when the game waits (flat_ui.txt, 2026-12-11).** Start a new game (or get
+   a new item, a tutorial prompt or a confirm box). When the game stops for a card or a prompt,
+   the headset shows the flat window's image, card and all, on the floating screen within about
+   half a second; press what the card asks (A), and Jin's eyes come back. The log has
+   `flat ui: SHOWN: ... (the game waits: ...)` and then `flat ui: hidden: back to Jin's eyes
+   (dismissed)`. In normal play (no card) the screen never comes up.
 
 0000. **Jin hurt: the red kept off the HUD (2026-12-07).** In a fight, take hits until Jin is
    low on health (the game's "LOW HEALTH" line). The flash shows in the view as before; after

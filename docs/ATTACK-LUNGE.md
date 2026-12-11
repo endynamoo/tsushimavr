@@ -14,8 +14,8 @@ Each melee swing pushes Jin along the ground, eased out (fast first, slowing to 
 
 | swing | push | time |
 |---|---|---|
-| the slowest that lunges (blade tip 1,000 cm/s, fist 300) | 0.30 m | 0.15 s |
-| hard (blade 3,000 cm/s, fist 1,100) or more | 0.80 m | 0.25 s |
+| the slowest that lunges (blade tip 1,000 cm/s, fist 300) | 0.50 m | 0.15 s |
+| hard (blade 3,000 cm/s, fist 1,100) or more | 1.00 m | 0.25 s |
 
 In between, both scale linearly with the swing's peak speed. The push starts as soon as the swing
 is fast enough and grows while the same swing gets faster (`Trigger` Raise).
@@ -24,10 +24,26 @@ Where to, in order (`lunge::Choose`):
 1. Jin's attack target (the census's TARGET: his holder +0x530, which a VR swing's aim also sets),
    if alive, within `reach` (3.5 m) and within 75 degrees of the gaze;
 2. else the nearest living foe within reach and 45 degrees of the gaze (Iai's cone);
-3. else along the gaze.
+3. else along the gaze (a blade or the scabbard only).
 
-It follows the target as he moves, and never brings Jin nearer than `stop_short` (0.9 m) to his
-middle. A target already that close gets no lunge.
+A fist (2026-12-11) takes a foe within 60 degrees of the gaze, and with none in reach does not
+lunge at all (bout 292: every running arm swing was a punch lunge along the gaze). No fist punches
+or lunges while the arm sprint drives his steps, and an open or half-closed hand punches only with
+an enemy within `assist_reach` in front (src/game/PunchAssist.h). A lunge is still refused while
+"a pair moves him": that is the game's own synced block or parry reaction (his pair state 0),
+during which room scale waits too; pushing him then would fight the game's pair.
+
+The punch dash (2026-12-11, src/game/PunchDash.h, hand_to_hand.txt `dash`, `dash_reach`,
+`dash_speed`, `dash_cone`, `dash_chain`): a punch whose peak reaches `dash_speed` (300 cm/s) at an
+enemy between 1.2 m and `dash_reach` (5 m) and within `dash_cone` (40 degrees) of the gaze or of the
+fist's own way takes over from the lunge: Mushin's own dash (roommove::SetDash) pulls Jin to him in
+real time and the punch lands as he arrives (PunchMeet, through his guard, its peak and closure as
+any punch). After a landed dash punch the next one within `dash_chain` (1.5 s) goes to another
+enemy if there is one. Never during the arm sprint, a game's move or pair, another dash, or off his
+feet. Logged "punch dash:". The magnet (`assist`) is 3 by default since then: three times its volume.
+
+It follows the target as he moves, and never brings Jin nearer than `stop_short` (0.9 m for a blade or the
+scabbard, 0.45 m for a fist, inside a punch's reach) to his middle. A target already that close gets no lunge.
 
 ## Sources
 
@@ -57,7 +73,7 @@ himself is no wall). The push stops 40 cm short of what it meets (Launch.h's sta
 
 ## Log
 
-    lunge: on: each melee swing pushes Jin 0.30 to 0.80 m toward his target over 0.15 to 0.25 s ...
+    lunge: on: each melee swing pushes Jin 0.50 to 1.00 m toward his target over 0.15 to 0.25 s ...
     lunge: swing 12 (1450 cm/s) -> 0.41 m toward 1A2B3C40 (his attack target) over 0.13 s (stopped 0.9 m short; asked 0.42 m over 0.17 s)
     lunge: right punch 4 (820 cm/s) -> none toward ... : riding or climbing
     lunge: swing 13 (2100 cm/s) -> none: 1A2B3C40 is already 0.72 m away (stop_short 0.90 m)
@@ -65,11 +81,11 @@ himself is no wall). The push stops 40 cm short of what it meets (Launch.h's sta
 ## lunge.txt
 
     on | off
-    distance <min> <max>         m (0.3 0.8)
+    distance <min> <max>         m (0.5 1.0)
     time <light> <hard>          s (0.15 0.25); one number for both
     min_speed <blade> [<fist>]   cm/s (1000 300)
     hard_speed <blade> [<fist>]  cm/s (3000 1100)
-    stop_short <m>               (0.9)
+    stop_short <blade> [<fist>]  m (0.9 0.45); one number is the blade's only
     cooldown <s>                 (0.35)
     reach <m>                    (3.5)
 

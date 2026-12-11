@@ -19,6 +19,7 @@
 #include "game/CameraProbe.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameFadeGame.h"
+#include "game/GamePauseGame.h"
 #include "game/ModSaveGame.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
@@ -399,6 +400,11 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
     // Whether he rides (bout 260: a skipped ride's cutscene left him in the saddle).
     uintptr_t horse = 0;
     seen.riding = storyprobe::JinRiding(&horse);
+    // The game's pause count (GamePause.h; 2026-12-11: a warp's pause left by the stamp stopped
+    // play's input on the shore).
+    bool menuUp = false;
+    const gamepause::Counts pauses = gamepause::Read(&menuUp);
+    seen.strayPauses = gamepause::Stray(pauses, menuUp);
     const spiritstart::Act a = g_seq.Update(seen);
     const double in =
         g_seq.startedAt() && now >= g_seq.startedAt() ? (now - g_seq.startedAt()) / 1000.0 : 0.0;
@@ -417,6 +423,14 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
         const bool done = gamefade::LetGo(&before, &after);
         Sayf("%s: the game's own fade held the view black (%s): %s (%s)", kSpiritTag, before.c_str(),
              done ? "its covering layers let go, as a warp's start does" : "NOT let go", after.c_str());
+    }
+    if (a.letGoPauses) {
+        std::string before, after;
+        const int n = gamepause::LetGoStray(4, &before, &after);
+        Sayf("%s: the game's pause %s stood with no reason of its own (no menu, no cutscene: a warp "
+             "the stamp set off paused at its LoadWorld and never reached its Release): play's input "
+             "was stopped, Jin could not walk or draw; %s with the game's Unpause (reasons 0): %s",
+             kSpiritTag, before.c_str(), n > 0 ? "let go" : "NOT let go", after.c_str());
     }
     if (a.fadeOut) {
         fade::ToBlack(spiritstart::kFadeOutSeconds, kFadeReason, fade::Owner::SpiritStart);
@@ -450,6 +464,12 @@ void SpiritStep(uint64_t now, bool armed, bool trigger) {
                           a.placeWithMount);
     }
     if (a.fadeIn) {
+        // The decisive state for play's input as the view comes back (GamePause.h).
+        Sayf("%s: the game's pauses at the fade in: %s%s: %s", kSpiritTag, gamepause::Describe(pauses).c_str(),
+             menuUp ? ", a menu screen up" : "",
+             seen.strayPauses > 0  ? "STRAY (play's input stopped): letting it go"
+             : seen.strayPauses == 0 ? (pauses.all > 0 ? "held for a reason of the game's" : "none: play's input free")
+                                    : "not read");
         if (seen.gameBlack) {
             Sayf("%s: fading back in with the game's own fade still holding black: %s", kSpiritTag,
                  fadeNow.c_str());
@@ -520,6 +540,8 @@ void NoteImage() {
             StampEnded(0);
         }
         SpiritStep(now, true, true);
+    } else if (g_seq.PauseWatch(now)) {
+        SpiritStep(now, true, true);  // done: only the game's stray pause is still watched
     }
     if (g_phase == Phase::Watch || g_phase == Phase::Done) {
         if (!on || !storyprobe::GraphFound()) return;

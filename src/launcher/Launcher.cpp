@@ -41,6 +41,7 @@ using std::min;
 #include "core/LaunchProgress.h"
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
+#include "game/VrMainMenu.h"
 #include "launcher/Installer.h"
 #include "launcher/ControlArt.h"
 #include "launcher/ControlClips.h"
@@ -671,6 +672,7 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
             if (known != keys.end()) values.push_back({*known, value});
         }
         ApplyVrAa(vrAa, &values);
+        if (!flat) FrameGenOffForVr(&values);
     } else {
         values = GraphicsValues(profile, !flat, nvidia, vrAa);
     }
@@ -2217,6 +2219,14 @@ std::vector<preflight::Item> Preflight() {
     }
     in.folderWritable = in.gameFound && FolderWritable(game);
     in.proxies = g_system.proxies;
+    {
+        // The game's frame generation as its settings have it now (Play turns it off for VR).
+        DWORD frameGen = 0, dlssg = 0, size = sizeof(DWORD);
+        RegGetValueW(HKEY_CURRENT_USER, GraphicsKey().c_str(), L"FrameGen", RRF_RT_REG_DWORD, nullptr, &frameGen, &size);
+        size = sizeof(DWORD);
+        RegGetValueW(HKEY_CURRENT_USER, GraphicsKey().c_str(), L"DLSSG", RRF_RT_REG_DWORD, nullptr, &dlssg, &size);
+        in.gameFrameGen = frameGen != 0 || dlssg != 0;
+    }
     return preflight::Check(in);
 }
 
@@ -3789,6 +3799,43 @@ int WriteTested(const std::wstring& folder) {
     return 0;
 }
 
+// TsushimaVR.exe --restart-game <pid> (the VR main menu's auto load cancelled after the game's
+// load began, game/VrMainMenuGame.cpp RestartToMenu): no window. Waits for that process to end
+// (only if it is GhostOfTsushima.exe; kRestartWaitMs at most, else nothing is started), lets
+// Steam see it stopped, then starts the game through Steam as Play does. The game reads
+// menu_once=1 and shows its menu. 0: started; 1: not.
+int RestartGame(unsigned long pid) {
+    installer::FileLog log;
+    log.Line("restart: the game (pid " + std::to_string(pid) + ") asked to start again at its menu");
+    if (HANDLE game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        const bool named = QueryFullProcessImageNameW(game, 0, path, &size) != 0;
+        const std::wstring image = named ? std::wstring(path, size) : std::wstring();
+        const size_t slash = image.find_last_of(L"\\/");
+        const std::wstring file = slash == std::wstring::npos ? image : image.substr(slash + 1);
+        if (!named || _wcsicmp(file.c_str(), kGameExe) != 0) {
+            CloseHandle(game);
+            log.Line("restart: pid " + std::to_string(pid) + " is not the game: nothing started");
+            return 1;
+        }
+        const DWORD waited = WaitForSingleObject(game, tsv::vrmainmenu::kRestartWaitMs);
+        CloseHandle(game);
+        if (waited != WAIT_OBJECT_0) {
+            log.Line("restart: the game did not end in time: nothing started");
+            return 1;
+        }
+    }
+    Sleep(tsv::vrmainmenu::kRestartSettleMs);
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", L"steam://rungameid/2215430", nullptr, nullptr,
+                                                SW_SHOWNORMAL)) <= 32) {
+        log.Line("restart: Steam could not be started");
+        return 1;
+    }
+    log.Line("restart: the game is started again through Steam");
+    return 0;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // Security hardening (audit 2026-12-07): any DLL loaded by name from here on comes from
     // System32 only, never from the folder the launcher was started from (e.g. Downloads),
@@ -3797,6 +3844,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     int count = 0;
     if (wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        const unsigned long restartPid = tsv::vrmainmenu::RestartPid(std::vector<std::wstring>(args, args + count));
+        if (restartPid) {
+            LocalFree(args);
+            return RestartGame(restartPid);
+        }
         const bool write = count == 3 && std::wcscmp(args[1], L"--write-tested-settings") == 0;
         const std::wstring folder = write ? args[2] : L"";
         if (write) {

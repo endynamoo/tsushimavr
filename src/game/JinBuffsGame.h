@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include "game/JinBuffs.h"
@@ -27,6 +28,14 @@ void Remove();
 // ReadSwitch, which puts the hooks in the first time anything changes (never in safe mode).
 // `extra.on` false: the file's alone again.
 void SetExtra(const Settings& extra, const std::string& who);
+
+// Genjutsu (Genjutsu.h): a hit on Jin that would kill him may be spared. `guard` is called in the
+// damage step's join (the game's thread, after jin_buffs.txt's own scaling) with Jin and his
+// health damage, and returns the damage to do instead (the same: unchanged). Puts the damage
+// hook in if it is not (never in safe mode); false if it is not in (the code not found).
+// nullptr: no guard. Any thread.
+using LethalGuard = float (*)(uintptr_t jin, float damage);
+bool SetLethalGuard(LethalGuard guard);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
 // P3): jin_buffs.txt's read, and its removal.

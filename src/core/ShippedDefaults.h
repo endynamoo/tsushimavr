@@ -19,6 +19,9 @@
 // - jin_buffs (empty: no buff asked) and training_mode (not read by the mod);
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
 //   the game's own scroll model not found yet; MapScroll.h).
+// - game_hud (2026-12-11, xr/GameHud.h): `on` with no file, today's HUD, until `minimal` and
+//   `off` are seen in the headset; the owner decides. To ship one, add
+//   {L"game_hud.txt", "minimal\n"} below (the launcher's Picture page shows it as Minimal).
 // No game or Windows code here, so it can be tested on its own (launcher_selftest).
 
 #include <cstddef>
@@ -65,8 +68,11 @@ inline const std::vector<Default>& All() {
         {L"hand_signs.txt",
          "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
          "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
-         "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\n"},
+         "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"},
         {L"ghost_host.txt", "visible\n"},
+        // Ki, the mod's abilities' keys (Ki.h, the owner 2026-12-11: "a new like key system,
+        // like KI key"): empty is the defaults (on); the file is there to be tuned.
+        {L"ki.txt", ""},
         // Combat
         {L"real_hits.txt", ""},
         {L"physical_blocks.txt", ""},
@@ -87,9 +93,15 @@ inline const std::vector<Default>& All() {
         {L"fake_events.txt", ""},
         {L"enemy_dodge.txt", "1 1200 0\n"},
         {L"enemy_weapons.txt", "take\n"},
-        {L"dismember.txt", "row 218BEF2E38174589 head\npower 0.8\n"},
+        {L"dismember.txt", "power 0.8\n"},  // no `row ... head`: that was an arm
         {L"ragdoll.txt", "probe live\n"},
         {L"mushin.txt", ""},
+        // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:
+        // on, with its defaults.
+        {L"raiken.txt", ""},
+        // Ibuki (Ibuki.h, docs/IBUKI.md; 2026-12-11, the owner): the breath that fills Ki. Empty:
+        // on, with its defaults.
+        {L"ibuki.txt", ""},
         // Kage-Kubi (KageKubi.h; 2026-12-10, the owner tapped R3 among enemies and nothing came:
         // the log said "kage_kubi.txt not there ... off"). Empty: on, with its defaults.
         {L"kage_kubi.txt", ""},
@@ -115,7 +127,7 @@ inline const std::vector<Default>& All() {
         {L"fortress.txt", "probe reoccupy\n"},
         // Raids on freed camps (Raids.h, docs/RAIDS.md; 0.2c, pre-beta: on, untested in the headset):
         // rare, telegraphed, a lost camp retaken on the map only into the mod's own save.
-        {L"raids.txt", "on\n"},
+        {L"raids.txt", "on\nno_alert\n"},  // 2026-12-11: no pop-ups (the owner: the war table shows raids)
         // The big jump (BigJump.h; the owner, 2026-12-10: "make Jin jump about 2.5 times higher,
         // and then let him double jump"): x2.5 height, one double jump on A in the air, and no
         // fall damage for now. `fall_damage on` brings the damage back; `off` the game's jump.
@@ -153,6 +165,11 @@ inline const std::vector<Default>& All() {
         // full-screen card): its time stop and card go at once, no A, and a banner at the lower left
         // says "Got: ...". No file is the old handling (A for the cards). Untested in the headset.
         {L"item_banner.txt", "off\n"},  // off for the release (2026-12-10): needs more testing
+        // The game's own item grants blocked at the source (ItemGrants.h; the owner, 2026-12-11:
+        // "maybe we completely block it and let's make our own"): the story's helmets, masks,
+        // charms, armour and horse gear never reach the inventory; the game's item, unlock and
+        // tutorial notices never reach the HUD (HudNotices.h, 2026-12-11). The same with no file.
+        {L"items.txt", "grants block\nnotices stamp\n"},
         // The held-A cutscene skip OFF for 0.2 (the owner, 2026-12-09: ship it off; its spirit-start
         // path needs more testing). "on" or an empty file turns it back on.
         {L"cutscene_skip.txt", "off\n"},
@@ -161,10 +178,10 @@ inline const std::vector<Default>& All() {
         // game in the mod's save folder; never on a carried or original save.
         {L"story.txt", "stamp\n"},
         // The vengeful spirit (Spirit.h, docs/SPIRIT-RESPAWN.md; the owner, 2026-12-10; untested in
-        // the headset): after the spirit start, the Legends spawn smoke at each spawn (the game's
-        // smoke bomb when the psys is not found) with the Legends spawn-in sound instead of the
-        // bomb's, death final (no revive); hard mode off.
-        {L"spirit.txt", "on\nsmoke auto\nsound legends\nfinal_death on\nhard off\n"},
+        // the headset): after the spirit start, the Legends spawn-in effect at each spawn (the hero
+        // script's own `fxp_spawn`; the game's smoke bomb when it cannot be started) with the
+        // Legends spawn-in sound instead of the bomb's, death final (no revive); hard mode off.
+        {L"spirit.txt", "on\nspawn_fx legends\nsound legends\nfinal_death on\nhard off\n"},
         // Movement and riding
         {L"room_scale.txt", ""},
         {L"reins.txt", ""},

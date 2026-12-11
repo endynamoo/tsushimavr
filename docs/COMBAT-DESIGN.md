@@ -288,6 +288,31 @@ blade away from or along an attack makes no guard, the draw still presses LB), a
 6. Open the pause menu with the sword put away and drawn: note whether L1 tabs still work
    (with the sword known they did not before either, with `game_parry.txt` on).
 
+### 2.9 Parries only (owner, 2026-12-11)
+
+The owner, standing still with the sword up: "Like this, I don't take any damage, and I just
+guard the whole time. Maybe disable guarding, and we just keep it to parries only, that you
+can't guard." So, by default (`physical_blocks.txt`, `ParriesOnly.h`):
+
+| What | Before | Now |
+|---|---|---|
+| A blade or held guard held still (or slow) in the attack's path, at the hit (`BlockHit.cpp Meets`) | A block: the mod met it, no damage | **No guard**: the hit lands, with the game's damage. Graded by the swing there (as with `game_parry.txt`), even without it. Log: `block: not a parry (blade N cm/s, still; ...): parries only, the hit lands` |
+| The mod's LB for a block (`Press`, `PressArm`) | LB held for the game's block | **Never.** LB goes to the game only for a soft or a perfect parry. Log: `parry: no LB against X: not a parry (blade N cm/s, still ...)` |
+| A forearm held still, or one whose hand holds something (`MeetArms`) | A block | **No guard**; `armguard: NOT met: ... not a parry (arm N cm/s, still): parries only, the hit lands` |
+| A blade or forearm only held across a pole's thrust (`PoleParry.h` `still`, `Unarmed.h PoleArmGrade`) | A soft parry | **No guard**: a swing into the shaft at the soft speed is a soft parry, a flick into it a perfect one, as before |
+| A swing into the attack at the soft-parry speed (`parry_swing.txt`), in the timing window | A soft parry | Kept |
+| The perfect parry (blades meet within 25 cm, attack coming at Jin) | Perfect | Kept |
+| The player's own LB (the left grip) | Kept from the game while the sword is known (2.8) | Kept so: no block can be held from the pad. Said once in the log (`block: parries only: ON ...`) |
+
+Kept as they were: unblockable attacks need dodges, no guard while Jin is downed, Genjutsu's
+death interception, arrow swats. The word `guard` (or `block`, `blocks`) in
+`physical_blocks.txt` brings the plain blocks back. Tests: `block_selftest` "parries only: ...".
+
+**Headset test:** stand still with the blade up against a swordsman: every hit lands (log
+`not a parry`); swing into his attack: a soft parry, no damage; the tight perfect still works;
+a forearm held still is hit, one swung into the attack parries; against a spear, a still blade
+across the shaft is hit, a flick into it parries.
+
 ## 3. Styles (the four stances, rebuilt)
 
 The original stances counter enemy types. In VR they become **physical styles** with

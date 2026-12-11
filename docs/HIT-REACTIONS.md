@@ -1,6 +1,8 @@
 # Hit reactions: a hit enemy's body gives with the blow (research, 2026-12-11)
 
-> **Status (2026-12-11):** research only. Nothing built; no src changes. Every address below is
+> **Status (2026-12-11):** stages 1 (the head kick on a punch) and 2 (the body's give and the
+> slice's shoulder pull) are BUILT, untested in the headset: see "Stage 1 as built" and "Stage 2 as
+> built" at the end. Stage 3 is research only. Every address below is
 > [static] unless marked [live] or [screen], from `GhostOfTsushima.exe` v1053.9.1110.1020.
 
 The owner: "Research how we can implement hit reactions to manipulate the meshes of hit enemies and
@@ -284,9 +286,15 @@ pure header with a selftest.
 1. Map Jin's joints 12, 17 and 493 (first and last of the head block) by hash to his rig, as `NeckPoint`
    does.
 2. Accept the range only if:
-   - its size is within ±10% of Jin's 482;
-   - at least 90% of its hashes are in Jin's 12..493 hash set;
+   - its size is 90% to 125% of Jin's 482;
+   - it holds at least 85% of Jin's 12..493 hashes;
+   - it holds none of Jin's body hashes (0..11, 494..654): a shifted or wrong range takes one in;
    - every joint in it lies within 40 cm of his skull in model space.
+
+   Joints whose names Jin has nowhere (an enemy's own helmet, mask, beard) are allowed. The first
+   rule, "at least 90% of HIS block's names are Jin's", refused every real enemy: the live 656-joint
+   rig (2026-12-11) has head block 9-531 (skull 14), 523 joints, 87% of its names Jin's, so no punch
+   was ever taken.
 3. Otherwise log why and do nothing. This is the hypothesis test for contiguous blocks on 653/637/641
    rigs.
 
@@ -363,3 +371,93 @@ pure header with a selftest.
 | His joints by Jin's names (`NeckPoint`, in use) | Whether attachments (helmets, masks, hats) on enemies follow his palette as Jin's do [screen for Jin] |
 | `Blow` gives the point, the velocity, the blade, the power and the kind | Whether the game's colliders follow the written pose (harmless at these sizes; log a ray's hit against the joint for one bout) |
 | Every real hit already asks the game's directional Stumble (`+0x85A6D0`, = the script's `FLINCH`) | (b), later: the `DampedAdditive` / `FlinchAdditive` node inputs, and the jolt ids at `obj+0x610` |
+
+## Stage 1 as built (2026-12-11, untested in the headset)
+
+Files: `src/game/HitReact.h` (pure), `src/game/HitReactGame.cpp/.h`, `tests/hit_react_selftest.cpp`; one
+call in `CameraProbe.cpp OnModelPoseDone` after `ragdoll::OnPoseJob`; `RealHit.cpp HeadKick` from
+`PunchMeet` (every landed punch whose part is the head, the plain and the charged punch, people only;
+it runs before the head knock, launch or stagger is chosen, so all of them get it); `ragdoll::Owns`
+(one writer per pose). `hit_react.txt`: `off | probe | on`, `head`, `max`, `knee`, `hz`. **No file is
+`probe`** (logs only); nothing ships `on` until the headset says so.
+
+Where it differs from the plan above, and why:
+
+- **The chain is the skull and the neck's base only** (Jin's 17 turning 17..493, Jin's 12 turning
+  12..493). The chest (10) turns 10..590, which takes the arms: it needs its own block check, so it
+  waits for stage 2. The second link's 35% therefore lands on the neck, not the chest.
+- **The spring ends exactly.** With ζ = 0.55 at 3 Hz the plain spring is still about 0.2° at 450 ms
+  (not under 0.1°). A cosine fade from 0.9 to 1.35 periods (0.30 to 0.45 s at 3 Hz) brings it to 0;
+  the peak and the one overshoot are untouched.
+- **The write check is relative, on the head's tip.** `StickCheck`'s fixed 3 cm would pass a write that
+  does not show when the head moves under 3 cm. `WriteCheck` counts a check only while the written
+  joint is at least 1 cm off the game's, and matches when the drawn palette is nearer the written
+  place than half that. It watches the head block's joint farthest from the skull (it moves the most),
+  against the last two writes (the palette is filled after the hook, outside the slot's lock). It runs
+  once a session on `on`; a failure gives every head back and makes `on` act as `probe` until restart.
+- **Slots:** 4, keyed by `[person+0x278]+0x40`. A second punch on a head already reacting stacks on its
+  slot (up to 3 impulses, the oldest replaced). No first job within 100 ms: not taken. No job for 1 s
+  later: given up. The ragdoll taking him, or his palette moving: given up.
+
+Log lines (`tsushimavr.log`, prefix `hit react:`):
+
+- `hit react: probe: a punched head turns 12 deg at strength 1 (at most 18), nothing under 150 cm/s, ...`
+  (the switch, at start and on a change)
+- `hit react: Jin's head block by name: neck ..., skull ..., last ... (482 joints)` (once per Jin)
+- `hit react: the 656-joint rig (hashes ...): head block 9-531 (skull 14), 523 joints: 94% of Jin's head joints in it, 68 of his own, 0 of Jin's body (87% of its names Jin's head's): the head block passes`
+  (once per enemy rig: the contiguous-block hypothesis, answered)
+- `hit react: <who> punched at 152 cm (head; skull joint 17 by name, head block 12-493, 482 joints): fist 640 cm/s along (0.8,-0.5,0.1): strength 1.10 x size 1.0: peak 13.2 deg at the skull, 4.6 at the neck, 3.0 Hz: TAKEN slot 1 (probe: nothing written)`
+- `hit react: <who> NOT taken: <the punch killed him | a tap (under the floor) | the ragdoll owns him | a finisher holds him | his rig has no neck by name | head block a-b fails the check (the head block holds a body joint of Jin's (not a head's): 95% of Jin's head joints, 2 body joints, 530 joints) | head block a-b fails the check (joint n is 52 cm from his skull) | no job of his in 100 ms | 4 slots busy>`
+- `hit react: <who> the write STICKS (the head's tip, joint n: 4.1 cm off the game's, 4.0 written; 10 of 10 checks)`
+  or `does NOT stick ... until the game restarts` (`on` only)
+- `hit react: <who> over after 0.45 s: 40 jobs, 38 writes, most 12.9 deg (the head 4.8 cm), 0 refused writes; the head block's farthest joint 24 cm from his skull`
+
+## Stage 2 as built (2026-12-11, feat/hit-react-2, untested in the headset)
+
+Files: `src/game/HitReactBody.h` (pure), `src/game/HitReactBodyGame.cpp/.h`, more checks in
+`tests/hit_react_selftest.cpp` (125 in all). Entries: `RealHit ToDismember` (every landed blade hit on a
+person, `hitreact::body::NoteBlow`) and `RealHit PunchMeet` (`BodyKick`: every landed punch that is not
+to the head, plain and charged). The pose hook calls the body first, then the head (`hitreact::OnPoseJob`),
+so the head's kick rides on the body's turn.
+
+- **The chain, on Jin's names:** the chest 10 (turning 10..590), the mid spine 7 (7..590), the low
+  spine 5 (5..594), and the clavicles 498 (498..537) and 545 (545..585). The written region is his
+  5..594; the head block inside it is left to stage 1.
+- **The bone:** the spine joint nearest the contact takes the full turn, those below it half per link.
+  A slice or punch within 30 cm of an upper arm (499 / 546), and nearer it than the chest, also pulls
+  that clavicle (the spine then takes half). A thrust never pulls a shoulder. A contact over 25 cm from
+  every spine joint (a thigh, a far limb) gives the low spine 30%.
+- **The way:** a punch or thrust along its motion; a slice along the edge's drag (the motion less its
+  part along the steel), mixed 70/30 with the motion.
+- **The size:** the soft-knee strength (stage 1's), times `power` (clamped 0.5..1.5; punches 1), over
+  his stiffness (`SizeFor`). Defaults are small: **4 deg** at the struck spine joint at strength 1 (at
+  most 7), **6 deg** at a pulled shoulder (at most 10); spine 2.0 Hz, zeta 0.65 (ends at 0.68 s);
+  shoulder 3.5 Hz, zeta 0.6. Up to 3 stacked, each link capped at 1.3 x its max.
+- **Safety:** stage 1's fixed rule (a0a8ebef) on each block (`MapRig`: every joint found in Jin's order;
+  the region and each arm block 90% to 125% of Jin's size, holding at least 85% of Jin's joints of that
+  block by name and none of Jin's from outside it; his own joints allowed: the live 656-joint rig's
+  region is 631 joints, 89% of its names Jin's, and passes), then a pose check at
+  the first job (spine steps and chest-to-clavicle under 30 cm, clavicle-to-upper-arm under 25 cm, every
+  region joint within 150 cm of the chest). Every write keeps finite values within 40 cm of the game's.
+  Its own write check (the arm joint farthest from the low spine) demotes `on` to `probe` for both stages.
+  Not for animals, horses, allies, Kage-Kubi's target, a killing blow, a ragdolled man or a finisher's.
+- **The lookup:** `BodyRigOf` (HitReactBodyGame.cpp) uses the rule above, the same kind as the head
+  block's after fix/hit-react-rig; the old "90% of his names Jin's" rule refused every live enemy.
+- **Not built:** the guard-arm kick on a blocked hit (needs `BlockHit`/`BladeBlock` to name the arm).
+
+`hit_react.txt` words added: `body <deg>` (4; `body 0 shoulder 0` turns stage 2 off), `shoulder <deg>`
+(6), `body_hz <f>` (2.0). The switch `off | probe | on` is shared; no file is still `probe`.
+
+Log lines (prefix `hit react body:`):
+
+- `the 656-joint rig (hashes ...): spine 2/4/7, clavicles 536-575 and 583-623, region 2-632: at least 95% of Jin's joints in each block, 68 of his own in the region (89% of its names Jin's): the body passes` (indices from the selftest's model of that rig; the live body indices are not yet seen)
+- `<who> slice by a real hit at 120 cm (region 5-592): 640 cm/s, power 1.00, along (...): amount 1.10 (size 1.0): up to 4.4 deg at the spine, 6.6 at a shoulder: TAKEN slot 1 (probe: nothing written)`
+- `<who> NOT taken: <the blow killed him | a tap | the ragdoll owns him | a finisher holds him | his rig lacks a spine or shoulder joint by name (...) | his body 5-592 fails the pose check (joint n is 52 cm off) | 4 body slots busy>`
+- `<who> the write STICKS (the arm's tip, joint n: ...)` or `does NOT stick` (`on` only)
+- `<who> over after 0.68 s: struck at the chest, pulled the left shoulder: 50 jobs, 48 writes, most 4.2 deg at the spine, 6.1 at a shoulder (the body 3.9 cm), 0 refused writes`
+
+**Headset** (after the lookup fix; features on, record each bout): `probe` first, belly cuts, chest
+cuts, shoulder cuts, thrusts and body punches, soft and hard; the lines must show the body passing on
+every rig. Then `on`: the chest gives along the edge and comes back in about two thirds of a second, a
+shoulder cut drags that shoulder with the blade, a hard swing more than a soft one; no pop, no stretch
+at the hips or neck; look for `the write STICKS`.

@@ -413,6 +413,14 @@ void HoldLeftShoulder(unsigned ms, PressWho who) {
     }
 }
 
+void LetGoOfLeftShoulder(unsigned ms) {
+    const uint64_t until = GetTickCount64() + ms;
+    g_holdLbUntil.store(0, std::memory_order_relaxed);
+    uint64_t was = g_releaseLbUntil.load(std::memory_order_relaxed);
+    while (was < until && !g_releaseLbUntil.compare_exchange_weak(was, until, std::memory_order_relaxed)) {
+    }
+}
+
 unsigned long long LeftShoulderHoldLeft() {
     const uint64_t now = GetTickCount64();
     const unsigned long long pad = hold::Left(g_holdLbUntil.load(std::memory_order_relaxed),

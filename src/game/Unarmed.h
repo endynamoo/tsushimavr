@@ -17,9 +17,10 @@
 // `damage`, by the fist's own speed scale (fists move 3 to 10 m/s, blades 16 to 53), a jab along
 // the fist's way a little more, and the body part (Damage.h). Each person once per punch.
 //
-// H2, the arm guards: each forearm (Jin's posed arm, the elbow to 3 cm past the wrist, 5 cm
-// round) meets an enemy's attack within `reach` cm, as the blade does within 60. It guards in
-// front of his torso and above his hips (ArmInFront; `always`: anywhere). How fast it swings
+// H2, the arm guards: each forearm (Jin's posed arm, the elbow to over the hand, 5 cm round:
+// GuardForearm) meets an enemy's attack within `reach` cm, as the blade does within 60. It guards
+// in front of his torso, and below his hips reaching forward or out to the side (ArmPlaceOf;
+// `always`: anywhere). A pole's attack is at least a soft parry (PoleArmGrade). How fast it swings
 // into the attack where they meet makes a soft or a perfect parry (`soft`, `perfect`; the
 // blade's Against: into the attack, not along it); a forearm whose hand holds something only
 // blocks. Which of his guards meets an attack is the collision layer's rule (WeaponCollide.h
@@ -33,11 +34,14 @@
 #include <string>
 
 #include "game/BladeBlock.h"
+#include "game/PoleParry.h"
 #include "game/Charge.h"
 #include "game/Damage.h"
 #include "game/FistGate.h"
 #include "game/HeadKnock.h"
 #include "game/HeadLaunch.h"
+#include "game/PunchAssist.h"
+#include "game/PunchDash.h"
 #include "game/PunchHead.h"
 #include "game/HandWeapon.h"
 #include "game/Weapon.h"
@@ -97,6 +101,21 @@ inline const char* HandName(int side) { return side == 0 ? "left" : "right"; }
 //                        0.5); a number also turns it on
 //   head_launch_speed <cm/s> the slowest head punch that launches (100 to 3000; 700)
 //   head_launch_quiet <ms>   one launch a person this often at most (0 to 10000; 2000)
+// The punch assist and the open hand (PunchAssist.h, the owner 2026-12-11):
+//   assist <x>           the magnet: 0 none (the knuckles' rays alone) to 4; 3 since the punch
+//                        dash (the owner: "strengthen it by like 300%"), 1 its old volume (3)
+//   assist_reach <m>     an enemy this near Jin may draw a punch (0.5 to 3; 1.3)
+//   assist_speed <cm/s>  the slowest punch peak the magnet takes (50 to 3000; 300)
+//   open_hand <none> [<one>]  a punch's share with neither grip nor trigger, and with one of
+//                        them (0 to 1; 0.33 0.67); both is the whole punch, the critical
+// The punch dash (PunchDash.h, the owner 2026-12-11: "punch and dash towards people ... similar
+// to Mushin, but it's punches ... in real time"):
+//   dash on|off          a fast punch aimed at an enemy out of reach dashes Jin to him (on)
+//   dash_reach <m>       the farthest enemy it dashes to (1.5 to 10; 5)
+//   dash_speed <cm/s>    the slowest punch peak that dashes (100 to 3000; 300)
+//   dash_cone <deg>      how far off the gaze or the fist's way he may be (10 to 90; 40)
+//   dash_chain <s>       after a landed dash punch, the next one goes to another enemy (0 to 5;
+//                        1.5)
 // Where a punch met him (PunchHead.h, the live test of 2026-12-10: head punches read as the body):
 //   head_joint on|off    his neck joint decides the head first (on)
 //   head_reach <cm>      a fist this close to his neck joint, or above it, is on his head (5 to
@@ -141,6 +160,8 @@ struct Config {
     headknock::Settings head;   // head_ragdoll, head_knock (HeadKnock.h)
     headlaunch::Settings headLaunch;  // head_launch (HeadLaunch.h)
     punchhead::Settings headPart;     // head_joint, head_reach, head_at (PunchHead.h)
+    punchassist::Settings assist;     // assist, assist_reach, assist_speed, open_hand (PunchAssist.h)
+    punchdash::Settings dash;         // dash, dash_reach, dash_speed, dash_cone, dash_chain (PunchDash.h)
 };
 
 // `exists`: the file is in the game folder; `text`, what is in it.
@@ -150,8 +171,14 @@ inline Config Parse(bool exists, const std::string& text) {
     std::string words[64];
     int count = 0;
     std::string word;
+    // A '#' starts a comment to the end of its line (2026-12-11: a comment with "off" in it
+    // switched hand-to-hand off for 20 minutes of a headset test).
+    bool comment = false;
     for (size_t i = 0; i <= text.size() && count < 64; ++i) {
-        const char ch = i < text.size() ? text[i] : ' ';
+        char ch = i < text.size() ? text[i] : ' ';
+        if (ch == '#') comment = true;
+        if (ch == '\n' || ch == '\r') comment = false;
+        if (comment) ch = ' ';
         if (std::isspace(static_cast<unsigned char>(ch)) || ch == ',') {
             if (!word.empty()) {
                 words[count++] = word;
@@ -258,6 +285,32 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "launch") {
             number(i + 1, 0.0f, 30.0f, &c.charge.launch);
             number(i + 2, 0.1f, 3.0f, &c.charge.launchTime);
+        } else if (w == "assist") {
+            number(i + 1, 0.0f, punchassist::kMostAssist, &c.assist.assist);
+        } else if (w == "dash") {
+            if (i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {
+                c.dash.on = words[i + 1] == "on";
+                ++i;  // the switch's word, not the file's
+            }
+        } else if (w == "dash_reach") {
+            float m = NAN;
+            number(i + 1, 1.5f, 10.0f, &m);
+            if (std::isfinite(m)) c.dash.reach = m * 100.0f;
+        } else if (w == "dash_speed") {
+            number(i + 1, 100.0f, 3000.0f, &c.dash.speed);
+        } else if (w == "dash_cone") {
+            number(i + 1, 10.0f, 90.0f, &c.dash.cone);
+        } else if (w == "dash_chain") {
+            number(i + 1, 0.0f, 5.0f, &c.dash.chain);
+        } else if (w == "assist_reach") {
+            float m = NAN;
+            number(i + 1, 0.5f, 3.0f, &m);
+            if (std::isfinite(m)) c.assist.reach = m * 100.0f;
+        } else if (w == "assist_speed") {
+            number(i + 1, 50.0f, 3000.0f, &c.assist.speed);
+        } else if (w == "open_hand") {
+            number(i + 1, 0.0f, 1.0f, &c.assist.none);
+            number(i + 2, 0.0f, 1.0f, &c.assist.one);
         }
     }
     // The scale must rise: light, then firm, then hard; else all three are the defaults.
@@ -382,20 +435,99 @@ inline bool Forearm(const weapon::WeaponDef& d, const float elbow[3], const floa
 // A forearm guards when its middle is in front of his torso and above his hips: arms hanging at
 // his sides block nothing by accident. `forward` and `up` his torso's (1 long), `chest` and
 // `hips` their joints' places. `always`: anywhere.
-inline constexpr float kInFront = 8.0f;  // cm in front of the chest joint's plane
-inline bool ArmInFront(const float from[3], const float to[3], const float chest[3],
-                       const float forward[3], const float up[3], const float hips[3],
-                       bool always) {
-    if (always) {
-        return true;
+//
+// Low too (the owner, 2026-12-11: "we need to make it so we can block that spear swipe. I keep
+// trying to block it by putting my hand down, but it's not giving me the block"): below the hips,
+// down to kLowest under them (about his shins), a forearm guards when it reaches forward (in
+// front by kInFront) or is held out to the side (kOutSide from his middle), the way a hand put
+// down meets a low sweep; an arm hanging at his side still does not. The live log of 13:08:03 and
+// :07.954 that day: a spearman's and a halberd's attacks met no forearm ("block: an attack by
+// 4E8B88D5000: none (... no blade)", no "armguard:" line), the hands down for the sweep.
+inline constexpr float kInFront = 8.0f;   // cm in front of the chest joint's plane
+inline constexpr float kLowest = 70.0f;   // cm under the hips joint: the lowest that guards
+inline constexpr float kOutSide = 30.0f;  // cm out from his middle: held out to the side
+
+enum class ArmPlace : uint8_t {
+    Front,     // in front, above the hips (the guard as before)
+    Low,       // below the hips, reaching forward (a hand put down)
+    LowSide,   // below the hips, held out to the side
+    Anywhere,  // `always`
+    Behind,    // above the hips but not in front: no guard
+    Hanging,   // below the hips, at his side: no guard
+    TooLow,    // under kLowest: no guard
+    Unknown,   // the numbers are not finite
+};
+
+inline bool Guards(ArmPlace p) {
+    return p == ArmPlace::Front || p == ArmPlace::Low || p == ArmPlace::LowSide ||
+           p == ArmPlace::Anywhere;
+}
+
+inline const char* PlaceName(ArmPlace p) {
+    switch (p) {
+        case ArmPlace::Front: return "in front";
+        case ArmPlace::Low: return "low, in front";
+        case ArmPlace::LowSide: return "low, out to the side";
+        case ArmPlace::Anywhere: return "anywhere (always)";
+        case ArmPlace::Behind: return "not in front of him";
+        case ArmPlace::Hanging: return "hanging at his side";
+        case ArmPlace::TooLow: return "under his shins";
+        case ArmPlace::Unknown: return "not known";
     }
-    float front = 0.0f, above = 0.0f;
+    return "?";
+}
+
+inline ArmPlace ArmPlaceOf(const float from[3], const float to[3], const float chest[3],
+                           const float forward[3], const float up[3], const float hips[3],
+                           bool always) {
+    if (always) {
+        return ArmPlace::Anywhere;
+    }
+    // His side: forward crossed with up.
+    const float side[3] = {forward[1] * up[2] - forward[2] * up[1], forward[2] * up[0] - forward[0] * up[2],
+                           forward[0] * up[1] - forward[1] * up[0]};
+    float front = 0.0f, above = 0.0f, out = 0.0f;
     for (int k = 0; k < 3; ++k) {
         const float middle = 0.5f * (from[k] + to[k]);
         front += (middle - chest[k]) * forward[k];
         above += (middle - hips[k]) * up[k];
+        out += (middle - hips[k]) * side[k];
     }
-    return std::isfinite(front + above) && front >= kInFront && above >= 0.0f;
+    if (!std::isfinite(front + above + out)) {
+        return ArmPlace::Unknown;
+    }
+    if (above >= 0.0f) {
+        return front >= kInFront ? ArmPlace::Front : ArmPlace::Behind;
+    }
+    if (above < -kLowest) {
+        return ArmPlace::TooLow;
+    }
+    if (front >= kInFront) {
+        return ArmPlace::Low;
+    }
+    return std::fabs(out) >= kOutSide ? ArmPlace::LowSide : ArmPlace::Hanging;
+}
+
+inline bool ArmInFront(const float from[3], const float to[3], const float chest[3],
+                       const float forward[3], const float up[3], const float hips[3],
+                       bool always) {
+    return Guards(ArmPlaceOf(from, to, chest, forward, up, hips, always));
+}
+
+// The guard's capsule reaches over the hand (palm and fingers), not only 3 cm past the wrist: a
+// hand put down against a sweep meets it with the hand first. cm past the wrist.
+inline constexpr float kHandGuard = 14.0f;
+inline bool GuardForearm(const weapon::WeaponDef& d, const float elbow[3], const float wrist[3],
+                         float from[3], float to[3]) {
+    if (!Forearm(d, elbow, wrist, from, to)) {
+        return false;
+    }
+    float way[3] = {wrist[0] - elbow[0], wrist[1] - elbow[1], wrist[2] - elbow[2]};
+    const float size = Length(way);
+    for (int k = 0; k < 3; ++k) {
+        to[k] = wrist[k] + way[k] / size * std::fmax(d.guard.to, kHandGuard);
+    }
+    return true;
 }
 
 // --- The punch ----------------------------------------------------------------------------------
@@ -470,9 +602,16 @@ public:
                 ++number_;
             }
             count_ = 0;
+            peak_ = 0.0f;
+        } else if (fastest > peak_) {
+            peak_ = fastest;
         }
     }
     bool fast() const { return fast_; }
+    // The punch's fastest so far (cm/s; 0 between punches): its damage, stagger and knock-down
+    // read this, not the speed at contact (PunchAssist.h).
+    float peak() const { return peak_; }
+    int hits() const { return count_; }
     unsigned number() const { return number_; }
     bool May(uint64_t target) const {
         if (!fast_ || target == 0) {
@@ -496,6 +635,7 @@ private:
     int count_ = 0;
     uint64_t hit_[kMost] = {};
     unsigned number_ = 0;
+    float peak_ = 0.0f;
 };
 
 // --- The arm guards -----------------------------------------------------------------------------
@@ -570,6 +710,30 @@ private:
 inline blade::Guard ArmGrade(const blade::Crossing& at, const float arm[3], bool mayParry,
                              const Config& c, float reachScale = 1.0f, float* swing = nullptr) {
     return weapon::GuardGrade(ForearmsOf(c), at, arm, mayParry, reachScale, swing);
+}
+
+// A pole's attack (a spear's or a naginata's sweep or thrust) met by a forearm or hand held
+// across its shaft or head (the owner, 2026-12-11): within `reach` (times the pole's reach) it is
+// at least a soft parry, and a quick flick into it (the arm at `perfect` or faster, not along
+// with the pole) a perfect one, low or high; a hand that holds something only blocks. The
+// blade's pole rule (PoleParry.h) grades a held-still blade across the line as soft too.
+inline blade::Guard PoleArmGrade(const weapon::BlockSurface& s, const blade::Crossing& at,
+                                 const float arm[3], bool mayParry, float reachScale = 1.0f,
+                                 float* swing = nullptr) {
+    const float speed = std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]);
+    if (swing) {
+        *swing = std::isfinite(speed) ? speed : 0.0f;
+    }
+    if (!(at.distance <= s.reach * reachScale)) {
+        return blade::Guard::None;
+    }
+    if (!mayParry) {
+        return blade::Guard::Block;
+    }
+    if (std::isfinite(speed) && speed >= s.perfect && blade::IntoShaft(arm, at.move)) {
+        return blade::Guard::Perfect;
+    }
+    return blade::Guard::Soft;
 }
 
 // Whether an arm's guard may press LB for the game's own block or parry: only with the katana

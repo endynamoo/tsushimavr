@@ -24,6 +24,8 @@
 #include "game/ForeignWeaponGame.h"
 #include "game/FortressGame.h"
 #include "game/RaidsGame.h"
+#include "game/RaikenGame.h"
+#include "game/IbukiGame.h"
 #include "game/GameSound.h"
 #include "game/GashGame.h"
 #include "game/GearGame.h"
@@ -33,6 +35,7 @@
 #include "game/HandInteractGame.h"
 #include "game/HeadwearGame.h"
 #include "game/HitLog.h"
+#include "game/HitReactGame.h"
 #include "game/HitsToKillGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/ItemBannerGame.h"
@@ -153,6 +156,11 @@ void Build(Registry& r) {
     r.Add(&smokeatpoint::TableRow(), {.stage = kGadgetCounts});
     r.Add(&chihomura::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
     r.Add(&grasstouch::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
+    // Raiken's electricity on Jin's joints (RaikenGame.h): the same particle code, after grass touch.
+    r.Add(&raiken::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
+    // Ibuki's wind pulse (IbukiGame.h): the same particle code, after Raiken's; its gust is the
+    // blend's last wind write, so it wins over Mushin's for its second and a half.
+    r.Add(&ibuki::TableRow(), {.stage = kGadgetCounts, .reads = {AfterIai}});
     // The fight-start blur: the blend's first call (OnBlendFirst), before the hub's own.
     r.Add(&fightblur::TableRow(), {.reads = {AfterMushin}});
     r.Add(&challenge::TableRow(), {.reads = {AfterTanto}});
@@ -187,6 +195,7 @@ void Build(Registry& r) {
     r.Add(&deathprobe::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     r.Add(&handinteract::TableRow(), {.stage = kSwordTimer});
     r.Add(&ragdoll::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
+    r.Add(&hitreact::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     r.Add(&enemyweapons::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     // foreignweapon's removal gives a taken weapon back through enemyweapons, and its step
     // follows enemyweapons' (it reads its `take`): so after it.

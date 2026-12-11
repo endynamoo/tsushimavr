@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <string>
 
 #include "game/ChiHomura.h"
 
@@ -35,16 +36,18 @@ void TestName() { Check("name: Chi-Homura, one constant", std::strcmp(kName, "Ch
 void TestSettings() {
     Settings s = Parse(false, "");
     Check("settings: no file is ON (a development switch)", s.on);
-    Check("settings: the defaults", s.timeMs == 12000 && Near(s.steal, 0.25f) &&
-                                        s.cooldownMs == 30000 && Near(s.cost, 1.0f) &&
-                                        s.sheatheEnds && s.blade.count == 0 && s.aura.count == 0 &&
+    Check("settings: the defaults (a toggle: no time limit, the sheathe keeps it)",
+          s.timeMs == 0 && Near(s.steal, 0.25f) && s.cooldownMs == 0 && Near(s.cost, 1.0f) &&
+                                        !s.sheatheEnds && s.blade.count == 0 && s.aura.count == 0 &&
                                         s.drain == kBloodShot && s.bladePoints == 3 &&
                                         Near(s.bladeFrom, 20.0f) && Near(s.bladeTo, 80.0f) &&
                                         s.bladeJoint == -1 && Near(s.auraUp, 90.0f) &&
                                         s.auraJoint == -1 && s.everyMs == 400 &&
                                         Near(s.fade, 0.4f) && !s.probe);
     s = Parse(true, "");
-    Check("settings: an empty file is the defaults", s.on && s.timeMs == 12000);
+    Check("settings: an empty file is the defaults", s.on && s.timeMs == 0);
+    Check("settings: time 0 is forever, time 12 a limit",
+          Parse(true, "time 0").timeMs == 0 && Parse(true, "time 12").timeMs == 12000);
     s = Parse(true, "OFF");
     Check("settings: off", !s.on);
     s = Parse(true, "time 20, steal 0.5\ncooldown 10 cost 2 sheathe 0 every 0.25 fade 1");
@@ -53,7 +56,7 @@ void TestSettings() {
                                        !s.sheatheEnds && s.everyMs == 250 && Near(s.fade, 1.0f));
     s = Parse(true, "time 0.2 steal 9 cooldown 9999 cost 50 every 0.001 fade 9");
     Check("settings: out of range keeps the defaults",
-          s.timeMs == 12000 && Near(s.steal, 0.25f) && s.cooldownMs == 30000 &&
+          s.timeMs == 0 && Near(s.steal, 0.25f) && s.cooldownMs == 0 &&
               Near(s.cost, 1.0f) && s.everyMs == 400 && Near(s.fade, 0.4f));
     s = Parse(true, "effect 0xAABBCCDD11223344 effect 5 aura 0x1234 drain 0x77");
     Check("settings: the IDs", s.blade.count == 2 && s.blade.id[0] == 0xAABBCCDD11223344ull &&
@@ -228,6 +231,8 @@ Situation Ready(uint64_t now) {
 
 void TestGate() {
     Settings s;
+    s.cooldownMs = 30000;  // set by the player (none by default since 2026-12-11)
+    s.timeMs = 12000;      // set by the player (none by default since 2026-12-11)
     Burn burn;
     Situation in = Ready(1000);
     Check("gate: all clear", burn.Check(in, s) == Refuse::None);
@@ -301,7 +306,32 @@ void TestGate() {
 }
 
 void TestBurn() {
+    {
+        // The toggle (2026-12-11): no time limit, the sheathe keeps it, Stop turns it off.
+        const Settings d;
+        Burn burn;
+        burn.Start(100, true);
+        Watch t;
+        t.known = true;
+        t.now = 100 + 3600000;
+        t.drawn = true;
+        Check("toggle: an hour later it still burns", burn.Update(t, d) == End::None && burn.active());
+        t.drawn = false;
+        t.sheathed = true;
+        Check("toggle: sheathed after the draw it stays lit", burn.Update(t, d) == End::None && burn.active());
+        Check("toggle: its gesture again turns it off", burn.Stop(t.now + 5) && !burn.active() &&
+                                                            burn.endedAt() == t.now + 5);
+        Check("toggle: not twice", !burn.Stop(t.now + 6));
+        Check("toggle: its name", std::strcmp(EndName(End::Toggled), "?") != 0);
+        Settings test = d;
+        test.test = true;
+        Burn tb;
+        tb.Start(100, true);
+        t.now = 200;
+        Check("toggle: `test` still goes out at the sheathe", tb.Update(t, test) == End::Sheathed);
+    }
     Settings s;
+    s.sheatheEnds = true;  // "sheathe 1"
     Watch w;
     w.known = true;
     {
@@ -484,24 +514,139 @@ void TestLibrary() {
 }
 
 
+// The sword's trigger (2026-12-11): the right trigger with a sword-class weapon in the right hand.
+void TestSwordTrigger() {
+    RightHand r;
+    Check("wield: not known", WieldOf(r) == Wield::Unknown);
+    r.known = true;
+    Check("wield: bare hands are not a sword", WieldOf(r) == Wield::Empty);
+    r.katana = true;
+    Check("wield: the katana drawn in the right hand", WieldOf(r) == Wield::Sword);
+    r.tanto = true;
+    Check("wield: the tanto in the right hand (pinched beside the katana) is not",
+          WieldOf(r) == Wield::Tanto);
+    r = RightHand{};
+    r.known = true;
+    r.taken = 8;  // a Mongol saber
+    Check("wield: an enemy's saber", WieldOf(r) == Wield::Sword);
+    r.taken = 9;
+    Check("wield: the other saber", WieldOf(r) == Wield::Sword);
+    r.taken = 49;
+    Check("wield: an elite sword", WieldOf(r) == Wield::Sword);
+    r.taken = 7;
+    Check("wield: an enemy's katana", WieldOf(r) == Wield::Sword);
+    r.taken = 44;
+    Check("wield: a hook sword", WieldOf(r) == Wield::Sword);
+    r.taken = 6;
+    Check("wield: a tanto type is not a sword", WieldOf(r) == Wield::NotSword && !SwordType(6));
+    r.taken = 46;
+    Check("wield: the grenadier's dagger is not", WieldOf(r) == Wield::NotSword);
+    r.taken = 999;
+    Check("wield: an unknown type is not", WieldOf(r) == Wield::NotSword);
+    Check("wield: names", std::strcmp(WieldName(Wield::Tanto), "?") != 0 &&
+                              std::strcmp(WieldName(Wield::Empty), "?") != 0);
+    RightHand still;
+    still.speed = 50.0f;
+    RightHand swing;
+    swing.speed = 450.0f;
+    RightHand lost;
+    lost.speed = 1.0e9f;
+    RightHand nan;
+    nan.speed = std::numeric_limits<float>::quiet_NaN();
+    Check("swing: still / swinging / untracked / not a number",
+          !Swinging(still) && Swinging(swing) && Swinging(lost) && Swinging(nan));
+
+    // The hold: 0.5 s, once, armed again on letting go.
+    SwordTrigger h;
+    Check("sword hold: not before its time",
+          !h.Update(1000, true, true, false, false, 500) && !h.Update(1499, true, true, false, false, 500));
+    Check("sword hold: holding", h.holding());
+    Check("sword hold: lit at 0.5 s", h.Update(1500, true, true, false, false, 500));
+    Check("sword hold: once while still held", !h.Update(1600, true, true, false, false, 500) &&
+                                                   !h.Update(4000, true, true, false, false, 500));
+    Check("sword hold: again after a let-go", !h.Update(4100, true, false, false, false, 500) &&
+                                                  !h.Update(4200, true, true, false, false, 500) &&
+                                                  h.Update(4700, true, true, false, false, 500));
+    SwordTrigger z;
+    Check("sword hold: at time 0 too",
+          !z.Update(0, true, true, false, false, 500) && z.Update(500, true, true, false, false, 500));
+    // No sword: never; a trigger held before the sword came waits for a let-go.
+    SwordTrigger n;
+    Check("sword hold: bare hands never", !n.Update(0, false, true, false, false, 500) &&
+                                              !n.Update(5000, false, true, false, false, 500));
+    Check("sword hold: the sword came with the trigger already held: not counted",
+          !n.Update(5100, true, true, false, false, 500) && !n.Update(9000, true, true, false, false, 500) &&
+              n.waiting());
+    Check("sword hold: a fresh press counts", !n.Update(9100, true, false, false, false, 500) &&
+                                                  !n.Update(9200, true, true, false, false, 500) &&
+                                                  n.Update(9700, true, true, false, false, 500));
+    // A swing restarts the clock: half a second with the sword still.
+    SwordTrigger w;
+    Check("sword hold: a swing restarts the clock",
+          !w.Update(0, true, true, false, false, 500) && !w.Update(400, true, true, true, false, 500) &&
+              !w.Update(800, true, true, false, false, 500) && w.Update(900, true, true, false, false, 500));
+    // The dual wield pinch took this press: it never counts, the next press does.
+    SwordTrigger p;
+    Check("sword hold: a press the pinch took never counts",
+          !p.Update(0, true, true, false, true, 500) && !p.Update(2000, true, true, false, false, 500) &&
+              p.waiting());
+    Check("sword hold: the next press does", !p.Update(2100, true, false, false, false, 500) &&
+                                                 !p.Update(2200, true, true, false, false, 500) &&
+                                                 p.Update(2700, true, true, false, false, 500));
+    // The sword lost mid-hold (dropped, sheathed): it waits for a let-go.
+    SwordTrigger d;
+    Check("sword hold: the sword lost midway waits for a let-go",
+          !d.Update(0, true, true, false, false, 500) && !d.Update(300, false, true, false, false, 500) &&
+              !d.Update(400, true, true, false, false, 500) && !d.Update(2000, true, true, false, false, 500));
+
+    // The feel: lit, cooling down, refused, each its own.
+    Pulse lit[kMostPulses], cool[kMostPulses], no[kMostPulses];
+    const int nl = PulsesOf(Feel::Lit, lit), nc = PulsesOf(Feel::Cooldown, cool), nn = PulsesOf(Feel::Refused, no);
+    Check("feel: lit is one long strong pulse in both hands",
+          nl == 1 && lit[0].both && lit[0].strength >= 0.7f && lit[0].ms >= 120);
+    Check("feel: cooling down is two short ticks in the right hand",
+          nc == 2 && !cool[0].both && !cool[1].both && cool[0].atMs == 0 && cool[1].atMs >= 100 &&
+              cool[0].ms <= 60 && cool[1].ms > 0);
+    Check("feel: a refusal is one light buzz", nn == 1 && no[0].strength < lit[0].strength);
+    Check("feel: the cooldown differs from the refusal", nc != nn);
+
+    // The banner.
+    Check("banner: 12 s", CooldownBanner(12000) == "Chi-Homura: cooling down, 12 s");
+    Check("banner: rounded up", CooldownBanner(11001) == "Chi-Homura: cooling down, 12 s");
+    Check("banner: never 0 s while waiting", CooldownBanner(1) == "Chi-Homura: cooling down, 1 s");
+}
+
 void TestActivation() {
-    // The words (2026-12-08): the hold is the default, the old click behind a switch, `test`.
+    // The words (2026-12-11): the sword's trigger hold is the default; the pose, the click, `test`.
     Settings s = Parse(false, "");
-    Check("activation: the hold by default, no test, 0.5 s",
-          s.gesture == Gesture::Hold && !s.test && s.holdMs == 500 && HoldGesture(s) && !ClickGesture(s));
+    Check("activation: the sword's trigger by default, no test, 0.5 s",
+          s.gesture == Gesture::Trigger && !s.test && s.holdMs == 500 && TriggerGesture(s) &&
+              !PoseGesture(s) && !ClickGesture(s));
+    s = Parse(true, "gesture hold");
+    Check("activation: gesture hold (the old default's word) is the sword's trigger", s.gesture == Gesture::Trigger);
+    s = Parse(true, "gesture sword");
+    Check("activation: gesture sword the same", s.gesture == Gesture::Trigger);
+    s = Parse(true, "gesture pose");
+    Check("activation: gesture pose is the scabbard and hilt pose with the trigger",
+          PoseGesture(s) && !TriggerGesture(s) && !ClickGesture(s));
+    s = Parse(true, "gesture scabbard");
+    Check("activation: gesture scabbard the same", s.gesture == Gesture::PoseHold);
     s = Parse(true, "gesture click");
-    Check("activation: gesture click is the old R3 tap alone", ClickGesture(s) && !HoldGesture(s));
+    Check("activation: gesture click is the old R3 tap alone",
+          ClickGesture(s) && !TriggerGesture(s) && !PoseGesture(s));
     s = Parse(true, "gesture r3");
     Check("activation: gesture r3 the same", s.gesture == Gesture::Click);
     s = Parse(true, "gesture both hold 1.5");
-    Check("activation: both, and the hold's time", ClickGesture(s) && HoldGesture(s) && s.holdMs == 1500);
+    Check("activation: both (the sword's trigger or the tap), and the hold's time",
+          ClickGesture(s) && TriggerGesture(s) && !PoseGesture(s) && s.holdMs == 1500);
     s = Parse(true, "hold 9 hold 0.01");
     Check("activation: a hold out of range keeps 0.5 s", s.holdMs == 500);
     s = Parse(true, "gesture banana time 20");
-    Check("activation: an unknown gesture keeps the hold, the next word read",
-          s.gesture == Gesture::Hold && s.timeMs == 20000);
+    Check("activation: an unknown gesture keeps the sword's trigger, the next word read",
+          s.gesture == Gesture::Trigger && s.timeMs == 20000);
     Check("activation: test", Parse(true, "test").test && Parse(true, "ALWAYS").test);
-    Check("activation: names", std::strcmp(GestureName(Gesture::Hold), "?") != 0 &&
+    Check("activation: names", std::strcmp(GestureName(Gesture::Trigger), "?") != 0 &&
+                                   std::strcmp(GestureName(Gesture::PoseHold), "?") != 0 &&
                                    std::strcmp(GestureName(Gesture::Both), "?") != 0);
 
     // The trigger hold: 0.5 s of the pose and the trigger together, once, armed again on letting go.
@@ -523,8 +668,10 @@ void TestActivation() {
     TriggerHold z;
     Check("hold: at time 0 too", !z.Update(0, true, true, 500) && z.Update(501, true, true, 500));
 
+    TestSwordTrigger();
+
     // `test`: lit whenever the katana is drawn in the hand.
-    Settings t = Parse(true, "test");
+    Settings t = Parse(true, "test cooldown 30");
     Check("test: drawn and not burning lights", TestLights(t, true, true, false));
     Check("test: not drawn, burning, not known, off, or no test: not",
           !TestLights(t, true, false, false) && !TestLights(t, true, true, true) &&

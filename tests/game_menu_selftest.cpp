@@ -370,6 +370,171 @@ void Experience() {
     Check("xp log: a session's most", gate.Lines() == px::kMost && more == px::kMost - px::kFree - 1);
 }
 
+// The stuck "NEW GHOST WEAPON AVAILABLE" HUD notice (owner 2026-12-10): its text, the screens
+// looked through and the widget hidden.
+void Notices() {
+    Check("notice: the title", StuckNoticeText("NEW GHOST WEAPON AVAILABLE"));
+    Check("notice: mixed case", StuckNoticeText("New Ghost Weapon Available"));
+    Check("notice: the second line", StuckNoticeText("OPEN THE MENU TO UNLOCK"));
+    Check("notice: not the prompt", !StuckNoticeText("PRESS TO VIEW"));
+    Check("notice: not other text", !StuckNoticeText("Pin (760 m)") && !StuckNoticeText(""));
+    Check("keep_notice", Parse("keep_notice").keepNotice && !Parse("probe").keepNotice &&
+                             !Parse("keep_notice").unknown && !Parse("keep_notice").probe);
+
+    Screen hud;
+    hud.present = true;
+    hud.shown = true;
+    Check("notice: a shown HUD screen is looked through", NoticeScreen(8, hud));
+    Screen hidden = hud;
+    hidden.shown = false;
+    Check("notice: not a hidden one", !NoticeScreen(8, hidden));
+    Check("notice: not the game menu's pages", !NoticeScreen(32, hud) && !NoticeScreen(31, hud));
+    Check("notice: not the cards", !NoticeScreen(85, hud) && !NoticeScreen(86, hud));
+    Screen menu = hud;
+    menu.menu = true;
+    Check("notice: not a CMenu", !NoticeScreen(73, menu));
+
+    // A HUD screen: health (3 boxes), then the notice's widget (a CUi with an image, a group of
+    // its two lines, and the prompt), then the objective.
+    auto node = [](int depth, bool ui, bool box = false, bool text = false, bool notice = false) {
+        NoticeNode n;
+        n.depth = depth;
+        n.ui = ui;
+        n.box = box;
+        n.text = text;
+        n.notice = notice;
+        return n;
+    };
+    std::vector<NoticeNode> tree = {
+        node(0, true),                          // 0 the screen
+        node(1, true),                          // 1 health
+        node(2, false, true, true),             // 2
+        node(2, false, true, true),             // 3
+        node(2, false, true, true),             // 4
+        node(1, true),                          // 5 the notice's widget
+        node(2, false),                         // 6 its image
+        node(2, true),                          // 7 its lines (a CUi)
+        node(3, false, true, true, true),       // 8 NEW GHOST WEAPON AVAILABLE
+        node(3, false, true, true, true),       // 9 OPEN THE MENU TO UNLOCK
+        node(2, false, true, true),             // 10 PRESS (>) TO VIEW
+        node(1, true),                          // 11 the objective
+        node(2, false, true, true),             // 12
+    };
+    Check("notice: the widget, not the lines or the screen", NoticeTarget(tree, 8) == 5);
+    Check("notice: from the second line too", NoticeTarget(tree, 9) == 5);
+    Check("notice: not a text box that is not the notice", NoticeTarget(tree, 10) == -1);
+    Check("notice: out of range", NoticeTarget(tree, -1) == -1 && NoticeTarget(tree, 99) == -1);
+
+    // The notice alone on its screen: the screen itself.
+    std::vector<NoticeNode> alone = {node(0, true), node(1, false), node(1, false, true, true, true),
+                                     node(1, false, true, true)};
+    Check("notice: alone on its screen: the screen", NoticeTarget(alone, 2) == 0);
+
+    // Its widget is not a CUi and the screen holds more: nothing to hide (the text faded).
+    std::vector<NoticeNode> bare = tree;
+    bare[5].ui = false;
+    bare[7].ui = false;
+    Check("notice: no CUi of its own: none", NoticeTarget(bare, 8) == -1);
+    bare[7].ui = true;
+    Check("notice: only the lines' CUi: the lines", NoticeTarget(bare, 8) == 7);
+
+    // A big widget (many texts) is never taken.
+    std::vector<NoticeNode> big = {node(0, true), node(1, true)};
+    big.push_back(node(2, false, true, true, true));
+    for (int i = 0; i < kNoticeOtherTexts + 1; ++i) big.push_back(node(2, false, true, true));
+    Check("notice: a widget with more text than the notice's: none", NoticeTarget(big, 2) == -1);
+}
+
+void Reminders() {
+    using namespace tsv::gamemenu::reminder;
+    Check("reminder: kind 42's row", kManager + RowAt(kKind) == 0x3490168);
+    Check("reminder: letterbox 18's slot", kManager + SlotAt(18) == 0x348FB98 + 18 * 0x18);
+    Check("reminder: letterboxes 0..19", IsLetterbox(0) && IsLetterbox(19) && !IsLetterbox(20) &&
+                                             !IsLetterbox(-1) && !IsLetterbox(0x7FFFFFFF));
+    Check("reminder: names", std::string(LetterboxName(18)) == "Secondary" &&
+                                 std::string(LetterboxName(0)) == "Alert" &&
+                                 std::string(LetterboxName(-1)) == "none");
+
+    uint8_t row[0x18] = {};
+    Check("reminder: an all-zero row is not filled", ReadRow(row, sizeof(row)) == Row::Empty);
+    row[4] = 0x40;  // time set, letterbox 0
+    Check("reminder: letterbox 0 with the rest filled is routed", ReadRow(row, sizeof(row)) == Row::Routed);
+    row[0] = 18;
+    Check("reminder: letterbox 18 routed", ReadRow(row, sizeof(row)) == Row::Routed);
+    row[0] = row[1] = row[2] = row[3] = 0xFF;
+    Check("reminder: -1 is off", ReadRow(row, sizeof(row)) == Row::Off);
+    row[0] = 20;
+    row[1] = row[2] = row[3] = 0;
+    Check("reminder: 20 is off", ReadRow(row, sizeof(row)) == Row::Off);
+    uint8_t only[0x18] = {18};
+    Check("reminder: only the id set: routed", ReadRow(only, sizeof(only)) == Row::Routed);
+
+    int write = 99;
+    Check("reminder: routed, not kept: -1", NextRow(Row::Routed, 18, 18, false, &write) && write == -1);
+    write = 99;
+    Check("reminder: routed, kept: no write", !NextRow(Row::Routed, 18, 18, true, &write) && write == 99);
+    Check("reminder: off, not kept: no write", !NextRow(Row::Off, -1, 18, false, &write));
+    Check("reminder: empty: no write", !NextRow(Row::Empty, 0, 18, false, &write) &&
+                                           !NextRow(Row::Empty, 0, 18, true, &write));
+    Check("reminder: kept after ours: back to 18", NextRow(Row::Off, -1, 18, true, &write) && write == 18);
+    Check("reminder: kept, never routed: no write", !NextRow(Row::Off, -1, -1, true, &write));
+    Check("reminder: kept, the game's own other value: no write", !NextRow(Row::Off, 25, 18, true, &write));
+
+    Check("reminder: counts", CountOk(0) && CountOk(kMostEntries) && !CountOk(-1) &&
+                                  !CountOk(kMostEntries + 1));
+    std::vector<Entry> entries = {
+        {0x1000, 42, 42, true},   // the reminder
+        {0x2000, 41, 41, true},   // SecondaryGeneric: never touched
+        {0x1000, 42, 42, true},   // the same message twice: once
+        {0x3000, 42, 43, true},   // the message says another kind: left
+        {0x4000, 42, 42, false},  // in another letterbox: left (DEQUEUE looks in msg+0x48)
+        {0, 42, 42, true},        // no message
+        {0x5000, 42, 42, true},   // a second reminder
+    };
+    const std::vector<uintptr_t> out = ToRemove(entries);
+    Check("reminder: only kind 42 in this letterbox, each once",
+          out.size() == 2 && out[0] == 0x1000 && out[1] == 0x5000);
+    Check("reminder: none queued: none", ToRemove({}).empty());
+}
+
+// Crash 2026-12-11 15:14: the fail screen's time stops are the game's own (GameMenu.h FailHold).
+void FailScreen() {
+    Screen fail;
+    fail.present = true;
+    fail.shown = true;
+    fail.active = true;
+    fail.menu = true;
+    fail.menuActive = true;
+    fail.options = true;
+    fail.pauseKind = 9;
+    Check("fail: MissionFail as logged at 15:14:41 is up", FailScreenUp(kMissionFailScreen, fail));
+    Check("fail: not a menu screen (the menus' sign unchanged)", !IsMenuScreen(kMissionFailScreen));
+    Check("fail: another screen with the same state is not the fail", !FailScreenUp(57, fail));
+    Screen hiddenMenu = fail;
+    hiddenMenu.shown = false;
+    Check("fail: hidden with its menu active is up", FailScreenUp(kMissionFailScreen, hiddenMenu));
+    Screen gone;
+    gone.present = true;
+    gone.menu = true;
+    Check("fail: hidden, menu inactive is not up", !FailScreenUp(kMissionFailScreen, gone));
+    Check("fail: not registered is not up", !FailScreenUp(kMissionFailScreen, Screen{}));
+
+    FailHold hold;
+    Check("fail hold: never seen, not held", !hold.Held(0) && !hold.Held(100000));
+    hold.Update(false, 1000);
+    Check("fail hold: no screen, not held", !hold.Held(1000));
+    hold.Update(true, 2000);
+    Check("fail hold: the screen up, held", hold.Held(2000));
+    hold.Update(true, 2700);  // 15:14:41.98: the tutorial unfreeze's moment
+    Check("fail hold: 0.8 s into the screen, held", hold.Held(2781));
+    hold.Update(false, 3000);
+    Check("fail hold: just gone, held", hold.Held(3000));
+    Check("fail hold: gone 4.9 s, held", hold.Held(2700 + kFailHoldMs - 1));
+    Check("fail hold: gone the whole hold, let go", !hold.Held(2700 + kFailHoldMs));
+    hold.Update(true, 20000);
+    Check("fail hold: a second death holds again", hold.Held(20000) && hold.Held(20000 + kFailHoldMs - 1));
+}
+
 int main() {
     Parsing();
     Screens();
@@ -379,6 +544,9 @@ int main() {
     Deciding();
     Cards();
     Experience();
+    Notices();
+    Reminders();
+    FailScreen();
     std::printf("game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

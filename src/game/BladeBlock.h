@@ -551,4 +551,112 @@ inline bool IsSlip(double sinceGuard, float healthBefore, float healthNow, bool 
     return swordLeft || healthNow < healthBefore - 0.01f;  // false for numbers that are not
 }
 
+// The hit of an attack on Jin (BlockHit.cpp Meets), live 2026-12-11 12:25:48 (the owner: "I
+// think I parried and died at the same time"): a spearman's red thrust hit at :48.254 with the
+// blade 28.2 cm from the shaft at 45.9 degrees; Meet's sword gate (kBlock 45) said none, so the
+// pole's own rule (PoleParry.h ClassifyPoleThrust, up to its blockOff) never graded it, and
+// 33 ms later the mod judged a perfect parry against the attack that had already struck.
+//
+// Whether the hit's grade goes on to the swing rules (game_parry.txt): the angle gate found a
+// guard, or the attack is a pole's and the blade is within its reach (`poleMeet` cm: the pole's
+// rule grades the angle itself).
+inline bool GradeAtHit(Guard meet, bool pole, float distance, float poleMeet) {
+    return meet != Guard::None || (pole && distance >= 0.0f && distance <= poleMeet);
+}
+
+// The blade, closing in on the attack at its hit (Recent::Closing: `distance` cm now, `eta` s
+// to reach it at that speed), is within `meet` cm in `ahead` s: the hit request comes a frame or
+// two before the blades cross (the same fight, :48.827: 60.2 cm at the hit, 12.2 cm 48 ms later,
+// and Jin died to it). A blade that is not closing, or further, misses as before.
+inline constexpr double kMeetAhead = 0.05;  // s
+inline bool MeetsSoon(float distance, float eta, float meet, double ahead = kMeetAhead) {
+    if (!(distance >= 0.0f) || !(meet > 0.0f) || !(eta > 0.0f) || !std::isfinite(eta) ||
+        eta >= 1.0e8f || !(ahead >= 0.0)) {
+        return false;
+    }
+    if (distance <= meet) {
+        return true;
+    }
+    const double speed = static_cast<double>(distance) / eta;  // eta = distance / speed
+    return (distance - meet) / speed <= ahead;
+}
+
+// After a hit of an attack that the blade did not meet, that attack has struck: no guard (LB,
+// the guard by key) is judged against it for this long, so no "perfect parry" is said for a
+// blow that already landed (:48.287, 33 ms after the spear's hit; :48.875, 48 ms after the
+// sword's that downed Jin). The next attack of a series comes 0.48 s after at the least.
+inline constexpr double kAfterUnmetHit = 0.45;  // s
+inline bool HitCameUnmet(double sinceHit) {
+    return sinceHit >= 0.0 && sinceHit <= kAfterUnmetHit;
+}
+
+// An attacker with no health left (the mod's own counter killed him a frame before his hit
+// came, :48.245 and :48.254): his hit is no hit. `most`: his most health (0 when not read).
+inline bool DeadAttacker(float health, float most) {
+    return most > 0.0f && std::isfinite(health) && health <= 0.0f;
+}
+
+// A perfect parry's geometry. The owner (live 2026-12-11 14:11:53.894 and :54.121): "I did a
+// stab, and it shouldn't have hit, but it did hit." Jin's own swing at a Shieldman (swing 44,
+// told toward him 23 ms before) closed on the Shieldman's held blade at 838 cm/s, and the guard
+// was judged a PERFECT parry with the blades 62.0 cm apart, 100 ms before they would meet, before
+// any hit window; another at 87.9 cm, 177 ms. The closing speed was Jin's swing, not an attack,
+// and every perfect now opens the dash-kill (ParryCounter.h), a sure kill through his guard. The
+// timing (parry_window, perfect_speed: the owner's 20% easier) stays; the geometry is tight:
+//   - the blades meet: within kPerfectApart cm (times the weapon's reach), or within
+//     kPerfectSoonApart while they will meet in kPerfectSoon s (a fast swing between two frames);
+//     a pole's thrust, timed by its point, by how far its line is from the blade;
+//   - an attack: its hit window open, or the game grading its attack on Jin (`attackOn`);
+//   - coming at Jin: the attacker's blade moves toward Jin's chest at kAtJin cm/s or more
+//     (`towardJin`, cm/s; kTowardNotAsked where the hit itself tells, NaN when not known).
+inline constexpr float kPerfectApart = 25.0f;      // cm between the blades
+inline constexpr float kPerfectSoonApart = 50.0f;  // cm, while they meet in kPerfectSoon
+inline constexpr float kPerfectSoon = 0.03f;       // s
+inline constexpr float kAtJin = 200.0f;            // cm/s of the attacker's blade toward Jin
+inline constexpr float kTowardNotAsked = 1.0e9f;
+
+enum class PerfectWhy { Meets, Apart, NoAttack, NotAtJin };
+
+inline const char* PerfectWhyName(PerfectWhy why) {
+    return why == PerfectWhy::Meets      ? "the blades meet, an attack coming at Jin"
+           : why == PerfectWhy::Apart    ? "the blades too far apart to meet yet"
+           : why == PerfectWhy::NoAttack ? "no attack: no hit window, the game grades none on Jin"
+                                         : "the attacker's blade not coming at Jin";
+}
+
+inline PerfectWhy PerfectMeets(float apart, float eta, float reach, bool byPoint, bool attackOn,
+                               float towardJin) {
+    if (!attackOn) {
+        return PerfectWhy::NoAttack;
+    }
+    if (!(towardJin >= kAtJin)) {  // not a number, too
+        return PerfectWhy::NotAtJin;
+    }
+    if (!(reach > 0.0f) || !std::isfinite(reach)) reach = 1.0f;
+    if (!(apart >= 0.0f) || !std::isfinite(apart)) {
+        return PerfectWhy::Apart;
+    }
+    if (apart <= kPerfectApart * reach) {
+        return PerfectWhy::Meets;
+    }
+    const bool soon = !byPoint && eta >= 0.0f && eta <= kPerfectSoon;
+    return soon && apart <= kPerfectSoonApart * reach ? PerfectWhy::Meets : PerfectWhy::Apart;
+}
+
+// How fast a blade at `at`, moving `move` (cm/s), comes toward `chest` (cm/s; below 0 away), or
+// NaN when not known.
+inline float TowardPoint(const float at[3], const float move[3], const float chest[3]) {
+    float d[3], size = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        d[k] = chest[k] - at[k];
+        size += d[k] * d[k];
+    }
+    if (!(size > 1.0f) || !std::isfinite(size)) {
+        return std::nanf("");
+    }
+    size = std::sqrt(size);
+    const float toward = (move[0] * d[0] + move[1] * d[1] + move[2] * d[2]) / size;
+    return std::isfinite(toward) ? toward : std::nanf("");
+}
+
 }  // namespace tsv::blade

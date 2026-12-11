@@ -19,6 +19,7 @@
 #include "game/SeamlessBootGame.h"
 #include "game/VrMainMenu.h"
 #include "game/VrMainMenuPanel.h"
+#include "platform/CrashGuard.h"
 
 namespace tsv::vrmainmenu {
 namespace {
@@ -35,6 +36,14 @@ std::wstring g_dir;
 std::vector<SaveEntry> g_saves;  // under g_mutex
 bool g_hasSave = false;          // under g_mutex: Continue can load something
 bool g_autoLoadTicked = false;   // under g_mutex: the box (menu_auto_load=1)
+
+// The auto load's run (VrMainMenu.h AutoRun): the panel up with its spinner while the newest
+// save loads; B cancels (the menu in time, else a restart into the menu).
+AutoRun g_auto;                  // under g_mutex
+std::string g_autoSave;          // under g_mutex: what it loads ("Autosave   2026-12-11 14:12")
+std::atomic<bool> g_autoRunning{false};
+std::atomic<bool> g_restartTried{false};  // once a launch: B twice never closes the game twice
+constexpr uint64_t kSpinStepMs = 90;      // the spinner's step (the panel redrawn at that rate)
 
 // The XR thread's.
 Machine g_machine;
@@ -198,15 +207,19 @@ void SaveAutoLoad(bool on) {
 void Open(const char* why) {
     const bool fresh = StartFreshOffered();
     const bool yard = g_yard.load(std::memory_order_relaxed);
-    g_machine.Open(g_hasSave, g_autoLoadTicked, g_saves, fresh, yard);
+    if (g_auto.Running()) {
+        g_machine.OpenAuto(g_hasSave, g_saves, fresh, yard, AutoLine(g_auto.state(), g_autoSave, g_autoLoadTicked));
+    } else {
+        g_machine.Open(g_hasSave, g_autoLoadTicked, g_saves, fresh, yard);
+    }
     if (!fresh) Log("vr main menu: Start fresh greyed (the mod's own save is not in use this launch)");
     g_open = true;
     g_placed = false;
     g_dirty = true;
     g_dotKey[0] = g_dotKey[1] = -1;
     Log("vr main menu: SHOWN (%s): the panel 1.2 m ahead; the lasers on both hands (trigger clicks), the sticks "
-        "move the highlight, A clicks, B goes back",
-        why);
+        "move the highlight, A clicks, B %s",
+        why, g_auto.Running() ? "cancels the auto load (the spinner by the Auto load box)" : "goes back");
 }
 
 }  // namespace
@@ -222,16 +235,32 @@ void Setup(const std::wstring& dir) {
     const bool yard = YardFromText(menuText);
     g_yard.store(vr && yard, std::memory_order_relaxed);
     bool stateThere = false;
-    const AutoLoad autoLoad = AutoLoadFromText(ReadAll(dir + kStateFile, &stateThere));
+    const std::string stateText = ReadAll(dir + kStateFile, &stateThere);
+    const AutoLoad autoLoad = AutoLoadFromText(stateText);
+    // menu_once=1: the last start's auto load was cancelled with a restart: the menu this once.
+    const bool menuOnce = MenuOnceFromText(stateText);
+    if (menuOnce) {
+        std::ofstream file(dir + kStateFile, std::ios::binary | std::ios::trunc);
+        file << WithMenuOnce(stateText, false);
+        Log("vr main menu: menu_once=1 in tsushimavr_state.txt (the last start's auto load was cancelled): the menu "
+            "this start; the line %s",
+            file ? "is dropped (one start only)" : "could NOT be dropped");
+    }
     std::string where;
     std::vector<SaveEntry> saves = ScanSaves(&where);
     const bool hasSave = NewestContinue(saves) >= 0;
-    const Boot boot = Decide(vr, autoLoad, hasSave);
+    const Boot boot = Decide(vr, autoLoad, hasSave, menuOnce);
     {
         std::lock_guard lock(g_mutex);
         g_saves = saves;
         g_hasSave = hasSave;
         g_autoLoadTicked = autoLoad == AutoLoad::On;
+        if (boot.autoLoad) {
+            const int newest = NewestContinue(saves);
+            g_autoSave = newest >= 0 ? saves[static_cast<size_t>(newest)].label : std::string("the newest save");
+            g_auto.Start();
+            g_autoRunning.store(true, std::memory_order_relaxed);
+        }
     }
     g_wanted.store(vr, std::memory_order_relaxed);
     g_menuUp.store(boot.menu, std::memory_order_relaxed);
@@ -248,6 +277,11 @@ void Setup(const std::wstring& dir) {
             newest >= 0 ? saves[static_cast<size_t>(newest)].label.c_str() : "nothing (only backups)");
     }
     Log("vr main menu: the boot: %s", boot.why);
+    if (boot.autoLoad) {
+        Log("vr main menu: auto load: %s (the panel stays up with a spinner by the Auto load box; B cancels: the "
+            "menu before the game's load, a restart into the menu after it)",
+            AutoStateName(AutoState::Waiting));
+    }
     Log("vr main menu: Practice yard %s", yard ? (hasSave ? "offered (main_menu.txt: yard on)"
                                                           : "offered but greyed (no save to load)")
                                                : "greyed (main_menu.txt has no `yard on`)");
@@ -258,6 +292,8 @@ bool Wanted() { return g_wanted.load(std::memory_order_relaxed); }
 bool YardWanted() { return g_yard.load(std::memory_order_relaxed); }
 
 bool MenuUp() { return g_wanted.load(std::memory_order_relaxed) && g_menuUp.load(std::memory_order_relaxed); }
+
+bool AutoRunning() { return g_autoRunning.load(std::memory_order_relaxed); }
 
 void OpenMenu(const char* why) {
     if (!Wanted() || g_menuUp.exchange(true, std::memory_order_relaxed)) return;
@@ -276,7 +312,7 @@ namespace {
 // The XR thread's frame, under g_mutex: the picks it made in `picked`.
 XrOut UpdateLocked(const XrIn& in, Output* picked) {
     XrOut out;
-    const bool up = g_menuUp.load(std::memory_order_relaxed);
+    const bool up = g_menuUp.load(std::memory_order_relaxed) || g_auto.Running();
     if (g_panelFailed || !up) {
         if (g_open) {
             g_open = false;
@@ -313,6 +349,19 @@ XrOut UpdateLocked(const XrIn& in, Output* picked) {
     }
     if (!g_placed) return out;
     out.shown = true;
+    // The auto load's spinner and line.
+    if (g_machine.autoRun()) {
+        const int spin = static_cast<int>((GetTickCount64() / kSpinStepMs) % kSpinDots);
+        if (spin != g_machine.spin()) {
+            g_machine.SetSpin(spin);
+            g_dirty = true;
+        }
+        const std::string line = AutoLine(g_auto.state(), g_autoSave, g_autoLoadTicked);
+        if (line != g_machine.autoLine()) {
+            g_machine.SetAutoLine(line);
+            g_dirty = true;
+        }
+    }
 
     Input input;
     for (int h = 0; h < 2; ++h) {
@@ -362,6 +411,11 @@ XrOut UpdateLocked(const XrIn& in, Output* picked) {
     if (o.action == Action::Continue || o.action == Action::LoadSlot || o.action == Action::NewGame ||
         o.action == Action::PracticeYard) {
         g_pending = Pending{o.action, o.slot, GetTickCount64()};
+        const AutoStep done = g_auto.Finish("a pick from the menu loads");
+        if (done.changed) {
+            g_autoRunning.store(false, std::memory_order_relaxed);
+            Log("vr main menu: auto load: %s (%s)", AutoStateName(g_auto.state()), done.why);
+        }
     }
     *picked = o;
     // The picture.
@@ -416,15 +470,118 @@ void PickNow(const Output& o) {
     }
 }
 
+// B while the auto load runs (`untick`: the box unticked instead). Before the game's load:
+// the menu in its place (the boot refuses the load). After: the game restarts into the menu.
+void CancelAuto(bool untick) {
+    AutoState state;
+    {
+        std::lock_guard lock(g_mutex);
+        state = g_auto.state();
+    }
+    bool inTime = false;
+    if (state == AutoState::Waiting) {
+        // Up first: the boot's next tick keeps its menu flag (no load taken while it is up).
+        g_menuUp.store(true, std::memory_order_relaxed);
+        inTime = seamless::CancelAutoLoad();
+        if (!inTime) g_menuUp.store(false, std::memory_order_relaxed);
+    }
+    std::lock_guard lock(g_mutex);
+    const AutoStep s = g_auto.Cancel(GetTickCount64(), inTime, untick);
+    Log("vr main menu: auto load: %s %s: %s (%s)", untick ? "the box unticked" : "B pressed",
+        AutoStateName(state), s.changed ? AutoStateName(g_auto.state()) : "nothing changes", s.why);
+    if (!s.changed) return;
+    g_dirty = true;
+    if (s.showMenu) {
+        g_autoRunning.store(false, std::memory_order_relaxed);
+        g_machine.EndAuto(untick ? "Auto load is off: pick what to play."
+                                 : "Auto load cancelled: pick what to play. (The box stays as it is for the next start.)");
+        Log("vr main menu: the menu in the auto load's place: nothing loads until a pick");
+    } else if (g_auto.state() == AutoState::Restarting) {
+        g_machine.ShowRestart("Cancelling: restarting to the menu",
+                              "The game closes and starts again at this menu. Your save is not touched.");
+    }
+}
+
+// The restart into the menu (once a launch): menu_once=1 in the state file (read back), the
+// launcher started to wait for this process and start the game again through Steam, then the
+// process ends here, at once: the game writes nothing on the way out (no save, no options),
+// and its own close (WM_CLOSE) is not waited for in the middle of its load. Any step failing:
+// nothing is closed, the load goes on, and the panel goes.
+void RestartToMenu() {
+    if (g_restartTried.exchange(true)) return;
+    const std::wstring state = g_dir + kStateFile;
+    const std::string before = ReadAll(state, nullptr);
+    const char* failed = nullptr;
+    {
+        std::ofstream file(state, std::ios::binary | std::ios::trunc);
+        file << WithMenuOnce(before, true);
+    }
+    if (!MenuOnceFromText(ReadAll(state, nullptr))) failed = "menu_once=1 could not be written to tsushimavr_state.txt";
+    const std::wstring exe = g_dir + L"TsushimaVR.exe";
+    if (!failed && GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) failed = "TsushimaVR.exe is not in the game folder";
+    if (!failed) {
+        std::wstring command = L"\"" + exe + L"\" " + kRestartGameArg + L" " + std::to_wstring(GetCurrentProcessId());
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else {
+            failed = "the launcher could not be started";
+        }
+    }
+    if (failed) {
+        {
+            std::ofstream file(state, std::ios::binary | std::ios::trunc);
+            file << WithMenuOnce(before, false);
+        }
+        std::lock_guard lock(g_mutex);
+        const AutoStep s = g_auto.RestartFailed();
+        g_autoRunning.store(false, std::memory_order_relaxed);
+        g_dirty = true;
+        Log("vr main menu: auto load: the restart could NOT be done (%s): %s; the game's load goes on", failed,
+            s.why);
+        return;
+    }
+    Log("vr main menu: auto load: restarting to the menu: menu_once=1 written, TsushimaVR.exe %ls %lu waits for this "
+        "game to end and starts it again through Steam; the game ends now (nothing written on the way out)",
+        kRestartGameArg, GetCurrentProcessId());
+    LogFlush();
+    crash::MarkExited();  // not a crash: the launcher offers no safe mode for it
+    TerminateProcess(GetCurrentProcess(), 0);
+}
+
 }  // namespace
 
 XrOut XrUpdate(const XrIn& in) {
     Output picked;
     XrOut out;
     bool stale = false;
+    bool restart = false;
+    bool autoPanel = false;
+    // The boot's state, asked before our lock (seamless's lock is never taken under ours).
+    const seamless::AutoInfo info = Wanted() ? seamless::Info() : seamless::AutoInfo{};
     {
         std::lock_guard lock(g_mutex);
+        if (g_auto.Running() || g_auto.state() == AutoState::Cancelled) {
+            const AutoStep step = g_auto.Update(GetTickCount64(), info.loadTaken && !info.menuLoad, info.arriving,
+                                                info.holding);
+            if (step.changed) {
+                Log("vr main menu: auto load: %s (%s)", AutoStateName(g_auto.state()), step.why);
+                g_dirty = true;
+                if (!g_auto.Running() && g_auto.state() != AutoState::Cancelled) {
+                    g_autoRunning.store(false, std::memory_order_relaxed);
+                }
+                if (g_auto.state() == AutoState::Restarting) {
+                    g_menuUp.store(false, std::memory_order_relaxed);
+                    g_machine.ShowRestart("Cancelling: restarting to the menu",
+                                          "The game closes and starts again at this menu. Your save is not touched.");
+                }
+            }
+            restart = step.restart;
+        }
         out = UpdateLocked(in, &picked);
+        autoPanel = g_machine.autoRun();
         if (g_pending.action != Action::None && GetTickCount64() - g_pending.at >= kPickWaitMs) {
             stale = true;
             g_pending = Pending{};
@@ -437,6 +594,11 @@ XrOut XrUpdate(const XrIn& in) {
         CloseMenu("the pick was not taken");
     }
     PickNow(picked);
+    // B (or the box unticked) while the auto load runs.
+    if (autoPanel && (picked.cancel || picked.action == Action::AutoLoadOff)) {
+        CancelAuto(!picked.cancel);
+    }
+    if (restart) RestartToMenu();
     return out;
 }
 
@@ -542,6 +704,8 @@ void PanelFailed() {
         std::lock_guard lock(g_mutex);
         if (g_panelFailed) return;
         g_panelFailed = true;
+        // No panel for the auto load's spinner: holding B is its way to the menu again.
+        if (g_auto.Finish("its panel could not be made").changed) g_autoRunning.store(false, std::memory_order_relaxed);
     }
     Log("vr main menu: its panel could not be made: no menu this launch; the realm lifts onto the title");
     if (MenuUp()) {

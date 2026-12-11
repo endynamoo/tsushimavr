@@ -39,6 +39,7 @@ struct Input {
     bool runtimeLibrary = false;     // the .dll the .json names is there
     bool folderWritable = false;     // the game folder (settings, logs)
     std::vector<std::wstring> proxies;  // other D3D hooks in the game folder
+    bool gameFrameGen = false;       // the game's settings have FrameGen (or DLSSG) on now
 };
 
 inline std::vector<Item> Check(const Input& in) {
@@ -77,6 +78,10 @@ inline std::vector<Item> Check(const Input& in) {
     }
     for (const std::wstring& proxy : in.proxies) {
         add(Level::Warn, L"Also hooks the game: " + proxy);
+    }
+    if (!in.flat && in.gameFrameGen) {
+        // Informational: Play writes it off for VR, and the mod holds FSR's off in VR.
+        add(Level::Warn, L"Game frame generation on: Play turns it off for VR");
     }
     return items;
 }

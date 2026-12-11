@@ -6,6 +6,8 @@
 // 4. The game's grip: the hand in the weapon's frame round-trips, also with a scaled matrix.
 // 5. A followed weapon's life: held, let go, Dynamic, falling, at rest, moved, gone.
 // 6. The force pull's item: a loose enemy weapon pointed at is the target; beyond reach not.
+// 7. The P0 probe (docs/MORE-WEAPONS.md): the `probe` word, a box's three axes, a hand along it
+//    from the butt, a shield's face against his facing, and Jin's hold over a weapon's life.
 
 #include <cmath>
 #include <cstdio>
@@ -180,8 +182,65 @@ void TestPull() {
 
 }  // namespace
 
+void TestProbe() {
+    const Switch p = ParseSwitch(true, "take probe");
+    Check("probe: the word", p.on && p.probe && p.take && !ParseSwitch(true, "take").probe &&
+                                 !ParseSwitch(true, "on").probe &&
+                                 !ParseSwitch(true, "probe off").probe);
+    char text[640];
+    Check("probe: described with take", DescribeSwitch(p, text, sizeof(text)) > 0 &&
+                                            std::strstr(text, "PROBE") && std::strstr(text, "TAKE"));
+    Check("probe: described alone", DescribeSwitch(ParseSwitch(true, "probe"), text, sizeof(text)) > 0 &&
+                                        std::strstr(text, "PROBE") && std::strstr(text, "read only"));
+
+    // A shield 62 cm along Z, 58 wide, 6 thick along Y; a halberd -126..142.
+    const float sl[4] = {-29, -3, -31, 1}, sh[4] = {29, 3, 31, 1};
+    const Axes s = AxesOf(sl, sh);
+    Check("probe: a shield's axes", s.thin == 1 && s.longest == 2 && Near(s.size[1], 6.0f, 1e-4f) &&
+                                        AxisName(s.thin) == 'Y' && AxisName(-1) == '?');
+    const float hl[4] = {-4, -2, -126, 1}, hh[4] = {4, 2, 142, 1};
+    const Axes h = AxesOf(hl, hh);
+    Check("probe: a halberd's axes", h.thin == 1 && h.longest == 2 && Near(h.size[2], 268.0f, 1e-3f));
+    const float bad[4] = {NAN, 5, 10, 1};
+    const Axes b = AxesOf(bad, hh);
+    Check("probe: a NaN axis is neither", std::isnan(b.size[0]) && b.thin != 0 && b.longest != 0);
+    Check("probe: the hand from the butt", Near(FromButt(0.0f, -126.0f, 142.0f), 126.0f, 1e-4f) &&
+                                               Near(AlongShare(0.0f, -126.0f, 142.0f), 126.0f / 268.0f, 1e-5f) &&
+                                               std::isnan(FromButt(0.0f, 10.0f, 10.0f)) &&
+                                               std::isnan(AlongShare(NAN, -1.0f, 1.0f)));
+
+    // Its Y row points +X; he faces +X: cosine 1. Facing -X: -1. Facing +Y: 0. Up only: not known.
+    float m[16] = {0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const float fx[3] = {1, 0, 0}, bx[3] = {-1, 0, 0}, fy[3] = {0, 1, 0}, up[3] = {0, 0, 1};
+    Check("probe: a shield facing with him", Near(FaceCosine(m, 1, fx), 1.0f, 1e-5f));
+    Check("probe: a shield facing toward him", Near(FaceCosine(m, 1, bx), -1.0f, 1e-5f));
+    Check("probe: sideways", Near(FaceCosine(m, 1, fy), 0.0f, 1e-5f));
+    Check("probe: not known", std::isnan(FaceCosine(m, 1, up)) && std::isnan(FaceCosine(m, 2, fx)) &&
+                                  std::isnan(FaceCosine(m, -1, fx)));
+
+    // Jin's hold: taken at 10 s, lines at 15 and 20, let go at 22, taken again at 30, gone at 33.
+    Hold hold;
+    Check("hold: not yet", hold.Update(1.0f, false, true) == HoldEvent::None && !hold.held());
+    Check("hold: taken", hold.Update(10.0f, true, true) == HoldEvent::Taken && hold.held() && hold.since() == 10.0f);
+    Check("hold: quiet", hold.Update(12.0f, true, true) == HoldEvent::None);
+    Check("hold: still mine", hold.Update(15.0f, true, true) == HoldEvent::StillMine &&
+                                  hold.Update(16.0f, true, true) == HoldEvent::None &&
+                                  hold.Update(20.0f, true, true) == HoldEvent::StillMine);
+    Check("hold: let go", hold.Update(22.0f, false, true) == HoldEvent::LetGo && Near(hold.last(), 12.0f, 1e-5f) &&
+                              !hold.held());
+    Check("hold: again", hold.Update(30.0f, true, true) == HoldEvent::Taken && hold.times() == 2);
+    Check("hold: gone while held", hold.Update(33.0f, true, false) == HoldEvent::GoneWhileHeld && hold.goneHeld() &&
+                                       Near(hold.total(), 15.0f, 1e-5f));
+    Check("hold: nothing after", hold.Update(40.0f, true, true) == HoldEvent::None);
+    Hold lying;
+    Check("hold: gone lying", lying.Update(5.0f, false, true) == HoldEvent::None &&
+                                  lying.Update(30.0f, false, false) == HoldEvent::None && !lying.goneHeld() &&
+                                  lying.times() == 0);
+}
+
 int main() {
     TestWords();
+    TestProbe();
     TestTypes();
     TestBox();
     TestGrip();

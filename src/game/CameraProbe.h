@@ -104,6 +104,9 @@ bool GiveSmokeBomb();
 // A weapon in either of Jin's hands now (the katana, the tanto, a pulled weapon), from the
 // fingers' last pose; false when not known. Any thread (the seal stance, game/HandSigns.h).
 bool WeaponInHand();
+// Hand `side` (0 left, 1 right) holds nothing now (no weapon, scabbard, gadget, pull, rein), from
+// the fingers' last pose; false when not known. Any thread (the one-hand seal, OneHandSeal.h).
+bool HandFree(int side);
 // `smoke cost 1` with the smoke bomb made at a point (SmokeAtPoint.h: the game spends none):
 // one of Jin's taken by the mod, when he has one; `left` the count after. Written straight to
 // his count, so the HUD's counter may show the old count until its next change. Any thread.

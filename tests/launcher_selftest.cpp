@@ -22,6 +22,8 @@
 #include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/ResolutionPicker.h"
+#include "xr/FlatUi.h"
+#include "xr/GameHud.h"
 
 using namespace tsv::launcher;
 
@@ -85,8 +87,9 @@ void TestTable() {
     // intro_horde.txt (2026-12-04, on by default: the owner's rule). tanto.txt (2026-12-04).
     // mushin.txt (2026-12-04, Mushin: on by default, the owner's rule). quiver_mesh.txt
     // (2026-12-06, on by default: the owner's rule). lunge.txt (2026-12-10, the attack lunge: on
-    // by default, the owner's rule).
-    Check("table: the tested settings", tested == 43);
+    // by default, the owner's rule). raiken.txt (2026-12-11, Raiken: on by default, the owner's
+    // rule). ibuki.txt (2026-12-11, Ibuki: the same).
+    Check("table: the tested settings", tested == 45);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -230,7 +233,7 @@ void TestFiles() {
     // tanto.txt and Mushin; quiver_mesh.txt; lunge.txt).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 43);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 45);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 
@@ -1409,6 +1412,14 @@ void TestGuardAndHeadset() {
     Check("vr aa: SMAA keeps AA off off", ValueOf(GraphicsValues(p, true, false, VrAa::Smaa), L"AA") == 0);
     Values own = {{L"AA", 3}, {L"VSync", 1}};
     ApplyVrAa(VrAa::Smaa, &own);
+    Values ownFg = {{L"FrameGen", 1}, {L"DLSSG", 1}, {L"VSync", 1}};
+    FrameGenOffForVr(&ownFg);
+    Check("own in VR: frame generation off, the rest kept", ValueOf(ownFg, L"FrameGen") == 0 &&
+                                                                ValueOf(ownFg, L"DLSSG") == 0 &&
+                                                                ValueOf(ownFg, L"VSync") == 1);
+    Values ownNone = {{L"AA", 1}};
+    FrameGenOffForVr(&ownNone);
+    Check("own in VR: frame generation off when not kept", ValueOf(ownNone, L"FrameGen") == 0 && ownNone.size() == 3);
     Check("vr aa: the player's own values too", ValueOf(own, L"AA") == 1 && ValueOf(own, L"UpscaleMethod") == 0 &&
                                                     ValueOf(own, L"VSync") == 1);
     Check("vr aa: the names' order is the game's", std::wcscmp(kAntiAliasing[4], L"DLAA") == 0 &&
@@ -1575,6 +1586,40 @@ void TestResolutionPicker() {
 
 // Your save on Home (save.txt, game/ModSave.h): each choice's text reads back as itself, no
 // file is carry, and the folder is the mod's but for the original save.
+// game_hud.txt (xr/GameHud.h, 2026-12-11): a Picture choice, on with no file (today's HUD),
+// each choice's text read by the mod as its mode.
+void TestGameHud() {
+    const Setting* g = nullptr;
+    for (const Setting& s : Settings()) {
+        if (std::wcscmp(s.file, L"game_hud.txt") == 0) g = &s;
+    }
+    Check("game hud: a Picture choice", g && g->tab == Tab::Picture && g->kind == Kind::Choice &&
+                                            g->choices && g->choices->size() == 3);
+    if (!g || !g->choices || g->choices->size() != 3) return;
+    const auto& c = *g->choices;
+    Check("game hud: on with no file", !c[0].text && !FileWanted(*g, Default(*g)));
+    Check("game hud: not tested yet", !g->tested);
+    Check("game hud: minimal", c[1].text && tsv::gamehud::Parse(c[1].text).mode == tsv::gamehud::Mode::Minimal);
+    Check("game hud: off", c[2].text && tsv::gamehud::Parse(c[2].text).mode == tsv::gamehud::Mode::Off);
+}
+
+// flat_ui.txt (xr/FlatUi.h, 2026-12-11): a Picture choice, auto with no file, each choice's text
+// read by the mod as its mode.
+void TestFlatUi() {
+    const Setting* g = nullptr;
+    for (const Setting& s : Settings()) {
+        if (std::wcscmp(s.file, L"flat_ui.txt") == 0) g = &s;
+    }
+    Check("flat ui: a Picture choice", g && g->tab == Tab::Picture && g->kind == Kind::Choice &&
+                                           g->choices && g->choices->size() == 3);
+    if (!g || !g->choices || g->choices->size() != 3) return;
+    const auto& c = *g->choices;
+    Check("flat ui: auto with no file", !c[0].text && !FileWanted(*g, Default(*g)));
+    Check("flat ui: not tested yet", !g->tested);
+    Check("flat ui: always", c[1].text && tsv::flatui::Parse(c[1].text).mode == tsv::flatui::Mode::Always);
+    Check("flat ui: never", c[2].text && tsv::flatui::Parse(c[2].text).mode == tsv::flatui::Mode::Never);
+}
+
 void TestSaveChoice() {
     const auto& choices = SaveChoices();
     Check("save: three choices", choices.size() == 3);
@@ -1604,6 +1649,8 @@ int main(int argc, char** argv) {
     TestShipped();
     TestSwitchFiles();
     TestSaveChoice();
+    TestGameHud();
+    TestFlatUi();
     TestGuardAndHeadset();
     TestTable();
     TestDebug();

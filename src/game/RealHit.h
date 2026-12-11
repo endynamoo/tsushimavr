@@ -21,6 +21,9 @@
 namespace tsv::feature {
 class Feature;
 }  // namespace tsv::feature
+namespace tsv::foreignweapon {
+struct Shares;  // ForeignWeapon.h: a pole's share of the katana's hit at each swing point
+}  // namespace tsv::foreignweapon
 
 namespace tsv::realhit {
 
@@ -121,6 +124,9 @@ bool AskGuard(GuardAsk* out);
 // Any thread: Mushin's strike is not over: its game move (the dive or X) still has Jin's body,
 // or its late hit is still to come. The chain re-arms only after (Mushin.h FocusInput).
 bool MushinStrikeBusy();
+// Iai's empty flash (a fast draw with no enemy to dash to): a glint off the blade's tip. Any
+// thread.
+void EmptyFlash();
 // Any thread: Mushin's strike has Jin's body now (the dive or X): the game's animation takes his
 // arms at once (NativeFinisher.h SetQuickLetGo), as a pair of ours does.
 bool MushinStrikeHolds();
@@ -135,11 +141,17 @@ void NoteGameHit(uintptr_t target, uint32_t flags);
 // reads it); the cast (any thread: the camera update starts it); a hit with damage on Jin
 // (HitLog's damage hook: it drains Resolve while the spell is up).
 void SetGhostHost(bool exists, const std::string& text);
-void CastGhostHost();
+void CastGhostHost(float power = 1.0f);  // power: Jutsu.h PowerOf (more ghosts)
+// Any thread: Ghost Host is up now (a cast then turns it off: the toggle, 2026-12-11).
+bool GhostHostUp();
 // Hachiman's Fury (Hachiman.h) from a hand sign (any thread): the camera update plans the chain;
 // `spend`: `resolve` Resolve is taken when it begins (nothing, and the cooldown refunded, if no
 // enemy is in reach or Jin is busy).
-void CastHachiman(bool spend, float resolve);
+void CastHachiman(bool spend, float resolve, float power = 1.0f);  // power: more cuts
+// Genjutsu (GenjutsuGame.cpp), any thread: Jin's stab on `target` from behind after the swap. The
+// camera update asks the game's stealth kill at him, else makes the mod's own killing hit, and
+// answers by genjutsu::Struck.
+void GenjutsuStrike(uintptr_t target);
 // The challenge's chain-slash (ChallengeGame.cpp), any thread: a link on `target`: the camera
 // update runs Mushin's own dash and hit on him (`sure`: a kill) and answers by challenge::CutOver.
 void AskChainDash(uintptr_t target, bool sure);
@@ -166,14 +178,16 @@ bool StartGameMove(gamemove::Kind kind, uintptr_t target);
 // world (cm). Null when it is not in his hand. `tanto`: it is the tanto (its damage, no game
 // moves), else the katana. `foreign` above 0: an enemy's weapon (enemy_weapons.txt take,
 // ForeignWeapon.h), that share of the katana's hit and no game moves.
+// `shares` (docs/MORE-WEAPONS.md P1, a pole's hit zones): its share at the swing point a hit
+// lands with, a cut's or a thrust's, in place of `foreign` (null: `foreign` at every point).
 void SetBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
-              bool tanto = false, float foreign = 0.0f);
+              bool tanto = false, float foreign = 0.0f, const foreignweapon::Shares* shares = nullptr);
 // dual_wield.txt (docs/DUAL-WIELD.md): the blade in the other hand, when both hands hold one
 // (the first, SetBlade, is the right hand's). It has its own track: its own swing and cuts
 // (Meet), and it guards (BlockHit.cpp, with its own swing history); it tells no enemy of its
 // swings and never starts one of the game's moves. Null when there is none.
 void SetSecondBlade(const float model[swing::kPoints][3], const float world[swing::kPoints][3],
-                    bool tanto, float foreign = 0.0f);
+                    bool tanto, float foreign = 0.0f, const foreignweapon::Shares* shares = nullptr);
 // Any thread: the drawn blade is in Jin's right hand now (SetBlade had it in the last 100 ms).
 bool BladeInHand();
 // The katana's first and last blade points in the world (ShowBlade: Z 5 and 85 along the sword),
@@ -215,10 +229,13 @@ void SetScabbard(const ScabbardFeed& feed);
 // BlockHit (blockhit::SetArmGuards).
 struct FistFeed {
     unarmed::Config config;
-    bool fist[2] = {};              // a closed fist (unarmed::FistFor), 0 the left
+    bool fist[2] = {};              // a hand that may punch (an empty hand), 0 the left
+    int tier[2] = {2, 2};           // its closure (PunchAssist.h Tier): 0 open, 1 one button, 2 both
+    bool armSprint = false;         // the arm sprint drives his steps: no punches
     float knuckles[2][2][3] = {};   // [side][from the wrist's side, to the fingers']
     bool arm[2] = {};               // the forearm's place is known
     bool guards[2] = {};            // and it guards now (unarmed::ArmInFront)
+    uint8_t place[2] = {};          // where it is (unarmed::ArmPlace), for the log
     bool mayParry[2] = {};          // its hand is empty
     float forearm[2][2][3] = {};    // [side][the elbow's end, past the wrist]
     float root[3] = {};             // Jin's root: the fists' and arms' speed is against it
@@ -263,6 +280,9 @@ bool JinIsDead();
 // Downed: no health, his life state 2 (waiting for a revive or death): not dead, but no
 // swings, no real hits, and the game has his body and arms (bout 207).
 bool JinIsDowned();
+// Downed or dead (JinDown.h): he holds no weapon, and the mod guards, parries, counters and
+// swings nothing for him.
+bool JinIsDown();
 // JinState (Jin's health and life state, for the HUD) is declared in game/JinState.h.
 
 // Allies (Sides.h). `attacker`'s attack was on Jin (BlockHit: its hit request, or a hit the

@@ -159,3 +159,132 @@ Changes:
 - Not done: the mod's own meeting ("the rest of it is the mod's") drops the hit before the game
   sees it, so it cannot become the game's perfect yet; the probes will show whether the game
   grades those attacks at all.
+
+## Live 2026-12-10 20:15: still no perfect parries; the root cause, Jin's missing technique
+
+The owner: "Why am I not getting perfect parries right now?" The mod judged perfects, and every
+window-test line of the day said `perfect from -1.000` (win[1] = -14400), with and without the
+mod's judgment (20:07:15, none judged, the same).
+
+**Root cause** [static, from the exe; the log agrees]: `+0xB119E0` writes -14400 into win[1] in one
+place only, `+0xB11DF0..+0xB11E01`: when the defender is none, or `+0x8E87A0(person, 0x2A)` says no.
+For the player that is a byte of his permission list (`person +0x4260 + 0x28 + id`,
+`+0xA6A790`), 0x2A PerfectReversal: the Perfect Parry technique. 0x2A is read nowhere else in the
+exe (every `+0x8E87A0` call scanned), so it gates the perfect-parry window alone. Jin's 0x29
+Reversal is held (the grade passed `+0x86F27B` every time). Also no `dodge: perfect/not perfect`
+line in any log of the day: win[3] was -14400 too, so 0x2B PerfectDodge is missing as well. So on
+this save Jin has not learned Perfect Parry (nor Perfect Dodge); the game's own window test
+(`+0x86F2E7`, win[1] -14400) goes straight to the plain parry and can never give PerfectReversed.
+The old fix put the guard's start into [win[1], win[4]] and did nothing with no win[1] ("already
+inside (or no perfect window)").
+
+Two more, seen in the same lines:
+- The guard is held for 20 to 34 s (its start that long before the strike), far before win[0]:
+  a plain block. The forced start covers it (put at win[1]).
+- The old judgment was taken by the first grade of the attack; the game grades one attack several
+  times (at its move start, its state changes, the hit), so the later grades were the game's own.
+- "No LB in time, so the mod meets it": the hit was dropped, the game never graded it.
+
+**Fix** (ParryWindow.h ForceGrade/Intents, DodgeWindowGame.cpp, BlockHit.cpp):
+- For an attack the mod judged perfect only, with no win[1] of the game's: one granted in the
+  grade's frame (`rbp-0xD`), max(win[0], win[4] - 0.05 s), and the guard's start put in it. The
+  game's own LB grades are untouched (no perfect without the technique, as before).
+- The judgment stands for every grade of that strike (bound to its win[4], within 0.25 s, until
+  0.25 s after it), not a later strike.
+- `+0xB119E0` said no (no strike time) for a judged attack: esi 1 at `+0x86F2D1`, the perfect
+  branch's own value.
+- A perfect met by the mod while the game's guard is up (the asked guard held, or LB down) goes to
+  the game instead, so the game grades it.
+- Log, once per judged attack: `parry: perfect (mod) -> the game's perfect: yes (...)` or `no
+  (why)`, and once (and on a change) `parry: Jin's techniques: Perfect Parry (permission 0x2A
+  PerfectReversal) NOT learned, Perfect Dodge (0x2B) NOT learned: ...`.
+
+**Live check**: the techniques line (it confirms the cause); after each perfect the mod judges, a
+`-> the game's perfect: yes` line and the game's slow motion / stagger. `dodge_window` cannot help
+perfect dodges while 0x2B is missing (learning Perfect Dodge in the game's technique menu would).
+
+## Live 2026-12-10 20:39: the grant never ran; the game grades before the strike
+
+The log (`tsushimavr.log`, 20:38:07 run): every `parry: perfect (mod) -> the game's perfect` said
+no. Read against the `move:` lines and the probes:
+
+- **When the game grades** [log]: `+0x86F0F0` runs while the attack winds up (at `starts move`,
+  then on through states 0 and 1; the probes print the first of each second, so it looks like
+  one a second) and about 10 ms after the mod's guard is asked (20:15 run), never at the hit
+  (state 4/5). Its outcome is fixed before the strike; a hit request handed to the game later
+  only plays it out.
+- **20:39:28.073**: LB for a perfect 176 ms before the predicted meeting, held 326 ms; the hit
+  window opened 669 ms after LB. Every grade found the guard down ("graded with his guard down").
+- **20:39:33.777, :36.653, :36.663, :44.794**: judged against enemies that were not attacking
+  (no `starts move`, or one called off): nothing to grade ("never graded").
+- **20:39:37.720, :40.450, :42.203, :45.320**: judged inside the attack's hit window (state 5
+  already): after its last grade.
+- **20:39:40.227**: a soft parry's guard 812 ms before the strike, let go; at the strike the
+  mod met it as a perfect, no guard of the game's up.
+- **20:39:45.330, :45.943**: the guard up at the hit but never at a grade; handed to the game,
+  the hit landed (Jin died at :46.249).
+
+**Fix** (ParryWindow.h, DodgeWindowGame.cpp, BlockHit.cpp):
+- A perfect's guard is held until its strike: while the game grades that attack on Jin and its
+  window has not opened, the hold is kept 80 ms ahead (at most 1 s after the press), then 150 ms
+  past the window's opening, then let go (`PerfectGuardMoreMs`, `HoldPerfect`). The judgment's
+  thresholds and leads are unchanged.
+- A parry whose guard was let go before its window opened may be pressed again for a perfect only,
+  at least 0.3 s after the first press (`MayPressAgainForPerfect`). Blocks and soft parries as
+  before.
+- The hit of a perfect goes to the game only when a grade of it saw Jin's guard up and the attack
+  blockable (`GuardSeen`); otherwise the mod meets it (the game's outcome would hit him):
+  `parry: ... the game's grades never saw that guard (...): the mod meets it`.
+- A new probe at `+0x86F1F8` (`4D 8B C7 48 8B D3 49 8B CD`, reached with Jin's guard tag on, before
+  the unblockable test) tells an unblockable attack (guard up, never blockable) from a guard down.
+- A judgment again for the same attack keeps the grades so far (`NoteAgain`).
+- The answer's reasons: the mod met it (no guard of the game's at the strike); judged inside the
+  hit window (too late); its hit came but no grade; no attack came (not attacking, or a miss);
+  every grade found the guard down; the attack is unblockable; guarded, but another strike.
+
+**Live check**: after a perfect against a real attack, `parry grade: ... the window test (step 3)
+... a perfect window granted` then `parry: perfect (mod) -> the game's perfect: yes`, the game's
+slow motion and stagger. "No" lines should be mostly "no attack came" (swings at idle enemies) or
+"too late" (judged inside the window). Untested live.
+
+## The mod's own counter when the game refuses the perfect (parry_counter, 2026-12-11)
+
+The owner: "I got a perfect parry, but it didn't kick off the actual attack." Live log 11:19:48 to
+11:19:54: perfect parries the mod judged against poles and red (unblockable) attacks were refused
+by the game's grades (`the game's perfect: no (the attack is unblockable ...: a dodge only)`, `...
+(no attack of that enemy came at Jin then ...: nothing to grade)`). With no perfect of the game's
+there is no slow motion, so no counter window, and no swing becomes the game's counter. When the
+game does honour it (11:19:45.844 `the game's perfect: yes`), its counter plays: the slow motion
+opens and the first swing that meets him presses X (11:19:47.358 `X for the game's counter`,
+landed 266 ms later). Nothing in the mod suppresses it; swings that miss him do not ask it.
+
+`parry_counter own` (dodge_counter.txt, the default; `game` or `off`: the game's counter alone):
+the mod's perfect parry with the katana arms the mod's own counter window (ParryCounter.h,
+DefenseEvents.h ModWindow, as the tanto's own). The game's own perfect (its slow motion)
+supersedes it, and while the game's grade of a judged attack is forced toward its perfect the
+window waits. Else from 400 to 1900 ms after the parry the first swing of `speed` cm/s (600) or
+more, not the parry's own swing, strikes the attacker within `parry_counter_reach` cm (350; else
+the nearest enemy within reach and 70 degrees of the view): the Iai Flash's own cut,
+`parry_counter_damage` (2) times the katana's hit through his guard, with his own hit reaction.
+Log lines start `parry counter:`.
+
+### The dash-kill (2026-12-11, after the headset test)
+
+The owner: "The parry felt good, but the attack didn't want to connect ... It should just always
+hit the enemy ... like how we handled Mushin ... dash towards the enemy and just automatically
+kill him ... the dismemberment angles and the decapitation angles ... the same thing for perfect
+dodges." Log 13:10:51 to 13:11:00: the game's counter needed swing 894 to meet him and landed
+704 ms after it; the own cut did 50 into 56 health.
+
+Now the counter window is the game's slow motion after a perfect parry or dodge, or 150 to 1500 ms
+after the mod's perfect parry with the katana (honoured or not). The first swing of
+`counter_speed` (400 cm/s) in any direction, not the parry's own, dashes Jin (Mushin's own dash:
+pulled in real time, no game move) to the attacker within `parry_counter_reach` (500 cm), else
+the nearest in reach and 70 degrees of the view, and the mod's hit as he arrives kills him
+through his guard (the Iai own cut if no ray reaches him, so it always connects). Elites and
+bosses take `parry_counter_damage` (4) times the katana's hit instead: heavy damage, no guard
+break. The game's window is spent at once, so its X counter never doubles it. The swing's height
+and side on Jin's body are put on his, and its blade and motion go to dismember.txt as a
+full-power cut: `across` and `head_across` decide a limb or the head as for any cut.
+`parry_counter game` and `dodge_dash game`: the game's counter and dive alone, as before. The
+tanto keeps the tanto impale.

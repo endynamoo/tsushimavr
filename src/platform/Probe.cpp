@@ -6,6 +6,7 @@
 
 #include <thread>
 #include "platform/Probe.h"
+#include "platform/SliceProbe.h"
 #include "core/SwitchFiles.h"
 
 #include <d3d12.h>
@@ -200,6 +201,9 @@ void RegisterBufferResource(ID3D12Resource* resource, const D3D12_RESOURCE_DESC*
         const D3D12_RANGE readRange{0, 0};
         if (SUCCEEDED(resource->Map(0, &readRange, &cpu)) && cpu) {
             entry.cpu = static_cast<uint8_t*>(cpu);
+            if (heapProps.Type == D3D12_HEAP_TYPE_UPLOAD) {
+                sliceprobe::NoteUpload(base, desc->Width, cpu);  // slice.txt only
+            }
         }
     }
     // DEFAULT heaps keep cpu == nullptr: no Map, no GPU-VA dereference.
@@ -1629,6 +1633,7 @@ void InstallDeviceVtable(ID3D12Device* device) {
         Log("device: CreatePlacedResource hooked (slot 29)");
     }
     drawtrace::HookDevice(device);
+    sliceprobe::HookDevice(device);  // slice.txt only (SliceProbe.h)
     hudsplit::HookDevice(device);
     maindepth::HookDevice(device);  // native_stereo.txt at start only
 
@@ -1703,6 +1708,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         return;
     }
     drawtrace::OnPresent();
+    sliceprobe::OnPresent();
     exitguard::NoteGameRan();
     ++g_presents;
     ++g_frame;
@@ -2154,6 +2160,7 @@ bool Start() {
     }
     OpenCbvFile();
     if (!crash::SafeMode()) {
+        sliceprobe::Init(g_dir);  // slice.txt (SliceProbe.h): before drawtrace, which hooks for it
         drawtrace::Init(g_dir);
         hudsplit::Init(g_dir);  // the HUD split (render/HudSplit.h): before the device
         maindepth::Init(g_dir);  // native stereo (docs/NATIVE-STEREO.md): off without the file
@@ -2264,6 +2271,10 @@ ID3D12CommandQueue* PresentQueue() {
 
 uint64_t FrameIndex() {
     return g_frame.load(std::memory_order_acquire);
+}
+
+uint64_t ExecuteCalls() {
+    return g_eclCalls.load(std::memory_order_relaxed);
 }
 
 void SetPresentCallback(PresentCallback callback) {

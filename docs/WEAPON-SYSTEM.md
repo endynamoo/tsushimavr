@@ -190,8 +190,9 @@ on the way in makes it the usual gripped insert (put away when let go deep). The
 unchanged (not away yet, 24 cm off, the window along, the angle: 90 degrees with the scabbard in
 the left hand, the slow speed): bouts 160 to 171 had wider angles and the owner's "it will
 instantly sheath". The fumbling at 63 to 108 degrees came with `OFF` (22 to 34 cm off) as well.
-In a block or a parry, and 1.5 s after, the katana does not go in either (`SheatheGuard.h`, as
-for the tanto): `draw: sheathe refused: in a block/parry (the katana at the mouth in line, ...)`.
+In a block or a parry, and 0.3 s after (`kKatanaGuardHold`; the tanto's is 1.5 s), the katana
+does not go in either (`SheatheGuard.h`; 2026-12-11: at 1.5 s a group fight's guards kept it out
+for 9 s, so no Iai Flash): `draw: sheathe refused: in a block/parry (the katana at the mouth in line, ...)`.
 
 **Log:** `draw: the katana goes in held by the right hand's hold, its grip not pressed: in once
 it is 34 cm out or less`.

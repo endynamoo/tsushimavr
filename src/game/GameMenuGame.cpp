@@ -16,6 +16,7 @@
 #include "game/ItemBannerGame.h"
 #include "game/Progression.h"
 #include "game/ProgressionXpGame.h"
+#include "xr/FlatUi.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::gamemenu {
@@ -144,10 +145,13 @@ std::string Str(uintptr_t address, size_t most = 160) {
 std::mutex g_settingsMutex;
 Settings g_settings;
 std::wstring g_dir;
+FailHold g_failHold;                  // the fail screen (GameMenu.h FailHold), the game's thread
+std::atomic<bool> g_failUp{false};
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_menuRead{false};  // the menu screens were read (this build's table)
 std::atomic<int> g_menuUp{0};         // how many menu screens are up
 std::atomic<int> g_menuFirst{-1};     // the first of them, for the log
+std::atomic<int> g_modalFirst{-1};    // the first modal screen up (flat_ui.txt), -1 none
 
 int g_code = -1;      // -1 not checked, 0 not this build's, 1 ready (the game's thread)
 bool g_textOk = false;
@@ -603,11 +607,400 @@ void WatchCards(uint64_t now) {
     }
 }
 
+// --- The stuck HUD notice (GameMenu.h StuckNoticeText, NoticeTarget) ----------------------------
+//
+// The owner (2026-12-10): "The banner is still in the way." Every kNoticeScanMs the shown non-menu
+// screens' trees are looked through for the notice's text; its widget is hidden with the game's
+// Hide (a CUi: +0x75E cleared, faded out). Between looks the widget found is hidden again at once
+// if the game shows it again (checked by its vtable, its parent and its screen, so a freed node
+// is never called). No widget of its own: the notice's text boxes are faded (their colour's alpha
+// 0) so at least the words go. Nothing while a game menu is up.
+constexpr uint64_t kNoticeScanMs = 1000;
+constexpr int kNoticeWalk = 3000;  // the most nodes walked under one screen
+
+struct NoticeFound {
+    int screen = -1;
+    uintptr_t screenObject = 0;
+    uintptr_t node = 0;  // the widget hidden (0: none, the text faded)
+    uintptr_t vtable = 0;
+    uintptr_t parent = 0;
+};
+NoticeFound g_notice;
+uint64_t g_noticeScan = 0;
+uint64_t g_noticeFirst = 0;  // the first look (the "looked through" line a minute later)
+int g_noticeHides = 0;    // the game's Hide called for it
+int g_noticeFades = 0;    // its text faded
+bool g_noticeLogged = false;
+bool g_noticeScanLogged = false;
+std::vector<Node> g_noticeNodes;
+std::vector<NoticeNode> g_noticeTree;
+
+bool WriteColour(uintptr_t box, uint32_t colour) {
+    __try {
+        *reinterpret_cast<volatile uint32_t*>(box + kColour) = colour;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool NodeShown(uintptr_t node) {
+    uint8_t shown = 0;
+    return R(node + kShown, &shown) && shown != 0;
+}
+
+// The widget found last time, if it is still that node in that screen.
+bool NoticeStillThere() {
+    if (!g_notice.node) return false;
+    const Screen s = ReadScreen(g_notice.screen);
+    if (!s.present || s.object != g_notice.screenObject) return false;
+    if (g_notice.node == g_notice.screenObject) return VtableOf(g_notice.node) == g_notice.vtable;
+    return VtableOf(g_notice.node) == g_notice.vtable && P(g_notice.node + kParent) == g_notice.parent;
+}
+
+void HideNotice(uint64_t now, bool hideOk) {
+    if (g_menuUp.load(std::memory_order_relaxed) > 0) return;
+    // Between looks: the widget found, hidden again as soon as the game shows it.
+    if (g_notice.node && NoticeStillThere() && NodeShown(g_notice.node) && hideOk &&
+        CallHide(g_notice.node)) {
+        ++g_noticeHides;
+    }
+    if (g_noticeScan && now - g_noticeScan < kNoticeScanMs) return;
+    g_noticeScan = now;
+    if (!g_noticeFirst) g_noticeFirst = now;
+    const uintptr_t b = Base();
+    int screens = 0, boxes = 0;
+    for (int id = 0; id < kScreenCount; ++id) {
+        const Screen s = ReadScreen(id);
+        // The screen hidden last time is still looked through (hidden itself, when the notice
+        // was all of it), so it is known whether the notice is still in it.
+        const bool lastOne = id == g_notice.screen && s.present && !s.menu;
+        if (!NoticeScreen(id, s) && !lastOne) continue;
+        FindChildOffset(s.object);
+        if (!g_childOffset) return;
+        ++screens;
+        Walk(s.object, kNoticeWalk, &g_noticeNodes);
+        g_noticeTree.clear();
+        std::vector<std::string> texts;
+        int match = -1;
+        for (size_t k = 0; k < g_noticeNodes.size(); ++k) {
+            const uintptr_t node = g_noticeNodes[k].node;
+            const uintptr_t vt = VtableOf(node);
+            NoticeNode n;
+            n.depth = g_noticeNodes[k].depth;
+            n.ui = k == 0 || vt == b + kUiVtable || vt == b + kMenuVtable;
+            n.box = vt == b + kTextBoxVtable;
+            std::string text;
+            if (n.box) {
+                ++boxes;
+                uint64_t textId = ~0ull;
+                R(node + kTextId, &textId);
+                text = BoxText(node, textId, true);
+                n.text = !text.empty();
+                n.notice = StuckNoticeText(text);
+                if (n.notice && match < 0) match = static_cast<int>(k);
+            }
+            texts.push_back(text);
+            g_noticeTree.push_back(n);
+        }
+        if (match < 0) continue;
+        const int target = NoticeTarget(g_noticeTree, match);
+        if (target >= 0) {
+            const uintptr_t node = g_noticeNodes[target].node;
+            g_notice.screen = id;
+            g_notice.screenObject = s.object;
+            g_notice.node = node;
+            g_notice.vtable = VtableOf(node);
+            g_notice.parent = P(node + kParent);
+            const bool shown = NodeShown(node);
+            const bool hid = shown && hideOk && CallHide(node);
+            if (hid) ++g_noticeHides;
+            if (!g_noticeLogged) {
+                g_noticeLogged = true;
+                int nodes = 0;
+                std::string words;
+                for (int k = target; k < static_cast<int>(g_noticeTree.size()) &&
+                                     (k == target || g_noticeTree[k].depth > g_noticeTree[target].depth);
+                     ++k) {
+                    ++nodes;
+                    if (!texts[k].empty()) words += (words.empty() ? "\"" : " | \"") + texts[k] + "\"";
+                }
+                Log("hud notice: the game's stuck notice (%s) found on screen %d %s: its widget %s "
+                    "(vtable %s, depth %d, %d nodes) %s with the game's Hide; hidden again whenever "
+                    "the game shows it (keep_notice in game_menu.txt keeps it)",
+                    words.c_str(), id, ScreenName(id), Ptr(node).c_str(),
+                    Rva(g_notice.vtable).c_str(), g_noticeTree[target].depth, nodes,
+                    hid ? "hidden" : shown ? "NOT hidden (Hide not this build's, or failed)"
+                                           : "already hidden");
+            }
+        } else {
+            // No widget of its own: fade the notice's words (every text box with its text).
+            g_notice = NoticeFound{};
+            int faded = 0;
+            for (size_t k = 0; k < g_noticeTree.size(); ++k) {
+                if (!g_noticeTree[k].notice) continue;
+                uint32_t colour = 0;
+                if (R(g_noticeNodes[k].node + kColour, &colour) && (colour & 0xFF000000u) &&
+                    WriteColour(g_noticeNodes[k].node, colour & 0x00FFFFFFu)) {
+                    ++faded;
+                }
+            }
+            g_noticeFades += faded;
+            if (!g_noticeLogged) {
+                g_noticeLogged = true;
+                Log("hud notice: the game's stuck notice (\"%s\") found on screen %d %s, but no "
+                    "widget of its own under %d nodes / %d texts: its words faded (%d text boxes; "
+                    "the card behind stays; keep_notice in game_menu.txt keeps it)",
+                    texts[match].c_str(), id, ScreenName(id), kNoticeNodes, kNoticeOtherTexts, faded);
+            }
+        }
+        return;
+    }
+    // Not found anywhere: nothing is hidden between looks (a later notice on that widget shows).
+    g_notice = NoticeFound{};
+    if (!g_noticeScanLogged && screens > 0 && now - g_noticeFirst > 60000) {
+        // Once, for the next session's reading: what was looked through.
+        g_noticeScanLogged = true;
+        Log("hud notice: looked through %d shown HUD screens (%d text boxes): no stuck notice%s",
+            screens, boxes, g_noticeLogged ? " now (it was found before)" : " so far");
+    }
+}
+
+// --- The Ghost Weapon reminder at its source (GameMenu.h reminder; docs/UI-AUDIT.md I-1b) ------
+//
+// The bytes checked: ENQUEUE's start (cmp edx, 52h ... cmp [rcx+30h], edx), DEQUEUE's start up
+// to its entry walk (msg+0x48, the letterbox's +0x7E0 / +0x7E8, entry+8), the letterbox lookup
+// +0x6EFAC0 from +0x6EFACF (both lea's of the manager, the row's +0x598, the slot's +0x3B8, the
+// 0x13 checks) and the queue's insert reading entry+0x18 (+0x6E6090).
+constexpr uintptr_t kEnqueue = 0x6E5EF0;
+constexpr uint8_t kEnqueueBytes[] = {0x83, 0xFA, 0x52, 0x0F, 0x87, 0xFB, 0x00, 0x00, 0x00, 0x53,
+                                     0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0x39, 0x51, 0x30};
+constexpr uintptr_t kDequeue = 0x6E3530;
+constexpr uint8_t kDequeueBytes[] = {
+    0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x79, 0x48, 0x0F, 0xB6,
+    0xF2, 0x48, 0x85, 0xFF, 0x74, 0x65, 0x48, 0x8B, 0x87, 0xE0, 0x07, 0x00, 0x00, 0x4C, 0x63, 0x87,
+    0xE8, 0x07, 0x00, 0x00, 0x4E, 0x8D, 0x04, 0xC0, 0x49, 0x3B, 0xC0, 0x74, 0x4E, 0x48, 0x89, 0x5C,
+    0x24, 0x30, 0x48, 0x8B, 0x18, 0x48, 0x39, 0x4B, 0x08, 0x74, 0x19};
+constexpr uintptr_t kFindLetterboxAt = 0x6EFACF;
+constexpr uint8_t kFindLetterboxBytes[] = {
+    0x83, 0xF8, 0x13, 0x77, 0x6F, 0x48, 0x8D, 0x15, 0x05, 0xFD, 0xD9, 0x02, 0xEB, 0x21, 0x48,
+    0x63, 0x41, 0x30, 0x83, 0xF8, 0x52, 0x77, 0x5D, 0x48, 0x8D, 0x0C, 0x40, 0x48, 0x8D, 0x15,
+    0xEF, 0xFC, 0xD9, 0x02, 0x48, 0x63, 0x84, 0xCA, 0x98, 0x05, 0x00, 0x00, 0x83, 0xF8, 0x13,
+    0x77, 0x45, 0x48, 0x8D, 0x1C, 0x40, 0x48, 0x8B, 0x9C, 0xDA, 0xB8, 0x03, 0x00, 0x00};
+constexpr uintptr_t kInsertKindAt = 0x6E6090;
+constexpr uint8_t kInsertKindBytes[] = {0x48, 0x8B, 0x33, 0x48, 0x63, 0x46, 0x18, 0x83,
+                                        0xF8, 0x52, 0x77, 0x0E, 0x48, 0x8D, 0x0C, 0x40,
+                                        0x41, 0x8B, 0x84, 0xCB, 0x80, 0xFD, 0x48, 0x03};
+static_assert(reminder::kManager + 0x18 == kUiMaps, "the UI manager's screens' table");
+using DequeueFn = void(__fastcall*)(uintptr_t message, bool now);
+
+constexpr uint64_t kReminderRowMs = 1000;   // the row re-checked (a world load re-registers it)
+constexpr uint64_t kReminderSweepMs = 250;  // the letterboxes looked through for kind 42
+constexpr uint64_t kReminderWaitMs = 120000;  // "never filled" logged after this
+constexpr int kReminderMostLines = 8;         // later lines of each kind are counted, not logged
+
+int g_reminderCode = -1;  // -1 not checked, 0 not this build's, 1 ready
+uint64_t g_reminderRow = 0, g_reminderSweep = 0, g_reminderFirst = 0;
+int g_reminderOriginal = reminder::kNoLetterbox;  // the letterbox the row routed kind 42 to
+int g_reminderUnroutes = 0;   // times the row was set to -1
+int g_reminderRemoved = 0;    // queued copies dequeued
+int g_reminderLate = 0;       // copies found after the row was cleared (an override, or a race)
+bool g_reminderRowLogged = false, g_reminderWaitLogged = false, g_reminderKeptLogged = false;
+bool g_reminderOffLogged = false;
+
+bool ReminderCodeReady() {
+    if (g_reminderCode >= 0) return g_reminderCode == 1;
+    const uintptr_t b = Base();
+    const bool enqueue = Same(b + kEnqueue, kEnqueueBytes, sizeof(kEnqueueBytes));
+    const bool dequeue = Same(b + kDequeue, kDequeueBytes, sizeof(kDequeueBytes));
+    const bool find = Same(b + kFindLetterboxAt, kFindLetterboxBytes, sizeof(kFindLetterboxBytes));
+    const bool insert = Same(b + kInsertKindAt, kInsertKindBytes, sizeof(kInsertKindBytes));
+    g_reminderCode = enqueue && dequeue && find && insert ? 1 : 0;
+    if (g_reminderCode == 1) {
+        Log("hud notice: the HUD message queues found (ENQUEUE +0x%X, DEQUEUE +0x%X, manager +0x%X): "
+            "the Ghost Weapon reminder (kind %d) is taken off at its source",
+            static_cast<unsigned>(kEnqueue), static_cast<unsigned>(kDequeue),
+            static_cast<unsigned>(reminder::kManager), reminder::kKind);
+    } else {
+        Log("hud notice: the HUD message queues are NOT this build's (ENQUEUE %s, DEQUEUE %s, "
+            "letterbox lookup %s, queue insert %s): the Ghost Weapon reminder is left to the "
+            "widget hide and the pixel fallback",
+            enqueue ? "ok" : "differs", dequeue ? "ok" : "differs", find ? "ok" : "differs",
+            insert ? "ok" : "differs");
+    }
+    return g_reminderCode == 1;
+}
+
+bool WriteInt(uintptr_t address, int32_t value) {
+    __try {
+        *reinterpret_cast<volatile int32_t*>(address) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool CallDequeue(uintptr_t message) {
+    __try {
+        reinterpret_cast<DequeueFn>(Base() + kDequeue)(message, true);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Every kind-42 message queued in the letterboxes (only `only` when 0..19), dequeued at once.
+// Returns how many; *where the letterbox of the first.
+int SweepReminders(int only, int* where) {
+    const uintptr_t mgr = Base() + reminder::kManager;
+    int removed = 0;
+    for (int lb = 0; lb < reminder::kLetterboxes; ++lb) {
+        if (reminder::IsLetterbox(only) && lb != only) continue;
+        const uintptr_t box = P(mgr + reminder::SlotAt(lb));
+        if (!box) continue;
+        const uintptr_t list = P(box + reminder::kEntries);
+        int32_t count = 0;
+        if (!list || !R(box + reminder::kEntryCount, &count) || !reminder::CountOk(count) || !count) continue;
+        uintptr_t pointers[reminder::kMostEntries] = {};
+        if (!Rd(list, pointers, sizeof(uintptr_t) * static_cast<size_t>(count))) continue;
+        std::vector<reminder::Entry> entries;
+        for (int k = 0; k < count; ++k) {
+            const uintptr_t entry = pointers[k] >= 0x10000 && (pointers[k] & 7) == 0 ? pointers[k] : 0;
+            if (!entry) continue;
+            reminder::Entry e;
+            int32_t kind = -1;
+            if (!R(entry + reminder::kEntryKind, &kind)) continue;
+            e.kind = kind;
+            if (kind != reminder::kKind) continue;  // only kind 42 is read further
+            e.message = P(entry + reminder::kEntryMessage);
+            int32_t messageKind = -1;
+            if (e.message && R(e.message + reminder::kMessageKind, &messageKind)) e.messageKind = messageKind;
+            e.inThisLetterbox = e.message && P(e.message + reminder::kMessageLetterbox) == box;
+            entries.push_back(e);
+        }
+        for (uintptr_t message : reminder::ToRemove(entries)) {
+            if (!CallDequeue(message)) {
+                Log("hud notice: DEQUEUE of a Ghost Weapon reminder (%s) in letterbox %d failed",
+                    Ptr(message).c_str(), lb);
+                continue;
+            }
+            if (!removed && where) *where = lb;
+            ++removed;
+        }
+    }
+    return removed;
+}
+
+void Reminder(uint64_t now, bool keep) {
+    if (!ReminderCodeReady()) return;
+    if (!g_reminderFirst) g_reminderFirst = now;
+    const uintptr_t row = Base() + reminder::kManager + reminder::RowAt(reminder::kKind);
+    if (!g_reminderRow || now - g_reminderRow >= kReminderRowMs) {
+        g_reminderRow = now;
+        uint8_t bytes[reminder::kRowSize] = {};
+        if (!Rd(row, bytes, sizeof(bytes))) return;
+        int32_t current = 0;
+        std::memcpy(&current, bytes, sizeof(current));
+        const reminder::Row state = reminder::ReadRow(bytes, sizeof(bytes));
+        if (state == reminder::Row::Empty) {
+            if (!g_reminderWaitLogged && now - g_reminderFirst > kReminderWaitMs) {
+                g_reminderWaitLogged = true;
+                Log("hud notice: kind %d's row (+0x%X) still empty after %d s: the HUD's message "
+                    "rows not registered yet; the Ghost Weapon reminder is left to the pixel "
+                    "fallback until they are",
+                    reminder::kKind, static_cast<unsigned>(row - Base()),
+                    static_cast<int>(kReminderWaitMs / 1000));
+            }
+            return;
+        }
+        if (state == reminder::Row::Routed) {
+            g_reminderOriginal = current;
+            if (!g_reminderRowLogged) {
+                g_reminderRowLogged = true;
+                Log("hud notice: message kind %d GhostToolUnlockReminder is routed to letterbox %d %s "
+                    "(row +0x%X)",
+                    reminder::kKind, current, reminder::LetterboxName(current),
+                    static_cast<unsigned>(row - Base()));
+            }
+        } else if (!g_reminderOffLogged && g_reminderUnroutes == 0 && !keep) {
+            g_reminderOffLogged = true;
+            Log("hud notice: kind %d's row (+0x%X) already reads %d (no letterbox): nothing to "
+                "un-route; queued copies are still removed",
+                reminder::kKind, static_cast<unsigned>(row - Base()), current);
+        }
+        int write = 0;
+        if (reminder::NextRow(state, current, g_reminderOriginal, keep, &write)) {
+            if (!WriteInt(row, write)) {
+                Log("hud notice: kind %d's row (+0x%X) could not be written",
+                    reminder::kKind, static_cast<unsigned>(row - Base()));
+                return;
+            }
+            if (keep) {
+                Log("hud notice: keep_notice: the Ghost Weapon reminder routed back to letterbox %d %s",
+                    write, reminder::LetterboxName(write));
+                return;
+            }
+            ++g_reminderUnroutes;
+            int where = -1;
+            const int removed = SweepReminders(current, &where);
+            g_reminderRemoved += removed;
+            g_reminderSweep = now;
+            if (g_reminderUnroutes == 1) {
+                Log("hud notice: the Ghost Weapon reminder (message kind %d, letterbox %d) taken off "
+                    "the HUD at the source; %d queued %s removed (keep_notice in game_menu.txt keeps it)",
+                    reminder::kKind, current, removed, removed == 1 ? "copy" : "copies");
+            } else if (g_reminderUnroutes <= kReminderMostLines) {
+                Log("hud notice: kind %d routed again to letterbox %d (the HUD registered again): "
+                    "taken off again (%d times; %d queued copies removed in all)",
+                    reminder::kKind, current, g_reminderUnroutes, g_reminderRemoved);
+            }
+        }
+    }
+    if (keep) {
+        if (!g_reminderKeptLogged) {
+            g_reminderKeptLogged = true;
+            Log("hud notice: keep_notice (game_menu.txt): the Ghost Weapon reminder is left on the HUD");
+        }
+        return;
+    }
+    if (now - g_reminderSweep < kReminderSweepMs) return;
+    g_reminderSweep = now;
+    // Copies queued in spite of the row: the message's own letterbox override (msg+0x54), or one
+    // enqueued before the row was cleared.
+    int where = -1;
+    const int removed = SweepReminders(-1, &where);
+    if (removed > 0) {
+        g_reminderRemoved += removed;
+        g_reminderLate += removed;
+        if (g_reminderLate <= kReminderMostLines) {
+            Log("hud notice: %d Ghost Weapon %s queued in letterbox %d %s %s: removed (%d late, "
+                "%d in all)",
+                removed, removed == 1 ? "reminder" : "reminders", where, reminder::LetterboxName(where),
+                g_reminderUnroutes > 0 ? "after its row was cleared (its own letterbox override?)"
+                                       : "(its row not cleared)",
+                g_reminderLate, g_reminderRemoved);
+        }
+    }
+}
+
 }  // namespace
+
+bool FailScreenHeld(uint64_t now) {
+    return g_failHold.Held(now);
+}
 
 void OnGameThread(uint64_t now) {
     // The menu screens, always (not only with `probe`): mainmenu::GameMenuUp's sign (bout 254).
     if (CodeReady()) {
+        const bool failUp = FailScreenUp(kMissionFailScreen, ReadScreen(kMissionFailScreen));
+        g_failHold.Update(failUp, now);
+        if (failUp != g_failUp.exchange(failUp, std::memory_order_relaxed)) {
+            Log(failUp ? "game menu: the fail screen is up: the game's time stops stay its own (no "
+                         "prompt stop, no tutorial unfreeze) until %u ms after it goes"
+                       : "game menu: the fail screen went: the game's time stops stay its own for %u "
+                         "ms more",
+                static_cast<unsigned>(kFailHoldMs));
+        }
         int up = 0, first = -1;
         for (int id = 0; id < kScreenCount; ++id) {
             if (!IsMenuScreen(id) && !IsCardMenuScreen(id)) continue;
@@ -618,8 +1011,26 @@ void OnGameThread(uint64_t now) {
         }
         g_menuUp.store(up, std::memory_order_relaxed);
         g_menuFirst.store(first, std::memory_order_relaxed);
+        // The modal screens (xr/FlatUi.h): the game waits for the player in play.
+        int modal = -1;
+        for (const int id : flatui::kModalScreens) {
+            if (flatui::ModalScreenUp(id, ReadScreen(id))) {
+                modal = id;
+                break;
+            }
+        }
+        g_modalFirst.store(modal, std::memory_order_relaxed);
         g_menuRead.store(true, std::memory_order_relaxed);
         WatchCards(now);
+        bool keep = false;
+        {
+            std::lock_guard lock(g_settingsMutex);
+            keep = g_settings.keepNotice;
+        }
+        static int hideOk = -1;
+        if (hideOk < 0) hideOk = Same(Base() + kHide, kHideBytes, sizeof(kHideBytes)) ? 1 : 0;
+        if (!keep) HideNotice(now, hideOk == 1);
+        Reminder(now, keep);  // its source: HUD message kind 42 (docs/UI-AUDIT.md I-1b)
     }
     if (!g_on.load(std::memory_order_relaxed)) return;
     Settings settings;
@@ -689,6 +1100,8 @@ bool MenuScreens(int* up, int* first) {
     return g_menuRead.load(std::memory_order_relaxed);
 }
 
+int ModalScreen() { return g_modalFirst.load(std::memory_order_relaxed); }
+
 void ReadSettings(const std::wstring& dir) {
     {
         // progression.txt: no file is `off` (the flat game's progression cards stamped out).
@@ -711,7 +1124,8 @@ void ReadSettings(const std::wstring& dir) {
     {
         std::lock_guard lock(g_settingsMutex);
         changed = s.probe != g_settings.probe || s.everyMs != g_settings.everyMs ||
-                  s.nodes != g_settings.nodes || s.text != g_settings.text || s.hud != g_settings.hud;
+                  s.nodes != g_settings.nodes || s.text != g_settings.text || s.hud != g_settings.hud ||
+                  s.keepNotice != g_settings.keepNotice;
         g_settings = s;
         g_dir = dir;
     }

@@ -26,7 +26,7 @@
 // by key, reason 123 then 117 (RealHit.cpp AskDive, the call Mushin's dive uses), and the game
 // plays it at the world's own speed. No dash, no pull, no hitch, no time slowed by the mod. If the
 // game starts nothing, `fallback own`: the mod's own hit, only if he is within the blade's 1.6 m,
-// `damage` times the weapon's. Then `cooldown` (6 s), given back when nothing at all happened.
+// `damage` times the weapon's. Then `cooldown` (default 0: none), given back when nothing at all happened.
 //
 // Rework 2 (2026-12-08, bout 230). The one flash of the session (12:06:36, exit 794 cm/s, an
 // enemy 1.7 m away) was refused: the parry counter (reasons 123 and 117 both "no") exists only
@@ -91,7 +91,9 @@ inline constexpr float kSpeedLeast = 10.0f;
 inline constexpr float kSpeedMost = 4000.0f;
 // Degrees off the draw line (the scabbard's axis) the hand must move: a pull straight along it
 // is about 0, a sweeping cut 40 to 90.
-inline constexpr float kAcrossDefault = 10.0f;  // 2026-12-10 (was 30): the owner's live tune
+// 2026-12-11 (was 10): the owner, "Iai Flash should always trigger when you draw fast no matter
+// what": by default the speed alone decides (`across` may still ask for a cut across the line).
+inline constexpr float kAcrossDefault = 0.0f;
 // cm on the ground: how far the enemy may be. The counter covers no distance, and real parries
 // were 0.8 to 1.3 m apart; 1 to 3 m.
 inline constexpr float kReachDefault = 300.0f;  // 2026-12-10 (was 2.5 m): the owner's live tune
@@ -107,13 +109,19 @@ inline constexpr float kDashReachMost = 2000.0f;  // the census lists 20 m (AllF
 inline constexpr float kDashConeDefault = 60.0f;
 inline constexpr float kDashConeLeast = 10.0f;
 inline constexpr float kDashConeMost = 90.0f;
+// In the air (2026-12-11, the owner: "even in the air"): a dash may go to an enemy this far below
+// Jin's feet (a jump, a fall, a leap off a roof), as well as AllFoes.h kDashHeight above or below.
+inline constexpr float kDashBelow = 1500.0f;
+inline bool DashableFromJin(float dz, float level) {
+    return std::isfinite(dz) && dz <= level && dz >= -(level > kDashBelow ? level : kDashBelow);
+}
 // The fallback hit: only this near (the blade's reach, OwnDash.h kArrive), never a pull.
 inline constexpr float kBladeReach = owndash::kArrive;
 // The fallback hit: times the weapon's damage.
 inline constexpr float kDamageDefault = 4.0f;
 inline constexpr float kDamageLeast = 1.0f;
 inline constexpr float kDamageMost = 100.0f;
-inline constexpr uint64_t kCooldownDefaultMs = 6000;
+inline constexpr uint64_t kCooldownDefaultMs = 0;  // none (2026-12-11: Ki is the only limiter)
 inline constexpr uint64_t kCooldownMostMs = 120000;
 inline constexpr float kCostDefault = 0.0f;  // the game's Resolve unit; 0: free
 inline constexpr float kCostMost = 10.0f;

@@ -21,6 +21,11 @@ bool OnGameThread(bool play, uint64_t now);
 // happened". Any thread.
 Closed ClosedSoFar();
 
+// The script stops standing in play at the last image (any mode, `probe` too; 0 out of play or
+// when the list is not read). For flat_ui.txt (xr/FlatUi.h): the game waits for the player. Any
+// thread.
+int Standing();
+
 // prompt_stop.txt in `dir` (the game folder), live. Control thread.
 void ReadSettings(const std::wstring& dir);
 

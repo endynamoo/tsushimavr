@@ -1,6 +1,6 @@
 # Architecture in UML
 
-**As of v0.2.36, the Onryō update, 2026-12-10, updated for the pre-beta on 2026-12-11** (sections 1 to 3 as of v0.1.445 + rolling-22, with the Onryō update's systems added to section 1 and the launcher's start in 3.4; section 4 adds 0.2; section 5 adds the Onryō update). The diagrams below are kept current with each
+**As of v0.2.36, the Onryō update, 2026-12-10, updated for the pre-beta on 2026-12-11** (sections 1 to 3 as of v0.1.445 + rolling-22, with the Onryō update's systems added to section 1 and the launcher's start in 3.4; section 4 adds 0.2; section 5 adds the Onryō update; section 6 adds the pre-beta's new modules). The diagrams below are kept current with each
 release (see [How to update this diagram](#how-to-update-this-diagram-with-each-release)).
 The written design is in [ARCHITECTURE.md](ARCHITECTURE.md); the feature docs are listed in
 [STATUS.md](STATUS.md#documentation). GitHub draws the Mermaid blocks below as pictures.
@@ -12,7 +12,8 @@ Contents:
 3. [Sequences](#3-sequences): one frame, a sword strike, a force pull, and starting the game from the launcher
 4. [Added in 0.2](#4-added-in-02-the-samurai-update-2026-12-09): the spirit start, the world look, the view, menus and items, combat
 5. [Added in the Onryō update](#5-added-in-the-onryō-update-v0236-2026-12-10): the weapon system, interactions, spawns, frame pacing, the spirit and the new moves
-6. [How to update this diagram with each release](#how-to-update-this-diagram-with-each-release)
+6. [Added in the pre-beta](#6-added-in-the-pre-beta-v02x-2026-12-11): hit reactions, decapitation, weapon types, the slicing probe and the Legends spawn-in effect
+7. [How to update this diagram with each release](#how-to-update-this-diagram-with-each-release)
 
 A word on layout: almost every feature is split in two. `src/game/Foo.h` is the logic, with
 no game or Windows code, tested by `tests/foo_selftest.cpp`; `src/game/FooGame.cpp` (or a part
@@ -845,6 +846,33 @@ flowchart LR
 The item banner (`ItemBanner.h`, drawn by `xr/DebugPanelLayer.cpp`) shows a new item as a small banner
 in the bottom left instead of a freeze or a full-screen card; it ships off in v0.2.36 (`item_banner.txt`).
 The launcher's change is in section 1 and sequence 3.4: it only lists the mod's switch files, read only.
+
+## 6. Added in the pre-beta (v0.2.x, 2026-12-11)
+
+```mermaid
+flowchart LR
+    RH["RealHit"]
+    subgraph Hits["Hits and kills"]
+        HR["HitReact.h: head punch spring,<br/>hit_react.txt (probe by default)"]
+        DC["Dismember.h: neck kills,<br/>HeadGroups.h, head_row own"]
+        KK["KageKubiCut"] --> DC
+    end
+    subgraph Weap["Weapons"]
+        WT["WeaponTypes.h: the game's 80 types"]
+        WT --> EG["EnemyGuard, Recoil,<br/>EnemyWeaponProbe"]
+    end
+    subgraph Fx["Spirit and render probes"]
+        SF["SpiritFx.h: Legends fxp_spawn,<br/>spawn_fx legends|smoke|off"]
+        SP["slice.txt probe on DrawTrace hooks<br/>(read only)"]
+    end
+    RH --> HR
+    RH --> DC
+    SPW["SpawnSystem: per-member array grown<br/>after each of our members"]
+```
+
+The pre-beta's fixes live in existing modules: `SpawnSystem` (the roster array and the destructor guard),
+`ParryWindow.h` and `DodgeWindowGame` (perfect parries the game counts), `GameMenuGame` (the reminder message
+switched off at its source).
 
 ## How to update this diagram with each release
 

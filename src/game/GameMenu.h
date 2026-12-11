@@ -21,6 +21,9 @@
 // game_menu.txt: `probe` turns the probe on (no file, or `off`: nothing). `every <ms>` (50 to
 // 2000, 100 by default) how often the screens are read; `nodes <n>` (100 to 20000, 4000) the most
 // UI nodes walked under one screen; `text 0` leaves the language lookup out (ids only).
+// `keep_notice` leaves the stuck "NEW GHOST WEAPON AVAILABLE" HUD notice up (StuckNoticeText;
+// without it the notice is hidden with the game's own Hide whether or not `probe` is on, and its
+// source, the HUD message kind 42, is taken off the HUD: `reminder` below).
 
 #include <cstddef>
 #include <cstdint>
@@ -117,6 +120,7 @@ struct Settings {
     int nodes = 4000;
     bool text = true;   // the language lookup for the lit boxes' text
     bool hud = false;   // the HUD screens' changes logged too
+    bool keepNotice = false;  // `keep_notice`: the stuck HUD notice left up (StuckNoticeText)
     bool unknown = false;
 };
 
@@ -158,6 +162,8 @@ inline Settings Parse(const std::string& text) {
             s.text = v != 0;
         } else if (word == "hud") {
             s.hud = true;
+        } else if (word == "keep_notice") {
+            s.keepNotice = true;
         } else {
             s.unknown = true;
         }
@@ -255,6 +261,42 @@ inline bool GameMenuDecision(bool screensRead, int menuScreensUp, int optionsPau
     if (screensRead) return menuScreensUp > 0;
     return optionsPauses > 0;
 }
+
+// --- The fail screen: the game's own time stops are not a tutorial's (crash 2026-12-11 15:14) --
+//
+// Jin's final death shows screen 77 MissionFail ("SHOWN, active, menu ACTIVE, options pause,
+// pause kind 9"). On every death so far the mod then took the fail's own time stop off the list
+// of time dilations (prompt stop, 15 ms after the screen) and put the clock slot it holds at 0
+// (slot 27) back to 1 (the tutorial unfreeze, 0.8 s after), as if a tutorial's prompt waited in
+// play: the world ran on through the fail and into the reload's unload. At 15:14:43 the unload
+// (+0x9A0AA0 -> +0x849E30) ended a CUi (+0x6EB440 -> +0x58C670) whose animation object (+0x2F8)
+// still listed a freed element (+0x6D8, vtable = a free-list link) and called its [vtable+0x48]
+// = 0. So while the fail screen is up, and for kFailHoldMs after it goes (the reload's load and
+// first images), neither touches the game's time: the fail's freeze and its unload stay the
+// game's own.
+inline constexpr int kMissionFailScreen = 77;
+inline constexpr uint64_t kFailHoldMs = 5000;
+
+inline bool FailScreenUp(int id, const Screen& s) {
+    return id == kMissionFailScreen && s.present && (s.shown || (s.menu && s.menuActive));
+}
+
+// The game's thread: fed the fail screen's state each image; Held() while the game's time stops
+// are its own (the screen up, or gone less than kFailHoldMs ago).
+class FailHold {
+public:
+    void Update(bool up, uint64_t now) {
+        if (up) {
+            seen_ = true;
+            last_ = now;
+        }
+    }
+    bool Held(uint64_t now) const { return seen_ && now - last_ < kFailHoldMs; }
+
+private:
+    bool seen_ = false;
+    uint64_t last_ = 0;
+};
 
 // The order the menus became active in, newest first: the newest active menu is the one with
 // the focus [guess, medium: the game keeps no stack of its own that was found; each active menu
@@ -375,5 +417,173 @@ inline std::string Clean(const std::string& text, size_t most = 80) {
     }
     return out;
 }
+
+// --- The stuck HUD notice (owner 2026-12-10: "The banner is still in the way.") ----------------
+//
+// The flat game's "NEW GHOST WEAPON AVAILABLE / OPEN THE MENU TO UNLOCK / PRESS (>) TO VIEW"
+// card sits on the right of the HUD for whole sessions (docs/UI-AUDIT.md I-1: every recording of
+// 2026-12-10; the unlock waits for the game's own menu). In the headset it is always in view.
+// The game's side (GameMenuGame.cpp HideNotice) looks through the shown non-menu screens' UI
+// trees for a text box with this text, takes the notice's own widget (NoticeTarget) and hides it
+// with the game's Hide (as the cards are closed, Progression.h). The game menu's own pages are
+// never touched (the Gear tab may say "Ghost Weapon" too).
+
+// Whether a text box's text is the stuck notice's (English; case ignored).
+inline bool StuckNoticeText(const std::string& text) {
+    std::string low;
+    low.reserve(text.size());
+    for (unsigned char c : text) low += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    return low.find("ghost weapon") != std::string::npos ||
+           low.find("menu to unlock") != std::string::npos;
+}
+
+// The screens looked through: shown, not a menu (no CMenu, not the game menu's pages, not the
+// full-screen cards, which Progression.h closes on its own).
+inline bool NoticeScreen(int id, const Screen& s) {
+    return s.present && s.shown && !s.menu && !IsMenuScreen(id) && !IsCardMenuScreen(id) &&
+           id != 14 && id != 15;  // the letterbox bars
+}
+
+// One node of a screen's tree, depth first (the screen itself first, depth 0).
+struct NoticeNode {
+    int depth = 0;
+    bool ui = false;      // a CUi or CMenu (the game's Hide takes it); the screen itself counts
+    bool box = false;     // a text box
+    bool text = false;    // a text box with any text
+    bool notice = false;  // a text box with the notice's text (StuckNoticeText)
+};
+
+// The most a notice's own widget holds: text boxes with text that are not the notice's ("PRESS
+// (>) TO VIEW", a count), text boxes in all, and nodes. Past these it is a bigger part of the HUD.
+inline constexpr int kNoticeOtherTexts = 3;
+inline constexpr int kNoticeBoxes = 8;
+inline constexpr int kNoticeNodes = 120;
+
+// The node to hide for the notice's text box at `match`: the highest CUi above it (the screen
+// itself included) whose whole subtree is still only the notice (the limits above). -1: none
+// (the caller then fades the notice's text instead).
+inline int NoticeTarget(const std::vector<NoticeNode>& tree, int match) {
+    const int n = static_cast<int>(tree.size());
+    if (match < 0 || match >= n || !tree[match].notice) return -1;
+    int best = -1;
+    int depth = tree[match].depth;
+    for (int a = match - 1; a >= 0; --a) {
+        if (tree[a].depth >= depth) continue;  // not an ancestor
+        depth = tree[a].depth;
+        int nodes = 0, boxes = 0, others = 0;
+        for (int k = a; k < n && (k == a || tree[k].depth > tree[a].depth); ++k) {
+            ++nodes;
+            if (tree[k].box) ++boxes;
+            if (tree[k].text && !tree[k].notice) ++others;
+        }
+        if (nodes > kNoticeNodes || boxes > kNoticeBoxes || others > kNoticeOtherTexts) break;
+        if (tree[a].ui) best = a;
+        if (depth == 0) break;
+    }
+    return best;
+}
+
+// --- The Ghost Weapon reminder at its source (docs/UI-AUDIT.md I-1b) ---------------------------
+//
+// [static, build v1053.9.1110.1020] The notice is not a screen: it is the HUD message kind 42
+// `GhostToolUnlockReminder` (83 kinds, names at +0x17BC2A0), queued by a script into one of 20
+// "letterboxes" (message-queue UI objects, ids named at +0x17BC200). The UI manager +0x348F7E0
+// (its +0x18 is the screens' table, kUiMaps) holds the letterboxes at +0x3B8 + id*0x18 and one
+// row per kind at +0x598 + kind*0x18 (+0 the letterbox id, int). ENQUEUE (+0x6E5EF0) finds the
+// letterbox with +0x6EFAC0: the message's own override (msg+0x54, -1 none), else the kind's row;
+// an id past 0x13 means no letterbox (not shown). A letterbox's queue: +0x7E0 an array of entry
+// pointers, +0x7E8 their count; an entry +8 the message, +0x18 its kind. DEQUEUE (+0x6E3530,
+// (msg, now)) removes a message from the letterbox in msg+0x48.
+//
+// GameMenuGame.cpp (Reminder): the kind-42 row set to -1 ("no letterbox", the game's own value),
+// re-checked every second (a world load registers the rows again), and any kind-42 entry still
+// queued in any letterbox dequeued (only kind 42; a letterbox is never hidden). `keep_notice`
+// puts the row back.
+namespace reminder {
+
+inline constexpr int kKind = 42;          // GhostToolUnlockReminder
+inline constexpr int kKinds = 83;         // ENQUEUE's cmp edx, 52h
+inline constexpr int kLetterboxes = 20;   // ids 0..0x13
+inline constexpr int kNoLetterbox = -1;   // the game's "none" (+0x756AE3's default)
+inline constexpr uintptr_t kManager = 0x348F7E0;
+inline constexpr uintptr_t kRows = 0x598, kRowSize = 0x18;
+inline constexpr uintptr_t kSlots = 0x3B8, kSlotSize = 0x18;
+inline constexpr uintptr_t kEntries = 0x7E0, kEntryCount = 0x7E8;  // in a letterbox
+inline constexpr uintptr_t kEntryMessage = 0x8, kEntryKind = 0x18;  // in an entry
+inline constexpr uintptr_t kMessageKind = 0x30, kMessageLetterbox = 0x48;  // in a message
+inline constexpr int kMostEntries = 64;   // past this a letterbox's count is not believed
+
+// A kind's row and a letterbox's slot, from the manager.
+constexpr uintptr_t RowAt(int kind) { return kRows + static_cast<uintptr_t>(kind) * kRowSize; }
+constexpr uintptr_t SlotAt(int letterbox) {
+    return kSlots + static_cast<uintptr_t>(letterbox) * kSlotSize;
+}
+static_assert(kManager + RowAt(kKind) == 0x3490168, "kind 42's row (docs/UI-AUDIT.md I-1b)");
+static_assert(kManager + SlotAt(0) == 0x348FB98, "the first letterbox's slot");
+
+// As every reader of the row checks it (cmp eax, 13h; ja): 0..19 is a letterbox, else none.
+constexpr bool IsLetterbox(int id) { return static_cast<unsigned>(id) < kLetterboxes; }
+
+inline const char* LetterboxName(int id) {
+    static const char* const kNames[kLetterboxes] = {
+        "Alert", "DestinationReentry", "LegendsDefend", "Log", "Loot", "MagatamaTicker",
+        "MenuTrainer", "ObjectiveExtra", "PolycutInfo", "PolycutTitle", "Popover",
+        "ScreenHighlight", "TeamfightCurse", "LegendsProgress", "HudSymbol", "MissionStart",
+        "Primary", "Objective", "Secondary", "Trainer"};
+    return IsLetterbox(id) ? kNames[id] : "none";
+}
+
+// What a kind's row says. The manager is zero at load (BSS) until the scripts register the
+// rows, so an all-zero row is "not filled yet", not letterbox 0.
+enum class Row { Empty, Routed, Off };
+
+inline Row ReadRow(const uint8_t* row, size_t size) {
+    bool any = false;
+    for (size_t i = 0; i < size; ++i) any = any || row[i] != 0;
+    if (!any || size < 4) return Row::Empty;
+    int32_t id = 0;
+    for (int i = 3; i >= 0; --i) id = static_cast<int32_t>((static_cast<uint32_t>(id) << 8) | row[i]);
+    return IsLetterbox(id) ? Row::Routed : Row::Off;
+}
+
+// One queued entry, as read from a letterbox.
+struct Entry {
+    uintptr_t message = 0;
+    int kind = -1;               // the entry's +0x18
+    int messageKind = -1;        // the message's own +0x30
+    bool inThisLetterbox = false;  // msg+0x48 is the letterbox read (DEQUEUE looks there)
+};
+
+inline bool CountOk(int count) { return count >= 0 && count <= kMostEntries; }
+
+// The messages to dequeue: kind 42 by both the entry and the message, in this letterbox, each
+// once. Nothing else is ever touched.
+inline std::vector<uintptr_t> ToRemove(const std::vector<Entry>& entries) {
+    std::vector<uintptr_t> out;
+    for (const Entry& e : entries) {
+        if (!e.message || e.kind != kKind || e.messageKind != kKind || !e.inThisLetterbox) continue;
+        bool seen = false;
+        for (uintptr_t m : out) seen = seen || m == e.message;
+        if (!seen) out.push_back(e.message);
+    }
+    return out;
+}
+
+// The row's next value: -1 when it is routed and the notice is not kept; the letterbox it had
+// (`original`) when it is kept and the row still holds our -1; else left as it is (no write).
+// Returns false when nothing is to be written.
+inline bool NextRow(Row row, int current, int original, bool keep, int* write) {
+    if (!keep && row == Row::Routed) {
+        *write = kNoLetterbox;
+        return true;
+    }
+    if (keep && row == Row::Off && current == kNoLetterbox && IsLetterbox(original)) {
+        *write = original;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace reminder
 
 }  // namespace tsv::gamemenu

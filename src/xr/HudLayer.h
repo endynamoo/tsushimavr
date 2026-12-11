@@ -13,6 +13,7 @@
 
 #include <string>
 
+#include "xr/GameHud.h"
 #include "xr/HudLayout.h"
 
 // The game's HUD on quads of its own in front of the player (HudLayout.h says why and
@@ -51,6 +52,14 @@ void Release();
 
 // hud.txt's numbers as last read (the defaults without it).
 const hud::Settings& CurrentSettings();
+
+// game_hud.txt (xr/GameHud.h): on, minimal or off; looked at once a second and logged when it
+// changes. Layers leaves out the quads the mode drops; the eyes' pass asks EyesShown.
+gamehud::Mode GameHudMode();
+
+// A card is held on the HUD now (the card detection: hud::kCrossCard in the last Record), for
+// flat_ui.txt (xr/FlatUi.h). XR thread.
+bool CardHeld();
 
 // The game's UI over the eye being drawn (xr/WorldUi.h): the eye's target, viewport and scissor
 // are already set on the list. `after` and `before` are the UI target from after and before

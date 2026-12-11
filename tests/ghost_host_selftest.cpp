@@ -28,9 +28,14 @@ bool Near(float a, float b, float tolerance = 0.01f) { return std::fabs(a - b) <
 void TestParse() {
     const gh::Config none = gh::Parse(false, "");
     Check("parse: on with no file", none.on && !none.dry && !none.resolveProbe);
-    Check("parse: defaults", Near(none.echo, 0.6f) && Near(none.time, 20.0f) && Near(none.range, 15.0f) &&
+    Check("parse: defaults", Near(none.echo, 0.6f) && Near(none.time, 0.0f) && Near(none.range, 15.0f) &&
                                  none.most == 6 && Near(none.cost, 1.0f) && Near(none.perHit, 0.10f) &&
-                                 Near(none.perTaken, 0.25f) && Near(none.anchor, 130.0f));
+                                 Near(none.perTaken, 0.25f) && Near(none.anchor, 130.0f) &&
+                                 Near(none.strike, 4.0f) && Near(none.smoke, 4.0f));
+    const gh::Config ss = gh::Parse(true, "strike 2.5\nsmoke 0\n");
+    Check("parse: strike and smoke", Near(ss.strike, 2.5f) && Near(ss.smoke, 0.0f) && ss.badLines == 0);
+    Check("parse: strike 0 (only Jin's swings)", Near(gh::Parse(true, "strike 0\n").strike, 0.0f));
+    Check("parse: strike out of range refused", gh::Parse(true, "strike 99\nsmoke -1\n").badLines == 2);
     Check("parse: off", !gh::Parse(true, "off\n").on);
     const gh::Config c = gh::Parse(true,
                                    "dry   # P2\r\n"
@@ -119,7 +124,22 @@ void TestRules() {
     w.resolve = 2.0f;
     w.foes = 3;
     Check("end: none", gh::EndNow(c, w, 1000) == gh::End::None);
-    Check("end: time", gh::EndNow(c, w, 20000) == gh::End::Time);
+    Check("end: no time limit by default (a toggle)",
+          gh::EndNow(c, w, 30000) == gh::End::None && gh::EndNow(c, w, 3600000) == gh::End::None);
+    gh::Config timed = c;
+    timed.time = 30.0f;
+    Check("end: a time the player set", gh::EndNow(timed, w, 29999) == gh::End::None &&
+                                            gh::EndNow(timed, w, 30000) == gh::End::Time);
+    Check("parse: time 0 is forever, time 45 a limit",
+          Near(gh::Parse(true, "time 0\n").time, 0.0f) && Near(gh::Parse(true, "time 45\n").time, 45.0f) &&
+              gh::Parse(true, "time -1\n").badLines == 1);
+    Check("end: the toggle's name", std::string(gh::EndName(gh::End::Toggled)) == "turned off by its sign");
+    gh::World menu = w;
+    menu.menu = true;
+    gh::World scene = w;
+    scene.cutscene = true;
+    Check("end: a menu, a cutscene", gh::EndNow(c, menu, 10) == gh::End::Menu &&
+                                         gh::EndNow(c, scene, 10) == gh::End::Cutscene);
     gh::World spent = w;
     spent.resolve = 0.0f;
     Check("end: Resolve spent", gh::EndNow(c, spent, 1000) == gh::End::Resolve);
@@ -133,8 +153,8 @@ void TestRules() {
     Check("end: riding", gh::EndNow(c, riding, 10) == gh::End::Riding);
     gh::World none = w;
     none.foes = 0;
-    Check("end: no foes, after a moment", gh::EndNow(c, none, 500) == gh::End::None &&
-                                             gh::EndNow(c, none, 2000) == gh::End::NoFoes);
+    Check("end: no foes is no end (it waits for the next)", gh::EndNow(c, none, 500) == gh::End::None &&
+                                                               gh::EndNow(c, none, 60000) == gh::End::None);
     Check("end: off", gh::EndNow(off, w, 10) == gh::End::Off);
 }
 
@@ -194,6 +214,11 @@ void TestClones() {
     Check("clone: waits to appear", gh::CloneNext(Clone::Asked, 100, false, false, NAN) == CloneDo::Nothing);
     Check("clone: appeared: turned", gh::CloneNext(Clone::Asked, 100, true, true, 500.0f) == CloneDo::Turn);
     Check("clone: never appeared: given up", gh::CloneNext(Clone::Asked, gh::kAppearMs, false, false, NAN) == CloneDo::GiveUp);
+    // The owner's log (2026-12-11): members appeared 3.5 to 8.5 s after they were made; the
+    // clones were given up at 6 s. Still waited for at 9 s and at 12 s.
+    Check("clone: waited for at 9 s", gh::CloneNext(Clone::Asked, 9000, false, false, NAN) == CloneDo::Nothing);
+    Check("clone: waited for at 12 s", gh::CloneNext(Clone::Asked, 12000, false, false, NAN) == CloneDo::Nothing);
+    Check("clone: appears at 8.5 s: turned", gh::CloneNext(Clone::Asked, 8500, true, true, NAN) == CloneDo::Turn);
     Check("clone: far from its anchor: led", gh::CloneNext(Clone::Turned, 9000, true, true, 300.0f) == CloneDo::Lead);
     Check("clone: at its anchor: left be", gh::CloneNext(Clone::Turned, 9000, true, true, 20.0f) == CloneDo::Nothing);
     Check("clone: died: the echo", gh::CloneNext(Clone::Turned, 9000, true, false, 20.0f) == CloneDo::Echo);
@@ -231,8 +256,38 @@ void TestTeams() {
     Check("teams: named", std::string(gh::TeamsName(gh::Teams::Apart)).find("both ways") != std::string::npos);
 }
 
+// The ghosts' own strike (the owner's "it didn't do anything": no swing, no echo) and the
+// spirit smoke's pacing.
+void TestStrikeAndSmoke() {
+    gh::Config c;
+    Check("strike: not before its time", !gh::StrikeDue(c, 1000, 4999, 3));
+    Check("strike: due after `strike` s", gh::StrikeDue(c, 1000, 5000, 3));
+    Check("strike: no ghost, none", !gh::StrikeDue(c, 1000, 9000, 0));
+    gh::Config off = c;
+    off.strike = 0.0f;
+    Check("strike: 0 is never", !gh::StrikeDue(off, 0, 1000000, 3));
+    gh::Config dry = c;
+    dry.dry = true;
+    Check("strike: never dry", !gh::StrikeDue(dry, 0, 1000000, 3));
+    Check("strike: a clock gone back is no strike", !gh::StrikeDue(c, 9000, 1000, 3));
+
+    gh::SmokeGate g;
+    Check("smoke: the first ghost at once", g.Allow(0, 10000, 4.0f));
+    Check("smoke: a second ghost not in the same moment", !g.Allow(1, 10000, 4.0f));
+    Check("smoke: the second ghost a moment later", g.Allow(1, 10000 + gh::kSmokeGapMs, 4.0f));
+    Check("smoke: one ghost not again within `smoke` s", !g.Allow(0, 13000, 4.0f));
+    Check("smoke: one ghost again after `smoke` s", g.Allow(0, 14000, 4.0f));
+    Check("smoke: 0 is none", !g.Allow(2, 20000, 0.0f));
+    Check("smoke: a slot out of range is none", !g.Allow(-1, 30000, 4.0f) && !g.Allow(gh::kMostGhosts, 30000, 4.0f));
+    g.Forget(0);
+    Check("smoke: a forgotten ghost may smoke again", g.Allow(0, 14500, 4.0f));
+    g.Reset();
+    Check("smoke: reset", g.Allow(1, 14500, 4.0f));
+}
+
 int main() {
     TestParse();
+    TestStrikeAndSmoke();
     TestAnchor();
     TestAmount();
     TestEcho();

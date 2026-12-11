@@ -1,4 +1,4 @@
-> **📣 Coming in about 30–45 minutes (around 6:45 pm ET): the pre-beta, v0.3.0 "the Shura update" (修羅), with the trailer "Legends Never Die".** New: Genjutsu (cast it, and while the sky is black you cannot die), Ibuki, Raiken, Ki instead of cooldowns, decapitations, hit reactions, enemy weapons you can pick up, and fixes for the crashes after dying. Jutsu are 🧪 experimental.
+> **📣 Coming in about 30–45 minutes (around 6:45 pm ET): the pre-beta, v0.3.0 "the Shura update" (修羅), with the trailer "Legends Never Die".** New: Genjutsu (cast it, and while the sky is black you cannot die), Ibuki, Raiken, Ki instead of cooldowns, decapitations, hit reactions, enemy weapons you can pick up, and fixes for the crashes after dying. Jutsu are 🧪 experimental. [Release notes](docs/release-notes/pre-beta-draft.md).
 
 <p align="center">
   <img src="assets/prebeta-reel.gif" width="98%" alt="The pre-beta in ten seconds: a flurry of punches, a roll under an attack, and two Kage-Kubi kills that take the head off">
@@ -19,25 +19,29 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.51, the Onryō update** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling pre-beta: v0.3.0, the Shura update (修羅)** · Total working hours: **138** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
-> **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
+> **Fixed in the pre-beta:** the extra-enemies spawner's crash (it ran in the headset with no sign of it), perfect parries counted by the game, and the stuck "New Ghost Weapon" card. **Still off:** the small item banner.
+>
+> **Abilities are free for now** while their Resolve costs are replaced by a new Ki system.
 >
 > **Testers, please try the new stuff in this update:**
 > - **Swing your arms to run.** Walk, run and sprint by how fast you swing, and past a sprint faster arms take Jin up to twice his sprint speed. How does it feel?
 > - **Try every weapon style.** Katana, tanto, both blades in one fist (Ikken Nitō), sword and fist, bare hands, enemy swords. Which feel good, and which don't?
 > - **Look over the skills** and how they work (Mushin, Chi-Homura, Iai Flash, Kage-Kubi, Onryō's Leap). Should any of them get a buff?
 > - **Enemy difficulty is lowered for now** while we fix a bug in the spawner; it goes back up once that's fixed. It's still balanced and fun as it is.
-> - **Perfect parries are experimental** right now: they're being tuned, and some the mod sees as perfect still count as a plain block in the game. The hotfix didn't ship tonight: perfect parries, and the "New Ghost Weapon" card that can get stuck on screen, are being fixed for the next update. We don't want parries too easy, so tell us how they feel.
+> - **Perfect parries now count in the game.** A parry the mod sees as perfect is the game's own perfect parry. We don't want parries too easy, so tell us how they feel.
+> - **Iai Flash works, but triggers too rarely** for now; a fix is in progress. Tell us when it fails.
+> - **Try a neck cut:** decapitations are new and experimental.
 > - **Got a skill idea?** Lightning striking enemies from a jutsu, or anything you'd want to see: leave it as a feature request in the [Issues](https://github.com/endynamoo/tsushimavr/issues).
 
 > **Jin buffs incoming.** Combat is tough right now. The plan is to buff both sides each update, Jin and the enemies, until it gets truly wild, and only then think about nerfing anything.
 
 A **VR-first total conversion built on Ghost of Tsushima: Director's Cut** (PC). You play in
 first person in a headset. Jin's body follows yours, and you fight with your own hands: draw,
-swing, block, parry, throw and pull back the katana and the tanto, punch and block with your
+swing, parry, throw and pull back the katana and the tanto, punch and parry with your
 forearms, shoot the bow and throw gadgets.
 
 **▶ Dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)** · [The alpha trailer (47 s)](https://github.com/endynamoo/tsushimavr/releases/download/v0.1.263/TsushimaVR-trailer.mp4)
@@ -52,11 +56,26 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
 
-## The latest release: v0.2.36, the Onryō update
+## The latest release: v0.3.x, the Shura update (the pre-beta)
 
-[v0.2.36](https://github.com/endynamoo/tsushimavr/releases/tag/v0.2.36) is a full release. Fixes after it ship as
-rolling updates (the version on the top line). What's new is marked **New:** under [Features](#features); the full
-list is in [the changelog](CHANGELOG.md). The highlights:
+The pre-beta (2026-12-11) is a full release on top of the Onryō update; its
+[release notes](docs/release-notes/pre-beta-draft.md) and [the changelog](CHANGELOG.md) list everything. Fixes after
+it ship as rolling updates (the version on the top line). The highlights:
+
+- **The spawner crash fixed at its root,** and a crash at Jin's death guarded against.
+- **Perfect parries count in the game:** the mod's perfect is the game's own perfect parry (seen in the headset).
+- **The stuck "New Ghost Weapon" card is gone,** switched off where the game makes it.
+- 🧪 **Decapitations:** a hard killing cut across the neck takes the head off (not brutes, bosses or duelists).
+- 🧪 **The view in finishers and assassinations:** an enemy's head or body that comes into the eye is
+  gently pushed out of the view and hidden until the kill ends, instead of being cut open.
+- 🧪 **Hit reactions** (off by default): a punch snaps an enemy's head back with the blow.
+- 🧪 Groundwork: the game's 80 weapon types read for future weapons, the Legends spawn-in effect for the spirit,
+  and a log-only probe for mesh slicing.
+
+### The update before it: v0.2.36, the Onryō update
+
+[v0.2.36](https://github.com/endynamoo/tsushimavr/releases/tag/v0.2.36) (2026-12-10). What's new in it is marked
+**New:** under [Features](#features). The highlights:
 
 - **Onryō's Leap:** Jin jumps about 2.5 times higher, leaps again in mid-air, and takes no fall damage.
 - **Run by swinging your arms,** up to twice Jin's sprint.
@@ -109,7 +128,7 @@ version you're on is shown under the launcher's name.
 **Picture settings:** turn on upscaling for your graphics card in the game's graphics menu: **FSR 4** (AMD),
 **DLSS** (NVIDIA) or **XeSS** (Intel). With upscaling on, the game turns its own anti-aliasing off, so there's no
 anti-aliasing setting to pick. On a strong PC that runs without upscaling, anti-aliasing is fine to use instead.
-Leave **frame generation off** for now: it's broken in VR (see [Known issues](#known-issues)).
+Leave **frame generation off** in VR: it gives the headset nothing (see [Known issues](#known-issues)).
 
 ## Controls
 
@@ -120,7 +139,7 @@ Leave **frame generation off** for now: it's broken in VR (see [Known issues](#k
 | Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes) |
 | Hold the right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the left grip on the scabbard: Mushin on and off |
-| Right trigger held 0.5 s, left grip on the scabbard and right on the hilt | Chi-Homura |
+| Right trigger held 0.5 s with a sword in the right hand (katana or a taken enemy sword, not the tanto) | Chi-Homura |
 | Right stick click with the tanto in hand | Kage-Kubi (with `kage_kubi.txt`) |
 | Left menu button | The mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit); press again or B to close |
 | A / B (right), X / Y (left) | A / B, X / Y |
@@ -181,6 +200,9 @@ Onryō update.
 - ✅ Jin's head and helmet hidden only in your view, so his shadow keeps its head and helmet
 - ✅ New: his head follows your headset, so his shadow nods and turns with you
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
+- 🧪 The game's HUD on, minimal or off in the headset (Picture → The game's HUD): minimal keeps subtitles, the
+  heal/revive prompt, cards and the prompts in the world; off shows the world alone. Menus, map and the mod's own
+  banners always show, and the first step toward our own VR HUD
 - ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, and detailed grass further away
 - ✅ Grass that bends away from Jin's body and hands as you walk through it
 - ✅ Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
@@ -262,11 +284,17 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   the katana
 - ✅ New: hold the trigger with the tanto out to make a neck or head stab the game's assassination, from either hand; without it the stab still kills
 - 🧪 New: enemies rush in to save their friend during your finishers and assassinations, and a hit can break your kill
-- 🧪 New: perfect parries twice as easy and perfect dodges 15% easier, with the mod's perfect counted as the game's
+- ✅ The mod's perfect parry counted as the game's own perfect parry (pre-beta, seen in the headset)
+- 🧪 New: perfect parries twice as easy and perfect dodges 15% easier
 - 🧪 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
-- 🧪 Spears: a still blade across the shaft parries, a small flick into it is a perfect parry, and a met block
+- 🧪 New: parries only. Holding the blade (or a forearm) still in an attack's path no longer blocks it: the hit
+  lands. Swing into the attack to parry; the word `guard` in `physical_blocks.txt` brings plain blocks back
+- 🧪 Spears: a swing into the shaft parries, a small flick into it is a perfect parry, and a met parry
   never leaks damage
 - 🧪 Dismemberment: a killing cut across the neck or a limb takes it off, instead of the game's finisher
+  - 🧪 Pre-beta: decapitations by a hard killing cut across the neck (`dismember.txt` `head_across`, `head_power`);
+    brutes, bosses and duelists keep their heads
+- 🧪 Pre-beta: hit reactions (`hit_react.txt`, off by default): a punch snaps an enemy's head back with the blow
 - 🧪 Blood and gashes: a wound where each cut lands, and both blades get bloodier with every hit
 - ✅ Perfect dodge with the katana, then a swing: the counter strike (the game still refuses its dive strike)
 - 🧪 Swatting arrows away with the blade
@@ -274,7 +302,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 ### Hand-to-hand (`hand_to_hand.txt`)
 
-- ✅ Punch with your fists, and block and parry with your forearms; an empty-hand parry never draws the katana
+- ✅ Punch with your fists, and parry with your forearms; an empty-hand parry never draws the katana
 - ✅ Grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand; open hands
   never hit, and a fist grabs nothing
 - 🧪 Punches do light damage, wear down a guard and stagger; a hard punch to the head stuns and knocks him back
@@ -289,15 +317,30 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   The world slows to a tenth while Jin keeps his speed. Hard swings dash him into the nearest enemy, and each strike
   chains to the enemy you look at. A storm rolls in with lightning, and clears when you sheathe. Click again, or
   sheathe, to end it.
-  - ✅ New: Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it runs
-    (1 every 3 s, and a little more per cut), and Mushin ends when it runs out
-- 🧪 **Iai Flash:** draw the katana at an enemy within about 2.5 m in front, and your own cut lands (`iai.txt`)
-- ✅ **Chi-Homura**, the blood blaze: grip the scabbard and the hilt, then hold the right trigger for half a second.
-  For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
-  game's own fire (the fire is new and untested)
+  - ✅ New: Jin moves at normal speed in the slowed world and runs at twice his sprint
+  - 🧪 New: a toggle: it costs 1 Ki once and runs until you click it off (`mushin_drain`/`mushin_swing` in ki.txt
+    bring back a running cost)
+- ✅ **Iai Flash:** draw the katana at an enemy within about 4 m in front for your own cut, or up to 20 m away
+  for a dash and cut (`iai.txt`). New: sheathing after a parry no longer waits 1.5 s, so the next flash is ready sooner
+- ✅ **Chi-Homura**, the blood blaze: with a sword in the right hand (the katana or a taken enemy sword, not the
+  tanto), hold the right trigger for half a second; no scabbard grip. No cooldown: Ki is the only limit.
+  It is a toggle: until you hold the trigger again (or make its sign again) every hit you land heals Jin by a
+  quarter of its damage, for 1 Ki once, and the blade burns with the game's own fire; sheathing keeps it lit for
+  the next draw (the fire is new and untested)
   - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
+- 🧪 New: **Raiken (雷拳)**, the thunder fist ([how it works](docs/RAIKEN.md), `raiken.txt`): *"Mushin quiets the
+  blade. Raiken lets the storm into the hands."* Close both fists (grip and trigger), thumbs on the thumb rests, and
+  chamber them at your ribs like a karate stance for a moment: Mushin's slowed world and storm, for 1 Ki, but for
+  your fists. No one-hit kills: punch as fast as you like, and every punch aimed at an enemy out of reach dashes
+  Jin into him and lands, chaining from enemy to enemy; lightning crackles along Jin's body. Hold the stance
+  again for a second, or take up a weapon, to end it
+- 🧪 New: **Ibuki (息吹)**, the breath of life ([how it works](docs/IBUKI.md), `ibuki.txt`): *"Breathe in the storm;
+  let it fill you."* Raiken's rib chamber with the thumbs OFF the thumb rests, nothing in either hand: hold the
+  fists still at your ribs for a moment while Ki is not full and it fills at once, with one strong pulse and a
+  circular wind pulse from Jin that pushes the grass outward. Already full: a light buzz and "Ibuki: Ki is full".
+  No cooldown
 - 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
-  front, kill him and drop smoke for a chain of assassinations
+  front. Time slows for 3 s, Jin kills him, and a smoke bomb goes off where he lands, for a chain of assassinations
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
   and the left thumb on the thumb rest call the enemies within 40 m, and the enemies watching Jin spot him at once.
   Your first cut kills the nearest, dashing in to him if he's past 2 m; after that, any draw or pull is an Iai Flash.
@@ -307,12 +350,25 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 ### Jutsu (hand-sign spells)
 
 - 🧪 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
-  you feel a hum in the controllers. Each spell costs Resolve and has a cooldown
-- 🧪 **Ghost Host:** echoes of Jin that fight on your side
+  you feel a hum in the controllers. Each spell costs Ki; no spell or skill has a cooldown (you cool down when
+  you die)
+- 🧪 **One-hand seal:** with a sword in the other hand or between punches, make a fist with one free hand
+  (grip, trigger and your thumb on the thumb rest: all three, so grabbing never seals) and hold it still at
+  the middle of your chest, then tip it forward (Ghost Host), back (Kemuri) or in (Chi-Homura); two-hand
+  spells are out, then a second tip: out + forward Genjutsu, out + back Hachiman, out + in Spirit Dog,
+  out + out the guide (docs/JUTSU.md)
+- 🧪 **Fist seal:** in hand-to-hand, both fists knuckle to knuckle at your chest, then tip them the same way. A
+  two-hand cast (the fist seal or the clap) is **empowered**: more ghosts, twice the heal, three smoke bombs, five
+  Hachiman cuts, a 30 s dog, a Genjutsu that heals you to half; it costs a quarter more Ki
+- 🧪 **Ghost Host:** a toggle: echoes of Jin that fight on your side until you make its sign again (or Ki runs
+  out); they strike every few seconds and with each of your swings, in a puff of spirit smoke
 - 🧪 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish
 - 🧪 **Guide:** a sign that opens the VR menu
 - 🧪 **Hachiman's Fury:** a chain of dash-cuts from two signs
 - 🧪 **Spirit Dog:** a dog on Jin's side for 20 s
+- 🧪 **Genjutsu (幻術):** both hands tipped forward casts the illusion (2 Ki); the next blow that would kill you
+  doesn't: you and your killer swap places in smoke and slow motion, and you stab him in the back as he thinks
+  he stabbed you. The fight goes on. Make the sign again to end it
 
 ### Enemies
 
@@ -320,7 +376,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Several melee enemies attack at once, and archers shoot in turns
 - 🔜 Legends Oni in single player (`legends_enemies.txt`): Oni members with Oni rules and their Oni masks; the
   Mongols stay the game's own
-- ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger (the extra enemies are turned off in this update while a spawner crash is fixed). The file can ask
+- ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger (the spawner's crash is fixed in the pre-beta and it ran in the headset with no rosters lost). The file can ask
   for more (up to `size 12`, `animals` for wildlife), but nine times crashed the game in testing. Use a spare save
   slot: a camp may keep its extras in your save
 - 🧪 New: Legends Oni in groups of their own, made by the game itself
@@ -394,10 +450,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
-- **Frame generation is broken in VR: leave it OFF.** Turning on the game's Frame Generation (Settings → Graphics) breaks the mod in the headset. A fix is planned for next week. If you already turned it on, set it back to Off before you start.
-- **Perfect parries** are experimental: some the mod sees as perfect still count as a plain block. A fix comes with
-  the next update.
-- **The "New Ghost Weapon" card** can get stuck on screen. A fix comes with the next update.
+- **Frame generation: leave it OFF in VR.** The launcher turns it off when you Play in VR, and if it's turned on in the game's menu, the mod now holds AMD's FSR frame generation off in the headset (not yet tested in the headset). NVIDIA's DLSS frame generation isn't held off yet. In AMD Adrenalin, turn Fluid Motion Frames (AFMF) off for the game too.
+- **Abilities are free for now** while their Resolve costs are replaced by a new Ki system.
+- **Iai Flash** works but triggers too rarely; a fix is in progress.
 - **Known bugs I'm still investigating:** soft shadows, pop-in, and a black screen at boot that can last a while
   (possibly the game compiling its shaders). **The seamless boot** can hold that black screen for a while after
   calibration.
@@ -441,7 +496,7 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 The beta is where Genkō turns into its own game. It's gated on these features:
 
 - ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where you swing. This is done and confirmed in the headset.
-- 🥷 **Jutsu spells:** hand signs made with your controllers: six spells built, from **Ghost Host** allies to **Hachiman's Fury** (untested).
+- 🥷 **Jutsu spells:** hand signs made with your controllers: seven spells built, from **Ghost Host** allies to **Hachiman's Fury** and **Genjutsu** (untested).
 - 👹 **New enemies**, from the Legends mode.
 - ⚔️ **New weapons:** enemies' dropped weapons, and hand-to-hand weapons such as iron claws and gauntlets with retractable blades.
 - 🌍 **A more physical world:** ragdoll deaths, reins in your hands, and weapons that stick, bounce and roll.

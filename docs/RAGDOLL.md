@@ -311,7 +311,7 @@ Jin's column is from `docs/BONE-MAP.md` and `Dismember.h` `kBones`. The other co
 ## Phase B3, as built (branch `feat/ragdoll-b3`): the game's side
 
 `ragdoll.txt` (off without it). Words: `probe` (the default with the file: simulate and log,
-write nothing), `on` (write), `off`; `max 4` (live ragdolls, 1-6), `range 30` (m), `blend 150`
+write nothing), `on` (write), `off`; `max 6` (live ragdolls, 1-6; 4 before 2026-12-11), `range 30` (m), `blend 150`
 (ms from the clip to the ragdoll), `gravity 9.81`, `substeps 8`, `stall 250` (ms without a job
 that counts as a stall), `hit 1` (the blow's impulse, x), `quiet`, `live` and `live_hold 0.45` (a hard head punch
 ragdolls a living enemy for a moment: [LIVE-RAGDOLL.md](LIVE-RAGDOLL.md), which also has the
@@ -340,10 +340,14 @@ every live body back to the game.
    nothing across a stall or a pause, never a catch-up), `GetPose`, and the clip blended into
    the ragdoll over `blend` ms.
 6. **The write** (`on` only), every job for the corpse's life:
-   - the job's parent table `[job+0xB0]` (int32, else int16) with `[job+0xF4]` entries must be
-     a tree in order, of the rig's count, and fit the roles (each body's joint under its parent
-     body's, the skull, hands and feet under theirs). Otherwise nothing is written and the line
-     says why; the ragdoll is still simulated for the log;
+   - the rig's tree, the first that fits: the job's parent table `[job+0xB0]` (int32, else
+     int16) when `[job+0xF4]` is the rig's count (it is a rope's table on enemies: 4 entries);
+     a table in the rig's header (never found); else **the roles' blocks by Jin's names**
+     (`RagdollDrive.h BlocksByName`, 2026-12-11, below). It must be a tree in order and fit the
+     roles (each body's joint under its parent body's, the skull, hands and feet under theirs),
+     and at most one owned joint in 50 may lie over 150 cm from its role's joint on the first
+     pose (`FarOwned`). Otherwise nothing is written and the line says why; the ragdoll is still
+     simulated for the log;
    - each role's move `W x Old^-1 x New x W^-1` (model space, cm) is applied to every joint it
      owns (the nearest role at or above it: fingers go with the hand, the head's joints with
      the skull). Joints above the pelvis keep the clip;
@@ -457,3 +461,86 @@ most N cm from the place written` says whether the game keeps the writes (0 cm: 
 - `src/game/RagdollRig.h`: the rig maps (Jin's, and the enemy rigs to fill), mapping by hash, and
   the reader from the pose hook's buffers.
 - `tests/ragdoll_selftest.cpp`: their selftest, with the numbers above and the time per body.
+
+## 2026-12-11: the writes' blocker found, and the throw
+
+**Why nothing was written.** The live test of 2026-12-11 (13:34-13:36, `on live hit 2.5`): seven
+corpses taken on 653- and 650-joint rigs, each with `the job's parent table has 4 entries, not
+653` (or `not 650`) `; none in the rig's header: NOTHING will be written`, `0 writes` in all 405
+per-second lines, and two deaths `NOT taken, the live ragdolls are at the cap` while the four
+slots held corpses that wrote nothing. `[job+0xF4]` = 4 is the rein rope's table (LIVE-RAGDOLL.md),
+the header held no pointer to a tree, and the game's real hierarchy was never located.
+
+**The fix: the tree is not needed, only each joint's owner, and that follows from the order.**
+Jin's rig is depth-first (GLB skin 13 = the live palette's order, BONE-MAP.md): no parent after its
+child, and every role's descendants one block `[role .. last]`: `kJinRoleLast` = pelvis 636,
+abdomen 594, chest 590, neck and head 493, the arms 537 and 585, the left thigh 615 / shin 611 /
+foot 600, the right 636 / 632 / 621. An enemy's block for a role starts at his role joint and
+ends before the first joint after it named as one of Jin's outside Jin's block; his own joints
+(a helmet, a beard) go with the block they sit in. Refused: a joint of the block's names outside
+his block, blocks that cross, a tree that does not fit the roles, or more than 1 in 50 owned joints
+over 150 cm from their role's joint. The selftest rebuilds the log's 653 and 650 rigs (roles at
+2, 4, 8, 9, 14, 533, 538, 544, 568, 573, 579, 602, 603, 604, 617, 618, 619, with 37 joints of
+their own under the head): every joint of Jin's names owned as on Jin. The log says once per rig
+`the N-joint rig's blocks by Jin's names: ...` and per corpse `the tree read from the blocks by
+Jin's names (the job's table has 4 entries, not 653), M of 653 joints owned by a role, the farthest
+X cm from its role's joint`, then `the write STICKS` (or not: the body goes back).
+
+**The throw** (the owner: "enemies get pushed around with a decent amount of force when they
+die"). The blow alone moved the body's pelvis 0.21 m/s for a 25 m/s cut. Now the whole body also
+gets `ThrowOf`: 0.8 m/s x (the blow's speed / 8 m/s, held 0.6-1.5) x its power x `hit`, at most
+6 m/s, half along the blow and half away from Jin, a quarter of it up. A kill of the game's gets
+0.6 x `hit` m/s from Jin. At `hit 2.5` a 10 m/s cut throws him at 2.5 m/s: the synthetic man's
+pelvis ends 1.9 m away at gravity 13 (1.2 m with the blow alone). The TAKEN line ends `thrown at X m/s (Y up)`.
+
+**Slots.** The cap is 6 (`max 6`). When it is full, a corpse that writes nothing gives its slot
+first, else the farthest asleep one beyond 8 m (`SlotToFree`); an asleep corpse beyond 20 m gives
+its slot back on its own (`ReleaseFar`).
+
+### 2026-12-11 14:10: the blow-ups
+
+The first live run with writes (gravity 9.81, `hit 2`): every write stuck, and the owner: "Really
+good ragdoll physics", but "one enemy flew off into space when I hit him".
+- `49C82882000` (thrown at 2.5 m/s) slid along the ground at about 7 m/s for a whole world second.
+  Its pelvis was 61 cm from the clip's at 0.12 s and 490 cm at 1.24 s. It was then given back,
+  because a joint was over 6 m from his root. `49C8285F000` was given back the same way at 0.6 s.
+  `49C82896000` rose 1 m (z 2158 → 2262 cm) in 0.3 s while hardly moving sideways.
+- The two "asleep and over 20 m from Jin" releases (4.6 s and 8.5 s) were not blow-ups. Those
+  pelvises lay still, 88 and 182 cm from their clips. Jin had run off (the census at 14:10:20 has
+  them 9.5 and 16 m away, and the corpses were the farthest). That release is by design.
+
+**Cause.** The ground's push-out had no limit. The solver moves a body out of the ground in one
+substep, and XPBD turns that move into velocity: depth / substep. A 3x3 grid that jumps under him
+(a re-cast ray on another man's shoulder or a crate, or a spike that makes a ramp between the
+rays) puts a body 0.5-1 m "under" the ground. That came out as tens to hundreds of m/s. The speed
+cap (25 m/s) was applied only to impulses, never after a substep. The selftest (the ground raised
+1 m under a lying man): the pelvis rose at 95 m/s before the fix and 3.4 m/s after.
+
+**Fix (at the root, then the belts).**
+- The push-out undoes this substep's own sink whole (a landing). Anything deeper than 2 cm that
+  was already there before the substep comes out at most `maxPushOut` 2 m/s.
+- The grid drops a ray hit over 40 cm above the grid's middle hit. It counts as a hole
+  (`kGroundSpikeM`).
+- Every body is capped at 9 m/s and 30 rad/s after every substep. The first two poses give at
+  most 4 m/s (`initMostSpeed`: a snap of the game's is not a velocity).
+- The leash: a pelvis over 3 m from the clip's loses its speed away from it, and the rest is halved
+  each job (`Ragdoll::Leash`). So a body is calmed, not given back. The release line counts the
+  `leash pulls`.
+- Gravity is 13 by default (heavier falls; the owner tried 16 live). The throw stays at about
+  1.9 m.
+
+### 2026-12-11 14:24: plausible owners ("meshes getting mangled")
+
+Every 653-joint corpse logged `the farthest 165 cm from its role's joint`. That joint (a weapon,
+cloth or quiver socket) was moved by a body part it does not sit on, and that stretched the skin.
+- On the first pose, a joint more than 60 cm (x the rig's size: pelvis to head against 65 cm)
+  from its owner's joint is re-owned to the nearest role within that distance, or left on the
+  clip (`ReownImplausible`). The enemy's own joints are judged the same way.
+- His joints named as one of Jin's root sockets (outside Jin's pelvis block) stay on the clip. They
+  also no longer end a block. The 637-joint bandit rig was refused at 14:26 for that reason (`pelvis,
+  joint 633`).
+- The tree line now says `(over N cm from it: R re-owned to the nearest role, L left on the clip;
+  S root sockets on the clip), the farthest now X cm (joint J)`.
+- The 14:26:03 release ("would not be sane" at 0.5 s; no `leash pulls` in its line) ran on the
+  build before 0e607cfe. With the leash at 3 m and no owned joint now over about 80 cm from its
+  role, nothing reaches the 6 m check.

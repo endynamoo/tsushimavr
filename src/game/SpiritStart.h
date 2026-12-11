@@ -208,6 +208,13 @@ inline constexpr int kMostReplaces = 3;
 inline constexpr uint64_t kGameClearEveryMs = 500;
 inline constexpr int kMostGameClears = 6;
 inline constexpr uint64_t kGameViewMostMs = 4000;
+// The game's stray pause (GamePause.h; 2026-12-11, stuck on the shore): a pause count with no
+// reason of the game's, left by the warp the stamp set off, keeps play's input stopped (no walk,
+// no sword). Let go while the view fades back in and for kPauseWatchMs after, at most every
+// kPauseLetGoEveryMs (kMostPauseLetGos passes at most), only after a stamp that took.
+inline constexpr uint64_t kPauseLetGoEveryMs = 250;
+inline constexpr int kMostPauseLetGos = 8;
+inline constexpr uint64_t kPauseWatchMs = 5000;
 // The dismount after a skip (bout 260): the game's dismount button held kDismountPressMs, again
 // every kDismountPressEveryMs while he still rides (kMostDismountPresses at most); on foot for
 // kOffSettleMs (the dismount's animation) before he is placed; kDismountMostMs at most.
@@ -256,6 +263,7 @@ struct Seen {
     float jinFromShore = 0.0f;  // and how far it is from the shore (cm)
     bool gameBlack = false;  // the game's own fade holds the view black (GameFade.h HoldsBlack)
     int riding = 0;          // [Jin + 0xAE8]: 1 he rides, 0 on foot, -1 unread (StoryProbeGame JinRiding)
+    int strayPauses = 0;     // the game's pauses with no reason of its own (GamePause.h Stray; -1 unread)
 };
 
 // What to do at this pass.
@@ -269,6 +277,7 @@ struct Act {
     bool dismount = false;   // press the game's dismount button (input::HoldY(kDismountPressMs))
     bool fadeIn = false;     // fade::FromBlack(kFadeInSeconds)
     bool letGoGameBlack = false;  // gamefade::LetGo: the game's own held black let go
+    bool letGoPauses = false;     // gamepause::LetGoStray: the game's stray pause let go
     bool summary = false;    // the end: the summary line (Sequence::Summary)
     bool loud = false;       // `why` is a failure
     const char* why = nullptr;  // a line for the log (nullptr: nothing)
@@ -303,6 +312,12 @@ public:
     bool dismounted() const { return dismounted_; }   // he rode and was taken off the horse
     bool dismountFailed() const { return dismountFailed_; }  // still riding: placed with the horse  // the game's own black let go this often
     bool gameBlackLeft() const { return gameBlackLeft_; }  // faded in with it still holding
+    int pauseLetGos() const { return pauseLetGos_; }  // the game's stray pause let go this often
+    // Done, after a stamp that took, within kPauseWatchMs: the game side still passes (Update) for
+    // the game's stray pause.
+    bool PauseWatch(uint64_t now) const {
+        return step_ == Step::Done && took_ > 0 && now >= at_ && now - at_ < kPauseWatchMs;
+    }
     // How long each step took so far (ms).
     uint64_t StepMs(Step s) const { return ms_[static_cast<int>(s)]; }
 
@@ -312,6 +327,14 @@ public:
     Act Update(const Seen& s) {
         Act a = Advance(s);
         if (a.place) a.placeWithMount = dismountFailed_;
+        // The game's stray pause (GamePause.h): while the view comes back and a little after.
+        const bool watch = step_ == Step::FadeIn || (step_ == Step::Done && s.now - at_ < kPauseWatchMs);
+        if (watch && took_ > 0 && s.strayPauses > 0 && pauseLetGos_ < kMostPauseLetGos &&
+            (pauseLetGos_ == 0 || s.now - lastPauseLetGo_ >= kPauseLetGoEveryMs)) {
+            a.letGoPauses = true;
+            ++pauseLetGos_;
+            lastPauseLetGo_ = s.now;
+        }
         return a;
     }
 
@@ -428,7 +451,7 @@ public:
     // (x, y, z), M m from the shore, the grown Jin (655 joints)". `jin` nullptr: his place did not
     // read.
     std::string Summary(uint64_t now, const float* jin) const {
-        char b[704];
+        char b[832];
         char where[160];
         if (jin) {
             std::snprintf(where, sizeof(where), "Jin at (%.0f, %.0f, %.0f), %.0f m from the shore",
@@ -445,7 +468,7 @@ public:
             who[0] = '\0';
         }
         const double seconds = started_ && now >= started_ ? (now - started_) / 1000.0 : 0.0;
-        char more[256];
+        char more[384];
         int n = 0;
         more[0] = '\0';
         if (replaces_ > 0) {
@@ -464,6 +487,11 @@ public:
             n += std::snprintf(more + n, sizeof(more) - n, ", the game's own black let go %d time%s%s",
                                gameClears_, gameClears_ == 1 ? "" : "s",
                                gameBlackLeft_ ? " (STILL holding)" : "");
+        }
+        if (pauseLetGos_ > 0 && n < static_cast<int>(sizeof(more))) {
+            n += std::snprintf(more + n, sizeof(more) - n,
+                               ", the game's stray pause let go (%d pass%s; play's input was stopped)",
+                               pauseLetGos_, pauseLetGos_ == 1 ? "" : "es");
         }
         std::snprintf(b, sizeof(b), "spirit start: %s in %.0f s (%s): stamp %d of %d took, %s%s%s%s%s%s",
                       failed_ ? "ENDED EARLY" : "done", seconds, Steps().c_str(), took_, asked_,
@@ -696,7 +724,8 @@ private:
     int took_ = 0, asked_ = 0;
     uint32_t joints_ = 0;
     bool placed_ = false, ground_ = false, failed_ = false, grown_ = false, restamped_ = false;
-    int replaces_ = 0, gameClears_ = 0;
+    int replaces_ = 0, gameClears_ = 0, pauseLetGos_ = 0;
+    uint64_t lastPauseLetGo_ = 0;
     bool strayed_ = false, gameBlackLeft_ = false;
     uint64_t stableSince_ = 0, lastClear_ = 0;
     int presses_ = 0;

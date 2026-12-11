@@ -230,7 +230,7 @@ whole head, and his pose keeps it for everything else.
 | `on` | (the default) his head, hair, mask and helmet out of the main view only |
 | `off` | not hidden by the view; `show_head.txt` then decides, as before |
 | `probe` | the headwear probe's lines (as `headwear_probe.txt`), now with the cameras and the sites |
-| `radius <cm>` | only while the main camera is within this of his skull joint (10 to 300, 0 = any distance; default 52, 45 until 2026-12-09: the helmet's crest showed at some angles): a view that has left his body (room scale) sees his head again |
+| `radius <cm>` | only while the main camera is within this of his skull joint (10 to 300, 0 = any distance; default 52, 45 until 2026-12-09: the helmet's crest showed at some angles): a view that has left his body (room scale) sees his head again. **2026-12-11**: on foot only; in the saddle and in a cutscene from his eyes his head is always left out, and the distance is no longer read 100 times too large (that bug showed his helmet and face in the New Game intro); the log's `head view (...)` lines give the decision every 10 s through his eyes |
 
 `show_head.txt` stays the opt-out of the old collapse. The collapse (`CollapseHead`, and the
 `body_cull.txt`/`eye_sphere_hide.txt` ways in its place) now runs only when

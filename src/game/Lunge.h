@@ -9,7 +9,7 @@
 // held scabbard's blow) pushes Jin along the ground toward the enemy he is engaged with (his
 // attack target, else the nearest foe in the gaze cone), or along the gaze when there is none.
 // A light swing pushes kLeast, a hard one kMost, eased out over `time`; never closer than
-// `stop_short` to the enemy, one lunge per swing, and not again within `cooldown`.
+// `stop_short` to the enemy (the fists' own, nearer), one lunge per swing, and not again within `cooldown`.
 //
 // The push is the mod's own add to Jin's move commit (RoomMove.cpp, after the game's wall check,
 // as the finisher pull and the own dash): Push::Step here gives each update's share. A wall ray
@@ -29,11 +29,14 @@ namespace tsv::lunge {
 
 // --- lunge.txt -----------------------------------------------------------------------------------
 //   on | off               the lunge (a file with no words is on)
-//   distance <min> <max>   m: the push of the lightest swing and of a hard one (0 to 2; 0.3 0.8)
+//   distance <min> <max>   m: the push of the lightest swing and of a hard one (0 to 2; 0.5 1.0)
 //   time <light> <hard>    s: how long it takes; one number for both (0.05 to 1; 0.15 0.25)
 //   min_speed <blade> [<fist>]   cm/s: the slowest swing that lunges (50 to 5000; 1000 300)
 //   hard_speed <blade> [<fist>]  cm/s: a swing this fast gets the most (above min_speed; 3000 1100)
-//   stop_short <m>         never nearer the target than this, from his middle (0.3 to 3; 0.9)
+//   stop_short <blade> [<fist>]  m: never nearer the target than this, from his middle (0.3 to
+//                          3; 0.9 0.45). One number is the blade's (and the scabbard's) only: the
+//                          fists keep their own, inside a punch's reach (the owner, 2026-12-11:
+//                          at 0.9 m short of him the fists never reached him).
 //   cooldown <s>           no new lunge this soon after the last (0 to 3; 0.35)
 //   reach <m>              an enemy farther than this is no target: the gaze's way (0.5 to 10; 3.5)
 // Blade speeds are the tip's; the fists' are the knuckles' (Unarmed.h); a scabbard's are the
@@ -41,14 +44,16 @@ namespace tsv::lunge {
 // guard reached 945 (2026-12-02), and meant cuts were 1,034 to 5,220. No lunge within kAfterGuard
 // of a guard press (LB or B): the blade then is often still on its way to a block.
 
-inline constexpr float kLeastDefault = 30.0f;  // cm
-inline constexpr float kMostDefault = 80.0f;   // cm
+// The owner, 2026-12-11: "0.5 m up to 1.0 m depending on how hard you swing", blade and fist.
+inline constexpr float kLeastDefault = 50.0f;  // cm
+inline constexpr float kMostDefault = 100.0f;  // cm
 inline constexpr float kQuickDefault = 0.15f;  // s
 inline constexpr float kSlowDefault = 0.25f;   // s
 inline constexpr float kStandOff = 40.0f;      // cm short of a wall (Launch.h's)
 inline constexpr float kRayHeight = 80.0f;     // cm over his feet: his hips (Launch.h's)
 inline constexpr float kEngagedCos = 0.2588f;  // the attack target within 75 degrees of the gaze
 inline constexpr float kConeCos = 0.7071f;     // another foe within 45 degrees (Iai's PickTarget)
+inline constexpr float kFistConeCos = 0.5f;    // a fist's: within 60 degrees (PunchAssist.h)
 inline constexpr float kRaiseStep = 50.0f;     // cm/s more of the peak before a lunge is raised
 inline constexpr float kLongestStep = 0.1f;    // s: a longer update is taken as this long
 inline constexpr unsigned long long kAfterGuardMs = 700;  // Swing.h kAfterGuardMs
@@ -64,7 +69,8 @@ struct Config {
     float fistMin = 300.0f;       // cm/s (Unarmed.h: firm 700, stagger 300)
     float bladeHard = 3000.0f;
     float fistHard = 1100.0f;     // Unarmed.h's hard
-    float stopShort = 90.0f;      // cm
+    float stopShort = 90.0f;      // cm, the blade's and the scabbard's
+    float fistStopShort = 45.0f;  // cm, the fists': a punch reaches about 0.6 m from his middle
     float cooldown = 0.35f;       // s
     float reach = 350.0f;         // cm
 };
@@ -119,6 +125,7 @@ inline Config Parse(const std::string& text, bool present) {
             if (detail::Number(in, &b)) c.fistHard = detail::Clamp(b, 50.0f, 10000.0f);
         } else if (word == "stop_short") {
             if (detail::Number(in, &a)) c.stopShort = detail::Clamp(a, 0.3f, 3.0f) * 100.0f;
+            if (detail::Number(in, &b)) c.fistStopShort = detail::Clamp(b, 0.3f, 3.0f) * 100.0f;
         } else if (word == "cooldown") {
             if (detail::Number(in, &a)) c.cooldown = detail::Clamp(a, 0.0f, 3.0f);
         } else if (word == "reach") {
@@ -147,6 +154,7 @@ inline const char* SourceName(Source s) {
 
 inline float MinSpeed(const Config& c, Source s) { return IsFist(s) ? c.fistMin : c.bladeMin; }
 inline float HardSpeed(const Config& c, Source s) { return IsFist(s) ? c.fistHard : c.bladeHard; }
+inline float StopShort(const Config& c, Source s) { return IsFist(s) ? c.fistStopShort : c.stopShort; }
 
 // How hard a swing is, 0 (the slowest that lunges) to 1 (hard_speed or more).
 inline float Strength(const Config& c, Source s, float speed) {
@@ -284,8 +292,11 @@ struct Aim {
 
 // `jin` his place; `gaze` the head's heading (radians), when `gazeKnown`; `engaged` his attack
 // target (0: none) at `engagedAt`; `foes` the others near. Out of reach or behind is no target.
+// A `fist` takes a foe in a wider cone, and with none goes nowhere (bout 292, 2026-12-11: every
+// running arm swing was "right punch 53 (610 cm/s) -> 0.69 m along the gaze (no target)").
 inline Aim Choose(const float jin[2], bool gazeKnown, float gaze, uint64_t engaged,
-                  const float engagedAt[2], const Foe* foes, int n, const Config& c) {
+                  const float engagedAt[2], const Foe* foes, int n, const Config& c,
+                  bool fist = false) {
     Aim aim;
     const float look[2] = {std::cos(gaze), std::sin(gaze)};
     const auto fits = [&](const float at[2], float cone, float* gap, float way[2]) {
@@ -314,7 +325,7 @@ inline Aim Choose(const float jin[2], bool gazeKnown, float gaze, uint64_t engag
         return aim;
     }
     for (int i = 0; i < n && foes; ++i) {
-        if (!foes[i].who || !fits(foes[i].at, kConeCos, &gap, way)) continue;
+        if (!foes[i].who || !fits(foes[i].at, fist ? kFistConeCos : kConeCos, &gap, way)) continue;
         if (aim.toward == Toward::Cone && gap >= aim.gap) continue;
         aim.toward = Toward::Cone;
         aim.who = foes[i].who;
@@ -322,7 +333,7 @@ inline Aim Choose(const float jin[2], bool gazeKnown, float gaze, uint64_t engag
         aim.way[0] = way[0];
         aim.way[1] = way[1];
     }
-    if (aim.toward != Toward::None) return aim;
+    if (aim.toward != Toward::None || fist) return aim;
     if (gazeKnown && std::isfinite(gaze)) {
         aim.toward = Toward::Gaze;
         aim.way[0] = look[0];

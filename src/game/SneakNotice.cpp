@@ -49,10 +49,17 @@ constexpr Site kSites[] = {
 };
 constexpr size_t kSiteCount = sizeof(kSites) / sizeof(kSites[0]);
 constexpr uintptr_t kRecordTarget = 0x70;
+constexpr uintptr_t kRecordMeter = 0xA8;     // the meter, 0 to 1 (docs/RE-NOTES.md)
+constexpr uintptr_t kAwarenessOwner = 0x08;  // rdi (the awareness object) + 8: the onlooker
+constexpr uintptr_t kGameDt = 0x149EDF8;     // the game's dt, the one the mulss multiplies by
+constexpr uintptr_t kFeet = 0x180;           // a person's feet in the world, cm (IntroHorde.h)
 
 uintptr_t g_base = 0;
 SafetyHookMid g_hooks[kSiteCount];
-std::atomic<float> g_notice{0.5f};
+std::atomic<float> g_notice{0.3f};       // crouched
+std::atomic<float> g_noticeStand{0.5f};  // standing or walking
+std::atomic<float> g_noticeRun{0.8f};    // at a run
+std::atomic<float> g_speed{NAN};         // his own speed (cm/s), with the crouch read
 std::atomic<bool> g_crouched{false};
 std::atomic<uint64_t> g_crouchMs{0};
 std::atomic<uint64_t> g_scaled{0};
@@ -62,6 +69,48 @@ std::atomic<uint64_t> g_forced{0};
 
 bool Matches(uintptr_t offset, const uint8_t* bytes, size_t size) {
     return std::memcmp(reinterpret_cast<const void*>(g_base + offset), bytes, size) == 0;
+}
+
+// A read that a bad pointer cannot crash (the log's detail only).
+bool SafeRead(uintptr_t at, void* out, size_t size) {
+    if (at < 0x10000) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(at), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+std::atomic<uint64_t> g_lastEventLog{0};
+std::atomic<uint64_t> g_spotted{0};
+
+// The detection log (2026-12-11, "who saw Jin, how far, crouched or not"): the meter of an
+// onlooker for Jin crossing half (noticing) or full (spotted) on this fill. At most one line a
+// tenth of a second.
+void LogCross(const safetyhook::Context& ctx, uintptr_t jin, float meter, float add, float rate,
+              float game, bool crouched, float speed, float scale) {
+    const bool full = Crosses(meter, add, 1.0f);
+    if (!full && !Crosses(meter, add, 0.5f)) return;
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_lastEventLog.load(std::memory_order_relaxed);
+    if (full) g_spotted.fetch_add(1, std::memory_order_relaxed);
+    if (now - last < 100 || !g_lastEventLog.compare_exchange_strong(last, now)) return;
+    uintptr_t who = 0;
+    float at[3] = {NAN, NAN, NAN}, jinAt[3] = {NAN, NAN, NAN};
+    SafeRead(ctx.rdi + kAwarenessOwner, &who, sizeof(who));
+    SafeRead(who + kFeet, at, sizeof(at));
+    SafeRead(jin + kFeet, jinAt, sizeof(jinAt));
+    const float dx = at[0] - jinAt[0], dy = at[1] - jinAt[1], dz = at[2] - jinAt[2];
+    const float m = std::sqrt(dx * dx + dy * dy + dz * dz) / 100.0f;
+    Log("sneak: %s by %llX at %.1f m (%s, %.0f cm/s): his meter %.2f -> %.2f, filling %.3f/s "
+        "(the game's %.3f/s x%.2f); %llu spotted so far",
+        full ? "SPOTTED" : "noticing (half)", static_cast<unsigned long long>(who),
+        static_cast<double>(m), crouched ? "crouched" : speed >= kRunSpeed ? "running" : "standing",
+        static_cast<double>(speed), static_cast<double>(meter),
+        static_cast<double>(meter + add > 1.0f ? 1.0f : meter + add), static_cast<double>(rate),
+        static_cast<double>(game), static_cast<double>(scale),
+        static_cast<unsigned long long>(g_spotted.load(std::memory_order_relaxed)));
 }
 
 // The AI's threads: atomics only.
@@ -77,27 +126,41 @@ void OnRate(safetyhook::Context& ctx) {
             return;
         }
     }
-    const float notice = g_notice.load(std::memory_order_relaxed);
-    if (!(notice < 1.0f)) return;
-    if (!CrouchFresh(g_crouched.load(std::memory_order_relaxed),
-                     g_crouchMs.load(std::memory_order_relaxed), now)) {
-        return;
-    }
     // Jin: the game's local hero (a global of the image, always readable).
     const uintptr_t jin = *reinterpret_cast<const volatile uintptr_t*>(g_base + horde::kLocalHero);
     if (jin == 0 || ctx.rbx < 0x10000) return;
     // The record was just read by the game (+0x98 to +0x9A): its target is readable.
     const uintptr_t target = *reinterpret_cast<const uintptr_t*>(ctx.rbx + kRecordTarget);
+    if (target != jin) return;
     const float rate = ctx.xmm6.f32[0];
-    const float scaled = NoticeRate(rate, notice, true, target == jin);
-    if (scaled == rate) return;
+    if (!std::isfinite(rate) || !(rate > 0.0f)) return;  // a drain or nothing: the game's
+    const bool crouched = CrouchFresh(g_crouched.load(std::memory_order_relaxed),
+                                      g_crouchMs.load(std::memory_order_relaxed), now);
+    const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);
+    const float speed = at != 0 && now - at <= kCrouchFreshMs
+                            ? g_speed.load(std::memory_order_relaxed)
+                            : NAN;
+    Settings s;
+    s.notice = g_notice.load(std::memory_order_relaxed);
+    s.noticeStand = g_noticeStand.load(std::memory_order_relaxed);
+    s.noticeRun = g_noticeRun.load(std::memory_order_relaxed);
+    const float scale = NoticeScale(s, crouched, speed);
+    const float scaled = rate * scale;
     ctx.xmm6.f32[0] = scaled;
+    float meter = NAN, dt = NAN;
+    if (SafeRead(ctx.rbx + kRecordMeter, &meter, sizeof(meter)) &&
+        SafeRead(g_base + kGameDt, &dt, sizeof(dt)) && std::isfinite(dt) && dt > 0.0f) {
+        LogCross(ctx, jin, meter, scaled * dt, scaled, rate, crouched, speed, scale);
+    }
     const uint64_t count = g_scaled.fetch_add(1, std::memory_order_relaxed) + 1;
     uint64_t last = g_lastLog.load(std::memory_order_relaxed);
-    if (now - last >= 1000 && g_lastLog.compare_exchange_strong(last, now)) {
-        Log("sneak: notice %.2f: an enemy's awareness of crouched Jin fills at %.3f/s, not "
-            "%.3f/s (%llu scaled so far)",
-            notice, scaled, rate, static_cast<unsigned long long>(count));
+    if (now - last >= 5000 && g_lastLog.compare_exchange_strong(last, now)) {
+        Log("sneak: noticing x%.2f (%s, %.0f cm/s): an enemy's awareness of Jin fills at %.3f/s, "
+            "not %.3f/s (%llu scaled so far)",
+            static_cast<double>(scale),
+            crouched ? "crouched" : (std::isfinite(speed) && speed >= kRunSpeed) ? "running" : "standing",
+            static_cast<double>(speed), static_cast<double>(scaled), static_cast<double>(rate),
+            static_cast<unsigned long long>(count));
     }
 }
 
@@ -133,9 +196,11 @@ void RemoveNotice() {
     for (auto& hook : g_hooks) hook = {};
 }
 
-void SetNotice(float notice) {
-    g_notice.store(std::isfinite(notice) ? Clamp(notice, 0.1f, 1.0f) : 1.0f,
-                   std::memory_order_relaxed);
+void SetNotice(float crouched, float standing, float running) {
+    const auto clean = [](float n) { return std::isfinite(n) ? Clamp(n, 0.1f, 1.0f) : 1.0f; };
+    g_notice.store(clean(crouched), std::memory_order_relaxed);
+    g_noticeStand.store(clean(standing), std::memory_order_relaxed);
+    g_noticeRun.store(clean(running), std::memory_order_relaxed);
 }
 
 namespace {
@@ -143,8 +208,9 @@ std::atomic<bool> g_crouchFirm{false};
 std::atomic<float> g_hips{NAN};
 }  // namespace
 
-void PublishCrouch(bool crouched, bool firm, float hips) {
+void PublishCrouch(bool crouched, bool firm, float hips, float speed) {
     g_crouched.store(crouched, std::memory_order_relaxed);
+    g_speed.store(speed, std::memory_order_relaxed);
     g_crouchFirm.store(firm, std::memory_order_relaxed);
     g_hips.store(hips, std::memory_order_relaxed);
     g_crouchMs.store(GetTickCount64(), std::memory_order_relaxed);
@@ -162,6 +228,13 @@ std::atomic<bool> g_runCrouch{true};
 
 void SetRunCrouch(bool on) { g_runCrouch.store(on, std::memory_order_relaxed); }
 bool RunCrouchOn() { return g_runCrouch.load(std::memory_order_relaxed); }
+
+namespace {
+std::atomic<bool> g_tapRequest{false};
+}  // namespace
+
+void RequestTap() { g_tapRequest.store(true, std::memory_order_relaxed); }
+bool TakeTapRequest() { return g_tapRequest.exchange(false, std::memory_order_relaxed); }
 
 int CrouchRead() {
     const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);

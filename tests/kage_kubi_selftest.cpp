@@ -36,7 +36,7 @@ void TestSettings() {
     Check("settings: no file is off (until it has its animation)", !s.on);
     s = Parse(true, "");
     Check("settings: the file there is ON", s.on);
-    Check("settings: the defaults", Near(s.range, 800.0f) && s.cooldownMs == 8000 &&
+    Check("settings: the defaults", Near(s.range, 800.0f) && s.cooldownMs == 0 &&
                                         Near(s.cost, 1.0f) && s.fadeMs == kFadeDefaultMs &&
                                         s.pair == Pair::Stab && s.smoke && !s.smokeCost &&
                                         s.chainMs == 1500 && s.smokeMs == 10000 &&
@@ -53,7 +53,7 @@ void TestSettings() {
               s.fadeMs == 500 && s.pair == Pair::Heavy);
     s = Parse(true, "range 50 cooldown 500 cost 99 fade 9");
     Check("settings: out of range keeps the defaults",
-          Near(s.range, 800.0f) && s.cooldownMs == 8000 && Near(s.cost, 1.0f) && s.fadeMs == kFadeDefaultMs);
+          Near(s.range, 800.0f) && s.cooldownMs == 0 && Near(s.cost, 1.0f) && s.fadeMs == kFadeDefaultMs);
     s = Parse(true, "range 1 range 15");
     Check("settings: range bounds (1 m refused, 15 m taken)", Near(s.range, 1500.0f));
     s = Parse(true, "fade 0 cost 0");
@@ -213,7 +213,7 @@ Situation Ready(uint64_t now) {
 }
 
 void TestRefusals() {
-    const Settings s = Parse(true, "");
+    const Settings s = Parse(true, "cooldown 8");  // set by the player (none by default)
     Gate gate;
     Situation in = Ready(10000);
     Check("refuse: none when all is well", gate.Check(in, s) == Refuse::None);
@@ -302,6 +302,87 @@ void TestTarget() {
     Check("target: range 10 takes him", PickTarget(far, 1, true, 0.0f, wide) == 0);
     Check("target: no enemies", PickTarget(foes, 0, true, 0.0f, s) == -1);
     Check("target: no gaze: the nearest within range", PickTarget(foes, 4, false, 0.0f, s) == 2);
+}
+
+// 2026-12-11, the owner: "The Kage-Kubi spell only works when you're not moving". The log's taps
+// while running up a slope: the nearest 9.5 m away (outside 8 m), others up the slope.
+void TestMovingTarget() {
+    const Settings s = Parse(true, "");
+    Check("moving: standing keeps the range", Near(Reach(s.range, 0.0f), 800.0f));
+    Check("moving: a shuffle (under 0.8 m/s) keeps the range", Near(Reach(s.range, 50.0f), 800.0f));
+    Check("moving: a run at 3.6 m/s leads 2.7 m", Near(Reach(s.range, 360.0f), 1070.0f));
+    Check("moving: a sprint at 7.4 m/s leads at most 4 m", Near(Reach(s.range, 740.0f), 1200.0f));
+    Check("moving: a bad speed keeps the range", Near(Reach(s.range, std::nanf("")), 800.0f));
+    Check("height: 2.5 m near", Near(HeightAllowed(300.0f), 250.0f));
+    Check("height: a slope at 10 m allows 3.5 m", Near(HeightAllowed(1000.0f), 350.0f));
+    Check("height: never over 5 m", Near(HeightAllowed(3000.0f), 500.0f));
+
+    Seen e[5];
+    e[0].dx = 950.0f; e[0].dz = 30.0f;     // the halberdman of 12:27:12.98: 9.5 m in front
+    e[1].dx = 1000.0f; e[1].dy = 100.0f;   // his partner, 10 m, 6 deg off
+    e[2].dx = 1200.0f; e[2].dz = 320.0f;   // up the slope, 12 m, 3.2 m up
+    e[3].dx = -400.0f;                     // behind, 4 m
+    e[4].dx = 600.0f; e[4].dz = 600.0f;    // a tower's archer: 6 m up at 6 m
+    Miss why[5];
+    float apart = 0.0f;
+    Check("moving: standing, 9.5 m is out of reach (as the log)",
+          Pick(e, 5, true, 0.0f, Reach(s.range, 0.0f), why) == -1 && why[0] == Miss::Far &&
+              why[3] == Miss::Behind && why[4] == Miss::Height);
+    Check("moving: running at 3.6 m/s takes the nearest in front, 9.5 m",
+          Pick(e, 5, true, 0.0f, Reach(s.range, 360.0f), why, &apart) == 0 && Near(apart, 950.0f) &&
+              why[0] == Miss::Target && why[1] == Miss::Target);
+    Check("moving: sprinting, the one up the slope is in reach and allowed (3.2 m at 12 m)",
+          Pick(e + 2, 1, true, 0.0f, Reach(s.range, 740.0f), why) == 0);
+    Check("moving: the tower's archer is never a target, even sprinting",
+          Pick(e + 4, 1, true, 0.0f, Reach(s.range, 740.0f), why) == -1 && why[0] == Miss::Height);
+    Check("moving: the one behind stays behind (the gaze, not the run)",
+          Pick(e + 3, 1, true, 0.0f, Reach(s.range, 740.0f), why) == -1 && why[0] == Miss::Behind);
+    Check("moving: looking back over the shoulder while running away takes him",
+          Pick(e + 3, 1, true, 3.1415926f, Reach(s.range, 740.0f), why) == 0);
+    Seen bad[1];
+    bad[0].dx = std::nanf("");
+    Check("moving: an unread place is never a target",
+          Pick(bad, 1, true, 0.0f, 1200.0f, why) == -1 && why[0] == Miss::Unread);
+    Check("moving: no gaze: the nearest in reach, any way",
+          Pick(e, 5, false, 0.0f, Reach(s.range, 0.0f), why) == 3);
+    float flat = 0.0f, off = 0.0f;
+    Check("judge: flat and degrees off",
+          Judge(e[1], true, 0.0f, 1200.0f, &flat, &off) == Miss::Target && Near(flat, 1005.0f, 1.0f) &&
+              off > 5.0f && off < 6.5f);
+    char text[128];
+    SeenText(text, sizeof(text), 0x4E8B5A27000ull, 950.0f, 30.0f, 0.0f, Miss::Far);
+    Check("log: one enemy's reason", std::strcmp(text, "A27000 9.5 m, 0 deg off, +0.3 m: too far") == 0);
+    Check("log: every reason named", std::strcmp(MissName(Miss::Target), "?") != 0 &&
+                                         std::strcmp(MissName(Miss::Far), "?") != 0 &&
+                                         std::strcmp(MissName(Miss::Height), "?") != 0 &&
+                                         std::strcmp(MissName(Miss::Behind), "?") != 0 &&
+                                         std::strcmp(MissName(Miss::Unread), "?") != 0);
+
+    // Jin's speed from his feet each image (~11 ms) on a ~16 ms clock.
+    MoveSpeed m;
+    Check("speed: none at first", Near(m.Note(1000, 0.0f, 0.0f), 0.0f));
+    float x = 0.0f;
+    uint64_t t = 1000;
+    for (int i = 0; i < 60; ++i) {  // 4 m/s for about 1 s
+        t += 16;
+        x += 4.0f * 16.0f / 10.0f;  // 400 cm/s * 0.016 s = 6.4 cm
+        m.Note(t, x, 0.0f);
+    }
+    Check("speed: a 4 m/s run is read", Near(m.At(t), 400.0f, 10.0f));
+    Check("speed: the same tick changes nothing", Near(m.Note(t, x + 50.0f, 0.0f), m.At(t)));
+    const float before = m.At(t);
+    t += 16;
+    Check("speed: a blink (a 5 m jump in 16 ms) starts again", Near(m.Note(t, x + 500.0f, 0.0f), 0.0f) &&
+                                                                before > 300.0f);
+    Check("speed: a stale reading is 0", Near(m.At(t + 1000), 0.0f));
+    t += 2000;
+    Check("speed: after a gap it starts again", Near(m.Note(t, 0.0f, 0.0f), 0.0f));
+    for (int i = 0; i < 60; ++i) {  // standing (room-scale sway of 0.5 cm)
+        t += 16;
+        m.Note(t, (i % 2) ? 0.5f : 0.0f, 0.0f);
+    }
+    Check("speed: standing reads under the moving line", m.At(t) < kMovingCmS);
+    Check("moving: standing, the reach is the range", Near(Reach(s.range, m.At(t)), 800.0f));
 }
 
 void TestFade() {
@@ -415,6 +496,18 @@ void TestRun() {
                                                                    run.step() == Step::Death);
     Check("run: a missed move: the mod kills him", run.Death(3900 + kRetryMs, false) == Event::Retry);
     Check("run: then dead", run.Death(4300, true) == Event::Dead);
+    // The player's stab became the game's move (StabAnim.h): the run waits for it as a pair.
+    run.Start(4500, 1);
+    run.Blink(4600, 100.0f, true);
+    Check("run: the stab to the game's move: a pair", run.StrikeToPair(4700) &&
+                                                         run.step() == Step::Pair && run.gameMove() &&
+                                                         run.pairAt() == 4700);
+    Check("run: no stab window while it plays", run.Strike(9000, false) == Event::Nothing);
+    Check("run: not twice", !run.StrikeToPair(4710));
+    Check("run: its move over: his death made sure of", run.PairOver(6000, false) &&
+                                                           run.step() == Step::Death);
+    run.Start(4800, 1, true);
+    Check("run: no stab to a pair outside the window", !run.StrikeToPair(4800));
     run.Start(5000, 1, true);
     Check("run: at the blink's end, close enough", run.Blink(5700, 250.0f, true) == Event::Arrived);
     Check("run: the pair is never longer than 4 s", run.PairOver(5700 + kPairMostMs, true));
@@ -493,7 +586,7 @@ void TestLob() {
 }
 
 void TestChain() {
-    const Settings s = Parse(true, "");
+    const Settings s = Parse(true, "cooldown 8");  // set by the player (none by default)
     Gate gate;
     Smoke none;
     Check("chain: no smoke, the full cooldown", CooldownMs(none, 5000, s) == 8000);
@@ -552,6 +645,7 @@ int main() {
     TestSmokeKill();
     TestRefusals();
     TestTarget();
+    TestMovingTarget();
     TestFade();
     TestSlow();
     TestBlinkPull();

@@ -49,6 +49,7 @@ add_library(tsushimavr SHARED
     src/game/StoryStampGame.cpp
     src/game/TutorialsGame.cpp
     src/game/GameFadeGame.cpp
+    src/game/GamePauseGame.cpp
     src/game/PlaceJinGame.cpp
     src/game/BattlefieldDeadGame.cpp
     src/game/CombatFxProbeGame.cpp
@@ -56,7 +57,10 @@ add_library(tsushimavr SHARED
     src/game/BigJumpGame.cpp
     src/game/WarTableGame.cpp
     src/game/ItemBannerGame.cpp
+    src/game/ItemGrantsGame.cpp
+    src/game/HudNoticesGame.cpp
     src/game/SpiritGame.cpp
+    src/game/SpiritFxGame.cpp
     src/game/LungeGame.cpp
     src/game/AppearanceGame.cpp
     src/game/AutoCalibration.cpp
@@ -65,11 +69,14 @@ add_library(tsushimavr SHARED
     src/game/DamagePowerGame.cpp
     src/game/HitsToKillGame.cpp
     src/game/DismemberGame.cpp
+    src/game/DecapGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/HandInteractGame.cpp
     src/game/EnemyWeaponProbeGame.cpp
     src/game/ForeignWeaponGame.cpp
     src/game/RagdollGame.cpp
+    src/game/HitReactGame.cpp
+    src/game/HitReactBodyGame.cpp
     src/game/BloodGame.cpp
     src/game/PadInjectGame.cpp
     src/game/GashGame.cpp
@@ -99,6 +106,8 @@ add_library(tsushimavr SHARED
     src/game/IaiGame.cpp
     src/game/ChiHomuraGame.cpp
     src/game/GrassTouchGame.cpp
+    src/game/RaikenGame.cpp
+    src/game/IbukiGame.cpp
     src/game/PsysLookupGame.cpp
     src/game/PsysIndexGame.cpp
     src/game/LegendsEnemiesGame.cpp
@@ -114,6 +123,8 @@ add_library(tsushimavr SHARED
     src/game/PracticeYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
+    src/game/GenjutsuGame.cpp
+    src/game/KiGame.cpp
     src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
@@ -143,6 +154,8 @@ add_library(tsushimavr SHARED
     src/platform/ExitGuard.cpp
     src/platform/DriverStack.cpp
     src/platform/DrawTrace.cpp
+    src/platform/SliceProbe.cpp
+    src/render/SliceVariant.cpp
     src/render/HudSplit.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
@@ -855,6 +868,32 @@ set_target_properties(hud_layout_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for game_hud.txt: the game's HUD in the headset on, minimal or off
+# (src/xr/GameHud.h). Run:
+#   build\bin\game_hud_selftest.exe
+add_executable(game_hud_selftest tests/game_hud_selftest.cpp)
+target_include_directories(game_hud_selftest PRIVATE src)
+target_compile_options(game_hud_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(game_hud_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(game_hud_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for flat_ui.txt: the game's flat image in the headset while the game waits
+# for the player (src/xr/FlatUi.h). Run:
+#   build\bin\flat_ui_selftest.exe
+add_executable(flat_ui_selftest tests/flat_ui_selftest.cpp)
+target_include_directories(flat_ui_selftest PRIVATE src)
+target_compile_options(flat_ui_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(flat_ui_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(flat_ui_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the game's UI in the eyes out of a fight (src/xr/WorldUi.h). Run:
 #   build\bin\world_ui_selftest.exe
 add_executable(world_ui_selftest tests/world_ui_selftest.cpp)
@@ -1021,6 +1060,40 @@ set_target_properties(draw_trace_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for mesh slicing's pure part: slice.txt, shader containers, root signatures,
+# matrices (src/render/Slice.h, header only). Run:
+#   build\bin\slice_selftest.exe
+add_executable(slice_selftest tests/slice_selftest.cpp tests/slice_vtable.cpp)
+target_include_directories(slice_selftest PRIVATE src)
+target_compile_options(slice_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(slice_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Mesh slicing's stage 1 on the software device (WARP): the GS written from a VS's outputs links
+# to it (fxc, and dxc from the SDK when it is there), the cut's root constants append, a captured
+# pipeline plus the GS draws only what is below the plane (src/render/SliceCut.h,
+# src/render/SliceVariant.cpp). Run:
+#   build\bin\slice_gs_selftest.exe
+add_executable(slice_gs_selftest tests/slice_gs_selftest.cpp src/render/SliceVariant.cpp)
+target_include_directories(slice_gs_selftest PRIVATE src)
+target_compile_definitions(slice_gs_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+if(TSV_DXC)
+    get_filename_component(TSV_DXC_DIR "${TSV_DXC}" DIRECTORY)
+    file(TO_NATIVE_PATH "${TSV_DXC_DIR}" TSV_DXC_DIR_NATIVE)
+    string(REPLACE "\\" "\\\\" TSV_DXC_DIR_ESCAPED "${TSV_DXC_DIR_NATIVE}")
+    target_compile_definitions(slice_gs_selftest PRIVATE "TSV_DXC_DIR=L\"${TSV_DXC_DIR_ESCAPED}\"")
+endif()
+target_compile_options(slice_gs_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(slice_gs_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(slice_gs_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the sword around the horse (header only). Run:
 #   build\bin\horse_sword_selftest.exe
 add_executable(horse_sword_selftest tests/horse_sword_selftest.cpp)
@@ -1111,6 +1184,18 @@ add_executable(backstab_selftest tests/backstab_selftest.cpp)
 target_include_directories(backstab_selftest PRIVATE src)
 target_compile_options(backstab_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(backstab_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the stab's own animation (StabAnim.h): the kind of stab, the kill reason,
+# the game's move asked and tanto.txt's `anim` words (header only). Run:
+#   build/bin/stab_anim_selftest.exe
+add_executable(stab_anim_selftest tests/stab_anim_selftest.cpp)
+target_include_directories(stab_anim_selftest PRIVATE src)
+target_compile_options(stab_anim_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(stab_anim_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1878,6 +1963,14 @@ tsv_selftest(block_selftest)
 # docs/DODGE-WINDOW.md). Run: build\bin\dodge_window_selftest.exe
 tsv_selftest(dodge_window_selftest)
 
+# Offline checks for the katana's own counter after a perfect parry the game did not honour
+# (src/game/ParryCounter.h). Run: build\bin\parry_counter_selftest.exe
+tsv_selftest(parry_counter_selftest)
+
+# Offline checks for Jin's down (src/game/JinDown.h): downed lets go of his weapons and stops the
+# mod's guard, as his death. Run: build\bin\jin_down_selftest.exe
+tsv_selftest(jin_down_selftest)
+
 # Offline checks for deflecting arrows with the blade (src/game/ArrowPath.h). Run:
 #   build\bin\arrow_selftest.exe
 add_executable(arrow_selftest tests/arrow_selftest.cpp)
@@ -2061,6 +2154,17 @@ set_target_properties(dismember_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the severed head (header only: the flight, the block, the words). Run:
+#   build\bin\decap_selftest.exe
+add_executable(decap_selftest tests/decap_selftest.cpp)
+target_include_directories(decap_selftest PRIVATE src)
+target_compile_options(decap_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(decap_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for deaths before a ragdoll (header only; with the game's exe, DROP_GADGET's
 # bytes). Run: build/bin/death_probe_selftest.exe [the game exe]
 add_executable(death_probe_selftest tests/death_probe_selftest.cpp)
@@ -2095,6 +2199,19 @@ set_target_properties(ragdoll_drive_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for hit reactions, stages 1 and 2 (header only: hit_react.txt, the strength's soft knee,
+# the spring on the world clock, the head block's turn and guards, the by-name block check, the
+# stacking cap, the write check; stage 2's body: the way, the by-name map, the pose check, the
+# bone, the turn; docs/HIT-REACTIONS.md). Run: build/bin/hit_react_selftest.exe
+add_executable(hit_react_selftest tests/hit_react_selftest.cpp)
+target_include_directories(hit_react_selftest PRIVATE src)
+target_compile_options(hit_react_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(hit_react_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the live ragdoll (header only: LiveRagdoll.h's envelope, tuning, punch
 # impulse and start; a living man punched in the head; the solver's local frame; the parent
 # table from raw bytes; ragdoll.txt `live`; docs/LIVE-RAGDOLL.md). Run:
@@ -2115,6 +2232,18 @@ add_executable(foreign_weapon_selftest tests/foreign_weapon_selftest.cpp)
 target_include_directories(foreign_weapon_selftest PRIVATE src)
 target_compile_options(foreign_weapon_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(foreign_weapon_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the game's types of carried things (header only: WeaponTypes.h, the one
+# table of the exe's 80 names, and everyone who asks it; docs/MORE-WEAPONS.md P0).
+# Run: build/bin/weapon_types_selftest.exe
+add_executable(weapon_types_selftest tests/weapon_types_selftest.cpp)
+target_include_directories(weapon_types_selftest PRIVATE src)
+target_compile_options(weapon_types_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(weapon_types_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -2261,6 +2390,29 @@ add_executable(grass_touch_selftest tests/grass_touch_selftest.cpp)
 target_include_directories(grass_touch_selftest PRIVATE src)
 target_compile_options(grass_touch_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(grass_touch_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Raiken's stance, its settings and its dash target (header only). Run:
+#   build\bin\raiken_selftest.exe
+add_executable(raiken_selftest tests/raiken_selftest.cpp)
+target_include_directories(raiken_selftest PRIVATE src)
+target_compile_options(raiken_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(raiken_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for Ibuki's pose, its settings, its breath's rule and its wind pulse (header
+# only). Run:
+#   build\bin\ibuki_selftest.exe
+add_executable(ibuki_selftest tests/ibuki_selftest.cpp)
+target_include_directories(ibuki_selftest PRIVATE src)
+target_compile_options(ibuki_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ibuki_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -2872,6 +3024,30 @@ set_target_properties(hand_signs_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's hands in the seal stance (src/game/SignPose.h): the shapes, their
+# mirroring, the snaps and the palms. Run:
+#   build/bin/sign_pose_selftest.exe
+add_executable(sign_pose_selftest tests/sign_pose_selftest.cpp)
+target_include_directories(sign_pose_selftest PRIVATE src)
+target_compile_options(sign_pose_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(sign_pose_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the one-hand seal (src/game/OneHandSeal.h): the point at the chest with a
+# weapon in the other hand, the tips, the mapping, cancels. Run:
+#   build/bin/one_hand_seal_selftest.exe
+add_executable(one_hand_seal_selftest tests/one_hand_seal_selftest.cpp)
+target_include_directories(one_hand_seal_selftest PRIVATE src)
+target_compile_options(one_hand_seal_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(one_hand_seal_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the jutsu rules (src/game/Jutsu.h): jutsu.txt, the spells' costs, cooldowns
 # and refusals, Kemuri's smoke bomb or Resolve, and the seal stance's hum and half-way tick. Run:
 #   build/bin/jutsu_selftest.exe
@@ -3299,6 +3475,10 @@ tsv_selftest(war_table_selftest)
 # the target, the push and its stops.
 #   build\bin\lunge_selftest.exe
 tsv_selftest(lunge_selftest)
+# The punch assist (src/game/PunchAssist.h): the open hand's shares, the magnet, its words.
+#   build\bin\punch_assist_selftest.exe
+tsv_selftest(punch_assist_selftest)
+tsv_selftest(punch_dash_selftest)
 tsv_selftest(raids_selftest)
 # The vengeful spirit (src/game/Spirit.h, docs/SPIRIT-RESPAWN.md): spirit.txt, the gate, the
 # spawns, final death's cost, hard mode's memory.
@@ -3309,6 +3489,10 @@ tsv_selftest(liberation_selftest)
 # pairing of a time stop, a reward screen and the HUD's card.
 #   build\bin\item_banner_selftest.exe
 tsv_selftest(item_banner_selftest)
+# The game's own item grants blocked at the source (src/game/ItemGrants.h): items.txt, the gear
+# kinds' groups and the verdict per grant.
+#   build\bin\item_grants_selftest.exe
+tsv_selftest(item_grants_selftest)
 # The camp catalogue (src/game/Camps.h, docs/CAMPS-AND-FORTRESSES.md).
 tsv_selftest(camps_selftest)
 
@@ -3316,6 +3500,14 @@ tsv_selftest(camps_selftest)
 # mod's change is played through the game's setter, and the pips' text and time.
 #   build\bin\resolve_hud_selftest.exe
 tsv_selftest(resolve_hud_selftest)
+# Ki, the mod's own resource in keys (src/game/Ki.h, KI-SYSTEM-DESIGN.md stage 1): the pool, the
+# gains, the regen and floor, ki.txt, the refusal's texts and the readout.
+#   build\bin\ki_selftest.exe
+tsv_selftest(ki_selftest)
+# Genjutsu (src/game/Genjutsu.h, docs/JUTSU.md 2.2): the spared killing hit, the trigger and its
+# grace, the killer's judgement, the swap's geometry, the blink, the sign and the cost.
+#   build\bin\genjutsu_selftest.exe
+tsv_selftest(genjutsu_selftest)
 # xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe

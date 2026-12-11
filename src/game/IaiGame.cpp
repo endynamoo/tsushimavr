@@ -88,6 +88,8 @@ struct Census {
     uintptr_t who[kMostFoes] = {};
     int n = 0;
     int listed = 0;
+    int high = 0;         // listed, but more than allfoes::kDashHeight above or below Jin
+    int unstrikable = 0;  // listed, but not strikable now (an ally, or his life state not 0)
     float radius = 0.0f;
 };
 
@@ -98,9 +100,19 @@ void TakeCensus(const Settings& s, Census* c) {
     const int listedCount = debugtools::AllFoesNear(listed, kMostFoes, c->radius, &counted);
     c->n = 0;
     c->listed = counted.listed;
+    c->high = 0;
+    c->unstrikable = 0;
     for (int i = 0; i < listedCount; ++i) {
-        if (!allfoes::Dashable(listed[i].dz)) continue;  // a tower's archer: not on the flat
-        if (!realhit::StrikableNow(listed[i].who)) continue;
+        // A tower's archer: not on the flat. Below Jin (in the air, a jump or a fall) he may be
+        // far down (2026-12-11, "even in the air").
+        if (!DashableFromJin(listed[i].dz, allfoes::kDashHeight)) {
+            ++c->high;
+            continue;
+        }
+        if (!realhit::StrikableNow(listed[i].who)) {
+            ++c->unstrikable;
+            continue;
+        }
         c->foes[c->n].dx = listed[i].dx;
         c->foes[c->n].dy = listed[i].dy;
         c->foes[c->n].attacking = listed[i].attacking;
@@ -250,8 +262,13 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     g.dead = realhit::JinIsDead() || realhit::JinIsDowned();
     g.scene = clockslot::CutsceneNow(now) || clockslot::MenuNow(now);
     g.riding = feed.riding;
-    g.busy = realhit::Finishing() || kagekubi::Running() || realhit::MushinStrikeBusy();
-    g.window = blockhit::CounterWindow();
+    // 2026-12-11 (the owner: "Iai Flash should always trigger when you draw fast no matter
+    // what"): a dash already out no longer refuses the draw (IaiDashStart says so and gives the
+    // cooldown back), and the game's counter window neither: a fast draw there is the dash-kill
+    // (ParryCounter.h spends the game's window, so its X never doubles it). Only a game move that
+    // holds Jin's body (a finisher, Kage-Kubi) still does.
+    g.busy = realhit::Finishing() || kagekubi::Running();
+    g.window = false;
     float resolve = 0.0f;
     const bool infinite = infiniteresolve::On();
     g.resolveKnown = !infinite && s.cost > 0.0f && mushin::ReadJinResolve(base, &resolve);
@@ -299,9 +316,14 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
             std::snprintf(dash, sizeof(dash), ", nor within %.1f m and %.0f deg (the dash)",
                           s.dashReach / 100.0f, s.dashCone);
         }
-        Log("%s: not a flash by %s: %s: no enemy within %.1f m in front%s (%d near, %d alive on "
-            "the flat%s); %s: a plain draw, no cooldown spent",
-            kName, hand, words, s.reach / 100.0f, dash, census.listed, n,
+        // Still a flash to see and feel (2026-12-11): a glint off the blade and a sharp pulse.
+        realhit::EmptyFlash();
+        xr::CuePulse(0.7f, 50u);
+        Log("%s: an empty flash by %s: %s: no enemy within %.1f m in front%s (%d near, %d alive "
+            "on the flat, %d too high or low, %d not strikable now%s); %s: the glint and the "
+            "pulse only, no cooldown spent",
+            kName, hand, words, s.reach / 100.0f, dash, census.listed, n, census.high,
+            census.unstrikable,
             gazeKnown ? "" : "; the gaze not known: any way", nearest);
         return;
     }

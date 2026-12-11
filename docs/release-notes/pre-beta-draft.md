@@ -1,24 +1,51 @@
-# Genkō: Fallen Tsushima: pre-beta (draft)
+# Genkō: Fallen Tsushima: the Shura update (修羅), pre-beta v0.3.x
 
-*Draft for the pre-beta release on 2026-12-11. Not final: the items marked "in progress" may change before it ships.*
+*Release notes for the pre-beta, 2026-12-11. The exact version number is set when the release is published.*
 
 ## Who it's for
 
 This is a pre-beta. It is for players who want to try the newest features early and tell us what breaks.
 You need Ghost of Tsushima: Director's Cut on PC, an OpenXR headset with motion controllers, and a GPU that can
-render the game twice. If you want a polished, finished game, wait for the beta.
+render the game twice. If you want a polished, finished game, wait for the beta (Friday 2026-12-18).
 
 If you want to play the original Ghost of Tsushima in VR, use GoTVR instead. This project is a different mod: a
 total conversion built on the Legends content.
 
 ## What's new since the Onryō update (v0.2.36)
 
-These are being worked on for this release:
+Items marked ✅ were confirmed in the headset on 2026-12-11. Items marked 🧪 are experimental: new, not fully
+tested, and they may change.
 
-- **The spawner crash fix** (in progress). When it lands, the extra enemies near camps and groups come back.
-- **Perfect parries counted by the game** (in progress). A parry the mod sees as perfect should count as perfect in the
-  game too, not as a plain block.
-- **The stuck "New Ghost Weapon" card** (in progress). The notice should no longer stay on screen.
+### Fixes
+
+- ✅ **The spawner crash is fixed at its root.** The extra-enemies spawner ran in the headset with no sign of the old
+  crash.
+- **A crash at Jin's death** is guarded against: the game no longer cleans up an enemy group twice.
+- ✅ **Perfect parries count in the game.** A parry the mod sees as perfect is now the game's own perfect parry, not a
+  plain block.
+- ✅ **The stuck "New Ghost Weapon" card is gone.** It is now switched off where the game makes it, so it never shows
+  up.
+
+### New and experimental
+
+- 🧪 **Decapitations.** A hard killing cut across an enemy's neck takes his head off. Brutes, bosses and duelists keep
+  theirs. Mushin's strikes and Kage-Kubi's kills go through the same path.
+- 🧪 **Hit reactions.** A punch to an enemy's head snaps it back with the blow, then it springs back. Off by default in
+  this build (`hit_react.txt`).
+- 🧪 **More weapon types known.** The mod now reads the game's full list of 80 weapon types, so enemies' daggers,
+  fire lances and torches are recognised. This is groundwork for spears, heavy weapons and shields; what Jin can pick
+  up is unchanged.
+- 🧪 **The Legends spawn-in effect.** When the spirit spawns, the mod tries to play the Legends mode's own spawn-in
+  effect (`spirit.txt`: `spawn_fx legends`, `smoke` or `off`). Not yet seen in the headset.
+- 🧪 **Mesh slicing probe.** Groundwork for cutting enemies along the blade. It only writes a log (`slice.txt`) and
+  changes nothing on screen. Off unless you add the file.
+
+### Picture and frame rate
+
+- **Frame rate cap:** the game runs at up to twice the headset's refresh rate, which is what alternate eye rendering
+  needs. It is never lowered below that.
+- **FSR native anti-aliasing:** a new picture option, the game's FSR used as anti-aliasing at full resolution with no
+  upscaling (good on a Radeon RX 9000).
 
 Everything from the Onryō update is in this build too: Onryō's Leap, running by swinging your arms, Ikken Nitō
 (both blades in one fist), the lethal tanto, Kage-Kubi and more. The full list is in the
@@ -26,36 +53,20 @@ Everything from the Onryō update is in this build too: Onryō's Leap, running b
 
 ## What to test
 
-1. **Swing your arms to run.** Walk, run and sprint by how fast you swing. Does it feel right?
-2. **Try every weapon style.** Katana, tanto, both blades in one fist, sword and fist, bare hands, enemy swords.
-3. **Try the skills.** Mushin, Chi-Homura, Iai Flash, Kage-Kubi and Onryō's Leap. Should any of them be stronger?
-4. **Perfect parries.** Do they feel fair? Do they count as perfect in the game?
-5. **New items.** Does the "New Ghost Weapon" card ever get stuck?
+1. **Perfect parries.** Do they feel fair now that they count in the game? Too easy or too hard?
+2. **Bigger fights.** Watch for crashes around camps and large groups, and when Jin dies.
+3. **Iai Flash.** It works, but triggers too rarely; a fix is in progress. Tell us when it fails.
+4. **Decapitations.** Do neck cuts take heads off when you expect them to?
+5. **Swing your arms to run,** and try every weapon style and skill.
 6. **Long sessions.** Play for a while, load saves, fast travel. Tell us if the game crashes or the view goes wrong.
-
-## What's experimental
-
-Experimental features may change a lot or be turned off. Most of them can be switched off in the launcher or in
-their settings file. Among them:
-
-- Onryō's Leap (the big jump and the double jump)
-- Kage-Kubi, Iai Flash and Chi-Homura's black and red fire
-- Perfect parries and dodges made easier
-- Enemies rushing in to save their friend
-- Force pull for every weapon, and weapons stopping at walls and rocks
-- Blade cleaning by flick, wipe and arm wipe
-- Dismemberment, blood and gashes
-- Loot drops, the Oni groups and the spawn system
-- Free reins and riding by the reins
 
 ## Known issues
 
-- **The extra-enemies spawner is off.** Enemy groups are smaller for now, and enemy difficulty is lower. It comes back
-  once the crash is fixed.
+- **Item pop-ups in the intro you can't see.** The game still hands out items during the opening, and their pop-ups
+  show on the flat screen but not in the headset. If the game seems to pause or wait for you, just keep pressing A
+  until it carries on. Blocking those items at the source is being worked on.
 - **Frame generation is broken in VR.** Leave it off in the game's graphics settings. If you turned it on, set it back
   to Off before you play.
-- **Perfect parries are in progress.** Some parries the mod sees as perfect still count as a plain block.
-- **The "New Ghost Weapon" card is in progress.** It can get stuck on screen.
 - **The small item banner is off** in this build.
 - **Game menus** sometimes need A held or B pressed to leave.
 - **Stuck on the shore** after a new game (no walking, no sword): restart the game.

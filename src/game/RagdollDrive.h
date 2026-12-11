@@ -18,11 +18,14 @@
 // - The write check: the palette's pelvis after the hook against what was written; a write that
 //   does not stick gives the body back to the game.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "game/DeathProbe.h"  // NextWord, NumberWord
 #include "game/Ragdoll.h"
@@ -43,17 +46,17 @@ inline const char* ModeName(Mode m) {
                               : "off";
 }
 
-// ragdoll.txt: "probe" (the default with the file), "on", "off"; "max 4" (live ragdolls, 1-6),
-// "range 30" (m), "blend 150" (ms from the clip to the ragdoll), "gravity 9.81" (m/s2),
+// ragdoll.txt: "probe" (the default with the file), "on", "off"; "max 6" (live ragdolls, 1-6),
+// "range 30" (m), "blend 150" (ms from the clip to the ragdoll), "gravity 13" (m/s2),
 // "substeps 8", "stall 250" (ms without a job that counts as a stall: no step across it),
 // "hit 1" (the killing blow's impulse, x), "quiet" (no per-ragdoll 1 s lines), "live" (a hard
 // head punch ragdolls a living enemy for a moment, LiveRagdoll.h), "live_hold 0.45" (s).
 struct Switch {
     Mode mode = Mode::Off;
-    int most = 4;
+    int most = 6;  // 4 until 2026-12-11 (the owner: more bodies thrown around); a slot is ~40 us a step
     float range = 3000.0f;  // cm
     float blendMs = 150.0f;
-    float gravity = 9.81f;
+    float gravity = 13.0f;  // 9.81 until 2026-12-11: true g read floaty at the game's scale (the owner tried 16)
     int substeps = 8;
     float stall = 0.25f;  // s
     float hit = 1.0f;
@@ -150,6 +153,45 @@ inline Skip Judge(const Switch& s, const Death& d) {
     return Skip::None;
 }
 
+// --- The leash (2026-12-11) ------------------------------------------------------------------------------
+// Ragdoll::Leash: a corpse's pelvis over kLeashM along the ground from the clip's is calmed (its
+// speed away taken out, the rest halved each job), so a blow-up never reaches the 6 m sanity check
+// that gives the body back. The throw carries him about 2 m.
+inline constexpr float kLeashM = 3.0f;
+inline constexpr float kLeashKeep = 0.5f;
+
+// --- Freeing slots (2026-12-11) --------------------------------------------------------------------------
+//
+// The live test of 2026-12-11: "NOT taken, the live ragdolls are at the cap" twice while the four
+// slots held corpses that wrote nothing, and a slot came free only for a corpse asleep beyond the
+// whole range (30 m). Now, when the cap is full, a corpse that writes nothing (its tree refused, or
+// `probe`) gives its slot first (the oldest), else the farthest asleep corpse beyond kFreeFarCm.
+// And an asleep corpse beyond kReleaseFarCm gives its slot back on its own, cap or not.
+inline constexpr float kFreeFarCm = 800.0f;
+inline constexpr float kReleaseFarCm = 2000.0f;
+struct SlotView {
+    bool used = false, live = false, asleep = false;
+    bool judged = false;  // its tree was tried (the first jobs ran)
+    bool writes = false;  // `on` and its tree read
+    float distanceCm = NAN;
+    double start = 0.0;
+};
+// The slot to free for a new death, or -1.
+inline int SlotToFree(const SlotView* v, int n) {
+    int best = -1;
+    for (int i = 0; i < n; ++i) {
+        if (!v[i].used || v[i].live || !v[i].judged || v[i].writes) continue;
+        if (best < 0 || v[i].start < v[best].start) best = i;
+    }
+    if (best >= 0) return best;
+    for (int i = 0; i < n; ++i) {
+        if (!v[i].used || v[i].live || !v[i].asleep || !(v[i].distanceCm > kFreeFarCm)) continue;
+        if (best < 0 || v[i].distanceCm > v[best].distanceCm) best = i;
+    }
+    return best;
+}
+inline bool ReleaseFar(const SlotView& v) { return v.used && !v.live && v.asleep && v.distanceCm > kReleaseFarCm; }
+
 // --- The rig's tree -----------------------------------------------------------------------------------
 
 // The job's parent table: entry 0 a root (-1 or 0), every other entry -1 (a root, at most 8) or a
@@ -230,6 +272,231 @@ inline bool Owners(const int32_t* parents, uint32_t count, const RigMap& rig, in
         else owner[j] = parents[j] >= 0 ? owner[parents[j]] : static_cast<int8_t>(-1);
     }
     return true;
+}
+
+// --- The tree by Jin's names (2026-12-11) -------------------------------------------------------------
+//
+// The live test of 2026-12-11 (13:34-13:36, 7 corpses on 653- and 650-joint rigs): "the job's
+// parent table has 4 entries, not 653 / 650; none in the rig's header" every time, so nothing
+// was written. [job+0xB0] / [job+0xF4] is a rope's table (LIVE-RAGDOLL.md), and the rig header's
+// first 0x100 bytes hold no pointer to a tree in order. The hierarchy is not needed as such: only
+// each joint's owner (the nearest role at or above it) is, and that follows from the joint ORDER.
+//
+// Jin's rig is in depth-first order: in his GLB skin (BONE-MAP.md, the live palette's order) no
+// parent comes after its child and every role's descendants are one block [role .. last]
+// (kJinRoleLast). An enemy's rig shares most of Jin's joint names (hashes; HitReactBody.h maps
+// the same blocks by name) and adds its own (a helmet, a beard: the 656-joint rig's head block is
+// 523 joints, 41 of them its own). So each role's block on HIS rig is found by name: it starts
+// at his role joint and ends before the first joint after it named as one of Jin's OUTSIDE Jin's
+// block. Every joint of his named as one of Jin's inside the block must then lie in it, the blocks
+// must nest, and the tree built from them (each joint's parent the innermost role whose block
+// holds it, else the root) must fit the roles (Owners). His own joints go with the block they
+// sit in, as depth-first order puts them.
+
+// The last joint of each role's block on Jin's rig (GLB skin 13; Ragdoll.h's role order).
+inline constexpr int16_t kJinRoleLast[kRoles] = {636, 594, 590, 493, 493, 537, 537, 537, 585,
+                                                 585, 585, 615, 611, 600, 636, 632, 621};
+
+enum class BlockWhy : uint8_t { Ok, Input, Outside, Crossed, Tree };
+inline const char* BlockWhyName(BlockWhy w) {
+    switch (w) {
+        case BlockWhy::Ok: return "the blocks fit";
+        case BlockWhy::Input: return "no rig, no Jin, or a role not mapped";
+        case BlockWhy::Outside: return "a joint named as one of Jin's in a role's block lies outside his block";
+        case BlockWhy::Crossed: return "two roles' blocks cross (not nested)";
+        case BlockWhy::Tree: return "the tree from the blocks does not fit the roles";
+    }
+    return "?";
+}
+
+struct Blocks {
+    BlockWhy why = BlockWhy::Input;
+    int role = -1;   // the failing role (or -1)
+    int joint = -1;  // the failing joint of his (or -1)
+    int16_t last[kRoles] = {};
+    int own = 0;     // his joints named as none of Jin's
+    // His joints named as one of Jin's root-level joints (outside Jin's pelvis block: the sockets on
+    // the root, 637-654 on Jin): they end no block and stay on the clip (OwnersByBlocks).
+    uint8_t rootLevel[kMostRigJoints] = {};
+    int rootLevels = 0;
+    bool ok() const { return why == BlockWhy::Ok; }
+};
+
+// Each joint of his, as Jin's index (-1: his own). `jin` holds Jin's jinCount hashes.
+inline std::vector<int16_t> JinIndexOf(const uint64_t* his, uint32_t count, const uint64_t* jin, uint32_t jinCount) {
+    std::vector<std::pair<uint64_t, int16_t>> sorted;
+    sorted.reserve(jinCount);
+    for (uint32_t i = 0; i < jinCount; ++i) sorted.emplace_back(jin[i], static_cast<int16_t>(i));
+    std::sort(sorted.begin(), sorted.end());
+    std::vector<int16_t> out(count, static_cast<int16_t>(-1));
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto it = std::lower_bound(sorted.begin(), sorted.end(), std::make_pair(his[i], static_cast<int16_t>(-1)));
+        if (it != sorted.end() && it->first == his[i]) out[i] = it->second;
+    }
+    return out;
+}
+
+// His blocks by Jin's names (above). `rig`: his roles (MapByHash); `jinRig` and `jinLast`: Jin's
+// roles and each role's block end.
+inline Blocks BlocksByName(const uint64_t* his, uint32_t count, const RigMap& rig, const uint64_t* jin,
+                           uint32_t jinCount, const RigMap& jinRig, const int16_t* jinLast) {
+    Blocks b;
+    if (!his || !jin || !jinLast || count < 2 || count > kMostRigJoints || jinCount > kMostRigJoints ||
+        rig.joints != count || jinRig.joints != jinCount || !Complete(rig) || !Complete(jinRig)) {
+        return b;
+    }
+    const std::vector<int16_t> ji = JinIndexOf(his, count, jin, jinCount);
+    // 2026-12-11 14:26: the 637-joint bandit rig has some of Jin's root sockets before its right
+    // leg's tail ("a joint named as one of Jin's in a role's block lies outside his block (pelvis,
+    // joint 633)"). A root-level name says nothing of the blocks around it.
+    const int pelvisFirst = jinRig.role[kPelvis], pelvisLast = jinLast[kPelvis];
+    std::vector<int16_t> named(ji);
+    for (uint32_t i = 0; i < count; ++i) {
+        b.own += ji[i] < 0 ? 1 : 0;
+        if (ji[i] >= 0 && (ji[i] < pelvisFirst || ji[i] > pelvisLast)) {
+            b.rootLevel[i] = 1;
+            ++b.rootLevels;
+            named[i] = -1;
+        }
+    }
+    for (int r = 0; r < kRoles; ++r) {
+        const int a = rig.role[r], jr = jinRig.role[r], e = jinLast[r];
+        if (a < 0 || jr < 0 || e < jr || static_cast<uint32_t>(e) >= jinCount || ji[a] != jr) {
+            b.role = r;
+            return b;
+        }
+        uint32_t end = count;
+        for (uint32_t i = static_cast<uint32_t>(a) + 1; i < count; ++i) {
+            if (named[i] >= 0 && (named[i] < jr || named[i] > e)) {
+                end = i;
+                break;
+            }
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            if (named[i] >= jr && named[i] <= e && (i < static_cast<uint32_t>(a) || i >= end)) {
+                b.why = BlockWhy::Outside;
+                b.role = r;
+                b.joint = static_cast<int>(i);
+                return b;
+            }
+        }
+        b.last[r] = static_cast<int16_t>(end - 1);
+    }
+    for (int r = 0; r < kRoles; ++r) {
+        for (int q = 0; q < kRoles; ++q) {
+            const int a1 = rig.role[r], l1 = b.last[r], a2 = rig.role[q], l2 = b.last[q];
+            if (a1 < a2 && a2 <= l1 && l2 > l1) {
+                b.why = BlockWhy::Crossed;
+                b.role = q;
+                b.joint = a2;
+                return b;
+            }
+        }
+    }
+    b.why = BlockWhy::Ok;
+    return b;
+}
+
+// The tree the blocks make: each joint's parent the innermost role whose block holds it (a role's
+// own joint: the next one out), else the root 0. Owners() then checks it against the roles.
+inline bool TreeFromBlocks(const Blocks& b, const RigMap& rig, uint32_t count, int32_t* parents) {
+    if (!b.ok() || !parents || count < 2 || rig.joints != count) return false;
+    parents[0] = -1;
+    for (uint32_t j = 1; j < count; ++j) {
+        if (b.rootLevel[j]) {  // one of Jin's root sockets: on the root, as on Jin
+            parents[j] = 0;
+            continue;
+        }
+        int best = -1;
+        for (int r = 0; r < kRoles; ++r) {
+            const int a = rig.role[r];
+            if (a >= 0 && static_cast<uint32_t>(a) < j && j <= static_cast<uint32_t>(b.last[r]) && a > best) best = a;
+        }
+        parents[j] = best >= 0 ? best : 0;
+    }
+    return ParentsValid(parents, count);
+}
+
+// The pose check of the owners at the first job (`joints`: the game's model pose, cm): how many
+// owned joints lie over `reachCm` from their owner's joint; `worst` / `worstCm` the farthest.
+// On Jin's own rig and pose the farthest is 107 cm (his 9 from the abdomen's 5).
+inline constexpr float kOwnReachCm = 150.0f;
+inline int FarOwned(const float* joints, uint32_t count, const int8_t* owner, const RigMap& rig, float reachCm,
+                    int* worst, float* worstCm) {
+    int beyond = 0;
+    *worst = -1;
+    *worstCm = 0.0f;
+    for (uint32_t j = 0; j < count; ++j) {
+        const int r = owner[j];
+        if (r < 0 || r >= kRoles || rig.role[r] < 0) continue;
+        const float* a = joints + static_cast<size_t>(j) * 16 + 12;
+        const float* o = joints + static_cast<size_t>(rig.role[r]) * 16 + 12;
+        const float dx = a[0] - o[0], dy = a[1] - o[1], dz = a[2] - o[2];
+        const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (!(d <= reachCm)) ++beyond;
+        if (!(d <= *worstCm)) {
+            *worstCm = d;
+            *worst = static_cast<int>(j);
+        }
+    }
+    return beyond;
+}
+// At most one owned joint in 50 may be that far (a prop on a long socket); more is a wrong tree.
+inline bool OwnersReach(int beyond, uint32_t count) { return beyond * 50 <= static_cast<int>(count); }
+
+// --- Plausible owners (2026-12-11 14:24) ------------------------------------------------------------
+// The owner: "I also still saw meshes getting mangled". Every 653-joint corpse logged "the farthest
+// 165 cm from its role's joint": a joint (a weapon, cloth or quiver socket) moved by a body part
+// it does not sit on stretches the skin. So on the first pose, a joint over kPlausibleCm (x the
+// rig's size: his pelvis-to-head against kPelvisHeadCm) from its owner's joint is re-owned to the
+// role whose joint is nearest, if that one is within it, else left on the clip (-1). His joints
+// named as Jin's root sockets stay on the clip. Role joints keep their roles.
+inline constexpr float kPlausibleCm = 60.0f;
+inline constexpr float kPelvisHeadCm = 65.0f;
+struct Reowned {
+    int reowned = 0, left = 0, rootLevel = 0;
+    float scale = 1.0f;
+};
+inline Reowned ReownImplausible(const float* joints, uint32_t count, const RigMap& rig, const uint8_t* rootLevel,
+                                int8_t* owner) {
+    Reowned out;
+    const auto at = [&](int j) { return joints + static_cast<size_t>(j) * 16 + 12; };
+    const auto apart = [&](int a, int b) {
+        const float* p = at(a);
+        const float* q = at(b);
+        const float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+    const float ph = apart(rig.role[kPelvis], rig.role[kHead]);
+    out.scale = std::isfinite(ph) ? Clamp(ph / kPelvisHeadCm, 0.8f, 1.3f) : 1.0f;
+    const float most = kPlausibleCm * out.scale;
+    bool isRole[kMostRigJoints] = {};
+    for (int r = 0; r < kRoles; ++r) isRole[rig.role[r]] = true;
+    for (uint32_t j = 0; j < count; ++j) {
+        if (isRole[j]) continue;
+        if (rootLevel && rootLevel[j]) {
+            if (owner[j] >= 0) ++out.rootLevel;
+            owner[j] = -1;
+            continue;
+        }
+        const int r = owner[j];
+        if (r < 0) continue;
+        const float d = apart(static_cast<int>(j), rig.role[r]);
+        if (d <= most) continue;
+        int best = -1;
+        float bestCm = most;
+        for (int k = 0; k < kRoles; ++k) {
+            const float dk = apart(static_cast<int>(j), rig.role[k]);
+            if (dk <= bestCm) {
+                bestCm = dk;
+                best = k;
+            }
+        }
+        owner[j] = static_cast<int8_t>(best);
+        if (best >= 0) ++out.reowned;
+        else ++out.left;
+    }
+    return out;
 }
 
 // --- Matrices (row-major 4x4, row vectors: rows X, Y, Z, place) ----------------------------------------
@@ -358,7 +625,8 @@ private:
 
 // A 3x3 grid of ray hits around (cx, cy), `spacing` apart (cm; NAN where a ray met nothing), as a
 // Field in metres. Holes take the middle of the hits; false when fewer than 3 hit.
-inline bool FieldFromRays(const float heights[9], float cx, float cy, float spacing, float toMetres,
+inline constexpr float kGroundSpikeM = 0.4f;
+inline bool FieldFromRays(const float* heights, float cx, float cy, float spacing, float toMetres,
                           Ground* out) {
     float sorted[9];
     int n = 0;
@@ -374,6 +642,16 @@ inline bool FieldFromRays(const float heights[9], float cx, float cy, float spac
         }
     }
     const float middle = sorted[n / 2];
+    // A hit over kGroundSpikeM above the middle is not his ground (another man's shoulder, a
+    // crate, a branch): it is a hole. Such spikes made a ramp under the 2026-12-11 corpses.
+    float kept[9];
+    int good = 0;
+    for (int i = 0; i < 9; ++i) {
+        kept[i] = std::isfinite(heights[i]) && heights[i] * toMetres <= middle * toMetres + kGroundSpikeM ? heights[i] : NAN;
+        good += std::isfinite(kept[i]) ? 1 : 0;
+    }
+    if (good < 3) return false;
+    heights = kept;
     Ground g;
     g.kind = Ground::Kind::Field;
     g.nx = g.ny = 3;
@@ -419,7 +697,8 @@ private:
 struct Blow {
     bool known = false;
     Vec3 at, velocity;  // m, m/s
-    float power = 1.0f;
+    float power = 1.0f;  // the hit's power x ragdoll.txt's `hit`
+    Vec3 throwV;         // m/s: the whole body's push (ThrowOf), known blow or not
 };
 inline Blow BlowFrom(const float atCm[3], const float moveCmS[3], float power, float scale) {
     Blow b;
@@ -431,6 +710,43 @@ inline Blow BlowFrom(const float atCm[3], const float moveCmS[3], float power, f
     b.velocity = v;
     b.power = (power > 0.0f ? power : 1.0f) * scale;
     return b;
+}
+
+// --- The death's throw (2026-12-11) ------------------------------------------------------------------
+//
+// The owner: "make the ragdoll a little more dramatic so that enemies get pushed around with a
+// decent amount of force when they die." The killing blow alone (KillImpulse: 4 kg x 0.6 of the
+// blade's speed, 30% to the whole body) moved an 85 kg body's pelvis 0.21 m/s for a 25 m/s cut,
+// and the live swings are 10-14 m/s (lunge lines, 2026-12-11): a slump, not a throw. So the whole
+// body also gets a speed of its own: kThrowPerHit m/s x the blow's speed against kThrowRefSpeed
+// (held 0.6-1.5) x its power (which carries `hit`), at most kThrowMost, along the blow's way
+// mixed half and half with the way from Jin to him, lifted by kThrowLift. A kill of the game's
+// (no blow of the mod's known) gets kThrowGameKill x `hit` m/s from Jin. At `hit 2.5` a 10 m/s cut
+// of power 1 throws him at 2.5 m/s (0.6 up): his pelvis ends 1.9 m away, 1.2 m with the blow alone
+// (ragdoll_drive_selftest, the synthetic man on flat ground, gravity 13).
+inline constexpr float kThrowPerHit = 0.8f;    // m/s
+inline constexpr float kThrowRefSpeed = 8.0f;  // m/s of the blade or fist
+inline constexpr float kThrowLeast = 0.6f, kThrowMore = 1.5f;
+inline constexpr float kThrowLift = 0.25f;
+inline constexpr float kThrowMost = 6.0f;      // m/s
+inline constexpr float kThrowGameKill = 0.6f;  // m/s per `hit`
+// `fromJin`: Jin to him (any length; 0 unknown), `hit`: ragdoll.txt's.
+inline Vec3 ThrowOf(const Blow& b, Vec3 fromJin, float hit) {
+    const Vec3 away = Finite(fromJin) ? Unit(V3(fromJin.x, fromJin.y, 0.0f), Vec3{}) : Vec3{};
+    if (!std::isfinite(hit) || hit <= 0.0f) return Vec3{};
+    float speed = 0.0f;
+    Vec3 way = away;
+    if (b.known && Finite(b.velocity) && std::isfinite(b.power) && b.power > 0.0f) {
+        const float v = Length(b.velocity);
+        speed = kThrowPerHit * Clamp(v / kThrowRefSpeed, kThrowLeast, kThrowMore) * b.power;
+        const Vec3 along = Unit(V3(b.velocity.x, b.velocity.y, 0.0f), Vec3{});
+        way = Unit(along + away, Length(along) > 0.0f ? along : away);
+    } else {
+        speed = kThrowGameKill * hit;
+    }
+    if (Length(way) < 0.5f) return Vec3{};
+    speed = Clamp(speed, 0.0f, kThrowMost);
+    return way * speed + V3(0.0f, 0.0f, kThrowLift * speed);
 }
 
 // --- The local frame ----------------------------------------------------------------------------------

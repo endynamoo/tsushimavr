@@ -1,6 +1,6 @@
 // Offline checks for upscale.txt (render/Upscale.h, render/FfxApi.h, shaders/xr_blit_sharp.hlsl,
 // docs/UPSCALE.md): the file's words, RCAS on the CPU, the game's settings advice, the FidelityFX
-// layouts, and the sharpened blit drawn on the software device (DXIL and DXBC) against the CPU.
+// layouts, frame generation held in passthrough in VR (render/FrameGenPolicy.h), and the sharpened blit drawn on the software device (DXIL and DXBC) against the CPU.
 //
 //   build\bin\upscale_selftest.exe
 
@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "render/FfxApi.h"
+#include "render/FrameGenPolicy.h"
 #include "render/ShaderSet.h"
 #include "render/Upscale.h"
 
@@ -507,6 +508,78 @@ void TestDraw() {
 
 }  // namespace
 
+void TestFrameGen() {
+    namespace fg = tsv::framegen;
+    namespace ffx = tsv::ffx;
+    int dummy = 0;
+    fg::ConfigureDescFrameGen d{};
+    d.header.type = fg::kConfigureFrameGen;
+    d.swapChain = &dummy;
+    d.frameGenerationCallback = &dummy;
+    d.frameGenerationEnabled = 1;
+    d.allowAsyncWorkloads = 1;
+    d.generationRect = {0, 0, 2560, 1440};
+    d.frameID = 77;
+    Check("framegen: VR + ON is held off", fg::Decide(true, &d.header, &d).verdict == fg::Verdict::HoldOff);
+    Check("framegen: flat is untouched", fg::Decide(false, &d.header, &d).verdict == fg::Verdict::Flat);
+    const fg::ConfigureDescFrameGen held = fg::HeldOff(d);
+    Check("framegen: the copy has it false, all else the game's",
+          held.frameGenerationEnabled == 0 && held.allowAsyncWorkloads == 1 && held.frameID == 77 &&
+              held.swapChain == &dummy && held.header.type == fg::kConfigureFrameGen &&
+              held.generationRect.width == 2560 && d.frameGenerationEnabled == 1);
+    fg::ConfigureDescFrameGen off = d;
+    off.frameGenerationEnabled = 0;
+    Check("framegen: already off goes on as it is", fg::Decide(true, &off.header, &off).verdict == fg::Verdict::AlreadyOff);
+    fg::ConfigureDescFrameGen empty = d;
+    empty.generationRect = {0, 0, 0, 0};
+    Check("framegen: an empty rectangle is AMD's default", fg::Decide(true, &empty.header, &empty).verdict == fg::Verdict::HoldOff);
+    // Anything that does not read as AMD's layout is left alone.
+    fg::ConfigureDescFrameGen bad = d;
+    bad.frameGenerationEnabled = 2;
+    Check("framegen: a bool not 0/1 is left alone", fg::Decide(true, &bad.header, &bad).verdict == fg::Verdict::Unknown);
+    bad = d;
+    bad.onlyPresentGenerated = 0xCC;
+    Check("framegen: a later bool not 0/1 is left alone", fg::Decide(true, &bad.header, &bad).verdict == fg::Verdict::Unknown);
+    bad = d;
+    bad.swapChain = nullptr;
+    Check("framegen: no swapchain is left alone", fg::Decide(true, &bad.header, &bad).verdict == fg::Verdict::Unknown);
+    bad = d;
+    bad.flags = 0x12345678u;
+    Check("framegen: odd flags are left alone", fg::Decide(true, &bad.header, &bad).verdict == fg::Verdict::Unknown);
+    bad = d;
+    bad.generationRect = {-5, 0, 100, 100};
+    Check("framegen: a bad rectangle is left alone", fg::Decide(true, &bad.header, &bad).verdict == fg::Verdict::Unknown);
+    Check("framegen: a reason is given", fg::Decide(true, &bad.header, &bad).why[0] != 0);
+    // Other calls are not frame generation's configure.
+    ffx::Header other{ffx::kDispatchUpscale, nullptr};
+    Check("framegen: an upscale call is not touched", fg::Decide(true, &other, nullptr).verdict == fg::Verdict::NotFrameGen);
+    ffx::Header keyValue{fg::kConfigureFrameGenKeyValue, nullptr};
+    Check("framegen: the key-value configure is not touched",
+          fg::Decide(true, &keyValue, nullptr).verdict == fg::Verdict::NotFrameGen);
+    Check("framegen: no header", fg::Decide(true, nullptr, nullptr).verdict == fg::Verdict::NotFrameGen);
+    Check("framegen: names", fg::CreateName(fg::kSwapchainForHwnd) && fg::CreateName(fg::kCreateFrameGen) &&
+                                 fg::CreateName(fg::kSwapchainWrap) && !fg::CreateName(ffx::kCreateContextUpscale));
+
+    // Where the cap waits: never twice a frame.
+    fg::PaceIn in;
+    in.presents = fg::kPaceWindow;
+    in.configures = fg::kPaceWindow;
+    Check("pace: no frame generation: at the present", fg::ChoosePace(in) == fg::PaceAt::Present);
+    in.frameGenSeen = true;
+    Check("pace: presents on the game's thread: at the present", fg::ChoosePace(in) == fg::PaceAt::Present);
+    in.presentOnGameThread = false;
+    Check("pace: AMD's presenter, once a frame: the game's thread", fg::ChoosePace(in) == fg::PaceAt::GameThread);
+    in.configures = fg::kPaceWindow * 2;
+    Check("pace: twice a frame: at the present (no halving)", fg::ChoosePace(in) == fg::PaceAt::Present);
+    in.configures = fg::kPaceWindow / 2;
+    Check("pace: every other frame: at the present", fg::ChoosePace(in) == fg::PaceAt::Present);
+    in.configures = 0;
+    Check("pace: the calls stopped: at the present", fg::ChoosePace(in) == fg::PaceAt::Present);
+    in.configures = fg::kPaceWindow;
+    in.presents = 10;
+    Check("pace: a short window: at the present", fg::ChoosePace(in) == fg::PaceAt::Present);
+}
+
 int main() {
     TestParse();
     TestRcas();
@@ -515,6 +588,7 @@ int main() {
     TestFfx();
     TestRouter();
     TestPerEyeAdvice();
+    TestFrameGen();
     TestDraw();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

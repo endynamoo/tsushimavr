@@ -10,6 +10,7 @@
 #include <cstdint>
 
 #include "game/BladeBlock.h"
+#include "game/WeaponTypes.h"
 
 namespace tsv::enemyguard {
 
@@ -23,32 +24,14 @@ inline constexpr float kShortest = 30.0f;
 inline constexpr float kPole = 150.0f;
 inline constexpr float kHands = 80.0f;
 
-// The game's types of carried things.
+// The game's types of carried things: one table (WeaponTypes.h).
 inline bool IsShield(int32_t type) {
-    return type == 17 || type == 18 || type == 56;  // round, tall, buckler
+    return weapontypes::IsShield(type);  // round, tall, buckler
 }
 
-// Long enough to guard with. Not bows, daggers, or what is thrown.
-inline bool IsWeapon(int32_t type) {
-    switch (type) {
-        case 7:   // katana
-        case 8:   // sabers
-        case 9:
-        case 15:  // spear
-        case 16:  // halberd
-        case 33:  // mace
-        case 44:  // hook swords
-        case 45:
-        case 48:  // pike
-        case 49:  // elite sword
-        case 50:  // heavy axe
-        case 53:  // glaive
-        case 59:  // staff with blades
-            return true;
-        default:
-            return false;
-    }
-}
+// Long enough to guard with: swords, poles, heavy ones, the grenadier's dagger, the torch. Not
+// bows, or what is thrown.
+inline bool IsWeapon(int32_t type) { return weapontypes::Guards(type); }
 
 // The two ends of a weapon, from its matrix (rows X, Y, Z and the place) and the ends of its
 // box along Z (cm). False if they cannot be right.

@@ -59,6 +59,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -472,7 +473,7 @@ inline bool Skip(const Config& c, const Draw& d) {
 //                 with the headset, so his shadow's head nods and turns with the player's
 //                 (HeadFollow.h, CameraProbe FollowHead); only while `on`
 //   neck_limit <deg>  how far the head may turn from the game's own head (5 to 90; default 60)
-//   bodies, body_margin, body_hide, body_push_most  other people's bodies against the view
+//   bodies, body_margin, body_hide, body_push_most, body_pair_push  other people's bodies against the view
 //                 (BodyView.h, 2026-12-10), each with its value; read there, skipped here
 inline constexpr float kDefaultRadiusCm = 52.0f;  // was 45; owner 2026-12-09: the crest showed at some angles, +15%
 inline constexpr float kDefaultNeckLimitDeg = 60.0f;
@@ -531,7 +532,7 @@ inline HeadView ParseHeadView(const std::string& text) {
         } else if (w == "probe") {
             h.probe = true;
         } else if (w == "bodies" || w == "body_margin" || w == "body_hide" ||
-                   w == "body_push_most") {
+                   w == "body_push_most" || w == "body_pair_push") {
             ++i;  // other people's bodies against the view (BodyView.h Parse): its own words
         } else if (w == "radius" && i + 1 < words.size()) {
             char* end = nullptr;
@@ -568,6 +569,44 @@ inline HeadView ParseHeadView(const std::string& text) {
 // mistake), or within the radius.
 inline bool NearHead(const HeadView& h, float eyeToHeadCm) {
     return h.radiusCm <= 0.0f || !(eyeToHeadCm >= 0.0f) || eyeToHeadCm <= h.radiusCm;
+}
+
+// The eye to his skull, both in the game's world units, which are cm (until 2026-12-11 taken as
+// metres and multiplied by 100). Over 10 m, or not a number: a misread, -1 (unknown, hidden).
+inline float EyeToSkullCm(const float skull[3], const float eye[3]) {
+    const float dx = skull[0] - eye[0], dy = skull[1] - eye[1], dz = skull[2] - eye[2];
+    const float cm = std::sqrt(dx * dx + dy * dy + dz * dz);
+    return std::isfinite(cm) && cm <= 1000.0f ? cm : -1.0f;
+}
+
+// Where the eye is through his eyes (2026-12-11, the New Game intro): the radius is for a
+// player who walks away from him in room scale (on foot), so only there does it apply. In the
+// saddle the player cannot walk off the horse, and in a cutscene from his eyes the mod itself
+// puts the eye at his head (CutscenePov: his head joint, 8 cm up, a lean of 35 cm at most). The
+// intro showed his helmet and face through his eyes because the distance was read 100 times
+// too large (CameraProbe NoteEyeToSkull, fixed the same day); this keeps a misread from ever
+// showing his head where the eye can only be his.
+enum class EyeAt : uint8_t {
+    OnFoot,    // play on foot (or not known): the radius applies
+    Saddle,    // play, riding: always his head
+    Cutscene,  // a cutscene from his eyes: always his head
+};
+
+inline const char* EyeAtName(EyeAt at) {
+    switch (at) {
+        case EyeAt::Saddle: return "in the saddle";
+        case EyeAt::Cutscene: return "a cutscene from his eyes";
+        default: return "on foot";
+    }
+}
+
+inline bool RadiusApplies(EyeAt at) {
+    return at == EyeAt::OnFoot;
+}
+
+// NearHead where the eye is: outside on-foot play the eye is his, at any distance read.
+inline bool NearHead(const HeadView& h, float eyeToHeadCm, EyeAt at) {
+    return !RadiusApplies(at) || NearHead(h, eyeToHeadCm);
 }
 
 enum class HeadViewState : uint8_t {

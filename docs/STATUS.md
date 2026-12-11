@@ -1,6 +1,9 @@
 # Current status
 
-> **Now: v0.2.0, the Samurai update (2026-12-09), a rolling alpha; much of it is untested.** The
+> **Now: the pre-beta, v0.3.x the Shura update (2026-12-11), after v0.2.36 (the Onryō update) and v0.2.0 (the Samurai update,
+> 2026-12-09); much of it is untested.** The pre-beta's [release notes](release-notes/pre-beta-draft.md) list its
+> fixes (the spawner crash, perfect parries counted by the game, the "New Ghost Weapon" card) and its experimental
+> additions (decapitation, hit reactions, weapon types, the slicing probe, the Legends spawn-in effect). The
 > README's "Where it stands" and [CHANGELOG.md](../CHANGELOG.md) are the newest summary. From 0.2
 > a **New game plays in VR**: the intro ride in the headset, then the spirit start puts Jin on the
 > shore with his gear ([STORY-STAMP.md](STORY-STAMP.md)). 0.2 renders with alternate eye
@@ -378,7 +381,7 @@ second, with no restart. Delete a file to return to the default.
 | `damage.txt` | Hits to kill each kind of enemy (normal 5, brute 6, Oni 8, Oni brute 9, elite 8, boss 6, since 2026-12-09; before 4 5 6 7 6 5); easy: one fewer; `hits <class> <n>`, `hits off`. Experimental |
 | `tanto.txt` | The tanto: `stab <x>` (its stabs' damage against the katana's, default 1), `backstab cone <deg>` (180, the default: from any side), `backstab reach <cm>` (35), the lethal tanto: a neck or head stab is lethal (normal enemies die, elites and bosses take `lethal_damage <x>` of their health, 0.5) with no animation; hold the tanto's hand's trigger (pinched beside the katana: the other hand's) to ask the game's assassination instead (`assassinate trigger\|always\|off`, `lethal head\|neck\|both`) |
 | `hand_to_hand.txt` | Fists and forearms: `fist_gate`, `fist_form`, `head_knock <m>` (the head punch's knock-back), `head_launch on|off|<m> [<s>]`, `head_launch_speed <cm/s>`, `head_launch_quiet <ms>` (a hard head punch launches him like the parry kick; on, 700 cm/s, 4 m in 0.5 s), `head_joint on|off`, `head_reach <cm>`, `head_at <cm>` (a punch is on the head within 18 cm of his neck joint or above it, else from 140 cm) |
-| `chi_homura.txt` | Chi-Homura: `test` lights the fire blade on every draw; `gesture click` brings back the right stick click; `hold <s>` ([CHI-HOMURA.md](CHI-HOMURA.md)) |
+| `chi_homura.txt` | Chi-Homura: `test` lights the fire blade on every draw; the right trigger held 0.5 s with a sword in the right hand by default; `gesture pose` the scabbard and hilt pose, `gesture click` the right stick click; `hold <s>` ([CHI-HOMURA.md](CHI-HOMURA.md)) |
 | `reins.txt` | The free reins: `auto_grab on` (the hands on the reins at mounting, the old way), `rope through on/off/<cm>` |
 | `legends_enemies.txt` | Legends Oni in single player: Oni rules, and their masks at spawn ([LEGENDS-ENEMIES.md](LEGENDS-ENEMIES.md)). Shipped with no `chance`: the Mongols stay the game's, and the Oni looks go on the mod's Oni members only |
 | `oni.txt` | Oni groups beside the Mongols, through the spawn system: `groups <n>`, `size <n>`, `every <s>`, `near <m>`, `far <m>`, `kind`. Off with no file; shipped `groups 4 size 6 every 45 near 40 far 150` (war scale) |

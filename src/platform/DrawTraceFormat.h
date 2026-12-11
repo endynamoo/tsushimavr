@@ -49,7 +49,22 @@ enum Kind : uint16_t {
     kDiscard,         // a[0] = resource, a[1] = first subresource | count << 32 (~0: all)
     kCopy,            // a[0] = destination, a[1] = source, a[2] = destination subresource |
                       // source subresource << 32 (~0: whole or a buffer), a[3] = 1 region, 0 all
+    // Added for mesh slicing's stage 0 (docs/MESH-SLICING.md; with slice.txt or draw_trace.txt).
+    kRootSignature,   // a[0] = the graphics root signature set
+    kRootArg,         // a[0] = RootArgKind, a[1] = root parameter, a[2] = GPU VA, the table's GPU
+                      // descriptor handle, or the constant; a[3] = constants set (32-bit
+                      // values, for kArgConstants), a[4] = the first constants (two per word)
+    kSliceDraw,       // the next draw is the marked enemy's: a[0] = bit 0 by his constant
+                      // block's address, bit 1 by the thread tag; a[1] = the root parameter
 };
+
+// kRootArg's a[0].
+enum RootArgKind : uint32_t { kArgTable = 0, kArgCbv, kArgSrv, kArgUav, kArgConstant, kArgConstants };
+
+inline const char* RootArgName(uint64_t kind) {
+    static const char* const kNames[] = {"TABLE", "CBV", "SRV", "UAV", "CONST", "CONSTS"};
+    return kind < sizeof(kNames) / sizeof(kNames[0]) ? kNames[kind] : "?";
+}
 
 // The command list methods the trace hooks, as vtable slots of ID3D12GraphicsCommandList
 // (ID3D12GraphicsCommandList7 for Barrier). tests/draw_trace_vtable.cpp checks them against
@@ -65,6 +80,13 @@ constexpr size_t kRSSetViewports = 21;
 constexpr size_t kSetPipelineState = 25;
 constexpr size_t kResourceBarrier = 26;
 constexpr size_t kExecuteBundle = 27;
+constexpr size_t kSetGraphicsRootSignature = 30;
+constexpr size_t kSetGraphicsRootDescriptorTable = 32;
+constexpr size_t kSetGraphicsRoot32BitConstant = 34;
+constexpr size_t kSetGraphicsRoot32BitConstants = 36;
+constexpr size_t kSetGraphicsRootConstantBufferView = 38;
+constexpr size_t kSetGraphicsRootShaderResourceView = 40;
+constexpr size_t kSetGraphicsRootUnorderedAccessView = 42;
 constexpr size_t kIASetIndexBuffer = 43;
 constexpr size_t kOMSetRenderTargets = 46;
 constexpr size_t kClearDepthStencilView = 47;
@@ -429,6 +451,23 @@ inline std::string FormatRecord(const Record& r) {
         return line;
     case kPipeline:
         std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX PSO 0x%llX", seq, t, list, u(0));
+        return line;
+    case kRootSignature:
+        std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX ROOTSIG 0x%llX", seq, t, list, u(0));
+        return line;
+    case kRootArg:
+        if (r.a[0] == kArgConstants) {
+            std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX ROOT[%llu] CONSTS n=%llu at=%llu first=0x%llX",
+                          seq, t, list, u(1), u(3), u(2), u(4));
+        } else {
+            std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX ROOT[%llu] %s 0x%llX", seq, t, list, u(1),
+                          RootArgName(r.a[0]), u(2));
+        }
+        return line;
+    case kSliceDraw:
+        std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX SLICE his next draw:%s%s (param %llu)", seq, t,
+                      list, (u(0) & 1) ? " by his block's address" : "", (u(0) & 2) ? " by the thread tag" : "",
+                      u(1));
         return line;
     case kIndexBuffer:
         std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX IB va=0x%llX size=%llu fmt=%llu", seq, t, list,

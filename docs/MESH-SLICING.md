@@ -1,6 +1,9 @@
 # Mesh slicing: cut an enemy along the blade's plane (research, 2026-12-11)
 
-> **Status (2026-12-11):** research only. Nothing built; no src changes. Tags: **[static]** read in the
+> **Status (2026-12-11):** research; the stage-0 probe is built (`slice.txt`, read only,
+> untested in the game: see "Stage 0 results (to fill live)"); stage 1 is built and untested
+> (`slice.txt on`: the gate, the plane, captures and the GS variants as a link test; `visual on`,
+> off by default, draws the lower part: see "Stage 1"). Tags: **[static]** read in the
 > exe (`GhostOfTsushima.exe` v1053.9.1110.1020) or the mod's code, **[trace]** from
 > `draw_trace_1.log` (2026-12-03) and `draw_trace_2.log` (2026-12-05) in the game folder, **[live]**
 > from the game folder's `tsushimavr*.log` (10 logs, read 2026-12-11), **[hypothesis]** not checked.
@@ -347,7 +350,7 @@ along the spine would split him lengthways: an MGR-style vertical halving, left 
 - in a Mushin chain, every strike may slice, up to `max`. The oldest slice is kept as it is, and
   the next cut falls back to the plain dismember.
 
-## 4. `slice.txt` (proposed)
+## 4. `slice.txt` (proposed; stage 1's words as built are in "Stage 1")
 
 A new switch file, registered in `src/launcher/LauncherCore.h` and `tools/uninstall.ps1`
 (launcher_selftest). It is separate from dismember.txt because it changes start-up hooks.
@@ -394,6 +397,165 @@ A new switch file, registered in `src/launcher/LauncherCore.h` and `tools/uninst
 
 **Stop rule:** if stage 0 shows neither the constant address nor the thread tags the victim's D3D12
 draws, stop before stage 1. The engine-level swap (1a, way 3) is then a separate research task.
+
+## Stage 0 results (to fill live)
+
+**Built (2026-12-11, untested in the game):** `slice.txt` (no word, or `probe`) turns on a
+read-only probe. Nothing on screen changes: every hook calls the original with the same arguments.
+
+- `src/platform/SliceProbe.{h,cpp}` holds the probe. `src/render/Slice.h` is its pure part:
+  the container, signature and RTS0 parsers, the matrix test and the verdict, checked by
+  `slice_selftest`.
+- The draw trace's command-list hooks (`DrawTrace.cpp`) now also cover the graphics root
+  arguments: `SetGraphicsRootSignature`, `DescriptorTable`, `32BitConstant(s)` and root
+  `CBV`/`SRV`/`UAV`. They go in for `slice.txt` as well as for `draw_trace.txt`.
+- A trace saved with both files has `ROOTSIG`, `ROOT[p] CBV ...` and `SLICE his next draw: ...`
+  lines. Its header lists the root signature shapes and the VS output signatures.
+- Device hooks: `CreateRootSignature` (slot 16), `CreateGraphicsPipelineState` (10),
+  `CreatePipelineLibrary` (44) with the library's `LoadGraphicsPipeline`/`LoadPipeline`, and
+  `CreatePipelineState` (47, the stream, walked subobject by subobject).
+- The engine side:
+  - sites A/B (every record, one owner read);
+  - the palette binder `+0xAAD940`, which reads context `+0x22B0`/`+0x2390` before and after the
+    original;
+  - `dismember::NoteHit` for the last hit.
+- Probe.cpp's upload-buffer tracking hands each persistently mapped upload buffer to the probe,
+  to turn the block's CPU pointer into a GPU address.
+- **The marked enemy** is the one Jin hit in the last 15 s, else the nearest living enemy within
+  15 m (`AllFoesNear`). His draws are those whose binding owner (`+0x68`) is the person or his model
+  (`person+0x2E8`).
+- **Throttled:** a summary every 2 s, totals every 10 s when they change, at most 2000 lines.
+- **Safe:** every game or upload-memory read is SEH-guarded. The first fault logs
+  `slice probe: OFF until restart: a guarded read faulted in <where>` and the probe stops.
+  The render threads never lock or log.
+
+**One bout to run it:**
+
+1. Put `slice.txt` (empty, or the word `probe`) in the game folder. Start from the launcher and
+   record the bout.
+2. Find a group of swordsmen in daylight, so that shadows are drawn.
+3. Stand about 5 m from one, looking at him and his shadow, for about 10 s. He is the nearest, so
+   he is marked.
+4. Hit him once without killing him. He is now marked as "the one Jin last hit" for 15 s. Keep
+   looking at him for 10 s more.
+5. Kill him. Quit.
+6. For a raw trace as well, put `draw_trace.txt` in the folder and save it again while looking at
+   him. That writes `draw_trace_<n>.log` with the `SLICE` lines.
+7. Read the `slice probe:` lines in `tsushimavr*.log`.
+
+**The lines that settle each hypothesis:**
+
+| # | Hypothesis | The line | Settled when |
+|---|---|---|---|
+| 1 | One enemy's D3D12 draws can be told apart | `slice probe: H1 (2 s) his records N (followed by a D3D12 draw on the same thread: N), binder N (blocks in an upload buffer N, not N); binds at his block: exact N, inside N; his D3D12 draws: by address N (same thread as his record N), by tag N, both N; passes: main N, shadow N, other N; verdict: ...` | Several 2-s windows with `his records` > 0 agree on the `verdict:`. **By the constant address:** `by address` is about `his records` and `exact` > 0. **By the thread tag:** `followed by a D3D12 draw on the same thread` is about `his records`, and `both` is about `by tag`. If no window says YES, the stop rule applies: `NO: neither ... (stop rule)` |
+| 1 | ...and why, if not | `slice probe: H1 his last block: context +0x22B0 -> cpu 0x... (mapped\|private, protect 0x..., write-combined: an upload heap) -> gpu 0x... ; its buffer gpu 0x... size N is bound by root CBV N times (params 0x...), root SRV N (0x...), root UAV N; his block bound at params 0x...` | `blocks in an upload buffer 0` with `write-combined` means the buffer was made by a call the mod does not track (`CreateCommittedResource1/2/3`): add those hooks. `private` (not write-combined) means the block is engine memory that is copied later. The address way is then out, and the tag way is the test. `root CBV 0` with SRV binds means the ring is bound as a buffer view (an SRV) and his block is indexed inside it |
+| 1 | Which passes, and how he is drawn | `slice probe: H1 his owner word matched the person N, his model N; engine passes: main N, shadow N, other N; his D3D12 draws by call: Draw N, DrawIndexed N, ExecuteIndirect N; by depth target: 2560x1440 D32_FLOAT_S8X24_UINT (main) N, 3072x3072 D32_FLOAT (shadow) N` | The depth targets name the passes his draws are in. `ExecuteIndirect` > 0 means the GPU-driven path (counts in GPU memory) |
+| 2 | One root CBV can be appended | `slice probe: H2 root signatures: N made, N parsed (v1.0 a, v1.1 b, v1.2 c), most M of 64 DWORDs, one more root CBV fits in X, GS denied in Y, heap directly indexed in Z; ...` and, for his own, `slice probe: H2/H4 his PSO 0x... (...): root signature 0x... (v1.x, ... K of 64 DWORDs, ... flags F; one more root CBV fits)` | `fits` on every one of his root signatures. `noGS` in his flags means the append must also clear `DENY_GEOMETRY_SHADER_ROOT_ACCESS`. A `HEAPIDX` count over 0 means SM 6.6 bindless is in use (way 2) |
+| 3 | The shadow cameras' matrices | `slice probe: H3 engine camera (kind 1, shadow, his records N) 0x...: K matrices in its first 2048 bytes`, then `slice probe: H3   +0xOFF orthographic (projection or view-projection) [...]`. From D3D12: `slice probe: H3 his shadow-pass draw (3072x3072): root CBV param p 0x...: K matrices ...` | An orthographic matrix at the same offset in every kind-1 camera (or in the same root CBV of his shadow draws), whose values change with the cascade, is the cascade's view-projection. `0 matrices` everywhere leaves H3 open: his shadow stays whole in stage 1, as planned |
+| 4 | The VS output layouts, DXIL or DXBC | `slice probe: H4 VS #k: vs_6_0 DXIL, OSG1 7 outputs: SV_Position0 xyzw r0, ...`. His PSO lines name the `VS #k` they use. The totals say `VS DXIL a, DXBC b` | Each of his PSOs maps to a VS line with `SV_Position` and a known container. `(NO SV_Position)` or `with a GS > 0` on his PSOs means stage 1 needs another plan |
+
+**Start-up lines to check first:**
+
+- `slice probe: ON (slice.txt, ...)`
+- `draw trace: command-list hooks will be installed for slice.txt's probe`
+- `slice probe: device hooks: CreateRootSignature yes, CreateGraphicsPipelineState yes, ...`
+- `draw trace: command list vtable ... hooked (26 of 26 slots, ...)` (25 without List7)
+- `headwear: the probe's hook on the palette binder (+0xAAD940) made`
+- `slice probe: marked 0x... (model 0x...), the nearest living enemy, N cm away`
+
+**Results:** _(to fill from the first bout: the date, the log file, and the lines quoted for 1 to 4)_
+
+## Stage 1 (built 2026-12-11, untested in the game)
+
+The owner: "extend dismemberment to cut meshes and split them when in Mushin and when swinging
+hard enough two-handed." Stage 1 is the gate, the plane and the render path, built so that stage
+0's findings plug in. **The visual part is off by default** (`visual on` turns it on) until the
+probe has confirmed which draws are his. Without `visual on`, nothing on screen changes.
+
+### What is built
+
+| Part | Where | Tested offline |
+|---|---|---|
+| slice.txt's words (`on`, `fixed`, `visual on`, the gate's numbers, `tell`) | `render/SliceCut.h` `ParseConfig` | slice_selftest |
+| **The plane:** `n = blade x motion` through the contact, `n.z >= 0`, so "above" is the head's side; `fixed`: level, `height` (120) cm above his feet | `FromBlade`, `Level` | slice_selftest |
+| **The gate** (section 3): a kill; not an ally, horse, animal, Kage-Kubi's target, boss, or brute (`skip_brutes`); **Mushin** (power >= `mushin_power` 0.8, any grip) or **two hands** (HeavySwing's latch for this stroke, peak >= `speed` 2500 cm/s, sweep >= `sweep` 120 cm, DamagePower >= `power` 1.0); not a thrust; the contact on the torso (`torso_low` 80 to `torso_high` 150 cm above his feet: above is decapitation's); the plane >= `across` (30 deg) to his spine (world up at the hit) | `Judge` | slice_selftest, against the doc's numbers |
+| The rate: one cut at a time (only the marked enemy's draws are told apart), `gap` 400 ms, `time` 20 s | `Admit`, SliceProbe.cpp | slice_selftest |
+| **The clip-space plane:** the main camera's absolute view-projection (`+0x240`, SyncStereo.h) inverted, `VP^-1 P`: the GS needs no matrix, only 4 floats, and its `SV_ClipDistance` is exact (linear in clip space) | `ClipPlane` | slice_selftest (200 points: the GS's distance is the world one, negated); slice_gs_selftest (drawn) |
+| **The GS's HLSL** from the game VS's output signature (the probe's parser): the same names, indices, types and widths in register order, so the compiler packs them into the same registers; plus `SV_ClipDistance0 = -dot(plane, SV_Position)` | `GsSource`, `GsRefusal` | slice_gs_selftest: a packed VS (shared registers, a `uint`, the position not first): the GS's input signature equals the VS's outputs register for register, **fxc (DXBC) and dxc (DXIL)** |
+| **The root constants:** 4 DWORDs appended LAST to every root signature the game makes (b0, space 7401, GS visibility; deny-GS cleared), through the runtime's deserializer and serializer; refused when full (60 DWORDs or more), local, v1.2, or the space is taken | `SliceVariant.cpp` `AppendCutConstants`, `PlanAppend` | slice_gs_selftest: v1.0 and v1.1, the device takes it, not appended twice |
+| **Captures:** every graphics pipeline the game makes is copied (shaders shared by content, input layout, root signature held) when its VS can take the GS (no GS or tessellation already, triangles, no clip distances), from `CreateGraphicsPipelineState`, pipeline streams (turned into a graphics description) and pipeline libraries | `CaptureGraphics`, `CaptureStream` | slice_gs_selftest (both ways, lines refused) |
+| **Variants** on a worker thread: the captured pipeline plus the GS. Queued for the **marked** enemy's pipelines (his draws' PSOs) every 250 ms, so they are warm before the kill. Without `visual on` the GS is a **link test** (no constants, clips nothing) on the game's own root signature: it proves the game's VS, the GS and the game's PS make a pipeline, and is never drawn. DXBC: fxc `gs_5_1`. DXIL: dxc `gs_6_0` when `dxcompiler.dll` and `dxil.dll` are in the game folder; otherwise the GS's HLSL is written as `slice_gs_<signature>.hlsl` for an offline build | `CompileGs`, `BuildVariant`, SliceProbe.cpp `BuildOne` | slice_gs_selftest: built and drawn on WARP |
+| **The draw:** during a cut, his main-pass draws (told apart by `tell`: the constant address by default, stage 0's way 1) whose root signature has the constants and whose PSO has a ready variant: the variant and the 4 constants are set through the originals, the draw runs, the game's PSO is put back | DrawTrace.cpp `SwapIn`/`SwapOut`, SliceProbe.cpp `CutDraw` | slice_gs_selftest: a wall drawn whole by the game's pipeline and the link test; a level cut keeps only the lower part; a slanted cut from a blade follows the blade |
+| The kill's hook | RealHit.cpp `ToDismember`: one call, `sliceprobe::NoteBlow(blow, two hands this stroke, peak, sweep)` (the Blow does not carry the grip) | |
+
+Not in stage 1, as planned: the upper half (gone, not moving), caps, blood along the cut, the
+shadow (his shadow stays whole), the plane stuck to his spine joint (stage 1's plane stays where
+it was in the world while he falls), more than one cut at a time.
+
+Known limits to watch in the headset:
+
+- **The eye's matrix is read when his draw is recorded.** With AER (one eye a frame) a list
+  recorded after the camera moved to the next eye would use the other eye's matrix: the cut line
+  then sits up to the eye distance (about 6 cm) off in one eye. If that shows, the fix is the
+  view matrix from his draw's own constants (H3's root CBV scan).
+- **The game's Blood option** is not read here (dismember.txt honours it). Stage 4 adds it.
+- One `ExecuteIndirect` may draw more than him. Then the others are cut too (H1's call kinds say).
+- A root signature the game makes from a whole shader (its RTS0) is left as it is (counted as
+  refused on the captures line). A VS with a root signature inside (`(RTS0 inside)` on its H4
+  line) whose pipeline is given an appended root signature relies on the description's root
+  signature winning over the embedded one [hypothesis]: run the first `visual on` bout with that
+  in mind (the game's own pipeline creation would fail).
+- A pipeline or root signature freed and made again at the same address drops its old variant or
+  constants entry first, so a stale variant is never drawn.
+
+### slice.txt
+
+| Word | Default | What |
+|---|---|---|
+| (none) / `probe` | probe | stage 0 only |
+| `on` | | the probe, plus the gate on every kill (logged), the captures and his variants (a link test unless `visual on`) |
+| `fixed` | | `on`, and every kill (not allies, bosses...) cuts at a level plane `height` cm above his feet: the smallest visual proof |
+| `visual on\|off` | **off** | draw the cut. Read at start: it changes every root signature the game makes |
+| `mushin on\|off`, `two_hand on\|off` | on, on | the two triggers |
+| `speed`, `sweep`, `power`, `mushin_power`, `across` | 2500, 120, 1.0, 0.8, 30 | the gate (section 3) |
+| `torso_low`, `torso_high` | 80, 150 | cm above his feet: the torso |
+| `height` | 120 | `fixed`'s plane, cm above his feet |
+| `time` | 20 | s a cut lasts; then he is drawn whole again |
+| `gap` | 400 | ms between cuts |
+| `skip_brutes on\|off` | on | |
+| `tell address\|tag\|either` | address | how his D3D12 draws are told apart; set it from the H1 verdict |
+
+### The test bout
+
+Put `slice.txt` with the one word `on` in the game folder (visual stays off: nothing on screen
+changes). Start from the launcher, record the bout.
+
+1. Stand about 5 m from a swordsman for 10 s (he is the nearest, so he is marked).
+2. Hit him once without killing him. Keep looking at him for 10 s.
+3. Enter Mushin and kill him with it. Wait 25 s. Quit.
+
+What the log will show, in order:
+
+| When | Line | It means |
+|---|---|---|
+| start | `slice probe: ON (slice.txt, stage 0 ...); nothing on screen changes` and `slice: stage 1 on (visual off): the gate's kills only; two hands on >= 2500 cm/s ...` | the file was read as `on` |
+| start | `slice probe: device hooks: CreateRootSignature yes, CreateGraphicsPipelineState yes, ...` | captures can happen |
+| every 10 s | `slice: captures: N pipelines kept (...), M refused (<reason> n, ...), 0 faulted; root signatures with the cut's constants: none (visual off: the game's own); variants: queued q, ready r, refused x` | how many of the game's pipelines could take the GS, and why the rest cannot (for example `a GS or tessellation already`, `not triangles`, `no SV_Position`) |
+| step 1 | `slice probe: marked 0x... (model 0x...), the nearest living enemy, N cm away`, then every 2 s the stage-0 `H1`/`H2/H4`/`H3` lines | stage 0's answers, as before |
+| step 1, within a second of the mark | `slice: GS for VS signature XXXXXXXX (vs_6_x DXIL, OSG1 n outputs: ...): compiled in t ms (link test: visual off): dxc gs_6_0 (signed)` or `NOT compiled ...: DXIL: no dxcompiler.dll ... (written to slice_gs_XXXXXXXX_link.hlsl)` | whether the GS can be made for his VS here |
+| step 1 | `slice: variant for PSO 0x... (VS signature XXXXXXXX, DXIL): LINKS (the game's VS and PS with the GS make a pipeline; not drawn: visual off) in t ms`, one per PSO of his (or `CreateGraphicsPipelineState failed (0x80070057)`, or `REFUSED: it was not captured when made`) | **the render path's crux:** his pipelines accept the GS. `t` is the compile time a cut must be warmed for |
+| step 3 | `slice: swing N (Mushin's strike) kills 0x... (Swordsman), trigger Mushin: in Mushin, power 1.10, 3000 cm/s over ... cm, ..., at 118 cm above his feet, plane n (...) d ..., 52 deg to the spine: sliced -> WOULD cut (visual off: nothing drawn)`; or `: <why> -> not cut` (`the neck or head`, `along the spine`, `Mushin, power under mushin_power`...) | the gate, with every number it used |
+| step 3, every 2 s for 20 s | `slice: 0x...'s cut (Mushin, 2.0 s): his draws N: cut 0, would cut (visual off) M; whole: other passes S, ...` | **M > 0**: his main-pass draws were found during the cut, so `visual on` would have cut M draws; S his shadow and other passes (whole in stage 1). `his draws 0 (none of his draws told apart)`: see H1's verdict, try `tell tag` |
+| 20 s after | `slice: 0x...'s cut ends (its time is up): he is drawn whole again` | |
+
+**Then:** if H1 says YES, his variants say LINKS and the cut says `would cut M` with M > 0, the
+next bout is `fixed visual on` (any kill: his body above his chest gone in both eyes, his shadow
+whole, the frame rate held), then `on visual on` for the Mushin and two-handed cuts. If the GS was
+not compiled because the game is DXIL and there is no dxcompiler.dll, copy the Windows SDK's
+`dxcompiler.dll` and `dxil.dll` into the game folder for the test (the shipped answer is the GS
+compiled offline per signature from the written `.hlsl` and built into the DLL: the next task).
+If the variants fail to build, the `CreateGraphicsPipelineState failed` code and the VS line say
+whether the signature did not match.
 
 ## 6. Prior art (ideas only, clean room)
 

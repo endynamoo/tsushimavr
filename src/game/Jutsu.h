@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "game/GenjutsuSky.h"
+
 // Jutsu: the hand-sign spells' shared rules (docs/JUTSU.md 2.4, 2026-12-09). The signs are
 // HandSigns.h's; this says whether a spell cast by them may go now, what it costs, how long
 // until it may be cast again, and why it was refused. It also says when the seal stance's
@@ -13,21 +15,26 @@
 //
 // The spells (their effect ids in hand_signs.txt's `as`):
 //   ghost_host  Ghost Host's clones (GhostHost.h). Needs 1 Resolve; ghost_host.txt's own cost
-//               is spent by the spell itself. Cooldown 30 s.
+//               is spent by the spell itself.
 //   chi_homura  Chi-Homura's fire blade from a sign (ChiHomura.h), no pose. Its own cost and
-//               gate (chi_homura.txt). Cooldown 30 s.
+//               gate (chi_homura.txt).
 //   kemuri      The game's smoke bomb set off at Jin's feet (SmokeAtPoint.h, the Kage-Kubi way).
-//               One of Jin's smoke bombs, or 1 Resolve when he has none. Cooldown 15 s.
-//   guide       The VR menu. Free, no cooldown.
+//               One of Jin's smoke bombs, or 1 Resolve when he has none.
+//   guide       The VR menu. Free.
 //   hachiman    Hachiman's Fury (Hachiman.h): a chain of Mushin's dash-cuts through up to 3
 //               enemies, or the game's own flurry by its key. 3 Resolve, spent when the chain
-//               begins (refunded with no enemy in reach). Cooldown 60 s.
+//               begins (refunded with no enemy in reach).
 //   spirit_dog  The Spirit Dog (SpiritDog.h): one dog made on Jin's side for 20 s. 2 Resolve,
-//               spent when it is made. Cooldown 45 s.
+//               spent when it is made.
+//   genjutsu    Genjutsu (Genjutsu.h): armed until a hit would kill Jin, then he and his killer
+//               swap places and Jin stabs him in the back. 2 Resolve, spent when it is armed; the
+//               sign again ends it (a toggle, nothing given back).
+// No spell has a cooldown by default (2026-12-11): Ki (or Resolve) is the only limiter; a spell
+// that is still running (Ghost Host up, Chi-Homura burning) refuses a recast until it ends.
 //
 // jutsu.txt (the game folder; the defaults above without it):
 //   cost <spell> <Resolve>       0 to 10
-//   cooldown <spell> <s>         0 to 600
+//   cooldown <spell> <s>         0 to 600 (default 0: none)
 //   key hachiman <hex>           the game's flurry's ability key, asked first when Jin's katana
 //                                has it (Hachiman.h; not known yet: 0, the dash-cut chain)
 //   off                          no costs and no cooldowns here (each effect's own still apply)
@@ -36,7 +43,9 @@
 // Pure: tests/jutsu_selftest.cpp; JutsuGame.cpp asks it.
 namespace tsv::jutsu {
 
-enum class Spell : uint8_t { GhostHost, ChiHomura, Kemuri, Guide, Hachiman, SpiritDog, Count };
+enum class Spell : uint8_t {
+    GhostHost, ChiHomura, Kemuri, Guide, Hachiman, SpiritDog, Genjutsu, Count
+};
 inline constexpr int kSpells = static_cast<int>(Spell::Count);
 
 inline const char* SpellId(Spell s) {
@@ -47,6 +56,7 @@ inline const char* SpellId(Spell s) {
         case Spell::Guide: return "guide";
         case Spell::Hachiman: return "hachiman";
         case Spell::SpiritDog: return "spirit_dog";
+        case Spell::Genjutsu: return "genjutsu";
         default: return "?";
     }
 }
@@ -59,6 +69,7 @@ inline const char* SpellName(Spell s) {
         case Spell::Guide: return "Guide";
         case Spell::Hachiman: return "Hachiman's Fury";
         case Spell::SpiritDog: return "Spirit Dog";
+        case Spell::Genjutsu: return "Genjutsu";
         default: return "?";
     }
 }
@@ -85,14 +96,70 @@ struct Rule {
 
 inline Rule DefaultRule(Spell s) {
     switch (s) {
-        case Spell::GhostHost: return Rule{1.0f, 30.0f, false, true};
-        case Spell::ChiHomura: return Rule{0.0f, 30.0f, false, true};
-        case Spell::Kemuri: return Rule{1.0f, 15.0f, true, false};
-        case Spell::Hachiman: return Rule{3.0f, 60.0f, false, false};
-        case Spell::SpiritDog: return Rule{2.0f, 45.0f, false, false};
+        // No cooldowns (the owner, 2026-12-11: "No more cooldowns. We cool down when we die"):
+        // Ki is the only limiter. jutsu.txt's `cooldown <spell> <s>` still sets one.
+        case Spell::GhostHost: return Rule{1.0f, 0.0f, false, true};
+        case Spell::ChiHomura: return Rule{0.0f, 0.0f, false, true};
+        case Spell::Kemuri: return Rule{1.0f, 0.0f, true, false};
+        case Spell::Hachiman: return Rule{3.0f, 0.0f, false, false};
+        case Spell::SpiritDog: return Rule{2.0f, 0.0f, false, false};
+        case Spell::Genjutsu: return Rule{2.0f, 0.0f, false, false};
         default: return Rule{};
     }
 }
+
+// --- Empowered casts (2026-12-11) -----------------------------------------------------------
+//
+// The owner: "if you use two hands, you get a more powerful spell". A spell cast with both hands
+// (the clap's seal stance, or the fist seal) is EMPOWERED; the one-hand seal (OneHandSeal.h)
+// casts the plain one. Each spell's power is a multiplier on one thing of its own, logged at the
+// cast and by the spell:
+//   ghost_host  x1.5 ghosts (ghost_host.txt's `most`, 6 -> 9, at most GhostHost.h kMostGhosts)
+//   chi_homura  x2 the heal (chi_homura.txt's `steal`, 25% -> 50% of each hit back to Jin)
+//   kemuri      x3 smoke: three of the game's smoke bombs, at Jin's feet and kKemuriSpreadCm to
+//               either side, a wall of smoke
+//   hachiman    x5/3 cuts: a chain through up to 5 enemies instead of 3
+//   spirit_dog  x1.5 time: out 30 s instead of 20
+//   genjutsu    x2 the health kept: the spared hit leaves Jin half his health, not a quarter
+//   guide       x1 (nothing to empower)
+// The cost: x kEmpoweredCost (a quarter more) of what is spent here (Kemuri's Resolve when Jin
+// has no smoke bomb, Hachiman, the Spirit Dog, Genjutsu) and of the gate's check for Ghost Host
+// and Chi-Homura, whose own files' costs are spent by themselves unchanged. Two hands are slower
+// to free in a fight, so a little more Ki buys a lot more spell.
+inline constexpr float kEmpoweredCost = 1.25f;
+inline constexpr float kKemuriSpreadCm = 200.0f;
+
+inline float PowerOf(Spell s, bool empowered) {
+    if (!empowered) return 1.0f;
+    switch (s) {
+        case Spell::GhostHost: return 1.5f;
+        case Spell::ChiHomura: return 2.0f;
+        case Spell::Kemuri: return 3.0f;
+        case Spell::Hachiman: return 5.0f / 3.0f;
+        case Spell::SpiritDog: return 1.5f;
+        case Spell::Genjutsu: return 2.0f;
+        default: return 1.0f;
+    }
+}
+
+// What the power does to a spell's count `base` (ghosts, cuts, smoke bombs): rounded, 1..most.
+inline int Empowered(int base, float power, int most) {
+    if (!(power > 0.0f) || !std::isfinite(power)) power = 1.0f;
+    int n = static_cast<int>(std::lround(static_cast<float>(base) * power));
+    if (n < 1) n = 1;
+    if (n > most) n = most;
+    return n;
+}
+
+// A share (a heal, a kept health) times the power, at most `most`.
+inline float EmpoweredShare(float share, float power, float most = 1.0f) {
+    if (!(power > 0.0f) || !std::isfinite(power)) power = 1.0f;
+    const float v = share * power;
+    return v > most ? most : v;
+}
+
+// The cast's power for the log: "empowered (two hands) x1.5" or "one hand".
+inline const char* PowerWord(bool empowered) { return empowered ? "EMPOWERED (two hands)" : "plain"; }
 
 inline constexpr float kMostCost = 10.0f;
 inline constexpr float kMostCooldownS = 600.0f;
@@ -101,6 +168,7 @@ struct Config {
     bool on = true;  // "off": no costs, no cooldowns
     Rule rules[kSpells];
     uint64_t flurryKey = 0;  // "key hachiman <hex>": the game's flurry's ability key (0: none)
+    genjutsu::Sky sky;       // "genjutsu sky ...": Genjutsu's black sky (GenjutsuSky.h)
     int badLines = 0;
     std::string firstBad;
     Config() {
@@ -166,6 +234,8 @@ inline Config Parse(const std::string& text) {
         if (w.size() == 1 && w[0] == "off") {
             c.on = false;
             ok = true;
+        } else if (!w.empty() && w[0] == "genjutsu") {
+            ok = genjutsu::SkyLine(w, &c.sky);
         } else if (w.size() == 3 && SpellOfId(w[1], &s)) {
             Rule& r = c.rules[static_cast<int>(s)];
             if (w[0] == "cost") ok = Number(w[2], 0.0f, kMostCost, &r.cost);
@@ -233,10 +303,12 @@ struct Decision {
 // The spells' cooldowns.
 class Book {
 public:
-    Decision Decide(Spell s, const Config& c, const Situation& in) const {
+    // `empowered`: a two-hand cast, its cost x kEmpoweredCost.
+    Decision Decide(Spell s, const Config& c, const Situation& in, bool empowered = false) const {
         Decision d;
         if (s == Spell::Count || !c.on) return d;
-        const Rule& r = c.rule(s);
+        Rule r = c.rule(s);
+        if (empowered) r.cost *= kEmpoweredCost;
         const float left = LeftS(s, in.now);
         if (left > 0.0f) {
             d.refusal = Refusal::Cooldown;

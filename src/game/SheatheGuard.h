@@ -29,6 +29,12 @@
 namespace tsv::weapon {
 
 inline constexpr float kGuardHold = 1.5f;  // s after a block or a parry ends
+// The katana's own gesture at its scabbard's mouth waits far less (the owner, 2026-12-11: the
+// Iai Flash was hard to get in a fight). In a group fight the mod's own guards (game_parry's LB,
+// the blade meeting an attack) come more often than every 1.5 s, so the katana could not be
+// sheathed for the next Iai: 11:08:51 to 11:09:00 that day, five refusals, nine seconds. It is
+// still refused while LB is down and just after; the tanto keeps kGuardHold (bout 226).
+inline constexpr float kKatanaGuardHold = 0.3f;  // s
 
 // Seconds since Jin last guarded: 0 while LB is down for the game (`lbDown`); else the
 // newest of LB going up (`lbUp`), LB going down (`press`, unless that press was B, a dodge:

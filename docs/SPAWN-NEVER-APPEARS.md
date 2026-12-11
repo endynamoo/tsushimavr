@@ -1,6 +1,6 @@
 # Why the mod's members never appear (2026-12-10, fix/spawns-never-appear)
 
-> **Status (2026-12-10):** 🟡 the fix is built and in testing (README: the groups' extra members finally appear). Crash 13 and its fix are on the unmerged branch `fix/roster-null-slots`; they join this page when it merges.
+> **Status (2026-12-10):** 🟡 the fix is built and in testing (README: the groups' extra members finally appear). Crash 13 and its guard are below (on main from fix/spawn-crash13-main).
 
 The owner, playtesting test/combined-2026-12-10: "I am still not seeing the correct number of
 spawns." Tags: **[live]** read from the game's log, **[static]** read from the player's own exe
@@ -648,3 +648,56 @@ a NULL roster slot` (the net fired: something slipped past 1 and 2; F and C shou
 null when its roster dies". Crash 12 shows it goes null at the end (the held ...D200 and ...D480).
 The holds never prevented the null. They only kept ended rosters' memory past their owners, which was
 crash 8's path at the world's unload. `LetGoHolds` still lets go of any hold left over.
+
+## Crash 13 (19:29:00.640, 10baf8d6): the unload met a roster destroyed before its end
+
+`+0xBCFC1D` reading `0x20`, 1.2 s after Jin's final death. Stack `+0xBCFC1D <- +0x849E7D <-
++0x9A0AA9`: **the game's own unload**, not our code. `+0x9A0AA0` ends each root entity of a
+world (its list at `[world+0x110]`, node `+8` = the entity) with `+0x849E30`. That calls
+`+0xBCFBE0`, which reads the entity's vtable and calls `[vtable+0x20]`. The entity
+`0x40D23DF3980` had a null vtable.
+
+- **[live, the minidump]** `...3980` is freed memory of a **roster**: its first 0x28 bytes (vtable,
+  count, magic, weak holder) are zero, but the rest is a roster's. `+0x250` is encounter
+  `0x40D239AF000` (vtable `+0x120E868`), the same encounter as the live roster `...3700`. Its
+  unload list node is `0x40D21BC66F8` (`[node+8]` = `...3980`).
+- **[live + static, verified]** **It was never ended.** Its flags `+0xE2` = `0x24`. Bit 8 is set
+  by `+0x84A161` right before an entity's end (vtable `+0x130`). `...3700`, ended and kept,
+  reads `0x39`. Its `+0x90` link is still set, and the base end clears it at `+0x8484EA`. So the
+  roster was destroyed (count 0: `+0x7E0560` -> vtable `+0x10` = `+0xB499E0`, size 0x270) while
+  never ended, and the unload list still named it.
+- **[live, the log]** The horde's roster table went from 128 to 126 between 19:27:21.9 and
+  19:27:45.4, while `roster ends seen` stayed 6. `Look` drops a roster whose vtable is gone, so
+  two rosters were destroyed with no end. In the same window, persons of ours were made in that
+  area (`...3E80` at 19:27:35, `...6E00` at 19:27:38, 4 more not logged), "2 unsound (kept)"
+  appeared, and our compaction took out 2 null slots. A destructor clears the weak slots too
+  (`+0x572D20`).
+- **[live]** Our code did not end it. Our only `+0x849E30` calls are on our 14 persons, at
+  19:28:54.670 when calm play stopped. The holds were gone in this build (a5674551), so no
+  reference of ours was released either.
+- **[inference]** Crashes 8 and 10 (the unload) and 9 and 11 (in-play nulls with no end seen) all
+  fit the same event: a roster released to count 0 without its end. With holds (crashes 8 and
+  12), the count could not reach 0, but the unload then ended a roster whose owner had already
+  let its parts go.
+- **[open]** What releases it (an extra release somewhere, in the game or triggered by our
+  additions) is not found yet. The guard below logs the return addresses at the moment it
+  happens.
+
+The fix (`OnRosterFree`, `RescuedRosters` in `SpawnSystem.h`; the hook in `SpawnSystem.cpp`):
+a mid hook at the roster's destructor `+0xB499E0` (bytes and vtable slot checked). A roster at
+count 0 whose ended bit is clear is **not destroyed**. Its count is set back to 1 (the mod's own
+reference) and the destructor returns at once (`rax` = the roster). It is kept in
+`RescuedRosters` (128) and stays a whole roster, so encounter lists and the unload never meet
+freed memory. The mod lets go of its reference (the game's release, on the game's thread, each
+look) once the game has ended it (bit 8: its group's end or the unload). That is the game's own
+order: end first, then free. An ended roster is destroyed as usual, and so is any object that is
+not a roster. With persons off (`more_enemies.txt` `person 0`, the shipped default) the hook
+returns at once and does nothing: every roster is destroyed as in the unmodded game.
+
+Logs: `spawn: roster R was being DESTROYED without ever being ended (flags F, encounter E): kept
+until the game ends it (N so far; thread T; callers +0x... )` (the first 4, then one every 10 s),
+the 10 s line `spawn: rosters destroyed before their end: N kept (K still kept, L let go after the
+game ended them, M NOT kept: table full); guard on`, and at start `spawn: the roster destructor's
+guard (+0xB499E0 ...) installed`. The callers name what releases the roster too early. Fix that
+next, at its source.
+

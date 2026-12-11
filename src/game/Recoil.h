@@ -18,6 +18,7 @@
 
 #include "game/BladeBlock.h"
 #include "game/NativeWeight.h"
+#include "game/WeaponTypes.h"
 
 namespace tsv::recoil {
 
@@ -56,32 +57,18 @@ inline const char* Name(Weapon weapon) {
                                       : "sword";
 }
 
-// From the game's type of the thing (EnemyGuard.h), and its length (cm) when the type is not
-// known (-1).
+// From the game's type of the thing (WeaponTypes.h), and its length (cm) when the type is not a
+// weapon's or not known (-1).
 inline Weapon ClassOf(int32_t type, float length) {
-    switch (type) {
-        case 17:  // round shield
-        case 18:  // tall shield
-        case 56:  // buckler
-            return Weapon::Shield;
-        case 33:  // mace
-        case 50:  // heavy axe
-            return Weapon::Heavy;
-        case 15:  // spear
-        case 16:  // halberd
-        case 48:  // pike
-        case 53:  // glaive
-        case 59:  // staff with blades
-            return Weapon::Pole;
-        case 7:   // katana
-        case 8:   // sabers
-        case 9:
-        case 44:  // hook swords
-        case 45:
-        case 49:  // elite sword
-            return Weapon::Sword;
-        default:
-            return length > 150.0f ? Weapon::Pole : Weapon::Sword;
+    const weapontypes::Row* row = weapontypes::Find(type);
+    switch (row ? row->kind : weapontypes::Kind::Flag) {
+        case weapontypes::Kind::Shield: return Weapon::Shield;
+        case weapontypes::Kind::Heavy: return Weapon::Heavy;
+        case weapontypes::Kind::Pole: return Weapon::Pole;
+        case weapontypes::Kind::Sword:
+        case weapontypes::Kind::Dagger:
+        case weapontypes::Kind::Torch: return Weapon::Sword;
+        default: return length > 150.0f ? Weapon::Pole : Weapon::Sword;
     }
 }
 

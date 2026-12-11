@@ -738,7 +738,8 @@ boot's black quad, held while a reason is (let go after 120 s whatever holds it)
    Right after the read-back, still under the black, **the tutorials pass runs**
    (`tutorials::PassNow`, bout 262, `tutorials.txt` off): the trainers are complete before any
    tutorial card can show. Before, a card came after the fade, `prompt_stop` lifted its pause, and
-   the card's lock on Jin's moves stayed (no sword, no movement).
+   the card's lock on Jin's moves stayed (no sword, no movement). (2026-12-11: that lock was most likely the
+   warp's stray pause below, not the card: see "Stuck on the shore".)
    At the stamp's end the **game's own held black is let go** (bout 256, below): `spirit start:
    the game's own fade held the view black (...): its covering layers let go, as a warp's start
    does (...)`.
@@ -776,6 +777,37 @@ boot's black quad, held while a reason is (let go after 120 s whatever holds it)
    fortress never ask Iki's camps, and the gate is watched for 2 minutes after the read-back:
    `story stamp: after the stamp: Iki is shut (...)` or, loudly, `IKI MOVED (...): m_gp_iki_onboard
    Complete, t_iki_unlock complete, ...`.
+
+### Stuck on the shore: the warp's stray pause (2026-12-11)
+
+The release notes' known issue ("stuck on the shore after a new game: no walking, no sword:
+restart the game"). `tsushimavr.log` 2026-12-11 15:19 (the owner's run, the game left running):
+
+| Time | What |
+|---|---|
+| 15:25:55.216 | The trigger (the dismount), the mod's fade to black |
+| 15:25:56.262 | `game menu: pauses 1 (reason 1: 0, reason 2: 0, options menus: 0)`: the game's pause count 0 -> 1 with **no reason**, 13 ms after the stamp's first queue run |
+| 15:25:57.19 | Jin on the shore already (`air: ... root z=-448`): **the game's own warp** moved him (the mod's place came at 15:26:00.4) |
+| 15:25:58.573 | `pace: ... stick in 61 (1.00 on average); the game 0 cm/s (61 standing)`: the stick reaches the game, Jin does not move. Every `pace:` line after it reads the same |
+| 15:26:00.29 | The tutorial card's time stop (itembanner): 1.7 s **after** the lock, so not its cause |
+| 15:26:07 .. 15:37 | `pauses 1 (reason ... 0)` whenever no menu is open; a live read at 15:40 (read only): count 2 with an options menu open (1 stray), **no warp object alive** (none with the warp's vtable `+0x1137A48`) |
+
+**Why** [static, this build]: `Pause(game, reasons)` `+0x59B390` adds 1 to game `+0x80F24`, and the
+first pause makes the input context at game `+0x80F28` that stops play's input; `Unpause`
+`+0x59AE50` lets it go only when the count is back at 0. The warp pauses in its `LoadWorld`
+state's entry (`+0x91A86F`, reasons `(warp[+0x218] >> 2) & 1`, here 0) and unpauses only in its
+`Release` (`+0x916074`) and `Done` (`+0x914AF1`). The warp the stamp set off ended without either,
+so its pause stood: no walking, no sword, the world running. A restart is a new game object
+(count 0), which is why the workaround worked.
+
+**The fix** (`src/game/GamePause.h`, `GamePauseGame.cpp`, `SpiritStart.h`): as the view fades back
+in, and for 5 s after, a pause count with no reason count of the game's (1, 2, 4) and no menu
+screen up is a stray; it is let go with the game's own `Unpause(game, 0)` (as the warp's Release
+would), only after a stamp that took. Lines: `spirit start: the game's pauses at the fade in:
+count N (...): STRAY ... / none: play's input free`, `spirit start: the game's pause count 1 (...)
+stood with no reason of its own ...: let go ...: count 0 (...)`, and in the summary `the game's
+stray pause let go (N pass...)`. `spirit_start_selftest` `TestStrayPause`. Still open: which warp
+it was and why it ended early (`title_scene.txt` `probe` logs every warp's states).
 
 ### Bout 253: young Jin on the shore (2026-12-09, the first headset run)
 

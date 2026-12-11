@@ -20,6 +20,7 @@
 #include "game/CameraProbe.h"
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/KiGame.h"
 #include "game/ResolveHud.h"
 #include "game/Mushin.h"
 #include "game/MushinHilt.h"
@@ -30,6 +31,7 @@
 #include "game/MushinWind.h"
 #include "game/MoveSolve.h"
 #include "game/MoveSolveGame.h"
+#include "game/RaikenGame.h"
 #include "game/RealHit.h"
 #include "game/ChallengeGame.h"
 #include "game/SteadyRender.h"
@@ -72,6 +74,7 @@ std::atomic<float> g_moveGrip{mushingrip::kGripDefault};
 std::atomic<float> g_moveTurn{mushingrip::kTurnDefault};
 std::atomic<float> g_moveStop{mushingrip::kStopDefault};
 std::atomic<float> g_moveTop{mushingrip::kTopDefault};
+std::atomic<bool> g_raiken{false};  // the focus is Raiken's (RaikenOn)
 std::atomic<bool> g_hiltEscape{false};  // mushin.txt "hilt escape" (MushinHilt.h)
 std::atomic<float> g_speed{mushinspeed::kSpeedDefault};  // mushin.txt "speed" (MushinSpeed.h)
 float g_spent = 0.0f;            // Resolve spent in this focus (Drive's thread only)
@@ -825,8 +828,17 @@ void Drive(uintptr_t base, const Hands& hands) {
     static uint64_t loggedNoTarget = 0;
     const uint64_t now = GetTickCount64();
     g_tick.store(now, std::memory_order_relaxed);
-    const Settings s = Current();
+    Settings s = Current();
+    // Ki (KiGame.h): while on, Mushin's cost to begin and its drain are ki.txt's (keys).
+    ki::MushinCosts(&s.resolve, &s.drain, &s.swing);
     const uintptr_t jin = base ? Jin(base) : 0;
+    // What Mushin spends: Ki while on (the start a Pay, the drain a Spend), else Resolve.
+    // Raiken's focus (Raiken.h) pays its own Ki row.
+    const auto take = [&](float amount, bool start, bool raiken) {
+        const ki::Ability who = raiken ? ki::Ability::Raiken : ki::Ability::Mushin;
+        if (!ki::On()) return SpendResolve(jin, s, amount);
+        return start ? ki::Pay(base, who, amount) : ki::Spend(base, who, amount);
+    };
 
     if (s.resolveProbe) {
         ProbeResolve(jin, now);
@@ -874,24 +886,74 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.dead = realhit::JinIsDead() || realhit::JinIsDowned();
     in.standoff = standoff;
     float resolve = 0.0f;
-    // In a standoff the kick is free (its own path); elsewhere it costs Resolve when known, and
-    // nothing while infinite_resolve.txt keeps Resolve full.
-    const bool infinite = infiniteresolve::On();
-    in.resolveKnown = !standoff && !infinite && ReadResolve(jin, s, &resolve);
+    // In a standoff the kick is free (its own path); elsewhere it costs Ki (KiGame.h; nothing
+    // with ki.txt `free`), or with ki.txt `off` Resolve when known, and nothing while
+    // infinite_resolve.txt keeps Resolve full.
+    const bool infinite = ki::Free();
+    in.resolveKnown = !standoff && !infinite &&
+                      (ki::On() ? ki::Read(base, &resolve) : ReadResolve(jin, s, &resolve));
     in.unlocked = g_unlocked.load(std::memory_order_relaxed);
     in.resolve = resolve;
     in.struck = g_struck.exchange(false, std::memory_order_relaxed);
+    // Raiken (Raiken.h, RaikenGame.h): the fists' stance begins the same focus, and ends it.
+    in.raikenOn = raiken::On() && base != 0;
+    in.raikenKick = raiken::TakeStance();
+    in.raikenCost = raiken::Cost();
+    in.weaponInHand = hands.known && (hands.held || hands.bladeInHand);
     g_kickCounts.store(focus.kickWouldCount(in), std::memory_order_relaxed);
     const FocusOutput out = focus.Update(in, s);
+    const char* const name = out.raiken ? raiken::kName : kName;
+    if (out.raikenBusy) {
+        xr::CuePulse(0.25f, 60);  // a light buzz: Mushin's own focus runs
+        Log("%s: the stance while %s's own focus runs: nothing (kick it off first)", raiken::kName,
+            kName);
+    }
 
-    if (out.started) {
+    if (out.started && out.raiken) {
+        {
+            std::lock_guard lock(g_struckLock);
+            g_struckList.Clear();
+        }
+        g_firstDashDone = false;
+        const bool spent = out.spend > 0.0f && take(out.spend, true, true);
+        g_spent = spent ? out.spend : 0.0f;
+        g_resolveAtStart = resolve;
+        g_raiken.store(true, std::memory_order_relaxed);
+        raiken::NoteBegin();
+        xr::CuePulse(1.0f, 220);  // deep, both hands
+        char cost[80] = "free (Ki not known)";
+        if (infinite) {
+            std::snprintf(cost, sizeof(cost), "free (%s)", ki::On() ? "ki.txt free" : "infinite_resolve.txt");
+        } else if (spent) {
+            std::snprintf(cost, sizeof(cost), "%.1f %s spent (%.1f -> %.1f)", out.spend, ki::Unit(),
+                          resolve, resolve - out.spend < 0.0f ? 0.0f : resolve - out.spend);
+        } else if (out.spend > 0.0f) {
+            std::snprintf(cost, sizeof(cost), "spending %.1f %s FAILED", out.spend, ki::Unit());
+        }
+        Log("%s: BEGINS by the stance (both fists at the ribs): %s's focus, the world x%.2f, %s; no "
+            "draw-cut and no one-hit kill: the fists' own hits, every punch at an enemy dashes Jin "
+            "into him. \"%s\"",
+            raiken::kName, kName, s.slow, cost, raiken::kLore);
+        gamesound::PlayFocusStart();
+        if (s.strike == StrikeMove::Own) {
+            if (const unsigned long long held = input::LeftShoulderHoldLeft(); held > 0) {
+                directblock::Held().End();
+                input::ReleaseThenHoldLeftShoulder(40, 0, false, input::PressWho::Mushin);
+                Log("%s: the mod's LB for the game let go (%llu ms of its hold were left)", raiken::kName, held);
+            }
+        }
+        WindBurst(g_wind.load(std::memory_order_relaxed));
+        StormBegin();
+    }
+    if (out.started && !out.raiken) {
+        g_raiken.store(false, std::memory_order_relaxed);
         {
             std::lock_guard lock(g_struckLock);
             g_struckList.Clear();  // a new focus: anyone may be struck
         }
         g_firstDashDone = false;  // its first dash closes the distance (reach first)
         g_push.store(true, std::memory_order_relaxed);  // the hilt comes up
-        const bool spent = out.spend > 0.0f && SpendResolve(jin, s, out.spend);
+        const bool spent = out.spend > 0.0f && take(out.spend, true, false);
         g_spent = spent ? out.spend : 0.0f;
         g_resolveAtStart = resolve;
         xr::CuePulse(1.0f, 220);  // deep, both hands
@@ -899,14 +961,16 @@ void Drive(uintptr_t base, const Hands& hands) {
         if (standoff) {
             std::snprintf(cost, sizeof(cost), "free (a standoff)");
         } else if (infinite) {
-            std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
+            std::snprintf(cost, sizeof(cost), "free (%s)",
+                          ki::On() ? "ki.txt free" : "infinite_resolve.txt");
         } else if (spent) {
-            std::snprintf(cost, sizeof(cost), "%.1f Resolve spent (%.1f -> %.1f)", out.spend,
-                          resolve, resolve - out.spend < 0.0f ? 0.0f : resolve - out.spend);
+            std::snprintf(cost, sizeof(cost), "%.1f %s spent (%.1f -> %.1f)", out.spend,
+                          ki::Unit(), resolve,
+                          resolve - out.spend < 0.0f ? 0.0f : resolve - out.spend);
         } else if (in.resolveKnown && s.drain > 0.0f) {
             std::snprintf(cost, sizeof(cost),
-                          "Resolve %.1f draining (1 per %.1f s, %.2f per draw-cut)", resolve,
-                          s.drain, s.swing);
+                          "%s %.1f draining (1 per %.1f s, %.2f per draw-cut)", ki::Unit(),
+                          resolve, s.drain, s.swing);
         } else if (out.spend > 0.0f) {
             std::snprintf(cost, sizeof(cost), "spending %.1f Resolve FAILED", out.spend);
         } else if (!(s.resolve > 0.0f)) {
@@ -940,7 +1004,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     }
     // The drain (Mushin.h ResolveDrain): taken as the focus runs, in kSpendStep steps.
     if (!out.started && out.spend > 0.0f) {
-        if (SpendResolve(jin, s, out.spend)) {
+        if (take(out.spend, false, false)) {
             g_spent += out.spend;
         } else {
             static uint64_t loggedFail = 0;
@@ -952,13 +1016,22 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
     }
     if (out.refused != Refuse::None) {
-        xr::CuePulse(0.25f, 60);  // a light buzz: not now
-        if (out.refused == Refuse::Cooldown) {
-            Log("%s: the kick refused: %s (%.1f s left)", kName, RefuseName(out.refused),
-                out.cooldownLeft / 1000.0);
+        // Never silent (Ki.h): a cost or a cooldown has its own feel and the banner.
+        const ki::Ability who = out.raiken ? ki::Ability::Raiken : ki::Ability::Mushin;
+        const float need = out.raiken ? in.raikenCost : s.resolve;
+        if (out.refused == Refuse::Resolve) {
+            ki::Refuse(who, ki::Refusal::NotEnough, resolve, need);
+        } else if (out.refused == Refuse::Cooldown) {
+            ki::Refuse(who, ki::Refusal::Cooldown, resolve, need, out.cooldownLeft);
         } else {
-            Log("%s: the kick refused: %s (%.1f of %.1f, Jin +0x%X)", kName,
-                RefuseName(out.refused), resolve, s.resolve, s.resolveAt);
+            xr::CuePulse(0.25f, 60);  // a light buzz: not now
+        }
+        if (out.refused == Refuse::Cooldown) {
+            Log("%s: the %s refused: %s (%.1f s left)", name, out.raiken ? "stance" : "kick",
+                RefuseName(out.refused), out.cooldownLeft / 1000.0);
+        } else {
+            Log("%s: the %s refused: %s (%.1f of %.1f, Jin +0x%X)", name,
+                out.raiken ? "stance" : "kick", RefuseName(out.refused), resolve, need, s.resolveAt);
         }
     }
     if (out.settleRefused && s.dash) {
@@ -1073,7 +1146,11 @@ void Drive(uintptr_t base, const Hands& hands) {
         // The game's weather back: at once when the world is taken away (MushinStormGame.h).
         StormEnd(out.ended == End::Cutscene || out.ended == End::Menu ||
                  out.ended == End::Death || out.ended == End::Off || out.ended == End::Standoff);
-        Log("%s: ENDS (%s) after %.1f s: time restored; next in %.1f s", kName,
+        if (out.raiken) {
+            g_raiken.store(false, std::memory_order_relaxed);
+            raiken::NoteEnd();
+        }
+        Log("%s: ENDS (%s) after %.1f s: time restored; next in %.1f s", name,
             EndName(out.ended), (now - focus.startedAt()) / 1000.0, s.cooldownMs / 1000.0);
         const ResolveDrain& d = focus.drain();
         const double total = d.byTime() + d.bySwings();
@@ -1085,7 +1162,8 @@ void Drive(uintptr_t base, const Hands& hands) {
             std::snprintf(paid, sizeof(paid), "%.1f spent (Resolve %.1f at the start)", g_spent,
                           g_resolveAtStart);
         } else if (infinite) {
-            std::snprintf(paid, sizeof(paid), "nothing spent (infinite_resolve.txt)");
+            std::snprintf(paid, sizeof(paid), "nothing spent (%s)",
+                          ki::On() ? "ki.txt free" : "infinite_resolve.txt");
         } else if (standoff) {
             std::snprintf(paid, sizeof(paid), "nothing spent (a standoff)");
         } else {
@@ -1125,6 +1203,8 @@ bool TakeKickPush() { return g_push.exchange(false, std::memory_order_relaxed); 
 bool KickTakesL3() { return g_kickCounts.load(std::memory_order_relaxed) && Fresh(); }
 
 bool Active() { return g_active.load(std::memory_order_relaxed) && Fresh(); }
+
+bool RaikenOn() { return Active() && g_raiken.load(std::memory_order_relaxed); }
 
 float Damage() { return g_damage.load(std::memory_order_relaxed); }
 

@@ -19,6 +19,11 @@
 namespace tsv::ghostclones {
 namespace {
 
+// A clone is waited for until the spawn system itself gives its member up (2026-12-11: at 6 s,
+// all five of the owner's clones were retired before their persons were even asked).
+static_assert(ghosthost::kAppearMs > spawnsys::kAppearMs,
+              "Ghost Host must wait for a clone longer than the spawn system does");
+
 // All of the game build v1053.9.1110.1020 (Steam 26564530), static; the research note has the
 // reading of each.
 struct Code {
@@ -439,11 +444,13 @@ void AskClone(const ghosthost::Config& c, uintptr_t jin, Slot& s, uint64_t now) 
     ReadValue(jin + kPlace, &jinAt);
     const float meters = std::hypot(d.at[0] - jinAt[0], d.at[1] - jinAt[1]) / 100.0f;
     Log("%s: a clone for %llX asked of roster %llX (a copy of archetype %d, faction %d %s, %s, "
-        "kind %016llX, %.0f m from Jin): member %llX",
+        "kind %016llX, %.0f m from Jin): member %llX; waited for up to %.0f s (the spawn system asks "
+        "its person once its encounter has been whole for 3 s)",
         ghosthost::kName, static_cast<unsigned long long>(s.foe),
         static_cast<unsigned long long>(d.roster), d.archetype, d.faction, FactionName(d.faction),
         d.heroTeam ? "of Jin's side" : "not of Jin's side",
-        static_cast<unsigned long long>(d.kind), meters, static_cast<unsigned long long>(member));
+        static_cast<unsigned long long>(d.kind), meters, static_cast<unsigned long long>(member),
+        ghosthost::kAppearMs / 1000.0);
 }
 
 // The clone appeared: turned to Jin's side.

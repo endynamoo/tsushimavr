@@ -29,6 +29,12 @@ bool GuardForGame(unsigned ms, bool again, unsigned gapMs, bool keepLonger, cons
 void Remove();
 void SetOn(bool on);
 bool On();  // it is on, and ready: the game's own block can be left out
+// physical_blocks.txt's words (ParriesOnly.h): parries only (the default), or plain blocks back
+// with the word guard. Under parries only a blade, held guard or forearm held still or slow in
+// an attack's path blocks nothing (the hit lands), and LB goes to the game only for a parry.
+// Any thread.
+void SetParriesOnly(bool only);
+bool ParriesOnly();
 
 // The camera update only, which is on the thread of the game's hits. `hilt` and `tip` are the
 // drawn blade's ends in the world (cm), or null. `jin` is 0 when he is not the one to show.
@@ -52,11 +58,13 @@ struct ArmGuards {
     float perfect = 600.0f;      // cm/s
     bool known[2] = {};          // the forearm's place is known this image
     bool guards[2] = {};         // and it guards now (Unarmed.h ArmInFront)
+    uint8_t place[2] = {};       // where it is (Unarmed.h ArmPlace), for the log
     bool mayParry[2] = {};       // its hand is empty: it may parry
     float from[2][3] = {};       // the elbow's end, in the world (cm)
     float to[2][3] = {};         // 3 cm past the wrist
     float root[3] = {};          // Jin's root: the arm's swing is against it
     bool katanaDrawn = false;    // the katana is in a hand (drawn in the game)
+    const char* offWhy = nullptr;  // why `on` is false, for the log (a static string)
 };
 void SetArmGuards(const ArmGuards& arms);
 // Any thread (dual_wield.txt, DualWield.h): whether the first blade (the one Update is given)
@@ -183,6 +191,10 @@ void SetPoleParry(const blade::PoleParry& pole);
 
 // Any thread: a weapon's hit window opened or closed (+0x87C470), enemies' too.
 void WindowChanged(uintptr_t weapon, bool open);
+// Any thread: the game began to grade `weapon`'s attack on Jin (DodgeWindowGame.cpp): the
+// weapon is followed from then on, before its hit window or its hit (a red thrust's window may
+// never come).
+void NoteAttackComing(uintptr_t weapon);
 
 // Any thread: the drawn sword left Jin's hand (`why` must stay valid: a literal). Within
 // 1 s of a guard, the camera update logs a "parry slip:" line.
