@@ -870,8 +870,8 @@ weapon sockets 645-647 (left), 652-654 (right), neutral 655
   — the reference two-bone solver and frame matching used by the prototype.
 - [`docs/IK-BODY-DESIGN.md`](IK-BODY-DESIGN.md) — spaces, bone map, palette
   builder, writer A/B/C, clamps, bone-index proof, test plan.
-- [`src/game/MeshRenderer.cpp`](../src/game/MeshRenderer.cpp) — static OBJ /
-  NDC debug renderer to extend.
+- `src/game/MeshRenderer.cpp` — static OBJ /
+  NDC debug renderer to extend (removed on 2026-12-03 with the stale body renderer).
 - [`src/xr/HeadTracking.cpp`](../src/xr/HeadTracking.cpp) — OpenXR actions,
   grip poses, eye loop, `mesh::Draw` call site.
 - [`docs/XR-PIPELINE.md`](XR-PIPELINE.md), [`docs/ASSET-PIPELINE.md`](ASSET-PIPELINE.md).

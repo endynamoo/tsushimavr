@@ -476,7 +476,7 @@ sending a PR. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Parity plan](CYBERPUNK-PARITY-PLAN.md) — CyberpunkVRPort comparison,
   target architecture, milestones, decisions, risks and first work items
 - [Roadmap](ROADMAP.md) — phases, gates, effort, fallbacks
-- [Alpha criteria](ALPHA-CRITERIA.md) / [A2 beta tasks](A2-BETA-TASKS.md)
+- [Alpha criteria](ALPHA-CRITERIA.md) / [A2 beta tasks](archive/A2-BETA-TASKS.md)
 - [Architecture](ARCHITECTURE.md) — how the pieces fit, reuse map, ADRs
 - [XR pipeline](XR-PIPELINE.md) / [VR input](VR-INPUT.md)
 - [Camera injection](CAMERA-INJECTION.md) — matrix conventions and hooks

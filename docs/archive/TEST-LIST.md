@@ -1,7 +1,9 @@
 # Test list (bout 154 onward, 2026-12-04)
 
+> **Archived 2026-12-10: the test list of the 2026-12-04 bouts. What to test now is in the README ("New and untested") and CHANGELOG.md.**
+
 > *A record of the 2026-12-04 bouts, not the current list. What to test in 0.2 is in the
-> README ("New and untested") and [CHANGELOG.md](../CHANGELOG.md).*
+> README ("New and untested") and [CHANGELOG.md](../../CHANGELOG.md).*
 
 Press L3 at anything janky. Say "check notes" when you jump out.
 

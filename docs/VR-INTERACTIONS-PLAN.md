@@ -72,7 +72,7 @@ happens, this is a bug for the alpha on its own: pass Y while a prompt is up (be
   against the interact place, in the world or in Jin's model space.
 - **Input thread** (`PlayInteract` in HeadTracking.cpp, after `PlayGadgets`, before
   `PlayHorseCall`, so after `SwordButtons` and not dropped by it): a pure machine in
-  `src/game/VrInteract.h`, with a selftest like `torso_gadgets_selftest`.
+  `src/game/VrInteract.h` (built as `src/game/HandInteract.h`), with a selftest like `torso_gadgets_selftest`.
 - **The gesture:** an open, empty hand reaches the place; squeezing the grip presses Y and
   **holding the grip holds Y**, so hold prompts (loot, pray) work with no timing of our own.
   Let go: Y up. A light tick when the hand is in reach, a firmer pulse on the press.
