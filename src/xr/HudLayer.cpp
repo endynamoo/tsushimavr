@@ -376,8 +376,7 @@ void ReadSettings() {
         "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
         "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d "
         "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s card_scale=%.2f "
-        "card_hold=%.2f s card_frames=%d stall_guard=%d",
-        "card_hold=%.2f s card_frames=%d notice_max=%.0f s",
+        "card_hold=%.2f s card_frames=%d stall_guard=%d notice_max=%.0f s",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
@@ -385,8 +384,7 @@ void ReadSettings() {
         g_settings.top, g_settings.mask, g_settings.fullLayer ? 1 : 0,
         g_settings.prompts ? 1 : 0, g_settings.fightClean ? 1 : 0, g_settings.fightRadius,
         g_settings.promptsEase, g_settings.cardScale, g_settings.cardHold,
-        g_settings.cardFrames, g_settings.stallGuard ? 1 : 0);
-        g_settings.cardFrames, g_settings.noticeMax);
+        g_settings.cardFrames, g_settings.stallGuard ? 1 : 0, g_settings.noticeMax);
 }
 
 }  // namespace
