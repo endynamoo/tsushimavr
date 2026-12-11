@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.39, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.40, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 > **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
 >
@@ -250,8 +250,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - ✅ Clean forward and reverse grips for either hand, and the left hand as the main hand
 - ✅ **Ikken Nitō** (一拳二刀, "one fist, two blades"): hold the katana and pinch the tanto with the trigger.
   *Musashi held a sword in each hand; the onryō holds both in one.*
-- 🟡 Every weapon stops at Jin's body, walls, rocks and trees; a weapon that sinks into the ground is lifted back out
-- 🟡 The tanto's sheath held the way you hold the katana's hilt, with the other hand drawing the tanto, and the tanto
+- 🧪 Every weapon stops at Jin's body, walls, rocks and trees; a weapon that sinks into the ground is lifted back out
+- 🧪 The tanto's sheath held the way you hold the katana's hilt, with the other hand drawing the tanto, and the tanto
   never sheathes itself on a block
 - ✅ Dropped-weapon finder: a small orange marker over every dropped weapon or scabbard, even in tall grass, that
   pulses within force-pull reach
