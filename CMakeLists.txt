@@ -3320,6 +3320,10 @@ tsv_selftest(resolve_hud_selftest)
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe
 tsv_selftest(layer_stall_selftest)
+# The game's frame-rate cap on its present path and the stall backoff (src/xr/FpsCap.h,
+# docs/XR-ENDFRAME-STALL.md).
+#   build\bin\fps_cap_selftest.exe
+tsv_selftest(fps_cap_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'

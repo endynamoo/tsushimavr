@@ -10,6 +10,7 @@
 #include "xr/Comfort.h"
 #include "xr/CombatFx.h"
 #include "xr/FloatingUi.h"
+#include "xr/FpsCap.h"
 #include "xr/HorseBack.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/HudLayer.h"
@@ -55,6 +56,7 @@
 #include "game/AutoCalibrate.h"
 #include "game/CalibrationPrompt.h"
 #include "game/CameraProbe.h"
+#include "game/SyncStereoGame.h"
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkip.h"
 #include "game/CutsceneSkipGame.h"
@@ -164,6 +166,16 @@ looptiming::Meter g_meter;
 // xrEndFrame's time by the layers given (xr/LayerStall.h), and the stall guard (XR thread).
 layerstall::EndMeter g_endMeter;
 layerstall::Guard g_stallGuard;
+// The game's frame-rate cap on its present path (xr/FpsCap.h, fps_cap.txt). The headset's
+// display period (XR thread, from xrWaitFrame), the presents the game made in the last second
+// (game thread), and the stall backoff's lowered cap (XR thread; 0 none).
+std::atomic<uint64_t> g_displayPeriodNs{0};  // the rate held (fpscap::RefreshTracker)
+std::atomic<float> g_fbRefreshHz{0.0f};       // XR_FB_display_refresh_rate's event, 0 none new
+fpscap::RefreshTracker g_refresh;             // XR thread
+std::atomic<float> g_presentRate{0.0f};
+std::atomic<float> g_backoffCap{0.0f};
+std::atomic<bool> g_backoffOn{true};  // fps_cap.txt `backoff`, read on the game thread
+fpscap::Backoff g_fpsBackoff;         // XR thread
 
 // Microseconds on a steady clock.
 uint64_t NowUs() {
@@ -6690,7 +6702,114 @@ void SetOverlayConstants(const XrView& view, bool panelMode) {
 }
 
 
+// The frame-rate cap's state on the game thread (xr/FpsCap.h): the cap now (presents a second,
+// 0 none), the time the presents waited in this second, and whether the last view alternated
+// eyes (one eye a present).
+double g_capRate = 0.0;
+int64_t g_capWaitTicks = 0;
+bool g_capAlternating = false;
+
+void OnGameFrameBody(ID3D12Resource* backbuffer, uint32_t width, uint32_t height);
+
+// Sleeps the game's thread just before its present until the cap's next deadline: the waitable
+// timer (high resolution) for all but the last 0.8 ms, then a spin on the clock. Only while the
+// XR session runs; the flat game is never capped.
+void PaceGamePresent() {
+    static LARGE_INTEGER frequency{};
+    static fpscap::Pacer pacer;
+    static fpscap::Settings settings;
+    static uint64_t lastRead = 0;
+    static HANDLE timer = nullptr;
+    static bool timerTried = false;
+    static double loggedRate = -1.0;
+    static bool loggedAlternating = false;
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    const uint64_t tick = GetTickCount64();
+    if (lastRead == 0 || tick - lastRead >= 1000) {
+        lastRead = tick;
+        bool there = false;
+        const std::string text = switches::SwitchText(g_exeDir, fpscap::kFile, &there);
+        settings = fpscap::Parse(there, text);
+        g_backoffOn.store(settings.backoff, std::memory_order_relaxed);
+    }
+    // The mode (alternating eyes or not) moves only after 30 presents in a row agree, so a
+    // passing frame of the other kind neither restarts the grid nor logs.
+    static bool alternating = false;
+    static uint32_t disagree = 0;
+    if (g_capAlternating == alternating) {
+        disagree = 0;
+    } else if (++disagree >= 30) {
+        alternating = g_capAlternating;
+        disagree = 0;
+    }
+    const bool live = g_active.load(std::memory_order_relaxed) && !exitguard::Exiting();
+    const uint64_t periodNs = g_displayPeriodNs.load(std::memory_order_relaxed);
+    const double backoff = settings.backoff ? g_backoffCap.load(std::memory_order_relaxed) : 0.0;
+    const double rate =
+        live ? fpscap::Target(settings, periodNs, alternating, backoff) : 0.0;
+    g_capRate = rate;
+    if (live && (std::fabs(rate - loggedRate) >= 0.5 || alternating != loggedAlternating)) {
+        loggedRate = rate;
+        loggedAlternating = alternating;
+        const double hz = fpscap::RefreshHz(periodNs);
+        if (!settings.on) {
+            Log("fps cap: off (fps_cap.txt): the game presents as fast as it can");
+        } else if (rate <= 0.0) {
+            Log("fps cap: none until the headset's rate is known");
+        } else if (backoff > 0.0 && backoff <= rate + 0.01) {
+            Log("fps cap: %.0f presents/s (the stall backoff; %s)", rate,
+                alternating ? "alternate eye" : "one image a frame");
+        } else if (settings.rate > 0.0) {
+            Log("fps cap: %.0f presents/s (fps_cap.txt; the headset %.1f Hz, %s)", rate, hz,
+                alternating ? "alternate eye" : "one image a frame");
+        } else {
+            Log("fps cap: %.0f presents/s (%d x %.0f Hz, %s)", rate,
+                fpscap::PresentsPerFrame(alternating), hz,
+                alternating ? "alternate eye" : "one image a frame");
+        }
+    }
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    const int64_t deadline =
+        pacer.Next(now.QuadPart, fpscap::IntervalTicks(rate, frequency.QuadPart));
+    if (deadline <= now.QuadPart) {
+        return;
+    }
+    if (!timerTried) {
+        timerTried = true;
+        timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                       TIMER_ALL_ACCESS);
+        Log("fps cap: %s", timer ? "a high-resolution waitable timer paces the presents"
+                                 : "no high-resolution timer: the presents are paced by a spin");
+    }
+    const int64_t start = now.QuadPart;
+    const int64_t part = fpscap::TimerPart100ns(deadline - start, frequency.QuadPart);
+    if (timer && part > 0) {
+        LARGE_INTEGER due{};
+        due.QuadPart = -part;  // relative, in 100 ns
+        if (SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0)) {
+            WaitForSingleObject(timer, 100);
+        }
+    }
+    for (;;) {
+        QueryPerformanceCounter(&now);
+        if (now.QuadPart >= deadline) break;
+        if (!timer && deadline - now.QuadPart > frequency.QuadPart / 500) {
+            SwitchToThread();  // more than 2 ms left without the timer
+        } else {
+            YieldProcessor();
+        }
+    }
+    g_capWaitTicks += now.QuadPart - start;
+}
+
 void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, int) {
+    OnGameFrameBody(backbuffer, width, height);
+    // Last, just before the game's Present (the Present hook calls this first): the cap.
+    PaceGamePresent();
+}
+
+void OnGameFrameBody(ID3D12Resource* backbuffer, uint32_t width, uint32_t height) {
     focus::Tick();
     if (!backbuffer || !width || !height) {
         return;
@@ -6714,12 +6833,21 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     if (elapsedMs >= 1000.0) {
         const capture::Stats stats = capture::GetStats();
         static capture::Stats previous;
-        Log("game: present fps=%.1f %ux%u captured=%llu skipped=%llu shown=%llu repeated=%llu",
-            frames * 1000.0 / elapsedMs, width, height,
+        const double fps = frames * 1000.0 / elapsedMs;
+        g_presentRate.store(static_cast<float>(fps), std::memory_order_relaxed);
+        // The cap (xr/FpsCap.h): its rate (0 none) and the time a present waited for it.
+        const double waitedMs = frames ? static_cast<double>(g_capWaitTicks) * 1000.0 /
+                                             static_cast<double>(frequency.QuadPart) / frames
+                                       : 0.0;
+        g_capWaitTicks = 0;
+        Log("game: present fps=%.1f %ux%u captured=%llu skipped=%llu shown=%llu repeated=%llu "
+            "cap=%.0f waited=%.2f ms",
+            fps, width, height,
             static_cast<unsigned long long>(stats.submitted - previous.submitted),
             static_cast<unsigned long long>(stats.skipped - previous.skipped),
             static_cast<unsigned long long>(stats.shown - previous.shown),
-            static_cast<unsigned long long>(stats.repeated - previous.repeated));
+            static_cast<unsigned long long>(stats.repeated - previous.repeated), g_capRate,
+            waitedMs);
         previous = stats;
         frames = 0;
         last = now;
@@ -6748,6 +6876,9 @@ void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, in
     }
     cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, static_cast<float>(width),
                               static_cast<float>(height), &view.tanH, &view.tanV);
+    // One eye a present (alternating eyes): the cap is twice the headset's rate. A whole pair a
+    // tick (native stereo's eyes=1) or one image: once.
+    g_capAlternating = view.vr && view.pair != 0 && !syncstereo::PairsPerTick();
     capture::Submit(backbuffer, probe::PresentQueue(), view, probe::FrameIndex());
 }
 
@@ -7932,6 +8063,7 @@ bool TryCreateSession() {
     xrEnumerateInstanceExtensionProperties(nullptr, extensionCount, &written, extensions);
     bool d3d12 = false;
     bool cylinder = false;
+    bool refreshRate = false;
     for (uint32_t i = 0; i < written; ++i) {
         if (std::strcmp(extensions[i].extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) {
             d3d12 = true;
@@ -7939,6 +8071,10 @@ bool TryCreateSession() {
         if (std::strcmp(extensions[i].extensionName,
                         XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) {
             cylinder = true;
+        }
+        if (std::strcmp(extensions[i].extensionName,
+                        XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME) == 0) {
+            refreshRate = true;
         }
     }
     delete[] extensions;
@@ -7950,10 +8086,16 @@ bool TryCreateSession() {
     // The floating UI's curved screen is a cylinder layer (XR_KHR_composition_layer_cylinder):
     // asked for only when the runtime lists it, so a runtime without it still starts, with a
     // flat screen.
-    const char* enabled[] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME,
-                             XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME};
+    // XR_FB_display_refresh_rate, when listed: its event tells the frame-rate cap (xr/FpsCap.h)
+    // at once that the headset's rate changed; without it the cap follows xrWaitFrame's period.
+    const char* enabled[3] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
+    uint32_t enabledCount = 1;
+    if (cylinder) enabled[enabledCount++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
+    if (refreshRate) enabled[enabledCount++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
+    Log("xr: %s", refreshRate ? "XR_FB_display_refresh_rate on: the fps cap hears of rate changes"
+                              : "no XR_FB_display_refresh_rate: the fps cap follows the frame period");
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
-    createInfo.enabledExtensionCount = cylinder ? 2 : 1;
+    createInfo.enabledExtensionCount = enabledCount;
     createInfo.enabledExtensionNames = enabled;
     std::snprintf(createInfo.applicationInfo.applicationName,
                   XR_MAX_APPLICATION_NAME_SIZE, "TsushimaVR");
@@ -8095,6 +8237,14 @@ void PumpEvents(bool& running, bool& beginSession) {
                     break;
             }
         }
+        if (event.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
+            const auto* changed =
+                reinterpret_cast<XrEventDataDisplayRefreshRateChangedFB*>(&event);
+            g_fbRefreshHz.store(changed->toDisplayRefreshRate, std::memory_order_relaxed);
+            Log("xr: the runtime says the headset's rate went %.1f -> %.1f Hz",
+                static_cast<double>(changed->fromDisplayRefreshRate),
+                static_cast<double>(changed->toDisplayRefreshRate));
+        }
         event = {XR_TYPE_EVENT_DATA_BUFFER};
     }
 }
@@ -8133,6 +8283,40 @@ void StarveTick(uint64_t loopStart, pairpick::Why why, bool inPlay) {
     Log("%s", counts);
 }
 
+// The frame-rate cap's stall backoff (xr/FpsCap.h), once a second on the XR thread: stalls two
+// seconds in a row lower the game's cap below the rate it reached, to give the GPU room for the
+// streamer's encoder; stalls on while lowered: the game's GPU load is not the cause.
+void FpsBackoffTick(uint32_t stalled) {
+    if (!g_backoffOn.load(std::memory_order_relaxed)) {
+        g_backoffCap.store(0.0f, std::memory_order_relaxed);
+        return;
+    }
+    const double hz = fpscap::RefreshHz(g_displayPeriodNs.load(std::memory_order_relaxed));
+    const double floorRate = hz > 0.0 ? hz : 72.0;
+    const double rate = g_presentRate.load(std::memory_order_relaxed);
+    const fpscap::BackoffSettings settings;
+    const fpscap::Act act = g_fpsBackoff.Tick(settings, stalled, rate, floorRate);
+    g_backoffCap.store(static_cast<float>(g_fpsBackoff.Cap()), std::memory_order_relaxed);
+    switch (act) {
+        case fpscap::Act::Lower:
+            Log("fps cap: backoff: xrEndFrame stalled %u times in a second at %.0f presents/s: the "
+                "cap lowered to %.0f for %u s (lowered %u; fps_cap.txt backoff off keeps it)",
+                stalled, rate, g_fpsBackoff.Cap(), g_fpsBackoff.HoldS(), g_fpsBackoff.Lowers());
+            break;
+        case fpscap::Act::Restore:
+            Log("fps cap: backoff: no stalls with the lower cap: the cap back (lowered again for "
+                "longer if the stalls come back with it)");
+            break;
+        case fpscap::Act::Quit:
+            Log("fps cap: backoff: xrEndFrame stalled %u times in a second with the lower cap: the "
+                "game's GPU load is NOT the cause; the cap back, the backoff off for the session",
+                stalled);
+            break;
+        case fpscap::Act::None:
+            break;
+    }
+}
+
 // Each loop's xrEndFrame under its layers (xr/LayerStall.h); once a second, with any stall, a
 // line of which set of layers stalled and the swapchains' acquire/release balance, and the
 // stall guard's turn.
@@ -8149,6 +8333,7 @@ void EndTick(const layerstall::Set& set, uint32_t endUs, bool inPlay) {
         layerstall::Format(second, line, sizeof(line));
         Log("%s; %s", line, chains);
     }
+    FpsBackoffTick(second.stalled);
     const bool guardOn = hudlayer::CurrentSettings().stallGuard;
     if (!guardOn) {
         return;
@@ -8234,6 +8419,19 @@ void ThreadMain() {
             continue;
         }
         clock.Lap(looptiming::Stage::Wait);
+        {
+            // The headset's rate, followed live (xr/FpsCap.h RefreshTracker): the runtime's event
+            // at once, else a stable change of the frame period.
+            const double before = g_refresh.Hz();
+            const float told = g_fbRefreshHz.exchange(0.0f, std::memory_order_relaxed);
+            const bool byEvent = told > 0.0f && g_refresh.Force(told);
+            if (byEvent ||
+                g_refresh.Update(static_cast<uint64_t>(frameState.predictedDisplayPeriod))) {
+                g_displayPeriodNs.store(g_refresh.PeriodNs(), std::memory_order_relaxed);
+                Log("xr: headset rate %.1f -> %.1f Hz (%s)", before, g_refresh.Hz(),
+                    byEvent ? "the runtime's event" : "xrWaitFrame's display period");
+            }
+        }
         XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
         if (XR_FAILED(xrBeginFrame(g_session, &beginInfo))) {
             Sleep(10);
