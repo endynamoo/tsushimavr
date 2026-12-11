@@ -21,6 +21,7 @@
 #include "game/NativeDrop.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
+#include "game/SpiritFxGame.h"
 #include "game/StoryProbeGame.h"
 #include "game/StoryStampGame.h"
 #include "game/WorldLook.h"
@@ -282,6 +283,7 @@ void AskSmoke(const Settings& s, Why why, uint64_t now) {
 void Install(uintptr_t base) {
     g_base = base;
     InstallAudio(base);
+    fxgame::Install(base);
     const bool all = pieces::FindAll(kName, kPieces, kPieceCount, g_found);
     if (!all) {
         Log("%s: the revive's code NOT found (another build?): death is not made final (the game's "
@@ -297,11 +299,6 @@ void Install(uintptr_t base) {
         kName, g_found[kCost].at, g_found[kWindow].at, g_found[kSelfRevive].at,
         g_costHook ? "hooked (with final_death, the revive is never offered after the spirit start)"
                    : "the hook FAILED: the game's revive stands");
-    // The smoke's names are wanted by the global scan from its first pass.
-    uint64_t keys[8];
-    const char* names[8];
-    const int n = SmokeKeys(Settings{}, keys, names, 8);
-    for (int i = 0; i < n; ++i) psysindex::Want(keys[i]);
 }
 
 void Remove() {
@@ -309,6 +306,7 @@ void Remove() {
     g_keep.store(false, std::memory_order_relaxed);
     g_costHook = {};
     g_audioHook = {};
+    fxgame::Remove();
     g_hooked.store(false, std::memory_order_relaxed);
 }
 
@@ -330,9 +328,9 @@ void ReadSwitch(const std::wstring& dir) {
         g_keep.store(false, std::memory_order_relaxed);
     }
     if (changed && (s.on || present)) {
-        Log("%s: spirit.txt %s: smoke %s%s%s at every spawn after the spirit start%s; final death "
-            "%s%s; hard %s (the weapons dropped at a death %s); smoke %d ms after play settles%s%s",
-            kName, s.on ? "ON" : "off", SmokeWayName(s.smoke), s.key ? " (effect " : "",
+        Log("%s: spirit.txt %s: spawn_fx %s%s%s at every spawn after the spirit start%s; final death "
+            "%s%s; hard %s (the weapons dropped at a death %s); the effect %d ms after play settles%s%s",
+            kName, s.on ? "ON" : "off", fx::SpawnFxName(SpawnFxOfSmoke(s.smoke)), s.key ? " (effect " : "",
             s.key ? s.keyName.c_str() : "", s.key ? " first)" : "",
             s.finalDeath ? "ON" : "off",
             s.finalDeath && !g_hooked.load(std::memory_order_relaxed) ? " (but the revive's code was not hooked)" : "",
@@ -497,6 +495,35 @@ void GameTick() {
     const int n = SmokeKeys(s, keys, names, 8);
     PsysResult result = PsysResult::NotFound;
     char where[256] = "";
+    // The Legends spawn-in: the hero script's own `fxp_spawn` (SpiritFxGame.h; section 8).
+    char heroWhy[256] = "";
+    {
+        uintptr_t object = 0;
+        bool kept = false;
+        const int r = jin ? fxgame::PlaySpawnIn(jin, &object, &kept, heroWhy, sizeof(heroWhy)) : 0;
+        if (r == 1) {
+            Log("%s: spawn_fx on Jin at %s: the Legends spawn-in STARTED (%s; object %llX%s)", kName, WhyName(why),
+                heroWhy, static_cast<unsigned long long>(object), kept ? ", counted" : "");
+            for (Held& h : g_held) {
+                if (!h.object) {
+                    h = Held{object, kept, now};
+                    object = 0;
+                    break;
+                }
+            }
+            if (object) chihomura::PsysLetGo(object, kept);
+            if (PlaysLegendsSound(s.sound)) {
+                float place[3] = {};
+                const int played = Read(jin + kPlace, place, sizeof(place))
+                                       ? chihomura::SoundPlayOnce(jin, SpawnSound(s), place) : 0;
+                Log("%s: sound: Legends spawn-in %016llX %s on Jin (with the effect)", kName,
+                    static_cast<unsigned long long>(SpawnSound(s)), played == 1 ? "played" : "NOT played");
+            }
+            g_psysAsk = Why::None;
+            return;
+        }
+        if (r == -1) result = PsysResult::NotReady;
+    }
     for (int i = 0; i < n && jin; ++i) {
         uintptr_t object = 0;
         bool kept = false;
@@ -535,12 +562,16 @@ void GameTick() {
     if (next == After::Done) return;
     if (next == After::Bomb) {
         g_bombAsk = why;
-        g_bombAfter = PsysResultName(result);
+        static char after[400];
+        std::snprintf(after, sizeof(after), "not started (%s)%s%s", heroWhy, n ? "; the effect key: " : "",
+                      n ? PsysResultName(result) : "");
+        g_bombAfter = after;
         return;
     }
-    Log("%s: smoke on Jin at %s: none of the %d Legends name(s) started (%s: %s): no smoke "
-        "(spirit.txt `smoke psys`; `smoke auto` makes the game's smoke bomb then)",
-        kName, WhyName(why), n, PsysResultName(result), where);
+    Log("%s: spawn_fx on Jin at %s: the Legends spawn-in not started (%s)%s%s%s: nothing shown "
+        "(spirit.txt `spawn_fx legends_only`; `spawn_fx legends` makes the game's smoke bomb then)",
+        kName, WhyName(why), heroWhy, n ? "; the effect key: " : "", n ? PsysResultName(result) : "",
+        n ? where : "");
 }
 
 void Step(uintptr_t jin) {
@@ -577,7 +608,7 @@ void Step(uintptr_t jin) {
     }
     Log("%s: smoke on Jin (the game's smoke bomb, ammo %d) at %s: %s at his feet (%.0f %.0f %.0f)%s%s", kName,
         smokeatpoint::kAmmoSmoke, WhyName(why), made ? "MADE" : "NOT made", place[0], place[1], place[2],
-        g_bombAfter[0] ? "; the Legends psys: " : "", g_bombAfter);
+        g_bombAfter[0] ? "; the Legends spawn-in: " : "", g_bombAfter);
 }
 
 bool KeepWeaponsAtDeath(const char* site) {

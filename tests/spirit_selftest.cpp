@@ -90,17 +90,16 @@ void TestNames() {
     Check("names: vanish_appear", tsv::fxcat::NameHash("fx_legends_vanish_appear") == 0xB338A33F3676CCA7ull);
     uint64_t keys[8];
     const char* names[8];
+    // The names are audio cues (section 8): no psys is looked up by them any more.
     int n = SmokeKeys(Parse(true, ""), keys, names, 8);
-    Check("keys: the three names in order", n == 3 && keys[0] == 0xF55643D1C0466E41ull &&
-                                                keys[1] == 0xC27FF682353088D0ull && keys[2] == 0xB338A33F3676CCA7ull);
+    Check("keys: none by default (the names are sounds)", n == 0);
     n = SmokeKeys(Parse(true, "effect 0x1234567890"), keys, names, 8);
-    Check("keys: the file's effect first", n == 4 && keys[0] == 0x1234567890ull &&
-                                               std::strcmp(names[0], "spirit.txt's effect") == 0);
+    Check("keys: the file's effect", n == 1 && keys[0] == 0x1234567890ull &&
+                                         std::strcmp(names[0], "spirit.txt's effect") == 0);
     n = SmokeKeys(Parse(true, "effect fx_legends_warp_player"), keys, names, 8);
-    Check("keys: the effect named once", n == 3 && keys[0] == 0xC27FF682353088D0ull &&
-                                             keys[1] == 0xF55643D1C0466E41ull && keys[2] == 0xB338A33F3676CCA7ull);
-    n = SmokeKeys(Parse(true, ""), keys, names, 2);
-    Check("keys: room respected", n == 2);
+    Check("keys: the effect by name", n == 1 && keys[0] == 0xC27FF682353088D0ull);
+    n = SmokeKeys(Parse(true, "effect 0x1234567890"), keys, names, 0);
+    Check("keys: room respected", n == 0);
 }
 
 void TestGate() {
@@ -343,6 +342,83 @@ void TestSound() {
                                      !PlaysLegendsSound(SoundWay::Bomb));
 }
 
+void TestSpawnFx() {
+    using namespace tsv::spirit::fx;
+    int bad = -1;
+    // The words.
+    Settings s = Parse(true, "spawn_fx legends", &bad);
+    Check("spawn_fx legends: the hero's effect, the smoke as fallback", s.smoke == SmokeWay::Auto && bad == 0);
+    s = Parse(true, "spawn_fx smoke", &bad);
+    Check("spawn_fx smoke: the smoke bomb only", s.smoke == SmokeWay::Bomb && bad == 0);
+    s = Parse(true, "spawn_fx off", &bad);
+    Check("spawn_fx off", s.smoke == SmokeWay::Off && bad == 0);
+    s = Parse(true, "spawn_fx legends_only", &bad);
+    Check("spawn_fx legends_only: no fallback", s.smoke == SmokeWay::Psys && bad == 0);
+    s = Parse(true, "spawn_fx LEGENDS", &bad);
+    Check("spawn_fx: any case", s.smoke == SmokeWay::Auto && bad == 0);
+    s = Parse(true, "spawn_fx sparkles", &bad);
+    Check("spawn_fx: an unknown word counted, the default kept", s.smoke == SmokeWay::Auto && bad == 1);
+    s = Parse(true, "spawn_fx", &bad);
+    Check("spawn_fx: none given", bad == 1);
+    Check("spawn_fx: names round", SpawnFxOfSmoke(SmokeOfSpawnFx(SpawnFx::Smoke)) == SpawnFx::Smoke &&
+                                       SpawnFxOfSmoke(SmokeWay::Auto) == SpawnFx::Legends &&
+                                       std::strcmp(SpawnFxName(SpawnFxOfSmoke(SmokeWay::Off)), "off") == 0);
+    // The hero's members (the hashes in hero.xpps's member table, docs/SPIRIT-RESPAWN.md section 8).
+    Check("fx: fxp_spawn's hash", HeroFxKey(kSpawnIn) == 0x0F8227C061954A06ull);
+    Check("fx: fxp_spawn_out's hash", tsv::fxcat::NameHash("fxp_spawn_out") == 0x52376DC6FD3AA59Dull);
+    Check("fx: fxp_wounded's hash", tsv::fxcat::NameHash("fxp_wounded") == 0xF96204CB1CFD5537ull);
+    Check("fx: fxp_chr_teleport's hash", tsv::fxcat::NameHash("fxp_chr_teleport") == 0xE6D7412D9DCB70F4ull);
+    Check("fx: out of the table", HeroFxKey(-1) == 0 && HeroFxKey(kHeroFxCount) == 0);
+    // A class's rows (0x18 bytes: hash, offset +8, flags +0xC), searched as +0x843B40 does.
+    uint8_t rows[3 * kRowSize] = {};
+    const uint64_t ids[3] = {0x1111, HeroFxKey(kSpawnIn), HeroFxKey(kSpawnIn)};
+    const int32_t offs[3] = {0x10, 0x48, 0x80}, flags[3] = {0x2000, 0x2000, 0};
+    for (int i = 0; i < 3; ++i) {
+        std::memcpy(rows + i * kRowSize, &ids[i], 8);
+        std::memcpy(rows + i * kRowSize + 8, &offs[i], 4);
+        std::memcpy(rows + i * kRowSize + 0xC, &flags[i], 4);
+    }
+    Check("rows: the first match", FindRow(rows, 3, HeroFxKey(kSpawnIn)) == 1);
+    Check("rows: its offset and flags", RowAt(rows, 1).offset == 0x48 && RowAt(rows, 1).flags == 0x2000);
+    Check("rows: not there", FindRow(rows, 3, 0x2222) == -1 && FindRow(rows, 0, 0x1111) == -1 &&
+                                 FindRow(nullptr, 3, 0x1111) == -1);
+    Check("rows: count believed", CountBelievable(1) && CountBelievable(kMostRows) && !CountBelievable(0) &&
+                                      !CountBelievable(kMostRows + 1) && !CountBelievable(-5));
+    // The flags as +0x843B40 reads them.
+    Check("flags: none", KindOfFlags(-1) == -1);
+    Check("flags: bit 15", KindOfFlags(0x8000) == 0x19);
+    Check("flags: an object", KindOfFlags(0x2000) == 0x1A && KindOfFlags(0x2123) == 0x1A);
+    Check("flags: kind 0x12", KindOfFlags(0x1000) == 0x12);
+    Check("flags: the small kinds", KindOfFlags(0x3000) == 7 && KindOfFlags(0x3001) == 8 && KindOfFlags(0x3002) == 9 &&
+                                        KindOfFlags(0x3005) == -1);
+    Check("flags: the table not decoded", KindOfFlags(0x0005) == 0);
+    // A member's value.
+    Check("value: empty", Classify(0, false, 0) == Value::Empty);
+    Check("value: a hash", Classify(0xF55643D1C0466E41ull, false, 0) == Value::Hash);
+    Check("value: odd is not a pointer", Classify(0x7FF612345671ull, true, 0x3C8) == Value::Hash);
+    Check("value: unread", Classify(0x1D0000000ull, false, 0) == Value::Unread);
+    Check("value: a psys", Classify(0x1D0000000ull, true, 0x3C8) == Value::Psys);
+    Check("value: a node", Classify(0x1D0000000ull, true, 0x2D1) == Value::Node);
+    Check("value: another kind", Classify(0x1D0000000ull, true, 0x3E9) == Value::OtherKind);
+    // The resident table: looked for again on each new Jin, at most kMostTriesPerJin times on one.
+    Resident r[2];
+    NewJin(r, 2, 0xA);
+    Check("resident: a new Jin looks", ShouldLook(r[0], 0xA) && r[0].worlds == 1 && r[0].jin == 0xA);
+    r[0].tries = kMostTriesPerJin;
+    r[0].state = State::Missing;
+    Check("resident: missing after the tries", !ShouldLook(r[0], 0xA));
+    r[1].state = State::Found;
+    r[1].tries = 1;
+    Check("resident: found is not looked for again", !ShouldLook(r[1], 0xA));
+    NewJin(r, 2, 0xA);
+    Check("resident: the same Jin keeps its rows", r[1].state == State::Found && r[0].tries == kMostTriesPerJin);
+    NewJin(r, 2, 0xB);
+    Check("resident: the next Jin (a respawn) looks again", ShouldLook(r[0], 0xB) && ShouldLook(r[1], 0xB) &&
+                                                               r[1].state == State::Unknown && r[0].worlds == 2 &&
+                                                               r[1].tries == 0);
+    Check("resident: another Jin always looks", ShouldLook(r[1], 0xC));
+}
+
 void TestShipped() {
     bool found = false;
     for (const auto& d : tsv::shipped::All()) {
@@ -369,6 +445,7 @@ int main() {
     TestSpawns();
     TestAfter();
     TestSound();
+    TestSpawnFx();
     TestShipped();
     std::printf("spirit_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

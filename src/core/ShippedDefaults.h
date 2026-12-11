@@ -161,10 +161,10 @@ inline const std::vector<Default>& All() {
         // game in the mod's save folder; never on a carried or original save.
         {L"story.txt", "stamp\n"},
         // The vengeful spirit (Spirit.h, docs/SPIRIT-RESPAWN.md; the owner, 2026-12-10; untested in
-        // the headset): after the spirit start, the Legends spawn smoke at each spawn (the game's
-        // smoke bomb when the psys is not found) with the Legends spawn-in sound instead of the
-        // bomb's, death final (no revive); hard mode off.
-        {L"spirit.txt", "on\nsmoke auto\nsound legends\nfinal_death on\nhard off\n"},
+        // the headset): after the spirit start, the Legends spawn-in effect at each spawn (the hero
+        // script's own `fxp_spawn`; the game's smoke bomb when it cannot be started) with the
+        // Legends spawn-in sound instead of the bomb's, death final (no revive); hard mode off.
+        {L"spirit.txt", "on\nspawn_fx legends\nsound legends\nfinal_death on\nhard off\n"},
         // Movement and riding
         {L"room_scale.txt", ""},
         {L"reins.txt", ""},

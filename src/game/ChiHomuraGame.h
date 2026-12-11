@@ -84,6 +84,11 @@ bool FlameScene(uint64_t now, flame::Scene* out);
 // (another build), -2 the game's call failed.
 int PsysPlayOnce(uintptr_t jin, uintptr_t entity, uint64_t hash, uintptr_t* object, bool* kept,
                  char* where, size_t whereSize);
+// The game's thread: the psys RESOURCE `res` (kind 0x3C8, checked at +0x10) started on `entity`
+// with the game's TriggerPsys (+0x747E30), as PsysPlayOnce does once it found one (the spirit's
+// Legends spawn-in, SpiritFxGame.cpp). 1 started (`*object`, `*kept` for PsysLetGo), 0 not a psys,
+// -1 the psys code not found, -2 the game's call failed.
+int PsysPlayResource(uintptr_t entity, uintptr_t res, uintptr_t* object, bool* kept);
 // The game's thread: a psys PsysPlayOnce started given back (its count; never stopped: it plays
 // out). False when it could not be.
 bool PsysLetGo(uintptr_t object, bool kept);

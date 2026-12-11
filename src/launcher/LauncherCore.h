@@ -612,8 +612,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // to black, stamps, moves Jin to the shore and fades back in; `at_start` stamps at once.
         // Off with no file.
         L"story.txt",
-        // The vengeful spirit (docs/SPIRIT-RESPAWN.md): after the spirit start, the Legends spawn
-        // smoke on Jin at each spawn (`smoke auto|psys|bomb|off`, `effect <hex|name>`, `delay <ms>`,
+        // The vengeful spirit (docs/SPIRIT-RESPAWN.md): after the spirit start, the Legends spawn-in
+        // effect on Jin at each spawn (`spawn_fx legends|legends_only|smoke|off`: the hero's own
+        // effect, the game's smoke bomb as the fallback; `effect <hex|name>`, `delay <ms>`,
         // `wake on|off`; `sound legends|bomb|off`, `sound_event <hex|name>`: the Legends spawn-in
         // sound instead of the bomb's), death final (`final_death on|off`: the game's revive never offered), and
         // `hard` (the weapons dropped at a death stay where they fell). The mod ships it on.
