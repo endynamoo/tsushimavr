@@ -145,6 +145,8 @@ std::string Str(uintptr_t address, size_t most = 160) {
 std::mutex g_settingsMutex;
 Settings g_settings;
 std::wstring g_dir;
+FailHold g_failHold;                  // the fail screen (GameMenu.h FailHold), the game's thread
+std::atomic<bool> g_failUp{false};
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_menuRead{false};  // the menu screens were read (this build's table)
 std::atomic<int> g_menuUp{0};         // how many menu screens are up
@@ -983,9 +985,22 @@ void Reminder(uint64_t now, bool keep) {
 
 }  // namespace
 
+bool FailScreenHeld(uint64_t now) {
+    return g_failHold.Held(now);
+}
+
 void OnGameThread(uint64_t now) {
     // The menu screens, always (not only with `probe`): mainmenu::GameMenuUp's sign (bout 254).
     if (CodeReady()) {
+        const bool failUp = FailScreenUp(kMissionFailScreen, ReadScreen(kMissionFailScreen));
+        g_failHold.Update(failUp, now);
+        if (failUp != g_failUp.exchange(failUp, std::memory_order_relaxed)) {
+            Log(failUp ? "game menu: the fail screen is up: the game's time stops stay its own (no "
+                         "prompt stop, no tutorial unfreeze) until %u ms after it goes"
+                       : "game menu: the fail screen went: the game's time stops stay its own for %u "
+                         "ms more",
+                static_cast<unsigned>(kFailHoldMs));
+        }
         int up = 0, first = -1;
         for (int id = 0; id < kScreenCount; ++id) {
             if (!IsMenuScreen(id) && !IsCardMenuScreen(id)) continue;
