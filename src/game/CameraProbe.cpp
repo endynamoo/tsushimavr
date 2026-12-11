@@ -26289,6 +26289,12 @@ bool WeaponInHand() {
            g_handWeapon[1].load(std::memory_order_relaxed);
 }
 
+bool HandFree(int side) {
+    const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
+    if (side < 0 || side > 1 || at == 0 || GetTickCount64() - at > 300) return false;
+    return g_handFree[side].load(std::memory_order_relaxed);
+}
+
 bool TantoAtHip() {
     const uint64_t at = g_tantoAtHip.load(std::memory_order_relaxed);
     return at != 0 && GetTickCount64() - at <= 200;

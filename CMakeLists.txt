@@ -2979,6 +2979,18 @@ set_target_properties(hand_signs_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the one-hand seal (src/game/OneHandSeal.h): the point at the chest with a
+# weapon in the other hand, the tips, the mapping, cancels. Run:
+#   build/bin/one_hand_seal_selftest.exe
+add_executable(one_hand_seal_selftest tests/one_hand_seal_selftest.cpp)
+target_include_directories(one_hand_seal_selftest PRIVATE src)
+target_compile_options(one_hand_seal_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(one_hand_seal_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the jutsu rules (src/game/Jutsu.h): jutsu.txt, the spells' costs, cooldowns
 # and refusals, Kemuri's smoke bomb or Resolve, and the seal stance's hum and half-way tick. Run:
 #   build/bin/jutsu_selftest.exe
