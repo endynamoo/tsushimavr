@@ -82,7 +82,9 @@ void TestSense() {
 
 void TestSettings() {
     const Settings d = Parse("");
-    Check("settings: on by default", d.keep && d.body && d.bodyDrop == 25.0f && d.notice == 0.5f);
+    Check("settings: on by default", d.keep && d.body && d.bodyDrop == 25.0f && d.notice == 0.3f &&
+                                         d.noticeStand == 0.5f && d.noticeRun == 0.8f &&
+                                         d.bodyRatio == 0.8f);
     const Settings s = Parse("keep 0\nbody=0\nbody_drop: 40\nnotice 0.3 # less noticing");
     Check("settings: read", !s.keep && !s.body && s.bodyDrop == 40.0f &&
                                 std::fabs(s.notice - 0.3f) < 1e-6f);
@@ -354,7 +356,7 @@ void TestNotice() {
     Check("fresh: never published", !CrouchFresh(true, 0, 100));
     Check("fresh: standing", !CrouchFresh(false, 1000, 1100));
     Check("fresh: a clock behind", !CrouchFresh(true, 1000, 900));
-    Check("settings: notice 0.5 by default", Parse("").notice == 0.5f);
+    Check("settings: notice 0.3 by default", Parse("").notice == 0.3f);
 }
 
 }  // namespace
@@ -381,14 +383,17 @@ void TestRunCrouch() {
         RunCrouchEvent e = r.Update(kDt, 450.0f, 0, &block);
         Check("run crouch: still fast: let go, no press", e == RunCrouchEvent::None && block);
         e = r.Update(kDt, 200.0f, 0, &block);
+        Check("run crouch: 200 cm/s is not slow enough (2026-12-11)", e == RunCrouchEvent::None && block);
+        e = r.Update(kDt, 120.0f, 0, &block);
         Check("run crouch: slow but under the least stop waits", e == RunCrouchEvent::None && block);
-        float t = 2.0f * kDt;
+        float t = 3.0f * kDt;
         while (e == RunCrouchEvent::None && t < 1.0f) {
-            e = r.Update(kDt, 200.0f, 0, &block);
+            e = r.Update(kDt, 120.0f, 0, &block);
             t += kDt;
         }
         Check("run crouch: pressed once slow and past the least stop",
-              e == RunCrouchEvent::PressStopped && !block && t >= kStopLeast && t < 0.2f, t);
+              e == RunCrouchEvent::PressStopped && !block && t >= kStopLeast &&
+                  t < kStopLeast + 0.05f, t);
         e = RunCrouchEvent::None;
         for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = r.Update(kDt, 220.0f, 1, &block);
         Check("run crouch: the crouch-walk holds", e == RunCrouchEvent::Held && !block);
@@ -491,7 +496,133 @@ void TestRunCrouch() {
     Check("settings: run_crouch 0", !Parse("run_crouch 0").runCrouch);
 }
 
+// 2026-12-11 (12:27:05-12:27:13): at a run his hips are 82 to 85, in the crouch-walk about 82.
+void TestSpeed() {
+    Check("hips: a run is standing even at 73 (a sprint's dip)",
+          ReadHips(73.0f, 450.0f) == HipsSay::High);
+    Check("hips: a run at 83 is standing", ReadHips(83.0f, 400.0f) == HipsSay::High);
+    Check("hips: a walk at 82 is the crouch-walk", ReadHips(82.0f, 200.0f) == HipsSay::Low);
+    Check("hips: still at 78 (the katana's stance) is between", ReadHips(78.0f, 0.0f) == HipsSay::Between);
+    Check("hips: speed not known: the hips alone", ReadHips(83.0f, NAN) == HipsSay::Between &&
+                                                     ReadHips(70.0f, -1.0f) == HipsSay::Low &&
+                                                     ReadHips(95.0f, NAN) == HipsSay::High);
+    Check("hips: a standing walk at 95", ReadHips(95.0f, 200.0f) == HipsSay::High);
+
+    // The log's case: a crouch begun at a walk, hips 76 then 82 while he crouch-walks.
+    CrouchSense s;
+    for (int i = 0; i < 30; ++i) s.Update(95.0f, true, kDt, 230.0f);
+    bool c = false;
+    for (int i = 0; i < 6; ++i) c = s.Update(76.0f, true, kDt, 200.0f);
+    for (int i = 0; i < 40; ++i) c = s.Update(82.0f, true, kDt, 200.0f);
+    Check("speed: a crouch-walk at 82 is read crouched", c && s.firm());
+    // He stands and runs on: hips 82 to 85 at 400.
+    for (int i = 0; i < 20; ++i) c = s.Update(84.0f, true, kDt, 400.0f);
+    Check("speed: a run at 84 reads standing, firm", !c && s.firm());
+    // The game's quick dip at a run (hips 76 for 0.3 s at 330) is no crouch.
+    bool dipped = false;
+    for (int i = 0; i < 18; ++i) dipped = s.Update(76.0f, true, kDt, 340.0f) || dipped;
+    Check("speed: the run's dip is no crouch", !dipped);
+    // A sprint's dip to 73 for 2 s at 550 (bout 218) is no crouch.
+    for (int i = 0; i < 120; ++i) dipped = s.Update(73.0f, true, kDt, 550.0f) || dipped;
+    Check("speed: a sprint's long dip is no crouch", !dipped);
+    // Still at 70: the crouch, as before.
+    for (int i = 0; i < 40; ++i) c = s.Update(70.0f, true, kDt, 0.0f);
+    Check("speed: still at 70 is the crouch", c && s.firm());
+    for (int i = 0; i < 60; ++i) c = s.Update(78.0f, true, kDt, 0.0f);
+    Check("speed: still between keeps it, not firm", c && !s.firm());
+}
+
+void TestNoticeScale() {
+    const Settings d = Parse("");
+    Check("scale: crouched 0.3", std::fabs(NoticeScale(d, true, 100.0f) - 0.3f) < 1e-6f);
+    Check("scale: standing 0.5", std::fabs(NoticeScale(d, false, 100.0f) - 0.5f) < 1e-6f);
+    Check("scale: running 0.8", std::fabs(NoticeScale(d, false, 400.0f) - 0.8f) < 1e-6f);
+    Check("scale: speed not known is standing", std::fabs(NoticeScale(d, false, NAN) - 0.5f) < 1e-6f);
+    const Settings g = Parse("notice 1\nnotice_stand 1\nnotice_run 1");
+    Check("scale: all 1 is the game's own", NoticeScale(g, true, 0.0f) == 1.0f &&
+                                                NoticeScale(g, false, 0.0f) == 1.0f &&
+                                                NoticeScale(g, false, 500.0f) == 1.0f);
+    const Settings w = Parse("notice_stand 0\nnotice_run 9");
+    Check("scale: clamped", w.noticeStand == 0.1f && w.noticeRun == 1.0f);
+    Settings bad;
+    bad.noticeStand = NAN;
+    Check("scale: a bad one is 1", NoticeScale(bad, false, 0.0f) == 1.0f);
+    Check("cross: half", Crosses(0.45f, 0.1f, 0.5f) && !Crosses(0.5f, 0.1f, 0.5f));
+    Check("cross: full", Crosses(0.95f, 0.06f, 1.0f) && !Crosses(0.9f, 0.05f, 1.0f));
+    Check("cross: no fill, nothing", !Crosses(0.99f, 0.0f, 1.0f) && !Crosses(NAN, 0.5f, 1.0f));
+}
+
+void TestBodyRatio() {
+    const Settings d = Parse("");
+    Check("ratio: 160 cm eye at 0.8 is 32 cm", std::fabs(BodyDropFor(d, 160.0f) - 32.0f) < 1e-4f,
+          BodyDropFor(d, 160.0f));
+    Check("ratio: not known is body_drop", BodyDropFor(d, NAN) == 25.0f &&
+                                              BodyDropFor(d, 50.0f) == 25.0f);
+    const Settings z = Parse("body_ratio 0");
+    Check("ratio: 0 is body_drop", BodyDropFor(z, 160.0f) == 25.0f);
+    const Settings lo = Parse("body_ratio 0.2");
+    Check("ratio: clamped to 0.5", lo.bodyRatio == 0.5f && BodyDropFor(lo, 170.0f) == 80.0f);
+    StandingEye eye;
+    Check("eye: not known at first", !eye.known() && std::isnan(eye.eye()));
+    eye.Update(158.0f, 30.0f, kDt);
+    Check("eye: not learnt while crouched", !eye.known());
+    eye.Update(158.0f, 1.0f, kDt);
+    Check("eye: learnt standing", eye.known() && eye.eye() == 158.0f);
+    for (int i = 0; i < 60; ++i) eye.Update(120.0f, 30.0f, kDt);
+    Check("eye: a crouch does not move it", eye.eye() == 158.0f);
+    for (int i = 0; i < 600; ++i) eye.Update(165.0f, 0.0f, kDt);
+    Check("eye: follows a new standing height", std::fabs(eye.eye() - 165.0f) < 1.0f, eye.eye());
+    eye.Update(400.0f, 0.0f, kDt);
+    Check("eye: a bad height is left out", std::fabs(eye.eye() - 165.0f) < 1.0f);
+    // The keeper with the ratio's drop: 30 cm down is not yet crouched at 32.
+    Keeper k;
+    Settings s = d;
+    s.bodyDrop = BodyDropFor(d, 160.0f);
+    Input in;
+    in.known = true;
+    in.drop = 30.0f;
+    in.dt = kDt;
+    Why why = Why::None;
+    for (int i = 0; i < 60 && why == Why::None; ++i) why = k.Update(s, in);
+    Check("ratio: 30 cm down is not 32", why == Why::None);
+    in.drop = 34.0f;
+    for (int i = 0; i < 60 && why == Why::None; ++i) why = k.Update(s, in);
+    Check("ratio: 34 cm down crouches him", why == Why::Body);
+}
+
+// 2026-12-11: the press after the stop was the run's dip, and he ran on: once more, longer.
+void TestRunRetry() {
+    RunCrouch r;
+    Check("run retry: at 404 the stick lets go", r.Tap(true, 404.0f, 0) == RunCrouchEvent::Stopping);
+    bool block = false;
+    RunCrouchEvent e = RunCrouchEvent::None;
+    for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = r.Update(kDt, 120.0f, 0, &block, 94.0f);
+    Check("run retry: pressed after the stop", e == RunCrouchEvent::PressStopped);
+    e = RunCrouchEvent::None;
+    for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = r.Update(kDt, 420.0f, 0, &block, 83.0f);
+    Check("run retry: never held, running again: once more with the longer stop",
+          e == RunCrouchEvent::Popped && block && r.stopping() && r.retried());
+    e = RunCrouchEvent::None;
+    for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = r.Update(kDt, 420.0f, 0, &block, 83.0f);
+    Check("run retry: the second press", e == RunCrouchEvent::PressStopped);
+    e = RunCrouchEvent::None;
+    for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = r.Update(kDt, 420.0f, 0, &block, 83.0f);
+    Check("run retry: only once, then said", e == RunCrouchEvent::NotSeen && !r.watching());
+    // Read not known all the watch (between the lines, slow): never a second press.
+    RunCrouch q;
+    q.Tap(true, 404.0f, 0);
+    e = RunCrouchEvent::None;
+    for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = q.Update(kDt, 120.0f, 0, &block, 94.0f);
+    e = RunCrouchEvent::None;
+    for (int i = 0; i < 200 && e == RunCrouchEvent::None; ++i) e = q.Update(kDt, 420.0f, -1, &block, 83.0f);
+    Check("run retry: not known is no second press", e == RunCrouchEvent::NotSeen);
+}
+
 int main() {
+    TestSpeed();
+    TestNoticeScale();
+    TestBodyRatio();
+    TestRunRetry();
     TestSense();
     TestSettings();
     TestBody();

@@ -5201,6 +5201,9 @@ void PollActions(XrTime time) {
         if (kagekubi::TakeCrouchBack()) {
             crouchTap();  // the pose job's "r3: crouch (...)" says why
         }
+        if (sneak::TakeTapRequest()) {
+            crouchTap();  // the player's own crouch at a run (CameraProbe.cpp KeepCrouch)
+        }
         r3Was = shift.r3;
         {
             static uint64_t runCrouchTick = 0;
