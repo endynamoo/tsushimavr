@@ -1150,6 +1150,27 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
         feelCount = PulsesOf(f, feel);
         feelFrom = now;
     };
+    // The cooldown's countdown (2026-12-11, the owner: "it stayed stuck"): after a cooldown
+    // refusal the banner counts down each second by itself and ends on "ready" with a light
+    // pulse, instead of only showing the seconds when the trigger is held again.
+    static uint64_t countdownTo = 0;
+    static uint64_t countdownShown = 0;
+    if (countdownTo != 0) {
+        if (now >= countdownTo) {
+            countdownTo = 0;
+            countdownShown = 0;
+            xr::debugpanellayer::UpdateBanner("Chi-Homura: ready", kBannerMs, kBannerYawDeg, kBannerPitchDeg);
+            xr::CuePulse(0.35f, 80);
+            Log("%s: the cooldown is over: \"Chi-Homura: ready\" on the banner", kName);
+        } else {
+            const uint64_t secs = (countdownTo - now + 999) / 1000;
+            if (secs != countdownShown) {
+                countdownShown = secs;
+                xr::debugpanellayer::UpdateBanner(CooldownBanner(countdownTo - now), 1200, kBannerYawDeg,
+                                                  kBannerPitchDeg);
+            }
+        }
+    }
     const bool trigger = xr::TriggerHeld(1);
     // The sword's hold (`gesture trigger|both`, the default): the right trigger held `hold` with
     // a sword-class weapon in the right hand, the hand not swinging. No scabbard grip.
@@ -1327,6 +1348,8 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
         if (fromSign) jutsu::Refund(jutsu::Spell::ChiHomura, RefuseName(refused));
         if (refused == Refuse::Cooldown) {
             const std::string line = CooldownBanner(left);
+            countdownTo = now + left;
+            countdownShown = 0;
             if (!xr::debugpanellayer::UpdateBanner(line, kBannerMs, kBannerYawDeg, kBannerPitchDeg)) {
                 Log("%s: the banner is an item's now: \"%s\" not shown", kName, line.c_str());
             }
