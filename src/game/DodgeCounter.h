@@ -34,10 +34,11 @@ namespace tsv::dodgecounter {
 
 inline constexpr char kName[] = "dodge counter";
 
-// After the mod's perfect parry with the katana (ParryCounter.h, 2026-12-11; the owner: "I got a
-// perfect parry, but it didn't kick off the actual attack"): `Own` (the default) gives the mod's
-// own counter when the game does not make it its perfect (an unblockable attack, a pole the
-// game's grades never saw, nothing to grade); `Game`: the game's counter alone, as before.
+// After a perfect parry with the katana (ParryCounter.h, 2026-12-11; the owner: "I got a perfect
+// parry, but it didn't kick off the actual attack", then "it should just always hit the enemy"):
+// `Own` (the default) makes the first swing after it the mod's dash-kill (Mushin's own dash, a
+// sure kill), whether the game honoured the parry (its slow motion) or not; `Game`: the game's
+// counter alone, as before (a swing must meet him in its slow motion).
 enum class ParryCounter : uint8_t { Own, Game };
 
 inline const char* ParryCounterName(ParryCounter p) { return p == ParryCounter::Own ? "own" : "game"; }
@@ -57,17 +58,22 @@ struct Config {
     float parryWindow = 1.2f;
     // The swing (cm/s) a perfect parry needs, for every guard (ParryWindow.h); 0: each file's own.
     float perfectSpeed = 100.0f;
-    // The mod's own counter after a perfect parry the game did not honour (ParryCounter.h): a
-    // swing of `speed` cm/s or more strikes the attacker (else the nearest in the view) within
-    // `parryCounterReach` cm, `parryCounterDamage` times the katana's hit, through his guard.
+    // The mod's dash-kill after a perfect parry (ParryCounter.h): a swing of `counterSpeed` cm/s
+    // or more in any direction dashes Jin to the attacker (else the nearest in the view) within
+    // `parryCounterReach` cm and kills him; an elite or a boss takes `parryCounterDamage` times
+    // the katana's hit instead, through his guard. `dodgeDash`: the same after a perfect dodge
+    // (Own), or the game's dive asked as before (Game).
     ParryCounter parryCounter = ParryCounter::Own;
-    float parryCounterReach = 350.0f;
-    float parryCounterDamage = 2.0f;
+    ParryCounter dodgeDash = ParryCounter::Own;
+    float counterSpeed = 400.0f;
+    float parryCounterReach = 500.0f;
+    float parryCounterDamage = 4.0f;
     bool operator==(const Config& o) const {
         return on == o.on && speed == o.speed && reach == o.reach && cone == o.cone &&
                slashKey == o.slashKey && thrustKey == o.thrustKey && window == o.window &&
                parryWindow == o.parryWindow && perfectSpeed == o.perfectSpeed &&
-               parryCounter == o.parryCounter && parryCounterReach == o.parryCounterReach &&
+               parryCounter == o.parryCounter && dodgeDash == o.dodgeDash &&
+               counterSpeed == o.counterSpeed && parryCounterReach == o.parryCounterReach &&
                parryCounterDamage == o.parryCounterDamage;
     }
 };
@@ -77,10 +83,11 @@ struct Config {
 // "thrust_key <hex>"; "dodge_window <x>" (0.5 to 3, the game's perfect-dodge window times x;
 // 1 the game's own); "parry_window <x>" (0.5 to 3, perfect parries easier by x: ParryWindow.h).
 // "perfect_speed <cm/s>" (0 to 5000; 0 each file's own): the swing of a perfect parry.
-// "parry_counter own|game|off" (ParryCounter.h; off is game: no counter of the mod's own);
-// "parry_counter_reach <cm>" (100 to 600); "parry_counter_damage <x>" (0.5 to 10).
-// No file: the defaults (on, dodge_window 1.15, parry_window 1.2, perfect_speed 100,
-// parry_counter own, reach 350, damage 2).
+// "parry_counter own|game|off" and "dodge_dash own|game|off" (ParryCounter.h; off is game: the
+// game's counter or dive alone); "counter_speed <cm/s>" (100 to 3000, the swing that starts the
+// dash-kill); "parry_counter_reach <cm>" (100 to 1000); "parry_counter_damage <x>" (0.5 to 20,
+// on an elite or a boss). No file: the defaults (on, dodge_window 1.15, parry_window 1.2,
+// perfect_speed 100, parry_counter own, dodge_dash own, counter_speed 400, reach 500, damage 4).
 inline Config Parse(const std::string& text) {
     Config c;
     std::string words[32];
@@ -115,15 +122,17 @@ inline Config Parse(const std::string& text) {
     };
     for (int i = 0; i < count; ++i) {
         const std::string& w = words[i];
-        if (w == "parry_counter") {
-            // Its word is its own ("off" here is not the dash strike's).
+        if (w == "parry_counter" || w == "dodge_dash") {
+            // Its word is its own (the next word is not the dash strike's).
+            ParryCounter& m = w == "parry_counter" ? c.parryCounter : c.dodgeDash;
             if (i + 1 < count) {
-                const std::string& m = words[++i];
-                if (m == "own" || m == "on") c.parryCounter = ParryCounter::Own;
-                else if (m == "game" || m == "off") c.parryCounter = ParryCounter::Game;
+                const std::string& v = words[++i];
+                if (v == "own" || v == "on") m = ParryCounter::Own;
+                else if (v == "game" || v == "off") m = ParryCounter::Game;
             }
-        } else if (w == "parry_counter_reach") number(i + 1, 100.0f, 600.0f, &c.parryCounterReach);
-        else if (w == "parry_counter_damage") number(i + 1, 0.5f, 10.0f, &c.parryCounterDamage);
+        } else if (w == "counter_speed") number(i + 1, 100.0f, 3000.0f, &c.counterSpeed);
+        else if (w == "parry_counter_reach") number(i + 1, 100.0f, 1000.0f, &c.parryCounterReach);
+        else if (w == "parry_counter_damage") number(i + 1, 0.5f, 20.0f, &c.parryCounterDamage);
         else if (w == "off") c.on = false;
         else if (w == "on") c.on = true;
         else if (w == "speed") number(i + 1, 100.0f, 5000.0f, &c.speed);
@@ -228,15 +237,14 @@ inline int DescribeMain(const Config& c, char* out, size_t size) {
 }
 
 inline int DescribeParryCounter(const Config& c, char* out, size_t size) {
-    if (c.parryCounter == ParryCounter::Game) {
-        return std::snprintf(out, size, "; parry_counter game: a perfect parry counters only when "
-                                        "the game honours it");
-    }
     return std::snprintf(out, size,
-                         "; parry_counter own: a perfect parry the game does not honour gives the "
-                         "mod's own counter (a swing of %.0f cm/s or more, %.1fx the katana's hit "
-                         "through his guard, within %.1f m)",
-                         c.speed, c.parryCounterDamage, c.parryCounterReach / 100.0f);
+                         "; the dash-kill (a swing of %.0f cm/s or more, any way, dashes Jin to the "
+                         "attacker or the nearest within %.1f m: a sure kill, %.1fx the katana's "
+                         "hit on an elite or a boss): after a perfect parry %s, after a perfect "
+                         "dodge %s",
+                         c.counterSpeed, c.parryCounterReach / 100.0f, c.parryCounterDamage,
+                         c.parryCounter == ParryCounter::Own ? "yes" : "no (the game's counter)",
+                         c.dodgeDash == ParryCounter::Own ? "yes" : "no (the game's dive)");
 }
 
 inline int Describe(const Config& c, char* out, size_t size) {

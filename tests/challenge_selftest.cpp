@@ -411,8 +411,11 @@ void TestFirstFlash() {
     }
     Check("regular: a slow draw is no flash", x.decided && !x.flash && x.why == tsv::iai::Why::Slow);
     Check("regular: a fast one across is", tsv::iai::ExitWatch::Qualifies(743.0f, 43.0f, is));
-    Check("regular: a fast one along the line is not",
-          !tsv::iai::ExitWatch::Qualifies(743.0f, 5.0f, is));  // across 10 since 2026-12-10
+    // across 0 since 2026-12-11 (every fast draw flashes); `across 10` still makes it a pull.
+    Check("regular: a fast one along the line is too",
+          tsv::iai::ExitWatch::Qualifies(743.0f, 5.0f, is));
+    Check("regular: with across 10, along the line is not",
+          !tsv::iai::ExitWatch::Qualifies(743.0f, 5.0f, tsv::iai::Parse(true, "across 10")));
 }
 
 void TestChainWords() {
