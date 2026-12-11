@@ -150,7 +150,7 @@ folder and is not committed.
 
 ```
 launcher Play ──> headset: THE REALM (was: black) ──┬── Auto load ON  ──> seamless load of the newest save
-                                                      │   (hold B during the realm's first 3 s = show the menu anyway)
+                                                      │   (the panel stays up, a spinner by the box; B cancels)
                                                       └── Auto load OFF (or no save, or first launch)
                                                               ──> THE MENU PANEL in the realm
                                                                   Continue | Load | New game | Start fresh* | Practice yard* | Settings | Quit
@@ -161,9 +161,28 @@ launcher Play ──> headset: THE REALM (was: black) ──┬── Auto load 
 - **First launch** (no `menu_auto_load=` key): the menu shows, Auto load unticked. Seamless
   boot no longer makes a silent choice for a new player.
 - **Auto load ticked:** each later launch seamless-loads the newest save, as `seamless_boot.txt`
-  does today, but in the realm instead of black. A small line low in view says
-  "Auto load: hold B for the menu". Holding B (either hand's B/Y, 0.5 s) in the first seconds
-  shows the menu instead.
+  does today, but in the realm instead of black. The panel stays up the whole time (the owner,
+  2026-12-11) with only its Auto load box lit, a spinning circle at the box's right end and a
+  line under it ("Auto load: Autosave ... in a moment. B cancels.", then "loading ...", then
+  "Arriving..."); it flows into the realm's hold through the load (the smooth loading) and goes
+  when the game fades in. VrMainMenu.h `AutoRun` is the state machine, tested offline:
+  - **B before the game's load is taken** (the title is still coming up, about the first 12 s):
+    the boot refuses the load (SeamlessBoot.h `CancelForMenu`, under the boot's lock, so it
+    cannot race the load being taken) and the full menu is there with "Auto load cancelled".
+  - **B after the game's load began:** "Cancelling: restarting to the menu" for 1.5 s, then
+    `menu_once=1` goes into `tsushimavr_state.txt`, `TsushimaVR.exe --restart-game <pid>` is
+    started, and the game process ends at once (TerminateProcess: nothing is written on the
+    way out, no save, no options; the game's own WM_CLOSE is not waited for in the middle of a
+    load; marked as an exit, not a crash). The launcher waits for that GhostOfTsushima.exe to
+    end (30 s at most, else it starts nothing), waits 2.5 s for Steam, and starts the game
+    through Steam as Play does. The next start reads `menu_once=1`, drops it and shows the
+    menu once; the Auto load box is unchanged. One restart a launch: a second B does nothing.
+    If any step fails (the state file, no launcher), nothing closes and the load goes on.
+  - **B as Jin arrives** (his image in, the fade due): nothing.
+  - **Unticking the box** before the game's load cancels like B and stores the choice;
+    once the load runs it only stores it ("Auto load is off from the next start").
+  - Each step is logged as `vr main menu: auto load: ...`. Holding B (0.5 s) to open the menu
+    is only the fallback when the panel could not be made.
 - **Unticked:** the menu returns.
 - **No save:** Continue and Load are greyed, and New game is lit.
 
@@ -206,7 +225,7 @@ launcher Play ──> headset: THE REALM (was: black) ──┬── Auto load 
     Start fresh*, Practice yard*;
   - **right:** Settings, Quit;
   - **bottom left:** the **[x] Auto load** box with its line "Skip this menu next time: load
-    the newest save straight away. Hold B while it loads to come back here."
+    the newest save straight away. Press B while it loads to come back here."
   - **Load** opens a sub-page (the save list) in the same panel, with Back.
 - **The laser:** both hands at once, as in the VR menu (`vrmenu::RayFromPose`, aim pose,
   `kAimTip`; `HitPanel`; `Click` = trigger pulled after a let-go; a 0.15 / 10 ms tick on a new
