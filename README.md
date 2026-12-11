@@ -6,7 +6,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling alpha: v0.2.40, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling alpha: v0.2.41, the Samurai update** · Total working hours: **139** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 > **Turned off in this update, back soon:** the extra-enemies spawner (more enemies near camps and groups) and the small item banner. Both need a little more time to iron out.
 >
@@ -255,7 +255,7 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   never sheathes itself on a block
 - ✅ Dropped-weapon finder: a small orange marker over every dropped weapon or scabbard, even in tall grass, that
   pulses within force-pull reach
-- 🟡 Wipe the blood off with a pinch of the left trigger: one full stroke from the guard to the tip cleans the blade
+- 🧪 Wipe the blood off with a pinch of the left trigger: one full stroke from the guard to the tip cleans the blade
 - 🟡 New: your equipment is remembered with each save: what you carry, and a tanto left in the world stays where it lay
 
 ### Combat
