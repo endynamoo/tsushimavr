@@ -445,6 +445,58 @@ void Notices() {
     Check("notice: a widget with more text than the notice's: none", NoticeTarget(big, 2) == -1);
 }
 
+void Reminders() {
+    using namespace tsv::gamemenu::reminder;
+    Check("reminder: kind 42's row", kManager + RowAt(kKind) == 0x3490168);
+    Check("reminder: letterbox 18's slot", kManager + SlotAt(18) == 0x348FB98 + 18 * 0x18);
+    Check("reminder: letterboxes 0..19", IsLetterbox(0) && IsLetterbox(19) && !IsLetterbox(20) &&
+                                             !IsLetterbox(-1) && !IsLetterbox(0x7FFFFFFF));
+    Check("reminder: names", std::string(LetterboxName(18)) == "Secondary" &&
+                                 std::string(LetterboxName(0)) == "Alert" &&
+                                 std::string(LetterboxName(-1)) == "none");
+
+    uint8_t row[0x18] = {};
+    Check("reminder: an all-zero row is not filled", ReadRow(row, sizeof(row)) == Row::Empty);
+    row[4] = 0x40;  // time set, letterbox 0
+    Check("reminder: letterbox 0 with the rest filled is routed", ReadRow(row, sizeof(row)) == Row::Routed);
+    row[0] = 18;
+    Check("reminder: letterbox 18 routed", ReadRow(row, sizeof(row)) == Row::Routed);
+    row[0] = row[1] = row[2] = row[3] = 0xFF;
+    Check("reminder: -1 is off", ReadRow(row, sizeof(row)) == Row::Off);
+    row[0] = 20;
+    row[1] = row[2] = row[3] = 0;
+    Check("reminder: 20 is off", ReadRow(row, sizeof(row)) == Row::Off);
+    uint8_t only[0x18] = {18};
+    Check("reminder: only the id set: routed", ReadRow(only, sizeof(only)) == Row::Routed);
+
+    int write = 99;
+    Check("reminder: routed, not kept: -1", NextRow(Row::Routed, 18, 18, false, &write) && write == -1);
+    write = 99;
+    Check("reminder: routed, kept: no write", !NextRow(Row::Routed, 18, 18, true, &write) && write == 99);
+    Check("reminder: off, not kept: no write", !NextRow(Row::Off, -1, 18, false, &write));
+    Check("reminder: empty: no write", !NextRow(Row::Empty, 0, 18, false, &write) &&
+                                           !NextRow(Row::Empty, 0, 18, true, &write));
+    Check("reminder: kept after ours: back to 18", NextRow(Row::Off, -1, 18, true, &write) && write == 18);
+    Check("reminder: kept, never routed: no write", !NextRow(Row::Off, -1, -1, true, &write));
+    Check("reminder: kept, the game's own other value: no write", !NextRow(Row::Off, 25, 18, true, &write));
+
+    Check("reminder: counts", CountOk(0) && CountOk(kMostEntries) && !CountOk(-1) &&
+                                  !CountOk(kMostEntries + 1));
+    std::vector<Entry> entries = {
+        {0x1000, 42, 42, true},   // the reminder
+        {0x2000, 41, 41, true},   // SecondaryGeneric: never touched
+        {0x1000, 42, 42, true},   // the same message twice: once
+        {0x3000, 42, 43, true},   // the message says another kind: left
+        {0x4000, 42, 42, false},  // in another letterbox: left (DEQUEUE looks in msg+0x48)
+        {0, 42, 42, true},        // no message
+        {0x5000, 42, 42, true},   // a second reminder
+    };
+    const std::vector<uintptr_t> out = ToRemove(entries);
+    Check("reminder: only kind 42 in this letterbox, each once",
+          out.size() == 2 && out[0] == 0x1000 && out[1] == 0x5000);
+    Check("reminder: none queued: none", ToRemove({}).empty());
+}
+
 int main() {
     Parsing();
     Screens();
@@ -455,6 +507,7 @@ int main() {
     Cards();
     Experience();
     Notices();
+    Reminders();
     std::printf("game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
