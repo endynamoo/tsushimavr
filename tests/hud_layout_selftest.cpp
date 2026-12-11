@@ -813,8 +813,8 @@ void TestHold() {
     const Settings c = Parse("card_scale = 7\ncard_hold = -1\ncard_frames = 0\n");
     Check("hold: clamped", c.cardScale == 1.0f && c.cardHold == 0.0f && c.cardFrames == 1);
     Check("hold: card_scale 0 leaves the card in the eyes", Parse("card_scale = 0").cardScale == 0.0f);
-    Check("stall_guard: on by default, 0 turns it off",
-          d.stallGuard && !Parse("stall_guard = 0").stallGuard && Parse("stall_guard = 1").stallGuard);
+    Check("stall_guard: off by default (the release), 1 turns it on",
+          !d.stallGuard && !Parse("stall_guard = 0").stallGuard && Parse("stall_guard = 1").stallGuard);
 
     Check("crossings: none", Crossings(0.0f, 0.0f) == 0);
     Check("crossings: the banner", Crossings(1.0f, 0.0f) == kCrossBanner);
