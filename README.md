@@ -306,13 +306,13 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 
 ### Jutsu (hand-sign spells)
 
-- 🟡 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
+- 🧪 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
   you feel a hum in the controllers. Each spell costs Resolve and has a cooldown
-- 🟡 **Ghost Host:** echoes of Jin that fight on your side
-- 🟡 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish
-- 🟡 **Guide:** a sign that opens the VR menu
-- 🟡 **Hachiman's Fury:** a chain of dash-cuts from two signs
-- 🟡 **Spirit Dog:** a dog on Jin's side for 20 s
+- 🧪 **Ghost Host:** echoes of Jin that fight on your side
+- 🧪 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish
+- 🧪 **Guide:** a sign that opens the VR menu
+- 🧪 **Hachiman's Fury:** a chain of dash-cuts from two signs
+- 🧪 **Spirit Dog:** a dog on Jin's side for 20 s
 
 ### Enemies
 
