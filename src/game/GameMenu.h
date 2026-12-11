@@ -21,6 +21,8 @@
 // game_menu.txt: `probe` turns the probe on (no file, or `off`: nothing). `every <ms>` (50 to
 // 2000, 100 by default) how often the screens are read; `nodes <n>` (100 to 20000, 4000) the most
 // UI nodes walked under one screen; `text 0` leaves the language lookup out (ids only).
+// `keep_notice` leaves the stuck "NEW GHOST WEAPON AVAILABLE" HUD notice up (StuckNoticeText;
+// without it the notice is hidden with the game's own Hide whether or not `probe` is on).
 
 #include <cstddef>
 #include <cstdint>
@@ -117,6 +119,7 @@ struct Settings {
     int nodes = 4000;
     bool text = true;   // the language lookup for the lit boxes' text
     bool hud = false;   // the HUD screens' changes logged too
+    bool keepNotice = false;  // `keep_notice`: the stuck HUD notice left up (StuckNoticeText)
     bool unknown = false;
 };
 
@@ -158,6 +161,8 @@ inline Settings Parse(const std::string& text) {
             s.text = v != 0;
         } else if (word == "hud") {
             s.hud = true;
+        } else if (word == "keep_notice") {
+            s.keepNotice = true;
         } else {
             s.unknown = true;
         }
@@ -374,6 +379,71 @@ inline std::string Clean(const std::string& text, size_t most = 80) {
         out += "...";
     }
     return out;
+}
+
+// --- The stuck HUD notice (owner 2026-12-10: "The banner is still in the way.") ----------------
+//
+// The flat game's "NEW GHOST WEAPON AVAILABLE / OPEN THE MENU TO UNLOCK / PRESS (>) TO VIEW"
+// card sits on the right of the HUD for whole sessions (docs/UI-AUDIT.md I-1: every recording of
+// 2026-12-10; the unlock waits for the game's own menu). In the headset it is always in view.
+// The game's side (GameMenuGame.cpp HideNotice) looks through the shown non-menu screens' UI
+// trees for a text box with this text, takes the notice's own widget (NoticeTarget) and hides it
+// with the game's Hide (as the cards are closed, Progression.h). The game menu's own pages are
+// never touched (the Gear tab may say "Ghost Weapon" too).
+
+// Whether a text box's text is the stuck notice's (English; case ignored).
+inline bool StuckNoticeText(const std::string& text) {
+    std::string low;
+    low.reserve(text.size());
+    for (unsigned char c : text) low += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    return low.find("ghost weapon") != std::string::npos ||
+           low.find("menu to unlock") != std::string::npos;
+}
+
+// The screens looked through: shown, not a menu (no CMenu, not the game menu's pages, not the
+// full-screen cards, which Progression.h closes on its own).
+inline bool NoticeScreen(int id, const Screen& s) {
+    return s.present && s.shown && !s.menu && !IsMenuScreen(id) && !IsCardMenuScreen(id) &&
+           id != 14 && id != 15;  // the letterbox bars
+}
+
+// One node of a screen's tree, depth first (the screen itself first, depth 0).
+struct NoticeNode {
+    int depth = 0;
+    bool ui = false;      // a CUi or CMenu (the game's Hide takes it); the screen itself counts
+    bool box = false;     // a text box
+    bool text = false;    // a text box with any text
+    bool notice = false;  // a text box with the notice's text (StuckNoticeText)
+};
+
+// The most a notice's own widget holds: text boxes with text that are not the notice's ("PRESS
+// (>) TO VIEW", a count), text boxes in all, and nodes. Past these it is a bigger part of the HUD.
+inline constexpr int kNoticeOtherTexts = 3;
+inline constexpr int kNoticeBoxes = 8;
+inline constexpr int kNoticeNodes = 120;
+
+// The node to hide for the notice's text box at `match`: the highest CUi above it (the screen
+// itself included) whose whole subtree is still only the notice (the limits above). -1: none
+// (the caller then fades the notice's text instead).
+inline int NoticeTarget(const std::vector<NoticeNode>& tree, int match) {
+    const int n = static_cast<int>(tree.size());
+    if (match < 0 || match >= n || !tree[match].notice) return -1;
+    int best = -1;
+    int depth = tree[match].depth;
+    for (int a = match - 1; a >= 0; --a) {
+        if (tree[a].depth >= depth) continue;  // not an ancestor
+        depth = tree[a].depth;
+        int nodes = 0, boxes = 0, others = 0;
+        for (int k = a; k < n && (k == a || tree[k].depth > tree[a].depth); ++k) {
+            ++nodes;
+            if (tree[k].box) ++boxes;
+            if (tree[k].text && !tree[k].notice) ++others;
+        }
+        if (nodes > kNoticeNodes || boxes > kNoticeBoxes || others > kNoticeOtherTexts) break;
+        if (tree[a].ui) best = a;
+        if (depth == 0) break;
+    }
+    return best;
 }
 
 }  // namespace tsv::gamemenu

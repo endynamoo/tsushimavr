@@ -25,6 +25,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/DirectAsk.h"
 #include "game/DirectBlock.h"
+#include "game/DodgeWindowGame.h"
 #include "game/GhostClones.h"
 #include "game/HitLog.h"
 #include "game/Mushin.h"
@@ -577,9 +578,9 @@ bool HasBlade() { return g_bladeTick != 0 && GetTickCount64() - g_bladeTick <= k
 void NoteGuard(const Weapon* weapon, uintptr_t owner, blade::Guard guard, bool byMod,
                double now) {
     // A perfect the mod judged: the game's grade of this attack makes it the game's perfect
-    // (ParryWindow.h ForcedStart, DodgeWindowGame.cpp), its slow motion and counter window.
+    // (ParryWindow.h ForceGrade, DodgeWindowGame.cpp), its slow motion and counter window.
     if (guard == blade::Guard::Perfect && weapon && weapon->weapon) {
-        parrywindow::PerfectIntents().Note(weapon->weapon, GetTickCount64());
+        dodgewindow::NoteParryPerfect(weapon->weapon, byMod);
     }
     g_lastGuard.at = now;
     g_lastGuard.owner = owner;
@@ -1385,6 +1386,20 @@ bool Meets(uintptr_t request) {
         at.blades,
         !held ? "no blade" : g_twoHands ? "both hands" : "one hand", g_before,
         held && reverse ? " (reverse grip)" : "");
+    // A perfect the mod judged with the game's guard up (the asked guard still held, or LB down):
+    // the hit goes to the game, whose grade of it is made its perfect parry (DodgeWindowGame.cpp)
+    // with its slow motion and counter. Met by the mod, the hit would be dropped before the game
+    // ever graded it (live 2026-12-10 20:15:26: "no LB in time, so the mod meets it": perfect,
+    // and no perfect of the game's).
+    if (held && guard == blade::Guard::Perfect && g_gameParry.load(std::memory_order_relaxed) &&
+        (directblock::Held().Holding(GetTickCount64()) || input::LeftShoulderDown())) {
+        NoteGuard(weapon, owner, guard, false, now);
+        NoteHitNotMet(owner, "left to the game's guard (a perfect the mod judged)", -1.0, now);
+        Log("parry: perfect (mod), the game's guard up: the attack by %llX goes to the game for its "
+            "perfect parry",
+            static_cast<unsigned long long>(owner));
+        return false;
+    }
     // The forearms (hand_to_hand.txt): one of them takes it when it is the nearest guard that
     // met it. The mod meets it: no LB here (the katana may be stored; LB would draw it).
     if (arms) {

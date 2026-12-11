@@ -26,6 +26,8 @@
 //     attacker's weapon on Jin (+0x86F2DA) within kIntentMs, the guard's start is put inside the
 //     perfect window (ForcedStart), so the game's own PerfectReversed follows (its slow motion
 //     and counter window), whenever its guard is up then.
+//   - 20:15 live, still none: Jin has no Perfect Parry technique, so the game gives no perfect
+//     window at all; one is granted for those attacks (ForceGrade, below).
 
 #include <atomic>
 #include <cmath>
@@ -93,42 +95,181 @@ inline blade::PoleParry Pole(blade::PoleParry p, float x) {
     return p;
 }
 
-// The guard's start the game grades with, for an attack the mod judged perfect: inside the
-// perfect window [win1, win4] (kept if it is already, else win1). Unchanged without the intent
-// or without a perfect window (no PerfectReversal permission, -14400).
-inline int ForcedStart(int start, const int win[5], bool intent) {
-    if (!intent || win[1] == kNone || win[4] == kNone || win[1] > win[4]) return start;
-    if (start != kNone && start >= win[1] && start <= win[4]) return start;
-    return win[1];
+// 2026-12-10 20:15, live: "Why am I not getting perfect parries right now?" The mod judged
+// perfects, every grade said "perfect from -1.000": win[1] is -14400 for Jin in every log of the
+// day. +0xB119E0 writes -14400 into win[1] for one reason only (+0xB11DF0): Jin has not the
+// permission 0x2A PerfectReversal (+0x8E87A0, the player's bytes at person +0x4288; the
+// technique "Perfect Parry", not learned on this save), and 0x2A is read nowhere else in the exe.
+// With no win[1] the grade's test (+0x86F2E7) goes straight to the plain parry, or (the guard
+// held for 30 s, its start long before win[0]) to the block. So for an attack the mod judged
+// perfect the grade's frame gets a perfect window too: GRANTED, the mod's own judgment standing
+// in for the technique (its slow motion, stagger and counter are the game's). Only for those
+// attacks: the game's own LB grades are left as they are.
+
+inline constexpr int kTicksPerSecond = 1440;  // the game's clock
+// A granted perfect window: the last 0.05 s before the strike (the game's own shortest, rows 2
+// and 3 of its table), never before the parry window's start.
+inline constexpr int kGrantTicks = 72;
+// The same attack: a later grade's strike within this of the first one's (its timing settles).
+inline constexpr int kSameAttackTicks = 360;   // 0.25 s
+// A judged perfect still stands this long after the strike it was bound to.
+inline constexpr int kAfterStrikeTicks = 360;  // 0.25 s
+
+// What the grade's window test got for one attack.
+enum class Force : uint8_t {
+    NoIntent,  // the mod judged no perfect for it: the game's own grade
+    NoWindow,  // no parry window (no strike time, or it is past): left alone
+    Kept,      // the guard's start already inside the perfect window
+    Moved,     // the guard's start put inside it
+};
+struct Forced {
+    int start = kNone;        // the guard's start to grade with
+    int perfectFrom = kNone;  // win[1] to grade with
+    Force how = Force::NoIntent;
+    bool granted = false;     // win[1] was -14400 (no PerfectReversal): the mod's
+};
+
+// The guard's start and win[1] the game grades with, for an attack the mod judged perfect: the
+// start inside the perfect window [win1, win4] (kept if it is already, else win1); with no
+// win[1] of the game's (-14400), one granted: max(win0, win4 - kGrantTicks).
+inline Forced ForceGrade(int start, const int win[5], bool intent) {
+    Forced f;
+    f.start = start;
+    f.perfectFrom = win[1];
+    if (!intent) return f;
+    if (win[4] == kNone || win[0] == kNone || win[0] > win[4]) {
+        f.how = Force::NoWindow;
+        return f;
+    }
+    if (win[1] == kNone || win[1] < win[0] || win[1] > win[4]) {
+        f.granted = win[1] == kNone;
+        if (!f.granted) {  // not the game's shape: left alone
+            f.how = Force::NoWindow;
+            return f;
+        }
+        f.perfectFrom = win[4] - kGrantTicks > win[0] ? win[4] - kGrantTicks : win[0];
+    }
+    if (start != kNone && start >= f.perfectFrom && start <= win[4]) {
+        f.how = Force::Kept;
+        return f;
+    }
+    f.start = f.perfectFrom;
+    f.how = Force::Moved;
+    return f;
+}
+
+// The old name, for the start alone.
+inline int ForcedStart(int start, const int win[5], bool intent) { return ForceGrade(start, win, intent).start; }
+
+// One attack the mod judged perfect, from the judgment to the game's answer, for the log line
+// "parry: perfect (mod) -> the game's perfect: yes/no (why)".
+enum class Outcome : uint8_t {
+    Waiting,     // nothing yet
+    Graded,      // the game graded the attack on Jin, his guard not up
+    NoWindow,    // his guard up, but +0xB119E0 gave no window (no strike time)
+    Forced,      // the window test ran with the forced start: perfect follows
+    Perfect,     // the game's perfect branch (+0x86F308)
+    Plain,       // the game's plain parry branch (+0x86F316) after all
+};
+
+// Why the game's perfect did not come, for the log (Outcome at the end, and whether the mod met
+// the hit itself, dropping it before the game saw it).
+inline const char* WhyNot(Outcome o, bool byMod) {
+    switch (o) {
+        case Outcome::Waiting:
+            return byMod ? "the mod met the hit itself and dropped it: the game never graded it"
+                         : "the game never graded that attack on Jin (it missed, or the mod met it)";
+        case Outcome::Graded:
+            return "the game graded it with his guard down (no guard of the game's when it landed)";
+        case Outcome::NoWindow:
+            return "his guard was up, but the attack had no parry window then (+0xB119E0 said no)";
+        case Outcome::Plain:
+            return "the game's grade went to the plain parry after the forced start";
+        case Outcome::Forced:
+            return "the window test was forced, but the game's perfect branch (+0x86F308) was not seen";
+        case Outcome::Perfect:
+            return "";
+    }
+    return "";
 }
 
 // The attacks the mod judged perfect just now (their weapons), for the game's grade: a few slots,
-// lock-free (BlockHit writes on its thread, the grade reads on the game's).
+// lock-free (BlockHit writes on its thread, the grade reads on the game's). A judgment stands for
+// that ONE attack: the first grade that has a strike time binds it, later grades of the same
+// strike (the game grades an attack several times) are forced too, another strike is not.
 class Intents {
 public:
-    void Note(uintptr_t weapon, uint64_t tick) {
+    void Note(uintptr_t weapon, uint64_t tick, bool byMod = false) {
         if (!weapon) return;
-        for (Slot& s : slots_) {
-            if (s.weapon.load(std::memory_order_relaxed) == weapon) {
-                s.tick.store(tick, std::memory_order_relaxed);
-                return;
+        Slot* s = nullptr;
+        for (Slot& t : slots_) {
+            if (t.weapon.load(std::memory_order_relaxed) == weapon) {
+                s = &t;
+                break;
             }
         }
-        Slot& s = slots_[next_.fetch_add(1, std::memory_order_relaxed) % kSlots];
-        s.tick.store(tick, std::memory_order_relaxed);
-        s.weapon.store(weapon, std::memory_order_relaxed);
+        if (!s) s = &slots_[next_.fetch_add(1, std::memory_order_relaxed) % kSlots];
+        s->tick.store(0, std::memory_order_relaxed);
+        s->weapon.store(weapon, std::memory_order_relaxed);
+        s->impact.store(kNone, std::memory_order_relaxed);
+        s->outcome.store(static_cast<uint8_t>(Outcome::Waiting), std::memory_order_relaxed);
+        s->byMod.store(byMod, std::memory_order_relaxed);
+        s->granted.store(false, std::memory_order_relaxed);
+        s->logged.store(false, std::memory_order_relaxed);
+        s->tick.store(tick, std::memory_order_relaxed);
     }
-    // Fresh: noted within `ms` before `now`. Taken once: a second grade of the same attack is the
-    // game's own.
-    bool Take(uintptr_t weapon, uint64_t now, uint64_t ms = kIntentMs) {
-        if (!weapon) return false;
-        for (Slot& s : slots_) {
-            if (s.weapon.load(std::memory_order_relaxed) != weapon) continue;
-            const uint64_t t = s.tick.load(std::memory_order_relaxed);
-            if (t && now >= t && now - t <= ms) {
-                s.tick.store(0, std::memory_order_relaxed);
-                return true;
+    // Does a judged perfect stand for this grade of `weapon`'s attack? `now` in ms, `impact` the
+    // grade's strike time (kNone: not known), `gameNow` the game's clock (1/1440 s).
+    bool Claim(uintptr_t weapon, uint64_t now, int impact, int gameNow, uint64_t ms = kIntentMs) {
+        Slot* s = Find(weapon, now, ms);
+        if (!s) return false;
+        const int bound = s->impact.load(std::memory_order_relaxed);
+        if (bound != kNone) {
+            if (gameNow != kNone && gameNow > bound + kAfterStrikeTicks) return false;  // past it
+            if (impact != kNone && (impact < bound - kSameAttackTicks || impact > bound + kSameAttackTicks)) {
+                return false;  // another strike
             }
+            return true;
+        }
+        if (impact != kNone) s->impact.store(impact, std::memory_order_relaxed);
+        return true;
+    }
+    // The old way: a claim with no strike time.
+    bool Take(uintptr_t weapon, uint64_t now, uint64_t ms = kIntentMs) {
+        return Claim(weapon, now, kNone, kNone, ms);
+    }
+    // What the game did with a judged attack: kept as the furthest step (Perfect and Plain end it).
+    void Mark(uintptr_t weapon, uint64_t now, Outcome o, bool granted = false, uint64_t ms = kIntentMs) {
+        Slot* s = Find(weapon, now, ms);
+        if (!s) return;
+        const uint8_t was = s->outcome.load(std::memory_order_relaxed);
+        if (was == static_cast<uint8_t>(Outcome::Perfect) || was == static_cast<uint8_t>(Outcome::Plain)) return;
+        if (static_cast<uint8_t>(o) > was) s->outcome.store(static_cast<uint8_t>(o), std::memory_order_relaxed);
+        if (granted) s->granted.store(true, std::memory_order_relaxed);
+    }
+    // One answer per judged attack, once: `yes` the game's perfect came; else when the judgment
+    // ran out (`now` past it) with what stopped it. False: nothing to say (yet).
+    struct Answer {
+        uintptr_t weapon = 0;
+        bool yes = false;
+        bool granted = false;
+        bool byMod = false;
+        Outcome outcome = Outcome::Waiting;
+    };
+    bool NextAnswer(uint64_t now, Answer* out, uint64_t ms = kIntentMs) {
+        for (Slot& s : slots_) {
+            const uint64_t t = s.tick.load(std::memory_order_relaxed);
+            if (!t || s.logged.load(std::memory_order_relaxed)) continue;
+            const auto o = static_cast<Outcome>(s.outcome.load(std::memory_order_relaxed));
+            const bool done = o == Outcome::Perfect || o == Outcome::Plain || (now >= t && now - t > ms);
+            if (!done) continue;
+            if (s.logged.exchange(true, std::memory_order_relaxed)) continue;
+            out->weapon = s.weapon.load(std::memory_order_relaxed);
+            out->outcome = o;
+            out->yes = o == Outcome::Perfect;
+            out->granted = s.granted.load(std::memory_order_relaxed);
+            out->byMod = s.byMod.load(std::memory_order_relaxed);
+            return true;
         }
         return false;
     }
@@ -138,7 +279,21 @@ private:
     struct Slot {
         std::atomic<uintptr_t> weapon{0};
         std::atomic<uint64_t> tick{0};
+        std::atomic<int> impact{kNone};
+        std::atomic<uint8_t> outcome{0};
+        std::atomic<bool> byMod{false};
+        std::atomic<bool> granted{false};
+        std::atomic<bool> logged{true};
     };
+    Slot* Find(uintptr_t weapon, uint64_t now, uint64_t ms) {
+        if (!weapon) return nullptr;
+        for (Slot& s : slots_) {
+            if (s.weapon.load(std::memory_order_relaxed) != weapon) continue;
+            const uint64_t t = s.tick.load(std::memory_order_relaxed);
+            if (t && now >= t && now - t <= ms) return &s;
+        }
+        return nullptr;
+    }
     Slot slots_[kSlots];
     std::atomic<unsigned> next_{0};
 };

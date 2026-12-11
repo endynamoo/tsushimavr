@@ -603,6 +603,165 @@ void WatchCards(uint64_t now) {
     }
 }
 
+// --- The stuck HUD notice (GameMenu.h StuckNoticeText, NoticeTarget) ----------------------------
+//
+// The owner (2026-12-10): "The banner is still in the way." Every kNoticeScanMs the shown non-menu
+// screens' trees are looked through for the notice's text; its widget is hidden with the game's
+// Hide (a CUi: +0x75E cleared, faded out). Between looks the widget found is hidden again at once
+// if the game shows it again (checked by its vtable, its parent and its screen, so a freed node
+// is never called). No widget of its own: the notice's text boxes are faded (their colour's alpha
+// 0) so at least the words go. Nothing while a game menu is up.
+constexpr uint64_t kNoticeScanMs = 1000;
+constexpr int kNoticeWalk = 3000;  // the most nodes walked under one screen
+
+struct NoticeFound {
+    int screen = -1;
+    uintptr_t screenObject = 0;
+    uintptr_t node = 0;  // the widget hidden (0: none, the text faded)
+    uintptr_t vtable = 0;
+    uintptr_t parent = 0;
+};
+NoticeFound g_notice;
+uint64_t g_noticeScan = 0;
+uint64_t g_noticeFirst = 0;  // the first look (the "looked through" line a minute later)
+int g_noticeHides = 0;    // the game's Hide called for it
+int g_noticeFades = 0;    // its text faded
+bool g_noticeLogged = false;
+bool g_noticeScanLogged = false;
+std::vector<Node> g_noticeNodes;
+std::vector<NoticeNode> g_noticeTree;
+
+bool WriteColour(uintptr_t box, uint32_t colour) {
+    __try {
+        *reinterpret_cast<volatile uint32_t*>(box + kColour) = colour;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool NodeShown(uintptr_t node) {
+    uint8_t shown = 0;
+    return R(node + kShown, &shown) && shown != 0;
+}
+
+// The widget found last time, if it is still that node in that screen.
+bool NoticeStillThere() {
+    if (!g_notice.node) return false;
+    const Screen s = ReadScreen(g_notice.screen);
+    if (!s.present || s.object != g_notice.screenObject) return false;
+    if (g_notice.node == g_notice.screenObject) return VtableOf(g_notice.node) == g_notice.vtable;
+    return VtableOf(g_notice.node) == g_notice.vtable && P(g_notice.node + kParent) == g_notice.parent;
+}
+
+void HideNotice(uint64_t now, bool hideOk) {
+    if (g_menuUp.load(std::memory_order_relaxed) > 0) return;
+    // Between looks: the widget found, hidden again as soon as the game shows it.
+    if (g_notice.node && NoticeStillThere() && NodeShown(g_notice.node) && hideOk &&
+        CallHide(g_notice.node)) {
+        ++g_noticeHides;
+    }
+    if (g_noticeScan && now - g_noticeScan < kNoticeScanMs) return;
+    g_noticeScan = now;
+    if (!g_noticeFirst) g_noticeFirst = now;
+    const uintptr_t b = Base();
+    int screens = 0, boxes = 0;
+    for (int id = 0; id < kScreenCount; ++id) {
+        const Screen s = ReadScreen(id);
+        // The screen hidden last time is still looked through (hidden itself, when the notice
+        // was all of it), so it is known whether the notice is still in it.
+        const bool lastOne = id == g_notice.screen && s.present && !s.menu;
+        if (!NoticeScreen(id, s) && !lastOne) continue;
+        FindChildOffset(s.object);
+        if (!g_childOffset) return;
+        ++screens;
+        Walk(s.object, kNoticeWalk, &g_noticeNodes);
+        g_noticeTree.clear();
+        std::vector<std::string> texts;
+        int match = -1;
+        for (size_t k = 0; k < g_noticeNodes.size(); ++k) {
+            const uintptr_t node = g_noticeNodes[k].node;
+            const uintptr_t vt = VtableOf(node);
+            NoticeNode n;
+            n.depth = g_noticeNodes[k].depth;
+            n.ui = k == 0 || vt == b + kUiVtable || vt == b + kMenuVtable;
+            n.box = vt == b + kTextBoxVtable;
+            std::string text;
+            if (n.box) {
+                ++boxes;
+                uint64_t textId = ~0ull;
+                R(node + kTextId, &textId);
+                text = BoxText(node, textId, true);
+                n.text = !text.empty();
+                n.notice = StuckNoticeText(text);
+                if (n.notice && match < 0) match = static_cast<int>(k);
+            }
+            texts.push_back(text);
+            g_noticeTree.push_back(n);
+        }
+        if (match < 0) continue;
+        const int target = NoticeTarget(g_noticeTree, match);
+        if (target >= 0) {
+            const uintptr_t node = g_noticeNodes[target].node;
+            g_notice.screen = id;
+            g_notice.screenObject = s.object;
+            g_notice.node = node;
+            g_notice.vtable = VtableOf(node);
+            g_notice.parent = P(node + kParent);
+            const bool shown = NodeShown(node);
+            const bool hid = shown && hideOk && CallHide(node);
+            if (hid) ++g_noticeHides;
+            if (!g_noticeLogged) {
+                g_noticeLogged = true;
+                int nodes = 0;
+                std::string words;
+                for (int k = target; k < static_cast<int>(g_noticeTree.size()) &&
+                                     (k == target || g_noticeTree[k].depth > g_noticeTree[target].depth);
+                     ++k) {
+                    ++nodes;
+                    if (!texts[k].empty()) words += (words.empty() ? "\"" : " | \"") + texts[k] + "\"";
+                }
+                Log("hud notice: the game's stuck notice (%s) found on screen %d %s: its widget %s "
+                    "(vtable %s, depth %d, %d nodes) %s with the game's Hide; hidden again whenever "
+                    "the game shows it (keep_notice in game_menu.txt keeps it)",
+                    words.c_str(), id, ScreenName(id), Ptr(node).c_str(),
+                    Rva(g_notice.vtable).c_str(), g_noticeTree[target].depth, nodes,
+                    hid ? "hidden" : shown ? "NOT hidden (Hide not this build's, or failed)"
+                                           : "already hidden");
+            }
+        } else {
+            // No widget of its own: fade the notice's words (every text box with its text).
+            g_notice = NoticeFound{};
+            int faded = 0;
+            for (size_t k = 0; k < g_noticeTree.size(); ++k) {
+                if (!g_noticeTree[k].notice) continue;
+                uint32_t colour = 0;
+                if (R(g_noticeNodes[k].node + kColour, &colour) && (colour & 0xFF000000u) &&
+                    WriteColour(g_noticeNodes[k].node, colour & 0x00FFFFFFu)) {
+                    ++faded;
+                }
+            }
+            g_noticeFades += faded;
+            if (!g_noticeLogged) {
+                g_noticeLogged = true;
+                Log("hud notice: the game's stuck notice (\"%s\") found on screen %d %s, but no "
+                    "widget of its own under %d nodes / %d texts: its words faded (%d text boxes; "
+                    "the card behind stays; keep_notice in game_menu.txt keeps it)",
+                    texts[match].c_str(), id, ScreenName(id), kNoticeNodes, kNoticeOtherTexts, faded);
+            }
+        }
+        return;
+    }
+    // Not found anywhere: nothing is hidden between looks (a later notice on that widget shows).
+    g_notice = NoticeFound{};
+    if (!g_noticeScanLogged && screens > 0 && now - g_noticeFirst > 60000) {
+        // Once, for the next session's reading: what was looked through.
+        g_noticeScanLogged = true;
+        Log("hud notice: looked through %d shown HUD screens (%d text boxes): no stuck notice%s",
+            screens, boxes, g_noticeLogged ? " now (it was found before)" : " so far");
+    }
+}
+
 }  // namespace
 
 void OnGameThread(uint64_t now) {
@@ -620,6 +779,14 @@ void OnGameThread(uint64_t now) {
         g_menuFirst.store(first, std::memory_order_relaxed);
         g_menuRead.store(true, std::memory_order_relaxed);
         WatchCards(now);
+        bool keep = false;
+        {
+            std::lock_guard lock(g_settingsMutex);
+            keep = g_settings.keepNotice;
+        }
+        static int hideOk = -1;
+        if (hideOk < 0) hideOk = Same(Base() + kHide, kHideBytes, sizeof(kHideBytes)) ? 1 : 0;
+        if (!keep) HideNotice(now, hideOk == 1);
     }
     if (!g_on.load(std::memory_order_relaxed)) return;
     Settings settings;
@@ -711,7 +878,8 @@ void ReadSettings(const std::wstring& dir) {
     {
         std::lock_guard lock(g_settingsMutex);
         changed = s.probe != g_settings.probe || s.everyMs != g_settings.everyMs ||
-                  s.nodes != g_settings.nodes || s.text != g_settings.text || s.hud != g_settings.hud;
+                  s.nodes != g_settings.nodes || s.text != g_settings.text || s.hud != g_settings.hud ||
+                  s.keepNotice != g_settings.keepNotice;
         g_settings = s;
         g_dir = dir;
     }

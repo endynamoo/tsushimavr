@@ -917,6 +917,8 @@ void TestHold() {
               std::string::npos);
 }
 
+void TestNoticeLive();
+
 // A notice that never goes (the UI audit, bouts 270 to 281: "NEW GHOST WEAPON AVAILABLE").
 void TestNotice() {
     Near("notice: default notice_max", Settings{}.noticeMax, 8.0f);
@@ -1004,10 +1006,99 @@ void TestNotice() {
     Check("shader: the notice grid matches NoticePoint", grid);
     Check("shader: the notice weight matches NoticeWeight",
           text.find("frac(sin(at.x * 12.9898 + at.y * 78.233) * 43758.5453)") != std::string::npos);
-    Check("shader: bit 16 takes the banner's region out",
-          text.find("float noticeOff = step(15.5, bits);") != std::string::npos &&
-              text.find("keep = keep * (1.0 - input.notice.z * PartAlpha(uv, float4(0.65, 0.36, 1.00, 0.72)));") !=
+    Check("shader: bit 16 takes the banner's region out, bit 32 only the card's rows",
+          text.find("float noticeCard = step(31.5, bits);") != std::string::npos &&
+              text.find("float noticeOff = step(15.5, bits);") != std::string::npos &&
+              text.find("o.notice = float4(notice.x, notice.y, noticeOff * on, noticeCard);") !=
+                  std::string::npos &&
+              text.find("keep = keep * (1.0 - input.notice.z * PartAlpha(uv, float4(0.65, lerp(0.36, 0.50, input.notice.w), 1.00, 0.72)));") !=
                   std::string::npos);
+    Check("notice: the card's rows inside the banner",
+          NoticeCardPart().u0 == BannerPart().u0 && NoticeCardPart().u1 == BannerPart().u1 &&
+              NoticeCardPart().v1 == BannerPart().v1 && NoticeCardPart().v0 > BannerPart().v0 &&
+              NoticeCardPart().v0 <= 0.52f);
+    TestNoticeLive();
+}
+
+// The 2026-12-10 20:38 run (tsushimavr.log): the card read cover 28 to 31, signature 0.403 to
+// 0.417, with odd frames (hit flashes) between; it was taken out after 8 s and back 0.25 s later.
+void TestNoticeLive() {
+    const float dt = 1.0f / 72.0f;
+    const auto at = [](float cover, float signature, float* c, float* w) {
+        *c = cover;
+        *w = cover * signature;
+    };
+    float c = 0, w = 0;
+    Check("notice: the logged card is the card", NoticeIsCard(29.8f, 0.417f) &&
+                                                     NoticeIsCard(28.5f, 0.403f) &&
+                                                     NoticeIsCard(31.3f, 0.411f));
+    Check("notice: a small mark is not the card", !NoticeIsCard(8.0f, 0.41f));
+    Check("notice: another signature is not the card", !NoticeIsCard(30.0f, 0.55f));
+    {
+        // The card from play start: out within 3 s, not before kNoticeCardS.
+        NoticeHold h;
+        float firstOff = -1.0f;
+        for (int f = 0; f < 72 * 4; ++f) {
+            const float t = f * dt;
+            at(29.8f + 1.5f * std::sin(t * 7.0f), 0.41f + 0.006f * std::sin(t * 3.0f), &c, &w);
+            if (h.Update(c, w, dt, 8.0f) && firstOff < 0.0f) firstOff = t;
+        }
+        Check("notice: the card is out within 3 s", firstOff > 0.0f && firstOff <= 3.0f);
+        Check("notice: not before kNoticeCardS", firstOff >= kNoticeCardS - 0.05f);
+        Check("notice: as the card (its rows only)", h.off && h.card);
+        // An odd frame (a hit's flash: cover 15, another signature) keeps it out.
+        at(15.0f, 0.6f, &c, &w);
+        h.Update(c, w, dt, 8.0f);
+        h.Update(c, w, dt, 8.0f);
+        at(28.0f, 0.415f, &c, &w);
+        Check("notice: odd frames keep it out (20:39:46.692)", h.Update(c, w, dt, 8.0f) && h.taken == 1);
+        // 0.4 s of something else over it: still out.
+        bool out = true;
+        for (int f = 0; f < 29; ++f) {
+            at(40.0f, 0.55f, &c, &w);
+            out = h.Update(c, w, dt, 8.0f) && out;
+        }
+        Check("notice: a short change keeps it out", out);
+        at(29.0f, 0.41f, &c, &w);
+        h.Update(c, w, dt, 8.0f);
+        // A change that lasts: a new picture, back on the headset.
+        for (int f = 0; f < 72; ++f) {
+            at(40.0f, 0.55f, &c, &w);
+            h.Update(c, w, dt, 8.0f);
+        }
+        Check("notice: a lasting change is shown again", !h.off && !h.card);
+    }
+    {
+        // An unknown still picture keeps notice_max, with odd frames every second.
+        NoticeHold h;
+        float firstOff = -1.0f;
+        for (int f = 0; f < 72 * 10; ++f) {
+            at(f % 72 == 0 ? 2.0f : 12.0f, 0.62f, &c, &w);
+            if (h.Update(c, w, dt, 8.0f) && firstOff < 0.0f) firstOff = f * dt;
+        }
+        Check("notice: an unknown picture waits notice_max through odd frames",
+              firstOff >= 7.9f && firstOff <= 8.2f && !h.card);
+    }
+    {
+        // A slow drift of the same picture is the same picture.
+        NoticeHold h;
+        for (int f = 0; f < 72 * 10; ++f) {
+            const float k = static_cast<float>(f) / (72.0f * 10.0f);
+            at(20.0f + 10.0f * k, 0.60f + 0.05f * k, &c, &w);
+            h.Update(c, w, dt, 8.0f);
+        }
+        Check("notice: a slow drift is the same picture", h.off && h.taken == 1);
+    }
+    {
+        // notice_max under kNoticeCardS wins.
+        NoticeHold h;
+        float firstOff = -1.0f;
+        for (int f = 0; f < 72 * 3; ++f) {
+            at(30.0f, 0.41f, &c, &w);
+            if (h.Update(c, w, dt, 1.0f) && firstOff < 0.0f) firstOff = f * dt;
+        }
+        Check("notice: notice_max under the card's hold wins", firstOff > 0.9f && firstOff < 1.1f);
+    }
 }
 
 }  // namespace

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 // The game's perfect-dodge window, widened (dodge_counter.txt `dodge_window <x>`; DodgeWindow.h,
 // docs/DODGE-WINDOW.md). Three mid hooks [static, build v1053.9.1110.1020]: +0xB11C94 in the
 // attack's windows (+0xB119E0, the player's branch) scales win[3]; +0xB21114 and the two ends of
@@ -19,6 +21,12 @@ void Set(float x);
 // dodge_counter.txt's `parry_window` (ParryWindow.h): the game's perfect-parry window (hooked
 // here) and the mod's own perfect-parry thresholds (parrywindow::X(), read where they grade).
 void SetParry(float x, float perfectSpeed);
+
+// A perfect parry the mod judged against `weapon`'s attack (BlockHit.cpp): the game's grade of
+// that attack makes it the game's perfect (ParryWindow.h ForceGrade), and one log line says
+// whether it did ("parry: perfect (mod) -> the game's perfect: yes/no (why)"). `byMod`: the mod
+// met the hit itself.
+void NoteParryPerfect(uintptr_t weapon, bool byMod);
 
 // The feature table's row (src/feature/Features.cpp): the install and the removal.
 feature::Feature& TableRow();

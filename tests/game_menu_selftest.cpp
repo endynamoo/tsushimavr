@@ -370,6 +370,81 @@ void Experience() {
     Check("xp log: a session's most", gate.Lines() == px::kMost && more == px::kMost - px::kFree - 1);
 }
 
+// The stuck "NEW GHOST WEAPON AVAILABLE" HUD notice (owner 2026-12-10): its text, the screens
+// looked through and the widget hidden.
+void Notices() {
+    Check("notice: the title", StuckNoticeText("NEW GHOST WEAPON AVAILABLE"));
+    Check("notice: mixed case", StuckNoticeText("New Ghost Weapon Available"));
+    Check("notice: the second line", StuckNoticeText("OPEN THE MENU TO UNLOCK"));
+    Check("notice: not the prompt", !StuckNoticeText("PRESS TO VIEW"));
+    Check("notice: not other text", !StuckNoticeText("Pin (760 m)") && !StuckNoticeText(""));
+    Check("keep_notice", Parse("keep_notice").keepNotice && !Parse("probe").keepNotice &&
+                             !Parse("keep_notice").unknown && !Parse("keep_notice").probe);
+
+    Screen hud;
+    hud.present = true;
+    hud.shown = true;
+    Check("notice: a shown HUD screen is looked through", NoticeScreen(8, hud));
+    Screen hidden = hud;
+    hidden.shown = false;
+    Check("notice: not a hidden one", !NoticeScreen(8, hidden));
+    Check("notice: not the game menu's pages", !NoticeScreen(32, hud) && !NoticeScreen(31, hud));
+    Check("notice: not the cards", !NoticeScreen(85, hud) && !NoticeScreen(86, hud));
+    Screen menu = hud;
+    menu.menu = true;
+    Check("notice: not a CMenu", !NoticeScreen(73, menu));
+
+    // A HUD screen: health (3 boxes), then the notice's widget (a CUi with an image, a group of
+    // its two lines, and the prompt), then the objective.
+    auto node = [](int depth, bool ui, bool box = false, bool text = false, bool notice = false) {
+        NoticeNode n;
+        n.depth = depth;
+        n.ui = ui;
+        n.box = box;
+        n.text = text;
+        n.notice = notice;
+        return n;
+    };
+    std::vector<NoticeNode> tree = {
+        node(0, true),                          // 0 the screen
+        node(1, true),                          // 1 health
+        node(2, false, true, true),             // 2
+        node(2, false, true, true),             // 3
+        node(2, false, true, true),             // 4
+        node(1, true),                          // 5 the notice's widget
+        node(2, false),                         // 6 its image
+        node(2, true),                          // 7 its lines (a CUi)
+        node(3, false, true, true, true),       // 8 NEW GHOST WEAPON AVAILABLE
+        node(3, false, true, true, true),       // 9 OPEN THE MENU TO UNLOCK
+        node(2, false, true, true),             // 10 PRESS (>) TO VIEW
+        node(1, true),                          // 11 the objective
+        node(2, false, true, true),             // 12
+    };
+    Check("notice: the widget, not the lines or the screen", NoticeTarget(tree, 8) == 5);
+    Check("notice: from the second line too", NoticeTarget(tree, 9) == 5);
+    Check("notice: not a text box that is not the notice", NoticeTarget(tree, 10) == -1);
+    Check("notice: out of range", NoticeTarget(tree, -1) == -1 && NoticeTarget(tree, 99) == -1);
+
+    // The notice alone on its screen: the screen itself.
+    std::vector<NoticeNode> alone = {node(0, true), node(1, false), node(1, false, true, true, true),
+                                     node(1, false, true, true)};
+    Check("notice: alone on its screen: the screen", NoticeTarget(alone, 2) == 0);
+
+    // Its widget is not a CUi and the screen holds more: nothing to hide (the text faded).
+    std::vector<NoticeNode> bare = tree;
+    bare[5].ui = false;
+    bare[7].ui = false;
+    Check("notice: no CUi of its own: none", NoticeTarget(bare, 8) == -1);
+    bare[7].ui = true;
+    Check("notice: only the lines' CUi: the lines", NoticeTarget(bare, 8) == 7);
+
+    // A big widget (many texts) is never taken.
+    std::vector<NoticeNode> big = {node(0, true), node(1, true)};
+    big.push_back(node(2, false, true, true, true));
+    for (int i = 0; i < kNoticeOtherTexts + 1; ++i) big.push_back(node(2, false, true, true));
+    Check("notice: a widget with more text than the notice's: none", NoticeTarget(big, 2) == -1);
+}
+
 int main() {
     Parsing();
     Screens();
@@ -379,6 +454,7 @@ int main() {
     Deciding();
     Cards();
     Experience();
+    Notices();
     std::printf("game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

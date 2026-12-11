@@ -8,7 +8,9 @@
 // The game's side of GameMenu.h (game_menu.txt `probe`, docs/GAME-MENU.md): the game's screens,
 // their menus, the pause counts, the focus and the lit rows and tabs, logged whenever they
 // change; Ctrl+F10 writes a full dump to game_menu_dump_N.log. Read only: nothing of the game's
-// is written or called. Called from cutsceneskip::NoteImage on the game's thread.
+// is written or called, except the full-screen cards' close (Progression.h) and the stuck HUD
+// notice's Hide (GameMenu.h StuckNoticeText; `keep_notice` keeps it). Called from
+// cutsceneskip::NoteImage on the game's thread.
 namespace tsv::gamemenu {
 
 // Once per image of the main view, on the game's thread (any camera: play, menus, cutscenes).
