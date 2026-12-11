@@ -6,16 +6,40 @@ has releases.
 
 ## [Unreleased]
 
-### Pre-beta (unreleased)
+### v0.2.x: the pre-beta (2026-12-11)
 
-The pre-beta build, after the Onryō update. Placeholder: these are being worked on and are not in a release yet.
+The pre-beta, on top of the Onryō update (the version number is set at release). Release notes:
+[docs/release-notes/pre-beta-draft.md](docs/release-notes/pre-beta-draft.md). Marks as in the README.
 
-- **The spawner crash fix** (in progress): the extra-enemies spawner is turned off until its crash is fixed at the
-  root. Bigger groups and the Oni groups come back on with it.
-- **Perfect parries counted by the game** (in progress): a parry the mod judges perfect is to be given the game's own
-  perfect window, so it no longer counts as a plain block.
-- **The stuck "New Ghost Weapon" card** (in progress): the notice that can stay on screen is to be hidden at its
-  source.
+#### ✅ Confirmed in the headset (2026-12-11)
+- **The spawner crash's root fix:** a roster's per-member array is grown after each member the mod adds, so nothing
+  is written past its end. The spawner ran with no rosters destroyed.
+- **Perfect parries counted by the game:** a mod-judged perfect gets the game's own perfect window, with the guard
+  held until the strike (four seen in the headset).
+- **The "New Ghost Weapon" card removed at its source:** the game's reminder message is switched off where it is
+  queued (the log confirms it), with the old widget hide and pixel rule kept as safety nets.
+- **Iai Flash** works, but triggers too rarely; a fix is in progress.
+
+#### Fixed, not yet confirmed
+- **A crash at Jin's death:** a guard keeps an enemy roster from being destroyed before the game has ended it.
+
+#### 🧪 New and experimental
+- **Decapitation** (`dismember.txt`: `head_across`, `head_power`, `head_gap`): a killing cut across the neck takes the
+  head off, by the mod's own head or the game's; brutes, bosses, duelists and animals keep theirs. Mushin's strikes and
+  Kage-Kubi's kills go through the same path.
+- **Hit reactions, stage 1** (`hit_react.txt`, probe by default): a landed head punch turns the enemy's head with the
+  fist and springs it back in under half a second.
+- **Weapons P0:** one table of the game's 80 weapon types (`WeaponTypes.h`), so daggers, fire lances and torches are
+  known; `enemy_weapons.txt probe` logs poles and shields. What Jin can take is unchanged.
+- **The Legends spawn-in effect** for the spirit (`spirit.txt spawn_fx legends|smoke|off`), untested in the headset.
+- **Mesh slicing, stage 0:** a read-only probe (`slice.txt`, off without the file) that changes nothing on screen.
+
+#### Carried from the 0.2.35/0.2.36 builds
+- The game's frame-rate cap at twice the headset's refresh rate with alternate eyes, never lowered (`fps_cap.txt`).
+- `vr_aa.txt fsr_native`: the game's FSR as anti-aliasing at native resolution, no upscaler.
+
+#### Known issues
+- Abilities are free for now while their Resolve costs are replaced by a new Ki system.
 
 ### v0.2.36: the Onryō update (2026-12-10)
 
