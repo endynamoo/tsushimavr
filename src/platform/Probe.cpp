@@ -2273,6 +2273,10 @@ uint64_t FrameIndex() {
     return g_frame.load(std::memory_order_acquire);
 }
 
+uint64_t ExecuteCalls() {
+    return g_eclCalls.load(std::memory_order_relaxed);
+}
+
 void SetPresentCallback(PresentCallback callback) {
     g_presentCallback.store(callback, std::memory_order_relaxed);
 }
