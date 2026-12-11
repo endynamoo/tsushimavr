@@ -9,6 +9,7 @@
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
 #include "game/ItemBanner.h"
+#include "game/ItemGrantsGame.h"
 #include "xr/DebugPanelLayer.h"
 
 namespace tsv::itembanner {
@@ -37,6 +38,14 @@ void Act(const Verdict& v, const Config& c) {
                                         c.pitchDeg);
         Log("itembanner: \"%s\" shown as a banner (%s; %.0f s, lower left)", v.text.c_str(),
             KeptOut(v.source), c.seconds);
+        if (v.source != Source::Named) {
+            // The fallback: this one slipped past items.txt's block (a trainer, a cosmetic, a tier,
+            // a tool, or a grant the hook does not cover).
+            Log("itembanner: slipped past the item block (items.txt %s; %u of the game's grants "
+                "blocked so far, the last gear kind %d): the card came by another path",
+                itemgrants::Hooked() ? "hooked" : "NOT hooked", itemgrants::BlockedSoFar(),
+                itemgrants::LastBlockedKind());
+        }
     }
     if (v.cardHidden) {
         Log("itembanner: the HUD's card kept off the headset (it came with a new item; the game's "
@@ -50,6 +59,9 @@ void Act(const Verdict& v, const Config& c) {
 }  // namespace
 
 void ReadSwitch(const std::wstring& dir) {
+    // items.txt rides on this row's read: the game's own grants blocked at the source
+    // (ItemGrants.h); the banner below is the fallback for what still comes.
+    itemgrants::ReadSwitch(dir);
     static const wchar_t* kFile = L"item_banner.txt";
     bool there = false;
     const std::string text = switches::SwitchText(dir, kFile, &there);

@@ -500,6 +500,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // a banner at the lower left says what came; the mod ships it on, off with no file.
         // Words: on, off, seconds <s>, yaw <deg>, pitch <deg>.
         L"item_banner.txt",
+        // The game's own item grants (ItemGrants.h): `grants block` (the default, also with no
+        // file) keeps the story's helmets, masks, charms, armour and horse gear out of the
+        // inventory; `blockall` every gear kind; `allow` the game's own; `probe` logs only.
+        L"items.txt",
         L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
         L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",

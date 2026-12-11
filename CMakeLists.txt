@@ -56,6 +56,7 @@ add_library(tsushimavr SHARED
     src/game/BigJumpGame.cpp
     src/game/WarTableGame.cpp
     src/game/ItemBannerGame.cpp
+    src/game/ItemGrantsGame.cpp
     src/game/SpiritGame.cpp
     src/game/SpiritFxGame.cpp
     src/game/LungeGame.cpp
@@ -3456,6 +3457,10 @@ tsv_selftest(liberation_selftest)
 # pairing of a time stop, a reward screen and the HUD's card.
 #   build\bin\item_banner_selftest.exe
 tsv_selftest(item_banner_selftest)
+# The game's own item grants blocked at the source (src/game/ItemGrants.h): items.txt, the gear
+# kinds' groups and the verdict per grant.
+#   build\bin\item_grants_selftest.exe
+tsv_selftest(item_grants_selftest)
 # The camp catalogue (src/game/Camps.h, docs/CAMPS-AND-FORTRESSES.md).
 tsv_selftest(camps_selftest)
 
