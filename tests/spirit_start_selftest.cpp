@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "game/GameFade.h"
+#include "game/GamePause.h"
 #include "game/IkiGate.h"
 #include "game/SpiritStart.h"
 #include "game/StoryProbe.h"
@@ -247,7 +248,7 @@ struct Run {
     Sequence q;
     Seen s;
     int fadeOuts = 0, stamps = 0, places = 0, fadeIns = 0, summaries = 0, loud = 0, letGos = 0;
-    int dismounts = 0, withMount = 0;
+    int dismounts = 0, withMount = 0, pauseLetGos = 0;
     Act last;
 
     Run() {
@@ -266,6 +267,7 @@ struct Run {
         letGos += last.letGoGameBlack;
         dismounts += last.dismount;
         withMount += last.place && last.placeWithMount;
+        pauseLetGos += last.letGoPauses;
         return last;
     }
     // Passes until the step changes (at most `most`).
@@ -907,6 +909,99 @@ void TestDismount() {
     }
 }
 
+// The game's stray pause (GamePause.h; 2026-12-11, stuck on the shore): what counts as stray,
+// and when the sequence lets it go.
+void TestStrayPause() {
+    using tsv::gamepause::Counts;
+    using tsv::gamepause::Stray;
+    Check("pause: unread", Stray(Counts{}, false) == -1);
+    Check("pause: none", Stray(Counts{0, 0, 0, 0}, false) == 0);
+    Check("pause: the shore's (count 1, no reason)", Stray(Counts{1, 0, 0, 0}, false) == 1);
+    Check("pause: two stray", Stray(Counts{2, 0, 0, 0}, false) == 2);
+    Check("pause: an options menu is a reason", Stray(Counts{2, 0, 0, 1}, false) == 0);
+    Check("pause: a cutscene's reasons 1 and 2", Stray(Counts{2, 1, 2, 1}, false) == 0 &&
+                                                    Stray(Counts{1, 0, 1, 0}, false) == 0);
+    Check("pause: a menu screen up", Stray(Counts{1, 0, 0, 0}, true) == 0);
+    Check("pause: describe", Has(tsv::gamepause::Describe(Counts{1, 0, 0, 0}),
+                                 "count 1 (reason 1: 0, reason 2: 0, options menus: 0)"));
+    {
+        // The shore's run: the warp's pause from the stamp on; let go only as the view comes back.
+        Run r;
+        r.s.trigger = true;
+        r.Pass();
+        r.Until(Step::Stamp);
+        r.s.strayPauses = 1;
+        r.s.stampEnded = true;
+        r.s.stampTook = 237;
+        r.s.stampAsked = 237;
+        r.s.placeEnded = true;
+        r.s.placeDone = true;
+        r.Pass();
+        Check("pause: not under the stamp or the place", r.pauseLetGos == 0);
+        r.Until(Step::FadeIn);
+        Check("pause: let go with the fade in, the same pass", r.fadeIns == 1 && r.last.letGoPauses &&
+                                                                r.pauseLetGos == 1);
+        r.s.strayPauses = 0;  // it let go
+        r.Until(Step::Done);
+        Check("pause: once is enough", r.pauseLetGos == 1);
+        Check("pause: in the summary", Has(r.q.Summary(r.s.now, nullptr), "the game's stray pause let go (1 pass"));
+        Check("pause: watched after done", r.q.PauseWatch(r.s.now));
+        r.s.strayPauses = 1;  // back (the warp's pause late)
+        r.Pass();
+        Check("pause: late, after done: let go", r.last.letGoPauses && r.pauseLetGos == 2);
+        r.Pass(kPauseWatchMs);
+        Check("pause: the watch ends", !r.q.PauseWatch(r.s.now));
+        const int before = r.pauseLetGos;
+        r.Pass();
+        Check("pause: not after the watch", r.pauseLetGos == before);
+    }
+    {
+        // Never lets go: at most kMostPauseLetGos passes, kPauseLetGoEveryMs apart.
+        Run r;
+        r.s.trigger = true;
+        r.Pass();
+        r.Until(Step::Stamp);
+        r.s.strayPauses = 1;
+        r.s.stampEnded = true;
+        r.s.stampTook = 10;
+        r.s.stampAsked = 10;
+        r.s.placeEnded = true;
+        r.s.placeDone = true;
+        r.Until(Step::FadeIn);
+        r.Pass(kPauseLetGoEveryMs / 2);
+        Check("pause: not again before its time", r.pauseLetGos == 1);
+        for (int i = 0; i < 100; ++i) r.Pass(kPauseLetGoEveryMs);
+        Check("pause: at most its count", r.pauseLetGos == kMostPauseLetGos && r.q.pauseLetGos() == kMostPauseLetGos);
+    }
+    {
+        // A stamp that took nothing: the game's pauses are its own.
+        Run r;
+        r.s.trigger = true;
+        r.s.strayPauses = 1;
+        r.Pass();
+        r.Until(Step::Stamp);
+        r.s.stampEnded = true;
+        r.Until(Step::Done);
+        r.Pass();
+        Check("pause: nothing stamped: never let go", r.pauseLetGos == 0 && r.fadeIns == 1 && !r.q.PauseWatch(r.s.now));
+    }
+    {
+        // Unread counts (another build): nothing.
+        Run r;
+        r.s.trigger = true;
+        r.s.strayPauses = -1;
+        r.Pass();
+        r.Until(Step::Stamp);
+        r.s.stampEnded = true;
+        r.s.stampTook = 5;
+        r.s.stampAsked = 5;
+        r.s.placeEnded = true;
+        r.s.placeDone = true;
+        r.Until(Step::Done);
+        Check("pause: unread: never let go", r.pauseLetGos == 0);
+    }
+}
+
 int main() {
     TestWords();
     TestGuard();
@@ -922,6 +1017,7 @@ int main() {
     TestGameFade();
     TestIki();
     TestDismount();
+    TestStrayPause();
     std::printf("spirit_start_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
