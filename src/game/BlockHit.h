@@ -29,6 +29,12 @@ bool GuardForGame(unsigned ms, bool again, unsigned gapMs, bool keepLonger, cons
 void Remove();
 void SetOn(bool on);
 bool On();  // it is on, and ready: the game's own block can be left out
+// physical_blocks.txt's words (ParriesOnly.h): parries only (the default), or plain blocks back
+// with the word guard. Under parries only a blade, held guard or forearm held still or slow in
+// an attack's path blocks nothing (the hit lands), and LB goes to the game only for a parry.
+// Any thread.
+void SetParriesOnly(bool only);
+bool ParriesOnly();
 
 // The camera update only, which is on the thread of the game's hits. `hilt` and `tip` are the
 // drawn blade's ends in the world (cm), or null. `jin` is 0 when he is not the one to show.

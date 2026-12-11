@@ -59,7 +59,7 @@ removes all of these files.
 |---|---|---|---|
 | `no_arrow_assist.txt` | off | An arrow near an enemy is helped onto him a little | - |
 | `real_hits.txt` | on | Real swings of the katana hit enemies | empty file |
-| `physical_blocks.txt` | on | Block and parry with the real blade | empty file |
+| `physical_blocks.txt` | on | Parry with the real blade: a guard held still blocks nothing (the word guard brings plain blocks back) | empty file |
 | `game_parry.txt` | on | The blade makes the game's own blocks and parries (it presses LB) | empty file |
 | `damage_by_hit.txt` | on | Damage by how hard and where a swing hits | empty file |
 | `finishers.txt` | on | Killing swings become the game's finishers and executions | empty file |

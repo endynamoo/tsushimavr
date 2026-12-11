@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <limits>
+#include <string>
 
 #include "game/BladeBlock.h"
 #include "game/DodgeCounter.h"
@@ -12,6 +13,7 @@
 #include "game/SlowMotion.h"
 #include "game/Clash.h"
 #include "game/EnemyGuard.h"
+#include "game/ParriesOnly.h"
 #include "game/Recoil.h"
 #include "game/Sides.h"
 #include "xr/PadHold.h"
@@ -1162,6 +1164,61 @@ void TestPerfectGeometry() {
           std::isnan(tsv::blade::TowardPoint(chest, toward, chest)));
 }
 
+// Parries only (ParriesOnly.h, physical_blocks.txt, the owner 2026-12-11): a guard held still
+// blocks nothing; only a parry counts.
+void TestParriesOnly() {
+    Check("parries only: the default (an empty file)", ParseParriesOnly(""));
+    Check("parries only: its own word", ParseParriesOnly("parries_only\n"));
+    Check("parries only: guard brings plain blocks back", !ParseParriesOnly("guard\n"));
+    Check("parries only: guard on, and blocks, too", !ParseParriesOnly("Guard on") && !ParseParriesOnly("blocks"));
+    Check("parries only: a word that only holds guard is not it", ParseParriesOnly("guarding_foes 1"));
+    // The sword at the hit: held still at a right angle was a block; now nothing, the hit lands.
+    const Guard still = ClassifySwing(0.0f, 0.0f, true);
+    Check("parries only: a still blade was a block", still == Guard::Block);
+    Check("parries only: a still blade is no guard",
+          ParriesOnlyGrade(still, 0.0f, kSoftSwing) == Guard::None);
+    Check("parries only: a slow blade is no guard",
+          ParriesOnlyGrade(ClassifySwing(10.0f, 500.0f, true), 500.0f, kSoftSwing) == Guard::None);
+    Check("parries only: with guard, a still blade still blocks",
+          ParriesOnlyGrade(still, 0.0f, kSoftSwing, false) == Guard::Block);
+    // A swing into it at the soft speed is a soft parry, a perfect stays perfect.
+    const Guard soft = ClassifySwing(10.0f, kSoftSwing + 10.0f, true);
+    Check("parries only: a soft parry stays", soft == Guard::Soft &&
+          ParriesOnlyGrade(soft, kSoftSwing + 10.0f, kSoftSwing) == Guard::Soft);
+    Check("parries only: a perfect stays",
+          ParriesOnlyGrade(Guard::Perfect, kPerfectSwing, kSoftSwing) == Guard::Perfect);
+    Check("parries only: nothing stays nothing",
+          ParriesOnlyGrade(Guard::None, 0.0f, kSoftSwing) == Guard::None);
+    Check("parries only: a dropped guard is said", ParriesOnlyDropped(Guard::Block, Guard::None) &&
+          !ParriesOnlyDropped(Guard::None, Guard::None) && !ParriesOnlyDropped(Guard::Soft, Guard::Soft));
+    // A forearm held across a pole was a soft parry, held still: no more; swung into it, it is.
+    Check("parries only: a still forearm's soft is none",
+          ParriesOnlyGrade(Guard::Soft, 20.0f, 300.0f) == Guard::None);
+    Check("parries only: a swung forearm's soft stays",
+          ParriesOnlyGrade(Guard::Soft, 350.0f, 300.0f) == Guard::Soft);
+    Check("parries only: not a number is still", ParriesOnlyGrade(Guard::Soft, kNan, 300.0f) == Guard::None &&
+          std::string(NotParryWhy(kNan, 300.0f)) == "still");
+    Check("parries only: the log's reasons", std::string(NotParryWhy(20.0f, 840.0f)) == "still" &&
+          std::string(NotParryWhy(500.0f, 840.0f)) == "slow" &&
+          std::string(NotParryWhy(900.0f, 840.0f)) == "not into the attack");
+    // A pole's thrust: a blade held still across its line was a soft parry; now a block, so none.
+    const PoleParry pole;
+    const float noMove[3] = {0.0f, 0.0f, 0.0f};
+    const float thrust[3] = {0.0f, 400.0f, 0.0f};
+    Check("parries only: a still blade across a pole was soft",
+          ClassifyPoleThrust(10.0f, 0.0f, 0.0f, noMove, thrust, pole) == Guard::Soft);
+    const PoleParry only = ParriesOnlyPole(pole);
+    const Guard held = ClassifyPoleThrust(10.0f, 0.0f, 0.0f, noMove, thrust, only);
+    Check("parries only: a still blade across a pole is no guard",
+          ParriesOnlyGrade(held, 0.0f, kSoftSwing) == Guard::None);
+    const float flick[3] = {400.0f, 0.0f, 0.0f};
+    Check("parries only: a flick into the shaft stays perfect",
+          ClassifyPoleThrust(10.0f, 600.0f, 20.0f, flick, thrust, only) == Guard::Perfect);
+    Check("parries only: a swing into the shaft stays soft",
+          ClassifyPoleThrust(10.0f, 600.0f, 2.0f, flick, thrust, only) == Guard::Soft);
+    Check("parries only: with guard, the pole rule is kept", ParriesOnlyPole(pole, false).still);
+}
+
 int main() {
     TestNoGuardWithoutPose();
     TestSides();
@@ -1189,6 +1246,7 @@ int main() {
     TestMotionAt();
     TestParryAtTheHit();
     TestPerfectGeometry();
+    TestParriesOnly();
     std::printf("block: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

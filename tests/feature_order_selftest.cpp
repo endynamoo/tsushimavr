@@ -1266,8 +1266,9 @@ const std::vector<std::string> kControlBefore = {
     "sneak::Parse(text)", "sneak::SetNotice(settings.notice, settings.noticeStand, settings.noticeRun)", "sneak::SetRunCrouch(settings.runCrouch)",
     "lean_body.txt", "anchor_bubble.txt", "collar.txt", "body_cull.txt", "eye_offset.txt", "anchors.txt",
     "no_rein_anchors.txt", "no_reins_follow_hands.txt", "rein_bisect.txt", "open_hand.txt", "fingers.txt",
-    "no_touch_haptics.txt", "haptics.txt", "blockhit::SetOn(switches::SwitchOn(dir, L\"physical_blocks.txt\"))",
-    "physical_blocks.txt", "realhit::SetGuards(switches::SwitchOn(dir, L\"enemy_guards.txt\"))", "enemy_guards.txt",
+    "no_touch_haptics.txt", "haptics.txt", "physical_blocks.txt",
+    // physical_blocks.txt's words (2026-12-11, game/ParriesOnly.h): the same file, read for its text too.
+    "blockhit::SetOn(blocksOn)", "blockhit::SetParriesOnly(blade::ParseParriesOnly(blocksText))", "realhit::SetGuards(switches::SwitchOn(dir, L\"enemy_guards.txt\"))", "enemy_guards.txt",
     "realhit::SetFinishers(switches::SwitchOn(dir, L\"finishers.txt\"))", "finishers.txt",
     "realhit::SetMoveFeel(!switches::SwitchOn(dir, L\"finisher_old_feel.txt\"))", "finisher_old_feel.txt",
     "realhit::SetGuardBreak(switches::SwitchOn(dir, L\"guard_break.txt\"))", "guard_break.txt",
