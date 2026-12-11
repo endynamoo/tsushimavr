@@ -72,7 +72,7 @@ Testing and building run at the same time in a back-and-forth wave, instead of o
 
 ## Results so far
 
-In 99 working hours (before the 2026-12-06 night session), the project went from nothing to a public open alpha and a rolling release line. By the end of 2026-12-10 the total was about 139 hours and the 0.2 line ("the Onryō update") was out as a full release.
+In 99 working hours (before the 2026-12-06 night session), the project went from nothing to a public open alpha and a rolling release line. By the end of 2026-12-10 the total was 138 hours and the 0.2 line ("the Onryō update") was out as a full release.
 
 | Measure | 2026-12-06 | 2026-12-10 |
 | --- | --- | --- |
@@ -80,9 +80,9 @@ In 99 working hours (before the 2026-12-06 night session), the project went from
 | Open alpha released | v0.1.263, 2026-12-05 | |
 | Full release | | v0.2.36, the Onryō update |
 | Rolling version on main | v0.1.421 | v0.2.44 |
-| Working hours (README) | 99 | about 139 |
+| Working hours (README) | 99 | 138 |
 | Pull requests merged | 51 | 83 on main (numbered up to #136) |
-| Selftest programs | 118, all passing on every merge | 225, all passing on every merge |
+| Selftest programs | 118, all passing on every merge | 261, all passing on every merge |
 | Game addresses with signatures | 184 of 198 unique patterns | |
 
 Shipped and seen working in the headset: stereo 6DoF view, room-scale walking, Jin's arms and body following the player's, drawing and sheathing the katana by hand, real hits with damage by speed and body part, the game's own blocks and parries from the real blade, sparks and haptics, finishers, standoffs, the tanto, the VR bow and Mushin (slowed time).
