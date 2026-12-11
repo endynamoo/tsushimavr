@@ -113,6 +113,37 @@ uint32_t g_images = 0, g_pushedImages = 0, g_cappedImages = 0;
 float g_mostPush = 0.0f;
 bool g_rigSaid = false;
 
+// One pair move's summary (2026-12-11): logged when it lets go.
+struct PairMove {
+    bool on = false;
+    uint64_t since = 0;
+    float nearest = 1.0e9f;  // the eye's least distance to anyone's surface (before the push)
+    uintptr_t nearestWho = 0;
+    Piece nearestPiece = Piece::None;
+    float mostPush = 0.0f;
+    uint32_t images = 0, pushedImages = 0;
+    int hides = 0;
+};
+PairMove g_pairMove;
+
+void EndPairMove(uint64_t now, const Settings& s) {
+    if (!g_pairMove.on) return;
+    const PairMove& p = g_pairMove;
+    if (p.nearestWho) {
+        Log("view: in the pair move (%llu ms) the eye came within %.0f cm of 0x%llX's surface "
+            "(%s; before the push); %d hid (within %.0f cm, held to the end); the view pushed "
+            "in %u of %u images, up to %.1f cm (at most %.0f in a pair move)",
+            static_cast<unsigned long long>(now - p.since), p.nearest,
+            static_cast<unsigned long long>(p.nearestWho), PieceName(p.nearestPiece), p.hides,
+            s.hideCm, p.pushedImages, p.images, p.mostPush, s.pairPushCm);
+    } else {
+        Log("view: in the pair move (%llu ms) nobody near the eye was read (the roster's people "
+            "within 3 m of Jin, by their joints)",
+            static_cast<unsigned long long>(now - p.since));
+    }
+    g_pairMove = PairMove{};
+}
+
 Settings CurrentSettings() {
     std::lock_guard guard(g_settingsLock);
     return g_settings;
@@ -272,9 +303,9 @@ void SetFile(bool exists, const std::string& text) {
     g_hideWanted.store(next.hides(), std::memory_order_relaxed);
     if (changed) {
         Log("view: other people's bodies against the view: %s (push from %.0f cm of a body, at "
-            "most %.0f cm; hide within %.0f cm in a pair move, or when the push cannot take the "
-            "eye out)%s%s",
-            ModeName(next.mode), next.marginCm, next.mostPushCm, next.hideCm,
+            "most %.0f cm, %.0f cm in a pair move; hide within %.0f cm in a pair move, held to "
+            "its end, or when the push cannot take the eye out)%s%s",
+            ModeName(next.mode), next.marginCm, next.mostPushCm, next.pairPushCm, next.hideCm,
             exists ? " (head_view.txt)" : " (the default)",
             bad ? "; a value of a bodies word NOT understood" : "");
     }
@@ -316,6 +347,7 @@ bool PushView(uintptr_t jin, bool onFoot, const float centre[16], float eye[16],
     }
     const float zero[3] = {0.0f, 0.0f, 0.0f};
     if (s.mode == Mode::Off || !jin || !JinNames(jin)) {
+        EndPairMove(now, s);
         ClearHidden(now, s.mode == Mode::Off ? "bodies off" : "Jin not known");
         g_ease.Update(zero, dt);
         const float* v = g_ease.value();
@@ -332,6 +364,13 @@ bool PushView(uintptr_t jin, bool onFoot, const float centre[16], float eye[16],
     // state). The 14:30:44 backstab of 2026-12-10 showed "a pair moved him in 0" on the pace
     // line, so room scale's pair state alone is not enough.
     const bool pair = arbiter::GameHasBody() || roommove::Read().game;
+    if (pair && !g_pairMove.on) {
+        g_pairMove = PairMove{};
+        g_pairMove.on = true;
+        g_pairMove.since = now;
+    } else if (!pair) {
+        EndPairMove(now, s);
+    }
     const float* at = centre + 12;
     const float back[3] = {-centre[0], -centre[1], -centre[2]};  // the view's back
     Near nears[kMostTracked];
@@ -357,16 +396,29 @@ bool PushView(uintptr_t jin, bool onFoot, const float centre[16], float eye[16],
             continue;
         }
         nears[nearCount++] = byTracked[i];
+        if (pair && byTracked[i].surface < g_pairMove.nearest) {
+            g_pairMove.nearest = byTracked[i].surface;
+            g_pairMove.nearestWho = t.who;
+            g_pairMove.nearestPiece = byTracked[i].piece;
+        }
     }
-    // (a) The push: free play on foot only; a pair move eases it back.
+    // (a) The push: on foot; in a pair move (the game's finisher, assassination) only gently,
+    // up to body_pair_push and eased in slower, the view alone (the game keeps Jin's body).
+    const float most = pair ? s.pairPushCm : s.mostPushCm;
+    const bool pushing = s.pushes() && onFoot && most > 0.0f;
     float goal[3] = {0.0f, 0.0f, 0.0f};
     bool capped = false;
     float wanted = 0.0f;
-    if (s.pushes() && onFoot && !pair) {
-        wanted = PushGoal(nears, nearCount, s.marginCm, s.mostPushCm, goal, &capped);
+    if (pushing) {
+        wanted = PushGoal(nears, nearCount, s.marginCm, most, goal, &capped);
     }
-    const float* push = g_ease.Update(goal, dt);
+    const float* push = g_ease.Update(goal, dt, pair ? kPairEaseInS : kEaseInS);
     const float size = std::sqrt(push[0] * push[0] + push[1] * push[1] + push[2] * push[2]);
+    if (pair && dt > 0.0f) {
+        ++g_pairMove.images;
+        if (size > 0.5f) ++g_pairMove.pushedImages;
+        g_pairMove.mostPush = std::fmax(g_pairMove.mostPush, size);
+    }
     ++g_images;
     if (size > 0.5f) ++g_pushedImages;
     if (capped) ++g_cappedImages;
@@ -386,13 +438,13 @@ bool PushView(uintptr_t jin, bool onFoot, const float centre[16], float eye[16],
             t.pushing = false;
             continue;
         }
-        const bool pushingNow = s.pushes() && onFoot && !pair && raw.surface < s.marginCm;
+        const bool pushingNow = pushing && raw.surface < s.marginCm;
         if (pushingNow && !t.pushing && g_changeLines < kMostChangeLines) {
             ++g_changeLines;
-            Log("view: pushed %.0f cm out of 0x%llX (%s; the eye %.0f cm from his surface%s)",
-                std::fmin(s.marginCm - raw.surface, s.mostPushCm),
+            Log("view: pushed %.0f cm out of 0x%llX (%s; the eye %.0f cm from his surface%s%s)",
+                std::fmin(s.marginCm - raw.surface, most),
                 static_cast<unsigned long long>(t.who), PieceName(raw.piece), raw.surface,
-                capped ? "; the push is at its most" : "");
+                capped ? "; the push is at its most" : "", pair ? "; a pair move" : "");
         }
         t.pushing = pushingNow;
         float pushedSurface = raw.surface;
@@ -408,6 +460,7 @@ bool PushView(uintptr_t jin, bool onFoot, const float centre[16], float eye[16],
             t.hiddenSince = now;
             t.skippedAtHide = g_skipped.load(std::memory_order_relaxed);
             t.healthSaid = false;
+            if (pair) ++g_pairMove.hides;
             if (g_changeLines < kMostChangeLines) {
                 ++g_changeLines;
                 char pieces[48];
@@ -441,7 +494,7 @@ bool PushView(uintptr_t jin, bool onFoot, const float centre[16], float eye[16],
     }
     if (changed || g_hiddenCount.load(std::memory_order_relaxed) > 0) Publish(now);
     if (now - g_logTick >= 1000) {
-        if (g_pushedImages) {
+        if (g_pushedImages && !pair) {
             Log("view: the push held the eye out of bodies in %u of %u images, up to %.1f cm "
                 "(wanted %.1f now; at its most in %u)",
                 g_pushedImages, g_images, g_mostPush, wanted, g_cappedImages);
