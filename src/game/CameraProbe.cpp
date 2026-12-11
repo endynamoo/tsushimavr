@@ -3327,6 +3327,17 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         }
         const bool rightPressed = rightDown && !rightWas;
         rightWas = rightDown;
+        // The right grip down on something else (an enemy's weapon, a gadget, the tanto or its
+        // sheath) is no claim on the katana: the left hand may still draw or pull it. The
+        // owner, 2026-12-10, a Mongol saber in the right: "it's almost impossible to grab the
+        // katana out with my left hand to hold it in reverse grip" (19:49:03 and 19:49:07: the
+        // core hovered the hilt, 2 cm, along -0.97, and the press went to the scabbard, the
+        // left draw shut out by the held right grip).
+        const bool rightElsewhere =
+            foreignweapon::Busy(1) || xr::GadgetHeld(1) != torsogadgets::Item::None ||
+            g_tantoOut.load(std::memory_order_relaxed) ||
+            g_sheathHeldRight.load(std::memory_order_relaxed);
+        const bool rightOnSword = rightDown && !rightElsewhere;
         // The left grip as the sword's (its claims above: not a gadget's, the tanto's, its
         // sheath's or the bow's).
         const bool leftPressed = in.grip[0] && !leftWas;
@@ -3349,7 +3360,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // the katana its claim, and the right grip up. It then plays the hilt's part below, as
         // after a catch; the right press, if both go down at once, keeps it the right's.
         if (weaponPull && dual.on && dual.left && last.state == State::Dropped &&
-            fallen.active() && katanaSide == 1 && leftPressed && !rightDown && valid[0] &&
+            fallen.active() && katanaSide == 1 && leftPressed && !rightOnSword && valid[0] &&
             pullClaim[0] == static_cast<int>(tanto::Loose::Katana) && !realhit::JinIsDead()) {
             katanaSide = 0;
             distance = fallen.Distance(leftAt, nativedrop::kHandle);
@@ -3358,7 +3369,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         }
         // The left hand draws it from its scabbard: its press with its fist on the hilt.
         if (dual.on && dual.left && katanaSide == 1 && inScabbard && !last.hold[1] &&
-            !last.hold[0] && leftPressed && !rightDown && in.valid[0] && !realhit::JinIsDead()) {
+            !last.hold[0] && leftPressed && !rightOnSword && in.valid[0] && !realhit::JinIsDead()) {
             float frame[16], fist[3], local[3];
             float along = NAN, off = NAN;
             const float middle[3] = {0.0f, 0.0f, hilt::Middle(0.0f)};
@@ -10221,7 +10232,11 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
         float fist[3];
         nativedraw::ToModel(middle, frame, fist);
         grabsys::MakeHand(side, fist, frame + 8, targets[side].wrist, &hands[side]);
-        hands[side].holding = holds[side];
+        // A hand that holds an enemy's weapon holds something too: it hovers nothing (19:51:02,
+        // the left hand with a saber in it hovered the katana in the right).
+        hands[side].holding = holds[side] >= 0          ? holds[side]
+                              : foreignweapon::Busy(side) ? grabsys::kHoldsForeign
+                                                          : -1;
         hands[side].speed =
             lastKnown[side] && dt > 0.0f && dt < 0.5f
                 ? std::hypot(fist[0] - lastAt[side][0], fist[1] - lastAt[side][1],
@@ -10242,11 +10257,23 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
         g_grabHover[side].store(hover, std::memory_order_relaxed);
         if (cfg.select && hover != saidHover[side]) {
             if (hover >= 0) {
+                // The runner-up, when it was close (within 0.3): what the hover beat.
+                const grabsys::Candidate& r = grabsys::Same(c, hovers[side].best())
+                                                  ? hovers[side].second()
+                                                  : hovers[side].best();
+                char runner[128] = "";
+                if (r.valid() && r.score - c.score < 0.3f) {
+                    std::snprintf(runner, sizeof(runner),
+                                  "; runner-up the %s's %s (score %.2f, %.0f cm, facing %.2f)",
+                                  grabsys::ItemName(items[r.item].id),
+                                  items[r.item].handles[r.handle].name, r.score, r.m.distance,
+                                  r.m.facing);
+                }
                 Log("grab: the %s hand hovers the %s's %s (score %.2f, %.0f cm, along %.2f, "
-                    "facing %.2f)",
+                    "facing %.2f)%s",
                     grabsys::SideName(side), grabsys::ItemName(hover),
                     items[c.item].handles[c.handle].name, c.score, c.m.distance, c.m.along,
-                    c.m.facing);
+                    c.m.facing, runner);
             } else {
                 Log("grab: the %s hand hovers nothing", grabsys::SideName(side));
             }
