@@ -671,6 +671,7 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
             if (known != keys.end()) values.push_back({*known, value});
         }
         ApplyVrAa(vrAa, &values);
+        if (!flat) FrameGenOffForVr(&values);
     } else {
         values = GraphicsValues(profile, !flat, nvidia, vrAa);
     }
@@ -2217,6 +2218,14 @@ std::vector<preflight::Item> Preflight() {
     }
     in.folderWritable = in.gameFound && FolderWritable(game);
     in.proxies = g_system.proxies;
+    {
+        // The game's frame generation as its settings have it now (Play turns it off for VR).
+        DWORD frameGen = 0, dlssg = 0, size = sizeof(DWORD);
+        RegGetValueW(HKEY_CURRENT_USER, GraphicsKey().c_str(), L"FrameGen", RRF_RT_REG_DWORD, nullptr, &frameGen, &size);
+        size = sizeof(DWORD);
+        RegGetValueW(HKEY_CURRENT_USER, GraphicsKey().c_str(), L"DLSSG", RRF_RT_REG_DWORD, nullptr, &dlssg, &size);
+        in.gameFrameGen = frameGen != 0 || dlssg != 0;
+    }
     return preflight::Check(in);
 }
 

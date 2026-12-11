@@ -390,6 +390,11 @@ void TestPreflight() {
     in.proxies = {L"dxgi.dll (ReShade)"};
     Check("pre: the rest only warn", !Blocks(Run(in)) && warns(Run(in)) == 5);
     in = good;
+    in.gameFrameGen = true;
+    Check("pre: the game's frame generation warns in VR", !Blocks(Run(in)) && warns(Run(in)) == 1);
+    in.flat = true;
+    Check("pre: but not flat", warns(Run(in)) == 0);
+    in = good;
     in.gameFound = false;
     Check("pre: no game blocks, with Browse", has(Run(in), Level::Block, Fix::Browse));
 

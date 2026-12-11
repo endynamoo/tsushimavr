@@ -1411,6 +1411,14 @@ void TestGuardAndHeadset() {
     Check("vr aa: SMAA keeps AA off off", ValueOf(GraphicsValues(p, true, false, VrAa::Smaa), L"AA") == 0);
     Values own = {{L"AA", 3}, {L"VSync", 1}};
     ApplyVrAa(VrAa::Smaa, &own);
+    Values ownFg = {{L"FrameGen", 1}, {L"DLSSG", 1}, {L"VSync", 1}};
+    FrameGenOffForVr(&ownFg);
+    Check("own in VR: frame generation off, the rest kept", ValueOf(ownFg, L"FrameGen") == 0 &&
+                                                                ValueOf(ownFg, L"DLSSG") == 0 &&
+                                                                ValueOf(ownFg, L"VSync") == 1);
+    Values ownNone = {{L"AA", 1}};
+    FrameGenOffForVr(&ownNone);
+    Check("own in VR: frame generation off when not kept", ValueOf(ownNone, L"FrameGen") == 0 && ownNone.size() == 3);
     Check("vr aa: the player's own values too", ValueOf(own, L"AA") == 1 && ValueOf(own, L"UpscaleMethod") == 0 &&
                                                     ValueOf(own, L"VSync") == 1);
     Check("vr aa: the names' order is the game's", std::wcscmp(kAntiAliasing[4], L"DLAA") == 0 &&
