@@ -139,6 +139,8 @@ void NoteGameHit(uintptr_t target, uint32_t flags);
 // (HitLog's damage hook: it drains Resolve while the spell is up).
 void SetGhostHost(bool exists, const std::string& text);
 void CastGhostHost();
+// Any thread: Ghost Host is up now (a cast then turns it off: the toggle, 2026-12-11).
+bool GhostHostUp();
 // Hachiman's Fury (Hachiman.h) from a hand sign (any thread): the camera update plans the chain;
 // `spend`: `resolve` Resolve is taken when it begins (nothing, and the cooldown refunded, if no
 // enemy is in reach or Jin is busy).

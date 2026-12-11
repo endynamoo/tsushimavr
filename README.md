@@ -283,13 +283,15 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
   The world slows to a tenth while Jin keeps his speed. Hard swings dash him into the nearest enemy, and each strike
   chains to the enemy you look at. A storm rolls in with lightning, and clears when you sheathe. Click again, or
   sheathe, to end it.
-  - ✅ New: Jin moves at normal speed in the slowed world and runs at twice his sprint; Resolve drains while it runs
-    (1 every 3 s, and a little more per cut), and Mushin ends when it runs out
+  - ✅ New: Jin moves at normal speed in the slowed world and runs at twice his sprint
+  - 🧪 New: a toggle: it costs 1 Ki once and runs until you click it off (`mushin_drain`/`mushin_swing` in ki.txt
+    bring back a running cost)
 - 🧪 **Iai Flash:** draw the katana at an enemy within about 2.5 m in front, and your own cut lands (`iai.txt`)
 - ✅ **Chi-Homura**, the blood blaze: with a sword in the right hand (the katana or a taken enemy sword, not the
   tanto), hold the right trigger for half a second; no scabbard grip. No cooldown: Ki is the only limit.
-  For 12 s every hit you land heals Jin by a quarter of its damage, for 1 Resolve, and the blade burns with the
-  game's own fire (the fire is new and untested)
+  It is a toggle: until you hold the trigger again (or make its sign again) every hit you land heals Jin by a
+  quarter of its damage, for 1 Ki once, and the blade burns with the game's own fire; sheathing keeps it lit for
+  the next draw (the fire is new and untested)
   - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
 - 🧪 **Kage-Kubi** (`kage_kubi.txt`): with the tanto in hand, click the right stick to blink to the nearest enemy in
   front, kill him and drop smoke for a chain of assassinations
@@ -304,8 +306,8 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🟡 The seal stance: both grips together at the chest, then tip one hand about 90° and hold it a moment to cast;
   you feel a hum in the controllers. Each spell costs Ki; no spell or skill has a cooldown (you cool down when
   you die)
-- 🟡 **Ghost Host:** echoes of Jin that fight on your side; each of your swings strikes every ghosted enemy in a puff
-  of spirit smoke
+- 🟡 **Ghost Host:** a toggle: echoes of Jin that fight on your side until you make its sign again (or Ki runs
+  out); they strike every few seconds and with each of your swings, in a puff of spirit smoke
 - 🟡 **Chi-Homura** from a sign, and **Kemuri**, a smoke vanish
 - 🟡 **Guide:** a sign that opens the VR menu
 - 🟡 **Hachiman's Fury:** a chain of dash-cuts from two signs

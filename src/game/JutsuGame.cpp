@@ -281,6 +281,19 @@ bool Ask(const std::string& effect) {
         Log("%s: %s is no spell the mod knows: nothing happens (refused)", kName, effect.c_str());
         return false;
     }
+    // Ghost Host is a toggle (the owner, 2026-12-11: "more like a toggle"): its sign while it is
+    // up turns it off, whatever Ki is left (no cost, no refusal).
+    if (spell == Spell::GhostHost && realhit::GhostHostUp()) {
+        realhit::CastGhostHost();
+        Log("%s: %s is up: this sign turns it off", kName, SpellName(spell));
+        return true;
+    }
+    // Chi-Homura too (the owner, 2026-12-11: "Yes and Mushin as well"): its sign while it burns.
+    if (spell == Spell::ChiHomura && chihomura::Active()) {
+        chihomura::CastFromSign();
+        Log("%s: %s burns: this sign turns it off", kName, SpellName(spell));
+        return true;
+    }
     const uint64_t now = GetTickCount64();
     const Situation in = Read(now);
     Decision d;

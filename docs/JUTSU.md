@@ -170,7 +170,7 @@ keeps the bins apart): a one-line change, not made here.
 **1. Ghost Host (影武者 style "shadow clones"; the mod's name)** — `R+90` (built).
 - Game call [repo]: realhit::CastGhostHost; GhostHost.h's echo hits (ray from each ghost's anchor,
   `echo` x weapon damage) and, with `visible`, GhostClones.cpp's real clones (section 3).
-- Cost 1 Resolve to cast, 0.10 per echo hit, 0.25 per hit taken (ghost_host.txt), 20 s, no cooldown
+- Cost 1 Resolve to cast, 0.10 per echo hit, 0.25 per hit taken (ghost_host.txt), a toggle with no time limit (`time` sets one), no cooldown
   (2026-12-11: Ki is the only limiter; a recast while it is up is refused).
 - Feedback: the cast pulse; each echoed swing a light pulse on the sword hand (new); the clones.
 - 2026-12-11, "it didn't do anything" (log 12:28:41): five clones were asked of Mongol rosters
@@ -181,8 +181,17 @@ keeps the bins apart): a one-line change, not made here.
   clone is waited for 13 s; the ghosts strike on their own every `strike` s (4; free, no swing
   needed); every ghost's arrival and strike sets off the game's smoke bomb there (`smoke` s apart
   at one ghost, 4) and plays the Legends spawn-in's sound; the hit is the game's own (blood). Time
-  30 s. Still open: a clone copied from a Mongol roster shares its team id (section 3.2); the log
+  30 s (later: no limit, a toggle). Still open: a clone copied from a Mongol roster shares its team id (section 3.2); the log
   says whether the game calls it hostile after the turn.
+- 2026-12-11, later (the owner: "Make the spell last forever until you turn it off. Make it more
+  like a toggle"): `time` 0 (the default) is no time limit; its sign while it is up turns it off,
+  whatever Ki is left (each ghost vanishes in the game's smoke bomb, the spawn-in sound, a firm
+  pulse and the banner "Ghost Host: off"). It still ends when Jin is down or rides, in a cutscene
+  or a menu, or when Ki runs out from the drains (a swing's echo hit, a hit taken; the ghosts' own
+  strikes are free). No enemy near no longer ends it: the ghosts wait for the next.
+- Chi-Homura and Mushin are toggles too (same day): Chi-Homura burns with no time limit until its
+  gesture or sign again turns it off (docs/CHI-HOMURA.md, the toggle); Mushin costs 1 Ki once
+  (ki.txt `mushin_drain 0`, `mushin_swing 0` are the defaults) and runs until it is kicked off.
 
 **2. Chi-Homura (血焔, the fire blade)** — `L+90`.
 - Today it starts from a pose (the katana sheathed, hands on scabbard and hilt) and R3 [repo,

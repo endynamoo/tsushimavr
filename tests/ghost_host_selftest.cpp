@@ -28,7 +28,7 @@ bool Near(float a, float b, float tolerance = 0.01f) { return std::fabs(a - b) <
 void TestParse() {
     const gh::Config none = gh::Parse(false, "");
     Check("parse: on with no file", none.on && !none.dry && !none.resolveProbe);
-    Check("parse: defaults", Near(none.echo, 0.6f) && Near(none.time, 30.0f) && Near(none.range, 15.0f) &&
+    Check("parse: defaults", Near(none.echo, 0.6f) && Near(none.time, 0.0f) && Near(none.range, 15.0f) &&
                                  none.most == 6 && Near(none.cost, 1.0f) && Near(none.perHit, 0.10f) &&
                                  Near(none.perTaken, 0.25f) && Near(none.anchor, 130.0f) &&
                                  Near(none.strike, 4.0f) && Near(none.smoke, 4.0f));
@@ -124,7 +124,22 @@ void TestRules() {
     w.resolve = 2.0f;
     w.foes = 3;
     Check("end: none", gh::EndNow(c, w, 1000) == gh::End::None);
-    Check("end: time", gh::EndNow(c, w, 30000) == gh::End::Time);
+    Check("end: no time limit by default (a toggle)",
+          gh::EndNow(c, w, 30000) == gh::End::None && gh::EndNow(c, w, 3600000) == gh::End::None);
+    gh::Config timed = c;
+    timed.time = 30.0f;
+    Check("end: a time the player set", gh::EndNow(timed, w, 29999) == gh::End::None &&
+                                            gh::EndNow(timed, w, 30000) == gh::End::Time);
+    Check("parse: time 0 is forever, time 45 a limit",
+          Near(gh::Parse(true, "time 0\n").time, 0.0f) && Near(gh::Parse(true, "time 45\n").time, 45.0f) &&
+              gh::Parse(true, "time -1\n").badLines == 1);
+    Check("end: the toggle's name", std::string(gh::EndName(gh::End::Toggled)) == "turned off by its sign");
+    gh::World menu = w;
+    menu.menu = true;
+    gh::World scene = w;
+    scene.cutscene = true;
+    Check("end: a menu, a cutscene", gh::EndNow(c, menu, 10) == gh::End::Menu &&
+                                         gh::EndNow(c, scene, 10) == gh::End::Cutscene);
     gh::World spent = w;
     spent.resolve = 0.0f;
     Check("end: Resolve spent", gh::EndNow(c, spent, 1000) == gh::End::Resolve);
@@ -138,8 +153,8 @@ void TestRules() {
     Check("end: riding", gh::EndNow(c, riding, 10) == gh::End::Riding);
     gh::World none = w;
     none.foes = 0;
-    Check("end: no foes, after a moment", gh::EndNow(c, none, 500) == gh::End::None &&
-                                             gh::EndNow(c, none, 2000) == gh::End::NoFoes);
+    Check("end: no foes is no end (it waits for the next)", gh::EndNow(c, none, 500) == gh::End::None &&
+                                                               gh::EndNow(c, none, 60000) == gh::End::None);
     Check("end: off", gh::EndNow(off, w, 10) == gh::End::Off);
 }
 

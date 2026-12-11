@@ -316,11 +316,11 @@ Jin's and the katana's tables hold is only known in the game.
 | `test` / `always` (lit whenever the katana is drawn) | off | |
 | `gesture trigger` (also `hold`, `sword`) / `pose` / `click` / `both` | trigger | |
 | `hold <s>` (how long the right trigger is held) | 0.5 | 0.1 to 3 |
-| `time <s>` | 12 | 1 to 120 |
+| `time <s>` | 0 (no limit: a toggle, 2026-12-11) | 0, or 1 to 120 |
 | `steal <share>` (of each hit's damage) | 0.25 | 0 to 2 |
 | `cooldown <s>` (from the end) | 0 (none, 2026-12-11) | 0 to 600 |
 | `cost <Resolve>` | 1 | 0 to 10 |
-| `sheathe 0` (sheathing does not end it) | 1 | |
+| `sheathe 1` (the sheathe after a draw ends it) | 0 (2026-12-11: it stays lit) | |
 | `blade <word>` (a catalogue entry), `blade off` | `fireblade` | |
 | `aura <word>`, `aura off` | `burn` | |
 | `drain <word>` (a psys on each drained enemy) | none | |
@@ -373,3 +373,12 @@ Jin's and the katana's tables hold is only known in the game.
    send the log.
 6. (2026-12-08) The fire: the log after BEGINS says which particle system the blade and the aura
    got, or that none was found and what the tables hold (`list`). With `cycle`, tap through them.
+
+## The toggle (2026-12-11)
+
+The owner: "Make the spell last forever until you turn it off. Make it more like a toggle" ("Yes and
+Mushin as well"). `time` 0 (the default) is no time limit. While it burns, its gesture (the sword's
+trigger hold, the pose's R3) or its sign turns it off: a firm pulse and "Chi-Homura: off" on the
+banner (`ChiHomura.h Burn::Stop`, End::Toggled). Sheathing no longer ends it (`sheathe 1` brings that
+back); it stays lit and shows again on the next draw. It still ends when Jin dies or is downed, in a
+cutscene or a menu. `test` still goes out at the sheathe.

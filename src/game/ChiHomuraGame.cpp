@@ -1051,7 +1051,7 @@ void SetSettings(bool exists, const std::string& text) {
                          was.gesture != s.gesture || was.holdMs != s.holdMs;
     if (!told || changed) {
         told = true;
-        Log("%s: chi_homura.txt %s: %s; %s (gesture %s, %.1f s)%s: %.1f s (%s), %.0f%% of each hit's damage back to Jin, "
+        Log("%s: chi_homura.txt %s: %s; %s (gesture %s, %.1f s)%s: %.1f s (0: until turned off; %s), %.0f%% of each hit's damage back to Jin, "
             "cooldown %.1f s, %.1f Resolve; blade %s%s, aura %s%s, drain psys %s, %d sound(s) on the "
             "katana, drain sound %016llX, again every %.2f s%s%s%s%s",
             kName, exists ? "there" : "not there (on by default)", s.on ? "ON" : "off",
@@ -1310,6 +1310,22 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
         Log("%s: cycle: the next effect asked (the burn's clock starts again)", kName);
         return;
     }
+    // The toggle (the owner, 2026-12-11): its gesture or sign while it burns turns it off.
+    if (g_active.load(std::memory_order_relaxed)) {
+        bool stopped = false;
+        {
+            std::lock_guard lock(g_lock);
+            stopped = g_burn.Stop(now);
+        }
+        if (stopped) {
+            EndBurn(EndName(End::Toggled));
+            xr::CuePulse(0.6f, 160);
+            xr::debugpanellayer::ShowBanner("Chi-Homura: off", 2000, kBannerYawDeg, kBannerPitchDeg);
+            Log("%s: turned off by %s: a pulse and \"Chi-Homura: off\" on the banner", kName,
+                fromSign ? "its sign" : fromSword ? "the sword's trigger hold" : "the click");
+            return;
+        }
+    }
     const uintptr_t jin = Jin(base);
     Situation in;
     in.now = now;
@@ -1386,12 +1402,18 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
     g_ask.store(1, std::memory_order_relaxed);
     play(Feel::Lit);  // both hands, long and strong: it lights
     gamesound::PlayFocusStart();
-    Log("%s: BEGINS%s (the katana %s): %s; %.1f s, %.0f%% of each hit's damage back to Jin%s", kName,
+    char lasts[48];
+    if (s.timeMs > 0) {
+        std::snprintf(lasts, sizeof(lasts), "%.1f s", s.timeMs / 1000.0);
+    } else {
+        std::snprintf(lasts, sizeof(lasts), "until it is turned off");
+    }
+    Log("%s: BEGINS%s (the katana %s): %s; %s, %.0f%% of each hit's damage back to Jin%s", kName,
         fromSign ? " from a sign" : fromSword ? " from the sword's trigger hold" : "", !hands.known  ? "not known"
         : hands.held  ? "drawn"
         : hands.inScabbard ? "sheathed"
                            : "on the ground",
-        cost, s.timeMs / 1000.0,
+        cost, lasts,
         s.steal * 100.0f, g_ready.load() == 1 ? "" : "; NO effects (the particle code not found)");
 }
 
