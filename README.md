@@ -846,12 +846,14 @@ is better for every report.
 |---|---|
 | notagameaddict ([YouTube](https://www.youtube.com/@NotAGameAddict)) | Tester, QA, Designer, Marketing |
 | phoenx | Tester, QA, Designer, Software Engineer |
+| YouGotColdYogurt ([YouTube](https://www.youtube.com/channel/UCc8ChcHA6Asg8PvVDG6wtlg)) | Tester (PSVR2 headset and Sense controllers), YouTuber |
 
 ### Reviews and listings
 
 - [UnflatVR: TsushimaVR](https://unflatvr.com/game/pcvr/tsushimavr-endynamoo/)
 - [Full Dive: "TsushimaVR: A Physical Katana, an Open Alpha, and One Modder"](https://www.youtube.com/watch?v=OHwaacyrmtE), video by [Full Dive](https://www.youtube.com/@FullDiveVRNews)
 - [VR Xtrem: "Gears of War Is Now Full VR + Ghost of Tsushima Gets Two VR Mods | PCVR Mod News #10"](https://www.youtube.com/watch?v=DWcOP8hmEb4&t=107s), video by [VR Xtrem](https://www.youtube.com/@VRXtrem)
+- [YouGotColdYogurt: first live gameplay impressions on PSVR2](https://www.youtube.com/watch?v=NrWDmGzHUaM), video by [YouGotColdYogurt](https://www.youtube.com/channel/UCc8ChcHA6Asg8PvVDG6wtlg)
 
 We proudly support those who support us. If you've reviewed, listed, covered or made a video about
 TsushimaVR, [let us know](https://github.com/endynamoo/tsushimavr/issues/new) and we'll add you here. Other
