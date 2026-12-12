@@ -72,6 +72,23 @@ int main() {
     const float bad[2] = {500.0f, 9.0f};
     const Config b = Parse(bad, 2);
     Check("out-of-range numbers keep the defaults", b.mouth == 10.0f && b.button == Button::Left);
+    // Controllers without a thumb rest (ThumbSense.h): `rest` is the thumb resting on the stick,
+    // so the same rules hold. Walking (the stick pushed) is never "down": no call at the mouth.
+    {
+        Caller w;
+        Hand walk[2];
+        walk[0].mouth = 6.0f;
+        walk[0].rest = false;  // the thumb on a pushed stick: Between, not down
+        Check("stick: walking with the thumb on the stick at the mouth: nothing", !w.Update(config, walk, 1000));
+        walk[0].rest = true;  // the stick let go, the thumb still on it: down
+        Check("stick: the thumb resting on the stick at the mouth calls", w.Update(config, walk, 1100));
+        Caller g;
+        Hand held[2];
+        held[0].mouth = 6.0f;
+        held[0].rest = true;
+        held[1].grip = true;  // a grip held still (a sword, a rein): never
+        Check("stick: a grip held blocks the call", !g.Update(config, held, 1000) && !g.Update(config, held, 5000));
+    }
     std::printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed ? 1 : 0;
 }

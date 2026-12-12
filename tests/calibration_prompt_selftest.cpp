@@ -92,12 +92,12 @@ int main() {
         }
         Check("start: hidden in a menu", !p.view().visible);
         const float t = Until(p, Event::Show, 10.0f);
-        Near("start: after 2 s of play", t, kSettleS, kDt * 1.5f);
+        Near("start: after kSettleS of play", t, kSettleS, kDt * 1.5f);
         Check("start: active", p.Active() && p.view().visible && !p.view().done);
         Check("start: fades in", p.view().alpha < 1.0f);
         Run(p, 1.0f);
         Near("start: in full after the fade", p.view().alpha, 1.0f);
-        // Play broken by a load before the 2 s: they count again from 0.
+        // Play broken by a load before kSettleS: they count again from 0.
         Prompt q;
         q.Request();
         Until(q, Event::Show, 1.5f);
@@ -319,6 +319,24 @@ int main() {
         Check("before: not flat", !BeforeGame(true, false, false));
         Check("before: not in safe mode", !BeforeGame(false, true, false));
         Check("before: not with the prompt off", !BeforeGame(false, false, true));
+
+        // Once only (the owner, 2026-12-12): a calibration that succeeded is kept.
+        const std::string record = "# TsushimaVR auto calibration\ntime=2026-12-12 10:00:00\nreach_scale=1.00\n";
+        Check("once: a record is a calibration", CalibratedBefore(record));
+        Check("once: no record, none", !CalibratedBefore(""));
+        Check("once: an empty time is none", !CalibratedBefore("time=\n"));
+        Check("once: a comment is none", !CalibratedBefore("# time=x\n"));
+        Check("once: the done file is the record", std::wstring(kDoneFile) == L"calibration.ini");
+        Check("once: calibrated before, no prompt", InGameStart(false, false, -1.0f, true) == Start::DoneOnce);
+        Check("once: never calibrated, the prompt", InGameStart(false, false, -1.0f, false) == Start::Prompt);
+        Check("once: the launcher's fresh marker still says so", InGameStart(false, true, 30.0f, true) == Start::DoneBeforeGame);
+        Check("once: off stays off", InGameStart(true, false, -1.0f, false) == Start::Off);
+        Check("once: every start has a name", StartName(Start::DoneOnce)[0] != '\0');
+        Check("once: the launcher skips it after one", !BeforeGame(false, false, false, true));
+        Check("once: Calibrate my body asks again", BeforeGame(false, false, false, true, true));
+        Check("once: asked, even with the prompt off", BeforeGame(false, false, true, true, true));
+        Check("once: asked, still not flat", !BeforeGame(true, false, false, true, true));
+        Check("once: asked, still not in safe mode", !BeforeGame(false, true, false, false, true));
 
         // The step: answered by Done, a skip or the timeout; gives up without the panel.
         {

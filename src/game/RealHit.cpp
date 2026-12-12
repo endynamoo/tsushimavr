@@ -28,6 +28,7 @@
 #include "game/CombatArbiter.h"
 #include "game/ContactSparks.h"
 #include "game/ForeignWeapon.h"
+#include "game/ShieldGuard.h"
 #include "game/BloodGame.h"
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
@@ -1894,6 +1895,10 @@ std::atomic<uint64_t> g_bladeHeldAt{0};
 std::mutex g_scabbardLock;
 ScabbardFeed g_scabbard;
 uint64_t g_scabbardTick = 0;
+// A held shield (SetShield, ShieldGuard.h): the pose's last feed, and when it came.
+std::mutex g_shieldLock;
+ShieldFeed g_shield;
+uint64_t g_shieldTick = 0;
 // The bare hands (SetFists, Unarmed.h, hand_to_hand.txt): the pose's last feed, when it came
 // (GetTickCount64), its own time (QPC seconds) and number, so each feed is followed once.
 std::mutex g_fistLock;
@@ -3732,9 +3737,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                 const float share = thrust ? g_trackShares.thrust[point] : g_trackShares.cut[point];
                 hit.amount *= share;
                 const bool haft = g_trackShares.blunt[point];
+                const bool blow = g_trackShares.blow;  // the mace: no edge anywhere
                 Log("foreign: %s does %.1f (the katana's %.1f, times %.2f: %s, point %d)%s",
-                    haft ? "the haft meets: a shove" : thrust ? "a thrust" : "a cut", hit.amount, was, share,
-                    haft ? "the haft" : thrust ? "the point" : "the head", point,
+                    blow ? "a blunt blow" : haft ? "the haft meets: a shove" : thrust ? "a thrust" : "a cut",
+                    hit.amount, was, share,
+                    haft && !blow ? "the haft" : thrust ? "the point" : "the head", point,
                     haft ? " (no edge)" : "");
             } else {
                 hit.amount *= g_trackForeign;
@@ -7453,6 +7460,12 @@ void SetScabbard(const ScabbardFeed& feed) {
     g_scabbardTick = GetTickCount64();
 }
 
+void SetShield(const ShieldFeed& feed) {
+    std::lock_guard guard(g_shieldLock);
+    g_shield = feed;
+    g_shieldTick = GetTickCount64();
+}
+
 namespace {
 std::atomic<uint32_t> g_chargedPunches{0};
 }  // namespace
@@ -10448,6 +10461,35 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         }
         std::memcpy(arms.root, fists.root, sizeof(arms.root));
         arms.katanaDrawn = fists.katanaDrawn;
+        // A held shield (ShieldGuard.h, 2026-12-12): its hand's guard is the shield's, whatever
+        // hand_to_hand.txt says of the forearms; the other forearm keeps its own.
+        {
+            ShieldFeed shield;
+            bool shieldFresh = false;
+            {
+                std::lock_guard guard(g_shieldLock);
+                shield = g_shield;
+                shieldFresh = g_shieldTick != 0 && now - g_shieldTick <= 100;
+            }
+            const int s = shield.side;
+            if (shieldFresh && s >= 0 && s < 2 && !out && !Finishing()) {
+                if (!arms.on) {
+                    for (int side = 0; side < 2; ++side) {
+                        arms.guards[side] = false;  // the forearms' guard is off: only the shield
+                    }
+                    arms.on = true;
+                    arms.offWhy = nullptr;
+                }
+                arms.known[s] = true;
+                arms.guards[s] = shieldguard::Guards(true, arms.guards[s]);
+                arms.mayParry[s] = true;  // swung into the attack, a shield parries
+                arms.shield[s] = true;
+                arms.shieldReach[s] = shield.radius;
+                arms.shieldName[s] = shield.name;
+                std::memcpy(arms.from[s], shield.from, sizeof(arms.from[s]));
+                std::memcpy(arms.to[s], shield.to, sizeof(arms.to[s]));
+            }
+        }
         blockhit::SetArmGuards(arms);
         // Before the punches: a swing that kicks is no punch on him too.
         ParryKickUpdate(jin, ignore,

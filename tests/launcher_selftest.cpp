@@ -21,6 +21,7 @@
 #include "core/ShippedDefaults.h"
 #include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
+#include "launcher/HeadsetPresets.h"
 #include "launcher/ResolutionPicker.h"
 #include "xr/FlatUi.h"
 #include "xr/GameHud.h"
@@ -395,9 +396,11 @@ void TestGraphics() {
     // The VR profile is tools/vr_graphics.ps1, which was tested.
     const Values vr = GraphicsValues(VrProfile(), true);
     Check("graphics: every value is kept first", known(vr));
-    Check("graphics: borderless", ValueOf(vr, L"Fullscreen") == 1 && ValueOf(vr, L"ExclusiveFullscreen") == 0);
-    Check("graphics: 2560 x 1440", ValueOf(vr, L"FullscreenWidth") == 2560 &&
-                                       ValueOf(vr, L"FullscreenHeight") == 1440);
+    Check("graphics: Window, never Borderless or Fullscreen",
+          ValueOf(vr, L"Fullscreen") == 0 && ValueOf(vr, L"ExclusiveFullscreen") == 0 &&
+              ValueOf(vr, L"WindowMaximized") == 0 && ValueOf(vr, L"FullscreenWidth") == 999);
+    Check("graphics: a 2560 x 1440 window", ValueOf(vr, L"WindowWidth") == 2560 &&
+                                                ValueOf(vr, L"WindowHeight") == 1440);
     Check("graphics: SMAA (not temporal), no upscaling", ValueOf(vr, L"AA") == 1 && ValueOf(vr, L"UpscaleMethod") == 0);
     Check("graphics: Very High", ValueOf(vr, L"ShadowQuality") == 3 && ValueOf(vr, L"HairQuality") == 4 &&
                                      ValueOf(vr, L"ScreenSpaceReflections") == 3 &&
@@ -442,8 +445,27 @@ void TestGraphics() {
                                     ValueOf(window, L"WindowWidth") == 1920 &&
                                     ValueOf(window, L"UserWindowHeight") == 1080 &&
                                     ValueOf(window, L"FullscreenWidth") == 999);
-    p.display = Display::Exclusive;
-    Check("graphics: exclusive", ValueOf(GraphicsValues(p, false), L"ExclusiveFullscreen") == 1);
+    p.display = Display::Exclusive;  // an old profile line: still Window
+    Check("graphics: an old Fullscreen profile is Window", ValueOf(GraphicsValues(p, false), L"ExclusiveFullscreen") == 0 &&
+                                                               ValueOf(GraphicsValues(p, true), L"Fullscreen") == 0);
+    p.display = Display::Borderless;
+    Check("graphics: an old Borderless profile is Window", ValueOf(GraphicsValues(p, true), L"Fullscreen") == 0);
+    Check("graphics: the display's one label", std::wstring(kDisplayLabel) == L"Window (VR draws its own view)");
+    // The player's own settings in VR: kept, but Window.
+    Values own = {{L"Fullscreen", 1}, {L"ExclusiveFullscreen", 1}, {L"WindowWidth", 1920}};
+    WindowForVr(&own);
+    Check("graphics: own settings in VR are Window", ValueOf(own, L"Fullscreen") == 0 &&
+                                                         ValueOf(own, L"ExclusiveFullscreen") == 0 &&
+                                                         ValueOf(own, L"WindowMaximized") == 0 &&
+                                                         ValueOf(own, L"WindowWidth") == 1920);
+    // The window inside the work area (a 2560 x 1440 monitor less a 40 px task bar, a 16 x 39 frame).
+    const auto fit = WindowFit(2560, 1440, 2560, 1400, 16, 39);
+    Check("graphics: a 1440p window on a 1440p monitor fits", fit.first <= 2544 && fit.second <= 1361 &&
+                                                                fit.first % 8 == 0 && fit.second % 8 == 0 &&
+                                                                fit.first >= 2400);
+    Check("graphics: a window that fits is kept", WindowFit(1920, 1080, 2560, 1400, 16, 39) ==
+                                                      std::make_pair(1920u, 1080u));
+    Check("graphics: no work area, kept", WindowFit(2560, 1440, 0, 0, 16, 39) == std::make_pair(2560u, 1440u));
     Check("graphics: names for every value", sizeof(kUpscalers) / sizeof(*kUpscalers) == 4 &&
                                                  sizeof(kUpscaleQualities) / sizeof(*kUpscaleQualities) == 5 &&
                                                  sizeof(kAntiAliasing) / sizeof(*kAntiAliasing) == 7);
@@ -466,6 +488,9 @@ void TestProfiles() {
     p.vsync = p.frameGen = true;
     p.lensOff = false;
     const Profile back = ProfileFrom(ProfileText(p), VrProfile());
+    Check("profile: an old Borderless line reads back as Window",
+          ProfileFrom(L"0 0 2560 1440 0 3 1 1 0 0 1", FlatProfile()).display == Display::Windowed &&
+              VrProfile().display == Display::Windowed);
     Check("profile: read back", Same(back, p) && back.own && back.display == Display::Windowed &&
                                     back.width == 3840 && back.upscale == 4 && back.vsync && !back.lensOff);
     Check("profile: the defaults read back", Same(ProfileFrom(ProfileText(VrProfile()), FlatProfile()), VrProfile()));
@@ -883,8 +908,29 @@ std::string ReadAll(const std::filesystem::path& path) {
 // The rule, in the header (LauncherMayWrite) and in the launcher's source.
 void TestNoModWrites(const char* root) {
     // Every switch file is the mod's, and the launcher may write none of them, nor one set aside.
+    // But the player's picks (PlayerPickFiles): resolution.txt, from the Graphics page's
+    // experimental Headset and Scale, and thumb_rest.txt, from the Controls page's Thumb rest pick
+    // (the owner, 2026-12-12).
+    Check("no writes: two player's picks, resolution.txt and thumb_rest.txt",
+          PlayerPickFiles().size() == 2 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
+              LowerName(PlayerPickFiles()[1].file) == L"thumb_rest.txt" &&
+              LauncherMayWrite(L"C:\\Game\\resolution.txt") && LauncherMayWrite(L"C:\\Game\\RESOLUTION.TXT") &&
+              LauncherMayWrite(L"C:\\Game\\thumb_rest.txt"));
+    Check("no writes: not thumb_rest.txt set aside", !LauncherMayWrite(L"C:\\Game\\thumb_rest.txt.off"));
+    // The Thumb rest pick reads the file as the mod does (ThumbSense.h ParsePick), and its
+    // choices write what the mod reads back.
+    Check("thumb rest: no file is Auto", ThumbRestIndex(false, "no\n") == 0);
+    for (size_t i = 0; i < ThumbRestChoices().size(); ++i) {
+        const char* text = ThumbRestChoices()[i].text;
+        Check("thumb rest: each choice reads back", ThumbRestIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
+    }
+    Check("thumb rest: another word is Auto", ThumbRestIndex(true, "maybe\n") == 0);
+    Check("no writes: not resolution.txt set aside", !LauncherMayWrite(L"C:\\Game\\resolution.txt.off"));
     for (const Setting& s : Settings()) {
         Check("no writes: a setting is a mod switch", IsModSwitch(s.file));
+        bool pick = false;
+        for (const LauncherFile& f : PlayerPickFiles()) pick = pick || LowerName(f.file) == LowerName(s.file);
+        if (pick) continue;
         Check("no writes: never a setting's file", !LauncherMayWrite(std::wstring(L"C:\\Game\\") + s.file));
         Check("no writes: nor one set aside", !LauncherMayWrite(std::wstring(L"C:\\Game\\") + s.file + L".off"));
     }
@@ -1485,6 +1531,140 @@ void TestGuardAndHeadset() {
     Check("headset: nothing past the table", HeadsetPreview(none, 99, "", 2560, 1440).find(L"Start once") == 0);
 }
 
+// The Graphics page's experimental Headset and Scale (HeadsetPresets.h, the owner 2026-12-12):
+// the presets' panels, the scale's steps and sizes, and resolution.txt written and read back.
+void TestHeadsetPick() {
+    using namespace tsv::launcher::headsetpick;
+    namespace hr = tsv::headsetres;
+    Check("pick: Auto first, eleven headsets", kPresetCount == 12 && kPresets[kAuto].table == -1 &&
+                                                   std::string(kPresets[kAuto].key) == "auto");
+    // Each preset's panel, from the makers' published specs (render/HeadsetResolution.h's sources).
+    const struct {
+        const char* key;
+        uint32_t w, h;
+    } panels[] = {{"quest2", 1832, 1920}, {"quest3", 2064, 2208},   {"quest3s", 1832, 1920},
+                  {"questpro", 1800, 1920}, {"psvr2", 2000, 2040},  {"index", 1440, 1600},
+                  {"pico4", 2160, 2160},  {"crystallight", 2880, 2880}, {"beyond2", 2560, 2560},
+                  {"reverbg2", 2160, 2160}, {"vivepro2", 2448, 2448}};
+    for (const auto& p : panels) {
+        const int i = PresetIndex(p.key);
+        Check("pick: each preset is in the list", i > 0);
+        if (i <= 0) continue;
+        const hr::Headset& h = hr::kHeadsets[kPresets[i].table];
+        Check("pick: each preset's panel", h.panelW == p.w && h.panelH == p.h);
+        Pick native{i, 100};
+        const hr::Size s = PerEyeSize(native, 2688, 2880);
+        Check("pick: 100% is the panel (to 8)", s.width == hr::Align(p.w) && s.height == hr::Align(p.h));
+        wchar_t size[32];
+        std::swprintf(size, 32, L"(%u x %u)", p.w, p.h);
+        Check("pick: the label names the panel", std::wstring(kPresets[i].label).find(size) != std::wstring::npos);
+    }
+    for (int i = 0; i < kPresetCount; ++i) {
+        for (int j = i + 1; j < kPresetCount; ++j) {
+            Check("pick: keys differ", std::string(kPresets[i].key) != kPresets[j].key);
+        }
+    }
+    // The Scale: 50% to 200% in 10% steps, 100% the default.
+    Check("pick: sixteen steps", kScaleCount == 16 && ScalePercent(0) == 50 && ScalePercent(15) == 200);
+    Check("pick: steps of 10", ScalePercent(5) == 100 && ScaleIndex(100) == 5 && ScaleIndex(110) == 6);
+    Check("pick: not a step", ScaleIndex(105) == -1 && ScaleIndex(40) == -1 && ScaleIndex(210) == -1);
+    Check("pick: the default", Pick{}.Default() && Pick{}.preset == kAuto && Pick{}.percent == 100);
+    // The sizes: the panel (or Auto's eye size) times the scale per side, rounded to 8.
+    const int psvr2 = PresetIndex("psvr2");
+    const hr::Size p110 = PerEyeSize({psvr2, 110}, 2688, 2880);
+    Check("pick: PSVR2 at 110% (2200 x 2244 to 8)", p110.width == 2200 && p110.height == 2248);
+    const hr::Size p50 = PerEyeSize({psvr2, 50}, 0, 0);
+    Check("pick: PSVR2 at 50% (no eye needed)", p50.width == 1000 && p50.height == 1024);
+    const hr::Size crystal200 = PerEyeSize({PresetIndex("crystallight"), 200}, 2688, 2880);
+    Check("pick: the biggest is in the mod's range", crystal200.width == 5760 && crystal200.height == 5760 &&
+                                                         crystal200.width <= hr::kMaxSide);
+    // Auto: the headset's own eye size (the owner's Quest 3 over Virtual Desktop: 2688 x 2880),
+    // never the old 16:9 2560 x 1440.
+    const hr::Size auto100 = PerEyeSize({kAuto, 100}, 2688, 2880);
+    const hr::Size auto150 = PerEyeSize({kAuto, 150}, 2688, 2880);
+    Check("pick: Auto is the headset's eye size", auto100.width == 2688 && auto100.height == 2880);
+    Check("pick: Auto at 150%", auto150.width == 4032 && auto150.height == 4320);
+    Check("pick: Auto before the eye is known", !PerEyeSize({kAuto, 100}, 0, 0).Valid());
+    for (int i = 0; i < kPresetCount; ++i) {
+        uint32_t last = 0;
+        for (int k = 0; k < kScaleCount; ++k) {
+            const hr::Size s = PerEyeSize({i, ScalePercent(k)}, 2688, 2880);
+            Check("pick: sizes grow with the scale, multiples of 8, in range",
+                  s.Valid() && s.width > last && s.width % 8 == 0 && s.height % 8 == 0 &&
+                      s.width <= hr::kMaxSide && s.height <= hr::kMaxSide);
+            last = s.width;
+        }
+    }
+    // The readout, live.
+    const std::wstring shown = Readout({psvr2, 110}, 2688, 2880);
+    std::printf("  readout: %ls\n", shown.c_str());
+    Check("pick: readout per eye", shown.find(L"2200 x 2248 per eye") == 0 && shown.find(L"0.64x") != std::wstring::npos);
+    Check("pick: readout of Auto", Readout({}, 2688, 2880).find(L"2688 x 2880 per eye: the headset's own") == 0);
+    Check("pick: readout of Auto before a start", Readout({}, 0, 0).find(L"after one start") != std::wstring::npos);
+    // The file: Auto `eye` (the mod's word for the runtime's own eye size), `eye <pct>` with a
+    // Scale, a preset `size <w> <h>`; with the launcher's comment.
+    const std::string autoFile = FileText({});
+    std::printf("  auto file:\n%s", autoFile.c_str());
+    const hr::Settings autoParsed = hr::Parse(autoFile);
+    Check("pick: Auto writes eye", autoParsed.understood && autoParsed.mode == hr::Mode::Eye &&
+                                       autoParsed.percent == 100.0f);
+    const hr::Settings auto120 = hr::Parse(FileText({kAuto, 120}));
+    Check("pick: Auto at 120% writes eye 120", auto120.understood && auto120.mode == hr::Mode::Eye &&
+                                                   auto120.percent == 120.0f);
+    hr::Eye quest;
+    quest.width = 2688;
+    quest.height = 2880;
+    const hr::Target autoGiven = hr::TargetSize(auto120, quest, hr::Cover{}, 2560, 1440);
+    Check("pick: the mod gives the eye size times the scale",
+          autoGiven.size.width == 3224 && autoGiven.size.height == 3456 &&
+              autoGiven.size.width == PerEyeSize({kAuto, 120}, 2688, 2880).width &&
+              autoGiven.size.height == PerEyeSize({kAuto, 120}, 2688, 2880).height);
+    const std::string file = FileText({psvr2, 110});
+    std::printf("  file:\n%s", file.c_str());
+    const hr::Settings parsed = hr::Parse(file);
+    Check("pick: the mod reads the size", parsed.understood && parsed.mode == hr::Mode::Size &&
+                                              parsed.width == 2200 && parsed.height == 2248);
+    const hr::Target given = hr::TargetSize(parsed, hr::Eye{}, hr::Cover{}, 2560, 1440);
+    Check("pick: and gives the game that size", given.size.width == 2200 && given.size.height == 2248);
+    for (const std::string& f : {file, autoFile}) {
+        Check("pick: the comment has no on/off words",
+              f.find(" on ") == std::string::npos && f.find(" off") == std::string::npos &&
+                  f.find("enable") == std::string::npos && f.find("disable") == std::string::npos);
+    }
+    // Read back.
+    const Read none = ReadFile(false, "");
+    Check("pick: no file is Auto, written at Play", none.pick.Default() && none.missing && !none.other && !none.stale);
+    const Read old = ReadFile(true, "off\n");
+    Check("pick: an old off is shown as the file's own", old.other && old.words == "off" && !old.missing);
+    Check("pick: an empty file too", ReadFile(true, " ").other);
+    Check("pick: a plain eye is Auto", ReadFile(true, "eye\n").pick.Default() && !ReadFile(true, "eye\n").other);
+    Check("pick: eye 130 is Auto at 130%", ReadFile(true, "eye 130\n").pick.percent == 130 &&
+                                               ReadFile(true, "eye 130\n").pick.preset == kAuto);
+    Check("pick: eye 105 is the file's own", ReadFile(true, "eye 105\n").other &&
+                                                 ReadFile(true, "eye 105\n").words == "eye 105");
+    for (int i = 0; i < kPresetCount; ++i) {
+        for (int k = 0; k < kScaleCount; ++k) {
+            const Pick p{i, ScalePercent(k)};
+            const Read r = ReadFile(true, FileText(p));
+            Check("pick: round trip", !r.other && !r.stale && r.pick.preset == i && r.pick.percent == p.percent);
+        }
+    }
+    // Quest 2 and 3S share a panel: the comment tells them apart.
+    const Read q3s = ReadFile(true, FileText({PresetIndex("quest3s"), 80}));
+    Check("pick: Quest 3S not read as Quest 2", q3s.pick.preset == PresetIndex("quest3s"));
+    // A file by hand, or a pick whose size was edited: shown as the file's own.
+    const Read hand = ReadFile(true, "match\n");
+    Check("pick: a file by hand", hand.other && hand.words == "match");
+    const Read edited = ReadFile(true, "# launcher-pick psvr2 110\nsize 1234 1000\n");
+    Check("pick: an edited preset size is the file's own", edited.other && edited.words == "size 1234 1000");
+    Check("pick: not understood", ReadFile(true, "huge\n").other);
+    // An older launcher's Auto at a scale (`size` from 16:9): the pick stands, written again as eye.
+    const Read moved = ReadFile(true, "# launcher-pick auto 120\nsize 3072 1728\n");
+    Check("pick: an old Auto size is stale", moved.stale && !moved.other && moved.pick.preset == kAuto &&
+                                                 moved.pick.percent == 120);
+    Check("pick: the note", std::wstring(Note()).rfind(L"Experimental.", 0) == 0);
+}
+
 // The Graphics page's Resolution list (ResolutionPicker.h): each headset's sizes from the table,
 // in its eye's shape, rounded to 8, and resolution.txt's words back to the same entry.
 void TestResolutionPicker() {
@@ -1667,6 +1847,7 @@ int main(int argc, char** argv) {
     TestSkip();
     TestHeadsets();
     TestResolutionPicker();
+    TestHeadsetPick();
     TestVersionLine();
     TestNoProbesShipped();
     TestSplashSkip();

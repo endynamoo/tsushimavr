@@ -8,7 +8,7 @@
 // v1053.9.1110.1020) as data. Every place that names a type or lists types asks this table:
 // the eweapon logs (EnemyWeaponProbe.h TypeName), the guard (EnemyGuard.h IsWeapon, IsShield)
 // and the recoil's class (Recoil.h ClassOf). What Jin may TAKE stays ForeignWeapon.h kClasses
-// (swords only for now).
+// (swords, poles, the brutes' heavy weapons and shields).
 
 #include <cstdint>
 

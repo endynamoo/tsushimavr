@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "game/MapScroll.h"
+#include "game/ThumbSense.h"
 #include "render/GadgetMeshData.h"
 
 namespace ms = tsv::mapscroll;
@@ -243,12 +244,41 @@ void TestMesh() {
 
 }  // namespace
 
+// Controllers without a thumb rest (ThumbSense.h): the right thumb resting on the stick at the
+// quiver, through the same beat; a pushed stick never counts.
+void TestRestOnStick() {
+    namespace ts = tsv::thumbsense;
+    ts::Hand hand;
+    const ts::Mode mode = ts::Decide(ts::Pick::Auto, 0, 1);
+    ms::RestBeat r;
+    ms::RestInput in;
+    in.inZone = true;
+    bool fired = false;
+    for (uint64_t t = 1000; t <= 2000; t += 20) {
+        const ts::Reading s = hand.Update(ts::Pick::Auto, mode, {t, -1, 1, 0.5f, false});
+        in.now = t;
+        in.rest = ts::DownOf(s.state);
+        fired = fired || r.Update(in).fire;
+    }
+    Check("stick: pushed at the quiver: nothing", !fired);
+    uint64_t at = 0;
+    for (uint64_t t = 2000; t <= 3000 && !at; t += 20) {
+        const ts::Reading s = hand.Update(ts::Pick::Auto, mode, {t, -1, 1, 0.0f, false});
+        in.now = t;
+        in.rest = ts::DownOf(s.state);
+        if (r.Update(in).fire) at = t;
+    }
+    Check("stick: resting at the quiver opens after the settle and the beat",
+          at >= 2000 + ts::kSettleMs + ms::kRestMs && at <= 2000 + ts::kSettleMs + ms::kRestMs + 40);
+}
+
 int main() {
     TestParse();
     TestPlace();
     TestGrab();
     TestPresses();
     TestRest();
+    TestRestOnStick();
     TestMesh();
     std::printf("map_scroll_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

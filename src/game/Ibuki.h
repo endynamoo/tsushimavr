@@ -21,7 +21,9 @@
 // Not again until the pose is let go. Only when Ki is below its most: full, a light buzz and
 // "Ibuki: Ki is full". No cooldown (the owner removed them all; balance is the owner's call).
 //
-// A controller with no thumb-rest sensor (rest -1) cannot tell Ibuki from Raiken: there Ibuki is
+// A controller without a thumb rest reads the sticks instead (ThumbSense.h, 2026-12-12): the
+// thumbs off the sticks are Ibuki, resting on them Raiken. A controller with no thumb sensor at
+// all (rest -1) cannot tell Ibuki from Raiken: there Ibuki is
 // not offered by default (Raiken keeps the chamber, as before); ibuki.txt `nosensor` lets it fire
 // there too (it then fires first, at 0.2 s, and Raiken's stance still begins at its own hold).
 //
@@ -168,7 +170,7 @@ inline const char* MissName(Miss m) {
         case Miss::NotFists: return "not both fists (grip and trigger)";
         case Miss::NotFree: return "a hand holds something";
         case Miss::NoSensor: return "no thumb-rest sensor (ibuki.txt nosensor)";
-        case Miss::ThumbOnRest: return "a thumb on its thumb rest (that is Raiken's stance)";
+        case Miss::ThumbOnRest: return "a thumb on its thumb rest or stick (that is Raiken's stance)";
         case Miss::Forward: return "a fist too far ahead or behind";
         case Miss::Side: return "a fist not at its side of the ribs";
         case Miss::Below: return "a fist too high or too low";
@@ -187,8 +189,10 @@ inline Miss Check(const Settings& s, const raiken::Settings& chamber, const raik
     }
     if (!in.free[0] || !in.free[1]) return Miss::NotFree;
     for (int side = 0; side < 2; ++side) {
-        if (in.rest[side] < 0 && !s.noSensor) return Miss::NoSensor;
-        if (in.rest[side] > 0) return Miss::ThumbOnRest;
+        // Off the thumb rest, or, on a controller without one, off the stick (ThumbSense.h).
+        const int on = in.thumbOn[side] >= -1 ? in.thumbOn[side] : in.rest[side];
+        if (on < 0 && !s.noSensor) return Miss::NoSensor;
+        if (on > 0) return Miss::ThumbOnRest;
     }
     const float k = std::isfinite(in.scale) && in.scale > 0.0f ? in.scale : 1.0f;
     for (int side = 0; side < 2; ++side) {

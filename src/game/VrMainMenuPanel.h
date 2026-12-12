@@ -206,6 +206,7 @@ inline std::string Label(const Button& b, const Machine& m) {
         case Item::PracticeYard: return b.enabled ? "Practice yard" : "Practice yard (coming)";
         case Item::Settings: return "Settings";
         case Item::Quit: return "Quit";
+        case Item::Recalibrate: return "Recalibrate";
         case Item::AutoLoad: return "Auto load";
         case Item::Back: return "Back";
         case Item::Yes: return "Yes, new game";
@@ -272,7 +273,9 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2]) {
             c->Text(b.x0 + 20, b.y0 + 62, sub, c->Pack(b.enabled ? kNote : kDim), 2, b.x1 - 10);
             continue;
         }
-        const int scale = b.item == Item::Save ? 3 : 4;
+        int scale = b.item == Item::Save ? 3 : 4;
+        // A label too long for its row at 4 (Recalibrate in the right column) is drawn at 3.
+        if (scale == 4 && static_cast<int>(label.size()) * dp::kCellW * 4 > b.x1 - b.x0 - 30) scale = 3;
         const int h = dp::kGlyphH * scale;
         c->Text(b.x0 + 20, b.y0 + (b.y1 - b.y0 - h) / 2, label, text, scale, b.x1 - 10);
     }

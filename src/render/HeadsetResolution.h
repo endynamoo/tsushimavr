@@ -8,8 +8,9 @@
 //                     Resolution, 2560 x 1440 by default)
 //   match             the eye's shape at the same number of pixels as the game's own size:
 //                     the same cost, but none of them drawn outside what the eye sees
-//   eye               the runtime's own eye size (the owner's Quest: 2688 x 2880, "2880p"):
-//                     about 2.1x the pixels of 2560 x 1440
+//   eye [<pct>]       the runtime's own eye size (the owner's Quest: 2688 x 2880, "2880p"):
+//                     about 2.1x the pixels of 2560 x 1440; with a percent (20..200), that
+//                     share of it per side (the launcher's Auto and its Scale write this)
 //   scale <pct>       the eye's shape at <pct> percent of the headset's own pixel density
 //                     (20..150; 100 is one game pixel for each of the runtime's recommended
 //                     eye pixels in the middle of the view)
@@ -34,6 +35,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 #include <string>
@@ -54,13 +56,14 @@ inline const char* ModeName(Mode mode) {
 
 inline constexpr float kMinPercent = 20.0f;
 inline constexpr float kMaxPercent = 150.0f;
+inline constexpr float kMaxEyePercent = 200.0f;  // `eye <pct>`: the launcher's Scale goes to 200%
 inline constexpr uint32_t kMinSide = 360;
 inline constexpr uint32_t kMaxSide = 8192;
 inline constexpr uint32_t kAlign = 8;  // both sides a multiple of 8, as GPUs and upscalers like
 
 struct Settings {
     Mode mode = Mode::Off;
-    float percent = 0.0f;           // Scale
+    float percent = 0.0f;           // Scale, and Eye's share per side (100 for plain `eye`)
     uint32_t width = 0, height = 0;  // Size
     bool understood = true;  // false: the text was not understood, so it is off
 };
@@ -98,7 +101,15 @@ inline Settings Parse(const std::string& text) {
     }
     if (word == "eye") {
         s.mode = Mode::Eye;
-        return nothingMore() ? s : bad;
+        s.percent = 100.0f;
+        std::string next;
+        if (!(in >> next)) return s;
+        char* end = nullptr;
+        const double pct = std::strtod(next.c_str(), &end);
+        if (end == next.c_str() || *end != 0 || !std::isfinite(pct) || !nothingMore()) return bad;
+        s.percent = static_cast<float>(std::clamp(pct, static_cast<double>(kMinPercent),
+                                                  static_cast<double>(kMaxEyePercent)));
+        return s;
     }
     if (word == "scale") {
         double pct = 0.0;
@@ -256,7 +267,8 @@ inline Target TargetSize(const Settings& s, const Eye& eye, const Cover& need, u
         }
         case Mode::Eye:
             if (eye.HasSize()) {
-                t.size = Fit(eye.width, eye.height);
+                const double k = (s.percent > 0.0f ? s.percent : 100.0f) / 100.0;
+                t.size = Fit(eye.width * k, eye.height * k);
                 t.source = Source::EyeSize;
             }
             return t;
@@ -315,6 +327,72 @@ inline Drawn DrawnPart(Size swapchain, Size gameOutput) {
     d.size = {std::min(gameOutput.width, swapchain.width), std::min(gameOutput.height, swapchain.height)};
     d.cut = d.size.width < swapchain.width || d.size.height < swapchain.height;
     return d;
+}
+
+// --- The one line at start (2026-12-12) ----------------------------------------------------------
+//
+// The owner: "make sure that the resolution that we're setting in the launcher is coming through
+// when it gets to the headset in windowed mode". One line says the game's display mode (the
+// launcher always sets Window), the setting, the size each eye's image is drawn at and how much
+// of the eye's own pixels that is: "resolution: Window, eye 2688x2880 x 100% -> 2688x2880 per
+// eye, each eye 80% x 81% of its pixels".
+
+enum class GameDisplay { Unknown, Window, Borderless, Exclusive };
+
+inline const char* DisplayName(GameDisplay d) {
+    switch (d) {
+        case GameDisplay::Window: return "Window";
+        case GameDisplay::Borderless: return "Borderless";
+        case GameDisplay::Exclusive: return "Exclusive fullscreen";
+        default: return "display not read";
+    }
+}
+
+// The game's registry values Fullscreen and ExclusiveFullscreen (-1 when not read).
+inline GameDisplay DisplayOf(long fullscreen, long exclusive) {
+    if (fullscreen < 0) return GameDisplay::Unknown;
+    if (fullscreen == 0) return GameDisplay::Window;
+    return exclusive > 0 ? GameDisplay::Exclusive : GameDisplay::Borderless;
+}
+
+inline std::string StartLine(GameDisplay display, const Settings& s, const Eye& eye, const Cover& need,
+                             uint32_t gameW, uint32_t gameH) {
+    char text[400];
+    std::string what;
+    char words[96];
+    switch (s.mode) {
+        case Mode::Eye:
+            if (eye.HasSize()) {
+                std::snprintf(words, sizeof(words), "eye %ux%u x %.0f%%", eye.width, eye.height,
+                              static_cast<double>(s.percent > 0.0f ? s.percent : 100.0f));
+            } else {
+                std::snprintf(words, sizeof(words), "eye (not known yet) x %.0f%%",
+                              static_cast<double>(s.percent > 0.0f ? s.percent : 100.0f));
+            }
+            break;
+        case Mode::Scale:
+            std::snprintf(words, sizeof(words), "scale %.0f%%", static_cast<double>(s.percent));
+            break;
+        case Mode::Size: std::snprintf(words, sizeof(words), "size %ux%u", s.width, s.height); break;
+        case Mode::Match: std::snprintf(words, sizeof(words), "match"); break;
+        default: std::snprintf(words, sizeof(words), "%s", s.understood ? "off" : "not understood"); break;
+    }
+    what = words;
+    Size size;
+    if (s.mode != Mode::Off && display != GameDisplay::Exclusive) size = TargetSize(s, eye, need, gameW, gameH).size;
+    const bool own = !size.Valid();
+    if (own) size = {gameW, gameH};
+    const Coverage c = CoverageOf(size.width, size.height, eye, need);
+    char share[96] = "";
+    if (c.x > 0.0f) {
+        std::snprintf(share, sizeof(share), ", each eye %.0f%% x %.0f%% of its pixels", c.x * 100.0f, c.y * 100.0f);
+    }
+    std::snprintf(text, sizeof(text), "resolution: %s, %s -> %ux%u per eye%s%s%s", DisplayName(display), what.c_str(),
+                  size.width, size.height, own ? " (the game's own size)" : "", share,
+                  display == GameDisplay::Borderless || display == GameDisplay::Exclusive
+                      ? " (WARNING: not Window; start from the launcher, which sets Window)"
+                      : "");
+    return text;
 }
 
 // --- What the mod writes for the launcher (tsushimavr_headset.txt) -------------------------------
@@ -424,6 +502,8 @@ inline constexpr Headset kHeadsets[] = {
     {"Bigscreen Beyond / Beyond 2", 2560, 2560, 0, 0, "uploadvr.com/bigscreen-beyond-2-and-beyond-2e-announced", {50, 60, 67, 75, 85, 100}},
     {"PlayStation VR2 (PC adapter)", 2000, 2040, 3400, 3468, "playstation.com/ps-vr2/ps-vr2-tech-specs", {50, 67, 75, 85, 100}},
     {"Varjo Aero", 2880, 2720, 0, 0, "roadtovr.com/varjo-aero-review", {40, 50, 67, 75, 85, 100}},
+    // 2026-12-12 (the launcher's Headset presets, src/launcher/HeadsetPresets.h).
+    {"Pimax Crystal Light", 2880, 2880, 0, 0, "pimax.com/pages/crystal-light (2880 x 2880 per eye)", {40, 50, 67, 75, 85, 100}},
 };
 inline constexpr int kHeadsetCount = static_cast<int>(sizeof(kHeadsets) / sizeof(kHeadsets[0]));
 
@@ -461,6 +541,7 @@ inline int FindHeadset(const std::string& system) {
     if (has("beyond")) return 9;
     if (has("psvr2") || has("playstationvr2")) return 10;
     if (has("aero")) return 11;
+    if (has("crystal")) return 12;
     return -1;
 }
 

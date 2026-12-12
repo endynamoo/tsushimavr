@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 #include "game/BlockHit.h"     // GameTimeScale
 #include "game/DeathProbe.h"   // the job's and the person's offsets
 #include "game/Dismember.h"    // kHeadJoint
@@ -526,6 +527,7 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         }
     }
     if (s.collapse) {
+        tsv::heapwatch::Event("decap: the seam collapse written (pose job)");
         // Q: the head's neck, the moved first joint's place.
         float neck[3];
         std::memcpy(neck, s.buf + static_cast<size_t>(mv) * 16 + 12, sizeof(neck));
@@ -576,6 +578,7 @@ bool CanFly(const Settings& s, char* why, size_t size) {
 }
 
 bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, char* text, size_t size) {
+    tsv::heapwatch::Event("decap: a flying head taken");
     const auto refuse = [&](const char* why) {
         std::snprintf(text, size, "%s", why);
         return false;

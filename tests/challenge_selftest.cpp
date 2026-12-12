@@ -132,6 +132,83 @@ void TestThumbRest() {
     Check("trigger: never just after L3", !clicked.Update(in).fire);
 }
 
+// Controllers without a thumb rest (ThumbSense.h, 2026-12-12): the thumb resting on the left stick.
+void TestThumbSense() {
+    namespace ts = tsv::thumbsense;
+    // The 0-forever case (a translated binding: the thumb rest reads 0, never 1): the raw sensors
+    // alone wait for a 1 that never comes; thumb sense moves the hand to the stick after 3 minutes.
+    {
+        RestBeat beat;
+        RestInput in;
+        in.scabbard = in.stored = true;
+        in.rest = 0;
+        in.stickTouch = 1;
+        bool fired = false;
+        for (uint64_t t = 0; t <= 5000; t += 100) {
+            in.now = t;
+            fired = fired || beat.Update(in).fire;
+        }
+        Check("thumb sense: the raw dead rest never starts it (the old lock-out)", !fired);
+        ts::Hand hand;
+        ts::Reading r;
+        uint64_t t = 0;
+        for (int i = 0; t <= ts::kDeadRestMs; ++i, t += 500) {
+            r = hand.Update(ts::Pick::Auto, ts::Mode::Rest, {t, 0, i % 2, 0.0f, false});
+        }
+        RestBeat fixed;
+        RestOutput out;
+        for (uint64_t u = t; u <= t + 1000; u += 50) {
+            r = hand.Update(ts::Pick::Auto, ts::Mode::Rest, {u, 0, 1, 0.0f, false});
+            in.now = u;
+            in.thumb = ts::DownOf(r.state);
+            in.onStick = r.mode == ts::Mode::Stick;
+            out = fixed.Update(in);
+            if (out.fire) break;
+        }
+        Check("thumb sense: the dead rest no longer locks it out", out.fire && out.by == ThumbBy::Stick);
+    }
+    // thumb_rest.txt No on a Quest: the thumb rest alone does not start it; the stick does.
+    {
+        RestBeat beat;
+        RestInput in;
+        in.scabbard = in.stored = true;
+        in.rest = 1;
+        in.stickTouch = 0;
+        in.thumb = 0;
+        in.onStick = true;
+        bool fired = false;
+        for (uint64_t t = 0; t <= 2000; t += 100) {
+            in.now = t;
+            fired = fired || beat.Update(in).fire;
+        }
+        Check("thumb sense: No: the thumb rest alone is nothing", !fired);
+        in.thumb = 1;
+        in.now = 3000;
+        beat.Update(in);
+        in.now += kRestBeatMs;
+        const RestOutput out = beat.Update(in);
+        Check("thumb sense: No: the thumb on the stick starts it", out.fire && out.by == ThumbBy::Stick);
+    }
+    // Pushed past the dead zone or clicked: walking or running, not resting.
+    {
+        RestBeat beat;
+        RestInput in;
+        in.scabbard = in.stored = true;
+        in.stickOnly = true;
+        in.stickTouch = 1;
+        in.stick = 0.6f;
+        in.now = 0;
+        beat.Update(in);
+        in.now = 2000;
+        Check("thumb sense: challenge.txt stick: a pushed stick is nothing", !beat.Update(in).fire);
+        in.stick = 0.1f;
+        in.now = 2100;
+        beat.Update(in);
+        in.now = 2100 + kRestBeatMs;
+        Check("thumb sense: challenge.txt stick: resting on it starts", beat.Update(in).fire);
+    }
+}
+
 void TestStart() {
     const Settings s;
     Run run;
@@ -591,6 +668,7 @@ int main() {
     TestFirstFlash();
     TestSettings();
     TestThumbRest();
+    TestThumbSense();
     TestStart();
     TestAnyWeaponFlashes();
     TestTarget();

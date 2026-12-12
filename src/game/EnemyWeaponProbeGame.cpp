@@ -37,6 +37,7 @@ constexpr uintptr_t kFacing = 0x150;  // a person's matrix: its first row is whe
 
 uintptr_t g_base = 0;
 std::atomic<bool> g_installed{false};
+bool g_cleanupKnown = false;  // the game's cleanup code is as read (Install)
 std::mutex g_lock;
 Switch g_switch;  // g_lock
 bool g_said = false;
@@ -97,6 +98,12 @@ struct Followed {
     float frame[16] = {};
     bool frameKnown = false;
     Hold hold;  // `probe`: Jin's hold on it
+    // `keep` (2026-12-12): the game's cleanup entry's deadline moved; said once each way.
+    bool keptSaid = false;
+    bool keepOverSaid = false;
+    bool notListedSaid = false;
+    float keptTo = -1.0f;  // s after the death it was last kept to
+    double keepLook = -10.0;  // when its entry was last looked at (twice a second)
 };
 Followed g_followed[kMostFollowed];
 
@@ -113,6 +120,8 @@ struct Watched {
     int life = -1;
     int32_t archetype = -1;
     uint64_t seen = 0;
+    Carried carried;      // bout 308: his weapon objects seen while he lives
+    uint64_t noted = 0;   // when they were last read
 };
 Watched g_watched[64];
 uint64_t g_lastScan = 0;
@@ -235,9 +244,82 @@ void SayProbe(uintptr_t person, uintptr_t palette, uintptr_t w, int32_t type, in
                                                               : "sideways at the death");
 }
 
+// `keep` (2026-12-12): the game's cleanup entry of `w` (EnemyWeaponProbe.h kCleanup), its address,
+// or 0 when it is in neither list.
+uintptr_t CleanupEntryOf(uintptr_t w) {
+    if (!g_cleanupKnown) return 0;
+    const uintptr_t mgr = g_base + kCleanup;
+    for (uintptr_t list : kCleanupListOffsets) {
+        uintptr_t entries = 0;
+        int32_t count = 0;
+        if (!ReadValue(mgr + list, &entries) || !ReadValue(mgr + list + 8, &count) || count <= 0 ||
+            count > kMostCleanupEntries || entries < 0x10000) {
+            continue;
+        }
+        for (int32_t i = 0; i < count; ++i) {
+            uintptr_t thing = 0;
+            const uintptr_t e = entries + static_cast<uintptr_t>(i) * kCleanupEntry;
+            if (ReadValue(e, &thing) && thing == w) return e;
+        }
+    }
+    return 0;
+}
+bool WriteInt(uintptr_t address, int32_t v) {
+    if (address < 0x10000) return false;
+    __try {
+        *reinterpret_cast<volatile int32_t*>(address) = v;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// His things now (the holder's list, and the drawn one if it is not in it): how many, into
+// `things`; `drawn` his drawn one. -1 when his holder cannot be read.
+int ThingsOf(uintptr_t person, uintptr_t* things, int most, uintptr_t* drawn) {
+    uintptr_t holder = 0, owner = 0, items = 0;
+    int32_t count = 0;
+    *drawn = 0;
+    if (!ReadValue(person + kHolder, &holder) || !ReadValue(holder + kHolderOwner, &owner) || owner != person) {
+        return -1;
+    }
+    ReadValue(holder + kDrawn, drawn);
+    int n = 0;
+    if (ReadValue(holder + kItems, &items) && ReadValue(holder + kItemCount, &count) && count > 0 &&
+        count <= kMostThings) {
+        for (int32_t i = 0; i < count && n < most; ++i) {
+            uintptr_t t = 0;
+            if (ReadValue(items + static_cast<uintptr_t>(i) * 8, &t) && t >= 0x10000) things[n++] = t;
+        }
+    }
+    bool drawnListed = false;
+    for (int i = 0; i < n; ++i) drawnListed = drawnListed || things[i] == *drawn;
+    if (*drawn >= 0x10000 && !drawnListed && n < most) things[n++] = *drawn;
+    return n;
+}
+
+int32_t TypeOf(uintptr_t w) {
+    uintptr_t def = 0;
+    int32_t type = -1;
+    return ReadValue(w + kDef, &def) && ReadValue(def + kDefType, &type) ? type : -1;
+}
+
+// Bout 308: his weapon objects while he lives (Carried), so those the game's finisher takes out
+// of his list before his death are still known at it.
+void NoteCarried(Watched& w) {
+    uintptr_t things[kMostThings + 1], drawn = 0;
+    const int n = ThingsOf(w.person, things, kMostThings + 1, &drawn);
+    for (int i = 0; i < n; ++i) {
+        if (!IsWeaponObject(things[i])) continue;
+        const int32_t type = TypeOf(things[i]);
+        if (ClassOfType(type, NAN) == Class::Other && things[i] != drawn) continue;  // bows and such
+        w.carried.Note(things[i], type);
+    }
+}
+
 // At his death: each weapon object among his things, with the game's grip (the joint it hangs on
-// relative to the weapon).
-void Snapshot(uintptr_t person, int32_t archetype, const Switch& sw, double now) {
+// relative to the weapon). `carried`: what he was seen with while he lived (bout 308).
+void Snapshot(uintptr_t person, int32_t archetype, const Switch& sw, double now, const Carried& carried) {
     uintptr_t holder = 0, owner = 0, items = 0, drawn = 0, palette = 0;
     int32_t count = 0;
     if (!ReadValue(person + kHolder, &holder) || !ReadValue(holder + kHolderOwner, &owner) || owner != person) {
@@ -246,18 +328,26 @@ void Snapshot(uintptr_t person, int32_t archetype, const Switch& sw, double now)
     }
     ReadValue(holder + kDrawn, &drawn);
     ReadValue(person + kPalette, &palette);
-    uintptr_t things[kMostThings + 1];
-    int n = 0;
-    if (ReadValue(holder + kItems, &items) && ReadValue(holder + kItemCount, &count) && count > 0 &&
-        count <= kMostThings) {
-        for (int32_t i = 0; i < count; ++i) {
-            uintptr_t t = 0;
-            if (ReadValue(items + static_cast<uintptr_t>(i) * 8, &t) && t >= 0x10000) things[n++] = t;
-        }
+    (void)items;
+    (void)count;
+    uintptr_t things[kMostThings + 1 + kMostCarried];
+    int n = ThingsOf(person, things, kMostThings + 1, &drawn);
+    if (n < 0) n = 0;
+    const int listed = n;
+    // Bout 308: the weapons he carried that left his list before his death (the game's finisher
+    // or backstab takes his drawn weapon and his shield out of it): followed too, if each is
+    // still the same weapon object (its vtable and its type).
+    uintptr_t left[kMostCarried];
+    int32_t leftTypes[kMostCarried];
+    const int leftCount = LeftBefore(carried, things, listed, left, leftTypes, kMostCarried);
+    for (int i = 0; i < leftCount; ++i) {
+        const bool same = IsWeaponObject(left[i]) && TypeOf(left[i]) == leftTypes[i];
+        Log("%s: %llX (type %d, %s) carried by %llX left his list before his death: %s", kName,
+            static_cast<unsigned long long>(left[i]), leftTypes[i], TypeName(leftTypes[i]),
+            static_cast<unsigned long long>(person),
+            same ? "still his weapon object, FOLLOWED (a finisher's drop)" : "gone (not the same object): not followed");
+        if (same) things[n++] = left[i];
     }
-    bool drawnListed = false;
-    for (int i = 0; i < n; ++i) drawnListed = drawnListed || things[i] == drawn;
-    if (drawn >= 0x10000 && !drawnListed && n < kMostThings + 1) things[n++] = drawn;
     char seen[400] = "";
     size_t used = 0;
     int followed = 0;
@@ -286,9 +376,9 @@ void Snapshot(uintptr_t person, int32_t archetype, const Switch& sw, double now)
                               joint, rel[12], rel[13], rel[14], rel[0], rel[1], rel[2]);
             }
         }
-        const int k = std::snprintf(seen + used, sizeof(seen) - used, "%s%llX type %d (%s, %.0f cm)%s; %s",
+        const int k = std::snprintf(seen + used, sizeof(seen) - used, "%s%llX type %d (%s, %.0f cm)%s%s; %s",
                                     used ? " | " : "", static_cast<unsigned long long>(w), type, TypeName(type),
-                                    length, w == drawn ? " DRAWN" : "", grip);
+                                    length, w == drawn ? " DRAWN" : "", i >= listed ? " LEFT HIS LIST" : "", grip);
         used += k > 0 ? static_cast<size_t>(k) : 0;
         if (used >= sizeof(seen)) used = sizeof(seen) - 1;
         if (cls == Class::Other && w != drawn) continue;  // bows and such: listed, not followed
@@ -389,6 +479,15 @@ void Publish(const Switch& sw) {
 
 void Install(uintptr_t base) {
     g_base = base;
+    // `keep`: the game's cleanup code as read (EnemyWeaponProbe.h kCleanup), else nothing is kept.
+    uint8_t clockBytes[sizeof(kTickClockBytes)] = {}, compareBytes[sizeof(kTickCompareBytes)] = {};
+    g_cleanupKnown = base && Read(base + kTickClockRead, clockBytes, sizeof(clockBytes)) &&
+                     Read(base + kTickCompare, compareBytes, sizeof(compareBytes)) &&
+                     std::memcmp(clockBytes, kTickClockBytes, sizeof(clockBytes)) == 0 &&
+                     std::memcmp(compareBytes, kTickCompareBytes, sizeof(compareBytes)) == 0;
+    Log("%s: the game's cleanup of dropped things %s (+0x%X, its clock +0x%X)", kName,
+        g_cleanupKnown ? "found: `keep` moves a dropped weapon's deadline" : "NOT as read: `keep` keeps nothing",
+        kCleanup, kCleanupClock);
     g_installed.store(true, std::memory_order_release);
 }
 
@@ -464,8 +563,12 @@ void Step(uintptr_t jin) {
             continue;
         }
         if (life != w.life) {
-            if (life >= 2 && w.life >= 0 && w.life < 2) Snapshot(w.person, w.archetype, sw, now);
+            if (life >= 2 && w.life >= 0 && w.life < 2) Snapshot(w.person, w.archetype, sw, now, w.carried);
             w.life = life;
+        }
+        if (life >= 0 && life < 2 && tick - w.noted >= 100) {
+            w.noted = tick;
+            NoteCarried(w);
         }
         if (life >= 2 || tick - w.seen > 5000) w = Watched{};
     }
@@ -510,10 +613,45 @@ void Step(uintptr_t jin) {
             f.frameKnown = true;
         }
         if ((e == Event::LetGo || e == Event::Dynamic) && !f.fullSaid) SayFull(f, t, jin);
+        // `keep` (2026-12-12): its deadline in the game's cleanup moved to `keep` s after the
+        // death (30 s ahead while in a hand); then the game's own rule.
+        if (l.readable && (f.life.Loose() || taken) && sw.keep > 0.0f && g_cleanupKnown &&
+            now - f.keepLook >= 0.5) {
+            f.keepLook = now;
+            int32_t clock = 0, deadline = 0;
+            const uintptr_t entry = CleanupEntryOf(f.weapon);
+            if (entry && ReadValue(g_base + kCleanupClock, &clock) && ReadValue(entry + kEntryDeadline, &deadline)) {
+                const KeepPlan plan = PlanKeep(clock, deadline, t, sw.keep, taken);
+                if (plan.extend && WriteInt(entry + kEntryDeadline, plan.deadline)) {
+                    const float to = t + SecondsTo(clock, plan.deadline);
+                    if (!f.keptSaid) {
+                        f.keptSaid = true;
+                        Log("%s: KEPT %llX (type %d, %s): the game's cleanup had it due %.1f s after the death; "
+                            "now %.0f s (keep %.0f%s)",
+                            kName, static_cast<unsigned long long>(f.weapon), f.type, TypeName(f.type),
+                            t + SecondsTo(clock, deadline), to, sw.keep, taken ? ", in a hand" : "");
+                    }
+                    f.keptTo = to;
+                } else if (!plan.within && f.keptSaid && !f.keepOverSaid) {
+                    f.keepOverSaid = true;
+                    Log("%s: %llX (type %d) keep over at %.0f s: the game's own cleanup has it now (once out of "
+                        "sight or far away)",
+                        kName, static_cast<unsigned long long>(f.weapon), f.type, t);
+                }
+            } else if (!entry && !f.notListedSaid && f.life.Loose()) {
+                f.notListedSaid = true;
+                Log("%s: %llX (type %d) is in neither of the game's cleanup lists: nothing to keep", kName,
+                    static_cast<unsigned long long>(f.weapon), f.type);
+            }
+        }
         if (e == Event::Rest || e == Event::Moved || e == Event::Gone) {
-            Log("%s: %llX (type %d, of %llX) %s at %.2f s%s", kName, static_cast<unsigned long long>(f.weapon),
+            char kept[96] = "";
+            if (e == Event::Gone && f.keptSaid) {
+                std::snprintf(kept, sizeof(kept), " (the game cleared it; kept to %.0f s)", f.keptTo);
+            }
+            Log("%s: %llX (type %d, of %llX) %s at %.2f s%s%s", kName, static_cast<unsigned long long>(f.weapon),
                 f.type, static_cast<unsigned long long>(f.owner), EventName(e), t,
-                e == Event::Rest ? " (still for 0.3 s)" : "");
+                e == Event::Rest ? " (still for 0.3 s)" : "", kept);
         }
         if (e == Event::Gone && sw.probe) {
             Log("%s probe: %llX type %d (%s, %.0f cm) removed by the game %.2f s after the death; let go at "

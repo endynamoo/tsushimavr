@@ -43,7 +43,12 @@ void TestParse() {
     Check("parse: no file is off", Parse("").mode == Mode::Off && Parse("").understood);
     Check("parse: off", Parse("off\n").mode == Mode::Off && Parse("OFF").understood);
     Check("parse: match", Parse("match\n").mode == Mode::Match);
-    Check("parse: eye", Parse("Eye\n").mode == Mode::Eye);
+    Check("parse: eye", Parse("Eye\n").mode == Mode::Eye && Near(Parse("eye").percent, 100.0f, 1e-4f));
+    Check("parse: eye with the launcher's Scale", Parse("eye 120\n").mode == Mode::Eye &&
+                                                      Near(Parse("eye 120").percent, 120.0f, 1e-4f));
+    Check("parse: eye's share clamps", Near(Parse("eye 5").percent, kMinPercent, 1e-4f) &&
+                                          Near(Parse("eye 900").percent, kMaxEyePercent, 1e-4f));
+    Check("parse: eye with words is not understood", !Parse("eye big").understood && !Parse("eye 100 2").understood);
     const Settings scale = Parse("scale 70 # note\n");
     Check("parse: scale and a comment", scale.mode == Mode::Scale && Near(scale.percent, 70.0f, 1e-4f));
     Check("parse: scale clamps", Near(Parse("scale 5").percent, kMinPercent, 1e-4f) &&
@@ -90,6 +95,29 @@ void TestTargets() {
     const Coverage e = CoverageOf(2688, 2880, l, need);
     std::printf("  eye 2688x2880: %.1f%% x %.1f%%\n", e.x * 100.0f, e.y * 100.0f);
     Check("eye: about 81% of each eye's pixels a side", Near(e.x, 0.81f, 0.02f) && Near(e.y, 0.81f, 0.02f));
+
+    const Target eye120 = TargetSize(Parse("eye 120"), l, need, 2560, 1440);
+    Check("eye 120: the eye's size times 1.2 a side", eye120.size.width == 3224 && eye120.size.height == 3456);
+
+    // The one line at start (2026-12-12): Window, the setting, the size, the eye's share.
+    const std::string line = StartLine(GameDisplay::Window, Parse("eye"), l, need, 2560, 1440);
+    std::printf("  %s\n", line.c_str());
+    Check("start line: Window, eye, the size and the share",
+          line.find("resolution: Window, eye 2688x2880 x 100% -> 2688x2880 per eye, each eye 8") == 0 &&
+              line.find("WARNING") == std::string::npos);
+    const std::string offLine = StartLine(GameDisplay::Window, Parse("off"), l, need, 2560, 1440);
+    std::printf("  %s\n", offLine.c_str());
+    Check("start line: off is the game's own size",
+          offLine.find("off -> 2560x1440 per eye (the game's own size), each eye 4") != std::string::npos);
+    Check("start line: Borderless warns", StartLine(GameDisplay::Borderless, Parse("eye"), l, need, 2560, 1440)
+                                                  .find("WARNING: not Window") != std::string::npos);
+    Check("start line: Exclusive is the game's own", StartLine(GameDisplay::Exclusive, Parse("eye"), l, need, 2560,
+                                                               1440).find("2560x1440 per eye (the game's own") !=
+                                                         std::string::npos);
+    Check("display: from the registry", DisplayOf(0, 0) == GameDisplay::Window && DisplayOf(0, 1) == GameDisplay::Window &&
+                                            DisplayOf(1, 0) == GameDisplay::Borderless &&
+                                            DisplayOf(1, 1) == GameDisplay::Exclusive &&
+                                            DisplayOf(-1, -1) == GameDisplay::Unknown);
 
     const Target full = TargetSize(Parse("scale 100"), l, need, 2560, 1440);
     const Coverage f = CoverageOf(full.size.width, full.size.height, l, need);
@@ -152,7 +180,9 @@ void TestTable() {
         const Eye e = TableEye(h);
         Check("table: an eye size", e.HasSize() && e.width >= h.panelW / 2);
     }
-    Check("table: the twelve asked for", kHeadsetCount == 12);
+    Check("table: the twelve asked for, and the Crystal Light (2026-12-12)", kHeadsetCount == 13);
+    Check("table: Pimax Crystal Light's panel", kHeadsets[12].panelW == 2880 && kHeadsets[12].panelH == 2880 &&
+                                                   FindHeadset("Pimax Crystal Light") == 12);
     Check("table: Quest 3's panel", kHeadsets[1].panelW == 2064 && kHeadsets[1].panelH == 2208);
     Check("find: by the system's name", FindHeadset("Meta Quest 3") == 1 && FindHeadset("Oculus Quest2") == 0 &&
                                             FindHeadset("Quest 3S") == 2 && FindHeadset("Valve Index") == 6 &&

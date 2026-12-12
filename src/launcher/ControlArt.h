@@ -103,7 +103,7 @@ inline const wchar_t* ActionTag(const controls::Control& c) {
         case Part::Trigger: return L"trigger";
         case Part::Stick: return L"tilt stick";
         case Part::StickClick: return L"press stick in";
-        case Part::ThumbRest: return L"thumb on rest";
+        case Part::ThumbRest: return L"rest or stick";
         case Part::A: return L"press A";
         case Part::B: return L"press B";
         case Part::X: return L"press X";

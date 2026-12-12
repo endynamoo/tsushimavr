@@ -26,8 +26,12 @@
 // weapon system (the owner, 2026-12-11: "we'll use the same system for weapon handling"): a pole
 // is a row of data, held, two-handed, swung, blocked with, dropped and pulled as the swords are,
 // with two differences the row turns on: both hands steer it (Weapon.h steersWithBoth) and its
-// real hits are the head's, the point's or the haft's (HitShare). Maces, axes and shields (P2,
-// P3) are seen by the pull but not taken yet.
+// real hits are the head's, the point's or the haft's (HitShare). 2026-12-12 (the owner, by two
+// dead Heavy Shieldmen: "I should be able to pick up and use brute shield and weapons"): the
+// brutes' heavy weapons (mace 33, the kanabo and hammer class; heavy axe 50) are rows too, held
+// as the poles are (two hands steer them, a head and a haft), heavier and, the mace, blunt; and
+// the shields (round 17, tall 18, buckler 56) are taken into a hand to guard with (Shield below,
+// ShieldGuard.h): no real hits, a block surface round the hand instead.
 
 #include <cmath>
 #include <cstdint>
@@ -103,6 +107,10 @@ struct ClassSpec {
     float head = 0.0f;          // cm: its head (blade or point) back from its tip
     float thrust = 0.0f;        // of the katana's hit: a thrust that lands with the head
     float haft = 0.0f;          // of the katana's hit: the haft (a shove, no edge)
+    // 2026-12-12, the brutes' gear: a weapon with no edge at all (the mace: every hit a blow),
+    // and a shield's guard (cm: half its width, ShieldGuard.h; 0 for a weapon).
+    bool blunt = false;
+    float radius = 0.0f;
 };
 // Every pole's haft: a blunt shove (research 2.1: "the haft 0.4 (no blood)").
 inline constexpr float kHaftShare = 0.4f;
@@ -127,6 +135,25 @@ inline constexpr ClassSpec kClasses[] = {
      kPoleMeetReach, 0.7f, 50.0f, 0.9f, kHaftShare},
     {59, "an enemy's bladed staff", "enemy's bladed staff", 1.0f, 1.44f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
      kPoleMeetReach, 0.8f, 40.0f, 1.0f, kHaftShare},
+    // The brutes' heavy weapons (2026-12-12; docs/MORE-WEAPONS.md P2: "mass 1.7, damage 1.4, head
+    // high - 30"), heavier still: a brute's club or hammer (the game's Mace, 183 cm seen) is about
+    // 5 to 7 kg against the katana's 1.1, a heavy axe 4 to 5. Held as a pole is (two hands steer
+    // it, the head at its high end); in one hand its whole weight trails (NativeWeight.h), in two
+    // hands 0.6 of it, so it wants two hands. The mace is blunt: every hit a blow, never a cut.
+    {33, "an enemy's mace", "enemy's mace", 1.4f, 2.4f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
+     0.6f, 50.0f, 0.6f, kHaftShare, true},
+    {50, "an enemy's heavy axe", "enemy's heavy axe", 1.3f, 2.0f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     kPoleMeetReach, 0.6f, 30.0f, 0.5f, kHaftShare},
+    // The shields (2026-12-12; P3): no hit of their own (damage 0), a guard round the hand. Sizes
+    // seen (research 1.2 and bout 308): the round shield 62 cm, the tall shield 83 cm, the buckler
+    // 34 cm along their Z; `radius` is half the width that guards. Weights: a wooden round shield
+    // about 1.5 kg, the Heavy Shieldman's tall one 2.5 to 3, a buckler under 1.
+    {17, "an enemy's round shield", "enemy's round shield", 0.0f, 1.3f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     35.0f, 0.7f, 0.0f, 0.0f, 0.0f, false, 31.0f},
+    {18, "an enemy's tall shield", "enemy's tall shield", 0.0f, 2.2f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     35.0f, 0.5f, 0.0f, 0.0f, 0.0f, false, 27.0f},
+    {56, "an enemy's buckler", "enemy's buckler", 0.0f, 0.6f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, 25.0f, 0.9f,
+     0.0f, 0.0f, 0.0f, false, 17.0f},
 };
 inline const ClassSpec* ClassOf(int32_t type) {
     for (const ClassSpec& c : kClasses) {
@@ -139,11 +166,34 @@ inline const ClassSpec* ClassOf(int32_t type) {
 
 // A pole of the table (WeaponTypes.h Kind::Pole) with a row here.
 inline bool IsPole(int32_t type) { return ClassOf(type) != nullptr && weapontypes::Is(type, weapontypes::Kind::Pole); }
+// A brute's heavy weapon (Kind::Heavy: the mace, the heavy axe) with a row here.
+inline bool IsHeavy(int32_t type) { return ClassOf(type) != nullptr && weapontypes::Is(type, weapontypes::Kind::Heavy); }
+// Held as a pole is (MakePole: two hands steer it, a head and a haft): the poles and the heavies.
+inline bool IsLong(int32_t type) { return IsPole(type) || IsHeavy(type); }
+// A shield (Kind::Shield) with a row here.
+inline bool IsShield(int32_t type) { return ClassOf(type) != nullptr && weapontypes::Is(type, weapontypes::Kind::Shield); }
 
-// Any class with a row (swords and poles).
+// Any class with a row (swords, poles, heavies and shields).
 inline bool Takeable(int32_t type) { return ClassOf(type) != nullptr; }
 // As enemy_weapons.txt has it: `poles` (on with `take`; `nopoles` keeps to swords) for a pole.
-inline bool Takeable(int32_t type, bool poles) { return Takeable(type) && (poles || !IsPole(type)); }
+inline bool Takeable(int32_t type, bool poles) {
+    return Takeable(type) && (poles || !IsPole(type)) && !IsHeavy(type) && !IsShield(type);
+}
+// And `heavy` and `shields` (on with `take`; `noheavy`, `noshields`) for the brutes' gear.
+inline bool Takeable(int32_t type, bool poles, bool heavy, bool shields) {
+    return Takeable(type) && (poles || !IsPole(type)) && (heavy || !IsHeavy(type)) && (shields || !IsShield(type));
+}
+inline bool Takeable(int32_t type, const enemyweapons::Switch& sw) {
+    return Takeable(type, sw.poles, sw.heavy, sw.shields);
+}
+// Why enemy_weapons.txt keeps it from the hand (a word), or null.
+inline const char* NotTakenWhy(int32_t type, const enemyweapons::Switch& sw) {
+    if (!Takeable(type)) return "not a class the weapon system takes";
+    if (IsPole(type) && !sw.poles) return "enemy_weapons.txt has nopoles";
+    if (IsHeavy(type) && !sw.heavy) return "enemy_weapons.txt has noheavy";
+    if (IsShield(type) && !sw.shields) return "enemy_weapons.txt has noshields";
+    return nullptr;
+}
 
 // Its class's numbers (research section 4): its share of the katana's hit and its weight.
 struct Numbers {
@@ -168,8 +218,11 @@ inline const char* LitOf(int32_t type) {
 
 inline constexpr weapon::WeaponClass kForeignClass{"an enemy's sword", false};
 inline constexpr weapon::WeaponClass kPoleClass{"an enemy's pole", false};
+inline constexpr weapon::WeaponClass kHeavyClass{"an enemy's heavy weapon", false};
+inline constexpr weapon::WeaponClass kShieldClass{"an enemy's shield", false};
 
 inline constexpr float kPoleShortest = 150.0f;  // cm: BlockHit.cpp's poles are over 150 cm
+inline constexpr float kHeavyShortest = 60.0f;  // cm: a heavy axe may be short, a mace is not
 inline constexpr float kHaftRadius = 2.0f;      // cm: a pole's haft, for the stops (P1b)
 
 // Its geometry along its Z (the blade's way; its origin, the game's handle, is where an
@@ -192,6 +245,13 @@ struct Foreign {
     bool flipped = false;
     float thrust = 0.0f;            // a pole's: a thrust with its head
     float haft = 0.0f;              // a pole's: its haft
+    // 2026-12-12, the brutes' gear: a heavy (held as a pole is, `pole` set too), one with no
+    // edge (the mace), and a shield (no real hits; it guards: ShieldGuard.h) with its guard's
+    // half width (cm).
+    bool heavy = false;
+    bool blunt = false;
+    bool shield = false;
+    float radius = 0.0f;
     weapon::WeaponDef def;
     const char* why = "";           // when not ok
 };
@@ -226,12 +286,15 @@ inline void GripPoseOf(bool reverse, float turnDeg, float slide, float out[16]) 
 // enemy's fist was: its balance) or, met, where it closed. Forward grip only. Its swing points
 // run from just ahead of the hand to the tip: blocks guard with that length of haft and head,
 // and real hits take the head's, the point's or the haft's share (HitShare).
+// A brute's heavy weapon (2026-12-12) is made here too: shorter allowed (kHeavyShortest), its
+// own class, blunt or not.
 inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slide, float damage, float holdAt) {
     const float low = f.low, high = f.high;
     const float lowBox[4] = {0.0f, 0.0f, low, 1.0f}, highBox[4] = {0.0f, 0.0f, high, 1.0f};
     const float length = enemyweapons::BoxLength(lowBox, highBox);
-    if (!std::isfinite(length) || !(length >= kPoleShortest)) {
-        f.why = "its box is not a pole's";
+    const bool heavy = IsHeavy(c.type);
+    if (!std::isfinite(length) || !(length >= (heavy ? kHeavyShortest : kPoleShortest))) {
+        f.why = heavy ? "its box is not a heavy weapon's" : "its box is not a pole's";
         return f;
     }
     const float headLen = std::fmin(c.head, 0.4f * length);
@@ -245,6 +308,8 @@ inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slid
     const auto onHaft = [&](float z) { return std::fmax(holdLow, std::fmin(holdHigh, z)); };
     const float scale = std::isfinite(damage) && damage > 0.0f ? damage / c.damage : 1.0f;
     f.pole = true;
+    f.heavy = heavy;
+    f.blunt = c.blunt;
     f.damage = c.damage * scale;
     f.thrust = c.thrust * scale;
     f.haft = c.haft * scale;
@@ -266,7 +331,7 @@ inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slid
     weapon::WeaponDef& d = f.def;
     d.name = c.name;
     d.spec = s;
-    d.cls = kPoleClass;
+    d.cls = heavy ? kHeavyClass : kPoleClass;
     GripPoseOf(false, turnDeg, h, d.grips[0].pose);
     GripPoseOf(true, turnDeg, h, d.grips[1].pose);
     d.grips[0].snapCos = d.grips[1].snapCos = c.snapCos;
@@ -286,6 +351,58 @@ inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slid
     return f;
 }
 
+// A shield's def (2026-12-12): held as the enemy held it. Bout 308's death line put his left hand
+// (joint 634) at the shield's origin with its axes (`joint 634 at 0.0 0.0 0.0 in its frame (its X
+// 1.00 0.00 -0.00)`), as his right hand is on a sword's: so the forward grip pose with no slide
+// holds it the enemy's way, its long axis (Z) along the fist, its middle in the hand. One grip
+// (forward), one anchor: its handle, a fist round its origin; a grab anywhere near its face takes
+// it (meetReach). No real hits: its swing points are not fed (the caller), it guards instead
+// (ShieldGuard.h). Its box from -20 to 150 cm along Z.
+inline constexpr float kShieldShortest = 20.0f;
+inline constexpr float kShieldLongest = 150.0f;
+inline constexpr float kShieldHandle = 6.0f;  // cm each way of its origin: the strap or grip
+inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
+    const float low = f.low, high = f.high;
+    const float length = high - low;
+    if (!std::isfinite(length) || !(length >= kShieldShortest && length <= kShieldLongest) || !(low < 0.0f) ||
+        !(high > 0.0f)) {
+        f.why = "its box is not a shield's (its middle not in it)";
+        return f;
+    }
+    f.shield = true;
+    f.damage = 0.0f;
+    f.radius = std::fmin(c.radius > 0.0f ? c.radius : 0.5f * length, 0.5f * length);
+    heldblade::Spec s = heldblade::Katana(0.0f);  // its radii; the rest below
+    s.pommel = low;
+    s.hand = 0.0f;
+    s.guard = std::fmin(kShieldHandle, 0.5f * high);
+    s.tip = high;
+    s.mass = c.mass;
+    s.balance = 0.0f;
+    s.curved = false;
+    s.swingFrom = s.guard;
+    s.swingTo = high;
+    s.slide = 0.0f;
+    weapon::WeaponDef& d = f.def;
+    d.name = c.name;
+    d.spec = s;
+    d.cls = kShieldClass;
+    GripPoseOf(false, turnDeg, 0.0f, d.grips[0].pose);
+    GripPoseOf(true, turnDeg, 0.0f, d.grips[1].pose);
+    d.grips[0].snapCos = d.grips[1].snapCos = c.snapCos;
+    d.grips[0].allowed = true;
+    d.grips[1].allowed = false;  // a shield has one way in the hand
+    d.defaultGrip = weapon::Grip::Forward;
+    d.handle = weapon::HandleSpan{-std::fmin(kShieldHandle, -0.5f * low), s.guard};
+    d.slides = false;
+    d.meetReach = c.meetReach;
+    d.throwScale = c.throwScale;
+    d.steersWithBoth = false;
+    weapon::DefaultAnchors(d, "handle");
+    f.ok = true;
+    return f;
+}
+
 // The def from the game's type and box (`low`, `high` along its Z), and enemy_weapons.txt's
 // `turn`, `slide` and `damage` (0: its class's). `holdAt`: where the fingers' middle is along its
 // Z (the take's anchor, Weapon.h PickAnchor); NAN: `slide`, its authored place (the origin, where
@@ -299,10 +416,13 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
     f.low = low;
     f.high = high;
     if (!Takeable(type)) {
-        f.why = "not a class the weapon system takes yet (swords and poles)";
+        f.why = "not a class the weapon system takes yet (swords, poles, heavies and shields)";
         return f;
     }
-    if (IsPole(type)) {
+    if (IsShield(type)) {
+        return MakeShield(f, *ClassOf(type), turnDeg);
+    }
+    if (IsLong(type)) {
         if (headLow) {
             f.flipped = true;
             f.low = -high;
@@ -413,6 +533,7 @@ struct Shares {
     float cut[swing::kPoints] = {};
     float thrust[swing::kPoints] = {};
     bool blunt[swing::kPoints] = {};  // the haft: no cut, no blood
+    bool blow = false;                // no edge anywhere (the mace): every hit a blunt blow
 };
 inline Shares SharesOf(const Foreign& f) {
     Shares s;
@@ -424,15 +545,21 @@ inline Shares SharesOf(const Foreign& f) {
         const Zone cut = ZoneOf(f, i, false), thrust = ZoneOf(f, i, true);
         s.cut[i] = ShareOf(f, cut);
         s.thrust[i] = ShareOf(f, thrust);
-        s.blunt[i] = cut == Zone::Haft;
+        s.blunt[i] = cut == Zone::Haft || f.blunt;
     }
+    s.blow = f.blunt;
     return s;
 }
 
 // Where the highlight lights a loose one along its Z (`out` from, to): a sword round its handle
 // and guard, as the katana's (its origin is the enemy's fist); a pole along its haft.
 inline void LitRange(int32_t type, float low, float high, float out[2], bool headLow = false) {
-    if (IsPole(type) && std::isfinite(low) && std::isfinite(high) && high > low) {
+    if (IsShield(type) && std::isfinite(low) && std::isfinite(high) && high > low) {
+        out[0] = low;  // a shield all over
+        out[1] = high;
+        return;
+    }
+    if (IsLong(type) && std::isfinite(low) && std::isfinite(high) && high > low) {
         out[0] = headLow ? low : low + kButtRoom;  // the game's Z: the butt end left unlit
         out[1] = headLow ? high - kButtRoom : high;
         return;

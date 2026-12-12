@@ -213,6 +213,60 @@ generation as it is):
 Headset check: Frame Generation ON in the game's menu, `debug_panel.txt`; expect the `held off`
 line, `present fps` at the real rate, eyes fused, HUD right; then OFF, which changes nothing.
 
+## Headset and Scale in the launcher (2026-12-12, experimental, not headset-tested)
+
+A PSVR2 tester found the picture very blurry ("looks like 200p"): the game drew 2560 x 1440
+16:9 for eyes of 2000 x 2040 panels. The launcher's Graphics page now has two experimental
+lists (marked with a test tube), under the VR graphics:
+
+- **Headset**: Auto (the headset's own eye size: the size its runtime recommends, read live by
+  the mod; the owner's Quest 3 over Virtual Desktop: 2688 x 2880), or a preset that draws each
+  eye at the headset's per-eye panel.
+- **Scale**: 50% to 200% per side in 10% steps, on top of the preset or Auto. The line under
+  them shows the result live, for example "2200 x 2248 per eye, 0.64x the pixels of the
+  headset's own 2688 x 2880" (PSVR2 at 110%; sides are rounded to 8, as the mod draws).
+
+| Preset | Per-eye panel | Source |
+|---|---|---|
+| Meta Quest 2 | 1832 x 1920 | developers.meta.com/horizon/essentials/render-scale |
+| Meta Quest 3 | 2064 x 2208 | same |
+| Meta Quest 3S | 1832 x 1920 | same |
+| Meta Quest Pro | 1800 x 1920 | same |
+| PlayStation VR2 | 2000 x 2040 | playstation.com/ps-vr2/ps-vr2-tech-specs |
+| Valve Index | 1440 x 1600 | valvesoftware.com/index/headset |
+| Pico 4 / 4 Ultra | 2160 x 2160 | picoxr.com/products/pico4/specs |
+| Pimax Crystal Light | 2880 x 2880 | pimax.com/pages/crystal-light |
+| Bigscreen Beyond 2 | 2560 x 2560 | uploadvr.com/bigscreen-beyond-2-and-beyond-2e-announced |
+| HP Reverb G2 | 2160 x 2160 | roadtovr.com/hp-reverb-g2-review |
+| HTC Vive Pro 2 | 2448 x 2448 | roadtovr.com/htc-vive-pro-2-review |
+
+How it reaches the game: picking either list writes `resolution.txt` in the game folder at
+once, with a `# launcher-pick <headset> <percent>` comment so the launcher shows the pick again:
+Auto is `eye` (or `eye <pct>` with a Scale), a preset `size <w> <h>`. With no `resolution.txt`
+at all, Play writes Auto's `eye`. The mod gives that size to the game's swapchain and to its
+display and render size (`render/HeadsetResolutionGame.cpp`, docs/HEADSET-RESOLUTION.md). The
+game draws one eye at a time, so the size is per eye. The headset's refresh rate is never
+touched. A `resolution.txt` written by hand, or an old `off` (the game's own 16:9 size: the
+"stuck at 1440p" of 2026-12-12), shows as "As in resolution.txt" until a list is changed.
+Code: `src/launcher/HeadsetPresets.h` (tested in `launcher_selftest`).
+
+**Window always (2026-12-12).** The owner: "We should stop setting it into borderless or full
+screen. Let's keep it in windowed mode so we can set it in the XR view." The launcher writes
+the game's `Fullscreen=0`, `ExclusiveFullscreen=0`, `WindowMaximized=0` (registry
+`HKCU\Software\Sucker Punch Productions\Ghost of Tsushima DIRECTOR'S CUT\Graphics`; the game
+reads them into its display settings +0 and +1) for every profile, and for the player's own
+settings in VR; the Display list shows only "Window (VR draws its own view)". The window is
+the Resolution, fitted inside the monitor's work area (Windows would clamp a larger one): it
+is only the desktop mirror, since the mod sizes the swapchain, output and render size from
+`resolution.txt`, not from the window. `tools/vr_graphics.ps1` writes Window too. At start the
+mod logs one line, for example `resolution: Window, eye 2688x2880 x 100% -> 2688x2880 per eye,
+each eye 80% x 81% of its pixels` (the share is of the eye's own pixel density: the game draws
+one symmetric frustum that covers both eyes, so the runtime's eye size gives about 80% a side
+on a Quest 3; Scale 120% about 97%, 130% about 105%). Not Window gives a WARNING on that line.
+
+Experimental. Higher is sharper but slower. If the picture is blurry, try your headset's preset
+or raise the scale.
+
 ## Not built, and why
 
 - **The mod's own FSR on each eye's image**: needs the game's motion vectors and depth per eye

@@ -8,6 +8,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 #include "debug/DebugTools.h"
 #include "game/ChiHomuraGame.h"
 #include "game/DefenseEvents.h"
@@ -46,6 +47,10 @@ bool ReadValue(uintptr_t address, T* out) {
 }
 
 void OnJinDeath(spirit::DeathEvent event, uintptr_t) {
+    tsv::heapwatch::Event(event == spirit::DeathEvent::Downed ? "death: Jin downed"
+          : event == spirit::DeathEvent::Died ? "death: Jin died"
+          : event == spirit::DeathEvent::Back ? "death: Jin alive again (a reload)"
+                                             : "death: Jin's life changed");
     if (event == spirit::DeathEvent::Back) g_back.store(true, std::memory_order_relaxed);
 }
 

@@ -99,6 +99,7 @@ removes all of these files.
 | `self_touch.txt` | on | Empty hands stop at Jin's body, each other and the sword | empty file |
 | `open_hand.txt` | on | Empty hands are open | empty file |
 | `fingers.txt` | on | Fingers get ready for surfaces | empty file |
+| `thumb_rest.txt` | choice | Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it. No file: Auto; `yes`: Yes; `no`: No (thumb on the stick) | - |
 | `map_scroll.txt` | choice | Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). No file: Off; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
 | `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | empty file |
 | `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on Jin and in his hand | - |
@@ -122,7 +123,7 @@ removes all of these files.
 | `hide_mask.txt` | on | With his head shown: hide his mask from your view (his shadow keeps it) | - |
 | `hide_helmet.txt` | on | With his head shown: hide his helmet or hat from your view (his shadow keeps it) | - |
 | `eye_offset.txt` | numbers | Eyes from the head joint: forward, up (cm) (-50 to 50, -50 to 50; default 0 8) | - |
-| `no_calibration_prompt.txt` | off | Calibrate on start | - |
+| `no_calibration_prompt.txt` | off | Calibrate on first start | - |
 | `auto_calibrate.txt` | on | Auto calibration | - |
 | `reach.txt` | numbers | Reach scale (0.75 to 1.3; default 1) | - |
 | `hand_offset.txt` | numbers | Controller to wrist: length, depth (cm) (-30 to 30, -30 to 30; default 2 3) | - |
@@ -163,7 +164,7 @@ removes all of these files.
 | `stereo_ipd.txt` | on | Stereo half spacing (cm) | `0.01` |
 | `stereo_toe.txt` | on | Stereo toe-in (degrees) | `0.05` |
 | `stereo_on.txt` | on | Stereo in matched pairs (needs twice the headset's rate) | empty file |
-| `native_stereo.txt` | choice | Both eyes in each frame (early test, not true native stereo yet). No file: Off; `on`: On (if it fails, the game says why and closes); `on fallback`: On, alternating eyes if it fails | - |
+| `native_stereo.txt` | choice | Both eyes in each frame (early test, not true native stereo yet). No file: Off; `on; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1`: On (if it fails, the game says why and closes); `on fallback; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1`: On, alternating eyes if it fails | - |
 | `no_floating_ui.txt` | off | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you | - |
 | `no_hud_split.txt` | off | The HUD shows only its own pixels (copied before the game's UI pass) | - |
 | `no_clean_world.txt` | off | The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD) | - |
@@ -177,7 +178,7 @@ removes all of these files.
 | `grass_detail.txt` | numbers | Detailed grass distance (times the game's own) (1 to 4; default 4) | - |
 | `upscale.txt` | choice | Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 checked in the log. No file: Off; `sharpen 0.3`: Sharpen, light; `sharpen 0.6`: Sharpen, medium; `sharpen 1`: Sharpen, strong; `fsr sharpen 0.3`: The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly; `fsr per_eye sharpen 0.3`: Testing: the game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly | `sharpen 0.6` |
 | `vr_aa.txt` | choice | VR anti-aliasing and upscaler over the automatic choice (FSR, DLSS, XeSS or SMAA). No file: Automatic: by the stereo and the GPU; `smaa`: SMAA, no upscaler; `fsr`: The game's FSR at Quality (FSR 4 on a Radeon RX 9000); `dlss`: The game's DLSS at Quality (NVIDIA RTX); `dlaa`: The game's DLAA, no upscaler (NVIDIA RTX); `xess`: The game's XeSS at Quality; `fsr_native`: The game's FSR native AA, no upscaler (FSR 4 on a Radeon RX 9000) | - |
-| `resolution.txt` | choice | EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (Borderless or Window). No file: Off: the Resolution on the Graphics page; `match`: The headset's shape at the same cost (match); `eye`: The eye's own size (2880p on a Quest 3: 2688 x 2880, about 2.1x the cost); `scale 50`: The headset's shape, 50% of its pixels per side; `scale 60`: The headset's shape, 60% per side; `scale 70`: The headset's shape, 70% per side; `scale 85`: The headset's shape, 85% per side; `scale 100`: The headset's shape, 100% (very heavy) | - |
+| `resolution.txt` | choice | EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (the game runs in Window); the Graphics page's experimental Headset and Scale write it (Auto: eye or eye <pct>; a headset: size <w> <h>). No file: Off: the Resolution on the Graphics page; `match`: The headset's shape at the same cost (match); `eye`: The eye's own size (2880p on a Quest 3: 2688 x 2880, about 2.1x the cost); `scale 50`: The headset's shape, 50% of its pixels per side; `scale 60`: The headset's shape, 60% per side; `scale 70`: The headset's shape, 70% per side; `scale 85`: The headset's shape, 85% per side; `scale 100`: The headset's shape, 100% (very heavy) | - |
 | `foliage.txt` | choice | Grass and flower distances in the headset. No file: Layered and aligned; `flowers 1; align off; centre off; blend 0`: Detailed grass only, as before 2026-12-07; `off`: The game's own distances | `flowers 6; far 1.5; battle 4; still 20` |
 | `steady_render.txt` | on | Steady performance: gameplay graphics in Jin's eyes during cutscenes | `1 2` |
 

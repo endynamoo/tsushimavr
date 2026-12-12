@@ -212,7 +212,7 @@ inline constexpr Control kControls[] = {
     {Group::Standoffs, L"Chain-slash", L"Slash again right after a kill", L"None",
      Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"challenge.txt", Status::Changing, Default::On, nullptr},
     // --- Horse -------------------------------------------------------------------------------
-    {Group::Horse, L"Call horse", L"Thumb rest, hand at mouth", L"D-pad left",
+    {Group::Horse, L"Call horse", L"Thumb rest or stick, at mouth", L"D-pad left",
      Hand::Either, Part::ThumbRest, Spot::Mouth, Motion::None, nullptr, Status::Tested, Default::On, L"call-horse.gif"},
     {Group::Horse, L"Mount", L"Grab the lit reins", L"Y",
      Hand::Either, Part::Grip, Spot::Reins, Motion::None, L"no_rein_mount.txt", Status::New, Default::On, L"mount.gif"},
@@ -298,6 +298,22 @@ inline constexpr Control kControls[] = {
 };
 
 inline constexpr int kControlCount = static_cast<int>(sizeof(kControls) / sizeof(kControls[0]));
+
+// --- Controllers without a thumb rest (game/ThumbSense.h, thumb_rest.txt, 2026-12-12) ---------
+//
+// Every "thumb rest" above (the horse call, the one-hand seal, Raiken, Ibuki, the challenge, the
+// map at the quiver) is, on controllers without one (PSVR2 Sense, Valve Index, Pico 4, Quest 1 /
+// Rift S...), the thumb resting on the stick: touched, not pressed, not pushed. The Controls page
+// says so under its tabs, beside the Thumb rest pick (Auto, Yes or No), which writes
+// thumb_rest.txt (LauncherCore.h ThumbRestChoices; a player's pick, PlayerPickFiles).
+inline constexpr const wchar_t* kThumbRestLabel = L"Thumb rest";
+inline constexpr const wchar_t* kThumbRestNote =
+    L"No thumb rest on your controllers? Rest your thumb on the stick instead: touched, not pressed.";
+inline constexpr const wchar_t* kThumbRestTip =
+    L"Gestures that use the thumb rest (call horse, the one-hand seal, Raiken, Ibuki, start challenge, "
+    L"the map at the quiver) use the thumb resting on the stick on controllers without one.\n"
+    L"Auto: the mod finds out for each controller.\nYes: your controllers have a thumb rest.\n"
+    L"No: they don't; rest your thumb on the stick (touched, not pressed, not pushed).";
 
 // --- The first launch ------------------------------------------------------------------------
 //

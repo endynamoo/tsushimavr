@@ -222,7 +222,8 @@ inline constexpr uint64_t kRestMs = 300;
 struct RestInput {
     uint64_t now = 0;
     bool inZone = false;    // the right hand at the quiver (BowGrips.h's reach), fresh
-    int rest = -1;          // the right thumb rest's touch: -1 no such sensor, 0 or 1
+    int rest = -1;          // the right thumb down (ThumbSense.h DownOf: the rest, or the stick
+                            // where there is none): -1 no sensor, 0 or 1
     bool trigger = false;   // the right trigger pressed at all
     bool grip = false;      // the right grip pressed at all
     bool buttons = false;   // A, B or the right stick's click

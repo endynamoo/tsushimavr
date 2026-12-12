@@ -6,6 +6,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 - **Default**: On = works with the launcher's default (tested) settings; Option = off until turned on.
 - **Status**: Tested = seen working in the headset; New = built and on, not confirmed in the headset yet (the page marks it "Not tested yet", so it promises nothing); Changing = the owner has decided a new gesture or spot that is being built (the page marks it "Changing soon").
 - **Tabs** of the launcher's page (`controls::Context`): On foot = Basics and Comfort; Sword = Sword, Defence and Standoffs; Riding = Horse; Bow, gadgets = Bow and Gadgets; Menus = Menus.
+- **No thumb rest** (2026-12-12, `game/ThumbSense.h`, `thumb_rest.txt`): every "thumb rest" below means the thumb rest (or, on controllers without one, the thumb resting on the stick: touched, not pressed, inside the dead zone, for 80 ms). Face buttons never count. Controllers with a thumb rest keep the thumb rest only. Which each controller is: found once per controller from the sources the runtime bound (no thumb-rest source: none), with one more check under Auto (a thumb rest that reads 0 for 3 minutes while the stick's touch changes 20 times moves that hand to the stick). The launcher's Controls page has a **Thumb rest** pick under the title: Auto (no file), Yes (`yes`) or No (`no`). The one-hand seal without a real thumb rest is held 0.5 s, not 0.3.
 
 ## Basics
 
@@ -20,8 +21,8 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Interact | Y button | Y | Left, Y | - | On | Tested |
 | Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi; with `chi_homura.txt` `gesture click` and the scabbard and the hilt gripped it is Chi-Homura) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
 | D-pad | Hold right stick in, tilt left | D-pad | Both, DPad | - | On | Tested |
-| Raiken | Fists at ribs, thumbs on rests | None | Both, GripTrigger | `raiken.txt` | On | New |
-| Ibuki | Fists at ribs, thumbs up | None | Both, GripTrigger | `ibuki.txt` | On | New |
+| Raiken | Fists at ribs, thumbs on rests (or, on controllers without one, resting on the sticks) | None | Both, GripTrigger | `raiken.txt` | On | New |
+| Ibuki | Fists at ribs, thumbs up (off the thumb rests, or, on controllers without one, off the sticks) | None | Both, GripTrigger | `ibuki.txt` | On | New |
 
 ## Comfort
 
@@ -71,7 +72,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
-| Start standoff | Grip scabbard, left thumb rest | D-pad up | Left, ThumbRest | `standoffs.txt` | On | Changing |
+| Start standoff | Grip scabbard, left thumb rest (or, on controllers without one, left thumb resting on the stick) | D-pad up | Left, ThumbRest | `standoffs.txt` | On | Changing |
 | Wait | Right hand still on the hilt | Hold Y | Right, Grip | `standoffs.txt` | On | Changing |
 | Strike | Draw-cut as he attacks | Release Y | Right, Grip | `standoffs.txt` | On | Changing |
 
@@ -79,7 +80,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
-| Call horse | Thumb rest, hand at mouth | D-pad left | Either, ThumbRest | - | On | Tested |
+| Call horse | Thumb rest or stick, at mouth: the thumb rest (or, on controllers without one, the thumb resting on the stick) with that hand at the mouth | D-pad left | Either, ThumbRest | - | On | Tested |
 | Mount | Grab the lit reins | Y | Either, Grip | `no_rein_mount.txt` | On | New |
 | Ride on | Push the reins forward | Left stick | Either, Grip | `reins.txt` | On | New |
 | Steer | Rein hand to a side | Left stick | Either, Grip | `reins.txt` | On | New |
@@ -111,7 +112,7 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
 | Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
-| Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens; let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest for 0.3 s; any trigger, grip or button cancels) | View | Left, Grip | `map_scroll.txt` | Option | New |
+| Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens; let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | View | Left, Grip | `map_scroll.txt` | Option | New |
 | Sticky bomb | Grip right chest, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Smoke bomb | Grip right shoulder, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |
@@ -124,7 +125,7 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
 | Seal stance (clap) | Both grips and triggers, controllers together at the chest, empty hands, 0.3 s; then tip a hand about 90° and hold ([JUTSU.md](JUTSU.md) 2.3) | None | Both, Grip + Trigger | `hand_signs.txt` | On | Changing |
-| One-hand seal | Any free hand a fist with the thumb on the rest (grip, trigger and thumb rest) held still at the middle of the chest, 0.3 s (no thumb-rest sensor: grip and trigger, 0.5 s); then tip it forward, back, in or out and hold; the other hand may hold a weapon ([JUTSU.md](JUTSU.md) 2.3b) | None | Either, Grip + Trigger + Thumb rest | `hand_signs.txt` | On | New |
+| One-hand seal | Any free hand a fist with the thumb on the rest (grip, trigger and thumb rest) held still at the middle of the chest, 0.3 s (on controllers without a thumb rest: grip, trigger and the thumb resting on the stick, 0.5 s; no thumb sensor at all: grip and trigger, 0.5 s); then tip it forward, back, in or out and hold; the other hand may hold a weapon ([JUTSU.md](JUTSU.md) 2.3b) | None | Either, Grip + Trigger + Thumb rest | `hand_signs.txt` | On | New |
 | Fist seal | Both free fists knuckle to knuckle at the chest, 0.3 s; then tip them together (right is out, left is in); the same spells, empowered ([JUTSU.md](JUTSU.md) 2.3c) | None | Both, Grip + Trigger | `hand_signs.txt` | On | New |
 | One-hand spells | Forward Ghost Host, back Kemuri, in Chi-Homura; out then forward Genjutsu, out then back Hachiman's Fury, out then in Spirit Dog, out then out the guide | None | Either, Grip | `hand_signs.txt` | On | New |
 

@@ -252,6 +252,7 @@ bool ThumbRest(bool scabbard, bool stored, bool click) {
     rest.click = click;
     rest.stickOnly = s.stick;
     xr::LeftThumbSensors(&rest.rest, &rest.stickTouch, &rest.stick);
+    xr::LeftThumbSense(&rest.thumb, &rest.onStick);
     const RestOutput beat = g_beat.Update(rest);
     if (!beat.fire) {
         return false;

@@ -66,6 +66,9 @@ float HeadPitchDegrees();
 bool HandPose(int hand, float position[3], float orientation[4]);
 // True while the player holds the grip (0 left, 1 right). False if that is old.
 bool GripHeld(int hand);
+// How far the player squeezes that grip (0 to 1) as the runtime reads it, before any menu or
+// gate; -1 if that is old (over 200 ms). For auto calibration: a resting finger is not a grip.
+float GripValue(int hand);
 // The controller's pointing ray (its aim pose's -Z) in its grip pose's axes: the runtime's
 // fixed offset between the two (ForcePull.h PointingAxis). False before the aim pose is seen.
 bool AimInGrip(int hand, float out[3]);
@@ -109,6 +112,10 @@ bool LeftStickTouched();
 // controller has no such sensor (or nothing fresh was read), else 0 or 1; and how far the
 // left stick is pushed, 0 to 1. Returns false when the reading is old (all -1 then).
 bool LeftThumbSensors(int* rest, int* stickTouch, float* stick);
+// The left thumb by thumb sense (game/ThumbSense.h, thumb_rest.txt): `down` -1 not known, 0 or
+// 1 (DownOf), and whether it is read on the stick (the controller has no thumb rest). Returns
+// false when the reading is old (-1 then).
+bool LeftThumbSense(int* down, bool* onStick);
 // The left stick's push up, -1 to 1 (0 when the reading is old): the standoff's kick.
 float LeftStickUp();
 // True for 6 s after the player presses D-pad right, the game's way to put a weapon away.

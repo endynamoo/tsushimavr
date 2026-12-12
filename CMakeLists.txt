@@ -52,6 +52,8 @@ add_library(tsushimavr SHARED
     src/game/GamePauseGame.cpp
     src/game/PlaceJinGame.cpp
     src/game/BattlefieldDeadGame.cpp
+    src/game/HeapNetGame.cpp
+    src/game/HeapWatchGame.cpp
     src/game/CombatFxProbeGame.cpp
     src/game/JinBuffsGame.cpp
     src/game/BigJumpGame.cpp
@@ -113,6 +115,10 @@ add_library(tsushimavr SHARED
     src/game/LegendsEnemiesGame.cpp
     src/game/SmokeAtPointGame.cpp
     src/game/SyncStereoGame.cpp
+    src/game/StereoBuffersGame.cpp
+    src/game/StereoGeometryGame.cpp
+    src/game/StereoHistoryGame.cpp
+    src/game/StereoFinishGame.cpp
     src/game/ChallengeGame.cpp
     src/game/MoreAttackers.cpp
     src/game/RescueGame.cpp
@@ -1540,6 +1546,32 @@ set_target_properties(sync_stereo_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for native stereo's own buffers and banked values (B12-A; header only): the
+# words, the streams' and light buffers' swaps, the view windows, and the places on the pinned
+# exe (a moved call or global refused). Run:
+#   build\bin\stereo_buffers_selftest.exe
+tsv_selftest(stereo_buffers_selftest)
+
+# Offline checks for native stereo's last open items (src/game/StereoFinish.h,
+# docs/NATIVE-STEREO.md B12-D; header only): its words, the fog's per-eye ping-pong, the unfolded
+# inverse VP for the right eye's fog rays, and the places on the game's exe when it is there
+# (refused on a copy with a byte changed). Run:
+#   build\bin\stereo_finish_selftest.exe
+tsv_selftest(stereo_finish_selftest)
+# Offline checks for native stereo's workstream B (src/game/StereoGeometry.h, docs/NATIVE-STEREO.md
+# B12-B; header only): its words, the sky query's places on a made image and on the game's exe
+# when it is there, the fold given back to the sun's quad, each eye's off-axis frustum made from
+# slot 43's product, and the tangents an image is shown with. Run:
+#   build\bin\stereo_geometry_selftest.exe
+add_executable(stereo_geometry_selftest tests/stereo_geometry_selftest.cpp)
+target_include_directories(stereo_geometry_selftest PRIVATE src)
+target_compile_options(stereo_geometry_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(stereo_geometry_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the game's quick-fire ammo made at a point (Kage-Kubi's smoke bomb; header
 # only): the spawn and the fuse followed on this build's bytes and on a moved copy, the plan's
 # words, the fuse's time, and the log's verdicts. Run:
@@ -2669,6 +2701,18 @@ set_target_properties(direct_block_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for thumb sense (game/ThumbSense.h: the thumb rest, or the thumb on the stick
+# on controllers without one). Run:
+#   build\bin\thumb_sense_selftest.exe
+add_executable(thumb_sense_selftest tests/thumb_sense_selftest.cpp)
+target_include_directories(thumb_sense_selftest PRIVATE src)
+target_compile_options(thumb_sense_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(thumb_sense_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the horse call (a thumb on the rest at the mouth). Run:
 #   build\bin\horse_call_selftest.exe
 add_executable(horse_call_selftest tests/horse_call_selftest.cpp)
@@ -3516,6 +3560,11 @@ tsv_selftest(layer_stall_selftest)
 # docs/XR-ENDFRAME-STALL.md).
 #   build\bin\fps_cap_selftest.exe
 tsv_selftest(fps_cap_selftest)
+# Native stereo's workstream C (src/game/StereoHistory.h, docs/NATIVE-STEREO.md B12-C): its
+# words, the places' bytes (and in the exe when it is there), present keying, the pace, the
+# hang guard and eye_size=.
+#   build\bin\stereo_history_selftest.exe
+tsv_selftest(stereo_history_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'
@@ -3526,3 +3575,7 @@ tsv_selftest(pad_press_arbiter_selftest)
 tsv_selftest(npc_trace_selftest)
 # The blade cleaning system (BladeCleaning.h): the flick, the arm wipe's spine rule, the state.
 tsv_selftest(blade_cleaning_selftest)
+# The small-block heap's net (src/game/HeapNet.h): build\bin\heap_net_selftest.exe
+tsv_selftest(heap_net_selftest)
+# The small-block heap's tripwire (src/game/HeapWatch.h): build\bin\heap_watch_selftest.exe
+tsv_selftest(heap_watch_selftest)

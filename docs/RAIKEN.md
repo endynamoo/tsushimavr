@@ -17,7 +17,8 @@
 ## How it plays
 
 1. **The stance.** Both hands closed fists (grip and trigger), holding nothing, the thumbs on the
-   thumb rests (on a controller that reports them; one without the sensor is not asked), and each
+   thumb rests (or, on controllers without one, resting on the sticks: `game/ThumbSense.h`,
+   `thumb_rest.txt`; a controller with no thumb sensor at all is not asked), and each
    fist chambered at its own side of the ribs: 10 to 36 cm out to the side of the head, 28 to 60 cm
    below it, -10 to 20 cm ahead of it. Held 0.3 s. The ranges come from the owner's capture
    (`build/housekeeping/captures/RAIKEN-POSE-2026-12-11.md`: 20 and 24 cm out, 44 and 41 cm below,

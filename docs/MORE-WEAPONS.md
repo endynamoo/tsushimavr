@@ -409,6 +409,45 @@ and never went through the katana's stops.
   the main hand while a sword is free.
 - Bout: a shield and a katana against two swordsmen and an archer.
 
+### Built 2026-12-12 (`feat/brute-gear`, untested in the headset): the brutes' gear
+
+The owner, by two dead Heavy Shieldmen (bout 308): "I should be able to pick up and use brute
+shield and weapons."
+
+- **Why nothing was offered (bout 308's log):** the Heavy Shieldman (archetype 28) carries an elite
+  sword (49, 135 cm, takeable) and a tall shield (18, 83 cm). One killed by a plain cut died with
+  both in his list and both were followed. The two the owner stood by were killed by the game's
+  own finisher (X) and Genjutsu's backstab: by their death their list held only the warhorn and
+  the emote (`died with 2 thing(s), drawn 0`), so nothing was followed, and nothing could be
+  grabbed or pulled. Fix: each watched enemy's weapon objects are remembered while he lives
+  (`EnemyWeaponProbe.h Carried`); at his death those that left his list are followed too if they
+  are still the same objects (`eweapon: ... left his list before his death: ... FOLLOWED`).
+  Not yet seen live: whether the finisher drops them loose or keeps them hidden.
+- **Heavies (P2, part):** mace 33 (the kanabo and hammer class) and heavy axe 50 are rows,
+  made as the poles are (two hands steer them, a head and a haft; a heavy may be 60 cm or more):
+  mace damage 1.4, weight 2.4, head 50 cm, blunt (every hit a blow, logged so); axe 1.3, 2.0, head
+  30 cm. Their weight now trails in one hand (NativeWeight.h, as the katana's), and eases out with
+  two hands on them. Not done: no-blood and the heavy key for blunt hits.
+- **Shields (P3, part):** round 17 (weight 1.3), tall 18 (2.2) and buckler 56 (0.6) are taken by a
+  grip or the force pull into the hand that took them, held the enemy's way (his left hand joint
+  sits at the shield's origin with its axes). No real hits. Its guard (`ShieldGuard.h`) is a
+  capsule along its long axis, half its width round, and replaces that hand's forearm guard in
+  `BlockHit.cpp MeetArms`: held still it blocks (even under parries only), swung into the attack
+  it parries; logged `shield: ... BLOCKED/PARRIED`. Not done: arrows, block wear, a shield bash,
+  and one foreign item at a time (a shield and the katana, not a shield and an enemy's sword).
+- **Switch words:** `take` takes them; `noheavy` and `noshields` keep them out.
+- **Dropped gear stays (`keep 120`, s; `keep 0` is the game's own time) [static]:** the game's
+  cleanup object at `+0x14AFE10` keeps two lists of 16-byte entries {thing, deadline int32 +8,
+  distance float +0xC}. DROP_GADGET (`+0xB0C490`) adds a dropped weapon through `+0x70F380`
+  (distance 7000 cm; deadline = clock + lifetime x 1440). The tick `+0x710F60` (from `+0x59C9EE`)
+  reads the clock (`+0x149EDF4`, 1440 a second), and an entry whose deadline has come goes once
+  `+0x70F950` says it is out of sight or far enough (`+0x849E30`). That is why drops went from
+  9.5 s to 273 s after a death, whenever they were out of view. Each followed drop's deadline is
+  now moved to `keep` s after the death, and held 30 s ahead while it is in a hand; nothing else
+  is written, so the game still empties the lists at an unload (`+0x710550`) and still clears
+  each drop after `keep` by its own rule. Logs: `eweapon: KEPT ...`, `keep over ...`, and
+  `GONE ... (the game cleared it; kept to N s)`.
+
 ### P4: throwing, about 2 days
 
 - In-flight hits for any released weapon above 600 cm/s (the tip segment cast per image, the

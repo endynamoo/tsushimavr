@@ -86,10 +86,23 @@ int main() {
         s = t;
         s.gripHeld[0] = true;
         Check("pose: a grip held", CheckTPose(s) == Why::GripHeld);
+        // A finger resting on the grip is not a squeeze, when the runtime gives its value.
+        s.grip[0] = 0.5f;
+        Check("pose: a grip lightly held is fine", CheckTPose(s) == Why::Ok);
+        s.grip[0] = kGripFirm;
+        Check("pose: a grip squeezed firmly is held", CheckTPose(s) == Why::GripHeld);
+        s = t;
+        s.grip[1] = 0.6f;
+        Check("pose: a resting finger without the held flag is fine", CheckTPose(s) == Why::Ok);
         Check("pose: hands together", CheckTPose(TPose(0.30f, 0.20f, 0.08f)) == Why::ArmsNotOut);
         s = t;
-        s.hand[0][1] += 0.2f;
+        s.hand[0][1] += 0.3f;
         Check("pose: one hand up", CheckTPose(s) == Why::ArmsNotLevel);
+        s = t;
+        s.hand[0][1] += 0.15f;
+        Check("pose: one hand a little higher is fine (was not, at 12 cm)", CheckTPose(s) == Why::Ok);
+        Check("pose: hands a little over the eyes is fine", CheckTPose(TPose(0.80f, -0.08f, 0.08f)) == Why::Ok);
+        Check("pose: hands a bit low is fine", CheckTPose(TPose(0.80f, 0.50f, 0.08f)) == Why::Ok);
         Check("pose: hands at the hips", CheckTPose(TPose(0.80f, 0.70f, 0.08f)) == Why::NotAtShoulders);
         Check("pose: hands over the head", CheckTPose(TPose(0.80f, -0.30f, 0.08f)) == Why::NotAtShoulders);
         // Arms straight ahead, a span apart: the line between the hands is sideways, but
@@ -248,7 +261,7 @@ int main() {
                 seconds += e == Event::Second ? 1 : 0;
             }
             Check("hold: asked finishes", e == Event::Finished);
-            Check("hold: one tick a second", seconds == 1);  // 1 s, then 2 s is the end
+            Check("hold: one tick a second", seconds == 2);  // 1 s, 2 s, then 3 s is the end
             Near("hold: the average", s.Result().hand[1][0], t.hand[1][0]);
             Check("hold: chase known", s.ChaseKnown());
             Near("hold: chase average", s.ChaseResult().forward, 300.0f);
@@ -264,11 +277,11 @@ int main() {
                 time += 0.05f;
             }
             Check("gesture: finishes", e == Event::Finished);
-            Near("gesture: after 3 s", time, kHoldGestureS, 0.06f);
+            Near("gesture: after kHoldGestureS", time, kHoldGestureS, 0.06f);
             Check("gesture: no chase without Jin", !s.ChaseKnown());
             // Held on past the cooldown: no second one until the pose is let go.
             bool again = false;
-            for (int i = 0; i < 400; ++i) {
+            for (int i = 0; i < static_cast<int>((kCooldownS + 5.0f) / 0.05f); ++i) {
                 again = again || s.Update(t, 0.05f, false, true, nullptr) != Event::None;
             }
             Check("gesture: not again while held", !again);
@@ -281,18 +294,66 @@ int main() {
             Session s;
             s.Update(t, 0.05f, true, false, nullptr);
             s.Update(t, 0.05f, true, false, nullptr);
+            Sample drift = t;
+            drift.hand[1][2] += 0.08f;
+            Check("hold: a small drift goes on (was a restart at 5 cm)",
+                  s.Update(drift, 0.05f, true, false, nullptr) == Event::None && s.Holding() &&
+                      !s.Paused());
             Sample moved = t;
-            moved.hand[1][2] += 0.08f;
-            Check("hold: moving starts it again", s.Update(moved, 0.05f, true, false, nullptr) == Event::Started);
+            moved.hand[1][2] += 0.25f;
+            const float before = s.Held();
+            Check("hold: a big move pauses it", s.Update(moved, 0.05f, true, false, nullptr) == Event::Paused);
+            Check("hold: says it moved", s.LastWhy() == Why::Moving && s.Paused());
+            s.Update(moved, 0.05f, true, false, nullptr);
+            Near("hold: the count waits in a pause", s.Held(), before);
+            Check("hold: back in place resumes it", s.Update(t, 0.05f, true, false, nullptr) == Event::Resumed);
+            Check("hold: not from zero", s.Held() > before && s.Holding() && !s.Paused());
             Sample broken = t;
             broken.gripHeld[1] = true;
-            Check("hold: a grip breaks it", s.Update(broken, 0.05f, true, false, nullptr) == Event::Broken);
+            Check("hold: a grip pauses it", s.Update(broken, 0.05f, true, false, nullptr) == Event::Paused);
             Check("hold: says why", s.LastWhy() == Why::GripHeld);
+            Event e = Event::None;
+            float wobble = 0.0f;
+            while (e != Event::Broken && wobble < 5.0f) {
+                e = s.Update(broken, 0.05f, true, false, nullptr);
+                wobble += 0.05f;
+            }
+            Check("hold: a long wobble breaks it", e == Event::Broken);
+            Near("hold: after kWobbleS", wobble, kWobbleS, 0.11f);
             Check("hold: not holding", !s.Holding());
             // A long pause does not count as holding.
             s.Update(t, 0.05f, true, false, nullptr);
             s.Update(t, 5.0f, true, false, nullptr);
             Check("hold: a pause does not count", s.Held() < 0.1f);
+        }
+        {
+            // A tracking blink and arms dipping for half a second still finish, near on time.
+            Session s;
+            s.Update(t, 0.05f, true, false, nullptr);
+            Sample lost = t;
+            lost.handValid[0] = false;
+            Sample dipped = TPose(0.80f, 0.80f, 0.08f);
+            Event e = Event::None;
+            float time = 0.0f;
+            int paused = 0;
+            for (int i = 0; i < 200 && e != Event::Finished; ++i) {
+                const Sample& now = (i >= 10 && i < 14) ? lost : (i >= 30 && i < 40) ? dipped : t;
+                e = s.Update(now, 0.05f, true, false, nullptr);
+                paused += e == Event::Paused ? 1 : 0;
+                time += 0.05f;
+            }
+            Check("wobble: a blink and a dip still finish", e == Event::Finished);
+            Check("wobble: both paused it", paused == 2);
+            Near("wobble: the pauses are added, not restarted", time, kHoldAskedS + 0.7f, 0.11f);
+        }
+        {
+            // Not asked any more (the prompt went away): the hold ends at once.
+            Session s;
+            s.Update(t, 0.05f, true, false, nullptr);
+            Check("hold: no longer asked ends it", s.Update(t, 0.05f, false, false, nullptr) == Event::Broken);
+            Check("events: every event has a name", EventName(Event::Paused)[0] != '\0' &&
+                                                        EventName(Event::Resumed)[0] != '\0');
+            Check("why: moving has a name", WhyName(Why::Moving)[0] != '\0');
         }
         {
             // The floor is averaged only over samples that had it.

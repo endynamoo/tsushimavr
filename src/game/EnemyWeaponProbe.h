@@ -31,7 +31,21 @@
 // followed), "turn 0", "slide 0", "damage 0", "nopoles" (docs/MORE-WEAPONS.md P1: `take` takes the
 // poles too, spears, halberds, pikes, glaives and bladed staffs; `nopoles` keeps it to swords),
 // "pole_head high" (P1b: which end of a pole's box its head is at; `low` turns every pole round,
-// should the headset show the haft's butt ahead of the hand).
+// should the headset show the haft's butt ahead of the hand), "noheavy" (2026-12-12: `take` takes the
+// brutes' maces and heavy axes too; this keeps them out), "noshields" (likewise the shields).
+//
+// Bout 308 (2026-12-12): an enemy killed by the game's own finisher or backstab has his drawn
+// weapon and his shield gone from his list by the time he dies (the two Heavy Shieldmen: "died
+// with 2 thing(s), drawn 0", where one killed by a plain cut had his shield and elite sword). So
+// each watched enemy's weapon objects are remembered while he lives (Carried), and at his death
+// those that left his list are followed too, if they are still the same weapon objects.
+//
+// "keep 120" (2026-12-12, s; 0: the game's own time): how long a dropped weapon or shield stays.
+// The game's cleanup (below, kCleanup) gives each dropped thing a deadline, then removes it once
+// the deadline has passed and it is out of sight or 70 m away: bout 308's tall shield and elite
+// sword went 9.5 s after the death. Each followed one's deadline is moved to `keep` s after the
+// death (and kept 30 s ahead while it is in a hand); after that the game's own rule clears it.
+// Only the deadline is written: the game's reset of the list at an unload or a load is untouched.
 
 #include <cmath>
 #include <cstdint>
@@ -78,6 +92,9 @@ struct Switch {
     bool take = false;      // E3: take them (implies pull)
     bool poles = false;     // P1: take poles too (on with `take`; `nopoles`: swords only)
     bool poleHeadLow = false;  // P1b: `pole_head low`: a pole's head is at its box's low end
+    bool heavy = false;     // 2026-12-12: take the brutes' heavy weapons (on with `take`; `noheavy`)
+    bool shields = false;   // 2026-12-12: take shields into a hand (on with `take`; `noshields`)
+    float keep = 120.0f;    // 2026-12-12: s a dropped one stays (0: the game's own time)
     bool probe = false;     // P0: the lines for P1 to P3 (log only)
     float range = 1500.0f;  // cm
     float watch = 120.0f;   // s
@@ -93,7 +110,7 @@ inline constexpr int kMostFollowed = 16;
 inline Switch ParseSwitch(bool exists, const std::string& text) {
     Switch s;
     s.on = exists;
-    bool noPoles = false;
+    bool noPoles = false, noHeavy = false, noShields = false;
     size_t at = 0;
     std::string word, value;
     while (deathprobe::NextWord(text, &at, &word)) {
@@ -111,6 +128,9 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "take") s.take = s.pull = true;
         else if (word == "poles") s.take = s.pull = true;
         else if (word == "nopoles") noPoles = true;
+        else if (word == "heavy" || word == "shields") s.take = s.pull = true;
+        else if (word == "noheavy") noHeavy = true;
+        else if (word == "noshields") noShields = true;
         else if (word == "pole_head") {
             const size_t back = at;
             if (deathprobe::NextWord(text, &at, &value) && (value == "low" || value == "high")) {
@@ -126,9 +146,12 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "watch" && number(1.0f, 1800.0f)) s.watch = v;
         else if (word == "every" && number(0.1f, 60.0f)) s.every = v;
         else if (word == "max" && number(1.0f, static_cast<float>(kMostFollowed))) s.most = static_cast<int>(v);
+        else if (word == "keep" && number(0.0f, 1800.0f)) s.keep = v;
     }
     s.poles = s.take && !noPoles;
-    if (!s.on) s.pull = s.take = s.probe = s.poles = false;
+    s.heavy = s.take && !noHeavy;
+    s.shields = s.take && !noShields;
+    if (!s.on) s.pull = s.take = s.probe = s.poles = s.heavy = s.shields = false;
     return s;
 }
 
@@ -148,12 +171,18 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                              "ON, TAKE: the weapons of enemies dying within %.0f m, followed (lines for "
                              "%.0f s, every %.1f s), at most %d; a grip at a dead swordsman's sword%s or a "
                              "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
-                             "damage %s%.2f)",
+                             "damage %s%.2f)%s%s; a dropped one kept %.0f s after the death (keep; 0: the "
+                             "game's own time)",
                              s.range / 100.0f, s.watch, s.every, s.most,
                              !s.poles ? " (nopoles: no poles)"
                              : s.poleHeadLow ? " or spearman's pole (both hands steer it; pole_head low: its head at its box's low end)"
                                              : " or spearman's pole (both hands steer it)",
-                             s.turn, s.slide, s.damage > 0.0f ? "" : "its class's, not ", s.damage);
+                             s.turn, s.slide, s.damage > 0.0f ? "" : "its class's, not ", s.damage,
+                             s.heavy ? "; a brute's mace or heavy axe too (two hands steer it)"
+                                     : "; noheavy: no maces or heavy axes",
+                             s.shields ? "; a shield too, held in a hand to guard that side"
+                                       : "; noshields: no shields",
+                             s.keep);
     }
     return n + std::snprintf(out, size,
                          "ON (read only): the weapons of enemies dying within %.0f m, followed for "
@@ -181,13 +210,122 @@ inline Class ClassOfType(int32_t type, float length) {
 }
 // As the logs name it (WeaponTypes.h: the game's own list of 80).
 inline const char* TypeName(int32_t type) { return weapontypes::NameOf(type); }
-// The force pull may see it (E3 takes swords first; poles and heavy ones are seen too).
-inline bool Pullable(Class c) { return c == Class::Sword || c == Class::Pole || c == Class::Heavy; }
+// The force pull may see it (E3 takes swords first; poles, heavy ones and, 2026-12-12, shields
+// are seen too).
+inline bool Pullable(Class c) {
+    return c == Class::Sword || c == Class::Pole || c == Class::Heavy || c == Class::Shield;
+}
 
 // A box's length along Z, or NAN when it cannot be a weapon's (20 to 400 cm).
 inline float BoxLength(const float low[4], const float high[4]) {
     const float l = high[2] - low[2];
     return std::isfinite(l) && l >= 20.0f && l <= 400.0f ? l : NAN;
+}
+
+// --- The game's cleanup of dropped things (static, build v1053.9.1110.1020) -----------------------
+// The object at +0x14AFE10 holds two lists of 16-byte entries {thing +0x0, deadline int32 +0x8,
+// distance float +0xC}: at +0x00 (count int32 +0x08) and at +0x18 (count +0x20). DROP_GADGET
+// (+0xB0C490) puts a dropped weapon in the first through +0x70F380(list, thing, distance 7000 cm,
+// lifetime s): deadline = clock + lifetime x 1440 + 0.5 (+0x70F456..+0x70F4AD). Its tick
+// +0x710F60 (called at +0x59C9EE) reads the clock (int32 +0x149EDF4, 1440 a second, at +0x710FA2)
+// and, for each entry whose deadline has come (`cmp edi, [entry+8]`, +0x71116E and +0x711222),
+// asks +0x70F950 whether it may go (out of sight, or past the distance from the player), then
+// removes it (+0x849E30 for the first list). +0x710550 empties the lists (an unload).
+inline constexpr uint32_t kCleanup = 0x14AFE10;
+inline constexpr uint32_t kCleanupClock = 0x149EDF4;
+inline constexpr uintptr_t kCleanupListOffsets[2] = {0x00, 0x18};  // each: entries, then count +8
+inline constexpr uint32_t kCleanupEntry = 0x10;
+inline constexpr uint32_t kEntryDeadline = 0x8;
+inline constexpr double kClockPerSecond = 1440.0;
+inline constexpr int kMostCleanupEntries = 4096;  // a sane count, else the list is not read
+// Bytes that say the code is as read: the clock read in the tick, and its deadline compares.
+inline constexpr uint32_t kTickClockRead = 0x710FA2;
+inline constexpr uint8_t kTickClockBytes[6] = {0x8B, 0x3D, 0x4C, 0xDE, 0xD8, 0x00};
+inline constexpr uint32_t kTickCompare = 0x711222;
+inline constexpr uint8_t kTickCompareBytes[4] = {0x3B, 0x7C, 0x2B, 0x08};
+inline constexpr float kHeldKeep = 30.0f;  // s ahead, while it is in a hand
+
+// The clock `seconds` from `clock`, as the game makes a deadline (saturated).
+inline int32_t ClockAfter(int32_t clock, float seconds) {
+    const double v = static_cast<double>(clock) + static_cast<double>(seconds) * kClockPerSecond + 0.5;
+    if (!(v < 2147483647.0)) return 2147483647;
+    if (!(v > -2147483648.0)) return -2147483647 - 1;
+    return static_cast<int32_t>(v);
+}
+// What a followed one's deadline should be now: `since` s after the death, `keep` s wanted (0:
+// the game's own), `held` in a hand. `extend` when its deadline is earlier than wanted.
+struct KeepPlan {
+    bool within = false;   // still within `keep` (or held)
+    bool extend = false;
+    int32_t deadline = 0;  // the one to write when `extend`
+};
+inline KeepPlan PlanKeep(int32_t clock, int32_t deadline, float since, float keep, bool held) {
+    KeepPlan p;
+    p.deadline = deadline;
+    if (!(keep > 0.0f) || !std::isfinite(since)) return p;
+    const float left = held ? kHeldKeep : keep - since;
+    if (!(left > 0.0f)) return p;
+    p.within = true;
+    const int32_t want = ClockAfter(clock, left);
+    p.extend = deadline < want;
+    if (p.extend) p.deadline = want;
+    return p;
+}
+// Seconds from the clock to a deadline (for the log).
+inline float SecondsTo(int32_t clock, int32_t deadline) {
+    return static_cast<float>((static_cast<double>(deadline) - static_cast<double>(clock)) / kClockPerSecond);
+}
+
+// --- What he carried (bout 308) -------------------------------------------------------------------
+// A watched enemy's weapon objects, seen in his list while he lives: kept until he is no longer
+// watched, so the ones the game's finisher took out of his list before his death are known at it.
+inline constexpr int kMostCarried = 8;
+struct Carried {
+    uintptr_t weapon[kMostCarried] = {};
+    int32_t type[kMostCarried] = {};
+    int count = 0;
+    void Clear() { *this = Carried{}; }
+    bool Has(uintptr_t w) const {
+        for (int i = 0; i < count; ++i) {
+            if (weapon[i] == w) return true;
+        }
+        return false;
+    }
+    // One seen in his list: kept once (its type the newest); with no room, the oldest goes.
+    void Note(uintptr_t w, int32_t t) {
+        if (w < 0x10000) return;
+        for (int i = 0; i < count; ++i) {
+            if (weapon[i] == w) {
+                type[i] = t;
+                return;
+            }
+        }
+        if (count == kMostCarried) {
+            for (int i = 1; i < kMostCarried; ++i) {
+                weapon[i - 1] = weapon[i];
+                type[i - 1] = type[i];
+            }
+            --count;
+        }
+        weapon[count] = w;
+        type[count] = t;
+        ++count;
+    }
+};
+// Those `c` remembers that are not in `now` (his list at the death, `n` of them): the ones that
+// left it before. Into `out` and `types`, at most `most`; how many.
+inline int LeftBefore(const Carried& c, const uintptr_t* now, int n, uintptr_t* out, int32_t* types, int most) {
+    int k = 0;
+    for (int i = 0; i < c.count && k < most; ++i) {
+        bool there = false;
+        for (int j = 0; j < n && !there; ++j) there = now[j] == c.weapon[i];
+        if (!there) {
+            out[k] = c.weapon[i];
+            types[k] = c.type[i];
+            ++k;
+        }
+    }
+    return k;
 }
 
 // --- The game's grip -------------------------------------------------------------------------------

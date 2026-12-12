@@ -17,6 +17,7 @@
 
 #include "platform/SliceProbe.h"
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 #include "feature/Feature.h"
 #include "game/DecapGame.h"
 
@@ -975,6 +976,7 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
                       flight, hid, own.plan.hideCount, own.plan.heads, own.plan.hairs, own.plan.gears,
                       after.visible);
     }
+    tsv::heapwatch::Event("decap: the mod's own head written (neck kill)");
     Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the mod's own head (%s; no game "
         "head row): %s; showed %d neck stump(s) of %d; joint %d, neck joint %d, %.1f cm from the "
         "neck's line, %s; %s; %s",
@@ -1139,6 +1141,7 @@ void Cut(Pending& p, uint64_t now) {
         g_lastHeadMs = now;
         char neckBlood[480];
         decap::Bleed(DecapCut(p, rows), c.fly, false, v.bloodOption, neckBlood, sizeof(neckBlood));
+        tsv::heapwatch::Event("decap: the game's head row taken (neck kill)");
         Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the game's head row (%s; "
             "it flies with his helmet): row %d %016llX, piece kind %d (%s; collider "
             "entry %d / joint %d, neck joint %d, %.1f cm from the neck's line, %s), slot %d (%s); %s",

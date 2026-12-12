@@ -26,6 +26,7 @@ namespace {
 std::wstring g_dir;
 std::atomic<bool> g_running{false};
 std::thread g_thread;
+std::atomic<const char*> g_requested{nullptr};  // RequestNow's why, until the thread takes it
 
 bool Exists(const std::wstring& path) {
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -65,6 +66,7 @@ Sample Take() {
         const uint64_t tick = xr::HandPoseTickMs(hand);
         s.handValid[hand] = tick != 0 && now - tick <= 100 && xr::RawHandPose(hand, s.hand[hand]);
         s.gripHeld[hand] = xr::GripHeld(hand);
+        s.grip[hand] = xr::GripValue(hand);  // a finger resting on it is not a squeeze
     }
     s.halfIpdM = xr::HalfIpdMetres();
     s.floorM = xr::FloorHeightMetres();
@@ -89,30 +91,42 @@ void Run() {
     uint64_t lastWhyLog = 0;
     uint64_t lastB = xr::BPressTick();
     JinBody jin = DefaultJin();
-    // At every start of the game: the prompt, unless no_calibration_prompt.txt, or the
-    // launcher already did it in the headset before the game started (its marker, fresh).
+    bool wasPlay = false;
+    // On the first start only (2026-12-12): the prompt, unless no_calibration_prompt.txt, the
+    // launcher already did it in the headset before the game started (its marker, fresh), or a
+    // calibration succeeded on an earlier start (calibration.ini). Later: the VR main menu's
+    // Recalibrate (RequestNow).
     {
         const std::wstring markerPath = g_dir + prompt::kMarkerFile;
         const bool promptOff = switches::SwitchOn(g_dir, L"no_calibration_prompt.txt");
         const bool marker = Exists(markerPath);
         const float age = marker ? FileAgeSeconds(markerPath) : -1.0f;
+        const bool calibrated =
+            prompt::CalibratedBefore(ReadFileText(g_dir + prompt::kDoneFile));
         if (marker) {
             DeleteFileW(markerPath.c_str());  // for this start only
         }
-        switch (prompt::InGameStart(promptOff, marker, age)) {
+        const prompt::Start start = prompt::InGameStart(promptOff, marker, age, calibrated);
+        switch (start) {
             case prompt::Start::Prompt:
                 prompted.Request();
-                Log("calibrate: the prompt waits for the game in play (no_calibration_prompt.txt "
-                    "turns it off)%s", marker ? "; the launcher's marker was stale" : "");
+                Log("calibrate: start: %s: the prompt waits for the game in play (%.0f s in play "
+                    "first)%s", prompt::StartName(start), prompt::kSettleS,
+                    marker ? "; the launcher's marker was stale" : "");
                 break;
             case prompt::Start::DoneBeforeGame:
-                Log("calibrate: the launcher took the T-pose before the game (%.0f s ago): no "
-                    "prompt in the game", age);
+                Log("calibrate: start: %s (%.0f s ago): no prompt in the game",
+                    prompt::StartName(start), age);
                 break;
             default:
-                Log("calibrate: no prompt at the start (no_calibration_prompt.txt)");
+                Log("calibrate: start: %s; the VR main menu's Recalibrate asks again",
+                    prompt::StartName(start));
                 break;
         }
+        Log("calibrate: tuning: hold %.1f s (gesture %.1f s), drift head %.0f cm hands %.0f cm, "
+            "wobble %.1f s, grip squeezed at %.2f, level %.0f cm, pitch %.0f deg",
+            kHoldAskedS, kHoldGestureS, 100.0f * kStillHeadM, 100.0f * kStillHandM, kWobbleS,
+            kGripFirm, 100.0f * kLevelM, std::asin(kPitchSin) * 57.2958f);
     }
     while (g_running.load(std::memory_order_relaxed)) {
         const std::wstring askedPath = g_dir + L"calibrate_now.txt";
@@ -125,6 +139,10 @@ void Run() {
                 prompted.Request();  // the launcher's "Calibrate my body" shows it too
             }
             wasAsked = fileAsked;
+        }
+        if (const char* why = g_requested.exchange(nullptr)) {
+            prompted.Request();
+            Log("calibrate: asked (%s): the prompt shows once the game is in play", why);
         }
         if (gesture != wasGesture) {
             Log("calibrate: the T-pose gesture %s (auto_calibrate.txt)", gesture ? "ON" : "off");
@@ -144,8 +162,14 @@ void Run() {
             Sleep(250);
             continue;
         }
-        // While the prompt is up, the T is taken as asked (2 s). A file alone waits for it.
-        const bool asked = prompted.Active();
+        // While the prompt is up, and the game in play (never in a menu or a load), the T is
+        // taken as asked (kHoldAskedS). A file alone waits for it.
+        const bool inPlay = xr::GameInPlay();
+        if (inPlay != wasPlay && prompted.phase() != prompt::Phase::Off) {
+            Log("calibrate: the game is %s", inPlay ? "in play" : "not in play (a menu or a load)");
+        }
+        wasPlay = inPlay;
+        const bool asked = prompted.Active() && inPlay;
         const Sample sample = Take();
         Chase chase;
         JinBody now;
@@ -163,14 +187,26 @@ void Run() {
                 }
                 xr::CueHands(0.3f, 20000000);
                 break;
+            case Event::Paused:
+                Log("calibrate: paused at %.1f of %.1f s (%s): it goes on when back in the pose "
+                    "within %.1f s", session.Held(), asked ? kHoldAskedS : kHoldGestureS,
+                    WhyName(session.LastWhy()), kWobbleS);
+                break;
+            case Event::Resumed:
+                Log("calibrate: resumed at %.1f s", session.Held());
+                break;
             case Event::Broken:
-                Log("calibrate: let go before the end (%s)", WhyName(session.LastWhy()));
+                Log("calibrate: let go before the end at %.1f s (%s)", session.Held(),
+                    asked || gesture ? WhyName(session.LastWhy()) : "no longer asked");
                 break;
             case Event::Finished:
                 if (now.live) {
                     jin = now;
                 }
+                Log("calibrate: held %.1f s: done", session.Held());
                 Finish(session, jin);
+                Log("calibrate: done once: %ls remembers it; later starts use it with no prompt "
+                    "(the VR main menu's Recalibrate asks again)", prompt::kDoneFile);
                 if (Exists(askedPath) && !DeleteFileW(askedPath.c_str())) {
                     Log("calibrate: could not remove calibrate_now.txt (error %lu)", GetLastError());
                 }
@@ -186,7 +222,7 @@ void Run() {
         const uint64_t b = xr::BPressTick();
         prompt::Input in;
         in.dt = dt;
-        in.inPlay = xr::GameInPlay();
+        in.inPlay = inPlay;
         in.skip = b != lastB;
         lastB = b;
         in.holding = session.Holding();
@@ -200,8 +236,8 @@ void Run() {
                     panel = prompt::Place(head.position, head.orientation);
                 }
                 xr::CueHands(0.5f, 120000000);
-                Log("calibrate: prompt shown: stand up straight, arms out in a T, look ahead "
-                    "(B or %.0f s without a T skips it)", prompt::kTimeoutS);
+                Log("calibrate: prompt shown: stand up straight, arms out in a T, hands open, look "
+                    "ahead (B or %.0f s without a T skips it)", prompt::kTimeoutS);
                 break;
             }
             case prompt::Event::Skipped:
@@ -239,6 +275,10 @@ void Start(const std::wstring& moduleDir) {
     }
     g_dir = moduleDir;
     g_thread = std::thread(Run);
+}
+
+void RequestNow(const char* why) {
+    g_requested.store(why ? why : "asked", std::memory_order_relaxed);
 }
 
 void Stop() {

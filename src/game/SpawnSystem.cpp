@@ -15,6 +15,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
 
@@ -136,6 +137,71 @@ constexpr uint8_t kSaveReadCode[] = {0x85, 0xD2, 0x78, 0x14, 0x3B, 0x51, 0x18, 0
                                      0x0F, 0x48, 0x8B, 0x41, 0x10};
 constexpr uintptr_t kSaveSlots = 0x30, kSaveSlotCount = 0x38;  // in the component (rbx)
 
+// The save component's per-member arrays (SpawnSystem.h "The roster save component's per-member
+// arrays"). Its lookup as +0xB4A640 does it (+0xB4A64F: [roster+0xB8] the entity, its kind byte +4
+// against [+0x3496774], then +0x92DCA0(entity, 0x13, +0x7035C0())).
+constexpr uintptr_t kSaveLookupAt = 0xB4A64F;
+constexpr uint8_t kSaveLookupCode[] = {
+    0x48, 0x8B, 0xB1, 0xB8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xDA, 0x48, 0x8B, 0xF9, 0x48, 0x85, 0xF6, 0x74,
+    0x7B, 0x0F, 0xB6, 0x05, 0x0C, 0xC1, 0x94, 0x02, 0x38, 0x46, 0x04, 0x75, 0x6F, 0xE8, 0x4E, 0x8F, 0xBB,
+    0xFF, 0x4C, 0x8B, 0xC0, 0xBA, 0x13, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xCE, 0xE8, 0x1E, 0x36, 0xDE, 0xFF};
+constexpr uintptr_t kRosterEntity = 0xB8;
+constexpr uintptr_t kSaveEntityKindAt = 0x3496774;  // +0xB4A668 + 0x294C10C (in the bytes above)
+constexpr int32_t kSaveComponentId = 0x13;
+constexpr uintptr_t kWorldContextAt = 0x7035C0;
+constexpr uint8_t kWorldContextCode[] = {0x48, 0x8D, 0x05, 0x99, 0x2B, 0xD9, 0x02, 0xC3};
+constexpr uintptr_t kFindComponentAt = 0x92DCA0;
+constexpr uint8_t kFindComponentCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24,
+                                          0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x63, 0xDA};
+using WorldContextFn = uintptr_t (*)();
+using FindComponentFn = uintptr_t (*)(uintptr_t entity, int32_t id, uintptr_t context);
+// The member bytes: +0x48 (pointer; +0x50 count, +0x5C capacity; 2 bytes a member). The game's own
+// sizing loop (+0xB49D10: +0x6FF040(arr, n + 1), arr[n] = 0, ++n), checked for the layout; its grow
+// (+0x6FF040(arr, n): capacity to at least n, the entries moved, with the game's allocator).
+constexpr uintptr_t kSaveBytes = 0x48, kSaveByteCount = 0x50, kSaveByteCapacity = 0x5C;
+constexpr uintptr_t kSaveSizeLoopAt = 0xB49D10;
+constexpr uint8_t kSaveSizeLoopCode[] = {0x41, 0x8B, 0x57, 0x50, 0x49, 0x8D, 0x4F, 0x48, 0xFF, 0xC2, 0xE8,
+                                         0x21, 0x53, 0xBB, 0xFF, 0x49, 0x63, 0x4F, 0x50, 0x48, 0x83, 0xC3,
+                                         0x08, 0x49, 0x8B, 0x47, 0x48, 0x66, 0xC7, 0x04, 0x48, 0x00, 0x00,
+                                         0x41, 0xFF, 0x47, 0x50, 0x48, 0x3B, 0xDF, 0x75, 0xD6};
+constexpr uintptr_t kGrowBytesAt = 0x6FF040;
+constexpr uint8_t kGrowBytesCode[] = {0x44, 0x8B, 0xC2, 0x4C, 0x8B, 0xC9, 0x3B, 0x51,
+                                      0x14, 0x0F, 0x8E, 0x8D, 0x00, 0x00, 0x00};
+// The save slots: the container at +0x20, its array +0x30 (count +0x38, capacity +0x44). The
+// game's append (+0xCA3F9C: +0x5AC600(arr, capacity) reallocates to exactly that capacity and
+// moves the entries; then {container, id, handle -1}), checked for the layout.
+constexpr uintptr_t kSaveContainer = 0x20, kSaveSlotCapacity = 0x44;
+constexpr uintptr_t kSaveAppendAt = 0xCA3F9C;
+constexpr uint8_t kSaveAppendCode[] = {0x49, 0x8D, 0x4E, 0x10, 0xE8, 0x5B, 0x86, 0x90, 0xFF, 0x41, 0x8B,
+                                       0x46, 0x18, 0x48, 0x63, 0xC8, 0x48, 0x83, 0xC3, 0x04, 0x49, 0x8B,
+                                       0x46, 0x10, 0x48, 0x03, 0xC9, 0x4C, 0x89, 0x34, 0xC8, 0x89, 0x6C,
+                                       0xC8, 0x08, 0xC7, 0x44, 0xC8, 0x0C, 0xFF, 0xFF, 0xFF, 0xFF};
+constexpr uintptr_t kGrowSlotsAt = 0x5AC600;
+constexpr uint8_t kGrowSlotsCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10,
+                                      0x57, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8D, 0x05, 0x1A, 0x22};
+using GrowArrayFn = void (*)(uintptr_t array, int32_t count);
+// The component's dirty mark (+0x92D020(comp, bits); bit 1 the byte count, bit 2 the save slots:
+// what its writer +0xB4DDC0 sends), as +0xB4D9BC calls it after a save-slot write.
+constexpr uintptr_t kDirtyAt = 0x92D020;
+constexpr uint8_t kDirtyCode[] = {0x40, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x38, 0x80, 0x79, 0x16, 0x00};
+using DirtyFn = void (*)(uintptr_t comp, int32_t bits);
+// The state write (+0xB4DBF0's loop over every member, rsi = the component, rbx = 2 * index,
+// rdi = the roster): the net at +0xB4DCBF (`mov rdx,[rsi+0x48]; movzx ecx,byte [rdx+rbx]; cmp ecx,
+// eax; je; mov [rdx+rbx],al; ...`) grows first, or skips to the loop's next member (+0xB4DCDB).
+constexpr uintptr_t kStateWriteAt = 0xB4DCBF, kStateWriteSkipTo = 0xB4DCDB;
+constexpr uint8_t kStateWriteCode[] = {0x48, 0x8B, 0x56, 0x48, 0x0F, 0xB6, 0x0C, 0x1A, 0x3B, 0xC8,
+                                       0x74, 0x10, 0x88, 0x04, 0x1A, 0x48, 0x8B, 0xCE, 0xBA, 0x04,
+                                       0x00, 0x00, 0x00, 0xE8, 0x45, 0xF3, 0xDD, 0xFF};
+// The flag write (+0xB4A640, rax = the component, edx = the index (-1: not in the list), rdi = the
+// roster): the net at +0xB4A6B4 (`mov rax,[rax+0x48]; movzx r8d,byte [rbx+0xC6]; movsxd rcx,edx;
+// cmp [rax+rcx*2+1],r8b; je; mov [rax+rcx*2+1],r8b; ...`) grows first, or skips to its end
+// (+0xB4A6DC).
+constexpr uintptr_t kFlagWriteAt = 0xB4A6B4, kFlagWriteSkipTo = 0xB4A6DC;
+constexpr uint8_t kFlagWriteCode[] = {0x48, 0x8B, 0x40, 0x48, 0x44, 0x0F, 0xB6, 0x83, 0xC6, 0x00,
+                                      0x00, 0x00, 0x48, 0x63, 0xCA, 0x44, 0x38, 0x44, 0x48, 0x01,
+                                      0x74, 0x12, 0x44, 0x88, 0x44, 0x48, 0x01, 0xBA, 0x08, 0x00,
+                                      0x00, 0x00, 0x49, 0x8B, 0xC9, 0xE8, 0x44, 0x29, 0xDE, 0xFF};
+
 // Every counted object of the game (rosters, encounters) carries this word at +0xC (+0x7E03F0).
 constexpr uint32_t kObjectMagic = 0xBEDFAD96;
 
@@ -196,6 +262,15 @@ SafetyHookMid g_saveNet;                // the save component's write (kSaveWrit
 std::atomic<uint64_t> g_slotsGrown{0};    // CallMake grew a roster's per-member array
 std::atomic<uint64_t> g_slotNetHits{0}, g_slotNetFaults{0}, g_saveNetSkips{0};
 std::atomic<uint64_t> g_slotNetLineMs{0}, g_saveNetLineMs{0};
+// The save component's per-member arrays (SpawnSystem.h): the grows and the two byte nets.
+std::atomic<bool> g_saveArraysReady{false};  // lookup, grow calls and layout as expected
+SafetyHookMid g_stateNet, g_flagNet;         // kStateWriteAt, kFlagWriteAt
+std::atomic<uint64_t> g_saveMakeGrows{0};    // CallMake grew a component's arrays
+std::atomic<uint64_t> g_saveMakeNone{0};     // CallMake: no component, or not sized by the game yet
+std::atomic<uint64_t> g_saveWriteGrows[3] = {};  // grown at a write: state, flag, save slot
+std::atomic<uint64_t> g_saveWriteSkips[2] = {};  // skipped at a write: state, flag
+std::atomic<uint64_t> g_saveGrowFaults{0};
+std::atomic<uint64_t> g_saveGrowLineMs{0};
 std::mutex g_slotNetLock;               // g_slotNetSeen (any thread; never held over a game call)
 uintptr_t g_slotNetSeen[32] = {};       // rosters the net has logged (a ring)
 int g_slotNetNext = 0;
@@ -277,6 +352,149 @@ bool CallMaySpawn(uintptr_t manager, uint64_t kind) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// The roster's save component (0 if none), looked up as +0xB4A640 does.
+uintptr_t CallSaveComponent(uintptr_t roster) {
+    __try {
+        const uintptr_t base = Base();
+        const uintptr_t entity = *reinterpret_cast<const uintptr_t*>(roster + kRosterEntity);
+        if (!entity) return 0;
+        if (*reinterpret_cast<const uint8_t*>(entity + 4) !=
+            *reinterpret_cast<const uint8_t*>(base + kSaveEntityKindAt))
+            return 0;
+        const uintptr_t context = reinterpret_cast<WorldContextFn>(base + kWorldContextAt)();
+        return reinterpret_cast<FindComponentFn>(base + kFindComponentAt)(entity, kSaveComponentId, context);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// Grows the save component's two per-member arrays to `members` with the game's own grow calls,
+// new entries as the game's sizing makes them (bytes 0; save slots {container, -1, -1}), and marks
+// what grew dirty. Bit 1: the bytes grew, bit 2: the save slots grew; -1 if it faulted.
+int CallGrowSaveArrays(uintptr_t comp, int32_t members) {
+    __try {
+        const uintptr_t base = Base();
+        int grown = 0;
+        int32_t* bytes = reinterpret_cast<int32_t*>(comp + kSaveByteCount);
+        int32_t to = SaveArrayGrowTo(*bytes, members);
+        if (to) {
+            reinterpret_cast<GrowArrayFn>(base + kGrowBytesAt)(comp + kSaveBytes, to);
+            if (*reinterpret_cast<const int32_t*>(comp + kSaveByteCapacity) >= to) {
+                uint16_t* at = *reinterpret_cast<uint16_t**>(comp + kSaveBytes);
+                for (int32_t i = *bytes; i < to; ++i) at[i] = 0;
+                *bytes = to;
+                grown |= 1;
+            }
+        }
+        int32_t* slots = reinterpret_cast<int32_t*>(comp + kSaveSlotCount);
+        to = SaveArrayGrowTo(*slots, members);
+        if (to) {
+            if (*reinterpret_cast<const int32_t*>(comp + kSaveSlotCapacity) < to) {
+                reinterpret_cast<GrowArrayFn>(base + kGrowSlotsAt)(comp + kSaveSlots, SaveSlotsCapacity(to));
+            }
+            if (*reinterpret_cast<const int32_t*>(comp + kSaveSlotCapacity) >= to) {
+                uint8_t* at = *reinterpret_cast<uint8_t**>(comp + kSaveSlots);
+                for (int32_t i = *slots; i < to; ++i) {
+                    uint8_t* e = at + static_cast<size_t>(i) * 16;
+                    *reinterpret_cast<uintptr_t*>(e) = comp + kSaveContainer;
+                    *reinterpret_cast<int32_t*>(e + 8) = -1;
+                    *reinterpret_cast<int32_t*>(e + 12) = -1;
+                }
+                *slots = to;
+                grown |= 2;
+            }
+        }
+        if (grown) reinterpret_cast<DirtyFn>(base + kDirtyAt)(comp, grown);
+        return grown;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+// Each grow or skip of the save component's arrays: the first four, then one line in 10 s (the
+// summary has the counts every 10 s).
+void SaveArraysLine(const char* where, uintptr_t roster, uintptr_t comp, int32_t index, int32_t members,
+                    int32_t bytesBefore, int32_t slotsBefore, int result, uint64_t n) {
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_saveGrowLineMs.load(std::memory_order_relaxed);
+    if (!(n <= 4 || now - last >= 10000) || !g_saveGrowLineMs.compare_exchange_strong(last, now)) return;
+    Log("spawn: the save component %p of roster %p (%d members, index %d) at %s: member bytes %d -> %d, "
+        "save slots %d -> %d%s (%llu so far; thread %lu)",
+        reinterpret_cast<void*>(comp), reinterpret_cast<void*>(roster), members, index, where, bytesBefore,
+        Get<int32_t>(comp + kSaveByteCount, -1), slotsBefore, Get<int32_t>(comp + kSaveSlotCount, -1),
+        result < 0 ? ", the grow FAULTED" : result == 0 ? ", NOT grown (write skipped)" : "",
+        static_cast<unsigned long long>(n), GetCurrentThreadId());
+}
+
+// After a member of ours went into `roster`: its save component's arrays grow to the member count.
+void GrowSaveAfterMake(uintptr_t roster) {
+    if (!g_saveArraysReady.load(std::memory_order_relaxed)) return;
+    const uintptr_t comp = CallSaveComponent(roster);
+    const int32_t members = Get<int32_t>(roster + horde::kMemberCount, -1);
+    const int32_t bytes = comp ? Get<int32_t>(comp + kSaveByteCount, -1) : -1;
+    const int32_t slots = comp ? Get<int32_t>(comp + kSaveSlotCount, -1) : -1;
+    if (!comp || (!SaveArrayGrowTo(bytes, members) && !SaveArrayGrowTo(slots, members))) {
+        g_saveMakeNone.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    const int r = CallGrowSaveArrays(comp, members);
+    if (r < 0) g_saveGrowFaults.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t n = r > 0 ? g_saveMakeGrows.fetch_add(1, std::memory_order_relaxed) + 1
+                             : g_saveMakeGrows.load(std::memory_order_relaxed);
+    SaveArraysLine("a member of ours", roster, comp, members - 1, members, bytes, slots, r, n);
+}
+
+// At one of the game's writes into the arrays: an index past them grows them first. True if the
+// index is inside the array (`countAt`) now; false: the write is to be skipped.
+bool GrowSaveForWrite(const char* where, int which, uintptr_t roster, uintptr_t comp, uintptr_t countAt,
+                      int32_t index) {
+    const int32_t count = Get<int32_t>(comp + countAt, -1);
+    if (index >= 0 && index < count) return true;
+    const int32_t members = Get<int32_t>(roster + horde::kMemberCount, -1);
+    const int32_t bytes = Get<int32_t>(comp + kSaveByteCount, -1);
+    const int32_t slots = Get<int32_t>(comp + kSaveSlotCount, -1);
+    int r = 0;
+    if (g_saveArraysReady.load(std::memory_order_relaxed) && SaveArrayGrowForIndex(index, count, members)) {
+        r = CallGrowSaveArrays(comp, members);
+        if (r < 0) g_saveGrowFaults.fetch_add(1, std::memory_order_relaxed);
+    }
+    const int32_t now = Get<int32_t>(comp + countAt, -1);
+    const bool in = index >= 0 && index < now;
+    if (in) {
+        const uint64_t n = g_saveWriteGrows[which].fetch_add(1, std::memory_order_relaxed) + 1;
+        SaveArraysLine(where, roster, comp, index, members, bytes, slots, r, n);
+    }
+    return in;
+}
+
+// The state write's net (+0xB4DCBF, the game's thread).
+void OnStateNet(SafetyHookContext& ctx) {
+    const uintptr_t comp = static_cast<uintptr_t>(ctx.rsi);
+    const int32_t index = static_cast<int32_t>(static_cast<uint64_t>(ctx.rbx) >> 1);
+    if (GrowSaveForWrite("the state write (+0xB4DBF0)", 0, static_cast<uintptr_t>(ctx.rdi), comp,
+                         kSaveByteCount, index))
+        return;
+    ctx.rip = Base() + kStateWriteSkipTo;
+    const uint64_t n = g_saveWriteSkips[0].fetch_add(1, std::memory_order_relaxed) + 1;
+    SaveArraysLine("the state write (+0xB4DBF0)", static_cast<uintptr_t>(ctx.rdi), comp, index,
+                   Get<int32_t>(static_cast<uintptr_t>(ctx.rdi) + horde::kMemberCount, -1),
+                   Get<int32_t>(comp + kSaveByteCount, -1), Get<int32_t>(comp + kSaveSlotCount, -1), 0, n);
+}
+
+// The flag write's net (+0xB4A6B4, the game's thread).
+void OnFlagNet(SafetyHookContext& ctx) {
+    const uintptr_t comp = static_cast<uintptr_t>(ctx.rax);
+    const int32_t index = static_cast<int32_t>(ctx.rdx & 0xFFFFFFFFu);
+    if (GrowSaveForWrite("the flag write (+0xB4A640)", 1, static_cast<uintptr_t>(ctx.rdi), comp,
+                         kSaveByteCount, index))
+        return;
+    ctx.rip = Base() + kFlagWriteSkipTo;
+    const uint64_t n = g_saveWriteSkips[1].fetch_add(1, std::memory_order_relaxed) + 1;
+    SaveArraysLine("the flag write (+0xB4A640)", static_cast<uintptr_t>(ctx.rdi), comp, index,
+                   Get<int32_t>(static_cast<uintptr_t>(ctx.rdi) + horde::kMemberCount, -1),
+                   Get<int32_t>(comp + kSaveByteCount, -1), Get<int32_t>(comp + kSaveSlotCount, -1), 0, n);
 }
 
 // Makes a member of `roster` for `entry`, as the roster's start does, and puts it in the
@@ -780,6 +998,11 @@ void OnSaveNet(SafetyHookContext& ctx) {
     const int32_t index = static_cast<int32_t>(ctx.rsi & 0xFFFFFFFFu);
     const int32_t count = Get<int32_t>(comp + kSaveSlotCount, -1);
     if (SaveSlotInRange(index, count)) return;
+    // Past the save slots: grown first (r14 = the roster, +0xB4D937 `mov r14,rcx`), so the member's
+    // team is recorded in its own slot; skipped only if they could not grow.
+    if (GrowSaveForWrite("the save-slot write (+0xB4D920)", 2, static_cast<uintptr_t>(ctx.r14), comp,
+                         kSaveSlotCount, index))
+        return;
     ctx.rip = Base() + kSaveWriteSkipTo;
     const uint64_t n = g_saveNetSkips.fetch_add(1, std::memory_order_relaxed) + 1;
     const uint64_t now = GetTickCount64();
@@ -1015,6 +1238,7 @@ void LogWhyUnspawned(const char* who, uintptr_t roster, uintptr_t member) {
 // still lists it (crashes 1 to 7, docs/SPAWN-NEVER-APPEARS.md). `who` (or null) asks for the
 // fields line; the "left" line is gated by the caller. Returns what was done.
 const char* LeaveMember(const char* who, uintptr_t roster, uintptr_t member) {
+    tsv::heapwatch::Event("spawn: a member left in its roster");
     if (!IsRoster(roster)) return "its roster went (left to the game)";
     const bool listed = InRosterList(roster, member);
     if (listed && who) LogWhyUnspawned(who, roster, member);
@@ -1333,6 +1557,19 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_slotNetHits.load()),
         static_cast<unsigned long long>(g_slotNetFaults.load()), g_slotNet ? "on" : "NOT installed",
         static_cast<unsigned long long>(g_saveNetSkips.load()), g_saveNet ? "on" : "NOT installed");
+    Log("spawn: save component arrays: %llu grown after members of ours (%llu with none to grow); grown at "
+        "the game's writes: state %llu, flag %llu, save slot %llu (0 expected); writes past them skipped: "
+        "state %llu, flag %llu (0 expected); %llu grow faults (%s; nets %s, %s)",
+        static_cast<unsigned long long>(g_saveMakeGrows.load()),
+        static_cast<unsigned long long>(g_saveMakeNone.load()),
+        static_cast<unsigned long long>(g_saveWriteGrows[0].load()),
+        static_cast<unsigned long long>(g_saveWriteGrows[1].load()),
+        static_cast<unsigned long long>(g_saveWriteGrows[2].load()),
+        static_cast<unsigned long long>(g_saveWriteSkips[0].load()),
+        static_cast<unsigned long long>(g_saveWriteSkips[1].load()),
+        static_cast<unsigned long long>(g_saveGrowFaults.load()),
+        g_saveArraysReady.load() ? "ready" : "NOT ready", g_stateNet ? "on" : "NOT installed",
+        g_flagNet ? "on" : "NOT installed");
     Log("spawn: cleanup: %llu forgotten members cleared (%d left for the game to unload%s; a removal "
         "from a roster's list: %s)",
         static_cast<unsigned long long>(g_leftCleared), g_left.count(),
@@ -1435,6 +1672,33 @@ void SetGame(uintptr_t base, bool ready) {
         "resize (+0xB4D4F0) %s; the net at its read (+0xB4C490) %s; the save-slot write's net (+0xB4D9A6) %s",
         g_slotsReady.load() ? "ready" : "NOT as expected (NO member is made)",
         g_slotNet ? "installed" : "NOT installed", g_saveNet ? "installed" : "NOT installed");
+    // The save component's per-member arrays: grown after each member of ours and at the game's
+    // writes, with the game's own lookup and grow calls; the nets at the two byte writes.
+    g_saveArraysReady.store(
+        ready && CodeMatches(kSaveLookupAt, kSaveLookupCode, sizeof(kSaveLookupCode)) &&
+        CodeMatches(kWorldContextAt, kWorldContextCode, sizeof(kWorldContextCode)) &&
+        CodeMatches(kFindComponentAt, kFindComponentCode, sizeof(kFindComponentCode)) &&
+        CodeMatches(kSaveSizeLoopAt, kSaveSizeLoopCode, sizeof(kSaveSizeLoopCode)) &&
+        CodeMatches(kGrowBytesAt, kGrowBytesCode, sizeof(kGrowBytesCode)) &&
+        CodeMatches(kSaveAppendAt, kSaveAppendCode, sizeof(kSaveAppendCode)) &&
+        CodeMatches(kGrowSlotsAt, kGrowSlotsCode, sizeof(kGrowSlotsCode)) &&
+        CodeMatches(kDirtyAt, kDirtyCode, sizeof(kDirtyCode)));
+    if (!ready) {
+        g_stateNet = {};
+        g_flagNet = {};
+    } else {
+        if (!g_stateNet && CodeMatches(kStateWriteAt, kStateWriteCode, sizeof(kStateWriteCode))) {
+            g_stateNet = safetyhook::create_mid(reinterpret_cast<void*>(base + kStateWriteAt), &OnStateNet);
+        }
+        if (!g_flagNet && CodeMatches(kFlagWriteAt, kFlagWriteCode, sizeof(kFlagWriteCode))) {
+            g_flagNet = safetyhook::create_mid(reinterpret_cast<void*>(base + kFlagWriteAt), &OnFlagNet);
+        }
+    }
+    Log("spawn: the roster save component's per-member arrays (member bytes +0x48, save slots +0x20): "
+        "grown after each member of ours and at the game's writes with its own grow calls (+0x6FF040, "
+        "+0x5AC600) %s; the nets at the state write (+0xB4DCBF) %s and the flag write (+0xB4A6B4) %s",
+        g_saveArraysReady.load() ? "ready" : "NOT as expected (the nets only skip)",
+        g_stateNet ? "installed" : "NOT installed", g_flagNet ? "installed" : "NOT installed");
     Log("spawn: the roster destructor's guard (+0xB499E0: a roster never ended is kept until the game "
         "ends it) %s",
         g_rosterFreeGuard ? "installed" : "NOT installed");
@@ -1511,6 +1775,10 @@ uintptr_t Spawn(const Request& r, const char** why, Refusal* refusal) {
     if (!CallMaySpawn(manager, kind)) return refuse(Refusal::MayNot);
     const int32_t index = Get<int32_t>(r.roster + horde::kMemberCount, -1);
     const uintptr_t member = index >= 0 && index < 4096 ? CallMake(manager, r.roster, entry, index) : 0;
+    // The save component's per-member arrays follow the member count too (the heap corruption of
+    // 2026-12-11/12: the game's state and flag writes past them).
+    if (index >= 0 && index < 4096) GrowSaveAfterMake(r.roster);
+    tsv::heapwatch::Event("spawn: a member added to a roster");
     if (!member) return refuse(Refusal::MakeFailed);
     if (PolicyOf(r.caller).budget) g_budget.Take();
     Member m;
@@ -1535,6 +1803,7 @@ uintptr_t Spawn(const Request& r, const char** why, Refusal* refusal) {
 }
 
 void Tick(bool playing) {
+    tsv::heapwatch::Sweep();  // the heap tripwire's 500 ms sweep (the game's thread)
     if (!Ready()) return;
     const uintptr_t base = Base();
     // The frame rate: one sample for each game frame (the clock moved).
@@ -1576,6 +1845,7 @@ void Tick(bool playing) {
         const int n = g_people.Take(0, 0, ps, MadePeople::kSize);
         g_endedOutOfPlay += static_cast<uint64_t>(n);
         if (n) {
+            tsv::heapwatch::Event("spawn: our persons let go (calm play stopped)");
             Log("spawn: calm play stopped (Jin down or dead, or out of play): %d person(s) of ours let "
                 "go of, left to the game (their roster's end or the world's unload ends them)",
                 n);
@@ -1662,6 +1932,7 @@ const char* Release(uintptr_t member, const char* who) {
 }
 
 void RosterEnded(uintptr_t roster) {
+    tsv::heapwatch::Event("spawn: a roster with members of ours ended");
     std::lock_guard lock(g_lock);
     ++g_rosterEnds;
     g_leftCleared += static_cast<uint64_t>(g_left.RosterEnded(roster));

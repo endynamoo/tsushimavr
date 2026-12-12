@@ -3,6 +3,8 @@
 #include <string>
 
 #include "common/Log.h"
+#include "game/HeapNetGame.h"
+#include "game/HeapWatchGame.h"
 #include "platform/CrashGuard.h"
 #include "platform/DriverStack.h"
 #include "platform/ExitGuard.h"
@@ -33,6 +35,10 @@ DWORD WINAPI MainThread(LPVOID) {
     // First: a crash in anything after this is written to the log.
     tsv::crash::Install(ModuleDir(tsv::probe::g_selfModule));
     g_installed = true;
+    // In front of the crash reporter: the small-block heap's net (game/HeapNet.h).
+    tsv::heapnet::Install(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
+    // And its tripwire: the first bad free-list link, with the mod event before it (HeapWatch.h).
+    tsv::heapwatch::Install(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
     // Then: the moment the game starts to close, the mod stops calling it (ExitGuard.h).
     tsv::exitguard::Install(ModuleDir(tsv::probe::g_selfModule));
     // Before the game makes its D3D12 device: the driver starts its compiler threads then.

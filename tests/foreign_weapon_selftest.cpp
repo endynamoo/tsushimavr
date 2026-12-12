@@ -18,6 +18,7 @@
 #include "game/FistGate.h"
 #include "game/ForcePull.h"
 #include "game/ForeignWeapon.h"
+#include "game/ShieldGuard.h"
 #include "game/Unarmed.h"
 
 using namespace tsv::foreignweapon;
@@ -60,8 +61,8 @@ void TestDef() {
     Check("def: the elite sword and saber 9", Make(49, -20.0f, 90.0f).ok && Make(9, -18.0f, 80.0f).ok);
     Check("def: a spear is taken (P1)", Make(15, -115.0f, 140.0f).ok);
     Check("def: a halberd is taken (P1)", Make(16, -22.0f, 165.0f).ok);
-    Check("def: a mace is not yet (P2)", !Make(33, -40.0f, 143.0f).ok);
-    Check("def: a shield is not", !Make(17, -30.0f, 30.0f).ok);
+    Check("def: a mace is taken (2026-12-12)", Make(33, -40.0f, 143.0f).ok);
+    Check("def: a shield is taken (2026-12-12)", Make(17, -30.0f, 30.0f).ok);
     Check("def: a bow is not", !Make(10, -70.0f, 70.0f).ok);
     Check("def: a box too short", !Make(8, -5.0f, 10.0f).ok);
     Check("def: a box too long", !Make(8, -5.0f, 500.0f).ok);
@@ -378,8 +379,8 @@ void TestGripHold() {
 // place on the handle, and the last grip a pull falls back on.
 void TestInherits() {
     for (const ClassSpec& c : kClasses) {
-        if (IsPole(c.type)) {
-            continue;  // TestPoles
+        if (IsLong(c.type) || IsShield(c.type)) {
+            continue;  // TestPoles, TestBruteGear
         }
         const Foreign f = Make(c.type, -20.0f, 86.0f);
         Check("inherit: every row makes a def", f.ok && std::strcmp(f.def.name, c.name) == 0);
@@ -399,7 +400,9 @@ void TestInherits() {
                   w == tsv::weapon::GripWhy::NotMet);
     }
     Check("inherit: the table names the takeable classes", Takeable(7) && Takeable(8) && Takeable(9) &&
-                                                             Takeable(49) && Takeable(15) && !Takeable(33));
+                                                             Takeable(49) && Takeable(15) && Takeable(33) &&
+                                                             Takeable(50) && Takeable(18) && !Takeable(10) &&
+                                                             !Takeable(29));
     // The anchor: a palm on the handle closes there; off the guard end it is kept under the guard.
     const Foreign f = Make(8, -22.0f, 85.0f);
     const float onHandle[3] = {1.0f, 0.0f, -6.0f};
@@ -632,7 +635,88 @@ void TestStops() {
     Check("p1b: no correction, no change", same);
 }
 
+// 2026-12-12, the owner by two dead Heavy Shieldmen: "I should be able to pick up and use brute
+// shield and weapons". The heavies are held as poles are, heavier, the mace blunt; the shields
+// are taken into a hand and guard that side (ShieldGuard.h).
+void TestBruteGear() {
+    using tsv::enemyweapons::ParseSwitch;
+    // The heavies: rows, held as a pole (two hands steer), heavier than any pole.
+    float heaviestPole = 0.0f;
+    for (const ClassSpec& c : kClasses) {
+        if (IsPole(c.type)) heaviestPole = std::fmax(heaviestPole, c.mass);
+    }
+    const Foreign mace = Make(33, -30.0f, 153.0f);  // 183 cm, as seen (research 1.2)
+    Check("heavy: a mace", mace.ok && mace.pole && mace.heavy && mace.blunt && !mace.shield);
+    Check("heavy: both hands steer it, a head at its high end",
+          mace.def.steersWithBoth && std::isfinite(mace.def.headFrom) && mace.def.headFrom < 153.0f);
+    Check("heavy: heavier than every pole", mace.def.spec.mass > heaviestPole && mace.def.spec.mass >= 2.0f);
+    Check("heavy: hits harder than the katana", mace.damage > 1.0f);
+    Check("heavy: held at the origin (the brute's fist)", Near(mace.def.spec.hand, 0.0f, 1e-4f));
+    const Foreign axe = Make(50, -20.0f, 90.0f);  // a short one: allowed for a heavy
+    Check("heavy: a short heavy axe", axe.ok && axe.heavy && !axe.blunt && axe.def.steersWithBoth);
+    Check("heavy: an axe too short", !Make(50, -10.0f, 30.0f).ok);
+    Check("heavy: a pole as short is not a pole", !Make(16, -20.0f, 90.0f).ok);
+    Check("heavy: its class", std::strcmp(mace.def.cls.name, kHeavyClass.name) == 0);
+    // The mace's hits are blows: no edge on any point.
+    const Shares ms = SharesOf(mace);
+    bool allBlunt = ms.on && ms.blow;
+    for (int i = 0; i < tsv::swing::kPoints; ++i) allBlunt = allBlunt && ms.blunt[i];
+    Check("heavy: the mace is blunt all along", allBlunt);
+    const Shares as = SharesOf(axe);
+    Check("heavy: the axe's head cuts", as.on && !as.blow && !as.blunt[tsv::swing::kPoints - 1] &&
+                                            Near(as.cut[tsv::swing::kPoints - 1], axe.damage, 1e-5f));
+    Check("heavy: the haft of the axe shoves", as.blunt[0] && Near(as.cut[0], axe.haft, 1e-5f));
+    // The shields.
+    const Foreign tall = Make(18, -41.0f, 42.0f);  // bout 308: box -41..42, 83 cm
+    Check("shield: the tall shield", tall.ok && tall.shield && !tall.pole && tall.damage == 0.0f);
+    Check("shield: one grip, forward", tall.def.grips[0].allowed && !tall.def.grips[1].allowed &&
+                                           tall.def.defaultGrip == Grip::Forward);
+    Check("shield: held at its middle", Near(tall.def.spec.hand, 0.0f, 1e-4f) && tall.def.anchorCount == 1 &&
+                                            tall.def.anchors[0].from < 0.0f && tall.def.anchors[0].to > 0.0f);
+    Check("shield: never steered by both", !tall.def.steersWithBoth);
+    Check("shield: a weight", tall.def.spec.mass > 1.5f && Make(56, -17.0f, 17.0f).def.spec.mass < 1.0f);
+    Check("shield: its guard's radius", Near(tall.radius, 27.0f, 1e-4f));
+    Check("shield: a round one", Make(17, -31.0f, 31.0f).ok && Make(56, -17.0f, 17.0f).ok);
+    Check("shield: its middle must be in its box", !Make(18, 5.0f, 90.0f).ok);
+    Check("shield: too long a box", !Make(17, -100.0f, 100.0f).ok);
+    Check("shield: no real hits", !SharesOf(tall).on);
+    float lit[2];
+    LitRange(18, -41.0f, 42.0f, lit);
+    Check("shield: lit all over", Near(lit[0], -41.0f, 1e-4f) && Near(lit[1], 42.0f, 1e-4f));
+    // The switch.
+    const auto all = ParseSwitch(true, "take");
+    Check("gate: take takes them all", Takeable(33, all) && Takeable(18, all) && Takeable(16, all) && Takeable(8, all));
+    const auto noHeavy = ParseSwitch(true, "take noheavy");
+    Check("gate: noheavy", !Takeable(33, noHeavy) && !Takeable(50, noHeavy) && Takeable(18, noHeavy) &&
+                               NotTakenWhy(33, noHeavy) != nullptr && NotTakenWhy(18, noHeavy) == nullptr);
+    const auto noShields = ParseSwitch(true, "take noshields");
+    Check("gate: noshields", !Takeable(17, noShields) && Takeable(33, noShields) &&
+                                 std::strstr(NotTakenWhy(56, noShields), "noshields") != nullptr);
+    Check("gate: a bow never", !Takeable(10, all) && NotTakenWhy(10, all) != nullptr);
+    Check("gate: the old two-word form keeps to swords and poles", Takeable(8, true) && Takeable(15, true) &&
+                                                                       !Takeable(33, true) && !Takeable(18, true));
+    // ShieldGuard.h: its capsule, its grade, its reach.
+    using namespace tsv::shieldguard;
+    float a[3], b[3];
+    Check("guard: the tall shield's segment", Segment(-41.0f, 42.0f, 27.0f, a, b) && Near(a[2], -14.0f, 1e-4f) &&
+                                                  Near(b[2], 15.0f, 1e-4f) && a[0] == 0.0f && b[1] == 0.0f);
+    Check("guard: a round one is a ball at its middle",
+          Segment(-31.0f, 31.0f, 31.0f, a, b) && Near(a[2], 0.0f, 1e-4f) && Near(b[2], 0.0f, 1e-4f));
+    Check("guard: bad numbers", !Segment(NAN, 10.0f, 5.0f, a, b) && !Segment(10.0f, -10.0f, 5.0f, a, b) &&
+                                    !Segment(-10.0f, 10.0f, 0.0f, a, b));
+    using tsv::blade::Guard;
+    Check("guard: a shield held still blocks under parries only",
+          Grade(Guard::Block, true, 0.0f, 300.0f, true) == Guard::Block);
+    Check("guard: a forearm held still does not", Grade(Guard::Block, false, 0.0f, 300.0f, true) == Guard::None);
+    Check("guard: a shield's parry kept", Grade(Guard::Perfect, true, 900.0f, 300.0f, true) == Guard::Perfect);
+    Check("guard: nothing met is nothing", Grade(Guard::None, true, 0.0f, 300.0f, true) == Guard::None);
+    Check("guard: the shield's reach", Reach(true, 27.0f, 30.0f) == 27.0f && Reach(false, 27.0f, 30.0f) == 30.0f &&
+                                           Reach(true, NAN, 30.0f) == 30.0f);
+    Check("guard: a held shield always guards", Guards(true, false) && !Guards(false, false) && Guards(false, true));
+}
+
 int main() {
+    TestBruteGear();
     TestInherits();
     TestWords();
     TestDef();

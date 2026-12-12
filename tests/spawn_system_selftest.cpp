@@ -958,6 +958,38 @@ void TestRosterSlots() {
                                              !SaveSlotInRange(0, 0));
 }
 
+// The roster save component's per-member arrays (the heap corruption of 2026-12-11/12).
+void TestSaveArrays() {
+    // After the mod adds members: grow to the member count (3 sized by the game + our 2 -> 5).
+    Check("save arrays: short grows to the members", SaveArrayGrowTo(3, 5) == 5 && SaveArrayGrowTo(3, 4) == 4);
+    Check("save arrays: sized or bigger, nothing", SaveArrayGrowTo(5, 5) == 0 && SaveArrayGrowTo(8, 5) == 0);
+    Check("save arrays: not sized by the game yet (0), left alone", SaveArrayGrowTo(0, 5) == 0);
+    Check("save arrays: insane, nothing",
+          SaveArrayGrowTo(-1, 5) == 0 && SaveArrayGrowTo(3, 0) == 0 && SaveArrayGrowTo(3, -1) == 0 &&
+              SaveArrayGrowTo(3, kMostSlots + 1) == 0);
+    // At a write.
+    Check("save write: in bounds, nothing", SaveArrayGrowForIndex(0, 3, 5) == 0 && SaveArrayGrowForIndex(2, 3, 5) == 0);
+    Check("save write: our member's index grows to the members",
+          SaveArrayGrowForIndex(3, 3, 5) == 5 && SaveArrayGrowForIndex(4, 3, 5) == 5);
+    Check("save write: -1 (not in the list) or no member's index, nothing (skipped)",
+          SaveArrayGrowForIndex(-1, 3, 5) == 0 && SaveArrayGrowForIndex(5, 3, 5) == 0 &&
+              SaveArrayGrowForIndex(9, 3, 5) == 0);
+    Check("save write: not sized by the game, nothing (skipped)", SaveArrayGrowForIndex(0, 0, 5) == 0);
+    // The game's capacity rule for the save slots (+0xCA3F20).
+    Check("save capacity: at least 8", SaveSlotsCapacity(1) == 8 && SaveSlotsCapacity(8) == 8);
+    Check("save capacity: powers of two below 0x200",
+          SaveSlotsCapacity(9) == 16 && SaveSlotsCapacity(17) == 32 && SaveSlotsCapacity(0x1FF) == 0x200);
+    Check("save capacity: a quarter step above", SaveSlotsCapacity(0x200) == 0x200 &&
+                                                     SaveSlotsCapacity(0x201) == 0x280 &&
+                                                     SaveSlotsCapacity(0x281) == 0x300);
+    for (int want = 1; want <= kMostSlots; ++want) {
+        if (SaveSlotsCapacity(want) < want) {
+            Check("save capacity: never below what is wanted", false);
+            break;
+        }
+    }
+}
+
 void TestRosterRescue() {
     Check("rescue: never ended, count 0", OnRosterFree(true, 0x24, 0, true) == RosterFree::Rescue);
     Check("rescue: ended: destroyed as usual", OnRosterFree(true, 0x39, 0, true) == RosterFree::Destroy);
@@ -980,6 +1012,7 @@ int main() {
     TestWeakLists();
     TestRosterRescue();
     TestRosterSlots();
+    TestSaveArrays();
     TestFactions();
     TestAlly();
     TestPolicy();
