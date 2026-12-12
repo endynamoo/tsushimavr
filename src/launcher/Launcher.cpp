@@ -49,7 +49,7 @@ using std::min;
 #include "launcher/InstallerWin.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/PreGameCalibration.h"
-#include "launcher/ResolutionPicker.h"
+#include "launcher/HeadsetPresets.h"
 #include "launcher/Preflight.h"
 #include "launcher/SystemInfo.h"
 
@@ -117,8 +117,8 @@ enum : int {
     kIdVsync,
     kIdFrameGen,
     kIdLens,
-    kIdHeadsetTable,  // Graphics: the headset's preview (resolution.txt, docs/HEADSET-RESOLUTION.md)
-    kIdResolutionPick,  // Graphics: the headset's Resolution list (ResolutionPicker.h): what resolution.txt holds, read only
+    kIdHeadsetTable,  // Graphics: the experimental Headset (HeadsetPresets.h, writes resolution.txt)
+    kIdResolutionScale,  // Graphics: the experimental Scale, 50% to 200% (HeadsetPresets.h)
     kIdRestore,
     kIdCalibrate,
     kIdGetViGEmBus,
@@ -143,6 +143,7 @@ enum : int {
     kIdDeveloper,     // Help: Developer (the Mod page's read-only list), in tsushimavr_launcher.ini
     kIdSwitchList,    // Mod: the list of the mod's switch files
     kIdOpenSwitch,    // Mod: open the picked file in Notepad
+    kIdThumbRest,     // Controls: the Thumb rest pick (thumb_rest.txt, a player's pick)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdContextBase = 400, // the Controls page's tabs (controls::Context)
@@ -672,9 +673,30 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
             if (known != keys.end()) values.push_back({*known, value});
         }
         ApplyVrAa(vrAa, &values);
-        if (!flat) FrameGenOffForVr(&values);
+        if (!flat) {
+            FrameGenOffForVr(&values);
+            WindowForVr(&values);  // VR always in Window (LauncherCore.h Display)
+        }
     } else {
-        values = GraphicsValues(profile, !flat, nvidia, vrAa);
+        Profile windowed = profile;
+        // The window inside the monitor's work area: Windows would clamp a bigger one. The
+        // headset's size is resolution.txt's, not the window's (HeadsetResolutionGame.cpp).
+        RECT work{};
+        RECT frame{0, 0, 0, 0};
+        if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0) &&
+            AdjustWindowRectEx(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0)) {
+            const auto [w, h] = WindowFit(profile.width, profile.height, static_cast<uint32_t>(work.right - work.left),
+                                          static_cast<uint32_t>(work.bottom - work.top),
+                                          static_cast<uint32_t>(frame.right - frame.left),
+                                          static_cast<uint32_t>(frame.bottom - frame.top));
+            windowed.width = w;
+            windowed.height = h;
+        }
+        values = GraphicsValues(windowed, !flat, nvidia, vrAa);
+    }
+    // VR with no resolution.txt: Auto, the headset's own eye size (HeadsetPresets.h).
+    if (!flat && !s->game.empty() && !Exists(s->game + L"resolution.txt")) {
+        WriteText(s->game + L"resolution.txt", headsetpick::FileText(headsetpick::Pick{}));
     }
     for (const auto& [name, value] : values) {
         uint32_t old = 0;
@@ -765,7 +787,7 @@ std::wstring g_updatedNote; // "Updated to <tag>": this start came from a self-u
 installer::FileLog* g_log = nullptr;
 
 void RefusedWrite(const std::wstring& path) {
-    if (g_log) g_log->Line("refused: " + Utf8(path) + " is the mod's switch file; the launcher never writes one");
+    if (g_log) g_log->Line("refused: " + Utf8(path) + " is the mod's switch file; the launcher writes none but the player's picks");
 }
 
 // The Mod page and its nav button: with Developer ticked or launcher_dev.txt.
@@ -777,9 +799,7 @@ HWND g_gamePath, g_headset, g_report;
 HWND g_developer = nullptr;  // Help: Developer (the Mod page's read-only list)
 HWND g_switchList = nullptr, g_switchNote = nullptr;  // the Mod page: the mod's switch files
 HWND g_headsetTable = nullptr, g_headsetInfo = nullptr, g_guardNote = nullptr;
-HWND g_resolutionPick = nullptr;  // the headset's Resolution list (ResolutionPicker.h)
-std::vector<tsv::launcher::ResolutionEntry> g_resolutionEntries;  // what g_resolutionPick lists
-tsv::headsetres::Known g_knownHeadset;  // tsushimavr_headset.txt, written by the mod
+HWND g_resolutionScale = nullptr;  // the experimental Scale (HeadsetPresets.h)
 HWND g_profileVr, g_profileFlat, g_own, g_display, g_resolution, g_upscaler, g_upscale, g_aa,
     g_quality, g_vsync, g_frameGen, g_lens;
 
@@ -1376,6 +1396,7 @@ HWND g_controlsPanel = nullptr;
 std::vector<HWND> g_contextTabs;
 // The first view only (controls::FirstView): the start line, Got it, Don't show again.
 HWND g_startLine = nullptr, g_gotIt = nullptr, g_dontShow = nullptr;
+HWND g_thumbRest = nullptr;  // the Controls page's Thumb rest pick (ControlsTable.h kThumbRestNote)
 bool g_controlsByItself = false;  // the Controls page was opened by itself at the start
 
 constexpr int kControlsHeading = 34, kControlsLegend = 28, kControlsCardMin = 200, kControlsCardGap = 16,
@@ -1832,6 +1853,33 @@ void ShowContext(int context) {
 }
 
 // Settings, Controls: the tabs and the cards under them.
+// The Thumb rest pick (Controls page): what thumb_rest.txt holds, as the mod reads it.
+void ShowThumbRest() {
+    if (!g_thumbRest) return;
+    const bool exists = !g_state.game.empty() && Exists(g_state.game + L"thumb_rest.txt");
+    Pick(g_thumbRest, ThumbRestIndex(exists, exists ? ReadText(g_state.game + L"thumb_rest.txt") : std::string()));
+    EnableWindow(g_thumbRest, !g_state.game.empty());
+}
+
+// The player changed the Thumb rest pick: thumb_rest.txt (a player's pick, LauncherCore.h
+// PlayerPickFiles). Auto takes the file away.
+void ApplyThumbRest() {
+    const int index = Picked(g_thumbRest);
+    const std::vector<Choice>& choices = ThumbRestChoices();
+    if (index < 0 || index >= static_cast<int>(choices.size())) return;
+    if (g_state.game.empty()) {
+        Message(L"Find the game folder first (System page).", MB_ICONINFORMATION);
+        ShowThumbRest();
+        return;
+    }
+    const std::wstring path = g_state.game + L"thumb_rest.txt";
+    const char* text = choices[static_cast<size_t>(index)].text;
+    const bool ok = text ? WriteText(path, text) : Remove(path);
+    if (g_log) g_log->Line(std::string("thumb rest pick: ") + Utf8Of(choices[static_cast<size_t>(index)].label) + (ok ? "" : " (not written)"));
+    if (!ok) Message(L"Could not write thumb_rest.txt in the game folder.", MB_ICONERROR);
+    ShowThumbRest();
+}
+
 void BuildControlsPage(HWND page) {
     Text(page, L"Controls", 32, 24, 160, 36, g_title);
     // The first view's header: the start line beside the title, Got it at the right and Don't
@@ -1850,8 +1898,18 @@ void BuildControlsPage(HWND page) {
         g_contextTabs.push_back(Button(page, controls::ContextName(static_cast<controls::Context>(i)), 32 + i * 128,
                                        100, 120, 36, kIdContextBase + i));
     }
-    g_controlsPanel = CreateWindowExW(0, L"TsvControls", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL, S(32), S(152),
-                                      S(728), S(424), page, nullptr, g_instance, nullptr);
+    // Controllers without a thumb rest (game/ThumbSense.h): the pick and what it means.
+    Tip(Text(page, controls::kThumbRestLabel, 32, 150, 88, 22), controls::kThumbRestTip);
+    g_thumbRest = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 124, 146, 200, 300,
+                       kIdThumbRest);
+    SetWindowTheme(g_thumbRest, L"DarkMode_CFD", nullptr);
+    for (const Choice& c : ThumbRestChoices()) {
+        SendMessageW(g_thumbRest, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
+    }
+    Tip(g_thumbRest, controls::kThumbRestTip);
+    Text(page, controls::kThumbRestNote, 340, 142, 420, 40, nullptr, color::kDim);
+    g_controlsPanel = CreateWindowExW(0, L"TsvControls", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL, S(32), S(188),
+                                      S(728), S(388), page, nullptr, g_instance, nullptr);
     SetWindowTheme(g_controlsPanel, L"DarkMode_Explorer", nullptr);
     ScrollControls(0);
 }
@@ -1979,7 +2037,7 @@ void ShowProfile() {
     Check(g_profileVr, !g_editingFlat);
     Check(g_profileFlat, g_editingFlat);
     Check(g_own, p.own);
-    Pick(g_display, static_cast<int>(p.display));
+    Pick(g_display, 0);  // Window only
     int resolution = -1;
     for (size_t i = 0; i < g_resolutions.size(); ++i) {
         if (g_resolutions[i] == std::make_pair(p.width, p.height)) resolution = static_cast<int>(i);
@@ -1999,7 +2057,7 @@ void ShowProfile() {
     Check(g_vsync, p.vsync);
     Check(g_frameGen, p.frameGen);
     Check(g_lens, p.lensOff);
-    for (HWND control : {g_display, g_resolution, g_upscaler, g_upscale, g_aa, g_quality, g_vsync,
+    for (HWND control : {g_resolution, g_upscaler, g_upscale, g_aa, g_quality, g_vsync,
                          g_frameGen, g_lens}) {
         EnableWindow(control, !p.own);
     }
@@ -2019,69 +2077,91 @@ std::string SettingText(const wchar_t* file) {
                                                                 : ReadText(g_state.game + file) + " ";
 }
 
-// The headset's Resolution list (Graphics page): its sizes, with the one resolution.txt holds
-// picked, or the file's own line after them.
-void ShowResolutionList(const tsv::headsetres::Known& known, int pick) {
-    if (!g_resolutionPick) return;
-    const Profile& vr = g_state.vr;
-    g_resolutionEntries = ResolutionEntries(known, pick, vr.width, vr.height);
-    const std::string text = SettingText(L"resolution.txt");
-    SendMessageW(g_resolutionPick, CB_RESETCONTENT, 0, 0);
-    for (const ResolutionEntry& e : g_resolutionEntries) {
-        SendMessageW(g_resolutionPick, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(e.label.c_str()));
+// The experimental Headset and Scale (Graphics page, HeadsetPresets.h): what resolution.txt
+// holds, the size per eye it gives, and the anti-aliasing note. Auto is `eye`, the runtime's own
+// eye size (tsushimavr_headset.txt, written by the mod at each start with the headset).
+constexpr const wchar_t* kResolutionFile = L"resolution.txt";
+
+// Writes the player's pick to resolution.txt. Only from a change of the Headset or the Scale, or
+// when an older launcher's Auto (`size` from the 16:9 size) is turned into `eye <pct>`.
+bool WriteHeadsetPick(const headsetpick::Pick& pick) {
+    if (g_state.game.empty()) return false;
+    const std::wstring path = g_state.game + kResolutionFile;
+    const std::string text = headsetpick::FileText(pick);
+    const bool ok = !text.empty() && WriteText(path, text);
+    if (g_log) {
+        g_log->Line(std::string("headset pick: ") + headsetpick::kPresets[pick.preset].key + " " +
+                    std::to_string(pick.percent) + "%" + (ok ? "" : " (not written)"));
     }
-    int index = FindResolutionEntry(g_resolutionEntries, text);
-    if (index < 0) {
-        const std::string words = ResolutionWords(tsv::headsetres::Parse(text));
-        const std::wstring line = words.empty() ? std::wstring(L"As in the file (not understood: off)")
-                                                : L"As in the file: " + std::wstring(words.begin(), words.end());
-        SendMessageW(g_resolutionPick, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
-        index = static_cast<int>(g_resolutionEntries.size());
-    }
-    Pick(g_resolutionPick, index);
-    // Read only (2026-12-10): it shows what resolution.txt holds; the file is the mod's, changed
-    // by editing it (docs/MOD-SETTINGS.md), never from here.
-    EnableWindow(g_resolutionPick, FALSE);
+    return ok;
 }
 
-// The headset's preview and the anti-aliasing note (Graphics page).
 void ShowHeadset() {
     if (!g_headsetTable) return;
-    const tsv::headsetres::Known known =
-        g_state.game.empty() ? tsv::headsetres::Known{}
-                             : tsv::headsetres::ParseKnown(ReadText(g_state.game + L"tsushimavr_headset.txt"));
-    std::vector<std::wstring> names = HeadsetNames(known);
-    names.push_back(OtherHeadsetName());
-    int pick = Picked(g_headsetTable);
-    if (SendMessageW(g_headsetTable, CB_GETCOUNT, 0, 0) != static_cast<LRESULT>(names.size()) ||
-        known.Valid() != g_knownHeadset.Valid()) {
-        SendMessageW(g_headsetTable, CB_RESETCONTENT, 0, 0);
-        for (const std::wstring& name : names) {
-            SendMessageW(g_headsetTable, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
-        }
-        // The one found at the last start, else "Other headset" (its sizes come from its eye).
-        pick = known.Valid() ? 0 : static_cast<int>(names.size()) - 1;
-        Pick(g_headsetTable, pick);
-    }
-    g_knownHeadset = known;
     const Profile& vr = g_state.vr;
-    SetText(g_headsetInfo,
-            HeadsetPreview(known, std::max(0, pick), SettingText(L"resolution.txt"), vr.width, vr.height),
-            color::kDim);
-    ShowResolutionList(known, std::max(0, pick));
+    const bool exists = !g_state.game.empty() && Exists(g_state.game + kResolutionFile);
+    const headsetpick::Read read =
+        headsetpick::ReadFile(exists, exists ? ReadText(g_state.game + kResolutionFile) : std::string());
+    // The runtime's own eye size at the last start (the mod writes it), for Auto.
+    const tsv::headsetres::Known known = g_state.game.empty()
+                                        ? tsv::headsetres::Known{}
+                                        : tsv::headsetres::ParseKnown(ReadText(g_state.game + L"tsushimavr_headset.txt"));
+    const uint32_t eyeW = known.eyes[0].width, eyeH = known.eyes[0].height;
+    if (read.stale) WriteHeadsetPick(read.pick);
+    SendMessageW(g_headsetTable, CB_RESETCONTENT, 0, 0);
+    for (const headsetpick::Preset& p : headsetpick::kPresets) {
+        SendMessageW(g_headsetTable, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(p.label));
+    }
+    std::wstring readout;
+    if (read.other) {
+        const std::wstring words(read.words.begin(), read.words.end());
+        const std::wstring line = L"As in resolution.txt: " + words;
+        SendMessageW(g_headsetTable, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
+        Pick(g_headsetTable, headsetpick::kPresetCount);
+        readout = words == L"off"
+                      ? L"resolution.txt holds \"off\": the game's own 16:9 size, not the headset's. Pick Auto or a "
+                        L"headset to replace it."
+                      : L"resolution.txt holds \"" + words + L"\" (set by hand). Pick a headset or a scale to replace it.";
+    } else {
+        Pick(g_headsetTable, read.pick.preset);
+        readout = headsetpick::Readout(read.pick, eyeW, eyeH);
+        if (read.missing) readout += L" Written at Play.";
+    }
+    Pick(g_resolutionScale, std::max(0, headsetpick::ScaleIndex(read.pick.percent)));
+    SetText(g_headsetInfo, readout, color::kDim);
     const bool native = NativeStereoOn(SettingText(L"native_stereo.txt"));
     const bool pairs = !SettingText(L"stereo_on.txt").empty();
     const bool perEyeFsr = UpscalePerEye(SettingText(L"upscale.txt"));
     const VrAaPick vrAa = ChooseVrAa(native, pairs, g_system.Kind(),
-                                     HighPixels(SettingText(L"resolution.txt"), vr.height),
+                                     HighPixels(SettingText(kResolutionFile), vr.height),
                                      ParseVrAa(SettingText(L"vr_aa.txt")), perEyeFsr);
     SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind(), perEyeFsr), color::kNote);
+}
+
+// The player changed the Headset (`fromHeadset`) or the Scale: the pick goes to resolution.txt.
+void ApplyHeadsetPick(bool fromHeadset) {
+    headsetpick::Pick pick;
+    const int preset = Picked(g_headsetTable);
+    if (preset < 0 || preset >= headsetpick::kPresetCount) {
+        // "As in resolution.txt" picked again: nothing to change. A new scale with it: Auto.
+        if (fromHeadset) return;
+        pick.preset = headsetpick::kAuto;
+    } else {
+        pick.preset = preset;
+    }
+    pick.percent = headsetpick::ScalePercent(Picked(g_resolutionScale));
+    if (g_state.game.empty()) {
+        Message(L"Find the game folder first (System page).", MB_ICONINFORMATION);
+    } else if (!WriteHeadsetPick(pick)) {
+        Message(L"Could not write resolution.txt in the game folder.", MB_ICONERROR);
+    }
+    ShowHeadset();
 }
 
 void ReadProfile() {
     Profile& p = g_editingFlat ? g_state.flatProfile : g_state.vr;
     p.own = Checked(g_own);
-    p.display = static_cast<Display>(std::max(0, Picked(g_display)));
+    p.display = Display::Windowed;  // Window only
     const int resolution = Picked(g_resolution);
     if (resolution >= 0 && resolution < static_cast<int>(g_resolutions.size())) {
         p.width = g_resolutions[static_cast<size_t>(resolution)].first;
@@ -2115,7 +2195,10 @@ void BuildGraphicsPage(HWND page) {
     int y = 306;
     const auto label = [&](int x, const wchar_t* text) { Text(page, text, x, y + 4, 130, 22, nullptr, color::kDim); };
     label(32, L"Display");
-    g_display = Combo(page, kIdDisplay, 160, y, 220, {L"Borderless", L"Fullscreen", L"Window"});
+    // Window only (the owner, 2026-12-12; LauncherCore.h Display): the headset's size is the
+    // Headset and Scale below, never the monitor's.
+    g_display = Combo(page, kIdDisplay, 160, y, 220, {kDisplayLabel});
+    EnableWindow(g_display, FALSE);
     label(404, L"Resolution");
     g_resolution = Combo(page, kIdResolution, 532, y, 220, {});
     DEVMODEW mode{};
@@ -2154,27 +2237,36 @@ void BuildGraphicsPage(HWND page) {
                   BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 300, 24, kIdLens);
     Tip(Button(page, L"Default", 592, y - 6, 160, 34, kIdRestore), L"Put back the graphics you had before the mod.");
     y += 34;
-    // EXPERIMENTAL (docs/HEADSET-RESOLUTION.md): the headset, its Resolution list (writes
-    // resolution.txt, also on Mod, Picture), and what that draws for its eye.
-    label(32, L"Headset");
+    // EXPERIMENTAL (the owner, 2026-12-12; HeadsetPresets.h, docs/UPSCALE.md): the headset's
+    // panel per eye, or the game's own size, at a scale; written to resolution.txt only when the
+    // player changes one. U+1F9EA is the test tube that marks them.
+    label(32, L"\U0001F9EA Headset");
     g_headsetTable = Combo(page, kIdHeadsetTable, 160, y, 220, {});
-    label(404, L"In the headset");
-    g_resolutionPick = Combo(page, kIdResolutionPick, 532, y, 220, {});
-    SendMessageW(g_resolutionPick, CB_SETDROPPEDWIDTH, S(470), 0);
+    SendMessageW(g_headsetTable, CB_SETDROPPEDWIDTH, S(300), 0);
+    label(404, L"\U0001F9EA Scale");
+    g_resolutionScale = Combo(page, kIdResolutionScale, 532, y, 220, {});
+    for (int i = 0; i < headsetpick::kScaleCount; ++i) {
+        const std::wstring text = std::to_wstring(headsetpick::ScalePercent(i)) + L"%";
+        SendMessageW(g_resolutionScale, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+    }
     y += 32;
-    g_headsetInfo = Text(page, L"", 32, y, 720, 36, nullptr, color::kDim);
-    y += 38;
+    g_headsetInfo = Text(page, L"", 32, y, 720, 20, nullptr, color::kDim);
+    y += 22;
+    Text(page, headsetpick::Note(), 32, y, 720, 20, nullptr, color::kDim);
+    y += 24;
     g_guardNote = Text(page, L"", 32, y, 720, 20, nullptr, color::kNote);
-    Tip(g_headsetTable, L"Experimental: your headset's eye, as the mod found it at the last start, or a common "
-                        L"headset's. Its sizes are in the list beside it.");
-    Tip(g_resolutionPick, L"Experimental: the size the game draws at, in your headset eye's shape instead of 16:9 "
-                          L"(Borderless or Window), as resolution.txt in the game folder holds it. Read only: edit "
-                          L"resolution.txt to change it (docs/MOD-SETTINGS.md).");
+    Tip(g_headsetTable, L"Experimental: the game draws each eye at this headset's panel size. Auto is the size your "
+                        L"headset's runtime asks for (the eye's own size).");
+    Tip(g_resolutionScale, L"Experimental: the size per side on top of the headset (or Auto). 100% is the panel, or "
+                           L"the eye's own size; higher is sharper but slower.");
+    Tip(g_display, L"The game always runs in a window: the headset gets its own size (Headset and Scale), not the "
+                   L"monitor's.");
     Tip(g_own, L"Leave the game's graphics as you had them before the mod.");
     Tip(g_vsync, L"Flat only: always off in VR.");
     Tip(g_frameGen, L"Flat only: always off in VR.");
     Tip(g_lens, L"No depth of field, motion blur, film grain, vignette or lens flares.");
-    Tip(g_resolution, L"In VR the game draws at this size and the headset shows it. Dynamic resolution is off in VR.");
+    Tip(g_resolution, L"The game's window on the desktop. The headset's size is the Headset and Scale below. Dynamic "
+                      L"resolution is off in VR.");
 }
 
 // --- System page ---------------------------------------------------------------------------
@@ -2702,9 +2794,10 @@ void AskCalibration() {
         Message(L"calibrate_now.txt could not be written in the game folder.", MB_ICONERROR);
         return;
     }
-    Message(L"In the game, a panel in front of you asks for it (it also does at every start). With the headset on: stand up straight, hold your arms out in a T with the "
-            L"grips let go, and look straight ahead. Hold still until both controllers buzz long "
-            L"(about 2 seconds; a short tick each second).\n\n"
+    Message(L"A panel in the headset asks for it when you press Play (or in the game). It runs by itself only on the "
+            L"first start; after that, Recalibrate on the VR main menu asks again. With the headset on: stand up "
+            L"straight, hold your arms out in a T with your hands open, and look ahead. Hold until both "
+            L"controllers buzz long (about 3 seconds; a short tick each second). A small wobble only pauses it.\n\n"
             L"Your reach and the view's fallback are written as your own settings. Anything you had "
             L"set by hand is kept next to it as <file>.before_calibration.");
 }
@@ -3362,6 +3455,7 @@ void ShowPage(int index) {
     if (index == kGraphicsPage) ShowHeadset();
     if (index == kHelpPage) SetWindowTextW(g_report, MakeReport().c_str());
     ShowControlsClips(index == kControlsPage);  // the clips play only while it is shown
+    if (index == kControlsPage) ShowThumbRest();
     // The first view's start line, Got it and Don't show again; gone once the page is left.
     // Only the tick sets controls_seen (ControlsTable.h): unticked, it opens first next start.
     g_controlsByItself = g_controlsByItself && index == kControlsPage;
@@ -3618,8 +3712,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                         ShowProfile();
                     }
                     break;
+                case kIdThumbRest:
+                    if (code == CBN_SELCHANGE) ApplyThumbRest();
+                    break;
                 case kIdHeadsetTable:
-                    if (code == CBN_SELCHANGE) ShowHeadset();
+                case kIdResolutionScale:
+                    if (code == CBN_SELCHANGE) ApplyHeadsetPick(id == kIdHeadsetTable);
                     break;
                 case kIdOwn:
                 case kIdResolution:

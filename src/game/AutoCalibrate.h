@@ -24,6 +24,31 @@
 // forward, gravity aligned); everything measured and derived is in centimetres.
 namespace tsv::autocal {
 
+// --- The tuning, all in one place ------------------------------------------------------------
+
+// 2026-12-12, the owner: "make it less sensitive and rigid" (a PSVR2 tester's prompt came up and
+// would not take the pose). Every number the pose and the hold are judged by is here, with what
+// it was before. Looser pose limits, a longer but forgiving hold: a brief wobble (a hand drifts,
+// a grip is touched, tracking blinks) pauses the count instead of starting it again.
+inline constexpr float kSpanLeastM = 0.9f;    // was 1.0: a child's span is about 1.1 m
+inline constexpr float kSpanMostM = 2.5f;     // was 2.4
+inline constexpr float kLevelM = 0.20f;       // was 0.12: one hand above the other
+inline constexpr float kDropLeastM = -0.12f;  // was -0.05: hands at most this far above the eyes
+inline constexpr float kDropMostM = 0.55f;    // was 0.45: and at most this far below them
+inline constexpr float kSidewaysCos = 0.5f;   // was 0.4: the arms' line against the head's forward
+inline constexpr float kPitchSin = 0.5f;      // was 0.42 (25 degrees): 30 degrees up or down
+// A grip squeezed at least this far counts as held (it would take the sword or a gadget); a
+// finger resting on it does not. Before, any grip the game's pad saw (over 0.5) counted.
+inline constexpr float kGripFirm = 0.85f;
+inline constexpr float kHoldAskedS = 3.0f;    // was 2.0: the prompt's hold (calibrate_now.txt, the menu)
+inline constexpr float kHoldGestureS = 4.0f;  // was 3.0: the T-pose gesture alone (auto_calibrate.txt)
+inline constexpr float kStillHeadM = 0.10f;   // was 0.05 for head and hands: drift from where the hold began
+inline constexpr float kStillHandM = 0.15f;   // was 0.05
+// A wobble (out of the pose, or past the drift above) pauses the count; only one longer than
+// this ends the hold. Before, any wobble started it again from zero at once.
+inline constexpr float kWobbleS = 1.0f;
+inline constexpr float kCooldownS = 30.0f;    // was 10: after one, before the gesture counts again
+
 // --- Jin's body -----------------------------------------------------------------------------
 
 // Jin standing at rest in his model space (+X forward, +Y left, +Z up, cm from his root).
@@ -94,6 +119,7 @@ struct Sample {
     bool handValid[2] = {false, false};       // 0 left, 1 right
     float hand[2][3] = {};                    // m, the controllers' grip poses, unscaled
     bool gripHeld[2] = {false, false};
+    float grip[2] = {-1.0f, -1.0f};  // how far each grip is squeezed (0 to 1), -1 if not known
     float halfIpdM = 0.0f;  // half the distance between the two views, 0 if not known
     float floorM = NAN;     // the LOCAL origin's height above the floor (STAGE), NaN unknown
 };
@@ -127,6 +153,7 @@ enum class Why {
     NotAtShoulders,   // the hands are not a little below the eyes
     NotToTheSides,    // the arms point forward, not out to the sides
     NotLookingAhead,  // the head is tilted up or down
+    Moving,           // in the pose, but drifted from where the hold began (Session only)
 };
 
 inline const char* WhyName(Why why) {
@@ -139,23 +166,22 @@ inline const char* WhyName(Why why) {
         case Why::NotAtShoulders: return "hands not at shoulder height";
         case Why::NotToTheSides: return "arms not out to the sides";
         case Why::NotLookingAhead: return "not looking ahead";
+        case Why::Moving: return "moving";
         default: return "";
     }
 }
 
-inline constexpr float kSpanLeastM = 1.0f;   // a child's span is about 1.1 m
-inline constexpr float kSpanMostM = 2.4f;
-inline constexpr float kLevelM = 0.12f;      // one hand above the other
-inline constexpr float kDropLeastM = -0.05f; // hands at most this far above the eyes
-inline constexpr float kDropMostM = 0.45f;
-inline constexpr float kSidewaysCos = 0.4f;  // the arms' line against the head's forward
-inline constexpr float kPitchSin = 0.42f;    // 25 degrees up or down
+// Whether a grip is squeezed: by its value when the runtime gives one (kGripFirm), else by
+// whether it is held.
+inline bool Squeezed(const Sample& s, int hand) {
+    return s.grip[hand] >= 0.0f ? s.grip[hand] >= kGripFirm : s.gripHeld[hand];
+}
 
 inline Why CheckTPose(const Sample& s) {
     if (!s.headValid || !s.handValid[0] || !s.handValid[1]) {
         return Why::NoTracking;
     }
-    if (s.gripHeld[0] || s.gripHeld[1]) {
+    if (Squeezed(s, 0) || Squeezed(s, 1)) {
         return Why::GripHeld;
     }
     float d[3];
@@ -298,18 +324,29 @@ inline bool ChasePlausible(const Chase& c) {
 
 // --- Holding the pose ------------------------------------------------------------------------
 
-inline constexpr float kHoldAskedS = 2.0f;    // after calibrate_now.txt asked for one
-inline constexpr float kHoldGestureS = 3.0f;  // the gesture alone (auto_calibrate.txt)
-inline constexpr float kStillM = 0.05f;       // a hand or the head moving more starts again
-inline constexpr float kCooldownS = 10.0f;    // after one, before the gesture counts again
+// The hold's times and limits are in the tuning block at the top.
 
 enum class Event {
     None,
     Started,    // the pose is held: the count starts (a short buzz)
     Second,     // each whole second of it (a tick)
-    Broken,     // let go before the end
+    Paused,     // a wobble: the count waits (LastWhy says why), up to kWobbleS
+    Resumed,    // back in the pose: the count goes on from where it was
+    Broken,     // let go before the end (a wobble longer than kWobbleS, or no longer asked)
     Finished,   // done: Result() has the average
 };
+
+inline const char* EventName(Event e) {
+    switch (e) {
+        case Event::Started: return "started";
+        case Event::Second: return "a second";
+        case Event::Paused: return "paused";
+        case Event::Resumed: return "resumed";
+        case Event::Broken: return "broken";
+        case Event::Finished: return "finished";
+        default: return "none";
+    }
+}
 
 struct Average {
     int count = 0;
@@ -333,41 +370,69 @@ public:
         if (why != Why::Ok) {
             released_ = true;
         }
-        if (!wanted || why != Why::Ok) {
+        if (!wanted) {
             const bool was = holding_;
             holding_ = false;
+            paused_ = false;
             return was ? Event::Broken : Event::None;
         }
-        if (holding_ && Moved(s)) {
-            holding_ = false;  // starts again from here, below
-        }
-        if (!holding_) {
-            holding_ = true;
-            held_ = 0.0f;
-            average_ = Average();
-            floorCount_ = 0;
-            for (int i = 0; i < 3; ++i) {
-                start_[0][i] = s.head[i];
-                start_[1][i] = s.hand[0][i];
-                start_[2][i] = s.hand[1][i];
+        if (holding_) {
+            const bool moved = why == Why::Ok && Moved(s);
+            if (moved) {
+                lastWhy_ = Why::Moving;
             }
+            if (why != Why::Ok || moved) {
+                // A wobble: the count waits, and only a long one ends the hold.
+                wobble_ += dt;
+                if (wobble_ > kWobbleS) {
+                    holding_ = false;
+                    paused_ = false;
+                    return Event::Broken;
+                }
+                if (!paused_) {
+                    paused_ = true;
+                    return Event::Paused;
+                }
+                return Event::None;
+            }
+            wobble_ = 0.0f;
+            const bool resumed = paused_;
+            paused_ = false;
+            const int before = static_cast<int>(held_);
+            held_ += dt;
             Add(s, chase);
-            return Event::Started;
+            if (held_ >= (asked ? kHoldAskedS : kHoldGestureS)) {
+                holding_ = false;
+                released_ = false;
+                cooldown_ = kCooldownS;
+                result_ = Mean();
+                return Event::Finished;
+            }
+            if (resumed) {
+                return Event::Resumed;
+            }
+            return static_cast<int>(held_) > before ? Event::Second : Event::None;
         }
-        const int before = static_cast<int>(held_);
-        held_ += dt;
+        if (why != Why::Ok) {
+            return Event::None;
+        }
+        holding_ = true;
+        paused_ = false;
+        held_ = 0.0f;
+        wobble_ = 0.0f;
+        average_ = Average();
+        floorCount_ = 0;
+        for (int i = 0; i < 3; ++i) {
+            start_[0][i] = s.head[i];
+            start_[1][i] = s.hand[0][i];
+            start_[2][i] = s.hand[1][i];
+        }
         Add(s, chase);
-        if (held_ >= (asked ? kHoldAskedS : kHoldGestureS)) {
-            holding_ = false;
-            released_ = false;
-            cooldown_ = kCooldownS;
-            result_ = Mean();
-            return Event::Finished;
-        }
-        return static_cast<int>(held_) > before ? Event::Second : Event::None;
+        return Event::Started;
     }
 
     bool Holding() const { return holding_; }
+    bool Paused() const { return holding_ && paused_; }
     float Held() const { return held_; }
     Why LastWhy() const { return lastWhy_; }
     // After Finished: the average sample, and the chase camera's average offset.
@@ -383,7 +448,8 @@ private:
             for (int i = 0; i < 3; ++i) {
                 d += (now[k][i] - start_[k][i]) * (now[k][i] - start_[k][i]);
             }
-            if (d > kStillM * kStillM) {
+            const float limit = k == 0 ? kStillHeadM : kStillHandM;
+            if (d > limit * limit) {
                 return true;
             }
         }
@@ -436,6 +502,8 @@ private:
     }
 
     bool holding_ = false;
+    bool paused_ = false;   // in a wobble: the count waits
+    float wobble_ = 0.0f;   // how long the wobble has lasted
     bool released_ = true;  // the pose was let go since the last calibration
     float held_ = 0.0f;
     float cooldown_ = 0.0f;

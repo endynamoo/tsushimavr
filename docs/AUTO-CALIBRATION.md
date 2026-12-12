@@ -1,6 +1,42 @@
 # Auto calibration
 
-> **Status (2026-12-10):** Built and on by default: the prompt runs at every start and the seamless boot (✅ in the README) begins with it. The T-pose gesture at any time (`auto_calibrate.txt`) stays off.
+> **Status (2026-12-12):** Built and on by default. The prompt now runs **once**: on the first start, until one calibration succeeds (its record, `calibration.ini`, remembers it). After that, starts use the saved calibration with no prompt, and **Recalibrate** on the VR main menu asks again. The hold is longer but forgiving (see "Once only, and less rigid" below). The T-pose gesture at any time (`auto_calibrate.txt`) stays off. Untested in the headset.
+
+## Once only, and less rigid (2026-12-12)
+
+The owner: "can you set auto calibrate to only work one time and then be an option on the VR main
+menu after so people don't think they have to do it each time", and "make it less sensitive and
+rigid". A PSVR2 tester's video showed the start prompt coming up and confusing them.
+
+- **Once.** The launcher's step and the mod's prompt both run only while `calibration.ini` has no
+  calibration in it (`prompt::CalibratedBefore`: a `time=` line). A successful calibration writes
+  it; a skip or a timeout does not, so the next start asks again. Deleting `calibration.ini` asks
+  again too. **Help → Calibrate my body** (`calibrate_now.txt`) still asks, before the game and in it.
+- **Recalibrate.** A row on the VR main menu's right column (between Settings and Quit). It keeps
+  the menu up, says "once you are in the game, a panel asks you to stand in a T", and the prompt
+  shows once the game is in play (`autocal::RequestNow`).
+- **Forgiving.** All numbers are in one block at the top of `src/game/AutoCalibrate.h`:
+
+  | | before | now |
+  |---|---|---|
+  | hold (prompt / gesture) | 2 s / 3 s | 3 s / 4 s |
+  | drift from where the hold began | 5 cm head and hands | 10 cm head, 15 cm hands |
+  | a wobble (out of the pose, too far, a grip, tracking) | the count starts again | the count pauses, up to 1 s; only longer ends the hold |
+  | a grip counts as held | over 0.5 (the pad's) | squeezed 0.85 or more (a resting finger is fine) |
+  | hands level within | 12 cm | 20 cm |
+  | hands from the eyes | 5 cm above to 45 cm below | 12 cm above to 55 cm below |
+  | arms' line against the forward (cosine) | 0.4 | 0.5 |
+  | looking up or down | 25° | 30° |
+  | span | 1.0 to 2.4 m | 0.9 to 2.5 m |
+  | gesture cooldown | 10 s | 30 s |
+  | prompt: in play before it shows / shown at most | 2 s / 20 s | 5 s / 30 s |
+
+- **Never by accident.** The prompt's hold counts only while the game is in play (never in a menu
+  or a load), and the prompt itself only comes on the first start or when asked.
+- **The log.** Each change is a `calibrate:` line: the start's decision, the tuning, started,
+  paused (and why), resumed, broken (at how many seconds, and why), done, and "done once".
+- **The panel.** "Hands open, look ahead, and hold for about 3 seconds. No rush." Done: "Saved: it
+  will not ask again. Recalibrate from the VR main menu."
 
 First version 2026-12-03 (`feat/auto-calibration`). The prompt at every start was added
 on 2026-12-04 (`feat/calibration-prompt`), from the owner's feedback: "the auto-calibrate
@@ -149,7 +185,7 @@ does not bring it back. **Help → Calibrate my body** in the launcher (`calibra
 brings it back: in play at once if the game runs, or at the next start. A skip or a
 calibration answers that request and removes the file.
 
-`no_calibration_prompt.txt` (launcher: Body → "Calibrate at every start", ticked by
+`no_calibration_prompt.txt` (launcher: Body → "Calibrate on first start", ticked by
 default) turns the prompt at the start off. If the panel's pipeline cannot be made, or
 `no_calibration_panel_pipeline.txt` leaves it out (the mod writes that file itself after a
 crash in the driver's shader compiler while making it, like the other overlays), the
@@ -163,15 +199,16 @@ again only after the arms come down and 10 s have passed.
 
 ## The pose
 
-Moving a hand or the head more than 5 cm starts the count again. Squeezing a grip,
-dropping or tilting the arms, or looking more than 25° up or down stops it. While the
+Moving the head more than 10 cm or a hand more than 15 cm, squeezing a grip, dropping or
+tilting the arms, or looking more than 30° up or down pauses the count; back in the pose within
+1 s, it goes on from where it was, else the hold ends (2026-12-12; it used to start again at 5 cm). While the
 prompt is up, the log says every 5 s what is still missing
 (`calibrate: waiting for the T-pose: arms not level`).
 
 What counts as the T-pose (`CheckTPose`): both controllers and the head are tracked, no
-grip is held, the grips are 1.0 to 2.4 m apart, level within 12 cm, between 5 cm above
-and 45 cm below the eyes, the line between them is across the head's forward (not along
-it, and the right hand on the right), and the head is pitched less than 25°.
+grip is squeezed (0.85 or more), the grips are 0.9 to 2.5 m apart, level within 20 cm, between
+12 cm above and 55 cm below the eyes, the line between them is across the head's forward (not
+along it, and the right hand on the right), and the head is pitched less than 30°.
 
 ## What is measured
 

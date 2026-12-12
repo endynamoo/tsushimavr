@@ -9,6 +9,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 #include "core/SwitchFiles.h"
 #include "game/HudNoticesGame.h"
 
@@ -112,6 +113,7 @@ void OnSetGearAcquired(SafetyHookContext& ctx) {
         // write, no save change and no event (the "new item" notice).
         ctx.r8 = ctx.r8 & ~0xFFull;
         g_blocked.fetch_add(1, std::memory_order_relaxed);
+        tsv::heapwatch::Event("items: a grant blocked");
         g_lastKind.store(g.kind, std::memory_order_relaxed);
     }
     if (!g.acquire && v == Verdict::Pass && !g.ours) return;  // a take-away: not logged

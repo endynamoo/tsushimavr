@@ -69,7 +69,7 @@ def prompt():
     draw.text((left, 52), 'Stand up straight', font=title, fill=255)
     draw.text((left, 150), 'Hold your arms out in a T', font=line, fill=255)
     fits(draw, (left, 150), 'Hold your arms out in a T', line, right)
-    for k, text in enumerate(['Let go of the grips, look ahead,', 'and hold still for 2 seconds']):
+    for k, text in enumerate(['Hands open, look ahead, and hold', 'for about 3 seconds. No rush.']):
         fits(draw, (left, 240 + 46 * k), text, small, right)
         draw.text((left, 240 + 46 * k), text, font=small, fill=255)
     skip = font(PLAIN, 28)
@@ -86,6 +86,9 @@ def done():
     draw.text((410, 110), 'Done', font=font(BOLD, 120), fill=255)
     fits(draw, (410, 280), 'Your body is calibrated', font(PLAIN, 44), WIDTH - MARGIN)
     draw.text((410, 280), 'Your body is calibrated', font=font(PLAIN, 44), fill=255)
+    for k, text in enumerate(['Saved: it will not ask again.', 'Recalibrate from the VR main menu.']):
+        fits(draw, (410, 345 + 36 * k), text, font(PLAIN, 28), WIDTH - MARGIN)
+        draw.text((410, 345 + 36 * k), text, font=font(PLAIN, 28), fill=210)
     return image
 
 

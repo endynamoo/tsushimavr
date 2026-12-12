@@ -274,6 +274,51 @@ void TestRefusals() {
         Check("no sensor: the fist held 0.5 s seals", Run(&r, in, 0.25f).entered);
     }
     {
+        // No thumb rest (ThumbSense.h): the thumb on the stick stands in, held 0.5 s.
+        oh::Recognizer r;
+        oh::Input in = Point(0);
+        in.stickThumb[0] = true;
+        Check("stick thumb: the fist at 0.35 s is not yet a seal", !Run(&r, in, 0.35f).entered);
+        Check("stick thumb: the fist held 0.5 s seals", Run(&r, in, 0.25f).entered);
+    }
+    {
+        // ... and the thumb off the stick (or pushing it) is no seal, however long.
+        oh::Recognizer r;
+        oh::Input in = Point(0);
+        in.stickThumb[0] = true;
+        in.rest[0] = 0;
+        Check("stick thumb: a fist with the thumb off the stick", !Run(&r, in, 1.0f).entered);
+    }
+    {
+        // A grab with the thumb on the stick: the hand is not free (a hilt, a rein, a gadget).
+        oh::Recognizer r;
+        oh::Input in = Point(0);
+        in.stickThumb[0] = true;
+        in.free[0] = false;
+        Check("stick thumb: a grab (the hand not free) never seals", !Run(&r, in, 1.0f).entered);
+    }
+    {
+        // The grip alone with the thumb on the stick (a grab's): not a fist.
+        oh::Recognizer r;
+        oh::Input in = Point(0);
+        in.stickThumb[0] = true;
+        in.hands.trigger[0] = 0.0f;
+        Check("stick thumb: the grip alone never seals", !Run(&r, in, 1.0f).entered);
+    }
+    {
+        // A grab that moves through the chest with the thumb on the stick: not still.
+        oh::Recognizer r;
+        oh::Input in = Point(0);
+        in.stickThumb[0] = true;
+        in.dt = kFrame;
+        bool entered = false;
+        for (int i = 0; i < 90; ++i) {
+            in.hands.at[0][2] = -0.15f + 0.01f * static_cast<float>(i % 4);
+            entered = entered || r.Update(in).entered;
+        }
+        Check("stick thumb: a hand moving at the chest never seals", !entered);
+    }
+    {
         // A fist that moves through the chest (a punch's path) is not held still.
         oh::Recognizer r;
         oh::Input in = Point(0);

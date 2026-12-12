@@ -328,9 +328,9 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
             SideName(side), static_cast<unsigned long long>(l.weapon));
         return false;
     }
-    if (!Takeable(l.type, sw.poles)) {
-        Log("%s: the %s grip at %llX (type %d, %s): not taken: enemy_weapons.txt has nopoles", kName,
-            SideName(side), static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type));
+    if (const char* why = NotTakenWhy(l.type, sw)) {
+        Log("%s: the %s grip at %llX (type %d, %s): not taken: %s", kName, SideName(side),
+            static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type), why);
         return false;
     }
     const Foreign f = Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage, holdAt, sw.poleHeadLow);
@@ -353,13 +353,22 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
         "it Keyframed)",
         kName, SideName(side), static_cast<unsigned long long>(l.weapon), f.def.name, f.high - f.low, distance,
         HoldName(grip));
-    if (f.pole) {
+    if (f.shield) {
+        // 2026-12-12: a shield, held to guard that side (ShieldGuard.h), never a hit.
+        Log("%s: PICKUP: %s (type %d, %.0f cm) into the %s hand: held at its middle, the enemy's way; it "
+            "guards that side (a block held still, a parry swung into the attack), %.0f cm round its long axis; "
+            "no hits of its own; weight %.2f of the katana's",
+            kName, f.def.name, l.type, f.high - f.low, SideName(side), f.radius, f.def.spec.mass);
+    } else if (f.pole) {
         // docs/MORE-WEAPONS.md P1: what the row made of it, for the bout's log.
-        Log("%s: %s (type %d, %.0f cm): forward grip at %.1f cm on the haft (%.1f to %.1f), the head from "
-            "%.1f cm; a cut with the head %.2f, a thrust %.2f, the haft %.2f of the katana's hit; weight %.2f; "
-            "both hands steer it",
-            kName, f.def.name, l.type, f.high - f.low, f.def.spec.hand, f.def.handle.from, f.def.handle.to,
-            f.def.headFrom, f.damage, f.thrust, f.haft, f.def.spec.mass);
+        Log("%s: %s%s (type %d, %.0f cm): forward grip at %.1f cm on the haft (%.1f to %.1f), the head from "
+            "%.1f cm; a %s with the head %.2f, a thrust %.2f, the haft %.2f of the katana's hit; weight %.2f; "
+            "both hands steer it%s",
+            kName, f.heavy ? "PICKUP: " : "", f.def.name, l.type, f.high - f.low, f.def.spec.hand,
+            f.def.handle.from, f.def.handle.to, f.def.headFrom, f.blunt ? "blow" : "cut", f.damage, f.thrust,
+            f.haft, f.def.spec.mass,
+            f.heavy ? " (a brute's heavy weapon: in one hand all its weight trails; two hands carry 0.6 of it)"
+                    : "");
     }
     return true;
 }

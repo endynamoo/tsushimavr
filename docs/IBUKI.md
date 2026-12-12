@@ -55,9 +55,13 @@ Two of the game's own effects, nothing shipped:
   and its way turns one whole circle, then it eases back to the game's own. Ibuki's blend runs after
   Mushin's, so during its second and a half it wins.
 
-## No thumb-rest sensor
+## No thumb rest
 
-A controller that does not report the thumb rests (rest -1) cannot tell Ibuki from Raiken. There
+On controllers without a thumb rest (2026-12-12, `game/ThumbSense.h`, `thumb_rest.txt`), the
+sticks tell the two apart: the thumbs off the sticks are Ibuki, resting on them Raiken (a thumb
+touching but pushing its stick is neither).
+
+A controller with no thumb sensor at all (rest -1) cannot tell Ibuki from Raiken. There
 Ibuki is **not offered** by default (the rib chamber stays Raiken's, as before) and the log says so
 once. `nosensor` in `ibuki.txt` lets it fire there too: then the breath comes at 0.2 s and Raiken's
 stance still begins at its own 0.3 s hold.

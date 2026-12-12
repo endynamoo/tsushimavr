@@ -2,9 +2,11 @@
 
 #include <cstdint>
 
-// The thumb-rest gesture (moved here from the retired StandoffInput.h on 2026-12-08, unchanged):
-// the left grip on the scabbard with the katana in it, and the left thumb on the thumb rest for
-// a beat. It starts a challenge (Challenge.h). Pure logic, tested in tests/challenge_selftest.cpp.
+#include "game/ThumbSense.h"
+
+// The thumb-rest gesture (moved here from the retired StandoffInput.h on 2026-12-08): the left
+// grip on the scabbard with the katana in it, and the left thumb on the thumb rest for a beat
+// (on a controller without one: resting on the left stick, ThumbSense.h, 2026-12-12). It starts a challenge (Challenge.h). Pure logic, tested in tests/challenge_selftest.cpp.
 namespace tsv::challenge {
 
 // The thumb's beat. Each image, from the pose job: whether the left grip holds the scabbard,
@@ -15,24 +17,28 @@ namespace tsv::challenge {
 inline constexpr uint64_t kRestBeatMs = 400;
 inline constexpr uint64_t kRestRetryMs = 1000;
 inline constexpr uint64_t kClickBlockMs = 1000;
-// The fallback on the stick: the stick pushed further than this is walking, not resting.
-inline constexpr float kRestingStick = 0.25f;
+// The stick pushed further than this is walking, not resting (ThumbSense.h's dead zone).
+inline constexpr float kRestingStick = thumbsense::kDeadZone;
 
 enum class ThumbBy : uint8_t { Rest, Stick };
 
 inline const char* ThumbByName(ThumbBy by) {
-    return by == ThumbBy::Rest ? "the thumb rest" : "the left stick touched (no thumb-rest sensor)";
+    return by == ThumbBy::Rest ? "the thumb rest" : "the thumb resting on the left stick (no thumb rest)";
 }
 
 struct RestInput {
     uint64_t now = 0;
     bool scabbard = false;   // the left grip holds the scabbard
     bool stored = false;     // the katana is in it
+    // The left thumb by ThumbSense.h (xr::LeftThumbSense): DownOf, -1 not known, 0 or 1, and
+    // whether it was read on the stick (no thumb rest). -2: not given, the sensors below decide.
+    int thumb = -2;
+    bool onStick = false;
     int rest = -1;           // the left thumb rest's touch: -1 no such sensor, 0 or 1
     int stickTouch = -1;     // the left stick's touch: -1 no such sensor, 0 or 1
     float stick = 0.0f;      // how far the left stick is pushed, 0 to 1
     bool click = false;      // the left stick click (L3) is down
-    bool stickOnly = false;  // challenge.txt "stick": the left stick's touch, not the thumb rest
+    bool stickOnly = false;  // challenge.txt "stick": always the stick, as if there were no thumb rest
 };
 
 struct RestOutput {
@@ -47,10 +53,19 @@ class RestBeat {
 public:
     RestOutput Update(const RestInput& in) {
         RestOutput out;
-        out.by = in.rest >= 0 && !in.stickOnly ? ThumbBy::Rest : ThumbBy::Stick;
-        const bool thumb = out.by == ThumbBy::Rest
-                               ? in.rest == 1
-                               : in.stickTouch == 1 && !in.click && in.stick < kRestingStick;
+        bool thumb = false;
+        if (in.stickOnly) {
+            out.by = ThumbBy::Stick;
+            thumb = thumbsense::StickNow(in.stickTouch, in.stick, in.click) == thumbsense::State::Down;
+        } else if (in.thumb >= -1) {
+            out.by = in.onStick ? ThumbBy::Stick : ThumbBy::Rest;
+            thumb = in.thumb == 1 && !in.click;
+        } else {
+            out.by = in.rest >= 0 ? ThumbBy::Rest : ThumbBy::Stick;
+            thumb = out.by == ThumbBy::Rest
+                        ? in.rest == 1
+                        : thumbsense::StickNow(in.stickTouch, in.stick, in.click) == thumbsense::State::Down;
+        }
         if (in.click) {
             out.clicked = down_;
             blockedUntil_ = in.now + kClickBlockMs;

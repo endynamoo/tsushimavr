@@ -15,6 +15,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
 #include "game/AnimalKind.h"
@@ -205,6 +206,7 @@ void OnPoolMade(SafetyHookContext& ctx) {
         return;
     }
     ctx.r9 = (ctx.r9 & ~uintptr_t{0xFFFFFFFF}) | static_cast<uint32_t>(raised);
+    tsv::heapwatch::Event(dead >= 0 ? "battlefield: the dead pool resized" : "enemies: a pool's groups raised");
     if (dead >= 0) {
         Log("battlefield: the dead pool %p made: %d may live at once, not %d (dead_cap)",
             reinterpret_cast<void*>(ctx.rdi), raised, game);

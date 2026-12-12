@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 #include "debug/DebugTools.h"  // the add-to-world stacks (NpcTrace.h)
 #include "feature/Feature.h"
 #include "game/BattlefieldDead.h"
@@ -787,6 +788,7 @@ void Run(std::wstring dir, bool vr) {
             continue;
         }
         if (jinObj != lastJin) {  // a new world (a load): a first pass again once he stands
+            tsv::heapwatch::Event("reload: a new world (Jin changed)");
             lastJin = jinObj;
             standingSince = now;
             lastPass = 0;

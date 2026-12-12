@@ -401,8 +401,10 @@ autocal::Sample Take(Xr& xr, XrTime time, bool focused, bool* bPressed) {
                 get.action = xr.grip;
                 get.subactionPath = xr.handPath[i];
                 XrActionStateFloat grip{XR_TYPE_ACTION_STATE_FLOAT};
-                s.gripHeld[i] = XR_SUCCEEDED(xrGetActionStateFloat(xr.session, &get, &grip)) &&
-                                grip.isActive && grip.currentState > 0.5f;
+                const bool read = XR_SUCCEEDED(xrGetActionStateFloat(xr.session, &get, &grip)) &&
+                                  grip.isActive;
+                s.gripHeld[i] = read && grip.currentState > 0.5f;
+                s.grip[i] = read ? grip.currentState : -1.0f;  // a resting finger is no squeeze
             }
             XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
             get.action = xr.b;
@@ -563,7 +565,7 @@ void Run(Context& c) {
             const bool focused = state == XR_SESSION_STATE_FOCUSED;
             bool b = false;
             const autocal::Sample sample = Take(xr, frame.predictedDisplayTime, focused, &b);
-            const bool asked = shown.Active();
+            const bool asked = shown.Active() && focused;
             const autocal::Event held = hold.Update(sample, dt, asked, false, nullptr);
             switch (held) {
                 case autocal::Event::Started:
@@ -573,8 +575,15 @@ void Run(Context& c) {
                 case autocal::Event::Second:
                     Buzz(xr, 0.3f, 20000000);
                     break;
+                case autocal::Event::Paused:
+                    Line(c, "calibrate: paused at %.1f s (%s)", hold.Held(),
+                         autocal::WhyName(hold.LastWhy()));
+                    break;
+                case autocal::Event::Resumed:
+                    Line(c, "calibrate: resumed at %.1f s", hold.Held());
+                    break;
                 case autocal::Event::Broken:
-                    Line(c, "calibrate: let go before the end (%s)",
+                    Line(c, "calibrate: let go before the end at %.1f s (%s)", hold.Held(),
                          autocal::WhyName(hold.LastWhy()));
                     break;
                 case autocal::Event::Finished: {
@@ -735,7 +744,12 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
                 bool flat, bool safeMode) {
     const bool promptOff = Exists(gameDir + L"no_calibration_prompt.txt");
     DeleteFileW((gameDir + prompt::kMarkerFile).c_str());  // never one from an older start
-    if (gameDir.empty() || !prompt::BeforeGame(flat, safeMode, promptOff)) {
+    // Once only (2026-12-12): a calibration that succeeded on an earlier start is kept, unless
+    // "Calibrate my body" asked for a new one (calibrate_now.txt).
+    const bool calibrated =
+        prompt::CalibratedBefore(autocal::ReadFileText(gameDir + prompt::kDoneFile));
+    const bool asked = Exists(gameDir + L"calibrate_now.txt");
+    if (gameDir.empty() || !prompt::BeforeGame(flat, safeMode, promptOff, calibrated, asked)) {
         return;
     }
     if (g_run) {
@@ -753,7 +767,8 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
     // its own screen for 1.3 s between the launcher's black and the game's).
     g_oneApp = !Exists(gameDir + L"handover_late.txt") &&
                prompt::OneAppRuntime(runtime, Exists(gameDir + L"handover_early.txt"));
-    Line(c, "pregame: calibration before the game (runtime %ls%ls)",
+    Line(c, "pregame: calibration before the game (%s; runtime %ls%ls)",
+         asked ? "asked: Calibrate my body" : "the first start",
          runtime.empty() ? L"unknown" : runtime.c_str(),
          g_oneApp ? L"; it lets go when the game begins its session" : L"");
     // The mod's two signals (prompt::kXrStartingEvent, kXrReadyEvent), made before the game.
@@ -784,6 +799,9 @@ void BeforeGame(HWND owner, const std::wstring& gameDir, const std::wstring& run
                                 had > 0 && had < 1024 ? previous : nullptr);
     }
     if (c.end == prompt::StepEnd::Answered) {
+        if (asked) {
+            DeleteFileW((gameDir + L"calibrate_now.txt").c_str());  // answered: the game does not ask again
+        }
         std::ofstream marker(gameDir + prompt::kMarkerFile, std::ios::trunc);
         marker << "done or skipped before the game\n";
         Line(c, "pregame: the game starts; no prompt in it (%ls); black until it takes the headset",

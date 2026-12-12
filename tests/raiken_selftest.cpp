@@ -147,6 +147,13 @@ int main() {
         Check("stance: no thumb-rest sensor is not asked", Check(s, thumb, p) == Miss::None);
         thumb.rest[1] = 0;
         Check("stance: thumbs 0 asks none", Check(Parse(true, "thumbs 0\n"), thumb, p) == Miss::None);
+        // Controllers without a thumb rest (ThumbSense.h): `rest` is the thumb resting on the stick.
+        PoseInput sticks = Owner();
+        sticks.rest[0] = sticks.rest[1] = 1;
+        sticks.thumbOn[0] = sticks.thumbOn[1] = 1;
+        Check("stance: thumbs resting on the sticks", Check(s, sticks, p) == Miss::None);
+        sticks.rest[0] = 0;  // pushing the stick, or off it
+        Check("stance: a thumb not resting on its stick", Check(s, sticks, p) == Miss::Thumbs);
         PoseInput punch = Owner();
         punch.hand[1][2] -= 0.40f;  // the right fist 40 cm out ahead (-Z)
         Check("stance: a fist punched out is not chambered", Check(s, punch, p) == Miss::Forward);

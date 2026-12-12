@@ -1,8 +1,8 @@
 #pragma once
 
-// The horse call: a thumb on either controller's thumb rest, with that hand close to the
-// mouth, as a whistle (the owner, 2026-12-02). No game or XR code here, so it is tested on
-// its own (tests/horse_call_selftest.cpp); HeadTracking.cpp feeds it and presses the button.
+// The horse call: a thumb on either controller's thumb rest (on a controller without one: the
+// thumb resting on the stick, ThumbSense.h), with that hand close to the mouth, as a whistle
+// (the owner, 2026-12-02). No game or XR code here, so it is tested on its own (tests/horse_call_selftest.cpp); HeadTracking.cpp feeds it and presses the button.
 //
 // horse_call.txt (optional): "<mouth cm> <button 0 D-pad up / 1 down / 2 left / 3 right>".
 // On without the file; a mouth distance of 0 turns it off. Which D-pad button the game uses
@@ -52,7 +52,8 @@ inline constexpr uint64_t kPressMs = 150;   // the button held this long
 inline constexpr uint64_t kAgainMs = 1500;  // no new call sooner
 
 struct Hand {
-    bool rest = false;     // the thumb touches the thumb rest
+    bool rest = false;     // the thumb down: on its thumb rest, or on the stick where there is
+                           // none (ThumbSense.h)
     float mouth = -1.0f;   // cm from the mouth, -1 not known
     bool grip = false;     // its grip is held
 };

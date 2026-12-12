@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 #include "game/GameMenuGame.h"
 
 namespace tsv::gamepause {
@@ -97,6 +98,7 @@ int LetGoStray(int most, std::string* before, std::string* after) {
     if (before) *before = Describe(c) + (menu ? ", a menu screen up" : "");
     int done = 0;
     while (done < most && Stray(c, menu) > 0) {
+        tsv::heapwatch::Event("pause: a stray pause let go");
         if (!CallUnpause(Base() + kUnpause, Base() + kGame)) break;
         ++done;
         c = Read(&menu);

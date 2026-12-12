@@ -13,7 +13,8 @@
 // Mushin quiets the blade. Raiken lets the storm into the hands.
 //
 // The stance: both hands closed fists (grip and trigger), holding nothing, the thumbs on the
-// thumb rests where the controller reports them, each fist chambered at its side of the ribs
+// thumb rests where the controller reports them (on controllers without one: resting on the
+// sticks, ThumbSense.h), each fist chambered at its side of the ribs
 // (the owner's capture, build/housekeeping/captures/RAIKEN-POSE-2026-12-11.md: 20-24 cm to the
 // side, 41-44 cm below the head, 2-6 cm forward), held `hold` seconds. It begins Mushin's own
 // focus (Mushin.h Focus: the world slowed, Jin at real speed, the storm, the wind, the layers)
@@ -269,7 +270,10 @@ struct PoseInput {
     float grip[2] = {};
     float trigger[2] = {};
     bool free[2] = {};    // the hand holds nothing (the fist gate's: no weapon, gadget or rein)
-    int rest[2] = {-1, -1};  // the thumb rest: -1 no such sensor, 0 or 1
+    int rest[2] = {-1, -1};  // the thumb down (ThumbSense.h DownOf: the thumb rest, or the stick
+                             // where there is none): -1 no sensor, 0 or 1
+    int thumbOn[2] = {-2, -2};  // Ibuki's: the thumb on anything (ThumbSense.h OnOf): -1 not
+                                // known, 0 off, 1 on; -2 not given (`rest` says it)
     float scale = 1.0f;   // ScaleFor the player's height
     bool active = false;  // Raiken is on now (the exit's hold applies)
 };

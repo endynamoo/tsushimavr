@@ -13,6 +13,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
 #include "game/BlockHit.h"  // GameTimeScale
@@ -324,6 +325,7 @@ uint64_t g_lastScan = 0;
 Mode g_lastMode = Mode::Off;
 
 void Release(int i, const char* why) {
+    tsv::heapwatch::Event("ragdoll: released");
     Slot& s = g_slots[i];
     std::lock_guard guard(s.lock);
     if (s.output.exchange(0, std::memory_order_acq_rel)) g_live.fetch_sub(1, std::memory_order_relaxed);
@@ -467,6 +469,7 @@ void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, ui
 // ground came from rays.
 bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const Blow& blow, const float place[3],
           bool placed, uintptr_t ignore, uintptr_t palette, bool live, Vec3 liveAt, Vec3 liveImpulse) {
+    tsv::heapwatch::Event(live ? "ragdoll: taken (live)" : "ragdoll: taken (corpse)");
     Slot& s = g_slots[si];
     Ground ground = Ground::Flat(place[2] * 0.01f);
     const bool cast = placed && CastGround(place[0], place[1], place[2], ignore, &ground);
@@ -762,6 +765,7 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     }
     ++s.writes;
     s.wrote = true;
+    tsv::heapwatch::Event("ragdoll: the pose written (pose job)");
     std::memcpy(s.writtenPelvis, s.ragPelvis, sizeof(s.ragPelvis));
 }
 

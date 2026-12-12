@@ -223,6 +223,18 @@ struct ScabbardFeed {
     scabbard::Config config;
 };
 void SetScabbard(const ScabbardFeed& feed);
+// A shield taken from a dead enemy (ForeignWeapon.h MakeShield, ShieldGuard.h, 2026-12-12): from
+// the pose, in each image it is held: the hand that holds it, its guard's segment along its long
+// axis in the world (cm) and its radius, and its name for the log. It guards that side in place of
+// that forearm (blockhit::ArmGuards `shield`): a block held still, a parry swung into the attack.
+struct ShieldFeed {
+    int side = -1;
+    float from[3] = {};
+    float to[3] = {};
+    float radius = 0.0f;
+    const char* name = "";  // a literal
+};
+void SetShield(const ShieldFeed& feed);
 // The bare hands (Unarmed.h, hand_to_hand.txt, hand-to-hand H1 and H2): from the pose, in each
 // image, in the world (cm). A closed fist's knuckles punch (through the held scabbard's blunt
 // path, with the katana's weapon object, so it works sheathed); each forearm that guards goes to

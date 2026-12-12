@@ -32,6 +32,7 @@
 #include "game/MushinGame.h"
 #include "game/NativeDrop.h"
 #include "game/ParriesOnly.h"
+#include "game/ShieldGuard.h"
 #include "game/ParryWindow.h"
 #include "game/PoleParry.h"
 #include "game/RealHit.h"
@@ -1179,6 +1180,11 @@ void HoldPerfect(Weapon* weapon, double now) {
 
 bool ArmsOn() { return g_arms.on && (g_arms.guards[0] || g_arms.guards[1]); }
 
+// The reach (cm) of a side's guard: a held shield's half width, else hand_to_hand.txt's.
+float ArmReach(int side) {
+    return shieldguard::Reach(g_arms.shield[side], g_arms.shieldReach[side], g_arms.reach);
+}
+
 // Each image (the camera update): how the forearms move, against his root.
 void TrackArms(double now) {
     for (int side = 0; side < 2; ++side) {
@@ -1228,20 +1234,22 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
         // The bare hands' block surface (HandWeapon.h), hand_to_hand.txt's numbers. Closing
         // in, it is graded before it is in reach (PressArm times LB by `coming`).
         const weapon::BlockSurface forearm =
-            unarmed::ForearmsOf(g_arms.reach, g_arms.soft,
+            unarmed::ForearmsOf(ArmReach(side), g_arms.soft,
                                 parrywindow::PerfectSpeedOr(g_arms.perfect, parrywindow::X(), g_arms.soft));
         // A pole's attack (a spear's sweep or thrust): held across it is a soft parry, a flick
         // into it a perfect one (Unarmed.h PoleArmGrade, the owner 2026-12-11).
         const float reachScale = closing ? 1.0e6f : ReachOf(*weapon);
-        grade[side] = weapon->length > kPoleLength
+        // A shield (ShieldGuard.h) meets a pole as any attack.
+        grade[side] = weapon->length > kPoleLength && !g_arms.shield[side]
                           ? unarmed::PoleArmGrade(forearm, crossed[side], move, g_arms.mayParry[side],
                                                   reachScale, &swings[side])
                           : weapon::GuardGrade(forearm, crossed[side], move, g_arms.mayParry[side],
                                                reachScale, &swings[side]);
         // Parries only: a forearm held still (or a hand that holds something) blocks nothing,
         // and one only held across a pole is no parry: the arm must swing into it.
+        // A shield held still blocks, parries only or not (ShieldGuard.h Grade).
         const blade::Guard graded = grade[side];
-        grade[side] = blade::ParriesOnlyGrade(graded, swings[side], forearm.soft, OnlyParries());
+        grade[side] = shieldguard::Grade(graded, g_arms.shield[side], swings[side], forearm.soft, OnlyParries());
         if (blade::ParriesOnlyDropped(graded, grade[side])) {
             g_armNotParryAt[side] = now;
             g_armNotParrySwing[side] = swings[side];
@@ -1283,8 +1291,9 @@ void LogArmsMissed(const Weapon* weapon, uintptr_t owner, double now) {
         } else {
             const blade::Crossing at = weapon->arms[side].Nearest(now);
             std::snprintf(sides[side], sizeof(sides[side]), "%s, %.1f cm from it (reach %.0f)",
-                          unarmed::PlaceName(place), at.distance < 1.0e8f ? at.distance : -1.0f,
-                          g_arms.reach * ReachOf(*weapon));
+                          g_arms.shield[side] ? "the held shield missed it" : unarmed::PlaceName(place),
+                          at.distance < 1.0e8f ? at.distance : -1.0f,
+                          ArmReach(side) * ReachOf(*weapon));
         }
     }
     Log("armguard: NOT met: the attack by %llX (%s, %.0f cm) struck: left %s; right %s",
@@ -1295,6 +1304,16 @@ void LogArmsMissed(const Weapon* weapon, uintptr_t owner, double now) {
 // "armguard: left parried 1A2B3C (12 cm along the forearm)" and what made it so.
 void LogArm(int side, blade::Guard guard, uintptr_t owner, const blade::Crossing& at, float swing,
             const char* how) {
+    if (g_arms.shield[side]) {
+        // ShieldGuard.h: a held shield took it.
+        Log("shield: %s, held in the %s hand, %s the attack by %llX: a %s, %.1f cm from its middle line "
+            "(reach %.0f), swung %.0f cm/s, %s",
+            g_arms.shieldName[side] && g_arms.shieldName[side][0] ? g_arms.shieldName[side] : "a shield",
+            unarmed::HandName(side), guard == blade::Guard::Block ? "BLOCKED" : "PARRIED",
+            static_cast<unsigned long long>(owner), blade::Name(guard), at.distance, ArmReach(side), swing, how);
+        PublishGuard(guard, defense::Weapon::Hands, side, owner, at.distance, at.off, swing);
+        return;
+    }
     Log("armguard: %s %s %llX (%.0f cm along the forearm, %s): a %s, %.1f cm apart, the arm's "
         "swing %.0f cm/s, %s",
         unarmed::HandName(side), guard == blade::Guard::Block ? "blocked" : "parried",
@@ -1340,7 +1359,7 @@ void PressArm(Weapon* weapon, uintptr_t owner, double now) {
     const float reach = ReachOf(*weapon);
     const bool coming =
         at.distance <= kComing * reach * (lead > 0.4f ? lead / 0.4f : 1.0f) && eta <= lead;
-    if (!(coming || (weapon->open && at.distance <= g_arms.reach * reach))) {
+    if (!(coming || (weapon->open && at.distance <= ArmReach(side) * reach))) {
         return;
     }
     weapon->pressed = true;

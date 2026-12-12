@@ -25,6 +25,10 @@
 #include "core/Signatures.h"
 #include "feature/Feature.h"
 #include "game/CameraProbe.h"
+#include "game/StereoBuffersGame.h"  // B12-A
+#include "game/StereoFinishGame.h"  // B12-D
+#include "game/StereoGeometryGame.h"  // B12-B, workstream B
+#include "game/StereoHistoryGame.h"  // B12-C
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
@@ -388,7 +392,12 @@ void Poll(uint64_t now) {
     if (now - g_lastPoll < 500) return;
     g_lastPoll = now;
     bool there = false;
-    const Settings s = ParseSwitch(there, ReadSwitch(&there));
+    const std::string text = ReadSwitch(&there);
+    const Settings s = ParseSwitch(there, text);
+    stereobuf::OnWords(there, text);  // B12-A: own_streams=, own_light=, view_bank=
+    geometry::Apply(there, text);  // B12-B's words (logged when they change)
+    finish::Apply(there, text);  // B12-D: fog_history=, fog_rays=, own_proxy=, particle_eye=
+    stereohistory::OnText(text, now);  // B12-C: its words and its 10 s line
     bool changed = false;
     {
         std::lock_guard lock(g_settingsLock);
@@ -645,6 +654,7 @@ void OnTemporal(SafetyHookContext& ctx) {
             const uint8_t byte = 1;
             WriteBytes(camera + kCut, &word, sizeof(word));
             WriteBytes(camera + kCutByte, &byte, sizeof(byte));
+            geometry::NoteOwnCut(0);  // B12-B: fade_keep=
             ++g_second.cutsLeft;
         }
     }
@@ -660,15 +670,26 @@ void OnTemporal(SafetyHookContext& ctx) {
     const bool bank = (perEye || (g_eyeHistory.load(std::memory_order_relaxed) &&
                                   !g_aaTemporal.load(std::memory_order_relaxed))) &&
                       g_bank[phase].valid;
+    // B12-C history_keep=left / history_eyes=1: the eye's temporal targets hold its own last
+    // image, so its temporal update gets its own last camera.
+    const bool ownPrev =
+        !bank && g_bank[phase].valid && stereohistory::OwnPreviousCamera(phase);
+    if (ownPrev) WriteBankAsPrevious(camera, g_bank[phase]);
     if (bank) WriteBankAsPrevious(camera, g_bank[phase]);
-    g_ownPrev[phase ? 1 : 0].store(bank, std::memory_order_release);
+    g_ownPrev[phase ? 1 : 0].store(bank || ownPrev, std::memory_order_release);
 }
 
 // SetViewProjFrustum's first instruction: in the second render, from slot 43 on the main
 // camera, the right eye's offset goes into the relative VP (r8, slot 43's own stack copy).
 void OnSetViewProj(SafetyHookContext& ctx) {
-    if (g_phase.load(std::memory_order_relaxed) != 1 ||
-        !g_foldOn.load(std::memory_order_relaxed)) {
+    const int phase = g_phase.load(std::memory_order_relaxed);
+    const bool fold = phase == 1 && g_foldOn.load(std::memory_order_relaxed);
+    // B12-B (eye_frustum=1): each eye of a pair its own off-axis frustum, the left in the first
+    // render of a pair tick, the right in the folded second render.
+    const bool frustum = geometry::FrustumWanted() &&
+                         (phase == 1 ? fold
+                                     : SecondWanted() && g_eyes.load(std::memory_order_relaxed));
+    if (!fold && !frustum) {
         return;
     }
     const uintptr_t camera = static_cast<uintptr_t>(ctx.rcx);
@@ -679,7 +700,8 @@ void OnSetViewProj(SafetyHookContext& ctx) {
     }
     float vp[16];
     if (!ReadBytes(static_cast<uintptr_t>(ctx.r8), vp, sizeof(vp))) return;
-    FoldOffset(vp, g_foldOffset, vp);
+    if (frustum) geometry::EyeFrustum(camera, phase == 1 ? 1 : 0, vp);  // B12-B
+    if (fold) FoldOffset(vp, g_foldOffset, vp);
     WriteBytes(static_cast<uintptr_t>(ctx.r8), vp, sizeof(vp));
 }
 
@@ -1040,6 +1062,8 @@ void SecondSummary(uint64_t now) {
         g_skinWait.load() ? 1 : 0, u(st.skinNotReady), u(st.skinSkipped), u(st.skinUnread),
         g_skinFound ? "" : " (its list NOT found)", HistoryCutName(g_historyCut.load()),
         u(st.cutsLeft), u(st.cutsRight));
+    geometry::Log10s();  // B12-B's words, on a line of their own
+    finish::Log10s();  // B12-D, while one of its words is on
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
     st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     st.gpuWaits = st.gpuTimeouts = st.gpuCouldNot = st.submitsAfterEnd = 0;
@@ -1282,6 +1306,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
         }
     }
     g_foldOn.store(fold, std::memory_order_relaxed);
+    geometry::SetRight(fold, g_foldOffset);  // B12-B: the sky query's right eye
 
     // The clock frozen, as the game's own frozen tick has it.
     float frozen[kClockFloats];
@@ -1312,6 +1337,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
         const uint8_t byte = 1;
         WriteBytes(camera + kCut, &word, sizeof(word));
         WriteBytes(camera + kCutByte, &byte, sizeof(byte));
+        geometry::NoteOwnCut(1);  // B12-B: fade_keep=
         ++st.cutsRight;
     } else if (ReadValue(camera + kCut, &cut) && cut == 0 && leftCut != 0) {
         WriteBytes(camera + kCut, &leftCut, sizeof(leftCut));
@@ -1321,7 +1347,10 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     LARGE_INTEGER t0{}, t1{};
     QueryPerformanceCounter(&t0);
     if (fold) g_rightRenders.fetch_add(1, std::memory_order_release);  // upscale::EyeRouter
+    stereobuf::BeforeSecond();  // B12-A
+    finish::BeforeSecond(fold, g_foldOffset);  // B12-D
     g_phase.store(1, std::memory_order_relaxed);
+    stereohistory::RightBegin(camera, fold);  // B12-C history_eyes=1: the right eye's own targets
     int at = -1;
     const char* where = "";
     bool ok = RunCalls(g_tail, g_tailCount, false, true, true, &at);
@@ -1332,8 +1361,12 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
                       frozen[10] != 0.0f, World3d(), &at);
         if (!ok) where = at >= 0 ? g_callNames[at] : "?";
     }
+    stereohistory::RightEnd();  // B12-C: the game's targets back for the left eye
     g_phase.store(0, std::memory_order_relaxed);
+    stereobuf::AfterSecond();  // B12-A
+    finish::AfterSecond();  // B12-D
     g_foldOn.store(false, std::memory_order_relaxed);
+    geometry::SetRight(false, nullptr);  // B12-B
     for (const int i : kFrozenIndices) {
         WriteBytes(g_base + kGameClock + i * sizeof(float), &clock[i], sizeof(float));
     }
@@ -1361,7 +1394,12 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     }
     if (g_guardSince != 0 && !g_guardCleared &&
         g_secondRendersRun.load(std::memory_order_relaxed) - g_guardRuns0 >= kGuardClearRuns) {
-        ClearGuard("the second render held (its first stretch of second renders ran)");
+        // B12-C hang_guard=1: the guard stays for the whole run.
+        if (stereohistory::ClearsGuardNow()) {
+            ClearGuard("the second render held (its first stretch of second renders ran)");
+        } else {
+            g_guardCleared = true;
+        }
         // `on` works: an earlier failure's note is no longer news.
         if (DeleteFileW((g_dir + kFailedFile).c_str())) {
             Log("sync stereo: native_stereo_failed.txt removed: `on` held this time");
@@ -1425,6 +1463,7 @@ void OnFrameEnd(SafetyHookContext&) {
     g_eclAtFrameEnd = probe::ExecuteCalls();
     bool healthDone = false;
     Poll(now);
+    stereobuf::AtFrameEnd(now);  // B12-A: the game's streams and buffers back after the last tick
     const uint32_t frustum = g_frustumCalls.exchange(0, std::memory_order_relaxed);
     const uint32_t temporal = g_temporalCalls.exchange(0, std::memory_order_relaxed);
     const uint32_t prev = g_prevCalls.exchange(0, std::memory_order_relaxed);
@@ -1694,6 +1733,12 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_skinFound ? "found: skinning not ready is counted (skin_wait=1 skips such ticks)"
                     : "NOT found: skin_wait= does nothing");
     const bool cascadesFound = CheckCascades(fetch);
+    const stereobuf::Places buffersFound = stereobuf::CheckPlaces(fetch);  // B12-A
+    const bool skyFound = geometry::CheckSkyQuery(fetch);  // B12-B
+    const bool occlusionFound = geometry::CheckOcclusion(fetch);
+    const bool fadesFound = geometry::CheckFades(fetch);
+    const bool lodFound = geometry::CheckLod(fetch);  // B12-F
+    const finish::Places finishFound = finish::CheckPlaces(fetch);  // B12-D
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -1738,6 +1783,11 @@ void Install(uintptr_t base, const std::wstring& dir) {
             }
         }
         g_cascadesHooked.store(static_cast<bool>(g_cascadeFitHook), std::memory_order_release);
+        geometry::HookSky(base, skyFound);  // B12-B: optional; without it the query as before
+        geometry::HookOcclusion(base, occlusionFound);
+        geometry::HookFades(base, fadesFound);
+        geometry::HookLod(base, lodFound);  // B12-F: after HookOcclusion (its parity reads)
+        finish::Hook(base, finishFound);  // B12-D: optional; without it each part as before
         Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X) %s", kCascadeFitDone,
             kCascadeSubmit,
             g_cascadesHooked.load() ? "found and hooked: cascades=left puts the right eye's fit "
@@ -1745,6 +1795,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
                                       "eye's maps"
             : cascadesFound        ? "found but NOT hooked: each eye its own"
                                    : "NOT found: each eye its own");
+        stereobuf::Prepare(base, buffersFound);  // B12-A
         Log("sync stereo: the shadow frame's call (+0x%X -> +0x%X) %s", kShadowFrameSite,
             kShadowFrame,
             g_shadowFrameHooked.load() ? "found and hooked: shadow_frame=left skips it in the "
@@ -1809,6 +1860,8 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_cascadeFitHook = {};
         g_cascadeSubmitHook = {};
         g_cascadesHooked.store(false);
+        geometry::Unhook();  // B12-B
+        finish::Unhook();  // B12-D
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");
@@ -1837,6 +1890,8 @@ void Install(uintptr_t base, const std::wstring& dir) {
     Log("sync stereo: hooked (frame end +0x%X, slot 43 %s, temporal %s, store-prev %s)",
         f.frameEndReturn, g_frustumHook ? "yes" : "NO", g_temporalHook ? "yes" : "NO",
         g_prevHook ? "yes" : "NO");
+    // B12-C (StereoHistoryGame.cpp): per-eye TAA history, present keying, pace, hang guard.
+    if (s.mode == Mode::On && g_planOk.load()) stereohistory::Install(base, dir, text);
 }
 
 Mode CurrentMode() {

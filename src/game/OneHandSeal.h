@@ -16,8 +16,9 @@
 // thumb on the thumb rest (grip, trigger and the rest's touch, all three) and holds it STILL on
 // the chest's centre line kHoldS. The grip alone (the point, every grab: a hilt, the reins, a
 // haft) is never a seal, so it never takes a grab's grip (16:10:17, the left hand two-handing
-// the katana sealed instead). A controller with no thumb-rest sensor (-1): the grip and the
-// trigger held kHoldNoRestS. Still: under kStillMS, and not within kPunchS of a move faster than
+// the katana sealed instead). A controller with no thumb rest (ThumbSense.h, 2026-12-12): the
+// thumb resting on the stick instead (touched, not pressed, inside the dead zone), held
+// kHoldNoRestS. No thumb sensor at all (-1): the grip and the trigger held kHoldNoRestS. Still: under kStillMS, and not within kPunchS of a move faster than
 // kPunchMS (a punch). The other hand may hold the katana, the tanto, a spear or nothing; a free
 // fist near it (within kOtherFist) is the fist seal's forming, not this. Raiken's stance (both
 // fists at the ribs, 20-24 cm to each side) is never on the centre line (kChestSide). Then THAT hand is tipped about 90 degrees forward, back, in (toward the body's middle:
@@ -66,7 +67,7 @@
 namespace tsv::onehandseal {
 
 inline constexpr float kHoldS = 0.30f;       // the fist held at the chest
-inline constexpr float kHoldNoRestS = 0.50f; // the same with no thumb-rest sensor
+inline constexpr float kHoldNoRestS = 0.50f; // the same with no thumb rest (the stick)
 inline constexpr float kStillMS = 0.40f;     // m/s: faster is not held still
 inline constexpr float kPunchMS = 1.50f;     // m/s: a punch
 inline constexpr float kPunchS = 0.40f;      // no seal this soon after one
@@ -266,7 +267,8 @@ struct Input {
     bool turnValid[2] = {false, false};
     float turn[2][4] = {{0, 0, 0, 1}, {0, 0, 0, 1}};
     bool free[2] = {false, false};  // the hand holds nothing (no weapon, gadget, scabbard, rein)
-    int rest[2] = {-1, -1};     // the thumb rest's touch: -1 no such sensor, 0 or 1
+    int rest[2] = {-1, -1};     // the thumb down (ThumbSense.h DownOf): -1 no sensor, 0 or 1
+    bool stickThumb[2] = {false, false};  // ... read on the stick (no thumb rest): kHoldNoRestS
     Busy busy;
     float hold = 0.2f;          // hand_signs.txt's hold
     float timeout = 2.0f;       // between tips
@@ -365,8 +367,8 @@ public:
                 state_ = State::Forming;
                 side_ = at;
                 held_ += dt;
-                // No thumb-rest sensor: the grip and trigger held longer.
-                const float need = !fist && in.rest[at] < 0 ? kHoldNoRestS : kHoldS;
+                // No real thumb rest (the stick, or no sensor): held longer.
+                const float need = !fist && (in.rest[at] < 0 || in.stickThumb[at]) ? kHoldNoRestS : kHoldS;
                 if (held_ >= need) Enter(in, &out);
             } else {
                 state_ = State::Idle;

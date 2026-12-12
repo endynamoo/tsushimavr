@@ -11,6 +11,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/HeapWatchGame.h"
 
 namespace tsv::hudnotice {
 namespace {
@@ -174,6 +175,7 @@ void OnInsert(SafetyHookContext& ctx) {
                                                   : "shown (the game's)";
     char count[48] = "";
     if (v == Verdict::Stamp) {
+        tsv::heapwatch::Event("hud: a notice stamped out");
         std::snprintf(count, sizeof(count), "%u stamped so far)", g_stamped.load(std::memory_order_relaxed));
     }
     Log("hud notice: kind %d %s (%s) into letterbox %d %s%s: %s%s; message %p, layout %016llX; "

@@ -193,6 +193,31 @@ int main() {
         Check("sensor: nosensor still refuses a thumb that is on a rest", Check(ns, chamber, mixed, place) == Miss::ThumbOnRest);
     }
 
+    // --- No thumb rest: the sticks (ThumbSense.h) ------------------------------------------------
+    {
+        const Settings s = On();
+        raiken::Place place[2], rp[2];
+        // Thumbs resting on the sticks: down (rest 1, on 1): Raiken, not Ibuki.
+        raiken::PoseInput down = Ribs();
+        for (int side = 0; side < 2; ++side) down.rest[side] = down.thumbOn[side] = 1;
+        Check("sticks: thumbs resting on the sticks is Raiken", Check(s, chamber, down, place) == Miss::ThumbOnRest &&
+                                                                    raiken::Check(chamber, down, rp) == raiken::Miss::None);
+        // Thumbs off the sticks (rest 0, on 0): Ibuki, not Raiken.
+        raiken::PoseInput off = Ribs();
+        for (int side = 0; side < 2; ++side) off.rest[side] = off.thumbOn[side] = 0;
+        Check("sticks: thumbs off the sticks is Ibuki", Check(s, chamber, off, place) == Miss::None &&
+                                                            raiken::Check(chamber, off, rp) == raiken::Miss::Thumbs);
+        // A thumb touching but pushing its stick (Between: rest 0, on 1): neither.
+        raiken::PoseInput pushing = off;
+        pushing.thumbOn[1] = 1;
+        Check("sticks: a thumb pushing its stick is neither", Check(s, chamber, pushing, place) == Miss::ThumbOnRest &&
+                                                                  raiken::Check(chamber, pushing, rp) == raiken::Miss::Thumbs);
+        // Not known (no sensor): as before, not offered.
+        raiken::PoseInput unknown = Ribs();
+        unknown.rest[0] = unknown.thumbOn[0] = -1;
+        Check("sticks: a thumb not known is no sensor", Check(s, chamber, unknown, place) == Miss::NoSensor);
+    }
+
     // --- The still hold -----------------------------------------------------------------------
     {
         const Settings s = On();

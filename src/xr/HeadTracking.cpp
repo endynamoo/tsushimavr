@@ -59,7 +59,9 @@
 #include "game/AutoCalibrate.h"
 #include "game/CalibrationPrompt.h"
 #include "game/CameraProbe.h"
+#include "game/StereoHistoryGame.h"
 #include "game/SyncStereoGame.h"
+#include "game/StereoGeometryGame.h"
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkip.h"
 #include "game/CutsceneSkipGame.h"
@@ -73,6 +75,7 @@
 #include "game/SneakNotice.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/ThumbSense.h"
 #include "game/DirectAsk.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
@@ -292,6 +295,8 @@ bool g_screenFromHead = false;
 bool g_cylinderExtension = false;
 uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
+std::atomic<float> g_gripValue[2] = {0.0f, 0.0f};  // the squeeze as read (GripValue)
+std::atomic<uint64_t> g_gripValueTick[2] = {0, 0};   // when it was read
 std::atomic<uint64_t> g_armSprintTick{0};       // GetTickCount64 while the arm sprint drives, or 0
 std::atomic<uint64_t> g_triggerTick[2] = {0, 0};  // the same for each trigger (pulled past half)
 // The fist gate (game/FistGate.h): the player's own grips for the fists (g_gripTick is the grip
@@ -315,6 +320,15 @@ std::atomic<int> g_leftStickSensor{-1};
 std::atomic<float> g_leftStickAmount{0.0f};
 std::atomic<float> g_leftStickUp{0.0f};  // its push up, -1 to 1 (the standoff's kick)
 std::atomic<uint64_t> g_thumbSensorTick{0};
+// Thumb sense (game/ThumbSense.h, thumb_rest.txt): each hand's thumb as the gestures read it
+// (the XR thread writes, each PollActions), and the left one for the challenge's thread.
+namespace thumbsense = tsv::thumbsense;
+thumbsense::Reading g_thumb[2];
+std::atomic<int> g_leftThumbDown{-1};
+std::atomic<bool> g_leftThumbOnStick{false};
+std::atomic<uint64_t> g_leftThumbTick{0};
+// Asked again (the controllers changed: XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED).
+std::atomic<bool> g_thumbSourcesAsk{true};
 std::atomic<uint64_t> g_stowTick{0};
 std::atomic<uint64_t> g_startPress{0};
 std::atomic<uint64_t> g_yPress{0};
@@ -1045,6 +1059,161 @@ XrVector2f VectorState(XrAction action, XrPath hand) {
     return state.currentState;
 }
 
+// Thumb sense (game/ThumbSense.h): how many sources the runtime bound to `action` for each
+// hand (`counts`, -1 while that hand has no controller), and their paths and names (`names`).
+void CountBoundSources(XrAction action, int counts[2], std::string* names) {
+    XrPath profile[2] = {XR_NULL_PATH, XR_NULL_PATH};
+    for (int hand = 0; hand < 2; ++hand) {
+        XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};
+        if (XR_SUCCEEDED(xrGetCurrentInteractionProfile(g_session, g_handPaths[hand], &state))) {
+            profile[hand] = state.interactionProfile;
+        }
+        counts[hand] = profile[hand] == XR_NULL_PATH ? -1 : 0;
+    }
+    XrBoundSourcesForActionEnumerateInfo info{XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO};
+    info.action = action;
+    uint32_t count = 0;
+    if (XR_FAILED(xrEnumerateBoundSourcesForAction(g_session, &info, 0, &count, nullptr))) {
+        counts[0] = counts[1] = -1;
+        return;
+    }
+    std::vector<XrPath> sources(count);
+    if (count > 0 &&
+        XR_FAILED(xrEnumerateBoundSourcesForAction(g_session, &info, count, &count, sources.data()))) {
+        counts[0] = counts[1] = -1;
+        return;
+    }
+    sources.resize(count);
+    for (const XrPath source : sources) {
+        char path[XR_MAX_PATH_LENGTH] = "";
+        uint32_t size = 0;
+        if (XR_FAILED(xrPathToString(g_instance, source, sizeof(path), &size, path))) {
+            path[0] = '\0';
+        }
+        int hand = -1;
+        if (std::strncmp(path, "/user/hand/left/", 16) == 0) hand = 0;
+        if (std::strncmp(path, "/user/hand/right/", 17) == 0) hand = 1;
+        char name[256] = "";
+        XrInputSourceLocalizedNameGetInfo nameInfo{XR_TYPE_INPUT_SOURCE_LOCALIZED_NAME_GET_INFO};
+        nameInfo.sourcePath = source;
+        nameInfo.whichComponents = XR_INPUT_SOURCE_LOCALIZED_NAME_INTERACTION_PROFILE_BIT |
+                                   XR_INPUT_SOURCE_LOCALIZED_NAME_COMPONENT_BIT;
+        if (XR_FAILED(xrGetInputSourceLocalizedName(g_session, &nameInfo, sizeof(name), &size, name))) {
+            std::snprintf(name, sizeof(name), "no name");
+        }
+        *names += std::string(path[0] ? path : "an unnamed source") + " (" + name + "); ";
+        if (hand >= 0 && counts[hand] >= 0) ++counts[hand];
+    }
+}
+
+// Each hand's mode (ThumbSense.h Decide), from the bound sources and thumb_rest.txt.
+struct ThumbSources {
+    int rest[2] = {-1, -1};
+    int stick[2] = {-1, -1};
+    thumbsense::Pick pick = thumbsense::Pick::Auto;
+    thumbsense::Mode mode[2] = {thumbsense::Mode::Rest, thumbsense::Mode::Rest};
+};
+
+// Each sample (the XR thread): the bound sources asked once per controller (again when the
+// controllers change, and every 2 s while a hand has none), thumb_rest.txt every 2 s, and each
+// hand's thumb read into g_thumb. Logs the mode of each hand when it changes.
+void UpdateThumbSense(uint64_t now) {
+    static ThumbSources src;
+    static thumbsense::Hand hands[2];
+    static uint64_t askedTick = 0, fileTick = 0;
+    static bool logged[2] = {};
+    static thumbsense::Mode loggedMode[2] = {};
+    bool changed = false;
+    if (fileTick == 0 || now - fileTick >= 2000) {
+        fileTick = now;
+        bool exists = false;
+        const std::string text = switches::SwitchText(g_exeDir, L"thumb_rest.txt", &exists);
+        const thumbsense::Pick pick = thumbsense::ParsePick(exists, text);
+        if (pick != src.pick || askedTick == 0) {
+            if (pick != src.pick) changed = true;
+            src.pick = pick;
+            Log("thumb sense: thumb_rest.txt says %s", thumbsense::PickName(pick));
+        }
+    }
+    const bool unknownHand = src.rest[0] < 0 || src.rest[1] < 0;
+    if (g_thumbSourcesAsk.exchange(false, std::memory_order_relaxed) || askedTick == 0 ||
+        (unknownHand && now - askedTick >= 2000)) {
+        askedTick = now;
+        int rest[2], stick[2];
+        std::string restNames, stickNames;
+        CountBoundSources(g_leftRestTouchAction, rest, &restNames);
+        CountBoundSources(g_leftStickTouchAction, stick, &stickNames);
+        if (rest[0] != src.rest[0] || rest[1] != src.rest[1] || stick[0] != src.stick[0] ||
+            stick[1] != src.stick[1]) {
+            Log("thumb sense: bound to the thumb rest's touch: %s", restNames.empty() ? "nothing" : restNames.c_str());
+            Log("thumb sense: bound to the stick's touch: %s", stickNames.empty() ? "nothing" : stickNames.c_str());
+        }
+        for (int hand = 0; hand < 2; ++hand) {
+            if (rest[hand] != src.rest[hand] || stick[hand] != src.stick[hand]) {
+                Log("thumb sense: the %s controller has %d thumb-rest source(s) and %d stick-touch "
+                    "source(s) (-1: no controller yet)",
+                    hand == 0 ? "left" : "right", rest[hand], stick[hand]);
+                hands[hand].NewController();
+                changed = true;
+            }
+            src.rest[hand] = rest[hand];
+            src.stick[hand] = stick[hand];
+        }
+    }
+    if (changed) {
+        for (int hand = 0; hand < 2; ++hand) {
+            src.mode[hand] = thumbsense::Decide(src.pick, src.rest[hand], src.stick[hand]);
+        }
+    }
+    for (int hand = 0; hand < 2; ++hand) {
+        const XrPath path = g_handPaths[hand];
+        thumbsense::Sample sample;
+        sample.now = now;
+        const XrAction sensors[2] = {g_leftRestTouchAction, g_leftStickTouchAction};
+        int read[2] = {-1, -1};
+        for (int i = 0; i < 2; ++i) {
+            XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+            info.action = sensors[i];
+            info.subactionPath = path;
+            XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+            if (XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive) {
+                read[i] = state.currentState ? 1 : 0;
+            }
+        }
+        sample.rest = read[0];
+        sample.stickTouch = read[1];
+        const XrVector2f stick = VectorState(g_stickAction, path);
+        sample.stick = std::sqrt(stick.x * stick.x + stick.y * stick.y);
+        sample.stickClick = BoolState(hand == 0 ? g_leftStickClickAction : g_rightStickClickAction, path);
+        bool demoted = false;
+        g_thumb[hand] = hands[hand].Update(src.pick, src.mode[hand], sample, &demoted);
+        if (demoted) {
+            Log("thumb sense: the %s thumb rest read nothing for %llu s while the stick's touch changed "
+                "%d times: read from the stick now (thumb_rest.txt yes keeps the thumb rest)",
+                hand == 0 ? "left" : "right",
+                static_cast<unsigned long long>(thumbsense::kDeadRestMs / 1000),
+                hands[hand].deadRest().changes());
+        }
+        if (!logged[hand] || loggedMode[hand] != g_thumb[hand].mode) {
+            logged[hand] = true;
+            loggedMode[hand] = g_thumb[hand].mode;
+            Log("thumb sense: the %s thumb is read from %s (decided: %s, thumb_rest.txt %s)",
+                hand == 0 ? "left" : "right", thumbsense::ModeName(g_thumb[hand].mode),
+                thumbsense::ModeName(src.mode[hand]), thumbsense::PickName(src.pick));
+        }
+    }
+    g_leftThumbDown.store(thumbsense::DownOf(g_thumb[0].state), std::memory_order_relaxed);
+    g_leftThumbOnStick.store(g_thumb[0].mode == thumbsense::Mode::Stick, std::memory_order_relaxed);
+    g_leftThumbTick.store(now, std::memory_order_relaxed);
+}
+
+// The thumb down on that hand (ThumbSense.h DownOf: -1 not known, 0, 1), as last read.
+int ThumbDown(int side) { return thumbsense::DownOf(g_thumb[side].state); }
+// The thumb on anything that counts (ThumbSense.h OnOf), for Ibuki.
+int ThumbOn(int side) { return thumbsense::OnOf(g_thumb[side].state); }
+// Read on the stick (the controller has no thumb rest).
+bool ThumbOnStick(int side) { return g_thumb[side].mode == thumbsense::Mode::Stick; }
+
 // While drawn, the right stick turns the game camera to the bow's line (modes 2 and 3),
 // unless the player pushes the stick; and the string's tension is felt in both hands,
 // under any pulse.
@@ -1518,15 +1687,9 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
 // bow keeps its triggers when it has them). `grips` are the player's own.
 std::atomic<bool> g_gadgetGrip[2] = {};  // the grip took a gadget: the sword leaves it
 
-// The thumb on that hand's thumb rest (the action is bound on both hands).
-bool ThumbOnRest(int side) {
-    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
-    info.action = g_leftRestTouchAction;
-    info.subactionPath = g_handPaths[side];
-    XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
-    return XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive &&
-           state.currentState;
-}
+// The thumb down on that hand: on its thumb rest, or on the stick where there is none
+// (thumb sense, game/ThumbSense.h).
+bool ThumbOnRest(int side) { return ThumbDown(side) == 1; }
 
 // The horse call (HorseCall.h, horse_call.txt): a thumb on either thumb rest with that hand
 // at the mouth, as a whistle, presses the game's call.
@@ -1649,8 +1812,8 @@ void PlayHorseCall(input::GamepadState* pad) {
         if (!logged || next.on != config.on || next.mouth != config.mouth ||
             next.button != config.button) {
             logged = true;
-            Log("horse: the call is %s: a thumb on either thumb rest, that hand within %.0f cm "
-                "of the mouth and no grip held, presses %s",
+            Log("horse: the call is %s: a thumb on either thumb rest (or on the stick, without one), "
+                "that hand within %.0f cm of the mouth and no grip held, presses %s",
                 next.on ? "ON" : "off (horse_call.txt 0)", next.mouth,
                 hc::ButtonName(next.button));
         }
@@ -1674,8 +1837,9 @@ void PlayHorseCall(input::GamepadState* pad) {
     }
     const bool direct = da::On(da::Action::HorseCall);
     if (caller.Update(config, hands, now)) {
-        Log("horse: %s thumb on the rest at the mouth (%.0f cm): the call, %s",
-            caller.side() == 0 ? "left" : "right", hands[caller.side()].mouth,
+        Log("horse: %s thumb on %s at the mouth (%.0f cm): the call, %s",
+            caller.side() == 0 ? "left" : "right",
+            ThumbOnStick(caller.side()) ? "the stick (no thumb rest)" : "the rest", hands[caller.side()].mouth,
             direct ? "asked of the game by key (vr_input.txt horse_call_direct)"
                    : hc::ButtonName(config.button));
         PulseHand(caller.side(), 0.4f, 60000000);
@@ -1781,13 +1945,7 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
             in.inZone = g_bowReachTick != 0 && now - g_bowReachTick <= 200 &&
                         g_bowReach.quiver.in && !g_bowReach.quiverInFront;
         }
-        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
-        info.action = g_leftRestTouchAction;  // bound on both hands
-        info.subactionPath = g_handPaths[1];
-        XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
-        if (XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive) {
-            in.rest = state.currentState ? 1 : 0;
-        }
+        in.rest = ThumbDown(1);  // the thumb rest, or the stick without one (ThumbSense.h)
         const XrPath hand = g_handPaths[1];
         in.trigger = FloatState(g_triggerAction, hand) > 0.1f;
         in.grip = grips[1] || FloatState(g_gripAction, hand) > 0.15f;
@@ -4651,14 +4809,10 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
     if (!any && g_oneHand.state() == onehandseal::State::Idle) return onehandseal::Output();
     for (int side = 0; side < 2; ++side) {
         in.free[side] = camera::HandFree(side);
-        // The thumb rest's touch (the third of the seal's three: grip, trigger, rest).
-        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
-        info.action = g_leftRestTouchAction;  // bound on both hands
-        info.subactionPath = g_handPaths[side];
-        XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
-        in.rest[side] = XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive
-                            ? (state.currentState ? 1 : 0)
-                            : -1;
+        // The thumb down (the third of the seal's three: grip, trigger, thumb): on the thumb
+        // rest, or on the stick where there is none (ThumbSense.h; then held kHoldNoRestS).
+        in.rest[side] = ThumbDown(side);
+        in.stickThumb[side] = ThumbOnStick(side);
     }
     {
         const vrmenu::Busy menuBusy = VrMenuBusy();
@@ -4681,8 +4835,9 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
             Log("one-hand seal: the %s hand is a fist at the chest (%s): its grip and trigger kept from "
                 "the game",
                 out.side == 0 ? "left" : "right",
-                in.rest[out.side] < 0 ? "no thumb-rest sensor: the grip and trigger held 0.5 s"
-                                      : "grip, trigger and thumb rest");
+                in.rest[out.side] < 0      ? "no thumb sensor: the grip and trigger held 0.5 s"
+                : in.stickThumb[out.side] ? "grip, trigger and the thumb on the stick (no thumb rest): held 0.5 s"
+                                          : "grip, trigger and thumb rest");
         }
     }
     if (out.entered && out.fist) {
@@ -4846,13 +5001,9 @@ void UpdateRaikenStance(bool blocked) {
         in.grip[side] = FloatState(g_gripAction, hand);
         in.trigger[side] = FloatState(g_triggerAction, hand);
         in.free[side] = !blocked && fresh && empty[side];
-        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
-        info.action = g_leftRestTouchAction;  // bound on both hands
-        info.subactionPath = hand;
-        XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
-        in.rest[side] = XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state)) && state.isActive
-                            ? (state.currentState ? 1 : 0)
-                            : -1;
+        // The thumbs: on the thumb rests, or on the sticks where there are none (ThumbSense.h).
+        in.rest[side] = ThumbDown(side);
+        in.thumbOn[side] = ThumbOn(side);
     }
     raiken::UpdateStance(in);
     // Ibuki (Ibuki.h): the same rib chamber with the thumbs off the rests fills Ki. Both hands
@@ -4982,6 +5133,7 @@ void PollActions(XrTime time) {
         return;
     }
     ReadControllerOverlay();
+    UpdateThumbSense(GetTickCount64());  // before every gesture that reads the thumbs
 
     input::GamepadState pad{};
     pad.a = BoolState(g_aAction, g_handPaths[1]);
@@ -5061,6 +5213,10 @@ void PollActions(XrTime time) {
     {
         const float grip[2] = {FloatState(g_gripAction, g_handPaths[0]),
                                FloatState(g_gripAction, g_handPaths[1])};
+        for (int side = 0; side < 2; ++side) {
+            g_gripValue[side].store(grip[side], std::memory_order_relaxed);
+            g_gripValueTick[side].store(GetTickCount64(), std::memory_order_relaxed);
+        }
         const float trigger[2] = {pad.leftTrigger, pad.rightTrigger};
         menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x,
                             time);
@@ -7014,6 +7170,8 @@ void PaceGamePresent() {
     static double loggedRate = -1.0;
     static bool loggedAlternating = false;
     if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    // B12-C pace=pair: a native pair's second present goes at once (the grid is the pairs').
+    if (stereohistory::PaceSkipsThisPresent(syncstereo::PairsPerTick())) return;
     const uint64_t tick = GetTickCount64();
     if (lastRead == 0 || tick - lastRead >= 1000) {
         lastRead = tick;
@@ -7104,6 +7262,8 @@ void PaceOnce() {
 }
 
 void OnGameFrame(ID3D12Resource* backbuffer, uint32_t width, uint32_t height, int) {
+    // B12-C: this present's engine frame id and its place in the tick (present_key=, pace=).
+    stereohistory::NotePresent();
     // The presenting thread, and where the cap waits (render/FrameGenPolicy.h ChoosePace).
     const bool paceHere = upscale::NotePresent();
     OnGameFrameBody(backbuffer, width, height);
@@ -7172,6 +7332,7 @@ void OnGameFrameBody(ID3D12Resource* backbuffer, uint32_t width, uint32_t height
     }
 
     capture::RenderedView view = camera::RenderedViewFor(probe::FrameIndex());
+    stereohistory::KeyedView(&view, syncstereo::PairsPerTick());  // B12-C present_key=frame
     if (!g_immersive.load(std::memory_order_relaxed)) {
         view.vr = false;
         view.why = floatui::Why::Unfocused;
@@ -8615,6 +8776,9 @@ void PumpEvents(bool& running, bool& beginSession) {
                     break;
             }
         }
+        if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+            g_thumbSourcesAsk.store(true, std::memory_order_relaxed);  // thumb sense: the controllers changed
+        }
         if (event.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
             const auto* changed =
                 reinterpret_cast<XrEventDataDisplayRefreshRateChangedFB*>(&event);
@@ -8985,6 +9149,17 @@ void ThreadMain() {
                 view.pose.position = {head.position[0], head.position[1], head.position[2]};
                 view.pose.orientation = {head.orientation[0], head.orientation[1],
                                          head.orientation[2], head.orientation[3]};
+                // Native stereo's eye_frustum=1 (docs/NATIVE-STEREO.md B12-B): a pair's image
+                // drawn with its eye's own off-axis frustum is shown with it.
+                float own[4];
+                if (!g_reproject && image.pair != 0 && syncstereo::PairsPerTick() &&
+                    syncstereo::geometry::ShownEyeFrustum(image.eye, image.tanH, image.tanV, own)) {
+                    view.fov.angleLeft = std::atan(own[0]);
+                    view.fov.angleRight = std::atan(own[1]);
+                    view.fov.angleUp = std::atan(own[2]);
+                    view.fov.angleDown = std::atan(own[3]);
+                    continue;
+                }
                 view.fov.angleRight = std::atan(image.tanH);
                 view.fov.angleLeft = -view.fov.angleRight;
                 view.fov.angleUp = std::atan(image.tanV);
@@ -9777,6 +9952,17 @@ bool GripHeld(int hand) {
     return tick != 0 && GetTickCount64() - tick <= 200;
 }
 
+float GripValue(int hand) {
+    if (hand < 0 || hand > 1) {
+        return -1.0f;
+    }
+    const uint64_t tick = g_gripValueTick[hand].load(std::memory_order_relaxed);
+    if (tick == 0 || GetTickCount64() - tick > 200) {
+        return -1.0f;
+    }
+    return g_gripValue[hand].load(std::memory_order_relaxed);
+}
+
 bool ArmSprintDriving() {
     const uint64_t tick = g_armSprintTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 300;
@@ -9854,6 +10040,14 @@ bool RightStickHeld() {
 bool LeftStickTouched() {
     const uint64_t tick = g_stickTouchTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 200;
+}
+
+bool LeftThumbSense(int* down, bool* onStick) {
+    const uint64_t tick = g_leftThumbTick.load(std::memory_order_relaxed);
+    const bool fresh = tick != 0 && GetTickCount64() - tick <= 200;
+    *down = fresh ? g_leftThumbDown.load(std::memory_order_relaxed) : -1;
+    *onStick = fresh && g_leftThumbOnStick.load(std::memory_order_relaxed);
+    return fresh;
 }
 
 bool LeftThumbSensors(int* rest, int* stickTouch, float* stick) {

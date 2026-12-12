@@ -701,3 +701,133 @@ game ended them, M NOT kept: table full); guard on`, and at start `spawn: the ro
 guard (+0xB499E0 ...) installed`. The callers name what releases the roster too early. Fix that
 next, at its source.
 
+
+## The heap corruption (2026-12-11 17:02 and 17:23, 2026-12-12 10:08): the save component's member bytes
+
+Three crashes died in the small-block allocator's pop (+0xE944B5 / +0xE949B5): a freed block's
+first 8 bytes had been overwritten. Every crashing session had members of ours in the game's
+rosters. The roster's entity carries a save component (0x13, found with
+`+0x92DCA0(entity, 0x13, +0x7035C0())` after the entity's kind byte matches, as `+0xB4A640` does)
+with two arrays, sized to the member count **once** by `+0xB49CA0` [static]:
+
+- the save slots at +0x20 (array +0x30, count +0x38, capacity +0x44; 16 bytes a member:
+  {the container, the team, a handle}). Its unchecked write `+0xCA3E50` (from `+0xB4D920`) already
+  had a net that skipped it (14 to 122 a session);
+- **the member bytes at +0x48** (count +0x50, capacity +0x5C; 2 bytes a member: the state, then the
+  `+0xC6` flag). Nothing covered them. Two unchecked writes:
+  - `+0xB4DBF0` (from `+0xB4AB10`, the member state setter, so at **every death**, and from
+    `+0xB4A320`, `+0xB4A610`, `+0xB4AD80`) writes the state of **every** member `i < [roster+0x228]`
+    to `[arr + 2i]` (`+0xB4DCCB mov [rdx+rbx],al`), with no look at +0x50;
+  - `+0xB4A640` (from `+0x945CA0`) writes one member's flag to `[arr + 2i + 1]` (`+0xB4A6CA`), with
+    `i = -1` when the member is not in the list.
+
+The arrays grow by powers of two from 8 (`+0x6FF040`), so a member of ours past the capacity
+writes into the next heap block. That matches the bad links [guess, strong]: 17:02's
+`0x3009400A800` is that session's heap pointer `0x3C29400A800` with only byte 4 zeroed (a state
+byte, an even offset); `0xD900` is a link with its even bytes (states) and two odd bytes (flags)
+written over. The third value (-1 in bin 0x200) is not explained by these bytes [guess: another
+writer, or the same list once broken].
+
+The fix (`SaveArrayGrowTo`, `SaveArrayGrowForIndex`, `SaveSlotsCapacity` in `SpawnSystem.h`; the
+game side in `SpawnSystem.cpp`):
+
+1. after each member of ours (`Spawn`, next to the +0x180 growth), both arrays grow to the member
+   count with the game's own grow calls (`+0x6FF040` for the bytes, `+0x5AC600` for the slots, at
+   the game's capacity rule), new entries as `+0xB49CA0` makes them (bytes 0, slots
+   `{container, -1, -1}`), and the component is marked dirty (bits 1 and 2, `+0x92D020`). An array
+   the game has not sized yet (count 0) is left alone: `+0xB49CA0` sizes it to the whole count;
+2. nets at the state write (`+0xB4DCBF`), the flag write (`+0xB4A6B4`) and the existing save-slot
+   write (`+0xB4D9A6`): an index past its array grows the arrays first (a reload can read a
+   shorter array back from the save, `+0xB4BAA0`), and the write is skipped only if they could not
+   grow (or the index is no member's, such as -1).
+
+Every call and layout used is checked byte for byte at start. Logs: at start `spawn: the roster
+save component's per-member arrays (member bytes +0x48, save slots +0x20): grown ... ready; the
+nets at the state write (+0xB4DCBF) installed and the flag write (+0xB4A6B4) installed`; each grow
+or skip (the first 4, then one in 10 s) `spawn: the save component C of roster R (N members, index
+I) at <where>: member bytes 3 -> 5, save slots 3 -> 5 (K so far; thread T)`; every 10 s `spawn:
+save component arrays: N grown after members of ours (...); grown at the game's writes: state 0,
+flag 0, save slot 0 (0 expected); writes past them skipped: state 0, flag 0 (0 expected); 0 grow
+faults (ready; nets on, on)`. The old line's `save-slot writes past their array skipped` should
+now stay at 0.
+
+Checked for other per-member arrays [static]: every function that reads the member count
+(+0x228) next to the member list (+0x220) and allocates (`sweep`), and every "index of a member in
+the list" loop (`+0xB4A060`, `+0xB4A410`, `+0xB4A640`). The only arrays indexed by member index
+are the roster's +0x180 slots (grown since crash 13) and these two. `+0xB4A060` reads the flag byte
+unchecked (a read, left as it is); `+0xB4A410`'s callers go to `+0xB4A6F0` (the +0x180 and
+save-slot nets) and `+0xB4BA50` (the member list itself). Other users of +0x228 copy members into
+their own lists.
+
+### The third crash (2026-12-12 10:08:53, +0xE949B5): not explained yet
+
+What the dump shows [verified, from tsushimavr_crash_20261212_100853.dmp]: the allocator's bin table
+(the global at +0x199E338) sends the 0x1DF-byte request (made while the reload builds its entities:
++0x9A18DB, +0x9D5C85, +0x81FA89, +0x9D2504) to the descriptor at 0x2E0CC005108. It holds 0x200-byte
+blocks, has 127 of 127 blocks carved, and 84 live before this pop, so 43 should have been free. Its
+free-list **head** (+0x10) is -1. The fault is the read of that head, not of a link deeper in the list.
+So a block that an earlier pop handed out had -1 in its first 8 bytes. The slab pages themselves are
+not in the dump. The other bins' heads in the dump look sane.
+
+Ruled out [static unless marked]:
+- **The spawner's per-member arrays.** In that session the largest roster had 15 members (indices up
+  to 14, log). The member list (8 bytes a member), the +0x180 slots (16 bytes, sized exactly), the
+  save slots (16 bytes, capacity 16) and the member bytes (2 bytes, capacity 16) all stay below 0x100
+  bytes, so none of them is in the 0x200 bin. Writing a whole -1 qword is also beyond the member
+  bytes: a state can be 0xFF (+0x945730 returns -1 for a member with no roster and no person), but
+  the flag bytes are only 0 or 1.
+- **The pool constructor (+0x9F2070) the mod raises.** Its -1 stores go to its own 8-entry ring at
+  +0x1080, which is masked with `& 7`. Its slots (+0x1048) and its +0x1060 array are allocated with the
+  raised count.
+- **The game's indexed -1 qword stores.** Of the 62 in the exe, the ones near rosters (+0xB638C0) fill
+  their own temporary lists, which grow before each push.
+- **The real-hit tag free (+0x4BE270 from RealHit CleanUp).** The request is zeroed before every hit
+  and +0x84BA70 clears +0xC0, so there is no double free.
+- **The ragdoll's pose writes.** They go into the game's own job buffer, inside its hook. They are
+  refused when a joint is NaN, and two NaN floats are the only float pattern that makes a -1 qword.
+
+Still open [guess]: a chain from an earlier break in another bin (a bad link hands out memory inside
+a 0x200 page, and its new owner writes -1 there), or a writer outside the spawner. The decapitation
+at 10:08:48.8, the corpse ragdoll up to 10:08:51.8 and the reload's teardown all came within 5 s
+before the crash. To catch it, the next step is to check the 0x200 bin's free list (and the 0x10 and
+0x20 bins) from the HeapNet on fix/crash-death at each mod event, so the first bad link is stamped
+with the event before it.
+
+### The heap tripwire (HeapWatch.h): to name the third crash's writer
+
+The game's small-block heap is mimalloc v2 [static: the 32 MB segments, the 0x50-byte page
+descriptors at +0x108, the "expand 32-byte k" random state in the dump]. Each thread has its own
+heap; the main one is at +0x199E338, and its +0xB20 holds the owner's TEB. **There is no lock per
+bin.** A page's free and local free lists belong to the owner thread alone; other threads' frees
+go to the page's thread-free list (+0x28). So the tripwire reads the lists only on the owner
+thread, where nothing can move them between two reads. A bad value is confirmed by a second read
+of the same place before it is reported.
+
+What it checks: every page in the main heap's 75 queues (up to 64 a queue, 2048 in all), and the
+head plus 3 links of each page's free and local free lists. A link is good when it is 0, or an
+8-aligned address in the page's segment whose slice descriptor (minus its +4 offset) is that page.
+That is the game's own page-of-a-pointer, at +0xE94CB6.
+
+When it checks:
+- at each mod event, when the event runs on the owner thread (at most once a millisecond);
+- every 500 ms from the spawn system's tick.
+
+Events on other threads (the pose jobs) are only recorded. The ring keeps the last 16 events with
+their thread and time.
+
+The events: a member added, a member left, persons let go at calm stop, a roster of ours ended,
+a pool raised, the dead pool resized, an item grant blocked, a notice stamped out, a stray pause
+let go, Jin downed, died or back, a new world, the mod's head written, the game's head row
+taken, a flying head taken, the seam collapse written, a ragdoll taken, its pose written, and a
+ragdoll released.
+
+The switch: `heap_net.txt` with `watch 0` turns it off. It is on without the file.
+
+Logs:
+- at start: `heap watch: on (the main small-block heap at +0x199E338 ...)`
+- every 10 s: `heap watch: on; N checks at the mod's events, S sweeps (500 ms), R events on other
+  threads recorded only; the last check read P pages and L links; 0 bad link(s) found (0 expected), 0
+  unreadable, 0 not confirmed by a second read`
+- on a break (once per bin, then one in 10 s): `heap watch: BAD free list: the bin of 0x200-byte
+  blocks, page P (U used): its free list's head is 0xFFFFFFFFFFFFFFFF (not an address); found at
+  <event or the 500 ms sweep> (thread T). The mod's last events, latest first: ...`

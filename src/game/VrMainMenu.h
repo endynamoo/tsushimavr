@@ -488,7 +488,7 @@ inline const char* PageName(Page p) {
     return "?";
 }
 
-enum class Item { None, Continue, Load, NewGame, StartFresh, PracticeYard, Settings, Quit, AutoLoad, Save, Back, Yes, No };
+enum class Item { None, Continue, Load, NewGame, StartFresh, PracticeYard, Settings, Quit, AutoLoad, Save, Back, Yes, No, Recalibrate };
 
 inline const char* ItemName(Item i) {
     switch (i) {
@@ -505,6 +505,7 @@ inline const char* ItemName(Item i) {
         case Item::Back: return "Back";
         case Item::Yes: return "Yes";
         case Item::No: return "No";
+        case Item::Recalibrate: return "Recalibrate";
     }
     return "?";
 }
@@ -537,7 +538,10 @@ inline std::vector<Button> Buttons(const View& v) {
             out.push_back({Item::StartFresh, -1, 40, 364, 600, 424, lit && v.startFresh});
             out.push_back({Item::PracticeYard, -1, 40, 440, 600, 500, lit && v.yard && v.hasSave});
             out.push_back({Item::Settings, -1, 640, 96, 920, 156, lit});
-            out.push_back({Item::Quit, -1, 640, 172, 920, 232, lit});
+            // The body's calibration again (AutoCalibration.h RequestNow): it runs by itself on
+            // the first start only (the owner, 2026-12-12).
+            out.push_back({Item::Recalibrate, -1, 640, 172, 920, 232, lit});
+            out.push_back({Item::Quit, -1, 640, 248, 920, 308, lit});
             out.push_back({Item::AutoLoad, -1, 40, 548, 920, 616, true});
             break;
         }
@@ -574,7 +578,7 @@ inline int HitButton(const std::vector<Button>& buttons, float u, float v) {
 
 // --- The state machine --------------------------------------------------------------------
 
-enum class Action { None, Continue, LoadSlot, NewGame, StartFresh, Settings, Quit, AutoLoadOn, AutoLoadOff, PracticeYard };
+enum class Action { None, Continue, LoadSlot, NewGame, StartFresh, Settings, Quit, AutoLoadOn, AutoLoadOff, PracticeYard, Recalibrate };
 
 inline const char* ActionName(Action a) {
     switch (a) {
@@ -588,9 +592,14 @@ inline const char* ActionName(Action a) {
         case Action::AutoLoadOn: return "Auto load on";
         case Action::AutoLoadOff: return "Auto load off";
         case Action::PracticeYard: return "Practice yard";
+        case Action::Recalibrate: return "Recalibrate";
     }
     return "?";
 }
+
+// The line under the rows after Recalibrate.
+inline constexpr const char* kRecalibrateStatus =
+    "Recalibrate: once you are in the game, a panel asks you to stand in a T.";
 
 inline constexpr float kPress = 0.5f;       // a trigger at least this far: pulled
 inline constexpr float kRelease = 0.3f;     // under this: let go
@@ -849,6 +858,11 @@ private:
                 break;
             case Item::StartFresh:
                 out->action = Action::StartFresh;  // the game side answers (SetStatus)
+                break;
+            case Item::Recalibrate:
+                // The menu stays; the prompt comes up once the game is in play.
+                out->action = Action::Recalibrate;
+                status_ = kRecalibrateStatus;
                 break;
             case Item::Settings:
                 out->action = Action::Settings;

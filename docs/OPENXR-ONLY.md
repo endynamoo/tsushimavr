@@ -266,7 +266,7 @@ open):
 | trigger (`trigger/value`), trigger touch | float, bool | Bow draw, gourd, pinch, fire. Touch = finger pose |
 | thumbstick | vector2 | Left: move. Right: snap/smooth turn |
 | thumbstick click, touch | bool | Left: run/gallop. Right: tap = crouch, hold = recenter (StickShift) |
-| thumbrest touch | bool | Horse call at the mouth, finger pose |
+| thumbrest touch | bool | The thumb-rest gestures (horse call, one-hand seal, Raiken, Ibuki, challenge, map at the quiver), finger pose. On controllers without one (no bound source, `xrEnumerateBoundSourcesForAction`), the thumbstick touch stands in (`game/ThumbSense.h`, `thumb_rest.txt`) |
 | A/B, X/Y (`a/click`, `b/click`, ...), touch | bool | Jump, dodge/back, attack taps (flat-style fallback), interact |
 | menu (left) | bool | Pause |
 | grip pose, aim pose | pose | Everything physical |

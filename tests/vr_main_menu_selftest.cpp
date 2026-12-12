@@ -143,7 +143,11 @@ void TestButtons() {
     vm::View view;
     view.hasSave = false;
     std::vector<vm::Button> b = vm::Buttons(view);
-    Check("buttons: the main page has eight", b.size() == 8);
+    Check("buttons: the main page has nine", b.size() == 9);
+    Check("buttons: Recalibrate lit, between Settings and Quit",
+          b[static_cast<size_t>(Find(b, vm::Item::Recalibrate))].enabled &&
+              Find(b, vm::Item::Settings) + 1 == Find(b, vm::Item::Recalibrate) &&
+              Find(b, vm::Item::Recalibrate) + 1 == Find(b, vm::Item::Quit));
     Check("buttons: no save: Continue greyed", !b[static_cast<size_t>(Find(b, vm::Item::Continue))].enabled);
     Check("buttons: no save: Load greyed", !b[static_cast<size_t>(Find(b, vm::Item::Load))].enabled);
     Check("buttons: New game lit", b[static_cast<size_t>(Find(b, vm::Item::NewGame))].enabled);
@@ -370,6 +374,21 @@ void TestMachineTrigger() {
     l.Open(true, false, Saves());
     o = Click(l, vm::Item::Settings, -1, 0);
     Check("machine: the left hand's laser clicks", o.action == vm::Action::Settings && o.clickHand == 0);
+}
+
+void TestMachineRecalibrate() {
+    vm::Machine m;
+    m.Open(true, false, Saves());
+    const vm::Output o = Click(m, vm::Item::Recalibrate);
+    Check("recalibrate: a click asks for it", o.action == vm::Action::Recalibrate && o.clicked == vm::Item::Recalibrate);
+    Check("recalibrate: the menu stays on its main page", m.page() == vm::Page::Main);
+    Check("recalibrate: says when it comes", m.status() == vm::kRecalibrateStatus);
+    Check("recalibrate: names", std::string(vm::ItemName(vm::Item::Recalibrate)) == "Recalibrate" &&
+                                    std::string(vm::ActionName(vm::Action::Recalibrate)) == "Recalibrate");
+    vm::Machine a;
+    a.OpenAuto(true, Saves(), true, false, "Auto load");
+    const std::vector<vm::Button> b = vm::Buttons(a.view());
+    Check("recalibrate: greyed while the auto load runs", !b[static_cast<size_t>(Find(b, vm::Item::Recalibrate))].enabled);
 }
 
 void TestMachineHover() {
@@ -900,6 +919,7 @@ int main() {
     TestRealmDirection();
     TestRealmColours();
     TestButtons();
+    TestMachineRecalibrate();
     TestHitButton();
     TestPlace();
     TestQuadPose();

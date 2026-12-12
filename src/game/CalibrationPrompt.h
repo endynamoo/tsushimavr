@@ -6,21 +6,25 @@
 
 #include "game/CameraMath.h"
 
-// The calibration prompt (docs/AUTO-CALIBRATION.md, "At every start"): at each start of the
-// game, once the headset shows the game in play, a panel in front of the player says "Stand
-// up straight, hold your arms out in a T", with a small T-pose figure. While the T is held it
-// shows the hold's progress, and "Done" when the long buzz comes. It goes away after 20 s
-// without a T, or when B is pressed (skip); the last calibration (or the defaults) stays then.
-// no_calibration_prompt.txt turns it off. calibrate_now.txt (the launcher's "Calibrate my
-// body") shows it too.
+// The calibration prompt (docs/AUTO-CALIBRATION.md, "The first start"): on the first start of
+// the game (until a calibration has succeeded once: calibration.ini), once the headset shows
+// the game in play, a panel in front of the player says "Stand up straight, hold your arms out
+// in a T", with a small T-pose figure. While the T is held it shows the hold's progress, and
+// "Done" when the long buzz comes. It goes away after kTimeoutS without a T, or when B is
+// pressed (skip); the last calibration (or the defaults) stays then. Later starts use the saved
+// calibration and show nothing; the VR main menu's Recalibrate, and calibrate_now.txt (the
+// launcher's "Calibrate my body"), show it again. no_calibration_prompt.txt keeps it from the
+// first start too.
 //
 // Pure: the prompt's states, where the panel goes, and its corners in an eye's clip space. The
 // runtime (AutoCalibration.cpp) runs the states; xr/HeadTracking.cpp and
 // render/CalibrationPanel.cpp draw it. Tested in tests/calibration_prompt_selftest.cpp.
 namespace tsv::prompt {
 
-inline constexpr float kSettleS = 2.0f;    // in play this long before it shows
-inline constexpr float kTimeoutS = 20.0f;  // shown this long (in play) without a T: skipped
+// 2026-12-12 (the owner: "less sensitive and rigid"): it waits longer in play before it shows
+// (was 2 s: it came up in the load's fade) and stays longer (was 20 s).
+inline constexpr float kSettleS = 5.0f;    // in play this long before it shows
+inline constexpr float kTimeoutS = 30.0f;  // shown this long (in play) without a T: skipped
 inline constexpr float kDoneS = 2.0f;      // "Done" stays this long
 inline constexpr float kFadeS = 0.3f;      // in and out
 
@@ -45,7 +49,7 @@ inline const char* EventName(Event e) {
         case Event::Show: return "shown";
         case Event::Finished: return "done";
         case Event::Skipped: return "skipped (B)";
-        case Event::TimedOut: return "skipped (no T-pose in 20 s)";
+        case Event::TimedOut: return "skipped (no T-pose in time)";
         case Event::Gone: return "gone";
         default: return "";
     }
@@ -239,27 +243,69 @@ inline void Corners(const Panel& panel, const Eye& eye, float out[4][4]) {
 inline constexpr const wchar_t* kMarkerFile = L"calibrated_this_start.txt";
 inline constexpr float kMarkerFreshS = 600.0f;
 
+// --- Once only ---------------------------------------------------------------------------------
+
+// The owner, 2026-12-12: "set auto calibrate to only work one time and then be an option on the
+// VR main menu after so people don't think they have to do it each time". A calibration that
+// succeeds writes its record, calibration.ini (AutoCalibrate.h kRecordFile, CalibrationWrite.h),
+// in the game folder; while that record is there, no start asks again. Removing it asks again
+// on the next start. A skip or a timeout writes nothing, so the next start asks once more.
+inline constexpr const wchar_t* kDoneFile = L"calibration.ini";
+
+// Whether the record's text is a calibration's: it has its time= line.
+inline bool CalibratedBefore(const std::string& record) {
+    size_t at = 0;
+    while (at < record.size()) {
+        size_t end = record.find('\n', at);
+        if (end == std::string::npos) {
+            end = record.size();
+        }
+        if (record.compare(at, 5, "time=") == 0 && end > at + 5) {
+            return true;
+        }
+        at = end + 1;
+    }
+    return false;
+}
+
 enum class Start {
     Prompt,          // the prompt in the game
     DoneBeforeGame,  // the launcher did it: no prompt
     Off,             // no_calibration_prompt.txt
+    DoneOnce,        // calibrated on an earlier start (calibration.ini): no prompt
 };
 
-// What the mod does at its start. `markerAgeS` is the marker's age (seconds), if it is there.
-inline Start InGameStart(bool promptOff, bool marker, float markerAgeS) {
+inline const char* StartName(Start s) {
+    switch (s) {
+        case Start::Prompt: return "the prompt (first start)";
+        case Start::DoneBeforeGame: return "done before the game (the launcher)";
+        case Start::Off: return "off (no_calibration_prompt.txt)";
+        case Start::DoneOnce: return "calibrated before (calibration.ini): no prompt";
+        default: return "";
+    }
+}
+
+// What the mod does at its start. `markerAgeS` is the marker's age (seconds), if it is there;
+// `calibrated`: CalibratedBefore (an earlier start's calibration succeeded).
+inline Start InGameStart(bool promptOff, bool marker, float markerAgeS, bool calibrated = false) {
     if (promptOff) {
         return Start::Off;
     }
     if (marker && markerAgeS >= 0.0f && markerAgeS <= kMarkerFreshS) {
         return Start::DoneBeforeGame;
     }
+    if (calibrated) {
+        return Start::DoneOnce;
+    }
     return Start::Prompt;
 }
 
-// Whether the launcher takes the T-pose before starting the game: in VR, not in safe mode
-// (the least that can go wrong), and with the prompt on.
-inline bool BeforeGame(bool flat, bool safeMode, bool promptOff) {
-    return !flat && !safeMode && !promptOff;
+// Whether the launcher takes the T-pose before starting the game: in VR, not in safe mode (the
+// least that can go wrong), and either asked for (calibrate_now.txt: "Calibrate my body") or
+// the first start (the prompt on, and never calibrated).
+inline bool BeforeGame(bool flat, bool safeMode, bool promptOff, bool calibrated = false,
+                       bool asked = false) {
+    return !flat && !safeMode && (asked || (!promptOff && !calibrated));
 }
 
 // How the launcher's step ends.

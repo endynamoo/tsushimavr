@@ -854,6 +854,46 @@ inline int32_t SlotsGrowForIndex(int32_t index, int32_t slots, int32_t members) 
 // The save component's write (+0xCA3E50) runs only for an index inside its array.
 inline bool SaveSlotInRange(int32_t index, int32_t count) { return index >= 0 && index < count; }
 
+// --- The roster save component's per-member arrays (the heap corruption of 2026-12-11/12) -------
+//
+// The roster's entity carries a save component (0x13) with two arrays sized to the member count
+// once, by +0xB49CA0: the save slots (+0x20; 16 bytes a member, count +0x38) and the member bytes
+// (+0x48; 2 bytes a member: the state, then the +0xC6 flag; count +0x50). The game writes the
+// bytes with no bounds check: +0xB4DBF0 the state of EVERY member (at each member's state change,
+// so at each death), +0xB4A640 the flag of one. A member of ours is past both arrays, so those
+// writes landed in the next heap block (a freed block's free-list link: the crashes at +0xE944B5
+// and +0xE949B5). So:
+// 1. after each member the mod adds, both arrays grow to the member count (the game's own grow
+//    calls, new entries as +0xB49CA0 makes them);
+// 2. at each of the three writes, an index past its array grows the arrays first, and is skipped
+//    if they could not grow.
+// An array the game has not sized yet (count 0) is left alone: +0xB49CA0 sizes it to the whole
+// member count, ours included, and would add to it (not size it) if it were not empty.
+inline int32_t SaveArrayGrowTo(int32_t count, int32_t members) {
+    if (count <= 0 || members <= 0 || members > kMostSlots) return 0;
+    return count < members ? members : 0;
+}
+// At a write: index `index` into an array of `count` in a roster of `members`. The size to grow
+// to first, or 0 (in bounds, not sized by the game yet, or an index that is no member's: skipped).
+inline int32_t SaveArrayGrowForIndex(int32_t index, int32_t count, int32_t members) {
+    if (index < 0 || index < count || index >= members) return 0;
+    return SaveArrayGrowTo(count, members);
+}
+// The capacity the save slots get when they grow: the game's own rule (+0xCA3F20: a power of two,
+// at least 8; above 0x200 a quarter more, rounded up to that step).
+inline int32_t SaveSlotsCapacity(int32_t want) {
+    if (want <= 8) return 8;
+    if (want < 0x200) {
+        int32_t c = 8;
+        while (c < want) c *= 2;
+        return c;
+    }
+    int32_t top = 1;
+    while (top * 2 <= want) top *= 2;  // the highest bit of `want`
+    const int32_t step = top / 4;
+    return (want + step - 1) / step * step;
+}
+
 // Calm play stopped since the last look (it was on, it is off): end all the mod's persons now.
 inline bool CalmEnded(bool wasCalm, bool calm) { return wasCalm && !calm; }
 

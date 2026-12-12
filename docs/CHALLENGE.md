@@ -22,7 +22,8 @@ The owner, bout 232 (13:02), after a standoff in the headset:
 ## How it plays
 
 1. **Start.** Hold the scabbard with the left grip, the katana in it, and rest the left thumb
-   on the thumb rest for a moment (the same gesture as the old standoff). With an enemy within
+   on the thumb rest (or, on controllers without one, resting on the left stick: `ThumbSense.h`,
+   `thumb_rest.txt`) for a moment (the same gesture as the old standoff). With an enemy within
    `radius` (any way since bout 237; in front only with `front`), the challenge starts: a short
    buzz, and the enemies in front (or, with none in front, everyone near) are alerted the game's
    own way (their encounter's alarm is raised), so they come at Jin and

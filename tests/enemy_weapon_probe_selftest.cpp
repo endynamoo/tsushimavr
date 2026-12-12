@@ -60,7 +60,7 @@ void TestTypes() {
     Check("types: heavy", ClassOfType(50, 120) == Class::Heavy && ClassOfType(33, 90) == Class::Heavy);
     Check("types: the bow and the archers' 20", ClassOfType(10, 150) == Class::Other && ClassOfType(20, 100) == Class::Other);
     Check("types: pullable", Pullable(Class::Sword) && Pullable(Class::Pole) && Pullable(Class::Heavy) &&
-                                 !Pullable(Class::Shield) && !Pullable(Class::Other));
+                                 Pullable(Class::Shield) && !Pullable(Class::Other));
     Check("types: named", std::strcmp(TypeName(16), "halberd") == 0 && std::strcmp(ClassName(Class::Pole), "pole") == 0);
 }
 
@@ -238,8 +238,84 @@ void TestProbe() {
                                   lying.times() == 0);
 }
 
+// Bout 308: the Heavy Shieldmen killed by the game's finisher died with their shield and elite
+// sword already out of their list. What each carried while he lived is kept, and those that left
+// the list are known at the death.
+void TestCarried() {
+    Carried c;
+    c.Note(0x5000, 18);  // too low an address: not kept
+    Check("carried: nothing below 0x10000", c.count == 0);
+    c.Note(0x37213F00A00, 18);  // the tall shield
+    c.Note(0x37213F01400, 49);  // the elite sword
+    c.Note(0x37213F00A00, 18);  // seen again: once
+    Check("carried: each once", c.count == 2 && c.Has(0x37213F00A00) && c.Has(0x37213F01400));
+    // At the death his list has the warhorn and the emote only.
+    const uintptr_t now[2] = {0x37218B13C00, 0x37218B16400};
+    uintptr_t left[kMostCarried];
+    int32_t types[kMostCarried];
+    const int n = LeftBefore(c, now, 2, left, types, kMostCarried);
+    Check("carried: both left his list before the death",
+          n == 2 && left[0] == 0x37213F00A00 && types[0] == 18 && left[1] == 0x37213F01400 && types[1] == 49);
+    // A plain death: still in the list, nothing left.
+    const uintptr_t all[3] = {0x37213F01400, 0x37218B13C00, 0x37213F00A00};
+    Check("carried: none left when the list still has them", LeftBefore(c, all, 3, left, types, kMostCarried) == 0);
+    Check("carried: at most `most`", LeftBefore(c, now, 2, left, types, 1) == 1);
+    // Full: the oldest goes.
+    Carried full;
+    for (uintptr_t i = 0; i < kMostCarried + 2; ++i) full.Note(0x100000 + i * 0x100, 8);
+    Check("carried: full keeps the newest", full.count == kMostCarried && !full.Has(0x100000) &&
+                                                full.Has(0x100000 + (kMostCarried + 1) * 0x100));
+    full.Clear();
+    Check("carried: cleared", full.count == 0);
+}
+
+// 2026-12-12: `take` takes the brutes' heavy weapons and shields too, each with its own word out.
+void TestBruteWords() {
+    const Switch t = ParseSwitch(true, "take");
+    Check("brute words: on with take", t.heavy && t.shields);
+    Check("brute words: noheavy", !ParseSwitch(true, "take noheavy").heavy && ParseSwitch(true, "take noheavy").shields);
+    Check("brute words: noshields", !ParseSwitch(true, "take noshields").shields && ParseSwitch(true, "take noshields").heavy);
+    Check("brute words: the word alone takes", ParseSwitch(true, "shields").take && ParseSwitch(true, "heavy").take);
+    Check("brute words: none without take", !ParseSwitch(true, "pull").heavy && !ParseSwitch(true, "probe").shields);
+    Check("brute words: off clears them", !ParseSwitch(true, "take off").heavy && !ParseSwitch(true, "take off").shields);
+    char text[640];
+    Check("brute words: described", DescribeSwitch(t, text, sizeof(text)) > 0 && std::strstr(text, "shield") != nullptr);
+}
+
+// 2026-12-12, `keep`: bout 308's shield and sword went 9.5 s after the death; the game's cleanup
+// deadline (1440 a second) is moved to `keep` s after it, 30 s ahead while held, then left alone.
+void TestKeep() {
+    Check("keep: 120 by default", ParseSwitch(true, "take").keep == 120.0f);
+    Check("keep: its number", ParseSwitch(true, "take keep 300").keep == 300.0f &&
+                                  ParseSwitch(true, "take keep 0").keep == 0.0f);
+    Check("keep: out of range ignored", ParseSwitch(true, "take keep 5000").keep == 120.0f);
+    Check("keep: the game's clock", ClockAfter(1000, 1.0f) == 2440 && ClockAfter(0, 10.0f) == 14400);
+    Check("keep: saturated", ClockAfter(2147483000, 100.0f) == 2147483647);
+    const int32_t clock = 100000;
+    // 2 s after the death, the game's deadline 7.5 s on (9.5 s): moved to 120 s after the death.
+    const KeepPlan p = PlanKeep(clock, ClockAfter(clock, 7.5f), 2.0f, 120.0f, false);
+    Check("keep: extended to keep s after the death", p.within && p.extend && p.deadline == ClockAfter(clock, 118.0f));
+    Check("keep: seconds to it", Near(SecondsTo(clock, p.deadline), 118.0f, 0.01f));
+    // Already later than wanted: left as it is.
+    const KeepPlan later = PlanKeep(clock, ClockAfter(clock, 500.0f), 2.0f, 120.0f, false);
+    Check("keep: a later deadline is kept", later.within && !later.extend && later.deadline == ClockAfter(clock, 500.0f));
+    // Past keep: the game's own.
+    const KeepPlan over = PlanKeep(clock, clock - 10, 130.0f, 120.0f, false);
+    Check("keep: over after keep s", !over.within && !over.extend && over.deadline == clock - 10);
+    // Held: 30 s ahead however long since the death.
+    const KeepPlan held = PlanKeep(clock, clock, 600.0f, 120.0f, true);
+    Check("keep: held, 30 s ahead", held.within && held.extend && held.deadline == ClockAfter(clock, kHeldKeep));
+    // keep 0: never written.
+    Check("keep: 0 is the game's own", !PlanKeep(clock, clock, 1.0f, 0.0f, true).extend &&
+                                           !PlanKeep(clock, clock, 1.0f, 0.0f, false).within);
+    Check("keep: NaN since", !PlanKeep(clock, clock, NAN, 120.0f, false).extend);
+}
+
 int main() {
     TestWords();
+    TestKeep();
+    TestCarried();
+    TestBruteWords();
     TestProbe();
     TestTypes();
     TestBox();

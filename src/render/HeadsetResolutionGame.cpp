@@ -12,6 +12,8 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/StereoHistory.h"
+#include "game/SyncStereo.h"
 #include "render/HeadsetResolution.h"
 
 namespace tsv::headsetres {
@@ -44,6 +46,19 @@ std::atomic<uint64_t> g_outputPacked{0};
 std::atomic<uint64_t> g_loggedPart{0};
 std::atomic<bool> g_active{false};
 std::atomic<uint32_t> g_cameraAspectMilli{0};
+GameDisplay g_display = GameDisplay::Unknown;  // the game's display mode, from its registry at start
+uint32_t g_windowW = 0, g_windowH = 0;  // and its window's size (WindowWidth x WindowHeight)
+bool g_startLogged = false;
+
+// The game's own graphics settings (the key the launcher writes, LauncherCore.h GraphicsValues).
+long GraphicsValue(const wchar_t* name) {
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER,
+                        L"Software\\Sucker Punch Productions\\Ghost of Tsushima DIRECTOR'S CUT\\Graphics", name,
+                        RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS
+               ? static_cast<long>(value)
+               : -1;
+}
 
 std::string ReadFile(const std::wstring& path) {
     std::ifstream file(path, std::ios::binary);
@@ -237,9 +252,34 @@ void InstallDisplayHooks(uint8_t* base, size_t size) {
 void Init(const std::wstring& dir, bool safeMode) {
     std::lock_guard lock(g_lock);
     g_dir = dir;
+    g_display = DisplayOf(GraphicsValue(L"Fullscreen"), GraphicsValue(L"ExclusiveFullscreen"));
+    {
+        const long w = GraphicsValue(L"WindowWidth"), h = GraphicsValue(L"WindowHeight");
+        g_windowW = w > 0 ? static_cast<uint32_t>(w) : 0;
+        g_windowH = h > 0 ? static_cast<uint32_t>(h) : 0;
+    }
+    if (g_display != GameDisplay::Window && g_display != GameDisplay::Unknown) {
+        Log("resolution: the game is set to %s, not Window: start the game from TsushimaVR.exe, which "
+            "sets Window (the headset's size comes from resolution.txt, not the monitor)",
+            DisplayName(g_display));
+    }
     g_known = ParseKnown(ReadFile(dir + kKnownFile));
-    const bool there = switches::SwitchOn(dir, kFile);
-    g_settings = there ? Parse(switches::SwitchText(dir, kFile)) : Settings{};
+    const bool fileThere = switches::SwitchOn(dir, kFile);
+    // B12-C eye_size=1 (game/StereoHistory.h): with no resolution.txt and native_stereo.txt `on`,
+    // the headset's own eye size (resolution.txt `eye`).
+    bool nativeThere = false;
+    const std::string native = switches::SwitchText(dir, L"native_stereo.txt", &nativeThere);
+    const bool nativeOn =
+        nativeThere && syncstereo::ParseSwitch(true, native).mode == syncstereo::Mode::On;
+    const std::string text = stereohistory::ResolutionText(
+        fileThere, fileThere ? switches::SwitchText(dir, kFile) : std::string(), nativeOn,
+        stereohistory::ParseWords(nativeThere ? native : std::string()));
+    const bool there = fileThere || !text.empty();
+    g_settings = there ? Parse(text) : Settings{};
+    if (!fileThere && there) {
+        Log("resolution: native_stereo.txt `on` with eye_size=1 and no resolution.txt: `eye`, the "
+            "headset's own eye size (B12-C)");
+    }
     if (there && safeMode) {
         g_settings = Settings{};
         g_active.store(false, std::memory_order_relaxed);
@@ -254,8 +294,9 @@ void Init(const std::wstring& dir, bool safeMode) {
         Log("resolution: %s%s (EXPERIMENTAL, docs/HEADSET-RESOLUTION.md); the headset at the last "
             "start: %s",
             ModeName(g_settings.mode),
-            g_settings.mode == Mode::Scale ? (" " + std::to_string(static_cast<int>(g_settings.percent)) + "%").c_str()
-                                           : "",
+            g_settings.mode == Mode::Scale || g_settings.mode == Mode::Eye
+                ? (" " + std::to_string(static_cast<int>(g_settings.percent)) + "%").c_str()
+                : "",
             g_known.Valid() ? (std::to_string(g_known.eyes[0].width) + "x" +
                                std::to_string(g_known.eyes[0].height) + " an eye" +
                                (g_known.eyes[0].HasFov() ? ", fields known" : ", fields not known"))
@@ -382,6 +423,15 @@ void SetEyeFov(const float left[4], const float right[4]) {
         char label[64];
         std::snprintf(label, sizeof(label), "with `%s`,", w);
         LogCoverage(label, t.size.width, t.size.height, eye, need);
+    }
+    if (!g_startLogged) {
+        // The one line (HeadsetResolution.h StartLine): the display mode, the setting, the size
+        // each eye's image is drawn at, and its share of the eye's own pixels.
+        g_startLogged = true;
+        const Size own = g_asked.Valid() ? g_asked
+                         : g_windowW && g_windowH ? Size{g_windowW, g_windowH}
+                                                  : game;
+        Log("%s", StartLine(g_display, g_gaveUp ? Settings{} : g_settings, eye, need, own.width, own.height).c_str());
     }
     if (g_given.Valid() && g_givenFrom == Source::EyeSize) {
         Log("resolution: the game's size was made from the runtime's eye size only; with the "

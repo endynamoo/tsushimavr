@@ -25,6 +25,7 @@
 #include "core/ShippedDefaults.h"
 #include "game/ModSave.h"
 #include "game/NativeStereoFailure.h"
+#include "game/ThumbSense.h"
 #include "render/HeadsetResolution.h"
 #include "render/Upscale.h"
 
@@ -232,6 +233,24 @@ inline const std::vector<Choice>& MapScrollChoices() {
     return all;
 }
 
+// thumb_rest.txt (game/ThumbSense.h): whether the controllers have a thumb rest. Auto (no file)
+// finds out for each controller; without one, the thumb resting on the stick stands in for it.
+// The Controls page's Thumb rest pick writes it (PlayerPickFiles).
+inline const std::vector<Choice>& ThumbRestChoices() {
+    static const std::vector<Choice> all = {
+        {L"Auto", nullptr},
+        {L"Yes", "yes\n"},
+        {L"No (thumb on the stick)", "no\n"},
+    };
+    return all;
+}
+
+// The Thumb rest pick that thumb_rest.txt holds, as the mod reads it (ThumbSense.h ParsePick):
+// its index in ThumbRestChoices(); no file, or any other word, is Auto.
+inline int ThumbRestIndex(bool exists, const std::string& text) {
+    return static_cast<int>(thumbsense::ParsePick(exists, text));
+}
+
 inline const std::vector<Choice>& AutoMountChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -272,8 +291,8 @@ inline const std::vector<Choice>& FlatUiChoices() {
 inline const std::vector<Choice>& NativeStereoChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
-        {L"On (if it fails, the game says why and closes)", "on\n"},
-        {L"On, alternating eyes if it fails", "on fallback\n"},
+        {L"On (if it fails, the game says why and closes)", "on\nown_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\npace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\n"},
+        {L"On, alternating eyes if it fails", "on fallback\nown_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\npace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\n"},
     };
     return all;
 }
@@ -452,6 +471,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"aim_target.txt", L"auto_center.txt", L"body_test.txt", L"body_yaw.txt",
         L"bow_grips.txt", L"camera_pitch.txt",
         L"bow_nock.txt",  // the nock at the string (BowNock.h); on without it
+        L"heap_net.txt",  // `watch 0`: the small-block heap's tripwire off (HeapWatch.h); on without it
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray (HandInteract.h); probe logs them
@@ -802,6 +822,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"self_touch.txt", Kind::On, L"Empty hands stop at Jin's body, each other and the sword", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"open_hand.txt", Kind::On, L"Empty hands are open", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"fingers.txt", Kind::On, L"Fingers get ready for surfaces", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"thumb_rest.txt", Kind::Choice, L"Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ThumbRestChoices()},
         {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
@@ -831,9 +852,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"hide_mask.txt", Kind::On, L"With his head shown: hide his mask from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Body, L"hide_helmet.txt", Kind::On, L"With his head shown: hide his helmet or hat from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Body, L"eye_offset.txt", Kind::Numbers, L"Eyes from the head joint: forward, up (cm)", 2, {0.0f, 8.0f}, {-50.0f, -50.0f}, {50.0f, 50.0f}, Rule::None, true, false},
-        // Auto calibration (docs/AUTO-CALIBRATION.md): the prompt at every start (on: the
-        // owner, 2026-12-04), the gesture at any time (off), and the reach scale it writes.
-        {Tab::Body, L"no_calibration_prompt.txt", Kind::Off, L"Calibrate on start", 0, {}, {}, {}, Rule::None, false, false},
+        // Auto calibration (docs/AUTO-CALIBRATION.md): the prompt on the first start, until one
+        // succeeds (the owner, 2026-12-12; later the VR main menu's Recalibrate), the gesture at
+        // any time (an option), and the reach scale it writes.
+        {Tab::Body, L"no_calibration_prompt.txt", Kind::Off, L"Calibrate on first start", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"auto_calibrate.txt", Kind::On, L"Auto calibration", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"reach.txt", Kind::Numbers, L"Reach scale", 1, {1.0f}, {0.75f}, {1.3f}, Rule::None, true, false},
         {Tab::Body, L"hand_offset.txt", Kind::Numbers, L"Controller to wrist: length, depth (cm)", 2, {2.0f, 3.0f}, {-30.0f, -30.0f}, {30.0f, 30.0f}, Rule::None, true, false},
@@ -893,7 +915,7 @@ inline const std::vector<Setting>& Settings() {
         // EXPERIMENTAL (the owner, 2026-12-09): the game's size in the headset's shape.
         // Developers (the Mod page): the VR anti-aliasing over the automatic choice (VrAaChoices).
         {Tab::Picture, L"vr_aa.txt", Kind::Choice, L"VR anti-aliasing and upscaler over the automatic choice (FSR, DLSS, XeSS or SMAA)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &VrAaChoices()},
-        {Tab::Picture, L"resolution.txt", Kind::Choice, L"EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (Borderless or Window)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ResolutionChoices()},
+        {Tab::Picture, L"resolution.txt", Kind::Choice, L"EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (the game runs in Window); the Graphics page's experimental Headset and Scale write it (Auto: eye or eye <pct>; a headset: size <w> <h>)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ResolutionChoices()},
         {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
         // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.
@@ -1078,11 +1100,29 @@ inline const std::vector<LauncherFile>& LauncherFiles() {
     return all;
 }
 
+// The mod settings the launcher writes, and only when the player changes them: on the Graphics
+// page (the owner, 2026-12-12: "Add launcher options to change headsets and resolutions ... just
+// mark them as experimental"): resolution.txt, from the experimental Headset and Scale
+// (HeadsetPresets.h); and on the Controls page, thumb_rest.txt from the Thumb rest pick
+// (ThumbRestChoices, 2026-12-12: lets a Quest player try the no-thumb-rest way). Never at Play or
+// at a start; Auto at 100%, and Auto, take the file away.
+inline const std::vector<LauncherFile>& PlayerPickFiles() {
+    static const std::vector<LauncherFile> all = {
+        {L"resolution.txt", "the Graphics page's experimental Headset and Scale, when the player changes them"},
+        {L"thumb_rest.txt", "the Controls page's Thumb rest pick (Auto, Yes or No), when the player changes it"},
+    };
+    return all;
+}
+
 // Whether the launcher may write or remove a file of this name: its own (LauncherFiles, two of
-// them commands and records the development list names too), and never another mod switch file.
+// them commands and records the development list names too), the player's picks
+// (PlayerPickFiles), and never another mod switch file.
 inline bool LauncherMayWrite(const std::wstring& path) {
     const std::wstring name = LowerName(FileNameOf(path));
     for (const LauncherFile& f : LauncherFiles()) {
+        if (name == LowerName(f.file)) return true;
+    }
+    for (const LauncherFile& f : PlayerPickFiles()) {
         if (name == LowerName(f.file)) return true;
     }
     return !IsModSwitch(name);
@@ -1402,12 +1442,18 @@ inline std::wstring HeadsetRuntime(const std::vector<HeadsetEntry>& list, int in
 
 // --- The game's graphics settings ------------------------------------------------------
 
+// The game's display mode. The launcher writes Window only (the owner, 2026-12-12: "We should
+// stop setting it into borderless or full screen. Let's keep it in windowed mode so we can set it
+// in the XR view"): the headset's size comes from resolution.txt (HeadsetPresets.h), which the mod
+// gives the game's swapchain and render size whatever the window is, so the monitor never caps
+// it. Borderless and Exclusive stay in the enum only to read old launcher files.
 enum class Display { Borderless, Exclusive, Windowed };
+inline constexpr const wchar_t* kDisplayLabel = L"Window (VR draws its own view)";
 enum class Quality { Keep, VeryHigh, Lighter };  // Lighter: for stereo in matched pairs
 
 struct Profile {
     bool own = false;  // the player's own settings, from before the launcher changed them
-    Display display = Display::Borderless;
+    Display display = Display::Windowed;  // always Window (above)
     uint32_t width = 2560, height = 1440;
     uint32_t upscaler = 0;  // UpscaleMethod: 0 off, 1 DLSS, 2 FSR, 3 XeSS
     uint32_t upscale = 3;   // UpscaleQuality, in the order of the game's list (see below)
@@ -1734,22 +1780,12 @@ using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 // turns Reflex off: it is NVIDIA Streamline's, which wraps the game's swapchain and queues
 // that the mod hooks, and the mod had never been run with it.
 inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrAa vrAa = VrAa::Keep) {
-    Values v;
-    switch (p.display) {
-        case Display::Borderless:
-            v = {{L"Fullscreen", 1}, {L"ExclusiveFullscreen", 0},
-                 {L"FullscreenWidth", p.width}, {L"FullscreenHeight", p.height}};
-            break;
-        case Display::Exclusive:
-            v = {{L"Fullscreen", 1}, {L"ExclusiveFullscreen", 1},
-                 {L"FullscreenWidth", p.width}, {L"FullscreenHeight", p.height}};
-            break;
-        case Display::Windowed:
-            v = {{L"Fullscreen", 0}, {L"WindowWidth", p.width}, {L"WindowHeight", p.height},
-                 {L"UserWindowWidth", p.width}, {L"UserWindowHeight", p.height},
-                 {L"WindowMaximized", 0}};
-            break;
-    }
+    // Always Window, whatever an old profile line said (Display, above). The window's size is the
+    // Resolution: the desktop mirror, and the game's own size only if resolution.txt is not used.
+    Values v = {{L"Fullscreen", 0},          {L"ExclusiveFullscreen", 0},
+                {L"WindowWidth", p.width},   {L"WindowHeight", p.height},
+                {L"UserWindowWidth", p.width}, {L"UserWindowHeight", p.height},
+                {L"WindowMaximized", 0}};
     v.push_back({L"VSync", vr ? 0u : (p.vsync ? 1u : 0u)});
     v.push_back({L"UpscaleMethod", p.upscaler});
     v.push_back({L"UpscaleQuality", p.upscale});
@@ -1790,6 +1826,37 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrA
 
 // The player's own settings (`own`) in VR: kept, but frame generation off as in every VR
 // profile (GraphicsValues): its made-up frames mix the eyes. Flat puts the player's own back.
+inline void SetValue(Values* values, const wchar_t* key, uint32_t value) {
+    for (auto& [name, v] : *values) {
+        if (std::wcscmp(name, key) == 0) {
+            v = value;
+            return;
+        }
+    }
+    values->push_back({key, value});
+}
+
+// The player's own settings in VR: kept, but in Window (Display, above), not maximized.
+inline void WindowForVr(Values* values) {
+    SetValue(values, L"Fullscreen", 0);
+    SetValue(values, L"ExclusiveFullscreen", 0);
+    SetValue(values, L"WindowMaximized", 0);
+}
+
+// The window's size for a Resolution, inside the monitor's work area less the window's frame
+// (frameW x frameH): Windows would clamp a larger window and the game resize its swapchain to
+// match. Scaled down in its own shape, rounded down to 8. The headset's size does not come from
+// this (resolution.txt does), so a smaller window loses nothing in the headset.
+inline std::pair<uint32_t, uint32_t> WindowFit(uint32_t w, uint32_t h, uint32_t workW, uint32_t workH,
+                                               uint32_t frameW, uint32_t frameH) {
+    if (!w || !h || workW <= frameW + 640 || workH <= frameH + 360) return {w, h};
+    const double roomW = static_cast<double>(workW - frameW), roomH = static_cast<double>(workH - frameH);
+    if (w <= roomW && h <= roomH) return {w, h};
+    const double k = std::min(roomW / w, roomH / h);
+    const auto down8 = [](double side) { return static_cast<uint32_t>(side / 8.0) * 8u; };
+    return {down8(w * k), down8(h * k)};
+}
+
 inline void FrameGenOffForVr(Values* values) {
     const auto set = [&](const wchar_t* key) {
         for (auto& [name, v] : *values) {
@@ -1828,7 +1895,8 @@ inline Profile ProfileFrom(const std::wstring& text, const Profile& fallback) {
     }
     Profile p;
     p.own = own == 1;
-    p.display = static_cast<Display>(display);
+    p.display = Display::Windowed;  // always Window; an old line's Borderless or Fullscreen too
+    (void)display;
     p.width = width;
     p.height = height;
     p.upscaler = upscaler;

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/AutoCalibration.h"
 #include "game/MainMenuGame.h"
 #include "game/PracticeYardGame.h"
 #include "game/SeamlessBootGame.h"
@@ -448,6 +449,11 @@ void PickNow(const Output& o) {
             Log("vr main menu: Settings: the realm lifts onto the game (its Options are on the title)");
             seamless::MenuLift("Settings: the game's options (the realm lifted onto the title)");
             CloseMenu("Settings");
+            break;
+        case Action::Recalibrate:
+            // The prompt, as on the first start: it shows once the game is in play.
+            autocal::RequestNow("the VR main menu's Recalibrate");
+            Log("vr main menu: Recalibrate: the calibration prompt is asked for (it shows in play)");
             break;
         case Action::StartFresh: {
             std::string message;

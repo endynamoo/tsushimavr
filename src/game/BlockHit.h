@@ -65,6 +65,12 @@ struct ArmGuards {
     float root[3] = {};          // Jin's root: the arm's swing is against it
     bool katanaDrawn = false;    // the katana is in a hand (drawn in the game)
     const char* offWhy = nullptr;  // why `on` is false, for the log (a static string)
+    // 2026-12-12 (ShieldGuard.h): a shield held in that hand. Its guard stands in for the
+    // forearm's: `from`/`to` are then the shield's long axis, met within `shieldReach` (its half
+    // width), and held still it blocks even under parries only. Logged "shield:".
+    bool shield[2] = {};
+    float shieldReach[2] = {};
+    const char* shieldName[2] = {"", ""};  // literals
 };
 void SetArmGuards(const ArmGuards& arms);
 // Any thread (dual_wield.txt, DualWield.h): whether the first blade (the one Update is given)

@@ -80,7 +80,7 @@ Read 2026-12-09 from the public repository (LICENSE: "Copyright (c) 2026 dariulo
   `tsushimavr_headset.txt` at each start, and uses the last start's fields: **the first start
   with resolution.txt uses the eye size's shape (close); the second is exact** (the log says
   which).
-- Guards: exclusive fullscreen is refused (Borderless or Window); a game that resizes more than
+- Guards: exclusive fullscreen is refused (the launcher always sets Window since 2026-12-12); a game that resizes more than
   6 times in 2 s gets its own size back (logged); safe mode leaves the file out.
 - Log lines (`resolution:`): the headset (system name, runtime, eye size, the table's match),
   `the game asked for WxH, given WxH (mode, from ...)`, the share of each eye now and for every

@@ -931,24 +931,795 @@ its own word), those that did not stay off.
 - **The used-up values** [spec]: view constants `+0x34B73D0` +0x2E8/+0x3270/+0x3318 and
   `+0x1EF1370`/`+0x1EF13B0`, banked at the first frame begin and restored before the second: not
   done (no direct reference to the last two found in the code; their sizes not known).
+  B12-D: their object's only used-up values are set again by the second render's own pass;
+  nothing to restore (`view_bank=probe` stays the measurement).
 - **Skinning not ready** (`+0x1EF2340`): the spec skips the second render then; counted, and
   skipped with `skin_wait=1` (B11).
 - **The right eye's geometry fixes** [spec]: the sky's celestial query projects a unit quad with
   +0x430 (with the fold it can fall behind the eye: no sun or moon in the right eye), fog builds
   rays without the origin (bent fog in the right eye), particle light planes are the left's,
   object fades snap (the fade word's frame stamp), CPU occlusion uses the other eye's depth.
+  B12-B built the sky, fades and occlusion; B12-D the fog's rays (`fog_rays=1`) and the
+  particles' camera (`particle_eye=1`, with `particles=1`).
 - **Per-eye histories in the passes**: TAA history texture (AA_Resolve `+0x615010`), shadow mask,
   volumetric fog, screen effect: today both eyes' passes share one history texture, so with
   `eyes=1` the right eye blends the left's image (ghosting) even though the cameras are banked.
   The AA itself is SMAA (no history) or FSR per eye under native stereo; `history_cut=` (B11)
   makes the other passes start over at each eye instead (a stopgap, not per-eye histories).
+  B12-C: `history_keep=left` keeps the TAA history the left eye's own (two histories not yet).
+  B12-D: the volumetric fog's history is each eye's own with `fog_history=1`.
 - **The per-eye projection**: the off-axis frustum (`EyeProjection`) is ready but not written;
   today both eyes use the game's symmetric frustum widened to cover both (correct, wasteful).
 - **Size and pace**: render at the headset's per-eye size, cap the game to the headset's rate
-  (one tick per pair), a hang guard for the next start.
+  (one tick per pair), a hang guard for the next start. Built as `eye_size=1`, `pace=pair` and
+  `hang_guard=1` (B12-C), not tried in the headset.
 - **Present keying**: the right eye's record is keyed one present after the left's; if presents
   ever come out of step with ticks, an image can get the other eye's pose (the spec keys by the
-  engine's frame id in its Present wrapper `+0x434AC0`).
+  engine's frame id in its Present wrapper `+0x434AC0`). Built as `present_key=frame` (B12-C),
+  not tried in the headset.
+
+## B12-C. Per-eye history, present keying, size and pace (2026-12-12, workstream C)
+
+Part of finishing native stereo (the owner, 2026-12-12: "Have a team of subs finish native
+stereo please"); workstreams A (the right render's own CPU buffers, the banked view constants)
+and B (the right eye's geometry, the off-axis projection) are written up in their own sections.
+Five new words in `native_stereo.txt`, **each off by default**, read with the file (twice a
+second, live; `eye_size=` at start only). Code: `src/game/StereoHistory.h` (pure, tested in
+`stereo_history_selftest`), `src/game/StereoHistoryGame.cpp`; the call sites are marked `B12-C`.
+Nothing here is installed without `native_stereo.txt` `on` at start with the second render's
+calls found: AER without the file is exactly as before. **Not tried in the headset.**
+
+**What our disassembly shows (build v1053.9.1110.1020) [static]:**
+- **The TAA history.** AA resolve `+0x615010` (rcx the AA object `+0x338AF90`): its TAA path
+  binds the render-target set `+0x8788`, resolves into it (`+0x7E8180`, given the main camera
+  `+0x1EF09D0`), then binds the set `+0x640` and draws the resolved image into it with the game's
+  full-screen copy `+0x7EAC40` (the call at `+0x615212`, source `[+0x8788 + 0x88]`), then calls
+  `+0x4E0320` on it (`+0x7E4170` over each of its textures; a state change by our reading). So `+0x640` is the one TAA history both
+  eyes share: each render overwrites it, and each eye blends the other eye's last image. The
+  sets are 0x628 bytes (textures of 0xA8 from +0x88, their count at +0x618), all listed at AA
+  `+0x1D498` (`+0x4EB310`) and made again by `+0x608230` when the AA changes (`+0x614160` sets
+  `+0x12F21`). The AA object has no third set of that size free between the eyes, so two
+  histories need a second set of the game's own making (not done: next step below).
+- **The shadow mask** is not a GPU history: B9 found it is a CPU value eased over time, and
+  `shadow_frame=left` (the default) already keeps one for both eyes [static, B9].
+- **The screen effect** (`+0xAF9876`) uses its history only when its stamp `+0x3503698` is the
+  frame counter - 1 and a byte at `+0x33A5528` is 0; B5 rewinds that stamp so the right eye
+  takes it too. Its history resource and the **volumetric fog's** were not found in this pass:
+  `history_cut=` (B11) stays their stopgap.
+- **Present keying.** The Present wrapper `+0x434AC0` (slot 10 of the vtable at `+0x110BB68`)
+  gives the latency markers 4 and 5 the frame id `[params+0]` (`mov ebx, [r14]` at `+0x435213`)
+  around `IDXGISwapChain::Present` (`call [rax+0x40]` at `+0x435237`). The tick gives the same
+  marker object (`+0x409300`, slot `+0x28`) the frame counter `+0x1A06750` for markers 0, 1 and 6
+  (`+0x4C4850`, `+0x4C48BD`, `+0x4C4DB6`); the tick adds 1 to it at `+0x4C47ED`. One id per
+  frame across one marker object: the present's id is the tick's counter. That last step is our
+  reading [not verified live]; the 10 s line below measures it.
+- **The pace** (our own code): with native pairs each tick presents twice (B7's health check),
+  and `PaceGamePresent` (xr/FpsCap.h) puts every present on the headset's-rate grid when the
+  eyes do not alternate. So under the cap the pairs ran at **half** the headset's rate.
+
+**The words:**
+- `history_keep=left`: a mid hook on the copy's call (`+0x615212`, checked with its 47 bytes
+  and its target): in the second render the call is skipped (rip to `+0x615217`), so the TAA
+  history keeps the left eye's own last image; the left eye's temporal update then gets the left
+  eye's own last camera (its bank, as `eye_history=1` does, for the left eye only), so its
+  reprojection matches. The right eye still reads the history: the left eye's image of this
+  tick, measured from the left eye's camera (the previous camera store previous leaves it; our
+  reading), so the TAA reprojects it across the 6 cm (a depth reprojection with its clamp), or with
+  `history_cut=right` starts over. Only the TAA's history (the game's temporal AA, not SMAA,
+  which has none); the fog's and the screen effect's are still shared. It is a step, not two
+  histories: those need a second `+0x640` set.
+- `present_key=frame`: the camera hook keeps each pair's left eye and the second render the right
+  eye under the frame counter (`+0x1A06750`, checked by the tick's `inc`); a read-only mid hook at
+  `+0x435216` (39 bytes checked) leaves the present's frame id on the presenting thread, and the
+  present takes the record for (its id, its place: the id's first present the left eye, its
+  second the right). Not found (no id on the thread, as with frame generation's presenter
+  thread, or no record): the old count-based record, counted by reason.
+- `pace=pair`: only a pair's first present waits on the cap's grid; its second goes at once. The
+  cap stays the headset's own rate, fixed: one pair per headset frame. Nothing lowers it.
+  Needs the wrapper's id (above); without it every present waits, as before.
+- `eye_size=1`: with no `resolution.txt`, `native_stereo.txt` `on` gives the game the headset's
+  own eye size (`resolution.txt` `eye`, docs/HEADSET-RESOLUTION.md; Borderless or Window). At
+  start only. A `resolution.txt` of its own always wins.
+- `hang_guard=1`: the crash guard (`native_stereo_try.txt`, B8) stays for the whole run instead
+  of going after the first 1200 second renders: a hang or a crash at any time is seen at the next
+  start (one retry, then the failure). A normal close does not count (B8's `exited=1`). Without
+  the word too, a watch logs `sync stereo: B12-C HANG: the second render has run N ms without
+  finishing` (and flushes the log) when one second render runs over 3 s.
+
+**The log:** at start `sync stereo: B12-C places: TAA history copy (+0x615212) found and hooked;
+Present wrapper's frame id (+0x435216) found and hooked; the frame counter (+0x1A06750) found`,
+then `sync stereo: B12-C words (at start): ...` (and `(changed)` at each edit); every 10 s
+`sync stereo: B12-C 10 s: history_keep=...: N left-eye copies into the TAA history, M right-eye
+copies skipped, K left temporal updates given the left eye's own camera; present_key=...:
+presents at place 0/1/2+ a/b/c, keyed ..., no id on the thread ..., no record for (id, place)
+..., a third present ... (the last id - the newest record d); pace=...: P right-eye presents
+not paced; hang_guard=...: H hangs logged (worst W ms)`. **Place 1 close to place 0** says each
+pair's two presents carry one id (the keying works); **d = 0** says the id is the tick's
+counter. Place 1 near zero while pairs run: the second render's present has an id of its own
+(send the log: the keying needs another rule).
+
+### `history_eyes=1`: each eye its own temporal targets (2026-12-12, second pass)
+
+**What our disassembly shows [static]** (corrects two readings above):
+- The TAA resolve's history is **`+0x19320`**: AA resolve passes its first texture to the
+  resolve (`[rsp+0x20]`, `+0x6151C4`) and, after it, draws the frame's image into it
+  (`+0x615236..+0x615282`), so the next resolve reads this frame's. `+0x640` (the copy of the
+  resolved image) is the AA's output copy, kept for the next frame's other passes (it is in the
+  pass resources gathered at `+0x6178F0`); it is temporal too. `history_keep=left` only skips
+  the `+0x640` copy, so on its own it does not stop the TAA's blend of the other eye.
+- The **screen effect's** histories are AA sets too: `+0x19948` (it copies its result in at
+  `+0xAF997D`) and `+0x19F70` (`+0xAF9A24`); the byte at `+0x33A5528` is AA `+0x1A598`, set
+  from the main camera's cut word by `+0xAF9D40`.
+- **How they are made:** every AA set is made once, in the AA's init `+0x617AC0` (its one
+  caller `+0x4C460F`) and the screen effect's `+0xAF9BA0` (its one caller `+0x6184B4`, inside
+  that init): `+0x640` by `+0x4DDA30(the template pool +0x1CD60B0, 5, 0, set)` (the pool's set
+  5 gives its size and formats), `+0x19320` by `+0x4DE6B0(set, 1, 1, {0x81}, 0x29, 0, 0, 1, 1)`,
+  the screen effect's by the same with `{[+0x1A20610] & ~0xC}` and `{0x41}`; sets start empty
+  by `+0x4DBB90`. `+0x608230` (the AA changed) remakes only the sets from `+0x11618`. **No
+  resolution change remakes them**: each set's size class (`+0x8`) is followed every frame by
+  `+0x4E03A0`, over the AA's list `+0x1D498` (`+0x617130`, from frame begin) and, for
+  `+0x19320`, inside AA resolve (`+0x61523D`). At shutdown `+0x615E10` releases the list and
+  `+0x19320`.
+
+**What it does:** with `history_eyes=1` (live), the right eye's own copy of each of the four
+is made once, the game's own way (the same calls and arguments, each place checked by its
+bytes and its call's target; `+0x640`'s and the screen effect's copies pushed on the AA's list
+with `+0x4EB310` as the game does, so they follow the size each frame and are released with
+the rest; `+0x19320`'s not, as the game's). A copy is used only with as many textures as the
+game's set and when neither set holds a pointer into itself (they are moved byte for byte).
+The TAA's two and the screen effect's two are used as two groups. For the whole second render
+(between the right eye's `RunCalls`; all its passes are recorded before its step 46 waits for
+them, B11) the copies are swapped into the AA object, so every pass that holds a pointer to
+the AA's set sees the right eye's; after it they are swapped back. The first use writes a
+camera cut for that render (the copies start empty). Each eye's temporal update then gets its
+own last camera (both banks, as `eye_history=1`). `history_keep=left`'s skip stands aside
+while it works.
+
+**Not verified:** that no pass keeps a set's textures (rather than the set's address) from one
+render to the next, nor that `+0x4DDA30` and `+0x4DE6B0` are safe to call after the init (the
+game calls `+0x4DE6B0` at run time in `+0x608230`, not `+0x4DDA30`). If the picture breaks,
+take the word out (live). The **volumetric fog's** history was not found: searched the exe's
+strings (only the settings' names and log, `+0x429590`, `+0x460D8F`: quality at settings
+`+0x94`), the AA's set list, B5's history stamps (none is the fog's) and the render frame's
+parity readers (`+0x149F3F8`: the lighting at `+0x63D2E1..+0x63DC0B`, `+0x9E58AE..` tables in
+the AA object at `+0x12F24`); `history_cut=` stays its stopgap. The launcher's
+`kPerEyeHistory` stays false until this is seen in the headset.
+
+**Log:** at start and each change `sync stereo: B12-C words (...): history_eyes=N (...)`; at the
+first use `sync stereo: B12-C history_eyes: the right eye's <set> made (N textures, the game's
+N)` for each, then `the TAA's targets each eye its own|shared, the screen effect's ...`; every
+10 s `B12-C 10 s: history_eyes=N: R right renders with their own targets (TAA own|shared,
+screen effect own|shared), F swaps that FAULTED`.
+
+### Headset test (about 3 minutes, after A's and B's steps)
+
+`native_stereo.txt` as for B11 (`on fallback`). Start from the launcher, load a save outdoors.
+Edit the file while playing, about 30 s a step:
+
+1. Add `present_key=frame`. Nothing should change on screen. In the log, `B12-C 10 s:` must show
+   place 0 and place 1 about equal and `keyed` about their sum (and `d` 0). If the eyes ever
+   looked swapped or doubled for a moment before, watch for it now.
+2. Add `pace=pair`. The headset should feel smoother: `second render 10 s:` pairs/s close to
+   the headset's rate (72, 90 or 120) where it was about half before, if the GPU keeps up; the
+   `fps cap:` line keeps the headset's rate. If it stutters, take it out.
+3. Only if the game's AA is TAA (not the launcher's SMAA): add `history_keep=left`. Close each
+   eye in turn while turning the head near a fence: the left eye sharp and steady without a
+   ghost; the right eye no worse than before. Then also `history_cut=right` (B11) and compare.
+4. Add `hang_guard=1`, play on; close the game normally. The next start must run `on` as asked
+   (the normal close does not count).
+5. `eye_size=1` (needs a restart, and no `resolution.txt`): the log says `resolution: ... eye`;
+   the picture sharper, the frame rate lower (each eye drawn at the headset's own size, twice a
+   tick).
+6. `history_eyes=1` (live; best with the game's AA set to TAA or FSR native AA in the game's
+   own menu, since SMAA has no history): the log must say both groups `each eye its own`. Close
+   each eye in turn while turning near a fence and a moving horse: each eye sharp, no ghost of
+   the other eye, no flicker in the screen effect (the glow and blur after hits). Anything
+   broken (black, garbage, a crash): take the word out and send the log.
+
+Send the log; the lines: `sync stereo: B12-C places`, `B12-C words`, `B12-C 10 s:`, any
+`B12-C HANG`, and `second render 10 s:`.
+
+## B12-A. The buffers the two renders share (2026-12-12, `own_streams=`, `own_light=`, `view_bank=`)
+
+Workstream A of finishing native stereo: the real fix behind B11's `gpu_wait`, and the likely
+cause of the leaf-shadow flicker. Code: `src/game/StereoBuffers.h` (the places and pure helpers),
+`src/game/StereoBuffersGame.cpp` (the game side), five marked `// B12-A` call sites in
+`SyncStereoGame.cpp`; `stereo_buffers_selftest`. Three new words, all off by default; without
+`native_stereo.txt` at start nothing here runs (AER as before). **Not tried in the headset.**
+
+**What the exe says** [static, our disassembly of build v1053.9.1110.1020; the selftest checks
+every byte pattern below in the pinned exe and refuses a moved call or global]:
+- **Two kinds of parity.** The frame counter `+0x1A06750` is added to once a tick (the tick's
+  start), so both renders of a tick see the same counter. Frame end (`+0x577980`) flips the
+  render frame's parity words (`+0x149F3F0` +8 and +0xC, each := 1 - itself, `+0x5779ED`..
+  `+0x577A04`) at every call, so what follows those words (for example `+0x33C7F58` and
+  `+0x33C7FA0`) already alternates between the left and the right render: no fix needed there.
+- **The AA object's instance streams follow the frame counter, not the parity words.** The 24
+  pointers at AA `+0x338AF90` + `0x1D4B0` are indexed `counter % 2 * 12 + stream` (`and eax,
+  0x80000001`) in the reset (`+0x6179BD`), the writer (`+0x607648`, under the stream's SRW lock
+  and a `lock xadd` cursor) and the binder (`+0x609080`). The scheduler's begin (frame begin
+  `+0x577AB1` -> `+0x4D7EB0`) resets them at `+0x4D82CF` (`lea rcx, AA; call +0x617940`: each
+  cursor to 0, its first buffer mapped again), in both renders. So the right eye's instance data
+  is written from offset 0 over the left eye's, in the same upload buffers, while the GPU may
+  still be drawing the left eye: this is the race B6 named.
+- **A stream** is 0x38 bytes, made by the AA object's init (`+0x618B10`: `+0x4BE1A0(0x38)`),
+  +0x00 cursor, +0x04 buffer in use, +0x08/+0x10/+0x1C the buffers' array, count and room (the
+  grow `+0x4EB310`), +0x18 the qword 5, +0x20 an SRW lock, +0x28 the mapped pointer, +0x30 the
+  stride, +0x34 0x40000 / stride. A stream with no buffer gets its first from the reset itself
+  (`+0x6179E7`: constructor `+0x7E2340`, the spec's "engine constructor", which only clears a
+  0x20-byte buffer object; allocator `+0x7E2A20` with flags 4, tag 0x2D); a full one gets
+  another (`+0x6075D0`). Only the init writes the slots; nothing frees a stream.
+- **The shadow/light buffers** at `+0x33C8010` are two 0x20-byte buffer objects of the shadow
+  manager (`+0x33B3080` + `0x14F90` and + `0x14FB0`), made once (`+0x653AE1`: allocator with
+  0x40, 0x100, 0x40, flags 4, tag 0x27: 256 matrices of 64 bytes), picked by `counter & 1` in the
+  upload (`+0x643E80`, the tick's call at `+0x4C4FEF`, so the second render calls it too: it
+  copies the CPU array `[+0x33C7FF8]`, count `+0x33C8000`, into this parity's buffer) and in the
+  binds (`+0x64D2B9`, `+0x664AF2`). Same buffer in both renders.
+- **Also seen, not fixed:** the object `+0x34B78D0` (a worker thread `+0x7873B0`) keeps per-parity
+  arrays at +0x3120 (`counter & 1`) and 12 buffers at +0x3180 it grows (`+0x7E23A0`, then
+  `+0x7E2A20`); not followed further.
+- **The used-up view values** [spec]: **not verified**. No instruction addresses `+0x34B73D0`
+  +0x3270, `+0x1EF1370` or `+0x1EF13B0`, neither directly nor as a displacement from a `lea`'d
+  global or a `this` passed in `rcx` (two scans of the whole `.text`). The only +0x3318 is a
+  per-run counter of `+0x34B78D0`'s worker (zeroed at the start of each run, `+0x78742C`), not of
+  `+0x34B73D0`; the only +0x2E8 near it is `[r12+0x2E8]` at `+0x781C85` (a pointer, r12 not
+  followed). Their sizes are not known. So `view_bank` is built to measure first.
+
+**The words** (`native_stereo.txt`, read twice a second, live; each off by default):
+- **`own_streams=1`**: the right render gets its own 12 streams per parity (2 x 12, made by the
+  mod exactly as the init makes them, empty, with the game's stride and room), put into this
+  parity's 12 slots at the second render's scheduler begin (a mid hook on `+0x4D82CF`, just
+  before the reset; refused if a slot is null, already ours, or a stride differs), so the game's
+  own reset and grow make their buffers and the right eye writes and binds only those. The
+  game's 12 are put back at the next tick's frame end hook (a whole left render later, which
+  used the other parity); a slot the game wrote in between is kept. If that was missed, they go
+  back at the left render's own scheduler begin of that parity (counted as late).
+- **`own_light=1`**: the right render gets its own two shadow/light buffers (the game's
+  constructor and allocator, with the manager init's arguments, on the game's thread at the
+  hook; a fault or no resource: logged once, off for the run). This parity's 0x20-byte object is
+  swapped by content at the same hook and back at the next frame end (what the game added to
+  ours while it was in, its descriptor index, is kept in ours); a buffer the game made again in
+  between is left alone.
+- **`view_bank=probe|restore`**: the five spec values, each a 0x40-byte window, banked at the
+  left render's scheduler begin and compared just before the second render's calls. `probe` only
+  counts the 4-byte words that changed; `restore` writes them back, except in an 8-byte word that
+  looks like a pointer (high half 1..0x7FFF). Use `probe` first; `restore` only if the probe shows
+  changes, since what these are is not known.
+
+**The log:** at start `sync stereo: B12-A the AA object's streams (...) found and hooked; the
+shadow/light buffers (...) found`; at each change of the words `sync stereo: B12-A words:
+own_streams=N (...), own_light=N (...), view_bank=... (...)`; every 10 s while a word is on:
+`sync stereo: B12-A 10 s: own_streams=N: R right renders on their own streams (F refused), put
+back B (K slots ... kept, L put back late), E engine buffers on them; own_light=N: ...; S second
+renders seen at their frame begin (parity p)`, and with `view_bank`: `... view_bank=probe: T
+ticks compared (U unread), W words put back; +0x34B73D0+0x2E8: N ticks changed (up to M words,
+first at +0xOFF, P in pointers); ...`.
+
+`stereo_buffers_selftest`: the words (and that ParseSwitch is not changed by them), the parities
+(the game's signed `% 2`), the slots, a new stream's bytes, the 12-slot swap and its undoing
+(refusals; a slot the game rewrote kept), the object swap (the descriptor index kept, a remade
+buffer left), the view windows (restore, pointers left), and the places on the pinned exe (each
+pattern, and a moved AA object, reset call, counter, stream size, light buffer, allocator call
+or shadow manager refused).
+
+### Headset test (about 4 minutes)
+
+`native_stereo.txt` with `on fallback`, outdoors in the sun under trees (dappled leaf shadows on
+the ground), near a few people or a horse (instanced and skinned things). Edit the file while
+playing, about 20 s a step, standing still, then turning the head slowly:
+1. **As it is** (no new words): leaf shadows, grass and foliage: flicker? Close one eye, then the
+   other.
+2. **Add `own_streams=1`.** Grass, foliage and the leaf shadows steadier? Anything missing or
+   wrong in the right eye only (grass or trees gone, smeared or doubled)?
+3. **Add `own_light=1`.** Sun and leaf shadows steadier? Any shadow missing in the right eye?
+4. If 2 or 3 helped, **take `gpu_wait=1` out** (if it was in): does it stay steady? Note the
+   frame rate (the point of these is to no longer need the wait).
+5. **Add `view_bank=probe`** for 20 s (nothing changes on screen), then take it out.
+6. **Back to AER**: `on fallback` -> `off`: compare.
+
+Send the log. Lines: `sync stereo: B12-A words:` (each word found and hooked), `B12-A 10 s:`
+(own streams and light buffers used each tick with 0 refused, the engine buffers on them, the
+view windows' changed words), and any `FAULTED`, `could NOT be made`, `health:` or `NATIVE STEREO
+FAILED`. Steps that help become defaults of `on` (each keeps its word); the view probe's numbers
+decide whether `view_bank=restore` is tried at all.
+## B12-B. The right eye's geometry and the per-eye projection (2026-12-12, `sky_query=`, `eye_frustum=`, `occlusion_own=`, `fade_keep=`)
+
+Workstream B of the owner's "Have a team of subs finish native stereo please" (B6's "right eye's
+geometry" and "per-eye projection"). Branch `feat/ns-geometry`. The code is in
+`src/game/StereoGeometry.h` (pure, tested by `stereo_geometry_selftest`) and
+`src/game/StereoGeometryGame.cpp` (the hooks); `SyncStereoGame.cpp` has only marked call sites.
+Both words are off by default and do nothing without `native_stereo.txt` `on`, so AER is as
+before. **Not tried in the headset** (built and self-tested only).
+
+**1. The sun and moon query: built, `sky_query=1`** [static]. The occlusion query pass
+`+0x611830` (its buffers are named "Resolved Occlusion Queries" and "Occl Visibility Pct" at
+`+0x796E18`) calls `+0x796FA0(queries, context, camera, index, &direction, size, ...)` twice per
+sun or moon object (`+0x611A08`, `+0x611A38`; `+0x7E9510` hands out the direction and size).
+`+0x796FA0` builds a quad from the direction alone (`+0x9778C0` makes a basis; the centre row
+gets w = 1, the three axis rows w = 0), multiplies it by the camera's `+0x430`..`+0x46F`, sets each
+row's z to 0 (the far plane in reverse-Z), and hands the four rows on at `+0x7972A6` (`call
++0x7968F0`, the centre row at `[rsp+0x60]`). It never subtracts the origin `+0x550` (its
+positional twin `+0x797330` does, at `+0x7973B6`). Under the fold (B3) the right eye's `+0x430`
+carries the eye offset, so the quad, one unit from the left eye, is 6 cm beside the right eye:
+the query fails and the sun or moon goes missing in that eye [spec, the symptom]. The fix: a mid
+hook at `+0x7972A6`, only in the right eye's render and only on the main camera, adds back to the
+centre row what the fold took (c = d0 row0 + d1 row1 + d2 row2 of the stored `+0x430`; the axis
+rows have w = 0 and carry none). The quad is then a direction seen from the right eye; nothing in
+the camera is written. The selftest checks the corrected quad lands where the right eye sees a
+point 10 km along that direction. All the bytes are checked in the exe at start
+(`CheckSkyQuery`); not found: logged, the word does nothing.
+
+**6. The per-eye off-axis frustum: built, `eye_frustum=1`** [static for the places, B2/B3]. At
+SetViewProj's entry from slot 43 (the fold's hook), in a pair tick, each eye's VP is made its
+own: slot 43's VP = V * P (P the camera's `+0x200` then), and the eye's `EyeProjection` Pe
+differs only in columns 0 and 1, so V * Pe = VP with column 0 made a col0 + b col3 and column 1
+a' col1 + b' col3 (a = Pe00 / P00, b = (Pe20 - a P20) / P23; the game's jitter kept as it is).
+The left eye's in the first render, the right eye's in the second (before the fold, with which
+it commutes). A VP that is not slot 43's product of `+0x140` and `+0x200` (error over 1e-3) is
+left as it is and counted. SetViewProj then writes the absolute VP, the inverse and the culling
+planes from it. The headset's projection layer is given the same frustum for that image
+(`ShownEyeFrustum` in `xr/HeadTracking.cpp`, only for a pair's image and while the latch is
+fresh; bars around the 3D view widen it about its centre). Left as before: the camera's `+0x200`
+and its tangents `+0x680`/`+0x684` (CPU culling keeps the union, which covers both eyes). [guess]
+A pass that rebuilds view positions from `+0x200` instead of the inverse VP would be slightly
+off in each eye's outer edge; the headset test looks for that.
+
+**5. CPU occlusion: built, `occlusion_own=1`** [static for the places; the effect is a guess
+until the headset]. Frame view calls `+0x9E5840` on the game's occlusion object (+0x1EAB0) at
+`+0x5A0A10`, then `+0x9E5EF0` at `+0x5A0A28`, which hands the cull to a job. The depth read-back is
+written by `+0x60E984` at the render frame's parity index p = `[+0x149F3F8]` (frame end flips it):
+sizes at `+0x338AF90` + 0x12F24 + p * 0x34, texture at `+0x339DEB4` + p * 0x34, and a generation
+`+0x33A837C` raised. The CPU cull reads the other index, 1 - p, at four places, each a `sub reg,
+[+0x149F3F8]` from 1: `+0x9E58AE` (sizes), `+0x9E596E` (the mapped buffer `+0x339DF50` + i * 0x20,
+kept at +0x40 and +0x110), `+0x9E59E7` (0x20 bytes of the sizes to +0xF0), `+0x9E6003` (the job's
+`+0x339DED8` + i * 0x34). With two renders a tick, each render therefore reads the other eye's depth.
+**The cut path** (`+0x9E5883`): with the camera's cut word set, the object's +0x30 gets the current
+generation, so the test at `+0x9E58E5` sees no new read-back, +0x34 is 0 and `+0x9E5EF0` hands out
+no job (`+0x9E5F10`): on a cut the CPU cull uses no depth at all. That is not a per-eye fix, so the
+pin was chosen: with pairs in the tick before, p in the left render is the left eye's own parity
+(its read-back of one tick back) and 1 - p in the right render the right's, so `occlusion_own=1`
+makes each of the four reads p instead of 1 - p (a mid hook right after each `sub`), only when the
+last tick had a second render (`OwnDepthReady`, else the game's read and counted). Parity was not
+banked around the render instead, because the same word also picks the buffers this render writes.
+[guess] The job's +0x118 (the current parity's buffer, set at `+0x9E5916`/`+0x9E5C2B` when a new
+read-back is there) is not read yet; with the pin it names the same buffer as +0x110. Two GPU-side
+readers of the same 1 - p texture (`+0x62AAD6`, `+0x79B3D9`) are left as they are.
+
+**4. Object fades: built, `fade_keep=1`** [static]. The candidate is confirmed: `+0x785320`
+(called at `+0x784088`; its view's camera is `[rbp+0x6E8]`) walks the proxy instances and keeps a
+frame stamp each (`[rsi+0x78][i]`): the frame counter `+0x1A06750` when the instance is in range
+(`+0x785A22`), else, when the camera's cut byte +0x7DC (read at `+0x785793`, kept at `[rsp+0x23]`
+at `+0x7857A1`) is set, counter - n - 1 (`+0x785A34`, n = (0x7D + `[+0x34B78B0]`) / `[+0x34B78B0]`).
+It fades while counter - stamp <= n (`+0x785A51`). **Ruled out: a double advance.** The stamp is
+the counter itself, which the second render does not advance, so a pair tick cannot move it twice.
+**What does snap it** is a cut in a render: our `history_cut=` (B11) writes the cut byte before the
+right eye (or both), and every instance out of range then gets counter - n - 1, its fade ended at
+once (B11 already warned "objects that fade in after a cut may pop"). `fade_keep=1` hides only our
+own cut from this walk (the cut byte read as 0 at `+0x7857A1`, on the main camera, in the render
+whose cut we wrote); the game's own cuts are left.
+
+**2. Fog rays and 3. particle light planes: not found** (searched, time-boxed):
+- The fog's names ("VolFog::Final", "::Light", "::ShadowAccum0/1", "::LocalAccum0/1") are used
+  only where its textures are made (`+0x6077F9`..`+0x6079A3`, in `+0x607730`, called once from the
+  renderer's set-up at `+0x61820F`); nothing else in the code names them.
+- The ~40 readers of a camera's inverse VP (`+0x4B0`) and their constant pools: corner constants
+  at `+0x74087C` (-1, -1) and `+0x63C4D5` (0.5 / 2 UV to NDC); neither is tied to the fog.
+- `+0x60FF9C` (in `+0x60FB40`) copies the origin +0x550, the rows +0x140, -(+0x150), +0x160,
+  near, far, the FOV +0x670 and an 8-frame jitter table (`+0x33A4230`) into a constant block: a
+  "rays from the camera's basis" set-up that would ignore the fold (it uses the left eye's origin
+  and the union FOV), but which pass it feeds is not known, so nothing is written.
+- Particle light planes: no name or camera read was found to start from.
+
+**The log:** at start `sync stereo: B12-B: the sky's sun and moon query (+0x796FA0, hand-on
++0x7972A6) found and hooked ...`; at each change `sync stereo: B12-B words: sky_query=N (...),
+eye_frustum=N (...)`; every 10 s, after B11's line, `sync stereo: B12-B 10 s: sky_query=N: R
+right-eye queries given back the fold (worst c), L left, O on another camera, U unread;
+eye_frustum=N: made left A right B, refused ...; shown left C right D; L (l r u d) R (l r u d)`,
+and `sync stereo: B12-B 10 s: occlusion_own=N: reads made the eye's own a b c d, E left as the
+game's (no pair the tick before); fade_keep=N: H of our cuts hidden from the fades, G game cuts
+left`.
+
+### Headset test (about 3 minutes)
+
+`native_stereo.txt`: `on fallback`, plus the line under test. Load a save outdoors.
+1. **`sky_query=1`**, by day: stand where the sun is in view (or its glare at the edge). Close one
+   eye, then the other: is the sun (its glow and lens flare) in both eyes now? Take the line out:
+   does the right eye lose it? At night do the same with the moon. Log: `right-eye queries given
+   back` above 0 and `on another camera` near 0.
+2. **`eye_frustum=1`**: look at a post or a fence 1-3 m away, then far trees. Any doubling, a
+   tilt or a scale difference between the eyes, or a seam at the outer edges? Compare with the
+   line taken out: the image should look the same but a little sharper in the middle. Look at
+   ambient occlusion and reflections at the outer edge of each eye (dark halos that move with
+   the head would be the [guess] above). Log: `made left` and `right` about equal and `refused`
+   near 0, `shown` for both eyes.
+3. **`occlusion_own=1`**: walk through a village and past rocks, turning the head. Do objects
+   (houses, rocks, people) blink out or pop in at one eye's edge without it, and not with it? Log:
+   the four "reads made the eye's own" counts about equal and "left as the game's" near 0 while
+   pairs run.
+4. **`fade_keep=1`** with `history_cut=right`: ride so trees and grass fade in at the distance.
+   Without `fade_keep=1` do they pop in at once; with it do they fade? Log: "our cuts hidden"
+   above 0.
+5. All the lines together. Send the log; the words that help become defaults later, each still its
+   own word.
+
+## B12-D. The last open items: fog, proxy buffers, particles, view constants (2026-12-12, `fog_history=`, `fog_rays=`, `own_proxy=`, `particle_eye=`)
+
+The owner (2026-12-12) wants native stereo fully done. This pass closes B6's remaining items.
+Code: `src/game/StereoFinish.h` (the places and pure helpers, tested by
+`stereo_finish_selftest`), `src/game/StereoFinishGame.cpp` (the hooks); `SyncStereoGame.cpp`
+has only call sites marked `B12-D`. Four new words, **each off by default**, read with the file
+(twice a second, live). Without `native_stereo.txt` `on` at start nothing here is hooked: AER is
+exactly as before. **Not tried in the headset** (built and self-tested only). Every place below
+is checked by its bytes at start (`finish::CheckPlaces`); a part not found is logged and its words
+do nothing.
+
+**1. The volumetric fog [static].** B12-B's candidate `+0x60FB40` is **not the fog**: it is the
+upscaler's dispatch. It runs only for the upscaler modes (`+0x1A07108` +0x188 in 4..6, or +0x13C
+= 1), and hands a parameter block (`[rsp+0x50]`: the render size and offsets, the frame counter,
+the 8-frame jitter table `+0x33A4230`, near, far, FOV, the cut, the camera's origin and its rows
++0x140, -(+0x150), +0x160) to two interfaces of the service table `[+0x19AD000]` (+0x118 slot
+`+0x50` at `+0x61005D`, +0xE8 slot `+0x30` at `+0x610096`): the camera data an upscaler or frame
+generation takes. Its other path draws the game's own resolve (`+0x638380`). The fog is this:
+- **Its textures**: `+0x607730(AA object +0x338AF90)` makes six 3D textures (the names
+  `VolFog::Final`, `::Light`, `::ShadowAccum0/1`, `::LocalAccum0/1` are its arguments) at AA
+  +0xF030, +0xF050, +0xF070, +0xF090, +0xF0B0, +0xF0D0 (0x20-byte texture objects, through
+  `+0x568E10`), once from the renderer's set-up (`+0x61820F`) and again from the AA's reset
+  (`+0x617988`, when its byte +0x1D411 is set: a quality change). Only the fog pass reads the four
+  "Accum" ones; Final and Light are also read by the composite (`+0x741D3B`, `+0x9AE999`,
+  `+0x9AFEF1`).
+- **Its pass and history**: `+0x63C230(camera, context, async context, ...)`, called from
+  `+0x60DD48` (async compute) or `+0x60DD75` with rcx = `[+0x1EF09D0]`, the main camera. Its
+  constants (0xCD0 bytes) are written right there; it takes p = `[+0x149F3FC]` (the render frame's
+  +0xC parity word, which frame end flips at every call), reads ShadowAccum[p] and LocalAccum[p]
+  as its history and writes ShadowAccum[1-p], LocalAccum[1-p], Final and Light. It uses the
+  history only when the stamp `+0x14AD820` is the frame counter - 1 and the camera's cut word is
+  0 (`+0x63D33E`), then stamps the counter (`+0x63D377`): this is B5's "lighting" stamp, so B5's
+  rewind already lets the right eye take history.
+- **So the history is shared, in a ping-pong**: with two renders a tick the parity flips between
+  them, and each eye reads what the other wrote (the left eye the right's of one tick back, the
+  right eye the left's of this tick). `history_cut=` (B11) was its only cover.
+- **Its rays**: it loads the camera's inverse relative VP `+0x4B0..+0x4EF` (`+0x63C4D5..`), keeps
+  only the xyz of rows it makes from it (no divide by w: `[cb+0x19C..+0x1BF]`), the reprojection
+  +0x2C0 (clip to previous clip, from the temporal update), and the origin +0x550 into the
+  constants (`+0x63CA81`) and into the sun's shadow set-up (`+0x63CE21`; `+0x64F260` subtracts
+  the cascade's origin from the camera's +0x550 itself). Under the fold (B3) the inverse is
+  inv(VP) T(d): positions relative to the LEFT eye's origin, and the rays' xyz carry d once per
+  unit of w, so the right eye's fog rays start at the left eye and lean by d over the depth.
+
+**`fog_history=1`**: each eye its own pair. The right eye's four textures are made once (game
+thread, before a second render) by the game's own `+0x607730` called on a block of ours (it
+writes only this + 0xF030..+0xF0EF; the extra Final and Light are released again at once with
+`+0x7E1140`, as the game releases its own), and made again when the game made its own again
+(their pool handles change). At the fog pass's start (a mid hook at `+0x63C2A3`, rcx the main
+camera), in the right eye's render, ours are swapped into the four AA slots by content and put
+back at its end (`+0x63D54B`, its one way out); the left eye keeps the game's. Since each eye
+then always gets the same parity, each eye's pair is laid out before its pass so that slot p
+holds what that eye wrote last (`FogSwapWanted`: swapped when it read slot p last time too). The
+right eye's first pass, or one after a tick without a second render, starts its history over
+(the stamp set to counter + 1, as the game's own test does for a missed frame).
+`history_cut=` is no longer needed for the fog (it still cuts the other temporal passes).
+
+**`fog_rays=1`**: in the right eye's render only, the pass gets the right eye as an unfolded
+camera, in registers (the camera in memory is not written; other passes may read it on other
+threads at the same time): each inverse row's xyz minus d times its w (exactly inv(VP), checked
+in the selftest) after `+0x63C4ED`, and the origin + d at both of its reads and in `+0x64F260`
+while the fog pass runs on that thread (only with r8 the main camera). The reprojection +0x2C0
+is clip to clip and stays as it is. [guess] The fog's light lists (`Vol Fog Light Bitarrays`)
+are built from the left eye's origin, 6.4 cm off; not changed.
+
+**2. The particles' camera [static], `particle_eye=1` (with `particles=1`).** B12-B found no
+start. The particle step `+0x74E5F0` (B5: left out of the second render unless `particles=1`)
+calls `+0x74F2F0(particle system)` at `+0x74E751`. It reads the camera `[+0x1EF09D8]`: its
+culling copy of the world matrix +0x850..+0x88F (the position row into xmm10 at `+0x74F366`,
+minus it into xmm7 for the planes it derives), the cut byte, FOV, near and the origin +0x550
+(`+0x74F666`), and writes them and those planes into the particle system's constants
+`[obj+0x498]` (+0x00..+0x3F the matrix, +0x80..+0xBF the planes, +0x100 the origin, +0x4D0..
++0x50F the previous matrix, +0x510 the cut). Without `particles=1` the right eye's particles keep
+all of the left eye's; with it they get the left eye's again (the fold leaves +0x850 and +0x550
+the left eye's). `particle_eye=1` adds d to the position row and to the origin in the right
+eye's render, only when that camera is the main camera (else counted: `[+0x1EF09D8]` is not
+otherwise identified). [guess] That these planes are the spec's "particle light planes": they
+are the only camera planes the particle code builds; the particle light lists
+(`Particle Light Bitarrays`, `+0x5834B4`) are culled by the light manager `+0x1ED1450` without a
+direct camera read (`+0x580330`), not followed further.
+
+**3. The used-up view constants [static]: nothing used up, no restore.** The object
+`+0x34B73D0` is a screen-tile list (32-pixel tiles): `+0x781480` (the tick's call at
+`+0x4C4509`, the simulation half) sizes its bit arrays from the render size and frees its tile
+lists +0x358 once a tick. Its render pass `+0x77E910` (`+0x60E7E0`) sets +0x1B0 (its constants)
+and +0x1D8 and makes this parity's indirect-argument buffer again (+0x1E0 + (counter & 1) * 0x20,
+released and allocated, `+0x77EDD8`/`+0x77EDFC`); `+0x77F440` (the tick's `+0x4C5013`) fills them
+and zeroes +0x1B0 and +0x1D8 (`+0x77F8E6`). Those are the only values the first render uses up,
+and the second render's own pass sets them again before its `+0x77F440` reads them. The spec's
++0x2E8, +0x3270, +0x3318, `+0x1EF1370`, `+0x1EF13B0` have no reader (B12-A). So no real reader of
+a consumed per-view value was found, and `view_bank=` stays the measurement (`probe`), with no
+restore added. [guess] The per-render release of +0x1E0's buffer relies on the engine releasing
+it after the GPU is done (as for any frame); not changed.
+
+**4. The other per-parity object `+0x34B78D0` [static]: one unsafe share, fixed by
+`own_proxy=1`.** It draws the proxy instances (its jobs walk them, `+0x784000` -> the fade walk
+`+0x785320`; the last job calls its prepare `+0x783850`, which wakes its worker thread
+`+0x7873B0`).
+- **Safe**: its per-parity arrays (+0x3120: two 0xF0000-byte arrays of each type's offsets,
+  `counter & 1` at `+0x7843FC`/`+0x787496`; +0x30D0: two 0x104000-byte record arrays) are CPU
+  memory read and written only by its own jobs and worker. Both renders of a tick use the same
+  half, but the second starts only after the first render's step 46 (`+0x4DBAA0`) waited for every
+  job and then for the object's own handles (its tail call `+0x788340(+0x34B78D0)` at
+  `+0x4DBB7C`). Its 12 grown buffers (+0x3180, flags 0x20002) are written by its compute job
+  (`+0x783220`) and read by the GPU only, in queue order; grown through the engine's release, as
+  in any frame.
+- **Not safe**: four CPU-written upload buffers, single (no parity), persistently mapped
+  (`+0x7E3020` returns `[obj+8]+0x30`) and rewritten from offset 0 by every render: +0x30E0 "RPS
+  Array" (0x5000 x 0x22C), +0x3100 "RPS Range Array" (0x5000 x 8), both filled by the prepare
+  (`+0x7838FE`, `+0x78391C`); +0x3158 "GroupFLarge" (0x40000 x 4), filled by the walk from a
+  cursor the prepare zeroes (`+0x785019`, `+0x78390C`); +0x3338 "Proxyset Cull Inst Count"
+  (0x5000 x 4), filled by the worker (`+0x7873F5`). The right render rewrites them while the GPU
+  may not yet have drawn the left eye's proxies: the same race B12-A found for the AA streams.
+
+**`own_proxy=1`**: the right render gets its own four, made once with the game's constructor
+`+0x7E2340` and allocator `+0x7E2A20` with the init's own arguments (`+0x7880C1`, `+0x7880EC`,
+`+0x78813C`, `+0x7881DC`), swapped in by content just before the second render's calls and back
+right after them (all its jobs, the worker included, are done by its own step 46). A buffer the
+game made again in between is left as the game's (counted).
+
+**What is still not found (and where we looked):** the fog's light lists and the particle light
+lists are built per render from the camera's origin by the light manager `+0x1ED1450`
+(`+0x580330`, `+0x5805C0`, `+0x580CB0`; its buffers named at `+0x583525..+0x5835C8`); no camera
+read in them was followed. B12-B's "particle light planes" is our reading of `+0x74F2F0` above
+[guess]. Nothing else is open in B6 except the headset.
+
+**The log:** at start one `sync stereo: B12-D places:` line per part (`the fog pass (+0x63C230,
+its textures +0x607730, its parity +0x149F3FC) found and hooked`, `the fog's rays (...) hooked`,
+`the proxy upload buffers (+0x34B78D0) found`, `the particles' camera (+0x74F2F0) found and
+hooked`); at each change one `sync stereo: B12-D words: <word>=N (...)` line per word; at the
+first use `B12-D fog_history: the right eye's four fog history textures made` and `B12-D
+own_proxy: the right render's four proxy upload buffers made (...)`; every 10 s, one line per word
+that is on: `B12-D 10 s: fog_history=1: L left passes (A laid out again), R right passes on their
+own textures (B laid out again, S started over), K not made yet or the game's remade, M made
+again, O on another camera`; `fog_rays=1: U right passes unfolded (C cascade origins)`;
+`own_proxy=1: I in, B back, X refused, Y the game's remade`; `particle_eye=1: P positions, Q
+origins, Z on another camera`.
+
+`stereo_finish_selftest` (35 checks): the words (off by default, `on` alone sets none,
+ParseSwitch unchanged), the fog's ping-pong over 40 ticks with skipped ticks (each eye reads only
+its own last write; the game's shared pair reads the other eye's at every pass), the unfolded
+inverse (equal to inv(VP) to 1e-4, the same world point from either eye, the folded ray's lean of
+d * w gone), the proxy table, and the places on the pinned exe, each part refused on a copy with
+one byte changed or a call moved.
+
+### Headset test (about 4 minutes, after A's, B's and C's steps)
+
+`native_stereo.txt` with `on fallback`. Load a save outdoors where there is fog or haze with
+light shafts (morning or evening, a forest or a valley), with grass and bushes nearby. Edit the
+file while playing, about 30 s a step, standing still, then turning the head slowly:
+1. **As it is.** Close one eye, then the other: is the fog the same in both? Fog that smears or
+   ghosts when you turn (each eye blending the other's) or light shafts that sit differently in
+   the right eye?
+2. **Add `fog_history=1`.** Turning the head: fog steadier in each eye, no ghost of the other
+   eye's fog? A moment of noisier fog in the right eye when the line goes in is expected (its
+   history starts over). Log: `right passes on their own textures` about equal to `left passes`,
+   `made again` 0.
+3. **Add `fog_rays=1`.** Right eye alone: light shafts and the fog's edge at the same depth as in
+   the left eye (no fog leaning or sliding as you look up and down)? Log: `right passes
+   unfolded` about equal to the right passes, `on another camera` 0.
+4. **Add `own_proxy=1`.** Walk past bushes, grass and small rocks (the proxy instances): anything
+   flickering, missing or doubled in one eye before, steady now? Anything missing in the right
+   eye only would be a fault of this word: take it out. Log: `in` and `back` each 4 per pair,
+   `refused` 0.
+5. **Add `particles=1` and `particle_eye=1`.** Near a fire, falling leaves or dust: particles in
+   the right eye the same as in the left (not flat, not sorted wrongly)? Log: `positions` and
+   `origins` about one per pair, `on another camera` 0 (if it is all "another camera", the
+   particles' camera is not the main one: say so).
+6. **Back to AER** (`on fallback` -> `off`) and compare.
+
+Send the log; the lines: `B12-D places`, `B12-D words`, `B12-D 10 s:`, and any `could NOT be
+made`, `FAULTED`, `health:` or `NATIVE STEREO FAILED`.
+
+## B12-E. Doubling at 15-30 m: the occlusion's camera (2026-12-12, `occlusion_off=`)
+
+The owner, in the headset with native stereo (`on fallback`, `own_streams=1`, `own_light=1`,
+`sky_query=1`, `eye_frustum=1`, `present_key=frame`, `pace=pair`, `fog_history=1`, `fog_rays=1`,
+`own_proxy=1`, `history_eyes=1`; `occlusion_own=1` until 12:02, then 0): "there seems to be a 30
+meter radius where as I walk things render in and that's how the flickering starts", "a little
+bit of flickering in my right eye of a boulder coming from the left eye", "if I get close to the
+object the doubling goes away". Not in AER; not the AA or Virtual Desktop's SSW (the owner);
+`history_eyes=1`, `own_proxy` and `gpu_wait=1` changed nothing.
+
+**What was ruled out [static, this pass].** Every distance test the render makes reads the same
+camera in both renders of a tick: the fold keeps the left eye's world matrix +0x140, its origin
++0x550 and the culling copies +0x850..+0x8CF (frame view's `+0x5A05F4..+0x5A065D` copies +0x140
+and +0x100 there in each render), so LOD and range choices are the same for both eyes:
+- the proxy instances' walk `+0x785320` takes its range from `[view+0x6E8]` +0x8C0 (the culling
+  copy of +0x130) scaled by 1/+0x688 (`+0x809FE0`), and per-type distances of 19.84 b^2 m
+  (`+0x114BC0C`, the byte at the type's +6); its fade stamps are the frame counter, the same in
+  both renders (B12-B.4);
+- the proxies' records (`+0x784500`) put the instances relative to +0x550 and copy +0x430 (each
+  render its own, `own_proxy=1` its own buffers);
+- the grass's constants (`+0x79B056..`) take `[camera+0x6E8]` +0x130 minus +0x550 and the planes
+  +0x4F0..+0x52F;
+- the per-tick stamp at `+0x784FCE` (a copy cached once a tick in the frame allocator) is read
+  back intact by the right render: frame end's flip (`+0x4D9A7B..+0x4D9A9F`) gives each render
+  of a tick the other half of the allocator;
+- the display side: the right image is declared with the left's orientation and the fold's
+  offset (`cameramath::EyeSample`), the same as drawn; `ShownTangents` matches `EyeProjection`.
+So no geometry is placed from one eye's camera and drawn by the other.
+
+**What does differ by eye, and by distance: the CPU occlusion [static].** Frame view (step 36)
+calls `+0x9E5840` on the occlusion object (the game `+0x1ED1FD0` + 0x1EAB0 = `+0x1EF0A80`) in each
+render. Besides the read-back (B12-B.5) it stores the camera the read-back is tested with, into
+the object's +0x60..+0xEF: in the steady state (the byte `+0x1819080`, 1 in the file and written
+by nothing, and a read-back the frame before) the main camera's **previous** relative VP
++0x380..+0x3BF and previous origin +0x560 (`+0x9E5ACC..+0x9E5C13`); only on the first new read-back
+after none its current +0x430 and +0x550 (`+0x9E5C3E..+0x9E5D85`). The game pairs them because
+the read-back it reads is the last render's depth, drawn with the last render's camera, which is
+what store previous leaves in +0x380. Its readers in the render: the proxy walk (`+0x785735`:
+`+0x9E5E50` then `+0xB02150`; an occluded proxy set is skipped before its fade stamp, which both
+eyes share), the proxies' GPU cull (`+0x7838C4` -> `+0xB033B0`), the grass (`+0x79AEB6`; its
++0xB0 is the read-back it binds), and `+0x624E95`, `+0x6266C4`, `+0x62AA7F`, `+0x786C48`,
+`+0x79889D`; and `+0x9E5EF0` hands out the cull job from it. Small, far boxes are the ones the
+low-resolution read-back can hide; near ones cover many of its texels and stay (our reading). So:
+
+| `occlusion_own` | `history_eyes` | depth read | camera it is tested with | |
+|---|---|---|---|---|
+| 0 | 0 | the last render's (the other eye) | the last render's (the other eye) | the game's pairing |
+| 1 | 1 | this eye's, a tick back | this eye's, a tick back (its bank) | paired [guess: if its temporal update runs before frame view] |
+| 1 | 0 | this eye's, a tick back | the other eye | **not paired** (11:42-11:44) |
+| 0 | 1 | the other eye | this eye's, a tick back | **not paired** (since 12:02) |
+
+Not paired, each eye culls with one eye's depth seen through the other eye's camera: 6.4 cm off,
+and with `eye_frustum=1` the other eye's off-axis frustum (its centre about 0.24 NDC across). Far
+objects (a boulder at 15-30 m, the proxy instances) are then occluded in one eye and not the
+other, and through the shared fade stamps the other eye's verdict fades them in and out a tick
+later: an object in one eye only looks like a faint copy, and it flickers. Neither word changed
+it on its own because each one alone unpairs what the other pairs. This is the cause by our
+reading; that it is what the owner sees is **not verified live** (the test below decides).
+
+**`occlusion_off=1`** (native_stereo.txt, live, off by default): a mid hook on the cut word's
+test (`+0x9E5883`, `cmp dword [r12+0x7D8], 0`) sends both renders of a pair tick (the right
+eye's, and the left eye's when the tick before had a second render) to the game's own cut path
+(`+0x9E588E`: the object's +0x30 := the read-back generation `+0x33A837C`). The object then sees no
+new read-back, +0x34 is 0, `+0x9E5E50` hands out no object (`+0xB02150` says visible) and
+`+0x9E5EF0` no cull job (`+0x9E5F10`): nothing is occlusion-culled, so both eyes draw the same
+objects. It costs draw calls (the GPU draws what the occlusion would have skipped); the frame
+rate may drop. A tick without a pair, menus and AER are as before. Checked at start with the
+occlusion's places (`CheckOcclusion`: the test's 9 bytes, its `je`, the generation's rel32 and the
+write to +0x30); not found: logged, the word does nothing. [guess] The grass's GPU pass still
+binds the 1 - p read-back with its "use the occlusion" flag (`+0x514`) 0.
+
+**The log:** at start `sync stereo: B12-E: the CPU occlusion's cut path (test +0x9E5883, path
++0x9E588E) found and hooked ...`; at each change `sync stereo: B12-E words: occlusion_off=N (...)`;
+every 10 s `sync stereo: B12-E 10 s: occlusion_off=N: culled without the read-back left L right R,
+K left as the game's (no pair the tick before)`.
+
+`stereo_geometry_selftest` (84 checks): the word (off by default, any case, a comment after,
+off again, nothing without the file), the renders it takes (the right; the left only while pairs
+run), and the cut path on a made image and on the pinned exe (another camera word, another
+generation word, a write elsewhere refused).
+
+### Headset test (about 2 minutes, while walking)
+
+`native_stereo.txt` as it is now. Walk on open ground toward rocks, trees and houses 15-40 m
+away, then stand and turn the head slowly; close one eye, then the other.
+1. **Add the line `occlusion_off=1`** and save (read within half a second). Walk 30 s the same
+   way. Do the boulders and the "things rendering in" at about 30 m stop flickering, and is the
+   copy in each eye gone? Note the frame rate (`second render 10 s:` pairs/s).
+2. **Take it out**: does it come back?
+3. If 1 helped: with `occlusion_off=1` out, try the paired settings instead (occlusion kept):
+   `occlusion_own=1` together with `history_eyes=1`, or both `0`. Steady too? Then that pair can
+   become the default and `occlusion_off` stays a fallback.
+4. If 1 did not help: occlusion is ruled out. Then, live, `eye_frustum=0` (on all session, never
+   switched): does the doubling change?
+
+Send the log; the lines: `B12-E words`, `B12-E 10 s:` (left and right about equal to the pairs,
+`left as the game's` near 0 while pairs run), `second render 10 s:`.
+
+## B12-F. One LOD radius for both eyes (2026-12-12, `lod_eye=`, `lod_scale=`)
+
+The owner, in the headset (B12-E's settings, `occlusion_own=1`, `history_eyes=1`, `eye_frustum=1`):
+"there's a radius difference between the left eye and the right eye ... both of them I just
+think need to be expanded to the same radius. And they're probably too short right now, and
+that's what's causing the flickering." The radius is about 15-30 m. **Live, 12:36:46:**
+`eye_frustum=0` and the two eyes' radii match. So the per-eye off-axis VP (B12-B.6) is what
+makes them differ. Branch `fix/ns-lod`.
+
+**Where the distances come from [static].**
+- **The camera's own LOD scales** `+0x688`, `+0x68C`, `+0x690` are written only by `+0x808C90`.
+  It is the camera's settings callback: the camera's constructor hands it out at `+0x801C15`,
+  and it runs when the graphics settings change, not each frame. It multiplies four inputs:
+  - the setting object `+0x1A07108`'s FOV (`+0x1C4`) against the camera's `+0x678` (a
+    correction, clamped by 1.1 and 0.5);
+  - the quality preset's row (`+0x149AF84` + 20 * `[+0x1A28AC8]`);
+  - the setting's triplet (`[+0x194]`'s row, words 0, 1 and 2);
+  - the globals `+0x33A8740`, `+0x33AABE0` and `+0x33AAC00`.
+
+  None of these reads the projection, the VP or the tangents, so both eyes have the same scales.
+  Each scale is clamped to at least 0.05.
+- **Readers.** `+0x809FE0` and `+0x80A020` make (1/s, 1/s, 0.6/s, 0.6/s). It is multiplied into
+  (box - camera `+0x8C0`), squared, and tested against the type's 19.84 b^2 (the proxy walk at
+  `+0x7857A8`; also `+0x784B00`, `+0x58C8AE`, `+0x9DA283`, and `+0x9E6432` in the occlusion job).
+  `+0x806160` (`+0x688`, at least 0.1) is read by the grass (`+0x798802`, `+0x799527`,
+  `+0x79A080`) and at `+0x625154`, `+0x627860`, `+0x6289FD` and `+0x633B30`. `+0x806150`
+  (`+0x690`) is read at `+0x612224`, `+0x641E89` and `+0x74F846`. A larger scale makes the
+  measured distance shorter, so detail reaches farther. **This is the game's own LOD scale.**
+- **The origin** of every distance is the culling copy `+0x8C0` and `+0x550`. Under the fold it
+  is the left eye's in both renders (B12-E).
+- **What `eye_frustum=1` changes per eye.** SetViewProj (`+0x807010`) writes the VP `+0x430`,
+  its inverse `+0x4B0`, the absolute VP `+0x240`, the six planes `+0x4F0` (through `+0x804040`)
+  and the flag `+0x770`, and nothing else. Store previous copies `+0x430` to `+0x380`. Of the
+  selection code, the only reader of these found is **the CPU occlusion**. `+0x9E5840` gives the
+  occlusion object (`+0x60`..`+0xEF`) the camera that the depth read-back is tested with. In the
+  steady path (its first instruction is at `+0x9E5ACC`) that camera is the previous VP `+0x380`
+  and the previous origin `+0x560`. On the first read-back after none (`+0x9E5C3E`) it is the
+  current `+0x430` and `+0x550`.
+
+  The read-back is low-resolution, so it hides small, far objects: proxies, rocks, and the
+  grass (through its GPU test via the object's `+0xF0` record). Near objects cover many of its
+  texels and stay. The proxy walk's fade stamps are shared, so one eye's verdict fades an object
+  in the other.
+
+  With `eye_frustum=1` each read-back is one eye's off-axis image (its centre 0.27 NDC to the
+  side). It is tested through `+0x380`, which may hold the other eye's camera: whether
+  `history_eyes=1` puts the eye's own camera there before frame view is B12-E's open [guess].
+  Where the read-back and the camera do not match, that ring is where the eyes disagree. With
+  `eye_frustum=0` the two eyes' images are 6.4 cm apart and nearly agree.
+
+  [guess] A GPU pass that picks detail from the VP in its constants is not ruled out. The
+  screen-size scale of the per-eye VP is the same in both eyes (columns times 1.24 and 1.19,
+  with the eyes' tangents mirrored), so such a pass would move both eyes' radii alike.
+
+**`lod_eye=left`** (native_stereo.txt, live, off by default). In both renders of a pair tick,
+the occlusion takes the left eye's depth read-back and the camera that drew it, so both eyes get
+the same verdict at the same distance:
+- **The read-back.** The four parity reads (B12-B.5) read p in the left render (the left eye's
+  own, a tick back) and 1 - p, as the game does, in the right render (this tick's left). The
+  choice follows the parity that the source render wrote.
+- **The camera.** At `+0x9E5ACC` and `+0x9E5C3E`, r12 is the main camera, which is read there
+  only for the VP and origin. It is pointed at a copy whose `+0x380`/`+0x430` hold that render's
+  VP and whose `+0x560`/`+0x550` hold its origin. Every render keeps its own `+0x430`/`+0x550`
+  and parity for the next.
+
+The drawing (VP, planes, origin) is not touched; `eye_frustum=1` stays as it is. The left eye
+of a tick without a pair, menus and AER are as before. `lod_eye=left` comes before
+`occlusion_own=`, and `occlusion_off=1` still wins over both (no read-back at all). **`lod_eye=own`**
+makes each eye use its own read-back with its own camera. That is paired exactly, but the eyes
+can still disagree a little (parallax).
+
+**`lod_scale=x`** (0.5 to 4, 1 = the game's; live, off by default). Every render writes the main
+camera's `+0x688`, `+0x68C` and `+0x690` as the game's value times x. A value that is not the
+one we wrote is taken as the game's new one (its settings callback). Back to 1 (or the line
+taken out) writes the game's value back. With x = 2 every LOD, proxy and grass boundary moves
+twice as far out in both eyes. **It costs GPU time:** more detail is drawn far away. Never lower
+the headset rate for it; if the frame rate drops, use a smaller x.
+
+**The log.**
+- At start: `sync stereo: B12-F: the occlusion's camera (+0x9E5ACC, +0x9E5C3E) and the camera's
+  LOD scales (+0x808C90: ...) found and hooked ...`. The bytes are checked in the exe file
+  (`CheckLod`); if they are not found, that is logged and both words do nothing.
+- At each change: `sync stereo: B12-F words: lod_eye=left (...), lod_scale=2.00 (...)`.
+- Every 10 s: `sync stereo: B12-F 10 s: lod_eye=left: occlusion tested with the left eye's
+  camera: left L right R (P reading p), N pair renders without it, M renders not a pair's, O on
+  another camera; lod_scale=2.00: +0x688 a -> b, +0x68C c -> d, +0x690 e -> f, W writes`.
+
+`stereo_geometry_selftest` covers both words (off by default, any case, a comment after, clamps,
+an odd value, no file). It checks the places on a made image (a jump elsewhere, another origin
+word, another store and another constructor target are each refused) and on the pinned exe. It
+checks the choice for each render (left and own, a stale camera, the other eye's camera, a
+flipped parity, no pairs) and the scale's tracking of the game's value.
+
+### Headset test (about 3 minutes, while walking)
+
+Keep `native_stereo.txt` as it is now (with `eye_frustum=0`), and walk on open ground toward
+rocks, trees, grass and houses 15-40 m away. Close one eye, then the other.
+1. **Put `eye_frustum=1` back and add `lod_eye=left`**, then save (the file is read within half a
+   second). Walk 30 s. Is the radius now the same in both eyes, with no flicker between the eyes
+   at 15-30 m? Log: `B12-F 10 s:` left and right about equal to the pairs per 10 s, `without it`
+   near 0.
+2. **Take `lod_eye=left` out** (leave `eye_frustum=1`): does the per-eye difference come back?
+   If it does, the occlusion was the cause.
+3. **Add `lod_scale=2`**: does the boundary move out to about twice as far? Note the frame rate
+   (`second render 10 s:` pairs/s); try `lod_scale=1.5` or `3`. Log: `+0x688 a -> 2a`.
+4. If 1 did not help: the cause is a GPU pass [guess above]. Send the log; `eye_frustum=0` stays
+   the safe setting.
 
 ## Sources
 

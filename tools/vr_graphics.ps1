@@ -28,9 +28,10 @@ $backup = Join-Path $backupDir ("got_settings_{0:yyyyMMdd-HHmmss}.reg" -f (Get-D
 if ($LASTEXITCODE -ne 0) { throw 'Settings backup failed; nothing was changed.' }
 
 $settings = [ordered]@{
-    # Borderless at the desktop resolution. VSync off: the headset sets the pace.
-    Fullscreen = 1; ExclusiveFullscreen = 0
-    FullscreenWidth = $Width; FullscreenHeight = $Height; VSync = 0
+    # Window, never Borderless or Fullscreen (2026-12-12): the headset's size is resolution.txt's
+    # (the mod gives it to the game), not the monitor's. VSync off: the headset sets the pace.
+    Fullscreen = 0; ExclusiveFullscreen = 0; WindowMaximized = 0
+    WindowWidth = $Width; WindowHeight = $Height; UserWindowWidth = $Width; UserWindowHeight = $Height; VSync = 0
     # Dynamic resolution: a target of 0 turns it off. Anything else lets the game
     # drop its resolution, which looks blurry in the headset.
     DynamicResolutionTargetFPS = 0

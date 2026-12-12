@@ -118,6 +118,7 @@
 #include "game/HandInteractGame.h"
 #include "game/EnemyWeaponProbeGame.h"
 #include "game/ForeignWeaponGame.h"
+#include "game/ShieldGuard.h"
 #include "game/RagdollGame.h"
 #include "game/HitReactGame.h"
 #include "game/DecapGame.h"
@@ -219,6 +220,7 @@
 #include "game/SteadyRender.h"
 #include "game/ProxyBody.h"
 #include "game/ProxyInput.h"
+#include "game/StereoHistoryGame.h"
 #include "game/SyncStereoGame.h"
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
@@ -7477,7 +7479,7 @@ LentThings GatherLent(const float jin[3]) {
     const int n = enemyweapons::AllLoose(jin, all, enemyweapons::kMostFollowed);
     for (int i = 0; i < n && t.count < weapon::kMostDynamic; ++i) {
         const enemyweapons::Loose& l = all[i];
-        if (t.take && !foreignweapon::Takeable(l.type, sw.poles)) {
+        if (t.take && !foreignweapon::Takeable(l.type, sw)) {
             continue;
         }
         const int at = t.count++;
@@ -9985,7 +9987,7 @@ void PoleTwoHand(const foreignweapon::Now& now, int side, const foreignweapon::H
 // (dual_wield.txt's tracks). The hand lets it go when its grip goes up (thrown with the hand's
 // real motion, ThrowRelease.h W4), when the katana or the tanto comes into it, on Jin's death
 // and riding (ForeignWeapon.h MustLetGo).
-void PoseForeign(uintptr_t job, bool katanaHeld) {
+void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
     g_foreignClean.known = false;
     static uint32_t gliding = 0;  // the take whose glide runs
     static attach::Blend blend;
@@ -10068,6 +10070,41 @@ void PoseForeign(uintptr_t job, bool katanaHeld) {
             }
         }
     }
+    // Its weight (2026-12-12, the brutes' gear: "realistic heavy masses"), as the katana's and the
+    // tanto's (NativeWeight.h), by its own mass (ForeignWeapon.h kClasses), round the hand. Held in
+    // two hands (a pole or a heavy weapon steered by both, PoleTwoHand), the line through both
+    // palms carries it: it eases out, so a heavy one wants two hands.
+    if (known && now.phase == foreignweapon::Phase::Held) {
+        static nativeweight::Blade weight;
+        static uint32_t weighed = 0;
+        static uint64_t logged = 0;
+        static float most = 0.0f;
+        if (weighed != now.take) {
+            weighed = now.take;
+            weight = nativeweight::Blade();
+            most = 0.0f;
+        }
+        constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        const bool both = g_poleSupport.load(std::memory_order_relaxed) >= 0;
+        const float w = heldblade::Weight(
+            def.spec, nativeweight::WeightFor(g_swordWeight.load(std::memory_order_relaxed), both ? 1.0f : 0.0f));
+        float worldNow[16], moved[16], back[16];
+        nativedraw::Compose(model, root, worldNow);
+        if (weight.Update(worldNow, heading, w, !both, dt, moved, def.spec.hand) &&
+            nativesword::Carry(moved, root, kIdentity, back)) {
+            std::memcpy(model, back, sizeof(back));
+            most = std::fmax(most, weight.trail());
+        }
+        const uint64_t tick = GetTickCount64();
+        if (tick - logged >= 2000) {
+            if (most > 0.035f) {
+                Log("weight: %s trailed up to %.1f deg (weight %.2f, %s)", def.name, most * 57.2957795f, w,
+                    both ? "two hands carry it" : "in one hand");
+            }
+            logged = tick;
+            most = 0.0f;
+        }
+    }
     if (known) {
         nativedraw::Compose(model, root, world);
     }
@@ -10104,6 +10141,24 @@ void PoseForeign(uintptr_t job, bool katanaHeld) {
         foreignweapon::Arrived(now.take);
     }
     foreignweapon::Place(now.take, world);
+    if (now.foreign.shield) {
+        // A shield (ShieldGuard.h, 2026-12-12): no blade, no real hits; its guard, along its long
+        // axis, stands in for this hand's forearm (BlockHit.cpp MeetArms).
+        realhit::ShieldFeed feed;
+        float a[3], b[3];
+        if (shieldguard::Segment(def.spec.pommel, def.spec.tip, now.foreign.radius, a, b)) {
+            float am[3], bm[3];
+            nativedraw::ToModel(a, model, am);
+            nativedraw::ToModel(b, model, bm);
+            nativedraw::ToModel(am, root, feed.from);
+            nativedraw::ToModel(bm, root, feed.to);
+            feed.side = side;
+            feed.radius = now.foreign.radius;
+            feed.name = def.name;
+            realhit::SetShield(feed);
+        }
+        return;
+    }
     g_foreignClean.known = true;
     g_foreignClean.side = side;
     g_foreignClean.weapon = now.weapon;
@@ -14828,7 +14883,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     ShowBlade(job, bladeHeld ? unpushed : nullptr);
     PoseTanto(job, joints, count, frame.turn, late.recoil,
               bladeHeld);  // tanto.txt: after ShowBlade, its blade instead (or the second)
-    PoseForeign(job, bladeHeld);  // enemy_weapons.txt take: an enemy's weapon in a hand (E3)
+    PoseForeign(job, bladeHeld, frame.turn);  // enemy_weapons.txt take: an enemy's weapon in a hand (E3)
     CleanBlades(joints, count, bladeHeld && !(draw.place > 0.0f) && !bowOut);  // blade_wipe.txt: the flick and the arm wipe
     if (tantoOut && !bladeHeld) {
         // Its push as the katana's: on the joint it hangs on while out (only when it is that
@@ -21724,6 +21779,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         PublishEyePose(heading, eye + 12, now);
     }
     RecordView(frame, rendered);
+    // B12-C present_key=frame: the pair's left eye, by the engine's frame counter.
+    if (rendered.vr && rendered.pair != 0 && syncstereo::PairsPerTick()) {
+        stereohistory::NoteView(0, rendered);
+    }
     g_mainPoses.fetch_add(1, std::memory_order_relaxed);
     {
         std::lock_guard lock(g_secondEyeMutex);
@@ -26508,6 +26567,7 @@ bool RecordSecondEye() {
         frame = g_secondEyeFrame;
     }
     RecordView(frame + 1, view);
+    stereohistory::NoteView(1, view);  // B12-C present_key=frame: the pair's right eye
     return true;
 }
 

@@ -323,8 +323,11 @@ buttons, not two) and holds it **still** on the chest's centre line (within 10 c
 0.3 s: a short buzz on that hand. The owner, 2026-12-11: "you'll be looking for 3 buttons, not
 2" - the first version took the grip alone (a point), which is every grab's, and sealed instead
 of two-handing the katana. The grip alone never seals now, so grabbing a hilt, the reins or a
-haft is untouched. A controller with no thumb-rest sensor: the grip and trigger held 0.5 s
-(the log says so). A fist moving faster than 0.4 m/s, or within 0.4 s of a punch (1.5 m/s),
+haft is untouched. The third button is the thumb rest (or, on controllers without one, the
+thumb resting on the stick: touched, not pressed, inside the dead zone; 2026-12-12,
+`ThumbSense.h`, `thumb_rest.txt`); without a real thumb rest the fist is held 0.5 s. A
+controller with no thumb sensor at all: the grip and trigger held 0.5 s (the log says which).
+A fist moving faster than 0.4 m/s, or within 0.4 s of a punch (1.5 m/s),
 does not arm. The other hand may hold the katana, the tanto or a spear; a free fist near it
 (35 cm) is the fist seal forming (2.3c), and Raiken's stance (both fists at the ribs, 20-24 cm
 to each side) is off the centre line. Then
