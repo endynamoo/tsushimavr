@@ -221,6 +221,7 @@ at once. The game's own Resolve (healing, reviving) is separate and untouched. T
 | **Hachiman's Fury** | Both hands back, then both forward | Out, then back | A chain of dash-cuts through up to 3 enemies | 3 | Up to 5 enemies |
 | **Spirit Dog** | Left hand back, right hand forward | Out, then in | A dog fights on your side for 20 s | 2 | 30 s |
 | **Guide** (the VR menu) | Left hand back | Out, then out | Opens the mod's VR menu | free | — |
+| ⛩ **Shuradō: Kanashibari** (修羅道・金縛り) | A secret sign. Find it | — | A secret jutsu: the onryō can take its enemies to the realm they sent it to (Next Week) | ? | — |
 
 A spell that is still running (Ghost Host up, Chi-Homura burning) is turned off by casting it again. The signs are
 in `hand_signs.txt` and the costs in `ki.txt` ([how jutsu work](docs/JUTSU.md)).
