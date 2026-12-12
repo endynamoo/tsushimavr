@@ -1,4 +1,6 @@
-> **📣 Out now: the pre-beta, v0.3.0 "the Shura update" (修羅), with the trailer "Legends Never Die".** New: hand-sign jutsu you can cast with two hands, one hand or two fists (Genjutsu: cast it, and while the sky is black you cannot die), Ki instead of cooldowns, Ibuki, Raiken, parries only, dash-kills after a perfect parry or dodge, decapitations, enemy swords, spears and pikes you can pick up, and fixes for the crashes after dying. Jutsu are 🧪 experimental. [Release notes](docs/release-notes/pre-beta-draft.md) · [the jutsu controls](#jutsu-hand-signs).
+> **📣 Out now: v0.3.1, the Shura hotfix.** 🧪 **Native stereo:** both eyes rendered in the same frame (opt in on the launcher's Graphics page, and **use SMAA with it**). The **thumb-rest hotfix:** on controllers without a thumb rest, your thumb resting on the stick stands in for it. 🧪 **Headset presets and a 50–200% resolution scale**, and the game always in **Window mode** so the resolution you pick reaches the headset. **Brute shields, maces and axes** you can pick up, **calibration once**, and **fewer crashes after dying**. [Release notes](docs/release-notes/v0.3.1.md) · [picture settings](#picture-native-stereo-and-resolution).
+>
+> *Before it: the pre-beta, v0.3.0 "the Shura update" (修羅), with the trailer "Legends Never Die": hand-sign jutsu, Ki instead of cooldowns, Ibuki, Raiken, parries only, dash-kills, decapitations and enemy weapons. [Release notes](docs/release-notes/pre-beta-draft.md) · [the jutsu controls](#jutsu-hand-signs).*
 
 <p align="center">
   <img src="assets/prebeta-reel.gif" width="98%" alt="The pre-beta in ten seconds: a flurry of punches, a roll under an attack, and two Kage-Kubi kills that take the head off">
@@ -19,7 +21,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
 
-**Rolling pre-beta: v0.3.1, the Shura update (修羅)** · Total working hours: **146** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling pre-beta: v0.3.2, the Shura update (修羅)** · Total working hours: **146** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -57,7 +59,24 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
 
-## The latest release: v0.3.0, the Shura update (the pre-beta)
+## The latest release: v0.3.1, the Shura hotfix
+
+[v0.3.1](docs/release-notes/v0.3.1.md) (2026-12-12) is a hotfix on top of the pre-beta:
+
+- 🧪 **Native stereo:** both eyes rendered in the same frame, each with its own buffers, shadows, fog and
+  anti-aliasing history. It's opt-in (Graphics → 🧪 Native stereo) and heavier than alternate eye rendering. Use
+  **SMAA** with it ([picture settings](#picture-native-stereo-and-resolution)).
+- **The thumb-rest hotfix:** on controllers without a thumb rest (PSVR2, Index, Vive, WMR, Pico), your thumb resting
+  on the stick works instead, for the horse call, the one-hand seal, Raiken, Ibuki and the challenge start. Pick it
+  in the launcher: Controls → 🧪 Thumb rest (Auto, Yes or No).
+- **A sharper picture:** the game always runs in Window mode, so the resolution you pick reaches the headset, and
+  Auto uses your headset's own eye size. 🧪 Headset presets and a 50–200% Scale on the Graphics page.
+- **Fewer crashes after dying,** fixed at the source.
+- **Brute gear:** pick up Heavy Shieldmen's shields (still to block, swung to parry) and brutes' maces and axes.
+  Dropped enemy gear stays about 2 minutes.
+- **Calibration once:** only on your first start; Recalibrate is on the VR main menu.
+
+### The pre-beta: v0.3.0, the Shura update
 
 The pre-beta (2026-12-11) is a full release on top of the Onryō update; its
 [release notes](docs/release-notes/pre-beta-draft.md) and [the changelog](CHANGELOG.md) list everything. Fixes after
@@ -128,10 +147,26 @@ version you're on is shown under the launcher's name.
    launcher's report, the mission's name and what happened. Check [Known issues](#known-issues) first. Most new
    features have an off switch in the launcher if something feels wrong.
 
-**Picture settings:** turn on upscaling for your graphics card in the game's graphics menu: **FSR 4** (AMD),
-**DLSS** (NVIDIA) or **XeSS** (Intel). With upscaling on, the game turns its own anti-aliasing off, so there's no
-anti-aliasing setting to pick. On a strong PC that runs without upscaling, anti-aliasing is fine to use instead.
-Leave **frame generation off** in VR: it gives the headset nothing (see [Known issues](#known-issues)).
+### Picture: native stereo and resolution
+
+All on the launcher's **Settings → Graphics** page. The ones marked 🧪 are experimental: new, not fully tested, and
+they may change.
+
+![Graphics: the presets, the game's settings, the experimental Headset, Scale and Native stereo, and the SMAA note](assets/launcher-graphics.png)
+
+- 🧪 **Headset:** presets for the Quest 2, 3, 3S and Pro, PSVR2, Index, Pico 4, Pimax, Bigscreen Beyond 2,
+  Reverb G2 and Vive Pro 2. **Auto** uses your headset's own eye size.
+- 🧪 **Scale:** 50% to 200% on top of the headset's size. Higher is sharper but slower. If the picture is blurry,
+  pick your headset's preset or raise the scale.
+- The game always runs in **Window** mode, so the size you pick reaches the headset, not your monitor's.
+- 🧪 **Native stereo** (off by default, opt in): both eyes rendered in the same frame. Off, the mod uses **alternate
+  eye rendering**: one eye per game frame, so the two eyes are a frame apart, and a smooth 72 pairs a second needs
+  about 144 fps. Native stereo is heavier: at the headset's full size, expect about 40 frames per eye on a high-end
+  card. Lower the Scale for more speed.
+- **Use SMAA with native stereo.** SMAA T2x works too and is your choice: sharper edges, and it may blend motion a
+  little. FSR, DLSS and XeSS for native stereo are being worked on (for now they keep one history that mixes the
+  eyes). The launcher picks SMAA for VR by itself, and its last line on the Graphics page says what it picked and why.
+- Leave **frame generation off** in VR: it gives the headset nothing (see [Known issues](#known-issues)).
 
 ## Controls
 
@@ -206,7 +241,7 @@ at once. The game's own Resolve (healing, reviving) is separate and untouched. T
   about 90° (the fingertips **forward**, away from your chest, or **back** toward you) and hold it a moment. Let a
   grip go to cancel. A two-hand cast is **empowered**: a much stronger spell for about a quarter more Ki.
 - **One-hand seal: plain.** For when the other hand holds a sword or a spear, or between punches. Make a fist with
-  one free hand, with **all three**: grip, trigger and your thumb on the thumb rest (so grabbing never seals). Hold it
+  one free hand, with **all three**: grip, trigger and your thumb on the thumb rest (on controllers without one, resting on the stick), so grabbing never seals. Hold it
   still at the **centre of your chest**, then tip it **forward**, **back**, **in** (toward your body's middle) or
   **out**. The two-hand spells are a tip **out** first, then a second tip.
 - **Fist seal: EMPOWERED.** In hand-to-hand, both fists (grip and trigger) knuckle to knuckle at the middle of your
@@ -235,20 +270,22 @@ Install, update, settings and the controls guide, before the game starts.
 
 | | |
 |---|---|
-| ![The launcher's home: Play, the preset, the headset, and auto update](assets/launcher-home.png) | ![Graphics: the tested presets, and the VR or flat settings](assets/launcher-graphics.png) |
-| *Home: Play, with the headset and auto update* | *Graphics: tested presets, a Flat preset, and the settings* |
-| ![Mod settings: the sword, the tanto, combat and more, each with its own box](assets/launcher-mod-settings.png) | ![Comfort: snap or smooth turning, snap fade and a vignette](assets/launcher-comfort.png) |
-| *Mod settings: every feature on its own box* | *Comfort: turning, snap fade and a vignette* |
+| ![The launcher's home: Play, the preset, the headset, and auto update](assets/launcher-home.png) | ![Graphics: the tested presets, the game's settings, the experimental Headset, Scale and Native stereo, and the note to use SMAA with native stereo](assets/launcher-graphics.png) |
+| *Home: Play, with the headset and auto update* | *Graphics: presets, 🧪 Headset, 🧪 Scale and 🧪 Native stereo* |
+
+The mod's own settings are `.txt` files in the game folder: the launcher never changes them, except the picks marked
+🧪 on its Graphics and Controls pages ([mod settings](docs/MOD-SETTINGS.md)).
 
 ### The controls guide
 
 Every control on a card, with the controller's buttons lit: on foot, with the sword, riding, with the bow and
-gadgets, and in menus.
+gadgets, and in menus. Above the cards, the 🧪 **Thumb rest** pick: on controllers without a thumb rest, pick **No**
+(or leave it on Auto) and rest your thumb on the stick instead: touched, not pressed.
 
 | | |
 |---|---|
-| ![The controls guide, on foot: move, walk in your room, turn](assets/launcher-controls-on-foot.png) | ![The controls guide, the sword: draw it, hold the scabbard, the thumb push](assets/launcher-controls-sword.png) |
-| *On foot* | *The sword* |
+| ![The controls guide, on foot: move, walk in your room, turn, with the experimental Thumb rest pick above the cards](assets/launcher-controls-on-foot.png) | ![The controls guide, the sword: draw it, hold the scabbard, the thumb push, with the Thumb rest pick above](assets/launcher-controls-sword.png) |
+| *On foot, with the 🧪 Thumb rest pick* | *The sword* |
 | ![The controls guide, menus: the motion guide, the cutscene skip, pause and map](assets/launcher-controls-menus.png) | ![The title menu: Start, Load Game and Quit Game on the left, and a small Options in the corner, over the katana in the silver grass](assets/title-menu.gif) |
 | *Menus* | *The title menu* |
 
@@ -267,21 +304,21 @@ tested, and it may change (where it's off by default, turn it on with its settin
 - ✅ Jin's head and helmet hidden only in your view, so his shadow keeps its head and helmet
 - ✅ New: his head follows your headset, so his shadow nods and turns with you
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
-- 🧪 The game's HUD on, minimal or off in the headset (Picture → The game's HUD): minimal keeps subtitles, the
+- 🧪 The game's HUD on, minimal or off in the headset (`game_hud.txt`): minimal keeps subtitles, the
   heal/revive prompt, cards and the prompts in the world; off shows the world alone. Menus, map and the mod's own
   banners always show, and the first step toward our own VR HUD
 - ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, and detailed grass further away
 - ✅ Grass that bends away from Jin's body and hands as you walk through it
 - ✅ Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
-  (tune it on the launcher's Picture page)
-- 🔧 Sharpness: each eye sharpened on its own (the launcher's Picture page: Sharpness): backlogged
-- ✅ **Alternate eye rendering (AER)** is how 0.2 renders: one eye per game frame.
-- 🔜 **Native stereo** (both eyes rendered at the same moment, every headset refresh) is being worked on and is planned
-  for the next update. The launcher's Picture page has an early "both eyes in each frame" test mode; it isn't true
-  native stereo yet, and it makes sun shadows on leaves flicker
-- 🧪 FSR per eye (Picture → Sharpness, testing): the game's FSR with its own history for each eye, with that test mode
-- 🧪 Headset-shaped resolution: the game renders at your eye's own size and shape (2880p on a Quest), and the
-  launcher has a picker per headset
+  (`foliage.txt`)
+- 🔧 Sharpness: each eye sharpened on its own (`upscale.txt`): backlogged
+- ✅ **Alternate eye rendering (AER):** one eye per game frame; the default
+- 🧪 **Native stereo** (opt in: Graphics → 🧪 Native stereo): both eyes rendered in the same frame, each with its own
+  buffers, sun and moon, occlusion, fog and anti-aliasing history. Heavier than AER. **Use SMAA with it** (SMAA T2x is
+  your choice); FSR, DLSS and XeSS for it are being worked on ([picture settings](#picture-native-stereo-and-resolution))
+- 🧪 FSR per eye (`upscale.txt` `fsr per_eye`, testing): the game's FSR with its own history for each eye, with native stereo
+- 🧪 Headset-shaped resolution: the game renders at your eye's own size and shape, with 🧪 Headset presets and a
+  50–200% 🧪 Scale on the launcher's Graphics page; the game always runs in Window mode so the size reaches the headset
 - 🧪 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
   busy game in big fights
 - ✅ A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
@@ -480,7 +517,7 @@ All 🧪 experimental. How to cast each one, with two hands, one hand or two fis
 ### Riding
 
 - ✅ The left stick steers, and the view turns with your head
-- ✅ Walk or jump into the saddle to mount (RT works too), and the horse comes to a thumb at your mouth or D-pad left
+- ✅ Walk or jump into the saddle to mount (RT works too), and the horse comes to a thumb at your mouth (on the thumb rest, or on the stick without one) or D-pad left
 - ✅ The sword drawn from the saddle, and leaping from it onto an enemy
 - ✅ Room scale in the saddle, with no sliding after you get off
 - 🧪 Free reins: grab either rein anywhere, with either hand; the rope runs through your fist and slides
@@ -549,7 +586,8 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **Cutscenes:** the game moves its actors for each shot, so the view can jump between cuts. The skip fast-forwards;
   it isn't the game's own skip.
 - **The two eyes are one game frame apart** (alternate eye rendering), so fast things can look slightly different in
-  each eye. A smooth 72 pairs a second needs about 144 fps. Native stereo, the fix, is planned for the next update.
+  each eye. A smooth 72 pairs a second needs about 144 fps. 🧪 Native stereo (Graphics page) renders both eyes in the
+  same frame; with it, a few far effects (fog light lists) may still be slightly off in the right eye.
 - **Hands and surfaces:** big rocks can stop your hands in empty air, metal ornaments don't, and hands sink a little
   into flat things.
 - **Few hand interactions yet:** squeeze gaps and the horse work by walking in, but doors, loot and prayers still use
@@ -576,8 +614,8 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 **Coming next:**
 
-- **Native stereo:** both eyes rendered at the same moment, planned for the next update (the mod uses alternate eye
-  rendering).
+- **FSR, DLSS and XeSS with native stereo:** each eye with its own history, so the upscalers work with it (SMAA for
+  now).
 - **The game's menus in VR:** every tab (map, gear, skills, options) read and driven from our own VR panels.
 - **A 3D lobby in the game:** the main menu inside the game's own world, with a samurai standing in it, instead of the
   red realm drawn over the title screen.

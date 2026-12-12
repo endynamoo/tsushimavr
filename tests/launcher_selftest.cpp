@@ -911,11 +911,28 @@ void TestNoModWrites(const char* root) {
     // But the player's picks (PlayerPickFiles): resolution.txt, from the Graphics page's
     // experimental Headset and Scale, and thumb_rest.txt, from the Controls page's Thumb rest pick
     // (the owner, 2026-12-12).
-    Check("no writes: two player's picks, resolution.txt and thumb_rest.txt",
-          PlayerPickFiles().size() == 2 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
+    Check("no writes: three player's picks, resolution.txt, thumb_rest.txt and native_stereo.txt",
+          PlayerPickFiles().size() == 3 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
               LowerName(PlayerPickFiles()[1].file) == L"thumb_rest.txt" &&
+              LowerName(PlayerPickFiles()[2].file) == L"native_stereo.txt" &&
               LauncherMayWrite(L"C:\\Game\\resolution.txt") && LauncherMayWrite(L"C:\\Game\\RESOLUTION.TXT") &&
-              LauncherMayWrite(L"C:\\Game\\thumb_rest.txt"));
+              LauncherMayWrite(L"C:\\Game\\thumb_rest.txt") && LauncherMayWrite(L"C:\\Game\\native_stereo.txt"));
+    Check("no writes: not native_stereo.txt set aside", !LauncherMayWrite(L"C:\\Game\\native_stereo.txt.off"));
+    // The Native stereo pick (Graphics, 2026-12-12): marked experimental, with the SMAA note, and
+    // each choice reads back as itself.
+    Check("native stereo: no file is Off", NativeStereoIndex(false, "on\n") == 0);
+    for (size_t i = 0; i < NativeStereoChoices().size(); ++i) {
+        const char* text = NativeStereoChoices()[i].text;
+        Check("native stereo: each choice reads back",
+              NativeStereoIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
+    }
+    Check("native stereo: off or another word is Off", NativeStereoIndex(true, "off\n") == 0 &&
+                                                          NativeStereoIndex(true, "maybe\n") == 0);
+    Check("native stereo: the test tube and the SMAA note",
+          std::wstring(kNativeStereoLabel).find(L"\U0001F9EA") == 0 &&
+              std::wstring(kNativeStereoNote).find(L"Experimental") == 0 &&
+              std::wstring(kNativeStereoNote).find(L"SMAA") != std::wstring::npos);
+    Check("utf8: a surrogate pair is one four-byte character", Utf8Of(L"\U0001F9EA x") == "\xF0\x9F\xA7\xAA x");
     Check("no writes: not thumb_rest.txt set aside", !LauncherMayWrite(L"C:\\Game\\thumb_rest.txt.off"));
     // The Thumb rest pick reads the file as the mod does (ThumbSense.h ParsePick), and its
     // choices write what the mod reads back.
