@@ -288,6 +288,8 @@ inline const std::vector<Choice>& FlatUiChoices() {
     return all;
 }
 
+// EXPERIMENTAL (the owner, 2026-12-12): a player's pick on the Graphics page (PlayerPickFiles),
+// marked with the test tube (U+1F9EA), with kNativeStereoNote under it.
 inline const std::vector<Choice>& NativeStereoChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -296,6 +298,16 @@ inline const std::vector<Choice>& NativeStereoChoices() {
     };
     return all;
 }
+
+// The line under the Graphics page's native stereo pick (the owner, 2026-12-12: SMAA with it;
+// SMAA T2x looked good too and is the player's choice; FSR, DLSS and XeSS are coming).
+inline constexpr const wchar_t* kNativeStereoLabel = L"\U0001F9EA Native stereo";
+inline constexpr const wchar_t* kNativeStereoNote =
+    L"Experimental. Use SMAA (or SMAA T2x, your choice) with it; FSR, DLSS and XeSS are coming.";
+
+// The native stereo pick that native_stereo.txt holds: its index in NativeStereoChoices(). No
+// file, or a file that does not ask for `on`, is Off; `on` with `fallback` after it, the third.
+inline int NativeStereoIndex(bool exists, const std::string& text);
 
 // What the launcher says about native_stereo_failed.txt (game/NativeStereoFailure.h): the box
 // it shows once (`show`: there and not seen yet), and its line on the System page.
@@ -314,8 +326,8 @@ inline std::wstring StereoFailureBox(const syncstereo::Failure& f) {
            L":\n\n" + WideAscii(f.reason) + L"\n\n" +
            (f.fallback ? L"The game went on with the eyes alternating (Native stereo: On, alternating eyes if it fails)."
                        : L"The game was closed, so that you would not play without it.") +
-           L"\n\nTo turn Native stereo off, rename native_stereo.txt in the game folder to "
-           L"native_stereo.txt.off (the launcher does not change the mod's files). Open the game folder now?";
+           L"\n\nTo turn Native stereo off, pick Off at Settings, Graphics, Native stereo (or delete "
+           L"native_stereo.txt in the game folder). Open the game folder now?";
 }
 
 inline std::wstring StereoFailureLine(const syncstereo::Failure& f) {
@@ -894,7 +906,7 @@ inline const std::vector<Setting>& Settings() {
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // Native stereo (docs/NATIVE-STEREO.md): no silent fall-back (the owner, 2026-12-09).
-        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"Both eyes in each frame (early test, not true native stereo yet)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
+        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"\U0001F9EA Experimental: native stereo, both eyes in each frame (use SMAA, or SMAA T2x, with it; FSR, DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
@@ -1110,6 +1122,7 @@ inline const std::vector<LauncherFile>& PlayerPickFiles() {
     static const std::vector<LauncherFile> all = {
         {L"resolution.txt", "the Graphics page's experimental Headset and Scale, when the player changes them"},
         {L"thumb_rest.txt", "the Controls page's Thumb rest pick (Auto, Yes or No), when the player changes it"},
+        {L"native_stereo.txt", "the Graphics page's experimental Native stereo pick (Off, On, or On with alternating eyes if it fails), when the player changes it"},
     };
     return all;
 }
@@ -1148,7 +1161,17 @@ inline std::wstring SwitchState(const Setting& s, bool exists, const std::string
 inline std::string Utf8Of(const wchar_t* text) {
     std::string out;
     for (const wchar_t* p = text; p && *p; ++p) {
-        const unsigned c = static_cast<unsigned>(*p);
+        unsigned c = static_cast<unsigned>(*p);
+        // A surrogate pair (an emoji such as the test tube, U+1F9EA): one four-byte character.
+        if (c >= 0xD800 && c < 0xDC00 && p[1] >= 0xDC00 && p[1] < 0xE000) {
+            c = 0x10000 + ((c - 0xD800) << 10) + (static_cast<unsigned>(p[1]) - 0xDC00);
+            ++p;
+            out += static_cast<char>(0xF0 | (c >> 18));
+            out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+            continue;
+        }
         if (c < 0x80) {
             out += static_cast<char>(c);
         } else if (c < 0x800) {
@@ -1554,6 +1577,13 @@ inline bool NativeStereoOn(const std::string& text) {
         else if (mode == "off" || mode == "probe") on = false;
     }
     return on;
+}
+
+inline int NativeStereoIndex(bool exists, const std::string& text) {
+    if (!exists || !NativeStereoOn(text)) return 0;
+    std::string lower = text;
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return lower.find("fallback") != std::string::npos ? 2 : 1;
 }
 
 // vr_aa.txt's word: auto (or no file), smaa, fsr, fsr_native (FSR at native resolution as the AA, no upscaler), dlss, dlaa, xess. Keep stands for auto.

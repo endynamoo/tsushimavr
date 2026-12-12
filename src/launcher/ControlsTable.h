@@ -306,7 +306,7 @@ inline constexpr int kControlCount = static_cast<int>(sizeof(kControls) / sizeof
 // Rift S...), the thumb resting on the stick: touched, not pressed, not pushed. The Controls page
 // says so under its tabs, beside the Thumb rest pick (Auto, Yes or No), which writes
 // thumb_rest.txt (LauncherCore.h ThumbRestChoices; a player's pick, PlayerPickFiles).
-inline constexpr const wchar_t* kThumbRestLabel = L"Thumb rest";
+inline constexpr const wchar_t* kThumbRestLabel = L"\U0001F9EA Thumb rest";
 inline constexpr const wchar_t* kThumbRestNote =
     L"No thumb rest on your controllers? Rest your thumb on the stick instead: touched, not pressed.";
 inline constexpr const wchar_t* kThumbRestTip =

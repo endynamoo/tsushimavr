@@ -144,6 +144,7 @@ enum : int {
     kIdSwitchList,    // Mod: the list of the mod's switch files
     kIdOpenSwitch,    // Mod: open the picked file in Notepad
     kIdThumbRest,     // Controls: the Thumb rest pick (thumb_rest.txt, a player's pick)
+    kIdNativeStereo,  // Graphics: the experimental Native stereo pick (native_stereo.txt, a player's pick)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdContextBase = 400, // the Controls page's tabs (controls::Context)
@@ -800,6 +801,7 @@ HWND g_developer = nullptr;  // Help: Developer (the Mod page's read-only list)
 HWND g_switchList = nullptr, g_switchNote = nullptr;  // the Mod page: the mod's switch files
 HWND g_headsetTable = nullptr, g_headsetInfo = nullptr, g_guardNote = nullptr;
 HWND g_resolutionScale = nullptr;  // the experimental Scale (HeadsetPresets.h)
+HWND g_nativeStereo = nullptr;     // the experimental Native stereo pick (native_stereo.txt)
 HWND g_profileVr, g_profileFlat, g_own, g_display, g_resolution, g_upscaler, g_upscale, g_aa,
     g_quality, g_vsync, g_frameGen, g_lens;
 
@@ -1899,8 +1901,8 @@ void BuildControlsPage(HWND page) {
                                        100, 120, 36, kIdContextBase + i));
     }
     // Controllers without a thumb rest (game/ThumbSense.h): the pick and what it means.
-    Tip(Text(page, controls::kThumbRestLabel, 32, 150, 88, 22), controls::kThumbRestTip);
-    g_thumbRest = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 124, 146, 200, 300,
+    Tip(Text(page, controls::kThumbRestLabel, 32, 150, 112, 22), controls::kThumbRestTip);
+    g_thumbRest = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 148, 146, 184, 300,
                        kIdThumbRest);
     SetWindowTheme(g_thumbRest, L"DarkMode_CFD", nullptr);
     for (const Choice& c : ThumbRestChoices()) {
@@ -2130,6 +2132,11 @@ void ShowHeadset() {
     Pick(g_resolutionScale, std::max(0, headsetpick::ScaleIndex(read.pick.percent)));
     SetText(g_headsetInfo, readout, color::kDim);
     const bool native = NativeStereoOn(SettingText(L"native_stereo.txt"));
+    if (g_nativeStereo) {
+        const std::string text = SettingText(L"native_stereo.txt");
+        Pick(g_nativeStereo, NativeStereoIndex(!text.empty(), text));
+        EnableWindow(g_nativeStereo, !g_state.game.empty());
+    }
     const bool pairs = !SettingText(L"stereo_on.txt").empty();
     const bool perEyeFsr = UpscalePerEye(SettingText(L"upscale.txt"));
     const VrAaPick vrAa = ChooseVrAa(native, pairs, g_system.Kind(),
@@ -2155,6 +2162,25 @@ void ApplyHeadsetPick(bool fromHeadset) {
     } else if (!WriteHeadsetPick(pick)) {
         Message(L"Could not write resolution.txt in the game folder.", MB_ICONERROR);
     }
+    ShowHeadset();
+}
+
+// The player changed the Native stereo pick: native_stereo.txt (a player's pick, LauncherCore.h
+// PlayerPickFiles). Off takes the file away.
+void ApplyNativeStereo() {
+    const int index = Picked(g_nativeStereo);
+    const std::vector<Choice>& choices = NativeStereoChoices();
+    if (index < 0 || index >= static_cast<int>(choices.size())) return;
+    if (g_state.game.empty()) {
+        Message(L"Find the game folder first (System page).", MB_ICONINFORMATION);
+        ShowHeadset();
+        return;
+    }
+    const std::wstring path = g_state.game + L"native_stereo.txt";
+    const char* text = choices[static_cast<size_t>(index)].text;
+    const bool ok = text ? WriteText(path, text) : Remove(path);
+    if (g_log) g_log->Line(std::string("native stereo pick: ") + Utf8Of(choices[static_cast<size_t>(index)].label) + (ok ? "" : " (not written)"));
+    if (!ok) Message(L"Could not write native_stereo.txt in the game folder.", MB_ICONERROR);
     ShowHeadset();
 }
 
@@ -2186,13 +2212,13 @@ void BuildGraphicsPage(HWND page) {
         g_cards.push_back(Button(page, PresetText(static_cast<Preset>(i)).name, 32 + i * 146, 96, 136, 124,
                                  kIdCardBase + i));
     }
-    Text(page, L"Settings for", 32, 244, 110, 22, g_bold);
-    g_profileVr = Make(page, L"BUTTON", L"VR", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 150, 242, 70, 24,
+    Text(page, L"Settings for", 32, 236, 110, 22, g_bold);
+    g_profileVr = Make(page, L"BUTTON", L"VR", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 150, 234, 70, 24,
                        kIdProfileVr);
-    g_profileFlat = Make(page, L"BUTTON", L"Flat", BS_AUTORADIOBUTTON, 228, 242, 70, 24, kIdProfileFlat);
+    g_profileFlat = Make(page, L"BUTTON", L"Flat", BS_AUTORADIOBUTTON, 228, 234, 70, 24, kIdProfileFlat);
     g_own = Make(page, L"BUTTON", L"Keep my graphics",
-                 BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 32, 272, 720, 24, kIdOwn);
-    int y = 306;
+                 BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 32, 262, 720, 24, kIdOwn);
+    int y = 294;
     const auto label = [&](int x, const wchar_t* text) { Text(page, text, x, y + 4, 130, 22, nullptr, color::kDim); };
     label(32, L"Display");
     // Window only (the owner, 2026-12-12; LauncherCore.h Display): the headset's size is the
@@ -2213,14 +2239,14 @@ void BuildGraphicsPage(HWND page) {
         std::swprintf(text, 40, L"%u x %u", size.first, size.second);
         SendMessageW(g_resolution, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
     }
-    y += 38;
+    y += 34;
     label(32, L"Upscaler");
     g_upscaler = Combo(page, kIdUpscaler, 160, y, 220, {kUpscalers[0], kUpscalers[1], kUpscalers[2], kUpscalers[3]});
     label(404, L"Upscale");
     g_upscale = Combo(page, kIdUpscale, 532, y, 220,
                       {kUpscaleQualities[0], kUpscaleQualities[1], kUpscaleQualities[2],
                        kUpscaleQualities[3], kUpscaleQualities[4]});
-    y += 38;
+    y += 34;
     label(32, L"Anti-aliasing");
     g_aa = Combo(page, kIdAa, 160, y, 220,
                  {kAntiAliasing[0], kAntiAliasing[1], kAntiAliasing[2], kAntiAliasing[3],
@@ -2228,15 +2254,15 @@ void BuildGraphicsPage(HWND page) {
     label(404, L"Quality");
     g_quality = Combo(page, kIdQuality, 532, y, 220,
                       {L"Keep", L"Very High", L"Lighter"});
-    y += 44;
-    g_vsync = Make(page, L"BUTTON", L"V-Sync", BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 230, 24, kIdVsync);
-    g_frameGen = Make(page, L"BUTTON", L"Frame gen", BS_AUTOCHECKBOX | WS_TABSTOP, 280, y,
-                      300, 24, kIdFrameGen);
-    y += 30;
+    y += 40;
+    // One row (the owner, 2026-12-12: room for native stereo under the Headset and Scale).
+    g_vsync = Make(page, L"BUTTON", L"V-Sync", BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 120, 24, kIdVsync);
+    g_frameGen = Make(page, L"BUTTON", L"Frame gen", BS_AUTOCHECKBOX | WS_TABSTOP, 160, y,
+                      140, 24, kIdFrameGen);
     g_lens = Make(page, L"BUTTON", L"No lens effects",
-                  BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 300, 24, kIdLens);
+                  BS_AUTOCHECKBOX | WS_TABSTOP, 308, y, 220, 24, kIdLens);
     Tip(Button(page, L"Default", 592, y - 6, 160, 34, kIdRestore), L"Put back the graphics you had before the mod.");
-    y += 34;
+    y += 38;
     // EXPERIMENTAL (the owner, 2026-12-12; HeadsetPresets.h, docs/UPSCALE.md): the headset's
     // panel per eye, or the game's own size, at a scale; written to resolution.txt only when the
     // player changes one. U+1F9EA is the test tube that marks them.
@@ -2249,11 +2275,23 @@ void BuildGraphicsPage(HWND page) {
         const std::wstring text = std::to_wstring(headsetpick::ScalePercent(i)) + L"%";
         SendMessageW(g_resolutionScale, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
     }
+    y += 34;
+    // EXPERIMENTAL (the owner, 2026-12-12; docs/NATIVE-STEREO.md): both eyes in each frame, a
+    // player's pick (native_stereo.txt), with the anti-aliasing to use under it.
+    label(32, kNativeStereoLabel);
+    g_nativeStereo = Combo(page, kIdNativeStereo, 160, y, 592, {});
+    for (const Choice& c : NativeStereoChoices()) {
+        SendMessageW(g_nativeStereo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
+    }
+    Tip(g_nativeStereo, L"Experimental: both eyes rendered in each frame, instead of one eye per frame (alternate eye "
+                        L"rendering). Heavier; lower the Scale for more speed. Use SMAA (or SMAA T2x) with it.");
     y += 32;
     g_headsetInfo = Text(page, L"", 32, y, 720, 20, nullptr, color::kDim);
-    y += 22;
+    y += 20;
     Text(page, headsetpick::Note(), 32, y, 720, 20, nullptr, color::kDim);
-    y += 24;
+    y += 20;
+    Text(page, kNativeStereoNote, 32, y, 720, 20, nullptr, color::kNote);
+    y += 20;
     g_guardNote = Text(page, L"", 32, y, 720, 20, nullptr, color::kNote);
     Tip(g_headsetTable, L"Experimental: the game draws each eye at this headset's panel size. Auto is the size your "
                         L"headset's runtime asks for (the eye's own size).");
@@ -3714,6 +3752,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     break;
                 case kIdThumbRest:
                     if (code == CBN_SELCHANGE) ApplyThumbRest();
+                    break;
+                case kIdNativeStereo:
+                    if (code == CBN_SELCHANGE) ApplyNativeStereo();
                     break;
                 case kIdHeadsetTable:
                 case kIdResolutionScale:
