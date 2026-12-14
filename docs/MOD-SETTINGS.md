@@ -252,6 +252,7 @@ removes all of these files.
 | `liberation.txt` | `on` |
 | `fortress_react.txt` | `on` |
 | `battlefield.txt` | `dead_spacing 30; dead_cap 16` |
+| `zones.txt` | `# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's "Mark a zone here" adds a line.; auto on; live 3; near 60; far 150; dead_proxies on` |
 | `gear.txt` | `on` |
 | `equipment.txt` | `on` |
 | `save.txt` | `carry` |

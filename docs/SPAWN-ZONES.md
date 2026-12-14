@@ -350,6 +350,43 @@ the game, load the overrun save, ride a road for five minutes; then ride hard aw
 you saw spawn (the light log's `systemic: SPAWN` line gives its distance) until it goes. Send
 `tsushimavr.log` and the newest `systemic_dump_N.log`.
 
+## 7. Built: the Friday version (`feat/spawn-zones`, 2026-12-14, untested in the headset)
+
+- **Pure part** `src/game/SpawnZones.h` + `spawn_zones_selftest`: `zones.txt` (section 4's format,
+  plus `spacing <m>` and `dead_proxies on|off`; the ring is held inside 60..150 m, `live` 1..6),
+  the kinds and the pools that take them (a pool whose encounter mask has the kind; any pool of
+  people after 20 s of waiting), the auto zones (3.1's table, seeded by place, 120 m apart, at most
+  400), the territory's say, the wake rule and each zone's states (idle, waiting, live, resting,
+  paused, dormant), the zone book's text, the marks and the 10 s summary.
+- **Game side** `src/game/SpawnZonesGame.cpp`: byte checks of `+0x9FD649` (the spot),
+  `+0x9FD691` (the draw's call and what follows), `+0x5A40A0` and `+0x5A3320`; mid hooks at
+  `+0x9FD649` (the zone's 4x4 into `manager+0x1E0`; the pool's spacing `pool+0x2C` and its
+  group's (`[manager+0x1B0] + group*0x28 + 0x20`) lowered to `spacing`) and `+0x9FD696` (the
+  spacing put back; a refusal read from the draw's status word `[rsp+0x74]`; else the proxy swapped
+  for a free one of the zone's kind: `+0x138` empty, one at a time, its data's hash its id so
+  `+0x9FA9A0` finds its config). Installed only when `zones.txt` is there at the game's start.
+  Static note: `+0x9FAC70` reads the spot's row 3 as its input and writes the path-snapped point
+  back; its refusals are 1 no entry, 2 not configured, 4 no polygon, 5 no path mesh, 6 pool
+  spacing, 7 group spacing (the group table, not `pool+0x2C`), 8 the same proxy.
+- **Dead proxies:** with no zone in flight, a draw of the dead-only pool whose proxy already has
+  its group out is swapped for a free JapaneseDead proxy (all 5, not the 2 it lists).
+- **Book and territory:** `<save folder>\TsushimaVR Zones\<slot>.txt` (and `current.txt`),
+  written when the game writes the slot, read at a load (the territory book's rules). Zones within
+  500 m of a freed place are dormant (a raid wakes them); each freed place keeps a `dead` zone 80 m
+  out; a Mongol-held place with fortify level L (fortress_react, read from the book) gets L
+  patrols 150..250 m out, the first Oni from level 2 (`onigroups::ZoneWants`: the first roster of
+  that spawn is adopted as an Oni group). Its garrison growth stays fortress_react's.
+- **Marking:** Ctrl+F7, or the war table's map page row "Mark a zone here": a line
+  `zone mark_<n> x y z 30 patrol 1 20 <head yaw>` appended to `zones.txt`; a second press
+  within 3 s cycles the kind. A new zone wakes once you are 60..150 m from it, looking away.
+- **Budget:** `live 3`, fixed; one zone waits at a time; nothing wakes in view or outside the ring.
+- **Registration:** ShippedDefaults (`kShippedText`), the launcher's list, the uninstaller,
+  MOD-SETTINGS.md.
+
+Known limits: the auto zones' heights are their anchors' (a hillside zone may be refused with
+"no path polygon" and paused); a cleared group is "met" when you came within `near` of the
+zone's point while it lived (not a count of the dead); patrol routes wait.
+
 ## Sources
 
 - Static: the exe copy (pefile, capstone): `+0x9FD62A..+0x9FD6E2` (state 6), `+0x9FA9F0`,
