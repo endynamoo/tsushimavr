@@ -632,6 +632,25 @@ bool DevLauncher() {
 // No first-start settings and no new defaults from the launcher (2026-12-10): the mod writes
 // its own shipped defaults, once each (core/ShippedDefaults.h).
 
+extern installer::FileLog* g_log;  // below
+
+// upscale.txt for native stereo (LauncherCore.h NativeUpscaleText): FSR per eye with it and an
+// FSR in the game, back to the shipped sharpening without it. One line in the launcher's log.
+void SyncNativeUpscale(const std::wstring& game, bool native, bool fsr) {
+    if (game.empty()) return;
+    const std::wstring path = game + L"upscale.txt";
+    const std::string current = Exists(path) ? ReadText(path) : std::string();
+    const std::string text = NativeUpscaleText(native, fsr, current);
+    if (text.empty()) return;
+    const bool ok = WriteText(path, text);
+    if (g_log) {
+        std::string line = text;
+        while (!line.empty() && line.back() == '\n') line.pop_back();
+        g_log->Line(std::string("upscale.txt for native stereo ") + (native ? "on" : "off") + ": " + line +
+                    (ok ? "" : " (not written)"));
+    }
+}
+
 bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, GraphicsKey().c_str(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key) !=
@@ -655,16 +674,18 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
         }
     }
     const Profile& profile = flat ? s->flatProfile : s->vr;
-    // The VR anti-aliasing (LauncherCore.h ChooseVrAa): SMAA in stereo (native or alternating
-    // eyes: the game keeps one history for both), the profile's own in mono, vr_aa.txt over all.
+    // The VR anti-aliasing (LauncherCore.h ChooseVrAa): with native stereo the game's FSR native
+    // AA, each eye its own FSR history (2026-12-14); SMAA with alternating eyes (the game keeps
+    // one history for both), the profile's own in mono, vr_aa.txt over all.
+    const bool nativeOn = !flat && NativeStereoOn(ReadText(s->game + L"native_stereo.txt"));
     const VrAa vrAa =
         flat ? VrAa::Keep
-             : ChooseVrAa(NativeStereoOn(ReadText(s->game + L"native_stereo.txt")),
-                          Exists(s->game + L"stereo_on.txt"), g_system.Kind(),
+             : ChooseVrAa(nativeOn, Exists(s->game + L"stereo_on.txt"), g_system.Kind(),
                           HighPixels(ReadText(s->game + L"resolution.txt"), profile.height),
                           ParseVrAa(ReadText(s->game + L"vr_aa.txt")),
                           UpscalePerEye(ReadText(s->game + L"upscale.txt")))
                    .aa;
+    if (nativeOn) SyncNativeUpscale(s->game, true, vrAa == VrAa::Fsr || vrAa == VrAa::FsrNative);
     Values values;
     if (profile.own) {
         for (const auto& [name, value] : s->originals) {
@@ -2181,6 +2202,13 @@ void ApplyNativeStereo() {
     const bool ok = text ? WriteText(path, text) : Remove(path);
     if (g_log) g_log->Line(std::string("native stereo pick: ") + Utf8Of(choices[static_cast<size_t>(index)].label) + (ok ? "" : " (not written)"));
     if (!ok) Message(L"Could not write native_stereo.txt in the game folder.", MB_ICONERROR);
+    // Sharpness follows: FSR per eye with native stereo when the VR anti-aliasing leaves the game
+    // an FSR (Automatic, or an FSR pick), the shipped sharpening without it.
+    if (ok) {
+        const VrAa forced = ParseVrAa(SettingText(L"vr_aa.txt"));
+        const bool fsr = forced == VrAa::Keep || forced == VrAa::Fsr || forced == VrAa::FsrNative;
+        SyncNativeUpscale(g_state.game, text != nullptr && NativeStereoOn(text), fsr);
+    }
     ShowHeadset();
 }
 
@@ -2284,8 +2312,8 @@ void BuildGraphicsPage(HWND page) {
         SendMessageW(g_nativeStereo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
     }
     Tip(g_nativeStereo, L"Experimental: both eyes rendered in each frame, instead of one eye per frame (alternate eye "
-                        L"rendering). Heavier; lower the Scale for more speed. Use SMAA (or SMAA T2x) with it, or "
-                        L"(testing) the game's FSR per eye: Picture page, Sharpness.");
+                        L"rendering). Heavier; lower the Scale for more speed. Its anti-aliasing is the game's FSR per "
+                        L"eye (FSR 4 on a Radeon RX 9000), set at Play; SMAA stays selectable (Picture page).");
     y += 32;
     g_headsetInfo = Text(page, L"", 32, y, 720, 20, nullptr, color::kDim);
     y += 20;

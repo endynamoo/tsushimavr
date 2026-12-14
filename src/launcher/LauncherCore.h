@@ -145,8 +145,9 @@ inline const std::vector<Choice>& FoliageChoices() {
     return all;
 }
 
-// upscale.txt (render/Upscale.h, docs/UPSCALE.md): a sharper picture. Off by default; not
-// headset-tested yet. "The game's FSR" needs FSR (native AA or the upscaler) in the game's
+// upscale.txt (render/Upscale.h, docs/UPSCALE.md): a sharper picture. Shipped `sharpen 0.6`
+// (alternate eyes); with native stereo and the automatic VR anti-aliasing the launcher writes
+// `fsr per_eye` (NativeUpscaleText, 2026-12-14). "The game's FSR" needs FSR (native AA or the upscaler) in the game's
 // graphics; on a Radeon RX 9000 with AMD Software's FSR switch on, that FSR is FSR 4.
 inline const std::vector<Choice>& UpscaleChoices() {
     static const std::vector<Choice> all = {
@@ -155,7 +156,7 @@ inline const std::vector<Choice>& UpscaleChoices() {
         {L"Sharpen, medium", "sharpen 0.6\n"},
         {L"Sharpen, strong", "sharpen 1\n"},
         {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
-        {L"Testing: the game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly",
+        {L"The game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly: native stereo's default",
          "fsr per_eye sharpen 0.3\n"},
     };
     return all;
@@ -309,24 +310,33 @@ inline const std::vector<Choice>& FlatUiChoices() {
     return all;
 }
 
+// The words both "On" picks write after the mode: the set the owner tested in the headset on
+// 2026-12-14 ("looks good", "bake it in"; docs/NATIVE-STEREO.md "Defaults, 2026-12-14").
+// history_cut=none is game/SyncStereo.h's default, written out to be seen. Not in it:
+// shadow_probe (diagnostics only) and fog_composite (not headset-tested yet).
+#define TSV_NATIVE_STEREO_WORDS                                                                        \
+    "own_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\n" \
+    "pace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\nlod_eye=right\nnoise_hold=1\n" \
+    "occlusion_off=1\nhistory_cut=none\nfade_keep=1\ntile_left=0\n"
+
 // EXPERIMENTAL (the owner, 2026-12-12): a player's pick on the Graphics page (PlayerPickFiles),
 // marked with the test tube (U+1F9EA), with kNativeStereoNote under it.
 inline const std::vector<Choice>& NativeStereoChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
-        {L"On (if it fails, the game says why and closes)", "on\nown_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\npace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\n"},
-        {L"On, alternating eyes if it fails", "on fallback\nown_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\npace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\n"},
+        {L"On (if it fails, the game says why and closes)", "on\n" TSV_NATIVE_STEREO_WORDS},
+        {L"On, alternating eyes if it fails", "on fallback\n" TSV_NATIVE_STEREO_WORDS},
     };
     return all;
 }
 
-// The line under the Graphics page's native stereo pick (the owner, 2026-12-12: SMAA with it;
-// SMAA T2x looked good too and is the player's choice). FSR per eye (each eye its own FSR
-// history, docs/UPSCALE.md) is the testing choice on the Picture page's Sharpness; DLSS and XeSS
-// are coming.
+// The line under the Graphics page's native stereo pick. Since 2026-12-14 (the owner: FSR 4 per
+// eye "looks great") the automatic VR anti-aliasing with native stereo is the game's FSR native
+// AA with each eye its own FSR history (ChooseVrAa, NativeUpscaleText); SMAA (or SMAA T2x) stays
+// a pick on the Picture page. DLSS and XeSS are coming.
 inline constexpr const wchar_t* kNativeStereoLabel = L"\U0001F9EA Native stereo";
 inline constexpr const wchar_t* kNativeStereoNote =
-    L"Experimental. Use SMAA (or SMAA T2x) with it; testing: FSR per eye (Picture, Sharpness). DLSS, XeSS: coming.";
+    L"Experimental. FSR per eye is its default anti-aliasing (FSR 4 on a Radeon RX 9000); SMAA stays selectable. DLSS, XeSS: coming.";
 
 // The native stereo pick that native_stereo.txt holds: its index in NativeStereoChoices(). No
 // file, or a file that does not ask for `on`, is Off; `on` with `fallback` after it, the third.
@@ -980,7 +990,7 @@ inline const std::vector<Setting>& Settings() {
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // Native stereo (docs/NATIVE-STEREO.md): no silent fall-back (the owner, 2026-12-09).
-        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"\U0001F9EA Experimental: native stereo, both eyes in each frame (use SMAA, or SMAA T2x, with it; testing: the game's FSR per eye, Sharpness above; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
+        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"\U0001F9EA Experimental: native stereo, both eyes in each frame (the VR anti-aliasing's Automatic gives it the game's FSR per eye; SMAA or SMAA T2x stay selectable; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
         // fsr_framegen.txt (render/FsrFrameGen.h, docs/UPSCALE.md "FSR frame generation per eye"):
         // opt-in, not headset-tested; the owner's ask of 2026-12-14. Needs FSR per eye.
         {Tab::Picture, L"fsr_framegen.txt", Kind::On, L"\U0001F9EA Experimental: FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered)", 0, {}, {}, {}, Rule::None, false, false},
@@ -1689,9 +1699,11 @@ struct VrAaPick {
 // already draws many pixels (resolution.txt `eye`, or a 4K profile), where DLSS's own
 // resolution is enough and DLAA is the better use of the card.
 // Each eye with its own temporal history under native stereo, for every upscaler: not yet (see
-// above). FSR alone can have it: upscale.txt `fsr per_eye` (`perEyeFsr`, UpscalePerEye below)
-// gives the right eye its own FSR context (docs/UPSCALE.md "FSR 4 per eye"); not headset-tested,
-// so it is the player's choice on the Picture page, not the default.
+// above). FSR alone has it: upscale.txt `fsr per_eye` (`perEyeFsr`, UpscalePerEye below) gives
+// the right eye its own FSR context (docs/UPSCALE.md "FSR 4 per eye"). Headset-tested by the
+// owner on 2026-12-14 with FSR native AA ("looks great"), so it is native stereo's automatic
+// choice since then: ChooseVrAa gives FsrNative, and the launcher writes upscale.txt
+// `fsr per_eye` (NativeUpscaleText). Alternate eyes are unchanged (SMAA).
 inline constexpr bool kPerEyeHistory = false;
 
 // upscale.txt asks for FSR per eye (`fsr per_eye ...`; render/Upscale.h Parse).
@@ -1700,12 +1712,31 @@ inline bool UpscalePerEye(const std::string& text) {
     return s.mode == tsv::upscale::Mode::Fsr && s.perEye;
 }
 
+// upscale.txt's text for native stereo, at Play and at the native stereo pick: with native
+// stereo and an FSR in the game (`fsr`: the VR anti-aliasing chose one), `fsr per_eye` with the
+// player's FSR sharpening (0.3 when the file had none); without native stereo, a `fsr per_eye`
+// goes back to the shipped `sharpen 0.6` (alternate eyes as before 2026-12-14). Empty: the
+// file stays as it is.
+inline constexpr float kNativeFsrSharpen = 0.3f;
+inline std::string NativeUpscaleText(bool native, bool fsr, const std::string& current) {
+    const tsv::upscale::Settings s = tsv::upscale::Parse(current);
+    const bool perEye = s.mode == tsv::upscale::Mode::Fsr && s.perEye;
+    if (!native) return perEye ? std::string("sharpen 0.6\n") : std::string();
+    if (!fsr || perEye) return std::string();
+    const float sharpen = s.mode == tsv::upscale::Mode::Fsr ? s.sharpen : kNativeFsrSharpen;
+    char text[64];
+    std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g\n", static_cast<double>(sharpen));
+    return text;
+}
+
 inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa forced = VrAa::Keep,
                            bool perEyeFsr = false) {
     if (forced != VrAa::Keep) return {forced, true};
-    // FSR per eye: the game's FSR on any GPU (FSR 4 from the driver on an RX 9000), since only
-    // FSR has a context per eye.
-    if (native && perEyeFsr && !kPerEyeHistory) return {VrAa::Fsr, false};
+    // FSR per eye: the game's FSR native AA on any GPU (FSR 4 from the driver on an RX 9000),
+    // since only FSR has a context per eye. `perEyeFsr` no longer changes the choice: the
+    // launcher writes `fsr per_eye` with it (NativeUpscaleText).
+    (void)perEyeFsr;
+    if (native && !kPerEyeHistory) return {VrAa::FsrNative, false};
     if (native && kPerEyeHistory) {
         switch (gpu) {
             case GpuKind::NvidiaRtx: return {high ? VrAa::Dlaa : VrAa::Dlss, false};
@@ -1787,16 +1818,16 @@ inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuK
     if (pick.forced && native && perEyeFsr && !kPerEyeHistory) {
         // vr_aa.txt is over all: FSR per eye works only when it leaves the game an FSR.
         if (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative) {
-            return line + L" (vr_aa.txt, Mod, Picture), each eye its own FSR history (Sharpness: FSR per eye; "
-                          L"testing).";
+            return line + L" (vr_aa.txt, Mod, Picture), each eye its own FSR history (Sharpness: FSR per eye).";
         }
         return line + L" (vr_aa.txt, Mod, Picture). Sharpness asks for FSR per eye, which needs FSR: set "
                       L"VR anti-aliasing (Mod, Picture) to Automatic or an FSR.";
     }
     if (pick.forced) return line + L" (vr_aa.txt, Mod, Picture).";
-    if (native && perEyeFsr && !kPerEyeHistory && pick.aa == VrAa::Fsr) {
-        line += L", because native stereo is on and Sharpness asks for FSR per eye (each eye its own "
-                L"FSR history; testing)";
+    if (native && !kPerEyeHistory && (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative)) {
+        line += perEyeFsr ? L", because native stereo is on: each eye its own FSR history (Sharpness: FSR per eye)"
+                          : L", because native stereo is on: each eye gets its own FSR history (Sharpness is set to "
+                            L"FSR per eye at Play)";
         if (gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
         return line + L".";
     }

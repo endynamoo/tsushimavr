@@ -224,7 +224,7 @@ inline std::string ModeLine(unsigned aa, unsigned method, bool native, bool pair
     const bool fsr = method == 2 || (method == 0 && aa == 5);
     if (native && perEye && fsr) {
         return std::string(temporal) +
-               " with native stereo, each eye its own FSR context (upscale.txt fsr per_eye; testing)";
+               " with native stereo, each eye its own FSR context (upscale.txt fsr per_eye; native stereo's default)";
     }
     if (native) {
         if (temporal) return std::string(temporal) + " with native stereo on (see the warning below)";

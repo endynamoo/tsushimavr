@@ -61,11 +61,13 @@ struct Settings {
     bool file = false;    // stereo_profile.txt is there
     bool on = true;       // `off`: native stereo uses the same files as alternate eyes
     // foliage.txt's layers (FoliageLayers.h ranges), while native stereo runs.
-    float grass = 2.0f;   // the detailed blades' ring (alternate eyes: 4)
-    float flowers = 2.0f; // the second shader range (alternate eyes: 6)
+    // Since 2026-12-14 the same as alternate eyes for grass, flowers and shadows (the owner's
+    // headset-tested set, "bake it in").
+    float grass = 4.0f;   // the detailed blades' ring (alternate eyes: 4)
+    float flowers = 6.0f; // the second shader range (alternate eyes: 6)
     float farLayer = 1.5f;    // the grass's far end (as alternate eyes)
     float bushes = 1.5f;  // every mesh's LOD (as alternate eyes)
-    float shadows = 1.0f; // the sun's shadow distance, times the game's (alternate eyes: 2)
+    float shadows = 2.0f; // the sun's shadow distance, times the game's (alternate eyes: 2)
     // The sun's near cascades, times the flat game's (kNearGame: as is). The game's by default
     // since 2026-12-14: with `near 3.75` the owner saw the left eye's soft tree shadows flicker
     // every few seconds while walking, gone with `near game` (fix/ns-canopy-light); the scaled

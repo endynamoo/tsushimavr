@@ -129,7 +129,12 @@ void TestModeLine() {
     Check("mode: FSR per eye under native stereo is not the warning",
           has(ModeLine(5, 0, true, true, true), "each eye its own FSR context") &&
               !has(ModeLine(5, 0, true, true, true), "warning") &&
-              has(ModeLine(1, 2, true, false, true), "each eye its own FSR context"));
+              has(ModeLine(1, 2, true, false, true), "each eye its own FSR context") &&
+              has(ModeLine(5, 0, true, false, true), "native stereo's default"));
+    // Native stereo's default since 2026-12-14 (the launcher writes it): FSR per eye, sharpened lightly.
+    const Settings def = Parse("fsr per_eye sharpen 0.3\n");
+    Check("parse: native stereo's default", def.mode == Mode::Fsr && def.perEye && def.understood &&
+                                                std::fabs(def.sharpen - 0.3f) < 1e-6f);
     Check("mode: per eye needs FSR and native stereo",
           has(ModeLine(1, 0, true, false, true), "SMAA because native stereo") &&
               has(ModeLine(4, 1, true, false, true), "see the warning") &&

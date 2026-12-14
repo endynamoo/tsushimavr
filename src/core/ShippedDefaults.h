@@ -232,9 +232,10 @@ inline const std::vector<Default>& All() {
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
         // Native stereo's own profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): used
         // only while native stereo's pairs run; alternate eyes keep foliage.txt's and
-        // shadow_distance.txt's. The values are the defaults, written out to be edited live.
+        // shadow_distance.txt's. The values are the defaults, written out to be edited live: the
+        // set the owner tested in the headset on 2026-12-14 ("looks good", "bake it in").
         {L"stereo_profile.txt",
-         "grass 2\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
+         "grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 2\nnear game\nlod 3\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").

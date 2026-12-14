@@ -2877,3 +2877,22 @@ Send the log; the lines `B13-cut 10 s:`, `ns-canopy 10 s:`, `sunshine:`.
 - This repo: docs/RE-NOTES.md (main view, open questions), docs/HEAD-SHADOW-PLAN.md (view
   classes), docs/GAME-DEPTH-PLAN.md (main depth, reverse-Z, copy), docs/XR-PIPELINE.md,
   docs/CAMERA-INJECTION.md (stage C: "camera ownership is independent of stereo").
+
+## Defaults, 2026-12-14
+
+The owner, after a headset session (about 14:00): native stereo "looks good", "bake it in". The
+tested setup is now what the launcher and the shipped defaults give:
+
+- **`native_stereo.txt`**: both Graphics-page picks ("On" and "On, alternating eyes if it
+  fails"; `on` / `on fallback`) write `own_streams=1 own_light=1 sky_query=1 eye_frustum=0
+  occlusion_own=1 present_key=frame pace=pair fog_history=1 fog_rays=1 own_proxy=1
+  history_eyes=1 lod_eye=right noise_hold=1 occlusion_off=1 history_cut=none fade_keep=1
+  tile_left=0`, one a line (`LauncherCore.h TSV_NATIVE_STEREO_WORDS`). Not in it:
+  `shadow_probe` (diagnostics) and `fog_composite` (not headset-tested yet).
+- **`stereo_profile.txt`** (shipped, and `StereoProfile.h Settings`): `grass 4`, `flowers 6`,
+  `far 1.5`, `bushes 1.5`, `shadows 2`, `near game`, `lod 3`.
+- **Anti-aliasing**: FSR 4 per eye (the owner: "looks great"). With native stereo the launcher's
+  Automatic VR anti-aliasing is the game's FSR native AA, and `upscale.txt` becomes
+  `fsr per_eye sharpen 0.3` (docs/UPSCALE.md "The launcher's automatic choice"). SMAA stays
+  selectable (`vr_aa.txt`, which stays over all). Alternate eyes are unchanged (SMAA,
+  `sharpen 0.6`).

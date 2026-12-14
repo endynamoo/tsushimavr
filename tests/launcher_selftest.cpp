@@ -33,6 +33,7 @@ namespace {
 int g_checks = 0;
 int g_failures = 0;
 
+
 void Check(const char* name, bool ok) {
     ++g_checks;
     if (!ok) {
@@ -930,11 +931,28 @@ void TestNoModWrites(const char* root) {
     }
     Check("native stereo: off or another word is Off", NativeStereoIndex(true, "off\n") == 0 &&
                                                           NativeStereoIndex(true, "maybe\n") == 0);
+    // The owner's headset-tested word set (2026-12-14, "bake it in") in both "On" picks;
+    // shadow_probe (diagnostics) and fog_composite (not headset-tested) not in it.
+    for (size_t i = 1; i < NativeStereoChoices().size(); ++i) {
+        const std::string text(NativeStereoChoices()[i].text);
+        bool all = true;
+        for (const char* word : {"own_streams=1\n", "own_light=1\n", "sky_query=1\n", "eye_frustum=0\n",
+                                 "occlusion_own=1\n", "present_key=frame\n", "pace=pair\n", "fog_history=1\n",
+                                 "fog_rays=1\n", "own_proxy=1\n", "history_eyes=1\n", "lod_eye=right\n",
+                                 "noise_hold=1\n", "occlusion_off=1\n", "history_cut=none\n", "fade_keep=1\n",
+                                 "tile_left=0\n"}) {
+            all = all && text.find(word) != std::string::npos;
+        }
+        Check("native stereo: the tested word set", all && text.find("shadow_probe") == std::string::npos &&
+                                                        text.find("fog_composite") == std::string::npos);
+    }
+    Check("native stereo: on, and on fallback", std::string(NativeStereoChoices()[1].text).rfind("on\n", 0) == 0 &&
+                                                    std::string(NativeStereoChoices()[2].text).rfind("on fallback\n", 0) == 0);
     Check("native stereo: the test tube and the SMAA note",
           std::wstring(kNativeStereoLabel).find(L"\U0001F9EA") == 0 &&
               std::wstring(kNativeStereoNote).find(L"Experimental") == 0 &&
               std::wstring(kNativeStereoNote).find(L"SMAA") != std::wstring::npos &&
-              std::wstring(kNativeStereoNote).find(L"FSR per eye") != std::wstring::npos);
+              std::wstring(kNativeStereoNote).find(L"FSR per eye is its default") != std::wstring::npos);
     Check("utf8: a surrogate pair is one four-byte character", Utf8Of(L"\U0001F9EA x") == "\xF0\x9F\xA7\xAA x");
     Check("no writes: not thumb_rest.txt set aside", !LauncherMayWrite(L"C:\\Game\\thumb_rest.txt.off"));
     // The Thumb rest pick reads the file as the mod does (ThumbSense.h ParsePick), and its
@@ -1405,17 +1423,18 @@ void TestGuardAndHeadset() {
                                              !NativeStereoOn("on\noff\n") && !NativeStereoOn("# on\n") &&
                                              !NativeStereoOn("depth_state=1\n") && !NativeStereoOn("eyes=on\n"));
 
-    // The rule: stereo, native or alternating, -> SMAA (the game keeps one history for both eyes;
-    // bout 244, 2026-12-09: FSR native AA under native stereo doubled the picture).
+    // The rule: native stereo -> the game's FSR native AA with FSR per eye (2026-12-14, the owner:
+    // "looks great"); alternating eyes -> SMAA (the game keeps one history for both eyes).
     const auto pick = [](bool native, bool pairs, GpuKind gpu, bool high = false) {
         return ChooseVrAa(native, pairs, gpu, high).aa;
     };
     Check("vr aa: no per-eye history yet", !kPerEyeHistory);
     for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::NvidiaOther, GpuKind::IntelArc,
                         GpuKind::IntelOther, GpuKind::Other}) {
-        Check("vr aa: native stereo is SMAA on any GPU", pick(true, false, gpu) == VrAa::Smaa &&
-                                                            pick(true, true, gpu) == VrAa::Smaa &&
-                                                            pick(true, false, gpu, true) == VrAa::Smaa);
+        Check("vr aa: native stereo is FSR (per eye) on any GPU", pick(true, false, gpu) == VrAa::FsrNative &&
+                                                                     pick(true, true, gpu) == VrAa::FsrNative &&
+                                                                     pick(true, false, gpu, true) == VrAa::FsrNative &&
+                                                                     !ChooseVrAa(true, false, gpu, false).forced);
     }
     for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
         Check("vr aa: alternating eyes are SMAA on any GPU", pick(false, true, gpu) == VrAa::Smaa &&
@@ -1435,8 +1454,8 @@ void TestGuardAndHeadset() {
                                             !UpscalePerEye("sharpen 0.6\n") && !UpscalePerEye("per_eye"));
     for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
         Check("vr aa: native stereo with FSR per eye is FSR",
-              ChooseVrAa(true, false, gpu, false, VrAa::Keep, true).aa == VrAa::Fsr &&
-                  ChooseVrAa(true, true, gpu, true, VrAa::Keep, true).aa == VrAa::Fsr);
+              ChooseVrAa(true, false, gpu, false, VrAa::Keep, true).aa == VrAa::FsrNative &&
+                  ChooseVrAa(true, true, gpu, true, VrAa::Keep, true).aa == VrAa::FsrNative);
         Check("vr aa: FSR per eye needs native stereo", ChooseVrAa(false, true, gpu, false, VrAa::Keep, true).aa == VrAa::Smaa &&
                                                             ChooseVrAa(false, false, gpu, false, VrAa::Keep, true).aa == VrAa::Keep);
     }
@@ -1467,8 +1486,26 @@ void TestGuardAndHeadset() {
         Check("vr aa: the launcher's native stereo pick with FSR per eye gives the game's FSR",
               NativeStereoOn(onText) && onText.find("history_eyes=1") != std::string::npos &&
                   ChooseVrAa(NativeStereoOn(onText), true, GpuKind::Amd, true, VrAa::Keep,
-                             UpscalePerEye(UpscaleChoices().back().text)).aa == VrAa::Fsr);
+                             UpscalePerEye(UpscaleChoices().back().text)).aa == VrAa::FsrNative);
     }
+    // upscale.txt follows native stereo (NativeUpscaleText): FSR per eye with it, the player's FSR
+    // sharpening kept, 0.3 otherwise; back to the shipped `sharpen 0.6` without it; else unchanged.
+    Check("upscale: native stereo writes FSR per eye",
+          NativeUpscaleText(true, true, "sharpen 0.6\n") == "fsr per_eye sharpen 0.3\n" &&
+              NativeUpscaleText(true, true, "") == "fsr per_eye sharpen 0.3\n" &&
+              NativeUpscaleText(true, true, "fsr sharpen 0.8\n") == "fsr per_eye sharpen 0.8\n" &&
+              NativeUpscaleText(true, true, "fsr per_eye sharpen 0.5\n").empty() &&
+              UpscalePerEye(NativeUpscaleText(true, true, "off\n")));
+    Check("upscale: native stereo with vr_aa.txt smaa leaves it",
+          NativeUpscaleText(true, false, "sharpen 0.6\n").empty());
+    Check("upscale: alternate eyes as before",
+          NativeUpscaleText(false, false, "sharpen 0.6\n").empty() &&
+              NativeUpscaleText(false, true, "fsr sharpen 0.3\n").empty() &&
+              NativeUpscaleText(false, false, "fsr per_eye sharpen 0.3\n") == "sharpen 0.6\n" &&
+              ShippedText(L"upscale.txt") == std::string("sharpen 0.6\n"));
+    Check("stereo profile: the tested set is the default",
+          ShippedText(L"stereo_profile.txt") ==
+              std::string("grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 2\nnear game\nlod 3\n"));
     Check("vr aa: high pixels", HighPixels("eye\n", 1440) && HighPixels("", 2160) && !HighPixels("match\n", 1440) &&
                                     !HighPixels("", 1440));
 
@@ -1518,9 +1555,10 @@ void TestGuardAndHeadset() {
 
     // The Graphics page's line says what and why.
     const std::wstring amd = VrAaNote(ChooseVrAa(true, false, GpuKind::Amd, false), true, false, GpuKind::Amd);
-    Check("vr aa: the note for native stereo", amd.find(L"SMAA") != std::wstring::npos &&
+    Check("vr aa: the note for native stereo", amd.find(L"FSR native AA") != std::wstring::npos &&
                                                    amd.find(L"native stereo is on") != std::wstring::npos &&
-                                                   amd.find(L"one history for both eyes") != std::wstring::npos);
+                                                   amd.find(L"own FSR history") != std::wstring::npos &&
+                                                   amd.find(L"FSR 4") != std::wstring::npos);
     const std::wstring aer = VrAaNote(ChooseVrAa(false, true, GpuKind::Amd, false), false, true, GpuKind::Amd);
     Check("vr aa: the note for SMAA", aer.find(L"SMAA") != std::wstring::npos &&
                                           aer.find(L"alternate") != std::wstring::npos);
