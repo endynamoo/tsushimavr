@@ -403,6 +403,9 @@ Every weapon shares one set of rules: the katana, the tanto, their scabbards, an
 - 🧪 Dismemberment: a killing cut across the neck or a limb takes it off, instead of the game's finisher
   - 🧪 Pre-beta: decapitations by a hard killing cut across the neck (`dismember.txt` `head_across`, `head_power`);
     brutes, bosses and duelists keep their heads
+  - 🧪 Beta: a clean cut. The head comes off as in the game's own decapitation, leaving the neck stump with nothing
+    stretched (`head_fly puppet` brings back the flying head, which stretches the neck). Arms cut by the game's
+    finishers drop free of the body and fall away from it
 - 🧪 Pre-beta: hit reactions (`hit_react.txt`, off by default): a punch snaps an enemy's head back with the blow
 - 🧪 Blood and gashes: a wound where each cut lands, and both blades get bloodier with every hit
 - ✅ Perfect dodge with the katana, then a swing: the counter strike (the game still refuses its dive strike)

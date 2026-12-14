@@ -20,6 +20,8 @@
 #include "game/HeapWatchGame.h"
 #include "feature/Feature.h"
 #include "game/DecapGame.h"
+#include "game/DeathProbe.h"   // dismember: his palette, for the ragdoll's ownership
+#include "game/RagdollGame.h"  // dismember: ragdoll::Owns
 
 namespace tsv::dismember {
 namespace {
@@ -98,10 +100,34 @@ bool ImageText(uintptr_t base, uint32_t* begin, uint32_t* size, uint32_t* image)
     return false;
 }
 
+// The game's own cuts (2026-12-14, Dismember.h "The game's own pieces"): the hook's note, taken by
+// the camera update. Any thread (the game's script runs DISMEMBER).
+struct GameCutNote {
+    uintptr_t piece = 0, person = 0, data = 0;
+    uint64_t joint = ~0ULL;  // DISMEMBER's joint argument: -1 flung, else the hash it hangs on
+    uint64_t tick = 0;
+};
+constexpr int kGameNotes = 16;
+std::mutex g_gameLock;
+GameCutNote g_gameNotes[kGameNotes];  // g_gameLock
+int g_gameNoteCount = 0;              // g_gameLock
+int g_gameNotesLost = 0;              // g_gameLock
+
 void OnPieceMade(SafetyHookContext& ctx) {
     if (t_cutting) {
         t_piece = static_cast<uintptr_t>(ctx.rax);
+        return;
     }
+    GameCutNote n;
+    n.piece = static_cast<uintptr_t>(ctx.rax);
+    n.person = static_cast<uintptr_t>(ctx.r15);
+    // DISMEMBER's own frame: the saved joint argument and the slot's data (Dismember.h kHook*).
+    n.joint = *reinterpret_cast<const uint64_t*>(ctx.rsp + kHookJointAt);
+    n.data = *reinterpret_cast<const uintptr_t*>(ctx.rsp + kHookDataAt);
+    n.tick = GetTickCount64();
+    std::lock_guard guard(g_gameLock);
+    if (g_gameNoteCount < kGameNotes) g_gameNotes[g_gameNoteCount++] = n;
+    else ++g_gameNotesLost;
 }
 
 // --- His rows, groups and joints ---------------------------------------------------------------
@@ -1019,6 +1045,227 @@ void HideAfterAll(uintptr_t person, const char* why) {
         kName, static_cast<unsigned long long>(person), why, hid, own.plan.hideCount, after.visible);
 }
 
+// --- The game's own pieces (2026-12-14) --------------------------------------------------------
+// Each piece the game's own DISMEMBER made (its finishers' arms): logged, let go with the game's own
+// DROP once the ragdoll owns his body (or `piece_drop_ms` after his death) if it still hangs on his
+// joint, and pushed away from his body (Dismember.h NextPieceStep). The camera update's own.
+
+struct GamePiece {
+    GameCutNote note;
+    bool live = false;
+    bool pushed = false;
+    bool dropped = false;
+    uint64_t deadTick = 0;
+    int32_t joint = -1;  // the joint it hangs on (index), or -1
+};
+constexpr int kGamePieces = 16;
+GamePiece g_gamePieces[kGamePieces];
+
+using DropFn = void(__fastcall*)(uintptr_t person, int slot);
+
+bool CallDrop(uintptr_t person, int slot) {
+    __try {
+        reinterpret_cast<DropFn>(g_base + g_found.drop)(person, slot);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Whether `piece` is still one of his children (attached to him), walking at most 512.
+bool StillHis(uintptr_t person, uintptr_t piece, bool* known) {
+    uintptr_t child = 0;
+    *known = ReadValue(person + kChildrenAt, &child);
+    for (int n = 0; *known && child >= 0x10000 && n < 512; ++n) {
+        if (child == piece) return true;
+        if (!ReadValue(child + kChildNext, &child)) *known = false;
+    }
+    return false;
+}
+
+// The joint index of `hash` in his rig, or -1.
+int32_t JointOf(uintptr_t person, uint64_t hash) {
+    uintptr_t def = 0, hashes = 0;
+    int32_t count = 0;
+    if (hash == ~0ULL || !ReadValue(person + kDefAt, &def) || !Rig(def, &count, &hashes)) return -1;
+    for (int32_t j = 0; j < count; ++j) {
+        if (JointHash(hashes, count, j) == hash) return j;
+    }
+    return -1;
+}
+
+// Where the piece is (the joint it hangs on, else the cut row's piece joint: [def+0x50]) and his
+// body's middle (half way from his feet to his neck), the world, cm.
+bool PiecePlaces(const GamePiece& g, float at[3], float body[3]) {
+    uintptr_t def = 0, hashes = 0;
+    int32_t count = 0;
+    if (!ReadValue(g.note.person + kDefAt, &def) || !Rig(def, &count, &hashes)) return false;
+    int32_t joint = g.joint;
+    if (joint < 0) {
+        Rows rows;
+        if (ReadRows(g.note.person, &rows)) {
+            for (int i = 0; i < rows.count && joint < 0; ++i) {
+                if (rows.row[i].data == g.note.data) joint = rows.row[i].pieceKind;
+            }
+        }
+    }
+    float feet[3] = {};
+    if (!JointPlace(g.note.person, count, joint, at) ||
+        !ReadValue(g.note.person + deathprobe::kPlace, &feet) || !std::isfinite(feet[0] + feet[1] + feet[2])) {
+        return false;
+    }
+    const NeckJoints n = FindNeck(hashes, count);
+    float neck[3];
+    if (n.neck >= 0 && JointPlace(g.note.person, count, n.neck, neck)) {
+        for (int k = 0; k < 3; ++k) body[k] = 0.5f * (feet[k] + neck[k]);
+    } else {
+        std::memcpy(body, feet, sizeof(feet));
+    }
+    return true;
+}
+
+void PushGamePiece(GamePiece& g, const Config& c, const char* when) {
+    g.pushed = true;
+    uintptr_t vtable = 0;
+    const uintptr_t setter = PieceSetter(g.note.piece, &vtable);
+    float at[3], body[3], now[3] = {}, v[3];
+    if (!setter) {
+        Log("%s: the game's piece %llX of %llX NOT pushed (%s): it is no CDismemberFragment now (gone)", kName,
+            static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person), when);
+        return;
+    }
+    if (!PiecePlaces(g, at, body)) {
+        Log("%s: the game's piece %llX of %llX NOT pushed (%s): his places are not read", kName,
+            static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person), when);
+        return;
+    }
+    Read(g.note.piece + 0x1E0, now, sizeof(now));
+    const float speed = AwayVelocity(body, at, now, c.pieceAway, c.lift, c.pushMost, v);
+    const bool ok = CallVelocity(setter, g.note.piece, v);
+    float back[3] = {NAN, NAN, NAN};
+    Read(g.note.piece + 0x1E0, back, sizeof(back));
+    Log("%s: the game's piece %llX of %llX pushed %s (%s): %.0f cm/s (%.0f %.0f %.0f) from its own (%.0f %.0f %.0f), "
+        "%.0f cm across the ground from his body's middle; reads back (%.0f %.0f %.0f)",
+        kName, static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person),
+        ok ? "away from his body" : "FAULTED", when, speed, v[0], v[1], v[2], now[0], now[1], now[2],
+        std::hypot(at[0] - body[0], at[1] - body[1]), back[0], back[1], back[2]);
+}
+
+void StepGamePieces(uint64_t now) {
+    {
+        std::lock_guard guard(g_gameLock);
+        for (int i = 0; i < g_gameNoteCount; ++i) {
+            GamePiece* free = nullptr;
+            for (GamePiece& g : g_gamePieces) {
+                if (!g.live) {
+                    free = &g;
+                    break;
+                }
+            }
+            if (!free) {
+                ++g_gameNotesLost;
+                continue;
+            }
+            *free = GamePiece{};
+            free->note = g_gameNotes[i];
+            free->live = true;
+            free->joint = JointOf(free->note.person, free->note.joint);
+            int slot = -1;
+            uintptr_t slots[kSlots] = {};
+            Read(free->note.person + kSlotsAt, slots, sizeof(slots));
+            for (int k = 0; k < kSlots; ++k) {
+                if (slots[k] == free->note.data) slot = k;
+            }
+            const bool flung = free->note.joint == ~0ULL;
+            char joint[96];
+            if (flung) std::snprintf(joint, sizeof(joint), "flung to the world (joint -1)");
+            else std::snprintf(joint, sizeof(joint), "HANGS on his joint %d (%016llX) until a DROP", free->joint,
+                               static_cast<unsigned long long>(free->note.joint));
+            Log("%s: the game's own cut: %llX slot %d (data %llX), piece %llX %s", kName,
+                static_cast<unsigned long long>(free->note.person), slot,
+                static_cast<unsigned long long>(free->note.data), static_cast<unsigned long long>(free->note.piece),
+                joint);
+        }
+        g_gameNoteCount = 0;
+        if (g_gameNotesLost) {
+            Log("%s: %d game cut(s) NOT watched (more than %d at once)", kName, g_gameNotesLost, kGamePieces);
+            g_gameNotesLost = 0;
+        }
+    }
+    const Config c = Current();
+    for (GamePiece& g : g_gamePieces) {
+        if (!g.live) continue;
+        GamePieceSeen seen;
+        bool known = false;
+        seen.attached = StillHis(g.note.person, g.note.piece, &known);
+        int32_t life = -1;
+        ReadValue(g.note.person + kLifeState, &life);
+        seen.dead = life == kDead;
+        if (seen.dead && !g.deadTick) g.deadTick = now;
+        seen.deadMs = g.deadTick ? now - g.deadTick : 0;
+        uintptr_t palette = 0;
+        seen.ragdolled = ReadValue(g.note.person + deathprobe::kPalette, &palette) && palette >= 0x10000 &&
+                         ragdoll::Owns(palette + deathprobe::kPaletteFirst);
+        seen.pushed = g.pushed;
+        seen.ageMs = now - g.note.tick;
+        if (!known) {
+            g.live = false;
+            continue;
+        }
+        const PieceStep step = NextPieceStep(c, seen);
+        if (step == PieceStep::Wait) continue;
+        if (step == PieceStep::Done) {
+            if (seen.attached && !g.dropped) {
+                Log("%s: the game's piece %llX of %llX left hanging on his joint %d (%s, after %llu ms)", kName,
+                    static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person),
+                    g.joint, c.dropPieces ? "no ragdoll and he did not die" : "`game_pieces keep`",
+                    static_cast<unsigned long long>(seen.ageMs));
+            }
+            g.live = false;
+            continue;
+        }
+        if (step == PieceStep::Drop) {
+            int slot = -1;
+            uintptr_t slots[kSlots] = {};
+            Read(g.note.person + kSlotsAt, slots, sizeof(slots));
+            for (int k = 0; k < kSlots; ++k) {
+                if (slots[k] == g.note.data) slot = k;
+            }
+            const char* why = seen.ragdolled ? "the ragdoll took his body" : "he is dead and it still hangs";
+            if (slot < 0 || !g_found.drop || g_faulted) {
+                Log("%s: the game's piece %llX of %llX NOT dropped (%s): %s", kName,
+                    static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person), why,
+                    slot < 0 ? "its slot no longer holds its data" : !g_found.drop ? "DROP's worker not found"
+                                                                                  : "the game's code faulted earlier");
+                g.live = false;
+                continue;
+            }
+            const bool ok = CallDrop(g.note.person, slot);
+            g.dropped = true;
+            bool stillKnown = false;
+            const bool still = StillHis(g.note.person, g.note.piece, &stillKnown);
+            Log("%s: the game's piece %llX of %llX DROPPED with the game's own DROP_DISMEMBER_FRAGMENT (slot %d; %s, "
+                "%llu ms after the cut, %llu ms after his death)%s",
+                kName, static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person),
+                slot, why, static_cast<unsigned long long>(seen.ageMs),
+                static_cast<unsigned long long>(seen.deadMs),
+                !ok ? ": FAULTED, no more cuts until the game restarts" : still ? ": it STILL hangs on him" : "");
+            if (!ok) {
+                g_faulted = true;
+                g.live = false;
+                continue;
+            }
+            if (still) {
+                g.live = false;
+                continue;
+            }
+            if (c.pieceAway > 0.0f) PushGamePiece(g, c, "dropped");
+            continue;
+        }
+        PushGamePiece(g, c, g.dropped ? "dropped" : "let go by the game");
+    }
+}
+
 void Cut(Pending& p, uint64_t now) {
     const Config c = Current();
     const Blow& b = p.blow;
@@ -1195,6 +1442,7 @@ void Install(uintptr_t base) {
     said(f.setup, kSetup);
     said(f.dismember, kDismember);
     said(f.groups, kGroups);
+    said(f.drop, kDrop);
     said(f.bloodLevel, kBloodLevel);
     said(f.bloodAt, kBloodAt);
     Log("%s: the Blood option %s (+0x%X, saved as \"%s\" by +0x%X)", kName,
@@ -1533,6 +1781,7 @@ void Step(uint64_t now) {
     // The flying heads (Decap.h): the write check, landings, the stumps' blood; any that will not
     // fly after all is hidden on his body.
     decap::Step(now);
+    StepGamePieces(now);  // dismember (2026-12-14): the game's own pieces
     uintptr_t person = 0;
     char why[160];
     while (decap::NextHide(&person, why, sizeof(why))) HideAfterAll(person, why);

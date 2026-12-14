@@ -120,6 +120,22 @@ inline constexpr char kGroupWorkerPattern[] =
 inline constexpr char kIsRemovedPattern[] =
     "8B C2 44 8B CA 99 41 83 E1 3F 83 E2 3F 03 C2 C1 F8 06 4C 63 C0 48 8B 81 F0 04 00 00";
 inline constexpr uint32_t kRemovedAt = 0x4F0;  // the removed groups' bits: u64 words
+// DROP_DISMEMBER_FRAGMENT's worker (person, slot), verified 2026-12-14 (disassembly): for each of
+// his children (person+0x2C8, next +0x40) that is a CDismemberFragment of that slot's data, it reads
+// the piece's velocities (+0x93FE50, +0x9402B0), detaches it (+0x849830(piece, 0, 0x13)), makes it
+// dynamic (+0x9E4770(piece+0x300, 2)), gives the velocities back through vtable +0x178 and +0x180
+// and sets its despawn time, as DISMEMBER's -1 path does.
+inline constexpr Piece kDrop = {
+    "DROP_DISMEMBER_FRAGMENT's worker", 0x68FC80,
+    "4C 8B DC 53 41 56 48 81 EC 08 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 70 48 63 C2 "
+    "48 8B D9 4C 8B B4 C1 28 40 00 00",
+    true};
+inline constexpr uintptr_t kChildrenAt = 0x2C8;  // his first child; each child's next at +0x40
+inline constexpr uintptr_t kChildNext = 0x40;
+// In DISMEMBER's frame at the piece's hook (+0x31E): its saved joint argument (r8, -1 or a joint's
+// hash) at rsp+0x120 and the slot's data at rsp+0x110; the person in r15.
+inline constexpr uintptr_t kHookJointAt = 0x120;
+inline constexpr uintptr_t kHookDataAt = 0x110;
 inline constexpr Piece kBloodLevel = {
     "SET_BLOOD_LEVEL's worker", 0x591870,
     "48 89 5C 24 18 56 48 83 EC 30 48 8B D9 0F 29 74 24 20 48 8B 89 E8 02 00 00 0F 28 F2 8B F2 "
@@ -307,6 +323,15 @@ struct Config {
     // `head_fly`, `fly_most`, `head_push`, `head_push_most`, `head_lift`, `head_spin`,
     // `head_seam`, `head_bleed` and `bleed_ms`.
     decap::Settings fly;
+    // dismember (2026-12-14): the game's own pieces (its finishers' arm cuts). `game_pieces
+    // drop|keep`: drop (the default) lets a piece the game left hanging on his joint go (the game's
+    // own DROP_DISMEMBER_FRAGMENT) once the ragdoll takes his body, or `piece_drop_ms` after his
+    // death; keep leaves them as the game has them. `piece_away <cm/s>`: every game piece is also
+    // pushed that fast away from his body across the ground (and `lift` up), so it does not fall
+    // into the corpse (0: the game's own 50 cm/s only).
+    bool dropPieces = true;
+    int pieceDropMs = 1500;    // 0 to 10000
+    float pieceAway = 200.0f;  // 0 to 1000
     bool said = false;  // a word was given (for the log)
 };
 
@@ -325,7 +350,8 @@ inline bool operator==(const Config& a, const Config& b) {
            a.headRow == b.headRow && a.skipBrutes == b.skipBrutes &&
            a.keepFinisher == b.keepFinisher && a.headMode == b.headMode && a.groups == b.groups &&
            a.headAcross == b.headAcross && a.headPower == b.headPower &&
-           a.headGapMs == b.headGapMs && a.fly == b.fly;
+           a.headGapMs == b.headGapMs && a.fly == b.fly && a.dropPieces == b.dropPieces &&
+           a.pieceDropMs == b.pieceDropMs && a.pieceAway == b.pieceAway;
 }
 
 inline bool ParsePart(const std::string& w, Part* part, Side* side) {
@@ -453,6 +479,16 @@ inline Config Parse(const std::string& text) {
             number(i + 1, 0.0f, 90.0f, &c.headAcross);
         } else if (w == "head_power") {
             number(i + 1, 0.0f, 3.0f, &c.headPower);
+        } else if (w == "game_pieces" && i + 1 < count &&
+                   (words[i + 1] == "drop" || words[i + 1] == "keep")) {
+            c.dropPieces = words[i + 1] == "drop";
+            ++i;
+        } else if (w == "piece_drop_ms") {
+            float v = static_cast<float>(c.pieceDropMs);
+            number(i + 1, 0.0f, 10000.0f, &v);
+            c.pieceDropMs = static_cast<int>(v);
+        } else if (w == "piece_away") {
+            number(i + 1, 0.0f, 1000.0f, &c.pieceAway);
         } else if (w == "head_gap") {
             float v = static_cast<float>(c.headGapMs);
             number(i + 1, 0.0f, 10000.0f, &v);
@@ -1064,6 +1100,79 @@ inline float Push(const Config& c, const float move[3], float out[3]) {
     return Length(out);
 }
 
+// --- The game's own pieces (2026-12-14) -----------------------------------------------------------
+// The owner: "there's still a mingling of meshes when ... the limbs pop off". The mod never cuts an
+// arm itself; the game's finishers do. DISMEMBER with a joint (not -1) does not fling the piece: it
+// attaches it to that joint of his (+0x93E340(piece, person, index, 0x13), DISMEMBER +0x3EF) until
+// the script's DROP_DISMEMBER_FRAGMENT lets it go. Once the mod's ragdoll owns his pose, a piece
+// still hanging there is carried by his ragdolled (and hidden) limb, through his body, and the
+// script's DROP may never come. And a piece let go falls at the game's 50 cm/s straight into the
+// corpse, which the game's physics does not see (the ragdoll is the mod's).
+
+inline constexpr uint64_t kGamePieceWatchMs = 8000;  // a game piece is watched this long
+
+struct GamePieceSeen {
+    bool attached = false;   // still one of his children (person+0x2C8)
+    bool dead = false;       // his life state is dead
+    bool ragdolled = false;  // the mod's ragdoll owns his pose
+    bool pushed = false;     // pushed away already
+    uint64_t ageMs = 0;      // since the game cut it
+    uint64_t deadMs = 0;     // since he was first seen dead (0 while alive)
+};
+
+enum class PieceStep : uint8_t { Wait, Drop, Push, Done };
+
+inline const char* PieceStepName(PieceStep s) {
+    switch (s) {
+        case PieceStep::Wait: return "wait";
+        case PieceStep::Drop: return "drop";
+        case PieceStep::Push: return "push";
+        default: return "done";
+    }
+}
+
+inline PieceStep NextPieceStep(const Config& c, const GamePieceSeen& s) {
+    if (s.ageMs > kGamePieceWatchMs) return PieceStep::Done;
+    if (s.attached) {
+        if (!c.dropPieces) return PieceStep::Done;
+        if (s.ragdolled) return PieceStep::Drop;
+        if (s.dead && s.deadMs >= static_cast<uint64_t>(c.pieceDropMs)) return PieceStep::Drop;
+        return PieceStep::Wait;
+    }
+    if (!s.pushed && c.pieceAway > 0.0f) return PieceStep::Push;
+    return PieceStep::Done;
+}
+
+// A piece's new velocity (cm/s): its own `now`, plus `away` across the ground from his body's middle
+// `body` towards the piece's joint `at` (his body's middle to the cut limb: sideways off him), and
+// up at least `lift`; at most `most` in all. With no way across the ground from the places, the
+// piece's own way across the ground; with none either, +X.
+inline float AwayVelocity(const float body[3], const float at[3], const float now[3], float away, float lift,
+                          float most, float out[3]) {
+    float v[3];
+    for (int k = 0; k < 3; ++k) v[k] = std::isfinite(now[k]) ? now[k] : 0.0f;
+    float d[2] = {at[0] - body[0], at[1] - body[1]};
+    float n = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+    if (!(n >= 1.0f) || !std::isfinite(n)) {
+        d[0] = v[0];
+        d[1] = v[1];
+        n = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+        if (!(n >= 1.0f)) {
+            d[0] = 1.0f;
+            d[1] = 0.0f;
+            n = 1.0f;
+        }
+    }
+    out[0] = v[0] + d[0] / n * away;
+    out[1] = v[1] + d[1] / n * away;
+    out[2] = (v[2] > 0.0f ? v[2] : 0.0f) + lift;
+    const float speed = Length(out);
+    if (most > 0.0f && speed > most) {
+        for (int k = 0; k < 3; ++k) out[k] *= most / speed;
+    }
+    return Length(out);
+}
+
 // --- Finding the code -----------------------------------------------------------------------------
 
 inline bool Matches(const uint8_t* bytes, const char* pattern) {
@@ -1096,6 +1205,7 @@ struct Found {
     uint32_t setup = 0, dismember = 0, pieceHook = 0, bloodLevel = 0, bloodAt = 0, groups = 0;
     uint32_t bloodOption = 0;  // the option's byte, or 0
     uint32_t removeGroup = 0, addGroup = 0, isRemoved = 0;  // DISMEMBER's own calls
+    uint32_t drop = 0;  // DROP_DISMEMBER_FRAGMENT's worker (2026-12-14)
     bool cut() const { return setup && dismember; }
     bool ownHead() const { return removeGroup && addGroup && isRemoved; }
 };
@@ -1132,6 +1242,7 @@ Found Locate(Fetch&& fetch, Find&& find) {
     f.bloodLevel = at(kBloodLevel);
     f.bloodAt = at(kBloodAt);
     f.groups = at(kGroups);
+    f.drop = at(kDrop);
     // The option: the writer's movzx reads it, and its lea names "show_blood".
     if (const uint8_t* w = fetch(kBloodOption.rva, 15); Matches(w, kBloodOption.pattern)) {
         const uint32_t option = Target(kBloodOption.rva, w, 4, 8);
@@ -1155,7 +1266,7 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
         "arms); head_row %s (row %d); the head %s, %s; a neck kill with power %.2f or more "
         "(`head_power`%s), %.0f deg or more across the neck (`head_across`), at most one head per "
         "%d ms (`head_gap`), never a boss, duelist or animal, Mushin's strike always firm; "
-        "%s; the group probe %s",
+        "%s; the group probe %s; the game's own pieces: %s, pushed %.0f cm/s away from his body",
         c.cut ? "the cut ON" : "the cut off", c.probe ? ", the probe ON" : ", the probe off",
         c.power, c.across, c.head ? " head" : "", c.arms ? " arms" : "", c.legs ? " legs" : "",
         c.push, c.pushMost, c.lift, c.blood,
@@ -1171,7 +1282,11 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
                          "he dies in it"
                        : "a killing cut that qualifies takes the part off instead of the game's "
                          "finisher",
-        c.groups ? "ON (every group of each enemy kind, once)" : "off (`groups`)");
+        c.groups ? "ON (every group of each enemy kind, once)" : "off (`groups`)",
+        c.dropPieces ? "one left hanging on his joint is dropped when the ragdoll takes him or after "
+                       "`piece_drop_ms`"
+                     : "kept as the game has them (`game_pieces keep`)",
+        c.pieceAway);
 }
 
 }  // namespace tsv::dismember

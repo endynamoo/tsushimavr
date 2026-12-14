@@ -456,3 +456,69 @@ but objects the game makes the instance from through their own vtable (+0x5A3760
 image. The table's line now reads `k:PLAYABLE(vtable +0x..., +0x10 ...)`. When no spray plays, each
 pulse puts two of the gash's spots (9 cm, 1.5 x) at the stump and 10 cm below it instead of one.
 
+
+## Bout 322: why the puppet head stretches, and the clean cut (2026-12-14, fix/dismember-meshes)
+
+The owner: "I wanted to finish dismemberment. It works, but strangely, and there's still a mingling of
+meshes when the heads pop off and the limbs pop off."
+
+**What bout 322 shows** (bout322_part1.mp4, 690.5 to 697 s; tsushimavr.3.log 11:53:17, two Kage-Kubi kills
+on SpikeShieldmen): the head rises straight up off the body, and a tube of neck skin, wide under the jaw
+and narrowing to a point at the collar, joins it to the body for as long as it flies. Then it falls back
+onto the corpse. The log: `launched 450 cm/s (0 0 450)`, `plans to land 0 cm out`, `rest 0 cm from the
+neck`. Kage-Kubi's kill carries no blade motion, so the only velocity was the lift. Another kill (bout 9.log,
+an Archer) launched at `(-336 -328 -163)`: down into the chest.
+
+**Root cause: the game's skin weights.** The tube is not a seam choice. The mesh weights were read from the
+player's own unpacked copy (`mongols_01_head.xmesh` submesh `AEB11B81D91337A7`, 14107 vertices, and
+`mongols_neck_stump.xmesh` `8DBA54A0386D65B0`, the metadata in `core_common.sprig.xpps`; a research script,
+the format as the MIT-licensed public Ghost of Tsushima Blender Toolkit (Dave349234) reads it; nothing
+of it is in the repository). Their indices are the rig's joints: 0-8 the spine and chest, 9-13 the neck,
+14-531 the head, 532 and 567 the clavicles.
+
+| Head mesh vertices | Count | Height | Joint 9's share (median) |
+|---|---|---|---|
+| head only | 12760 | 156-181 cm | 0 |
+| neck and head | 612 | 152-167 cm | 0.41 |
+| chest or clavicle and neck | 527 | 146-157 cm | 0.53 |
+| chest or clavicle, neck and head | 61 | 156-163 cm | 0.45 |
+| chest or clavicle only | 119 | 141-154 cm | 0 |
+
+Joint 9 (c_neck) carries about half the weight both of the ring that blends into the chest and of the ring
+that blends into the skull. One palette poses every mesh of his, so joint 9 can only be in one place: with
+the body (the head's ring is drawn from the body to the flying head, the bout 322 tube), with the head (the
+chest's ring is drawn from the collar to the head), or collapsed to a point at either. The game's neck
+stump is no better. It is weighted to the neck (9, 10, 11), the clavicles and **head joints** (15, 210-217:
+251 of its 1004 vertices), so it stretches towards a flying head too. A simulation over the real triangles
+(body still, head moved 2 m) measured the stretched area for each arrangement: about 3300 to 7000 cm² of
+head mesh and 3300 to 7600 cm² of stump in every one (today's two-sided collapse: 3400 and 5100). No joint
+arrangement parts this mesh cleanly. The game's own decapitation (the Halberdman's head row) works because
+its flying head is **a model of its own**: the body keeps its skeleton, hides the head groups and shows the
+stump, which then sits exactly as authored.
+
+**The fix: the clean cut (`head_fly clean`, the default).** A neck kill on a kind with no game head row now
+does what the game's own decapitation does to the body: his head, hair and gear groups are hidden with the
+game's own group worker (their meshes, physics and attachments), his neck stump is shown, and **his skeleton
+is not touched**. The stump is drawn as the game authored it, the neck ring is gone with the head group, and
+nothing stretches or mingles. The blood is the same (spots at the cut, pulses at the stump), and the spray now
+plays at the stump's own joint, his neck's base, since nothing is collapsed. The Halberdman's head still
+flies, because it is the game's own separate piece. `head_fly puppet` keeps the old flight for A/B. It now
+always leaves the body: at least 250 cm/s across the ground (away from the player when the blade gives no
+way, as in Kage-Kubi's kill) and at least half of `head_lift` up. Its neck still stretches.
+
+**What a flying head needs (research, not built).** A head that falls on its own needs his head meshes in
+a model of its own. There are two leads:
+1. **A piece from his own model.** DISMEMBER makes its piece with `+0x5A3B10(data, ...)`, where data is the
+   row's entity template. Its resource array is `[data+0x10]` (0x20-byte entries, count `[data+0x18]`).
+   A template whose model is his own, with only his head groups shown on the piece, would be a real head.
+   The arm rows' pieces prove the rest: their own skeleton, physics and despawn.
+2. **Per-skin palettes.** Each skin of a model has its own section of the GPU palette. The skin records are
+   0xD0 bytes at `[[person+0x6A0]+8]`, and each one's offset `+0x9C` is set at `+0x5793B0` by its joint
+   count `[[rec+0x10]]`. The skinned draw's binder `+0xAAD940` reads that offset through `+0x9D8770`. If
+   the sections are filled on the CPU, the head's skins could take the flying head's matrices while the
+   stump's and the body's keep the body's. Where they are filled is not found yet.
+
+**Logs:** `dismember: the severed head: head_fly clean (the game's own decapitation look: ...)` at the
+start. At a neck kill: `dismember: HEAD off X (...): ... his head HIDDEN, no flight (`head_fly clean`, the
+default): hid H of G head group(s) ..., 0 head(s) still shown after (reads back); showed 1 neck stump(s) of
+1; ...; the neck bleeds: ...; the spray STARTED on his neck stump (joint J)`.
