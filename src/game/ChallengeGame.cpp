@@ -1,4 +1,5 @@
 #include "game/ChallengeGame.h"
+#include "game/PracticeYardGame.h"
 
 #include <windows.h>
 
@@ -258,6 +259,12 @@ bool ThumbRest(bool scabbard, bool stored, bool click) {
         return false;
     }
     g_beat.Spend();  // one ask a hold: the thumb is lifted before the next
+    // The training yard (PracticeYardGame.h): no challenge while it runs (the dummies are held).
+    if (practiceyard::Running()) {
+        Log("%s: the thumb-rest gesture (%s), but the training yard runs: no challenge there", kName,
+            ThumbByName(beat.by));
+        return false;
+    }
     g_trigger = true;
     Log("%s: the thumb-rest gesture (%s)", kName, ThumbByName(beat.by));
     return true;

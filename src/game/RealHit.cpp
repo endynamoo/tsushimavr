@@ -1,4 +1,6 @@
 #include "game/RealHit.h"
+#include "game/TrainingYardGame.h"
+#include "game/PracticeYardGame.h"
 
 #include <windows.h>
 
@@ -3689,6 +3691,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         g_swingNumber, hit.id, static_cast<unsigned long long>(target), g_before, point,
         g_swing.speed(point), hit.amount, thrust ? "thrust" : "cut", g_swing.swept(),
         g_swing.hand(), g_swing.travel(), deep, thrustNote, forAnother, guardedAnother);
+    training::Note(training::Skill::Hit, practiceyard::IsDummy(target));
     fakeattack::NoteContact(target, 0);  // fake_events.txt: the hit landed (0 Damage)
     arbiter::NoteContact(0);
     // damage_by_hit.txt: by how hard, and where (Damage.h).

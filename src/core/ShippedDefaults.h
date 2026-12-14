@@ -212,7 +212,8 @@ inline const std::vector<Default>& All() {
         {L"legends_world.txt", "red\nstrength 0.7\n"},
         {L"sound_block.txt", ""},
         // `vr on`: the VR main menu in the boot's realm (VrMainMenu.h; on with no line too).
-        {L"main_menu.txt", "vr on\n"},
+        // `yard on`: the training yard, its in-game menu page (PracticeYard.h; a beta gate, 2026-12-14).
+        {L"main_menu.txt", "vr on\nyard on\n"},
         // The menu button opens the mod's VR menu in play, never the game's START (InGameMenu.h;
         // the owner, 2026-12-09); `game` gives the old way.
         {L"menu_button.txt", "vr\npause on\nscreen on\n"},

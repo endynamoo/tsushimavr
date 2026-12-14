@@ -6,6 +6,7 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "game/TrainingYardGame.h"
 #include "core/SwitchFiles.h"
 #include "xr/Comfort.h"
 #include "xr/CombatFx.h"
@@ -2292,6 +2293,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 }
                 break;
             case tg::Event::Thrown:
+                training::Note(training::Skill::Gadget);
                 if (hand.direct) {
                     Log("gadgets: %s let go at %.1f m/s by %s, %.0f deg right of the view and "
                         "%.0f up: made at the hand on the game's next frame (%s, no RB)",
@@ -5924,6 +5926,7 @@ void PollActions(XrTime time) {
         if (g_bowMaxDraw > 0.15f) {
             const float speed = bow::LaunchSpeed(g_bowMaxDraw);
             Log("bow: release draw=%.2f speed=%.2f m/s", g_bowMaxDraw, speed);
+            training::Note(training::Skill::BowRelease);
             PulseHand(0, 0.4f, 30000000);
             PulseHand(1, 0.6f, 40000000);
             if (TrainingMode()) {

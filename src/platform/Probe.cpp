@@ -51,6 +51,7 @@
 #include "game/BattlefieldDeadGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/JinBuffsGame.h"
+#include "game/InstructionHook.h"
 #include "game/MeleePhysics.h"
 #include "game/BowPhysics.h"
 #include "game/ModSaveGame.h"
@@ -2219,6 +2220,9 @@ bool Start() {
         // found and the spawn's log-only hook. jin_buffs.txt (off with no file): Jin's hooks.
         systemicdump::Start(g_dir, crash::SafeMode());
         jinbuffs::Start(g_dir, crash::SafeMode());
+        // The one hook at the waves' SetInstruction (InstructionHook.h): checked, then hooked, before
+        // more attackers looks at its bytes (camera::Start) and before the training yard holds.
+        instrhook::Start(crash::SafeMode());
         storyprobe::Start(crash::SafeMode());  // story.txt probe: off in safe mode
         // battlefield.txt: the probe (read only) and step A, the dead pools opened up (BattlefieldDead.h).
         battlefield::StartThread(g_dir, crash::SafeMode(), true);

@@ -16,6 +16,8 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "game/TrainingYardGame.h"
+#include "game/PracticeYardGame.h"
 #include "feature/Features.h"
 #include "core/SwitchFiles.h"
 #include "game/JinArms.h"
@@ -3889,6 +3891,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             out.state == State::Held ? "PICKED UP" : in.giveBack ? "given back" : "by the game",
             distance, realistic ? ", realistic grab" : "");
         if (out.state == State::Held) {
+            training::Note(training::Skill::PullBack);
             // The challenge (ChallengeGame.h): the katana picked up, caught or pulled into the
             // hand is a flash.
             challenge::NoteDraw(challenge::Source::Pull, katanaSide);
@@ -4107,6 +4110,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                                          "DROPPED"};
     const bool changed = out.state != last.state || out.hold[0] != last.hold[0] ||
                          out.hold[1] != last.hold[1];
+    if (out.state != last.state && out.state == State::Held) training::Note(training::Skill::Draw);
+    if (out.state != last.state && out.state == State::Sheathed) training::Note(training::Skill::Sheathe);
     const bool holding = out.hold[0] || out.hold[1];
     static uint64_t leftLogged = 0;
     if (in.anchors && (out.hold[0] != last.hold[0] ||
@@ -8138,6 +8143,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                               : std::fmin(1000.0f, katanaPullSpeed * cfg.pullSpeed);
                 sheathPull.Start(sheathFallen.place(), t.distance, speed);
             }
+            training::Note(training::Skill::PullBack);
             Log("tanto sheath: force pull: PICKED UP by the %s hand, %.0f cm away, its fingers "
                 "%.0f deg off it, in %.2f s%s", hand, t.distance,
                 t.aim >= -1.0f ? std::acos(std::fmin(1.0f, t.aim)) * 57.29578f : -1.0f,
@@ -8800,6 +8806,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                     fallen.physics() ? fallen.rigid().speed() : -1.0f);
             }
         } else {
+            training::Note(training::Skill::PullBack);
             Log("tanto: force pull: PICKED UP by the %s hand, %.0f cm away, its fingers %.0f deg "
                 "off it, in %.2f s%s", dualwield::SideName(side), lying,
                 pulled.aim >= -1.0f ? std::acos(std::fmin(1.0f, pulled.aim)) * 57.29578f : -1.0f,
@@ -8896,6 +8903,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             xr::TickPulse(0.5f);
             break;
         case Event::Freed:
+            training::Note(training::Skill::Tanto);
             Log("tanto: FREE, in the hand (%.0f cm out of %.0f)", out.travel, length);
             xr::TickPulse(0.7f);
             challenge::NoteDraw(challenge::Source::Tanto,
@@ -9938,6 +9946,7 @@ void PoleTwoHand(const foreignweapon::Now& now, int side, const foreignweapon::H
     const char* why = "";
     const weapon::TwoEvent e = machine.Update(in, def.handle, &why);
     if (e == weapon::TwoEvent::Joined) {
+        training::Note(training::Skill::TwoHands);
         Log("two-hand: %s %s + %s at %.1f cm along the haft (the main at %.1f; axis from both hands, the "
             "roll the %s hand's)",
             def.name, dualwield::SideName(side), dualwield::SideName(other), machine.spot(), mainAt,
@@ -20682,8 +20691,10 @@ std::atomic<uint64_t> g_keptLogged{0};
 std::atomic<uint32_t> g_keptSince{0};  // kept since the last log line
 
 void KeepArrows(SafetyHookContext& ctx, bool spilled) {
-    const auto mode =
-        static_cast<infinitearrows::Mode>(g_infiniteArrows.load(std::memory_order_relaxed));
+    // The training yard (PracticeYardGame.h): no ammo used up while it runs ("all").
+    const auto mode = practiceyard::Running()
+                          ? infinitearrows::Mode::AllAmmo
+                          : static_cast<infinitearrows::Mode>(g_infiniteArrows.load(std::memory_order_relaxed));
     if (mode == infinitearrows::Mode::Off) {
         return;
     }

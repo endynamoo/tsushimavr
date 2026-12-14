@@ -262,7 +262,7 @@ removes all of these files.
 | `sunshine.txt` | `hour 12; weather clear; probe` |
 | `legends_world.txt` | `red; strength 0.7` |
 | `sound_block.txt` | empty file |
-| `main_menu.txt` | `vr on` |
+| `main_menu.txt` | `vr on; yard on` |
 | `menu_button.txt` | `vr; pause on; screen on` |
 | `wartable.txt` | `on` |
 | `auto_continue.txt` | empty file |

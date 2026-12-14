@@ -1,4 +1,6 @@
 #include "game/KageKubiGame.h"
+#include "game/TrainingYardGame.h"
+#include "game/PracticeYardGame.h"
 
 #include <windows.h>
 
@@ -530,6 +532,7 @@ void BlinkBegan(uintptr_t jin) {
 }
 
 void Finished(uintptr_t target, bool killed, const float* place, const char* why) {
+    if (killed) training::Note(training::Skill::KageKubi, practiceyard::IsDummy(target));
     const Settings s = Current();
     smokeatpoint::Plan plan;
     {

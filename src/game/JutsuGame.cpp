@@ -1,4 +1,5 @@
 #include "game/JutsuGame.h"
+#include "game/TrainingYardGame.h"
 
 #include <windows.h>
 
@@ -292,6 +293,7 @@ bool Ask(const std::string& effect, bool empowered) {
         Log("%s: %s is no spell the mod knows: nothing happens (refused)", kName, effect.c_str());
         return false;
     }
+    training::Note(training::Skill::Jutsu);  // the sign made (cast, ended or refused for its cost)
     // Ghost Host is a toggle (the owner, 2026-12-11: "more like a toggle"): its sign while it is
     // up turns it off, whatever Ki is left (no cost, no refusal).
     if (spell == Spell::GhostHost && realhit::GhostHostUp()) {

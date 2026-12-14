@@ -1,4 +1,5 @@
 #include "game/RaikenGame.h"
+#include "game/TrainingYardGame.h"
 
 #include <windows.h>
 
@@ -432,6 +433,7 @@ void UpdateStance(PoseInput in) {
     in.active = g_active.load(std::memory_order_relaxed);
     const StanceOut out = stance.Update(s, in);
     if (out.began) {
+        training::Note(training::Skill::Raiken);
         Log("%s: the stance TAKEN (left fist %.0f ahead, %.0f out, %.0f below; right %.0f, %.0f, "
             "%.0f cm; thumb rests %d/%d): holding %.1f s %s",
             kName, out.place[0].forward, out.place[0].side, out.place[0].below, out.place[1].forward,

@@ -31,6 +31,14 @@
 // dummy can be made (the spawn system makes members only in a roster the game started): the yard
 // waits and says so in the log.
 //
+// The training yard (docs/TRAINING-YARD-RESEARCH.md, the beta gate, 2026-12-14) builds on it:
+//   - the yard comes to you: the in-game VR menu's "Training yard" page starts it where you stand
+//     (StartHere: no load, a short settle), Leave ends it (Stop), Reset dummies makes them again;
+//   - a fourth, far post 15 m straight ahead for the bow lesson (made only while it is wanted);
+//   - the sparring partner: the middle post's dummy is not held while sparring is on;
+//   - while it runs EVERY melee attacker is held (HoldThis), not only the dummies, so the real
+//     enemies that wander in stand and guard. The hook is InstructionHook.h's (one owner).
+//
 // The pure part (practice_yard_selftest): the posts, the hold, who may be a dummy, the yard's
 // state machine. The game side is PracticeYardGame.cpp.
 
@@ -41,9 +49,13 @@
 
 namespace tsv::practiceyard {
 
-inline constexpr const char* kName = "practice yard";
+inline constexpr const char* kName = "training yard";
 
-inline constexpr int kDummies = 3;
+inline constexpr int kDummies = 3;                // the near posts
+inline constexpr int kFarPost = 3;                // the bow lesson's post, straight ahead
+inline constexpr int kPosts = 4;                  // the near ones and the far one
+inline constexpr int kSparPost = 1;               // the middle near post: the sparring partner
+inline constexpr float kFarCm = 1500.0f;          // the far post's distance
 inline constexpr float kAheadCm = 500.0f;         // the posts' distance from Jin at the start
 inline constexpr float kNearestCm = 400.0f;       // the band the posts must keep (4 to 6 m)
 inline constexpr float kFarthestCm = 600.0f;
@@ -51,6 +63,7 @@ inline constexpr float kSpreadRad = 0.6109f;      // 35 degrees between posts (2
 inline constexpr float kLeaveCm = 10000.0f;       // Jin 100 m from the yard: he left it
 inline constexpr float kHostNearCm = 30000.0f;    // a donor enemy within 300 m of Jin
 inline constexpr uint64_t kSettleMs = 4000;       // Jin in the world this long before the posts
+inline constexpr uint64_t kHereSettleMs = 1000;   // started from the in-game menu: already there
 inline constexpr uint64_t kRespawnMs = 4000;      // a fallen dummy comes back after this
 inline constexpr uint64_t kRetryMs = 2000;        // a refused or vanished dummy is asked again
 inline constexpr uint64_t kArmMs = 300000;        // the armed load must come within 5 minutes
@@ -70,6 +83,14 @@ inline bool Posts(const float jin[2], float yaw, float out[kDummies][2]) {
     return true;
 }
 
+// The far post (the bow lesson's): kFarCm straight ahead.
+inline bool FarPost(const float jin[2], float yaw, float out[2]) {
+    if (!std::isfinite(jin[0]) || !std::isfinite(jin[1]) || !std::isfinite(yaw)) return false;
+    out[0] = jin[0] + std::cos(yaw) * kFarCm;
+    out[1] = jin[1] + std::sin(yaw) * kFarCm;
+    return true;
+}
+
 inline float FlatCm(const float a[2], const float b[2]) {
     return std::hypot(a[0] - b[0], a[1] - b[1]);
 }
@@ -84,6 +105,13 @@ inline constexpr int32_t kNotAttacker = 0, kHoldBack = 1, kCloseIn = 2, kAttackN
 // (0, 1, the game's "none" -1, and 4 to 6, which the waves never give) as it is.
 inline int32_t Held(int32_t told) {
     return told == kAttackNow || told == kCloseIn ? kHoldBack : told;
+}
+
+// Whether an attack or close-in order for a brain is turned to hold back: while the yard runs,
+// every melee attacker's is (the dummies and the real enemies near), except the sparring
+// partner's while sparring is on. Not running: nobody's.
+inline bool HoldThis(bool running, bool sparPartner, bool sparring) {
+    return running && !(sparPartner && sparring);
 }
 
 // --- Who may be a dummy -----------------------------------------------------------------------
@@ -132,6 +160,7 @@ struct In {
     bool on = true;         // main_menu.txt `yard on`
     bool playing = false;   // Jin is in the world and playing (no cutscene, no load)
     bool menuUp = false;    // the VR main menu's realm is up
+    bool farWanted = false; // the far post's dummy is wanted (the bow lesson)
     uintptr_t jin = 0;
     float jinAt[2] = {};
     bool jinAtKnown = false;
@@ -149,11 +178,34 @@ struct Out {
 
 class Yard {
 public:
-    // The menu's Practice yard: the next time Jin settles in the world, the yard starts.
+    // The VR main menu's Training yard: the next time Jin settles in the world, the yard starts.
     void Arm(uint64_t now) {
         *this = Yard();
         phase_ = Phase::Armed;
         armedAt_ = now ? now : 1;
+    }
+
+    // The in-game menu's Start: the yard where you stand, no load (a short settle).
+    void StartHere(uint64_t now) {
+        Arm(now);
+        settleMs_ = kHereSettleMs;
+        here_ = true;
+    }
+
+    // Leave the yard (the in-game menu): ended, the living dummies let go.
+    Out Stop(const char* why) {
+        Out out;
+        if (phase_ == Phase::Off) return out;
+        return End(&out, why, true);
+    }
+
+    // Reset dummies: every post empty and asked again now (the game side lets the members go
+    // first). False when not running.
+    bool ClearSlots(uint64_t now) {
+        if (phase_ != Phase::Running) return false;
+        for (Slot& s : slots_) s = Slot{0, 0, Life::Empty, now, now, s.made};
+        ++resets_;
+        return true;
     }
 
     Out Step(const In& in) {
@@ -169,8 +221,8 @@ public:
                 return out;
             }
             if (!settleFrom_) settleFrom_ = in.now ? in.now : 1;
-            if (in.now - settleFrom_ < kSettleMs) return out;
-            if (!Posts(in.jinAt, in.yaw, posts_)) return out;
+            if (in.now - settleFrom_ < settleMs_) return out;
+            if (!Posts(in.jinAt, in.yaw, posts_) || !FarPost(in.jinAt, in.yaw, posts_[kFarPost])) return out;
             centre_[0] = in.jinAt[0];
             centre_[1] = in.jinAt[1];
             jin_ = in.jin;
@@ -178,7 +230,7 @@ public:
             startedAt_ = in.now;
             for (Slot& s : slots_) s = Slot{};
             out.event = Event::Started;
-            out.why = "Jin settled in the world";
+            out.why = here_ ? "started where you stand (the in-game menu)" : "Jin settled in the world";
             return out;
         }
         // Running.
@@ -187,13 +239,14 @@ public:
             return End(&out, "Jin left the yard (100 m away: a load or a fast travel)", true);
         }
         if (!in.playing) return out;  // no spawns in a cutscene or a pause
-        for (int i = 0; i < kDummies; ++i) {
+        for (int i = 0; i < kPosts; ++i) {
             Slot& s = slots_[i];
             if (s.life == Life::Down && in.now - s.since >= kRespawnMs) {
                 s = Slot{0, 0, Life::Empty, in.now, in.now, s.made};
             }
         }
-        for (int i = 0; i < kDummies; ++i) {
+        for (int i = 0; i < kPosts; ++i) {
+            if (i == kFarPost && !in.farWanted) continue;
             if (slots_[i].life == Life::Empty && in.now >= slots_[i].nextTry) {
                 out.spawn = i;
                 break;
@@ -247,22 +300,24 @@ public:
     uint64_t startedAt() const { return startedAt_; }
     uint32_t falls() const { return falls_; }
     uint32_t refusals() const { return refusals_; }
+    uint32_t resets() const { return resets_; }
+    bool here() const { return here_; }
     // A member of the yard's (any post), or its person.
     int PostOf(uintptr_t member) const {
-        for (int i = 0; member && i < kDummies; ++i) {
+        for (int i = 0; member && i < kPosts; ++i) {
             if (slots_[i].member == member) return i;
         }
         return -1;
     }
     int PostOfPerson(uintptr_t person) const {
-        for (int i = 0; person && i < kDummies; ++i) {
+        for (int i = 0; person && i < kPosts; ++i) {
             if (slots_[i].person == person && slots_[i].life == Life::Alive) return i;
         }
         return -1;
     }
 
 private:
-    static bool Valid(int i) { return i >= 0 && i < kDummies; }
+    static bool Valid(int i) { return i >= 0 && i < kPosts; }
     Slot* Find(uintptr_t member) {
         const int i = PostOf(member);
         return i >= 0 ? &slots_[i] : nullptr;
@@ -278,11 +333,13 @@ private:
 
     Phase phase_ = Phase::Off;
     uint64_t armedAt_ = 0, settleFrom_ = 0, startedAt_ = 0;
+    uint64_t settleMs_ = kSettleMs;
+    bool here_ = false;
     uintptr_t jin_ = 0;
     float centre_[2] = {};
-    float posts_[kDummies][2] = {};
-    Slot slots_[kDummies];
-    uint32_t falls_ = 0, refusals_ = 0;
+    float posts_[kPosts][2] = {};
+    Slot slots_[kPosts];
+    uint32_t falls_ = 0, refusals_ = 0, resets_ = 0;
 };
 
 }  // namespace tsv::practiceyard

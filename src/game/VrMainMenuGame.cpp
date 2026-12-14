@@ -32,7 +32,8 @@ std::mutex g_mutex;  // the machine and what the game's thread tells the panel
 // The launch's (Setup, the control thread; read after it).
 std::atomic<bool> g_wanted{false};
 std::atomic<bool> g_menuUp{false};
-std::atomic<bool> g_yard{false};  // main_menu.txt `yard on`
+std::atomic<bool> g_yard{false};  // main_menu.txt `yard` (on by default), with `vr`
+std::atomic<bool> g_yardSwitch{true};  // main_menu.txt `yard`, whatever `vr` says
 std::wstring g_dir;
 std::vector<SaveEntry> g_saves;  // under g_mutex
 bool g_hasSave = false;          // under g_mutex: Continue can load something
@@ -235,6 +236,9 @@ void Setup(const std::wstring& dir) {
     const bool vr = VrFromText(menuText);
     const bool yard = YardFromText(menuText);
     g_yard.store(vr && yard, std::memory_order_relaxed);
+    g_yardSwitch.store(yard, std::memory_order_relaxed);
+    Log("training yard: main_menu.txt %s: the training yard %s", menuThere ? "read" : "not there",
+        yard ? "ON (the in-game menu's Training yard page)" : "OFF (`yard off`)");
     bool stateThere = false;
     const std::string stateText = ReadAll(dir + kStateFile, &stateThere);
     const AutoLoad autoLoad = AutoLoadFromText(stateText);
@@ -283,14 +287,16 @@ void Setup(const std::wstring& dir) {
             "menu before the game's load, a restart into the menu after it)",
             AutoStateName(AutoState::Waiting));
     }
-    Log("vr main menu: Practice yard %s", yard ? (hasSave ? "offered (main_menu.txt: yard on)"
+    Log("vr main menu: Training yard %s", yard ? (hasSave ? "offered (main_menu.txt: yard, on by default)"
                                                           : "offered but greyed (no save to load)")
-                                               : "greyed (main_menu.txt has no `yard on`)");
+                                               : "greyed (main_menu.txt: yard off)");
 }
 
 bool Wanted() { return g_wanted.load(std::memory_order_relaxed); }
 
 bool YardWanted() { return g_yard.load(std::memory_order_relaxed); }
+
+bool YardSwitch() { return g_yardSwitch.load(std::memory_order_relaxed); }
 
 bool MenuUp() { return g_wanted.load(std::memory_order_relaxed) && g_menuUp.load(std::memory_order_relaxed); }
 
@@ -618,7 +624,7 @@ void GameTick() {
     // Continue over the boot's own load needs no request; the others wait for the title world
     // (or the loaded world) to take requests. Asked outside g_mutex (seamless's lock is taken
     // before this one on the XR thread).
-    // The practice yard loads as Continue does, and arms the yard (PracticeYard.h).
+    // The training yard loads as Continue does, and arms the yard (PracticeYard.h).
     const bool yard = p.action == Action::PracticeYard;
     const bool resume = (p.action == Action::Continue || yard) && seamless::BootLoadQueued();
     if (!resume && !mainmenu::MenuPickReady()) {

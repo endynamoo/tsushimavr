@@ -1,4 +1,5 @@
 #include "game/MoreAttackers.h"
+#include "game/InstructionHook.h"
 
 #include <windows.h>
 #include <intrin.h>
@@ -173,10 +174,8 @@ constexpr uint8_t kArrowRole[] = {0x45, 0x8B, 0x56, 0x50, 0x41, 0x8D, 0x42, 0xFC
 constexpr uint8_t kArrowMembers[] = {0x49, 0x8B, 0x47, 0x28, 0x48, 0x8B, 0xB8, 0x30, 0x04,
                                      0x00, 0x00, 0x48, 0x63, 0x80, 0x38, 0x04, 0x00, 0x00,
                                      0x48, 0x8D, 0x34, 0xC0, 0x48, 0xC1, 0xE6, 0x04};  // +0xCCE645
-// +0xA84280
-constexpr uint8_t kSetInstruction[] = {0x83, 0xFA, 0xFF, 0x74, 0x4A, 0x3B, 0x51, 0x50, 0x74,
-                                       0x45, 0x4C, 0x8B, 0x41, 0x28, 0x89, 0x51, 0x50, 0x8B,
-                                       0x05, 0x5D, 0xAB, 0xA1, 0x00, 0x89, 0x41, 0x54};
+// +0xA84280: its bytes are checked once by the hook's one owner (InstructionHook.h), before the
+// training yard's hook there changes them; asked through instrhook::CodeAsExpected.
 constexpr uint8_t kBrainDraws[] = {0x83, 0x79, 0x50, 0x04, 0x74, 0x47, 0x4C, 0x8B, 0x41,
                                    0x28, 0xC7, 0x41, 0x50, 0x04, 0x00, 0x00, 0x00, 0x8B,
                                    0x05, 0xF5, 0x79, 0xA1, 0x00, 0x89, 0x41, 0x54};  // +0xA873E8
@@ -1014,7 +1013,7 @@ void Install(uintptr_t base) {
                          Matches(Bytes(0xCCE8D2, kArrowOrder)) &&
                          Matches(Bytes(0xCCE868, kArrowRole)) &&
                          Matches(Bytes(0xCCE645, kArrowMembers)) &&
-                         Matches(Bytes(0xA84280, kSetInstruction)) &&
+                         instrhook::CodeAsExpected(base) &&
                          Matches(Bytes(0xA873E8, kBrainDraws)) &&
                          Matches(Bytes(0xCC380E, kArrowVtableUse)) &&
                          ReadValue(vtable + 0x48, &update) && update == base + kArrowUpdate &&
@@ -1029,7 +1028,7 @@ void Install(uintptr_t base) {
         const bool ranged = Matches(Bytes(0xCCE868, kArrowRole)) &&
                             Matches(Bytes(kRangedTailAt, kRangedTail)) &&
                             Matches(Bytes(0xCCE8D2, kArrowOrder)) &&
-                            Matches(Bytes(kSetInstructionAt, kSetInstruction)) &&
+                            instrhook::CodeAsExpected(base) &&
                             ReadValue(base + kArrowWaveVtable + 0x48, &arrowUpdate) &&
                             arrowUpdate == base + kArrowUpdate &&
                             ReadValue(base + kSpecialWaveVtable + 0x48, &specialUpdate) &&
