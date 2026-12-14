@@ -24,6 +24,11 @@ struct Error {
 struct GameDepthInput {
     ID3D12Resource* texture = nullptr;
     gamedepth::Params params;
+    // The stand-in shapes of his arms and torso (kOccluderBall, kOccluderTube) are left out
+    // when this depth is used: it has his real arms and armour, which the shapes only
+    // approximate (too thick or thin, they hid gadgets wrongly or let them show through).
+    // game_depth.txt's occluders=keep sets it false.
+    bool dropOccluders = true;
 };
 
 // One set of meshes and a pipeline, for render targets of one format: the headset's (the free

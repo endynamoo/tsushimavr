@@ -46,9 +46,14 @@ nativestereo::Settings Current();
 // Whether the depth copy should be made at present: native_stereo.txt is there with
 // depth_state=, or game_depth.txt is there.
 bool CopyWanted();
-// The main depth with a reference the caller releases, if one was seen of this size in the
-// last second; else null.
+// The main depth with a reference the caller releases, if one was seen in the last second that
+// belongs to an image of this size (the same size, or its render size under the game's upscaler
+// with game_depth.txt's scaled=1: gamedepth::DepthFitsImage); else null.
 ID3D12Resource* Acquire(uint32_t width, uint32_t height);
+// game_depth.txt's occluders=keep (the stand-in shapes drawn even with the game's depth).
+bool OccludersKept();
+// game_depth.txt's light=game (the default): the gadgets lit from the game's sun or moon.
+bool GameLight();
 // The capture's report after each present (render/FrameCapture.cpp).
 void NoteCopy(bool copied);
 // Whether the camera should render the middle view: native stereo wants copies and they are

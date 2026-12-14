@@ -170,11 +170,49 @@ inline constexpr uint32_t kMeasuredState = 0x40;
 // All of game_depth.txt: the numbers of Settings on the first line that starts with one, and
 // "key=value" lines: depth_state (decimal or 0x-hex; 0 is refused) to override the measured
 // state, copy=buffer to copy through a buffer. '#' starts a comment.
+//
+// The words of fix/gadget-render (docs/GADGET-RENDER-PLAN.md section 6), each with its default:
+//   scaled=1     the game's depth is taken at its render size when the game upscales (FSR
+//                quality, balanced, performance: a 1792x1920 depth under a 2688x2880 image);
+//                the shader reads it stretched. 0: only a depth of the image's own size (the
+//                rule before, which found no depth at all while upscaling).
+//   occluders=auto  the mod's stand-in shapes of the arms and torso are left out of a draw that
+//                has the game's depth (it has the real arms and armour); `keep` draws them too.
+//   light=game   the gadgets' light comes from the game's own sun or moon (the time of day's
+//                directional light); `above`: the fixed light from above, as before.
 struct FileSettings {
     Settings depth;
     uint32_t state = kMeasuredState;
     bool byBuffer = false;
+    bool scaled = true;
+    bool keepOccluders = false;
+    bool gameLight = true;
 };
+
+// "1", "on", "yes", "true", "game", "auto" (and anything else) read as true; "0", "off", "no",
+// "false" as false.
+inline bool WordTrue(const std::string& value) {
+    std::string v = value.substr(0, value.find_first_of(" \t"));
+    for (char& k : v) {
+        if (k >= 'A' && k <= 'Z') k = static_cast<char>(k - 'A' + 'a');
+    }
+    return !(v == "0" || v == "off" || v == "no" || v == "false");
+}
+
+// Whether a main depth of `depthW` x `depthH` belongs to an image of `imageW` x `imageH`: the
+// same size, or (`scaled`) the game's render size under its upscaler: not larger, at least a
+// third of it across, and the same shape within 1% (the upscaler keeps the shape; FSR's
+// quality modes are 1/1.5, 1/1.7, 1/2 and 1/3 of each side).
+inline bool DepthFitsImage(uint32_t depthW, uint32_t depthH, uint32_t imageW, uint32_t imageH,
+                           bool scaled) {
+    if (depthW == 0 || depthH == 0 || imageW == 0 || imageH == 0) return false;
+    if (depthW == imageW && depthH == imageH) return true;
+    if (!scaled || depthW > imageW || depthH > imageH) return false;
+    if (depthW * 3 < imageW || depthH * 3 < imageH) return false;
+    const double depthShape = static_cast<double>(depthW) / depthH;
+    const double imageShape = static_cast<double>(imageW) / imageH;
+    return std::fabs(depthShape / imageShape - 1.0) <= 0.01;
+}
 
 inline FileSettings ParseFile(bool there, const std::string& text) {
     FileSettings f;
@@ -210,6 +248,13 @@ inline FileSettings ParseFile(bool there, const std::string& text) {
             }
         } else if (key == "copy") {
             f.byBuffer = value.rfind("buffer", 0) == 0 || value.rfind("BUFFER", 0) == 0;
+        } else if (key == "scaled") {
+            f.scaled = WordTrue(value);
+        } else if (key == "occluders") {
+            f.keepOccluders = value.rfind("keep", 0) == 0 || value.rfind("KEEP", 0) == 0;
+        } else if (key == "light") {
+            f.gameLight = !(value.rfind("above", 0) == 0 || value.rfind("ABOVE", 0) == 0 ||
+                            !WordTrue(value));
         }
     }
     f.depth = ParseSettings(there, numbers);

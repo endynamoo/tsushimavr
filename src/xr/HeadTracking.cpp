@@ -385,6 +385,15 @@ bool ShowingPair() {
     return g_frames[0].slot >= 0 && g_frames[0].view.vr && g_frames[1].view.vr &&
            g_frames[0].view.pair != 0 && g_frames[0].view.pair == g_frames[1].view.pair;
 }
+// Whether a frame's copied depth is the size of its image. The game's depth at its render size
+// under its upscaler (game_depth.txt scaled=1) is for the gadget meshes, whose shader reads it
+// stretched; native stereo's warp (stereo_reproject.hlsl) addresses it by the image's size.
+bool SlotDepthIsImageSize(const capture::Frame& frame) {
+    ID3D12Resource* depth = frame.slot >= 0 ? capture::SlotDepth(frame.slot) : nullptr;
+    if (!depth) return false;
+    const D3D12_RESOURCE_DESC desc = depth->GetDesc();
+    return desc.Width == frame.width && desc.Height == frame.height;
+}
 // Headset frames that showed a game image from the head, and those that showed a pair
 // (ShownCounts, for native stereo's health).
 std::atomic<uint64_t> g_shownVr{0};
@@ -6743,9 +6752,9 @@ HighlightSeen g_highlightSeen;  // XR thread only
 
 // game_depth.txt: whether the gadget meshes get the game's depth, logged when it changes (XR
 // thread only).
-void NoteGadgetDepth(bool on, bool frameHasDepth, bool used) {
+void NoteGadgetDepth(bool on, bool frameHasDepth, bool used, bool scaled = false) {
     static int last = -1;
-    const int now = !on ? 0 : used ? 1 : frameHasDepth ? 2 : 3;
+    const int now = !on ? 0 : used ? (scaled ? 4 : 1) : frameHasDepth ? 2 : 3;
     if (now == last) {
         return;
     }
@@ -6753,6 +6762,8 @@ void NoteGadgetDepth(bool on, bool frameHasDepth, bool used) {
     Log("game depth: the gadget meshes %s",
         now == 0   ? "have their own depth only (no game_depth.txt)"
         : now == 1 ? "are hidden behind the game's surfaces (its depth of the same image)"
+        : now == 4 ? "are hidden behind the game's surfaces (its depth of the same image, at the "
+                     "game's render size under its upscaler, read stretched)"
         : now == 2 ? "do NOT use the game's depth: native stereo warps this image"
                    : "do NOT use the game's depth yet: no copy with this image (main depth not "
                      "found, or game_depth.txt was not there at start)");
@@ -8489,10 +8500,13 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 for (const glow::Glow& marker : shown.markers) {
                     highlight::Draw(g_list, marker);
                 }
-                // The torso gadgets, worn or held, lit by this eye's game image around them.
-                // game_depth.txt (docs/GADGET-RENDER-PLAN.md): hidden behind the game's own
-                // surfaces, with the main depth copied at the same present as this image. Not
-                // while native stereo warps the image (its depth is the middle view's).
+                // The torso gadgets, worn or held, lit by this eye's game image around them and
+                // from the game's own sun or moon (light=game). game_depth.txt
+                // (docs/GADGET-RENDER-PLAN.md): hidden behind the game's own surfaces, with the
+                // main depth copied at the same present as this image (each eye its own, under
+                // native stereo's two renders too; at the game's render size under its upscaler),
+                // and then without the stand-in shapes of his arms (occluders=auto). Not while
+                // the old depth warp makes both eyes from the middle image.
                 const capture::Frame& meshFrame = g_frames[stereo ? eye : 1];
                 const gamedepth::FileSettings meshDepth = maindepth::GameDepth();
                 ID3D12Resource* meshDepthTexture =
@@ -8502,7 +8516,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 gadgetmesh::GameDepthInput meshDepthInput;
                 meshDepthInput.texture = meshDepthTexture;
                 meshDepthInput.params = gamedepth::ParamsFor(meshDepth.depth);
-                NoteGadgetDepth(meshDepth.depth.on, meshFrame.depth, meshDepthTexture != nullptr);
+                meshDepthInput.dropOccluders = !meshDepth.keepOccluders;
+                NoteGadgetDepth(meshDepth.depth.on, meshFrame.depth, meshDepthTexture != nullptr,
+                                meshDepthTexture && !SlotDepthIsImageSize(meshFrame));
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
                                  capture::SlotTexture(meshFrame.slot),
                                  meshDepthTexture ? &meshDepthInput : nullptr);
@@ -9178,7 +9194,8 @@ void ThreadMain() {
         maindepth::Poll();
         g_reprojectSettings = maindepth::Current();
         g_reproject = showVr && !diagnosticView && g_reprojectSettings.there && !ShowingPair() &&
-                      !PanelMode() && g_frames[1].depth && stereoreproject::Ready() &&
+                      !PanelMode() && g_frames[1].depth && SlotDepthIsImageSize(g_frames[1]) &&
+                      stereoreproject::Ready() &&
                       xr::HalfIpdMetres() > 0.0f &&
                       stereoreproject::Bind(capture::SlotTexture(g_frames[1].slot),
                                             capture::SlotDepth(g_frames[1].slot));

@@ -235,6 +235,8 @@ bool SameSettings(const nativestereo::Settings& a, const nativestereo::Settings&
 
 bool SameDepth(const gamedepth::FileSettings& a, const gamedepth::FileSettings& b) {
     return a.depth.on == b.depth.on && a.depth.biasCm == b.depth.biasCm &&
+           a.scaled == b.scaled && a.keepOccluders == b.keepOccluders &&
+           a.gameLight == b.gameLight &&
            a.depth.nearCm == b.depth.nearCm && a.depth.farCm == b.depth.farCm &&
            a.state == b.state && a.byBuffer == b.byBuffer;
 }
@@ -246,12 +248,15 @@ void ApplyDepth(const gamedepth::FileSettings& d, bool log) {
     }
     g_depthWanted.store(g_hooks && d.depth.on, std::memory_order_release);
     if (log) {
-        Log("game depth: %s; depth_state=0x%X%s bias %.1f cm, near %.1f, far %.0f, copy=%s%s",
+        Log("game depth: %s; depth_state=0x%X%s bias %.1f cm, near %.1f, far %.0f, copy=%s, "
+            "scaled=%d occluders=%s light=%s%s",
             d.depth.on ? "game_depth.txt is there: the gadget meshes hide behind the game's "
                          "surfaces"
                        : "off (no game_depth.txt)",
             d.state, d.state == gamedepth::kMeasuredState ? " (measured, draw_trace_2)" : "",
             d.depth.biasCm, d.depth.nearCm, d.depth.farCm, d.byBuffer ? "buffer" : "direct",
+            d.scaled ? 1 : 0, d.keepOccluders ? "keep" : "auto (left out where the game's depth is)",
+            d.gameLight ? "game (its sun or moon)" : "above",
             d.depth.on && !g_hooks ? ": it was not there at start, so its hooks are not "
                                      "installed (restart the game)"
                                    : "");
@@ -405,10 +410,45 @@ bool CopyWanted() {
 
 ID3D12Resource* Acquire(uint32_t width, uint32_t height) {
     if (GetTickCount64() - g_mainTick.load(std::memory_order_relaxed) > 1000) return nullptr;
+    bool scaled = true;
+    {
+        std::lock_guard lock(g_settingsMutex);
+        scaled = g_gameDepth.scaled;
+    }
     std::lock_guard lock(g_mainMutex);
-    if (!g_main || g_mainWidth != width || g_mainHeight != height) return nullptr;
+    if (!g_main) return nullptr;
+    // Under the game's upscaler (FSR quality modes) its depth is at the render size, smaller than
+    // the image it presents (1792x1920 under 2688x2880): before fix/gadget-render that was never
+    // taken, so every present missed and the gadget meshes had no depth (misses=93921 in the
+    // owner's log of 2026-12-14 12:40). The shader reads it stretched (its own size).
+    const bool fits = gamedepth::DepthFitsImage(g_mainWidth, g_mainHeight, width, height, scaled);
+    static uint64_t loggedPair = 0;
+    const uint64_t pair = (static_cast<uint64_t>(g_mainWidth) << 48) ^
+                          (static_cast<uint64_t>(g_mainHeight) << 32) ^
+                          (static_cast<uint64_t>(width) << 16) ^ height ^ (fits ? 1ull << 63 : 0);
+    if (pair != loggedPair) {
+        loggedPair = pair;
+        Log("game depth: the main depth %ux%u for the %ux%u image: %s", g_mainWidth, g_mainHeight,
+            width, height,
+            fits ? (g_mainWidth == width ? "the same size, copied"
+                                         : "the game's render size under its upscaler, copied and "
+                                           "read stretched (scaled=1)")
+                 : (scaled ? "NOT the image's (another size or shape), not copied"
+                           : "not the image's size and scaled=0, not copied"));
+    }
+    if (!fits) return nullptr;
     g_main->AddRef();
     return g_main;
+}
+
+bool OccludersKept() {
+    std::lock_guard lock(g_settingsMutex);
+    return g_gameDepth.keepOccluders;
+}
+
+bool GameLight() {
+    std::lock_guard lock(g_settingsMutex);
+    return g_gameDepth.gameLight;
 }
 
 void NoteCopy(bool copied) {

@@ -59,6 +59,7 @@
 #include "render/GadgetMeshData.h"
 #include "render/HeadsetResolutionGame.h"
 #include "render/MainDepth.h"
+#include "render/SceneLight.h"
 #include "render/PoseTrace.h"
 #include "render/UpscaleGame.h"
 #include "game/GhostClones.h"
@@ -18643,6 +18644,72 @@ int g_gearPlacedCount = 0;
 uint64_t g_gearPlacedTick = 0;
 uint64_t g_gadgetPlacedTick = 0;
 
+// The game's own directional light (render/SceneLight.h) for the gadget meshes' shading. No C++
+// objects in the __try functions.
+bool SceneLightBytesSame(uintptr_t at, const uint8_t* bytes, size_t size) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(at), bytes, size) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool SceneLightRaw(uintptr_t at, float out[3]) {
+    __try {
+        const float* v = reinterpret_cast<const float*>(at);
+        out[0] = v[0];
+        out[1] = v[1];
+        out[2] = v[2];
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// game_depth.txt light=game (the default) and the game's places checked once: the direction
+// toward the game's sun or moon (game world); false for the fixed light. Logs the choice once,
+// a refusal once, and the light every 10 s.
+bool GameLightToward(float toward[3]) {
+    static int places = -1;  // -1 not checked, 0 not this build's, 1 checked
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (places < 0) {
+        const bool store = SceneLightBytesSame(base + scenelight::kStore, scenelight::kStoreBytes,
+                                               sizeof(scenelight::kStoreBytes));
+        const bool load = SceneLightBytesSame(base + scenelight::kStateLoad,
+                                              scenelight::kStateLoadBytes,
+                                              sizeof(scenelight::kStateLoadBytes));
+        places = store && load ? 1 : 0;
+        Log("gadget light: the game's directional light (+0x%llX +0x%zX) %s",
+            static_cast<unsigned long long>(scenelight::kState), scenelight::kDirectionalAt,
+            places ? "found (its store and the state's load checked): the gadgets are lit from "
+                     "the game's sun or moon (game_depth.txt light=game)"
+                   : "NOT found (this build's bytes differ): the fixed light from above");
+    }
+    const bool wanted = maindepth::GameLight();
+    static int loggedWanted = -1;
+    if (loggedWanted != (wanted ? 1 : 0)) {
+        loggedWanted = wanted ? 1 : 0;
+        Log("gadget light: %s", wanted ? "light=game: from the game's sun or moon"
+                                       : "light=above: the fixed light from above (as before)");
+    }
+    if (!places || !wanted) return false;
+    float raw[3] = {};
+    const bool got = SceneLightRaw(base + scenelight::kState + scenelight::kDirectionalAt, raw) &&
+                     scenelight::Toward(raw, toward);
+    static uint64_t lastLog = 0;
+    static uint64_t misses = 0;
+    if (!got) ++misses;
+    const uint64_t now = GetTickCount64();
+    if (now - lastLog >= 10000) {
+        lastLog = now;
+        Log("gadget light: the game's light raw (%.3f, %.3f, %.3f), toward it (%.3f, %.3f, %.3f), "
+            "%llu unreadable since start",
+            raw[0], raw[1], raw[2], got ? toward[0] : 0.0f, got ? toward[1] : 0.0f,
+            got ? toward[2] : 0.0f, static_cast<unsigned long long>(misses));
+    }
+    return got;
+}
+
 // The mesh for a torso gadget, or -1 (the ones without a place on him have none).
 int MeshShape(torsogadgets::Item item) {
     switch (item) {
@@ -22203,9 +22270,14 @@ void OnSetPose(SafetyHookContext& ctx) {
                     }
                 }
                 rendered.meshes.count = 0;
+                // Lit from the game's own sun or moon (SceneLight.h), else from above.
+                float towardLight[3] = {0.0f, 0.0f, 1.0f};
+                const float* gameLight =
+                    GameLightToward(towardLight) ? towardLight : nullptr;
                 for (int i = 0; i < count; ++i) {
                     if (gadgetmesh::Project(placed[i], t_pose, tangents[0], tangents[1], 0.9f,
-                                            &rendered.meshes.item[rendered.meshes.count])) {
+                                            &rendered.meshes.item[rendered.meshes.count],
+                                            gameLight)) {
                         ++rendered.meshes.count;
                     }
                 }
@@ -22223,7 +22295,8 @@ void OnSetPose(SafetyHookContext& ctx) {
                 }
                 for (int i = 0; i < gearCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
                     if (gadgetmesh::Project(gearPlaced[i], t_pose, tangents[0], tangents[1], 0.9f,
-                                            &rendered.meshes.item[rendered.meshes.count])) {
+                                            &rendered.meshes.item[rendered.meshes.count],
+                                            gameLight)) {
                         ++rendered.meshes.count;
                     }
                 }

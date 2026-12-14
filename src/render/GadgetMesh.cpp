@@ -545,6 +545,7 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
     D3D12_GPU_DESCRIPTOR_HANDLE depthTable = views;
     depthTable.ptr += static_cast<UINT64>(depthBase_) * srvSize_;
     gamedepth::Params depthParams = gamedepth::MakeParams(false);
+    bool dropOccluders = false;
     if (gameDepth && gameDepth->texture && device_ &&
         gameDepth->texture->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D) {
         const UINT index = depthBase_ + 1 + (depthNext_++ % kSceneViews);
@@ -559,6 +560,7 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         depthTable = views;
         depthTable.ptr += static_cast<UINT64>(index) * srvSize_;
         depthParams = gameDepth->params;
+        dropOccluders = gameDepth->dropOccluders && depthParams.w < gamedepth::kOff;
     }
     list->SetGraphicsRootDescriptorTable(3, depthTable);
     const float depthValues[4] = {depthParams.x, depthParams.y, depthParams.z, depthParams.w};
@@ -566,7 +568,8 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
     const int count = shown.count < kMostShown ? shown.count : kMostShown;
     for (int i = 0; i < count; ++i) {
         const Instance& item = shown.item[i];
-        if (item.shape < 0 || item.shape >= kShapes) {
+        if (item.shape < 0 || item.shape >= kShapes ||
+            (dropOccluders && IsOccluder(item.shape))) {
             continue;
         }
         Constants constants{};
