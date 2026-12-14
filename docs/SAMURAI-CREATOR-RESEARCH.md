@@ -1,0 +1,248 @@
+# The samurai creator: looks, bodies, voices, preview, save (research, 2026-12-14)
+
+**The owner (2026-12-14):** "I also wanted to make a samurai character creator, and the same thing
+in the VR menu, where we would render the model there, and we'd have to research different memory
+addresses for the heads and the bodies, so we can have like a lot of different options, and even
+maybe choosing the Legends attack sounds. We should research that as well." A woman option is
+planned; player text stays gender-neutral ("the onryō", "you").
+
+Branch `research/samurai-creator` from `test/beta` (96fc1ae3). Research only, no feature code.
+Static work on a read-only copy of the pinned exe (v1053.9.1110.1020, the same bytes as
+`build/gamebuilds/steam-26564530/GhostOfTsushima.exe`, MD5 9cdf2ca5...) with pefile and capstone,
+and the package copies already unpacked in `C:\Apps\_tools` (read only; only names are written
+here). Builds on [JIN-APPEARANCE.md](JIN-APPEARANCE.md), [ARMOUR.md](ARMOUR.md),
+[LEGENDS-LOOKS.md](LEGENDS-LOOKS.md), [HEADWEAR.md](HEADWEAR.md), [GAME-SOUND.md](GAME-SOUND.md),
+[EQUIPMENT-PERSISTENCE.md](EQUIPMENT-PERSISTENCE.md), [WAR-TABLE.md](WAR-TABLE.md). Clean room: no
+other mod's code or data; no web source was needed. Tags: **[static]** read in the exe,
+**[data]** read in the unpacked packages, **[live]** seen in a game log, **[guess]** not checked.
+Nothing was run in the game.
+
+## Short answer
+
+- **The look is the hero's model plus groups.** One model package per hero (`hero`, `heroine`,
+  `young_hero`), picked at `+0x79C140`; everything else (hair, beard, headband, mask, helmet,
+  armour pieces) is a **group** of that model switched by `AddGroup +0x587700` /
+  `RemoveGroup +0x58F150`, driven by the gear manager's display path [static, JIN-APPEARANCE 1].
+  There is no "head id" or "body id" field to poke; the ids are group-name hashes.
+- **Options that are cheap and safe (story model, Jin's own groups):** 20 hair meshes and the
+  beard [data], every story and Legends-class armour that exists as a `hero_*` mesh (the four
+  Legends classes' male looks are all in Jin's package: Samurai `legends_ash/blood/ink/volcanic`,
+  Hunter `archer_armor_rank1..3` + hats, Ronin `ronin_armor_rank_1..3` + straw hats, the
+  Ghost/raid sets) [data], masks and helmets (ARMOUR.md: 106 head pieces, 55 masks, 220 dyes).
+  That alone is "a lot of options" for a male samurai.
+- **A woman:** the Legends heroine (`heroine` package) has Jin's body skeleton with identical rest
+  lengths (590 shared joints) [data, JIN-APPEARANCE 2.3]; the game already swaps the whole hero
+  model to her in Legends [static]. The open question is still loading her package in story; the
+  read-only `appearance.txt probe` that answers it **has never been run** (every log since says
+  `appearance: off (no appearance.txt)`) [live]. Not a Friday item unless the probe says she is
+  resident.
+- **Other heads (villagers, named characters):** 10 male (`jpm_01..10_head`) and 10 female
+  (`jpf_01..10_head`) villager faces, ~14 named faces, 12 Mongol faces [data]. Each belongs to
+  another model and is skinned to that model's face joints; none can be shown on Jin's model.
+  Needs the "puppet" way (another pawn posed from Jin's skeleton). Not for Friday.
+- **Legends attack sounds: found the switch.** The hero's sound object gets a Wwise switch
+  **`hero_outfit`** whose value is the worn chest armour in story (`naked`, `traveler`, `sakai`,
+  `kamakura`, `ronin`, `straw`, `adachi`, `ishikawa`, `ryuzo`, `mongol`, `monkey`, ...) and the
+  **Legends class** in a Legends session (`samurai`, `archer`, `ronin`, `ninja`), plus the RTPCs
+  `hero_outfit_level` and `hero_legends_archetype` (0..3) and the switch `item_rarity`
+  [static, section 3]. The mod already calls the game's Wwise (`GameSound.cpp`), so "Legends class
+  sounds" is a `SetSwitch` on the hero's game object, re-applied after the game's own refresh.
+  Whether that switch changes the **vocal** efforts or only the armour/foley and swing layers is
+  the first live question. No gender switch exists in code [static].
+- **Preview:** the cheapest real preview is the real body: an **out-of-body camera** in front of
+  the player while the creator page is open (the camera injection already owns the view; the
+  head-hide must be lifted while it is on). A true mirror (a third camera into a panel texture) is
+  render work on the native-stereo path: later.
+- **Saving:** a mod file `tsushimavr_look.json` beside `tsushimavr_gear.json`, keyed like
+  `equipment.txt` per save slot (the NxSave Write/Read hooks already exist), applied after each
+  gear refresh. Never written into the game's save.
+
+## Feasibility table
+
+| Option | How | Confidence | Effort |
+|---|---|---|---|
+| Hairstyle (20 meshes) and beard on/off | Jin's own groups: `AddGroup`/`RemoveGroup` on the game thread, re-applied after the gear refresh (`+0x8DC9D0`); `Appearance.h` already names them | High [static+data] | S (1 day) |
+| Legends class look on Jin (Samurai Ash/Blood/Ink, Hunter, Ronin, Assassin/Ghost raid sets) | Display path `SetDisplayedGearInSlot +0x8DD9F0` with the class's gear/dye, or the groups directly; the war table's class loadouts pick it | Medium-high [data; which call shows each set: `armour_probe`] | S-M |
+| Any story armour + dye, masks, helmets, headbands | Display path only (never the inventory setters in a player save, ARMOUR.md) | High | S (mostly a menu over ARMOUR's catalogue) |
+| Hide helmet / mask / hair toggles | Same groups; head already hidden in the view by `head_view.txt` | High | S |
+| **Legends class sounds** (`hero_outfit` = samurai/archer/ronin/ninja) | `AK::SoundEngine::SetSwitch` (export `+0xF262C0`, the mod's GameSound) on the hero's sound object, re-applied after the hero-sound refresh (virtual `+0x9075F0`, vtable slot at `+0x1215088`) or by hooking that function's chosen value | Medium that the switch exists and is honoured [static]; **unknown** what it changes (vocals vs foley) and whether the Legends sound bank is loaded in story | S to try, M to ship |
+| Woman (Legends heroine body + face + 7 hairs + 6 brows) | Load `heroine` in story, return it at `+0x79C140`; the IK through `Appearance.h` `MapRoles`; head-hide keys for `heroine_*`; outfits limited to her 72 gear meshes | Low-medium until the probe [static/data] | L (1-2 weeks) |
+| Female voice | No gender switch in code [static]; her efforts very likely come with her model's or animations' own sound data [guess] | Low | Comes with the heroine work |
+| Another face on Jin (villager / named) | Second pawn posed from Jin's skeleton by joint name, Jin's head groups removed | Low | L+ |
+| Villager/NPC body as the player | As above, whole body; rig proportions differ from Jin's | Low | XL |
+| Preview: out-of-body camera | Camera injection puts the eye ~2 m in front, facing the body; lift the head-hide while open | High (all parts exist) | S |
+| Preview: mirror panel | A third view rendered into a texture on a VR panel; shares the native-stereo multi-camera work | Medium | L, after native stereo settles |
+| Preview: a clone pawn | Spawn a second hero-like pawn and `MIRROR_DISPLAYED_GEAR` (`+0xCEF5A0` -> `+0x8D9990`) onto it | Low (no hero clone spawn found) | L |
+| Save the choice | `tsushimavr_look.json` next to `tsushimavr_gear.json`, per slot like `equipment.txt`, applied after load and each gear refresh | High | S |
+
+## 1. How the look is built [static, data]
+
+Summarised from JIN-APPEARANCE.md and ARMOUR.md, re-checked where noted:
+
+- **Model:** `+0x79C140` returns the hero's model package: in a Legends session (`+0x59A960`,
+  byte `+0x1D865F8`) `+0x8EF910(gender)` = `heroine` (`0x656200C58322`) or `hero`
+  (`0x672E5CE`); otherwise the world's choice or `hero`. Callers: hero spawn `+0x7072BD`, hero
+  refresh `+0x91A8C0`, and `+0xA6C46F` [static, re-checked: 3 callers]. The Legends gender is
+  `[+0x1CF52B0 + 0x2814]`, read by `+0x522CF0` (6 callers) [static].
+- **Groups:** each mesh is a group `GameHash("<mesh>_grp")` (`h = h*101 + c`, lower case);
+  `FindGroup +0x58D4E0`, removed bits at `[pawn+0x4F0]`.
+- **Gear:** the gear manager (`+0x34D9050`) holds instances (kind, slot, tier, dye); the display
+  path `SetDisplayedGearInSlot +0x8DD9F0` changes only what is drawn; the per-instance setters
+  also write the inventory (the story save) and must not be used in a player's save. Hair follows
+  the armour's look, so a chosen hair must be re-applied after each refresh.
+- **Pawn group sets by state (new, meaning unknown):** `+0x68C400(pawn, i)` (i = 0..2) adds the
+  groups of the hash list at `[pawn + 0x3F48 + i*0x30]` and removes those at
+  `[pawn + 0x3F60 + i*0x30]`; its only caller `+0xB4A749` runs it for each bit set in a 3-bit mask.
+  The lists are filled by `+0x6A10A0`, called from the script native at `+0xCFE770` [static].
+  The descriptor that points at `+0xCFE770` also carries the name string `VOICE_GRID_VOICE`
+  (initialiser `+0x18B2B0`); since the code clearly swaps model groups, either the
+  name pairing is off by one or the name means something else [guess]. Worth a live log
+  because it is a **game-owned "look preset" mechanism with three slots** on every pawn.
+- **Flavor values `[pawn+0x3F20]` / `[pawn+0x3F24]`** (set by `ApplyFlavors`, LEGENDS-LOOKS 1.2)
+  are the Wwise switches **`ped_clothing`** and **`ped_gear`** of that pawn's sound object
+  (`+0x6A32A0`, below) [static]: clothing foley, not voice.
+
+## 2. What else exists to put on the player [data]
+
+From `C:\Apps\_tools\got_meshes` (2372 mesh names) and the two hero packages:
+
+| Set | Count | On Jin's model? |
+|---|---|---|
+| Jin's hairs (`hero_hair_*`, mask/helmet hairs) | 20 | yes |
+| Jin's beard | 1 | yes |
+| Legends class armour on Jin: Samurai `hero_samurai_armor_legends_ash/blood/ink/volcanic`, `hero_offbattle_legends_*`, `hero_wandering_armor_legends_*`; Hunter `hero_archer_armor_rank1..3` (+ horizon set, 4 hats, 3 hairs); Ronin `hero_ronin_armor_rank_1..3` (+ overgrowth, bloodborne, raid parts, 6 straw hats with variants); Ghost/Assassin `hero_ghost_armor_legend_raid/volcanic`; Strategist hats `ash/blood/ink`; Legends helmets and crests | ~95 meshes | yes |
+| Story armours, masks, helmets, headbands, dyes | ARMOUR.md: 281 gear meshes, 220 dye sets | yes |
+| Heroine: 1 face (`jpf_01_head`), 6 eyebrow sets, 7 hairs (incl. Tomoe, Ikeda, hunter), Hunter/Aloy outfit, Samurai Ash/Blood/Ink, guardian costume (Kaede hair), Ronin rank 2, her versions of 20 masks | 87 meshes | no: her own package, her own rig (658 joints, body identical to Jin's) |
+| Villager faces `jpm_01..10_head`, `jpf_01..10_head` (+ `jpf_disciple`, `jpm_ichiro`, `riku_jpm_02`, `storyteller_jpm_gyozen`, `ped_male_01`) | 25 | no |
+| Named faces: adachi, ishikawa, iyo, kazumasa, khan, norio, ryuzo, shimura, taka, tenzo, yuriko, fune, young_hero | 13 | no (each its own package, e.g. `adachi.xpps`) |
+| Mongol faces `mongols_01..06_head`, `mongols_heavy_01..06_head` | 12 | no |
+
+**Skeletons:** only the heroine's rig is known to match Jin's body (JIN-APPEARANCE 2.3). The
+villager and named rigs were not compared; their proportions differ (named packages such as
+`adachi.xpps` are unpacked in `_tools\got_gapack_misc_a` for a later `scan_rig_parents.py` run)
+[guess]. **Realistic option count for v1 (male, Jin's model):** 20 hairs x beard x 4 Legends
+classes (x 3-4 variants each) + the story armours/masks/helmets: well over 100 combinations
+with no new technology.
+
+## 3. Voices and attack sounds [static]
+
+### 3.1 How the game names its Wwise switches
+
+The game references Wwise names by its own 64-bit name hash. `+0x840600` is a large compiled
+binary search that maps a game hash (`h*101 + c`) to the Wwise id (FNV-1 32 of the same name):
+350 keys, 145 named by dictionary here. Its 15 callers are the audio manager's by-name helpers:
+`+0x5AFA10` (push a **state**, through `+0x5B8DB0`), `+0x5B8440` (set a **switch**, through
+`+0x5B83A0` -> the SetSwitch wrapper `+0xAC8E10`), `+0x5B7C40` (set an **RTPC**, `+0xAC8DC0`).
+`+0x5B83A0(soundObj, group, state, deferred)` either calls SetSwitch now or caches
+`{group, state}` (12-byte rows at `[obj+0x20]`, count `[obj+0x28]`).
+
+Names in that map relevant here: `hero_outfit`, `hero_outfit_level`, `hero_legends_archetype`,
+`hero_player`, `is_hero`, `character_exertion`, `hero_death`, `item_rarity`, `enemy_type`,
+`enemy_tribe`, `ped_clothing`, `ped_gear`, and values `samurai`, `archer`, `ronin`, `ninja`,
+`naked`, `traveler`, `sakai`, `kamakura`, `straw`, `adachi`, `ishikawa`, `ryuzo`, `mongol`,
+`monkey`, `legends`, `legends_mode`, `tribe_01..06`, `hakama`, `leather`, `fabric`,
+`solidmetal` (Wwise ids: `hero_outfit` 0x0A5E1FF5, `hero_outfit_level` 0x8F651CD2,
+`hero_legends_archetype` 0xC06D339E, `item_rarity` 0xEF05D0CE, `ped_clothing` 0x2A42494B,
+`ped_gear` 0x2669E1EE, `enemy_tribe` 0x68A3B122, `is_hero` 0x055D7AEC, `character_exertion`
+0x1CD3F8F9; values `samurai` 0x12664DD9, `archer` 0x89194218, `ronin` 0x710291EF, `ninja`
+0x3834C20F, `naked` 0xD033E4F2, `traveler` 0x73CBBB70).
+
+### 3.2 The hero's sound object: `+0x9075F0`
+
+A virtual (vtable entry at `+0x1215088`) of the hero's audio component, `(hero, soundObj)`
+with the sound object at `this+0x48`:
+
+1. `hero_outfit` starts as `naked`. The gear manager's chest slot (`+0x8DAA80(mgr, 3, hero)`):
+   the gear kind `[[inst+0x28]+0x60]` indexes the u32 table **`+0x1214F88`** (outfit value per
+   gear kind; two specific gear ids remap to kind 0x112), the tier `[inst+0x130]` becomes
+   `hero_outfit_level`. The table near `+0x12153C0` lists the values used (samurai, adachi,
+   archer, kamakura, sakai, ronin, mongol, traveler, ryuzo, ishikawa, monkey, ...).
+2. In a Legends session (`+0x59A960`): the archetype `+0x8EED60(hero)` (0..3, -1 none) picks
+   `hero_outfit` from the table **`+0x1215418` = {samurai, archer, ronin, ninja}**
+   (Samurai, Hunter, Ronin, Assassin), and is also sent as the RTPC `hero_legends_archetype`.
+3. `item_rarity` = a Legends augment's rarity (`+0x523280` looks it up in the inventory's
+   augment list `[+0x1CF52B0 + 0x2D50]`, 0x50-byte rows).
+4. Then `hero_outfit` (switch), `hero_outfit_level` (RTPC), `hero_legends_archetype` (RTPC),
+   `item_rarity` (switch) are set on the hero's sound object.
+
+The pawn-side init `+0x6A32A0` sets `is_hero` (RTPC 0), `enemy_tribe` from the pawn's flags, or
+`ped_clothing`/`ped_gear` from `[pawn+0x3F20/24]`, and an RTPC 0xBC2E7D04 (unnamed).
+`character_exertion` is used once in pawn code (`+0x6A5CB4`): very likely the efforts' intensity.
+
+### 3.3 What this means for "Legends attack sounds"
+
+- **The class sound set is one switch value.** Setting `hero_outfit` to `samurai`/`archer`/
+  `ronin`/`ninja` (and `hero_legends_archetype` 0..3) on the hero's sound object reproduces what a
+  Legends session sets. Its effect is decided inside the Wwise project: the name says "outfit",
+  so armour rustle and possibly swing/attack layers certainly; vocal efforts only if the sound
+  designers switched them by outfit [guess].
+- **Bank residency:** Legends-only sound variations may live in a bank loaded only in Legends
+  (audio archives are DSAR containers, names hashed; not read here). If the bank is absent, a
+  Legends value falls back to the switch's default [guess, Wwise behaviour].
+- **Voices:** no `gender`/`male`/`female`/`heroine` Wwise name exists in the exe as a constant
+  [static: FNV ids searched], so the heroine's voice is not a code switch; it is carried by her
+  model/animation data [guess]. `VOICE_GRIDS`/`VOICE_LINE_DATABASE` are the dialogue system
+  (NPC lines), not efforts.
+- **Story re-sets it:** the game re-runs `+0x9075F0` when the chest gear changes [guess: it reads
+  the chest slot], so the mod re-applies after the gear refresh, or hooks `+0x9075F0` and
+  replaces the value it picked (one byte-checked hook, same as the other GameSound hooks).
+
+## 4. The preview in the VR menu
+
+What exists: the in-game VR menu (`InGameMenu.h`, `AddPage`, pages of up to 6 rows,
+`InGameMenuEquipment.h`), the VR main menu realm (`VrMainMenu*`), the war table's class loadouts
+(`WAR-TABLE.md`), the camera injection that owns the view (`CAMERA-INJECTION.md`, the game's own
+third-person rig), and `head_view.txt` that hides the head in the main view only.
+
+| Way | Notes |
+|---|---|
+| **Out-of-body view** (recommended) | While the creator page is open, place the eye ~2 m in front of the body facing it (the same injected camera; the game keeps animating idle), lift the head-hide, keep the menu panel beside the body. Every change is seen on the real model, lit by the real scene. Comfort: fade in/out, no motion while open. |
+| Mirror panel | A third camera rendered to a texture on the panel. That is a second scene view per frame, the native-stereo team's territory; do it after native stereo is stable. |
+| Clone pawn | `MIRROR_DISPLAYED_GEAR` (`+0x1284048`, native `+0xCEF5A0` -> `+0x8D9990`) copies displayed gear between pawns, but no way to spawn a hero-like pawn is known. |
+
+## 5. Saving the choice
+
+- `tsushimavr_look.json` beside `tsushimavr_gear.json` (the mod's files, game folder / mod save
+  folder): `{ "hair": "hero_hair_ronin", "beard": true, "class": "samurai", "outfit":
+  "hero_samurai_armor_legends_ash", "dye": ..., "mask": ..., "helmet": ..., "sound": "samurai",
+  "body": "jin" }`, per save slot with the slot name the `equipment.txt` hooks already see
+  (NxSave Write `+0x473F90` / Read `+0x4731E0`, EQUIPMENT-PERSISTENCE 1).
+- Applied after load and after every gear refresh (`+0x8DC9D0`), through the display path and
+  groups only. Deleting the file gives the game's look back at the next refresh.
+- Body (`heroine`) is a load-time choice (the model is picked at spawn); it waits for section 6.
+
+## 6. Recommended first version for Friday 2026-12-18
+
+**"Make your samurai" v1, male body, in the in-game VR menu, saved per slot:**
+
+1. A **Samurai** page in the VR menu (`AddPage`): Hair (20, prev/next), Beard (on/off), Class
+   look (Samurai Ash / Blood / Ink, Hunter, Ronin, Assassin, or "your armour"), Mask, Helmet
+   (show/hide), **Class sounds** (Game / Samurai / Hunter / Ronin / Assassin). Wording neutral
+   ("your samurai", "the onryō").
+2. **Out-of-body preview** while the page is open (section 4), head-hide lifted, faded.
+3. Apply by groups and the display path, re-applied after each gear refresh; class sounds by
+   `SetSwitch hero_outfit` on the hero's sound object, re-applied after `+0x9075F0`.
+4. Saved in `tsushimavr_look.json` per slot; never the game's save.
+5. In the same build, turn on the existing read-only `appearance.txt probe` and log the
+   `+0x68C400` group-set lists, so the next run tells whether the heroine is loadable in story
+   (the woman option, next week) and what the three per-pawn group sets are.
+
+Risks: the class sounds may change only foley (then rename the row "Class armour sounds" or drop
+it); some hair + helmet pairs clip; the Legends armours may need their own dye ids (the
+`armour_probe` answers it).
+
+## Addresses (all RVAs, build v1053.9.1110.1020)
+
+| What | Address |
+|---|---|
+| Hero model package pick / Legends gender | `+0x79C140`, `+0x8EF910`, `+0x522CF0` |
+| AddGroup / RemoveGroup / FindGroup | `+0x587700`, `+0x58F150`, `+0x58D4E0` |
+| Display gear in slot / gear refresh | `+0x8DD9F0`, `+0x8DC9D0` |
+| Pawn group sets by state (apply / fill / native) | `+0x68C400`, `+0x6A10A0`, `+0xCFE770` |
+| Game hash -> Wwise id map | `+0x840600` |
+| Audio by-name helpers: state / switch / RTPC; SetSwitch-or-cache | `+0x5AFA10`, `+0x5B8440`, `+0x5B7C40`; `+0x5B83A0` |
+| Hero sound refresh (virtual), its vtable entry | `+0x9075F0`, `+0x1215088` |
+| Outfit value per gear kind; Legends class outfit values | `+0x1214F88`; `+0x1215418` |
+| Legends archetype of the hero | `+0x8EED60` |
+| Pawn sound init (is_hero, enemy_tribe, ped_clothing, ped_gear) | `+0x6A32A0` |
+| MIRROR_DISPLAYED_GEAR | `+0xCEF5A0` -> `+0x8D9990` |
