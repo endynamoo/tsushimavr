@@ -102,8 +102,8 @@ removes all of these files.
 | `self_touch.txt` | on | Empty hands stop at Jin's body, each other and the sword | empty file |
 | `open_hand.txt` | on | Empty hands are open | empty file |
 | `fingers.txt` | on | Fingers get ready for surfaces | empty file |
-| `thumb_rest.txt` | choice | Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it. No file: Auto; `yes`: Yes; `no`: No (thumb on the stick) | - |
-| `controller.txt` | choice | 🧪 Controller: Auto looks for PSVR2 Sense controllers; Sense (PSVR2) says they are. With Sense: a held sword's grip has a little margin, touch buzzes need a squeeze, and the right hand draws. No file: Auto; `sense`: Sense (PSVR2) | - |
+| `thumb_rest.txt` | choice | Thumb rest: Yes (your controllers have one) or No (they don't: every thumb-rest gesture uses your thumb resting on the stick, touched, not pressed). The mod never switches by itself; the launcher warns under Play when your controllers report otherwise. The Controls page's Thumb rest pick writes it. No file: Yes; `no`: No (thumb on the stick) | - |
+| `controller.txt` | choice | 🧪 Controller: Auto looks for PSVR2 Sense controllers; Sense (PSVR2) says they are. With Sense: a held sword's grip has a little margin, touch buzzes need a squeeze, and the right hand draws. Sense controllers have no thumb rest: set Controls, Thumb rest to No (the thumb on the stick); the launcher warns until you do. No file: Auto; `sense`: Sense (PSVR2) | - |
 | `handedness.txt` | choice | 🧪 Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2). No file: Auto; `right`: Right; `left`: Left | - |
 | `no_sense_fixes.txt` | off | 🧪 PSVR2 Sense fixes (with Sense controllers only) | - |
 | `no_controls_card.txt` | off | The first-run controls card opens by itself once (Settings in the VR menu has it) | - |

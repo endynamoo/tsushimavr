@@ -249,13 +249,13 @@ void TestMesh() {
 void TestRestOnStick() {
     namespace ts = tsv::thumbsense;
     ts::Hand hand;
-    const ts::Mode mode = ts::Decide(ts::Pick::Auto, 0, 1);
+    const ts::Mode mode = ts::Decide(ts::Pick::No, 1);
     ms::RestBeat r;
     ms::RestInput in;
     in.inZone = true;
     bool fired = false;
     for (uint64_t t = 1000; t <= 2000; t += 20) {
-        const ts::Reading s = hand.Update(ts::Pick::Auto, mode, {t, -1, 1, 0.5f, false});
+        const ts::Reading s = hand.Update(mode, {t, -1, 1, 0.5f, false});
         in.now = t;
         in.rest = ts::DownOf(s.state);
         fired = fired || r.Update(in).fire;
@@ -263,7 +263,7 @@ void TestRestOnStick() {
     Check("stick: pushed at the quiver: nothing", !fired);
     uint64_t at = 0;
     for (uint64_t t = 2000; t <= 3000 && !at; t += 20) {
-        const ts::Reading s = hand.Update(ts::Pick::Auto, mode, {t, -1, 1, 0.0f, false});
+        const ts::Reading s = hand.Update(mode, {t, -1, 1, 0.0f, false});
         in.now = t;
         in.rest = ts::DownOf(s.state);
         if (r.Update(in).fire) at = t;

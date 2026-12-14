@@ -143,20 +143,43 @@ private:
     bool passing_ = false;  // this press is the game's until it is let go
 };
 
-// After the panel closes, the buttons that closed it (a trigger's click, A, B) are kept from the
-// game until everything is let go, so Resume never swings the sword.
+// After the panel closes, each button that was down at the close (a trigger's click, A, B, a
+// grip) is kept from the game until THAT button is let go, so Resume never swings the sword and
+// a held grip never grabs. Nothing else is held: the sticks and every other button reach the
+// game at once (the owner, 2026-12-14: "When I come out of the War table, if I have a grip
+// pressed I can't move till I release it": the old let-go kept the whole pad, sticks too,
+// neutral until everything was let go).
+struct Buttons {
+    bool a = false;  // A or X
+    bool b = false;  // B or Y
+    bool trigger[2] = {false, false};
+    bool grip[2] = {false, false};
+    bool any() const { return a || b || trigger[0] || trigger[1] || grip[0] || grip[1]; }
+};
+
 class LetGo {
 public:
-    void Arm() { holding_ = true; }
-    // `anyDown`: a trigger past half, A, B, X, Y or a grip. True: keep the game's pad neutral.
-    bool Update(bool anyDown) {
-        if (holding_ && !anyDown) holding_ = false;
-        return holding_;
+    void Arm() { armed_ = true; }
+    // `down`: the buttons down now. The answer: the ones still kept from the game (those down at
+    // the first update after Arm, each until its own release; a new press is the game's).
+    Buttons Update(const Buttons& down) {
+        if (armed_) {
+            armed_ = false;
+            held_ = down;
+        }
+        held_.a = held_.a && down.a;
+        held_.b = held_.b && down.b;
+        for (int i = 0; i < 2; ++i) {
+            held_.trigger[i] = held_.trigger[i] && down.trigger[i];
+            held_.grip[i] = held_.grip[i] && down.grip[i];
+        }
+        return held_;
     }
-    bool holding() const { return holding_; }
+    bool holding() const { return armed_ || held_.any(); }
 
 private:
-    bool holding_ = false;
+    bool armed_ = false;
+    Buttons held_;
 };
 
 // --- The pages the mod's parts add (AddPage) --------------------------------------------------

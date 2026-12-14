@@ -144,6 +144,7 @@ enum : int {
     kIdSwitchList,    // Mod: the list of the mod's switch files
     kIdOpenSwitch,    // Mod: open the picked file in Notepad
     kIdThumbRest,     // Controls: the Thumb rest pick (thumb_rest.txt, a player's pick)
+    kIdThumbWarn,     // home: "Check Thumb Rest Settings" under Play (LauncherCore.h ThumbRestWarning)
     kIdNativeStereo,  // Graphics: the experimental Native stereo pick (native_stereo.txt, a player's pick)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
@@ -784,6 +785,7 @@ HWND g_homeStatus = nullptr, g_homeFix = nullptr, g_homeRecheck = nullptr, g_mod
 HWND g_banner = nullptr, g_bannerText = nullptr, g_bannerButton = nullptr, g_versionText = nullptr;
 Fix g_homeAction = Fix::None;
 HWND g_playButton = nullptr;
+HWND g_thumbWarn = nullptr;  // home: "Check Thumb Rest Settings", only on a mismatch
 int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_autoUpdate = nullptr;  // home: Auto update (Installer.h DecideAuto)
 HWND g_saveChoice = nullptr;  // home: Your save (save.txt)
@@ -1266,6 +1268,29 @@ void ShowStatus() {
     Check(g_skipHome, g_state.skipLauncher);
     Check(g_autoUpdate, g_state.autoUpdate);
     Check(g_skipSettings, g_state.skipLauncher);
+
+    // "Check Thumb Rest Settings" (LauncherCore.h ThumbRestWarning): the Thumb rest pick against
+    // what the controller reported on the last run. Under Play, below whatever buttons show.
+    {
+        bool warn = false;
+        if (!g_state.game.empty()) {
+            const std::wstring pickPath = g_state.game + L"thumb_rest.txt";
+            const bool pickThere = Exists(pickPath);
+            warn = ThumbRestWarning(pickThere, pickThere ? ReadText(pickPath) : std::string(),
+                                    ReadText(g_state.game + L"tsushimavr_state.txt"));
+        }
+        int row = kHomeButtonsTop + g_homeShift;
+        if (counting || home.fix != Fix::None || home.level == Level::Problem) row += 52;
+        if (g_startMode.safe && !counting) row += 52;
+        SetWindowPos(g_thumbWarn, nullptr, S(kWidth / 2 - 140), S(row), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        static int saidWarn = -1;
+        if (saidWarn != (warn ? 1 : 0)) {
+            saidWarn = warn ? 1 : 0;
+            if (g_log) g_log->Line(warn ? "thumb rest: the pick disagrees with the controller's last report: warning shown"
+                                        : "thumb rest: no warning (the pick agrees, or no report yet)");
+        }
+        ShowWindow(g_thumbWarn, warn ? SW_SHOW : SW_HIDE);
+    }
 
     // The banner: only when there is something to install, or an install is running.
     const bool offer = f.updateFix == Fix::Install || f.updateFix == Fix::Update;
@@ -1885,7 +1910,7 @@ void ShowThumbRest() {
 }
 
 // The player changed the Thumb rest pick: thumb_rest.txt (a player's pick, LauncherCore.h
-// PlayerPickFiles). Auto takes the file away.
+// PlayerPickFiles). Yes takes the file away (no file is Yes).
 void ApplyThumbRest() {
     const int index = Picked(g_thumbRest);
     const std::vector<Choice>& choices = ThumbRestChoices();
@@ -1901,6 +1926,7 @@ void ApplyThumbRest() {
     if (g_log) g_log->Line(std::string("thumb rest pick: ") + Utf8Of(choices[static_cast<size_t>(index)].label) + (ok ? "" : " (not written)"));
     if (!ok) Message(L"Could not write thumb_rest.txt in the game folder.", MB_ICONERROR);
     ShowThumbRest();
+    ShowStatus();  // the warning under Play follows the pick
 }
 
 void BuildControlsPage(HWND page) {
@@ -2003,6 +2029,10 @@ void BuildHomePage(HWND page) {
                         playTop + playHeight + 48, kWidth - 120, 26, 0, g_bold);
     g_homeFix = Button(page, L"", kWidth / 2 - 176, kHomeButtonsTop, 200, 40, kIdHomeFix);
     g_homeRecheck = Button(page, L"Recheck", kWidth / 2 + 36, kHomeButtonsTop, 140, 40, kIdRecheck);
+    g_thumbWarn = Button(page, kThumbRestWarning, kWidth / 2 - 140, kHomeButtonsTop, 280, 40, kIdThumbWarn);
+    Tip(g_thumbWarn, L"Your Thumb rest pick does not match what your controllers reported in the last game. "
+                     L"Opens Controls, where the Thumb rest pick is.");
+    ShowWindow(g_thumbWarn, SW_HIDE);
 
     g_cancelSkip = Button(page, L"Stop", kWidth / 2 - 100, kHomeButtonsTop, 200, 40, kIdCancelSkip);
     ShowWindow(g_cancelSkip, SW_HIDE);
@@ -3683,6 +3713,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdPlay: Play(); break;
                 case kIdSettings: ShowPage(kGraphicsPage); break;
                 case kIdControls: ShowPage(kControlsPage); break;
+                case kIdThumbWarn:
+                    ShowPage(kControlsPage);
+                    if (g_thumbRest) SetFocus(g_thumbRest);
+                    break;
                 case kIdGotIt: ShowPage(kPlayPage); break;
                 case kIdDontShow:
                     if (code == BN_CLICKED) {

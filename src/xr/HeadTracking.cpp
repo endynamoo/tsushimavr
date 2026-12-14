@@ -308,6 +308,7 @@ std::atomic<float> g_triggerValue[2] = {0.0f, 0.0f};  // the trigger as read (th
 // PSVR2 Sense controllers (game/SenseControls.h, UpdateSense): the fixes act, and the hand the
 // katana's draw follows (sense::Hand as an int).
 std::atomic<bool> g_senseFixes{false};
+std::atomic<bool> g_senseControllers{false};  // taken to be Sense (thumb sense: no thumb rest)
 std::atomic<int> g_drawHand{static_cast<int>(tsv::sense::Hand::Either)};
 std::string g_boundSourceNames;  // the thumb sources' names, for Auto (XR thread)
 std::atomic<uint64_t> g_armSprintTick{0};       // GetTickCount64 while the arm sprint drives, or 0
@@ -1145,23 +1146,62 @@ void CountBoundSources(XrAction action, int counts[2], std::string* names) {
     }
 }
 
-// Each hand's mode (ThumbSense.h Decide), from the bound sources and thumb_rest.txt.
+std::string ReadSmallFile(const std::wstring& path, bool* exists);  // below
+
+// The current interaction profile of a hand, as a path ("none" without a controller).
+std::string HandProfile(int hand) {
+    XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};
+    if (XR_FAILED(xrGetCurrentInteractionProfile(g_session, g_handPaths[hand], &state)) ||
+        state.interactionProfile == XR_NULL_PATH) {
+        return "none";
+    }
+    char name[XR_MAX_PATH_LENGTH] = "";
+    uint32_t size = 0;
+    if (XR_FAILED(xrPathToString(g_instance, state.interactionProfile, sizeof(name), &size, name))) {
+        return "not readable";
+    }
+    return name;
+}
+
+// Each hand's mode (ThumbSense.h Decide): thumb_rest.txt alone. What the controller reports only
+// feeds the check (ThumbSense.h ControllerOf, Check), logged and kept in tsushimavr_state.txt.
 struct ThumbSources {
     int rest[2] = {-1, -1};
     int stick[2] = {-1, -1};
-    thumbsense::Pick pick = thumbsense::Pick::Auto;
+    thumbsense::Pick pick = thumbsense::Pick::Yes;
+    thumbsense::Hardware hardware = thumbsense::Hardware::Unknown;  // from the names
     thumbsense::Mode mode[2] = {thumbsense::Mode::Rest, thumbsense::Mode::Rest};
 };
 
+// The check into tsushimavr_state.txt (thumb_rest_controller=, thumb_rest_check=) when it
+// changes; the launcher's "Check Thumb Rest Settings" reads it. The other lines are kept.
+void SaveThumbCheck(thumbsense::Controller controller, thumbsense::Mismatch mismatch) {
+    const std::wstring path = g_exeDir + vrmenu::kStateFile;
+    bool exists = false;
+    const std::string before = ReadSmallFile(path, &exists);
+    std::string text = vrmenu::WithValue(before, thumbsense::kControllerKey, thumbsense::ControllerValue(controller));
+    text = vrmenu::WithValue(text, thumbsense::kCheckKey, thumbsense::MismatchValue(mismatch));
+    if (text == before) return;
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    Log("thumb sense: %s=%s, %s=%s saved in tsushimavr_state.txt%s", thumbsense::kControllerKey,
+        thumbsense::ControllerValue(controller), thumbsense::kCheckKey, thumbsense::MismatchValue(mismatch),
+        file ? "" : " (FAILED to write)");
+}
+
 // Each sample (the XR thread): the bound sources asked once per controller (again when the
 // controllers change, and every 2 s while a hand has none), thumb_rest.txt every 2 s, and each
-// hand's thumb read into g_thumb. Logs the mode of each hand when it changes.
+// hand's thumb read into g_thumb. Logs the mode of each hand when it changes, and the check.
+// Nothing here moves a hand from the pick: no usage-time checks (2026-12-14, the horse call).
 void UpdateThumbSense(uint64_t now) {
     static ThumbSources src;
     static thumbsense::Hand hands[2];
     static uint64_t askedTick = 0, fileTick = 0;
     static bool logged[2] = {};
     static thumbsense::Mode loggedMode[2] = {};
+    static bool checked = false;
+    static thumbsense::Controller savedController = thumbsense::Controller::Unknown;
+    static thumbsense::Mismatch savedMismatch = thumbsense::Mismatch::None;
     bool changed = false;
     if (fileTick == 0 || now - fileTick >= 2000) {
         fileTick = now;
@@ -1171,7 +1211,8 @@ void UpdateThumbSense(uint64_t now) {
         if (pick != src.pick || askedTick == 0) {
             if (pick != src.pick) changed = true;
             src.pick = pick;
-            Log("thumb sense: thumb_rest.txt says %s", thumbsense::PickName(pick));
+            Log("thumb sense: thumb_rest.txt says %s%s", thumbsense::PickName(pick),
+                exists ? "" : " (no file: the thumb rest)");
         }
     }
     const bool unknownHand = src.rest[0] < 0 || src.rest[1] < 0;
@@ -1187,22 +1228,50 @@ void UpdateThumbSense(uint64_t now) {
             stick[1] != src.stick[1]) {
             Log("thumb sense: bound to the thumb rest's touch: %s", restNames.empty() ? "nothing" : restNames.c_str());
             Log("thumb sense: bound to the stick's touch: %s", stickNames.empty() ? "nothing" : stickNames.c_str());
+            Log("thumb sense: interaction profiles: left %s, right %s", HandProfile(0).c_str(),
+                HandProfile(1).c_str());
         }
         for (int hand = 0; hand < 2; ++hand) {
             if (rest[hand] != src.rest[hand] || stick[hand] != src.stick[hand]) {
                 Log("thumb sense: the %s controller has %d thumb-rest source(s) and %d stick-touch "
                     "source(s) (-1: no controller yet)",
                     hand == 0 ? "left" : "right", rest[hand], stick[hand]);
-                hands[hand].NewController();
                 changed = true;
             }
             src.rest[hand] = rest[hand];
             src.stick[hand] = stick[hand];
         }
     }
+    {
+        // The names (Sense, Index, WMR, Vive wands): for the check only, never the mode.
+        const char* why = "";
+        const thumbsense::Hardware hw = thumbsense::HardwareOf(
+            g_senseControllers.load(std::memory_order_relaxed), g_xrSystemName, g_boundSourceNames, &why);
+        static bool hwLogged = false;
+        if (hw != src.hardware || !hwLogged) {
+            hwLogged = true;
+            if (hw != src.hardware) changed = true;
+            src.hardware = hw;
+            Log("thumb sense: by their names the controllers %s (%s; system \"%s\")",
+                hw == thumbsense::Hardware::NoRest ? "have no thumb rest" : "are not known to lack one", why,
+                g_xrSystemName);
+        }
+    }
     if (changed) {
         for (int hand = 0; hand < 2; ++hand) {
-            src.mode[hand] = thumbsense::Decide(src.pick, src.rest[hand], src.stick[hand]);
+            src.mode[hand] = thumbsense::Decide(src.pick, src.stick[hand]);
+        }
+        const thumbsense::Controller controller = thumbsense::ControllerOf(src.hardware, src.rest);
+        const thumbsense::Mismatch mismatch = thumbsense::CheckPick(src.pick, controller);
+        if (controller != thumbsense::Controller::Unknown &&
+            (!checked || controller != savedController || mismatch != savedMismatch)) {
+            checked = true;
+            savedController = controller;
+            savedMismatch = mismatch;
+            Log("thumb sense: check: thumb_rest.txt %s, the controller %s: %s%s", thumbsense::PickName(src.pick),
+                thumbsense::ControllerName(controller), thumbsense::MismatchText(mismatch),
+                mismatch == thumbsense::Mismatch::None ? "" : " (the launcher warns: Check Thumb Rest Settings)");
+            SaveThumbCheck(controller, mismatch);
         }
     }
     for (int hand = 0; hand < 2; ++hand) {
@@ -1225,21 +1294,12 @@ void UpdateThumbSense(uint64_t now) {
         const XrVector2f stick = VectorState(g_stickAction, path);
         sample.stick = std::sqrt(stick.x * stick.x + stick.y * stick.y);
         sample.stickClick = BoolState(hand == 0 ? g_leftStickClickAction : g_rightStickClickAction, path);
-        bool demoted = false;
-        g_thumb[hand] = hands[hand].Update(src.pick, src.mode[hand], sample, &demoted);
-        if (demoted) {
-            Log("thumb sense: the %s thumb rest read nothing for %llu s while the stick's touch changed "
-                "%d times: read from the stick now (thumb_rest.txt yes keeps the thumb rest)",
-                hand == 0 ? "left" : "right",
-                static_cast<unsigned long long>(thumbsense::kDeadRestMs / 1000),
-                hands[hand].deadRest().changes());
-        }
+        g_thumb[hand] = hands[hand].Update(src.mode[hand], sample);
         if (!logged[hand] || loggedMode[hand] != g_thumb[hand].mode) {
             logged[hand] = true;
             loggedMode[hand] = g_thumb[hand].mode;
-            Log("thumb sense: the %s thumb is read from %s (decided: %s, thumb_rest.txt %s)",
-                hand == 0 ? "left" : "right", thumbsense::ModeName(g_thumb[hand].mode),
-                thumbsense::ModeName(src.mode[hand]), thumbsense::PickName(src.pick));
+            Log("thumb sense: the %s thumb is read from %s (thumb_rest.txt %s)", hand == 0 ? "left" : "right",
+                thumbsense::ModeName(g_thumb[hand].mode), thumbsense::PickName(src.pick));
         }
     }
     g_leftThumbDown.store(thumbsense::DownOf(g_thumb[0].state), std::memory_order_relaxed);
@@ -3683,7 +3743,7 @@ float g_stingAmount = 0.0f;  // this frame's, the same for both eyes
 
 std::string ReadSmallFile(const std::wstring& path, bool* exists) {
     *exists = switches::SwitchOnAt(path);
-    char text[256] = {};
+    char text[4096] = {};  // tsushimavr_state.txt too: its writers keep every line they read
     if (*exists) {
         switches::Stream file(path, std::ios::binary);
         file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
@@ -4024,6 +4084,7 @@ void UpdateSense(uint64_t now) {
     const bool detected = sense::DetectSense(g_xrSystemName, g_xrRuntimeName, g_boundSourceNames,
                                              resolution, &why);
     const bool isSense = pick == sense::Pick::Sense || detected;
+    g_senseControllers.store(isSense, std::memory_order_relaxed);  // thumb sense: the stick
     const bool stopped = switches::SwitchOn(g_exeDir, sense::kNoFixesFile);
     const bool fixes = isSense && !stopped;
     bool handThere = false;
@@ -5518,7 +5579,12 @@ void PollActions(XrTime time) {
         }
         ig.a = rawA || rawX;
         ig.b = rawB || rawY;
-        ig.anyDown = ig.a || ig.b || rawTrigger[0] > 0.3f || rawTrigger[1] > 0.3f || grip[0] > 0.5f || grip[1] > 0.5f;
+        ig.down.a = ig.a;
+        ig.down.b = ig.b;
+        for (int side = 0; side < 2; ++side) {
+            ig.down.trigger[side] = rawTrigger[side] > 0.3f;
+            ig.down.grip[side] = grip[side] > 0.5f;
+        }
         ig.headValid = g_headPoseValid.load(std::memory_order_relaxed);
         for (int i = 0; i < 3; ++i) ig.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
         for (int i = 0; i < 4; ++i) ig.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
@@ -5537,12 +5603,23 @@ void PollActions(XrTime time) {
         }
         if (!bootMenu.shown) pad.start = inGame.startToGame;
         if (inGame.pressedStart) g_startPress.store(GetTickCount64(), std::memory_order_relaxed);
-        if (inGame.shown || inGame.holdPad) {
+        if (inGame.shown) {
             pad = input::GamepadState{};
             menu.blockPad = true;
+        } else if (inGame.holdPad) {
+            // Closed: only the buttons down at the close stay off the pad, each until its own
+            // release (InGameMenu.h LetGo). The sticks are the game's: walking comes back at once.
+            const ingamemenu::Buttons& held = inGame.held;
+            if (held.a) pad.a = pad.x = false;
+            if (held.b) pad.b = pad.y = false;
+            if (held.trigger[0]) pad.leftTrigger = 0.0f;
+            if (held.trigger[1]) pad.rightTrigger = 0.0f;
+            if (held.grip[0]) pad.leftShoulder = false;
+            if (held.grip[1]) pad.rightShoulder = false;
         }
+        // A grip still held from the menu grabs nothing until let go (MenuGrip.h keeps the mod's).
         menuHoldsGrips = menu.blockHands || menu.blockPad || bootMenu.shown || inGame.shown ||
-                         inGame.holdPad;
+                         inGame.held.grip[0] || inGame.held.grip[1];
     }
     // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate): a free fist's grip takes
     // nothing and its trigger stays off the game's pad; an empty hand closing trigger-first takes

@@ -4,32 +4,36 @@
 // says whether a hand's thumb is "down" (resting) or "off", for every gesture that asks: the
 // horse call, the one-hand seal, Raiken, Ibuki, the challenge start and the map at the quiver.
 //
-// A controller with a thumb rest (Quest 2/3/Pro, Rift CV1, Vive Focus 3) keeps it exactly as
-// before: down is the thumb rest touched, off is it not touched. A controller without one (PSVR2
-// Sense, Valve Index, Pico 4, Quest 1 / Rift S and the rest) reads the stick instead (the owner,
-// 2026-12-12: the stick only, never the face buttons): down is the stick touched, not clicked and
-// inside its dead zone, for kSettleMs; off is the stick not touched for kSettleMs. A controller
-// with neither sensor is not known (-1), as the gestures always took "no sensor".
+// Yes (the thumb rest; Quest 2/3/Pro, Rift CV1, Vive Focus 3 have one) keeps it exactly as
+// before: down is the thumb rest touched, off is it not touched. No (for controllers without one:
+// PSVR2 Sense, Valve Index, WMR, Vive wands, Quest 1 / Rift S...) reads the stick instead (the
+// owner, 2026-12-12: the stick only, never the face buttons): down is the stick touched, not
+// clicked and inside its dead zone, for kSettleMs; off is the stick not touched for kSettleMs. A
+// sensor that does not answer is not known (-1), as the gestures always took "no sensor".
 //
-// Which of the two each hand is: decided once per controller from the sources the runtime bound
-// (xrEnumerateBoundSourcesForAction: no thumb-rest source is no thumb rest), or by the player in
-// thumb_rest.txt (`yes` or `no`; anything else, or no file, is Auto). Auto has one more check:
-// a runtime that binds the thumb rest to a source that never changes (a translated binding)
-// reads 0 forever. A hand whose thumb rest never read 1 in kDeadRestMs while its stick's touch
-// changed kDeadRestChanges times or more moves to the stick.
+// Which of the two each hand is: the PLAYER's word only, in thumb_rest.txt: `no` is the thumb on
+// the stick; `yes`, any other word (an old `auto`) or no file is the thumb rest. The mod never
+// switches by itself (the owner, 2026-12-14: "If we don't research the controllers we shouldn't
+// offer Auto, just Yes or No, with a warning if there's a mismatch"). 2026-12-14 the old Auto's
+// usage check ("the thumb rest read nothing for 3 minutes while the stick's touch changed 20
+// times") moved the owner's Quest 3 right hand to the stick mid-play and broke the horse call.
+//
+// What the controller reports (the bound thumb-rest sources, the PSVR2 detection, the names) only
+// feeds a check: ControllerOf says whether it has a thumb rest, CheckPick compares that with the pick,
+// and the mod writes both into tsushimavr_state.txt (kControllerKey, kCheckKey). The launcher
+// shows "Check Thumb Rest Settings" under Play when they disagree.
 //
 // Pure: no XR or Windows code (tests/thumb_sense_selftest.cpp). HeadTracking.cpp feeds it.
 
 #include <cctype>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 
 namespace tsv::thumbsense {
 
 inline constexpr float kDeadZone = 0.25f;          // the stick pushed this far is walking
 inline constexpr uint64_t kSettleMs = 80;          // a thumb sliding across is not a rest
-inline constexpr uint64_t kDeadRestMs = 180000;    // Auto's check: 3 minutes
-inline constexpr int kDeadRestChanges = 20;        // ... with this many stick-touch changes
 
 // What a hand's thumb is read from.
 enum class Mode : uint8_t {
@@ -47,21 +51,16 @@ inline const char* ModeName(Mode m) {
     return "?";
 }
 
-// thumb_rest.txt: the player's word on it.
-enum class Pick : uint8_t { Auto, Yes, No };
+// thumb_rest.txt: the player's word on it. Yes (the default) is the thumb rest.
+enum class Pick : uint8_t { Yes, No };
 
 inline const char* PickName(Pick p) {
-    switch (p) {
-        case Pick::Auto: return "Auto";
-        case Pick::Yes: return "Yes (the controllers have a thumb rest)";
-        case Pick::No: return "No (the controllers have no thumb rest)";
-    }
-    return "?";
+    return p == Pick::No ? "No (the thumb on the stick)" : "Yes (the thumb rest)";
 }
 
-// The file's first word: `yes` or `no`; anything else, or no file, is Auto.
+// The file's first word: `no` is No; anything else (`yes`, an old `auto`), or no file, is Yes.
 inline Pick ParsePick(bool exists, const std::string& text) {
-    if (!exists) return Pick::Auto;
+    if (!exists) return Pick::Yes;
     std::string word;
     for (const char c : text) {
         if (std::isspace(static_cast<unsigned char>(c))) {
@@ -70,19 +69,135 @@ inline Pick ParsePick(bool exists, const std::string& text) {
         }
         word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
-    if (word == "yes") return Pick::Yes;
-    if (word == "no") return Pick::No;
-    return Pick::Auto;
+    return word == "no" ? Pick::No : Pick::Yes;
 }
 
-// The mode for one hand, once per controller. `restBound` and `stickBound`: how many sources the
-// runtime bound to that hand's thumb-rest touch and stick touch; -1 not known yet (no controller,
-// or the runtime would not say). Not known keeps the thumb rest, as before this existed.
-inline Mode Decide(Pick pick, int restBound, int stickBound) {
+// What the controller's names say about a thumb rest (for the check, ControllerOf).
+enum class Hardware : uint8_t {
+    Unknown,  // the names say nothing (the bound sources still count)
+    NoRest,   // a controller known to have no thumb rest
+};
+
+namespace detail {
+inline std::string Lower(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+inline bool Has(const std::string& lower, const char* word) { return lower.find(word) != std::string::npos; }
+}  // namespace detail
+
+// From the names: `isSense` (controller.txt `sense`, or SenseControls.h DetectSense), the OpenXR
+// system name and the bound sources' localized names. `why` (optional) gets which said so.
+// Vive Focus 3 and XR Elite controllers have a thumb rest: "focus" and "elite" are not wands.
+inline Hardware HardwareOf(bool isSense, const std::string& system, const std::string& sources,
+                           const char** why = nullptr) {
+    const char* said = nullptr;
+    if (isSense) {
+        said = "PSVR2 Sense controllers (controller.txt or the PSVR2 detection)";
+    } else {
+        for (const std::string* name : {&system, &sources}) {
+            const std::string n = detail::Lower(*name);
+            if (detail::Has(n, "index") || detail::Has(n, "knuckles")) said = "Valve Index controllers";
+            else if (detail::Has(n, "mixed reality") || detail::Has(n, "wmr") || detail::Has(n, "reverb"))
+                said = "Windows Mixed Reality controllers";
+            else if (detail::Has(n, "vive") && !detail::Has(n, "focus") && !detail::Has(n, "elite"))
+                said = "Vive wands";
+            if (said) break;
+        }
+    }
+    if (why) *why = said ? said : "the names say nothing";
+    return said ? Hardware::NoRest : Hardware::Unknown;
+}
+
+// The mode for one hand: the pick alone. `stickBound`: how many sources the runtime bound to
+// that hand's stick touch (-1 not known yet); No with none bound is no sensor at all.
+inline Mode Decide(Pick pick, int stickBound) {
     if (pick == Pick::Yes) return Mode::Rest;
-    const Mode noRest = stickBound == 0 ? Mode::None : Mode::Stick;
-    if (pick == Pick::No) return noRest;
-    return restBound == 0 ? noRest : Mode::Rest;
+    return stickBound == 0 ? Mode::None : Mode::Stick;
+}
+
+// What the controller reports, for the check (never for the mode).
+enum class Controller : uint8_t {
+    Unknown,  // not known yet (no controller, or the runtime would not say)
+    Rest,     // a thumb rest is bound on every hand that has a controller
+    NoRest,   // Sense, a name known to lack one, or a hand with no thumb-rest source bound
+};
+
+inline const char* ControllerName(Controller c) {
+    switch (c) {
+        case Controller::Unknown: return "not known";
+        case Controller::Rest: return "has a thumb rest";
+        case Controller::NoRest: return "has no thumb rest";
+    }
+    return "?";
+}
+
+// `restBound`: each hand's bound thumb-rest sources (-1 no controller yet).
+inline Controller ControllerOf(Hardware hw, const int restBound[2]) {
+    if (hw == Hardware::NoRest) return Controller::NoRest;
+    if (restBound[0] == 0 || restBound[1] == 0) return Controller::NoRest;
+    if (restBound[0] > 0 || restBound[1] > 0) return Controller::Rest;
+    return Controller::Unknown;
+}
+
+// The pick against the controller.
+enum class Mismatch : uint8_t {
+    None,         // they agree, or the controller is not known
+    YesNoRest,    // thumb_rest yes, but this controller has no thumb rest
+    NoButRest,    // thumb_rest no, but this controller has a thumb rest
+};
+
+inline Mismatch CheckPick(Pick pick, Controller c) {
+    if (pick == Pick::Yes && c == Controller::NoRest) return Mismatch::YesNoRest;
+    if (pick == Pick::No && c == Controller::Rest) return Mismatch::NoButRest;
+    return Mismatch::None;
+}
+
+inline const char* MismatchText(Mismatch m) {
+    switch (m) {
+        case Mismatch::None: return "ok";
+        case Mismatch::YesNoRest: return "mismatch: thumb_rest yes but this controller has no thumb rest";
+        case Mismatch::NoButRest: return "mismatch: thumb_rest no but this controller has a thumb rest";
+    }
+    return "?";
+}
+
+// The check as kept in the state file (short: the file is small).
+inline const char* MismatchValue(Mismatch m) {
+    switch (m) {
+        case Mismatch::None: return "ok";
+        case Mismatch::YesNoRest: return "mismatch_yes_but_no_rest";
+        case Mismatch::NoButRest: return "mismatch_no_but_rest";
+    }
+    return "?";
+}
+
+// tsushimavr_state.txt: what the last run's controller reported (`rest`, `no_rest`) and the check.
+inline constexpr const char* kControllerKey = "thumb_rest_controller";
+inline constexpr const char* kCheckKey = "thumb_rest_check";
+
+inline const char* ControllerValue(Controller c) {
+    return c == Controller::Rest ? "rest" : c == Controller::NoRest ? "no_rest" : "unknown";
+}
+
+// thumb_rest_controller= of a state file's text (the launcher: the warning follows the pick it
+// shows now, so changing the pick clears it at once).
+inline Controller ControllerFromState(const std::string& text) {
+    const std::string prefix = std::string(kControllerKey) + "=";
+    Controller out = Controller::Unknown;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.compare(0, prefix.size(), prefix) != 0) continue;
+        const std::string v = line.substr(prefix.size());
+        out = v == "rest" ? Controller::Rest : v == "no_rest" ? Controller::NoRest : Controller::Unknown;
+    }
+    return out;
 }
 
 // The thumb now.
@@ -134,8 +249,8 @@ class Sense {
 public:
     Reading Update(Mode mode, const Sample& s) {
         Reading r;
-        // A thumb rest that does not answer now (-1) is no thumb rest: the stick.
-        if (mode == Mode::Rest && s.rest < 0) mode = Mode::Stick;
+        // The mode is the pick's, never switched here: a sensor that does not answer is not known.
+        if (mode == Mode::Rest && s.rest < 0) mode = Mode::None;
         if (mode == Mode::Stick && s.stickTouch < 0) mode = Mode::None;
         r.mode = mode;
         if (mode != mode_) {
@@ -164,66 +279,13 @@ private:
     uint64_t since_ = 0;
 };
 
-// Auto's check against a thumb rest bound to a dead source (see the top).
-class DeadRest {
-public:
-    // Each sample of a hand read from its thumb rest. True once: the rest is dead from now.
-    bool Update(uint64_t now, int rest, int stickTouch) {
-        if (dead_ || alive_) return false;
-        if (rest == 1) {
-            alive_ = true;
-            return false;
-        }
-        if (rest < 0) return false;
-        if (!started_) {
-            started_ = true;
-            start_ = now;
-        }
-        if (stickTouch >= 0) {
-            if (last_ >= 0 && stickTouch != last_) ++changes_;
-            last_ = stickTouch;
-        }
-        if (now >= start_ && now - start_ >= kDeadRestMs && changes_ >= kDeadRestChanges) {
-            dead_ = true;
-            return true;
-        }
-        return false;
-    }
-    bool dead() const { return dead_; }
-    bool alive() const { return alive_; }
-    int changes() const { return changes_; }
-    // A new controller: look again.
-    void Reset() { *this = DeadRest(); }
-
-private:
-    bool started_ = false;
-    bool alive_ = false;
-    bool dead_ = false;
-    uint64_t start_ = 0;
-    int last_ = -1;
-    int changes_ = 0;
-};
-
-// A hand: the decided mode, Auto's check and the reading together.
+// A hand: the decided mode and the reading together. The mode is only ever Decide's: no
+// usage-time check moves a thumb rest to the stick (see the top).
 class Hand {
 public:
-    // `decided`: Decide's answer for this controller. `demoted` (optional): true on the sample
-    // Auto's check moved this hand to the stick.
-    Reading Update(Pick pick, Mode decided, const Sample& s, bool* demoted = nullptr) {
-        Mode mode = decided;
-        bool now = false;
-        if (pick == Pick::Auto && decided == Mode::Rest) {
-            now = dead_.Update(s.now, s.rest, s.stickTouch);
-            if (dead_.dead() && s.stickTouch >= 0) mode = Mode::Stick;
-        }
-        if (demoted) *demoted = now;
-        return sense_.Update(mode, s);
-    }
-    const DeadRest& deadRest() const { return dead_; }
-    void NewController() { dead_.Reset(); }
+    Reading Update(Mode decided, const Sample& s) { return sense_.Update(decided, s); }
 
 private:
-    DeadRest dead_;
     Sense sense_;
 };
 

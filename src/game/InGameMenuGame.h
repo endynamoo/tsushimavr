@@ -60,7 +60,7 @@ struct XrIn {
     int gameMenuScreen = -1; // the first menu screen up (GameMenu.h ids; -1 none), for the log
     float timeScale = -1.0f; // the game's time scale (for the log)
     bool cutscene = false;   // a scripted camera (no pause: a movie would run on)
-    bool anyDown = false;    // a trigger, a grip, A, B, X or Y down (the let-go after closing)
+    Buttons down;            // the triggers, grips, A/X and B/Y down now (the let-go after closing)
     vrmenu::Ray ray[2];
     float trigger[2] = {0.0f, 0.0f};
     float stickY = 0.0f;
@@ -76,7 +76,9 @@ struct XrIn {
 struct XrOut {
     bool startToGame = false;  // the pad's START this frame
     bool shown = false;        // the panel is up: the game gets a neutral pad
-    bool holdPad = false;      // closed, but not let go yet: the game gets a neutral pad
+    bool holdPad = false;      // closed, a button from then not let go yet (held, below)
+    Buttons held;              // those buttons: kept from the game each until its own release;
+                               // the sticks and the rest of the pad are the game's at once
     bool pressedStart = false; // Game menu sent the game's START (for the log's fast-travel hint)
     // A game menu screen is up (menu_button.txt `screen`): the player's own buttons and sticks
     // go straight to the game, past the mod's blocks, so its menus can always be left.
