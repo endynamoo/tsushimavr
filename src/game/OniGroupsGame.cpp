@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "game/AnimalKind.h"
 #include "game/IntroHorde.h"
+#include "game/LegendsEnemiesGame.h"
 #include "game/LegendsLooks.h"
 #include "game/MoreEnemies.h"
 #include "game/OniGroups.h"
@@ -82,6 +83,8 @@ uint64_t g_spawnsSeen = 0, g_startsInSpawn = 0, g_startsOfInstance = 0;
 uint64_t g_lastLook = 0, g_lastSummary = 0, g_lastBook = 0;
 uintptr_t g_lastJin = 0;
 uint64_t g_started = 0, g_made = 0, g_appeared = 0, g_died = 0, g_never = 0, g_persons = 0;
+uint64_t g_called = 0, g_adopted = 0, g_callsRefused = 0;
+bool g_saidCallsOff = false;
 
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) return false;
@@ -209,9 +212,22 @@ void Watch(const float jinAt[3], uint64_t now) {
         size_t at = 0;
         float firstAt[3] = {};
         bool firstKnown = false;
+        int oni = 0, called = 0, refused = 0;
         for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
             const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
-            if (!member || spawnsys::IsOurs(member)) continue;
+            if (!member) continue;
+            // The Oni rules: every living fighter of it (the game's and the mod's) is called.
+            const uintptr_t person = Get<uintptr_t>(member + horde::kMemberPerson, 0);
+            if (!g.genuine && person && IsPerson(person) && Alive(person)) {
+                if (spawnsys::OniArchetype(Get<int32_t>(person + horde::kArchetype, -1))) {
+                    ++oni;
+                } else if (legends::CallOni(person)) {
+                    ++called;
+                } else {
+                    ++refused;
+                }
+            }
+            if (spawnsys::IsOurs(member)) continue;
             const uint64_t kind = Get<uint64_t>(member + horde::kMemberKind, 0);
             int which = -1;
             for (int k = 0; k < g_now.kindCount; ++k) {
@@ -235,20 +251,43 @@ void Watch(const float jinAt[3], uint64_t now) {
         }
         g.alive = alive;
         g.proven |= proven;
+        if (!g.genuine) {
+            g_called += static_cast<uint64_t>(called);
+            g_callsRefused += static_cast<uint64_t>(refused);
+            if (refused && !g_saidCallsOff) {
+                g_saidCallsOff = true;
+                Log("%s: group %u: %d fighter(s) could not be given the Oni rules (%s): they fight as "
+                    "the game's Mongols",
+                    kName, g.id, refused,
+                    legends::CallsTaken() ? "64 calls wait already"
+                                          : "legends_enemies.txt is off, or its swap is not ready");
+            }
+            if (oni > g.oniMost) {
+                g.oniMost = oni;
+                Log("%s: group %u: %d of its fighter(s) now Oni (the Oni rules): %s", kName, g.id, oni,
+                    names);
+            }
+            g.oni = oni;
+        }
         if (!g.announced && (members > 0 || now - g.startMs >= 2000)) {
             g.announced = true;
-            Log("%s: group %u: own roster %p (kinds %s): %d member(s) made by the game's start, "
+            Log("%s: group %u: own roster %p (%s): %d member(s) made by the game, "
                 "%d person(s) so far (%s; %s)",
-                kName, g.id, reinterpret_cast<void*>(g.roster), KindsText(g).c_str(), members,
-                persons, g.evidence == 's' ? "started in a systemic spawn" : "of a recent systemic spawn",
+                kName, g.id, reinterpret_cast<void*>(g.roster),
+                g.genuine ? ("kinds " + KindsText(g)).c_str() : "the Oni rules", members, persons,
+                g.evidence == 's'   ? "started in a systemic spawn"
+                : g.evidence == 'i' ? "of a recent systemic spawn"
+                : g.evidence == 'a' ? "adopted standing (adopt)"
+                                    : "adopted by a caller",
                 g.distM >= 0.0f ? "" : "its place not known");
         }
         if (persons > g.persons) {
             g_persons += static_cast<uint64_t>(persons - g.persons);
             if (!g.fillFromMs) g.fillFromMs = now;
-            Log("%s: group %u: own roster %p (kinds %s), %d person(s) made by the game of %d "
+            Log("%s: group %u: own roster %p (%s), %d person(s) made by the game of %d "
                 "member(s): %s; %s %.0f m from Jin",
-                kName, g.id, reinterpret_cast<void*>(g.roster), KindsText(g).c_str(), persons,
+                kName, g.id, reinterpret_cast<void*>(g.roster),
+                g.genuine ? ("kinds " + KindsText(g)).c_str() : "the Oni rules", persons,
                 members, names, firstKnown ? "the first living" : "none living, the spawn",
                 firstKnown ? FlatM(firstAt, jinAt) : (g.distM >= 0.0f ? g.distM : -1.0f));
         }
@@ -302,11 +341,18 @@ void Fill(uint64_t now) {
         g.lastMakeMs = now;
         const uintptr_t data = Get<uintptr_t>(g.roster + horde::kRosterData, 0);
         const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
+        const int32_t entryCount = entries ? Get<int32_t>(data + horde::kEntryCount, 0) : 0;
         int k = g.wanted - g.made;
         if (k > batchLeft) k = batchLeft;
         for (int j = 0; j < k; ++j) {
             int index = -1;
-            for (int t = 0; t < g.entries && index < 0; ++t) {
+            if (!g.genuine) {
+                // The Oni rules: a copy of its own entries in turn (the roster's own kinds, as the
+                // bigger groups make them); the person becomes Oni as the game's do.
+                const int count = entryCount < kMostEntries ? entryCount : kMostEntries;
+                if (count > 0) index = g.nextKind % count;
+            }
+            for (int t = 0; g.genuine && t < g.entries && index < 0; ++t) {
                 const int i = (g.nextKind + t) % g.entries;
                 const int which = g.kindOf[i];
                 if (which >= 0 && (g.proven & (1u << which))) index = i;
@@ -323,24 +369,25 @@ void Fill(uint64_t now) {
             r.faction = spawnsys::Faction::Oni;
             r.roster = g.roster;
             r.entry = entries + static_cast<uintptr_t>(index) * horde::kEntryStride;
-            r.kind = g_now.kinds[g.kindOf[index]];
+            r.kind = g.genuine ? g_now.kinds[g.kindOf[index]] : 0;
             r.group = g.id;
             const char* why = "";
             spawnsys::Refusal no = spawnsys::Refusal::None;
             const uintptr_t member = spawnsys::Spawn(r, &why, &no);
+            const uint64_t shown = r.kind ? r.kind : Get<uint64_t>(r.entry, 0);
             char hex[24];
             if (member) {
                 ++g.made;
                 ++g_made;
                 --batchLeft;
                 Log("%s: group %u: the mod added %s (%d of %d)", kName, g.id,
-                    KindText(r.kind, hex, sizeof(hex)), g.made, g.wanted);
+                    KindText(shown, hex, sizeof(hex)), g.made, g.wanted);
                 continue;
             }
             if (spawnsys::Limit(no)) return;  // a wait: the next look tries again
             ++g.failures;
             Log("%s: group %u: %s not added: %s (%d of %d)", kName, g.id,
-                KindText(r.kind, hex, sizeof(hex)), why, g.failures, kMostFailures);
+                KindText(shown, hex, sizeof(hex)), why, g.failures, kMostFailures);
             return;
         }
     });
@@ -366,6 +413,116 @@ void LearnAndPick(uint64_t now) {
         usable |= 1u << i;
     }
     g_usable = usable;
+}
+
+// A standing roster's fighters (the game's and the mod's): members, the living, the living with
+// no Oni counterpart, and the nearest living's place.
+struct Standing {
+    int members = 0;
+    int living = 0;
+    int notPlain = 0;
+    float at[3] = {};
+    bool atKnown = false;
+};
+
+Standing ReadStanding(uintptr_t roster, const float jinAt[3]) {
+    Standing st;
+    const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
+    const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
+    float best = 1.0e30f;
+    for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
+        const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+        if (!member) continue;
+        ++st.members;
+        const uintptr_t who = Get<uintptr_t>(member + horde::kMemberPerson, 0);
+        if (!who || !IsPerson(who) || !Alive(who)) continue;
+        ++st.living;
+        const int32_t a = Get<int32_t>(who + horde::kArchetype, -1);
+        if (legends::TargetFor(a) < 0 && !spawnsys::OniArchetype(a)) ++st.notPlain;
+        float at[3] = {};
+        if (jinAt && Read(who + horde::kPlace, at, sizeof(at)) && PlaceOk(at)) {
+            const float d = FlatM(at, jinAt);
+            if (d < best) {
+                best = d;
+                std::memcpy(st.at, at, sizeof(st.at));
+                st.atKnown = true;
+            }
+        }
+    }
+    return st;
+}
+
+// Claims a standing roster as an Oni group (the Oni rules). Under spawnsys::Lock(). `evidence`
+// 'a' (`adopt`, one of the `groups`) or 'f' (a caller's: not counted). Its id, or 0 and `why`.
+uint32_t Adopt(uintptr_t roster, int size, char evidence, const char* who, const char** why) {
+    const char* unused = nullptr;
+    const char** reason = why ? why : &unused;
+    *reason = "";
+    if (!g_hooksReady.load(std::memory_order_relaxed) || !spawnsys::Ready()) {
+        *reason = "the Oni groups are not ready (see the start of the log)";
+        return 0;
+    }
+    if (!roster || !spawnsys::IsRoster(roster)) {
+        *reason = "not a roster";
+        return 0;
+    }
+    if (Group* g = g_groups.Of(roster)) return g->id;
+    if (!legends::CallsTaken()) {
+        *reason = "the Oni rules are not taken (legends_enemies.txt off, or its swap not ready)";
+        return 0;
+    }
+    const uint64_t now = GetTickCount64();
+    const Standing st = ReadStanding(roster, g_jinKnown ? g_jinAt : nullptr);
+    if (st.living <= 0) {
+        *reason = "no living fighter in it";
+        return 0;
+    }
+    if (st.notPlain > 0) {
+        *reason = "a fighter in it with no Oni counterpart (a villager, an animal, an elite)";
+        return 0;
+    }
+    const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
+    const int32_t entries = Get<uintptr_t>(data + horde::kEntries, 0) ? Get<int32_t>(data + horde::kEntryCount, 0) : 0;
+    const bool callers = evidence != 'a';
+    Group* g = g_groups.Start(roster, entries < kMostEntries ? entries : kMostEntries, size, now, callers);
+    if (!g) {
+        *reason = "no free group slot";
+        return 0;
+    }
+    ++g_adopted;
+    g->evidence = evidence;
+    g->genuine = false;
+    g->wanted = Wanted(size, st.members);
+    if (st.atKnown) std::memcpy(g->at, st.at, sizeof(g->at));
+    g->distM = st.atKnown && g_jinKnown ? FlatM(st.at, g_jinAt) : -1.0f;
+    g_converted[g_nextConverted] = roster;
+    g_nextConverted = (g_nextConverted + 1) % kMostConverted;
+    Log("%s: group %u adopted (%s): roster %p, %d member(s), %d fighter(s) living, the nearest %.0f m "
+        "from Jin; each gets the Oni rules, and the mod adds %d up to %d",
+        kName, g->id, who ? who : "?", reinterpret_cast<void*>(roster), st.members, st.living,
+        static_cast<double>(g->distM), g->wanted, size);
+    return g->id;
+}
+
+// `adopt <m>`: while a group is due, the nearest standing hostile roster within m of Jin.
+void AdoptNear(const float jinAt[3], uint64_t now) {
+    static enemies::HostileRoster cands[16];  // not on the game thread's stack (under the lock)
+    const int n = enemies::HostileRostersNear(jinAt, g_now.adoptM * 100.0f, cands, 16);
+    int best = -1;
+    for (int i = 0; i < n; ++i) {
+        if (g_groups.Of(cands[i].roster)) continue;
+        const Standing st = ReadStanding(cands[i].roster, jinAt);
+        if (!AdoptOk(st.living, st.notPlain, cands[i].cm / 100.0f, g_now.adoptM)) continue;
+        if (best < 0 || cands[i].cm < cands[best].cm) best = i;
+    }
+    if (best < 0) return;
+    const char* why = "";
+    if (!Adopt(cands[best].roster, g_now.size, 'a', "adopt, oni.txt", &why) &&
+        now - g_lastWhyLine >= kWhyLineMs) {
+        g_lastWhyLine = now;
+        Log("%s: adopt: roster %p %.0f m from Jin not adopted: %s", kName,
+            reinterpret_cast<void*>(cands[best].roster), static_cast<double>(cands[best].cm / 100.0f), why);
+    }
 }
 
 void Summary(uint64_t now) {
@@ -404,6 +561,18 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::NoKind)]),
         static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::Near)]),
         static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::Far)]), g_book.count(), next);
+    int oniNow = 0, adoptedNow = 0;
+    g_groups.ForEach([&](Group& g) {
+        oniNow += g.oni;
+        adoptedNow += g.adopted ? 1 : 0;
+    });
+    Log("%s: the Oni rules (%s): %d Oni alive in the groups now; %llu fighter(s) called, %llu given their "
+        "Oni archetype by the swap, %llu refused (legends_enemies.txt off?); %llu adopted standing (%d a "
+        "caller's now)",
+        kName, g_now.genuine ? "genuine: the Legends kinds instead" : "on", oniNow,
+        static_cast<unsigned long long>(g_called), static_cast<unsigned long long>(legends::CalledSwaps()),
+        static_cast<unsigned long long>(g_callsRefused), static_cast<unsigned long long>(g_adopted),
+        adoptedNow);
 }
 
 }  // namespace
@@ -467,6 +636,7 @@ void AtRosterStart(uintptr_t roster) {
         }
     }
     c.usable = g_usable;
+    c.genuine = g_now.genuine;
     const ClaimWhy why = Judge(c);
     ++g_why[static_cast<int>(why)];
     if (why != ClaimWhy::Claimed) {
@@ -488,23 +658,36 @@ void AtRosterStart(uintptr_t roster) {
     g->evidence = inSpawn ? 's' : 'i';
     std::memcpy(g->at, spawnAt, sizeof(g->at));
     g->distM = c.distM;
+    g->genuine = g_now.genuine;
+    if (!g->genuine) {
+        Log("%s: group %u starts: systemic roster %p (%s, instance %p), %d entries; the game makes its "
+            "fighters and each gets the Oni rules (its Oni archetype), up to %d with the mod's; %.0f m "
+            "from Jin; %d group(s) live of %d",
+            kName, g->id, reinterpret_cast<void*>(roster),
+            inSpawn ? "started in a systemic spawn" : "of a recent systemic spawn",
+            reinterpret_cast<void*>(instance), c.entries, g_now.size, static_cast<double>(c.distM),
+            g_groups.Roaming(), g_now.groups);
+        return;
+    }
     for (int i = 0; i < c.entries && i < kMostEntries; ++i) {
         const int k = PlanKind(archetype[i], g_kindArchetype, g_now.kindCount, g_usable, &g_nextPlan);
         g->kindOf[i] = static_cast<int8_t>(k);
     }
-    Log("%s: group %u starts: systemic roster %p (%s, instance %p), %d entries made Oni at its start "
-        "(kinds %s), %.0f m from Jin; %d group(s) live of %d",
+    Log("%s: group %u starts (genuine): systemic roster %p (%s, instance %p), %d entries made Oni at its "
+        "start (kinds %s), %.0f m from Jin; %d group(s) live of %d",
         kName, g->id, reinterpret_cast<void*>(roster),
         inSpawn ? "started in a systemic spawn" : "of a recent systemic spawn",
         reinterpret_cast<void*>(instance), c.entries, KindsText(*g).c_str(),
-        static_cast<double>(c.distM), g_groups.Live(), g_now.groups);
+        static_cast<double>(c.distM), g_groups.Roaming(), g_now.groups);
 }
 
 bool EntryAtStart(uintptr_t roster, int index, uintptr_t entry, uintptr_t* out, bool* may) {
     if (!g_hooksReady.load(std::memory_order_relaxed) || !roster || !out || !may) return false;
     std::lock_guard lock(spawnsys::Lock());
     Group* g = g_groups.Of(roster);
-    if (!g || g->rosterGone || index < 0 || index >= g->entries || index >= kMostEntries) return false;
+    if (!g || !g->genuine || g->rosterGone || index < 0 || index >= g->entries || index >= kMostEntries) {
+        return false;  // not an Oni group's, or the Oni rules (the game's own entry and answer)
+    }
     *out = 0;
     *may = false;
     const int k = g->kindOf[index];
@@ -537,6 +720,22 @@ bool OwnsRoster(uintptr_t roster) {
     return false;
 }
 
+uint32_t AdoptRoster(uintptr_t roster, int size, const char* who, const char** why) {
+    std::lock_guard lock(spawnsys::Lock());
+    return Adopt(roster, size < 1 ? 1 : (size > kMostSize ? kMostSize : size), 'f', who, why);
+}
+
+bool MakeOni(uintptr_t person) {
+    if (!person || !IsPerson(person)) return false;
+    return legends::CallOni(person);
+}
+
+int OniAlive(uint32_t group) {
+    std::lock_guard lock(spawnsys::Lock());
+    Group* g = g_groups.Find(group);
+    return g ? g->oni : -1;
+}
+
 void SetSettings(bool exists, const std::string& text) {
     int bad = 0;
     const Settings s = ParseFile(exists, text.c_str(), &bad);
@@ -563,9 +762,14 @@ void SetSettings(bool exists, const std::string& text) {
         at += static_cast<size_t>(w);
     }
     Log("%s: oni.txt there: ON, up to %d Oni group(s) at once, %d Oni each, one every %.0f s, "
-        "each a roster of the systemic pools made Oni at its start, %.0f to %.0f m from Jin; kinds %s%s",
-        kName, s.groups, s.size, s.everyMs / 1000.0, static_cast<double>(s.nearM),
-        static_cast<double>(s.farM), at ? kinds : "none",
+        "each a roster of the systemic pools %s, %.0f to %.0f m from Jin%s%s%s; adopt %s%s",
+        kName, s.groups, s.size, s.everyMs / 1000.0,
+        s.genuine ? "made of the Legends kinds at its start (genuine)"
+                  : "claimed at its start, its fighters given the Oni rules",
+        static_cast<double>(s.nearM), static_cast<double>(s.farM), s.genuine ? "; kinds " : "",
+        s.genuine ? (at ? kinds : "none") : "", "",
+        s.adoptM > 0.0f ? (std::to_string(static_cast<int>(s.adoptM)) + " m (a standing hostile roster near Jin is claimed too)").c_str()
+                        : "none",
         bad ? "; some words not understood (ignored)" : "");
 }
 
@@ -577,11 +781,14 @@ void Tick(const float eye[3], float yaw, bool playing) {
     if (version != g_seenVersion) {
         std::lock_guard settings(g_settingsLock);
         g_seenVersion = version;
-        if (!g_settings.on && g_now.on) g_groups.Clear();
+        if (!g_settings.on && g_now.on) g_groups.ClearRoaming();
         g_now = g_settings;
         g_banned = 0;
     }
-    if (!g_now.on || !playing || !spawnsys::Ready() || !g_hooksReady.load(std::memory_order_relaxed)) {
+    bool callers = false;  // a caller's groups (the fortress's) live on with oni.txt off
+    g_groups.ForEach([&](Group& g) { callers = callers || g.adopted; });
+    if ((!g_now.on && !callers) || !playing || !spawnsys::Ready() ||
+        !g_hooksReady.load(std::memory_order_relaxed)) {
         return;
     }
     const uint64_t now = GetTickCount64();
@@ -610,6 +817,9 @@ void Tick(const float eye[3], float yaw, bool playing) {
     g_jinKnown = true;
     LearnAndPick(now);
     TakeNotes(jinAt);
+    if (g_now.on && !g_now.genuine && g_now.adoptM > 0.0f && g_groups.StartDue(g_now, now)) {
+        AdoptNear(jinAt, now);
+    }
     Watch(jinAt, now);
     EndGroups(now);
     // The mod adds none in the story's big battles (intro_horde.txt's): those are the horde's.

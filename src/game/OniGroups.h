@@ -26,6 +26,19 @@
 // whose members got no person is not used again. A group ends when its roster ends or its Oni
 // are all down.
 //
+// The Oni rules on the game's own fighters (2026-12-14, feat/legends-oni; the default). The
+// converted rosters above never got a person in any run of 2026-12-12 to 12-14 (every group:
+// "members of brute_oni ... still have no person after 20 s", then "the game made no person in
+// it"): the pools make people only of the kinds they spawned. So a group is now a systemic roster
+// the mod CLAIMS at its start and leaves as the game made it: the game makes its fighters, and each
+// one gets its Oni archetype (legends::CallOni: OniBrute, OniShieldman, OniArcher, OniBerserker, the
+// Legends class rules the swap brings: the archer's rolls, the berserker's guard, the Oni share
+// of a hit and `hits`). Members the mod adds up to `size` are copies of the roster's own entries
+// (the proven path of the bigger groups) and become Oni the same way. `genuine` keeps the old
+// conversion to the Legends kinds (experimental). `adopt <m>` also claims a hostile roster already
+// standing within m of Jin (a camp, a patrol) when a group is due: the quick test, and the
+// fortress's call (AdoptRoster, OniGroupsGame.h).
+//
 // No game or Windows code here (spawn_system_selftest); the game side is OniGroupsGame.cpp.
 
 #include <cmath>
@@ -51,8 +64,15 @@ inline constexpr const char* kName = "oni";
 //   far <m>        nor farther (150; near+10..1000; the pools spawn 120 to 150 m out)
 //   kind <name|hex>  an Oni kind (a prefab) to make, in turn; the first `kind` replaces the
 //                  defaults (at most 6). A kind the spawn manager may not spawn is skipped.
+//                  Used only with `genuine`.
+//   genuine        the old way: each entry's kind made a Legends kind at the roster's start
+//                  (no person came of it in any run so far; experimental)
+//   adopt <m>      also claim a hostile roster already standing within m of Jin (0..300; 0, the
+//                  default: none): Oni found quickly in a test
 
 inline constexpr int kMostGroups = 6;
+inline constexpr int kMostSlots = 12;   // the roaming groups and the adopted (the fortress's) together
+inline constexpr float kMostAdoptM = 300.0f;
 inline constexpr int kMostSize = 8;
 inline constexpr int kMostKinds = 6;
 inline constexpr const char* kDefaultKinds[] = {"brute_oni", "oni_berserker", "shieldman_oni",
@@ -69,6 +89,8 @@ struct Settings {
     float farM = 150.0f;
     uint64_t kinds[kMostKinds] = {};
     int kindCount = 0;
+    bool genuine = false;   // the Legends kinds at the start (the old way); else the Oni rules
+    float adoptM = 0.0f;    // claim a standing hostile roster within this of Jin (0: none)
 };
 
 inline Settings Defaults() {
@@ -79,7 +101,8 @@ inline Settings Defaults() {
 
 inline bool Same(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.groups != b.groups || a.size != b.size || a.everyMs != b.everyMs ||
-        a.nearM != b.nearM || a.farM != b.farM || a.kindCount != b.kindCount) {
+        a.nearM != b.nearM || a.farM != b.farM || a.kindCount != b.kindCount ||
+        a.genuine != b.genuine || a.adoptM != b.adoptM) {
         return false;
     }
     for (int i = 0; i < a.kindCount; ++i) {
@@ -155,6 +178,11 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
         } else if (std::strcmp(w, "far") == 0 && num) {
             s.farM = static_cast<float>(detail::Clamp(v, 10, 1000));
             farGiven = true;
+            ++i;
+        } else if (std::strcmp(w, "genuine") == 0) {
+            s.genuine = true;
+        } else if (std::strcmp(w, "adopt") == 0 && num) {
+            s.adoptM = static_cast<float>(detail::Clamp(v, 0, kMostAdoptM));
             ++i;
         } else if (std::strcmp(w, "kind") == 0 && i + 1 < n && legends::KindOrName(words[i + 1])) {
             if (!kindsGiven) {
@@ -318,6 +346,7 @@ struct ClaimInput {
     int unknown = 0;            // entries whose kind's archetype is not known yet
     int notPlain = 0;           // entries whose archetype has no Oni swap (legends::TargetFor)
     uint32_t usable = 0;        // bit i: kind i loaded, allowed and not banned now
+    bool genuine = false;       // the Legends kinds at the start; else the Oni rules (no kind needed)
 };
 
 inline ClaimWhy Judge(const ClaimInput& c) {
@@ -326,9 +355,11 @@ inline ClaimWhy Judge(const ClaimInput& c) {
     if (!c.systemic) return ClaimWhy::NotSystemic;
     if (c.entries <= 0) return ClaimWhy::NoEntries;
     if (c.entries > kMostEntries) return ClaimWhy::TooMany;
-    if (c.unknown > 0) return ClaimWhy::UnknownKind;
+    // The Oni rules: an entry not seen yet is fine (a person with no Oni counterpart keeps the
+    // game's rules); one known to be no plain Mongol (a villager, an animal) is not.
+    if (c.genuine && c.unknown > 0) return ClaimWhy::UnknownKind;
     if (c.notPlain > 0) return ClaimWhy::NotPlain;
-    if (!c.usable) return ClaimWhy::NoKind;
+    if (c.genuine && !c.usable) return ClaimWhy::NoKind;
     if (c.placeKnown && c.distM < c.nearM) return ClaimWhy::Near;
     if (c.placeKnown && c.distM > c.farM) return ClaimWhy::Far;
     return ClaimWhy::Claimed;
@@ -389,8 +420,26 @@ struct Group {
     bool rosterGone = false;  // its roster ended (the roster end hook)
     bool announced = false;   // the "own roster" line written
     bool bannedSaid = false;  // the members with no person told (and their kinds banned)
-    char evidence = 0;        // 's' started in a pool's spawn, 'i' of a pool's recent instance
+    char evidence = 0;        // 's' started in a pool's spawn, 'i' of a pool's recent instance,
+                              // 'a' adopted standing (`adopt`), 'f' adopted by a caller (the fortress)
+    bool genuine = false;     // its entries made Legends kinds at the start (the old way)
+    bool adopted = false;     // claimed standing (`adopt`, AdoptRoster): not one of the `groups`
+    int oni = 0;              // its people with an Oni archetype now
+    int oniMost = 0;          // the most seen at once (for the log)
 };
+
+// A standing hostile roster `adopt` (or the fortress) may claim: within `adoptM` of Jin, some
+// living fighters, and every living fighter one with an Oni counterpart (no villager or animal).
+inline bool AdoptOk(int living, int notPlain, float distM, float adoptM) {
+    return living > 0 && notPlain == 0 && distM >= 0.0f && distM <= adoptM;
+}
+
+// How many members the mod adds to a group: up to `size`, never past it (the bigger groups'
+// nine times crashed: a group is never made bigger than kMostSize by the Oni).
+inline int Wanted(int size, int members) {
+    if (size > kMostSize) size = kMostSize;
+    return size > members ? size - members : 0;
+}
 
 // Whether a group still wants members of the mod now: only once the game made a person of its
 // own (its kinds are loaded and the encounter asked for them).
@@ -411,6 +460,8 @@ inline bool Ended(const Group& g, bool rosterLive, int ours, uint64_t nowMs) {
     if (!g.id) return false;
     if (!rosterLive) return true;
     if (g.persons <= 0) return nowMs >= g.startMs && nowMs - g.startMs >= kNoneGiveUpMs;
+    // An Oni-rules group whose people the game made and the mod has none left to add ends when
+    // none is alive (the same as below; g.alive counts the game's own).
     return !Filling(g, nowMs) && ours <= 0 && g.alive <= 0;
 }
 
@@ -422,13 +473,21 @@ public:
         for (const Group& g : at_) n += g.id ? 1 : 0;
         return n;
     }
+    // The roaming ones (`groups` counts only these; the adopted do not).
+    int Roaming() const {
+        int n = 0;
+        for (const Group& g : at_) n += g.id && !g.adopted ? 1 : 0;
+        return n;
+    }
     // A new group may start: fewer than `groups` live, and `every` passed since the last start.
     bool StartDue(const Settings& s, uint64_t nowMs) const {
-        if (!s.on || s.groups <= 0 || s.kindCount <= 0 || Live() >= s.groups) return false;
+        if (!s.on || s.groups <= 0 || (s.genuine && s.kindCount <= 0) || Roaming() >= s.groups) return false;
         return lastStartMs_ == 0 || nowMs - lastStartMs_ >= s.everyMs;
     }
     // A group of `roster` (its own, converted at its start) with `entries` entries.
-    Group* Start(uintptr_t roster, int entries, int size, uint64_t nowMs) {
+    // `adopted` (a caller's, the fortress's): not counted in `groups`, and the roaming timer is
+    // left as it is.
+    Group* Start(uintptr_t roster, int entries, int size, uint64_t nowMs, bool adopted = false) {
         if (!roster || Of(roster)) return nullptr;
         for (Group& g : at_) {
             if (g.id) continue;
@@ -437,10 +496,11 @@ public:
             if (nextId_ == 0) nextId_ = 1;
             g.roster = roster;
             g.entries = entries;
-            g.wanted = size > entries ? size - entries : 0;
+            g.wanted = Wanted(size, entries);
             g.startMs = nowMs;
             for (int8_t& k : g.kindOf) k = -1;
-            lastStartMs_ = nowMs;
+            g.adopted = adopted;
+            if (!adopted) lastStartMs_ = nowMs;
             return &g;
         }
         return nullptr;
@@ -468,7 +528,14 @@ public:
             if (g.id) f(g);
         }
     }
-    // A load (or the switch off): every group forgotten, the next may start at once.
+    // The switch off: the roaming groups forgotten (the adopted stay with their caller).
+    void ClearRoaming() {
+        for (Group& g : at_) {
+            if (!g.adopted) g = Group{};
+        }
+        lastStartMs_ = 0;
+    }
+    // A load: every group forgotten, the next may start at once.
     void Clear() {
         for (Group& g : at_) g = Group{};
         lastStartMs_ = 0;
@@ -476,7 +543,7 @@ public:
     uint64_t lastStartMs() const { return lastStartMs_; }
 
 private:
-    Group at_[kMostGroups] = {};
+    Group at_[kMostSlots] = {};
     uint32_t nextId_ = 1;
     uint64_t lastStartMs_ = 0;
 };

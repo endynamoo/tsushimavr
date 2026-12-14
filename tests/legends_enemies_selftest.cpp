@@ -539,7 +539,37 @@ void TestCostumes() {
                                       ComposeIds(game, kMostIds + 1, extras, 3, false, out, kMostIds) == 0);
 }
 
+// Oni called by name (oni.txt's groups, the fortress): the calls kept, and what each becomes.
+void TestCalled() {
+    Called c;
+    Check("called: add", c.Add(0x10, 1000) && c.Has(0x10) && c.count() == 1);
+    Check("called: twice is once", c.Add(0x10, 2000) && c.count() == 1);
+    Check("called: never 0", !c.Add(0, 1000));
+    uintptr_t out[Called::kSize] = {};
+    Check("called: taken", c.Take(out, Called::kSize, 1000 + kCalledMs) == 1 && out[0] == 0x10);
+    Check("called: expired", c.Take(out, Called::kSize, 1000 + kCalledMs + 1) == 0 && c.count() == 0);
+    for (int i = 0; i < Called::kSize; ++i) c.Add(0x100 + static_cast<uintptr_t>(i) * 8, 5);
+    Check("called: full refuses", !c.Add(0x9999, 5) && c.count() == Called::kSize);
+    c.Remove(0x100);
+    Check("called: room after a removal", c.Add(0x9999, 5));
+    c.Clear();
+    Check("called: cleared", c.count() == 0);
+
+    Check("call: a brute seen a second swaps",
+          CallFateOf(true, true, true, false, kBrute, kSwapAfterMs) == CallFate::Swap);
+    Check("call: seen too briefly waits", CallFateOf(true, true, true, false, kBrute, 10) == CallFate::Wait);
+    Check("call: not in the world waits", CallFateOf(true, false, true, false, kBrute, 5000) == CallFate::Wait);
+    Check("call: not a person yet waits", CallFateOf(false, false, false, false, -1, 0) == CallFate::Wait);
+    Check("call: dead is done", CallFateOf(true, true, false, false, kBrute, 5000) == CallFate::Done);
+    Check("call: booked is done", CallFateOf(true, true, true, true, kOniBrute, 5000) == CallFate::Done);
+    Check("call: already Oni is done", CallFateOf(true, true, true, false, kOniArcher, 5000) == CallFate::Done);
+    Check("call: an archer becomes an Oni archer",
+          CallFateOf(true, true, true, false, kArcher, 5000) == CallFate::Swap && TargetFor(kArcher, -1) == kOniArcher);
+    Check("call: Una has no counterpart", CallFateOf(true, true, true, false, kUna, 5000) == CallFate::NoCounterpart);
+}
+
 int main() {
+    TestCalled();
     TestCostumes();
     TestStoryBattle();
     TestPhase2();

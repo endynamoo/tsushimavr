@@ -25,12 +25,32 @@ void Remove();
 // roster of the systemic pools that starts while a group is due may be made an Oni group.
 void AtRosterStart(uintptr_t roster);
 // The roster start's MaySpawn answer for entry `index` (`entry`, the game's own) of `roster`: if the
-// roster is an Oni group's, true, with `out` the entry to make instead (its kind an Oni kind) and
+// roster is a `genuine` Oni group's (the old way), true, with `out` the entry to make instead (its kind an Oni kind) and
 // `may` the spawn manager's answer for it (false: no member, `out` 0).
 bool EntryAtStart(uintptr_t roster, int index, uintptr_t entry, uintptr_t* out, bool* may);
 // The roster end's hook: the group's roster is gone.
 void AtRosterEnd(uintptr_t roster);
 // Whether `roster` is an Oni group's own (the bigger groups and the hosts leave it alone).
 bool OwnsRoster(uintptr_t roster);
+
+// --- For other features (the fortress: Oni on fortified levels), the game's thread ------------
+//
+// The Oni go through the one spawn system: a group is a roster of the game's whose fighters get
+// the Oni rules (their Oni archetype: legends::CallOni), filled through spawnsys::Spawn up to
+// `size` (1..8; never more: nine times a group crashed the game once). Every group ends at a load
+// (adopt again after it), when its roster ends, or when its Oni are all down.
+
+// Makes `roster` (a hostile roster of the game's, e.g. a fortress garrison's, or one the caller
+// filled through spawnsys::Spawn) an Oni group: each of its living fighters becomes Oni, and the
+// mod adds members up to `size`. `who` names the caller in the log. Returns the group's id (the
+// same id if it is one already), or 0 with `why` (legends_enemies.txt off, a villager or animal
+// in it, no living fighter, no free slot). Not counted in oni.txt's `groups`; it works with oni.txt
+// off too (legends_enemies.txt must be on: it is shipped on).
+uint32_t AdoptRoster(uintptr_t roster, int size, const char* who, const char** why);
+// One person (a fighter with an Oni counterpart: a brute, shield, archer or sword) gets the Oni
+// rules within about a second. False if not taken (see legends::CallOni).
+bool MakeOni(uintptr_t person);
+// How many of a group's fighters are Oni and alive now; -1 if the group has ended.
+int OniAlive(uint32_t group);
 
 }  // namespace tsv::onigroups
