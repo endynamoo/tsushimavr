@@ -111,7 +111,7 @@ void LogGame(Mode mode) {
         "stereo_on.txt %s, native stereo %s%s",
         width, height, GameAaName(aa), GameUpscalerName(method), quality, pairs ? "there" : "not there",
         native ? "on" : "not on", Exists(L"vr_aa.txt") ? "; vr_aa.txt chose it" : "");
-    Log("upscale: %s", ModeLine(aa, method, native, pairs).c_str());
+    Log("upscale: %s", ModeLine(aa, method, native, pairs, mode == Mode::Fsr && Current().perEye).c_str());
     const char* advice = Advice(aa, method, pairs, native, mode, Current().perEye);
     if (advice[0]) Log("upscale: %s", advice);
 }
@@ -146,6 +146,8 @@ struct PerEye {
     EyeRouter router;
     bool firstSeen[2] = {false, false};
     bool configureWarned = false;
+    bool createSeen = false;      // the game's upscale context was made through the watch
+    bool noTwinWarned = false;    // a dispatch on a context without a twin was logged
     DWORD thread = 0;  // the first dispatch's thread
     ffx::FloatCoords2D jitter[2]{};
     float frameMs[2] = {0.0f, 0.0f};
@@ -382,7 +384,13 @@ ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void*
                 std::lock_guard lock(g_watch.lock);
                 g_watch.named = context ? *context : nullptr;
             }
-            if (g_perEye && context) MakeTwin(*context, desc, memCb);
+            if (g_perEye && context) {
+                {
+                    std::lock_guard lock(g_eye.lock);
+                    g_eye.createSeen = true;
+                }
+                MakeTwin(*context, desc, memCb);
+            }
         }
     }
     return result;
@@ -583,6 +591,23 @@ ffx::ReturnCode HookDispatch(ffx::Context* context, const ffx::Header* desc) {
             }
         }
         if (name) LogProvider(context, "at a dispatch");
+        if (name && g_perEye) {
+            // FSR per eye needs the game's create call (the twin is made from its description).
+            // A context the watch never saw made (made before the watch, or its twin failed):
+            // one history for both eyes, said once.
+            bool warn = false, seen = false;
+            {
+                std::lock_guard lock(g_eye.lock);
+                warn = !g_eye.noTwinWarned && (!context || *context != g_eye.game || !g_eye.twin);
+                if (warn) g_eye.noTwinWarned = true;
+                seen = g_eye.createSeen;
+            }
+            if (warn) {
+                Log("upscale: fsr per eye: the game dispatches on an FSR context without a right eye's "
+                    "context (%s): one history for both eyes, as without per_eye (logged once)",
+                    seen ? "its twin was not made, see above" : "the mod did not see it made");
+            }
+        }
         if (report) {
             if (implausible == dispatches) {
                 Log("upscale: fsr: %d dispatches in 5 s; their numbers do not read as expected "

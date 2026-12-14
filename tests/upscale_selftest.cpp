@@ -126,6 +126,14 @@ void TestModeLine() {
     Check("mode: temporal with alternating eyes points at the warning",
           has(ModeLine(5, 0, false, true), "while the eyes alternate"));
     Check("mode: mono", has(ModeLine(5, 2, false, false), "in mono"));
+    Check("mode: FSR per eye under native stereo is not the warning",
+          has(ModeLine(5, 0, true, true, true), "each eye its own FSR context") &&
+              !has(ModeLine(5, 0, true, true, true), "warning") &&
+              has(ModeLine(1, 2, true, false, true), "each eye its own FSR context"));
+    Check("mode: per eye needs FSR and native stereo",
+          has(ModeLine(1, 0, true, false, true), "SMAA because native stereo") &&
+              has(ModeLine(4, 1, true, false, true), "see the warning") &&
+              has(ModeLine(5, 0, false, true, true), "while the eyes alternate"));
     Check("mode: the fall-back warns only when temporal", FallbackWarning(5, 2)[0] != 0 &&
                                                               FallbackWarning(4, 1)[0] != 0 &&
                                                               FallbackWarning(1, 0)[0] == 0 &&
@@ -215,6 +223,56 @@ void TestRouter() {
     Check("router: a frame time over a second is the mod's", big.frameByMod && Near(big.frameMs, 20.0f));
     const Route clamp = f.Next(in(0, 1040, 0.0f));
     Check("router: the mod's frame time is at least 1 ms", clamp.frameByMod && Near(clamp.frameMs, 1.0f));
+}
+
+// FSR per eye with the launcher's native stereo words (2026-12-14: present_key=frame,
+// pace=pair, history_eyes=1, ...): a long run of ticks with skipped second renders, a right
+// dispatch that lands late on a job thread (still before the next tick's left render, B5 step 1),
+// pauses (AER) and camera cuts. Each dispatch must go to the context of the eye that rendered it:
+// a left image never into the right eye's history or the other way round (the smear).
+void TestRouterSession() {
+    EyeRouter r;
+    uint64_t rights = 0, now = 5000, seed = 12345;
+    int crossed = 0, routedL = 0, routedR = 0, resetsAfterWarm = 0, unrouted = 0;
+    bool paused = false;
+    const auto rnd = [&](int n) {
+        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<int>((seed >> 33) % static_cast<uint64_t>(n));
+    };
+    for (int tick = 0; tick < 5000; ++tick) {
+        now += 11;  // 90 pairs a second (pace=pair)
+        if (tick % 1000 == 500) paused = true;   // a pause (Backoff, or the menu)
+        if (tick % 1000 == 530) paused = false;
+        RouteIn left;
+        left.twin = true;
+        left.pairs = !paused;
+        left.rightRenders = rights;
+        left.gameFrameMs = 11.1f;
+        left.nowMs = now;
+        left.gameReset = tick % 777 == 0;  // a camera cut now and then
+        const Route l = r.Next(left);
+        if (paused) {
+            ++unrouted;
+            if (l.routed) ++crossed;
+            continue;
+        }
+        if (!l.routed || l.eye != 0) ++crossed;
+        ++routedL;
+        if (rnd(20) == 0) continue;  // the second render skipped (busy, skinning): no right render
+        ++rights;                    // RunSecond: g_rightRenders before RunCalls
+        RouteIn right = left;
+        right.rightRenders = rights;
+        right.gameFrameMs = 0.1f;  // the frozen clock
+        right.nowMs = now + static_cast<uint64_t>(rnd(4));  // on a job thread, a little later
+        const Route rr = r.Next(right);
+        if (!rr.routed || rr.eye != 1) ++crossed;
+        ++routedR;
+        if (tick > 600 && tick % 1000 > 540 && tick % 777 != 0 && rr.reset) ++resetsAfterWarm;
+        if (!rr.frameByMod || rr.frameMs < 1.0f) ++crossed;  // the right eye's frame time is the mod's
+    }
+    Check("router session: no dispatch crosses to the other eye's context", crossed == 0);
+    Check("router session: both eyes routed", routedL > 4000 && routedR > 3500 && unrouted > 100);
+    Check("router session: the right eye keeps its history (few resets once warm)", resetsAfterWarm < 20);
 }
 
 void TestPerEyeAdvice() {
@@ -587,6 +645,7 @@ int main() {
     TestModeLine();
     TestFfx();
     TestRouter();
+    TestRouterSession();
     TestPerEyeAdvice();
     TestFrameGen();
     TestDraw();

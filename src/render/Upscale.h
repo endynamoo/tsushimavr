@@ -218,8 +218,14 @@ inline const char* GameTemporalName(unsigned aa, unsigned method) {
 // The start's line: which anti-aliasing is in effect and why (the launcher's rule,
 // LauncherCore.h ChooseVrAa: SMAA in stereo, native or alternating, as the game keeps one
 // history for both eyes). `native`: native stereo `on` runs; `pairs`: stereo_on.txt.
-inline std::string ModeLine(unsigned aa, unsigned method, bool native, bool pairs) {
+// `perEye`: upscale.txt `fsr per_eye` (each eye its own FSR context under native stereo).
+inline std::string ModeLine(unsigned aa, unsigned method, bool native, bool pairs, bool perEye = false) {
     const char* temporal = GameTemporalName(aa, method);
+    const bool fsr = method == 2 || (method == 0 && aa == 5);
+    if (native && perEye && fsr) {
+        return std::string(temporal) +
+               " with native stereo, each eye its own FSR context (upscale.txt fsr per_eye; testing)";
+    }
     if (native) {
         if (temporal) return std::string(temporal) + " with native stereo on (see the warning below)";
         return std::string(GameAaName(aa)) +

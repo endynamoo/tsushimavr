@@ -300,10 +300,12 @@ inline const std::vector<Choice>& NativeStereoChoices() {
 }
 
 // The line under the Graphics page's native stereo pick (the owner, 2026-12-12: SMAA with it;
-// SMAA T2x looked good too and is the player's choice; FSR, DLSS and XeSS are coming).
+// SMAA T2x looked good too and is the player's choice). FSR per eye (each eye its own FSR
+// history, docs/UPSCALE.md) is the testing choice on the Picture page's Sharpness; DLSS and XeSS
+// are coming.
 inline constexpr const wchar_t* kNativeStereoLabel = L"\U0001F9EA Native stereo";
 inline constexpr const wchar_t* kNativeStereoNote =
-    L"Experimental. Use SMAA (or SMAA T2x, your choice) with it; FSR, DLSS and XeSS are coming.";
+    L"Experimental. Use SMAA (or SMAA T2x) with it; testing: FSR per eye (Picture, Sharpness). DLSS, XeSS: coming.";
 
 // The native stereo pick that native_stereo.txt holds: its index in NativeStereoChoices(). No
 // file, or a file that does not ask for `on`, is Off; `on` with `fallback` after it, the third.
@@ -906,7 +908,7 @@ inline const std::vector<Setting>& Settings() {
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // Native stereo (docs/NATIVE-STEREO.md): no silent fall-back (the owner, 2026-12-09).
-        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"\U0001F9EA Experimental: native stereo, both eyes in each frame (use SMAA, or SMAA T2x, with it; FSR, DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
+        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"\U0001F9EA Experimental: native stereo, both eyes in each frame (use SMAA, or SMAA T2x, with it; testing: the game's FSR per eye, Sharpness above; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
@@ -1705,6 +1707,15 @@ inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuK
                              bool perEyeFsr = false) {
     std::wstring line = L"VR anti-aliasing: ";
     line += VrAaName(pick.aa);
+    if (pick.forced && native && perEyeFsr && !kPerEyeHistory) {
+        // vr_aa.txt is over all: FSR per eye works only when it leaves the game an FSR.
+        if (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative) {
+            return line + L" (vr_aa.txt, Mod, Picture), each eye its own FSR history (Sharpness: FSR per eye; "
+                          L"testing).";
+        }
+        return line + L" (vr_aa.txt, Mod, Picture). Sharpness asks for FSR per eye, which needs FSR: set "
+                      L"VR anti-aliasing (Mod, Picture) to Automatic or an FSR.";
+    }
     if (pick.forced) return line + L" (vr_aa.txt, Mod, Picture).";
     if (native && perEyeFsr && !kPerEyeHistory && pick.aa == VrAa::Fsr) {
         line += L", because native stereo is on and Sharpness asks for FSR per eye (each eye its own "
