@@ -77,6 +77,12 @@ bool g_settingsKnown = false;
 std::mutex g_lock;  // the book and the seen list (the game's thread; the damage hook too)
 Book g_book;
 Seen g_seen;
+// Oni called by name (CallOni: oni.txt's groups, the fortress). Its own lock: the callers hold
+// the spawn system's, and nothing under g_lock takes that one, but this keeps the two apart.
+std::mutex g_calledLock;
+Called g_called;
+std::atomic<uint64_t> g_calledSwaps{0}, g_calledNone{0};
+int g_noCounterpartSaid = 0;
 Sent g_sent;                // the mod's own hits lately (NoteSent)
 float g_share = kOniShare;  // what the game lands of a hit on a swapped enemy, learned
 uint64_t g_lastScan = 0;
@@ -642,7 +648,10 @@ void LooksPerson(uintptr_t object, int32_t archetype) {
         const uintptr_t flavor = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
         uint64_t id = 0;
         for (int k = 0; rows && k < n && k < kMostFlavorRows && !id; ++k) {
-            if (Get<uintptr_t>(rows + static_cast<uintptr_t>(k) * 16 + 8, 0) == flavor) {
+            // The row's second word is a holder: +0x9D4D70 hands on [holder] (2026-12-14: the
+            // probe compared the holder itself, so every worn flavor read "?").
+            const uintptr_t holder = Get<uintptr_t>(rows + static_cast<uintptr_t>(k) * 16 + 8, 0);
+            if (holder == flavor || (holder && Get<uintptr_t>(holder, 0) == flavor)) {
                 id = Get<uint64_t>(rows + static_cast<uintptr_t>(k) * 16, 0);
             }
         }
@@ -965,6 +974,8 @@ void Remove() {
     g_seen.Clear();
     g_sent.Clear();
     g_swapped.store(0);
+    std::lock_guard calls(g_calledLock);
+    g_called.Clear();
 }
 
 void SetSettings(bool exists, const std::string& text) {
@@ -1083,6 +1094,8 @@ void Tick(uintptr_t jin, bool playing) {
     if (jin && jin != g_lastJin) {
         g_lastJin = jin;  // a load: who was seen is seen anew
         g_seen.Clear();
+        std::lock_guard calls(g_calledLock);
+        g_called.Clear();
     }
     Sweep(s.on);
     if (s.on && playing && jin && !count.hooked && !g_saidNoWorld) {
@@ -1100,9 +1113,62 @@ void Tick(uintptr_t jin, bool playing) {
         if (!first || now - first < kSwapAfterMs) continue;
         SwapOne(f.who, f.archetype, to);
     }
+    // The Oni called by name (oni.txt's groups, the fortress): swapped whatever `chance` says,
+    // anywhere in the world (not only within 80 m), once seen for kSwapAfterMs.
+    if (s.on && playing && jin && !g_faulted.load()) {
+        uintptr_t called[Called::kSize] = {};
+        int m = 0;
+        {
+            std::lock_guard calls(g_calledLock);
+            m = g_called.Take(called, Called::kSize, now);
+        }
+        for (int i = 0; i < m && !g_faulted.load(); ++i) {
+            const uintptr_t who = called[i];
+            const bool person = IsPerson(who);
+            const int32_t a = person ? ArchetypeNow(who) : -1;
+            const bool inWorld = person && debugtools::InWorld(who);
+            uint64_t seenFor = 0;
+            if (inWorld) {
+                const uint64_t first = g_seen.Note(who, now);
+                seenFor = first ? now - first : 0;
+            }
+            const CallFate fate =
+                CallFateOf(person, inWorld, person && Alive(who), g_book.Find(who) != nullptr, a, seenFor);
+            if (fate == CallFate::Wait) continue;
+            if (fate == CallFate::Swap) {
+                NameClass(a);
+                SwapOne(who, a, TargetFor(a, -1));
+                if (g_book.Find(who)) g_calledSwaps.fetch_add(1, std::memory_order_relaxed);
+            } else if (fate == CallFate::NoCounterpart) {
+                g_calledNone.fetch_add(1, std::memory_order_relaxed);
+                if (g_noCounterpartSaid++ < 8) {
+                    Log("%s: called Oni %llX is a %s: no Oni counterpart (keeps the game's rules)", kName,
+                        static_cast<unsigned long long>(who), animal::Name(a));
+                }
+            }
+            std::lock_guard calls(g_calledLock);
+            g_called.Remove(who);
+        }
+    }
     g_seen.Prune(now, kForgetMs);
     g_swapped.store(g_book.count(), std::memory_order_relaxed);
 }
+
+bool CallOni(uintptr_t person) {
+    if (!person || !g_ready.load(std::memory_order_relaxed) || g_faulted.load(std::memory_order_relaxed) ||
+        !Current().on) {
+        return false;
+    }
+    std::lock_guard calls(g_calledLock);
+    return g_called.Add(person, GetTickCount64());
+}
+
+bool CallsTaken() {
+    return g_ready.load(std::memory_order_relaxed) && !g_faulted.load(std::memory_order_relaxed) &&
+           Current().on;
+}
+
+uint64_t CalledSwaps() { return g_calledSwaps.load(std::memory_order_relaxed); }
 
 void OnDamage(uintptr_t target, uintptr_t hit) {
     if (g_swapped.load(std::memory_order_relaxed) == 0 || g_faulted.load(std::memory_order_relaxed)) {

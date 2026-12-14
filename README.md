@@ -483,12 +483,12 @@ All 🧪 experimental. How to cast each one, with two hands, one hand or two fis
 
 - ✅ Bigger fights and more groups in the open world, and invasions overrun
 - ✅ Several melee enemies attack at once, and archers shoot in turns
-- 🔜 Legends Oni in single player (`legends_enemies.txt`): Oni members with Oni rules and their Oni masks; the
-  Mongols stay the game's own
+- 🧪 New: Legends Oni in single player (`oni.txt`, `legends_enemies.txt`): two roaming Oni groups of three beside
+  the Mongols. Each fighter fights by the Legends class rules: Oni archers roll away, Oni berserkers guard and
+  answer, and the Oni take more hits. The Mongols stay the game's own. The Oni masks aren't in yet
 - ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger (the spawner's crash is fixed in the pre-beta and it ran in the headset with no rosters lost). The file can ask
   for more (up to `size 12`, `animals` for wildlife), but nine times crashed the game in testing. Use a spare save
   slot: a camp may keep its extras in your save
-- 🧪 New: Legends Oni in groups of their own, made by the game itself
 - 🧪 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype; new: it follows the Oni
   that are still alive, and fades when they're dead
 - 🧪 Mongols and Oni as two separate sides: two Oni groups of three appear beside the game's Mongol groups

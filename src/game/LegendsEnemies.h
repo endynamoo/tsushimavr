@@ -663,4 +663,83 @@ private:
     Record at_[kSize] = {};
 };
 
+// --- Oni called by name (oni.txt's groups and the fortress, 2026-12-14) ------------------------
+//
+// The people handed over by OniGroupsGame (MakeOni) get their Oni archetype whatever `chance`
+// says: the same swap, book, `hits` and killing-blow restore as phase 1. A call is kept until he
+// is swapped, dead, not a fighter with an Oni counterpart, or kCalledMs passed.
+inline constexpr uint64_t kCalledMs = 120000;
+
+class Called {
+public:
+    static constexpr int kSize = 64;
+    // False if there is no room (the oldest call is never pushed out: a group asks again).
+    bool Add(uintptr_t who, uint64_t ms) {
+        if (!who) return false;
+        if (Has(who)) return true;
+        for (Call& c : at_) {
+            if (!c.who) {
+                c = Call{who, ms ? ms : 1};
+                return true;
+            }
+        }
+        return false;
+    }
+    bool Has(uintptr_t who) const {
+        if (!who) return false;
+        for (const Call& c : at_) {
+            if (c.who == who) return true;
+        }
+        return false;
+    }
+    void Remove(uintptr_t who) {
+        for (Call& c : at_) {
+            if (c.who && c.who == who) c = Call{};
+        }
+    }
+    // The calls still current at `ms` (the expired dropped), at most `most`.
+    int Take(uintptr_t* out, int most, uint64_t ms) {
+        int n = 0;
+        for (Call& c : at_) {
+            if (!c.who) continue;
+            if (ms >= c.ms && ms - c.ms > kCalledMs) {
+                c = Call{};
+                continue;
+            }
+            if (n < most) out[n++] = c.who;
+        }
+        return n;
+    }
+    int count() const {
+        int n = 0;
+        for (const Call& c : at_) n += c.who ? 1 : 0;
+        return n;
+    }
+    void Clear() { *this = Called(); }
+
+private:
+    struct Call {
+        uintptr_t who = 0;
+        uint64_t ms = 0;
+    };
+    Call at_[kSize] = {};
+};
+
+// What to do with a called person now: swap him, wait (not in the world yet, or seen too
+// briefly), or drop the call (dead, already Oni, or no Oni counterpart).
+enum class CallFate { Swap, Wait, Done, NoCounterpart };
+inline CallFate CallFateOf(bool person, bool inWorld, bool alive, bool booked, int32_t archetype,
+                           uint64_t seenMs) {
+    if (booked) return CallFate::Done;
+    if (!person || !inWorld) return CallFate::Wait;
+    if (!alive) return CallFate::Done;
+    if (archetype >= 0 && TargetFor(archetype, -1) < 0) {
+        const bool oni = archetype == kOniBrute || archetype == kOniShieldman ||
+                         archetype == kOniArcher || archetype == kOniBerserker;
+        return oni ? CallFate::Done : CallFate::NoCounterpart;
+    }
+    if (archetype < 0) return CallFate::Wait;
+    return seenMs >= kSwapAfterMs ? CallFate::Swap : CallFate::Wait;
+}
+
 }  // namespace tsv::legends
