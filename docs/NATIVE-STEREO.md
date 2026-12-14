@@ -2641,6 +2641,95 @@ frustum is the right eye's, 6.4 cm over.
    Then **`own_light=0`**, 30 s, back to 1. Say which one (if any) made the right eye match.
 Send the log; the lines: `ns-right-radius 10 s:` (one per step), `B12-A 10 s:`, `B12-D 10 s:`.
 
+## B13-shared-shadows. One shadow tile cache for both eyes, and why the sun's maps cannot simply be shared (2026-12-14, `tile_left=`; branch feat/ns-shared-shadows)
+
+Code: `src/game/StereoSharedShadows.h` (pure, `stereo_shared_shadows_selftest`),
+`src/game/StereoSharedShadowsGame.cpp`; call sites in `SyncStereoGame.cpp` marked
+`ns-shared-shadows`. **Not tried in the headset.**
+
+### The shadow tile cache (view kind 3) and `tile_left=1` [static + the probe]
+
+The probe of B13-right-radius (12:52) saw view 3 (`+0x33C8580`) drawn in alternation: the left
+render its even entries, the right the odd ones. View 3 is made with kind 3 (`+0x35804`: `mov
+edx, 3`), and frame view's fit `+0x653E50` sends kind 3 to `+0x6561C0` (`+0x653EC4`). That is not
+a cascade set but a cache of 256 shadow tiles (an 8 x 32 grid, one array texture, the tile as the
+slice: `+0x64E690`'s kind-3 branch, one struct for both renders). Each fit releases the view's
+entries, then (the usual case) takes the next dirty tile after a round-robin cursor `+0x14AD920`
+(`(cursor + 1) & 0xFF`, dirty bits at `[view+0x1D0]`) and sets it up (`+0x656600`); the drawer
+`+0x6456A0` clears its bit once drawn. So under native stereo **each render refreshes a tile of
+its own**: within a pair the right eye sees one tile more than the left (k + 1), the cursor runs
+twice as fast, and which eye's render (its proxy items, its LOD) drew a tile alternates tile by
+tile. The probe saw only the first 8 tiles (its table), so the alternation happens far more often
+than its `drawn 3/0` counts. The tiles cover the world beyond the sun's cascades: **this is the
+first suspect for a tree-shadow radius that differs in the right eye, and for flicker there**.
+The probe's one differing uploaded matrix (70% of ticks, index changing) fits it too: the right
+render uploads another tile's matrix [guess].
+
+`tile_left=1` (off by default, live): in the second render a hook at `+0x6562AC` (after the
+release, before any pick) goes to the function's end `+0x6565A2`, the game's own exit when
+nothing needs a refresh. The right render sets up no tile, draws none (as on a clean frame), and
+the cursor does not move: only the left render refreshes the cache, one tile a pair, and both eyes
+of a pair sample one cache. The right render also stops drawing a tile (a little GPU saved).
+
+Log: at start `sync stereo: ns-shared-shadows places: the shadow tile cache ... found and hooked`;
+at each change `ns-shared-shadows words: tile_left=N (...)`; every 10 s while on `ns-shared-shadows
+10 s: tile_left=1: tile fits L left, R right (S right picks skipped); round-robin tiles picked P
+left, Q right (last a, b)`. With pairs running, S is about R and Q is 0.
+
+### The sun's maps cannot be shared as B13 planned [static]
+
+The plan (the crash of 11:38, above) was to let the right render draw its cascades into a
+throwaway target and sample the left eye's maps. The two maps (`+0x33B32E8`, `+0x33B3910`,
+3072 x 3072 D32, created by `+0x64DAF0` -> `+0x64D980(struct, 0x1800002, size)`) are **scratch
+textures used in turn**, not a cache:
+- `+0x6451C0` (the sun view's draw) lists the drawable cascades, then queues for each cascade i a
+  **screen-space mask pass** `+0x64FB70` (the eye's depth + cascade i's map -> the sun's shadow
+  mask `[+0x338AEF0]+0x48`) right after its draw, and makes the draw of cascade i wait for the mask
+  of cascade i - 2 (`rdx = list[i-2]+0xF8`): cascade i draws into map (i & 1) only after the
+  mask pass that read cascade i - 2 from that map.
+- The draw traces agree: map A is cleared and drawn twice a frame, map B once (3 cascades drawn),
+  each time between DEPTH_WRITE and SRV transitions.
+
+So after the left render the maps hold only its last two cascades. A right eye that samples them
+gets cascade 2's map in place of cascade 0's: the nearest shadows wrong. Sharing needs one texture
+per cascade. The way that keeps the game's own path:
+1. Make two more sun maps with the game's own code (`+0x4DBB90` constructs a struct, `+0x64D980`
+   creates it as A and B are made), and send cascades 2 and 3 to them at `+0x64E87B` (after
+   `+0x64E690` picks A or B by `[cascade+0xA8] & 1`), in both renders while pairs run. Each
+   cascade then has its own map, and the right render's mask passes find the left's maps intact.
+2. In the right render, drop only the GPU work of the sun maps' draws at the D3D12 level (the
+   clear and the draws while a sun map is the bound depth target; every barrier, list and CPU
+   preparation kept): a CreateDepthStencilView hook maps a DSV to its resource, the maps'
+   resources come from the structs' texture objects.
+Not built: it costs 75 MB of VRAM and D3D12 hooks on every draw, and its gain is not measured.
+**Measure first**: the B13 line's `GPU took Y ms a right image` with the sun's draws dropped in
+the right render (a diagnostic word that leaves the right eye's sun shadows wrong for the test).
+The budget guess (B13-perf) is 0.7-1.5 ms of the right image's ~17 ms.
+
+### Other GPU work both eyes repeat
+
+| Work | Per render now | Same for both eyes? | Share how | Saving (guess) |
+|---|---|---|---|---|
+| Shadow tile cache (view kind 3) | one tile a render | yes (world tiles) | `tile_left=1` (built) | one tile draw a pair, small |
+| Sun cascade maps | 3-4 x 3072^2 depth | yes (one fit, `cascades=left`) | four maps + D3D12 skip (above) | 0.7-1.5 ms |
+| Other shadow views `+0x33C8370` (kind 1-2, parity textures), `+0x33B2C50` | per render | yes | as the sun's, after it | small (few casters: `1.1 2/2`) |
+| Particles' simulation | once a pair (B5) | - | done | - |
+| Wind and grass time (step 41) | per render, dt 0 in the second | yes | already cheap | ~0 |
+| Sky's sun/moon query | per render | fixed (`sky_query=1`) | done | - |
+| Sky/atmosphere LUTs, cloud shadows | per render | yes (one sun) | not found yet | 0.1-0.3 ms |
+| Light culling (clusters) | per render | no (each eye's frustum) | no | - |
+| The sun's shadow mask, fog, lighting, post | per render | no (each eye's pixels) | no | - |
+
+### Headset test (3 minutes, outdoors in the sun, trees at 30-100 m)
+
+1. `on` as now plus `shadow_probe=1`, stand still 20 s: note the right-eye radius/flicker.
+2. Add `tile_left=1` live. Close one eye, then the other: the same tree shadows at a distance in
+   both eyes, no flicker in the right eye? Log `ns-shared-shadows words: tile_left=1`, then the 10
+   s line: `S right picks skipped` about the pairs, `Q right` 0; the probe's line: the `3.x drawn`
+   counts only on the left (`drawn n/0`), and fewer ticks with a differing matrix.
+3. Take it out for 20 s (the A/B's other half).
+Send `tsushimavr.log`.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from
