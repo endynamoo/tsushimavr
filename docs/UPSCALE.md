@@ -43,7 +43,20 @@ game's AA or upscaler is temporal in stereo, alternating or native. If native st
 falls back to alternating eyes while the game's picture is temporal, `upscale: WARNING: native
 stereo fell back ...` once (the game's AA cannot be changed while it runs).
 
-## The launcher's automatic choice (2026-12-09)
+## The launcher's automatic choice (2026-12-09; native stereo's since 2026-12-14)
+
+**Since 2026-12-14** (the owner, after a headset session with FSR native AA and `fsr per_eye
+sharpen 0.3`: "looks great"): with native stereo on, the launcher's Automatic is **the game's FSR
+native AA with FSR per eye**: `ChooseVrAa` gives `FsrNative` (AA 5, no upscaler, the same as
+`vr_aa.txt` `fsr_native`), and at Play (and at the Graphics page's native stereo pick) the
+launcher writes `upscale.txt` `fsr per_eye sharpen 0.3`, keeping the player's own FSR sharpening
+when the file already had `fsr ... sharpen <n>` (`NativeUpscaleText`). Turning native stereo
+back to Off puts the shipped `sharpen 0.6` back. `vr_aa.txt` stays over all: `smaa` there keeps
+SMAA and leaves `upscale.txt` alone; SMAA and SMAA T2x stay selectable. **Alternate eyes are
+unchanged**: SMAA, the shipped `sharpen 0.6`. Log: `upscale.txt for native stereo on: fsr per_eye
+sharpen 0.3` in the launcher's log.
+
+The 2026-12-09 rule, still the one for alternate eyes:
 
 The owner: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". **In stereo** (native stereo,
 `native_stereo.txt` `on`, or alternating eyes, `stereo_on.txt`) the launcher writes SMAA and no
@@ -79,13 +92,13 @@ docs/HEADSET-RESOLUTION.md.
 5. **Best with mono** (untick "Stereo in matched pairs"), where FSR's one history is right. With
    matched pairs it shares one history between the eyes (above); compare it with A.
 
-## FSR 4 per eye (`fsr per_eye`, 2026-12-09, built, not headset-tested; needs native stereo's test mode)
+## FSR 4 per eye (`fsr per_eye`, 2026-12-09; headset-tested and native stereo's default since 2026-12-14)
 
 Native stereo (`native_stereo.txt` `on`) renders the left eye and then the right in each tick,
 but the game makes **one** FSR context, and an FSR context owns its history: so far FSR blended
 each eye with the other's last image (bout 244's doubling), and the launcher writes SMAA. With
 `upscale.txt` **`fsr per_eye`** (`fsr per_eye sharpen 0.3`; the launcher's Picture page,
-Sharpness, "Testing: the game's FSR per eye ...") the right eye gets its own context.
+Sharpness, "The game's FSR per eye ...: native stereo's default") the right eye gets its own context.
 
 **The API path** (static, read-only: `GhostOfTsushima.exe`'s import table). The game imports
 from `amd_fidelityfx_dx12.dll` (1.0.1.41314, the FidelityFX API of SDK 1.1.x, FSR 3.1) exactly
@@ -131,9 +144,11 @@ on`). `per_eye` is read at start (the twin is made with the game's context). Wit
 (menus, paused, AER fallback) every dispatch goes to the game's context as before.
 
 **The launcher** (`LauncherCore.h` `ChooseVrAa`, `UpscalePerEye`): with native stereo on and
-`upscale.txt` `fsr per_eye`, VR gets **the game's FSR at Quality on any GPU** (FSR 4 from the
-driver on an RX 9000; only FSR has a context per eye: DLSS and XeSS stay one history), and the
-Graphics page says why. Without `per_eye` it is SMAA as before. `vr_aa.txt` is still over all.
+Automatic VR anti-aliasing, VR gets **the game's FSR native AA on any GPU** (FSR 4 from the
+driver on an RX 9000; only FSR has a context per eye: DLSS and XeSS stay one history), the
+launcher writes `upscale.txt` `fsr per_eye` (`NativeUpscaleText`), and the Graphics page says
+why. (Before 2026-12-14: FSR at Quality, and only when `upscale.txt` already said `per_eye`;
+else SMAA.) `vr_aa.txt` is still over all.
 `kPerEyeHistory` (every upscaler) stays false.
 
 **Log** (`upscale: fsr per eye: ...`): `on: the game's FSR context gets a twin`, `the right eye's
@@ -226,8 +241,9 @@ The log lines to send (`tsushimavr.log`):
   lower with skipped second renders), `right twice 0`, `failed 0/0`, resets a handful at most
   (cuts, loads), `no own previous camera 0/0` while walking.
 
-Back to the stopgap: Sharpness "Sharpen, medium" and `vr_aa.txt` `smaa`. When right in the
-headset: make `fsr per_eye` the default under native stereo (`ChooseVrAa`, the Sharpness default).
+Back to the stopgap: Sharpness "Sharpen, medium" and `vr_aa.txt` `smaa`. Done 2026-12-14: the
+owner found it right in the headset, so `fsr per_eye` is the default under native stereo
+(`ChooseVrAa`, `NativeUpscaleText`; "The launcher's automatic choice" above).
 
 ### DLSS and XeSS per eye (feasibility only, 2026-12-14)
 

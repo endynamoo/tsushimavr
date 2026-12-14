@@ -962,12 +962,36 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     }
     // Decapitation stage 3 (Decap.h): his head flies, unless it cannot (then it is hidden, stage 1).
     const decap::Cut dc = DecapCut(p, rows);
-    char flight[520] = "";
-    const bool flying = decap::CanFly(c.fly, flight, sizeof(flight)) &&
-                        decap::Take(dc, c.fly, g_ignore, flight, sizeof(flight));
+    char flight[640] = "";
+    // flying-head (2026-12-14): `head_fly fragment`, the default: his shown head groups' meshes fly
+    // with a palette of their own and the stump stays (DecapFragmentGame.cpp); a group that cannot
+    // fly so is hidden as `clean` hides it. Refused: `clean`.
+    bool fragment = false;
+    HeadPlan rest;  // the groups hidden all the same
+    if (c.fly.fly == decap::Fly::Fragment) {
+        decap::fragment::Group groups[kMostGroups];
+        int n = 0;
+        for (int k = 0; k < own.plan.hideCount && n < kMostGroups; ++k) {
+            bool known = false;
+            if (Removed(b.target, own.plan.hide[k], &known) || !known) continue;
+            const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.hide[k]) * kGroupSize;
+            decap::fragment::Group& g = groups[n];
+            g.index = own.plan.hide[k];
+            if (!Read(rec, g.mesh, 4)) continue;
+            ReadValue(rec + 0x38, &g.children);
+            ++n;
+        }
+        fragment = decap::fragment::Take(dc, c.fly, g_ignore, groups, n, rest.hide, &rest.hideCount, flight,
+                                         sizeof(flight));
+    }
+    const bool flying = c.fly.fly == decap::Fly::Fragment
+                            ? fragment
+                            : decap::CanFly(c.fly, flight, sizeof(flight)) &&
+                                  decap::Take(dc, c.fly, g_ignore, flight, sizeof(flight));
     int hid = 0, stumps = 0;
     bool fault = false;
     if (!flying) hid = HideShown(b.target, rows, own.plan, &fault);
+    else if (fragment) hid = HideShown(b.target, rows, rest, &fault);
     // The stumps always, as DISMEMBER's step 4 shows its stumps without a test.
     for (int k = 0; k < own.plan.stumpCount && !fault; ++k) {
         const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.stump[k]) * kGroupSize;
@@ -987,10 +1011,16 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     char blood[160];
     Bleed(p, rows, c, v.bloodOption, blood, sizeof(blood));
     char neckBlood[480];
-    decap::Bleed(dc, c.fly, flying, v.bloodOption, neckBlood, sizeof(neckBlood));
+    // The fragment's head is drawn apart from his skeleton: the spray goes on the stump (as `clean`).
+    decap::Bleed(dc, c.fly, flying && !fragment, v.bloodOption, neckBlood, sizeof(neckBlood));
     g_lastHeadMs = now;
-    char head[640];
-    if (flying) {
+    char head[900];
+    if (fragment) {
+        std::snprintf(head, sizeof(head),
+                      "his HEAD FLIES apart from a clean stump (`head_fly fragment`, no spawn: his head's meshes drawn "
+                      "with a palette of their own, his skeleton untouched; %d group(s) hidden all the same; %s)",
+                      hid, flight);
+    } else if (flying) {
         std::snprintf(head, sizeof(head),
                       "his HEAD FLIES (the mod's puppet head, no spawn: %d head group(s) left shown, %d shown "
                       "(reads back); %s)",

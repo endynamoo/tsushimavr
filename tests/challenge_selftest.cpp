@@ -135,8 +135,7 @@ void TestThumbRest() {
 // Controllers without a thumb rest (ThumbSense.h, 2026-12-12): the thumb resting on the left stick.
 void TestThumbSense() {
     namespace ts = tsv::thumbsense;
-    // The 0-forever case (a translated binding: the thumb rest reads 0, never 1): the raw sensors
-    // alone wait for a 1 that never comes; thumb sense moves the hand to the stick after 3 minutes.
+    // The thumb rest untouched for a long while: nothing moves the hand to the stick by itself.
     {
         RestBeat beat;
         RestInput in;
@@ -148,24 +147,39 @@ void TestThumbSense() {
             in.now = t;
             fired = fired || beat.Update(in).fire;
         }
-        Check("thumb sense: the raw dead rest never starts it (the old lock-out)", !fired);
+        Check("thumb sense: the raw untouched rest never starts it", !fired);
+        // 2026-12-14: thumb_rest.txt Yes (or no file) keeps the thumb rest however long it goes
+        // untouched while the stick is used (the old Auto moved it to the stick after 3 minutes).
+        const ts::Mode mode = ts::Decide(ts::ParsePick(false, ""), 1);
         ts::Hand hand;
         ts::Reading r;
         uint64_t t = 0;
-        for (int i = 0; t <= ts::kDeadRestMs; ++i, t += 500) {
-            r = hand.Update(ts::Pick::Auto, ts::Mode::Rest, {t, 0, i % 2, 0.0f, false});
+        for (int i = 0; t <= 5 * 60 * 1000; ++i, t += 500) {
+            r = hand.Update(mode, {t, 0, i % 2, 0.0f, false});
         }
-        RestBeat fixed;
+        RestBeat stick;
         RestOutput out;
         for (uint64_t u = t; u <= t + 1000; u += 50) {
-            r = hand.Update(ts::Pick::Auto, ts::Mode::Rest, {u, 0, 1, 0.0f, false});
+            r = hand.Update(mode, {u, 0, 1, 0.0f, false});
             in.now = u;
             in.thumb = ts::DownOf(r.state);
             in.onStick = r.mode == ts::Mode::Stick;
-            out = fixed.Update(in);
+            out = stick.Update(in);
             if (out.fire) break;
         }
-        Check("thumb sense: the dead rest no longer locks it out", out.fire && out.by == ThumbBy::Stick);
+        Check("thumb sense: after 5 minutes the stick alone still starts nothing (Yes)", !out.fire);
+        RestBeat rest;
+        const uint64_t from = t + 2000;
+        for (uint64_t u = from; u <= from + 1000; u += 50) {
+            r = hand.Update(mode, {u, 1, 0, 0.0f, false});
+            in.now = u;
+            in.rest = 1;
+            in.thumb = ts::DownOf(r.state);
+            in.onStick = r.mode == ts::Mode::Stick;
+            out = rest.Update(in);
+            if (out.fire) break;
+        }
+        Check("thumb sense: after 5 minutes the thumb rest starts it", out.fire && out.by == ThumbBy::Rest);
     }
     // thumb_rest.txt No on a Quest: the thumb rest alone does not start it; the stick does.
     {

@@ -144,6 +144,7 @@ enum : int {
     kIdSwitchList,    // Mod: the list of the mod's switch files
     kIdOpenSwitch,    // Mod: open the picked file in Notepad
     kIdThumbRest,     // Controls: the Thumb rest pick (thumb_rest.txt, a player's pick)
+    kIdThumbWarn,     // home: "Check Thumb Rest Settings" under Play (LauncherCore.h ThumbRestWarning)
     kIdNativeStereo,  // Graphics: the experimental Native stereo pick (native_stereo.txt, a player's pick)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
@@ -632,6 +633,25 @@ bool DevLauncher() {
 // No first-start settings and no new defaults from the launcher (2026-12-10): the mod writes
 // its own shipped defaults, once each (core/ShippedDefaults.h).
 
+extern installer::FileLog* g_log;  // below
+
+// upscale.txt for native stereo (LauncherCore.h NativeUpscaleText): FSR per eye with it and an
+// FSR in the game, back to the shipped sharpening without it. One line in the launcher's log.
+void SyncNativeUpscale(const std::wstring& game, bool native, bool fsr) {
+    if (game.empty()) return;
+    const std::wstring path = game + L"upscale.txt";
+    const std::string current = Exists(path) ? ReadText(path) : std::string();
+    const std::string text = NativeUpscaleText(native, fsr, current);
+    if (text.empty()) return;
+    const bool ok = WriteText(path, text);
+    if (g_log) {
+        std::string line = text;
+        while (!line.empty() && line.back() == '\n') line.pop_back();
+        g_log->Line(std::string("upscale.txt for native stereo ") + (native ? "on" : "off") + ": " + line +
+                    (ok ? "" : " (not written)"));
+    }
+}
+
 bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, GraphicsKey().c_str(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key) !=
@@ -655,16 +675,18 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
         }
     }
     const Profile& profile = flat ? s->flatProfile : s->vr;
-    // The VR anti-aliasing (LauncherCore.h ChooseVrAa): SMAA in stereo (native or alternating
-    // eyes: the game keeps one history for both), the profile's own in mono, vr_aa.txt over all.
+    // The VR anti-aliasing (LauncherCore.h ChooseVrAa): with native stereo the game's FSR native
+    // AA, each eye its own FSR history (2026-12-14); SMAA with alternating eyes (the game keeps
+    // one history for both), the profile's own in mono, vr_aa.txt over all.
+    const bool nativeOn = !flat && NativeStereoOn(ReadText(s->game + L"native_stereo.txt"));
     const VrAa vrAa =
         flat ? VrAa::Keep
-             : ChooseVrAa(NativeStereoOn(ReadText(s->game + L"native_stereo.txt")),
-                          Exists(s->game + L"stereo_on.txt"), g_system.Kind(),
+             : ChooseVrAa(nativeOn, Exists(s->game + L"stereo_on.txt"), g_system.Kind(),
                           HighPixels(ReadText(s->game + L"resolution.txt"), profile.height),
                           ParseVrAa(ReadText(s->game + L"vr_aa.txt")),
                           UpscalePerEye(ReadText(s->game + L"upscale.txt")))
                    .aa;
+    if (nativeOn) SyncNativeUpscale(s->game, true, vrAa == VrAa::Fsr || vrAa == VrAa::FsrNative);
     Values values;
     if (profile.own) {
         for (const auto& [name, value] : s->originals) {
@@ -763,6 +785,7 @@ HWND g_homeStatus = nullptr, g_homeFix = nullptr, g_homeRecheck = nullptr, g_mod
 HWND g_banner = nullptr, g_bannerText = nullptr, g_bannerButton = nullptr, g_versionText = nullptr;
 Fix g_homeAction = Fix::None;
 HWND g_playButton = nullptr;
+HWND g_thumbWarn = nullptr;  // home: "Check Thumb Rest Settings", only on a mismatch
 int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_autoUpdate = nullptr;  // home: Auto update (Installer.h DecideAuto)
 HWND g_saveChoice = nullptr;  // home: Your save (save.txt)
@@ -1245,6 +1268,29 @@ void ShowStatus() {
     Check(g_skipHome, g_state.skipLauncher);
     Check(g_autoUpdate, g_state.autoUpdate);
     Check(g_skipSettings, g_state.skipLauncher);
+
+    // "Check Thumb Rest Settings" (LauncherCore.h ThumbRestWarning): the Thumb rest pick against
+    // what the controller reported on the last run. Under Play, below whatever buttons show.
+    {
+        bool warn = false;
+        if (!g_state.game.empty()) {
+            const std::wstring pickPath = g_state.game + L"thumb_rest.txt";
+            const bool pickThere = Exists(pickPath);
+            warn = ThumbRestWarning(pickThere, pickThere ? ReadText(pickPath) : std::string(),
+                                    ReadText(g_state.game + L"tsushimavr_state.txt"));
+        }
+        int row = kHomeButtonsTop + g_homeShift;
+        if (counting || home.fix != Fix::None || home.level == Level::Problem) row += 52;
+        if (g_startMode.safe && !counting) row += 52;
+        SetWindowPos(g_thumbWarn, nullptr, S(kWidth / 2 - 140), S(row), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        static int saidWarn = -1;
+        if (saidWarn != (warn ? 1 : 0)) {
+            saidWarn = warn ? 1 : 0;
+            if (g_log) g_log->Line(warn ? "thumb rest: the pick disagrees with the controller's last report: warning shown"
+                                        : "thumb rest: no warning (the pick agrees, or no report yet)");
+        }
+        ShowWindow(g_thumbWarn, warn ? SW_SHOW : SW_HIDE);
+    }
 
     // The banner: only when there is something to install, or an install is running.
     const bool offer = f.updateFix == Fix::Install || f.updateFix == Fix::Update;
@@ -1864,7 +1910,7 @@ void ShowThumbRest() {
 }
 
 // The player changed the Thumb rest pick: thumb_rest.txt (a player's pick, LauncherCore.h
-// PlayerPickFiles). Auto takes the file away.
+// PlayerPickFiles). Yes takes the file away (no file is Yes).
 void ApplyThumbRest() {
     const int index = Picked(g_thumbRest);
     const std::vector<Choice>& choices = ThumbRestChoices();
@@ -1880,6 +1926,7 @@ void ApplyThumbRest() {
     if (g_log) g_log->Line(std::string("thumb rest pick: ") + Utf8Of(choices[static_cast<size_t>(index)].label) + (ok ? "" : " (not written)"));
     if (!ok) Message(L"Could not write thumb_rest.txt in the game folder.", MB_ICONERROR);
     ShowThumbRest();
+    ShowStatus();  // the warning under Play follows the pick
 }
 
 void BuildControlsPage(HWND page) {
@@ -1982,6 +2029,10 @@ void BuildHomePage(HWND page) {
                         playTop + playHeight + 48, kWidth - 120, 26, 0, g_bold);
     g_homeFix = Button(page, L"", kWidth / 2 - 176, kHomeButtonsTop, 200, 40, kIdHomeFix);
     g_homeRecheck = Button(page, L"Recheck", kWidth / 2 + 36, kHomeButtonsTop, 140, 40, kIdRecheck);
+    g_thumbWarn = Button(page, kThumbRestWarning, kWidth / 2 - 140, kHomeButtonsTop, 280, 40, kIdThumbWarn);
+    Tip(g_thumbWarn, L"Your Thumb rest pick does not match what your controllers reported in the last game. "
+                     L"Opens Controls, where the Thumb rest pick is.");
+    ShowWindow(g_thumbWarn, SW_HIDE);
 
     g_cancelSkip = Button(page, L"Stop", kWidth / 2 - 100, kHomeButtonsTop, 200, 40, kIdCancelSkip);
     ShowWindow(g_cancelSkip, SW_HIDE);
@@ -2181,6 +2232,13 @@ void ApplyNativeStereo() {
     const bool ok = text ? WriteText(path, text) : Remove(path);
     if (g_log) g_log->Line(std::string("native stereo pick: ") + Utf8Of(choices[static_cast<size_t>(index)].label) + (ok ? "" : " (not written)"));
     if (!ok) Message(L"Could not write native_stereo.txt in the game folder.", MB_ICONERROR);
+    // Sharpness follows: FSR per eye with native stereo when the VR anti-aliasing leaves the game
+    // an FSR (Automatic, or an FSR pick), the shipped sharpening without it.
+    if (ok) {
+        const VrAa forced = ParseVrAa(SettingText(L"vr_aa.txt"));
+        const bool fsr = forced == VrAa::Keep || forced == VrAa::Fsr || forced == VrAa::FsrNative;
+        SyncNativeUpscale(g_state.game, text != nullptr && NativeStereoOn(text), fsr);
+    }
     ShowHeadset();
 }
 
@@ -2284,8 +2342,8 @@ void BuildGraphicsPage(HWND page) {
         SendMessageW(g_nativeStereo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
     }
     Tip(g_nativeStereo, L"Experimental: both eyes rendered in each frame, instead of one eye per frame (alternate eye "
-                        L"rendering). Heavier; lower the Scale for more speed. Use SMAA (or SMAA T2x) with it, or "
-                        L"(testing) the game's FSR per eye: Picture page, Sharpness.");
+                        L"rendering). Heavier; lower the Scale for more speed. Its anti-aliasing is the game's FSR per "
+                        L"eye (FSR 4 on a Radeon RX 9000), set at Play; SMAA stays selectable (Picture page).");
     y += 32;
     g_headsetInfo = Text(page, L"", 32, y, 720, 20, nullptr, color::kDim);
     y += 20;
@@ -3655,6 +3713,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdPlay: Play(); break;
                 case kIdSettings: ShowPage(kGraphicsPage); break;
                 case kIdControls: ShowPage(kControlsPage); break;
+                case kIdThumbWarn:
+                    ShowPage(kControlsPage);
+                    if (g_thumbRest) SetFocus(g_thumbRest);
+                    break;
                 case kIdGotIt: ShowPage(kPlayPage); break;
                 case kIdDontShow:
                     if (code == BN_CLICKED) {

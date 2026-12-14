@@ -21,8 +21,9 @@
 // - jin_buffs (empty: no buff asked) and training_mode (not read by the mod);
 // - fsr_framegen (2026-12-14, render/FsrFrameGen.h): EXPERIMENTAL and opt-in until seen in the
 //   headset; it needs FSR per eye (the launcher's Picture page lists it with a test tube);
-// - ui_window (2026-12-14, xr/UiWindow.h): EXPERIMENTAL and opt-in until seen in the headset (the
-//   launcher's Picture page lists it with a test tube);
+// - ui_window (2026-12-14, render/UiCapture.h, vr-ui-capture): the UI captured alone for the VR
+//   window; experimental until seen in the headset with the window layer (feat/vr-ui-layer,
+//   xr/UiWindow.h; the launcher's Picture page lists it with a test tube).
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
 //   the game's own scroll model not found yet; MapScroll.h).
 // - game_hud (2026-12-11, xr/GameHud.h): `on` with no file, today's HUD, until `minimal` and
@@ -234,9 +235,11 @@ inline const std::vector<Default>& All() {
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
         // Native stereo's own profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): used
         // only while native stereo's pairs run; alternate eyes keep foliage.txt's and
-        // shadow_distance.txt's. The values are the defaults, written out to be edited live.
+        // shadow_distance.txt's. The values are the defaults, written out to be edited live: the
+        // set the owner tested in the headset on 2026-12-14 ("looks good", "bake it in"), with
+        // shadows 1: 2x sun shadows made the tree-top shadow shapes flicker (the owner, 14:22).
         {L"stereo_profile.txt",
-         "grass 2\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
+         "grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").

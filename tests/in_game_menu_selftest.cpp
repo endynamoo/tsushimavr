@@ -111,13 +111,39 @@ void TestRouting() {
 }
 
 void TestLetGo() {
+    ig::Buttons all;
+    all.a = all.b = true;
+    all.trigger[0] = all.trigger[1] = all.grip[0] = all.grip[1] = true;
+    const ig::Buttons none;
     ig::LetGo l;
-    Check("not armed: free", !l.Update(true));
+    Check("not armed: free", !l.Update(all).any());
     l.Arm();
-    Check("armed and held: neutral", l.Update(true));
-    Check("still held", l.Update(true));
-    Check("let go: free", !l.Update(false));
-    Check("pressed again: free", !l.Update(true));
+    Check("armed and held: kept", l.Update(all).any());
+    Check("still held", l.Update(all).any());
+    Check("let go: free", !l.Update(none).any());
+    Check("pressed again: free", !l.Update(all).any());
+    // The owner, 2026-12-14: out of the War table with a grip held, Jin could not walk until it
+    // was let go. Only that grip is kept; the others are the game's, and each frees on its own.
+    ig::LetGo g;
+    ig::Buttons grip;
+    grip.grip[1] = true;
+    g.Arm();
+    ig::Buttons held = g.Update(grip);
+    Check("war table: only the held grip is kept", held.grip[1] && !held.grip[0] && !held.a && !held.b &&
+                                                       !held.trigger[0] && !held.trigger[1]);
+    ig::Buttons more = grip;
+    more.a = true;
+    more.trigger[0] = true;
+    held = g.Update(more);
+    Check("war table: a new press after the close is the game's", held.grip[1] && !held.a && !held.trigger[0]);
+    ig::Buttons two = all;
+    ig::LetGo t;
+    t.Arm();
+    t.Update(two);
+    two.grip[0] = false;
+    held = t.Update(two);
+    Check("each button frees on its own release", !held.grip[0] && held.grip[1] && held.a);
+    Check("free once the last is let go", !g.Update(none).any() && !g.holding());
 }
 
 void TestGameMenuWatch() {

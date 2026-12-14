@@ -36,11 +36,13 @@ bool Near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps;
 
 void Words() {
     Settings s = Parse(false, "grass 4");
-    Check(!s.file && s.on && s.grass == 2.0f && s.flowers == 2.0f && s.farLayer == 1.5f &&
+    // The owner's headset-tested set (2026-12-14): grass 4, flowers 6, far 1.5, bushes 1.5,
+    // shadows 1 (2 flickered the tree-top shadows), near game, lod 3.
+    Check(!s.file && s.on && s.grass == 4.0f && s.flowers == 6.0f && s.farLayer == 1.5f &&
               s.bushes == 1.5f && s.shadows == 1.0f && s.nearShadows == kNearGame && s.lod == 3.0f,
           "no file: the defaults, in force (near: the game's)");
     s = Parse(true, "");
-    Check(s.file && s.on && s.grass == 2.0f, "an empty file: the defaults");
+    Check(s.file && s.on && s.grass == 4.0f, "an empty file: the defaults");
     s = Parse(true, "grass 3\nflowers=4\nFAR 2\nbushes 1\nshadows 1.5\nnear 2.5\nlod 2\n");
     Check(s.grass == 3.0f && s.flowers == 4.0f && s.farLayer == 2.0f && s.bushes == 1.0f &&
               s.shadows == 1.5f && s.nearShadows == 2.5f && s.lod == 2.0f,
@@ -54,13 +56,13 @@ void Words() {
     s = Parse(true, "near off\n");
     Check(s.nearShadows == kNearGame, "near off is near game");
     s = Parse(true, "grass 9\nflowers 0\nnear 10\nlod 0.1\nshadows x\n");
-    Check(s.grass == 2.0f && s.flowers == 2.0f && s.nearShadows == kNearGame && s.lod == 3.0f &&
+    Check(s.grass == 4.0f && s.flowers == 6.0f && s.nearShadows == kNearGame && s.lod == 3.0f &&
               s.shadows == 1.0f,
           "out of range or not a number: the defaults");
     s = Parse(true, "# grass 4\ngrass 1.5 # a note\nnear 1\nnear 2\n");
     Check(s.grass == 1.5f && s.nearShadows == 2.0f, "comments, the last wins");
     s = Parse(true, "grass\n");
-    Check(s.grass == 2.0f, "a word without a value");
+    Check(s.grass == 4.0f, "a word without a value");
     Check(Same(Parse(true, "near 2"), Parse(true, "near=2\n")), "Same");
     Check(!Same(Parse(true, "near 2"), Parse(true, "near 3")), "not Same");
     Check(!Same(Parse(false, ""), Parse(true, "")), "the file's presence counts");
@@ -86,6 +88,8 @@ void Layers_() {
     tsv::foliage::Targets a = Layers(t, s, false);
     Check(a.scale[tsv::foliage::kGrass] == 4.0f && a.scale[tsv::foliage::kFlowers] == 6.0f,
           "not in force: foliage.txt's");
+    s.grass = 2.0f;  // other than foliage.txt's, so the profile's are seen
+    s.flowers = 2.0f;
     a = Layers(t, s, true);
     Check(a.scale[tsv::foliage::kGrass] == 2.0f && a.scale[tsv::foliage::kFlowers] == 2.0f &&
               a.scale[tsv::foliage::kFar] == 1.5f && a.scale[tsv::foliage::kBushes] == 1.5f &&
