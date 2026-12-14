@@ -10171,6 +10171,12 @@ struct BeltBody {
 };
 BeltBody g_beltBody;                      // the pose's thread
 std::atomic<float> g_beltRunScale{1.0f};  // the belt's reach while running (RunScale), for the grab system
+// fix/belt-height: the belt line's lift over joint 3 (torsogadgets::BeltLift, cm), from
+// calibration.ini's eye height and torso_gadgets.txt's belt_up, set where the files are read; the
+// player's eye height (0 not calibrated) and belt_up, for the log.
+std::atomic<float> g_gadgetBeltLift{torsogadgets::BeltLift(0.0f, 0.0f)};
+std::atomic<float> g_playerEyeCm{0.0f};
+std::atomic<float> g_gadgetBeltUp{0.0f};
 // The belt gadgets' places on the armour this image (MeasureGadgets), for the gear's spots
 // (DriveGear, after it on the same thread). Model space.
 bool g_beltOn[torsogadgets::kItems] = {};
@@ -17522,6 +17528,7 @@ torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& to
     }
     body.wristKnown = leftHand && leftTracked;
     body.wristUpKnown = body.wristKnown;
+    body.beltLift = g_gadgetBeltLift.load(std::memory_order_relaxed);  // fix/belt-height
     return body;
 }
 
@@ -19595,11 +19602,13 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                         in[a][0] = d[0] * f.forward[0] + d[1] * f.forward[1] + d[2] * f.forward[2];
                         in[a][1] = d[0] * f.left[0] + d[1] * f.left[1] + d[2] * f.left[2];
                         in[a][2] = d[0] * f.up[0] + d[1] * f.up[1] + d[2] * f.up[2];
+                        // fix/belt-height: the belt's from its raised line, as kPlaces' offsets.
+                        if (anchors[a] == tg::Anchor::Belt) in[a][2] -= body.beltLift;
                         got[a] = true;
                     }
                 }
                 ++spotLogs;
-                Log("gadget spot: %s pressed at chest {%.1f, %.1f, %.1f}%s and belt {%.1f, %.1f, "
+                Log("gadget spot: %s pressed at chest {%.1f, %.1f, %.1f}%s and belt line {%.1f, %.1f, "
                     "%.1f}%s (forward, left, up cm)",
                     side == 0 ? "LG" : "RG", in[0][0], in[0][1], in[0][2],
                     got[0] ? "" : " (not known)", in[1][0], in[1][1], in[1][2],
@@ -19651,7 +19660,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
             float from[3], way[3];
             for (int k = 0; k < 3; ++k) {
-                from[k] = frame.at[k] + pl.offset[2] * frame.up[k];
+                from[k] = frame.at[k] + (pl.offset[2] + body.beltLift) * frame.up[k];  // at the belt line
                 way[k] = pl.offset[0] * frame.forward[k] + pl.offset[1] * frame.left[k];
             }
             const float wl = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
@@ -19683,6 +19692,23 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     beltsurface::HalfDepth(pl.item == tg::Item::Gourd) + beltsurface::kPad, beltsurface::kPad, speed,
                     runScale);
             }
+        }
+        if (say && beltKnown) {
+            // fix/belt-height: where the belt line is, every 10 s. Jin's floor is his root (z 0);
+            // the player's is the eye height less the same eye-to-belt drop (the hands are placed
+            // from the head, 1:1).
+            const float line = frame.at[2] + body.beltLift;
+            const float playerEye = g_playerEyeCm.load(std::memory_order_relaxed);
+            const float belowEye = eye[2] - line;
+            char you[96] = "you: not calibrated (calibration.ini)";
+            if (playerEye > 0.0f) {
+                std::snprintf(you, sizeof(you), "for you %.0f cm over the floor (your eye %.0f)",
+                              playerEye - belowEye, playerEye);
+            }
+            Log("gadgets: the belt line %.1f cm over the hips (joint 3, at %.0f): %.0f cm over his feet, "
+                "%.0f below his eye; %s; belt_up %.1f",
+                body.beltLift, frame.at[2], line, belowEye, you,
+                g_gadgetBeltUp.load(std::memory_order_relaxed));
         }
         if (say) saidTick = tick;
     }
@@ -26309,13 +26335,45 @@ void ControlThread() {
             const bool exists = switches::SwitchOn(g_dir, L"torso_gadgets.txt");
             float numbers[10] = {};
             int count = 0;
+            std::string text;
             if (exists) {
                 switches::Stream file(g_dir, L"torso_gadgets.txt");
-                while (count < 10 && file >> numbers[count]) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) text.resize(4096);
+                std::istringstream in(text);
+                while (count < 10 && in >> numbers[count]) {
                     ++count;
                 }
             }
             const torsogadgets::Config gadgets = torsogadgets::Parse(exists, numbers, count);
+            {
+                // fix/belt-height: the belt line from the player's eye height (calibration.ini)
+                // and "belt_up <cm>" in torso_gadgets.txt.
+                std::string ini;
+                {
+                    switches::Stream cal(g_dir, L"calibration.ini");
+                    if (cal) {
+                        ini.assign(std::istreambuf_iterator<char>(cal), std::istreambuf_iterator<char>());
+                        if (ini.size() > 8192) ini.resize(8192);
+                    }
+                }
+                const float playerEye = torsogadgets::CalibratedEyeHeight(ini.c_str());
+                const float beltUp = torsogadgets::ParseBeltUp(text.c_str());
+                const float lift = torsogadgets::BeltLift(playerEye, beltUp);
+                const float was = g_gadgetBeltLift.exchange(lift, std::memory_order_relaxed);
+                g_playerEyeCm.store(playerEye, std::memory_order_relaxed);
+                g_gadgetBeltUp.store(beltUp, std::memory_order_relaxed);
+                static bool said = false;
+                if (!said || was != lift) {
+                    said = true;
+                    Log("gadgets: the belt raised %.1f cm over his hip joint (joint 3) to the waist: the "
+                        "player's eye height %.1f cm%s, the belt line %.0f%% of it (%.1f cm below the "
+                        "eye), belt_up %.1f (torso_gadgets.txt)",
+                        lift, playerEye > 0.0f ? playerEye : torsogadgets::kRestEye[2],
+                        playerEye > 0.0f ? " (calibration.ini)" : " (not calibrated: Jin's own)",
+                        torsogadgets::kBeltShareOfEye * 100.0f, torsogadgets::BeltBelowEye(playerEye), beltUp);
+                }
+            }
             const torsogadgets::Config was = xr::GadgetConfig();
             if (gadgets.on != was.on || gadgets.reach != was.reach ||
                 gadgets.throwSpeed != was.throwSpeed || gadgets.heal != was.heal ||
