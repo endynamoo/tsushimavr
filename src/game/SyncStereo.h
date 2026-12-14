@@ -1739,6 +1739,46 @@ inline const char* NoPairName(NoPair why) {
     return "?";
 }
 
+// ns-pairs-drop: NoPair::NotPosed split into its real causes, for the 10 s line. The camera hook
+// (CameraProbe.cpp OnSetPose) counts each main-view SetPose it leaves unposed, by why; at the
+// frame end the counts that moved since the last frame end say why this tick was not posed. None
+// moved: the game made no SetPose of the main view at all (the VR menu's pause, a load).
+enum class Unposed : uint8_t {
+    GameMenu,    // the game's menu camera (+0xA38D31: the pause menu, the map, the title)
+    Cutscene,    // another scripted camera (a cutscene, a dialogue, a finisher's own camera)
+    Unreadable,  // the gameplay camera, its matrix unreadable
+    Warp,        // only a warp (a spawn, a fast travel's placement)
+    VrMenu,      // no SetPose of the main view while the mod's VR menu is up (its pause)
+    NoSetPose,   // no SetPose of the main view, and no VR menu (a load, the game's own pause)
+};
+inline constexpr int kUnposedCount = 6;
+
+inline const char* UnposedName(Unposed u) {
+    switch (u) {
+        case Unposed::GameMenu: return "a game menu or the map";
+        case Unposed::Cutscene: return "a cutscene or scripted camera";
+        case Unposed::Unreadable: return "the gameplay camera unreadable";
+        case Unposed::Warp: return "a warp only";
+        case Unposed::VrMenu: return "the VR menu's pause (no SetPose)";
+        case Unposed::NoSetPose: return "no SetPose of the main view (a load or a pause)";
+    }
+    return "?";
+}
+
+// The camera hook's counts of main-view SetPoses it left unposed (CameraProbe.h MainSkips).
+struct MainSkips {
+    uint64_t menu = 0, cutscene = 0, unreadable = 0, warp = 0;
+};
+
+// Why a tick was not posed, from the counts at this frame end and at the last one.
+inline Unposed UnposedWhy(const MainSkips& now, const MainSkips& before, bool vrMenu) {
+    if (now.menu != before.menu) return Unposed::GameMenu;
+    if (now.cutscene != before.cutscene) return Unposed::Cutscene;
+    if (now.unreadable != before.unreadable) return Unposed::Unreadable;
+    if (now.warp != before.warp) return Unposed::Warp;
+    return vrMenu ? Unposed::VrMenu : Unposed::NoSetPose;
+}
+
 inline constexpr uint64_t kNoPairWarnMs = 10000;
 
 struct NoPairWatch {

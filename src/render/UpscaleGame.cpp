@@ -161,6 +161,7 @@ struct PerEye {
         int modResets[2] = {0, 0};
         int notOwnPrev[2] = {0, 0};
         int modFrames[2] = {0, 0};
+        int cutKept = 0;  // ns-pairs-drop: right resets not sent (native stereo's own cut)
         int twice[2] = {0, 0};
         int unrouted = 0;
         int unroutedResets = 0;
@@ -479,6 +480,7 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
     in.ownPrev[0] = marks.ownPrev[0];
     in.ownPrev[1] = marks.ownPrev[1];
     in.gameReset = up.reset;
+    in.rightOwnCut = marks.rightOwnCut;  // ns-pairs-drop
     in.gameFrameMs = up.frameTimeDelta;
     in.nowMs = now;
     ffx::Context twin = nullptr;
@@ -501,6 +503,7 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
             ++e.n.dispatches[i];
             if (route.reset) ++e.n.resets[i];
             if (route.resetByMod) ++e.n.modResets[i];
+            if (route.cutKept) ++e.n.cutKept;  // ns-pairs-drop
             if (!in.ownPrev[i]) ++e.n.notOwnPrev[i];
             if (route.frameByMod) ++e.n.modFrames[i];
             if (route.sameEyeTwice) ++e.n.twice[i];
@@ -515,12 +518,14 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
         if (now - e.since >= 5000) {
             snprintf(line, sizeof(line),
                      "upscale: fsr per eye: 5 s: left %d dispatches (game's context), right %d (its own); "
-                     "resets left %d right %d (by the mod %d/%d; no own previous camera %d/%d); frame "
+                     "resets left %d right %d (by the mod %d/%d; no own previous camera %d/%d; right "
+                     "kept from native stereo's own cut %d); frame "
                      "time from the mod %d/%d (last %.1f/%.1f ms); jitter left (%.3f, %.3f) right "
                      "(%.3f, %.3f); out of step: left twice %d, right twice %d; not routed %d (not "
                      "native pairs; %d reset); failed %d/%d; %s",
                      e.n.dispatches[0], e.n.dispatches[1], e.n.resets[0], e.n.resets[1], e.n.modResets[0],
-                     e.n.modResets[1], e.n.notOwnPrev[0], e.n.notOwnPrev[1], e.n.modFrames[0], e.n.modFrames[1],
+                     e.n.modResets[1], e.n.notOwnPrev[0], e.n.notOwnPrev[1], e.n.cutKept,
+                     e.n.modFrames[0], e.n.modFrames[1],
                      e.frameMs[0], e.frameMs[1], e.jitter[0].x, e.jitter[0].y, e.jitter[1].x,
                      e.jitter[1].y, e.n.twice[0], e.n.twice[1], e.n.unrouted, e.n.unroutedResets, e.n.failed[0],
                      e.n.failed[1],

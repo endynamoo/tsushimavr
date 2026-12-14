@@ -1366,6 +1366,8 @@ capture::RenderedView g_secondEye;  // under g_secondEyeMutex
 uint64_t g_secondEyeFrame = 0;
 bool g_secondEyeReady = false;
 std::atomic<uint64_t> g_mainPoses{0};  // the main view's poses by the camera hook (MainPoses)
+// ns-pairs-drop: the main view's SetPoses left unposed, by why (MainSkips).
+std::atomic<uint64_t> g_skipMenu{0}, g_skipCutscene{0}, g_skipUnreadable{0}, g_skipWarp{0};
 
 void RecordView(uint64_t frame, const capture::RenderedView& view) {
     std::lock_guard lock(g_viewMutex);
@@ -21606,6 +21608,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     }
     if (view == mainView) t_lastPoseFresh = false;
     const CameraKind kind = KindOf(view, mainView, site);
+    if (view == mainView && site == kWarpReturn) {
+        g_skipWarp.fetch_add(1, std::memory_order_relaxed);  // ns-pairs-drop
+    }
     LogCameraSite(view, site, kind);
     if (kind == CameraKind::Scripted && view == mainView) {
         // skip_seek.txt: the cutscene's timeline probe (SkipSeekProbe.h); the caller's
@@ -21645,6 +21650,8 @@ void OnSetPose(SafetyHookContext& ctx) {
     const uint64_t now = GetTickCount64();
     float base[16]{};
     if (kind == CameraKind::Scripted) {
+        // ns-pairs-drop: the main view not posed as a pair's (MainSkips).
+        (site == kMenuReturn ? g_skipMenu : g_skipCutscene).fetch_add(1, std::memory_order_relaxed);
         g_scriptedTick.store(now, std::memory_order_relaxed);  // the crouch keeper waits
         g_lockedView.store(0, std::memory_order_relaxed);
         if (CutscenePovActive()) {
@@ -21662,6 +21669,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         EndCutsceneRun("the gameplay camera is back");
     }
     if (!ReadMatrix(static_cast<uintptr_t>(ctx.rdx), base)) {
+        g_skipUnreadable.fetch_add(1, std::memory_order_relaxed);  // ns-pairs-drop
         g_lockedView.store(0, std::memory_order_relaxed);
         capture::RenderedView scripted;
         scripted.why = kind == CameraKind::Scripted ? floatui::Why::Scripted
@@ -27076,6 +27084,12 @@ int RenderedEye() {
 }
 
 uint64_t MainPoses() { return g_mainPoses.load(std::memory_order_relaxed); }
+void MainSkips(uint64_t* menu, uint64_t* cutscene, uint64_t* unreadable, uint64_t* warp) {
+    *menu = g_skipMenu.load(std::memory_order_relaxed);  // ns-pairs-drop
+    *cutscene = g_skipCutscene.load(std::memory_order_relaxed);
+    *unreadable = g_skipUnreadable.load(std::memory_order_relaxed);
+    *warp = g_skipWarp.load(std::memory_order_relaxed);
+}
 
 bool SecondEyeWaiting() {
     std::lock_guard lock(g_secondEyeMutex);
