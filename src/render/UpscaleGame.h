@@ -53,7 +53,7 @@ struct GameView {
     // The game's frame generation in VR (render/FrameGenPolicy.h), from its configure calls.
     bool frameGenSeen = false;       // its frame-generation configure calls arrive
     bool frameGenHeld = false;       // the last asked for it ON and the mod kept it in passthrough
-    bool frameGenLeftAlone = false;  // the last did not read as AMD's layout: sent on untouched
+    bool frameGenLeftAlone = false;  // the last did not read as AMD's layout: not sent on
 };
 GameView Game();
 

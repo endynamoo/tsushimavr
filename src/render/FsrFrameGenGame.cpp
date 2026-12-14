@@ -3,8 +3,10 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
@@ -262,6 +264,61 @@ void LogProvider(ffx::Context* context, int eye) {
                                                       "switch is off, or the card is not a Radeon RX 9000)");
 }
 
+// The frame-generation providers the DLL (and the driver) offer, asked once; the FSR 4 one when
+// there is one (FrameGenPolicy.h PickFsr4). 0 when there is none: the DLL's default.
+struct Providers {
+    bool asked = false;
+    uint64_t fsr4 = 0;
+    char fsr4Name[64]{};
+};
+Providers g_providers;
+
+uint64_t Fsr4Provider(ID3D12Device* device) {
+    if (g_providers.asked) return g_providers.fsr4;
+    g_providers.asked = true;
+    if (!g_query) return 0;
+    uint64_t count = 0;
+    framegen::QueryGetVersions q{};
+    q.header.type = framegen::kQueryGetVersions;
+    q.createDescType = framegen::kCreateFrameGen;
+    q.device = device;
+    q.outputCount = &count;
+    ffx::ReturnCode r = g_query(nullptr, &q.header);
+    if (r != ffx::kOk || count == 0) {
+        Log("fsr framegen: the frame-generation providers could not be listed (%u, %llu): the DLL's default",
+            static_cast<unsigned>(r), static_cast<unsigned long long>(count));
+        return 0;
+    }
+    constexpr uint64_t kMax = 16;
+    uint64_t ids[kMax]{};
+    const char* names[kMax]{};
+    if (count > kMax) count = kMax;
+    q.versionIds = ids;
+    q.versionNames = names;
+    r = g_query(nullptr, &q.header);
+    if (r != ffx::kOk) {
+        Log("fsr framegen: the frame-generation providers could not be listed (%u): the DLL's default",
+            static_cast<unsigned>(r));
+        return 0;
+    }
+    std::string list;
+    for (uint64_t i = 0; i < count; ++i) {
+        char one[96];
+        snprintf(one, sizeof(one), "%s%s (0x%llX)", i ? ", " : "", names[i] ? names[i] : "?",
+                 static_cast<unsigned long long>(ids[i]));
+        list += one;
+    }
+    const int pick = framegen::PickFsr4(names, count);
+    if (pick >= 0) {
+        g_providers.fsr4 = ids[pick];
+        strncpy_s(g_providers.fsr4Name, names[pick], _TRUNCATE);
+    }
+    Log("fsr framegen: frame-generation providers offered: %s; %s", list.c_str(),
+        pick >= 0 ? "the FSR 4 one is asked for" : "no FSR 4 among them (the driver's FSR 4 frame generation is not "
+                                                   "offered to this game now): the DLL's default");
+    return g_providers.fsr4;
+}
+
 bool MakeOutput(Xr& x, EyeFg& f, int eye, ID3D12Resource* colour) {
     const D3D12_RESOURCE_DESC desc = colour->GetDesc();
     DXGI_FORMAT format = desc.Format;
@@ -348,7 +405,23 @@ bool MakeContext(Xr& x, EyeFg& f, int eye, const Entry& e, ID3D12Resource* colou
     f.madeFlags = flags;
     f.madeGeneration = generation;
     create.backBufferFormat = SurfaceFromDxgi(static_cast<uint32_t>(desc.Format));
-    const ffx::ReturnCode made = g_create ? g_create(&f.context, &create.header, nullptr) : 1u;
+    // FSR 4 when the driver offers it (fix/game-fg-holdoff): chained in front of the backend.
+    framegen::OverrideVersion version{};
+    const uint64_t fsr4 = Fsr4Provider(x.device);
+    if (fsr4) {
+        version.header.type = framegen::kDescOverrideVersion;
+        version.header.next = &backend.header;
+        version.versionId = fsr4;
+        create.header.next = &version.header;
+    }
+    ffx::ReturnCode made = g_create ? g_create(&f.context, &create.header, nullptr) : 1u;
+    if (fsr4 && (made != ffx::kOk || !f.context)) {
+        Log("fsr framegen: the %s eye's FSR 4 frame generation (%s) was not made (%u): the DLL's default instead",
+            eye ? "right" : "left", g_providers.fsr4Name, static_cast<unsigned>(made));
+        f.context = nullptr;
+        create.header.next = &backend.header;
+        made = g_create(&f.context, &create.header, nullptr);
+    }
     f.ok = made == ffx::kOk && f.context;
     Log("fsr framegen: the %s eye's frame-generation context %s (%u): display %ux%u, render up to %ux%u, "
         "format %u, flags 0x%X%s, on thread %lu",

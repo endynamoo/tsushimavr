@@ -98,18 +98,34 @@ enum class Verdict {
     Flat,         // not in VR: the game's frame generation works as it is
     AlreadyOff,   // the game asked for it off: sent on as it is
     HoldOff,      // the game asked for it on in VR: sent on in a copy with it false
-    Unknown,      // does not read as AMD's layout: untouched (the reason is in `why`)
+    Unknown,      // does not read as AMD's layout: in VR NOT sent on (the reason is in `why`)
 };
 
 struct Decision {
     Verdict verdict = Verdict::NotFrameGen;
     const char* why = "";
+    // HoldOff / AlreadyOff with a generation rectangle that is neither empty nor a picture's
+    // (fix/game-fg-holdoff: the game's calls after its first carry one, 2026-12-14 log). The
+    // rectangle is not part of the layout check: the type is AMD's fixed ABI (a new field would
+    // be a new chained type, not a changed struct), and the copy sends the rectangle empty.
+    bool oddRect = false;
 };
+
+inline bool RectEmpty(const Rect2D& r) { return r.left == 0 && r.top == 0 && r.width == 0 && r.height == 0; }
+inline bool RectPicture(const Rect2D& r) {
+    return r.left >= 0 && r.top >= 0 && r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384 &&
+           r.left <= 16384 && r.top <= 16384;
+}
 
 // One configure call. `vr`: the mod runs in VR (not flat_mode.txt). The checks that the call
 // is AMD's frame-generation configure as the header has it: the type, the three bools only
-// 0 or 1, a swapchain, the flags in the low byte (AMD's few debug and reset flags), and a
-// generation rectangle that is empty or a picture's.
+// 0 or 1, a swapchain, the flags in the low byte (AMD's few debug and reset flags). The
+// generation rectangle is only noted (oddRect): the game fills it with something that is not
+// a picture's after its first call, and frame generation off does not read it.
+//
+// Unknown in VR: the caller does NOT send the call on (render/UpscaleGame.cpp). AMD's proxy
+// starts in passthrough and keeps the last configure it got (a held-off one, or none), so a call
+// that cannot be read can never turn frame generation on in VR. Flat play is never touched.
 inline Decision Decide(bool vr, const ffx::Header* header, const ConfigureDescFrameGen* d) {
     if (!header || header->type != kConfigureFrameGen) return {Verdict::NotFrameGen, ""};
     if (!vr) return {Verdict::Flat, ""};
@@ -119,21 +135,52 @@ inline Decision Decide(bool vr, const ffx::Header* header, const ConfigureDescFr
     }
     if (!d->swapChain) return {Verdict::Unknown, "no swapchain in it"};
     if (d->flags > 0xFFu) return {Verdict::Unknown, "unknown flags (another SDK layout?)"};
-    const Rect2D& r = d->generationRect;
-    const bool empty = r.left == 0 && r.top == 0 && r.width == 0 && r.height == 0;
-    const bool picture = r.left >= 0 && r.top >= 0 && r.width > 0 && r.height > 0 && r.width <= 16384 &&
-                         r.height <= 16384 && r.left <= 16384 && r.top <= 16384;
-    if (!empty && !picture) return {Verdict::Unknown, "the generation rectangle does not read as a picture's"};
-    if (!d->frameGenerationEnabled) return {Verdict::AlreadyOff, ""};
-    return {Verdict::HoldOff, ""};
+    const bool oddRect = !RectEmpty(d->generationRect) && !RectPicture(d->generationRect);
+    if (!d->frameGenerationEnabled) return {Verdict::AlreadyOff, "", oddRect};
+    return {Verdict::HoldOff, "", oddRect};
 }
 
 // The copy that goes on in place of the game's: the same, with frame generation false (AMD's
-// pass-through). The chain (header.next) is the game's.
+// pass-through), and a rectangle that is not a picture's sent empty (AMD's default: the whole
+// image). The chain (header.next) is the game's.
 inline ConfigureDescFrameGen HeldOff(const ConfigureDescFrameGen& d) {
     ConfigureDescFrameGen copy = d;
     copy.frameGenerationEnabled = 0;
+    if (!RectEmpty(copy.generationRect) && !RectPicture(copy.generationRect)) copy.generationRect = {0, 0, 0, 0};
     return copy;
+}
+
+// --- Our own per-eye frame generation: FSR 4 when the driver offers it -----------------------
+//
+// ffxQuery FFX_API_QUERY_DESC_TYPE_GET_VERSIONS lists the providers for a create type; the
+// create picks one with a chained FFX_API_DESC_TYPE_OVERRIDE_VERSION (ffx_api.h, SDK 1.1.x).
+inline constexpr uint64_t kQueryGetVersions = 4u;     // FFX_API_QUERY_DESC_TYPE_GET_VERSIONS
+inline constexpr uint64_t kDescOverrideVersion = 5u;  // FFX_API_DESC_TYPE_OVERRIDE_VERSION
+
+struct QueryGetVersions {
+    ffx::Header header;
+    uint64_t createDescType;
+    void* device;
+    uint64_t* outputCount;
+    uint64_t* versionIds;
+    const char** versionNames;
+};
+
+struct OverrideVersion {
+    ffx::Header header;
+    uint64_t versionId;
+};
+
+static_assert(sizeof(QueryGetVersions) == 56);
+static_assert(sizeof(OverrideVersion) == 24);
+
+// The provider to ask for: the first whose name is FSR 4's ("4.x"), -1 for none (the default).
+inline int PickFsr4(const char* const* names, uint64_t count) {
+    if (!names) return -1;
+    for (uint64_t i = 0; i < count; ++i) {
+        if (names[i] && names[i][0] == '4' && (names[i][1] == '.' || names[i][1] == 0)) return static_cast<int>(i);
+    }
+    return -1;
 }
 
 // --- Where the frame-rate cap waits --------------------------------------------------------

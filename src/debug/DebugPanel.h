@@ -239,7 +239,7 @@ inline Line FrameGenLine(const Status& s) {
     }
     if (s.frameGen || s.frameGenLeftAlone) {
         return {std::string("Frame gen: ON (") + (s.dlssg ? "DLSS FG" : "FSR FG") + ")" +
-                    (s.frameGenLeftAlone ? ", NOT held off" : "") + repeated,
+                    (s.frameGenLeftAlone ? ", a call not read (dropped)" : "") + repeated,
                 kRed};
     }
     return {"Frame gen: off" + repeated, kWhite};
