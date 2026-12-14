@@ -221,6 +221,7 @@ removes all of these files.
 | `input_probe.txt` | on | The game's pad object: its bits per frame, the moves' presses, the sticks, the devices and main pad, the virtual pad's lag in frames, and who reads input directly (read at start) | - |
 | `draw_trace.txt` | on | The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start) | - |
 | `slice.txt` | on | Mesh slicing (read at start; off without the file). No word: a read-only probe of one enemy's draws, root signatures, vertex shader outputs and shadow matrices, in the log. 'on': also judges every kill (Mushin, or a hard two-handed swing across the torso) and builds his pipelines' cut variants as a link test; 'fixed': any kill, a level cut at his chest. 'visual on' draws the cut (the lower part only); off by default | - |
+| `ui_window.txt` | on | The game's UI alone for the VR window: each draw of its UI pass drawn again over black and over white (exact alpha), the eyes and menus without it; words: scale=1\|2, menus=window\|screen (read at start) | - |
 | `hud_trace.txt` | on | L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start) | - |
 | `crash_dump.txt` | on | How much the crash handler's minidump holds: small, indirect (no file: the memory near every stack and register pointer) or full; to D:\TsushimaVR-recordings\crash_dumps when that folder is there (the last 10) | - |
 | `dred.txt` | on | D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash | - |
