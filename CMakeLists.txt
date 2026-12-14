@@ -127,6 +127,7 @@ add_library(tsushimavr SHARED
     src/game/StereoProfileGame.cpp
     src/game/StereoArtifactsGame.cpp
     src/game/StereoPassCutGame.cpp
+    src/game/StereoAsyncGame.cpp
     src/game/ChallengeGame.cpp
     src/game/MoreAttackers.cpp
     src/game/RescueGame.cpp
@@ -3661,6 +3662,10 @@ tsv_selftest(stereo_history_selftest)
 # words, shadow_all's rule, the steps' clock, the tick and the GPU windows, the verdict.
 #   build\bin\stereo_perf_selftest.exe
 tsv_selftest(stereo_perf_selftest)
+# Native stereo's eyes in parallel (src/game/StereoAsync.h, docs/NATIVE-STEREO.md B13-async):
+# its words, when step 46 helps and its bounds, the gather's clock, and the places in the exe.
+#   build\bin\stereo_async_selftest.exe
+tsv_selftest(stereo_async_selftest)
 # The native stereo profile (src/game/StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): its
 # words, when it is in force, the layers it replaces, the sun's near cascade splits, the bytes.
 #   build\bin\stereo_profile_selftest.exe
