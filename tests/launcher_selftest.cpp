@@ -914,12 +914,50 @@ void TestNoModWrites(const char* root) {
     // But the player's picks (PlayerPickFiles): resolution.txt, from the Graphics page's
     // experimental Headset and Scale, and thumb_rest.txt, from the Controls page's Thumb rest pick
     // (the owner, 2026-12-12).
-    Check("no writes: three player's picks, resolution.txt, thumb_rest.txt and native_stereo.txt",
-          PlayerPickFiles().size() == 3 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
+    // 2026-12-14 (the owner): the VR Frame generation box (fsr_framegen.txt) and the VR upscaling
+    // pick (vr_aa.txt) on the Graphics page too.
+    Check("no writes: five player's picks, resolution, thumb_rest, native_stereo, fsr_framegen, vr_aa",
+          PlayerPickFiles().size() == 5 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
               LowerName(PlayerPickFiles()[1].file) == L"thumb_rest.txt" &&
               LowerName(PlayerPickFiles()[2].file) == L"native_stereo.txt" &&
+              LowerName(PlayerPickFiles()[3].file) == L"fsr_framegen.txt" &&
+              LowerName(PlayerPickFiles()[4].file) == L"vr_aa.txt" &&
               LauncherMayWrite(L"C:\\Game\\resolution.txt") && LauncherMayWrite(L"C:\\Game\\RESOLUTION.TXT") &&
-              LauncherMayWrite(L"C:\\Game\\thumb_rest.txt") && LauncherMayWrite(L"C:\\Game\\native_stereo.txt"));
+              LauncherMayWrite(L"C:\\Game\\thumb_rest.txt") && LauncherMayWrite(L"C:\\Game\\native_stereo.txt") &&
+              LauncherMayWrite(L"C:\\Game\\fsr_framegen.txt") && LauncherMayWrite(L"C:\\Game\\vr_aa.txt"));
+    Check("no writes: not fsr_framegen.txt or vr_aa.txt set aside",
+          !LauncherMayWrite(L"C:\\Game\\fsr_framegen.txt.off") && !LauncherMayWrite(L"C:\\Game\\vr_aa.txt.off"));
+    // The Graphics page (the owner, 2026-12-14): Headset and Scale first with what they do; the
+    // FSR 4 recommendation; the VR upscaling pick reads each choice back, FSR recommended and the
+    // other vendors marked not per eye yet; the VR Frame generation box only with native stereo
+    // and an FSR.
+    Check("graphics: the Headset and Scale intro", std::wstring(kHeadsetScaleIntro).find(L"how many pixels each eye renders") != std::wstring::npos &&
+                                                       std::wstring(kHeadsetScaleIntro).find(L"100%") != std::wstring::npos);
+    Check("graphics: FSR 4 recommended", std::wstring(kUpscaleRecommendation).rfind(L"Recommended: FSR 4 (tested).", 0) == 0 &&
+                                             std::wstring(kUpscaleRecommendation).find(L"DLSS and XeSS per eye") != std::wstring::npos);
+    Check("vr upscaling: no file is Automatic", VrAaIndex(false, "dlss\n") == 0);
+    for (size_t i = 0; i < VrAaChoices().size(); ++i) {
+        const char* text = VrAaChoices()[i].text;
+        Check("vr upscaling: each choice reads back", VrAaIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
+    }
+    {
+        const auto label = [](VrAa aa) { return std::wstring(VrAaChoices()[static_cast<size_t>(aa)].label); };
+        Check("vr upscaling: Automatic recommended, FSR tested", label(VrAa::Keep).find(L"recommended") != std::wstring::npos &&
+                                                                    label(VrAa::Fsr).find(L"tested") != std::wstring::npos &&
+                                                                    label(VrAa::FsrNative).find(L"tested") != std::wstring::npos);
+        bool marked = true;
+        for (VrAa aa : {VrAa::Dlss, VrAa::Dlaa, VrAa::Xess}) marked = marked && label(aa).find(L"not per eye yet") != std::wstring::npos;
+        Check("vr upscaling: other vendors marked not per eye yet", marked);
+    }
+    Check("vr frame gen: native stereo and an FSR", FsrFrameGenAvailable(true, VrAa::FsrNative) &&
+                                                        FsrFrameGenAvailable(true, VrAa::Fsr) &&
+                                                        !FsrFrameGenAvailable(false, VrAa::FsrNative) &&
+                                                        !FsrFrameGenAvailable(true, VrAa::Smaa) &&
+                                                        !FsrFrameGenAvailable(true, VrAa::Dlss));
+    Check("vr frame gen: the automatic choice with native stereo allows it",
+          FsrFrameGenAvailable(true, ChooseVrAa(true, true, GpuKind::NvidiaRtx, false).aa));
+    Check("vr frame gen: the test tube and the eye-mixing tip", std::wstring(kFrameGenVrLabel).find(L"\U0001F9EA") == 0 &&
+                                                                    std::wstring(kFrameGenVrTip).find(L"mixes the eyes") != std::wstring::npos);
     Check("no writes: not native_stereo.txt set aside", !LauncherMayWrite(L"C:\\Game\\native_stereo.txt.off"));
     // The Native stereo pick (Graphics, 2026-12-12): marked experimental, with the SMAA note, and
     // each choice reads back as itself.
@@ -1486,10 +1524,10 @@ void TestGuardAndHeadset() {
             const std::wstring forcedNote = VrAaNote(pick, true, false, GpuKind::Amd, true);
             Check("vr aa: an FSR from vr_aa.txt is still per eye",
                   pick.aa == fsr && forcedNote.find(L"each eye its own FSR history") != std::wstring::npos &&
-                      forcedNote.find(L"vr_aa.txt") != std::wstring::npos);
+                      forcedNote.find(L"VR upscaling pick") != std::wstring::npos);
         }
         Check("vr aa: without per eye, vr_aa.txt's note as before",
-              VrAaNote(smaa, true, false, GpuKind::Amd, false) == L"VR anti-aliasing: SMAA, no upscaler (vr_aa.txt, Mod, Picture).");
+              VrAaNote(smaa, true, false, GpuKind::Amd, false) == L"VR anti-aliasing: SMAA, no upscaler (VR upscaling pick).");
         // The launcher's native stereo pick (the current word set) with FSR per eye: the game's FSR.
         const std::string onText(NativeStereoChoices()[2].text);
         Check("vr aa: the launcher's native stereo pick with FSR per eye gives the game's FSR",
@@ -1571,7 +1609,7 @@ void TestGuardAndHeadset() {
     const std::wstring aer = VrAaNote(ChooseVrAa(false, true, GpuKind::Amd, false), false, true, GpuKind::Amd);
     Check("vr aa: the note for SMAA", aer.find(L"SMAA") != std::wstring::npos &&
                                           aer.find(L"alternate") != std::wstring::npos);
-    Check("vr aa: the note for the override", VrAaNote(forced, false, true, GpuKind::Amd).find(L"vr_aa.txt") !=
+    Check("vr aa: the note for the override", VrAaNote(forced, false, true, GpuKind::Amd).find(L"VR upscaling pick") !=
                                                   std::wstring::npos);
     const Setting* vrAa = Find(L"vr_aa.txt");
     Check("vr aa: a Picture choice, automatic by default",

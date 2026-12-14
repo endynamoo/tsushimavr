@@ -162,17 +162,20 @@ inline const std::vector<Choice>& UpscaleChoices() {
     return all;
 }
 
-// vr_aa.txt (developers: Mod, Picture): the game's anti-aliasing and upscaler in VR, over the
+// vr_aa.txt (the Graphics page's VR upscaling pick since 2026-12-14; Mod, Picture): the game's anti-aliasing and upscaler in VR, over the
 // launcher's automatic choice (ChooseVrAa below, docs/UPSCALE.md).
 inline const std::vector<Choice>& VrAaChoices() {
     static const std::vector<Choice> all = {
-        {L"Automatic: by the stereo and the GPU", nullptr},
+        // The owner (2026-12-14): "recommend upscaling with FSR 4, as that's what is tested". FSR
+        // is the recommended pick, the other vendors stay selectable, marked not per eye yet.
+        // The order is VrAa's (VrAaIndex).
+        {L"Automatic (recommended): FSR per eye with native stereo, FSR 4 on a Radeon RX 9000", nullptr},
         {L"SMAA, no upscaler", "smaa\n"},
-        {L"The game's FSR at Quality (FSR 4 on a Radeon RX 9000)", "fsr\n"},
-        {L"The game's DLSS at Quality (NVIDIA RTX)", "dlss\n"},
-        {L"The game's DLAA, no upscaler (NVIDIA RTX)", "dlaa\n"},
-        {L"The game's XeSS at Quality", "xess\n"},
-        {L"The game's FSR native AA, no upscaler (FSR 4 on a Radeon RX 9000)", "fsr_native\n"},
+        {L"FSR Quality upscaling (FSR 4, tested per eye): the most frame rate", "fsr\n"},
+        {L"DLSS Quality (NVIDIA RTX): not per eye yet, \U0001F9EA soon", "dlss\n"},
+        {L"DLAA, no upscaler (NVIDIA RTX): not per eye yet, \U0001F9EA soon", "dlaa\n"},
+        {L"XeSS Quality: not per eye yet, \U0001F9EA soon", "xess\n"},
+        {L"FSR native AA, no upscaler (FSR 4, tested per eye)", "fsr_native\n"},
     };
     return all;
 }
@@ -343,6 +346,25 @@ inline const std::vector<Choice>& NativeStereoChoices() {
 // eye "looks great") the automatic VR anti-aliasing with native stereo is the game's FSR native
 // AA with each eye its own FSR history (ChooseVrAa, NativeUpscaleText); SMAA (or SMAA T2x) stays
 // a pick on the Picture page. DLSS and XeSS are coming.
+// The Graphics page's main control and its words (the owner, 2026-12-14: "describe the Headset
+// and Scale as the main graphics slider, and recommend upscaling with FSR 4").
+inline constexpr const wchar_t* kHeadsetScaleIntro =
+    L"Headset and Scale set how many pixels each eye renders: the biggest effect on sharpness and frame rate. "
+    L"Start at your headset's preset, 100%; lower it for more frame rate, raise it for sharpness.";
+inline constexpr const wchar_t* kUpscaleRecommendation =
+    L"Recommended: FSR 4 (tested). With native stereo, each eye gets its own FSR history. FSR Quality upscaling "
+    L"gives the most frame rate. DLSS and XeSS per eye: being worked on (\U0001F9EA soon).";
+// The VR profile's Frame gen box: the mod's own FSR frame generation per eye (fsr_framegen.txt,
+// render/FsrFrameGen.h), not the game's (held off in VR: it mixes the eyes, FrameGenOffForVr).
+inline constexpr const wchar_t* kFrameGenVrLabel = L"\U0001F9EA Frame generation (FSR, per eye)";
+inline constexpr const wchar_t* kFrameGenFlatLabel = L"Frame gen";
+inline constexpr const wchar_t* kFrameGenVrTip =
+    L"Experimental: the mod's own FSR frame generation, a made frame between the eye pairs from the game's motion "
+    L"vectors, each eye on its own (fsr_framegen.txt). Needs native stereo and an FSR VR upscaling pick "
+    L"(Automatic, FSR Quality or FSR native AA). The game's own frame generation stays off in VR: it mixes the "
+    L"eyes.";
+inline constexpr const char* kFrameGenVrFileText = "# The Graphics page's FSR frame generation per eye\n";
+
 inline constexpr const wchar_t* kNativeStereoLabel = L"\U0001F9EA Native stereo";
 inline constexpr const wchar_t* kNativeStereoNote =
     L"Experimental. FSR per eye is its default anti-aliasing (FSR 4 on a Radeon RX 9000); SMAA stays selectable. DLSS, XeSS: coming.";
@@ -1221,6 +1243,10 @@ inline const std::vector<LauncherFile>& PlayerPickFiles() {
         {L"resolution.txt", "the Graphics page's experimental Headset and Scale, when the player changes them"},
         {L"thumb_rest.txt", "the Controls page's Thumb rest pick (Auto, Yes or No), when the player changes it"},
         {L"native_stereo.txt", "the Graphics page's experimental Native stereo pick (Off, On, or On with alternating eyes if it fails), when the player changes it"},
+        // The owner (2026-12-14): the VR Frame gen box drives the mod's own FSR frame generation per
+        // eye, and FSR is the recommended VR upscaling pick (Graphics page).
+        {L"fsr_framegen.txt", "the Graphics page's experimental VR Frame generation (FSR, per eye) box, when the player changes it"},
+        {L"vr_aa.txt", "the Graphics page's VR upscaling pick (Automatic, FSR, SMAA, DLSS, DLAA, XeSS), when the player changes it"},
     };
     return all;
 }
@@ -1699,6 +1725,11 @@ inline VrAa ParseVrAa(const std::string& text) {
     return VrAa::Keep;
 }
 
+// The VR upscaling pick (Graphics page) for vr_aa.txt's text: VrAaChoices is in VrAa's order.
+inline int VrAaIndex(bool exists, const std::string& text) {
+    return exists ? static_cast<int>(ParseVrAa(text)) : 0;
+}
+
 struct VrAaPick {
     VrAa aa = VrAa::Keep;
     bool forced = false;  // vr_aa.txt chose it
@@ -1754,6 +1785,13 @@ inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa
         }
     }
     return {native || pairs ? VrAa::Smaa : VrAa::Keep, false};
+}
+
+// Whether the VR Frame generation box can be used: the mod's FSR frame generation per eye needs
+// native stereo and an FSR in the game (the VR upscaling's choice), as the mod's own gate
+// (render/FsrFrameGen.h Gate::NoPerEye).
+inline bool FsrFrameGenAvailable(bool native, VrAa chosen) {
+    return native && (chosen == VrAa::Fsr || chosen == VrAa::FsrNative);
 }
 
 // Whether the game already draws many pixels: resolution.txt `eye`, or a profile of 2160 lines.
@@ -1827,12 +1865,12 @@ inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuK
     if (pick.forced && native && perEyeFsr && !kPerEyeHistory) {
         // vr_aa.txt is over all: FSR per eye works only when it leaves the game an FSR.
         if (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative) {
-            return line + L" (vr_aa.txt, Mod, Picture), each eye its own FSR history (Sharpness: FSR per eye).";
+            return line + L" (VR upscaling pick), each eye its own FSR history (Sharpness: FSR per eye).";
         }
-        return line + L" (vr_aa.txt, Mod, Picture). Sharpness asks for FSR per eye, which needs FSR: set "
-                      L"VR anti-aliasing (Mod, Picture) to Automatic or an FSR.";
+        return line + L" (VR upscaling pick). Sharpness asks for FSR per eye, which needs FSR: set "
+                      L"VR upscaling to Automatic or an FSR.";
     }
-    if (pick.forced) return line + L" (vr_aa.txt, Mod, Picture).";
+    if (pick.forced) return line + L" (VR upscaling pick).";
     if (native && !kPerEyeHistory && (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative)) {
         line += perEyeFsr ? L", because native stereo is on: each eye its own FSR history (Sharpness: FSR per eye)"
                           : L", because native stereo is on: each eye gets its own FSR history (Sharpness is set to "
