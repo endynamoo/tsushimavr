@@ -386,6 +386,130 @@ void TestRuntimes() {
     Check("runtime file: only the ending", RuntimePath(".json").empty());
 }
 
+// The owner (2026-12-14): "I just get the same Very High preset each time." What a Play writes,
+// value by value (PlanGraphics): the newest pick wins.
+const PlannedValue* Planned(const std::vector<PlannedValue>& plan, const wchar_t* key) {
+    for (const PlannedValue& p : plan) {
+        if (std::wcscmp(p.key, key) == 0) return &p;
+    }
+    return nullptr;
+}
+
+void TestGraphicsPlan() {
+    // The game's registry as the owner set it in the game at 09:58 (AO 0, fog 0, SSR 0).
+    Values inGame;
+    for (const wchar_t* key : GraphicsKeys()) inGame.push_back({key, 1});
+    SetValue(&inGame, L"AmbientOcclusionQuality", 0);
+    SetValue(&inGame, L"VolumetricFogQuality", 0);
+    SetValue(&inGame, L"ScreenSpaceReflections", 0);
+    SetValue(&inGame, L"ShadowQuality", 1);
+    SetValue(&inGame, L"Fullscreen", 1);
+    SetValue(&inGame, L"FrameGen", 1);
+
+    GraphicsInputs in;
+    in.profile = PresetProfile(Preset::Recommended);
+    in.current = inGame;
+    in.vrAa = VrAa::FsrNative;
+    // The first Play (nothing recorded): the launcher's pick, Very High.
+    auto plan = PlanGraphics(in);
+    Check("plan: the first Play writes the pick (Very High shadows)",
+          Planned(plan, L"ShadowQuality")->value == 3 && Planned(plan, L"ShadowQuality")->Write() &&
+              Planned(plan, L"ShadowQuality")->source == GraphicsSource::Profile);
+    Check("plan: VR needs Window and no frame generation, whatever the pick",
+          Planned(plan, L"Fullscreen")->value == 0 && Planned(plan, L"FrameGen")->value == 0 &&
+              Planned(plan, L"FrameGen")->source == GraphicsSource::VrNeeds);
+    Check("plan: the VR upscaling (FSR native AA) over the profile's",
+          Planned(plan, L"AA")->value == 5 && Planned(plan, L"UpscaleMethod")->value == 0 &&
+              Planned(plan, L"AA")->source == GraphicsSource::VrUpscaling);
+    Check("plan: only what the game has is written",
+          [&] {
+              GraphicsInputs few = in;
+              few.current = {{L"ShadowQuality", 1}};
+              const auto p = PlanGraphics(few);
+              return Planned(p, L"ShadowQuality")->Write() && !Planned(p, L"TextureQuality")->Write() &&
+                     !Planned(p, L"TextureQuality")->present;
+          }());
+
+    // What that Play left; then the player lowers AO and fog in the game's menu.
+    Values left;
+    for (const PlannedValue& p : plan) left.push_back({p.key, p.value});
+    Values changed = left;
+    SetValue(&changed, L"AmbientOcclusionQuality", 0);
+    SetValue(&changed, L"VolumetricFogQuality", 0);
+    GraphicsInputs next = in;
+    next.current = changed;
+    next.lastWritten = left;
+    next.lastProfile = GraphicsSignature(in.profile, false);
+    plan = PlanGraphics(next);
+    Check("plan: the same pick keeps what was changed in the game (AO 0, fog 0)",
+          Planned(plan, L"AmbientOcclusionQuality")->value == 0 && Planned(plan, L"VolumetricFogQuality")->value == 0 &&
+              !Planned(plan, L"AmbientOcclusionQuality")->Write() &&
+              Planned(plan, L"AmbientOcclusionQuality")->source == GraphicsSource::SetInGame);
+    Check("plan: and the rest of the pick stays", Planned(plan, L"ShadowQuality")->value == 3 &&
+                                                      !Planned(plan, L"ShadowQuality")->Write());
+    // The game's own change to a VR need does not stand.
+    SetValue(&next.current, L"FrameGen", 1);
+    Check("plan: a VR need set in the game is set back", Planned(PlanGraphics(next), L"FrameGen")->value == 0);
+    // A new pick in the launcher (Performance): it wins everywhere.
+    next.profile = PresetProfile(Preset::Performance);
+    plan = PlanGraphics(next);
+    Check("plan: a new pick (Performance) wins over the game's changes",
+          Planned(plan, L"ShadowQuality")->value == 2 && Planned(plan, L"VolumetricFogQuality")->value == 1 &&
+              Planned(plan, L"AmbientOcclusionQuality")->value == 2 &&
+              Planned(plan, L"ShadowQuality")->source == GraphicsSource::Profile);
+    Check("plan: Performance is a 1920 x 1080 window", Planned(plan, L"WindowWidth")->value == 1920);
+    // The window fitted to the monitor is the same pick (pick, not profile, is compared).
+    next.profile = PresetProfile(Preset::Recommended);
+    next.profile.width = 2440;
+    next.pick = GraphicsSignature(PresetProfile(Preset::Recommended), false);
+    Check("plan: a window fitted to the monitor is still the same pick",
+          Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == 0);
+    next.force = true;
+    Check("plan: forced (Default), the pick wins", Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == 2);
+
+    // Keep my graphics in VR: the game's values as they are now (not the stale first snapshot).
+    GraphicsInputs own;
+    own.profile = VrProfile();
+    own.profile.own = true;
+    own.current = inGame;
+    own.originals = left;  // a Very High snapshot, as the owner's original.* nearly is
+    own.vrAa = VrAa::FsrNative;
+    plan = PlanGraphics(own);
+    Check("plan: Keep my graphics in VR keeps the game's values, not the old snapshot",
+          Planned(plan, L"AmbientOcclusionQuality")->value == 0 && Planned(plan, L"ShadowQuality")->value == 1 &&
+              !Planned(plan, L"ShadowQuality")->Write() &&
+              Planned(plan, L"ShadowQuality")->source == GraphicsSource::KeptAsSet);
+    Check("plan: Keep my graphics in VR still gets Window, no frame generation, the VR upscaling",
+          Planned(plan, L"Fullscreen")->value == 0 && Planned(plan, L"FrameGen")->value == 0 &&
+              Planned(plan, L"AA")->value == 5 && Planned(plan, L"DynamicResolutionTargetFPS")->value == 0);
+    // Flat, Keep my graphics: the values from before the mod.
+    own.flat = true;
+    own.vrAa = VrAa::Keep;
+    plan = PlanGraphics(own);
+    Check("plan: Keep my graphics flat puts back the values from before the mod",
+          Planned(plan, L"ShadowQuality")->value == 3 && Planned(plan, L"ShadowQuality")->source == GraphicsSource::Original &&
+              Planned(plan, L"Fullscreen")->value == 0);
+    Check("plan: flat sets no VR needs", Planned(plan, L"DynamicResolutionTargetFPS")->source == GraphicsSource::Original);
+    // Quality Keep: the quality values are not touched at all.
+    GraphicsInputs keep;
+    keep.profile = VrProfile();
+    keep.profile.quality = Quality::Keep;
+    keep.current = inGame;
+    plan = PlanGraphics(keep);
+    Check("plan: Quality Keep leaves the game's quality", Planned(plan, L"ShadowQuality") == nullptr &&
+                                                             Planned(plan, L"AmbientOcclusionQuality") == nullptr);
+    // SMAA in VR keeps an AA that is off.
+    keep.vrAa = VrAa::Smaa;
+    keep.profile.aa = 0;
+    Check("plan: SMAA keeps AA off", Planned(PlanGraphics(keep), L"AA")->value == 0);
+    // The log line names the source and whether it was written.
+    const PlannedValue shown{L"ShadowQuality", 3, GraphicsSource::Profile, true, 0};
+    Check("plan: the log line", PlannedLine(shown) == "ShadowQuality 3 (the launcher's pick), written, was 0");
+    Check("plan: signatures differ by mode", GraphicsSignature(VrProfile(), false) != GraphicsSignature(VrProfile(), true));
+    Check("plan: unknown names are not taken", GraphicsKeyOf(L"Monitor") == nullptr &&
+                                                  GraphicsKeyOf(L"AA") != nullptr);
+}
+
 void TestGraphics() {
     const auto& keys = GraphicsKeys();
     const auto known = [&](const Values& values) {
@@ -1966,6 +2090,7 @@ int main(int argc, char** argv) {
     TestSteam();
     TestRuntimes();
     TestGraphics();
+    TestGraphicsPlan();
     TestProfiles();
     TestPresets();
     TestStatus();

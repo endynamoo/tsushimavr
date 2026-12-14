@@ -448,6 +448,34 @@ the launcher opens. It never plays by itself, turns Skip launcher off (saved), s
 Home, and offers **Safe start** (the mod's safe mode: the extras off for one start)
 and **Play flat** under the Play button (`StartModeFrom`, tested). The installer makes no
 shortcuts: the `.bat` is the second way in.
+## The game's graphics at Play: the newest pick wins (2026-12-14)
+
+The owner: "Double check that launcher settings actually take. I don't see my settings being set.
+I just get the same Very High preset each time." Two causes:
+
+- Every Play wrote the profile's values over the game's registry. The VR profile's Quality is
+  Very High by default (and on every card but Performance), so what the player set in the
+  game's own menu (AO 0, fog 0 at 09:58) came back as Very High at each start. "Keep my
+  graphics" put back the `original.*` snapshot from the first start, which for the owner was
+  nearly Very High too.
+- A pick on the Graphics page lived only in the window until Play or Save: a launcher closed
+  with its X lost it, and the next start (also a posted "play") wrote the old profile.
+
+Now (`LauncherCore.h` `PlanGraphics`, `Launcher.cpp` `ApplyGraphics`, `KeepGraphicsPick`):
+
+- Every graphics pick (cards, Quality, Resolution, No lens effects, Keep my graphics, Flat's
+  rows) is saved to `tsushimavr_launcher.ini` at once, and again when the window closes.
+- Each Play records what it left (`written.<Key>=`, `written_profile=`). At the next Play, with
+  the same pick, a value the player changed in the game since is kept; a new pick in the
+  launcher wins everywhere. The Default button always puts back the originals.
+- Keep my graphics, VR: the game's values as they are now; Flat: the originals (the mod off).
+- VR always gets Window, no V-Sync, no frame generation, no dynamic resolution, Reflex off on
+  NVIDIA, and the VR upscaling (`vr_aa.txt` or Automatic).
+- The launcher log (`%LOCALAPPDATA%\TsushimaVR\launcher.log`) has one `graphics at Play:` line
+  (the pick, same or new, the key, the counts) and one `graphics:` line per value: its value,
+  where it came from, and whether it was written (with the old value). Picks log
+  `graphics pick:`.
+
 ## Later
 
 - **A Start menu shortcut** for the launcher and the safe mode launcher (the installer makes none yet).

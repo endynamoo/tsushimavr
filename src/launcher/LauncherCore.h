@@ -2110,6 +2110,166 @@ inline Profile ProfileFrom(const std::wstring& text, const Profile& fallback) {
     return p;
 }
 
+// --- What the game gets at Play, value by value --------------------------------------------
+//
+// The owner (2026-12-14): "Double check that launcher settings actually take. I don't see my
+// settings being set. I just get the same Very High preset each time." Before, every Play wrote
+// the profile's values over the game's registry: the Very High preset (the default Quality, and
+// every card but Performance) came back at each start over what the player had set in the game's
+// own menu (AO 0, fog 0 ... at 09:58 became AO 2, fog 3), and "Keep my graphics" put back the
+// values from before the mod's first start (for the owner, nearly Very High too). Now the newest
+// pick wins, key by key:
+// - the launcher's pick (a card, Quality, Resolution, No lens effects, Keep my graphics) at the
+//   first Play, and whenever the profile changed since the last Play (GraphicsSignature);
+// - otherwise a value the player changed in the game since the launcher wrote it is kept;
+// - in VR, a few values are always set, whatever the pick: Window, no V-Sync, no frame
+//   generation, no dynamic resolution, Reflex off on NVIDIA, and the VR upscaling (vr_aa.txt or
+//   Automatic, ChooseVrAa).
+// "Keep my graphics" in VR keeps the game's values as they are now (as set in the game), with
+// those VR values; in Flat it puts back the values from before the mod (the mod off).
+
+enum class GraphicsSource { Profile, Original, KeptAsSet, SetInGame, VrNeeds, VrUpscaling };
+
+inline const char* GraphicsSourceName(GraphicsSource s) {
+    switch (s) {
+        case GraphicsSource::Profile: return "the launcher's pick";
+        case GraphicsSource::Original: return "from before the mod (Keep my graphics, Flat)";
+        case GraphicsSource::KeptAsSet: return "kept as set in the game (Keep my graphics)";
+        case GraphicsSource::SetInGame: return "changed in the game since the last Play, kept";
+        case GraphicsSource::VrNeeds: return "VR needs it";
+        case GraphicsSource::VrUpscaling: return "VR upscaling";
+        default: return "";
+    }
+}
+
+// The GraphicsKeys() name for `name`, or nullptr (values from a file are only taken for these).
+inline const wchar_t* GraphicsKeyOf(const std::wstring& name) {
+    for (const wchar_t* key : GraphicsKeys()) {
+        if (name == key) return key;
+    }
+    return nullptr;
+}
+
+// The pick a Play wrote: when it is the same at the next Play, the game's changes are kept.
+inline std::wstring GraphicsSignature(const Profile& p, bool flat) {
+    return (flat ? std::wstring(L"flat ") : std::wstring(L"vr ")) + ProfileText(p);
+}
+
+struct PlannedValue {
+    const wchar_t* key;
+    uint32_t value;
+    GraphicsSource source;
+    bool present = false;  // the game's registry has it (only those are written: this build's)
+    uint32_t was = 0;      // its value before
+    bool Write() const { return present && was != value; }
+};
+
+struct GraphicsInputs {
+    Profile profile;
+    bool flat = false;
+    bool nvidia = false;
+    VrAa vrAa = VrAa::Keep;
+    Values current;            // the game's registry now
+    Values originals;          // before the mod's first change
+    Values lastWritten;        // what the last Play left; empty: none recorded
+    std::wstring lastProfile;  // GraphicsSignature at that Play
+    std::wstring pick;         // this Play's GraphicsSignature; empty: of `profile` (before a window fit)
+    bool force = false;        // the pick wins everywhere (the Default button)
+};
+
+// The keys a VR anti-aliasing pick sets (ApplyVrAa).
+inline std::vector<const wchar_t*> VrAaKeys(VrAa aa) {
+    switch (aa) {
+        case VrAa::Smaa:
+        case VrAa::Dlaa:
+        case VrAa::FsrNative: return {L"UpscaleMethod", L"AA"};
+        case VrAa::Fsr:
+        case VrAa::Dlss:
+        case VrAa::Xess: return {L"UpscaleMethod", L"UpscaleQuality", L"AA"};
+        default: return {};
+    }
+}
+
+inline std::vector<PlannedValue> PlanGraphics(const GraphicsInputs& in) {
+    const bool vr = !in.flat;
+    std::vector<PlannedValue> plan;
+    const auto find = [](const Values& values, const wchar_t* key, uint32_t* out) {
+        for (const auto& [name, v] : values) {
+            if (std::wcscmp(name, key) == 0) {
+                *out = v;
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto put = [&](const wchar_t* key, uint32_t value, GraphicsSource source) {
+        const wchar_t* known = GraphicsKeyOf(key);
+        if (!known) return;
+        for (PlannedValue& p : plan) {
+            if (std::wcscmp(p.key, known) == 0) {
+                p.value = value;
+                p.source = source;
+                return;
+            }
+        }
+        plan.push_back({known, value, source});
+    };
+    if (in.profile.own) {
+        for (const auto& [name, value] : vr ? in.current : in.originals) {
+            put(name, value, vr ? GraphicsSource::KeptAsSet : GraphicsSource::Original);
+        }
+    } else {
+        for (const auto& [name, value] : GraphicsValues(in.profile, vr, in.nvidia, VrAa::Keep)) {
+            put(name, value, GraphicsSource::Profile);
+        }
+    }
+    // The same pick as at the last Play: what the player changed in the game since then stays.
+    const bool samePick =
+        !in.force && !in.lastWritten.empty() && in.lastProfile == (in.pick.empty() ? GraphicsSignature(in.profile, in.flat) : in.pick);
+    if (samePick) {
+        for (PlannedValue& p : plan) {
+            if (p.source != GraphicsSource::Profile && p.source != GraphicsSource::Original) continue;
+            uint32_t now = 0, wrote = 0;
+            if (find(in.current, p.key, &now) && find(in.lastWritten, p.key, &wrote) && now != wrote) {
+                p.value = now;
+                p.source = GraphicsSource::SetInGame;
+            }
+        }
+    }
+    if (vr) {
+        for (const wchar_t* key : {L"Fullscreen", L"ExclusiveFullscreen", L"WindowMaximized", L"VSync",
+                                   L"FrameGen", L"DLSSG", L"DynamicResolutionTargetFPS"}) {
+            put(key, 0, GraphicsSource::VrNeeds);
+        }
+        if (in.nvidia) put(L"ReflexMode", 0, GraphicsSource::VrNeeds);
+        // The VR upscaling, over the values so far (Smaa keeps an AA that is off).
+        Values values;
+        for (const PlannedValue& p : plan) values.push_back({p.key, p.value});
+        for (const wchar_t* key : VrAaKeys(in.vrAa)) {
+            uint32_t now = 0;
+            if (!find(values, key, &now) && find(in.current, key, &now)) values.push_back({key, now});
+        }
+        ApplyVrAa(in.vrAa, &values);
+        for (const wchar_t* key : VrAaKeys(in.vrAa)) {
+            uint32_t value = 0;
+            if (find(values, key, &value)) put(key, value, GraphicsSource::VrUpscaling);
+        }
+    }
+    for (PlannedValue& p : plan) p.present = find(in.current, p.key, &p.was);
+    return plan;
+}
+
+// One launcher-log line for a planned value: "ShadowQuality 3 (the launcher's pick), written, was 0".
+inline std::string PlannedLine(const PlannedValue& p) {
+    std::string line;
+    for (const wchar_t* c = p.key; *c; ++c) line += static_cast<char>(*c);  // the names are ASCII
+    line += " " + std::to_string(p.value) + " (" + GraphicsSourceName(p.source) + ")";
+    if (!p.present) line += ", not in this game's settings: not written";
+    else if (p.Write()) line += ", written, was " + std::to_string(p.was);
+    else line += ", already so";
+    return line;
+}
+
 // --- Safe mode ------------------------------------------------------------------------
 
 // The switches that safe mode sets aside for one start (as name.off): every extra that is
