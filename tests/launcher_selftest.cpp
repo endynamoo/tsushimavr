@@ -939,12 +939,21 @@ void TestNoModWrites(const char* root) {
     Check("no writes: not thumb_rest.txt set aside", !LauncherMayWrite(L"C:\\Game\\thumb_rest.txt.off"));
     // The Thumb rest pick reads the file as the mod does (ThumbSense.h ParsePick), and its
     // choices write what the mod reads back.
-    Check("thumb rest: no file is Auto", ThumbRestIndex(false, "no\n") == 0);
+    Check("thumb rest: no file is Yes", ThumbRestIndex(false, "no\n") == 0);
+    Check("thumb rest: two choices, no Auto", ThumbRestChoices().size() == 2 &&
+                                                  std::wstring(ThumbRestChoices()[0].label) == L"Yes");
+    Check("thumb rest: an old auto reads as Yes", ThumbRestIndex(true, "auto\n") == 0);
+    // "Check Thumb Rest Settings" under Play: only on a mismatch with the last run's report.
+    Check("thumb warning: Yes on Touch: none", !ThumbRestWarning(false, "", "thumb_rest_controller=rest\n"));
+    Check("thumb warning: Yes on Sense: shown", ThumbRestWarning(true, "yes\n", "guide_seen=1\nthumb_rest_controller=no_rest\n"));
+    Check("thumb warning: No on Touch: shown", ThumbRestWarning(true, "no\n", "thumb_rest_controller=rest\n"));
+    Check("thumb warning: No on Sense: none", !ThumbRestWarning(true, "no\n", "thumb_rest_controller=no_rest\n"));
+    Check("thumb warning: no report yet: none", !ThumbRestWarning(true, "no\n", "") && !ThumbRestWarning(false, "", ""));
     for (size_t i = 0; i < ThumbRestChoices().size(); ++i) {
         const char* text = ThumbRestChoices()[i].text;
         Check("thumb rest: each choice reads back", ThumbRestIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
     }
-    Check("thumb rest: another word is Auto", ThumbRestIndex(true, "maybe\n") == 0);
+    Check("thumb rest: another word is Yes", ThumbRestIndex(true, "maybe\n") == 0);
     Check("no writes: not resolution.txt set aside", !LauncherMayWrite(L"C:\\Game\\resolution.txt.off"));
     for (const Setting& s : Settings()) {
         Check("no writes: a setting is a mod switch", IsModSwitch(s.file));

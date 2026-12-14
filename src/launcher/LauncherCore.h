@@ -233,22 +233,31 @@ inline const std::vector<Choice>& MapScrollChoices() {
     return all;
 }
 
-// thumb_rest.txt (game/ThumbSense.h): whether the controllers have a thumb rest. Auto (no file)
-// finds out for each controller; without one, the thumb resting on the stick stands in for it.
-// The Controls page's Thumb rest pick writes it (PlayerPickFiles).
+// thumb_rest.txt (game/ThumbSense.h): whether the controllers have a thumb rest, the player's
+// word only (2026-12-14: no Auto; the mod never switches by itself). Yes (no file) is the thumb
+// rest; No is the thumb resting on the stick. The Controls page's Thumb rest pick writes it
+// (PlayerPickFiles); a mismatch with what the controller reported shows ThumbRestWarning.
 inline const std::vector<Choice>& ThumbRestChoices() {
     static const std::vector<Choice> all = {
-        {L"Auto", nullptr},
-        {L"Yes", "yes\n"},
+        {L"Yes", nullptr},
         {L"No (thumb on the stick)", "no\n"},
     };
     return all;
 }
 
 // The Thumb rest pick that thumb_rest.txt holds, as the mod reads it (ThumbSense.h ParsePick):
-// its index in ThumbRestChoices(); no file, or any other word, is Auto.
+// its index in ThumbRestChoices(); no file, `yes`, an old `auto` or any other word is Yes.
 inline int ThumbRestIndex(bool exists, const std::string& text) {
     return static_cast<int>(thumbsense::ParsePick(exists, text));
+}
+
+// "Check Thumb Rest Settings" under Play: the Thumb rest pick (thumb_rest.txt) disagrees with
+// what the controller reported on the last run (tsushimavr_state.txt thumb_rest_controller=,
+// ThumbSense.h). Follows the pick as it is now, so changing it clears the warning at once.
+inline constexpr const wchar_t* kThumbRestWarning = L"\u26A0 Check Thumb Rest Settings";
+inline bool ThumbRestWarning(bool pickExists, const std::string& pickText, const std::string& stateText) {
+    return thumbsense::CheckPick(thumbsense::ParsePick(pickExists, pickText),
+                                 thumbsense::ControllerFromState(stateText)) != thumbsense::Mismatch::None;
 }
 
 // controller.txt (game/SenseControls.h, docs/PSVR2.md): the controllers. Auto (no file) looks for
@@ -902,9 +911,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"self_touch.txt", Kind::On, L"Empty hands stop at Jin's body, each other and the sword", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"open_hand.txt", Kind::On, L"Empty hands are open", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"fingers.txt", Kind::On, L"Fingers get ready for surfaces", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Hands, L"thumb_rest.txt", Kind::Choice, L"Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ThumbRestChoices()},
+        {Tab::Hands, L"thumb_rest.txt", Kind::Choice, L"Thumb rest: Yes (your controllers have one) or No (they don't: every thumb-rest gesture uses your thumb resting on the stick, touched, not pressed). The mod never switches by itself; the launcher warns under Play when your controllers report otherwise. The Controls page's Thumb rest pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ThumbRestChoices()},
         // PSVR2 (2026-12-14, docs/PSVR2.md): experimental, no PSVR2 in-house.
-        {Tab::Hands, L"controller.txt", Kind::Choice, L"\U0001F9EA Controller: Auto looks for PSVR2 Sense controllers; Sense (PSVR2) says they are. With Sense: a held sword's grip has a little margin, touch buzzes need a squeeze, and the right hand draws", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ControllerChoices()},
+        {Tab::Hands, L"controller.txt", Kind::Choice, L"\U0001F9EA Controller: Auto looks for PSVR2 Sense controllers; Sense (PSVR2) says they are. With Sense: a held sword's grip has a little margin, touch buzzes need a squeeze, and the right hand draws. Sense controllers have no thumb rest: set Controls, Thumb rest to No (the thumb on the stick); the launcher warns until you do", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ControllerChoices()},
         {Tab::Hands, L"handedness.txt", Kind::Choice, L"\U0001F9EA Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HandednessChoices()},
         {Tab::Hands, L"no_sense_fixes.txt", Kind::Off, L"\U0001F9EA PSVR2 Sense fixes (with Sense controllers only)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_controls_card.txt", Kind::Off, L"The first-run controls card opens by itself once (Settings in the VR menu has it)", 0, {}, {}, {}, Rule::None, false, false},

@@ -499,7 +499,10 @@ XrOut XrUpdate(const XrIn& in) {
             if (g_dirty && g_placed) Draw(&g_canvas, g_machine, g_hands, g_paused);
         }
         out.shown = g_open;
-        out.holdPad = !g_open && g_letGo.Update(in.anyDown);
+        if (!g_open) {
+            out.held = g_letGo.Update(in.down);
+            out.holdPad = out.held.any();
+        }
         g_shown.store(g_open, std::memory_order_relaxed);
         const int shownPage = g_open && g_machine.page() == Page::Added ? g_machine.added() : -1;
         g_shownPage.store(shownPage >= 0 && shownPage < static_cast<int>(g_openPages.size())

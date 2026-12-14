@@ -22,6 +22,14 @@ Code: `src/game/SenseControls.h` (the pure rules), `src/game/ControlsCard.h` (th
 The log says what was decided in one line: `sense: the controllers are taken to be PSVR2 Sense controllers (...)`.
 `no_sense_fixes.txt` stops every fix below, even with Sense.
 
+**Sense means the stick for the thumb-rest gestures.** Sense controllers have no thumb rest, so
+set Controls → 🧪 Thumb rest to **No** (`thumb_rest.txt` `no`): the horse call, the one-hand seal,
+Raiken, Ibuki, the challenge start and the map at the quiver then read the thumb resting on the
+stick. It stays the player's choice: the mod never switches by itself, but with Sense (picked or
+detected) and Thumb rest Yes, the mod logs `thumb sense: check: ... mismatch: thumb_rest yes but
+this controller has no thumb rest` and the launcher shows **⚠ Check Thumb Rest Settings** under
+Play (it opens Controls).
+
 ## What changes with Sense controllers (🧪 needs a PSVR2 tester)
 
 | Issue in the video | Fix | Log line |

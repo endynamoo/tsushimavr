@@ -71,7 +71,7 @@ Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks wh
   **SMAA** with it ([picture settings](#picture-native-stereo-and-resolution)).
 - **The thumb-rest hotfix:** on controllers without a thumb rest (PSVR2, Index, Vive, WMR, Pico), your thumb resting
   on the stick works instead, for the horse call, the one-hand seal, Raiken, Ibuki and the challenge start. Pick it
-  in the launcher: Controls → 🧪 Thumb rest (Auto, Yes or No).
+  in the launcher: Controls → 🧪 Thumb rest (Yes or No; the launcher warns under Play if your controllers disagree).
 - **A sharper picture:** the game always runs in Window mode, so the resolution you pick reaches the headset, and
   Auto uses your headset's own eye size. 🧪 Headset presets and a 50–200% Scale on the Graphics page.
 - **Fewer crashes after dying,** fixed at the source.
@@ -283,7 +283,8 @@ The mod's own settings are `.txt` files in the game folder: the launcher never c
 
 Every control on a card, with the controller's buttons lit: on foot, with the sword, riding, with the bow and
 gadgets, and in menus. Above the cards, the 🧪 **Thumb rest** pick: on controllers without a thumb rest, pick **No**
-(or leave it on Auto) and rest your thumb on the stick instead: touched, not pressed.
+and rest your thumb on the stick instead: touched, not pressed. The mod never switches by itself; if your
+controllers report otherwise, **⚠ Check Thumb Rest Settings** shows under Play.
 
 | | |
 |---|---|

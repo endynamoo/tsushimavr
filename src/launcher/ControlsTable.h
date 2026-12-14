@@ -316,16 +316,18 @@ inline constexpr int kControlCount = static_cast<int>(sizeof(kControls) / sizeof
 // Every "thumb rest" above (the horse call, the one-hand seal, Raiken, Ibuki, the challenge, the
 // map at the quiver) is, on controllers without one (PSVR2 Sense, Valve Index, Pico 4, Quest 1 /
 // Rift S...), the thumb resting on the stick: touched, not pressed, not pushed. The Controls page
-// says so under its tabs, beside the Thumb rest pick (Auto, Yes or No), which writes
+// says so under its tabs, beside the Thumb rest pick (Yes or No), which writes
 // thumb_rest.txt (LauncherCore.h ThumbRestChoices; a player's pick, PlayerPickFiles).
 inline constexpr const wchar_t* kThumbRestLabel = L"\U0001F9EA Thumb rest";
 inline constexpr const wchar_t* kThumbRestNote =
-    L"No thumb rest on your controllers? Rest your thumb on the stick instead: touched, not pressed.";
+    L"No thumb rest on your controllers? Pick No and rest your thumb on the stick: touched, not pressed.";
 inline constexpr const wchar_t* kThumbRestTip =
     L"Gestures that use the thumb rest (call horse, the one-hand seal, Raiken, Ibuki, start challenge, "
     L"the map at the quiver) use the thumb resting on the stick on controllers without one.\n"
-    L"Auto: the mod finds out for each controller.\nYes: your controllers have a thumb rest.\n"
-    L"No: they don't; rest your thumb on the stick (touched, not pressed, not pushed).";
+    L"Yes: your controllers have a thumb rest (Quest Touch).\n"
+    L"No: they don't (PSVR2 Sense, Index, WMR, Vive wands); rest your thumb on the stick (touched, not pressed, "
+    L"not pushed).\nThe mod never switches by itself; the launcher warns under Play when your controllers say "
+    L"otherwise.";
 
 // --- The first launch ------------------------------------------------------------------------
 //
