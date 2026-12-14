@@ -569,7 +569,7 @@ void Remove() {
 
 bool CanFly(const Settings& s, char* why, size_t size) {
     const char* no = !g_installed.load(std::memory_order_acquire) ? "the flight's code is not in"
-                     : s.fly != Fly::Puppet                       ? "`head_fly hide`"
+                     : s.fly != Fly::Puppet                       ? "`head_fly clean`, the default"
                      : g_demoted.load(std::memory_order_relaxed)
                          ? "an earlier flight's write did not show (until the game restarts)"
                          : nullptr;
@@ -613,7 +613,17 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, char* text, size_
     // The launch, from his skull now.
     Launch l;
     if (!JointWorld(cut.person, skull, l.at)) return refuse("his skull's place is not read");
-    const float speed = LaunchVelocity(s, cut.move, l.vel);
+    // dismember (2026-12-14): away from the player across the ground when the blade gives no way
+    // (Kage-Kubi's kill), never down into his chest (LaunchVelocity's `away`).
+    float away[3] = {1.0f, 0.0f, 0.0f};
+    {
+        float him[3] = {}, jin[3] = {};
+        if (ReadValue(cut.person + kPlace, &him) && cut.jin && ReadValue(cut.jin + kPlace, &jin)) {
+            away[0] = him[0] - jin[0];
+            away[1] = him[1] - jin[1];
+        }
+    }
+    const float speed = LaunchVelocity(s, cut.move, l.vel, away);
     SpinAxis(l.vel, cut.blade, cut.move, l.axis);
     const float swing = Length(cut.move);
     const float strength = std::clamp(std::isfinite(swing) ? swing / 1000.0f : 0.0f, 0.25f, 1.25f);
@@ -744,7 +754,16 @@ void Bleed(const Cut& cut, const Settings& s, bool flying, int bloodOption, char
     uintptr_t hashes = 0;
     int chestIndex = -1;
     const int low = cut.neck >= 0 ? cut.neck : cut.skull;
-    const uint64_t chest = RigOf(cut.person, &joints, &hashes) ? ChestJoint(hashes, joints, low, &chestIndex) : 0;
+    uint64_t chest = RigOf(cut.person, &joints, &hashes) ? ChestJoint(hashes, joints, low, &chestIndex) : 0;
+    // dismember (2026-12-14): with the head hidden (`head_fly clean`) the neck is not collapsed, so
+    // the spray goes on the stump's own joint, his neck's base.
+    if (!flying && hashes && cut.neck >= 0 && cut.neck < joints) {
+        uint64_t neckHash = 0;
+        if (ReadValue(hashes + static_cast<uintptr_t>(cut.neck) * 8, &neckHash) && neckHash) {
+            chest = neckHash;
+            chestIndex = cut.neck;
+        }
+    }
     char spray[200];
     bool sprayOn = false, trailOn = false;
     if (bloodOption != 1) {
@@ -754,8 +773,9 @@ void Bleed(const Cut& cut, const Settings& s, bool flying, int bloodOption, char
         char sw[96] = "", tw[96] = "";
         sprayOn = Spray(s, cut.person, chest, sw, sizeof(sw));
         trailOn = flying && s.trail && Spray(s, cut.person, dismember::kHeadJoint, tw, sizeof(tw));
-        std::snprintf(spray, sizeof(spray), "the spray %s on his chest (joint %d)%s%s%s", sprayOn ? "STARTED" : "NOT started",
-                      chestIndex, sprayOn ? "" : ": ", sprayOn ? "" : sw,
+        std::snprintf(spray, sizeof(spray), "the spray %s on his %s (joint %d)%s%s%s", sprayOn ? "STARTED" : "NOT started",
+                      chestIndex == cut.neck && !flying ? "neck stump" : "chest", chestIndex,
+                      sprayOn ? "" : ": ", sprayOn ? "" : sw,
                       !flying || !s.trail ? "" : trailOn ? ", and on the flying head" : ", NOT on the flying head");
         if (sprayOn) std::snprintf(spray + std::strlen(spray), sizeof(spray) - std::strlen(spray), " (%s)", sw);
     }
@@ -794,7 +814,7 @@ void Step(uint64_t now) {
     for (Bleeding& b : g_bleeds) {
         if (!b.person) continue;
         if (b.next >= b.pulses) {
-            Log("%s: %llX the stump bled %d of %d pulse(s)%s%s; sprays: %d of %d on his chest, %d on the flying "
+            Log("%s: %llX the stump bled %d of %d pulse(s)%s%s; sprays: %d of %d at his neck (chest or stump), %d on the flying "
                 "head%s%s",
                 kName, static_cast<unsigned long long>(b.person), b.placed, b.pulses - 1,
                 b.last[0] ? "; the last refused: " : "", b.last, b.sprays, b.tried, b.trails,

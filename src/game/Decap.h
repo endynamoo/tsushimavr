@@ -26,7 +26,9 @@
 // `bleed_ms` of pulses at the stump as he falls (every kPulseMs, smaller each time).
 //
 // Words in dismember.txt (no file of their own: the head is a part of that system):
-//   head_fly puppet|hide   puppet (the default): the head flies; hide: stage 1's hidden head
+//   head_fly clean|puppet  clean (the default since 2026-12-14; `hide` the same): the game's own
+//                          decapitation look, nothing stretched; puppet: the head flies (its neck
+//                          stretches: the weights blend it across the cut)
 //   fly_most <cm>          the most the head lands from the neck, across the ground (350)
 //   head_push <x>          of the blade's speed given to the head (0.6)
 //   head_push_most <cm/s>  at most (1000)
@@ -77,7 +79,7 @@ inline constexpr int kPulseMs = 250;  // the stump's pulses
 enum class Fly : uint8_t { Puppet, Hide };
 enum class Seam : uint8_t { Base, Upper, Skull };
 
-inline const char* FlyName(Fly f) { return f == Fly::Puppet ? "puppet" : "hide"; }
+inline const char* FlyName(Fly f) { return f == Fly::Puppet ? "puppet" : "clean"; }
 inline const char* SeamName(Seam s) {
     return s == Seam::Base ? "base" : s == Seam::Skull ? "skull" : "upper";
 }
@@ -85,8 +87,15 @@ inline const char* SeamName(Seam s) {
 // 2026-12-11, bout 293 (the owner: "It also needs to pop off and fly"): the defaults are the
 // owner's live dismember.txt (head_push 0.6, head_push_most 1000, head_lift 450, fly_most 350; the
 // first build's 0.35, 600, 220 and 150 landed the head 84 cm out), and a pop off the neck first.
+//
+// 2026-12-14 (dismember: the owner, "there's still a mingling of meshes when the heads pop off"):
+// the default is `head_fly clean`, the game's own decapitation look (his head groups hidden, his
+// neck stump shown, his skeleton left as the game and the ragdoll pose it). The puppet head cannot
+// part cleanly: it is his own skinned mesh posed apart, and the game's weights blend the neck
+// across the cut (docs/DECAPITATION.md "Bout 322: why the puppet head stretches"). `head_fly
+// puppet` keeps the flight for A/B.
 struct Settings {
-    Fly fly = Fly::Puppet;
+    Fly fly = Fly::Hide;
     float flyMost = 350.0f;    // cm
     float push = 0.6f;         // of the blade's speed
     float pushMost = 1000.0f;  // cm/s
@@ -125,7 +134,7 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
     };
     if (w == "head_fly") {
         if (next == "puppet" || next == "on") s->fly = Fly::Puppet, ++*i;
-        else if (next == "hide" || next == "off") s->fly = Fly::Hide, ++*i;
+        else if (next == "clean" || next == "hide" || next == "off") s->fly = Fly::Hide, ++*i;
         return true;
     }
     if (w == "fly_most") { number(0.0f, 600.0f, &s->flyMost); return true; }
@@ -174,8 +183,12 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
 
 inline int Describe(const Settings& s, char* out, size_t size) {
     if (s.fly == Fly::Hide) {
-        return std::snprintf(out, size, "head_fly hide (the head hidden, no flight); the neck %s",
-                             s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)");
+        return std::snprintf(out, size,
+                             "head_fly clean (the game's own decapitation look: his head groups hidden, his neck "
+                             "stump shown, his skeleton untouched, so nothing stretches; no flight but the game's "
+                             "own head row's, `head_fly puppet` for the old flight); the neck %s%s",
+                             s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)",
+                             s.bleed && s.spray ? ", the spray at the stump" : "");
     }
     char bleed[48];
     if (s.bleed) std::snprintf(bleed, sizeof(bleed), "bleeds for %d ms", s.bleedMs);
@@ -246,14 +259,40 @@ inline bool WorldToModel(const float w[16], const float p[3], float out[3], bool
 
 // --- The launch -----------------------------------------------------------------------------------
 
+// The least speed across the ground and up of a puppet head given `away` (cm/s), 2026-12-14: bout
+// 322's Kage-Kubi kills had no blade motion and launched (0 0 450), so the head went straight up
+// off the neck and fell back onto the body; a downward swing (bout 9.log's Archer, -163 cm/s up)
+// sent it down through the chest.
+inline constexpr float kLeastFlat = 250.0f;
+inline constexpr float kLeastRise = 0.5f;  // of `lift`
+
 // The head's first velocity (cm/s): along the blade's motion at `push` of its speed (at most
-// `pushMost`), plus `lift` up.
-inline float LaunchVelocity(const Settings& s, const float move[3], float out[3]) {
+// `pushMost`), plus `lift` up. With `away` (a direction across the ground away from the player,
+// any length; dismember, 2026-12-14) it also leaves the body: at least kLeastFlat across the
+// ground (the blade's own way if it has one, else `away`) and never less than kLeastRise of
+// `lift` up.
+inline float LaunchVelocity(const Settings& s, const float move[3], float out[3], const float* away = nullptr) {
     const float speed = Length(move);
     float along = std::isfinite(speed) ? speed * s.push : 0.0f;
     along = along > s.pushMost ? s.pushMost : along;
     for (int k = 0; k < 3; ++k) out[k] = speed > 1.0e-3f ? move[k] / speed * along : 0.0f;
     out[2] += s.lift;
+    if (away) {
+        float flat = std::sqrt(out[0] * out[0] + out[1] * out[1]);
+        if (flat < kLeastFlat) {
+            float dir[2] = {out[0], out[1]};
+            if (flat < 1.0f) {
+                const float a = std::sqrt(away[0] * away[0] + away[1] * away[1]);
+                dir[0] = a > 1.0e-3f && std::isfinite(a) ? away[0] : 1.0f;
+                dir[1] = a > 1.0e-3f && std::isfinite(a) ? away[1] : 0.0f;
+            }
+            const float d = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]);
+            out[0] = dir[0] / d * kLeastFlat;
+            out[1] = dir[1] / d * kLeastFlat;
+        }
+        const float rise = kLeastRise * s.lift;
+        if (!(out[2] >= rise)) out[2] = rise;
+    }
     return Length(out);
 }
 

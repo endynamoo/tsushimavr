@@ -39,7 +39,9 @@ bool Near(float a, float b, float tol) { return std::fabs(a - b) <= tol; }
 
 void TestWords() {
     const tsv::dismember::Config d = tsv::dismember::Parse("");
-    Check("words: puppet by default", d.fly.fly == Fly::Puppet);
+    Check("words: clean by default (2026-12-14: the puppet's neck stretches)", d.fly.fly == Fly::Hide);
+    Check("words: head_fly clean", tsv::dismember::Parse("head_fly puppet head_fly clean").fly.fly == Fly::Hide);
+    Check("words: head_fly puppet", tsv::dismember::Parse("head_fly puppet").fly.fly == Fly::Puppet);
     Check("words: defaults (bout 293's live file)", d.fly.flyMost == 350.0f && d.fly.push == 0.6f &&
                                                         d.fly.pushMost == 1000.0f && d.fly.lift == 450.0f &&
                                                         d.fly.spin == 720.0f && d.fly.seam == Seam::Upper &&
@@ -71,11 +73,15 @@ void TestWords() {
                                              tsv::dismember::Parse("") == d);
     char text[400];
     Describe(d.fly, text, sizeof(text));
+    Check("words: clean described", std::strstr(text, "clean") && std::strstr(text, "stump") &&
+                                        std::strstr(text, "nothing stretches"));
+    const tsv::dismember::Config pd = tsv::dismember::Parse("head_fly puppet");
+    Describe(pd.fly, text, sizeof(text));
     Check("words: described", std::strstr(text, "puppet") && std::strstr(text, "350") && std::strstr(text, "1500") &&
                                   std::strstr(text, "pops") && std::strstr(text, "collapsed") &&
                                   std::strstr(text, "spray"));
     Describe(w.fly, text, sizeof(text));
-    Check("words: hide described", std::strstr(text, "hide") && std::strstr(text, "does not bleed"));
+    Check("words: hide described", std::strstr(text, "clean") && std::strstr(text, "does not bleed"));
 }
 
 void TestLaunch() {
@@ -91,6 +97,21 @@ void TestLaunch() {
     const float none[3] = {0.0f, 0.0f, 0.0f};
     LaunchVelocity(s, none, v);
     Check("launch: no blade motion: only lifted", v[0] == 0.0f && v[1] == 0.0f && v[2] == 450.0f);
+    // 2026-12-14 (bout 322): with `away`, the head always leaves the body.
+    const float away[3] = {0.0f, -3.0f, 0.0f};
+    LaunchVelocity(s, none, v, away);
+    Check("launch guard: no blade motion (Kage-Kubi): away from the player across the ground",
+          Near(v[0], 0.0f, 0.01f) && Near(v[1], -kLeastFlat, 0.01f) && Near(v[2], 450.0f, 0.01f));
+    const float down[3] = {300.0f, 0.0f, -2000.0f};
+    LaunchVelocity(s, down, v, away);
+    Check("launch guard: a downward swing never sends it down into the chest", v[2] >= kLeastRise * s.lift - 0.01f);
+    Check("launch guard: a slow way across the ground is kept and raised to the least",
+          v[0] > 0.0f && Near(std::hypot(v[0], v[1]), kLeastFlat, 0.01f));
+    LaunchVelocity(s, move, v, away);
+    Check("launch guard: a firm swing is unchanged", Near(v[0], 600.0f, 0.01f) && Near(v[2], 450.0f, 0.01f));
+    const float nowhere[3] = {0.0f, 0.0f, 0.0f};
+    LaunchVelocity(s, none, v, nowhere);
+    Check("launch guard: no way at all: +X", Near(v[0], kLeastFlat, 0.01f) && Near(v[1], 0.0f, 0.01f));
     float axis[3];
     const float vel[3] = {300.0f, 0.0f, 100.0f}, blade[3] = {0, 0, 1}, mv[3] = {1, 0, 0};
     SpinAxis(vel, blade, mv, axis);

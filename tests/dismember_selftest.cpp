@@ -323,6 +323,67 @@ void TestPush() {
     Check("push: none at all", speed == 0.0f);
 }
 
+// --- 5b. The game's own pieces (2026-12-14) --------------------------------------------------------
+
+void TestGamePieces() {
+    const Config c = Parse("");
+    Check("game pieces: drop, 1500 ms, 200 cm/s by default",
+          c.dropPieces && c.pieceDropMs == 1500 && c.pieceAway == 200.0f);
+    const Config k = Parse("game_pieces keep piece_drop_ms 500 piece_away 0");
+    Check("game pieces: the words", !k.dropPieces && k.pieceDropMs == 500 && k.pieceAway == 0.0f);
+    Check("game pieces: out of range keeps the default",
+          Parse("piece_drop_ms 20000 piece_away -5").pieceDropMs == 1500 &&
+              Parse("piece_away 5000").pieceAway == 200.0f);
+    Check("game pieces: in equality", !(Parse("game_pieces keep") == c) && Parse("game_pieces drop") == c);
+    char text[2048];
+    DescribeConfig(c, text, sizeof(text));
+    Check("game pieces: described", std::strstr(text, "game's own pieces") && std::strstr(text, "200 cm/s"));
+
+    GamePieceSeen s;
+    s.attached = true;
+    s.ageMs = 100;
+    Check("step: hanging on a living man: wait (the finisher's own)", NextPieceStep(c, s) == PieceStep::Wait);
+    s.ragdolled = true;
+    Check("step: hanging when the ragdoll takes him: drop", NextPieceStep(c, s) == PieceStep::Drop);
+    s.ragdolled = false;
+    s.dead = true;
+    s.deadMs = 400;
+    Check("step: hanging on a dead man, early: wait", NextPieceStep(c, s) == PieceStep::Wait);
+    s.deadMs = 1500;
+    Check("step: hanging on a dead man past piece_drop_ms: drop", NextPieceStep(c, s) == PieceStep::Drop);
+    Check("step: `game_pieces keep`: left as it is", NextPieceStep(k, s) == PieceStep::Done);
+    GamePieceSeen f;
+    f.ageMs = 50;
+    Check("step: flung by the game: push", NextPieceStep(c, f) == PieceStep::Push);
+    f.pushed = true;
+    Check("step: pushed once only", NextPieceStep(c, f) == PieceStep::Done);
+    f.pushed = false;
+    Check("step: no push with piece_away 0", NextPieceStep(k, f) == PieceStep::Done);
+    s.ageMs = kGamePieceWatchMs + 1;
+    Check("step: watched no longer than kGamePieceWatchMs", NextPieceStep(c, s) == PieceStep::Done);
+
+    float v[3];
+    const float body[3] = {0, 0, 100}, arm[3] = {40, 0, 120}, still[3] = {0, 0, 0};
+    float speed = AwayVelocity(body, arm, still, 200.0f, 150.0f, 900.0f, v);
+    Check("away: sideways off his body, and up", Near(v[0], 200.0f) && Near(v[1], 0.0f) && Near(v[2], 150.0f) &&
+                                                     Near(speed, 250.0f, 0.1f));
+    const float falling[3] = {0, 30, -400};
+    AwayVelocity(body, arm, falling, 200.0f, 150.0f, 900.0f, v);
+    Check("away: keeps its own way across, never down", Near(v[0], 200.0f) && Near(v[1], 30.0f) && Near(v[2], 150.0f));
+    const float above[3] = {0, 0, 160};
+    const float moving[3] = {0, -50, 0};
+    AwayVelocity(body, above, moving, 200.0f, 150.0f, 900.0f, v);
+    Check("away: right over his middle: its own way", Near(v[0], 0.0f) && Near(v[1], -250.0f));
+    AwayVelocity(body, above, still, 200.0f, 150.0f, 900.0f, v);
+    Check("away: no way at all: +X", Near(v[0], 200.0f) && Near(v[1], 0.0f));
+    const float fast[3] = {2000, 0, 0};
+    speed = AwayVelocity(body, arm, fast, 200.0f, 150.0f, 900.0f, v);
+    Check("away: at most push_most", Near(speed, 900.0f, 0.1f));
+    const float bad[3] = {NAN, 0, INFINITY};
+    AwayVelocity(body, arm, bad, 200.0f, 150.0f, 900.0f, v);
+    Check("away: a bad velocity read is none", std::isfinite(v[0] + v[1] + v[2]) && Near(v[0], 200.0f));
+}
+
 // --- 6. Finding the code -------------------------------------------------------------------------
 
 std::vector<uint8_t> Bytes(const char* pattern, uint8_t fill = 0x11) {
@@ -488,7 +549,16 @@ void TestGame(const std::string& path) {
     Check("pinned: the group workers from DISMEMBER's own calls",
           f.isRemoved == kIsRemoved && f.removeGroup == kRemoveGroup && f.addGroup == kAddGroup &&
               f.ownHead());
-    for (const Piece* p : {&kSetup, &kDismember, &kBloodLevel, &kBloodAt, &kGroups}) {
+    Check("pinned: DROP_DISMEMBER_FRAGMENT's worker found at its place", f.drop == kDrop.rva);
+    // DISMEMBER keeps the person in r15 and saves its joint and the slot's data where the piece's
+    // hook reads them (Dismember.h kHook*), and attaches the piece to that joint (+0x93E340, 0x13).
+    Check("pinned: DISMEMBER's frame for the hook",
+          Matches(exe.At(0x68F3F1, 3), "4C 8B F9") && Matches(exe.At(0x68F3F4, 8), "4C 89 84 24 20 01 00 00") &&
+              Matches(exe.At(0x68F404, 8), "48 89 84 24 10 01 00 00") &&
+              Matches(exe.At(0x68F792, 8), "48 8B 84 24 20 01 00 00"));
+    Check("pinned: DROP walks his children at +0x2C8 (next +0x40)",
+          Matches(exe.At(0x68FD53, 7), "48 8B 9B C8 02 00 00") && Matches(exe.At(0x68FDB8, 4), "48 8B 5B 40"));
+    for (const Piece* p : {&kSetup, &kDismember, &kBloodLevel, &kBloodAt, &kGroups, &kDrop}) {
         uint32_t at = 0;
         const size_t n = count(p->pattern, &at);
         char name[160];
@@ -500,6 +570,9 @@ void TestGame(const std::string& path) {
         const uint8_t* b = exe.At(insn, size);
         return b ? Target(insn, b, dispAt, size) : 0;
     };
+    Check("pinned: DISMEMBER attaches the piece to the joint (0x13), else flings it",
+          Matches(exe.At(0x68F7B0, 20), "41 B9 13 00 00 00 44 8B C0 49 8B D7 49 8B CE E8 ?? ?? ?? ??") &&
+              rel(0x68F7BF, 1, 5) == 0x93E340);
     Check("pinned: REMOVE_GROUP (+0x58F150) and ADD_GROUP (+0x587700) end in the two workers",
           rel(0x58F16E, 1, 5) == kRemoveGroup && rel(0x58771E, 1, 5) == kAddGroup);
     Check("pinned: DISMEMBER's native (both ways) to +0x68F3D0",
@@ -1005,6 +1078,7 @@ int main(int argc, char** argv) {
     TestOwnHead();
     TestDecap();
     TestPush();
+    TestGamePieces();
     TestLocate();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
