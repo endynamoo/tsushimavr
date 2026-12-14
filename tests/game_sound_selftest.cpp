@@ -8,10 +8,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #include "game/GameSoundLogic.h"
+#include "game/VoicePitchLogic.h"
 
 using namespace tsv::gamesound;
 
@@ -306,6 +308,74 @@ void TestFirstSeen() {
 
 }  // namespace
 
+// The voice probe's pure part (src/game/VoicePitchLogic.h, docs/VOICE-SLOWDOWN-RESEARCH.md).
+void TestVoices() {
+    // Wwise's resampler: 16.16 steps, at least 1.
+    Check("voices: pitch 0 is step 65536", ResamplerStep(0.0f) == 65536u);
+    Check("voices: -1200 cents is half speed", ResamplerStep(-1200.0f) == 32768u);
+    Check("voices: -2400 cents is a quarter", ResamplerStep(-2400.0f) == 16384u);
+    Check("voices: the rate ratio multiplies", ResamplerStep(0.0f, 0.5f) == 32768u);
+    Check("voices: a huge drop stops at step 1", ResamplerStep(-40000.0f) == 1u);
+    Check("voices: a huge rise stops at INT_MAX", ResamplerStep(40000.0f) == 0x7FFFFFFFu);
+    Check("voices: x0.1 is reachable within 1%",
+          std::fabs(ResamplerRate(CentsForScale(0.1f)) - 0.1) < 0.001);
+    Check("voices: 0.1 -> about -3986 cents", std::fabs(CentsForScale(0.1f) + 3986.3f) < 0.5f);
+    Check("voices: scale 1 is 0 cents", CentsForScale(1.0f) == 0.0f);
+    Check("voices: never faster", CentsForScale(2.0f) == 0.0f);
+    Check("voices: NaN is 0", CentsForScale(NAN) == 0.0f);
+    Check("voices: the floor is 1/65536", std::fabs(CentsForScale(0.0f) + 19200.0f) < 0.5f);
+
+    // The table.
+    static VoiceTable<64> table;
+    table.Touch(0x1000, 0xA000, -10.0f, 100);
+    table.Touch(0x2000, 0xB000, 0.0f, 100);
+    table.Touch(0x1000, 0xA000, -20.0f, 150);
+    auto snap = table.Snapshot(200);
+    Check("voices: two voices", snap.size() == 2);
+    bool updated = false;
+    for (const auto& v : snap) {
+        if (v.node == 0x1000) updated = v.cents == -20.0f && v.firstMs == 100 && v.lastMs == 150;
+    }
+    Check("voices: the pitch updates in place", updated);
+    table.Touch(0x1000, 0xC000, 5.0f, 300);  // the node plays another voice
+    snap = table.Snapshot(300, 50);
+    Check("voices: only the recent ones", snap.size() == 1);
+    Check("voices: a new PBI restarts the voice",
+          snap.size() == 1 && snap[0].pbi == 0xC000 && snap[0].firstMs == 300);
+    table.Touch(0x3000, 0xD000, 0.0f, 5000);  // old slots are stale: reusable
+    for (uintptr_t n = 1; n <= 64; ++n) table.Touch(n * 0x10000, n, 0.0f, 5000);
+    Check("voices: a full table counts what it misses", table.missed() > 0);
+    Check("voices: a null node is ignored", (table.Touch(0, 1, 0.0f, 5000), true));
+
+    // The split at the drop.
+    std::vector<VoiceView> before = {{0x1, 0xA, 0.0f, 0, 0}, {0x2, 0xB, 0.0f, 0, 0}};
+    std::vector<VoiceView> now = {{0x1, 0xA, -1200.0f, 0, 0}, {0x2, 0xB, -10.0f, 0, 0},
+                                  {0x3, 0xC, 0.0f, 0, 0}, {0x2, 0xE, -2000.0f, 0, 0}};
+    const DropSplit split = SplitByDrop(before, now);
+    Check("voices: one lowered by the state, one new and lowered",
+          split.lowered.size() == 2 && split.lowered[0] == -1200.0f);
+    Check("voices: two not lowered", split.unchanged.size() == 2);
+    Check("voices: two started during it", split.startedDuring == 2);
+    const PitchStats st = StatsOf({-3.0f, -1.0f, -2.0f});
+    Check("voices: stats", st.count == 3 && st.min == -3.0f && st.median == -2.0f &&
+                               st.max == -1.0f);
+    Check("voices: empty stats", StatsOf({}).count == 0);
+
+    // Finding values.
+    uint8_t buf[32]{};
+    const uint32_t pid = 12345;
+    const uint64_t obj = 0x123456789ull;
+    std::memcpy(buf + 8, &pid, 4);
+    std::memcpy(buf + 16, &obj, 8);
+    const auto pids = FindValue(buf, sizeof(buf), pid, 4, 4);
+    const auto objs = FindValue(buf, sizeof(buf), obj, 8, 8);
+    Check("voices: a dword found", pids.size() == 1 && pids[0] == 8);
+    Check("voices: a qword found", objs.size() == 1 && objs[0] == 16);
+    Check("voices: pointers", LooksLikePointer(0x7FF612340000ull) && !LooksLikePointer(4) &&
+                                  !LooksLikePointer(0x10003) &&
+                                  !LooksLikePointer(0xFFFF800000000000ull));
+}
+
 int main() {
     TestIds();
     TestSettings();
@@ -315,6 +385,7 @@ int main() {
     TestBlockList();
     TestReturnAtEntry();
     TestFirstSeen();
+    TestVoices();
     std::printf("game_sound_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

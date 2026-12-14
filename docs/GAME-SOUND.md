@@ -354,6 +354,9 @@ the UI pass. Then remove the file. `hud_trace.txt` and an L3 press at a glint sh
 - The whoosh's event ID (the probe bout names it).
 - The red attack's warning event ID (its probe bout, above), and the blue one's.
 - The names of the IDs (FNV-1 guesses for "slowmo", "parry", "focus" and the like did not match).
+- Why the enemies' voices are not slowed with the world, the real per-voice limit (1/65536 at
+  Wwise's resampler, not ±2400 cents) and the voice probe (`voices` in sound_probe.txt):
+  [VOICE-SLOWDOWN-RESEARCH.md](VOICE-SLOWDOWN-RESEARCH.md).
 - Whether the game also slows Wwise's own playback rate in the slow motion (a pitch RTPC?). If the
   probe shows an RTPC moving with the scale, `rtpc` lines replay it.
 - Signatures for these offsets are not in [SIGNATURES.md](SIGNATURES.md) yet: the byte checks
