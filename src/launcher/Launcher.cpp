@@ -551,6 +551,10 @@ struct State {
     Profile vr = VrProfile();
     Profile flatProfile = FlatProfile();
     std::vector<std::pair<std::wstring, uint32_t>> originals;  // the game's, before any change
+    // What the last Play left in the game's registry, and its pick (LauncherCore.h PlanGraphics):
+    // a value the player changes in the game after that is kept while the pick stays the same.
+    std::vector<std::pair<std::wstring, uint32_t>> written;
+    std::wstring writtenProfile;
     bool advanced = false;
     bool skipLauncher = false;  // Skip launcher: play after a 3 s countdown (LauncherCore.h DecideSkip)
     std::wstring updateSeen;    // the last release the launcher showed (an update is shown once)
@@ -571,6 +575,8 @@ void LoadState(State* s) {
     s->flat = Exists(s->game + modswitch::kFlatFile);
     s->runtime = Wide(modswitch::RuntimePath(ReadText(s->game + modswitch::kRuntimeFile)));
     s->originals.clear();
+    s->written.clear();
+    s->writtenProfile.clear();
     s->knownLine.clear();
     std::string text = ReadText(s->game + kStateFile);
     size_t start = 0;
@@ -596,6 +602,10 @@ void LoadState(State* s) {
         else if (key == controls::kSeenKey) s->controlsSeen = controls::SeenFromLine(line.c_str());
         else if (key.rfind("original.", 0) == 0) {
             s->originals.push_back({Wide(key.substr(9)), static_cast<uint32_t>(_wtoi64(value.c_str()))});
+        } else if (key == "written_profile") {
+            s->writtenProfile = value;
+        } else if (key.rfind("written.", 0) == 0) {
+            s->written.push_back({Wide(key.substr(8)), static_cast<uint32_t>(_wtoi64(value.c_str()))});
         }
     }
 }
@@ -614,6 +624,10 @@ bool SaveState(const State& s) {
     text += s.knownLine;
     for (const auto& [name, value] : s.originals) {
         text += "original." + Utf8(name) + "=" + std::to_string(value) + "\n";
+    }
+    if (!s.writtenProfile.empty()) text += "written_profile=" + Utf8(s.writtenProfile) + "\n";
+    for (const auto& [name, value] : s.written) {
+        text += "written." + Utf8(name) + "=" + std::to_string(value) + "\n";
     }
     return WriteText(s.game + kStateFile, text);
 }
@@ -653,11 +667,14 @@ void SyncNativeUpscale(const std::wstring& game, bool native, bool fsr) {
     }
 }
 
-bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
+// `force`: the pick wins over what was changed in the game (the Default button). Every value,
+// what it is and where it came from, goes in the launcher's log (LauncherCore.h PlanGraphics).
+bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error, bool force = false) {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, GraphicsKey().c_str(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key) !=
         ERROR_SUCCESS) {
         *error = L"The game's settings were not found. Start the game once first.";
+        if (g_log) g_log->Line("graphics: the game's settings key was not found: nothing written");
         return false;
     }
     const auto read = [&](const wchar_t* name, uint32_t* value) {
@@ -688,21 +705,13 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
                           UpscalePerEye(ReadText(s->game + L"upscale.txt")))
                    .aa;
     if (nativeOn) SyncNativeUpscale(s->game, true, vrAa == VrAa::Fsr || vrAa == VrAa::FsrNative);
-    Values values;
-    if (profile.own) {
-        for (const auto& [name, value] : s->originals) {
-            const auto& keys = GraphicsKeys();
-            const auto known = std::find_if(keys.begin(), keys.end(),
-                                            [&](const wchar_t* k) { return name == k; });
-            if (known != keys.end()) values.push_back({*known, value});
-        }
-        ApplyVrAa(vrAa, &values);
-        if (!flat) {
-            FrameGenOffForVr(&values);
-            WindowForVr(&values);  // VR always in Window (LauncherCore.h Display)
-        }
-    } else {
-        Profile windowed = profile;
+    GraphicsInputs in;
+    in.flat = flat;
+    in.nvidia = nvidia;
+    in.vrAa = vrAa;
+    in.force = force;
+    in.profile = profile;
+    if (!profile.own) {
         // The window inside the monitor's work area: Windows would clamp a bigger one. The
         // headset's size is resolution.txt's, not the window's (HeadsetResolutionGame.cpp).
         RECT work{};
@@ -713,22 +722,65 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error) {
                                           static_cast<uint32_t>(work.bottom - work.top),
                                           static_cast<uint32_t>(frame.right - frame.left),
                                           static_cast<uint32_t>(frame.bottom - frame.top));
-            windowed.width = w;
-            windowed.height = h;
+            in.profile.width = w;
+            in.profile.height = h;
         }
-        values = GraphicsValues(windowed, !flat, nvidia, vrAa);
     }
+    for (const wchar_t* name : GraphicsKeys()) {
+        uint32_t value = 0;
+        if (read(name, &value)) in.current.push_back({name, value});
+    }
+    const auto known = [](const std::vector<std::pair<std::wstring, uint32_t>>& list) {
+        Values values;
+        for (const auto& [name, value] : list) {
+            if (const wchar_t* k = GraphicsKeyOf(name)) values.push_back({k, value});
+        }
+        return values;
+    };
+    in.originals = known(s->originals);
+    in.lastWritten = known(s->written);
+    in.lastProfile = s->writtenProfile;
+    // The signature is the pick as the player made it (not the window fitted to this monitor).
+    const std::wstring signature = GraphicsSignature(profile, flat);
+    in.pick = signature;
+    const bool samePick = !force && !s->written.empty() && s->writtenProfile == signature;
+    const std::vector<PlannedValue> plan = PlanGraphics(in);
     // VR with no resolution.txt: Auto, the headset's own eye size (HeadsetPresets.h).
     if (!flat && !s->game.empty() && !Exists(s->game + L"resolution.txt")) {
         WriteText(s->game + L"resolution.txt", headsetpick::FileText(headsetpick::Pick{}));
     }
-    for (const auto& [name, value] : values) {
-        uint32_t old = 0;
-        if (read(name, &old) && old != value) {  // only what this build of the game has
-            RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    int written = 0, failed = 0, kept = 0;
+    for (const PlannedValue& p : plan) {
+        if (p.source == GraphicsSource::SetInGame) ++kept;
+        if (!p.Write()) continue;
+        const DWORD value = p.value;
+        if (RegSetValueExW(key, p.key, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value)) ==
+            ERROR_SUCCESS) {
+            ++written;
+        } else {
+            ++failed;
         }
     }
     RegCloseKey(key);
+    if (g_log) {
+        static const char* const kQualityNames[] = {"Keep", "Very High", "Lighter"};
+        g_log->Line("graphics at Play: " + std::string(flat ? "Flat" : "VR") + " profile \"" + Utf8(ProfileText(profile)) +
+                    "\" (Quality " + kQualityNames[static_cast<int>(profile.quality)] + ", Keep my graphics " +
+                    (profile.own ? "ticked" : "unticked") + ", VR upscaling " + Utf8(VrAaName(vrAa)) + "), " +
+                    (force ? "forced" : samePick ? "same pick as the last Play" : "a new pick: it wins everywhere") +
+                    ", key HKCU\\" + Utf8(GraphicsKey()) +
+                    ": " + std::to_string(written) + " written, " + std::to_string(kept) +
+                    " kept as changed in the game, " + std::to_string(failed) + " failed, " +
+                    std::to_string(plan.size()) + " planned");
+        for (const PlannedValue& p : plan) g_log->Line("graphics: " + PlannedLine(p));
+    }
+    // What this Play left: the next one keeps what the player changes in the game after it.
+    s->written.clear();
+    for (const PlannedValue& p : plan) {
+        if (p.present) s->written.push_back({p.key, p.value});
+    }
+    s->writtenProfile = signature;
+    SaveState(*s);
     return true;
 }
 
@@ -2453,7 +2505,9 @@ void BuildGraphicsPage(HWND page) {
                            L"the eye's own size; higher is sharper but slower.");
     Tip(g_display, L"The game always runs in a window: the headset gets its own size (Headset and Scale), not the "
                    L"monitor's.");
-    Tip(g_own, L"Leave the game's graphics as you had them before the mod.");
+    Tip(g_own, L"VR: the game's graphics as you set them in the game (VR still needs Window, no V-Sync, no frame "
+               L"generation and the VR upscaling). Flat: the graphics you had before the mod.\nWithout it, what you "
+               L"change in the game's own menu is still kept, until you change the pick here.");
     Tip(g_vsync, L"Flat only: in VR the headset paces the frames.");
     static const std::wstring frameGenTip = std::wstring(L"Flat: the game's own frame generation.\nVR: ") + kFrameGenVrTip;
     Tip(g_frameGen, frameGenTip.c_str());
@@ -3472,6 +3526,23 @@ void RunFix(Fix fix) {
     }
 }
 
+// A graphics pick on the Graphics page: kept at once in the launcher's file, so that a Play
+// (the button, or a posted "play" to a launcher started later) and a launcher closed before
+// Play both keep it. Before (2026-12-14), a pick lived only in the window until Play or Save:
+// a launcher closed with the window's X lost it, and the next start wrote the old profile.
+void KeepGraphicsPick() {
+    ReadProfile();
+    if (g_preset != Preset::Flat) g_preset = MatchPreset(g_state.vr, false);
+    ShowProfile();
+    ShowCards();
+    const bool ok = !g_state.game.empty() && SaveState(g_state);
+    if (g_log) {
+        g_log->Line(std::string("graphics pick: ") + (g_editingFlat ? "flat" : "vr") + " profile \"" +
+                    Utf8(ProfileText(g_editingFlat ? g_state.flatProfile : g_state.vr)) + "\", card " +
+                    Utf8(PresetText(g_preset).name) + (ok ? ", kept" : ", not kept (no game folder or file)"));
+    }
+}
+
 void ChoosePreset(Preset preset) {
     if (preset == Preset::Flat) {
         g_preset = preset;
@@ -3489,6 +3560,14 @@ void ChoosePreset(Preset preset) {
         if (!g_editingFlat) ShowProfile();
     }
     ShowCards();
+    // Kept at once, as every graphics pick (KeepGraphicsPick). Flat is flat_mode.txt, at Play.
+    if (preset != Preset::Custom && preset != Preset::Flat) {
+        const bool ok = !g_state.game.empty() && SaveState(g_state);
+        if (g_log) {
+            g_log->Line(std::string("graphics pick: card ") + Utf8(PresetText(preset).name) + ", vr profile \"" +
+                        Utf8(ProfileText(g_state.vr)) + "\"" + (ok ? ", kept" : ", not kept"));
+        }
+    }
 }
 
 // One report, from Help and logs or System: the checks, the System page's lines, the setting
@@ -3922,6 +4001,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     // VR: the mod's FSR frame generation per eye (fsr_framegen.txt); Flat's box is
                     // read with the profile (ReadProfile).
                     if (code == BN_CLICKED && !g_editingFlat) ApplyFsrFrameGen();
+                    else if (code == BN_CLICKED) KeepGraphicsPick();
                     break;
                 case kIdHeadsetTable:
                 case kIdResolutionScale:
@@ -3931,10 +4011,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 case kIdResolution:
                 case kIdAa:
                 case kIdUpscaler:
-                    if (code == BN_CLICKED || code == CBN_SELCHANGE) {
-                        ReadProfile();
-                        ShowProfile();
-                    }
+                case kIdUpscale:
+                case kIdQuality:
+                case kIdVsync:
+                case kIdLens:
+                    if (code == BN_CLICKED || code == CBN_SELCHANGE) KeepGraphicsPick();
                     break;
                 case kIdRestore: {
                     if (GameRunning()) {
@@ -3945,7 +4026,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                         const Profile kept = g_state.flatProfile;
                         g_state.flatProfile.own = true;
                         std::wstring error;
-                        const bool ok = ApplyGraphics(&g_state, true, g_system.Nvidia(), &error);
+                        const bool ok = ApplyGraphics(&g_state, true, g_system.Nvidia(), &error, true);
                         g_state.flatProfile = kept;
                         Message(ok ? L"Your own graphics settings are back." : error,
                                 ok ? MB_ICONINFORMATION : MB_ICONERROR);
@@ -3998,6 +4079,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (g_installing) {
                 Message(L"An install is running: wait for it to finish.", MB_ICONWARNING);
                 return 0;
+            }
+            // The graphics picks are kept as they are made (KeepGraphicsPick); once more here.
+            if (!g_state.game.empty() && g_quality) {
+                ReadProfile();
+                SaveState(g_state);
             }
             DestroyWindow(window);
             return 0;
