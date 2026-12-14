@@ -2789,6 +2789,79 @@ As it is now (no change to the files). Close each eye in turn:
 Send the log; the lines: `upscale: fsr per eye: 5 s:` (equal counts while paired, `kept from native
 stereo's own cut 0`), `B13-cut own histories`, `B13-cut 10 s:` (its `own histories kept`).
 
+## B13-canopy. The fog composite's shadowing, the held sun, and the left eye's periodic flicker (2026-12-14, `fog_composite=`, sunshine.txt `still`; branch fix/ns-canopy-light)
+
+**Not tried in the headset.** Both words are off by default.
+
+**The fog composite reads the other eye's fog shadowing [static].** The composite `+0x7414A0`
+(rbx the camera) is the one reader of the fog's Accum textures outside the fog pass (B12-D named
+only Final and Light): at `+0x741D6F` it loads ShadowAccum[1 - p] (AA `+0xF070` + (1 - p) * 0x20,
+p = `[+0x149F3FC]`), the sun's shadow accumulation the fog pass of the same render wrote, and
+puts its index into its constants `+0x3D8`; the same function writes the scattering's phase
+constants (`+0x340`, `+0x344`, from `+0x9AEA70`): the sun's light shafts. With `fog_history=1` the
+right eye's own textures are in the AA slots only while its fog pass runs (`+0x63C2A3` ..
+`+0x63D54B`), so the right render's composite, later, reads the game's slot back: with the parity
+flipped between the renders that is the LEFT eye's ShadowAccum of the tick before. The right eye's
+shafts are drawn with the other eye's, older, shadowing. **`fog_composite=1`** (native_stereo.txt,
+live; needs `fog_history=1`): a mid hook at `+0x741D93` (the two loads done) gives that composite,
+in the render whose fog pass had the right eye's textures in (the same frame counter and parity),
+the right eye's texture of that slot. Checked at start (`CheckComposite`: the prologue, the load,
+the parity's rel32, r15 the image base, the index call `+0x7E0EF0`, the camera, the cut byte).
+Counted with `fog_history=1` whether the word is on or not (the probe). Log: `ns-canopy places:
+the fog's composite ... found and hooked`; `ns-canopy words: fog_composite=N (...)`; every 10 s
+`ns-canopy 10 s: fog_composite=N: ... L left renders (the left eye's own), R right renders given
+the right eye's own, W right renders reading the LEFT eye's ...`. With the word, W is 0 and R about
+the pairs; without it, W is about the pairs.
+
+The composite's cut path (B13-cut pass 18, `+0x741E87`): on a cut it puts the index of a texture
+of the defaults table (`[+0x1ECEE30]+0x18`) into its constants `+0xC0`, else 32 zero bytes (a block
+nothing writes). Under `history_cut=right` the right eye always took the cut path, the left never.
+
+**The held sun saws [static + the log].** sunshine.txt `hour 12` writes the clock back each time it
+has run two game seconds: during play the log's `clock writes so far` rises about 13 a second
+(13:49:58 727, 13:50:07 848), the clock between 0.50000 and 0.50004. (The steady 12:42 the probe
+showed at 13:48-13:49 was a menu: 0 pairs, the camera not posed, the gate closed.) The game takes
+the sun's direction from the sun object (`[+0x33C8BA0]`, its matrix `+0x150..+0x180`) at every
+fit (`+0x653FAE`), and the far shadow tile cache marks all 256 tiles dirty whenever the sun's
+direction moved more than 1e-4 in an axis from the one it kept (`+0x656254..+0x65629B`, `+0x90E220`
+on `+0x1C8`, the kept direction `+0x1E0`). Two game seconds are 1.45e-4 rad of sun, so the saw
+straddles that threshold. **sunshine.txt `still`** (with `hour`): the sun's override is pinned at
+the held hour too, so the clock's steps no longer move the sun (the same override `sun 12` uses).
+Log: `sunshine: sunshine.txt ON: the world's clock held at 12:00, the sun pinned there (still)`,
+then `sunshine: sun: the game's sun override taken ...: still: ...`.
+
+**The left eye's periodic flicker (the owner, 13:52-13:55) [the log].** The flicker of the soft
+tree shadows in the left eye, every few seconds while moving, started after `history_cut=none`
+(13:47:21); the session began at 13:45 with `history_cut=right` and the own-histories fix. In the
+play windows since, no second render was skipped and no tick was without a pair (`skipped 0`,
+`0 not a pair's left eye`), the noise was held on every read (`as the game's 0`), and FSR reset
+neither eye; `tile_left=0` did not end it. With no cut, every pass that keeps a history the two
+renders share (B13-cut: 2, 3, 5, 6, 8, 9, 12-17, 19-26, 29; the shadow filter `+0x643350` is a
+suspect) reads in the left render what the right render wrote. And with `history_cut=right` the
+canopy light was wrong although passes 4, 7, 11, 27-28 no longer saw the cut: of the readers
+reached, 18 (the composite above) is the one on the canopy light's path.
+
+**The left eye's flicker: found by the owner (13:57): `near game` ends it.** stereo_profile.txt
+`near 3.75` (the split hook `+0x6541E2`) made the left eye's soft tree shadows flicker every few
+seconds while walking; `near game` ended it completely. The game's own stabilisation of the near
+cascades in the fit (`+0x653E50`, per cascade `+0x64AFB0`; it quantises with floorf/ceilf at
+`+0x64BA42`/`+0x64BA9C` on the cascade's `+0x54`) is not yet made to follow the scaled splits [not
+found in this pass]. **The shipped default is now `near game`** (ShippedDefaults.h,
+StereoProfile.h); `near 3` and the rest stay words to try. The history_cut= steps below stay as
+the next A/Bs for anything left.
+
+### Headset test (5 minutes, under trees in the sun, walking)
+0. stereo_profile.txt as shipped now (`near game`): no periodic flicker in either eye. Log
+   `stereo profile: ... near cascades game (as the game makes them)`.
+1. **`history_cut=right` and `cut_pass=1-17,19-29`** (every reader but the composite's): the left
+   eye's flicker gone, and the canopy light still in both eyes? Log `B13-cut words: cut_pass=...`.
+2. If the canopy light goes: add **`fog_composite=1`**. Log `ns-canopy 10 s: ... R right renders
+   given the right eye's own` about the pairs.
+3. If the flicker stays in 1: halve the list (`cut_pass=2,3,5,9`, then `6,8,12-17`, then
+   `19-26,29`) and say which ends it.
+4. **sunshine.txt: add a line `still`.** Walk 30 s: shadows steadier? Log `the sun pinned there`.
+Send the log; the lines `B13-cut 10 s:`, `ns-canopy 10 s:`, `sunshine:`.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from

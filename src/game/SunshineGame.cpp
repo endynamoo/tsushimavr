@@ -205,7 +205,8 @@ const char* TimeWords(const Settings& s, char (&out)[96]) {
             break;
         case Time::Hold:
             Clock(s.hour, a);
-            std::snprintf(out, sizeof(out), "the world's clock held at %s", a);
+            std::snprintf(out, sizeof(out), "the world's clock held at %s%s", a,
+                          s.still ? ", the sun pinned there (still)" : "");
             break;
         case Time::Window:
             Clock(s.from, a);
@@ -287,7 +288,7 @@ void WeatherTick(uintptr_t base, const Settings& s, uint64_t now, bool world) {
 // --- The sun's override ("sun <h>", the game's thread) --------------------------------------
 
 void SunTick(uintptr_t state, const Settings& s, const TimeRead& t, bool readOk) {
-    const bool want = s.on && s.time == Time::Sun && !g_sunRefused;
+    const bool want = SunWanted(s) && !g_sunRefused;
     const bool nightHolds = mushin::NightHoldsSun();
     const Sun step =
         SunStep(want, g_sunHeld, t.override_, nightHolds,
@@ -309,9 +310,10 @@ void SunTick(uintptr_t state, const Settings& s, const TimeRead& t, bool readOk)
             if (WriteSun(state, 1, Wrap(s.hour))) {
                 g_sunHeld = true;
                 Clock(s.hour, at);
-                Log("%s: sun: the game's sun override taken (it was %u, %.2f h): the sun at %s; "
-                    "the world's clock is not touched",
-                    kName, static_cast<unsigned>(t.override_), t.sunHour, at);
+                Log("%s: sun: the game's sun override taken (it was %u, %.2f h): the sun at %s; %s",
+                    kName, static_cast<unsigned>(t.override_), t.sunHour, at,
+                    s.time == Time::Hold ? "still: the held clock's steps no longer move the sun"
+                                         : "the world's clock is not touched");
             } else {
                 g_sunRefused = true;
                 Log("%s: sun: writing the sun's override FAILED (an exception)", kName);

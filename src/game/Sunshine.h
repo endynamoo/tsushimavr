@@ -109,11 +109,25 @@ struct Settings {
     int weather = kClear;       // a kind, or kGameWeather
     bool probe = false;         // "probe [s]": the clock and the weather in the log
     uint32_t probeMs = kProbeDefaultMs;
+    // "still" (fix/ns-canopy-light, 2026-12-14): with "hour", the sun's override pinned at the
+    // held hour too. The held clock runs kHoldStep (two game seconds, about 0.008 degrees of
+    // sun) and is written back several times a second, so the sun saws back and forth; the
+    // game's shadows follow the sun's matrix every fit (+0x653FAE: the sun object's +0x150..
+    // +0x180), and its far shadow tile cache marks all 256 tiles dirty whenever the sun's
+    // direction moves more than 1e-4 in any axis (+0x656254..+0x65629B), a step the saw
+    // straddles. With the override the sun's direction is the hour's, exactly, every tick.
+    bool still = false;
 };
+
+// The sun's override is wanted: "sun N", or "hour N" with "still".
+inline bool SunWanted(const Settings& s) {
+    return s.on && (s.time == Time::Sun || (s.time == Time::Hold && s.still));
+}
 
 inline bool Same(const Settings& a, const Settings& b) {
     return a.on == b.on && a.time == b.time && a.hour == b.hour && a.from == b.from &&
-           a.to == b.to && a.weather == b.weather && a.probe == b.probe && a.probeMs == b.probeMs;
+           a.to == b.to && a.weather == b.weather && a.probe == b.probe && a.probeMs == b.probeMs &&
+           a.still == b.still;
 }
 
 inline bool Number(const std::string& w, double* out) {
@@ -168,6 +182,7 @@ inline int WeatherWord(const std::string& w) {
 //   hour 12 | hour 12:30 | hour off       the world's clock held (off: the game's clock)
 //   hours 10 14                           the clock runs between them (22 4 wraps midnight)
 //   sun 12                                the sun only (visual), the world's clock untouched
+//   still                                 with hour: the sun's override at that hour too (no saw)
 //   weather clear|sunbreak|overcast|fog|fog_heavy|rain|heavyrain|thunder|off
 //   probe | probe 5                       the clock and the weather in the log every 3 (5) s
 // A number out of range leaves the default.
@@ -228,6 +243,8 @@ inline Settings Parse(bool exists, const std::string& text) {
             const int k = WeatherWord(next);
             if (k >= kGameWeather) s.weather = k;
             ++i;
+        } else if (w == "still") {
+            s.still = true;
         } else if (w == "probe") {
             s.probe = true;
             double v = 0.0;
