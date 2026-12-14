@@ -74,6 +74,7 @@
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
+#include "game/SamuraiCreatorGame.h"
 #include "game/Koiguchi.h"
 #include "game/MainMenuGame.h"
 #include "game/SeamlessBoot.h"
@@ -15183,7 +15184,9 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         }
         return;
     }
-    if (!InFirstPersonVr()) {
+    if (!InFirstPersonVr() || creator::PreviewActive()) {
+        // Not through his eyes (or the samurai creator's preview looks at him from outside: his
+        // head shown, his body the game's own pose).
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
         return;
     }
@@ -22089,6 +22092,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         if (trace::Enabled()) {
             trace::Camera(count, frame, t_pose);
         }
+        // The samurai creator's preview (SamuraiCreatorGame.h): while its page is shown in the
+        // in-game VR menu, the drawn view (this eye's, or the middle one) stands out of the body,
+        // looking at it. Last, so every hand, sword and body step above keeps the eyes' view.
+        creator::PreviewView(bodyHero && jinKnown ? jin : 0, heroRoot, jinFront, centre, t_pose, now);
         ctx.rdx = reinterpret_cast<uintptr_t>(t_pose);
         std::memcpy(t_lastPose, t_pose, sizeof(t_lastPose));
         t_lastPoseFresh = true;

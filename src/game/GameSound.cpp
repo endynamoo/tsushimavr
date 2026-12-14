@@ -604,7 +604,29 @@ void OnSetState(SafetyHookContext& ctx) {
     Record(c);
 }
 
+// ForceSwitch's group and value (0: none), and what the game last asked for it.
+std::atomic<uint32_t> g_forceGroup{0};
+std::atomic<uint32_t> g_forceState{0};
+std::atomic<uint64_t> g_forceObject{0};
+std::atomic<uint32_t> g_forceGameState{0};
+std::atomic<bool> g_forceSeen{false};
+std::atomic<uint32_t> g_forceReplaced{0};
+std::mutex g_switchHookMutex;  // the SetSwitch hook's making (the probe's or ForceSwitch's)
+
 void OnSetSwitch(SafetyHookContext& ctx) {
+    const uint32_t group = static_cast<uint32_t>(ctx.rcx);
+    const uint32_t forced = g_forceGroup.load(std::memory_order_relaxed);
+    if (forced != 0 && group == forced && !t_ours) {
+        g_forceObject.store(ctx.r8, std::memory_order_relaxed);
+        g_forceGameState.store(static_cast<uint32_t>(ctx.rdx), std::memory_order_relaxed);
+        g_forceSeen.store(true, std::memory_order_release);
+        const uint32_t state = g_forceState.load(std::memory_order_relaxed);
+        if (state != 0 && static_cast<uint32_t>(ctx.rdx) != state) {
+            ctx.rdx = (ctx.rdx & ~0xFFFFFFFFull) | state;
+            g_forceReplaced.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    if (!g_probeOn.load(std::memory_order_relaxed)) return;
     Call c;
     c.kind = CallKind::Switch;
     c.id = static_cast<uint32_t>(ctx.rcx);
@@ -808,7 +830,10 @@ void StartHooks() {
         int ok = events;
         ok += HookAt(&g_hookRtpc, kSetRtpcCode, &OnSetRtpc);
         ok += HookAt(&g_hookState, kSetStateCode, &OnSetState);
-        ok += HookAt(&g_hookSwitch, kSetSwitchCode, &OnSetSwitch);
+        {
+            std::lock_guard lock(g_switchHookMutex);  // ForceSwitch may have made it already
+            ok += g_hookSwitch ? 1 : HookAt(&g_hookSwitch, kSetSwitchCode, &OnSetSwitch);
+        }
         ok += HookAt(&g_hookAction, kActionCode, &OnAction);
         ok += HookAt(&g_hookPush, kPushStateCode, &OnPush);
         ok += HookAt(&g_hookPop, kPopStateCode, &OnPop);
@@ -846,6 +871,43 @@ void Stop() {
     g_hookPop = {};
     g_probeOn.store(false, std::memory_order_relaxed);
     g_blockHooks = false;
+}
+
+bool ForceSwitch(uint32_t group, uint32_t state) {
+    {
+        std::lock_guard lock(g_switchHookMutex);
+        if (!g_hookSwitch) {
+            if (!Same(kSetSwitchCode)) {
+                Log("gamesound: a forced switch 0x%08X NOT possible: the code at +0x%X is not %s (another game build?)",
+                    group, static_cast<unsigned>(kSetSwitch), kSetSwitchCode.name);
+                return false;
+            }
+            if (!HookAt(&g_hookSwitch, kSetSwitchCode, &OnSetSwitch)) return false;
+            Log("gamesound: Wwise's SetSwitch hooked (+0x%X) for a forced switch", static_cast<unsigned>(kSetSwitch));
+        }
+    }
+    if (g_forceGroup.exchange(group, std::memory_order_relaxed) != group) {
+        g_forceSeen.store(false, std::memory_order_relaxed);
+        g_forceObject.store(0, std::memory_order_relaxed);
+    }
+    g_forceState.store(state, std::memory_order_relaxed);
+    return true;
+}
+
+bool LastSwitch(uint64_t* object, uint32_t* state) {
+    if (!g_forceSeen.load(std::memory_order_acquire)) return false;
+    if (object) *object = g_forceObject.load(std::memory_order_relaxed);
+    if (state) *state = g_forceGameState.load(std::memory_order_relaxed);
+    return true;
+}
+
+bool SetSwitchNow(uint32_t group, uint32_t state, uint64_t object) {
+    using SetSwitchFn = int(__fastcall*)(uint32_t group, uint32_t state, uint64_t object);
+    if (!Same(kSetSwitchCode)) return false;
+    t_ours = true;  // not noted as the game's own call
+    const int result = reinterpret_cast<SetSwitchFn>(Base() + kSetSwitch)(group, state, object);
+    t_ours = false;
+    return result == 1;  // AK_Success
 }
 
 void QuietFor(unsigned ms) {

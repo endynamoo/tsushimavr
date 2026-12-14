@@ -89,6 +89,9 @@ XrOut XrUpdate(const XrIn& in);
 
 // The panel is up (any thread; the last XR frame's).
 bool Shown();
+// The panel is up on the added page `name` (any thread, lock-free; the last XR frame's): a page
+// that changes the view while it is shown (the samurai creator's preview).
+bool PageShown(const std::string& name);
 // A game menu screen is up and menu_button.txt `screen` is on: the headset shows the game's image
 // on the floating screen instead of Jin's eyes (any thread; the last XR frame's).
 bool GameMenuScreen();

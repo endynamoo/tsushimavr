@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace tsv::feature {
@@ -52,6 +53,17 @@ void PlayFocusStart();
 void PlayFocusEnd();
 // Whether the focus sound is on now (the game's thread has started it and not ended it).
 bool FocusSoundActive();
+
+// A game switch the mod forces (the samurai creator's class sounds, SamuraiCreatorGame.cpp):
+// Wwise's SetSwitch export is hooked (once, byte-checked; shared with sound_probe.txt's hook),
+// each call of the game's that sets `group` is noted (its object and value), and while `state`
+// is not 0 its value is replaced by `state`. One group at a time. False when the hook could not
+// go in. Any thread.
+bool ForceSwitch(uint32_t group, uint32_t state);
+// What the game last set the forced group to, and on which object (false: not seen yet).
+bool LastSwitch(uint64_t* object, uint32_t* state);
+// Sets a switch now through Wwise's SetSwitch (byte-checked). Any thread.
+bool SetSwitchNow(uint32_t group, uint32_t state, uint64_t object);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
 // the game's own sounds, every image.
