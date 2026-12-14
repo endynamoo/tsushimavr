@@ -275,10 +275,46 @@ void TestGame(const std::string& path) {
 
 }  // namespace
 
+// --- 4. Histories that are the right eye's own (fix/ns-right-fsr-missing) -----------------------------
+
+void TestOwn() {
+    OwnHistories none;
+    Check("own: nothing kept by default", OwnMask(none) == 0 && OwnText(0) == "none");
+    OwnHistories all;
+    all.fsr = all.taa = all.screenEffect = all.fog = true;
+    Check("own: the passes by number (4 FSR, 7 TAA, 11 fog, 27-28 SSAO)",
+          OwnMask(all) == (Bit(4) | Bit(7) | Bit(11) | Bit(27) | Bit(28)) &&
+              OwnText(OwnMask(all)) == "4,7,11,27-28");
+    Check("own: the passes are the table's", std::string(kPasses[3].what).find("cut flag") != std::string::npos &&
+                                                 kPasses[3].fn == 0x60FB40 && kPasses[6].fn == 0x618E90 &&
+                                                 kPasses[10].fn == 0x63C230 && kPasses[26].fn == 0xAF76E0 &&
+                                                 kPasses[27].fn == 0xAF9D40);
+    OwnHistories fog;
+    fog.fog = true;
+    // cut_pass=all (the default): an own history's reader is hidden, the others see the cut.
+    Check("own: cut_pass=all hides the fog's reader when its history is the eye's own",
+          HiddenWithOwn(kAllPasses, OwnMask(fog), 10, true) &&
+              !HiddenWithOwn(kAllPasses, OwnMask(fog), 5, true) &&
+              !HiddenWithOwn(kAllPasses, 0, 10, true));
+    Check("own: a cut of the game's is never hidden",
+          !HiddenWithOwn(kAllPasses, OwnMask(all), 10, false) && !HiddenWithOwn(0, OwnMask(all), 3, false));
+    Check("own: cut_pass= lists still hide what they leave out",
+          HiddenWithOwn(Bit(3), 0, 5, true) && !HiddenWithOwn(Bit(3), 0, 2, true) &&
+              HiddenWithOwn(Bit(4), OwnMask(all), 3, true));
+    Check("own: out of range", !HiddenWithOwn(0, ~0ull, kPassCount, true) && !HiddenWithOwn(0, ~0ull, -1, true));
+    // The same as Hidden when nothing is the eye's own.
+    bool same = true;
+    for (int p = 0; p < kPassCount; ++p) {
+        same = same && HiddenWithOwn(Bit(3) | Bit(11), 0, p, true) == Hidden(Bit(3) | Bit(11), p, true);
+    }
+    Check("own: nothing own is Hidden as before", same);
+}
+
 int main(int argc, char** argv) {
     TestWords();
     TestFlags();
     TestTable();
+    TestOwn();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
         const char* env = std::getenv("TSUSHIMAVR_GAME_EXE");

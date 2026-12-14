@@ -55,6 +55,7 @@ bool g_groupOk[2] = {};
 std::atomic<bool> g_eyesWorking{false};  // some group made and usable
 bool g_swapped[4] = {};          // game thread: swapped in for the right eye now
 bool g_firstSwap = true;
+int g_ownGroups = 0;             // game thread: groups swapped in for this right render, kept (not their first use)
 std::atomic<uint64_t> g_swaps{0};       // right renders with their own targets
 std::atomic<uint64_t> g_swapFaults{0};
 
@@ -445,6 +446,11 @@ void RightBegin(uintptr_t camera, bool rightEye) {
     }
     if (!any) return;
     g_swaps.fetch_add(1, std::memory_order_relaxed);
+    int groups = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (g_swapped[i]) groups |= 1 << kHistorySets[i].group;
+    }
+    g_ownGroups = g_firstSwap ? 0 : groups;
     // The copies' first use: nothing in them yet, so this render's temporal passes start over
     // (the game's camera cut, as set cut +0x806D80 writes it; the tick clears it at step 47).
     if (g_firstSwap && camera) {
@@ -460,7 +466,12 @@ void RightBegin(uintptr_t camera, bool rightEye) {
     }
 }
 
+int RightOwnGroups() {
+    return g_ownGroups;
+}
+
 void RightEnd() {
+    g_ownGroups = 0;
     const uintptr_t aa = g_base + kAaObject;
     for (int i = 0; i < 4; ++i) {
         if (!g_swapped[i]) continue;

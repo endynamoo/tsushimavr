@@ -1535,6 +1535,15 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     g_keptCascades.Clear();  // fix/ns-hang-jobs
     g_phase.store(1, std::memory_order_relaxed);
     stereohistory::RightBegin(camera, fold);  // B12-C history_eyes=1: the right eye's own targets
+    {
+        // fix/ns-right-fsr-missing: our cut is kept from the passes whose history is this eye's own.
+        passcut::OwnHistories own;
+        const int groups = fold ? stereohistory::RightOwnGroups() : 0;
+        own.fsr = fold && g_perEyeUpscale.load(std::memory_order_relaxed);
+        own.taa = (groups & 1) != 0;
+        own.screenEffect = (groups & 2) != 0;
+        passcut::OwnHistoriesNow(own);
+    }
     int at = -1;
     const char* where = "";
     const int64_t perfCalls0 = stereoperf::Now();  // B13
@@ -2021,6 +2030,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         finish::Hook(base, finishFound);  // B12-D: optional; without it each part as before
         artifacts::Hook(base, artifactsFound);  // B13: optional; without it the game's noise
         passcut::Hook(base, passCutFound);  // B13-cut: optional; without it cut_pass= does nothing
+        passcut::SetFogOwnQuery(&finish::FogOwnNow);  // fix/ns-right-fsr-missing
         nsasync::Hook(base, asyncFound, there, text);  // ns-async: optional; without it as the game
         shadowprobe::Hook(base, probeFound);  // ns-right-radius: read-only, optional
         sharedshadows::Hook(base, sharedFound);  // ns-shared-shadows: optional

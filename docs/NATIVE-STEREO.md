@@ -2730,6 +2730,65 @@ The budget guess (B13-perf) is 0.7-1.5 ms of the right image's ~17 ms.
 3. Take it out for 20 s (the A/B's other half).
 Send `tsushimavr.log`.
 
+## B13-own-histories. Our cut kept from the right eye's own histories (2026-12-14, fix/ns-right-fsr-missing)
+
+The owner, native stereo on (13:2x): "The right eye is a little pixelated: is it still the FSR
+being dropped?" and "Right eye still missing the canopy light". **Not tried in the headset.**
+
+**The FSR dispatch is not dropped [the log, 13:12-13:21].** In every 5 s window where pairs ran
+the two counts match (13:19:33 146/147, 13:19:38 151/151, 13:19:43 149/148, 13:19:48 149/150),
+with `resets right 0` and `right kept from native stereo's own cut` equal to the right count. Each
+window with `right 0` is one without pairs: the `second render 10 s:` line there says `0.0
+pairs/s` and `N of N 3D ticks had no pair (the camera not posed)`: a cutscene, the world map, the
+pause menu or the VR menu's pause (13:19:50.9 VR menu shown, 13:19:55 game menu). A window like
+13:19:53's `left 250, right 68` spans play and then the menu.
+
+**What changed since about 12:07 [the log]:** `cut_pass=` is no longer in native_stereo.txt, so it
+is `all` again (13:12:38 `B13-cut words: cut_pass=all`). B13-right-radius's test ran with
+`cut_pass=none`. With `all`, our cut (`history_cut=right`) reaches 17 passes in every right render
+(the 10 s line: `2 3 4 5 6 8 9 10 11 14 18 19 21 22 23 27 29`). Three of them hold a history that
+is already the right eye's own:
+- **Pass 11, the volumetric fog** (`+0x63C230`; `fog_history=1` gives the right eye its own four
+  textures). On a cut its history weight is not written as 0.95 (`+0x110AD84`) but xmm10
+  (`+0x63D346..+0x63D35C`, `[constants+0x380]`): the right eye's fog, and with it the sun's
+  light shafts through the canopy (the fog's ShadowAccum), drew from one frame's samples in every
+  right render. That is our reading of "missing the canopy light" [not verified in the headset].
+- **Pass 27, the SSAO** (`history_eyes=1`'s screen effect targets): drew without its history in
+  every right render (grainier AO in the right eye only).
+- **Pass 4, the upscaler's dispatch**: its reset was already dropped by the router (ns-pairs-drop,
+  `right kept from native stereo's own cut`), but the dispatch's other cut constants (the frame
+  time: `frame time from the mod 0/148`) were still the cut's.
+
+**The fix:** a reader whose history is the right eye's own never sees our cut, whatever
+`cut_pass=` says: pass 4 while FSR per eye's twin exists, pass 7 and passes 27-28 while
+`history_eyes=1` swapped their group in (not at its first use, when it starts empty), pass 11
+while `fog_history=1` swapped the fog's textures in for that very pass (read live in the pass). Our
+cut is there to stop two eyes blending one shared history; an eye's own history has nothing to
+blend. The other passes (exposure, the composite, the unknown ones) see it as before. A cut of the
+game's (a load, a cutscene) is never hidden. Code: `StereoPassCut.h` (`OwnHistories`, `OwnMask`,
+`HiddenWithOwn`; `stereo_pass_cut_selftest`), `StereoPassCutGame.cpp`, `finish::FogOwnNow`,
+`stereohistory::RightOwnGroups`; the call site in `SyncStereoGame.cpp` marked
+`fix/ns-right-fsr-missing`.
+
+**The log:** at the first pair and at each change `sync stereo: B13-cut own histories: the right
+render's own 4,7,27-28 (FSR twin 1, TAA 1, SSAO 1; ...)`; the 10 s `B13-cut 10 s:` line ends with
+`own histories kept (...): K (4:R 11:R 27:R)`, R about the right renders; its `passes reached`
+then shows `4:Rh 11:Rh 27:Rh`. The 5 s `upscale: fsr per eye` line: `right kept from native
+stereo's own cut 0` and `frame time from the mod 0/0` while pairs run (the game's own frame time).
+
+**Still open:** pass 18 (`+0x741A99`, the fog's composite [guess]) puts a texture's index (from
+`[+0x1ECEE30]+0x18`) into its constants `+0xC0` on a cut, zeros otherwise; not a history we know
+of, so it still sees our cut. If the canopy light is still missing in the right eye, try
+`cut_pass=` without 18 (all the reached passes but 18: `2-17,19-29`).
+
+### Headset test (2 minutes, in a forest in the sun, light shafts through the trees)
+
+As it is now (no change to the files). Close each eye in turn:
+1. Leaves and grass at 2-10 m: the right eye as smooth as the left (no pixelation)?
+2. Light shafts through the canopy: in both eyes now?
+Send the log; the lines: `upscale: fsr per eye: 5 s:` (equal counts while paired, `kept from native
+stereo's own cut 0`), `B13-cut own histories`, `B13-cut 10 s:` (its `own histories kept`).
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from

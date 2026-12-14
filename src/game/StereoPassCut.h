@@ -299,6 +299,41 @@ inline bool Hidden(uint64_t chosen, int pass, bool own) {
     return own && pass >= 0 && pass < kPassCount && !(chosen & (1ull << pass));
 }
 
+// --- Histories that are the right eye's own (fix/ns-right-fsr-missing) ------------------------------
+// Our cut is there so that two eyes do not blend one shared history. A pass whose history the
+// right eye already has to itself (FSR per eye's twin, history_eyes=1's TAA and SSAO targets,
+// fog_history=1's fog textures) has nothing shared to cut: the cut only threw that eye's history
+// away in every right render (the owner, 2026-12-14 13:2x: the right eye "a little pixelated"
+// and "missing the canopy light": the fog's light shafts drew with a history weight of 0, not
+// 0.95, in every right render; cut_pass=all reached pass 11 226 times in 10 s). Those readers
+// never see our cut, whatever cut_pass= says. A cut of the game's is never hidden.
+struct OwnHistories {
+    bool fsr = false;           // pass 4, the upscaler's dispatch: FSR per eye's twin context
+    bool taa = false;           // pass 7, the TAA's reset: history_eyes=1's TAA group swapped in
+    bool screenEffect = false;  // passes 27, 28, the SSAO: history_eyes=1's screen effect group
+    bool fog = false;           // pass 11, the volumetric fog: fog_history=1's textures swapped in
+};
+
+inline constexpr uint64_t kFsrPass = 1ull << 3;    // pass 4 (+0x60FB40)
+inline constexpr uint64_t kTaaPass = 1ull << 6;    // pass 7 (+0x618E90)
+inline constexpr uint64_t kFogPass = 1ull << 10;   // pass 11 (+0x63C230)
+
+inline uint64_t OwnMask(const OwnHistories& o) {
+    return (o.fsr ? kFsrPass : 0) | (o.taa ? kTaaPass : 0) | (o.screenEffect ? kAoPasses : 0) |
+           (o.fog ? kFogPass : 0);
+}
+
+// Whether reader `pass` reads our cut hidden, with the passes whose history is the eye's own.
+inline bool HiddenWithOwn(uint64_t chosen, uint64_t own, int pass, bool ours) {
+    return ours && pass >= 0 && pass < kPassCount &&
+           (!(chosen & (1ull << pass)) || (own & (1ull << pass)));
+}
+
+// The kept passes as text: "4,7,11,27-28" or "none".
+inline std::string OwnText(uint64_t own) {
+    return (own & kAllPasses) ? PassesText(own) : std::string("none");
+}
+
 // rflags' bits a compare sets.
 inline constexpr uint64_t kCarry = 1ull << 0, kParity = 1ull << 2, kAdjust = 1ull << 4,
                           kZero = 1ull << 6, kSign = 1ull << 7, kOverflow = 1ull << 11;
