@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "render/FsrFrameGen.h"
 
@@ -143,6 +144,87 @@ void TestMidway() {
           Near(2.0f * std::acos(std::fabs(n.orientation[3])) * 57.2957795f, 10.0f, 0.01f));
 }
 
+// fix/fsr-framegen-2: the matched-pair decision, its reasons, the runtime's divided rate, and
+// when the FG context is made again (FSR Quality: render 1792x1920, display 2688x2880).
+void TestGate() {
+    using namespace fsrfg;
+    GateIn pair;
+    pair.showVr = true;
+    pair.leftVr = pair.rightVr = true;
+    pair.leftPair = pair.rightPair = 42;
+    pair.perEye = true;
+    pair.ffx = true;
+    Check("gate: a matched pair from the head is used", Decide(pair) == Gate::Use);
+    GateIn g = pair;
+    g.leftPair = g.rightPair = 0;
+    Check("gate: a mono image is Mono", Decide(g) == Gate::Mono);
+    g = pair;
+    g.rightPair = 41;
+    Check("gate: different pairs are OneEye", Decide(g) == Gate::OneEye);
+    g = pair;
+    g.leftPair = 0;
+    Check("gate: one eye mono is OneEye", Decide(g) == Gate::OneEye);
+    g = pair;
+    g.showVr = false;
+    Check("gate: no image from the head", Decide(g) == Gate::NoImage);
+    g = pair;
+    g.rightVr = false;
+    Check("gate: the right image not from the head", Decide(g) == Gate::NoImage);
+    g = pair;
+    g.diagnostic = true;
+    Check("gate: a test view", Decide(g) == Gate::Diagnostic);
+    g = pair;
+    g.reproject = true;
+    Check("gate: the middle-view warp", Decide(g) == Gate::Reproject);
+    g = pair;
+    g.panel = true;
+    Check("gate: the panel", Decide(g) == Gate::Panel);
+    g = pair;
+    g.perEye = false;
+    Check("gate: no FSR per eye", Decide(g) == Gate::NoPerEye);
+    g = pair;
+    g.ffx = false;
+    Check("gate: no AMD entry points", Decide(g) == Gate::NoFfx);
+    g = pair;
+    g.leftPair = g.rightPair = 0;
+    g.perEye = false;
+    Check("gate: mono is named before FSR per eye", Decide(g) == Gate::Mono);
+    bool distinct = true;
+    const Gate all[] = {Gate::Use, Gate::NoImage, Gate::Diagnostic, Gate::Mono, Gate::OneEye,
+                        Gate::Reproject, Gate::Panel, Gate::NoPerEye, Gate::NoFfx};
+    for (Gate a : all)
+        for (Gate b : all)
+            if (a != b && std::strcmp(GateWhy(a), GateWhy(b)) == 0) distinct = false;
+    Check("gate: each reason its own line", distinct);
+
+    RateWatch r;
+    r.Note(13888889);
+    Check("rate: 72 Hz not divided", !r.Divided() && Near(static_cast<float>(r.HeadsetHz()), 72.0f, 0.01f));
+    r.Note(27777778);
+    Check("rate: 36 of 72 Hz divided (Virtual Desktop's SSW, 2026-12-14)", r.Divided() &&
+          Near(static_cast<float>(r.Hz()), 36.0f, 0.01f) && Near(static_cast<float>(r.HeadsetHz()), 72.0f, 0.01f));
+    r.Note(13888889);
+    Check("rate: back at 72 Hz", !r.Divided());
+    r.Note(0);
+    Check("rate: a zero period ignored", r.Period() == 13888889);
+    RateWatch r90;
+    r90.Note(11111111);
+    r90.Note(13888889);
+    Check("rate: 72 after 90 Hz is not called divided", !r90.Divided());
+
+    const ffx::Dimensions2D native{2688, 2880}, quality{1792, 1920}, display{2688, 2880};
+    Check("context: kept for the same sizes", !NeedNewContext(native, display, 8, native, display, 8));
+    Check("context: kept at Quality under a native-made context", !NeedNewContext(native, display, 8, quality, display, 8));
+    Check("context: made again for native under a Quality-made context",
+          NeedNewContext(quality, display, 8, native, display, 8));
+    Check("context: made again for another display", NeedNewContext(native, display, 8, native, {2000, 2000}, 8));
+    Check("context: made again for other flags", NeedNewContext(native, display, 8, native, display, 0));
+    const ffx::Dimensions2D m = MaxRender(quality, {1700, 1800});
+    Check("max render: the game's quality mode's", m.width == 1792 && m.height == 1920);
+    const ffx::Dimensions2D unknown = MaxRender({0, 0}, quality);
+    Check("max render: the dispatch's when the game's is not known", unknown.width == 1792 && unknown.height == 1920);
+}
+
 }  // namespace
 
 int main() {
@@ -150,6 +232,7 @@ int main() {
     TestParse();
     TestPacer();
     TestMidway();
+    TestGate();
     std::printf("fsr_framegen: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

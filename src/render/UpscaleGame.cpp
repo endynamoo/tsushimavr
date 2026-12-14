@@ -381,7 +381,7 @@ ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void*
             static_cast<unsigned>(result), up->maxRenderSize.width, up->maxRenderSize.height,
             up->maxUpscaleSize.width, up->maxUpscaleSize.height, up->flags);
         if (result == ffx::kOk) {
-            fsrfg::NoteUpscaleCreate(up->flags);  // fsr_framegen.txt: depth and motion-vector flags
+            fsrfg::NoteUpscaleCreate(up->flags, up->maxRenderSize);  // fsr_framegen.txt: flags, quality (fix/fsr-framegen-2)
             LogProvider(context, "at its creation");
             {
                 std::lock_guard lock(g_watch.lock);

@@ -344,8 +344,10 @@ made frame for the whole pair's time).
   0x...): FSR 4 from the driver` (or `not FSR 4`), the same for the right eye.
 - `fsr framegen: the left eye's first made frame: configure 0, prepare 0, generate 0 (...)`; any
   failure the same way (the first 10).
-- `fsr framegen: in use: ...` / `not used now: <why>`.
-- Every 10 s: `fsr framegen: 10 s: X real pairs/s, Y made pairs/s, Z headset frames/s of which W/s
+- `fsr framegen: in use: ...` / `not used now: <why>` (each condition its own words) /
+  `nothing made now: the runtime gives the mod only part of the headset's frames ...`.
+- Every 10 s: `fsr framegen: 10 s: the runtime gives R Hz of the headset's H Hz [DIVIDED ...]; X real
+  pairs/s, Y made pairs/s, Z headset frames/s (P/s of them a matched pair) of which W/s
   showed a made frame; added latency avg A ms (...); B headset frames a pair; the dispatches' CPU
   time ...; failed, no inputs, pairs at the headset's rate; game thread: copies, presents with
   one dispatch before N, with another count M`. The last two show whether each present got its
@@ -359,6 +361,38 @@ eyes fused, no doubled edges between the eyes. Look for the provider line (`FSR 
 driver`), the first made frame's `configure 0, prepare 0, generate 0`, and the 10 s line: made
 pairs/s close to real pairs/s, added latency about one headset frame. Then `debug=1` once to see
 AMD's markers.
+
+### The first live run (2026-12-14 12:00-12:10) and fix/fsr-framegen-2
+
+What the log showed:
+- The inputs were copied, both eyes' FG contexts were made (`display 2688x2880, render up to
+  2688x2880, format 10, flags 0x8`), and the first made frames went through: `configure 0,
+  prepare 0, generate 0`. The provider was `1.1.3 (provider 0xF600000000401003)`: FSR 3.1 frame
+  generation, not the driver's FSR 4 one.
+- Nothing more was made because **the runtime halved the app's rate while pairs ran**: `xr:
+  headset rate 72.0 -> 36.0 Hz (xrWaitFrame's display period)` came within seconds of each pair
+  run (12:02:50, 12:06:46, 12:08:57, ...), and went back to 72 Hz when the pairs stopped
+  (12:05:38, 12:07:04). The XR loop then ran at 35.8 fps (`xr: loop frame avg=27.94 ms`), with one
+  pair every frame it got (`1.00 headset frames a pair`, `pairs at the headset's rate (nothing
+  made) 330`). That is most likely Virtual Desktop's own spacewarp (Synchronous Spacewarp, SSW, on Automatic):
+  the runtime fills the other 36 frames itself. The mod gets no frame between pairs to show a made
+  one in, and it never lowers, caps or fights the runtime's rate. **For FSR's made frames, turn SSW
+  off in Virtual Desktop** (or set it so it does not engage); then the app keeps 72 Hz, the pairs
+  come about every second frame, and the made frame fills the other.
+- `not used now: the eyes are not a matched pair shown from the head` was right each time: every
+  one came as the pairs stopped (the sync stereo lines show 0 pairs/s just after). The line now
+  names which condition held (`render/FsrFrameGen.h` `Decide`, `GateWhy`).
+- `19.9 headset frames/s`: the count took only the frames that showed a matched pair, on a loop
+  the runtime held at 36 Hz. It now counts every headset frame with the switch there, says how
+  many showed a matched pair, and starts with `the runtime gives X Hz of the headset's Y Hz`
+  (`DIVIDED ...` when the runtime's spacewarp has it).
+- **FSR Quality (1792x1920 -> 2688x2880) is handled as AMD expects:** the prepare dispatch gets
+  the game's render size, its motion vectors and depth at that size, the motion-vector scale the
+  game gave its upscaler, and the made frame is at the display size. The FG context is now made
+  for the game's quality mode's largest render size, and made again when the game makes its
+  upscale context again (a quality change) or the render size grows past it
+  (`... frame-generation context is made again: ...`). A right-eye frame time under 1 ms (the
+  first dispatch's 0.1 ms) is replaced by the eye's last real one.
 
 ### Licence and sources
 

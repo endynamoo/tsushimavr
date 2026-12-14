@@ -334,6 +334,109 @@ inline cameramath::HeadSample Midway(const cameramath::HeadSample& a, const came
     return m;
 }
 
+// --- The matched-pair decision (fix/fsr-framegen-2) --------------------------------------------
+//
+// Whether a headset frame may show a made frame, with one reason each way, so the log says which
+// condition held (2026-12-14 12:00: "not a matched pair" was one line for six conditions). A
+// matched pair: both eyes' images rendered from the head (vr), each with a pair id, the same id.
+// A mono image (pair 0, the left and right being one image) is the game without native stereo's
+// pairs: a menu, a cutscene, the camera not posed.
+
+enum class Gate {
+    Use,           // a matched pair from the head, FSR per eye running: made frames may show
+    NoImage,       // no game image, or not from the head (a menu screen, the flat UI)
+    Diagnostic,    // a projection test view
+    Mono,          // one image for both eyes: native stereo's pairs are not running now
+    OneEye,        // the eyes' images are of different pairs (or one is mono)
+    Reproject,     // native stereo's middle-view warp makes both eyes
+    Panel,         // the floating panel mode
+    NoPerEye,      // FSR per eye is not running (upscale.txt `fsr per_eye`; the right eye's context)
+    NoFfx          // AMD's entry points are not known (the game's FidelityFX import not seen)
+};
+
+struct GateIn {
+    bool showVr = false;      // a game image from the head is shown (not a menu screen, the flat UI)
+    bool diagnostic = false;  // a projection test view
+    bool leftVr = false, rightVr = false;
+    uint64_t leftPair = 0, rightPair = 0;  // each eye's image's pair id, 0 = mono
+    bool reproject = false;
+    bool panel = false;
+    bool perEye = false;
+    bool ffx = false;
+};
+
+inline Gate Decide(const GateIn& g) {
+    if (!g.showVr || !g.leftVr || !g.rightVr) return Gate::NoImage;
+    if (g.diagnostic) return Gate::Diagnostic;
+    if (g.panel) return Gate::Panel;
+    if (g.reproject) return Gate::Reproject;
+    if (g.leftPair == 0 && g.rightPair == 0) return Gate::Mono;
+    if (g.leftPair == 0 || g.rightPair == 0 || g.leftPair != g.rightPair) return Gate::OneEye;
+    if (!g.perEye) return Gate::NoPerEye;
+    if (!g.ffx) return Gate::NoFfx;
+    return Gate::Use;
+}
+
+// The log line's reason (static strings: Why() compares them).
+inline const char* GateWhy(Gate g) {
+    switch (g) {
+        case Gate::Use: return "in use: each eye's made frame between the real pairs";
+        case Gate::NoImage: return "not used now: no game image from the head (a menu screen, the flat UI, none yet)";
+        case Gate::Diagnostic: return "not used now: a projection test view";
+        case Gate::Mono: return "not used now: one image for both eyes (native stereo's pairs are not running: a menu, "
+                                "a cutscene, the camera not posed)";
+        case Gate::OneEye: return "not used now: the eyes show images of different pairs";
+        case Gate::Reproject: return "not used now: native stereo's middle-view warp makes both eyes";
+        case Gate::Panel: return "not used now: the panel mode";
+        case Gate::NoPerEye: return "not used now: FSR per eye is not running (upscale.txt `fsr per_eye` with native "
+                                    "stereo; the right eye's FSR context must exist)";
+        case Gate::NoFfx: return "not used now: AMD's entry points are not known (the game's FidelityFX calls not seen)";
+    }
+    return "not used now";
+}
+
+// --- The runtime's frame rate (fix/fsr-framegen-2) ---------------------------------------------
+//
+// The headset's own rate is the shortest frame period xrWaitFrame has given. A runtime with its
+// own spacewarp (Virtual Desktop's Synchronous Spacewarp, 2026-12-14: 72 -> 36 Hz within seconds
+// of the pairs starting) hands the app half of it: then a pair comes every frame the app gets and
+// there is no frame between pairs to show a made one in. The mod never lowers or caps the rate;
+// this only says so in the log.
+class RateWatch {
+public:
+    void Note(uint64_t periodNs) {
+        if (periodNs == 0) return;
+        period_ = periodNs;
+        if (shortest_ == 0 || periodNs < shortest_) shortest_ = periodNs;
+    }
+    uint64_t Period() const { return period_; }
+    uint64_t Shortest() const { return shortest_; }
+    double Hz() const { return period_ ? 1.0e9 / static_cast<double>(period_) : 0.0; }
+    double HeadsetHz() const { return shortest_ ? 1.0e9 / static_cast<double>(shortest_) : 0.0; }
+    // The runtime gives the app a fraction of the headset's frames (half, a third).
+    bool Divided() const { return shortest_ && period_ >= shortest_ + shortest_ * 4 / 5; }
+
+private:
+    uint64_t period_ = 0;
+    uint64_t shortest_ = 0;
+};
+
+// Whether the FG context must be made again for this dispatch: a render size larger than it was
+// made for (the game's quality changed, as 2026-12-14 12:05:18 native AA -> Quality and back), a
+// display size of its own, or other create flags (the game's upscale context made again).
+inline bool NeedNewContext(ffx::Dimensions2D madeMax, ffx::Dimensions2D madeDisplay, uint32_t madeFlags,
+                           ffx::Dimensions2D render, ffx::Dimensions2D display, uint32_t flags) {
+    return render.width > madeMax.width || render.height > madeMax.height || display.width != madeDisplay.width ||
+           display.height != madeDisplay.height || flags != madeFlags;
+}
+
+// The largest render size the FG context is made for: the game's upscale context's (its quality
+// mode's), or the dispatch's when that is larger or not known.
+inline ffx::Dimensions2D MaxRender(ffx::Dimensions2D game, ffx::Dimensions2D dispatch) {
+    return {game.width > dispatch.width ? game.width : dispatch.width,
+            game.height > dispatch.height ? game.height : dispatch.height};
+}
+
 // The game-thread inputs of one eye's FSR dispatch, kept for the headset's thread by a ticket
 // (the eye's dispatch count): the present after a dispatch carries the dispatch's ticket.
 inline constexpr uint32_t kRing = 4;
