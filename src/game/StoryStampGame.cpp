@@ -107,6 +107,8 @@ constexpr const char* kSpiritTag = "spirit start";
 constexpr const char* kFadeReason = "spirit start";
 spiritstart::Sequence g_seq;
 bool g_armed = false;
+spiritstart::SaddleWatch g_saddle;  // a dismount of the player's own during the ride
+bool g_saddleSaid = false;          // the ride's start in the saddle logged
 bool g_stampEnded = false;
 int g_stampTook = 0;
 bool g_restampEnded = false;
@@ -322,6 +324,8 @@ void Reset() {
     g_lastWhy.clear();
     g_seq.Reset();
     g_armed = false;
+    g_saddle.Reset();
+    g_saddleSaid = false;
     g_stampEnded = false;
     g_stampTook = 0;
     g_restampEnded = false;
@@ -591,7 +595,20 @@ void NoteImage() {
                 const uint64_t skipAt = g_lastSkipAt.load(std::memory_order_relaxed);
                 const bool skippedLately =
                     skipAt != 0 && now >= skipAt && now - skipAt <= spiritstart::kSkipLatchMs;
-                const spiritstart::Found t = spiritstart::FindTrigger(rows, skippedLately);
+                // The player's own dismount during the ride (SpiritStart.h SaddleWatch).
+                const bool rideBegun = spiritstart::RideMarker(rows) != nullptr;
+                const bool ownDismount =
+                    g_saddle.Update(storyprobe::JinRiding(nullptr), rideBegun, now);
+                if (g_saddle.rode() != g_saddleSaid) {
+                    g_saddleSaid = g_saddle.rode();
+                    Sayf("%s: %s", kSpiritTag,
+                         g_saddleSaid ? "the ride began with Jin in the saddle: getting off the horse "
+                                        "now starts the black too"
+                                      : "the ride's rows went back (a checkpoint?): watching for the ride "
+                                        "again");
+                }
+                const spiritstart::Found t =
+                    spiritstart::FindTrigger(rows, skippedLately, ownDismount);
                 if (t.trigger == spiritstart::Trigger::None) return;
                 Sayf("%s: the trigger: %s", kSpiritTag, t.why.c_str());
                 if (g_dry.load(std::memory_order_relaxed)) {

@@ -136,7 +136,43 @@ inline const char* RideMarker(const std::vector<Row>& rows) {
 
 inline constexpr uint64_t kSkipLatchMs = 10000;
 
-enum class Trigger { None, Dismount, Grant, PastBeach, Skip };
+enum class Trigger { None, Dismount, Grant, PastBeach, Skip, OwnDismount };
+
+// A dismount of the player's own during the ride (the owner, 2026-12-11 16:06: "players can jump
+// off the horse whenever they want" in the beach charge). The game's dismount event
+// (t_player_dismounted_animation_event) only comes with the archer's shot, so a player who gets
+// off earlier (Y, or the reins let go: ReinMount.h) rode on foot through a charge that never
+// reached it. Now: with the ride begun (a ride marker active or complete, m_gp_invasion Active),
+// Jin read in the saddle at least once and then on foot for kOwnDismountSettleMs (unread passes
+// neither count nor break it) is the trigger too, into the same black, stamp and shore.
+inline constexpr uint64_t kOwnDismountSettleMs = 800;
+
+class SaddleWatch {
+public:
+    // Each pass while armed. `riding`: [Jin + 0xAE8] (1 rides, 0 on foot, -1 unread);
+    // `rideBegun`: RideMarker(rows) found. True once he rode in the ride and is now off it.
+    bool Update(int riding, bool rideBegun, uint64_t now) {
+        if (!rideBegun) {
+            rode_ = false;  // before the ride (the camp, the ridge) or a checkpoint put it back
+            offSince_ = 0;
+            return false;
+        }
+        if (riding == 1) {
+            rode_ = true;
+            offSince_ = 0;
+            return false;
+        }
+        if (riding != 0 || !rode_) return false;
+        if (!offSince_) offSince_ = now ? now : 1;
+        return now - offSince_ >= kOwnDismountSettleMs;
+    }
+    bool rode() const { return rode_; }
+    void Reset() { *this = SaddleWatch{}; }
+
+private:
+    bool rode_ = false;
+    uint64_t offSince_ = 0;
+};
 
 struct Found {
     Trigger trigger = Trigger::None;
@@ -148,7 +184,9 @@ struct Found {
 // m_gp_invasion no longer Active (the beach is over without either: stamp anyway, loudly).
 // `skippedLately`: a held-A skip ran within kSkipLatchMs; with the ride begun (a ride marker
 // active or complete, m_gp_invasion Active) it is the trigger too (the skip to the ride, above).
-inline Found FindTrigger(const std::vector<Row>& rows, bool skippedLately = false) {
+// `ownDismount`: SaddleWatch said the player got off the horse during the ride.
+inline Found FindTrigger(const std::vector<Row>& rows, bool skippedLately = false,
+                         bool ownDismount = false) {
     Found f;
     int n = 0, done = 0;
     const int32_t state = storystamp::detail::MissionState(
@@ -158,6 +196,10 @@ inline Found FindTrigger(const std::vector<Row>& rows, bool skippedLately = fals
         if (const char* m = DismountMarker(rows)) {
             f.trigger = Trigger::Dismount;
             f.why = std::string("the dismount at the ride: ") + m;
+        } else if (const char* own = ownDismount ? RideMarker(rows) : nullptr) {
+            f.trigger = Trigger::OwnDismount;
+            f.why = std::string("the player got off the horse during the ride (") + own +
+                    "): starting here, not at the archer's shot";
         } else if (const char* g = GrantMarker(rows)) {
             f.trigger = Trigger::Grant;
             f.why = std::string("the grant (no dismount seen): ") + g + " complete";

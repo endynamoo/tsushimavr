@@ -730,6 +730,14 @@ boot's black quad, held while a reason is (let go after 120 s whatever holds it)
    any dismount, so without it no spirit start came; Jin, still riding, is taken off by step 4.
    (The skip itself ships off in 0.2 until the owner has tested this: `cutscene_skip.txt` `off`,
    [CUTSCENE-SKIP.md](CUTSCENE-SKIP.md).)
+   **Getting off the horse during the ride** is a trigger too (`Trigger::OwnDismount`,
+   `SaddleWatch`; the owner, 2026-12-11: players may jump off whenever they want in the beach
+   charge): with the ride begun (a ride row active or complete, as above), Jin read in the saddle
+   at least once and then on foot (`[Jin + 0xAE8]` zero) for **0.8 s** (`kOwnDismountSettleMs`;
+   unread passes neither count nor break it). The ride's rows going back (a checkpoint) forgets
+   the saddle. The game's own dismount still names itself first. Log: `spirit start: the ride
+   began with Jin in the saddle ...`, then `the trigger: the player got off the horse during the
+   ride (...)`; the same black, stamp and shore follow.
    With `dry`: the plan is logged, nothing fades or moves.
 3. **Fade to black** (1 s); the save folder's backup starts with the fade (files only); once
    black + 0.3 s the cutscenes are fast-forwarded and the requests start: one queue run every
