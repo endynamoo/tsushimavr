@@ -874,6 +874,67 @@ The pre-beta's fixes live in existing modules: `SpawnSystem` (the roster array a
 `ParryWindow.h` and `DodgeWindowGame` (perfect parries the game counts), `GameMenuGame` (the reminder message
 switched off at its source).
 
+## 7. Added in the beta: the training yard (2026-12-14)
+
+```mermaid
+flowchart LR
+    IGM["InGameMenu: Training yard page<br/>(Start / Leave, Reset, Sparring, Next lesson)"]
+    VMM["VrMainMenu: Training yard row<br/>(loads the newest save, then arms)"]
+    subgraph Yard["Training yard"]
+        PY["PracticeYard.h + PracticeYardGame:<br/>posts, far post, dummies, the hold,<br/>safety rules while it runs"]
+        TY["TrainingYard.h + TrainingYardGame:<br/>12 lessons, the coach's strip,<br/>page, first-run hint"]
+        PY --> TY
+    end
+    IH["InstructionHook: one owner of<br/>SetInstruction (+0xA84280), at mod start"]
+    MA["MoreAttackers"]
+    JB["JinBuffs: lethal guard chain<br/>(Genjutsu, the yard)"]
+    SPW["SpawnSystem (caller Yard)"]
+    SITES["12 note sites: draw, two hands, pull,<br/>Ibuki/Raiken, jutsu, RealHit, tanto,<br/>Kage-Kubi, bow, gadgets, BlockHit"]
+    IGM --> PY
+    IGM --> TY
+    VMM --> PY
+    PY -->|filter| IH
+    MA -->|kept byte check| IH
+    PY --> JB
+    PY --> SPW
+    SITES -->|"training::Note"| TY
+    PY -.->|"Running()"| SPIRIT["Spirit final death, Challenge,<br/>infinite ammo"]
+```
+
+```mermaid
+classDiagram
+    class Yard {
+        +Arm(now)
+        +StartHere(now)
+        +Stop(why) Out
+        +ClearSlots(now) bool
+        +Step(In) Out
+        +Made() Refused() Appeared() Died() Lost()
+    }
+    class Coach {
+        +Note(Skill, dummy) Event
+        +Next()
+        +Select(lesson)
+        +Cards() vector~string~
+        +DoneLine() string
+        +wantsFar() bool
+        +wantsSpar() bool
+    }
+    class Lesson {
+        +name
+        +parts (ControlsTable labels)
+        +needs (Skill, count, dummy)
+        +wantFar
+        +spar
+    }
+    Coach --> Lesson : kLessons
+```
+
+The yard's hold moved from its own lazily made hook to `InstructionHook` (one owner, made at the mod's
+start); MoreAttackers reads its kept byte check instead of the bytes. `jinbuffs::SetLethalGuard` is now a
+chain (Genjutsu's guard first, as before). While the yard runs: no final death (`SpiritGame`), the
+challenge gesture is refused (`ChallengeGame`), and no ammo is used up (`CameraProbe` KeepArrows).
+
 ## How to update this diagram with each release
 
 Every release PR (the one that bumps README's "Rolling alpha" line) checks this file:
