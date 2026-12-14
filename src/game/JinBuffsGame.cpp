@@ -68,14 +68,16 @@ bool Say(std::atomic<int>& firstLines, const Settings& s) {
 }
 
 std::atomic<LethalGuard> g_guard{nullptr};  // Genjutsu's (SetLethalGuard)
+std::atomic<LethalGuard> g_harm{nullptr};   // Kanashibari's (SetHarmGuard)
 
 // The damage step's join (+0x854533): r12 the target, r13 it again when it is a hero, xmm7 the
 // health damage, xmm9 the block damage. jin_buffs.txt's scaling first, then the lethal guard.
 void OnDamage(safetyhook::Context& ctx) {
     const Settings* s = g_live.load(std::memory_order_acquire);
     const LethalGuard guard = g_guard.load(std::memory_order_acquire);
+    const LethalGuard harm = g_harm.load(std::memory_order_acquire);
     const bool scales = s->on && (s->damageTaken != 1.0f || s->guardTaken != 1.0f);
-    if (!scales && !guard) return;
+    if (!scales && !guard && !harm) return;
     const uintptr_t jin = Jin();
     if (!jin || ctx.r12 != jin || ctx.r13 != jin) return;
     if (scales) {
@@ -93,6 +95,11 @@ void OnDamage(safetyhook::Context& ctx) {
                     kTag, hp, hpNow, s->damageTaken, block, blockNow, s->guardTaken);
             }
         }
+    }
+    if (harm) {
+        const float hp = ctx.xmm7.f32[0];
+        const float now = harm(jin, hp);
+        if (now != hp && std::isfinite(now)) ctx.xmm7.f32[0] = now;
     }
     if (guard) {
         const float hp = ctx.xmm7.f32[0];
@@ -278,6 +285,30 @@ void ReadSwitch(const std::wstring& dir) {
     }
 }
 
+// Puts the damage step's hook in if it is not (the guards' shared part). False: not in.
+static bool HookForGuard(const char* who) {
+    if (g_safe.load(std::memory_order_relaxed)) return false;
+    std::lock_guard lock(g_installMutex);
+    LookOnce();
+    const bool was = static_cast<bool>(g_damageHook);
+    HookDamage();
+    if (!was) {
+        Log("%s: the damage step's join (+0x%X) %s for %s", kTag, DamageJoin(),
+            !DamageFound() ? "NOT found" : g_damageHook ? "hooked" : "the hook FAILED", who);
+    }
+    return static_cast<bool>(g_damageHook);
+}
+
+bool SetHarmGuard(LethalGuard guard) {
+    if (!guard) {
+        g_harm.store(nullptr, std::memory_order_release);
+        return true;
+    }
+    if (!HookForGuard("the harm guard (Kanashibari)")) return false;
+    g_harm.store(guard, std::memory_order_release);
+    return true;
+}
+
 bool SetLethalGuard(LethalGuard guard) {
     if (!guard) {
         g_guard.store(nullptr, std::memory_order_release);
@@ -302,6 +333,7 @@ bool SetLethalGuard(LethalGuard guard) {
 
 void Remove() {
     g_guard.store(nullptr, std::memory_order_release);
+    g_harm.store(nullptr, std::memory_order_release);
     g_damageHook = {};
     g_statHook = {};
     g_resolveHook = {};

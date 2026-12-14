@@ -74,6 +74,15 @@
 // reached about each axis (Output::peak), so the log shows how far from a sign the hands were
 // (2026-12-09, docs/JUTSU.md: in the owner's eight stances of 2026-12-08 no hand passed 35 deg).
 //
+// Spreading signs (2026-12-14, the secret jutsu Shuradō: Kanashibari, Kanashibari.h): `out` and
+// `in` are signs of their own, made by the hands' distance and not their turn. `out`: both
+// controllers pulled apart, kSpreadOutM or more (spread the hands sideways, the realm opening);
+// `in`: brought back together, kSpreadInM or less (the realm closing). Each is held `hold` s.
+// They are looked for only when the chain so far is the start of a spell whose next sign is one
+// (NextSpread): then the hands apart do not cancel the stance, no angle sign is taken while they
+// are apart (or while `in` is awaited), and the triggers let go do not fizzle the chain. No other
+// spell changes: a stance with no such chain is exactly as before.
+//
 // Pure: tested in tests/hand_signs_selftest.cpp; xr/HeadTracking.cpp runs it on the XR thread.
 namespace tsv::handsigns {
 
@@ -83,6 +92,8 @@ inline constexpr float kApartCancel = 0.20f;  // m between the controllers
 inline constexpr float kApartS = 0.30f;       // that long
 inline constexpr float kMuteAfterS = 0.30f;   // the fists stay muted after the stance
 inline constexpr float kDegrees = 57.2957795f;
+inline constexpr float kSpreadOutM = 0.30f;   // `out`: the controllers this far apart or more
+inline constexpr float kSpreadInM = 0.15f;    // `in`: back together, this close or closer
 
 // The built-in table, when hand_signs.txt names no spell.
 inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
@@ -94,8 +105,17 @@ inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 // the left forward, Kemuri the right back, the guide the left back, Hachiman's Fury both
 // hands back, then both forward (two signs), and the Spirit Dog the left back with the right
 // forward, and Genjutsu (Genjutsu.h, 2026-12-11) both hands forward at once (not Hachiman's first
-// sign, so it casts by itself; after both back it is Hachiman's second).
+// sign, so it casts by itself; after both back it is Hachiman's second). And (2026-12-14) the
+// secret jutsu Shuradō: Kanashibari (Kanashibari.h): the left forward with the right back, the
+// left back with the right forward, both hands spread out, then back in. No spell starts with
+// L+90R-90, so the first sign casts nothing and waits for the rest.
 inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
+    "spell kanashibari L+90R-90 L-90R+90 out in\n";
+// The seven-spell table shipped by this branch before Kanashibari: read as kBetaTable too.
+inline constexpr const char* kBetaSeven =
     "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
     "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
     "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n";
@@ -144,7 +164,8 @@ inline std::string Lines(const std::string& text) {
 inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     const std::string lines = Lines(text);
     const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
-                     lines == Lines(kBetaFive) || lines == Lines(kBetaSix);
+                     lines == Lines(kBetaFive) || lines == Lines(kBetaSix) ||
+                     lines == Lines(kBetaSeven);
     if (migrated) *migrated = old;
     return old ? std::string(kBetaTable) : text;
 }
@@ -153,6 +174,7 @@ inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
 
 // Each hand's bin about x (l, r), and about y and z (ly, lz, ry, rz): steps of `step` degrees,
 // -(half - 1)..half where half = 180 / step (with 45: -3..4; 4 is 180, -4 is written as 4).
+// `spread`: a spreading sign instead (+1 `out`, -1 `in`; the angles are then all 0).
 struct Sign {
     int l = 0;
     int r = 0;
@@ -160,10 +182,15 @@ struct Sign {
     int lz = 0;
     int ry = 0;
     int rz = 0;
-    bool Neutral() const { return l == 0 && r == 0 && ly == 0 && lz == 0 && ry == 0 && rz == 0; }
+    int spread = 0;
+    bool Neutral() const {
+        return l == 0 && r == 0 && ly == 0 && lz == 0 && ry == 0 && rz == 0 && spread == 0;
+    }
     bool OffAxis() const { return ly != 0 || lz != 0 || ry != 0 || rz != 0; }
+    bool Spread() const { return spread != 0; }
     bool operator==(const Sign& o) const {
-        return l == o.l && r == o.r && ly == o.ly && lz == o.lz && ry == o.ry && rz == o.rz;
+        return l == o.l && r == o.r && ly == o.ly && lz == o.lz && ry == o.ry && rz == o.rz &&
+               spread == o.spread;
     }
     bool operator!=(const Sign& o) const { return !(*this == o); }
 };
@@ -184,6 +211,8 @@ inline int NormalBin(int bin, float step = kStep) {
 
 // "L-45R+90", "R+90", "L+180", "Rx+45y+45", "Ly-90"; neutral is "0".
 inline std::string SignText(const Sign& s, float step = kStep) {
+    if (s.spread > 0) return "out";
+    if (s.spread < 0) return "in";
     std::string text;
     const int unit = static_cast<int>(step + 0.5f);
     auto angle = [&](char axis, int bin, bool named) {
@@ -208,11 +237,21 @@ inline std::string SignText(const Sign& s, float step = kStep) {
 // One sign's text: L and/or R, each with one or more angles, each an optional axis (x, y or z;
 // x when not named) and a whole number of degrees, a step of `step` in -180..180 (+ optional).
 // A hand not named is upright. False if it is not a sign, or both upright.
+// `out` and `in` (any case) are the spreading signs.
 inline bool ParseSign(const std::string& text, Sign* out, float step = kStep) {
     Sign s;
     bool seen[2] = {false, false};
     size_t i = 0;
     if (text.empty() || !StepOk(step)) return false;
+    {
+        std::string low;
+        for (char c : text) low += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+        if (low == "out" || low == "in") {
+            s.spread = low == "out" ? 1 : -1;
+            *out = s;
+            return true;
+        }
+    }
     const int unit = static_cast<int>(step + 0.5f);
     auto digit = [&](size_t at) { return at < text.size() && text[at] >= '0' && text[at] <= '9'; };
     while (i < text.size()) {
@@ -436,6 +475,18 @@ inline int SpellOf(const Config& config, const std::vector<Sign>& signs) {
         if (SameSigns(config.spells[i].signs, signs)) return static_cast<int>(i);
     }
     return -1;
+}
+
+// The spreading sign a spell wants next after `signs` (+1 out, -1 in), or 0: no spell that
+// starts with `signs` goes on with one.
+inline int NextSpread(const Config& config, const std::vector<Sign>& signs) {
+    for (const Spell& spell : config.spells) {
+        if (spell.signs.size() <= signs.size()) continue;
+        bool same = true;
+        for (size_t i = 0; i < signs.size() && same; ++i) same = spell.signs[i] == signs[i];
+        if (same && spell.signs[signs.size()].spread != 0) return spell.signs[signs.size()].spread;
+    }
+    return 0;
 }
 
 // Some spell starts with `signs` and is longer.
@@ -748,6 +799,7 @@ private:
         lastAccepted_ = Sign();
         neutralSince_ = true;
         triggersWere_ = true;
+        spreadFor_ = 0.0f;
         out->entered = true;
     }
 
@@ -777,7 +829,10 @@ private:
         }
         const bool tracked = in.hands.valid[0] && in.hands.valid[1] && in.turnValid[0] &&
                              in.turnValid[1];
-        if (!tracked || !(Apart(in.hands) <= kApartCancel)) {
+        // A spreading sign is wanted next (NextSpread): the hands may part.
+        const int want = NextSpread(config_, chain_);
+        const float gap = tracked ? Apart(in.hands) : NAN;
+        if (!tracked || (want == 0 && !(gap <= kApartCancel))) {
             apartFor_ += dt;
             if (apartFor_ >= kApartS) {
                 out->cancelled = Cancel::Apart;
@@ -794,8 +849,28 @@ private:
             return;
         }
 
+        // The spreading sign: the hands' distance held past its mark for `hold` s.
+        if (want != 0 && tracked) {
+            const bool there = want > 0 ? gap >= kSpreadOutM : gap <= kSpreadInM;
+            spreadFor_ = there ? spreadFor_ + dt : 0.0f;
+            if (there) sinceSign_ = 0.0f;
+            if (there && spreadFor_ >= config_.hold) {
+                Sign s;
+                s.spread = want;
+                spreadFor_ = 0.0f;
+                stable_ = Sign();
+                stableFor_ = 0.0f;
+                Accept(s, out);
+                if (state_ != State::Stance) return;  // it cast
+            }
+        } else {
+            spreadFor_ = 0.0f;
+        }
+        // While the hands spread (or come back in), no angle sign: the palms are not together.
+        const bool spreading = want < 0 || (want > 0 && !(gap <= kApartCancel));
+
         // The angles.
-        bool clear = tracked;
+        bool clear = tracked && !spreading;
         for (int side = 0; side < 2 && tracked; ++side) {
             HandState& h = hand_[side];
             if (config_.axes) {
@@ -873,7 +948,8 @@ private:
                               in.hands.trigger[1] >= vrmenu::kPress;
         const bool released = in.hands.trigger[0] < vrmenu::kRelease &&
                               in.hands.trigger[1] < vrmenu::kRelease;
-        if (triggersWere_ && released && state_ == State::Stance && !chain_.empty()) {
+        if (triggersWere_ && released && state_ == State::Stance && !chain_.empty() &&
+            NextSpread(config_, chain_) == 0) {
             const int spell = SpellOf(config_, chain_);
             if (spell >= 0) {
                 out->cast = spell;
@@ -901,11 +977,12 @@ private:
         const Sign from = neutralSince_ ? Sign() : lastAccepted_;
         const bool movedL = sign.l != from.l || sign.ly != from.ly || sign.lz != from.lz;
         const bool movedR = sign.r != from.r || sign.ry != from.ry || sign.rz != from.rz;
-        out->acceptHand = movedL && movedR ? 2 : movedL ? 0 : 1;
+        out->acceptHand = sign.Spread() || (movedL && movedR) ? 2 : movedL ? 0 : 1;
         // Passed on the way: one hand went on the same way from the last sign, no neutral
         // between; the last sign is replaced.
         bool replace = false;
-        if (!neutralSince_ && !chain_.empty() && chain_.back() == lastAccepted_) {
+        if (!sign.Spread() && !lastAccepted_.Spread() && !neutralSince_ && !chain_.empty() &&
+            chain_.back() == lastAccepted_) {
             const int half = static_cast<int>(180.0f / config_.step + 0.5f);
             auto further = [half](int a, int b) {  // b is a went on the same way
                 return a != 0 && b != 0 && (a > 0) == (b > 0) && std::abs(b) > std::abs(a) &&
@@ -925,7 +1002,8 @@ private:
             replace = count == 1 && further(was[changed], is[changed]);
         }
         lastAccepted_ = sign;
-        neutralSince_ = false;
+        // After a spreading sign the hands' angles start afresh: the next angle sign is armed.
+        neutralSince_ = sign.Spread();
         if (replace) {
             chain_.back() = sign;
             out->replaced = true;
@@ -962,6 +1040,7 @@ private:
     float sinceAccept_ = 0.0f;
     float apartFor_ = 0.0f;
     bool triggersWere_ = false;
+    float spreadFor_ = 0.0f;  // the spreading sign held so long
     float muteLeft_ = 0.0f;
     float stanceS_ = 0.0f;
     bool signMade_ = false;

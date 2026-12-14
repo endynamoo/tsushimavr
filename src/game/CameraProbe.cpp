@@ -85,6 +85,7 @@
 #include "game/OverrunGame.h"
 #include "game/GearGame.h"
 #include "game/GenjutsuGame.h"
+#include "game/KanashibariGame.h"
 #include "game/EquipmentGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
@@ -14683,6 +14684,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         ragdoll::OnPoseJob(job, joints, output);     // ragdoll.txt: a ragdoll's corpse (B3)
         hitreact::OnPoseJob(job, joints, output);    // hit_react.txt: a punched head's kick
         decap::OnPoseJob(job, joints, output);       // dismember.txt: a severed head's flight
+        kanashibari::OnPoseJob(job, joints, output); // the secret jutsu: a bound enemy's statue
         ReinAttachJob(job, joints);  // rein_attach_probe.txt
         ReinRopeJob(job, joints);    // rein_rope_probe.txt: the rein's own skeleton
         WatchBowJob(job, joints);  // vr_bow.txt: the bow's own skeleton, while it is out

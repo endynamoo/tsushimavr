@@ -44,7 +44,8 @@ namespace tsv::ki {
 inline constexpr const char* kName = "ki";
 
 enum class Ability : uint8_t {
-    Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Genjutsu, Raiken, Count
+    Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Genjutsu, Raiken,
+    Kanashibari, Count
 };
 inline constexpr int kAbilities = static_cast<int>(Ability::Count);
 
@@ -69,6 +70,7 @@ inline const char* AbilityId(Ability a) {
         case Ability::SpiritDog: return "spirit_dog";
         case Ability::Genjutsu: return "genjutsu";
         case Ability::Raiken: return "raiken";
+        case Ability::Kanashibari: return "kanashibari";
         default: return "?";
     }
 }
@@ -85,6 +87,7 @@ inline const char* AbilityName(Ability a) {
         case Ability::SpiritDog: return "Spirit Dog";
         case Ability::Genjutsu: return "Genjutsu";
         case Ability::Raiken: return "Raiken";
+        case Ability::Kanashibari: return "Kanashibari";  // ASCII: the Ki banner's font
         default: return "?";
     }
 }
@@ -182,6 +185,8 @@ inline Cost DefaultCost(Ability a) {
         case Ability::SpiritDog: return Cost{2.0f, 0};
         case Ability::Genjutsu: return Cost{2.0f, 0};
         case Ability::Raiken: return Cost{1.0f, 0};  // Raiken.h: 1 once, no drain (as Mushin)
+        // Kanashibari.h: nothing to open the realm; this is each kill's inside it.
+        case Ability::Kanashibari: return Cost{1.0f, 0};
         default: return Cost{};
     }
 }

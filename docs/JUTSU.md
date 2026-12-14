@@ -455,6 +455,60 @@ fingers on the game's (`CameraProbe.cpp` PoseFingers, over every other finger po
 surfaces leave them alone). Log: `hand signs: poses: left palm +0 deg, CLASP ...`. Tests:
 `tests/sign_pose_selftest.cpp` (the table, its mirroring, the snaps, the palm math, `poses`).
 
+### 2.8 ⛩ Shuradō: Kanashibari (修羅道・金縛り), the secret jutsu (2026-12-14, a beta preview)
+
+The design was agreed with the owner on 2026-12-12 (`build/housekeeping/captures/JUTSU-SHURADO-KANASHIBARI.md`);
+the code is `Kanashibari.h` (pure, `kanashibari_selftest`) and `KanashibariGame.cpp`. Not tested in the
+headset yet.
+
+**Lore.** The onryō has already cast this life away, and Buddhism sends the wrathful to Shuradō, the Asura
+realm of endless battle: where the invaders sent the onryō. The jutsu opens a kekkai (結界), a sacred
+boundary, and drags the onryō's enemies into that realm. There they suffer kanashibari (金縛り), the
+"golden binding": they cannot move, and only their eyes follow the ghost. The in-game words are "opens the
+Shura kekkai", never "Domain Expansion".
+
+**The sign** (secret: players see only the torii ⛩ and the line "Find the sign"; two hands only, the
+clap's seal stance; no one-hand or fist seal form):
+
+1. `L+90R-90`: the left hand tipped forward, the right back.
+2. `L-90R+90`: the left back, the right forward.
+3. `out`: both hands pulled apart sideways, the controllers 30 cm or more apart, held 0.2 s.
+4. `in`: back together, 15 cm or less, held 0.2 s. It casts here.
+
+`out` and `in` are new spreading signs in `HandSigns.h` (the hands' distance, not their turn). They are
+looked for only when the chain so far is the start of a spell whose next sign is one, so no other spell
+changes: the hands apart still cancel any other stance. While a spread is wanted the apart cancel waits,
+no angle sign is taken, and the triggers let go do not fizzle the chain. The first sign, `L+90R-90`,
+starts no other spell, so the second (the Spirit Dog's sign by itself) does not cast the dog here.
+Reading of the owner's "(L&R) out, (L&R) in": the hands spread apart and come back in (the realm opening,
+then closing round them). The other reading, both hands turned out like a book opening, would need the
+y-axis recogniser for every spell, which the owner found too strict on 2026-12-08.
+
+**How it plays.**
+
+| | |
+|---|---|
+| Cost | A toggle: nothing is spent to open it (the gate asks for one kill's Ki); the sign again closes it |
+| The pull | Every living enemy within 15 m (the nearest 8) slides over 1 s to a ring 3 m round the spot of the cast, each keeping its side, spread at least 40° apart, facing the middle (the game's own warp, `PlaceJinGame.h` PlaceNow, the one Genjutsu's swap uses) |
+| Bound | Each plays the game's own Blocked reaction (the parry pose); 0.35 s later the mod takes his whole pose and writes it back every pose job (a statue), and pins him to his spot every camera update. His hits on the onryō do nothing (the damage step's harm guard, `JinBuffsGame.h` SetHarmGuard). The game's head turn comes after the mod's write, so his head and eyes should still follow (to check) |
+| The parry | A blade from within 80° of a bound enemy's front is parried: sparks and recoil, no damage, never cut through (Mushin's guard cut and `no_guard_cut.txt` do not apply), no wear. Circle behind to kill |
+| Ki per kill | Each bound enemy killed costs 1 Ki (`ki.txt` `cost kanashibari`). When Ki reaches 0 the realm closes (5 kills from a full bar, more with the kills' own Ki), and the living are let go with the game's Stun reaction |
+| Ibuki | Fills Ki inside the realm: it stays open longer |
+| It closes | The sign again, Ki at 0, every bound enemy dead or gone, the onryō down, a cutscene, a menu, a load, or the onryō 30 m from the middle |
+| The look | The blended environment (as `legends_world.txt`'s red, after Genjutsu's black sky): a dark red sky and sun, red haze thickened (the wall of fog), colours drained, weather particles ash grey. In over 1 s, out over 1.5 s, at once for a cutscene, a menu or a load |
+
+`kanashibari.txt` (shipped empty, the defaults): `reach <m>`, `ring <m>`, `pull <s>`, `most <n>`,
+`leave <m>`, `pose <s>`, `freeze no`, `parry no`, `sky none`, `sky strength <0..1>`, `off`.
+
+**Not built yet:** falling ash as particles of its own (only the weather's particles are tinted), the eye
+joints aimed by the mod (the game's head turn is relied on), and a ring of fog drawn at the ring itself
+(the haze is thickened everywhere).
+
+**Log lines:** `kanashibari: OPENED: the Shura kekkai at ...`, `kanashibari: bound <who>: from ... to ...`,
+`guard: swing N at <who> ... (kanashibari: bound, he parries from the front)`, `kanashibari: KILL N in the
+realm ...`, `kanashibari: open N s: ... frozen ... pose writes ...` every 10 s, `kanashibari: sky: the Shura
+realm's red ...`, `kanashibari: CLOSED (<why>) ...`; refused: `kanashibari: NOT opened: ...`.
+
 ## 3. Ghost Host clones as real fighters on Jin's side
 
 What exists [repo, GhostClones.cpp, untested live]: on the cast, one clone per ghosted enemy (at

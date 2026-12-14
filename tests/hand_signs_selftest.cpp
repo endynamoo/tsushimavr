@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "core/ShippedDefaults.h"
 #include "game/HandSigns.h"
@@ -705,7 +706,7 @@ void TestBetaTable() {
     }
     Check("beta: shipped is kBetaTable", shipped == hs::kBetaTable);
     const hs::Config c = hs::Parse(true, hs::kBetaTable);
-    Check("beta: seven spells, none bad", c.on && !c.builtIn && c.spells.size() == 7 && c.badLines == 0);
+    Check("beta: eight spells, none bad", c.on && !c.builtIn && c.spells.size() == 8 && c.badLines == 0);
     Check("beta: x only (the simple recognizer)", !c.axes);
     Check("beta: hold 0.2, menutap 1, step 90, tolerance 22",
           Near(c.hold, 0.2f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 22.0f));
@@ -742,8 +743,10 @@ void TestBetaTable() {
           hs::Migrated(hs::kBetaFour, &migrated) == hs::kBetaTable && migrated);
     Check("migrate: the five-spell beta is read as the seven",
           hs::Migrated(hs::kBetaFive, &migrated) == hs::kBetaTable && migrated);
-    Check("migrate: the six-spell beta is read as the seven",
+    Check("migrate: the six-spell beta is read as the eight",
           hs::Migrated(hs::kBetaSix, &migrated) == hs::kBetaTable && migrated);
+    Check("migrate: the seven-spell beta is read as the eight",
+          hs::Migrated(hs::kBetaSeven, &migrated) == hs::kBetaTable && migrated);
     // Genjutsu: both hands forward at once, a sign no other spell starts with.
     const hs::Spell& gen = c.spells[6];
     Check("beta: genjutsu's sign", gen.id == "genjutsu" && gen.signs.size() == 1 &&
@@ -789,6 +792,113 @@ void TestBetaTable() {
     }
 }
 
+// The hands moved apart (each controller `half` m from the middle, sideways).
+hs::Input Spread(hs::Input in, float half) {
+    in.hands.at[0][0] = -half;
+    in.hands.at[1][0] = half;
+    return in;
+}
+
+// 2026-12-14, Shuradō: Kanashibari (Kanashibari.h): the spreading signs `out` and `in`, and the
+// secret chain L+90R-90 L-90R+90 out in.
+void TestSpread() {
+    hs::Sign s;
+    Check("spread: out", hs::ParseSign("out", &s) && s.spread == 1 && s.Spread() && !s.Neutral() &&
+                             hs::SignText(s) == "out");
+    Check("spread: IN", hs::ParseSign("IN", &s) && s.spread == -1 && hs::SignText(s) == "in");
+    Check("spread: not a hand's angle", !hs::ParseSign("Lout", &s) && !hs::ParseSign("outR+90", &s));
+    Check("spread: out is not in", !(hs::Sign{0, 0, 0, 0, 0, 0, 1} == hs::Sign{0, 0, 0, 0, 0, 0, -1}));
+    const hs::Config c = hs::Parse(true, hs::kBetaTable);
+    const hs::Spell& k = c.spells[7];
+    Check("kanashibari: its four signs", k.id == "kanashibari" && k.signs.size() == 4 &&
+                                             k.signs[0] == (hs::Sign{1, -1}) && k.signs[1] == (hs::Sign{-1, 1}) &&
+                                             k.signs[2].spread == 1 && k.signs[3].spread == -1);
+    Check("kanashibari: its first sign starts no other spell", [&] {
+        for (const hs::Spell& other : c.spells)
+            if (other.id != "kanashibari" && other.signs[0] == k.signs[0]) return false;
+        return true;
+    }());
+    Check("kanashibari: x only still", !c.axes);
+    std::vector<hs::Sign> chain;
+    Check("next spread: none at the start", hs::NextSpread(c, chain) == 0);
+    chain.push_back(k.signs[0]);
+    Check("next spread: none after the first", hs::NextSpread(c, chain) == 0);
+    chain.push_back(k.signs[1]);
+    Check("next spread: out after the second", hs::NextSpread(c, chain) == 1);
+    chain.push_back(k.signs[2]);
+    Check("next spread: in after out", hs::NextSpread(c, chain) == -1);
+    {
+        // The whole sign: it casts at `in`, and nothing before.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Check("kanashibari: enter", Enter(&r));
+        Seen a = Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Seen b = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Check("kanashibari: the first two signs cast nothing (not the spirit dog)",
+              a.accepted == 1 && a.cast < 0 && b.accepted == 1 && b.lastN == 2 && b.cast < 0);
+        Seen o = Run(&r, Spread(Sign(Clap(), 0.0f, 0.0f), 0.25f), 0.5f);
+        Check("kanashibari: out, the stance kept apart", o.accepted == 1 && o.lastN == 3 && o.cast < 0 &&
+                                                            o.cancelled == hs::Cancel::None &&
+                                                            r.state() == hs::State::Stance && o.hand == 2);
+        Seen i = Run(&r, Sign(Clap(), 30.0f, -60.0f), 0.3f);
+        Check("kanashibari: in casts it", i.cast == 7 && i.cancelled == hs::Cancel::None);
+    }
+    {
+        // Apart before the chain wants it: cancelled, as before.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen o = Run(&r, Spread(Clap(), 0.25f), 0.5f);
+        Check("spread: apart with no chain still cancels", o.cancelled == hs::Cancel::Apart);
+    }
+    {
+        // Apart after only the first sign: cancelled.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Seen o = Run(&r, Spread(Sign(Clap(), 80.0f, -80.0f), 0.25f), 0.5f);
+        Check("spread: apart after the first sign cancels", o.cancelled == hs::Cancel::Apart);
+    }
+    {
+        // Out, and the hands kept apart past the timeout: a fizzle, then the apart cancel.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Run(&r, Spread(Clap(), 0.25f), 0.3f);
+        Seen o = Run(&r, Spread(Clap(), 0.25f), 3.0f);
+        Check("spread: out held apart too long fizzles, then cancels",
+              o.fizzled == hs::Fizzle::Timeout && o.cancelled == hs::Cancel::Apart);
+    }
+    {
+        // Not far enough apart (0.24 m): no out, and the apart cancel is held off while wanted.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Seen o = Run(&r, Spread(Clap(), 0.12f), 0.5f);
+        Check("spread: 24 cm is not out, the stance kept", o.accepted == 0 && o.cancelled == hs::Cancel::None);
+    }
+    {
+        // The triggers let go while the hands spread: no fizzle (the chain waits for out).
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        hs::Input in = Spread(Clap(), 0.25f);
+        in.hands.trigger[0] = in.hands.trigger[1] = 0.0f;
+        Seen o = Run(&r, in, 0.3f);
+        Seen i = Run(&r, Clap(), 0.3f);
+        Check("spread: the triggers let go do not fizzle it", o.fizzled == hs::Fizzle::None && o.lastN == 3 &&
+                                                                 i.cast == 7);
+    }
+    {
+        // The spirit dog's sign alone still casts it at once.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen s2 = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Check("spread: the spirit dog still casts by itself", s2.cast == 5);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -805,6 +915,7 @@ int main() {
     TestAxesRecognizer();
     TestNoSignAndMenuTap();
     TestBetaTable();
+    TestSpread();
     std::printf("hand_signs_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -128,6 +128,7 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | One-hand seal | Any free hand a fist with the thumb on the rest (grip, trigger and thumb rest) held still at the middle of the chest, 0.3 s (on controllers without a thumb rest: grip, trigger and the thumb resting on the stick, 0.5 s; no thumb sensor at all: grip and trigger, 0.5 s); then tip it forward, back, in or out and hold; the other hand may hold a weapon ([JUTSU.md](JUTSU.md) 2.3b) | None | Either, Grip + Trigger + Thumb rest | `hand_signs.txt` | On | New |
 | Fist seal | Both free fists knuckle to knuckle at the chest, 0.3 s; then tip them together (right is out, left is in); the same spells, empowered ([JUTSU.md](JUTSU.md) 2.3c) | None | Both, Grip + Trigger | `hand_signs.txt` | On | New |
 | One-hand spells | Forward Ghost Host, back Kemuri, in Chi-Homura; out then forward Genjutsu, out then back Hachiman's Fury, out then in Spirit Dog, out then out the guide | None | Either, Grip | `hand_signs.txt` | On | New |
+| ⛩ Shuradō: Kanashibari | A secret jutsu, two hands only (the clap's seal stance): its sign is not shown to players. The onryō can take its enemies to the realm they sent it to ([JUTSU.md](JUTSU.md) 2.8) | None | Both, Grip + Trigger | `kanashibari.txt` | On | New |
 
 ## Menus
 

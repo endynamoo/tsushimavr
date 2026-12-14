@@ -107,6 +107,7 @@
 #include "game/GameMenuGame.h"
 #include "game/PromptStopGame.h"
 #include "game/JutsuGame.h"
+#include "game/KanashibariGame.h"
 #include "game/KiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
@@ -4440,6 +4441,27 @@ void ReadJutsu() {
     jutsu::SetSettings(exists, text);
 }
 
+// kanashibari.txt (game/Kanashibari.h): the secret jutsu's realm, read again when it changes.
+void ReadKanashibari() {
+    static uint64_t last = 0;
+    static bool first = true;
+    static std::string seen;
+    const uint64_t now = GetTickCount64();
+    if (!first && now - last < 1000) {
+        return;
+    }
+    last = now;
+    bool exists = false;
+    const std::string text = ReadSmallFile(g_exeDir + L"kanashibari.txt", &exists);
+    const std::string key = (exists ? "1" : "0") + text;
+    if (!first && key == seen) {
+        return;
+    }
+    first = false;
+    seen = key;
+    kanashibari::SetSettings(exists, text);
+}
+
 // ki.txt (game/Ki.h): Ki, the mod's abilities' keys, read again when it changes.
 void ReadKi() {
     static uint64_t last = 0;
@@ -4583,6 +4605,7 @@ handsigns::Busy HandSignsBusy(bool any) {
 handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadHandSigns();
     ReadJutsu();
+    ReadKanashibari();
     ReadKi();
     ki::Tick(jutsu::Base(), GetTickCount64());  // Ki's gains, regen, floor and readout (KiGame.h)
     static LARGE_INTEGER last{};
