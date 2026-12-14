@@ -3344,6 +3344,19 @@ set_target_properties(weapon_collide_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# The collision layer class (src/game/CollisionLayer.h, docs/COLLISION-LAYER-AUDIT.md): one
+# collider per weapon from its def; the golden check that the katana's and the tanto's shapes and
+# the pair solver are today's bit for bit (tests/golden/weapon_collide_before.h), the real shapes,
+# the lying capsules and the clash's materials. Run: build/bin/collision_layer_selftest.exe
+add_executable(collision_layer_selftest tests/collision_layer_selftest.cpp)
+target_include_directories(collision_layer_selftest PRIVATE src tests)
+target_compile_options(collision_layer_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(collision_layer_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Weapon system: the dropped-weapon finder, weapon_finder.txt's words, the marker's angular size,
 # lift, diamond and both eyes, its strength and the highlight's levels, and when a thing is
 # marked, taken or out of the loaded scene (src/game/WeaponFinder.h). Run:

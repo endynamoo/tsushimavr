@@ -8,7 +8,8 @@ things. And then as we add weapons, we don't have to make custom colliders or an
 just work." Earlier (2026-12-07): weapons should "collide with each other even when you're dual
 wielding them [...] They shouldn't pass through our own body".
 
-This is research only: no code changed. The build wave takes the migration list (section 4).
+This was research only; the build wave took the migration list (section 4). C0 to C4 are built
+on `feat/collision-layer` (section 6), untested in the headset.
 
 ## 1. Today's map
 
@@ -249,3 +250,26 @@ spear: ON`).
   ghost.
 - **C5 feel.** A blade that stops on every enemy guard could feel sticky, and it would conflict
   with the game's own parry animations. It stays optional and last.
+
+## 6. Built (C0 to C4, 2026-12-14; untested in the headset)
+
+- **C0** `src/game/CollisionLayer.h` and `CollisionSpec.h` (the def's part, `WeaponDef::collision`),
+  `collision_layer_selftest`. The golden check: the katana's and the tanto's views equal today's
+  shapes bit for bit (every slide, both hands, both grips, the curve; tanto.txt's ranges), every
+  enemy row equals today's `BodyShapeOf`/`TouchShape`, and the pair solver as it was
+  (`tests/golden/weapon_collide_before.h`) runs beside today's over a scripted bout with identical
+  results. The pair learned strips (a face) with the one-strip path unchanged.
+- **C1** `TouchSword`, `StopSwordAtBody`, `CollideWeapons` and `StopForeign` take a collider;
+  `BodyShapeOf` forwards to `BodyView`. Logs name the real weapon.
+- **C2** The held registry (`PairEntry`, `ForeignEntry`: an enemy weapon's frame no older than
+  100 ms): the katana or the tanto with an enemy weapon in the other hand is a pair. Recoil class
+  and sparks come from the colliders (wooden hafts and shields: Wood).
+- **C3** The lying registry (`FindLyingEnemies`): loose enemy weapons within 250 cm (four
+  capsules at most, SwordBody.h `kMoreLying`) and the lying katana for a held enemy weapon.
+- **C4** `ClassSpec::headRadius` (mace 9 cm, heavy axe 6 cm); a shield's face (`width` = twice
+  its guard's half width): 5 strips in a pair, a rim of 6 points in the world, a 3 x 3 grid at the
+  body with 8 cm of room at every edge, its strap-side upper arm no stop; the shield guard reads
+  its segment from the same collider (`GuardSegment`, same numbers).
+
+The face's width is taken along the shield's own X (the design's guess); the headset test says
+whether it is X or Y.

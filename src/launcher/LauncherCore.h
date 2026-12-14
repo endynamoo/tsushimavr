@@ -499,7 +499,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_katana.txt",  // the mod as if Jin owns no katana (and no tanto unless `tanto`): fists and enemy weapons (JinArms.h, docs/NO-KATANA.md)
         L"no_sheathe_guard.txt",  // a block or a parry may sheathe the tanto, as before (SheatheGuard.h)
         L"no_weapon_pull.txt",  // the old per-weapon force pulls, not the weapon system's (ForcePull.h)
-        L"no_weapon_collide.txt",  // held weapons pass through each other; only the first stops at Jin and the world (WeaponCollide.h)
+        L"no_weapon_collide.txt",  // held weapons pass through each other; only the first stops at Jin and the world (WeaponCollide.h); no collision layer (CollisionLayer.h)
         L"weapon_finder.txt",  // the dropped-weapon finder: markers and the highlight, on without it; off, size, reach_only, dim (WeaponFinder.h)
         L"hand_to_hand.txt",  // the bare hands: fists punch, forearms block and parry; off without it (Unarmed.h)
         L"parry_kick.txt",    // a perfect arm parry, then a swing, kicks him; `probe` logs only (ParryKick.h)

@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "game/CollisionLayer.h"
 #include "game/EnemyWeaponProbe.h"
 #include "game/HeldBlade.h"
 #include "game/HiltAnchor.h"
@@ -111,6 +112,9 @@ struct ClassSpec {
     // and a shield's guard (cm: half its width, ShieldGuard.h; 0 for a weapon).
     bool blunt = false;
     float radius = 0.0f;
+    // The collision layer (CollisionLayer.h C4): a heavy's head, how thick round its axis (cm; 0:
+    // the blade's radius). A shield's face is `radius` each way of its axis.
+    float headRadius = 0.0f;
 };
 // Every pole's haft: a blunt shove (research 2.1: "the haft 0.4 (no blood)").
 inline constexpr float kHaftShare = 0.4f;
@@ -141,9 +145,9 @@ inline constexpr ClassSpec kClasses[] = {
     // it, the head at its high end); in one hand its whole weight trails (NativeWeight.h), in two
     // hands 0.6 of it, so it wants two hands. The mace is blunt: every hit a blow, never a cut.
     {33, "an enemy's mace", "enemy's mace", 1.4f, 2.4f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
-     0.6f, 50.0f, 0.6f, kHaftShare, true},
+     0.6f, 50.0f, 0.6f, kHaftShare, true, 0.0f, 9.0f},
     {50, "an enemy's heavy axe", "enemy's heavy axe", 1.3f, 2.0f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
-     kPoleMeetReach, 0.6f, 30.0f, 0.5f, kHaftShare},
+     kPoleMeetReach, 0.6f, 30.0f, 0.5f, kHaftShare, false, 0.0f, 6.0f},
     // The shields (2026-12-12; P3): no hit of their own (damage 0), a guard round the hand. Sizes
     // seen (research 1.2 and bout 308): the round shield 62 cm, the tall shield 83 cm, the buckler
     // 34 cm along their Z; `radius` is half the width that guards. Weights: a wooden round shield
@@ -223,7 +227,7 @@ inline constexpr weapon::WeaponClass kShieldClass{"an enemy's shield", false};
 
 inline constexpr float kPoleShortest = 150.0f;  // cm: BlockHit.cpp's poles are over 150 cm
 inline constexpr float kHeavyShortest = 60.0f;  // cm: a heavy axe may be short, a mace is not
-inline constexpr float kHaftRadius = 2.0f;      // cm: a pole's haft, for the stops (P1b)
+inline constexpr float kHaftRadius = collisionlayer::kHaftRadius;  // cm: a pole's haft, for the stops (P1b)
 
 // Its geometry along its Z (the blade's way; its origin, the game's handle, is where an
 // enemy's fist holds it: research 1.2).
@@ -344,6 +348,14 @@ inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slid
     d.throwScale = c.throwScale;
     d.steersWithBoth = true;
     d.headFrom = headFrom;
+    // Its collision layer (CollisionLayer.h): a pole, or a heavy; a wooden haft, a steel head
+    // (the mace's iron: blunt).
+    d.collision.build = heavy ? collisionlayer::Build::Heavy : collisionlayer::Build::Pole;
+    d.collision.haft = collisionlayer::Material::Wood;
+    d.collision.material = c.blunt ? collisionlayer::Material::Iron : collisionlayer::Material::Steel;
+    if (c.headRadius > 0.0f) {
+        d.collision.headRadius = c.headRadius;  // C4: its fat head (a mace about 9 cm, an axe 6)
+    }
     d.spec.hand = authored;
     weapon::DefaultAnchors(d, "haft");
     d.spec.hand = h;
@@ -393,6 +405,11 @@ inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
     d.grips[0].allowed = true;
     d.grips[1].allowed = false;  // a shield has one way in the hand
     d.defaultGrip = weapon::Grip::Forward;
+    // Its collision layer (CollisionLayer.h): a shield, wooden.
+    d.collision.build = collisionlayer::Build::Shield;
+    d.collision.width = 2.0f * f.radius;  // C4: its face, the guard's half width each way
+    d.collision.material = collisionlayer::Material::Wood;
+    d.collision.haft = collisionlayer::Material::Wood;
     d.handle = weapon::HandleSpan{-std::fmin(kShieldHandle, -0.5f * low), s.guard};
     d.slides = false;
     d.meetReach = c.meetReach;
@@ -595,23 +612,9 @@ inline void FlipPoint(bool flipped, const float in[3], float out[3]) {
 // Its shape for the stop at Jin's body (SwordBody.h): a sword's blade as the katana's; a pole's
 // WHOLE length, the butt end too (held at the hip it must not pass through him), the haft thin,
 // the head as a blade. The player's own hands and forearms on it are left out by the caller
-// (WeaponCollide.h ArmStopsFor).
+// (WeaponCollide.h ArmStopsFor). Now its collider's body view (CollisionLayer.h, C1: moved there).
 inline swordbody::Shape BodyShapeOf(const Foreign& f) {
-    if (!f.pole) {
-        return heldblade::BodyShape(f.def.spec);
-    }
-    const heldblade::Spec& s = f.def.spec;
-    swordbody::Shape shape;
-    const float from = s.pommel, to = s.tip;
-    for (int i = 0; i < swordbody::kSamples; ++i) {
-        const float z = from + (to - from) * static_cast<float>(i) / (swordbody::kSamples - 1);
-        shape.local[i][2] = z;
-        const bool head = std::isfinite(f.def.headFrom) && z >= f.def.headFrom;
-        shape.radius[i] = i == swordbody::kSamples - 1 ? s.tipRadius : head ? s.bladeRadius : kHaftRadius;
-    }
-    shape.hand[2] = s.hand;
-    shape.most = swordbody::kMost * std::fmax(1.0f, (to - from) / (swordbody::kTo - swordbody::kFrom));
-    return shape;
+    return collisionlayer::BodyView(collisionlayer::ColliderOf(f.def));
 }
 
 // A frame moved as a stop's correction moves the player's weapon (BladeTouch.h Place, round

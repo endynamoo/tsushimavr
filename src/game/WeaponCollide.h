@@ -58,6 +58,8 @@ inline constexpr float kParallel = 0.25f;  // below this sine the two lie along 
 inline constexpr float kEdge = 1.0e-3f;    // of a piece: its end, not inside it
 inline constexpr float kSlop = 0.01f;      // cm of overlap that is no contact
 inline constexpr int kRounds = 3;
+// A face (a shield's, CollisionLayer.h): its chain repeated side by side, at most this many.
+inline constexpr int kMostStrips = 5;
 
 // A weapon's shape, in its own space (+Z from the handle to the tip): its points from the
 // pommel through the guard to the tip, each piece's radius, the hand (what it turns round)
@@ -67,7 +69,13 @@ struct Shape {
     float radius[kPieces] = {};
     float hand[3] = {};
     float mass = 1.0f;
+    // A face (a shield, CollisionLayer.h PairView): the chain above repeated `strips` times side
+    // by side, each `stripX` cm along the weapon's own X. 1, at 0 (every blade): the chain itself.
+    int strips = 1;
+    float stripX[kMostStrips] = {};
 };
+
+inline int Strips(const Shape& s) { return s.strips < 1 ? 1 : s.strips > kMostStrips ? kMostStrips : s.strips; }
 
 // From any weapon's geometry. Straight: the caller may add a curve to local[i][1] (the
 // katana's nativedraw::CurveY, as for its other shapes), and to hand[1].
@@ -166,15 +174,27 @@ inline float Closest(const float p1[3], const float q1[3], const float p2[3], co
 
 // The points of a weapon where it is (`frame`, rows X, Y, Z, place), with a correction round
 // its hand (bladetouch::Place; none for the player's own).
-inline void Points(const Shape& shape, const float frame[16], const Correction& fix,
-                   float out[kPoints][3]) {
+// `strip`: which of a face's strips (Shape::stripX); a blade's only one is 0, at its own axis.
+inline void PointsOf(const Shape& shape, int strip, const float frame[16], const Correction& fix,
+                     float out[kPoints][3]) {
     float pivot[3];
     bladetouch::ToWorld(shape.hand, frame, pivot);
+    const float dx = strip >= 0 && strip < kMostStrips ? shape.stripX[strip] : 0.0f;
     for (int i = 0; i < kPoints; ++i) {
         float p[3];
-        bladetouch::ToWorld(shape.local[i], frame, p);
+        if (dx == 0.0f) {
+            bladetouch::ToWorld(shape.local[i], frame, p);
+        } else {
+            const float at[3] = {shape.local[i][0] + dx, shape.local[i][1], shape.local[i][2]};
+            bladetouch::ToWorld(at, frame, p);
+        }
         bladetouch::Place(fix, pivot, p, out[i]);
     }
+}
+
+inline void Points(const Shape& shape, const float frame[16], const Correction& fix,
+                   float out[kPoints][3]) {
+    PointsOf(shape, 0, frame, fix, out);
 }
 
 // The two nearest pieces of A and B, and which side of B A is on.
@@ -186,6 +206,7 @@ struct Near {
     float n[3] = {0.0f, 0.0f, 1.0f};  // the way from B toward A: A's side
     float gap = 1.0e9f;   // cm between their surfaces along n; below 0 they overlap (or crossed)
     float rA = 0.0f, rB = 0.0f;
+    int sa = 0, sb = 0;   // which strip of each (a face's; a blade's is 0)
 };
 
 // `side` (if known): the way from B toward A one image ago. Where two pieces cross inside
@@ -245,6 +266,26 @@ inline Near Nearest(const float A[kPoints][3], const Shape& sa, const float B[kP
     return best;
 }
 
+// The nearest two pieces over every strip of each (a blade has one: Nearest itself).
+inline Near NearestStrips(const float A[][kPoints][3], int nA, const Shape& sa, const float B[][kPoints][3],
+                          int nB, const Shape& sb, const float side[3], bool sideKnown) {
+    if (nA == 1 && nB == 1) {
+        return Nearest(A[0], sa, B[0], sb, side, sideKnown);
+    }
+    Near best;
+    for (int i = 0; i < nA; ++i) {
+        for (int j = 0; j < nB; ++j) {
+            Near n = Nearest(A[i], sa, B[j], sb, side, sideKnown);
+            n.sa = i;
+            n.sb = j;
+            if (n.found && (!best.found || n.gap < best.gap)) {
+                best = n;
+            }
+        }
+    }
+    return best;
+}
+
 // --- The pair ----------------------------------------------------------------------------------
 enum class Event : uint8_t { None, Touch, Clash, Through };
 
@@ -267,6 +308,7 @@ struct Result {
     float along = 0.0f;       // cm along A from its hand to where they meet
     float at[3] = {};         // where they meet, between the two surfaces
     float n[3] = {};          // the way from B toward A there
+    int pieceA = -1, pieceB = -1;  // the pieces that met (a new contact's or a held one's)
 };
 
 class Pair {
@@ -286,9 +328,14 @@ public:
         for (int k = 0; k < 16; ++k) {
             ok = ok && std::isfinite(frameA[k]) && std::isfinite(frameB[k]);
         }
-        float PA[kPoints][3], PB[kPoints][3];
-        Points(a, frameA, Correction(), PA);
-        Points(b, frameB, Correction(), PB);
+        const int nA = Strips(a), nB = Strips(b);
+        float PA[kMostStrips][kPoints][3], PB[kMostStrips][kPoints][3];
+        for (int s = 0; s < nA; ++s) {
+            PointsOf(a, s, frameA, Correction(), PA[s]);
+        }
+        for (int s = 0; s < nB; ++s) {
+            PointsOf(b, s, frameB, Correction(), PB[s]);
+        }
         bladetouch::ToWorld(a.hand, frameA, out.pivot[0]);
         bladetouch::ToWorld(b.hand, frameB, out.pivot[1]);
         if (!ok || (valid_ && (!(Distance(out.pivot[0], lastPivot_[0]) < kJump) ||
@@ -309,7 +356,13 @@ public:
         since_ += dt;
         bool moved = !speedKnown_;
         for (int i = 0; i < kPoints && !moved; ++i) {
-            moved = Distance(PA[i], lastA_[i]) > 1.0e-3f || Distance(PB[i], lastB_[i]) > 1.0e-3f;
+            moved = Distance(PA[0][i], lastA_[0][i]) > 1.0e-3f || Distance(PB[0][i], lastB_[0][i]) > 1.0e-3f;
+            for (int s = 1; s < nA && !moved; ++s) {
+                moved = Distance(PA[s][i], lastA_[s][i]) > 1.0e-3f;
+            }
+            for (int s = 1; s < nB && !moved; ++s) {
+                moved = Distance(PB[s][i], lastB_[s][i]) > 1.0e-3f;
+            }
         }
         const bool speedOk = speedKnown_ && since_ > 1.0e-4f && since_ <= 0.25f;
         if (!active) {
@@ -318,10 +371,10 @@ public:
             passing_ = false;
             valid_ = false;
             sideKnown_ = false;
-            Remember(PA, PB, moved);
+            Remember(PA, nA, PB, nB, moved);
             return Finish(out, a, frameA, b, frameB);
         }
-        Near meet = Nearest(PA, a, PB, b, side_, sideKnown_);
+        Near meet = NearestStrips(PA, nA, a, PB, nB, b, side_, sideKnown_);
         if (!valid_) {
             valid_ = true;
             if (meet.found && meet.gap < -kSlop) {
@@ -342,19 +395,23 @@ public:
             float n[3];
             std::memcpy(n, meet.n, sizeof(n));
             for (int round = 0; round < kRounds; ++round) {
-                float DA[kPoints][3], DB[kPoints][3];
-                Points(a, frameA, fix[0], DA);
-                Points(b, frameB, fix[1], DB);
-                const Near now = round == 0 ? meet : Nearest(DA, a, DB, b, n, true);
+                float DA[kMostStrips][kPoints][3], DB[kMostStrips][kPoints][3];
+                for (int s = 0; s < nA; ++s) {
+                    PointsOf(a, s, frameA, fix[0], DA[s]);
+                }
+                for (int s = 0; s < nB; ++s) {
+                    PointsOf(b, s, frameB, fix[1], DB[s]);
+                }
+                const Near now = round == 0 ? meet : NearestStrips(DA, nA, a, DB, nB, b, n, true);
                 if (!now.found || !(now.gap < -kSlop)) {
                     break;
                 }
                 const float depth = -now.gap;
                 float drawnA[3], drawnB[3], playerA[3], playerB[3];
-                Lerp(DA[now.a], DA[now.a + 1], now.s, drawnA);
-                Lerp(DB[now.b], DB[now.b + 1], now.t, drawnB);
-                Lerp(PA[now.a], PA[now.a + 1], now.s, playerA);
-                Lerp(PB[now.b], PB[now.b + 1], now.t, playerB);
+                Lerp(DA[now.sa][now.a], DA[now.sa][now.a + 1], now.s, drawnA);
+                Lerp(DB[now.sb][now.b], DB[now.sb][now.b + 1], now.t, drawnB);
+                Lerp(PA[now.sa][now.a], PA[now.sa][now.a + 1], now.s, playerA);
+                Lerp(PB[now.sb][now.b], PB[now.sb][now.b + 1], now.t, playerB);
                 bladetouch::Plane& pa = planes[0][count];
                 bladetouch::Plane& pb = planes[1][count];
                 ++count;
@@ -395,12 +452,14 @@ public:
             } else {
                 // Where they meet, how far along A, and how fast they came together.
                 float playerA[3], playerB[3];
-                Lerp(PA[meet.a], PA[meet.a + 1], meet.s, playerA);
-                Lerp(PB[meet.b], PB[meet.b + 1], meet.t, playerB);
+                Lerp(PA[meet.sa][meet.a], PA[meet.sa][meet.a + 1], meet.s, playerA);
+                Lerp(PB[meet.sb][meet.b], PB[meet.sb][meet.b + 1], meet.t, playerB);
+                out.pieceA = meet.a;
+                out.pieceB = meet.b;
                 if (moved && speedOk) {
                     float wasA[3], wasB[3], closing = 0.0f;
-                    Lerp(lastA_[meet.a], lastA_[meet.a + 1], meet.s, wasA);
-                    Lerp(lastB_[meet.b], lastB_[meet.b + 1], meet.t, wasB);
+                    Lerp(lastA_[meet.sa][meet.a], lastA_[meet.sa][meet.a + 1], meet.s, wasA);
+                    Lerp(lastB_[meet.sb][meet.b], lastB_[meet.sb][meet.b + 1], meet.t, wasB);
                     for (int k = 0; k < 3; ++k) {
                         const float vA = (playerA[k] - wasA[k]) / since_;
                         const float vB = (playerB[k] - wasB[k]) / since_;
@@ -444,7 +503,7 @@ public:
             }
         }
         out.touching = touching_;
-        Remember(PA, PB, moved);
+        Remember(PA, nA, PB, nB, moved);
         return Finish(out, a, frameA, b, frameB);
     }
 
@@ -470,12 +529,14 @@ private:
     }
 
     static float Moved(const Shape& s, const float frame[16], const Correction& fix) {
-        float player[kPoints][3], drawn[kPoints][3];
-        Points(s, frame, Correction(), player);
-        Points(s, frame, fix, drawn);
         float most = 0.0f;
-        for (int i = 0; i < kPoints; ++i) {
-            most = std::fmax(most, Distance(player[i], drawn[i]));
+        for (int strip = 0; strip < Strips(s); ++strip) {
+            float player[kPoints][3], drawn[kPoints][3];
+            PointsOf(s, strip, frame, Correction(), player);
+            PointsOf(s, strip, frame, fix, drawn);
+            for (int i = 0; i < kPoints; ++i) {
+                most = std::fmax(most, Distance(player[i], drawn[i]));
+            }
         }
         return most;
     }
@@ -490,10 +551,10 @@ private:
         }
     }
 
-    void Remember(const float PA[kPoints][3], const float PB[kPoints][3], bool moved) {
+    void Remember(const float PA[][kPoints][3], int nA, const float PB[][kPoints][3], int nB, bool moved) {
         if (moved) {
-            std::memcpy(lastA_, PA, sizeof(lastA_));
-            std::memcpy(lastB_, PB, sizeof(lastB_));
+            std::memcpy(lastA_, PA, sizeof(lastA_[0]) * static_cast<size_t>(nA));
+            std::memcpy(lastB_, PB, sizeof(lastB_[0]) * static_cast<size_t>(nB));
             since_ = 0.0f;
             speedKnown_ = true;
         }
@@ -518,8 +579,8 @@ private:
     bool speedKnown_ = false;
     float side_[3] = {0.0f, 0.0f, 1.0f};
     float lastPivot_[2][3] = {};
-    float lastA_[kPoints][3] = {};
-    float lastB_[kPoints][3] = {};
+    float lastA_[kMostStrips][kPoints][3] = {};
+    float lastB_[kMostStrips][kPoints][3] = {};
     float since_ = 0.0f;
     float speed_ = 0.0f;
     Correction fix_[2];

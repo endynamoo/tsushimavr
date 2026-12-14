@@ -131,6 +131,7 @@ bool g_wasOn = false;
 std::mutex g_looseLock;
 Loose g_loose[kMostFollowed];  // g_looseLock
 int g_looseCount = 0;
+uint64_t g_looseTick = 0;  // g_looseLock: when the list was last made
 enemyweapons::FollowedBlade g_seen[kMostFollowed];  // g_looseLock: every followed one (AllFollowed)
 int g_seenCount = 0;
 
@@ -471,6 +472,7 @@ void Publish(const Switch& sw) {
     std::lock_guard guard(g_looseLock);
     std::memcpy(g_loose, list, sizeof(Loose) * static_cast<size_t>(n));
     g_looseCount = n;
+    g_looseTick = GetTickCount64();
     std::memcpy(g_seen, seen, sizeof(seen[0]) * static_cast<size_t>(seenCount));
     g_seenCount = seenCount;
 }
@@ -691,6 +693,14 @@ void Step(uintptr_t jin) {
         }
     }
     Publish(sw);
+}
+
+int AllLoose(const float wrist[3], Loose* out, int most, uint64_t* tick) {
+    {
+        std::lock_guard guard(g_looseLock);
+        *tick = g_looseTick;
+    }
+    return AllLoose(wrist, out, most);
 }
 
 int AllLoose(const float wrist[3], Loose* out, int most) {
