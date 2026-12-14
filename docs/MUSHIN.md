@@ -1298,3 +1298,11 @@ taken: it already hit 1 this swing, and a stab stays in the first body (...)`.
 - **Dismemberment** (above).
 - Harder later (the owner): the guard cut off outside Mushin, or only for heavy swings.
 - A clip for the controls page: `mushin.gif` (docs/CONTROL-CLIPS.md).
+
+## Every kill dismembers, 2026-12-14 (feat/mushin-dismember)
+
+The owner: "Mushin should dismember every time." With dismember.txt's `mushin always` (the
+default) every kill in the focus takes the head or an arm off: the neck or above the shoulders the
+head, near an arm that arm (the game's own row), anywhere else the head; no power, angle, thrust,
+brute, boss, `head_gap` or `max` refusal. docs/DISMEMBER.md "Mushin dismembers every kill" has the
+rules and the log line (`mushin-dismember: kill ...`).

@@ -427,6 +427,34 @@ NeckJoints FindNeck(uintptr_t hashes, int32_t count) {
     return n;
 }
 
+// mushin-dismember: his arm joints by name (kArmJoints: shoulder, elbow, wrist per side), once per
+// rig (a few kept). -1 where the rig has none.
+struct ArmJoints {
+    uintptr_t hashes = 0;
+    int joint[2][3] = {{-1, -1, -1}, {-1, -1, -1}};
+};
+ArmJoints FindArms(uintptr_t hashes, int32_t count) {
+    static ArmJoints known[16];
+    static int next = 0;
+    for (const ArmJoints& k : known) {
+        if (k.hashes && k.hashes == hashes) return k;
+    }
+    ArmJoints a;
+    a.hashes = hashes;
+    for (int j = 0; j < count; ++j) {
+        const uint64_t h = JointHash(hashes, count, j);
+        if (!h) continue;
+        for (int s = 0; s < 2; ++s) {
+            for (int k = 0; k < 3; ++k) {
+                if (h == kArmJoints[s][k] && a.joint[s][k] < 0) a.joint[s][k] = j;
+            }
+        }
+    }
+    known[next] = a;
+    next = (next + 1) % 16;
+    return a;
+}
+
 // --- The probe ---------------------------------------------------------------------------------
 
 uintptr_t g_probed[64] = {};  // definitions logged already
@@ -614,8 +642,24 @@ struct Pending {
     float neckDistance = NAN;      // cm from the neck's line
     uint64_t waitMs = kWaitMs;
     bool ride = false;             // rides the game's finisher (`finisher keep`)
+    // mushin-dismember: a kill in Mushin's focus with `mushin always` (AimMushin chose the part).
+    bool mushin = false;
+    Part struck = Part::None;      // the part as the blade met him, before Mushin's aim
+    const char* aim = nullptr;     // AimMushin's why
+    float armDistance = NAN;
+    int headJoint = -1;            // his c_head, for the head's blood should an arm fall back
 };
 Pending g_pending[8];
+
+// mushin-dismember: the last cut's outcome (NotCut and the cuts set it), for Mushin's one line.
+struct Outcome {
+    bool cut = false;
+    Why why = Why::Cut;
+    Part part = Part::None;
+    Side side = Side::Any;
+    const char* what = "";
+};
+Outcome g_outcome;
 
 // What the blow struck (NoteHit, Qualifies): the collider's entry, his rig, the part (the bone
 // the blade met on Jin's rig, else by height, DamagePower.h's lines) and the angle across it.
@@ -836,6 +880,9 @@ void Bleed(const Pending& p, const Rows& rows, const Config& c, int bloodOption,
 
 // A neck kill's refusal reads "HEAD not cut (a neck kill REFUSED)", once per neck kill.
 void NotCut(const Pending& p, Why why, const char* more = "") {
+    g_outcome = Outcome{};
+    g_outcome.why = why;
+    g_outcome.part = p.part;
     Log("%s: %s: %llX (%s) by swing %u (%s, %s%s%s%s, %s): %s%s", kName,
         p.part == Part::Head ? "HEAD not cut (a neck kill REFUSED)" : "not cut",
         static_cast<unsigned long long>(p.blow.target),
@@ -870,6 +917,7 @@ Victim VictimOf(const Blow& b, const Rows& rows, bool read, uint64_t now, int* s
     v.bloodOption = BloodOption();
     v.codeFound = g_found.cut();
     v.faulted = g_faulted;
+    v.mushin = b.mushin && Current().mushinAlways;  // mushin-dismember
     return v;
 }
 
@@ -1003,6 +1051,8 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
         Log("%s: the game's group worker FAULTED on %llX's own head (%d hidden, %d stump(s) shown "
             "before it): no more cuts until the game restarts",
             kName, static_cast<unsigned long long>(b.target), hid, stumps);
+        g_outcome = Outcome{};
+        g_outcome.why = Why::Faulted;
         return;
     }
     g_cut[g_cutNext] = b.target;
@@ -1032,6 +1082,12 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
                       flight, hid, own.plan.hideCount, own.plan.heads, own.plan.hairs, own.plan.gears,
                       after.visible);
     }
+    g_outcome = Outcome{};
+    g_outcome.cut = true;
+    g_outcome.part = Part::Head;
+    g_outcome.what = fragment ? "the head FLIES (fragment), a clean stump"
+                     : flying ? "the head FLIES (the puppet head)"
+                              : "the head HIDDEN, a clean stump (it could not fly)";
     tsv::heapwatch::Event("decap: the mod's own head written (neck kill)");
     Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the mod's own head (%s; no game "
         "head row): %s; showed %d neck stump(s) of %d; joint %d, neck joint %d, %.1f cm from the "
@@ -1296,7 +1352,7 @@ void StepGamePieces(uint64_t now) {
     }
 }
 
-void Cut(Pending& p, uint64_t now) {
+void CutPart(Pending& p, uint64_t now) {
     const Config c = Current();
     const Blow& b = p.blow;
     Rows rows;
@@ -1310,6 +1366,7 @@ void Cut(Pending& p, uint64_t now) {
     SlotPick sp;
     ArmedRow(b, rows, pick, &v, &sp);
     v.noSlot = pick.own;
+    v.mushin = p.mushin;  // mushin-dismember (the aim was taken at the hit)
     if (const Why why = JudgeVictim(c, v); why != Why::Cut) {
         NotCut(p, why);
         return;
@@ -1359,14 +1416,26 @@ void Cut(Pending& p, uint64_t now) {
             "%d): no more cuts until the game restarts",
             kName, static_cast<unsigned long long>(b.target),
             static_cast<unsigned long long>(row.key), slot);
+        g_outcome = Outcome{};
+        g_outcome.why = Why::Faulted;
         return;
     }
     if (result == 1) {
         Log("%s: not cut: SETUP_DISMEMBERMENT put no row %016llX in %llX's slot %d", kName,
             static_cast<unsigned long long>(row.key), static_cast<unsigned long long>(b.target),
             slot);
+        g_outcome = Outcome{};
+        g_outcome.why = Why::NoRow;
+        g_outcome.part = part;
         return;
     }
+    g_outcome = Outcome{};
+    g_outcome.cut = true;
+    g_outcome.part = part;
+    g_outcome.side = pick.side;
+    g_outcome.what = part == Part::Head ? "the head off by the game's head row (it flies)"
+                     : part == Part::Arm ? "the arm off by the game's own row (its arm cut)"
+                                         : "a part off by the game's row";
     g_cut[g_cutNext] = b.target;
     g_cutNext = (g_cutNext + 1) % 32;
     g_pieces[g_piecesNext] = now;
@@ -1437,6 +1506,47 @@ void Cut(Pending& p, uint64_t now) {
         p.bone ? "(bone)" : "(by height)", b.height, pick.index,
         static_cast<unsigned long long>(row.key), row.pieceKind, HowName(pick.how), slot, pushed,
         blood, list, PartName(part), static_cast<unsigned long long>(row.key));
+}
+
+// mushin-dismember: Mushin's one line per kill: what came off, or why not.
+void MushinLine(const Pending& p, bool fellBack) {
+    if (!p.mushin) return;
+    const Blow& b = p.blow;
+    char got[200];
+    if (g_outcome.cut) {
+        std::snprintf(got, sizeof(got), "CUT %s%s: %s", SideName(g_outcome.side),
+                      PartName(g_outcome.part), g_outcome.what);
+    } else {
+        std::snprintf(got, sizeof(got), "NOTHING came off (%s%s): %s", SideName(p.side),
+                      PartName(p.part), WhyText(g_outcome.why));
+    }
+    Log("mushin-dismember: kill %llX (%s) by swing %u (%s): %s; aimed %s%s (%s), struck %s at %.0f "
+        "cm, %.1f cm from the nearest arm%s",
+        static_cast<unsigned long long>(b.target), b.archetype ? b.archetype : "unknown", b.swing,
+        b.via, got, SideName(p.side), PartName(fellBack ? Part::Arm : p.part),
+        p.aim ? p.aim : "?", PartName(p.struck), b.height, p.armDistance,
+        fellBack ? "; the arm was refused, so the HEAD was tried" : "");
+}
+
+void Cut(Pending& p, uint64_t now) {
+    g_outcome = Outcome{};
+    g_outcome.why = Why::NoRow;
+    CutPart(p, now);
+    // mushin-dismember: an arm the game would not cut: the head instead.
+    bool fellBack = false;
+    if (p.mushin && !g_outcome.cut && p.part == Part::Arm && MushinFallsBack(g_outcome.why) &&
+        Current().head) {
+        const Side side = p.side;
+        p.part = Part::Head;
+        p.side = Side::Any;
+        p.bone = nullptr;
+        p.joint = p.headJoint;
+        p.by = "Mushin: the arm refused, the head";
+        CutPart(p, now);
+        p.side = side;
+        fellBack = true;
+    }
+    MushinLine(p, fellBack);
 }
 
 }  // namespace
@@ -1588,6 +1698,59 @@ void NoteHit(const Blow& blow) {
                       p.acrossKnown ? "" : ", not known");
         NotCut(p, why, more);
         return;
+    }
+    // mushin-dismember: every kill in Mushin's focus takes a part off: the nearest that comes off.
+    if (blow.mushin && c.mushinAlways) {
+        MushinBody body;
+        for (int k = 0; k < 3; ++k) body.at[k] = blow.at[k];
+        body.height = blow.height;
+        body.struck = p.part;
+        body.struckSide = p.side;
+        int elbow[2] = {-1, -1};
+        if (rig) {
+            const ArmJoints arms = FindArms(hashes, joints);
+            for (int side = 0; side < 2; ++side) {
+                bool all = true;
+                for (int k = 0; k < 3 && all; ++k) {
+                    all = arms.joint[side][k] >= 0 &&
+                          JointPlace(blow.target, joints, arms.joint[side][k], body.joint[side][k]);
+                }
+                body.arm[side] = all;
+                elbow[side] = arms.joint[side][1];
+            }
+            const NeckJoints n = FindNeck(hashes, joints);
+            p.headJoint = n.head;
+        }
+        if (read) {
+            RowInfo infos[kMostRows];
+            for (int i = 0; i < rows.count; ++i) infos[i] = rows.row[i].info;
+            for (int side = 0; side < 2; ++side) {
+                const RowPick arm = ChooseRow(c, infos, rows.count, Part::Arm,
+                                              side == 0 ? Side::Left : Side::Right, -1);
+                body.armRow[side] = arm.index >= 0 && arm.part == Part::Arm;
+            }
+        }
+        const MushinAim aim = AimMushin(c, body);
+        p.mushin = true;
+        p.struck = p.part;
+        p.aim = aim.why;
+        p.armDistance = aim.armDistance;
+        if (aim.part == Part::None) {
+            NotCut(p, Why::PartOff, " (Mushin's aim)");
+            MushinLine(p, false);
+            return;
+        }
+        if (aim.part != p.part || aim.side != p.side) {
+            p.bone = nullptr;
+            p.by = "Mushin's aim";
+        }
+        p.part = aim.part;
+        p.side = aim.side;
+        if (aim.part == Part::Head && p.struck != Part::Head) p.joint = p.headJoint;
+        if (aim.part == Part::Arm && p.struck != Part::Arm) {
+            p.joint = elbow[aim.side == Side::Left ? 0 : 1];
+        }
+        p.waitMs = kRideWaitMs;  // the slowed world: his death may come later in real time
     }
     p.tick = GetTickCount64();
     p.live = true;
@@ -1806,6 +1969,7 @@ void Step(uint64_t now) {
             std::snprintf(more, sizeof(more), " (%.2f health, life state %d after %llu ms)",
                           health, life, static_cast<unsigned long long>(now - p.tick));
             NotCut(p, life == kDowned && noHealth ? Why::Downed : Why::Lived, more);
+            MushinLine(p, false);
         }
     }
     // The flying heads (Decap.h): the write check, landings, the stumps' blood; any that will not
