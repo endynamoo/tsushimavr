@@ -160,8 +160,10 @@ void TestPage() {
     const im::PageContent map = MapPage(in);
     Check("map: title", map.title == "War table");
     Check("map: lines fill to the map's foot", map.lines.size() == kMapLines);
-    Check("map: one row, under the map", map.rows.size() == 1 && im::RowsTop(map.lines.size()) >= im::kMapY1 &&
-                                             im::RowsShown(map.lines.size(), map.rows.size()) == 1);
+    Check("map: two rows, under the map", map.rows.size() == 2 && im::RowsTop(map.lines.size()) >= im::kMapY1 &&
+                                              im::RowsShown(map.lines.size(), map.rows.size()) == 2);
+    Check("map: the second row marks a zone", map.rows[1].id == "zone:mark" &&
+                                                  AskOf("zone:mark").what == RowAsk::What::MarkZone);
     Check("map: the counts", map.lines[0] == "Freed 1  Occupied 6  Raided 1  Lost 0");
     bool raid = false, freed = false;
     for (const std::string& l : map.lines) {

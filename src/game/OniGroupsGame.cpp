@@ -602,6 +602,27 @@ void Remove() {
     g_spawnAfter = {};
 }
 
+// zones.txt's oni zones (SpawnZonesGame.cpp): a systemic group spawned at a zone's place; the
+// first roster of it that starts within kZoneWantM of that place, before the want runs out, is
+// made an Oni group (adopted: not counted in oni.txt's `groups`). Under spawnsys::Lock().
+constexpr int kMostZoneWants = 8;
+constexpr float kZoneWantM = 40.0f;
+struct ZoneWant {
+    float at[3] = {};
+    uint64_t untilMs = 0;
+};
+ZoneWant g_zoneWants[kMostZoneWants];
+
+bool TakeZoneWant(const float at[3], uint64_t now) {
+    for (ZoneWant& w : g_zoneWants) {
+        if (!w.untilMs || now > w.untilMs) continue;
+        if (FlatM(w.at, at) > kZoneWantM) continue;
+        w.untilMs = 0;
+        return true;
+    }
+    return false;
+}
+
 void AtRosterStart(uintptr_t roster) {
     if (!g_hooksReady.load(std::memory_order_relaxed) || !roster) return;
     const bool inSpawn = t_inSpawn;
@@ -614,14 +635,16 @@ void AtRosterStart(uintptr_t roster) {
     const bool ofInstance = !inSpawn && g_spawns.Find(instance, now, spawnAt);
     g_startsInSpawn += inSpawn ? 1 : 0;
     g_startsOfInstance += ofInstance ? 1 : 0;
+    // An oni zone's group: due whatever oni.txt's timer and `groups` say, at any distance.
+    const bool zone = (inSpawn || ofInstance) && PlaceOk(spawnAt) && TakeZoneWant(spawnAt, now);
     ClaimInput c;
     c.on = g_now.on;
-    c.due = g_groups.StartDue(g_now, now);
+    c.due = zone || g_groups.StartDue(g_now, now);
     c.systemic = inSpawn || ofInstance;
     c.placeKnown = g_jinKnown && PlaceOk(spawnAt);
     c.distM = c.placeKnown ? FlatM(spawnAt, g_jinAt) : -1.0f;
-    c.nearM = g_now.nearM;
-    c.farM = g_now.farM;
+    c.nearM = zone ? 0.0f : g_now.nearM;
+    c.farM = zone ? 1e9f : g_now.farM;
     const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
     const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
     c.entries = entries ? Get<int32_t>(data + horde::kEntryCount, 0) : 0;
@@ -650,9 +673,12 @@ void AtRosterStart(uintptr_t roster) {
         }
         return;
     }
-    Group* g = g_groups.Start(roster, c.entries, g_now.size, now);
+    Group* g = g_groups.Start(roster, c.entries, g_now.size, now, zone);
     if (!g) return;
     ++g_started;
+    if (zone) {
+        Log("%s: group %u is an oni zone's (zones.txt): adopted, not counted in oni.txt's groups", kName, g->id);
+    }
     g_converted[g_nextConverted] = roster;
     g_nextConverted = (g_nextConverted + 1) % kMostConverted;
     g->evidence = inSpawn ? 's' : 'i';
@@ -679,6 +705,22 @@ void AtRosterStart(uintptr_t roster) {
         inSpawn ? "started in a systemic spawn" : "of a recent systemic spawn",
         reinterpret_cast<void*>(instance), c.entries, KindsText(*g).c_str(),
         static_cast<double>(c.distM), g_groups.Roaming(), g_now.groups);
+}
+
+void ZoneWants(const float at[3], uint64_t forMs) {
+    if (!at) return;
+    std::lock_guard lock(spawnsys::Lock());
+    const uint64_t now = GetTickCount64();
+    ZoneWant* slot = &g_zoneWants[0];
+    for (ZoneWant& w : g_zoneWants) {
+        if (!w.untilMs || now > w.untilMs) {
+            slot = &w;
+            break;
+        }
+        if (w.untilMs < slot->untilMs) slot = &w;
+    }
+    std::memcpy(slot->at, at, sizeof(slot->at));
+    slot->untilMs = now + forMs;
 }
 
 bool EntryAtStart(uintptr_t roster, int index, uintptr_t entry, uintptr_t* out, bool* may) {

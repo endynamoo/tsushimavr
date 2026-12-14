@@ -571,7 +571,7 @@ std::vector<std::pair<std::string, std::string>> RowXrs(const std::string& root)
 const std::vector<std::string> kRows = {
     "taskgate::TableRow", "cutsceneskip::TableRow", "skipseek::TableRow", "skipprobe::TableRow",
     "mainmenu::TableRow", "occupation::TableRow", "fortress::TableRow", "raids::TableRow", "overrun::TableRow",
-    "territory::TableRow", "fortressreact::TableRow", "battlefield::TableRow", "worldlook::TableRow", "mushin::LayersRow", "movesolve::TableRow",
+    "territory::TableRow", "fortressreact::TableRow", "battlefield::TableRow", "spawnzones::TableRow", "worldlook::TableRow", "mushin::LayersRow", "movesolve::TableRow",
     "mushinloco::TableRow", "mushin::StormRow", "sunshine::TableRow", "mushin::TableRow",
     "syncstereo::TableRow", "stereoprofile::TableRow", "upscale::TableRow", "legendsworld::TableRow", "smokeatpoint::TableRow",
     "chihomura::TableRow", "grasstouch::TableRow", "raiken::TableRow", "ibuki::TableRow", "fightblur::TableRow",
@@ -646,6 +646,7 @@ std::string RowFile(const std::string& row) {
         {"territory::TableRow", "game/TerritoryGame"},
         {"fortressreact::TableRow", "game/FortressReactGame"},
         {"battlefield::TableRow", "game/BattlefieldDeadGame"},
+        {"spawnzones::TableRow", "game/SpawnZonesGame"},
         {"worldlook::TableRow", "game/WorldLookGame"},
         {"mushin::LayersRow", "game/MushinLayers"},
         {"movesolve::TableRow", "game/MoveSolveGame"},
@@ -897,6 +898,7 @@ std::vector<std::string> Effective(const std::string& root, const std::vector<st
 // Start() before P3: every namespaced call (the hub's own hooks with their sites, the features'
 // installs with their arguments) and CountPath, in order, read from the pre-P3 hub.
 const std::vector<std::string> kStartBefore = {
+    "spawnzones::Install(base, dir)",  // zones.txt (SpawnZonesGame.cpp, 2026-12-14): its state-6 hooks
     "safetyhook::create_mid(base + kSetPose, &OnSetPose)",
     "safetyhook::create_mid(base + kSetFov, &OnSetFov)",
     "safetyhook::create_mid(base + kRebuildProjection, &OnRebuildProjection)",
@@ -1116,7 +1118,7 @@ void TestEffective(const std::string& root) {
          {"cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
           "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
           "fortress::ReadSwitch(dir)", "raids::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "territory::ReadSwitch(dir)",
-          "fortressreact::ReadSwitch(dir)", "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)", "gameinv::ReadSwitch(dir)",
+          "fortressreact::ReadSwitch(dir)", "spawnzones::ReadSwitch(dir)", "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)", "gameinv::ReadSwitch(dir)",
           "storyprobe::ReadSwitch(dir)",
           "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
           "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)",
@@ -1365,6 +1367,7 @@ const std::vector<std::string> kControlBefore = {
     "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
     "fortress::ReadSwitch(dir)", "raids::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "territory::ReadSwitch(dir)",
     "fortressreact::ReadSwitch(dir)",
+    "spawnzones::ReadSwitch(dir)",
     "stereo_profile.txt",  // stereoprofile::TableRow (native stereo's profile, 2026-12-14)
     "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)", "gameinv::ReadSwitch(dir)",
     "storyprobe::ReadSwitch(dir)",
@@ -1436,6 +1439,7 @@ const std::vector<std::string> kControlWho = {
     "AfterViewNear overrun::TableRow: overrun::ReadSwitch(dir)",
     "AfterViewNear territory::TableRow: territory::ReadSwitch(dir)",
     "AfterViewNear fortressreact::TableRow: fortressreact::ReadSwitch(dir)",
+    "AfterViewNear spawnzones::TableRow: spawnzones::ReadSwitch(dir)",
     "AfterViewNear stereoprofile::TableRow: stereo_profile.txt",
     "AfterViewNear gear::TableRow: gear::ReadSwitch(dir)",
     "AfterViewNear systemicdump::TableRow: systemicdump::ReadSwitch(dir)",

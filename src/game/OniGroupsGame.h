@@ -50,6 +50,10 @@ uint32_t AdoptRoster(uintptr_t roster, int size, const char* who, const char** w
 // One person (a fighter with an Oni counterpart: a brute, shield, archer or sword) gets the Oni
 // rules within about a second. False if not taken (see legends::CallOni).
 bool MakeOni(uintptr_t person);
+// zones.txt's oni zones (SpawnZonesGame.cpp): a systemic group was just spawned at `at` (world
+// cm); the first roster of it that starts within 40 m of there in the next `forMs` is made an Oni
+// group (adopted, as AdoptRoster's). Needs oni.txt on (it is shipped on). Any thread.
+void ZoneWants(const float at[3], uint64_t forMs);
 // How many of a group's fighters are Oni and alive now; -1 if the group has ended.
 int OniAlive(uint32_t group);
 

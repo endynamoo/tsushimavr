@@ -2,6 +2,7 @@
 
 #include "game/ArrowDeflect.h"
 #include "game/BattlefieldDeadGame.h"
+#include "game/SpawnZonesGame.h"
 #include "game/BigJumpGame.h"
 #include "game/BlockHit.h"
 #include "game/BloodGame.h"
@@ -142,6 +143,9 @@ void Build(Registry& r) {
     // Fortress reactions (FortressReactGame.h): after the book's loop, whose moves they react to.
     r.Add(&fortressreact::TableRow(), {{"territory"}});
     r.Add(&battlefield::TableRow());
+    // Spawn zones (SpawnZonesGame.h): after the book's loop and its reactions, whose places and
+    // fortify levels it reads; beside the battlefield's dead pool, whose busy draws it swaps.
+    r.Add(&spawnzones::TableRow(), {{"liberation", "fortress_react"}});
     // The world look's gate, then what it gates: sunshine's clock and weather, before Mushin's
     // wind and storm (they win while the focus lasts), then legends_world.txt's red, after the
     // storm's writes. The blend runs them in this order (P4). Mushin's installs are rows of

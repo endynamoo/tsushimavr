@@ -54,6 +54,7 @@ add_library(tsushimavr SHARED
     src/game/GamePauseGame.cpp
     src/game/PlaceJinGame.cpp
     src/game/BattlefieldDeadGame.cpp
+    src/game/SpawnZonesGame.cpp
     src/game/HeapNetGame.cpp
     src/game/HeapWatchGame.cpp
     src/game/CombatFxProbeGame.cpp
@@ -846,13 +847,14 @@ set_target_properties(title_scene_selftest PROPERTIES
 #   build\bin\story_stamp_selftest.exe (story.txt's stamp, src/game/StoryStamp.h)
 #   build\bin\place_jin_selftest.exe (place.txt and the stamp's shore, src/game/PlaceJin.h)
 #   build\bin\battlefield_selftest.exe (battlefield.txt's probe, src/game/BattlefieldDead.h)
+#   build\bin\spawn_zones_selftest.exe (zones.txt: the zones, the wake rule, the book, src/game/SpawnZones.h)
 #   build\bin\spirit_start_selftest.exe (story.txt's at_grant, src/game/SpiritStart.h)
 #   build\bin\fade_selftest.exe (the fade to black as a call, src/xr/Fade.h)
 #   build\bin\fade_spinner_selftest.exe (the loading circle over the mod's black, src/xr/FadeSpinner.h)
 #   build\bin\big_jump_selftest.exe (jump.txt: the big jump, the double jump, src/game/BigJump.h)
 #   build\bin\menu_grip_selftest.exe (a menu keeps the held weapons, src/xr/MenuGrip.h)
 foreach(crunch_test systemic_dump_selftest jin_buffs_selftest story_probe_selftest story_stamp_selftest
-                    battlefield_selftest place_jin_selftest spirit_start_selftest fade_selftest fade_spinner_selftest
+                    battlefield_selftest spawn_zones_selftest place_jin_selftest spirit_start_selftest fade_selftest fade_spinner_selftest
                     big_jump_selftest menu_grip_selftest)
     add_executable(${crunch_test} tests/${crunch_test}.cpp)
     target_include_directories(${crunch_test} PRIVATE src)

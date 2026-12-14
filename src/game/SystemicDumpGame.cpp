@@ -885,6 +885,33 @@ void Remove() { g_spawnHook = {}; }
 
 bool FindPieces() { return FindCode(); }
 
+bool ReadRoads(std::vector<RoadRead>* out) {
+    out->clear();
+    if (g_ready.load(std::memory_order_relaxed) != 1 || TitleWorld()) return false;
+    const uintptr_t rn = Get<uintptr_t>(Global(kRoadStore));
+    const uintptr_t data = HeapLike(rn) ? Get<uintptr_t>(rn + kRoadData) : 0;
+    if (!HeapLike(data)) return false;
+    const int32_t count = Get<int32_t>(data + kRoadCount);
+    const uintptr_t roads = Get<uintptr_t>(data + kRoads);
+    if (count <= 0 || count > kMostRoads || !HeapLike(roads)) return false;
+    for (int i = 0; i < count; ++i) {
+        const uintptr_t road = roads + static_cast<uintptr_t>(i) * kRoadStride;
+        const int32_t n = Get<int32_t>(road + kRoadPointCount);
+        const uintptr_t list = Get<uintptr_t>(road + kRoadPoints);
+        if (n <= 1 || n > kMostRoadPoints || !HeapLike(list)) continue;
+        RoadRead r;
+        r.kind = Get<int32_t>(road + kRoadKind, -1);
+        r.points.reserve(static_cast<size_t>(n) * 3);
+        for (int k = 0; k < n; ++k) {
+            float at[3] = {};
+            if (!ReadPlace(list + static_cast<uintptr_t>(k) * kPointStride, at)) continue;
+            r.points.insert(r.points.end(), at, at + 3);
+        }
+        if (r.points.size() >= 6) out->push_back(std::move(r));
+    }
+    return !out->empty();
+}
+
 uintptr_t ManagerNow() {
     if (g_ready.load(std::memory_order_relaxed) != 1) return 0;
     return TitleWorld() ? 0 : Manager();

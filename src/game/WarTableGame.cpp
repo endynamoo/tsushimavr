@@ -11,6 +11,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "game/SpawnZonesGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/ModSaveGame.h"
@@ -138,6 +139,11 @@ bool Row(const std::string& id, std::string* status) {
     switch (ask.what) {
         case war::RowAsk::What::ShowMap: g_view = war::View::Map; return true;
         case war::RowAsk::What::ShowLoadouts: g_view = war::View::Loadouts; return true;
+        case war::RowAsk::What::MarkZone:
+            spawnzones::AskMark();
+            Log("wartable: \"Mark a zone here\" (zones.txt)");
+            if (status) *status = "A zone is marked here (zones.txt).";
+            return true;
         case war::RowAsk::What::Wear: break;
         default: return false;
     }

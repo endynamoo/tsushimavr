@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace tsv::feature {
 class Feature;
@@ -33,6 +34,15 @@ void Remove();
 // the title world or before it is made. The game's thread.
 bool FindPieces();
 uintptr_t ManagerNow();
+
+// The road network's roads (ROADK: 0 primary; their points, world cm), for zones.txt's automatic
+// zones (SpawnZonesGame.cpp). The game's thread; false when the pieces are missing, in the title
+// world, or with no network yet. Read only.
+struct RoadRead {
+    int kind = -1;
+    std::vector<float> points;  // x, y, z each
+};
+bool ReadRoads(std::vector<RoadRead>* out);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
 // P3): systemic_dump.txt's read, every image, and its removal.

@@ -32,7 +32,7 @@ struct TableIn {
     uint64_t nowMs = 0;  // the book's clock (Place::changedMs), for "raided N min"
 };
 
-// The map view's lines: kMapLines, so its one row sits under the map's box.
+// The map view's lines: kMapLines, so its two rows sit under the map's box.
 inline constexpr size_t kMapLines = 9;
 
 // The dots: the places' x and z (assumed the ground plane, y up), fitted into the box with the
@@ -120,6 +120,8 @@ inline im::PageContent MapPage(const TableIn& in) {
     add(tt::State::Freed, true, 0);
     while (page.lines.size() < kMapLines) page.lines.push_back("");
     page.rows.push_back({"view:loadouts", "Loadouts", true, false, false});
+    // zones.txt (SpawnZones.h): a zone where the onryō stands, as Ctrl+F7.
+    page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
     page.dots = Dots(in.places);
     if (page.dots.empty()) page.dots.push_back({0.5f, 0.5f, 0, false});  // the empty box still drawn
     return page;
@@ -157,7 +159,7 @@ inline im::PageContent LoadoutPage(const TableIn& in) {
 
 // What a row asks.
 struct RowAsk {
-    enum class What { Nothing, ShowMap, ShowLoadouts, Wear } what = What::Nothing;
+    enum class What { Nothing, ShowMap, ShowLoadouts, Wear, MarkZone } what = What::Nothing;
     Class cls = Class::None;
 };
 
@@ -165,6 +167,7 @@ inline RowAsk AskOf(const std::string& id) {
     RowAsk a;
     if (id == "view:map") a.what = RowAsk::What::ShowMap;
     if (id == "view:loadouts") a.what = RowAsk::What::ShowLoadouts;
+    if (id == "zone:mark") a.what = RowAsk::What::MarkZone;
     if (id.rfind("class:", 0) == 0 && ClassFromName(id.substr(6), &a.cls) && a.cls != Class::None) {
         a.what = RowAsk::What::Wear;
     }

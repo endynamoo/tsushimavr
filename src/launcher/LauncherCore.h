@@ -719,6 +719,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // `probe` logs the dead pools and the objects near Jin, read only, in VR and flat
         // (battlefield_probe_N.log).
         L"battlefield.txt",
+        // Spawn zones (docs/SPAWN-ZONES.md, SpawnZones.h): enemy groups and the dead at marked and
+        // automatic places (map locations, roads), made by the game's own systemic spawn; the mod
+        // ships it on. Words: zone <name> <x> <y> <z> [radius kind count respawn facing], auto,
+        // live, near, far, spacing, dead_proxies. Ctrl+F7 or the war table marks a zone.
+        L"zones.txt",
         // Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes
         // (off with no file; chance, only, probe; docs/LEGENDS-ENEMIES.md).
         L"legends_enemies.txt",

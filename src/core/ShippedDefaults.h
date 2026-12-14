@@ -158,6 +158,13 @@ inline const std::vector<Default>& All() {
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
+        // Spawn zones (SpawnZones.h kShippedText, the same text; docs/SPAWN-ZONES.md; the beta,
+        // 2026-12-14, the owner: "I want it to be overrun"): about 300 automatic zones from map
+        // locations and roads, groups made by the game's own systemic spawn, at most 3 alive at
+        // once, woken 60..150 m away out of view; every JapaneseDead proxy opened. Ctrl+F7 marks one.
+        {L"zones.txt",
+         "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\n"
+         "auto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},
         // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
         {L"gear.txt", "on\n"},
         // What Jin had and where, recorded beside each game save and applied when it loads
