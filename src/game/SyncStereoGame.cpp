@@ -27,6 +27,7 @@
 #include "game/CameraProbe.h"
 #include "game/StereoBuffersGame.h"  // B12-A
 #include "game/StereoFinishGame.h"  // B12-D
+#include "game/StereoArtifactsGame.h"  // B13
 #include "game/StereoGeometryGame.h"  // B12-B, workstream B
 #include "game/StereoHistoryGame.h"  // B12-C
 #include "game/StereoPerfGame.h"  // B13: the frame rate
@@ -402,6 +403,7 @@ void Poll(uint64_t now) {
     stereobuf::OnWords(there, text);  // B12-A: own_streams=, own_light=, view_bank=
     geometry::Apply(there, text);  // B12-B's words (logged when they change)
     finish::Apply(there, text);  // B12-D: fog_history=, fog_rays=, own_proxy=, particle_eye=
+    artifacts::Apply(there, text);  // B13: noise_hold=
     stereohistory::OnText(text, now);  // B12-C: its words and its 10 s line
     stereoperf::OnWords(there, text);  // B13: shadow_all=, perf_log=
     bool changed = false;
@@ -935,15 +937,25 @@ void Summary(uint64_t now) {
 using GameFn = void(__fastcall*)(uintptr_t, uintptr_t);
 const char* g_callNames[kMostCalls] = {};
 const char* g_tailNames[4] = {};
+std::atomic<const char*> g_stepNow{""};  // B13: the call running now, for the hang watch
 
 // Runs the calls in order; false, with the index of the call, if one faulted. Plain data only
 // (structured exceptions). B13: each call's time goes to `clock` at `first` + its index.
 bool RunCalls(const Call* calls, int count, bool particles, bool timeMoves, bool world3d,
-              int* at, stereoperf::StepClock* clock, int first) {
+              int* at, stereoperf::StepClock* clock, int first,
+              const char* const* names = nullptr, uintptr_t particleCamera = 0) {
     __try {
         for (int i = 0; i < count; ++i) {
             *at = i;
             const Call& c = calls[i];
+            if (names) g_stepNow.store(names[i] ? names[i] : "?", std::memory_order_relaxed);
+            // B13 particle_camera=1: in place of the particle step, only its camera's constants
+            // (+0x74F2F0 on the step's own particle system), never the step's simulation.
+            if ((c.flags & kParticles) && particleCamera) {
+                if (names) g_stepNow.store("38 particles' camera only", std::memory_order_relaxed);
+                reinterpret_cast<GameFn>(particleCamera)(c.rcx, 0);
+                continue;
+            }
             if ((c.flags & kAudio) || ((c.flags & kParticles) && !particles) ||
                 ((c.flags & kTimeMoves) && !timeMoves) || ((c.flags & kWorld3d) && !world3d)) {
                 continue;
@@ -962,8 +974,10 @@ bool RunCalls(const Call* calls, int count, bool particles, bool timeMoves, bool
             clock->Add(first + i, b.QuadPart - a.QuadPart);
         }
         *at = -1;
+        if (names) g_stepNow.store("", std::memory_order_relaxed);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (names) g_stepNow.store("", std::memory_order_relaxed);
         return false;
     }
 }
@@ -1095,6 +1109,7 @@ void SecondSummary(uint64_t now) {
     geometry::Log10s();  // B12-B's words, on a line of their own
     finish::Log10s();  // B12-D, while one of its words is on
     stereoperf::Log10s(g_callNames, g_callCount, g_tailNames, g_tailCount);  // B13
+    artifacts::Log10s();  // B13, while one of its words is on
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
     st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     st.gpuWaits = st.gpuTimeouts = st.gpuCouldNot = st.submitsAfterEnd = 0;
@@ -1381,18 +1396,24 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     if (fold) g_rightRenders.fetch_add(1, std::memory_order_release);  // upscale::EyeRouter
     stereobuf::BeforeSecond();  // B12-A
     finish::BeforeSecond(fold, g_foldOffset);  // B12-D
+    artifacts::BeforeSecond(counter);  // B13: pairs run (noise_hold=)
     g_phase.store(1, std::memory_order_relaxed);
     stereohistory::RightBegin(camera, fold);  // B12-C history_eyes=1: the right eye's own targets
     int at = -1;
     const char* where = "";
     const int64_t perfCalls0 = stereoperf::Now();  // B13
     bool ok = RunCalls(g_tail, g_tailCount, false, true, true, &at, stereoperf::Steps(),
-                       stereoperf::kTailFirst);
+                       stereoperf::kTailFirst, g_tailNames);
     if (!ok) {
         where = at >= 0 ? g_tailNames[at] : "?";
     } else {
-        ok = RunCalls(g_calls, g_callCount, g_particles.load(std::memory_order_relaxed),
-                      frozen[10] != 0.0f, World3d(), &at, stereoperf::Steps(), 0);
+        // B13: particle_camera=1 runs only the particles' camera in place of their step (and
+        // wins over particles=1, whose full step in the second render hung on 2026-12-14).
+        const uintptr_t particleCamera = artifacts::ParticleCameraFn();
+        ok = RunCalls(g_calls, g_callCount,
+                      g_particles.load(std::memory_order_relaxed) && !particleCamera,
+                      frozen[10] != 0.0f, World3d(), &at, stereoperf::Steps(), 0, g_callNames,
+                      particleCamera);
         if (!ok) where = at >= 0 ? g_callNames[at] : "?";
     }
     const int64_t perfCalls1 = stereoperf::Now();  // B13
@@ -1400,6 +1421,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     g_phase.store(0, std::memory_order_relaxed);
     stereobuf::AfterSecond();  // B12-A
     finish::AfterSecond();  // B12-D
+    artifacts::AfterSecond(counter);  // B13: fog_still=
     g_foldOn.store(false, std::memory_order_relaxed);
     geometry::SetRight(false, nullptr);  // B12-B
     for (const int i : kFrozenIndices) {
@@ -1776,6 +1798,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     const bool fadesFound = geometry::CheckFades(fetch);
     const bool lodFound = geometry::CheckLod(fetch);  // B12-F
     const finish::Places finishFound = finish::CheckPlaces(fetch);  // B12-D
+    const artifacts::Places artifactsFound = artifacts::CheckPlaces(fetch);  // B13
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -1825,6 +1848,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         geometry::HookFades(base, fadesFound);
         geometry::HookLod(base, lodFound);  // B12-F: after HookOcclusion (its parity reads)
         finish::Hook(base, finishFound);  // B12-D: optional; without it each part as before
+        artifacts::Hook(base, artifactsFound);  // B13: optional; without it the game's noise
         Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X) %s", kCascadeFitDone,
             kCascadeSubmit,
             g_cascadesHooked.load() ? "found and hooked: cascades=left puts the right eye's fit "
@@ -1899,6 +1923,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_cascadesHooked.store(false);
         geometry::Unhook();  // B12-B
         finish::Unhook();  // B12-D
+        artifacts::Unhook();  // B13
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");
@@ -1981,6 +2006,11 @@ void SetGameAa(bool temporal, const char* name) {
 
 bool InSecondRender() {
     return g_phase.load(std::memory_order_relaxed) == 1;
+}
+
+const char* SecondRenderStep() {
+    const char* s = g_stepNow.load(std::memory_order_relaxed);
+    return s ? s : "";
 }
 
 void NoteSecondRenderPose() {

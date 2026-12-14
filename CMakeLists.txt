@@ -120,6 +120,7 @@ add_library(tsushimavr SHARED
     src/game/StereoHistoryGame.cpp
     src/game/StereoFinishGame.cpp
     src/game/StereoPerfGame.cpp
+    src/game/StereoArtifactsGame.cpp
     src/game/ChallengeGame.cpp
     src/game/MoreAttackers.cpp
     src/game/RescueGame.cpp
@@ -1559,6 +1560,11 @@ tsv_selftest(stereo_buffers_selftest)
 # (refused on a copy with a byte changed). Run:
 #   build\bin\stereo_finish_selftest.exe
 tsv_selftest(stereo_finish_selftest)
+# Offline checks for native stereo's per-tick state the two renders share (src/game/StereoArtifacts.h,
+# docs/NATIVE-STEREO.md B13; header only): its words, the frame noise's model and hold rule, and
+# the places on the game's exe when it is there (refused on a copy with a byte changed). Run:
+#   build\bin\stereo_artifacts_selftest.exe
+tsv_selftest(stereo_artifacts_selftest)
 # Offline checks for native stereo's workstream B (src/game/StereoGeometry.h, docs/NATIVE-STEREO.md
 # B12-B; header only): its words, the sky query's places on a made image and on the game's exe
 # when it is there, the fold given back to the sun's quad, each eye's off-axis frustum made from

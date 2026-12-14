@@ -1949,6 +1949,176 @@ counts, `sun maps left (N cascades not drawn again)`), `B13 words`, and any `FAU
 `NATIVE STEREO FAILED`. A step whose shadows look right and whose `GPU took ... a right image`
 drops becomes a default of `on` (it keeps its word); one that breaks a shadow stays off.
 
+## B13. What the two renders still share: an audit (2026-12-14, `noise_hold=`)
+
+Beta week, wave 1, item 4 ("other per-eye glitches: leaf-shadow flicker, particles, anything
+else still shared"). Branch `fix/ns-artifacts`. The LOD and occlusion radius is `fix/ns-radius`'s
+and is not in here. Code: `src/game/StereoArtifacts.h` (the places and pure helpers, tested by
+`stereo_artifacts_selftest`), `src/game/StereoArtifactsGame.cpp` (the hooks); `SyncStereoGame.cpp`
+has only call sites marked `B13`. One new word, **off by default**, read with the file (twice a
+second, live). Without `native_stereo.txt` `on` at start nothing here is hooked. **Not tried in
+the headset.**
+
+**The evidence before this pass (the log of 2026-12-13 16:29-16:54, `on` with the shipped
+words).** Every 10 s line says `sun cascades left: 319 second renders compared, 0 with a fit that
+differed from the left eye's (0 of 2552 cascades, worst 0)` and `sun maps each`. So the right
+eye's cascade fit is bit for bit the left eye's (B10's `cascades=left` never had to put one
+back), and **`shadow_maps=left` has never been tried in the headset**: no log has `sun maps
+left`. The right render still draws every sun map again, into the textures the left eye's
+lighting sampled a moment before.
+
+### The audit
+
+Each thing the game keeps from one frame to the next, what writes it, how often under native
+stereo, and whether the eyes share it. "Per render" means it runs again in the second render.
+
+| State | Written by | Under native stereo | The eyes | Status |
+|---|---|---|---|---|
+| Frame counter `+0x1A06750` | the tick's start | per tick | one value | fine: every stamp and `counter & 1` agrees in both renders |
+| Parity words `+0x149F3F0` +8, +0xC | frame end | flip per render | left p, right 1 - p | fine for double buffers; ping-pong histories below |
+| Clock dt's `+0x149EDF0` | Clock_Update (simulation) | per tick | frozen in the second | done (B5) |
+| History stamps (fog, shadow frame, screen effect, AA) | each pass | per render | rewound for the right | done (B5) |
+| Shadow frame (the player's box, eased) | frame view, step 36 | per render | the left eye's | done, `shadow_frame=left` (default, B9) |
+| Sun cascade fits | frame view `+0x5A06A0` | per render | **measured equal** (0 of 2552) | `cascades=left` (default, B10) |
+| Sun shadow maps `+0x33B32E8`, `+0x33B3910` | the cascades' draws | **drawn again by the right render** | one pair of textures | `shadow_maps=left` built (B10), **never tried**: test first |
+| Frame noise frac((n % 233) x 0.618) | `+0x638820`, inline at `+0x6501BF` and `+0x63CB8B` | per tick | one value, new every pair | **new: `noise_hold=`** (below) |
+| AA instance streams | the AA object | per render | own with `own_streams=1` | on (B12-A) |
+| Shadow/light buffers `+0x33C8010` | upload `+0x643E80` | per render | own with `own_light=1` | on (B12-A) |
+| Proxy upload buffers | `+0x34B78D0` | per render | own with `own_proxy=1` | on (B12-D) |
+| TAA `+0x19320`, `+0x640`; screen effect `+0x19948`, `+0x19F70` | AA resolve, screen effect | per render | own with `history_eyes=1` | on (B12-C) |
+| Fog ShadowAccum/LocalAccum | fog pass `+0x63C230` | per render, ping-pong on +0xC | own with `fog_history=1` | on (B12-D) |
+| Fog rays and origin | fog pass | per render | the right eye's with `fog_rays=1` | on (B12-D) |
+| The camera's previous frame `+0x380`.. | store previous, temporal update | per tick / per render | each eye's bank with `history_eyes=1` | on (B12-C) |
+| Sky's sun and moon query | `+0x796FA0` | per render | fixed with `sky_query=1` | on (B12-B) |
+| Object fade stamps | proxy walk `+0x785320` | the counter: per tick | one | fine; `fade_keep=1` only with `history_cut=` (B12-B) |
+| CPU occlusion, LOD radius | `+0x9E5840` | per render | the other eye's depth | `fix/ns-radius` (B12-E, B12-F) |
+| Exposure: luminance set AA `+0x11618`[p], values AA `+0x115F4`[p] | `+0x63B580`, `+0x6190E0` | per render, ping-pong | each eye reads the other's last | **not fixed**: the same scene 6 cm apart, and the right render's adaptation runs with the frozen dt; no visible difference expected [static, not measured] |
+| Particles: the step `+0x74E5F0` and their camera `[obj+0x498]` | the left render only | per tick | the left eye's camera | `particles=1` + `particle_eye=1` built (B12-D), **never tried** |
+| Particles' shadow records (shadow manager +0x14EF8[p]) | baked into the particles' constants by the left render (`+0x74FB0D`) | per tick | the left render's parity | fine: the right render writes the other parity, so the left's stay valid |
+| Wind and the grass's time (step 41 `+0x665F90`: +0x190 += game dt) | per render | game dt 0 in the second | one value | fine |
+| Per-call counters: step 41's +0x198, step 29's round robin +0x480 (`% +0xF8`, `+0x631C75`) | per render | advance twice a tick | one shared result | harmless by our reading (a GPU marker's version; a time-sliced refresh that runs twice as often) [not verified] |
+| Shadow filter `+0x643350` (the shadow manager's screen pass, called at `+0x609B0A`) | per render | reads the sun's mask `[+0x338AEF0]`+0x48, +0x50 and pool sets 9, 0x1E; writes pool 0x1B for the lighting `+0x663CDF` | a history in it **not confirmed** (its cut path zeroes its distance fade +0x220/+0x224 and, with a debug byte `+0x1CD5D1D`, clears +0x50 and 0x1E to white) | open |
+| Other passes that test the camera's cut (so may keep a history): `+0x609CF0`, `+0x60C950`, `+0x610E20`, `+0x621360`, `+0x673020`, `+0x673710`, `+0x678154`, `+0x74A548`, `+0x9BBA8F`, `+0xA465F0`, `+0xA58269` | per render | not identified | `history_cut=right` (B11) is their stopgap | open |
+
+**The frame noise [static].** The game makes one noise value per frame, x = frac((counter % 233)
+x 0.618034), the golden ratio's R1 sequence (`imul 0x8CA29C05; sar 7` is the division by 233; the
+float at `+0x113CDD0`). Three places make it: the function `+0x638820` (called by the shadow filter
+`+0x643350` into its constants +0x198, the lighting `+0x663CDF`, `+0x666BD0` and the screen effect
+`+0xAF7170`); inline at `+0x6501BF` in the sun's shadow mask `+0x64FB70` (the pass that reads the
+depth and the sun's maps and writes the mask; x goes to its constants +0x220, the rotation of the
+soft shadows' samples); and inline at `+0x63CB8B` in the fog pass. The game counts on its temporal
+AA to average the turning pattern: in AER (the game's TAA or FSR) the soft edges look smooth. Under
+native stereo the picture is SMAA (no history), and the counter moves once a pair, so every pair
+both eyes get a new pattern: the edges of every soft shadow, the dappled leaf shadows most, crawl
+at the pair rate. Both eyes get the same pattern, so the crawl sits on the screen, not in the
+world. **This is a shimmer that native stereo with SMAA shows, not a difference between the eyes.**
+
+**`noise_hold=shadows`** (or `1`; `all` adds the fog's; `0` the game's): a mid hook right after
+each of the three counter loads (`+0x638826`, `+0x6501C5`, `+0x63CB91`) gives the noise the
+counter 77 (x = 0.589) instead, while pairs run (a second render this tick or the one before; the
+left render of a pair tick too, so both eyes match). Menus, a pause and AER get the game's sequence
+back within two ticks. The dither then stands still. With a temporal AA per eye (the game's TAA or
+SMAA T2x with `history_eyes=1`) the game's own turning pattern averages out better: leave the word
+out then. Each site is checked in the exe at start (`CheckNoise`: the bytes, the counter's rel32,
+the golden ratio's rel32); not found: logged, the word does nothing.
+
+**The log:** at start `sync stereo: B13 places: the frame noise (+0x638820, the sun's shadow mask
++0x6501BF, the fog +0x63CB8B; frac((counter % 233) x 0.618)) found and hooked ...`; at each change
+`sync stereo: B13 words: noise_hold=shadows (...)`; every 10 s, while the word is on, `sync stereo:
+B13 10 s: noise_hold=shadows: held reads A shared, B sun's shadow mask, C fog; as the game's (no
+pairs) D, E, F`. While pairs run, A and B are a few per pair and D, E near 0.
+
+`stereo_artifacts_selftest`: the word (off by default, any case, a comment, the last value, a bad
+value, ParseSwitch unchanged), the model of the sequence (range, period 233, a new value every
+counter, the held value), which sites each value holds, the "pairs run" rule (a skipped tick, three
+without, the counter's wrap), the three sites on a made image and on the pinned exe (another
+global, another divisor, another constant refused at each site).
+
+**What decides the next step.** If one eye flickers and the other does not, it is a per-eye
+difference: `shadow_maps=left` is the first suspect (a redraw that overlaps the left eye's reads),
+then the shadow filter's inputs above. If both eyes crawl the same, it is the noise: `noise_hold`.
+
+### The fog cards and the particle freeze (2026-12-15, `fog_still=`, `particle_camera=`)
+
+**The owner, in the headset:** "when I move my head up and down, there's certain effects that
+rotate and warp. Like the volumetric fog card." And with `particles=1` and `particle_eye=1` added,
+the game froze at 09:25:51.860: the mod made a smoke bomb at the onryō's feet (`smoke at a point:
+ammo 19 MADE ... its smoke prefab (+0x6C0) EMPTY`), then from frame 21478 on `B12-C HANG: the second
+render has run 3000 ms without finishing (803 second renders so far)`, never ending.
+
+**The freeze [log; static].** `particles=1` runs the whole particle step `+0x74E5F0` (step 38) a
+second time in the tick: it waits on the particle system's own job handle (`+0x577510` on
+`+0x349C0D0`+0x2C0), hands out the simulation's jobs (`+0x59F7A0`) and walks the systems' spawn
+lists (`+0x749E70`), all meant to run once a tick after the simulation half. It ran 803 times
+without trouble, and stopped at the first tick that made a new system (the smoke bomb's, its
+prefab not resolved yet). Which wait never ended is not known [guess: a job or a load that the
+simulation half finishes]. The HANG line now names the call it is stuck in (`in its call 38
+particles`). **Do not use `particles=1`.** What the right eye needs from the step is only its
+camera: `+0x74F2F0(system)` writes the camera's matrix, planes, origin, FOV and cut into the
+system's constants `[system+0x498]`, which are CPU memory (`+0x9A1F80` -> `+0x4BE830`), read when
+the draws are recorded, so writing them in the second render does not touch what the left eye's
+command lists already took. **`particle_camera=1`** runs only that function, where step 38 would
+run, in the second render (it wins over `particles=1`); with `particle_eye=1` (B12-D) it is the
+right eye's position. Nothing is simulated, spawned or waited for twice. [guess] The system's
+previous matrix (+0x4D0) is then the left eye's for the right eye's particles: their motion
+vectors are 6 cm off (nothing reads them under SMAA). Checked at start (`CheckParticleCamera`: its
+prologue, the step's call of it with the system in rdi, the tick's step 38).
+
+**The fog cards [static; the cause a guess until the headset].** Without `particles=1` the right
+eye's particles keep the left eye's camera, which has the same orientation as the right eye (the
+fold is a translation), so a camera-facing card cannot turn differently in one eye. The one
+effect here that blends a history of itself through the camera's clip-to-previous-clip matrix
+(+0x2C0) is the volumetric fog: under native stereo its history is each eye's own
+(`fog_history=1`), its rays unfolded (`fog_rays=1`) and its previous camera each eye's bank
+(`history_eyes=1`). If any of the three disagrees while the head pitches, the history slides
+against the new image and the fog's slices show as tilted sheets that swim with the head.
+**`fog_still=1`**: while pairs run, the fog's history stamp `+0x14AD820` is set to a value its test
+(`+0x63D336`: stamp == counter - 1) never passes, before the right render (after B5's rewind) and
+after it (for the next left render): both eyes' fog is drawn from this tick alone, grainier but
+unable to swim. Checked at start (`CheckFogStamp`: the test's bytes and both rel32s, the pass's
+own write `+0x63D377`). If it ends the cards, the next step is which of the three words is wrong
+(the test below says).
+
+**The log:** `sync stereo: B13 places: the particles' camera (+0x74F2F0, called by the particle
+step +0x74E5F0) found ...`, `B13 places: the fog's history stamp (+0x14AD820, its test +0x63D336)
+found ...`; at each change `B13 words: particle_camera=N (...)`, `B13 words: fog_still=N (...)`;
+every 10 s `B13 10 s: particle_camera=1: N second renders ran only the particles' camera` and
+`B13 10 s: fog_still=1: the fog without history in R right and L left renders, 0 writes FAILED`.
+
+### Headset test (about 4 minutes)
+
+Keep `native_stereo.txt` as it is now (without `particles=1`). Edit it while playing (read within
+half a second), about 30 s a step. Close each eye in turn at every step.
+
+**A. The fog cards first.** Stand where the fog card was seen (fog or haze, morning or evening, a
+forest or a valley). Nod the head slowly up and down, then tilt it.
+1. **As it is:** the cards rotate and warp? In one eye or both?
+2. **Add `fog_still=1`.** Do the cards stop swimming (the fog may look a little grainier)? Log:
+   `B13 10 s: fog_still=1: ... R right and L left` both about the pairs per 10 s.
+3. If 2 helped: take `fog_still=1` out again, and instead change **`fog_rays=1` to `fog_rays=0`**:
+   gone? Back to 1, then **`fog_history=1` to `fog_history=0`**: gone? Back to 1, then
+   **`history_eyes=1` to `history_eyes=0`**: gone? The one that ends it is the culprit; say which.
+4. If 2 did not help: the cards are particles. Go to B, then nod again.
+
+**B. The particles (no freeze).** Near a fire, smoke, falling leaves or dust:
+5. **Add `particle_camera=1` and `particle_eye=1`** (never `particles=1`). Nod and turn: the cards
+   and sprites the same in both eyes, not rotating? Throw a smoke bomb and use the spirit start
+   if it is at hand: no freeze. Log: `B13 10 s: particle_camera=1: N` about the pairs per 10 s,
+   `B12-D 10 s: particle_eye=1: P positions` above 0. A freeze: send the log (the HANG line now
+   says which call).
+
+**C. Leaf shadows** (outdoors in sun, under trees, dappled shadows 2-5 m away, head still, then a
+slow turn):
+6. **Add `shadow_maps=left`.** Flicker in one eye gone? Log at the change `sun shadow maps: the
+   right eye samples the left eye's, not drawn again (shadow_maps=left)`, every 10 s `sun maps
+   left (N cascades not drawn again)` with N above 0.
+7. **Add `noise_hold=1`.** Do the soft edges stand still (a fixed fine grain instead of
+   crawling)? Log `B13 words: noise_hold=shadows`, then `B13 10 s: ... held reads` above 0. Then
+   `noise_hold=all`: the fog's grain still too, and no worse?
+
+Send the log; the lines: `B13 places`, `B13 words`, `B13 10 s:`, `sun cascades left: ... sun
+maps`, `B12-D 10 s: particle_eye`, any `B12-C HANG` (with its call), `FAULTED`, `health:` or
+`NATIVE STEREO FAILED`. A line that helped becomes a default of `on` later (each keeps its word).
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from
