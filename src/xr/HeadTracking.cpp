@@ -9191,9 +9191,21 @@ void ThreadMain() {
         }
         // fsr_framegen.txt (render/FsrFrameGenGame.h, EXPERIMENTAL): each eye's made frame between the
         // real pairs (matched pairs from the head only), and whether this frame shows it.
-        fsrfg::Frame(g_device, g_exeDir,
-                     showVr && !diagnosticView && ShowingPair() && !g_reproject && !PanelMode(), g_frames,
-                     static_cast<uint64_t>(frameState.predictedDisplayPeriod));
+        // fix/fsr-framegen-2: what the headset shows, for one decision with its reason
+        // (render/FsrFrameGen.h Decide; ShowingPair's conditions, each named).
+        {
+            fsrfg::GateIn gate;
+            gate.showVr = showVr && g_frames[0].slot >= 0;
+            gate.diagnostic = diagnosticView;
+            gate.leftVr = g_frames[0].view.vr;
+            gate.rightVr = g_frames[1].view.vr;
+            gate.leftPair = g_frames[0].view.pair;
+            gate.rightPair = g_frames[1].view.pair;
+            gate.reproject = g_reproject;
+            gate.panel = PanelMode();
+            fsrfg::Frame(g_device, g_exeDir, gate, g_frames,
+                         static_cast<uint64_t>(frameState.predictedDisplayPeriod));
+        }
         if (showVr && !diagnosticView) {
             // Show each image, and draw the body, with the pose and frustum the image
             // was rendered with. The runtime reprojects to the live head.

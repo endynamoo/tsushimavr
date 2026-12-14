@@ -21,6 +21,10 @@ std::wstring g_dir;
 std::atomic<bool> g_on{false};
 std::atomic<uint32_t> g_upscaleFlags{0};
 std::atomic<bool> g_haveFlags{false};
+// fix/fsr-framegen-2: the game's upscale context's largest render size (its quality mode) and how
+// many times the game made that context (each time, the FG contexts are made again).
+std::atomic<uint32_t> g_upscaleMaxW{0}, g_upscaleMaxH{0};
+std::atomic<uint32_t> g_upscaleGeneration{0};
 ffx::PfnCreateContext g_create = nullptr;
 ffx::PfnDestroyContext g_destroy = nullptr;
 ffx::PfnConfigure g_configure = nullptr;
@@ -131,6 +135,10 @@ struct EyeFg {
     cameramath::HeadSample previous, last, middle;
     bool havePrevious = false;
     bool made = false;  // this pair's made frame was dispatched
+    // fix/fsr-framegen-2: what the context was made for (made again when these change).
+    ffx::Dimensions2D madeMax{}, madeDisplay{};
+    uint32_t madeFlags = 0, madeGeneration = 0;
+    float lastFrameMs = 0.0f;  // the last frame time from the game's dispatch that was real
 };
 
 struct Xr {
@@ -148,11 +156,16 @@ struct Xr {
     ID3D12DescriptorHeap* heap = nullptr;
     UINT srvSize = 0;
     uint64_t displayPeriodNs = 0;
+    RateWatch rate;  // fix/fsr-framegen-2: the runtime's period against the headset's own
     const char* lastWhy = "";
     uint64_t lastWhyTick = 0;
     double qpcPerMs = 0.0;
     // The 10 s line.
     uint64_t since = 0;
+    // frames10: every headset frame with the switch there (fix/fsr-framegen-2: it counted only
+    // the frames that showed a matched pair, so "19.9 headset frames/s" was half a 36 Hz loop's);
+    // usable10: of them, the ones that showed a matched pair.
+    uint32_t usable10 = 0;
     uint32_t frames10 = 0, pairs = 0, shownMade = 0, made = 0, failed = 0, noInputs = 0, skippedFast = 0;
     double addedMsSum = 0.0;
     uint32_t addedCount = 0;
@@ -205,12 +218,19 @@ void Report(Xr& x) {
     const double s = static_cast<double>(now - x.since) / 1000.0;
     if (x.frames10) {
         const double period = static_cast<double>(x.displayPeriodNs) / 1.0e6;
-        Log("fsr framegen: 10 s: %.1f real pairs/s, %.1f made pairs/s, %.1f headset frames/s of which %.1f/s "
-            "showed a made frame; added latency avg %.1f ms (the real pair %.2f headset frames later, %.1f ms "
+        // fix/fsr-framegen-2: the runtime's rate against the headset's, and whether it divided it.
+        char rate[200];
+        snprintf(rate, sizeof(rate), "the runtime gives %.1f Hz of the headset's %.1f Hz%s", x.rate.Hz(),
+                 x.rate.HeadsetHz(),
+                 x.rate.Divided() ? " (DIVIDED by the runtime's own spacewarp, e.g. Virtual Desktop's SSW: a "
+                                    "pair every frame the mod gets, nothing to put between)"
+                                  : "");
+        Log("fsr framegen: 10 s: %s; %.1f real pairs/s, %.1f made pairs/s, %.1f headset frames/s (%.1f/s of "
+            "them a matched pair) of which %.1f/s showed a made frame; added latency avg %.1f ms (the real pair %.2f headset frames later, %.1f ms "
             "a frame); %.2f headset frames a pair; the dispatches' CPU time avg %.2f ms, most %.2f ms; failed "
             "%u, no inputs %u (ticket not found), pairs at the headset's rate (nothing made) %u; game "
             "thread: %u copies (%u failed), presents with one dispatch before %u, with another count %u",
-            x.pairs / s, x.made / s, x.frames10 / s, x.shownMade / s,
+            rate, x.pairs / s, x.made / s, x.frames10 / s, x.usable10 / s, x.shownMade / s,
             x.addedCount ? x.addedMsSum / x.addedCount : 0.0,
             x.addedCount && period > 0.0 ? x.addedMsSum / x.addedCount / period : 0.0, period,
             x.pacer.FramesPerPair(), x.cpuCount ? x.cpuMsSum / x.cpuCount : 0.0, x.cpuMsMost, x.failed,
@@ -218,6 +238,7 @@ void Report(Xr& x) {
             g_presentsOne.exchange(0), g_presentsOther.exchange(0));
     }
     x.since = now;
+    x.usable10 = 0;
     x.frames10 = x.pairs = x.shownMade = x.made = x.failed = x.noInputs = x.skippedFast = 0;
     x.addedMsSum = x.cpuMsSum = x.cpuMsMost = 0.0;
     x.addedCount = x.cpuCount = 0;
@@ -287,18 +308,45 @@ bool MakeOutput(Xr& x, EyeFg& f, int eye, ID3D12Resource* colour) {
 }
 
 bool MakeContext(Xr& x, EyeFg& f, int eye, const Entry& e, ID3D12Resource* colour) {
+    const D3D12_RESOURCE_DESC desc = colour->GetDesc();
+    // fix/fsr-framegen-2: made again for a larger render size (the game's quality changed), another
+    // display size, other flags, or a new upscale context of the game's. The old context is left
+    // alive (the GPU may still run its work; a quality change is rare), as the old textures are.
+    const ffx::Dimensions2D display{static_cast<uint32_t>(desc.Width), desc.Height};
+    const uint32_t flags = FgFlagsFromUpscale(g_upscaleFlags.load(std::memory_order_relaxed));
+    const uint32_t generation = g_upscaleGeneration.load(std::memory_order_relaxed);
+    const ffx::Dimensions2D gameMax{g_upscaleMaxW.load(std::memory_order_relaxed),
+                                    g_upscaleMaxH.load(std::memory_order_relaxed)};
+    if (f.tried && f.ok &&
+        (NeedNewContext(f.madeMax, f.madeDisplay, f.madeFlags, e.renderSize, display, flags) ||
+         generation != f.madeGeneration)) {
+        Log("fsr framegen: the %s eye's frame-generation context is made again: render %ux%u (made for up to "
+            "%ux%u), display %ux%u (made for %ux%u), flags 0x%X (0x%X), the game's upscale context %u (%u)",
+            eye ? "right" : "left", e.renderSize.width, e.renderSize.height, f.madeMax.width, f.madeMax.height,
+            display.width, display.height, f.madeDisplay.width, f.madeDisplay.height, flags, f.madeFlags,
+            generation, f.madeGeneration);
+        f.tried = false;
+        f.ok = false;
+        f.context = nullptr;
+        f.reset = true;
+    }
     if (f.tried) return f.ok;
     f.tried = true;
-    const D3D12_RESOURCE_DESC desc = colour->GetDesc();
     CreateBackendDx12 backend{};
     backend.header.type = kCreateBackendDx12;
     backend.device = x.device;
     framegen::CreateDescFrameGen create{};
     create.header.type = framegen::kCreateFrameGen;
     create.header.next = &backend.header;
-    create.flags = FgFlagsFromUpscale(g_upscaleFlags.load(std::memory_order_relaxed));
-    create.displaySize = {static_cast<uint32_t>(desc.Width), desc.Height};
-    create.maxRenderSize = e.renderSize;
+    create.flags = flags;
+    create.displaySize = display;
+    // The motion vectors and depth at the render size, the image at the display size (FSR upscaling,
+    // as 1792x1920 -> 2688x2880 at Quality): the largest render size of the game's quality mode.
+    create.maxRenderSize = MaxRender(gameMax, e.renderSize);
+    f.madeMax = create.maxRenderSize;
+    f.madeDisplay = display;
+    f.madeFlags = flags;
+    f.madeGeneration = generation;
     create.backBufferFormat = SurfaceFromDxgi(static_cast<uint32_t>(desc.Format));
     const ffx::ReturnCode made = g_create ? g_create(&f.context, &create.header, nullptr) : 1u;
     f.ok = made == ffx::kOk && f.context;
@@ -349,6 +397,13 @@ bool Generate(Xr& x, int eye, ID3D12GraphicsCommandList* list) {
         return false;
     }
     if (!MakeContext(x, f, eye, e, colour) || !MakeOutput(x, f, eye, colour)) return false;
+    // fix/fsr-framegen-2: a dispatch's frame time under 1 ms (the right eye's first, 0.1 ms) is not a
+    // frame's: the eye's last real one, else the other eye's.
+    if (e.frameMs >= 1.0f) {
+        f.lastFrameMs = e.frameMs;
+    } else {
+        e.frameMs = f.lastFrameMs >= 1.0f ? f.lastFrameMs : x.eye[eye ^ 1].lastFrameMs;
+    }
     if (f.lastTicket == 0 || e.ticket != f.lastTicket + 1) f.reset = true;
     f.lastTicket = e.ticket;
     ++f.frameId;
@@ -409,12 +464,15 @@ bool Generate(Xr& x, int eye, ID3D12GraphicsCommandList* list) {
     if (!loggedFirst[eye] || !ok) {
         static uint32_t failLogs = 0;
         if (!loggedFirst[eye] || failLogs++ < 10) {
-            Log("fsr framegen: the %s eye's %s made frame: configure %u, prepare %u, generate %u (render %ux%u, "
-                "mv %ux%u format %u scale (%.0f, %.0f), jitter (%.3f, %.3f), near %.2f far %.0f fov %.3f, "
+            Log("fsr framegen: the %s eye's %s made frame: configure %u, prepare %u, generate %u (render %ux%u "
+                "-> display %ux%u (%s), mv %ux%u format %u scale (%.0f, %.0f), jitter (%.3f, %.3f), near %.2f far %.0f fov %.3f, "
                 "metres %.4f, frame %.1f ms, camera %s, reset %d)",
                 eye ? "right" : "left", loggedFirst[eye] ? "a" : "first", static_cast<unsigned>(configured),
                 static_cast<unsigned>(prepared), static_cast<unsigned>(generated), e.renderSize.width,
-                e.renderSize.height, e.mvWidth, e.mvHeight, e.mvFormat, e.mvScale.x, e.mvScale.y, e.jitter.x,
+                e.renderSize.height, static_cast<unsigned>(cd.Width), cd.Height,
+                e.renderSize.width < cd.Width ? "FSR upscaling: depth and motion vectors at the render size"
+                                              : "native AA",
+                e.mvWidth, e.mvHeight, e.mvFormat, e.mvScale.x, e.mvScale.y, e.jitter.x,
                 e.jitter.y, e.nearPlane, e.farPlane, e.fov, e.toMetres, e.frameMs,
                 frame.view.cameraKnown ? "given" : "not known", f.reset ? 1 : 0);
         }
@@ -442,7 +500,10 @@ void SetFfx(ffx::PfnCreateContext create, ffx::PfnDestroyContext destroy, ffx::P
     g_dispatch = dispatch;
 }
 
-void NoteUpscaleCreate(uint32_t flags) {
+void NoteUpscaleCreate(uint32_t flags, ffx::Dimensions2D maxRenderSize) {
+    g_upscaleMaxW.store(maxRenderSize.width, std::memory_order_relaxed);
+    g_upscaleMaxH.store(maxRenderSize.height, std::memory_order_relaxed);
+    g_upscaleGeneration.fetch_add(1, std::memory_order_relaxed);
     g_upscaleFlags.store(flags, std::memory_order_relaxed);
     g_haveFlags.store(true, std::memory_order_relaxed);
 }
@@ -499,7 +560,7 @@ uint64_t TicketAtPresent(int eye) {
 
 // --- The headset's thread --------------------------------------------------------------------------
 
-void Frame(ID3D12Device* device, const std::wstring& dir, bool eligible, const capture::Frame frames[2],
+void Frame(ID3D12Device* device, const std::wstring& dir, GateIn gate, const capture::Frame frames[2],
            uint64_t displayPeriodNs) {
     Xr& x = X();
     x.showing = false;
@@ -512,18 +573,22 @@ void Frame(ID3D12Device* device, const std::wstring& dir, bool eligible, const c
     }
     x.device = device;
     x.displayPeriodNs = displayPeriodNs;
-    if (!eligible || !upscale::Game().perEye || !g_dispatch) {
+    x.rate.Note(displayPeriodNs);
+    ++x.frames10;
+    // fix/fsr-framegen-2: one decision with its own reason (render/FsrFrameGen.h Decide).
+    gate.perEye = upscale::Game().perEye;
+    gate.ffx = g_dispatch != nullptr;
+    const Gate decided = Decide(gate);
+    if (decided != Gate::Use) {
         x.pacer.Reset();
         for (EyeFg& f : x.eye) {
             f.reset = true;
             f.havePrevious = false;
         }
-        Why(x, !eligible ? "not used now: the eyes are not a matched pair shown from the head"
-                         : "not used now: FSR per eye is not running (upscale.txt `fsr per_eye` with native "
-                           "stereo; the right eye's FSR context must exist)");
+        Why(x, GateWhy(decided));
         return;
     }
-    ++x.frames10;
+    ++x.usable10;
     const bool newPair = frames[1].sequence != x.lastSequence;
     if (newPair) {
         x.lastSequence = frames[1].sequence;
@@ -542,6 +607,14 @@ void Frame(ID3D12Device* device, const std::wstring& dir, bool eligible, const c
     // than the headset (Pacer::Worth); the dispatches are recorded in Record, this frame.
     const bool worth = x.pacer.Worth() || x.pacer.FramesPerPair() <= 0.0;
     if (newPair && !worth) ++x.skippedFast;
+    if (!worth) {
+        // fix/fsr-framegen-2: the reason the 12:00-12:07 run made nothing while pairs ran.
+        Why(x, x.rate.Divided()
+                   ? "nothing made now: the runtime gives the mod only part of the headset's frames (its own "
+                     "spacewarp, e.g. Virtual Desktop's Synchronous Spacewarp), so a pair comes every frame the "
+                     "mod gets; with SSW off in Virtual Desktop the frames between pairs are made by FSR"
+                   : "nothing made now: the pairs come every headset frame");
+    }
     x.pending = newPair && worth && x.eye[0].havePrevious && x.eye[1].havePrevious;
     x.showing = x.pacer.Frame(newPair, x.pending, x.settings.only);
     if (newPair && x.pending) {
@@ -550,7 +623,7 @@ void Frame(ID3D12Device* device, const std::wstring& dir, bool eligible, const c
         ++x.addedCount;
     }
     if (x.showing) ++x.shownMade;
-    Why(x, "in use: each eye's made frame between the real pairs");
+    if (worth) Why(x, GateWhy(Gate::Use));
 }
 
 void Record(ID3D12GraphicsCommandList* list) {
