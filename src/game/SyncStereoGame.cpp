@@ -30,6 +30,7 @@
 #include "game/StereoArtifactsGame.h"  // B13
 #include "game/StereoGeometryGame.h"  // B12-B, workstream B
 #include "game/StereoHistoryGame.h"  // B12-C
+#include "game/StereoHistory.h"  // fix/ns-hang-jobs: kHangBailOutMs
 #include "game/StereoPerfGame.h"  // B13: the frame rate
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
@@ -124,6 +125,10 @@ GpuFence g_gpu;
 // The sun's cascades (SyncStereo.h kCascadeFitDone, kCascadeSubmit). Game thread only.
 safetyhook::MidHook g_cascadeFitHook;     // after frame view's four fits
 safetyhook::MidHook g_cascadeSubmitHook;  // where a cascade is put on the list to draw
+safetyhook::MidHook g_cascadeDrawHook;    // fix/ns-hang-jobs: a cascade's draw (kCascadeDraw)
+KeptCascades g_keptCascades;              // fix/ns-hang-jobs: left off this second render's list
+std::atomic<uint32_t> g_cascadeDrawsSkipped{0};  // fix/ns-hang-jobs: their draws skipped (10 s;
+                                                 // the draw may run on a job's thread)
 std::atomic<bool> g_cascadesHooked{false};
 std::atomic<bool> g_cascadesLeft{true};     // cascades=left
 std::atomic<bool> g_shadowMapsLeft{false};  // shadow_maps=left
@@ -138,6 +143,7 @@ struct CascadeStats {
     uint32_t unmatched = 0;    // views not the same objects in both renders
     uint32_t noLeft = 0;       // second renders without the left's fit of this tick
     uint32_t mapsKept = 0;     // sun cascades not drawn again (shadow_maps=left)
+    uint32_t keptFull = 0;      // fix/ns-hang-jobs: drawn after all (the kept list was full)
     uint32_t allKept = 0;      // B13 shadow_all=1: of them, kept by it (the sun's too without
                                // shadow_maps=left)
     uint32_t allDrawn = 0;     // B13 shadow_all=1: shadow cascades drawn again all the same (no
@@ -216,6 +222,11 @@ void ClearGuard(const char* why);
 // or with `on fallback` the eyes alternate for the run.
 std::atomic<bool> g_fallbackWord{false};  // native_stereo.txt says `on fallback`
 std::atomic<bool> g_failed{false};        // Fail ran (once a run)
+// fix/ns-hang-jobs: the hang guard (HangFallBack, HangBailOut; once a run each).
+std::atomic<bool> g_hangFellBack{false};
+std::atomic<bool> g_hangBailedOut{false};
+std::atomic<uint64_t> g_hangSince{0};  // GetTickCount64 when the hung render began (about)
+bool g_hangReturnTold = false;         // game thread
 bool g_hooksMade = false;                 // Install made the frame end's hook
 PairStall g_stall;                        // game thread
 void Fail(const char* why);
@@ -805,8 +816,24 @@ void OnCascadeSubmit(SafetyHookContext& ctx) {
         else ++g_cascadeStats.allDrawn;
     }
     if (!keep) return;
+    // fix/ns-hang-jobs: left off the list only when its draw is skipped too (OnCascadeDraw).
+    if (!g_keptCascades.Add(static_cast<uintptr_t>(ctx.rbp))) {
+        ++g_cascadeStats.keptFull;
+        return;
+    }
     ctx.rax &= ~static_cast<uintptr_t>(0xFF);
     ++g_cascadeStats.mapsKept;
+}
+
+// fix/ns-hang-jobs: a cascade's draw (SyncStereo.h kCascadeDraw, rcx = the cascade). One that
+// this second render left off the list has no prepared draw object: its draw returns at once.
+void OnCascadeDraw(SafetyHookContext& ctx) {
+    if (g_phase.load(std::memory_order_relaxed) != 1 ||
+        !g_keptCascades.Has(static_cast<uintptr_t>(ctx.rcx))) {
+        return;
+    }
+    ctx.rip = g_base + kCascadeDrawRet;
+    g_cascadeDrawsSkipped.fetch_add(1, std::memory_order_relaxed);
 }
 
 void OnStorePrev(SafetyHookContext& ctx) {
@@ -1028,15 +1055,17 @@ std::string CascadeLine() {
                  "same (no one fit in that tick)",
                  stereoperf::ShadowAll() ? 1 : 0, st.allKept, st.allDrawn);
     }
-    char line[560];
+    char line[640];  // fix/ns-hang-jobs: 560 -> 640 (the draws skipped)
     snprintf(line, sizeof(line),
              "; sun cascades %s: %u second renders compared, %u with a fit that differed from "
              "the left eye's (%u of %u cascades, worst %.3g%s), %u cascades put back, %u views "
-             "not matched, %u without the left's fit; sun maps %s (%u cascades not drawn again)"
-             "%s",
+             "not matched, %u without the left's fit; sun maps %s (%u cascades not drawn again, "
+             "%u of their draws skipped, %u drawn as the kept list was full)%s",
              g_cascadesLeft.load() ? "left" : "each", st.compared, st.differed, st.cascadesOff,
              st.cascades, st.worst, where, st.restored, st.unmatched, st.noLeft,
-             g_shadowMapsLeft.load() ? "left" : "each", st.mapsKept, all);
+             g_shadowMapsLeft.load() ? "left" : "each", st.mapsKept,
+             g_cascadeDrawsSkipped.exchange(0, std::memory_order_relaxed),
+             st.keptFull, all);
     st = CascadeStats{};
     return line;
 }
@@ -1397,6 +1426,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     stereobuf::BeforeSecond();  // B12-A
     finish::BeforeSecond(fold, g_foldOffset);  // B12-D
     artifacts::BeforeSecond(counter);  // B13: pairs run (noise_hold=)
+    g_keptCascades.Clear();  // fix/ns-hang-jobs
     g_phase.store(1, std::memory_order_relaxed);
     stereohistory::RightBegin(camera, fold);  // B12-C history_eyes=1: the right eye's own targets
     int at = -1;
@@ -1419,6 +1449,17 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     const int64_t perfCalls1 = stereoperf::Now();  // B13
     stereohistory::RightEnd();  // B12-C: the game's targets back for the left eye
     g_phase.store(0, std::memory_order_relaxed);
+    if (g_hangFellBack.load(std::memory_order_acquire) && !g_hangReturnTold) {
+        // fix/ns-hang-jobs: the hung render came back: the rest of FallBack's work, here on the
+        // game thread (its bank and guard are this thread's).
+        g_hangReturnTold = true;
+        g_bank[0].valid = g_bank[1].valid = false;
+        Log("sync stereo: HANG GUARD: the hung second render returned after %llu ms (%s): "
+            "alternating eyes (AER) for the rest of this run",
+            static_cast<unsigned long long>(GetTickCount64() - g_hangSince.load()),
+            ok ? "its calls all ran" : "a call FAULTED");
+        ClearGuard("the hung second render returned: AER for the rest of this run");
+    }
     stereobuf::AfterSecond();  // B12-A
     finish::AfterSecond();  // B12-D
     artifacts::AfterSecond(counter);  // B13: fog_still=
@@ -1835,11 +1876,16 @@ void Install(uintptr_t base, const std::wstring& dir) {
         if (cascadesFound) {
             g_cascadeFitHook = safetyhook::create_mid(
                 reinterpret_cast<void*>(base + kCascadeFitDone), &OnCascadeFitDone);
+            // fix/ns-hang-jobs: the draw's hook first, so a cascade is never left off the list
+            // without its draw skipped too.
+            g_cascadeDrawHook = safetyhook::create_mid(
+                reinterpret_cast<void*>(base + kCascadeDraw), &OnCascadeDraw);
             g_cascadeSubmitHook = safetyhook::create_mid(
                 reinterpret_cast<void*>(base + kCascadeSubmit), &OnCascadeSubmit);
-            if (!g_cascadeFitHook || !g_cascadeSubmitHook) {
-                g_cascadeFitHook = {};
+            if (!g_cascadeFitHook || !g_cascadeSubmitHook || !g_cascadeDrawHook) {
                 g_cascadeSubmitHook = {};
+                g_cascadeFitHook = {};
+                g_cascadeDrawHook = {};
             }
         }
         g_cascadesHooked.store(static_cast<bool>(g_cascadeFitHook), std::memory_order_release);
@@ -1849,11 +1895,12 @@ void Install(uintptr_t base, const std::wstring& dir) {
         geometry::HookLod(base, lodFound);  // B12-F: after HookOcclusion (its parity reads)
         finish::Hook(base, finishFound);  // B12-D: optional; without it each part as before
         artifacts::Hook(base, artifactsFound);  // B13: optional; without it the game's noise
-        Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X) %s", kCascadeFitDone,
-            kCascadeSubmit,
+        Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X, draw +0x%X) %s",
+            kCascadeFitDone, kCascadeSubmit, kCascadeDraw,
             g_cascadesHooked.load() ? "found and hooked: cascades=left puts the right eye's fit "
                                       "back to the left eye's, shadow_maps=left keeps the left "
-                                      "eye's maps"
+                                      "eye's maps (a cascade left off the list is not drawn "
+                                      "either)"
             : cascadesFound        ? "found but NOT hooked: each eye its own"
                                    : "NOT found: each eye its own");
         stereobuf::Prepare(base, buffersFound);  // B12-A
@@ -1918,8 +1965,9 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_flipHook = {};
         g_shadowFrameHook = {};
         g_shadowFrameHooked.store(false);
-        g_cascadeFitHook = {};
         g_cascadeSubmitHook = {};
+        g_cascadeFitHook = {};
+        g_cascadeDrawHook = {};  // fix/ns-hang-jobs
         g_cascadesHooked.store(false);
         geometry::Unhook();  // B12-B
         finish::Unhook();  // B12-D
@@ -2015,6 +2063,57 @@ const char* SecondRenderStep() {
 
 void NoteSecondRenderPose() {
     g_posesInSecond.fetch_add(1, std::memory_order_relaxed);
+}
+
+// fix/ns-hang-jobs: the hang guard (SyncStereoGame.h). Not FallBack(): the bank and the crash
+// guard are the game thread's, and it is still inside the render (RunSecond finishes them if it
+// returns); the crash guard file stays meanwhile, so a forced close counts at the next start.
+void HangFallBack(uint64_t ms, const char* step) {
+    if (g_hangFellBack.load(std::memory_order_acquire)) return;
+    g_hangSince.store(GetTickCount64() - ms);
+    char why[160];
+    snprintf(why, sizeof(why), "the second render hung (%llu ms in its call %s)",
+             static_cast<unsigned long long>(ms), step && *step ? step : "?");
+    if (!g_broken.load()) {
+        snprintf(g_brokenWhy, sizeof(g_brokenWhy), "%s", why);
+        g_broken.store(true);
+    }
+    g_cutNext.store(true, std::memory_order_relaxed);
+    g_hangFellBack.store(true, std::memory_order_release);
+    Log("sync stereo: HANG GUARD: %s: FALLING BACK to alternating eyes (AER) for the rest of this "
+        "run, from when it returns (no second render starts again); if it has not returned at "
+        "%llu s the game is closed and native_stereo_failed.txt tells the next start",
+        why, static_cast<unsigned long long>(stereohistory::kHangBailOutMs / 1000));
+    LogFlush();
+    xr::debugpanellayer::ShowAlert(
+        "NATIVE STEREO HUNG",
+        std::string("The second eye's render stopped (") + why +
+            "). The eyes alternate (AER) for the rest of this session once it returns.",
+        kAlertMs);
+}
+
+void HangBailOut(uint64_t ms, const char* step) {
+    if (g_hangBailedOut.exchange(true)) return;
+    HangFallBack(ms, step);
+    char why[160];
+    snprintf(why, sizeof(why), "the second render hung %llu s in its call %s and never returned",
+             static_cast<unsigned long long>(ms / 1000), step && *step ? step : "?");
+    g_failed.store(true);  // Fail's once: this is the run's failure
+    DeleteFileW(GuardPath().c_str());  // the failure note tells the next start instead
+    WriteFailure(why, false);
+    const std::string message = FailMessage(why, false);
+    Log("sync stereo: HANG GUARD: %s: NATIVE STEREO FAILED; the game is closed (the game's thread "
+        "cannot be got back), the player told in the headset; native_stereo_failed.txt tells the "
+        "next start",
+        why);
+    LogFlush();
+    xr::debugpanellayer::ShowAlert("NATIVE STEREO FAILED", message, 0);
+    if (HANDLE closer = CreateThread(nullptr, 0, &CloseThread, nullptr, 0, nullptr)) {
+        CloseHandle(closer);
+    } else {
+        Log("sync stereo: HANG GUARD: the close's thread could NOT start: the game stays hung");
+        LogFlush();
+    }
 }
 
 void SetPerEyeUpscale(bool on) {
