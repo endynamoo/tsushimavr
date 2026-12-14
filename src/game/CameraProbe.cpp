@@ -215,6 +215,7 @@
 #include "game/FightBlurGame.h"
 #include "game/RoomMove.h"
 #include "game/Crouch.h"
+#include "game/RaikenGame.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
 #include "game/SelfTouch.h"
@@ -13017,9 +13018,30 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
             eyeCm = 100.0f * (floorM + head.position[1]);
         }
     }
+    // A recenter learns the head's top again; calibration.ini's eye height sizes the crouch.
+    {
+        static uint64_t recenters = xr::RecenterCount();
+        const uint64_t now2 = xr::RecenterCount();
+        if (now2 != recenters) {
+            recenters = now2;
+            body.Reset();
+            Log("crouch: recentered: the player's standing height is learnt again");
+        }
+    }
+    const float calibratedCm = raiken::CalibratedHeightCm();
     const bool bodyWas = body.crouched();
-    const bool bodyDown =
-        body.Update(eyeCm, g_crouchDrop.load(std::memory_order_relaxed), settings, dt);
+    const bool bodyDown = body.Update(eyeCm, g_crouchDrop.load(std::memory_order_relaxed), settings,
+                                      dt, calibratedCm);
+    {
+        static crouch::Source saidSource = crouch::Source::None;
+        if (body.source() != saidSource) {
+            saidSource = body.source();
+            Log("crouch: the player's standing height from %s: standing %.0f cm (calibration.ini "
+                "%.0f cm, the head over the floor %.0f cm, its top %.0f cm), down at %.0f cm",
+                crouch::SourceName(body.source()), body.standing(), calibratedCm, eyeCm, body.top(),
+                body.downCm());
+        }
+    }
     if (bodyDown != bodyWas) {
         Log("crouch: the player %s (the head %.0f cm under their standing %.0f cm, %s %.0f cm%s)",
             bodyDown ? "CROUCHES" : "stands up", body.drop(), body.standing(),
@@ -13106,12 +13128,13 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     }
     if (now - lastStatus >= 10000) {
         lastStatus = now;
-        Log("crouch: want %s (the toggle %s, the player %s%s, standing %.0f cm, down at %.0f cm); "
+        Log("crouch: want %s (the toggle %s, the player %s%s, standing %.0f cm from %s, the head "
+            "%.0f cm down, down at %.0f cm); "
             "the game's crouch believed %s, the hips %s (%.0f cm, %.0f cm/s); blocked by %s; %d "
             "presses so far",
             decision.want() ? "CROUCHED" : "standing", decision.toggled() ? "on" : "not set",
             decision.body() ? "down" : "up", decision.veto() ? " (held off)" : "", body.standing(),
-            body.downCm(),
+            crouch::SourceName(body.source()), body.drop(), body.downCm(),
             decision.belief() == 1 ? "crouched" : decision.belief() == 0 ? "standing" : "not known",
             read == 1 ? "crouched" : read == 0 ? "standing" : "not plain", hipsUp, speed,
             crouch::BlockName(block), decision.presses());

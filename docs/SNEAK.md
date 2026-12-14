@@ -62,6 +62,22 @@ The log: `crouch: the player CROUCHES (...)`, `crouch: the tap: crouch (want CRO
 hips read CROUCHED|standing (...)`, and every 10 s `crouch: want ...; the game's crouch believed
 ...; blocked by ...`.
 
+**The fix of 16:20 (the owner: "crouch broke").** Two faults in the first build:
+
+- A crouch press that did not take (16:17:54.672, the hips stayed at 98 cm) was still believed
+  for 2 s, so the next tap pressed "stand up" and crouched the samurai; that press was "seen to
+  take" 0.03 s later because the hips were already standing. Now the hips win over a press once
+  it is 0.7 s old: a press counts as taken only when the plain reading moves to it; a plain
+  reading the other way after 0.7 s means it did not take, and the belief follows the hips before
+  anything else is pressed (a crouch is tried again, at most three times). No press is made
+  while another is younger than 0.7 s and unseen. With nothing known, the hips are looked at for
+  0.3 s first. The log now says what each press is for ("the game's toggle pressed, to crouch").
+- The head over the floor read 117 to 123 cm standing for a 166 cm eye (calibration.ini), so a
+  crouch was 24 cm. Now the crouch's size is always from calibration.ini (0.8: 33 cm), the
+  standing height is calibration.ini's when the floor's reading agrees within 15 cm, else the
+  head's own top (a floor off by a constant still gives the right drop); a recenter learns it
+  again. The source is logged: `crouch: the player's standing height from ...`.
+
 **Finding the game's crouch (the probe).** Each change of the walk/run skill's movement set, the
 hero skill's movement-set key (`+0x670`) or its controller mode (`+0x658`) is logged as `crouch
 probe: the movement set ... (key ...), controller mode ..., speeds .../.../... cm/s` with the

@@ -51,30 +51,59 @@ inline constexpr float kUpShare = 0.6f;     // up again once the drop is under t
 inline constexpr float kDownHold = 0.25f;   // s down before it counts (a nod is not a crouch)
 inline constexpr float kUpHold = 0.35f;     // s up before it counts
 
+// Where the standing height comes from (the log says which).
+enum class Source : uint8_t { None, Calibrated, HeadTop, LegsDrop };
+
+inline const char* SourceName(Source src) {
+    switch (src) {
+        case Source::Calibrated: return "calibration.ini's eye height (the floor agrees)";
+        case Source::HeadTop: return "the head's own top (the floor disagrees with calibration.ini)";
+        case Source::LegsDrop: return "no floor from the runtime: the legs' drop";
+        case Source::None: return "not known";
+    }
+    return "?";
+}
+
+// 2026-12-14 16:18 (the owner: "crouch broke"): the head over the floor read 117 to 123 cm
+// standing for a player whose calibration.ini eye height is 166 cm, so "down" was 24 cm. Now the
+// size of a crouch is always from calibration.ini (0.8 of 166: 33 cm), and the standing height is
+// calibration.ini's whenever the floor's reading agrees with it within kAgree; else the head's own
+// top (a floor that is off by a constant still gives the right drop). A recenter starts it again.
+inline constexpr float kAgree = 15.0f;  // cm
+
 class Body {
 public:
-    // `eyeCm`: the head over the floor (NAN not known: no floor from the runtime). `legsDrop`: the
-    // legs' drop (cm, NativeLegs.h), used only without a floor. `downCm(standing)`: how far the
-    // head must be down (sneak::BodyDropFor). Returns whether the player is crouched.
-    bool Update(float eyeCm, float legsDrop, const sneak::Settings& s, float dt) {
+    // `eyeCm`: the head over the floor (NAN not known). `legsDrop`: the legs' drop (cm,
+    // NativeLegs.h), used only without a floor. `calibratedCm`: calibration.ini's eye height (0 or
+    // NAN: not there). Returns whether the player is crouched.
+    bool Update(float eyeCm, float legsDrop, const sneak::Settings& s, float dt,
+                float calibratedCm = NAN) {
         dt = std::isfinite(dt) && dt > 0.0f ? dt : 0.0f;
+        const bool calOk = std::isfinite(calibratedCm) && calibratedCm >= kEyeLeast &&
+                           calibratedCm <= kEyeMost;
         float drop = NAN;
-        if (std::isfinite(eyeCm) && eyeCm >= kEyeLeast && eyeCm <= kEyeMost) {
-            if (!known_ || eyeCm >= standing_) {
-                standing_ = known_ ? standing_ + (eyeCm - standing_) * Share(dt, kRise) : eyeCm;
+        if (std::isfinite(eyeCm) && eyeCm >= 50.0f && eyeCm <= kEyeMost + 50.0f) {
+            if (!known_ || eyeCm >= top_) {
+                top_ = known_ ? top_ + (eyeCm - top_) * Share(dt, kRise) : eyeCm;
                 known_ = true;
                 lowFor_ = 0.0f;
             } else {
                 lowFor_ += dt;
-                if (lowFor_ >= kLowFor) standing_ += (eyeCm - standing_) * Share(dt, kFall);
+                if (lowFor_ >= kLowFor) top_ += (eyeCm - top_) * Share(dt, kFall);
             }
-            downCm_ = sneak::BodyDropFor(s, standing_);
+            if (calOk && std::fabs(top_ - calibratedCm) <= kAgree) {
+                standing_ = calibratedCm;
+                source_ = Source::Calibrated;
+            } else {
+                standing_ = top_;
+                source_ = Source::HeadTop;
+            }
+            downCm_ = sneak::BodyDropFor(s, calOk ? calibratedCm : standing_);
             drop = standing_ - eyeCm;
-            byFloor_ = true;
         } else {
-            downCm_ = s.bodyDrop;
+            downCm_ = calOk ? sneak::BodyDropFor(s, calibratedCm) : s.bodyDrop;
             drop = std::isfinite(legsDrop) ? legsDrop : NAN;
-            byFloor_ = false;
+            source_ = Source::LegsDrop;
         }
         drop_ = drop;
         const bool down = std::isfinite(drop) && drop >= downCm_;
@@ -85,17 +114,26 @@ public:
         if (crouched_ && upFor_ >= kUpHold) crouched_ = false;
         return crouched_;
     }
+    // A recenter (or a new floor): the head's top is learnt again.
+    void Reset() {
+        known_ = false;
+        crouched_ = false;
+        lowFor_ = downFor_ = upFor_ = 0.0f;
+    }
     bool crouched() const { return crouched_; }
-    float standing() const { return known_ ? standing_ : NAN; }
+    float standing() const { return known_ || source_ == Source::Calibrated ? standing_ : NAN; }
+    float top() const { return known_ ? top_ : NAN; }
     float drop() const { return drop_; }      // cm down now
     float downCm() const { return downCm_; }  // cm down for "crouched"
-    bool byFloor() const { return byFloor_; }
+    bool byFloor() const { return source_ != Source::LegsDrop; }
+    Source source() const { return source_; }
 
 private:
     static float Share(float dt, float time) { return dt / (dt + time); }
     bool known_ = false;
     bool crouched_ = false;
-    bool byFloor_ = false;
+    Source source_ = Source::None;
+    float top_ = NAN;
     float standing_ = NAN;
     float lowFor_ = 0.0f;
     float downFor_ = 0.0f;
@@ -152,7 +190,8 @@ struct In {
 enum class Note : uint8_t {
     None,
     TapCrouch,     // a tap: crouch
-    TapStand,      // a tap: stand up (and the body's crouch held off until the player stands)
+    TapStand,      // a tap: stand up
+    TapStandBody,  // a tap: stand up while the player is down (held off until they stand)
     TapRefused,    // a tap while blocked (BlockName says why)
     BodyDown,      // the player crouched
     BodyUp,        // the player stood up
@@ -169,13 +208,15 @@ enum class Note : uint8_t {
 inline const char* NoteText(Note n) {
     switch (n) {
         case Note::TapCrouch: return "the tap: crouch";
-        case Note::TapStand: return "the tap: stand up (the body's crouch waits until the player stands)";
+        case Note::TapStand: return "the tap: stand up";
+        case Note::TapStandBody:
+            return "the tap: stand up (the player is down: held off until they stand)";
         case Note::TapRefused: return "the tap is refused";
         case Note::BodyDown: return "the player crouches";
         case Note::BodyUp: return "the player stands up";
         case Note::Forgot: return "the toggle is forgotten";
         case Note::Held: return "the press took";
-        case Note::NotTaken: return "the press did not take: once more";
+        case Note::NotTaken: return "the press did not take (the hips say so): the belief follows them";
         case Note::GaveUp: return "presses did not take: it waits for a new ask";
         case Note::ButtonStood: return "a button stood Jin up: the player's choice";
         case Note::GameStood: return "the game stood Jin up with no button";
@@ -193,8 +234,18 @@ struct Out {
 };
 
 inline constexpr float kCooldown = 0.35f;    // s between presses (the game holds one 4 frames)
-inline constexpr float kVerify = 2.0f;       // s a press is given to show (a stop at a run, the
-                                             // read's own 0.45 s)
+// 2026-12-14 16:17:54 to 16:18:01 (the owner: "crouch broke"): a crouch press did not take (the
+// hips stayed 98 cm), the belief said crouched for 2 s anyway, so the next tap pressed "stand up"
+// and crouched Jin; and that stand-up was "seen to take" at once because the hips were already
+// standing. Now the hips are trusted over a press once it is kYoung old: a press is taken only
+// when the plain reading MOVES to it (from what it was at the press); a plain reading the other
+// way after kYoung means the press did not take, and the belief follows the hips before anything
+// is pressed again. The crouch's hips are under 75 within 0.2 to 0.6 s of a press that takes
+// (16:14:32.08 -> 32.27 "STARTS", 32.69 read; the stand: 33.73 -> 34.20).
+inline constexpr float kYoung = 0.7f;        // s: younger, the hips have not caught up yet
+inline constexpr float kVerify = 2.5f;       // s: unconfirmed this long with no plain reading
+                                             // (a walk, between the lines): believed as pressed
+inline constexpr float kLook = 0.3f;         // s: not known at all: look at the hips this long first
 inline constexpr float kButtonWindow = 1.0f; // s: a stand-up this soon after a button is its
 inline constexpr int kMostTries = 3;
 
@@ -204,8 +255,8 @@ public:
         Out out;
         const float dt = std::isfinite(in.dt) && in.dt > 0.0f ? in.dt : 0.0f;
         cooldown_ = cooldown_ > dt ? cooldown_ - dt : 0.0f;
-        const bool verifying = verify_ > 0.0f;
-        verify_ = verify_ > dt ? verify_ - dt : 0.0f;
+        sincePress_ += dt;
+        const bool young = sincePress_ < kYoung;
         sinceButton_ = in.button ? 0.0f : sinceButton_ + dt;
         sinceB_ = in.crouchButton ? 0.0f : sinceB_ + dt;
         const bool wasWant = want_;
@@ -229,7 +280,7 @@ public:
             if (toggled_) note(Note::Forgot);
             toggled_ = false;
             veto_ = body_;  // a crouch for after must be a new one
-            verify_ = 0.0f;
+            unconfirmed_ = false;
             tries_ = 0;
             unexplained_ = false;
             if (in.block == Block::Riding) belief_ = 0;
@@ -243,7 +294,7 @@ public:
             if (Want()) {
                 toggled_ = false;
                 if (body_) veto_ = true;
-                note(Note::TapStand);
+                note(body_ ? Note::TapStandBody : Note::TapStand);
             } else {
                 toggled_ = true;
                 veto_ = false;
@@ -252,48 +303,52 @@ public:
         }
 
         // The game's own reading, when it is plain and not in a move.
-        if (in.block == Block::None && verifying && in.read >= 0 && in.read == pressedTo_) {
-            belief_ = in.read;  // the press took
-            verify_ = 0.0f;
-            tries_ = 0;
-            note(Note::Held);
-        } else if (in.block == Block::None && !verifying && in.read >= 0 && in.read != belief_) {
-            // (While a press is verified, an opposite reading is too soon to say: kVerify.)
-            if (belief_ == 1 && in.read == 0) {
-                belief_ = 0;
-                if (unexplained_) {
-                    unexplained_ = false;  // the crouch nobody pressed is gone
-                } else if (sinceButton_ <= kButtonWindow) {
-                    toggled_ = false;
-                    if (body_) veto_ = true;
-                    note(Note::ButtonStood);
-                } else {
-                    note(Note::GameStood);
-                    if (!in.keep) {
+        if (in.block == Block::None && in.read >= 0) {
+            if (unconfirmed_ && in.read == pressedTo_ && preRead_ != in.read) {
+                belief_ = in.read;  // the hips moved to the press: it took
+                unconfirmed_ = false;
+                tries_ = 0;
+                note(Note::Held);
+            } else if (young) {
+                // A fresh press: the hips have not caught up yet.
+            } else if (unconfirmed_) {
+                // The hips say plainly the press did not move him: the belief follows the hips.
+                belief_ = in.read;
+                unconfirmed_ = false;
+                note(tries_ >= kMostTries ? Note::GaveUp : Note::NotTaken);
+            } else if (in.read != belief_) {
+                if (belief_ == 1 && in.read == 0) {
+                    belief_ = 0;
+                    if (unexplained_) {
+                        unexplained_ = false;  // the crouch nobody pressed is gone
+                    } else if (sinceButton_ <= kButtonWindow) {
                         toggled_ = false;
                         if (body_) veto_ = true;
+                        note(Note::ButtonStood);
+                    } else {
+                        note(Note::GameStood);
+                        if (!in.keep) {
+                            toggled_ = false;
+                            if (body_) veto_ = true;
+                        }
                     }
+                } else if (in.read == 1) {
+                    belief_ = 1;
+                    if (sinceB_ <= kButtonWindow) {
+                        if (!Want()) toggled_ = true;  // the player's own toggle: kept as theirs
+                        veto_ = false;
+                        note(Note::OwnB);
+                    } else if (!Want()) {
+                        unexplained_ = true;
+                        note(Note::Unexplained);
+                    }
+                } else {
+                    belief_ = in.read;  // from not known
                 }
-            } else if (in.read == 1) {
-                belief_ = 1;
-                if (sinceB_ <= kButtonWindow) {
-                    if (!Want()) toggled_ = true;  // the player's own toggle: kept as theirs
-                    veto_ = false;
-                    note(Note::OwnB);
-                } else if (!Want()) {
-                    unexplained_ = true;
-                    note(Note::Unexplained);
-                }
-            } else {
-                belief_ = in.read;  // from not known
             }
         }
-        // A press whose time ran out: what the hips said plainly at the end is the truth.
-        if (verifying && verify_ <= 0.0f && in.block == Block::None && in.read >= 0 &&
-            in.read != belief_) {
-            belief_ = in.read;
-            note(tries_ >= kMostTries ? Note::GaveUp : Note::NotTaken);
-        }
+        // Unconfirmed with no plain reading for kVerify (a walk, between the lines): believed.
+        if (unconfirmed_ && sincePress_ >= kVerify) unconfirmed_ = false;
 
         want_ = Want();
         if (want_ != wasWant) {
@@ -301,17 +356,24 @@ public:
             edge_ = true;
             unexplained_ = false;
         }
+        lookFor_ = belief_ < 0 && in.block == Block::None ? lookFor_ + dt : 0.0f;
 
-        // Press when wanted and believed differ. Not known counts as standing. An unexplained
-        // crouch is not stood up (it was never ours).
+        // Press when wanted and believed differ. Not known: the hips are looked at for kLook
+        // first, then it counts as standing. An unexplained crouch is not stood up (never ours).
         const bool believedCrouched = belief_ == 1;
         const bool differ = want_ != believedCrouched && !(believedCrouched && unexplained_);
-        if (in.block == Block::None && differ && cooldown_ <= 0.0f && (edge_ || verify_ <= 0.0f) &&
+        const bool looked = belief_ >= 0 || lookFor_ >= kLook;
+        // Never while a press is young and unseen: the toggle has no direction, so a second
+        // press before the first shows would go the wrong way if the first did not take.
+        const bool settled = !(unconfirmed_ && young) && (edge_ || !unconfirmed_);
+        if (in.block == Block::None && differ && looked && cooldown_ <= 0.0f && settled &&
             tries_ < kMostTries) {
             out.act = want_ ? Act::Crouch : Act::Stand;
+            preRead_ = in.read;
             belief_ = want_ ? 1 : 0;
             pressedTo_ = belief_;
-            verify_ = kVerify;
+            unconfirmed_ = true;
+            sincePress_ = 0.0f;
             cooldown_ = kCooldown;
             ++tries_;
             edge_ = false;
@@ -329,7 +391,7 @@ public:
     Block block() const { return block_; }
     int tries() const { return tries_; }
     int presses() const { return presses_; }
-    bool verifying() const { return verify_ > 0.0f; }
+    bool verifying() const { return unconfirmed_; }
 
 private:
     bool Want() const { return toggled_ || (body_ && !veto_); }
@@ -340,12 +402,15 @@ private:
     bool veto_ = false;
     bool edge_ = false;
     bool unexplained_ = false;
+    bool unconfirmed_ = false;
     int belief_ = -1;
     int pressedTo_ = -1;
+    int preRead_ = -1;
     int tries_ = 0;
     int presses_ = 0;
     float cooldown_ = 0.0f;
-    float verify_ = 0.0f;
+    float sincePress_ = 1e9f;
+    float lookFor_ = 0.0f;
     float sinceButton_ = 1e9f;
     float sinceB_ = 1e9f;
     Block block_ = Block::None;

@@ -5891,7 +5891,7 @@ void PollActions(XrTime time) {
             // the tap presses the game's toggle itself, as before.
             Log("crouch: %s: the decision has not run for 0.5 s: the game's toggle pressed at once",
                 who);
-            input::ToggleCrouch();
+            input::ToggleCrouch("either way (not known)");
         };
         if (shift.r3 && !r3Was) {
             r3tap::Why why = r3tap::Why::Ask;
@@ -5919,7 +5919,7 @@ void PollActions(XrTime time) {
             if (asked != 0) {
                 const crouch::Act act = asked == 1 ? crouch::Act::Crouch : crouch::Act::Stand;
                 const crouch::Press p = g_crouchPresser.Ask(act, speed, sneak::RunCrouchOn());
-                if (p == crouch::Press::Now) input::ToggleCrouch();
+                if (p == crouch::Press::Now) input::ToggleCrouch(crouch::ActName(act));
                 if (p != crouch::Press::None) {
                     Log("crouch: the press to %s: %s (%.0f cm/s, the stick %.2f)",
                         crouch::ActName(act), crouch::PressName(p), speed,
@@ -5932,7 +5932,7 @@ void PollActions(XrTime time) {
                     "cm/s now)",
                     crouch::PressName(crouch::Press::AfterStop),
                     g_crouchPresser.stopped() * 1000.0f, speed);
-                input::ToggleCrouch();
+                input::ToggleCrouch(crouch::ActName(crouch::Act::Crouch));
             }
             if (letGo) {
                 pad.leftStickX = 0.0f;

@@ -106,14 +106,19 @@ void TestTap() {
     s.in.read = 0;
     s.Step(3.0f);
     Check("tap: and nothing more", s.presses() == 2 && s.d.belief() == 0);
-    // Two quick taps: crouch then stand, each pressed (the edge does not wait for the check).
+    // Two quick taps: the second waits for the first to show, then stands him up.
     Sim q;
     q.in.read = 0;
     q.Step(0.5f);
     q.Tap();
-    q.Step(0.4f);
+    q.Step(0.2f);
     q.Tap();
-    Check("tap: two quick taps press twice", q.crouchPresses == 1 && q.standPresses == 1);
+    Check("tap: a second tap waits for the first press to show", q.presses() == 1);
+    q.in.read = 1;
+    q.Step(0.4f);
+    q.in.read = 0;  // the stand-up took
+    q.Step(1.0f);
+    Check("tap: then stands him up", q.crouchPresses == 1 && q.standPresses == 1);
 }
 
 void TestBodyDecision() {
@@ -163,7 +168,9 @@ void TestBodyDecision() {
     u.in.read = -1;
     u.in.body = true;
     u.Step(kDt);
-    Check("body: not known counts as standing", u.crouchPresses == 1);
+    Check("body: not known: the hips are looked at first", u.crouchPresses == 0);
+    u.Step(0.35f);
+    Check("body: not known after 0.3 s counts as standing", u.crouchPresses == 1);
 }
 
 void TestBlocks() {
@@ -302,6 +309,93 @@ void TestNotTaken() {
     Check("crouch-walk: believed, not pressed again", w.crouchPresses == 1 && w.d.belief() == 1);
 }
 
+// The live log of 2026-12-14 16:14 and 16:17 to 16:18 (the owner: "crouch broke").
+void TestLive1618() {
+    // 16:14:32.08: crouch pressed at hips 98; read CROUCHED 0.61 s later (48 cm): taken. 16:14:33.73
+    // stand pressed at 43; standing read 0.47 s later: taken.
+    Sim a;
+    a.in.read = 0;
+    a.Step(2.0f);
+    a.Tap();
+    a.in.read = -1;
+    a.Step(0.5f);
+    a.in.read = 1;
+    a.Step(1.0f);
+    Check("16:14: the crouch took", a.last == Note::Held && a.d.belief() == 1 && a.crouchPresses == 1);
+    a.Tap();
+    a.in.read = -1;
+    a.Step(0.4f);
+    a.in.read = 0;
+    a.Step(1.0f);
+    Check("16:14: the stand took", a.last == Note::Held && a.d.belief() == 0 && a.standPresses == 1);
+
+    // 16:17:54.672 crouch pressed at hips 98; the hips stayed 98 (it did not take). 16:17:55.920 a
+    // tap: before, "PRESS to stand up" crouched Jin, and "the press took" 0.03 s later. Now the
+    // hips decide: the press did not take, it is tried once more, and the stand-up tap then waits
+    // for that one to show: still standing, nothing is pressed to "stand".
+    Sim b;
+    b.in.read = 0;
+    b.Step(2.0f);
+    b.Tap();
+    b.Step(1.25f);  // the hips plainly standing all along
+    Check("16:17:54: the press did not take: once more", b.crouchPresses == 2 && b.d.want());
+    b.Tap();        // 16:17:55.920: the player taps to stand
+    b.Step(1.0f);   // still standing
+    Check("16:17:55: never a stand press that crouches him", b.standPresses == 0 && !b.d.want() &&
+                                                                 b.d.belief() == 0);
+    // And if that second try had crouched him, the stand-up goes once it shows.
+    Sim c;
+    c.in.read = 0;
+    c.Step(2.0f);
+    c.Tap();
+    c.Step(1.25f);
+    c.in.read = 1;  // the retry took
+    c.Tap();
+    c.Step(0.4f);
+    c.in.read = 0;  // and the stand-up
+    c.Step(1.0f);
+    Check("16:17:55: the retry took: then stood up", c.standPresses == 1 && c.d.belief() == 0);
+    // A stand press with the hips already standing is never pressed (16:17:55.949's "took").
+    Sim d;
+    d.in.read = 0;
+    d.Step(2.0f);
+    d.Tap();
+    d.Step(1.0f);  // not taken, retried at 0.7
+    d.Step(1.0f);
+    d.Step(1.0f);
+    const int before = d.presses();
+    d.Tap();
+    d.Step(2.0f);
+    Check("a stand tap with the hips standing presses nothing", d.presses() == before &&
+                                                                  d.standPresses == 0);
+}
+
+void TestBodyCalibrated() {
+    const tsv::sneak::Settings s = tsv::sneak::Parse("");
+    // 16:14: the head over the floor read 117 to 123 cm standing, calibration.ini 166.2 cm.
+    Body b;
+    RunBody(b, 120.0f, 2.0f, s);
+    for (float t = 0.0f; t < 2.0f; t += kDt) b.Update(120.0f, NAN, s, kDt, 166.2f);
+    Check("calibrated: the floor disagrees: the head's top, sized by calibration",
+          b.source() == Source::HeadTop && std::fabs(b.downCm() - 33.24f) < 0.1f, b.downCm());
+    Check("calibrated: standing at the top is not down", !b.crouched());
+    bool down = false;
+    for (float t = 0.0f; t < 0.2f; t += kDt) down = b.Update(95.0f, NAN, s, kDt, 166.2f);
+    Check("calibrated: 25 cm down is no crouch at 166 (it was at 24)", !down);
+    for (float t = 0.0f; t < 0.4f; t += kDt) down = b.Update(80.0f, NAN, s, kDt, 166.2f);
+    Check("calibrated: 40 cm down is", down);
+    // The floor agrees: calibration.ini's height is the standing height.
+    Body g;
+    for (float t = 0.0f; t < 2.0f; t += kDt) g.Update(160.0f, NAN, s, kDt, 166.2f);
+    Check("calibrated: the floor agrees: calibration.ini", g.source() == Source::Calibrated &&
+                                                              g.standing() == 166.2f);
+    // A recenter learns the top again.
+    g.Reset();
+    for (float t = 0.0f; t < 0.5f; t += kDt) g.Update(110.0f, NAN, s, kDt, 166.2f);
+    Check("calibrated: after a recenter the top is learnt again", std::fabs(g.top() - 110.0f) < 1.0f &&
+                                                                     !g.crouched(), g.top());
+}
+
 void TestPresser() {
     Presser p;
     Check("press: a walk presses at once", p.Ask(Act::Crouch, 200.0f, true) == Press::Now);
@@ -345,6 +439,8 @@ int main() {
     TestStandUps();
     TestNotTaken();
     TestPresser();
+    TestLive1618();
+    TestBodyCalibrated();
     std::printf("crouch: self-test %s checks=%d failures=%d\n", g_failures ? "FAILED" : "PASSED",
                 g_checks, g_failures);
     return g_failures ? 1 : 0;

@@ -398,6 +398,8 @@ void SetSettings(bool exists, const std::string& text) {
     }
 }
 
+float CalibratedHeightCm() { return g_heightCm.load(std::memory_order_relaxed); }
+
 void SetCalibration(const std::string& ini) {
     const float h = CalibratedHeight(ini);
     const float was = g_heightCm.exchange(h, std::memory_order_relaxed);
