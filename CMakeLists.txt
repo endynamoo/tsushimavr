@@ -131,6 +131,8 @@ add_library(tsushimavr SHARED
     src/game/SpawnSystem.cpp
     src/game/OniGroupsGame.cpp
     src/game/PracticeYardGame.cpp
+    src/game/InstructionHook.cpp
+    src/game/TrainingYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
     src/game/GenjutsuGame.cpp
@@ -1366,6 +1368,18 @@ add_executable(practice_yard_selftest tests/practice_yard_selftest.cpp)
 target_include_directories(practice_yard_selftest PRIVATE src)
 target_compile_options(practice_yard_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(practice_yard_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the training yard's lessons and coach (TrainingYard.h: the lessons, their
+# wording from the Controls page, the strip's cards, the coach's counts and ticks) (header only). Run:
+#   build/bin/training_yard_selftest.exe
+add_executable(training_yard_selftest tests/training_yard_selftest.cpp)
+target_include_directories(training_yard_selftest PRIVATE src)
+target_compile_options(training_yard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(training_yard_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

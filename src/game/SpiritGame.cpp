@@ -1,4 +1,5 @@
 #include "game/SpiritGame.h"
+#include "game/PracticeYardGame.h"
 
 #include <windows.h>
 
@@ -382,7 +383,19 @@ void NoteImage(const feature::ImageCtx& image) {
     }
     const bool open = g_gate == GateWhy::Open;
     if (gin.title) g_memory.Forget();
-    g_final.store(open && s.finalDeath && g_hooked.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    // The training yard (PracticeYardGame.h): no final death while it runs (its lethal guard keeps
+    // you at 1 health too; this is the second lock).
+    const bool yard = practiceyard::Running();
+    static bool yardSaid = false;
+    if (yard != yardSaid) {
+        yardSaid = yard;
+        if (open && s.finalDeath) {
+            Log("%s: %s", kName, yard ? "the training yard runs: death is NOT final while it does"
+                                      : "the training yard ended: death is final again");
+        }
+    }
+    g_final.store(open && s.finalDeath && !yard && g_hooked.load(std::memory_order_relaxed),
+                  std::memory_order_relaxed);
 
     // Jin's life: the death event, and what final death refused.
     bool healthRead = false, lifeRead = false;

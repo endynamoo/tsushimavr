@@ -415,8 +415,8 @@ void TestMachineYard() {
     Check("yard: Practice yard loads the newest save", o.action == vm::Action::PracticeYard && !o.refused &&
                                                            o.slot == saves[static_cast<size_t>(vm::NewestContinue(saves))].slot);
     Check("yard: busy while it loads", m.page() == vm::Page::Busy);
-    Check("yard: the status says so", m.status().find("practice yard") != std::string::npos);
-    Check("yard: the action is named", std::string(vm::ActionName(vm::Action::PracticeYard)) == "Practice yard");
+    Check("yard: the status says so", m.status().find("training yard") != std::string::npos);
+    Check("yard: the action is named", std::string(vm::ActionName(vm::Action::PracticeYard)) == "Training yard");
     vm::Machine none;
     none.Open(false, false, {}, true, true);
     o = Click(none, vm::Item::PracticeYard);
@@ -425,12 +425,13 @@ void TestMachineYard() {
     off.Open(true, false, saves, true, false);
     o = Click(off, vm::Item::PracticeYard);
     Check("yard: yard off: refused", o.refused && o.action == vm::Action::None);
-    Check("yard: switch off by default", !vm::YardFromText("") && !vm::YardFromText("vr on\n"));
+    Check("yard: switch on by default (a beta gate)", vm::YardFromText("") && vm::YardFromText("vr on\n"));
+    Check("yard: yard off", !vm::YardFromText("vr on\nyard off\n"));
     Check("yard: yard on", vm::YardFromText("vr on\nyard on\n"));
     Check("yard: the last line wins", !vm::YardFromText("yard on\nyard off\n") &&
                                           vm::YardFromText("yard off\nYARD ON  # try it\n"));
-    Check("yard: a comment is no switch", !vm::YardFromText("# yard on\n"));
-    Check("yard: another word is no switch", !vm::YardFromText("yardstick on\n"));
+    Check("yard: a comment is no switch", vm::YardFromText("# yard off\n"));
+    Check("yard: another word is no switch", vm::YardFromText("yardstick off\n"));
     Check("yard: vr is not read as yard", vm::VrFromText("yard off\n"));
 }
 

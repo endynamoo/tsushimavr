@@ -283,6 +283,10 @@ inline constexpr Control kControls[] = {
     // game's own pause menu, Map its map).
     {Group::Menus, L"VR menu, pause", L"Left menu button", L"Start",
      Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
+    // The training yard (2026-12-14, a beta gate; PracticeYard.h, TrainingYard.h): its page in the VR
+    // menu starts it where you stand, with dummies and a lesson strip.
+    {Group::Menus, L"Training yard", L"Menu button, Training yard", L"None",
+     Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     {Group::Menus, L"Choose", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     {Group::Menus, L"Back", L"B button", L"B",

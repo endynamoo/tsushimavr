@@ -215,6 +215,62 @@ void TestYardEnd() {
     Check("end: armed again", y.phase() == py::Phase::Armed && y.falls() == 0 && y.slot(0).made == 0);
 }
 
+// The training yard's additions (docs/TRAINING-YARD-RESEARCH.md): the yard where you stand (no
+// load), Leave, Reset dummies, the far post, and who is held.
+void TestTrainingYard() {
+    // Started from the in-game menu: no load, a short settle.
+    py::Yard y;
+    y.StartHere(5000);
+    Check("here: armed", y.phase() == py::Phase::Armed && y.here());
+    Check("here: settling", y.Step(Playing(6000)).event == py::Event::None);
+    const py::Out o = y.Step(Playing(6000 + py::kHereSettleMs, 0x1000, 100.0f, 200.0f));
+    Check("here: started after the short settle (no load)", o.event == py::Event::Started &&
+                                                               y.phase() == py::Phase::Running);
+    Check("here: the far post 15 m straight ahead", Near(y.post(py::kFarPost)[0], 1600.0f) &&
+                                                       Near(y.post(py::kFarPost)[1], 200.0f));
+    Check("here: the near posts as before", Near(y.post(1)[0], 600.0f));
+    uint64_t now = 6000 + py::kHereSettleMs;
+    // The far post only when wanted.
+    int asked[py::kPosts] = {};
+    for (int k = 0; k < 6; ++k) {
+        const py::Out s = y.Step(Playing(now += 100, 0x1000, 100.0f, 200.0f));
+        if (s.spawn >= 0) {
+            ++asked[s.spawn];
+            y.Made(s.spawn, 0xB0 + static_cast<uintptr_t>(s.spawn), now);
+        }
+    }
+    Check("far: the three near posts asked", asked[0] == 1 && asked[1] == 1 && asked[2] == 1);
+    Check("far: the far post not asked without the bow lesson", asked[py::kFarPost] == 0);
+    py::In bow = Playing(now += 100, 0x1000, 100.0f, 200.0f);
+    bow.farWanted = true;
+    Check("far: asked in the bow lesson", y.Step(bow).spawn == py::kFarPost);
+    y.Made(py::kFarPost, 0xB3, now);
+    Check("far: its member is the yard's", y.PostOf(0xB3) == py::kFarPost);
+    // Reset dummies.
+    Check("reset: done while running", y.ClearSlots(now) && y.resets() == 1);
+    Check("reset: every post empty", y.slot(0).life == py::Life::Empty && y.slot(py::kFarPost).life == py::Life::Empty &&
+                                         y.PostOf(0xB1) < 0);
+    Check("reset: made again at once", y.Step(Playing(now += 100, 0x1000, 100.0f, 200.0f)).spawn == 0);
+    Check("reset: the count kept", y.slot(1).made == 1);
+    // Leave.
+    const py::Out left = y.Stop("Leave");
+    Check("leave: ended, the dummies let go", left.event == py::Event::Ended && left.release &&
+                                                  y.phase() == py::Phase::Off);
+    Check("leave: again does nothing", y.Stop("Leave").event == py::Event::None);
+    Check("reset: not running: refused", !y.ClearSlots(now));
+    py::Yard armed;
+    armed.StartHere(1);
+    const py::Out early = armed.Stop("Leave");
+    Check("leave: before it started: ended, nothing to let go", early.event == py::Event::Ended && !early.release);
+    // Who is held.
+    Check("held: running, anyone", py::HoldThis(true, false, false) && py::HoldThis(true, false, true));
+    Check("held: the partner while not sparring", py::HoldThis(true, true, false));
+    Check("held: not the partner while sparring", !py::HoldThis(true, true, true));
+    Check("held: nobody when the yard is not running", !py::HoldThis(false, false, false) &&
+                                                          !py::HoldThis(false, true, true));
+    Check("posts: the partner is the middle one", py::kSparPost == 1 && py::kSparPost < py::kDummies);
+}
+
 void TestSpawnCaller() {
     Check("caller: the yard is named", std::strcmp(ss::CallerName(ss::Caller::Yard), "yard") == 0);
     const ss::Policy p = ss::PolicyOf(ss::Caller::Yard);
@@ -236,6 +292,7 @@ int main() {
     TestYardStart();
     TestYardDummies();
     TestYardEnd();
+    TestTrainingYard();
     TestSpawnCaller();
     std::printf("practice_yard_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
