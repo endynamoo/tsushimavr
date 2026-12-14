@@ -281,7 +281,7 @@ On **without the file** (probe and cut, following the game's Blood option). Word
 | `head on\|off` | on | a neck cut takes the head |
 | `skip_brutes on\|off` | on | brutes keep their heads |
 | `finisher keep\|replace` | keep | keep: the game's finisher plays and the head comes off in it; replace: the cut kills instead of the finisher |
-| `head_fly clean\|puppet` | clean | clean: the game's own decapitation look (head groups hidden, the stump shown, the skeleton untouched); puppet: the old flying head (its neck stretches; docs/DECAPITATION.md "Bout 322") |
+| `head_fly fragment\|clean\|puppet` | fragment | fragment (2026-12-14): the clean stump AND a flying head, his head's meshes drawn with a palette of their own (docs/DECAPITATION.md "The flying head's own palette"); anything it cannot do falls back to clean. clean: the game's own decapitation look (head groups hidden, the stump shown, the skeleton untouched); puppet: the old flying head (its neck stretches; docs/DECAPITATION.md "Bout 322") |
 | `game_pieces drop\|keep` | drop | a piece the game's finisher left hanging on his joint is let go with the game's own DROP once the ragdoll takes him, or `piece_drop_ms` after his death |
 | `piece_drop_ms <ms>` | 1500 | that wait after his death (0 to 10000) |
 | `piece_away <cm/s>` | 200 | every game piece is pushed this fast away from his body across the ground, and `lift` up (0: the game's own 50 cm/s only) |
