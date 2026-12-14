@@ -31,6 +31,7 @@
 #include "game/StereoGeometryGame.h"  // B12-B, workstream B
 #include "game/StereoHistoryGame.h"  // B12-C
 #include "game/StereoPerfGame.h"  // B13: the frame rate
+#include "game/StereoPassCutGame.h"  // B13-cut: cut_pass=
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
@@ -404,6 +405,7 @@ void Poll(uint64_t now) {
     geometry::Apply(there, text);  // B12-B's words (logged when they change)
     finish::Apply(there, text);  // B12-D: fog_history=, fog_rays=, own_proxy=, particle_eye=
     artifacts::Apply(there, text);  // B13: noise_hold=
+    passcut::Apply(there, text);  // B13-cut: cut_pass=
     stereohistory::OnText(text, now);  // B12-C: its words and its 10 s line
     stereoperf::OnWords(there, text);  // B13: shadow_all=, perf_log=
     bool changed = false;
@@ -438,6 +440,9 @@ bool SecondWanted() {
            !g_paused.load(std::memory_order_relaxed);
 }
 
+// The retry's alert (Install), taken down when the crash guard goes (ClearGuard).
+constexpr const char* kTryingAgainTitle = "NATIVE STEREO: TRYING AGAIN";
+
 std::wstring GuardPath() {
     return g_dir + L"native_stereo_try.txt";
 }
@@ -447,6 +452,7 @@ void ClearGuard(const char* why) {
     g_guardCleared = true;
     DeleteFileW(GuardPath().c_str());
     Log("sync stereo: the crash guard (native_stereo_try.txt) removed: %s", why);
+    xr::debugpanellayer::ClearAlert(kTryingAgainTitle);  // the retry's alert, if still up
 }
 
 void WriteGuard() {
@@ -663,6 +669,11 @@ void OnTemporal(SafetyHookContext& ctx) {
             WriteBytes(camera + kCut, &word, sizeof(word));
             WriteBytes(camera + kCutByte, &byte, sizeof(byte));
             geometry::NoteOwnCut(0);  // B12-B: fade_keep=
+            {  // B13-cut: cut_pass=
+                uint32_t tick = 0;
+                ReadValue(g_base + g_found.frameCounter, &tick);
+                passcut::NoteOwnCut(0, cut, tick);
+            }
             ++g_second.cutsLeft;
         }
     }
@@ -1110,6 +1121,7 @@ void SecondSummary(uint64_t now) {
     finish::Log10s();  // B12-D, while one of its words is on
     stereoperf::Log10s(g_callNames, g_callCount, g_tailNames, g_tailCount);  // B13
     artifacts::Log10s();  // B13, while one of its words is on
+    passcut::Log10s();  // B13-cut, while our cuts are written or cut_pass= is narrowed
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
     st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     st.gpuWaits = st.gpuTimeouts = st.gpuCouldNot = st.submitsAfterEnd = 0;
@@ -1354,6 +1366,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     }
     g_foldOn.store(fold, std::memory_order_relaxed);
     geometry::SetRight(fold, g_foldOffset);  // B12-B: the sky query's right eye
+    passcut::Render(1);  // B13-cut
 
     // The clock frozen, as the game's own frozen tick has it.
     float frozen[kClockFloats];
@@ -1385,6 +1398,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
         WriteBytes(camera + kCut, &word, sizeof(word));
         WriteBytes(camera + kCutByte, &byte, sizeof(byte));
         geometry::NoteOwnCut(1);  // B12-B: fade_keep=
+        passcut::NoteOwnCut(1, cut != 0 ? cut : leftCut, counter);  // B13-cut: a game cut stays
         ++st.cutsRight;
     } else if (ReadValue(camera + kCut, &cut) && cut == 0 && leftCut != 0) {
         WriteBytes(camera + kCut, &leftCut, sizeof(leftCut));
@@ -1424,6 +1438,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     artifacts::AfterSecond(counter);  // B13: fog_still=
     g_foldOn.store(false, std::memory_order_relaxed);
     geometry::SetRight(false, nullptr);  // B12-B
+    passcut::Render(0);  // B13-cut
     for (const int i : kFrozenIndices) {
         WriteBytes(g_base + kGameClock + i * sizeof(float), &clock[i], sizeof(float));
     }
@@ -1799,6 +1814,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     const bool lodFound = geometry::CheckLod(fetch);  // B12-F
     const finish::Places finishFound = finish::CheckPlaces(fetch);  // B12-D
     const artifacts::Places artifactsFound = artifacts::CheckPlaces(fetch);  // B13
+    const uint64_t passCutFound = passcut::CheckSites(fetch);  // B13-cut
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -1849,6 +1865,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         geometry::HookLod(base, lodFound);  // B12-F: after HookOcclusion (its parity reads)
         finish::Hook(base, finishFound);  // B12-D: optional; without it each part as before
         artifacts::Hook(base, artifactsFound);  // B13: optional; without it the game's noise
+        passcut::Hook(base, passCutFound);  // B13-cut: optional; without it cut_pass= does nothing
         Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X) %s", kCascadeFitDone,
             kCascadeSubmit,
             g_cascadesHooked.load() ? "found and hooked: cascades=left puts the right eye's fit "
@@ -1924,6 +1941,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         geometry::Unhook();  // B12-B
         finish::Unhook();  // B12-D
         artifacts::Unhook();  // B13
+        passcut::Unhook();  // B13-cut
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");
@@ -1944,7 +1962,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         Fail(why);
     } else if (s.mode == Mode::On && guardCall == GuardCall::Retry) {
         xr::debugpanellayer::ShowAlert(
-            "NATIVE STEREO: TRYING AGAIN",
+            kTryingAgainTitle,
             "The last start stopped while native stereo was starting (a crash, a hang or a forced "
             "close). Trying again now. If it stops again, the game will tell you and close.",
             kAlertMs);

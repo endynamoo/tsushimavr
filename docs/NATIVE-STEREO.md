@@ -2219,8 +2219,8 @@ stopgap.
 The owner's 10:10 "grass shadows on my forearm" was the game's ambient occlusion (the owner found
 it at 10:14 with AmbientOcclusionQuality on; the baseline has it at 0). Screen-space AO darkens a
 very near surface from the depth behind it; whether the right render's AO reads its own depth and
-camera was not followed here (not in the volumes' 353 values: no AO entry there to clamp). Left for
-its own task.
+camera was not followed here (not in the volumes' 353 values: no AO entry there to clamp). Followed
+in B13-cut (`ao_fresh=`).
 
 ### Log
 
@@ -2252,6 +2252,88 @@ layers ramp in at the view's pace, so turn the head after each change.
 
 Send `tsushimavr.log`: `stereo profile:` lines, `B13 10 s:` (pairs/s, the GPU's ms an image,
 held back by), `foliage: probe:` (the ring and ranges), `shadows: scale=`.
+
+## B13-cut. Which pass shares a history: our cut narrowed (2026-12-14, `cut_pass=`, `ao_fresh=`)
+
+The owner, native stereo on: "when I turn my head side to side ... some shadows are being
+temporally warped left and right ... 10 to 15 m". `history_cut=right` ends it, so a pass that
+reads the camera's cut keeps one history for both eyes; but the same cut also resets the right
+eye's FSR history every frame. Code: `src/game/StereoPassCut.h` (pure, `stereo_pass_cut_selftest`),
+`src/game/StereoPassCutGame.cpp`; call sites in `SyncStereoGame.cpp` marked `B13-cut`. **Not tried
+in the headset.**
+
+**The readers [static].** Every instruction in the render code that reads the main camera's cut
+word `+0x7D8` or byte `+0x7DC`: 32 reads in 29 functions ("passes", numbered 1-29; the log lists
+them at start). B11's ten and B13's eleven are among them, plus `+0x4DB1A0`, `+0x60FB40`,
+`+0x614AFA`, `+0x618E90`, `+0x631B11`, `+0x63C230`, `+0x63D5C0`, `+0x63DA60`, `+0xA747F1`,
+`+0xAF76E0`, `+0xAF9D40`. Left to their own words: the shadow filter's fade `+0x6439B1` and the
+object fades `+0x785793` (`fade_keep=1`), the CPU occlusion `+0x9E5883` (`occlusion_off=`). What is
+known of each: 6 and 8 the exposure's luminance history, 7 the TAA's reset flag (AA `+0x1D40E`), 11
+the volumetric fog's history weight, 12 and 13 the lighting's exposure weights, 15-17 a view's
+history by the cut's kind, 20 the particles' camera, 27 and 28 the SSAO (below); the rest by what
+they do on a cut (`StereoPassCut.h kPasses`).
+
+**The game's ambient occlusion [static].** `+0x60DDC0` picks it by AmbientOcclusionQuality: 0 none,
+1-2 SSAO `+0xAF76E0` (the "screen effect" of B12-C: its histories AA `+0x19948`, `+0x19F70` are
+each eye's own with `history_eyes=1`; its history is used only when its stamp AA `+0x1C008` is the
+last tick's and there is no cut, and its resolve's flag AA `+0x1A598` comes from the cut,
+`+0xAF9D40`), 3 XeGTAO `+0x60D540` (no history; its noise index is AA `+0x1C010` & 63), 4 HBAO+
+`+0x60C0E0`. Each is given the main camera and reads the render's own depth, so the right render's
+AO already reads the right eye's depth and camera. A fade by view depth near the eye would be in
+their shaders (no constant for it in the SSAO's: the depth unpack, the camera's `+0x400` rows,
+sizes): not built. What the forearm may show instead is the SSAO's temporal history (camera-only
+reprojection: a hand that moves on its own keeps the grass's AO from where it was): `ao_fresh=1`.
+
+**The words** (native_stereo.txt, live):
+- `cut_pass=all` (the default): every reader sees `history_cut=`'s cut, as before.
+- `cut_pass=<list>`: only these passes see it (`1-14,20`, or a pass's address `610E20`); every other
+  hooked reader reads the camera as the game had it (no cut), so its history and FSR's (if its
+  reader is not chosen) carry on. `cut_pass=none`: no hooked reader sees it. A list with a typo is
+  ignored (the last good value stays). Our cut only: a cut of the game's (a load, a cutscene) is
+  never hidden, nor a cut the left render had.
+- `ao_fresh=1`: while pairs run, the SSAO's two readers (27, 28) read a cut in every render: the
+  SSAO draws without its history (grainier AO, nothing carried between frames or eyes).
+
+How: a mid hook on each reader; while the cut it reads is ours (history_cut= wrote it for this
+render in this tick and the game's word was 0) and on the main camera, a reader not chosen gets
+the flags or the register of a camera without a cut and skips the instruction (the flags are
+checked against the CPU's own compare in the self-test). Each reader is checked by its bytes at
+start; one not as written is not hooked (logged).
+
+**The log:** at start `sync stereo: B13-cut places: 32 of 32 readers of the camera's cut (29
+passes) found and hooked` and one line per pass `sync stereo: B13-cut pass N: +0x... what`; at each
+change `sync stereo: B13-cut words: cut_pass=... (...)` and `... ao_fresh=N (...)`; every 10 s
+while our cuts are written or a word is set `sync stereo: B13-cut 10 s: cut_pass=...: R renders
+with our cut (G where the game had its own: nothing hidden); reads S seen, H hidden; passes reached
+(reads, h hidden): 2:84 7:84h ...; ao_fresh=N: F SSAO reads given a cut`. The passes reached are
+the only suspects: a pass never reached in a right render with our cut cannot be the warp.
+
+**Also fixed:** the debug panel's alert came back every few seconds after its time was over (the
+panel's own text, or the layer hidden, set its drawn mark to 0 and the same alert looked new):
+"NATIVE STEREO: TRYING AGAIN" kept coming back after the crash guard had passed. An alert now
+shows once per call, and the retry's alert is taken down when the crash guard is removed
+(`xr::debugpanellayer::ClearAlert`).
+
+### Headset test (about 5 minutes, outdoors in the sun, where the warp showed at 10-15 m)
+
+Start with the owner's words (`on`, ..., `history_cut=right`, `fade_keep=1`). Turn the head side to
+side at each step, about 20 s; watch the shadows 10-15 m out.
+
+1. **Add `cut_pass=all`** (as now): no warp. Log: `B13-cut places: 32 of 32`; the 10 s line's
+   passes reached (copy it: these are the suspects).
+2. **`cut_pass=none`**: the warp must come back (if not, the warp's reader is not hooked: say so).
+   The `upscale: fsr per eye` 5 s line: the right eye's resets should drop to a handful.
+3. **`cut_pass=27,28`** (the SSAO only; with AmbientOcclusionQuality on). Warp gone? Then that is
+   it: keep these words, FSR keeps its history.
+4. If not: halves of the passes reached in step 1, e.g. `cut_pass=1-14`, then `15-29`; the half
+   without the warp holds the culprit; halve it again (3-4 more steps). Say the last list that
+   ends the warp.
+5. **AO and the forearm:** hold the forearm 30-50 cm in front of the eyes over grass. **Add
+   `ao_fresh=1`**: does the dark grass on the arm go (the AO grainier)? The 10 s line: `ao_fresh=1:
+   F SSAO reads given a cut` with F about two per render.
+
+Send the log; the lines: `B13-cut places`, `B13-cut words`, `B13-cut 10 s:`, `upscale: fsr per
+eye`, and the list that ended the warp.
 
 ## Sources
 

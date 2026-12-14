@@ -65,6 +65,10 @@ void Destroy();
 // (0: until the game closes). A later call replaces it. Not in safe mode (no layer).
 void ShowAlert(const std::string& title, const std::string& body, uint64_t ms);
 
+// Any thread: the current alert taken down (the panel's own text again) if its title is `title`;
+// any other alert is left. An alert whose time is over is never shown again either way.
+void ClearAlert(const std::string& title);
+
 // Any thread: a short line (a new item: game/ItemBanner.h) on a strip of its own at `yawDeg`
 // left of the view's centre and `pitchDeg` up (negative: down), for `ms` of it in the headset,
 // whether debug_panel.txt is on or not; the panel stays as it is. A later call replaces it. Not in
