@@ -32,6 +32,10 @@ bool Ask(const std::string& effect, bool empowered = false);
 // its cooldown is cleared.
 void Refund(Spell spell, const char* why);
 
+// Any thread: what `spell` costs now, as Ask would ask it (Ki's keys while Ki is on, else
+// jutsu.txt's), for the VR menu's Jutsu page (JutsuLoadout.h).
+Rule CostNow(Spell spell);
+
 // Any thread: jutsu.txt's `key hachiman` (0 none), and the game's image.
 uint64_t FlurryKey();
 uintptr_t Base();

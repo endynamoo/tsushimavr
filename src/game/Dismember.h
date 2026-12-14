@@ -120,6 +120,22 @@ inline constexpr char kGroupWorkerPattern[] =
 inline constexpr char kIsRemovedPattern[] =
     "8B C2 44 8B CA 99 41 83 E1 3F 83 E2 3F 03 C2 C1 F8 06 4C 63 C0 48 8B 81 F0 04 00 00";
 inline constexpr uint32_t kRemovedAt = 0x4F0;  // the removed groups' bits: u64 words
+// DROP_DISMEMBER_FRAGMENT's worker (person, slot), verified 2026-12-14 (disassembly): for each of
+// his children (person+0x2C8, next +0x40) that is a CDismemberFragment of that slot's data, it reads
+// the piece's velocities (+0x93FE50, +0x9402B0), detaches it (+0x849830(piece, 0, 0x13)), makes it
+// dynamic (+0x9E4770(piece+0x300, 2)), gives the velocities back through vtable +0x178 and +0x180
+// and sets its despawn time, as DISMEMBER's -1 path does.
+inline constexpr Piece kDrop = {
+    "DROP_DISMEMBER_FRAGMENT's worker", 0x68FC80,
+    "4C 8B DC 53 41 56 48 81 EC 08 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 70 48 63 C2 "
+    "48 8B D9 4C 8B B4 C1 28 40 00 00",
+    true};
+inline constexpr uintptr_t kChildrenAt = 0x2C8;  // his first child; each child's next at +0x40
+inline constexpr uintptr_t kChildNext = 0x40;
+// In DISMEMBER's frame at the piece's hook (+0x31E): its saved joint argument (r8, -1 or a joint's
+// hash) at rsp+0x120 and the slot's data at rsp+0x110; the person in r15.
+inline constexpr uintptr_t kHookJointAt = 0x120;
+inline constexpr uintptr_t kHookDataAt = 0x110;
 inline constexpr Piece kBloodLevel = {
     "SET_BLOOD_LEVEL's worker", 0x591870,
     "48 89 5C 24 18 56 48 83 EC 30 48 8B D9 0F 29 74 24 20 48 8B 89 E8 02 00 00 0F 28 F2 8B F2 "
@@ -307,6 +323,22 @@ struct Config {
     // `head_fly`, `fly_most`, `head_push`, `head_push_most`, `head_lift`, `head_spin`,
     // `head_seam`, `head_bleed` and `bleed_ms`.
     decap::Settings fly;
+    // dismember (2026-12-14): the game's own pieces (its finishers' arm cuts). `game_pieces
+    // drop|keep`: drop (the default) lets a piece the game left hanging on his joint go (the game's
+    // own DROP_DISMEMBER_FRAGMENT) once the ragdoll takes his body, or `piece_drop_ms` after his
+    // death; keep leaves them as the game has them. `piece_away <cm/s>`: every game piece is also
+    // pushed that fast away from his body across the ground (and `lift` up), so it does not fall
+    // into the corpse (0: the game's own 50 cm/s only).
+    bool dropPieces = true;
+    int pieceDropMs = 1500;    // 0 to 10000
+    float pieceAway = 200.0f;  // 0 to 1000
+    // mushin-dismember (2026-12-14, the owner: "Mushin should dismember every time"): `mushin
+    // always` (the default) makes every kill in Mushin's focus take a part off: the neck or above
+    // the shoulders the head, near an arm that arm (the game's own row), anywhere else the head;
+    // no power, angle or thrust test, and brutes, bosses, `head_gap` and `max` do not refuse it
+    // (only what the game cannot do: no head groups, no rows). `mushin rules` (or `mushin_always
+    // off`) gives Mushin's kills the ordinary rules (its strike still needs no power or angle).
+    bool mushinAlways = true;
     bool said = false;  // a word was given (for the log)
 };
 
@@ -325,7 +357,9 @@ inline bool operator==(const Config& a, const Config& b) {
            a.headRow == b.headRow && a.skipBrutes == b.skipBrutes &&
            a.keepFinisher == b.keepFinisher && a.headMode == b.headMode && a.groups == b.groups &&
            a.headAcross == b.headAcross && a.headPower == b.headPower &&
-           a.headGapMs == b.headGapMs && a.fly == b.fly;
+           a.headGapMs == b.headGapMs && a.fly == b.fly && a.dropPieces == b.dropPieces &&
+           a.pieceDropMs == b.pieceDropMs && a.pieceAway == b.pieceAway &&
+           a.mushinAlways == b.mushinAlways;
 }
 
 inline bool ParsePart(const std::string& w, Part* part, Side* side) {
@@ -453,6 +487,29 @@ inline Config Parse(const std::string& text) {
             number(i + 1, 0.0f, 90.0f, &c.headAcross);
         } else if (w == "head_power") {
             number(i + 1, 0.0f, 3.0f, &c.headPower);
+        } else if (w == "game_pieces" && i + 1 < count &&
+                   (words[i + 1] == "drop" || words[i + 1] == "keep")) {
+            c.dropPieces = words[i + 1] == "drop";
+            ++i;
+        } else if (w == "piece_drop_ms") {
+            float v = static_cast<float>(c.pieceDropMs);
+            number(i + 1, 0.0f, 10000.0f, &v);
+            c.pieceDropMs = static_cast<int>(v);
+        } else if (w == "piece_away") {
+            number(i + 1, 0.0f, 1000.0f, &c.pieceAway);
+        } else if (w == "mushin" && i + 1 < count &&
+                   (words[i + 1] == "always" || words[i + 1] == "rules")) {
+            // mushin-dismember: `mushin always`, `mushin always off`, `mushin rules`.
+            c.mushinAlways = words[i + 1] == "always";
+            ++i;
+            if (c.mushinAlways && i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off")) {
+                c.mushinAlways = words[i + 1] == "on";
+                ++i;
+            }
+        } else if (w == "mushin_always" && i + 1 < count &&
+                   (words[i + 1] == "on" || words[i + 1] == "off")) {
+            c.mushinAlways = words[i + 1] == "on";
+            ++i;
         } else if (w == "head_gap") {
             float v = static_cast<float>(c.headGapMs);
             number(i + 1, 0.0f, 10000.0f, &v);
@@ -658,7 +715,7 @@ struct Swing {
     float across = 0.0f;  // AcrossDegrees
     bool acrossKnown = false;
     // In Mushin's focus (its strike, or any hit in the focus): it is the strike's own firm cut,
-    // so it needs no `power` or angle; still a killing cut, not a thrust, where it lands.
+    // so it needs no `power` or angle; with `mushin always` (mushin-dismember) a thrust too.
     bool mushin = false;
 };
 
@@ -752,6 +809,7 @@ inline const char* WhyText(Why w) {
 // Head) has its own `head_power` and `head_across`; Mushin's strike needs neither.
 inline Why JudgeSwing(const Config& c, const Swing& s, Part part = Part::None) {
     if (!s.killed) return Why::NotKilled;
+    if (s.mushin && c.mushinAlways) return Why::Cut;  // mushin-dismember: every kill
     if (s.thrust) return Why::Thrust;
     if (s.mushin) return Why::Cut;
     const bool neck = part == Part::Head;
@@ -782,6 +840,9 @@ struct Victim {
     int bloodOption = -1;  // -1 not known, 0 off, 1 on
     bool codeFound = true;
     bool faulted = false;
+    // mushin-dismember: a kill in Mushin's focus with `mushin always`: brutes, bosses, `head_gap`
+    // and `max` do not refuse it (the head groups and rows still must be there).
+    bool mushin = false;
 };
 
 inline Why JudgeVictim(const Config& c, const Victim& v) {
@@ -799,7 +860,7 @@ inline Why JudgeVictim(const Config& c, const Victim& v) {
     if (v.rows <= 0) return v.animal ? Why::AnimalNoRows : Why::NoRows;
     if (v.alreadyCut) return Why::AlreadyCut;
     if (v.freeSlots <= 0 && !v.rowArmed && !v.noSlot) return Why::SlotsFull;
-    if (v.piecesAlive >= c.most) return Why::TooMany;
+    if (v.piecesAlive >= c.most && !v.mushin) return Why::TooMany;
     return Why::Cut;
 }
 
@@ -807,9 +868,10 @@ inline Why JudgeVictim(const Config& c, const Victim& v) {
 // a brute (`skip_brutes on`), a boss or duelist, an animal. Jin, allies and horses are
 // JudgeVictim's. `lastHeadMs` is when a head last came off (0 never), for `head_gap`.
 inline Why JudgeHead(const Config& c, const Victim& v, uint64_t now, uint64_t lastHeadMs) {
+    if (v.animal) return Why::AnimalHead;
+    if (v.mushin) return Why::Cut;  // mushin-dismember: every kill (the groups decide later)
     if (v.brute && c.skipBrutes) return Why::Brute;
     if (v.boss) return Why::Boss;
-    if (v.animal) return Why::AnimalHead;
     if (lastHeadMs != 0 && c.headGapMs > 0 && now >= lastHeadMs &&
         now - lastHeadMs < static_cast<uint64_t>(c.headGapMs)) {
         return Why::HeadGap;
@@ -1050,6 +1112,119 @@ inline bool AtNeck(const float at[3], const float* neck, const float head[3], fl
     return std::isfinite(*distance) && *distance <= kHeadRadius;
 }
 
+// --- Mushin: every kill dismembers (mushin-dismember, 2026-12-14) -------------------------------
+// The owner: "Mushin should dismember every time." Bout of 2026-12-14 15:15: Mushin's strike
+// killed a Halberdman at 130 cm (the body, by height) and nothing came off ("no row is known for
+// the part struck"): the rows are his arms and the head, and a body cut named neither. In Mushin
+// (`mushin always`) the part is the nearest one that comes off: the neck where the blade met it,
+// the head above his shoulders, an arm near one (the game's own row for it, as its finishers cut
+// it), and anywhere else the head, Mushin's signature.
+
+// His arm joints by name (docs/JIN-APPEARANCE.md, Appearance.h: enemies share Jin's names):
+// [side][0 shoulder (`l_arm`, the upper arm's root), 1 elbow (`l_forearm`), 2 wrist (`l_hand`)].
+inline constexpr uint64_t kArmJoints[2][3] = {
+    {GameHash("l_arm"), GameHash("l_forearm"), GameHash("l_hand")},
+    {GameHash("r_arm"), GameHash("r_forearm"), GameHash("r_hand")},
+};
+// How near an arm the blade must meet him for that arm (cm from the upper arm or forearm).
+inline constexpr float kMushinArmRadius = 15.0f;
+
+struct MushinBody {
+    float at[3] = {};          // where the blade met him (world, cm)
+    float height = NAN;        // above his feet
+    Part struck = Part::None;  // as Prepare told it (his neck joints, Jin's bone, or height)
+    Side struckSide = Side::Any;
+    bool arm[2] = {};          // the side's three joints read (0 left, 1 right)
+    float joint[2][3][3] = {}; // [side][shoulder, elbow, wrist][xyz]
+    bool armRow[2] = {};       // he has the game's row for that arm (ChooseRow): it can come off
+};
+
+struct MushinAim {
+    Part part = Part::None;
+    Side side = Side::Any;
+    float armDistance = NAN;  // cm to the nearest arm read, NAN if none
+    const char* why = "";
+};
+
+inline float ArmDistance(const MushinBody& b, int side) {
+    if (!b.arm[side]) return NAN;
+    float t = 0.0f;
+    const float upper = SegmentDistance(b.at, b.joint[side][0], b.joint[side][1], &t);
+    const float fore = SegmentDistance(b.at, b.joint[side][1], b.joint[side][2], &t);
+    return upper < fore ? upper : fore;
+}
+
+inline MushinAim AimMushin(const Config& c, const MushinBody& b) {
+    MushinAim a;
+    if (!c.head && !c.arms) {
+        a.why = "`parts` names neither the head nor the arms";
+        return a;
+    }
+    // The nearest arm read, and Jin's own bone when the blade met an arm of his rig.
+    int nearArm = -1;
+    for (int s = 0; s < 2; ++s) {
+        const float d = ArmDistance(b, s);
+        if (std::isfinite(d) && (nearArm < 0 || d < a.armDistance)) {
+            nearArm = s;
+            a.armDistance = d;
+        }
+    }
+    if (b.struck == Part::Arm && b.struckSide != Side::Any) {
+        nearArm = b.struckSide == Side::Left ? 0 : 1;
+        a.armDistance = 0.0f;
+    }
+    // The nearest arm that can come off (its row), for when the head may not.
+    int rowArm = -1;
+    float rowD = 1e30f;
+    for (int s = 0; s < 2; ++s) {
+        const float d = ArmDistance(b, s);
+        if (b.armRow[s] && (rowArm < 0 || (std::isfinite(d) && d < rowD))) {
+            rowArm = s;
+            rowD = std::isfinite(d) ? d : 1e30f;
+        }
+    }
+    const auto head = [&](const char* why) {
+        if (c.head) {
+            a.part = Part::Head;
+            a.why = why;
+        } else if (c.arms && rowArm >= 0) {
+            a.part = Part::Arm;
+            a.side = rowArm == 0 ? Side::Left : Side::Right;
+            a.why = "the head is not in `parts`: his nearest arm with a row";
+        } else {
+            a.why = "the head is not in `parts` and no arm of his has a row";
+        }
+        return a;
+    };
+    if (b.struck == Part::Head) return head("the neck, where the blade met him");
+    // Above his shoulders: his shoulder joints, else the neck's height (DamagePower.h's line).
+    float shoulder = -1e30f;
+    for (int s = 0; s < 2; ++s) {
+        if (b.arm[s] && b.joint[s][0][2] > shoulder) shoulder = b.joint[s][0][2];
+    }
+    const bool shoulders = shoulder > -1e29f;
+    if (shoulders ? b.at[2] > shoulder : PartAtHeight(b.height) == Part::Head) {
+        return head(shoulders ? "above his shoulders: the head" : "at the neck's height: the head");
+    }
+    if (nearArm >= 0 && a.armDistance <= kMushinArmRadius) {
+        if (c.arms && b.armRow[nearArm]) {
+            a.part = Part::Arm;
+            a.side = nearArm == 0 ? Side::Left : Side::Right;
+            a.why = "nearArm his arm: the game's own arm cut";
+            return a;
+        }
+        return head(!c.arms ? "nearArm his arm, but the arms are not in `parts`: the head"
+                            : "nearArm his arm, but he has no row for it: the head");
+    }
+    return head("elsewhere on him: the head, Mushin's signature");
+}
+
+// An arm Mushin aimed at that the game would not cut (no row after all, his slots taken, the
+// row's setup refused): the head instead, so the kill still dismembers.
+inline bool MushinFallsBack(Why why) {
+    return why == Why::NoRow || why == Why::SlotsFull || why == Why::NotLimb;
+}
+
 // --- The push ----------------------------------------------------------------------------------
 // The piece's velocity (cm/s): along the blade's motion at `push` of its speed, at most
 // `pushMost`, and `lift` up. The game's own is 50 cm/s along the piece's own motion.
@@ -1061,6 +1236,79 @@ inline float Push(const Config& c, const float move[3], float out[3]) {
         out[k] = speed > 1e-3f ? move[k] / speed * along : 0.0f;
     }
     out[2] += c.lift;
+    return Length(out);
+}
+
+// --- The game's own pieces (2026-12-14) -----------------------------------------------------------
+// The owner: "there's still a mingling of meshes when ... the limbs pop off". The mod never cuts an
+// arm itself; the game's finishers do. DISMEMBER with a joint (not -1) does not fling the piece: it
+// attaches it to that joint of his (+0x93E340(piece, person, index, 0x13), DISMEMBER +0x3EF) until
+// the script's DROP_DISMEMBER_FRAGMENT lets it go. Once the mod's ragdoll owns his pose, a piece
+// still hanging there is carried by his ragdolled (and hidden) limb, through his body, and the
+// script's DROP may never come. And a piece let go falls at the game's 50 cm/s straight into the
+// corpse, which the game's physics does not see (the ragdoll is the mod's).
+
+inline constexpr uint64_t kGamePieceWatchMs = 8000;  // a game piece is watched this long
+
+struct GamePieceSeen {
+    bool attached = false;   // still one of his children (person+0x2C8)
+    bool dead = false;       // his life state is dead
+    bool ragdolled = false;  // the mod's ragdoll owns his pose
+    bool pushed = false;     // pushed away already
+    uint64_t ageMs = 0;      // since the game cut it
+    uint64_t deadMs = 0;     // since he was first seen dead (0 while alive)
+};
+
+enum class PieceStep : uint8_t { Wait, Drop, Push, Done };
+
+inline const char* PieceStepName(PieceStep s) {
+    switch (s) {
+        case PieceStep::Wait: return "wait";
+        case PieceStep::Drop: return "drop";
+        case PieceStep::Push: return "push";
+        default: return "done";
+    }
+}
+
+inline PieceStep NextPieceStep(const Config& c, const GamePieceSeen& s) {
+    if (s.ageMs > kGamePieceWatchMs) return PieceStep::Done;
+    if (s.attached) {
+        if (!c.dropPieces) return PieceStep::Done;
+        if (s.ragdolled) return PieceStep::Drop;
+        if (s.dead && s.deadMs >= static_cast<uint64_t>(c.pieceDropMs)) return PieceStep::Drop;
+        return PieceStep::Wait;
+    }
+    if (!s.pushed && c.pieceAway > 0.0f) return PieceStep::Push;
+    return PieceStep::Done;
+}
+
+// A piece's new velocity (cm/s): its own `now`, plus `away` across the ground from his body's middle
+// `body` towards the piece's joint `at` (his body's middle to the cut limb: sideways off him), and
+// up at least `lift`; at most `most` in all. With no way across the ground from the places, the
+// piece's own way across the ground; with none either, +X.
+inline float AwayVelocity(const float body[3], const float at[3], const float now[3], float away, float lift,
+                          float most, float out[3]) {
+    float v[3];
+    for (int k = 0; k < 3; ++k) v[k] = std::isfinite(now[k]) ? now[k] : 0.0f;
+    float d[2] = {at[0] - body[0], at[1] - body[1]};
+    float n = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+    if (!(n >= 1.0f) || !std::isfinite(n)) {
+        d[0] = v[0];
+        d[1] = v[1];
+        n = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+        if (!(n >= 1.0f)) {
+            d[0] = 1.0f;
+            d[1] = 0.0f;
+            n = 1.0f;
+        }
+    }
+    out[0] = v[0] + d[0] / n * away;
+    out[1] = v[1] + d[1] / n * away;
+    out[2] = (v[2] > 0.0f ? v[2] : 0.0f) + lift;
+    const float speed = Length(out);
+    if (most > 0.0f && speed > most) {
+        for (int k = 0; k < 3; ++k) out[k] *= most / speed;
+    }
     return Length(out);
 }
 
@@ -1096,6 +1344,7 @@ struct Found {
     uint32_t setup = 0, dismember = 0, pieceHook = 0, bloodLevel = 0, bloodAt = 0, groups = 0;
     uint32_t bloodOption = 0;  // the option's byte, or 0
     uint32_t removeGroup = 0, addGroup = 0, isRemoved = 0;  // DISMEMBER's own calls
+    uint32_t drop = 0;  // DROP_DISMEMBER_FRAGMENT's worker (2026-12-14)
     bool cut() const { return setup && dismember; }
     bool ownHead() const { return removeGroup && addGroup && isRemoved; }
 };
@@ -1132,6 +1381,7 @@ Found Locate(Fetch&& fetch, Find&& find) {
     f.bloodLevel = at(kBloodLevel);
     f.bloodAt = at(kBloodAt);
     f.groups = at(kGroups);
+    f.drop = at(kDrop);
     // The option: the writer's movzx reads it, and its lea names "show_blood".
     if (const uint8_t* w = fetch(kBloodOption.rva, 15); Matches(w, kBloodOption.pattern)) {
         const uint32_t option = Target(kBloodOption.rva, w, 4, 8);
@@ -1155,7 +1405,8 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
         "arms); head_row %s (row %d); the head %s, %s; a neck kill with power %.2f or more "
         "(`head_power`%s), %.0f deg or more across the neck (`head_across`), at most one head per "
         "%d ms (`head_gap`), never a boss, duelist or animal, Mushin's strike always firm; "
-        "%s; the group probe %s",
+        "%s; the group probe %s; the game's own pieces: %s, pushed %.0f cm/s away from his body; "
+        "Mushin: %s",
         c.cut ? "the cut ON" : "the cut off", c.probe ? ", the probe ON" : ", the probe off",
         c.power, c.across, c.head ? " head" : "", c.arms ? " arms" : "", c.legs ? " legs" : "",
         c.push, c.pushMost, c.lift, c.blood,
@@ -1171,7 +1422,15 @@ inline int DescribeConfig(const Config& c, char* out, size_t size) {
                          "he dies in it"
                        : "a killing cut that qualifies takes the part off instead of the game's "
                          "finisher",
-        c.groups ? "ON (every group of each enemy kind, once)" : "off (`groups`)");
+        c.groups ? "ON (every group of each enemy kind, once)" : "off (`groups`)",
+        c.dropPieces ? "one left hanging on his joint is dropped when the ragdoll takes him or after "
+                       "`piece_drop_ms`"
+                     : "kept as the game has them (`game_pieces keep`)",
+        c.pieceAway,
+        c.mushinAlways ? "EVERY kill in its focus dismembers (`mushin always`: the neck or above the "
+                         "shoulders the head, near an arm that arm, else the head; no power, angle, "
+                         "brute, boss, `head_gap` or `max` refusal)"
+                       : "its kills follow the rules above (`mushin rules`)");
 }
 
 }  // namespace tsv::dismember

@@ -1,4 +1,4 @@
-> **🛤️ Beta week: the beta lands Friday, December 18.** This week is a feature freeze: native stereo finished, fortresses that react when you win or lose them, new Oni enemies, the secret jutsu Shuradō: Kanashibari, and the VR menu. Then polish. [The plan](#beta-week-december-1418) · Latest: [v0.3.2](docs/release-notes/v0.3.2.md), 🧪 native stereo in the launcher.
+> **⛩ Out now: v0.3.3, Ryōgan (両眼, "Both Eyes").** Native stereo with both eyes right (verified in the headset), and **FSR 4 per eye** as its default anti-aliasing. Plus: 🧪 fortresses that react when you win or lose them, 🧪 Legends Oni with their masks, ✅ the training yard, 🧪 ⛩ Shuradō: Kanashibari (preview), 🧪 the jutsu loadout, 🧪 Make your samurai v1, 🧪 the VR inventory, 🧪 spawn zones, 🧪 flying heads and Mushin dismembering every kill, 🧪 the back slot and the belt, 🧪 the forearm twist, ✅ enemy voices slowed in Mushin, and the launcher's new Graphics page. [Release notes](docs/release-notes/v0.3.3.md) · The beta: **Friday, December 18**.
 
 <p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
@@ -11,20 +11,16 @@
 
 # Genkō: Fallen Tsushima
 
-*Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world Jin died on the bridge, and Tsushima has fallen.*
+*Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling pre-beta: v0.3.2, the Shura update (修羅)** · Total working hours: **146** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling pre-beta: v0.3.3, Ryōgan (両眼)** · Total working hours: **153** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
-> **Ki (気) replaces cooldowns.** Skills and jutsu cost Ki, and nothing has a cooldown: you "cool down" when you die. See [Ki](#ki-instead-of-cooldowns).
-
-> **Jin buffs incoming.** Combat is tough right now. The plan is to buff both sides each update, Jin and the enemies, until it gets truly wild, and only then think about nerfing anything.
-
-A **VR-first total conversion built on Ghost of Tsushima: Director's Cut** (PC). You play in
-first person in a headset. Jin's body follows yours, and you fight with your own hands: draw,
-swing, parry, throw and pull back the katana and the tanto, punch and parry with your
-forearms, shoot the bow and throw gadgets.
+A **VR-first total conversion** for the PC version of Ghost of Tsushima: Director's Cut (you need the game). You
+play in first person in a headset. The body follows yours, and you fight with your own hands: draw, swing, parry,
+throw and pull back the katana and the tanto, take the enemies' own weapons, punch and parry with your forearms,
+shoot the bow, throw gadgets, and cast jutsu with hand signs.
 
 **▶ Dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)** · [The alpha trailer (47 s)](https://github.com/endynamoo/tsushimavr/releases/download/v0.1.263/TsushimaVR-trailer.mp4)
 
@@ -38,89 +34,73 @@ forearms, shoot the bow and throw gadgets.
 >
 > **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
 
-## Beta week (December 14–18)
+## Stairway to Beta (December 14–18)
 
-The beta is a **feature freeze**: everything below goes in this week, then we polish it as smooth as we can.
+Beta week is a **feature freeze**: everything for the beta goes in this week, then we polish it as smooth as we can.
 Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks what stays experimental.
 
-- **Done already:** fundamental combat, jutsu (one-handed too), ragdoll deaths and a more physical body.
-- **Monday:** 🧪 **native stereo, finished**: the same detail radius in both eyes, FSR with its own history in each eye,
-  a higher frame rate, and the last flicker between the eyes. A check that the intro rides through to the beach.
-- **The world reacts:** 🏯 **fortresses that win and lose.** Free one and it's restored: villagers come back, then
-  shops. Lose one and the Mongols fortify it, with more of their culture around it and more enemies. Plus 👹 **Legends
-  Oni** with their masks and rules, ⛩ **Shuradō: Kanashibari** (a preview), and one collision layer that every weapon
-  inherits, so enemy weapons collide with everything.
-- **The VR menu:** equipment and the war table on one menu, research into the VR menu replacing the game's own
-  inventory, a **jutsu loadout** you equip yourself, research for a **samurai creator** (heads, bodies, voices), and
-  cleaner dismemberment.
-- **If there's room:** the samurai creator's first version, and claws and gauntlets (research).
-- **PSVR2:** a d-pad remap, a first-run controls card and fixes from a tester's video. Without the headset in-house
-  these ship 🧪 experimental until testers confirm them.
-- **Thursday:** the freeze: crashes, smoothness, notes. **Friday: the beta.**
+- **Day 1 (Monday), shipped as v0.3.3 Ryōgan:** native stereo finished and verified in the headset, FSR 4 per
+  eye, and the beta's content: fortress reactions, Legends Oni with masks, the training yard, Shuradō: Kanashibari,
+  the jutsu loadout, Make your samurai and the VR inventory ([what's in it](#the-latest-release-v033-ryōgan)).
+- **Next:** a reliable crouch, then the sneaking rebuild; equipment and loot v2 in the VR menu; the game's own frame
+  generation per eye; Mushin and the back slot polished.
+- **Thursday:** 🧪 XeSS and DLSS per eye (Intel and NVIDIA cards), then the freeze: crashes, smoothness, notes.
+- **Friday, December 18: the beta.**
 
-**After the beta:** small ways to gather resources at freed villages and stables (fishing a pond, picking herbs).
+## The latest release: v0.3.3, Ryōgan
 
-## The latest release: v0.3.1, the Shura hotfix
+[v0.3.3](docs/release-notes/v0.3.3.md) (2026-12-14), **Ryōgan (両眼), "Both Eyes"**: the big goal of the week, native
+stereo with FSR, is done. ✅ is verified in the headset; 🧪 is new and not verified yet.
 
-[v0.3.1](docs/release-notes/v0.3.1.md) (2026-12-12) is a hotfix on top of the pre-beta:
+- ✅ **Native stereo, both eyes right:** the same detail radius in both eyes, the right eye's own shadows, fog and
+  histories, and no flicker. It's the recommended way to play ([picture settings](#picture-native-stereo-and-fsr-4)).
+- ✅ **FSR 4 per eye:** each eye keeps its own FSR history. With native stereo it's the default anti-aliasing.
+- ✅ **The training yard:** learn and practise every move from the VR menu, with dummies, a coach strip and a
+  sparring partner. You can't die there, and ammo isn't used up.
+- ✅ **Enemy voices slow down in Mushin**, with the world.
+- ✅ **The thumb rest is Yes or No**, and the horse call works again with it.
+- ✅ **The intro:** getting off the horse anytime during the beach charge starts the spirit start.
+- 🧪 🏯 **Fortresses react:** free one and it's restored (villagers come back, then shops in Komatsu and Azamo); lose
+  one and it's fortified, levels 1 to 3 (more enemies, Oni, alarms, smoke, a counter wave). The War table shows the
+  levels. Only the mod's own save is touched, backed up first.
+- 🧪 👹 **Legends Oni with their Oni masks** and their class rules.
+- 🧪 ⛩ **Shuradō: Kanashibari** (preview): a secret jutsu. Find the sign.
+- 🧪 **The VR menu:** the jutsu loadout (6 slots), **Make your samurai** v1 (hair, beard, class look, mask, helmet,
+  class sounds, with an out-of-body preview), the VR inventory v1 (wear, stash, drop; the game's Gear tab sends you
+  here), and the War table map, north up with "you are here".
+- 🧪 **Spawn zones:** about 300 automatic zones plus your own marks (Ctrl+F7 or the War table), all 5 groups of the
+  dead, freed areas quiet and fortified areas busier.
+- 🧪 **Dismemberment:** a truly flying head over a clean stump, arms that drop free, and **Mushin dismembers every
+  kill**.
+- 🧪 **Weapons:** one collision layer for every weapon (any held weapon collides with any other; shields and maces
+  have real shapes), the **back slot** (sling a taken weapon over your right shoulder; a shield goes on the forearm),
+  and the **gadget belt** at your real belt line.
+- 🧪 **The body:** the forearm twist spread along the forearm (no "lollipop" wrist), Mushin in the air, and the
+  crouch rebuilt as one decision, sized by your calibration (still unreliable, see [Known issues](#known-issues)).
+- 🧪 **The launcher's Graphics page:** Headset and Scale as the main control, "Recommended: FSR 4 (tested)", a VR
+  upscaling pick, no V-Sync in VR, and the tested native stereo set baked in.
+- 🧪 **Also:** a loading circle during the mod's fades, gadgets drawn at the game's depth and lit by its sun, a
+  performance meter, and PSVR2 polish (a first-steps card, Handedness, a Sense grip grace).
 
-- 🧪 **Native stereo:** both eyes rendered in the same frame, each with its own buffers, shadows, fog and
-  anti-aliasing history. It's opt-in (Graphics → 🧪 Native stereo) and heavier than alternate eye rendering. Use
-  **SMAA** with it ([picture settings](#picture-native-stereo-and-resolution)).
-- **The thumb-rest hotfix:** on controllers without a thumb rest (PSVR2, Index, Vive, WMR, Pico), your thumb resting
-  on the stick works instead, for the horse call, the one-hand seal, Raiken, Ibuki and the challenge start. Pick it
-  in the launcher: Controls → 🧪 Thumb rest (Auto, Yes or No).
-- **A sharper picture:** the game always runs in Window mode, so the resolution you pick reaches the headset, and
-  Auto uses your headset's own eye size. 🧪 Headset presets and a 50–200% Scale on the Graphics page.
-- **Fewer crashes after dying,** fixed at the source.
-- **Brute gear:** pick up Heavy Shieldmen's shields (still to block, swung to parry) and brutes' maces and axes.
-  Dropped enemy gear stays about 2 minutes.
-- **Calibration once:** only on your first start; Recalibrate is on the VR main menu.
+### Earlier updates
 
-### The pre-beta: v0.3.0, the Shura update
+- [v0.3.2](docs/release-notes/v0.3.2.md) (2026-12-12): 🧪 native stereo in the launcher.
+- [v0.3.1](docs/release-notes/v0.3.1.md) (2026-12-12), the Shura hotfix: native stereo opt-in, the thumb on the stick,
+  Window mode and headset resolution, fewer crashes after dying, brute gear, calibration once.
+- [v0.3.0, the Shura update (修羅)](docs/release-notes/pre-beta-draft.md) (2026-12-11), the pre-beta: jutsu, Ki
+  instead of cooldowns, Raiken and Ibuki, parries only, dash-kills, enemy pole weapons, decapitations.
+- [v0.2.36, the Onryō update](https://github.com/endynamoo/tsushimavr/releases/tag/v0.2.36) (2026-12-10): Onryō's
+  Leap, running by swinging your arms, Ikken Nitō, bare hands, enemies' swords.
+- [v0.2.0, the Samurai update](CHANGELOG.md) (2026-12-09): the spirit start, bigger enemy groups, the challenge's
+  chain-slash, the mod's own VR menu.
+- [v0.1.263, the first open alpha](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.263) (2026-12-05).
 
-The pre-beta (2026-12-11) is a full release on top of the Onryō update; its
-[release notes](docs/release-notes/pre-beta-draft.md) and [the changelog](CHANGELOG.md) list everything. Fixes after
-it ship as rolling updates (the version on the top line). The highlights:
-
-- **The spawner crash fixed at its root,** and a crash at Jin's death guarded against.
-- **Perfect parries count in the game:** the mod's perfect is the game's own perfect parry (seen in the headset).
-- **The stuck "New Ghost Weapon" card is gone,** switched off where the game makes it.
-- 🧪 **Jutsu:** seven hand-sign spells, cast with both hands (empowered), one hand while the other holds a weapon,
-  or two fists in hand-to-hand. Genjutsu is new: the next blow that would kill you swaps you with your killer.
-- 🧪 **Ki instead of cooldowns:** one pool of up to 5 Ki for every skill and jutsu, earned by fighting well.
-- 🧪 **Raiken** (Mushin for your fists) and **Ibuki** (a breath that fills your Ki), from a karate stance.
-- 🧪 **Parries only:** a still blade no longer blocks; swing into the attack to parry.
-- 🧪 **Dash-kills:** after a perfect parry or a perfect dodge, your next swing dashes Jin in and kills.
-- 🧪 **The punch dash:** punch at an enemy a few metres away and Jin dashes in with the blow.
-- 🧪 **Enemy weapons:** swords, spears, halberds, pikes, glaives and bladed staffs, two hands steering a pole.
-- 🧪 **Decapitations:** a hard killing cut across the neck takes the head off (not brutes, bosses or duelists).
-- 🧪 **The view in finishers and assassinations:** an enemy's head or body that comes into the eye is
-  gently pushed out of the view and hidden until the kill ends, instead of being cut open.
-- 🧪 **Hit reactions** (off by default): a punch snaps an enemy's head back with the blow.
-- 🧪 Groundwork: the game's 80 weapon types read for future weapons, the Legends spawn-in effect for the spirit,
-  and a log-only probe for mesh slicing.
-
-### The update before it: v0.2.36, the Onryō update
-
-[v0.2.36](https://github.com/endynamoo/tsushimavr/releases/tag/v0.2.36) (2026-12-10). What's new in it is marked
-**New:** under [Features](#features). The highlights:
-
-- **Onryō's Leap:** Jin jumps about 2.5 times higher, leaps again in mid-air, and takes no fall damage.
-- **Run by swinging your arms,** up to twice Jin's sprint.
-- **New ways to fight:** both blades in one fist (Ikken Nitō), a sword in one hand and a fist in the other, bare
-  hands, and enemies' swords taken with a force pull.
-- **Skills:** Mushin keeps Jin at full speed and drains Resolve; Chi-Homura's blade burns black and red.
-- **The tanto:** a held trigger makes a neck or head stab the game's own assassination.
-
-The update before it, **0.2, the Samurai update** (2026-12-09), brought the spirit start, bigger enemy groups, the
-challenge's chain-slash and the mod's own VR menu.
+Everything else is in [the changelog](CHANGELOG.md).
 
 ## Download and play
 
 **Get the newest release:** [Releases](https://github.com/endynamoo/tsushimavr/releases/latest). Each one has the
 launcher (`TsushimaVR.exe`) and the zip, with the install steps on the release page ([installing](docs/INSTALL.md)).
-The first open alpha was [v0.1.263](https://github.com/endynamoo/tsushimavr/releases/tag/v0.1.263) (2026-12-05).
 
 You need Ghost of Tsushima: Director's Cut on PC, an OpenXR headset with motion controllers, and a GPU that can
 render the game twice. The launcher checks the game's version, the gamepad driver (ViGEmBus) and the OpenXR runtime
@@ -130,44 +110,51 @@ before you play.
 launcher, tick **Auto update (recommended)** on the home screen, or use **Settings → Help → Check updates**. The
 version you're on is shown under the launcher's name.
 
-> **⚠️ Back up your save.** 0.2, 0.3 and the coming updates (the Big Crunch) change the game's own progress. They complete
-> story tasks (0.2's spirit start completes the prologue), free and retake villages, and keep their own save next to
-> the game's. Back up your save folder before playing (`Documents\Ghost of Tsushima DIRECTOR'S CUT\`, one folder per
+> **⚠️ Back up your save.** 0.2, 0.3 and the coming updates change the game's own progress. They complete story
+> tasks (the spirit start completes the prologue), free and retake villages, and keep their own save next to the
+> game's. Back up your save folder before playing (`Documents\Ghost of Tsushima DIRECTOR'S CUT\`, one folder per
 > Steam account; with OneDrive it's under `OneDrive\Documents`), and use a **fresh save slot** for the mod, not your
 > main playthrough.
 
 **How to play:**
 
-1. **Start a New game in VR.** The intro ride plays in the headset; when the horse goes down the screen fades, and you
-   wake on the shore as the spirit of Jin, an adult and alone, with your katana, tanto and armour. If you can't move
-   on the shore, restart the game.
-2. **Play the open world:** fight, explore and ride. The controller's menu button opens the mod's VR menu; the
-   game's own menus are under **Game menu** there, on a floating screen. Sometimes you have to hold A or press B to
-   leave them.
-3. **Tell us what breaks.** Please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the
-   launcher's report, the mission's name and what happened. Check [Known issues](#known-issues) first. Most new
-   features have an off switch in the launcher if something feels wrong.
+1. **Start a New game in VR.** The intro ride plays in the headset. When the horse goes down (or when you get off
+   it during the beach charge) the screen fades, and you wake on the shore as the onryō, alone, with your katana,
+   tanto and armour. If you can't move on the shore, restart the game.
+2. **Learn the moves in the training yard:** the menu button opens the mod's VR menu; pick **Training yard**.
+3. **Play the open world:** fight, explore, ride, and free (or lose) the fortresses. The game's own menus are under
+   **Game menu** in the VR menu, on a floating screen. Sometimes you have to hold A or press B to leave them.
+4. **Tell us what breaks.** Please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the
+   launcher's report, where you were and what happened. Check [Known issues](#known-issues) first. Most features
+   have an off switch if something feels wrong ([mod settings](docs/MOD-SETTINGS.md)).
 
-### Picture: native stereo and resolution
+**Seated play is supported.** Calibrate the way you'll play: the crouch's depth and the belt's height follow your
+calibration, so a seated player isn't crouched and the belt gadgets sit where your hands find them.
 
-All on the launcher's **Settings → Graphics** page. The ones marked 🧪 are experimental: new, not fully tested, and
-they may change.
+### Picture: native stereo and FSR 4
 
-![Graphics: the presets, the game's settings, the experimental Headset, Scale and Native stereo, and the SMAA note](assets/launcher-graphics.png)
+All on the launcher's **Settings → Graphics** page. The ones marked 🧪 are experimental in the launcher: new, and they
+may change.
 
-- 🧪 **Headset:** presets for the Quest 2, 3, 3S and Pro, PSVR2, Index, Pico 4, Pimax, Bigscreen Beyond 2,
-  Reverb G2 and Vive Pro 2. **Auto** uses your headset's own eye size.
-- 🧪 **Scale:** 50% to 200% on top of the headset's size. Higher is sharper but slower. If the picture is blurry,
-  pick your headset's preset or raise the scale.
-- The game always runs in **Window** mode, so the size you pick reaches the headset, not your monitor's.
-- 🧪 **Native stereo** (off by default, opt in): both eyes rendered in the same frame. Off, the mod uses **alternate
-  eye rendering**: one eye per game frame, so the two eyes are a frame apart, and a smooth 72 pairs a second needs
-  about 144 fps. Native stereo is heavier: at the headset's full size, expect about 40 frames per eye on a high-end
-  card. Lower the Scale for more speed.
-- **Use SMAA with native stereo.** SMAA T2x works too and is your choice: sharper edges, and it may blend motion a
-  little. FSR, DLSS and XeSS for native stereo are being worked on (for now they keep one history that mixes the
-  eyes). The launcher picks SMAA for VR by itself, and its last line on the Graphics page says what it picked and why.
-- Leave **frame generation off** in VR: it gives the headset nothing (see [Known issues](#known-issues)).
+![Graphics: the Headset and Scale at the top, native stereo, the FSR 4 recommendation, the presets, and the VR upscaling](assets/launcher-graphics.png)
+
+- **Headset and Scale, the main graphics control (top of the page):** they set how many pixels each eye renders,
+  the biggest effect on sharpness and frame rate. Start at your headset's preset, 100%; lower it for more frame rate,
+  raise it for sharpness. Presets for the Quest 2, 3, 3S and Pro, PSVR2, Index, Pico 4, Pimax, Bigscreen Beyond 2,
+  Reverb G2 and Vive Pro 2; **Auto** uses your headset's own eye size. The Scale goes from 50% to 200%. The game
+  always runs in **Window** mode, so the size you pick reaches the headset, not your monitor's.
+- **Native stereo, the recommended way to play:** pick **On** (or **On, alternating eyes if it fails**) at
+  Graphics → 🧪 Native stereo. Both eyes are rendered in the same frame, each with its own buffers, shadows, fog and
+  histories, and the tested settings are baked in. Verified in the headset: both eyes right, no flicker. Off, the
+  mod uses **alternate eye rendering**: one eye per game frame, so the two eyes are a frame apart.
+- **Recommended: FSR 4 per eye (tested).** With native stereo, each eye gets its own FSR history, and the VR
+  anti-aliasing's **Automatic** gives you FSR native AA per eye, lightly sharpened. Tested on an AMD Radeon RX 9000
+  (FSR 4, from AMD's driver); other cards get the game's FSR. **FSR Quality upscaling** (VR upscaling) gives the most
+  frame rate. SMAA stays as an option.
+- 🔜 **DLSS and XeSS per eye are coming** (they stay selectable, marked as not per eye yet).
+- 🔜 **VR frame generation isn't offered yet:** the launcher hides the box in VR, and the game's own frame generation
+  stays off in the headset (it mixes the eyes). The Flat settings keep it, and V-Sync (V-Sync is hidden in VR: the
+  headset paces the frames).
 
 ## Controls
 
@@ -178,20 +165,22 @@ they may change.
 | Left stick | Move where you look |
 | Right stick | Turn |
 | Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes). With the tanto in hand and an enemy in front: Kage-Kubi |
-| Hold the right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
+| Hold the right stick click, then push the left stick | D-pad, on every controller (PSVR2 Sense too; start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the left grip on the scabbard and the sword in it: Mushin on and off |
 | Both stick clicks (L3 + R3) | Hide or show the frame-rate panel |
-| Left menu button | The mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit); press again or B to close |
+| Left menu button | The mod's VR menu: Resume, Game menu, Map, Equipment, Jutsu, Make your samurai, War table, Training yard, Settings, Quit. Press again or B to close |
+| Left menu button, Training yard | Start the yard where you stand: three dummies ahead (one further off for the bow), a lesson strip for 12 lessons, a sparring partner and Reset dummies on the same page. You can't die there |
 | A quick clap (both grips and triggers, palms together at your chest, let go at once) | Also opens the VR menu |
 | A / B (right), X / Y (left) | A / B, X / Y (A jumps; A again in the air is Onryō's second leap) |
 | Triggers | LT, RT |
 | Hold A for 2 s in a cutscene | Fast-forward it (B stops); off by default, turn it on with `cutscene_skip.txt` or the launcher |
-| Swing your arms | Walk, run and sprint by how fast you swing; past a sprint, faster arms take Jin up to twice his sprint |
-| Crouch for real, or tap the right stick click | Crouch and sneak: enemies notice a crouched Jin more slowly |
+| Swing your arms | Walk, run and sprint by how fast you swing; past a sprint, faster arms go up to twice the sprint |
+| Crouch for real, or tap the right stick click | Crouch and sneak: enemies notice you more slowly. Not with the katana drawn |
 | Walk or jump into the saddle, or RT near your horse | Mount |
 | Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
-| D-pad left, or a thumb on a thumb rest (or, on controllers without one, resting on the stick) with the hand at your mouth | Call the horse |
+| D-pad left, or a thumb on the thumb rest (Thumb rest: No, resting on the stick) with the hand at your mouth | Call the horse |
 | Left grip on the scroll on the right forearm (with `map_scroll.txt`) | Open the map; let go to close it |
+| Ctrl+F7 on the keyboard, or the War table's "Mark a zone here" | 🧪 Mark a spawn zone where you stand |
 
 ### Weapons, fists and gadgets
 
@@ -200,19 +189,27 @@ they may change.
 | Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
 | Point at a dead enemy's sword, spear, halberd, pike, glaive or bladed staff and grip | 🧪 Pull it into your hand; a pole is steered with both hands along its haft |
-| Swing into an attack | Parry. 🧪 Parries only: a blade or forearm held still in the way no longer blocks |
-| After a perfect parry (katana) or a perfect dodge, swing | 🧪 Dash-kill: Jin dashes to the attacker and kills him (elites and bosses take a heavy hit instead) |
+| Let go of a taken weapon behind your right shoulder | 🧪 The back slot: swords, maces, spears, halberds and glaives sling on your back; a shield goes on your left forearm and guards there. One at a time: slinging another swaps them |
+| Grip behind your right shoulder with a free hand | 🧪 Take the slung weapon (or the forearm's shield) back |
+| Swing into an attack | Parry. A blade or forearm held still in the way doesn't block: swing into it |
+| After a perfect parry (katana) or a perfect dodge, swing | 🧪 Dash-kill: dash to the attacker and kill (elites and bosses take a heavy hit instead) |
 | Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
-| Punch at an enemy a few metres away | 🧪 The punch dash: Jin dashes in and the punch lands; the next punch soon after chains to another enemy |
+| Punch at an enemy a few metres away | 🧪 The punch dash: you dash in and the punch lands; the next punch soon after chains to another enemy |
 | Hold the trigger with the tanto out, then stab the neck or head | The game's own assassination, from either hand |
 | Right trigger held 0.5 s with a sword in the right hand (the katana or a taken sword, not the tanto) | 🧪 Chi-Homura on and off |
 | Draw the katana fast and across, at an enemy in front | Iai Flash |
-| The left grip on the scabbard, the left thumb on the thumb rest (or, on controllers without one, resting on the left stick) | Start a challenge: the enemies within 40 m come at you |
-| Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut him down (up to five) |
-| Both fists (grip and trigger), thumbs ON the thumb rests (or, without thumb rests, resting on the sticks), chambered at your ribs | 🧪 Raiken on; the same stance held 1 s, or taking a weapon, ends it |
+| The left grip on the scabbard, the left thumb on the thumb rest (Thumb rest: No, resting on the left stick) | Start a challenge: the enemies within 40 m come at you |
+| Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut them down (up to five) |
+| Both fists (grip and trigger), thumbs ON the thumb rests (or on the sticks), chambered at your ribs | 🧪 Raiken on; the same stance held 1 s, or taking a weapon, ends it |
 | Both fists (grip and trigger), thumbs OFF the thumb rests (or off the sticks), still at your ribs, nothing in your hands | 🧪 Ibuki: fills your Ki at once |
 | Left grip behind the left shoulder, right grip behind the right hip | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot |
-| Right grip at the left forearm / right hip / chest / over the right shoulder | Take a kunai / the healing gourd / a sticky bomb / a smoke bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
+| Right grip at the left forearm | Take a kunai; it's thrown the moment you let go |
+| Right grip on the belt: low on the right hip, just left of it, or further left near the middle | 🧪 The gadget belt: the healing gourd, a smoke bomb, a sticky bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
+
+**The thumb rest:** pick **Yes** or **No** in the launcher (Controls → 🧪 Thumb rest). Quest and other controllers
+with a thumb rest: Yes. **Sense (PSVR2), Index, Vive, WMR and Pico: No**, and rest your thumb on the stick instead
+(touched, not pressed). The mod never switches by itself; if your controllers disagree with your pick,
+**⚠ Check Thumb Rest Settings** shows under Play.
 
 ### Ki instead of cooldowns
 
@@ -226,7 +223,7 @@ at once. The game's own Resolve (healing, reviving) is separate and untouched. T
 | Skill | How | Ki |
 |---|---|---|
 | 🧪 **Mushin** (無心) | Left grip on the scabbard (sword sheathed), click the left stick: a toggle; click again or sheathe to end | 1 |
-| 🧪 **Raiken** (雷拳) | The fists chambered at your ribs, thumbs on the thumb rests (or on the sticks without them): a toggle | 1 |
+| 🧪 **Raiken** (雷拳) | The fists chambered at your ribs, thumbs on the thumb rests (or on the sticks): a toggle | 1 |
 | 🧪 **Ibuki** (息吹) | The same chamber, thumbs off the thumb rests (or off the sticks), while Ki isn't full | free (fills Ki) |
 | 🧪 **Kage-Kubi** (影首) | The tanto in hand, tap the right stick click | 1 |
 | **Iai Flash** (居合) | Draw the katana fast at an enemy | free |
@@ -235,35 +232,36 @@ at once. The game's own Resolve (healing, reviving) is separate and untouched. T
 
 ### Jutsu (hand signs)
 
-🧪 Every jutsu is experimental. There are three ways to cast them:
+🧪 Every jutsu is experimental. Pick which ones you carry on the VR menu's **Jutsu** page (the loadout: 6 slots).
+There are three ways to cast them:
 
 - **Two hands (the clap): EMPOWERED.** With nothing in your hands, hold both grips and both triggers with the palms
   together in front of your chest for a moment; a hum in the controllers says the seal is ready. Then tip a hand
   about 90° (the fingertips **forward**, away from your chest, or **back** toward you) and hold it a moment. Let a
   grip go to cancel. A two-hand cast is **empowered**: a much stronger spell for about a quarter more Ki.
 - **One-hand seal: plain.** For when the other hand holds a sword or a spear, or between punches. Make a fist with
-  one free hand, with **all three**: grip, trigger and your thumb on the thumb rest (on controllers without one, resting on the stick), so grabbing never seals. Hold it
-  still at the **centre of your chest**, then tip it **forward**, **back**, **in** (toward your body's middle) or
-  **out**. The two-hand spells are a tip **out** first, then a second tip.
+  one free hand, with **all three**: grip, trigger and your thumb on the thumb rest (or resting on the stick), so
+  grabbing never seals. Hold it still at the **centre of your chest**, then tip it **forward**, **back**, **in**
+  (toward your body's middle) or **out**. The two-hand spells are a tip **out** first, then a second tip.
 - **Fist seal: EMPOWERED.** In hand-to-hand, both fists (grip and trigger) knuckle to knuckle at the middle of your
   chest, then tip them the same way as the one-hand seal. It counts as a two-hand cast.
 
 | Jutsu | Two-hand sign (the clap) | One-hand seal and fist seal | What it does | Ki | Empowered (two hands) |
 |---|---|---|---|---|---|
-| **Ghost Host** | Right hand forward | Forward | A toggle: echoes of Jin fight on your side, striking every few seconds and with each of your swings, until you make the sign again or Ki runs out (each echo hit and each hit you take costs a little Ki) | 2 | 1.5× the ghosts |
+| **Ghost Host** | Right hand forward | Forward | A toggle: ghostly echoes fight on your side, striking every few seconds and with each of your swings, until you make the sign again or Ki runs out (each echo hit and each hit you take costs a little Ki) | 2 | 1.5× the ghosts |
 | **Kemuri** (煙) | Right hand back | Back | A smoke bomb at your feet, to vanish | One of your smoke bombs, or 1 without one | Three bombs: a wall of smoke |
-| **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals Jin by a quarter of its damage. Also the right trigger with a sword | 1 | Twice the heal |
-| **Genjutsu** (幻術) | Both hands forward | Out, then forward | The sky turns black. The next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab him in the back. The fight goes on. The sign again ends it | 2 | You're left with half your health, not a quarter |
+| **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals you by a quarter of its damage. Also the right trigger with a sword | 1 | Twice the heal |
+| **Genjutsu** (幻術) | Both hands forward | Out, then forward | The sky turns black. The next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab them in the back. The fight goes on. The sign again ends it | 2 | You're left with half your health, not a quarter |
 | **Hachiman's Fury** | Both hands back, then both forward | Out, then back | A chain of dash-cuts through up to 3 enemies | 3 | Up to 5 enemies |
 | **Spirit Dog** | Left hand back, right hand forward | Out, then in | A dog fights on your side for 20 s | 2 | 30 s |
 | **Guide** (the VR menu) | Left hand back | Out, then out | Opens the mod's VR menu | free | — |
-| ⛩ **Shuradō: Kanashibari** (修羅道・金縛り) | A secret sign. Find it | — | A secret jutsu: the onryō can take its enemies to the realm they sent it to (Next Week) | ? | — |
+| ⛩ **Shuradō: Kanashibari** (修羅道・金縛り) | A secret sign. Find it | — | 🧪 Preview. A secret jutsu: the onryō takes its enemies to the realm they sent it to | ? | — |
 
 A spell that is still running (Ghost Host up, Chi-Homura burning) is turned off by casting it again. The signs are
 in `hand_signs.txt` and the costs in `ki.txt` ([how jutsu work](docs/JUTSU.md)).
 
-The settings files, and what each one does, are in the [current status](docs/STATUS.md#live-settings) and
-[mod settings](docs/MOD-SETTINGS.md). The launcher changes them too.
+The settings files, and what each one does, are in [mod settings](docs/MOD-SETTINGS.md) and the
+[current status](docs/STATUS.md#live-settings).
 
 ### The launcher
 
@@ -271,8 +269,8 @@ Install, update, settings and the controls guide, before the game starts.
 
 | | |
 |---|---|
-| ![The launcher's home: Play, the preset, the headset, and auto update](assets/launcher-home.png) | ![Graphics: the tested presets, the game's settings, the experimental Headset, Scale and Native stereo, and the note to use SMAA with native stereo](assets/launcher-graphics.png) |
-| *Home: Play, with the headset and auto update* | *Graphics: presets, 🧪 Headset, 🧪 Scale and 🧪 Native stereo* |
+| ![The launcher's home: Play, the preset, the headset, and auto update](assets/launcher-home.png) | ![Graphics: Headset and Scale at the top, native stereo, the FSR 4 recommendation, the presets and the VR upscaling](assets/launcher-graphics.png) |
+| *Home: Play, with the headset and auto update* | *Graphics: Headset and Scale, native stereo, FSR 4* |
 
 The mod's own settings are `.txt` files in the game folder: the launcher never changes them, except the picks marked
 🧪 on its Graphics and Controls pages ([mod settings](docs/MOD-SETTINGS.md)).
@@ -280,8 +278,7 @@ The mod's own settings are `.txt` files in the game folder: the launcher never c
 ### The controls guide
 
 Every control on a card, with the controller's buttons lit: on foot, with the sword, riding, with the bow and
-gadgets, and in menus. Above the cards, the 🧪 **Thumb rest** pick: on controllers without a thumb rest, pick **No**
-(or leave it on Auto) and rest your thumb on the stick instead: touched, not pressed.
+gadgets, and in menus. Above the cards, the 🧪 **Thumb rest** pick (Yes or No, [above](#weapons-fists-and-gadgets)).
 
 | | |
 |---|---|
@@ -292,364 +289,312 @@ gadgets, and in menus. Above the cards, the 🧪 **Thumb rest** pick: on control
 
 ## Features
 
-**✅** has been confirmed in the headset. **🟡** is built and on, but not confirmed yet. **🧪** is experimental: new, not fully
-tested, and it may change (where it's off by default, turn it on with its settings file). **🔜** is coming.
-**New:** is new in the Onryō update; **Pre-beta:** is new in the Shura update.
+**✅** has been confirmed in the headset. **🧪** is experimental: new, not confirmed in the headset yet, and it may
+change (where it's off by default, turn it on with its settings file). **🔜** is coming. **Ryōgan:** marks what's new
+in v0.3.3.
 
 ### VR and the view
 
-- ✅ The game in an OpenXR headset, in stereo 3D, with matched left and right images
-- ✅ First person from your head with 6DoF, and recentering (hold the right stick click)
-- ✅ Room scale: walk in your room, and Jin steps his feet to follow
-- ✅ A fixed camera anchor on Jin's upper body, so you never see inside his body
-- ✅ Jin's head and helmet hidden only in your view, so his shadow keeps its head and helmet
-- ✅ New: his head follows your headset, so his shadow nods and turns with you
+- ✅ The game in an OpenXR headset, in stereo 3D, with first person from your head in 6DoF, and recentering (hold
+  the right stick click)
+- ✅ Room scale: walk in your room, and the body steps its feet to follow
+- 🧪 Ryōgan: seated play: the crouch's depth and the belt's height follow your calibration
+- ✅ A fixed camera anchor on the upper body, so you never see inside it
+- ✅ The head and helmet hidden only in your view, so your shadow keeps them, and nods and turns with your headset
+- ✅ Ryōgan: **native stereo** (Graphics → 🧪 Native stereo, the recommended way): both eyes rendered in the same
+  frame, each with its own buffers, sun and moon, shadows, occlusion, fog and histories; the same detail radius in
+  both eyes and no flicker. The tested settings are baked in
+- ✅ Ryōgan: **FSR 4 per eye**, native stereo's default anti-aliasing: each eye with its own FSR history (tested on
+  AMD RX 9000; other cards get the game's FSR). SMAA stays as an option
+- 🔜 DLSS and XeSS per eye (Intel and NVIDIA cards)
+- ✅ Alternate eye rendering (AER): one eye per game frame, when native stereo is off
+- 🧪 Headset-shaped resolution: Headset presets and a 50–200% Scale, the main graphics control; the game always
+  runs in Window mode so the size reaches the headset
+- 🔜 VR frame generation per eye (the game's own frame generation, routed per eye): built, not offered yet; the
+  game's frame generation is held off in VR
+- 🧪 Ryōgan: a loading circle during the mod's own fades to black, so you know it's loading
+- 🧪 Ryōgan: a performance meter for the mod's own cost (about 0.04 ms a frame on the game's thread)
+- 🧪 Smoother fights in the headset: the headset gets its own GPU queue
 - ✅ The HUD on floating panels, and menus, maps and loading on a floating screen
-- 🧪 The game's HUD on, minimal or off in the headset (`game_hud.txt`): minimal keeps subtitles, the
-  heal/revive prompt, cards and the prompts in the world; off shows the world alone. Menus, map and the mod's own
-  banners always show, and the first step toward our own VR HUD
-- ✅ Steadier rendering: anti-aliasing (SMAA), longer sun shadows, and detailed grass further away
-- ✅ Grass that bends away from Jin's body and hands as you walk through it
-- ✅ Grass and flowers aligned for VR: no bands or popping, every detail change blends over 3 s, and both eyes match
-  (`foliage.txt`)
-- 🔧 Sharpness: each eye sharpened on its own (`upscale.txt`): backlogged
-- ✅ **Alternate eye rendering (AER):** one eye per game frame; the default
-- 🧪 **Native stereo** (opt in: Graphics → 🧪 Native stereo): both eyes rendered in the same frame, each with its own
-  buffers, sun and moon, occlusion, fog and anti-aliasing history. Heavier than AER. **Use SMAA with it** (SMAA T2x is
-  your choice); FSR, DLSS and XeSS for it are being worked on ([picture settings](#picture-native-stereo-and-resolution))
-- 🧪 FSR per eye (`upscale.txt` `fsr per_eye`, testing): the game's FSR with its own history for each eye, with native stereo
-- 🧪 Headset-shaped resolution: the game renders at your eye's own size and shape, with 🧪 Headset presets and a
-  50–200% 🧪 Scale on the launcher's Graphics page; the game always runs in Window mode so the size reaches the headset
-- 🧪 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
-  busy game in big fights
-- ✅ A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it
-- 🔜 The HUD stays clean when Jin is hit: the red flash stays in the world
-- ✅ The game's pop-ups and its notification banner are smaller and closer to the centre, each on its own panel
-- 🔜 The game's level-up and new-item cards held on a small panel of their own, with no flicker (the item banner is
-  turned off in this update)
-- ✅ No tutorial pop-ups (they can be turned back on)
-- 🔜 The flat game's progression cards (unlocks, rewards, level-ups) stamped out (`progression.txt`); see
-  [Cutscenes and the story](#cutscenes-and-the-story) for experience itself
-- ✅ A quick dark-red edge pulse when a fight starts, and the game's fight-start blur is now held off entirely
-- ✅ Seamless boot (`seamless_boot.txt`): with a save, from calibration to black, then a fade straight into Jin, with
-  no title, menu or loading screen
+- 🧪 Ryōgan: the VR UI window (`ui_window.txt`, experimental): the game's menus on the screen and its HUD on a band
+- 🧪 The game's HUD on, minimal or off in the headset (`game_hud.txt`)
+- ✅ Steadier rendering, longer sun shadows, and detailed grass further away; grass and flowers aligned for VR, and
+  grass that bends away from your body and hands
+- ✅ A debug panel low on the left with the frame rate; both stick clicks (L3+R3) hide and show it
+- ✅ The game's pop-ups and banners smaller and closer to the centre; no tutorial pop-ups
+- ✅ A quick dark-red edge pulse when a fight starts, with the game's fight-start blur held off
+- ✅ Seamless boot (`seamless_boot.txt`): with a save, from calibration straight into the world
 
-### Jin's body
+### Your body
 
-- ✅ Jin's arms and body follow yours, with a spine that leans and a body that turns to your view
+- ✅ Arms and body follow yours, with a spine that leans and a body that turns to your view
 - ✅ Fingers that bend round what you hold, and hands that stop at solid things and buzz when they touch
-- ✅ Sneaking: crouching for real crouches Jin, and enemies notice a crouched Jin at half speed
-- ✅ New: a small push toward your target with every melee swing or punch, never with the bow (`lunge.txt`)
-- 🧪 New: **Onryō's Leap**: Jin jumps about 2.5 times higher, leaps once more in mid-air, and takes no fall damage (`jump.txt`)
-- 🔜 Squeeze gaps and crawlspaces taken by walking into them, with no button (loot, doors and shrines are left alone)
-- ✅ Run by swinging your arms: walk, run and sprint by how fast you swing; new: past a sprint, faster arms take Jin
-  up to twice his sprint speed
-- ✅ Downed is not dead: the game has his body until he gets up, and the sword flies from his hand when he dies (no way to bring him back yet)
+- 🧪 Ryōgan: **the forearm twist** spread along the forearm's twist joints, so the wrist no longer twists like a
+  lollipop (`forearm_twist.txt`)
+- 🧪 Ryōgan: **the crouch rebuilt** as one decision: a real crouch or the stick-click tap, sized by your calibration,
+  with no false crouches and no presses in fights (still unreliable: being fixed)
+- ✅ A small push toward your target with every melee swing or punch, never with the bow (`lunge.txt`)
+- 🧪 **Onryō's Leap:** jump about 2.5 times higher, leap once more in mid-air, and take no fall damage (`jump.txt`);
+  Ryōgan: in Mushin, jumps run on your own clock
+- ✅ Run by swinging your arms: walk, run and sprint by how fast you swing, up to twice the sprint
+- ✅ Downed is not dead: the game has the body until it gets up, and the sword flies from your hand when you die
+- 🔜 Squeeze gaps and crawlspaces taken by walking into them, with no button
 
 ### The weapon system
 
-Every weapon shares one set of rules: the katana, the tanto, their scabbards, and the weapons still to come
-([the weapon system](docs/WEAPON-SYSTEM.md)).
+Every weapon shares one set of rules: the katana, the tanto, their scabbards, the enemies' weapons and the ones still
+to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 
 - ✅ Draw the katana from its scabbard by hand, and sheathe it back, with or without the grip pressed
 - ✅ Drop it, throw it, and stick it in the ground, with weight and real physics: weapons bounce off stone, thud into
   dirt, stick in trees and roll down slopes
-- ✅ Dual-wield the katana and the tanto; they collide with each other
-- ✅ The tanto in a reverse grip: sneak stabs and assassinations
-- ✅ Two-handing for any weapon your hands fit on: the first hand leads, and the fingers interlock on the tanto
-- ✅ Tosses between hands at your hand's real speed and spin; a hard spin flips the grip
-- 🧪 Force pull for every weapon, enemies' swords included, with either hand, aimed where your controller points
-  (palm up, down or sideways); a weapon stuck in the ground always comes out
-- ✅ Enemies' swords: pull one in, and it follows your hand until you let go
-- 🧪 Pre-beta: **enemies' pole weapons** (`enemy_weapons.txt`: `take`, on): spears, halberds, pikes, glaives and
-  bladed staffs, taken like a sword. Both hands steer a pole along its haft; the head cuts, the point stabs and the
-  haft shoves (`nopoles` keeps to swords)
-- ✅ Force pull at any angle of the wrist, aimed by your reach as well as where you point
-- ✅ Two-handing without snaps: the blade stays where it is when the leading hand changes
+- ✅ Dual-wield the katana and the tanto, the tanto in a reverse grip, two-handing for any weapon your hands fit on,
+  and tosses between hands at your hand's real speed and spin
+- ✅ **Ikken Nitō** (一拳二刀, "one fist, two blades"): hold the katana and pinch the tanto with the trigger
 - ✅ Clean forward and reverse grips for either hand, and the left hand as the main hand
-- ✅ **Ikken Nitō** (一拳二刀, "one fist, two blades"): hold the katana and pinch the tanto with the trigger.
-  *Musashi held a sword in each hand; the onryō holds both in one.*
-- 🧪 Every weapon stops at Jin's body, walls, rocks and trees; a weapon that sinks into the ground is lifted back out
-- 🧪 The tanto's sheath held the way you hold the katana's hilt, with the other hand drawing the tanto, and the tanto
-  never sheathes itself on a block
-- ✅ Dropped-weapon finder: a small orange marker over every dropped weapon or scabbard, even in tall grass, that
-  pulses within force-pull reach
-- 🧪 Wipe the blood off with a pinch of the left trigger: one full stroke from the guard to the tip cleans the blade
-- 🔜 Your equipment is remembered with each save: what you carry, and a tanto left in the world stays where it lay
+- 🧪 Force pull for every weapon, enemies' too, with either hand, aimed where your controller points
+- ✅ Enemies' swords: pull one in, and it follows your hand until you let go
+- 🧪 **Enemies' pole weapons:** spears, halberds, pikes, glaives and bladed staffs; both hands steer a pole along its
+  haft, the head cuts, the point stabs and the haft shoves
+- 🧪 Brutes' shields (still to block, swung to parry), maces and axes; dropped enemy gear stays about 2 minutes
+- 🧪 Ryōgan: **one collision layer for every weapon:** any held weapon collides with any other, a weapon lying on the
+  ground stops a held one, and shields and maces have real shapes
+- 🧪 Ryōgan: **the back slot** (`back_slot.txt`): sling a taken weapon over your right shoulder and reach back for
+  it; a shield goes on your left forearm. Kept with your equipment
+- 🧪 Every weapon stops at your body, walls, rocks and trees
+- ✅ A small orange marker over every dropped weapon or scabbard, pulsing within force-pull reach
+- 🧪 Wipe the blood off with a pinch of the left trigger, guard to tip
 
 ### Combat
 
 - ✅ Real hits: damage by how hard and where you swing, with stabs, heavy swings and thrusts
-- ✅ The game's own parries, perfect parries, slow motion and counters, from the real blade, with one hand or two
+- ✅ The game's own parries, perfect parries (the mod's perfect parry is the game's), slow motion and counters, from
+  the real blade, with one hand or two
 - ✅ Enemies block, sidestep and parry you, and several attack at once
 - ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the controllers
-- ✅ Finishers and executions
-- ✅ The tanto's perfect parry, then a stab: the game's own impale, with the tanto kept in your hand
+- ✅ Finishers, executions, and the tanto's perfect parry into the game's own impale
+- ✅ Backstabs: a tanto stab at the neck kills from any side, bosses included; hold the trigger to make it the game's
+  assassination
+- 🧪 Parries only: a still blade or forearm no longer blocks; swing into the attack to parry (`guard` in
+  `physical_blocks.txt` brings plain blocks back)
 - 🧪 A set number of hits to kill: 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for Oni
-  brutes (a head hit counts double); open-world fights no longer cut your damage to a third
-- ✅ Backstabs: a tanto stab at the neck kills from any side, aware or not, bosses included; tanto stabs hit as hard as
-  the katana
-- ✅ New: hold the trigger with the tanto out to make a neck or head stab the game's assassination, from either hand; without it the stab still kills
-- 🧪 New: enemies rush in to save their friend during your finishers and assassinations, and a hit can break your kill
-- ✅ The mod's perfect parry counted as the game's own perfect parry (pre-beta, seen in the headset)
-- 🧪 New: perfect parries twice as easy and perfect dodges 15% easier
-- 🧪 With the tanto, a perfect dodge goes to the tanto's impale; if the game refuses, the mod's own counter strikes
-- 🧪 Pre-beta: parries only (no guard). Holding the blade (or a forearm) still in an attack's path no longer blocks it: the hit
-  lands. Swing into the attack to parry; the word `guard` in `physical_blocks.txt` brings plain blocks back
-- 🧪 Spears: a swing into the shaft parries, a small flick into it is a perfect parry, and a met parry
-  never leaks damage
-- 🧪 Dismemberment: a killing cut across the neck or a limb takes it off, instead of the game's finisher
-  - 🧪 Pre-beta: decapitations by a hard killing cut across the neck (`dismember.txt` `head_across`, `head_power`);
-    brutes, bosses and duelists keep their heads
-- 🧪 Pre-beta: hit reactions (`hit_react.txt`, off by default): a punch snaps an enemy's head back with the blow
-- 🧪 Blood and gashes: a wound where each cut lands, and both blades get bloodier with every hit
-- ✅ Perfect dodge with the katana, then a swing: the counter strike (the game still refuses its dive strike)
-- 🧪 Pre-beta: **dash-kills** (`dodge_counter.txt`). After a perfect parry with the katana (whether the game slowed
-  time or not) or a perfect dodge, your next real swing, in any direction, dashes Jin to the attacker (or the
-  nearest enemy in view) and kills him through his guard; elites and bosses take a heavy hit instead
+  brutes (a head hit counts double)
+- 🧪 Perfect parries twice as easy and perfect dodges 15% easier; dash-kills after either (`dodge_counter.txt`)
+- 🧪 Enemies rush in to save their friend during your finishers, and a hit can break your kill
+- 🧪 Spears: a swing into the shaft parries, a small flick into it is a perfect parry
+- 🧪 **Dismemberment** (`dismember.txt`): a hard killing cut across the neck takes the head off (brutes, bosses and
+  duelists keep theirs)
+  - 🧪 Ryōgan: **a truly flying head** above a clean stump
+  - 🧪 Ryōgan: arms cut by the game's finishers drop free and are pushed away from the body
+  - 🧪 Ryōgan: **Mushin dismembers every kill**: the head, or the arm nearest the cut
+- 🧪 Blood and gashes: a wound where each cut lands, and bloodier blades with every hit
+- 🧪 Hit reactions (`hit_react.txt`, off by default): a punch snaps an enemy's head back
 - 🧪 Swatting arrows away with the blade
 - ✅ Animals can be fought with real cuts and stabs (never your own horse)
 
 ### Hand-to-hand (`hand_to_hand.txt`)
 
 - ✅ Punch with your fists, and parry with your forearms; an empty-hand parry never draws the katana
-- ✅ Grip and trigger on an empty hand make a fist, and a fist punches even with a weapon in the other hand; open hands
-  never hit, and a fist grabs nothing
-- 🧪 Punches do light damage, wear down a guard and stagger; a hard punch to the head stuns and knocks him back
-  (elites lose their guard, bosses stagger)
-- 🧪 A hard head punch knocks a normal enemy down, with the game's own fall and get-up (elites stumble)
-- 🧪 Pre-beta: **the punch dash** (`hand_to_hand.txt` `dash`): a fast punch aimed at an enemy a few metres away dashes
-  Jin to him in real time and the punch lands as he arrives; the next punch soon after chains to another enemy.
-  Not while you run by swinging your arms
-- 🧪 Pre-beta: **Raiken** and **Ibuki**, the fist skills (see [Skills](#skills))
-- 🔜 Coming: the charged punch, Jin's launching kick after a perfect forearm parry, and hand-to-hand weapons such as
-  iron claws and gauntlets with retractable blades
+- ✅ Grip and trigger make a fist, and a fist punches even with a weapon in the other hand; open hands never hit
+- 🧪 Punches do light damage, wear down a guard and stagger; a hard head punch stuns or knocks a normal enemy down
+- 🧪 **The punch dash:** a fast punch at an enemy a few metres away dashes you in and lands; the next chains on
+- 🧪 **Raiken** and **Ibuki**, the fist skills (see [Skills](#skills))
+- 🔜 The charged punch, a launching kick after a perfect forearm parry, and claws and gauntlets with retractable
+  blades (researched)
 
 ### Skills
 
-- ✅ **Mushin** ([how it works](docs/MUSHIN.md)), the focus: with the left grip on the scabbard, click the left stick.
-  The world slows to a tenth while Jin keeps his speed. Hard swings dash him into the nearest enemy, and each strike
-  chains to the enemy you look at. A storm rolls in with lightning, and clears when you sheathe. Click again, or
-  sheathe, to end it.
-  - ✅ New: Jin moves at normal speed in the slowed world and runs at twice his sprint
-  - 🧪 New: a toggle: it costs 1 Ki once and runs until you click it off (`mushin_drain`/`mushin_swing` in ki.txt
-    bring back a running cost)
-- ✅ **Iai Flash:** draw the katana at an enemy within about 4 m in front for your own cut, or up to 20 m away
-  for a dash and cut (`iai.txt`); it costs no Ki. New: sheathing after a parry no longer waits 1.5 s, so the next flash is ready sooner
-- ✅ **Chi-Homura**, the blood blaze: with a sword in the right hand (the katana or a taken enemy sword, not the
-  tanto), hold the right trigger for half a second; no scabbard grip. No cooldown: Ki is the only limit.
-  It is a toggle: until you hold the trigger again (or make its sign again) every hit you land heals Jin by a
-  quarter of its damage, for 1 Ki once, and the blade burns with the game's own fire; sheathing keeps it lit for
-  the next draw (the fire is new and untested)
-  - 🧪 New: black and red fire that runs up the blade as it lights and dies back down as it ends (`fx color` for other colours)
-- 🧪 New: **Raiken (雷拳)**, the thunder fist ([how it works](docs/RAIKEN.md), `raiken.txt`): *"Mushin quiets the
-  blade. Raiken lets the storm into the hands."* Close both fists (grip and trigger), thumbs on the thumb rests (or, on controllers without one, resting on the
-  sticks), and
-  chamber them at your ribs like a karate stance for a moment: Mushin's slowed world and storm, for 1 Ki, but for
-  your fists. No one-hit kills: punch as fast as you like, and every punch aimed at an enemy out of reach dashes
-  Jin into him and lands, chaining from enemy to enemy; lightning crackles along Jin's body. Hold the stance
-  again for a second, or take up a weapon, to end it
-- 🧪 New: **Ibuki (息吹)**, the breath of life ([how it works](docs/IBUKI.md), `ibuki.txt`): *"Breathe in the storm;
-  let it fill you."* Raiken's rib chamber with the thumbs OFF the thumb rests (or, on controllers without one, off the sticks),
-  nothing in either hand: hold the
-  fists still at your ribs for a moment while Ki is not full and it fills at once, with one strong pulse and a
-  circular wind pulse from Jin that pushes the grass outward. Already full: a light buzz and "Ibuki: Ki is full".
-  No cooldown
-- 🧪 **Kage-Kubi** (影首, `kage_kubi.txt`, on): with the tanto in hand, tap the right stick click to blink to the
-  nearest enemy in front, for 1 Ki. Time slows for 3 s, Jin kills him (taking his head off), and a smoke bomb goes
-  off where he lands, for a chain of assassinations. With no enemy in front, the tap is a crouch
-- ✅ **The challenge** ([how it works](docs/CHALLENGE.md)), which replaces the standoffs: the left grip on the scabbard
-  and the left thumb on the thumb rest (or, on controllers without one, resting on the left stick) call the enemies within 40 m, and the enemies watching Jin spot him at once.
-  Your first cut kills the nearest, dashing in to him if he's past 2 m; after that, any draw or pull is an Iai Flash.
-  The chain-slash, with no slow motion: slash again within 2.0 s (lighter swings count) and Jin dashes to the
-  next enemy and cuts him down, up to five in a row
+- ✅ **Mushin** ([how it works](docs/MUSHIN.md)): with the left grip on the scabbard, click the left stick. The world
+  slows to a tenth while you keep your speed, hard swings dash you into the nearest enemy, and each strike chains to
+  the enemy you look at. A storm rolls in, and clears when you sheathe. 🧪 A toggle for 1 Ki
+  - ✅ Ryōgan: **enemy voices slow down with the world** (`voice_slow.txt`)
+- ✅ **Iai Flash:** draw the katana at an enemy within about 4 m for your own cut, or up to 20 m away for a dash and
+  cut (`iai.txt`); free
+- ✅ **Chi-Homura**, the blood blaze: hold the right trigger half a second with a sword in the right hand. Every hit
+  heals you by a quarter of its damage, and the blade burns 🧪 black and red
+- 🧪 **Raiken (雷拳)**, the thunder fist ([how it works](docs/RAIKEN.md)): *"Mushin quiets the blade. Raiken lets the
+  storm into the hands."* Mushin's slowed world and storm for your fists; every punch at an enemy out of reach dashes
+  you in
+- 🧪 **Ibuki (息吹)**, the breath of life ([how it works](docs/IBUKI.md)): *"Breathe in the storm; let it fill you."*
+  Fills your Ki at once, with a wind pulse that pushes the grass outward
+- 🧪 **Kage-Kubi** (影首): with the tanto in hand, tap the right stick click to blink to the nearest enemy in front,
+  take their head in slowed time, and vanish in smoke, ready to chain
+- ✅ **The challenge** ([how it works](docs/CHALLENGE.md)): the left grip on the scabbard and the left thumb on the
+  thumb rest call the enemies within 40 m. Your first cut kills the nearest; slash again within 2.0 s to dash to the
+  next, up to five in a row
 
 ### Jutsu (hand-sign spells)
 
-All 🧪 experimental. How to cast each one, with two hands, one hand or two fists, is in the
-[jutsu table](#jutsu-hand-signs) under Controls, and the design is in [docs/JUTSU.md](docs/JUTSU.md).
+All 🧪 experimental; how to cast each is in the [jutsu table](#jutsu-hand-signs), the design in
+[docs/JUTSU.md](docs/JUTSU.md).
 
-- 🧪 Pre-beta: **three ways to cast:** the clap (two hands, empowered), the one-hand seal (a weapon in the other hand,
-  or between punches) and the fist seal (two fists in hand-to-hand, empowered)
-- 🧪 Pre-beta: **Ki, no cooldowns:** each spell costs Ki (1 to 3); an empowered cast costs about a quarter more and is
-  much stronger
-- 🧪 **Ghost Host** (a toggle), **Kemuri** (a smoke vanish), **Chi-Homura** from a sign, **Hachiman's Fury** (a chain
-  of dash-cuts), the **Spirit Dog**, and the **guide** sign that opens the VR menu
-- 🧪 Pre-beta: **Genjutsu (幻術):** both hands tipped forward casts the illusion (2 Ki) and the sky turns black; the
-  next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab him
-  in the back as he thinks he stabbed you. The fight goes on. Make the sign again to end it
+- 🧪 Three ways to cast: the clap (two hands, empowered), the one-hand seal and the fist seal (empowered)
+- 🧪 Ki, no cooldowns: each spell costs 1 to 3 Ki
+- 🧪 **Ghost Host**, **Kemuri**, **Chi-Homura**, **Genjutsu**, **Hachiman's Fury**, the **Spirit Dog** and the
+  **Guide**
+- 🧪 Ryōgan: **the jutsu loadout:** equip your jutsu on the VR menu's Jutsu page (6 slots; the secret stays hidden)
+- 🧪 Ryōgan: ⛩ **Shuradō: Kanashibari** (preview): a secret jutsu. Find the sign
 
-### Enemies
+### Enemies and the world
 
-- ✅ Bigger fights and more groups in the open world, and invasions overrun
-- ✅ Several melee enemies attack at once, and archers shoot in turns
-- 🔜 Legends Oni in single player (`legends_enemies.txt`): Oni members with Oni rules and their Oni masks; the
-  Mongols stay the game's own
-- ✅ Bigger groups (`more_enemies.txt`): every hostile group and camp nearby is three times bigger (the spawner's crash is fixed in the pre-beta and it ran in the headset with no rosters lost). The file can ask
-  for more (up to `size 12`, `animals` for wildlife), but nine times crashed the game in testing. Use a spare save
+- ✅ Bigger fights and more groups in the open world (`more_enemies.txt`), and invasions overrun. Use a spare save
   slot: a camp may keep its extras in your save
-- 🧪 New: Legends Oni in groups of their own, made by the game itself
-- 🧪 A red tone in the world near Oni-held camps (`legends_world.txt`), a first prototype; new: it follows the Oni
-  that are still alive, and fades when they're dead
-- 🧪 Mongols and Oni as two separate sides: two Oni groups of three appear beside the game's Mongol groups
-- 🧪 One spawn system behind every enemy and ally the mod adds
-- 🧪 New: more of the dead along the roads: up to 16 bodies, 30 m apart, instead of the game's two
-- 🔜 In progress: Mongols dressed in their tribes' costumes, picked per spawn
+- ✅ Several melee enemies attack at once, and archers shoot in turns
+- 🧪 **Legends Oni** in single player (`oni.txt`, `legends_enemies.txt`): Oni groups beside the Mongols, each
+  fighter by the Legends class rules (archers roll away, berserkers guard and answer); Ryōgan: **with their Oni
+  masks**
+- 🧪 Ryōgan: 🏯 **fortress reactions** (`fortress_react.txt`): free a place and it's restored (liberated, villagers
+  back, shops in Komatsu and Azamo); lose one (a failed attempt or a death there) and it's fortified, from level 1
+  (more enemies, smoke) to 3 (a stronghold with two Oni and a counter wave). The War table shows the levels. Only the
+  mod's own save is touched, backed up first
+- 🧪 Ryōgan: **spawn zones** (`zones.txt`): about 300 automatic zones, your own marks (Ctrl+F7 or the War table),
+  all 5 groups of the dead opened, freed areas quiet and fortified areas busier
+- 🧪 A red tone in the world near Oni-held camps (`legends_world.txt`), fading when they're dead
+- 🧪 More of the dead along the roads
+- 🔜 Mongols dressed in their tribes' costumes; a War table zone list
 
-### Weapons and gadgets
+### Gadgets, loot and the VR menu
 
-- ✅ The VR bow: an arrow from the quiver in an archer's pinch, nocked near the string, drawn with two fingers and
-  loosed when you let go, with a little aim help
-- ✅ Gadgets on Jin's body, using the game's own models: a kunai on the left forearm (thrown the moment you let go),
-  the healing gourd on the right hip, a sticky bomb on the chest and a smoke bomb over the shoulder; one you have
-  none of is hidden
-- 🔜 Jin's quiver shows as many arrows as you have
-- 🧪 Gadgets leave your hand the moment you let go, along your hand's line
-- 🧪 Getting new items no longer pauses the game
-- 🧪 The map scroll (`map_scroll.txt`): a scroll on the right forearm; grab it and the map opens
-
-**Loot:**
-
-- 🧪 Enemies drop loot when they die, more often from tougher enemies, with rarities shown by colour
-- 🧪 Real enemy swords as katana loot, and gadget pouches
-- 🧪 Pick it up and let go at its place on Jin's body to equip it; a hip satchel holds more
-- 🔜 In progress: armour as loot
+- ✅ The VR bow: an arrow from the quiver in an archer's pinch, drawn with two fingers and loosed when you let go
+- ✅ Gadgets on your body, using the game's own models: a kunai on the left forearm, thrown the moment you let go
+- 🧪 Ryōgan: **the gadget belt:** the healing gourd, the smoke bomb and the sticky bomb side by side on the armour's
+  surface at your real belt line; drawn at the game's depth and lit by its sun
+- 🧪 The map scroll (`map_scroll.txt`): grab the scroll on your right forearm and the map opens
+- 🧪 Enemies drop loot, with rarities shown by colour; pick it up and let go at its place on your body to equip it
+- ✅ The mod's VR menu, with a pointer from your index finger: Resume, Game menu, Map, Equipment, Settings, Quit
+- 🧪 Ryōgan: **the VR inventory v1** (Equipment): the game's inventory read live; wear, stash and drop the mod's gear;
+  the game's Gear tab sends you here
+- 🧪 Ryōgan: **Make your samurai v1:** hair, beard, class look, mask, helmet and class sounds, with an out-of-body
+  preview. Saved per save slot, never in the game's save
+- 🧪 Ryōgan: the War table map, north up, with "you are here"
+- ✅ Ryōgan: **the training yard** (a page of the VR menu): dummies, 12 lessons on a two-row coach strip, a sparring
+  partner; you can't die and ammo isn't used up
+- 🔜 Equipment and loot v2 (in testing): armour as loot, the game's own gear from our menu
 
 ### Riding
 
 - ✅ The left stick steers, and the view turns with your head
-- ✅ Walk or jump into the saddle to mount (RT works too), and the horse comes to a thumb at your mouth (on the thumb rest, or on the stick without one) or D-pad left
+- ✅ Walk or jump into the saddle to mount (RT works too); ✅ Ryōgan: the horse comes to a thumb at your mouth again
+  (on the thumb rest, or on the stick with Thumb rest: No) or D-pad left
 - ✅ The sword drawn from the saddle, and leaping from it onto an enemy
 - ✅ Room scale in the saddle, with no sliding after you get off
-- 🧪 Free reins: grab either rein anywhere, with either hand; the rope runs through your fist and slides
-- ✅ The horse call, healing and assassinations now ask the game directly, with no pretend button press
-- 🧪 Riding by the reins: push to go, pull to slow and stop, move them to turn, and whip them to speed up a step at a
-  time
+- 🧪 Free reins: grab either rein anywhere, with either hand; push to go, pull to stop, move them to turn, whip them
+  to speed up (whichever hand holds the reins steers)
 
-### Cutscenes and the story
+### The start and the story
 
-- 🧪 **Being stamped out, in progress:** the intro stamped, the skills, level-up and experience pop-ups stamped, and
-  much more to be rebuilt for VR. New: experience itself is stopped, so no Legend level or technique
-  point comes from play (`progression.txt`; `xp` lets it add up again)
-- ✅ **The spirit start** (0.2): a New game plays the intro ride in VR. When the horse goes down, the screen
-  fades to black, the prologue is completed for you, and you wake on the shore after the bridge as the spirit of
-  Jin, an adult and alone, with your katana, tanto and armour. Iki Island's opening stays closed, and the game's
-  tutorials are completed under the black. The stamp's gifts (stances and techniques) are off by default.
-- 🔧 Skipping the cutscene before the ride starts it at once: backlogged, low priority for now; the skip ships off
-- ✅ The red sky and the sun override stay off during the intro and every cutscene, which have their own lighting
+- ✅ **The spirit start:** a New game plays the intro ride in VR. When the horse goes down, or ✅ Ryōgan: when you get
+  off it anytime during the beach charge, the screen fades, the prologue is completed for you, and you wake on the
+  shore as the onryō with your katana, tanto and armour
+- 🧪 **The story is being stamped out:** the intro, the skills, level-up and experience pop-ups stamped, and
+  experience stopped (`progression.txt`). No story mode: we're making a new one
+- ✅ The red sky and the sun override stay off during the intro and every cutscene
 
 ### The launcher, menus and safety
 
 - ✅ Straight to the title menu (the boot movie is skipped), cut down to Start, Load Game and Quit Game
-- ✅ A VR menu with a pointer from your index finger, and a first-open guide to the controls
-- ✅ A VR main menu: a red, Legends-style realm on start instead of black, and a panel with a laser from either hand
-  (Continue, Load, New game, Settings, Quit), with an Auto load box in the launcher
-- ✅ Picking New game, Continue or Load hands the headset to the game as soon as it has a picture
-- ✅ The controller's menu button opens the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit)
-  instead of the game's; the game's menus show on the floating screen
-- ✅ A separate mod save, "TsushimaVR Save", in the game's folder: carry your save over, start fresh, or use the
-  original. It is kept on your PC only (no cloud sync), so back up your saves first
-- ✅ The launcher: tested presets, a Flat preset, the settings, auto-updates, a controls page with clips, reports for
-  bug reports, and an uninstaller
-- ✅ No Visual C++ runtime needed; a crash handler, launch progress and safe mode, so a bad start never leaves you stuck
+- ✅ A VR main menu in a red, Legends-style realm, with a laser from either hand (Continue, Load, New game,
+  Settings, Quit), and an Auto load box in the launcher
+- ✅ A separate mod save, "TsushimaVR Save", kept on your PC only (no cloud sync), so back up your saves first
+- ✅ The launcher: tested presets, a Flat preset, auto-updates, a controls guide with clips, reports for bug reports,
+  and an uninstaller
+- 🧪 Ryōgan: **the Graphics page:** Headset and Scale as the main control, "Recommended: FSR 4 (tested)", the VR
+  upscaling pick, no V-Sync in VR, and native stereo's tested set baked in
+- ✅ Ryōgan: the **Thumb rest** pick, Yes or No, with a warning under Play on a mismatch
+- 🧪 PSVR2 ([docs/PSVR2.md](docs/PSVR2.md)): a first-steps card, Controller and Handedness picks, a grip grace with
+  Sense controllers, clearer D-pad text. No PSVR2 in-house, so it stays 🧪 until testers confirm it
+- ✅ No Visual C++ runtime needed; a crash handler, launch progress and safe mode
 - ✅ The NVIDIA driver fix (thanks to phoenx)
-- ✅ Signatures for 82 of the game's 85 offsets, so a game update can be followed, and over 150 self-tests in every build
+- ✅ Signatures for 82 of the game's 85 offsets, so a game update can be followed, and over 300 self-tests in every
+  build
 
 ## Known issues
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
-- **Frame generation: leave it OFF in VR.** The launcher turns it off when you Play in VR, and if it's turned on in the game's menu, the mod now holds AMD's FSR frame generation off in the headset (not yet tested in the headset). NVIDIA's DLSS frame generation isn't held off yet. In AMD Adrenalin, turn Fluid Motion Frames (AFMF) off for the game too.
-- **Iai Flash** works but triggers too rarely; a fix is in progress.
-- **Known bugs I'm still investigating:** soft shadows, pop-in, and a black screen at boot that can last a while
-  (possibly the game compiling its shaders). **The seamless boot** can hold that black screen for a while after
-  calibration.
-- **Finishers** can cause a slight stutter.
-- **The cutscene skip** is off by default (it broke the new start). If you turn it back on, skipping just before the
-  ride starts the spirit start right there, and you skip the ride. Please report where else it breaks.
-- **Stuck on the shore** (no walking, no sword): restart the game. It should work the first time.
-- **Much of 0.3 is new.** Many of its features were built and tested in one long day; if one misbehaves, switch it
-  off in the launcher's settings and tell us.
-- **Story missions are being stamped out.** After the spirit start, the game's own story and its NPCs may still show
-  up in places while we replace them with our own events.
-- **The game's menus** (map, gear, skills, options) open from the VR menu's **Game menu** and show on a floating
-  screen, driven with the controller's buttons for now. Sometimes you have to hold A or press B to leave them. A VR
-  version of each is coming.
-- **Flower-field pop-in on AMD (Radeon RX 9000 series).** From testing on an RX 9070 XT, the pop-in in flower fields
-  looks like an AMD issue on the 9000 series. In the footage other YouTubers have posted, the flower fields look
-  fixed. If the pop-in is still really bad for you, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new)
-  with your graphics card while we work on a fix for AMD.
-- **Crouching with the right stick click** can turn into a dodge while the katana is drawn; try it with the katana
-  sheathed. A proper fix comes with moving the controls off the emulated gamepad.
-- **Closing the game** could crash it (the AMD crash popup). This build has a second fix, still untested.
+- **The crouch is still unreliable.** It's being fixed. It stays refused with the katana drawn (the game's button is
+  the dodge then).
+- **VR frame generation isn't offered yet.** The launcher hides it in VR, and the mod holds the game's own frame
+  generation off in the headset. It's coming. Leave NVIDIA's DLSS frame generation off in the game's menu, and turn
+  AMD's Fluid Motion Frames (AFMF) off for the game in Adrenalin.
+- **The VR UI window (`ui_window.txt`) is experimental.**
+- **Equipment and loot v2 is coming** (in testing). Until then the VR inventory is v1.
+- **Much of v0.3.3 is new** (🧪). If a feature misbehaves, switch it off ([mod settings](docs/MOD-SETTINGS.md)) and tell
+  us.
+- **Iai Flash** works but triggers too rarely.
+- **A black screen at boot** can last a while (possibly the game compiling its shaders); the seamless boot can hold it
+  after calibration. Soft shadows and some pop-in are still being looked at.
+- **Without native stereo,** the two eyes are one game frame apart, so fast things can look slightly different in
+  each eye. Turn native stereo on (Graphics page).
+- **Flower-field pop-in on AMD (Radeon RX 9000 series)** looks like a driver issue on the 9000 series. If it's really
+  bad for you, [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with your graphics card.
+- **Story missions are being stamped out.** The game's own story and its people may still show up in places.
+- **The game's menus** (map, gear, skills, options) open from the VR menu's **Game menu** on a floating screen,
+  driven with the controller's buttons. Sometimes you have to hold A or press B to leave them.
+- **Stuck on the shore** (no walking, no sword): restart the game.
+- **Finishers** can cause a slight stutter, and **closing the game** could crash it (the AMD crash popup).
+- **The cutscene skip** is off by default (it broke the new start). The view can jump between a cutscene's shots.
 - **The dive strike after a perfect dodge** is refused by the game for now; a counter plays instead.
 - **Animation locks and crashes** can still happen on enemy moves we haven't found yet.
-- **Cutscenes:** the game moves its actors for each shot, so the view can jump between cuts. The skip fast-forwards;
-  it isn't the game's own skip.
-- **The two eyes are one game frame apart** (alternate eye rendering), so fast things can look slightly different in
-  each eye. A smooth 72 pairs a second needs about 144 fps. 🧪 Native stereo (Graphics page) renders both eyes in the
-  same frame; with it, a few far effects (fog light lists) may still be slightly off in the right eye.
 - **Hands and surfaces:** big rocks can stop your hands in empty air, metal ornaments don't, and hands sink a little
-  into flat things.
-- **Few hand interactions yet:** squeeze gaps and the horse work by walking in, but doors, loot and prayers still use
-  the game's buttons.
-- **Young Jin in the flashback has no body.**
+  into flat things. Doors, loot and prayers still use the game's buttons.
+- **The flashback** has no body for you yet.
 
-If you can see Jin's head or helmet in the headset, something is wrong: please report it.
+If you can see your own head or helmet in the headset, something is wrong: please report it.
 
 ## Roadmap
 
 - **Pre-beta: Friday, December 11, 2026** (released: v0.3.0, the Shura update).
-- **Beta: Friday, December 18, 2026.** This week's plan: [Beta week](#beta-week-december-1418).
+- **Stairway to Beta, Day 1: Monday, December 14** (released: v0.3.3, Ryōgan).
+- **Beta: Friday, December 18, 2026.**
 
 The beta is where Genkō turns into its own game. It's gated on these features:
 
-- ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where you swing. This is done and confirmed in the headset.
-- ✅ 🥷 **Jutsu spells:** hand signs made with your controllers: seven spells in the pre-beta (🧪 experimental), from **Ghost Host** allies to **Hachiman's Fury** and **Genjutsu**, cast with two hands, one hand or two fists.
-- 🔜 👹 **New enemies**, from the Legends mode: Oni with their masks and rules (beta week).
-- ✅ ⚔️ **New weapons:** enemies' dropped weapons, brutes' shields, maces and axes. Iron claws and gauntlets with retractable blades are being researched.
+- ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where
+  you swing.
+- ✅ 🥷 **Jutsu:** hand signs made with your controllers, seven spells plus the secret Kanashibari, cast with two
+  hands, one hand or two fists, and a loadout you equip yourself.
+- 🧪 👹 **New enemies:** Legends Oni with their masks and class rules.
+- ✅ ⚔️ **New weapons:** enemies' swords ✅, and 🧪 their poles, brutes' shields, maces and axes, all on one collision
+  layer, with a back slot to carry them.
 - ✅ 🌍 **A more physical world:** ragdoll deaths, reins in your hands, and weapons that stick, bounce and roll.
-- ✅ 🧍 **A more physical Jin.**
-- 🔜 🏯 **Fortress systems** that start to show where the game is going, and how its systems will be redone.
+- ✅ 🧍 **A more physical body.**
+- 🧪 🏯 **Fortress systems:** fortresses that are restored when you free them and fortified when you lose them.
 - 📜 **No story mode.** The game's own story is out from the beta on. We're making a new one.
 
 **Coming next:**
 
-- **FSR, DLSS and XeSS with native stereo:** each eye with its own history, so the upscalers work with it (SMAA for
-  now).
-- **The game's menus in VR:** every tab (map, gear, skills, options) read and driven from our own VR panels.
-- **A 3D lobby in the game:** the main menu inside the game's own world, with a samurai standing in it, instead of the
-  red realm drawn over the title screen.
-- **A shared task-graph gate:** one rule for every system that writes to the game's story missions (the story stamp,
-  overrun, fortresses, tutorials), so they never change them at the same time.
-- **Our own story:** the first village after the beach is the first camp to free, with Yuna as the first samurai to
-  join you, your gear stolen and won back by hand.
-- **Items in VR:** a notice in the HUD for each new item, then a VR inventory.
-- **Armour and costumes:** armour as loot, and enemies in their tribes' costumes.
-- **An overrun world:** camps and villages to clear and hold, garrisons that refill, freed towns that get their people
-  back, and battlefields with the dead.
-- **Hand-to-hand:** the launching kick after a perfect forearm parry, the charged punch, and claws and gauntlets in
-  the weapon system.
-- **Ragdoll deaths**, doors, loot and prayers by hand, and **fortresses** to take and hold.
-- **Controls straight from OpenXR**, with no emulated gamepad underneath (this fixes the crouch for good).
-- **The Big Crunch** ([plan](docs/BIG-CRUNCH-0.2.md)): the story out, an overrun Tsushima to clear and free, and
-  villages to defend.
-- **Goal: 4-player co-op for the new story mode:** fight the invasion together as four legendary samurai (a long-term goal, after the single-player story).
-- **Goal: standalone headsets, starting with the Quest 3 (aimed for on or before Q4 2027):** the mod and the game running on the headset itself, with your own copy of the game. It's a long-term goal, not a promise for any one release; graphics will be tuned for the headset first.
+- **XeSS and DLSS per eye** (Thursday), the way FSR 4 per eye works, and **VR frame generation per eye**.
+- **A reliable crouch,** then **the sneaking rebuild:** detection while crouched, moving quietly, assassinations from
+  cover.
+- **Equipment and loot v2** in the VR menu, then armour as loot and enemies in their tribes' costumes.
+- **Skills like Legends mode's:** class-style skill trees for jutsu, Mushin, Raiken and the rest.
+- **The challenge overhaul:** the war horn, the challenge calling the Oni at a fortified place, terror after a win,
+  slow-mo marks.
+- **Full dismemberment and real mesh slicing:** every limb, then clean cuts, bamboo first.
+- **Hand-to-hand:** claws and gauntlets with retractable blades, the charged punch and the launching kick.
+- **The game's menus in VR**, a **3D lobby** inside the game's world, and a War table zone list.
+- **Our own story:** the first village after the beach is the first camp to free, with the first samurai to join you.
+- **An overrun world** ([the Big Crunch](docs/BIG-CRUNCH-0.2.md)): camps and villages to clear and hold, freed towns
+  that get their people back, small ways to gather resources at freed villages and stables.
+- **Controls straight from OpenXR**, with no emulated gamepad underneath.
+- **Goal: 4-player co-op for the new story mode** (long term, after the single-player story).
+- **Goal: standalone headsets, starting with the Quest 3 (aimed for on or before Q4 2027):** a long-term goal, not a
+  promise for any one release.
 
 ## Clips
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
-![Jin brings his hands together and tips them forward; the sky above the forest turns black as the Genjutsu illusion is cast](assets/genjutsu-sky.gif)
+![The onryō brings both hands together and tips them forward; the sky above the forest turns black as the Genjutsu illusion is cast](assets/genjutsu-sky.gif)
 
 *The vengeful spirit comes back with new skills: Genjutsu (幻術) cast with a hand sign, and the sky turns black (2026-12-11, bout 305).*
 
-![In Mushin's slowed storm, Jin swings a fallen Mongol's long pike two-handed through a group of enemies under the trees](assets/pike-mushin.gif)
+![In Mushin's slowed storm, the onryō swings a fallen Mongol's long pike two-handed through a group of enemies under the trees](assets/pike-mushin.gif)
 
 *A fallen enemy's pike in Mushin: two hands steer it along the haft, the head cuts and the haft shoves (2026-12-11, bout 303).*
 
-![Jin picks up a fallen Mongol's spear and carries it through the village, the long shaft and steel head in his hand](assets/enemy-spear.gif)
+![The onryō picks up a fallen Mongol's spear and carries it through the village, the long shaft and steel head in hand](assets/enemy-spear.gif)
 
 *Enemy weapons are in, the halberd included: take a fallen enemy's spear, halberd or sword and fight with it, with the katana's own handling; two hands steer a pole along its haft (2026-12-11, bout 294).*
 
@@ -657,87 +602,87 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 *The pre-beta in ten seconds: punches, a roll, and Kage-Kubi taking heads (2026-12-11, bout 294).*
 
-![With the tanto in hand, Jin blinks to a Mongol under a wooden walkway and cuts his head off; the head flies](assets/kage-kubi-decap.gif)
+![With the tanto in hand, the onryō blinks to a Mongol under a wooden walkway and cuts his head off; the head flies](assets/kage-kubi-decap.gif)
 
 *Kage-Kubi: blink to the nearest enemy, time slows, and one stab takes his head off (2026-12-11, bout 294).*
 
-![Jin blinks onto an archer, kills him at the neck, and a smoke bomb bursts where he lands](assets/kage-kubi-smoke.gif)
+![The onryō blinks onto an archer, kills him at the neck, and a smoke bomb bursts where he lands](assets/kage-kubi-smoke.gif)
 
 *Kage-Kubi again: the kill, then the smoke where you land, ready to chain to the next (2026-12-11, bout 294).*
 
-![In a sunny village yard, Jin fights bare-handed in red armour, landing punches on a Mongol shieldman with sparks on impact](assets/punch-flurry.gif)
+![In a sunny village yard, the onryō fights bare-handed in red armour, landing punches on a Mongol shieldman with sparks on impact](assets/punch-flurry.gif)
 
 *Hand-to-hand: punches now snap onto the enemy and land, with damage by how hard you swing and how tight your fist is (2026-12-11, bout 294).*
 
-![Bare-handed, Jin rolls clear of Mongol attacks in the village yard and comes back up swinging](assets/h2h-dodges.gif)
+![Bare-handed, the onryō rolls clear of Mongol attacks in the village yard and comes back up swinging](assets/h2h-dodges.gif)
 
 *Rolling clear of attacks between punches, no sword needed (2026-12-11, bout 294).*
 
-![The world turns grey and stormy as Mushin begins; Jin draws and cuts through the Mongols at a standoff](assets/mushin-toggle.gif)
+![The world turns grey and stormy as Mushin begins; the onryō draws and cuts through the Mongols at a standoff](assets/mushin-toggle.gif)
 
 *Mushin as a toggle: it costs one Ki and runs until you click it off (2026-12-11, bout 294).*
 
-![Jin sprints down a wooden bridge and a dirt path while the player's arms pump in view, faster with each swing](assets/arm-sprint.gif)
+![The onryō sprints down a wooden bridge and a dirt path while the player's arms pump in view, faster with each swing](assets/arm-sprint.gif)
 
-*Run by swinging your arms: the faster you pump them, the faster Jin goes, up to twice his sprint (2026-12-10, bout 290).*
+*Run by swinging your arms: the faster you pump them, the faster you go, up to twice the sprint (2026-12-10, bout 290).*
 
-![Jin leaps high over the treetops on a hillside, leaps again in mid-air, and lands on the beach below with no fall damage](assets/onryo-leap-2.gif)
+![The onryō leaps high over the treetops on a hillside, leaps again in mid-air, and lands on the beach below with no fall damage](assets/onryo-leap-2.gif)
 
 *Onryō's Leap: over the trees, a second leap in mid-air, and down to the beach with no fall damage (2026-12-10, bout 290).*
 
-![Under a stormy sky, Jin pulls a fallen Mongol's saber into his hand, then cuts down an enemy with it](assets/enemy-sword.gif)
+![Under a stormy sky, the onryō force-pulls a fallen Mongol's saber into hand, then cuts down an enemy with it](assets/enemy-sword.gif)
 
 *Take the enemy's sword: force pull a fallen Mongol's saber into your hand and fight with it (2026-12-10, bout 288).*
 
-![In a sunny camp yard, Jin rushes an armoured Mongol leader with the katana and the tanto in one hand and drives the tanto into his neck; the leader drops at once](assets/tanto-leader.gif)
+![In a sunny camp yard, the onryō rushes an armoured Mongol leader with the katana and the tanto in one hand and drives the tanto into his neck; the leader drops at once](assets/tanto-leader.gif)
 
 *Ikken Nitō: one tanto stab to the neck, with the katana in the same hand, and the camp's leader goes down. 242 health, gone in one stab (2026-12-10, bout 283).*
 
-![The world slows under a dark storm while Jin dashes from one Mongol to the next, cutting each down in a burst of light and blood](assets/mushin-final.gif)
+![The world slows under a dark storm while the onryō dashes from one Mongol to the next, cutting each down in a burst of light and blood](assets/mushin-final.gif)
 
-*Mushin: the world slows, and each draw-cut dashes Jin to the next enemy. Eight kills in fourteen seconds, until Resolve ran out (2026-12-10, bout 281).*
+*Mushin: the world slows, and each draw-cut dashes you to the next enemy. Eight kills in fourteen seconds, until Resolve ran out (2026-12-10, bout 281).*
 
-![In a sunny village yard, Jin fights with a katana wrapped in coiling black and red flame; the fire trails the blade through each cut and kill](assets/chi-homura-wip.gif)
+![In a sunny village yard, the onryō fights with a katana wrapped in coiling black and red flame; the fire trails the blade through each cut and kill](assets/chi-homura-wip.gif)
 
-*Chi-Homura, work in progress: the blade burns black and red for 12 s, and each hit heals Jin (2026-12-10, bout 281).*
+*Chi-Homura, work in progress: the blade burns black and red for 12 s, and each hit heals you (2026-12-10, bout 281).*
 
-![In a sunny village, Jin rushes a Mongol brute in front of his group and drives the tanto into his neck; the game's assassination plays out in a spray of blood](assets/assassination-rush.gif)
+![In a sunny village, the onryō rushes a Mongol brute in front of his group and drives the tanto into his neck; the game's assassination plays out in a spray of blood](assets/assassination-rush.gif)
 
 *The tanto's assassination: rush in, hold the trigger, and drive the blade into his neck, even from the front (2026-12-10, bout 280).*
 
-![Jin leaps high from the grass, leaps again in mid-air onto a thatched roof, and drops into the village unharmed](assets/onryo-leap.gif)
+![The onryō leaps high from the grass, leaps again in mid-air onto a thatched roof, and drops into the village unharmed](assets/onryo-leap.gif)
 
-*Onryō's Leap: Jin died on the bridge, and what walks Tsushima now is an onryō, a vengeful spirit. He leaps higher, leaps again in mid-air, and no fall can hurt him (2026-12-10, bout 280).*
+*Onryō's Leap: the samurai died on the bridge, and what walks Tsushima now is an onryō, a vengeful spirit. It leaps higher, leaps again in mid-air, and no fall can hurt it (2026-12-10, bout 280).*
 
-![Bare-handed, Jin fights Mongols in a sunny village yard, punching them to the ground with both fists](assets/hand-to-hand.gif)
+![Bare-handed, the onryō fights Mongols in a sunny village yard, punching them to the ground with both fists](assets/hand-to-hand.gif)
 
 *Hand to hand: no weapon, just your fists (2026-12-10, bout 270).*
 
-![On a grassy hillside, Jin punches a Mongol with his free hand while the katana stays in his other hand](assets/sword-and-punch.gif)
+![On a grassy hillside, the onryō punches a Mongol with the free hand while the katana stays in the other](assets/sword-and-punch.gif)
 
 *Sword and fist at once: the katana in one hand, a punch from the other, with no mode switch (2026-12-10, bout 270).*
 
-![In a sunny village yard, Jin fights a group of Mongols with the katana and the tanto pinched in the same fist, cutting them down one after another](assets/katana-tanto-dual-fight.gif)
+![In a sunny village yard, the onryō fights a group of Mongols with the katana and the tanto pinched in the same fist, cutting them down one after another](assets/katana-tanto-dual-fight.gif)
 
 *Katana and tanto in one fist: the tanto pinched with the trigger beside the katana (2026-12-10, bout 270).*
 
-![In a sunlit forest, a Mongol leader in red armour trades blows with Jin; a parry throws sparks, the katana cuts him down in a spray of blood, and the game's finisher ends him](assets/invasion-boss-fight.gif)
+![In a sunlit forest, a Mongol leader in red armour trades blows with the onryō; a parry throws sparks, the katana cuts him down in a spray of blood, and the game's finisher ends him](assets/invasion-boss-fight.gif)
 
 *The invasion has begun: a Mongol leader, a parry, and the finisher (2026-12-09, bout 268).*
 
-![In a green forest, Jin draws and cuts down the nearest Mongol, then slash after slash dashes him from one enemy to the next until five are down](assets/chain-slash-five.gif)
+![In a green forest, the onryō draws and cuts down the nearest Mongol, then slash after slash dashes the onryō from one enemy to the next until five are down](assets/chain-slash-five.gif)
 
-*The challenge's chain-slash: five kills in under five seconds, each slash dashing Jin to the next enemy (2026-12-09, bout 268).*
+*The challenge's chain-slash: five kills in under five seconds, each slash dashing you to the next enemy (2026-12-09, bout 268).*
 
 ![In a sunny meadow, a dual-sword Mongol attacks; the katana meets his blade in a perfect parry and the next cut kills him in a burst of blood](assets/duel-perfect-parry.gif)
 
 *A dual-sword Mongol: a perfect parry, then the killing cut (2026-12-09, bout 263).*
 
-![At night on the burning beach, the horse goes down in an explosion, the screen fades to black, and Jin wakes on the grey shore, his hands in the sand and his katana at his hip](assets/spirit-start.gif)
+![At night on the burning beach, the horse goes down in an explosion, the screen fades to black, and the onryō wakes on the grey shore, hands in the sand and the katana at the hip](assets/spirit-start.gif)
 
-*The spirit start: the horse goes down, the screen fades, and Jin wakes on the shore with his gear (2026-12-09, bout 262).*
+*The spirit start: the horse goes down, the screen fades, and you wake on the shore with your gear (2026-12-09, bout 262).*
 
-![Under a blood-red sky, Jin raises his hands toward a burning sun over a red field and forest](assets/legends-never-die.gif)
+![Under a blood-red sky, the onryō raises both hands toward a burning sun over a red field and forest](assets/legends-never-die.gif)
 
 *Legends never die: a first look at the red Legends tone in the open world (2026-12-09, bout 245, alternate eye rendering).*
 
@@ -749,11 +694,11 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 *An Oni berserker guards each cut and answers it, with no animation lock on either side (2026-12-08, bout 240).*
 
-![Under a stormy sky with lightning flashing, time slows and Jin dashes from one Mongol to the next, cutting down five of them in a row](assets/mushin-chain-5.gif)
+![Under a stormy sky with lightning flashing, time slows and the onryō dashes from one Mongol to the next, cutting down five of them in a row](assets/mushin-chain-5.gif)
 
 *Mushin, five kills in under ten seconds, every cut the player's own swing (2026-12-08, bout 240).*
 
-![In a grassy field, the tanto meets a spearman's attack in a burst of sparks; he comes in again with the spear raised, and Jin parries and drives the tanto into him](assets/tanto-parry-impale.gif)
+![In a grassy field, the tanto meets a spearman's attack in a burst of sparks; he comes in again with the spear raised, and the onryō parries and drives the tanto into him](assets/tanto-parry-impale.gif)
 
 *A perfect parry with the tanto, then the game's own tanto impale (2026-12-08, bout 239).*
 
@@ -761,11 +706,11 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 *The tanto against a spear: parries read from where the blades meet, in a reverse grip (2026-12-08, bout 237).*
 
-![Both hands close on the tanto's short handle, fingers interlocked, and Jin fights with it two-handed in a sunny clearing](assets/tanto-two-hands.gif)
+![Both hands close on the tanto's short handle, fingers interlocked, and the onryō fights with it two-handed in a sunny clearing](assets/tanto-two-hands.gif)
 
 *Two hands on the tanto, fingers interlocked on its short handle (2026-12-08, bout 237).*
 
-![By a sunny riverbank, a bear circles Jin; he sidesteps its charges with the tanto in his hand, then drives the tanto into it, and the bear and Jin both go down](assets/bear-tanto.gif)
+![By a sunny riverbank, a bear circles the onryō, who sidesteps its charges with the tanto in hand, then drives the tanto into it, and the bear and the onryō both go down](assets/bear-tanto.gif)
 
 *A tanto against a bear: dodge its charges, then one last stab. Both go down (2026-12-08, bout 231).*
 
@@ -777,7 +722,7 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 *Dual-wielding: the katana and the tanto collide, with sparks and a buzz (2026-12-07, bout 229).*
 
-![At night, holding only the hilt, Jin slides the katana back into the scabbard at his hip, without gripping the scabbard](assets/sheathe-no-grip.gif)
+![At night, holding only the hilt, the onryō slides the katana back into the scabbard at the hip, without gripping the scabbard](assets/sheathe-no-grip.gif)
 
 *Sheathing by the hilt alone, with no grip on the scabbard (2026-12-07, bout 229).*
 
@@ -785,11 +730,11 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 *Weapon physics: the katana lands, and the tanto sticks in the ground point-first (2026-12-07, bout 226).*
 
-![In a darkening storm, lightning strikes around Jin as Mushin slows the world; his draw-cuts dash him from one enemy to the next across the field, cutting each down](assets/mushin-storm.gif)
+![In a darkening storm, lightning strikes around the onryō as Mushin slows the world; the draw-cuts dash the onryō from one enemy to the next across the field, cutting each down](assets/mushin-storm.gif)
 
-*Mushin: the world slows to a tenth, a storm rolls in, and each draw-cut dashes Jin into the next enemy (bout 224).*
+*Mushin: the world slows to a tenth, a storm rolls in, and each draw-cut dashes you into the next enemy (bout 224).*
 
-![Under storm clouds, Jin holds the katana in a reverse grip, the blade hanging below his fist, and cuts at an enemy coming in](assets/reverse-grip.gif)
+![Under storm clouds, the onryō holds the katana in a reverse grip, the blade hanging below the fist, and cuts at an enemy coming in](assets/reverse-grip.gif)
 
 *The reverse grip (bout 224).*
 
@@ -801,7 +746,7 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 *A one-handed perfect parry and the game's own sparks (bout 220).*
 
-![In a standoff at sunset, the enemy charges, time slows after the kick, and Jin's draw-cut from the scabbard cuts him down](assets/standoff-draw-cut.gif)
+![In a standoff at sunset, the enemy charges, time slows after the kick, and the onryō's draw-cut from the scabbard cuts him down](assets/standoff-draw-cut.gif)
 
 *A standoff, ended with a draw-cut from the scabbard (2026-12-04). Standoffs are retired; the challenge replaces them.*
 

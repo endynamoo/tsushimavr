@@ -152,6 +152,7 @@ struct Status {
     // Live, from the game's FSR frame-generation calls (render/FrameGenPolicy.h): it asked for
     // it ON and the mod kept it in passthrough; or a call was left alone (not AMD's layout).
     bool frameGenHeld = false, frameGenLeftAlone = false;
+    bool frameGenPerEye = false;  // game-fg: the game's frame generation runs per eye (GameFrameGenGame.h)
     std::string provider;          // the FidelityFX watch's name of the upscaler ("" unknown)
     uint32_t gameWidth = 0, gameHeight = 0;      // the game's image (backbuffer)
     uint32_t renderWidth = 0, renderHeight = 0;  // the upscaler's input, when watched
@@ -234,12 +235,14 @@ inline Line FrameGenLine(const Status& s) {
     const std::string repeated = Printf(", reproj %.0f/s", s.repeatedPerSecond);
     // FSR's: kept in passthrough by the mod in VR, so it makes no frames (yellow: the game's
     // menu still has it on). DLSS-G is not held off yet (red), nor a call the mod left alone.
+    // game-fg: the game's own frame generation, per eye in the headset (green).
+    if (s.frameGenPerEye && !s.frameGenLeftAlone) return {"Frame gen: game ON, per eye" + repeated, kGreen};
     if (s.frameGenHeld && !s.frameGenLeftAlone) {
         return {"Frame gen: game ON, held off in VR" + repeated, kYellow};
     }
     if (s.frameGen || s.frameGenLeftAlone) {
         return {std::string("Frame gen: ON (") + (s.dlssg ? "DLSS FG" : "FSR FG") + ")" +
-                    (s.frameGenLeftAlone ? ", NOT held off" : "") + repeated,
+                    (s.frameGenLeftAlone ? ", a call not read (dropped)" : "") + repeated,
                 kRed};
     }
     return {"Frame gen: off" + repeated, kWhite};
@@ -443,6 +446,52 @@ inline const Font& TheFont() {
     return font;
 }
 
+// --- Letters past ASCII ------------------------------------------------------------------------
+//
+// The font has ASCII only. Text is UTF-8: a letter past ASCII (the jutsu's kanji, the torii, the
+// o of onryo with its line) is asked from the wide glyph source when one is set (the game's:
+// debug/WideGlyphs.cpp, drawn from the system's Japanese fonts), else drawn as one '?' (before
+// 2026-12-14 each of its bytes was a '?'). A wide glyph is a coverage mask (0..255), `w` x `h`,
+// drawn `left`, `top` from the letter's place (the line's top left; it may stick out above and
+// below the line), then `advance` on. `w` 0 is a blank (a space): only the advance.
+struct WideGlyph {
+    int w = 0, h = 0, left = 0, top = 0, advance = 0;
+    std::vector<uint8_t> alpha;
+};
+// The glyph of `codepoint` for a line `lineH` pixels tall, or nullptr (none: '?'). The source
+// keeps what it returns for the process's life.
+using WideGlyphFn = const WideGlyph* (*)(uint32_t codepoint, int lineH);
+inline std::atomic<WideGlyphFn>& WideGlyphSource() {
+    static std::atomic<WideGlyphFn> fn{nullptr};
+    return fn;
+}
+
+// The next UTF-8 letter of `s` at `*i` (moved past it); a broken sequence is one byte, U+FFFD.
+inline uint32_t NextLetter(const std::string& s, size_t* i) {
+    const auto b = [&](size_t k) { return static_cast<unsigned char>(s[k]); };
+    const unsigned char c = b(*i);
+    if (c < 0x80) {
+        ++*i;
+        return c;
+    }
+    const int more = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : -1;
+    if (more < 0 || *i + static_cast<size_t>(more) >= s.size()) {
+        ++*i;
+        return 0xFFFD;
+    }
+    uint32_t cp = c & (more == 1 ? 0x1F : more == 2 ? 0x0F : 0x07);
+    for (int k = 1; k <= more; ++k) {
+        const unsigned char t = b(*i + k);
+        if ((t & 0xC0) != 0x80) {
+            ++*i;
+            return 0xFFFD;
+        }
+        cp = (cp << 6) | (t & 0x3F);
+    }
+    *i += static_cast<size_t>(more) + 1;
+    return cp;
+}
+
 // --- The pixels -----------------------------------------------------------------------------
 //
 // Premultiplied alpha, as the layer's blend takes it (XR_COMPOSITION_LAYER_BLEND_TEXTURE_
@@ -479,7 +528,23 @@ struct Canvas {
     // Text from (x, y) the top left, each dot `scale` pixels; stops at maxX. Returns the end x.
     int Text(int x, int y, const std::string& text, uint32_t v, int scale, int maxX) {
         const Font& font = TheFont();
-        for (char c : text) {
+        const WideGlyphFn wide = WideGlyphSource().load(std::memory_order_acquire);
+        for (size_t i = 0; i < text.size();) {
+            char c = text[i];
+            if (static_cast<unsigned char>(c) >= 0x80) {
+                const uint32_t cp = NextLetter(text, &i);
+                const WideGlyph* g = wide ? wide(cp, kGlyphH * scale) : nullptr;
+                if (g && g->advance > 0 && g->w >= 0 && g->h >= 0 &&
+                    g->alpha.size() >= static_cast<size_t>(g->w) * static_cast<size_t>(g->h)) {
+                    if (x + (g->left + g->w > g->advance ? g->left + g->w : g->advance) > maxX) break;
+                    if (g->w > 0) Blend(x + g->left, y + g->top, *g, v);
+                    x += g->advance;
+                    continue;
+                }
+                c = '?';
+            } else {
+                ++i;
+            }
             if (x + kGlyphW * scale > maxX) break;
             const uint8_t* rows = font.Glyph(c);
             for (int r = 0; r < kGlyphH; ++r) {
@@ -491,6 +556,25 @@ struct Canvas {
             x += kCellW * scale;
         }
         return x;
+    }
+    // A wide glyph's mask over the pixels in `v` (premultiplied: each byte mixed by the coverage).
+    void Blend(int x0, int y0, const WideGlyph& g, uint32_t v) {
+        for (int gy = 0; gy < g.h; ++gy) {
+            const int y = y0 + gy;
+            if (y < 0 || y >= height) continue;
+            for (int gx = 0; gx < g.w; ++gx) {
+                const int x = x0 + gx;
+                const uint32_t a = g.alpha[size_t(gy) * g.w + gx];
+                if (x < 0 || x >= width || a == 0) continue;
+                uint32_t& d = pixels[size_t(y) * width + x];
+                uint32_t out = 0;
+                for (int k = 0; k < 32; k += 8) {
+                    const uint32_t sc = (v >> k) & 0xFF, dc = (d >> k) & 0xFF;
+                    out |= ((sc * a + dc * (255 - a) + 127) / 255) << k;
+                }
+                d = out;
+            }
+        }
     }
     // A line `thick` pixels high (graph lines go mostly sideways).
     void LineTo(int x0, int y0, int x1, int y1, uint32_t v, int thick) {
@@ -801,11 +885,36 @@ inline Settings BannerSettings(float yawDeg, float pitchDeg) {
     return s;
 }
 
+// A banner's size: the item's one line (above), or the training yard coach's two rows (the
+// owner, 2026-12-14: "the UI at the bottom needs to be longer and two rows tall to see the
+// text"). The two rows' letters are drawn at scale 2 (12 pixels a column) on a strip 600 pixels
+// wide (48 columns; the swapchain is that wide, the panel keeps its kWidth), 0.44 m in the
+// headset: a column is 8.8 mm, about the item's 9.1 mm, so the text reads as well.
+struct BannerStyle {
+    int rows;        // lines of text, one under the other ('\n' between them)
+    int textScale;   // pixels a font pixel
+    float widthM;    // the strip's width in the headset
+    int widthPx;     // the strip's width in the image (at most kBannerMaxW)
+    int heightPx;    // and its height (at most kBannerMaxH)
+};
+inline constexpr int kBannerRowGap = 6;  // pixels between two rows
+inline constexpr BannerStyle kItemBanner{1, kBannerTextScale, kBannerWidthM, kWidth, kBannerH};
+inline constexpr BannerStyle kTwoRowBanner{2, 2, 0.44f, 600, 2 * kGlyphH * 2 + kBannerRowGap + 2 * 7};  // 52 pixels
+inline constexpr int kBannerMaxW = kTwoRowBanner.widthPx > kWidth ? kTwoRowBanner.widthPx : kWidth;
+inline constexpr int kBannerMaxH = kTwoRowBanner.heightPx > kBannerH ? kTwoRowBanner.heightPx : kBannerH;
+inline constexpr int BannerColumns(const BannerStyle& style) {
+    return (style.widthPx - 2 * kMargin - 8) / (kCellW * style.textScale);  // the item's 27, two rows' 48
+}
+inline constexpr float BannerHeightM(const BannerStyle& style) {
+    return style.widthM * static_cast<float>(style.heightPx) / static_cast<float>(style.widthPx);
+}
+
 // The banner's pose: Place's, at the strip's size.
-inline Pose PlaceBanner(const float head[3], float yaw, float pitch, const Settings& s) {
+inline Pose PlaceBanner(const float head[3], float yaw, float pitch, const Settings& s,
+                        const BannerStyle& style = kItemBanner) {
     Pose p = Place(head, yaw, pitch, s);
-    p.width = kBannerWidthM;
-    p.height = kBannerHeightM;
+    p.width = style.widthM;
+    p.height = BannerHeightM(style);
     return p;
 }
 
@@ -818,6 +927,32 @@ inline void DrawBanner(Canvas* c, const std::string& text) {
     const int y = (c->height - kGlyphH * kBannerTextScale) / 2;
     c->Text(kMargin + 8, y, text.substr(0, static_cast<size_t>(kBannerColumns)), c->Pack(kWhite),
             kBannerTextScale, c->width - kMargin);
+}
+
+// The same in `style`'s size, into the top left `style.widthPx` x `style.heightPx` of a canvas
+// (the rest cleared): up to `style.rows` lines, split at '\n', each cut to BannerColumns(style).
+inline void DrawBanner(Canvas* c, const std::string& text, const BannerStyle& style) {
+    const int h = style.heightPx < c->height ? style.heightPx : c->height;
+    const int w = style.widthPx < c->width ? style.widthPx : c->width;
+    c->Fill(0, 0, c->width, c->height, 0);
+    c->Fill(0, 0, w, h, c->Pack({14, 12, 10, 255}, 0.78f));
+    c->Fill(0, 0, 6, h, c->Pack({235, 190, 90, 255}));
+    std::vector<std::string> lines;
+    size_t at = 0;
+    while (static_cast<int>(lines.size()) < style.rows && at <= text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        lines.push_back(text.substr(at, end - at).substr(0, static_cast<size_t>(BannerColumns(style))));
+        at = end + 1;
+    }
+    const int glyph = kGlyphH * style.textScale;
+    const int n = static_cast<int>(lines.size());
+    const int total = n * glyph + (n > 1 ? (n - 1) * kBannerRowGap : 0);
+    int y = (h - total) / 2;
+    for (const std::string& line : lines) {
+        c->Text(kMargin + 8, y, line, c->Pack(kWhite), style.textScale, w - kMargin);
+        y += glyph + kBannerRowGap;
+    }
 }
 
 }  // namespace tsv::debugpanel

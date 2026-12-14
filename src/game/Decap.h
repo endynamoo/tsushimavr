@@ -26,7 +26,11 @@
 // `bleed_ms` of pulses at the stump as he falls (every kPulseMs, smaller each time).
 //
 // Words in dismember.txt (no file of their own: the head is a part of that system):
-//   head_fly puppet|hide   puppet (the default): the head flies; hide: stage 1's hidden head
+//   head_fly fragment|clean|puppet  fragment (the default since 2026-12-14, flying-head): the clean
+//                          stump AND a flying head: his head's own meshes drawn with a palette of
+//                          their own (see "The head's own palette" below); clean (`hide` the same):
+//                          the game's own decapitation look, no flight; puppet: the head flies by
+//                          his joints (its neck stretches: the weights blend it across the cut)
 //   fly_most <cm>          the most the head lands from the neck, across the ground (350)
 //   head_push <x>          of the blade's speed given to the head (0.6)
 //   head_push_most <cm/s>  at most (1000)
@@ -46,6 +50,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace tsv::decap {
@@ -74,10 +79,12 @@ inline constexpr int kPulseMs = 250;  // the stump's pulses
 
 // --- The words ------------------------------------------------------------------------------------
 
-enum class Fly : uint8_t { Puppet, Hide };
+enum class Fly : uint8_t { Puppet, Hide, Fragment };
 enum class Seam : uint8_t { Base, Upper, Skull };
 
-inline const char* FlyName(Fly f) { return f == Fly::Puppet ? "puppet" : "hide"; }
+inline const char* FlyName(Fly f) {
+    return f == Fly::Puppet ? "puppet" : f == Fly::Fragment ? "fragment" : "clean";
+}
 inline const char* SeamName(Seam s) {
     return s == Seam::Base ? "base" : s == Seam::Skull ? "skull" : "upper";
 }
@@ -85,8 +92,19 @@ inline const char* SeamName(Seam s) {
 // 2026-12-11, bout 293 (the owner: "It also needs to pop off and fly"): the defaults are the
 // owner's live dismember.txt (head_push 0.6, head_push_most 1000, head_lift 450, fly_most 350; the
 // first build's 0.35, 600, 220 and 150 landed the head 84 cm out), and a pop off the neck first.
+//
+// 2026-12-14 (dismember: the owner, "there's still a mingling of meshes when the heads pop off"):
+// the default is `head_fly clean`, the game's own decapitation look (his head groups hidden, his
+// neck stump shown, his skeleton left as the game and the ragdoll pose it). The puppet head cannot
+// part cleanly: it is his own skinned mesh posed apart, and the game's weights blend the neck
+// across the cut (docs/DECAPITATION.md "Bout 322: why the puppet head stretches"). `head_fly
+// puppet` keeps the flight for A/B.
+//
+// 2026-12-14 (flying-head; the owner: "Clean stump with truly flying head."): the default is
+// `head_fly fragment`: the clean stump as above, and his head's own meshes fly apart from it, drawn
+// with a palette of their own (below). Anything it cannot do falls back to `clean`.
 struct Settings {
-    Fly fly = Fly::Puppet;
+    Fly fly = Fly::Fragment;
     float flyMost = 350.0f;    // cm
     float push = 0.6f;         // of the blade's speed
     float pushMost = 1000.0f;  // cm/s
@@ -125,7 +143,8 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
     };
     if (w == "head_fly") {
         if (next == "puppet" || next == "on") s->fly = Fly::Puppet, ++*i;
-        else if (next == "hide" || next == "off") s->fly = Fly::Hide, ++*i;
+        else if (next == "fragment" || next == "palette") s->fly = Fly::Fragment, ++*i;
+        else if (next == "clean" || next == "hide" || next == "off") s->fly = Fly::Hide, ++*i;
         return true;
     }
     if (w == "fly_most") { number(0.0f, 600.0f, &s->flyMost); return true; }
@@ -173,9 +192,24 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
 }
 
 inline int Describe(const Settings& s, char* out, size_t size) {
+    if (s.fly == Fly::Fragment) {
+        return std::snprintf(out, size,
+                             "head_fly fragment (the clean stump and a flying head: his head, hair, helmet and mask "
+                             "meshes drawn with a palette of their own, his skeleton untouched; it pops %.0f cm up in "
+                             "%d ms, then flies (%.2f of the blade's speed, at most %.0f cm/s, %.0f cm/s up, %.0f "
+                             "deg/s tumble), bounces, rolls and rests within %.0f cm; anything it cannot do: `clean`); "
+                             "the neck %s%s",
+                             s.pop, s.popMs, s.push, s.pushMost, s.lift, s.spin, s.flyMost,
+                             s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)",
+                             s.bleed && s.spray ? ", the spray at the stump" : "");
+    }
     if (s.fly == Fly::Hide) {
-        return std::snprintf(out, size, "head_fly hide (the head hidden, no flight); the neck %s",
-                             s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)");
+        return std::snprintf(out, size,
+                             "head_fly clean (the game's own decapitation look: his head groups hidden, his neck "
+                             "stump shown, his skeleton untouched, so nothing stretches; no flight but the game's "
+                             "own head row's, `head_fly puppet` for the old flight); the neck %s%s",
+                             s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)",
+                             s.bleed && s.spray ? ", the spray at the stump" : "");
     }
     char bleed[48];
     if (s.bleed) std::snprintf(bleed, sizeof(bleed), "bleeds for %d ms", s.bleedMs);
@@ -246,14 +280,40 @@ inline bool WorldToModel(const float w[16], const float p[3], float out[3], bool
 
 // --- The launch -----------------------------------------------------------------------------------
 
+// The least speed across the ground and up of a puppet head given `away` (cm/s), 2026-12-14: bout
+// 322's Kage-Kubi kills had no blade motion and launched (0 0 450), so the head went straight up
+// off the neck and fell back onto the body; a downward swing (bout 9.log's Archer, -163 cm/s up)
+// sent it down through the chest.
+inline constexpr float kLeastFlat = 250.0f;
+inline constexpr float kLeastRise = 0.5f;  // of `lift`
+
 // The head's first velocity (cm/s): along the blade's motion at `push` of its speed (at most
-// `pushMost`), plus `lift` up.
-inline float LaunchVelocity(const Settings& s, const float move[3], float out[3]) {
+// `pushMost`), plus `lift` up. With `away` (a direction across the ground away from the player,
+// any length; dismember, 2026-12-14) it also leaves the body: at least kLeastFlat across the
+// ground (the blade's own way if it has one, else `away`) and never less than kLeastRise of
+// `lift` up.
+inline float LaunchVelocity(const Settings& s, const float move[3], float out[3], const float* away = nullptr) {
     const float speed = Length(move);
     float along = std::isfinite(speed) ? speed * s.push : 0.0f;
     along = along > s.pushMost ? s.pushMost : along;
     for (int k = 0; k < 3; ++k) out[k] = speed > 1.0e-3f ? move[k] / speed * along : 0.0f;
     out[2] += s.lift;
+    if (away) {
+        float flat = std::sqrt(out[0] * out[0] + out[1] * out[1]);
+        if (flat < kLeastFlat) {
+            float dir[2] = {out[0], out[1]};
+            if (flat < 1.0f) {
+                const float a = std::sqrt(away[0] * away[0] + away[1] * away[1]);
+                dir[0] = a > 1.0e-3f && std::isfinite(a) ? away[0] : 1.0f;
+                dir[1] = a > 1.0e-3f && std::isfinite(a) ? away[1] : 0.0f;
+            }
+            const float d = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]);
+            out[0] = dir[0] / d * kLeastFlat;
+            out[1] = dir[1] / d * kLeastFlat;
+        }
+        const float rise = kLeastRise * s.lift;
+        if (!(out[2] >= rise)) out[2] = rise;
+    }
     return Length(out);
 }
 
@@ -706,6 +766,246 @@ inline int Pulses(int bleedMs) { return bleedMs > 0 ? bleedMs / kPulseMs : 0; }
 inline float PulseAmount(int k, int pulses) {
     if (pulses <= 0 || k < 0 || k >= pulses) return 0.0f;
     return 1.0f - 0.6f * static_cast<float>(k) / static_cast<float>(pulses);
+}
+
+
+// --- The head's own palette (`head_fly fragment`, flying-head, 2026-12-14) -------------------------
+//
+// The owner: "Clean stump with truly flying head." Bout 322 showed why no pose of his skeleton can
+// part the head from the body: one palette skins all his meshes, and the game's weights blend the
+// neck across the cut (c_neck carries half of both rings; the stump is weighted to head joints too).
+// The game's own decapitation works because its flying head is a model of its own. So is this one,
+// without a spawn: his head's meshes are drawn with a palette of their own.
+//
+// How the game skins him [static, build v1053.9.1110.1020, disassembled 2026-12-14]:
+//   - Each frame his render model (the draw records' binding, [person+0x2E8]; its owner +0x68 is
+//     the person) gets a fresh palette: +0x59F880 asks +0x5793B0 for the palette's size (the sum of
+//     his skin records' joint counts, each record's start written at its +0x9C), allocates that many
+//     0x30-byte matrices from the frame's ring ([[binding+8]]) and grows the GPU buffer
+//     ([[binding+8]+8]) to fit.
+//   - A worker fills it (+0x59EC90 or +0x59F050, two lists of bindings): for each of his joints j
+//     (his joint count [person+0x280] less the root) the skinning matrix: his pose ring's model
+//     matrix ([person+0x508 + 0x18 * [person+0x2DA]]) times the joint's inverse bind
+//     ([[[person+0x2F8]+0x660]+0xA8]), turned and placed by his world matrix less the camera's
+//     place ([MainView+0x550]: xmm6 in the first worker, xmm14 in the second). Three rows of four
+//     floats: world_i = row_i.xyz . v + row_i.w, relative to the camera. Then +0x5063C0 copies the
+//     rows to the GPU buffer.
+//   - Each skinned part's draw (+0xAAD940, the palette binder, the main view's and the shadows'
+//     draws alike) puts its record's start (+0x9D8770: [binding+0x78] + [part+0x16] * 0xD0, +0x9C)
+//     into the draw's constants; the shader adds the vertex's joint to it.
+//   - A part is entry i of [binding+0x70] (0x20 bytes, +0x10 bit 0 hidden); a group's mesh range
+//     (its record's u16 pair at +0) indexes them (the group workers hide them so, +0x9D9F90).
+//
+// So, for a flying head (four mid hooks, each checked by its bytes):
+//   1. size (+0x59F93B, after +0x5793B0): his palette is made twice as big: B (the game's size) more
+//      matrices, the head's copy at [B, B + L), L his joints less the root;
+//   2. fill (+0x59EFC8 / +0x59F352, before the copy): the first time, his rows as the worker wrote
+//      them are kept, made absolute (+ the camera); every frame the copy is written: each kept row
+//      moved by the flight (Fly below) and made relative to this frame's camera. The copy's size is
+//      raised to B + L;
+//   3. draw (+0xAADA10, the binder): a part of his head (a bit in the set) takes start + B.
+// The body, the stump and every other part keep his palette as the game posed it: nothing stretches.
+// The head keeps its whole mesh as it was at the cut (the neck's ring included, as the game's own
+// head piece), turned and moved as one. Both eyes, every shadow and every pass draw the same.
+inline constexpr int kRowFloats = 12;      // one skinning matrix: three rows of four floats
+inline constexpr int kRowBytes = 0x30;
+inline constexpr int kMostPaletteJoints = 1024;
+inline constexpr int kMostParts = 4096;    // parts of one model
+
+// A rigid move of the world: x -> R x + t (R by rows: R[i * 3 + m]).
+struct Move {
+    float R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    float t[3] = {};
+};
+
+// R for a turn of `angle` about the unit `axis` (its columns: Rotate of each axis).
+inline void TurnRows(const float axis[3], float angle, float R[9]) {
+    for (int m = 0; m < 3; ++m) {
+        float e[3] = {0.0f, 0.0f, 0.0f}, col[3];
+        e[m] = 1.0f;
+        Rotate(axis, angle, e, col);
+        for (int i = 0; i < 3; ++i) R[i * 3 + m] = col[i];
+    }
+}
+
+// The flight's move: the head's skull at `from` (where it was when its rows were kept) to `pos`,
+// turned by `angle` about `axis` round the skull: x -> pos + R (x - from).
+inline Move FlightMove(const float from[3], const float pos[3], const float axis[3], float angle) {
+    Move m;
+    TurnRows(axis, angle, m.R);
+    for (int i = 0; i < 3; ++i) {
+        m.t[i] = pos[i] - (m.R[i * 3] * from[0] + m.R[i * 3 + 1] * from[1] + m.R[i * 3 + 2] * from[2]);
+    }
+    return m;
+}
+
+// The worker's rows (relative to the camera at `cam`) made absolute: each row's place plus the camera.
+inline void Absolute(const float* rows, int joints, const float cam[3], float* out) {
+    for (int j = 0; j < joints; ++j) {
+        const float* r = rows + static_cast<size_t>(j) * kRowFloats;
+        float* o = out + static_cast<size_t>(j) * kRowFloats;
+        for (int i = 0; i < 3; ++i) {
+            for (int k = 0; k < 3; ++k) o[i * 4 + k] = r[i * 4 + k];
+            o[i * 4 + 3] = r[i * 4 + 3] + cam[i];
+        }
+    }
+}
+
+// The kept absolute rows moved by `m` and made relative to the camera at `cam` (this frame's).
+// False (nothing written past the bad row) when a value is not finite.
+inline bool Moved(const float* kept, int joints, const Move& m, const float cam[3], float* out) {
+    for (int j = 0; j < joints; ++j) {
+        const float* r = kept + static_cast<size_t>(j) * kRowFloats;
+        float o[kRowFloats];
+        for (int i = 0; i < 3; ++i) {
+            for (int k = 0; k < 4; ++k) {
+                o[i * 4 + k] = m.R[i * 3] * r[k] + m.R[i * 3 + 1] * r[4 + k] + m.R[i * 3 + 2] * r[8 + k];
+            }
+            o[i * 4 + 3] += m.t[i] - cam[i];
+        }
+        for (const float v : o) {
+            if (!std::isfinite(v)) return false;
+        }
+        std::memcpy(out + static_cast<size_t>(j) * kRowFloats, o, sizeof(o));
+    }
+    return true;
+}
+
+// One row's matrix applied to a point (the skin's vertex `v`, one joint at full weight): what the
+// shader draws, relative to its camera.
+inline void Apply(const float* row, const float v[3], float out[3]) {
+    for (int i = 0; i < 3; ++i) out[i] = row[i * 4] * v[0] + row[i * 4 + 1] * v[1] + row[i * 4 + 2] * v[2] + row[i * 4 + 3];
+}
+
+// Step 1: the palette's new size. `total` the game's (B), `joints` the head's copy (L). False (the
+// game's size kept) when the game's palette is smaller than his joints (a layout not understood).
+inline bool Enlarge(int32_t total, int32_t joints, int32_t* out) {
+    if (joints <= 0 || joints > kMostPaletteJoints || total < joints || total > (1 << 20)) return false;
+    *out = total + joints;
+    return true;
+}
+
+// The head's parts, a bit each.
+struct PartSet {
+    uint64_t bits[kMostParts / 64] = {};
+    int count = 0;
+    bool Has(int i) const { return i >= 0 && i < kMostParts && (bits[i / 64] >> (i % 64)) & 1u; }
+    void Add(int i) {
+        if (i < 0 || i >= kMostParts || Has(i)) return;
+        bits[i / 64] |= 1ull << (i % 64);
+        ++count;
+    }
+};
+
+// What one part of a head group is, as the binder will see it.
+struct PartFacts {
+    bool mesh = false;      // [part] (its mesh) is there
+    int16_t record = -1;    // [part+0x16]: his skin record
+    bool skinned = false;   // the record's +0x18 is set (+0x5793B0 gives it a start)
+    int32_t start = -1;     // the record's +0x9C
+    int32_t joints = 0;     // [[record+0x10]]
+};
+
+enum class PartWhy : uint8_t { Ok, NoMesh, NoRecord, NotSkinned, NoStart, PastHim };
+
+inline const char* PartWhyName(PartWhy w) {
+    switch (w) {
+        case PartWhy::Ok: return "flies";
+        case PartWhy::NoMesh: return "no mesh (nothing drawn)";
+        case PartWhy::NoRecord: return "no skin record";
+        case PartWhy::NotSkinned: return "its skin record has no palette";
+        case PartWhy::NoStart: return "its skin record has no start";
+        case PartWhy::PastHim: return "its skin record lies past his joints (not the worker's)";
+    }
+    return "?";
+}
+
+// Whether a part can be drawn from the head's copy: its record's matrices lie in the worker's rows
+// [0, `joints`).
+inline PartWhy PartFlies(const PartFacts& p, int32_t joints) {
+    if (!p.mesh) return PartWhy::NoMesh;
+    if (p.record < 0) return PartWhy::NoRecord;
+    if (!p.skinned) return PartWhy::NotSkinned;
+    if (p.start < 0) return PartWhy::NoStart;
+    if (p.joints <= 0 || static_cast<int64_t>(p.start) + p.joints > joints) return PartWhy::PastHim;
+    return PartWhy::Ok;
+}
+
+// What a head group does: its parts fly; a group with a part that cannot fly, or with attached
+// things (children: a hat or helmet hung on a joint would stay on his body), is hidden as `clean`
+// hides it.
+enum class GroupFate : uint8_t { Flies, Hidden, Empty };
+inline GroupFate GroupFateOf(int parts, int flying, int children) {
+    if (children > 0) return GroupFate::Hidden;
+    if (parts <= 0) return GroupFate::Empty;
+    return flying == parts ? GroupFate::Flies : GroupFate::Hidden;
+}
+
+// The four sites (build v1053.9.1110.1020), each found at its place by its bytes, else by its
+// pattern once in .text. `hook` from the pattern's start to the hooked instruction.
+struct Site {
+    const char* name;
+    uint32_t rva;      // the pattern's start on the pinned build
+    const char* pattern;
+    uint32_t hook;     // the hooked instruction, from the pattern's start
+};
+// 1. +0x59F880 after `call +0x5793B0`: rax the palette's size, rbx the binding, rsi the person.
+//    `cmp qword [rbx+8], 0; mov edi, eax` (the hook) uses it.
+inline constexpr Site kSizeSite = {"the palette's size (+0x59F880)", 0x59F936,
+                                   "E8 ?? ?? ?? ?? 48 83 7B 08 00 8B F8 75 ?? B9 60 00 00 00", 5};
+// 2a. The first worker (+0x59EC90) before its copy: `mov edx, [rax+0x280]` (his joints), then the
+//     hooked `lea edx, [rdx+rdx*2]; shl edx, 4; sub edx, 0x30; call +0x5063C0`: rdx his joints
+//     (the copy is rdx - 1 rows), r10 the rows, rbx the binding, rax the person, xmm6 the camera.
+inline constexpr Site kFillSiteA = {"the palette's first worker (+0x59EC90)", 0x59EFC2,
+                                    "8B 90 80 02 00 00 8D 14 52 C1 E2 04 83 EA 30 E8", 6};
+// 2b. The second worker (+0x59F050) before its copy: the hooked `mov rax, [rbx+8]; lea edx,
+//     [r9+r9*2]; shl edx, 4; xor r9d, r9d; mov rcx, r11`: r9 the rows to copy, r11 the rows, rbx
+//     the binding, xmm14 the camera.
+inline constexpr Site kFillSiteB = {"the palette's second worker (+0x59F050)", 0x59F352,
+                                    "48 8B 43 08 43 8D 14 49 C1 E2 04 45 33 C9 49 8B CB", 0};
+// 3. The binder (+0xAAD940) after `call +0x9D8770`: the hooked `mov [rsp+0x30], eax; test bl, 1`:
+//    rax the part's start, rdi the binding, r15 the part, bl bit 0 the binding's own palette.
+inline constexpr Site kDrawSite = {"the palette binder (+0xAAD940)", 0xAADA0B,
+                                   "E8 ?? ?? ?? ?? 89 44 24 30 F6 C3 01 74 ?? 48 8B 47 08", 5};
+inline constexpr const Site* kSites[] = {&kSizeSite, &kFillSiteA, &kFillSiteB, &kDrawSite};
+inline constexpr int kSiteCount = 4;
+
+// Whether `code` (at least the pattern's length) matches `pattern` ("?? " any byte).
+inline bool PatternAt(const uint8_t* code, const char* pattern) {
+    if (!code) return false;
+    size_t i = 0;
+    for (const char* p = pattern; *p;) {
+        while (*p == ' ') ++p;
+        if (!*p) break;
+        if (p[0] != '?') {
+            const auto hex = [](char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; };
+            if (code[i] != static_cast<uint8_t>(hex(p[0]) * 16 + hex(p[1]))) return false;
+        }
+        p += 2;
+        ++i;
+    }
+    return true;
+}
+inline size_t PatternSize(const char* pattern) {
+    size_t n = 0;
+    for (const char* p = pattern; *p;) {
+        while (*p == ' ') ++p;
+        if (!*p) break;
+        p += 2;
+        ++n;
+    }
+    return n;
+}
+
+// Each site's hooked instruction (an RVA), 0 when not found: at its place, else by `find` (the
+// pattern's start once in .text, 0 otherwise). `fetch(rva, size)` the image's bytes or null.
+template <typename Fetch, typename Find>
+inline void LocateSites(Fetch&& fetch, Find&& find, uint32_t out[kSiteCount]) {
+    for (int k = 0; k < kSiteCount; ++k) {
+        const Site& s = *kSites[k];
+        uint32_t at = PatternAt(fetch(s.rva, PatternSize(s.pattern)), s.pattern) ? s.rva : find(s.pattern);
+        out[k] = at ? at + s.hook : 0;
+    }
 }
 
 }  // namespace tsv::decap

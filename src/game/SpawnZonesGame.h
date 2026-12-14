@@ -1,0 +1,26 @@
+#pragma once
+
+#include <string>
+
+namespace tsv::feature {
+class Feature;
+}  // namespace tsv::feature
+
+// Spawn zones, the game side (zones.txt; the rules in SpawnZones.h, the research and design in
+// docs/SPAWN-ZONES.md). Two mid hooks in the systemic manager's state 6 (+0x9FD649: the zone's
+// 4x4 written into manager+0x1E0; +0x9FD696: the proxy +0x9FAC70 returned swapped for a free one
+// of the zone's kind), byte-checked first; the game's point checks, AI, streaming and clean-up
+// stay its own. The zones' states run on the game's thread (every image, four times a second);
+// zones.txt, the marks and the zone book (one file per game slot, beside the territory book) on
+// the control thread.
+namespace tsv::spawnzones {
+
+// The war table's "Mark a zone here" row (WarTableGame.cpp): a zone at the onryō's place and
+// facing is added to zones.txt at the next image, as Ctrl+F7 does. Any thread.
+void AskMark();
+
+// The feature table's row (src/feature/Features.cpp): the hooks' install, zones.txt's read and
+// the book's files (control thread), every image (the game's thread).
+feature::Feature& TableRow();
+
+}  // namespace tsv::spawnzones

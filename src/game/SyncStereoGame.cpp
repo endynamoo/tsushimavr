@@ -25,10 +25,18 @@
 #include "core/Signatures.h"
 #include "feature/Feature.h"
 #include "game/CameraProbe.h"
+#include "game/InGameMenuGame.h"  // ns-pairs-drop: the VR menu up (Unposed)
 #include "game/StereoBuffersGame.h"  // B12-A
 #include "game/StereoFinishGame.h"  // B12-D
+#include "game/StereoArtifactsGame.h"  // B13
 #include "game/StereoGeometryGame.h"  // B12-B, workstream B
 #include "game/StereoHistoryGame.h"  // B12-C
+#include "game/StereoHistory.h"  // fix/ns-hang-jobs: kHangBailOutMs
+#include "game/StereoPerfGame.h"  // B13: the frame rate
+#include "game/StereoPassCutGame.h"  // B13-cut: cut_pass=
+#include "game/StereoAsyncGame.h"  // ns-async: jobs_help=, gather_log=
+#include "game/StereoShadowProbeGame.h"  // ns-right-radius: shadow_probe=
+#include "game/StereoSharedShadowsGame.h"  // ns-shared-shadows: tile_left=
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
@@ -86,10 +94,14 @@ std::atomic<bool> g_aaTemporal{false};   // the game's AA or upscaler is tempora
 std::atomic<bool> g_aaKnown{false};
 std::atomic<bool> g_perEyeUpscale{false};  // the right eye's own FSR context exists (UpscaleGame)
 std::atomic<uint64_t> g_rightRenders{0};   // right-eye second renders started
+// ns-pairs-drop: the right render (its g_rightRenders number) whose cut is ours only (history_cut=,
+// the game had none): FSR per eye keeps that eye's history (upscale::RouteIn::rightOwnCut).
+std::atomic<uint64_t> g_rightOwnCutAt{0};
 std::atomic<bool> g_ownPrev[2] = {false, false};  // each eye's last temporal update: its own bank
 char g_aaName[96] = "?";                 // its name (written once, before g_aaKnown)
 NoPairWatch g_noPair;                    // game thread
 uint64_t g_lastPoses = 0;                // camera::MainPoses() at the last frame end
+MainSkips g_lastSkips;                   // ns-pairs-drop: camera::MainSkips() at the last frame end
 std::atomic<int> g_waitMs{3};            // wait_ms=
 std::atomic<uint32_t> g_posesInSecond{0};  // the camera hook's SetPose calls in second renders
 std::atomic<bool> g_foldOn{false};       // the second render folds the eye offset in
@@ -122,9 +134,15 @@ GpuFence g_gpu;
 // The sun's cascades (SyncStereo.h kCascadeFitDone, kCascadeSubmit). Game thread only.
 safetyhook::MidHook g_cascadeFitHook;     // after frame view's four fits
 safetyhook::MidHook g_cascadeSubmitHook;  // where a cascade is put on the list to draw
+safetyhook::MidHook g_cascadeDrawHook;    // fix/ns-hang-jobs: a cascade's draw (kCascadeDraw)
+KeptCascades g_keptCascades;              // fix/ns-hang-jobs: left off this second render's list
+std::atomic<uint32_t> g_cascadeDrawsSkipped{0};  // fix/ns-hang-jobs: their draws skipped (10 s;
+                                                 // the draw may run on a job's thread)
 std::atomic<bool> g_cascadesHooked{false};
 std::atomic<bool> g_cascadesLeft{true};     // cascades=left
-std::atomic<bool> g_shadowMapsLeft{false};  // shadow_maps=left
+std::atomic<bool> g_shadowMapsLeft{false};  // shadow_maps=left, in force
+std::atomic<bool> g_shadowMapsAsked{false};  // fix/ns-shadowmaps-2: asked (and refused)
+bool ShadowMapsAsked() { return g_shadowMapsAsked.load(std::memory_order_relaxed); }
 CascadeShot g_leftCascades;   // the first render's fit, this tick
 CascadeShot g_rightCascades;  // the second render's own fit
 struct CascadeStats {
@@ -136,6 +154,11 @@ struct CascadeStats {
     uint32_t unmatched = 0;    // views not the same objects in both renders
     uint32_t noLeft = 0;       // second renders without the left's fit of this tick
     uint32_t mapsKept = 0;     // sun cascades not drawn again (shadow_maps=left)
+    uint32_t keptFull = 0;      // fix/ns-hang-jobs: drawn after all (the kept list was full)
+    uint32_t allKept = 0;      // B13 shadow_all=1: of them, kept by it (the sun's too without
+                               // shadow_maps=left)
+    uint32_t allDrawn = 0;     // B13 shadow_all=1: shadow cascades drawn again all the same (no
+                               // one fit this tick: cascades=each, or no left fit)
     float worst = 0.0f;
     CascadeDiff worstAt;
 };
@@ -187,6 +210,7 @@ struct RateStats {
     uint64_t frameEnds = 0;        // all ticks
     uint64_t notVr = 0;            // with the eyes: 3D ticks whose first render was no left eye
     uint64_t notPosed = 0;         // of those, ticks the camera hook did not pose (a menu, pause)
+    uint64_t unposed[kUnposedCount] = {};  // ns-pairs-drop: notPosed by why (Unposed)
     uint64_t presents0 = 0;        // probe::FrameIndex() at the start
     uint64_t headsetFrames0 = 0, headsetPairs0 = 0;
 };
@@ -210,6 +234,11 @@ void ClearGuard(const char* why);
 // or with `on fallback` the eyes alternate for the run.
 std::atomic<bool> g_fallbackWord{false};  // native_stereo.txt says `on fallback`
 std::atomic<bool> g_failed{false};        // Fail ran (once a run)
+// fix/ns-hang-jobs: the hang guard (HangFallBack, HangBailOut; once a run each).
+std::atomic<bool> g_hangFellBack{false};
+std::atomic<bool> g_hangBailedOut{false};
+std::atomic<uint64_t> g_hangSince{0};  // GetTickCount64 when the hung render began (about)
+bool g_hangReturnTold = false;         // game thread
 bool g_hooksMade = false;                 // Install made the frame end's hook
 PairStall g_stall;                        // game thread
 void Fail(const char* why);
@@ -357,15 +386,21 @@ void Apply(const Settings& s) {
             g_shadowFrameHooked.load() ? "" : " (its call was NOT found: each eye makes its own)");
     }
     g_cascadesLeft.store(s.cascadesLeft, std::memory_order_relaxed);
-    g_shadowMapsLeft.store(s.shadowMapsLeft, std::memory_order_relaxed);
+    // fix/ns-shadowmaps-2: shadow_maps=left is refused (SyncStereo.h kLeaveCascadesOutSafe).
+    g_shadowMapsAsked.store(s.shadowMapsLeft, std::memory_order_relaxed);
+    g_shadowMapsLeft.store(LeavesCascadesOut(s.shadowMapsLeft), std::memory_order_relaxed);
     if (s.cascadesLeft != before.cascadesLeft || s.shadowMapsLeft != before.shadowMapsLeft ||
         !before.there) {
         Log("sync stereo: sun cascades: %s; sun shadow maps: %s%s",
             s.cascadesLeft ? "the right eye's put back to the left eye's fit (cascades=left)"
                            : "each eye's own fit (cascades=each)",
-            s.shadowMapsLeft ? "the right eye samples the left eye's, not drawn again "
-                               "(shadow_maps=left)"
-                             : "drawn again for the right eye (shadow_maps=each)",
+            LeavesCascadesOut(s.shadowMapsLeft)
+                ? "the right eye samples the left eye's, not drawn again (shadow_maps=left)"
+            : s.shadowMapsLeft
+                ? "shadow_maps=left REFUSED: leaving the sun's cascades out of the second render "
+                  "crashed its frame end (2026-12-14 10:17 and 11:38); drawn again for the right "
+                  "eye, from the same fit as the left eye's (cascades=left)"
+                : "drawn again for the right eye (shadow_maps=each)",
             g_cascadesHooked.load() ? "" : " (their places were NOT found: each eye its own)");
     }
     g_health = HealthWindow{};
@@ -397,7 +432,13 @@ void Poll(uint64_t now) {
     stereobuf::OnWords(there, text);  // B12-A: own_streams=, own_light=, view_bank=
     geometry::Apply(there, text);  // B12-B's words (logged when they change)
     finish::Apply(there, text);  // B12-D: fog_history=, fog_rays=, own_proxy=, particle_eye=
+    artifacts::Apply(there, text);  // B13: noise_hold=
+    passcut::Apply(there, text);  // B13-cut: cut_pass=
+    shadowprobe::Apply(there, text);  // ns-right-radius: shadow_probe=
+    sharedshadows::Apply(there, text);  // ns-shared-shadows: tile_left=
     stereohistory::OnText(text, now);  // B12-C: its words and its 10 s line
+    stereoperf::OnWords(there, text);  // B13: shadow_all=, perf_log=
+    nsasync::Apply(there, text);  // ns-async: jobs_help=
     bool changed = false;
     {
         std::lock_guard lock(g_settingsLock);
@@ -430,6 +471,9 @@ bool SecondWanted() {
            !g_paused.load(std::memory_order_relaxed);
 }
 
+// The retry's alert (Install), taken down when the crash guard goes (ClearGuard).
+constexpr const char* kTryingAgainTitle = "NATIVE STEREO: TRYING AGAIN";
+
 std::wstring GuardPath() {
     return g_dir + L"native_stereo_try.txt";
 }
@@ -439,6 +483,7 @@ void ClearGuard(const char* why) {
     g_guardCleared = true;
     DeleteFileW(GuardPath().c_str());
     Log("sync stereo: the crash guard (native_stereo_try.txt) removed: %s", why);
+    xr::debugpanellayer::ClearAlert(kTryingAgainTitle);  // the retry's alert, if still up
 }
 
 void WriteGuard() {
@@ -655,6 +700,11 @@ void OnTemporal(SafetyHookContext& ctx) {
             WriteBytes(camera + kCut, &word, sizeof(word));
             WriteBytes(camera + kCutByte, &byte, sizeof(byte));
             geometry::NoteOwnCut(0);  // B12-B: fade_keep=
+            {  // B13-cut: cut_pass=
+                uint32_t tick = 0;
+                ReadValue(g_base + g_found.frameCounter, &tick);
+                passcut::NoteOwnCut(0, cut, tick);
+            }
             ++g_second.cutsLeft;
         }
     }
@@ -745,8 +795,10 @@ void OnCascadeFitDone(SafetyHookContext&) {
     const auto read = [](uintptr_t at, void* out, size_t n) { return ReadBytes(at, out, n); };
     if (g_phase.load(std::memory_order_relaxed) == 0) {
         TakeCascades(g_base, counter, read, &g_leftCascades);
+        shadowprobe::FitDone(0, counter);  // ns-right-radius
         return;
     }
+    shadowprobe::FitDone(1, counter);  // ns-right-radius (the drawn flags: never restored below)
     CascadeStats& st = g_cascadeStats;
     if (!g_leftCascades.valid || g_leftCascades.counter != counter) {
         ++st.noLeft;
@@ -777,17 +829,44 @@ void OnCascadeFitDone(SafetyHookContext&) {
 // cascade, al +0x64CB50's answer). shadow_maps=left: the sun's are not drawn again in the
 // second render.
 void OnCascadeSubmit(SafetyHookContext& ctx) {
+    const bool all = stereoperf::ShadowAll();  // B13 shadow_all=1
     if (g_phase.load(std::memory_order_relaxed) != 1 ||
-        !g_shadowMapsLeft.load(std::memory_order_relaxed) || (ctx.rax & 0xFF) == 0) {
+        (!g_shadowMapsLeft.load(std::memory_order_relaxed) && !all) || (ctx.rax & 0xFF) == 0) {
         return;
     }
     uintptr_t view = 0;
-    if (!ReadValue(static_cast<uintptr_t>(ctx.rbp) + kCascadeView, &view) ||
-        !KeepsLeftMap(g_base, view)) {
+    if (!ReadValue(static_cast<uintptr_t>(ctx.rbp) + kCascadeView, &view)) return;
+    bool keep = g_shadowMapsLeft.load(std::memory_order_relaxed) && KeepsLeftMap(g_base, view);
+    if (!keep && all) {
+        // B13: every shadow view, only while both eyes have one fit this tick (cascades=left put
+        // the right eye's back to the left eye's, taken in this tick's first render).
+        uint32_t counter = 0;
+        ReadValue(g_base + g_found.frameCounter, &counter);
+        const bool leftFit = g_leftCascades.valid && g_leftCascades.counter == counter;
+        keep = stereoperf::IsShadowView(view) && leftFit &&
+               g_cascadesLeft.load(std::memory_order_relaxed);
+        if (keep) ++g_cascadeStats.allKept;
+        else ++g_cascadeStats.allDrawn;
+    }
+    if (!keep) return;
+    // fix/ns-hang-jobs: left off the list only when its draw is skipped too (OnCascadeDraw).
+    if (!g_keptCascades.Add(static_cast<uintptr_t>(ctx.rbp))) {
+        ++g_cascadeStats.keptFull;
         return;
     }
     ctx.rax &= ~static_cast<uintptr_t>(0xFF);
     ++g_cascadeStats.mapsKept;
+}
+
+// fix/ns-hang-jobs: a cascade's draw (SyncStereo.h kCascadeDraw, rcx = the cascade). One that
+// this second render left off the list has no prepared draw object: its draw returns at once.
+void OnCascadeDraw(SafetyHookContext& ctx) {
+    if (g_phase.load(std::memory_order_relaxed) != 1 ||
+        !g_keptCascades.Has(static_cast<uintptr_t>(ctx.rcx))) {
+        return;
+    }
+    ctx.rip = g_base + kCascadeDrawRet;
+    g_cascadeDrawsSkipped.fetch_add(1, std::memory_order_relaxed);
 }
 
 void OnStorePrev(SafetyHookContext& ctx) {
@@ -918,15 +997,67 @@ void Summary(uint64_t now) {
 using GameFn = void(__fastcall*)(uintptr_t, uintptr_t);
 const char* g_callNames[kMostCalls] = {};
 const char* g_tailNames[4] = {};
+std::atomic<const char*> g_stepNow{""};  // B13: the call running now, for the hang watch
+
+// fix/ns-shadowmaps-2: the last fault RunCalls caught (the 11:38 frame end fault was caught
+// without its address, and the dump no longer had it). Game thread only.
+struct CaughtFault {
+    uint32_t code = 0;
+    uintptr_t at = 0;      // the instruction
+    uintptr_t target = 0;  // an access violation's address
+    int access = -1;       // 0 read, 1 write, 8 execute
+};
+CaughtFault g_caughtFault;
+
+int KeepFault(EXCEPTION_POINTERS* info) {
+    g_caughtFault = CaughtFault{};
+    if (info && info->ExceptionRecord) {
+        const EXCEPTION_RECORD* r = info->ExceptionRecord;
+        g_caughtFault.code = r->ExceptionCode;
+        g_caughtFault.at = reinterpret_cast<uintptr_t>(r->ExceptionAddress);
+        if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2) {
+            g_caughtFault.access = static_cast<int>(r->ExceptionInformation[0]);
+            g_caughtFault.target = static_cast<uintptr_t>(r->ExceptionInformation[1]);
+        }
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// " (code at GhostOfTsushima.exe+0x..., reading 0x...)" for the last caught fault.
+std::string CaughtFaultText() {
+    const CaughtFault& f = g_caughtFault;
+    if (!f.code) return {};
+    const bool inGame = g_base && f.at >= g_base && f.at - g_base < 0x4000000;
+    char text[160];
+    int n = snprintf(text, sizeof(text), " (0x%08X at %s0x%llX", f.code,
+                     inGame ? "GhostOfTsushima.exe+" : "",
+                     static_cast<unsigned long long>(inGame ? f.at - g_base : f.at));
+    if (n > 0 && n < static_cast<int>(sizeof(text)) && f.access >= 0) {
+        n += snprintf(text + n, sizeof(text) - n, ", %s 0x%llX",
+                      f.access == 1 ? "writing" : f.access == 8 ? "executing" : "reading",
+                      static_cast<unsigned long long>(f.target));
+    }
+    if (n > 0 && n < static_cast<int>(sizeof(text)) - 1) snprintf(text + n, sizeof(text) - n, ")");
+    return text;
+}
 
 // Runs the calls in order; false, with the index of the call, if one faulted. Plain data only
-// (structured exceptions).
+// (structured exceptions). B13: each call's time goes to `clock` at `first` + its index.
 bool RunCalls(const Call* calls, int count, bool particles, bool timeMoves, bool world3d,
-              int* at) {
+              int* at, stereoperf::StepClock* clock, int first,
+              const char* const* names = nullptr, uintptr_t particleCamera = 0) {
     __try {
         for (int i = 0; i < count; ++i) {
             *at = i;
             const Call& c = calls[i];
+            if (names) g_stepNow.store(names[i] ? names[i] : "?", std::memory_order_relaxed);
+            // B13 particle_camera=1: in place of the particle step, only its camera's constants
+            // (+0x74F2F0 on the step's own particle system), never the step's simulation.
+            if ((c.flags & kParticles) && particleCamera) {
+                if (names) g_stepNow.store("38 particles' camera only", std::memory_order_relaxed);
+                reinterpret_cast<GameFn>(particleCamera)(c.rcx, 0);
+                continue;
+            }
             if ((c.flags & kAudio) || ((c.flags & kParticles) && !particles) ||
                 ((c.flags & kTimeMoves) && !timeMoves) || ((c.flags & kWorld3d) && !world3d)) {
                 continue;
@@ -938,11 +1069,17 @@ bool RunCalls(const Call* calls, int count, bool particles, bool timeMoves, bool
             }
             const uintptr_t rdx =
                 (c.flags & kFromContext) ? *reinterpret_cast<const uintptr_t*>(c.rdx) : c.rdx;
+            LARGE_INTEGER a{}, b{};
+            QueryPerformanceCounter(&a);
             reinterpret_cast<GameFn>(c.fn)(rcx, rdx);
+            QueryPerformanceCounter(&b);
+            clock->Add(first + i, b.QuadPart - a.QuadPart);
         }
         *at = -1;
+        if (names) g_stepNow.store("", std::memory_order_relaxed);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (KeepFault(GetExceptionInformation())) {
+        if (names) g_stepNow.store("", std::memory_order_relaxed);
         return false;
     }
 }
@@ -985,14 +1122,28 @@ std::string CascadeLine() {
                  st.worstAt.cascade, st.worstAt.inCamera ? "its camera" : "the cascade",
                  st.worstAt.offset);
     }
-    char line[400];
+    // B13 shadow_all=1: the cascades it kept among those not drawn again.
+    char all[160] = "";
+    if (stereoperf::ShadowAll() || st.allKept || st.allDrawn) {
+        snprintf(all, sizeof(all),
+                 "; shadow_all=%d: %u kept by it, %u drawn again all the "
+                 "same (no one fit in that tick)",
+                 stereoperf::ShadowAll() ? 1 : 0, st.allKept, st.allDrawn);
+    }
+    char line[640];  // fix/ns-hang-jobs: 560 -> 640 (the draws skipped)
     snprintf(line, sizeof(line),
              "; sun cascades %s: %u second renders compared, %u with a fit that differed from "
              "the left eye's (%u of %u cascades, worst %.3g%s), %u cascades put back, %u views "
-             "not matched, %u without the left's fit; sun maps %s (%u cascades not drawn again)",
+             "not matched, %u without the left's fit; sun maps %s (%u cascades not drawn again, "
+             "%u of their draws skipped, %u drawn as the kept list was full)%s",
              g_cascadesLeft.load() ? "left" : "each", st.compared, st.differed, st.cascadesOff,
              st.cascades, st.worst, where, st.restored, st.unmatched, st.noLeft,
-             g_shadowMapsLeft.load() ? "left" : "each", st.mapsKept);
+             g_shadowMapsLeft.load()   ? "left"
+             : ShadowMapsAsked()       ? "each (shadow_maps=left refused)"
+                                       : "each",
+             st.mapsKept,
+             g_cascadeDrawsSkipped.exchange(0, std::memory_order_relaxed),
+             st.keptFull, all);
     st = CascadeStats{};
     return line;
 }
@@ -1027,6 +1178,17 @@ void SecondSummary(uint64_t now) {
                  u(g_backoff.until > now ? (g_backoff.until - now + 999) / 1000 : 0),
                  g_backoff.pauses);
     }
+    // ns-pairs-drop: the ticks not posed, by why.
+    char unposed[320] = "";
+    {
+        size_t at = 0;
+        for (int i = 0; i < kUnposedCount && at < sizeof(unposed); ++i) {
+            if (r.unposed[i] == 0) continue;
+            const int n = snprintf(unposed + at, sizeof(unposed) - at, "%s%llu %s", at ? ", " : ": ",
+                                   u(r.unposed[i]), UnposedName(static_cast<Unposed>(i)));
+            if (n > 0) at += static_cast<size_t>(n);
+        }
+    }
     // Ticks are the game's 3D-world ticks with the camera found (menus and loading are not
     // counted; their presents are).
     Log("sync stereo: second render 10 s: %.1f 3D ticks/s, %.1f second renders/s = %.1f %s/s "
@@ -1034,7 +1196,7 @@ void SecondSummary(uint64_t now) {
         "ms on the game's thread), skipped %llu (%llu jobs still running after %d ms, %llu a job "
         "opened after frame end, %llu no scheduler flip seen), %llu no clock; jobs waited for in "
         "%llu (avg %.2f ms, worst %.2f ms); %llu not a pair's left eye (%llu of them the camera not "
-        "posed: a menu, the pause screen or a cutscene); headset %.1f fps, %.0f%% of them pairs; "
+        "posed%s); headset %.1f fps, %.0f%% of them pairs; "
         "SetPose in the second render %u; shadow frame %s (%u kept the left eye's)%s%s",
         PerSecond(r.frameEnds, span), PerSecond(st.ran, span), PerSecond(st.ran, span),
         eyes ? "pairs" : "repeats", eyes ? PerSecond(st.ran, span) : PerSecond(r.frameEnds, span),
@@ -1042,7 +1204,7 @@ void SecondSummary(uint64_t now) {
         st.ran ? st.ms / st.ran : 0.0, st.worstMs, u(st.busy), u(st.running), g_waitMs.load(),
         u(st.open), u(st.noFlip), u(st.noClock), u(st.waited),
         st.waited ? st.waitMs / st.waited : 0.0, st.worstWaitMs, u(r.notVr), u(r.notPosed),
-        PerSecond(hf, span),
+        unposed, PerSecond(hf, span),
         hf ? 100.0 * static_cast<double>(hp) / static_cast<double>(hf) : 0.0,
         g_posesInSecond.exchange(0, std::memory_order_relaxed),
         !g_shadowFrameHooked.load() ? "not found"
@@ -1064,6 +1226,12 @@ void SecondSummary(uint64_t now) {
         u(st.cutsLeft), u(st.cutsRight));
     geometry::Log10s();  // B12-B's words, on a line of their own
     finish::Log10s();  // B12-D, while one of its words is on
+    stereoperf::Log10s(g_callNames, g_callCount, g_tailNames, g_tailCount);  // B13
+    artifacts::Log10s();  // B13, while one of its words is on
+    passcut::Log10s();  // B13-cut, while our cuts are written or cut_pass= is narrowed
+    nsasync::Log10s();  // ns-async, while jobs_help= or gather_log= is on
+    shadowprobe::Log10s();  // ns-right-radius, while shadow_probe=1
+    sharedshadows::Log10s();  // ns-shared-shadows, while tile_left=1
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
     st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     st.gpuWaits = st.gpuTimeouts = st.gpuCouldNot = st.submitsAfterEnd = 0;
@@ -1224,6 +1392,7 @@ Skin SkinNow(int* notReady) {
 // thread, inside the tick.
 Second RunSecond(uintptr_t camera, uint64_t now) {
     SecondStats& st = g_second;
+    const int64_t perfEntry = stereoperf::Now();  // B13
     // The left eye's camera as this render left it, for its next temporal update.
     ReadBank(camera, &g_bank[0]);
     const bool eyes = g_eyes.load(std::memory_order_relaxed);
@@ -1307,6 +1476,8 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     }
     g_foldOn.store(fold, std::memory_order_relaxed);
     geometry::SetRight(fold, g_foldOffset);  // B12-B: the sky query's right eye
+    passcut::Render(1);  // B13-cut
+    shadowprobe::Render(1);  // ns-right-radius
 
     // The clock frozen, as the game's own frozen tick has it.
     float frozen[kClockFloats];
@@ -1330,14 +1501,17 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     // A camera cut in the first render is one in the second too.
     int32_t cut = 0;
     const int32_t leftCut = g_leftCut.load(std::memory_order_relaxed);
+    bool ownCutOnly = false;  // ns-pairs-drop
     if (CutsBefore(g_historyCut.load(std::memory_order_relaxed), 1)) {
         // history_cut=right|both (B11): the right eye's temporal passes start over.
         ReadValue(camera + kCut, &cut);
+        ownCutOnly = cut == 0 && leftCut == 0;
         const int32_t word = cut > 1 ? cut : 1;
         const uint8_t byte = 1;
         WriteBytes(camera + kCut, &word, sizeof(word));
         WriteBytes(camera + kCutByte, &byte, sizeof(byte));
         geometry::NoteOwnCut(1);  // B12-B: fade_keep=
+        passcut::NoteOwnCut(1, cut != 0 ? cut : leftCut, counter);  // B13-cut: a game cut stays
         ++st.cutsRight;
     } else if (ReadValue(camera + kCut, &cut) && cut == 0 && leftCut != 0) {
         WriteBytes(camera + kCut, &leftCut, sizeof(leftCut));
@@ -1346,27 +1520,69 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     WriteGuard();
     LARGE_INTEGER t0{}, t1{};
     QueryPerformanceCounter(&t0);
-    if (fold) g_rightRenders.fetch_add(1, std::memory_order_release);  // upscale::EyeRouter
+    if (fold) {
+        // ns-pairs-drop: marked before the count moves, so the router reads both together.
+        if (ownCutOnly) {
+            g_rightOwnCutAt.store(g_rightRenders.load(std::memory_order_relaxed) + 1,
+                                  std::memory_order_relaxed);
+        }
+        g_rightRenders.fetch_add(1, std::memory_order_release);  // upscale::EyeRouter
+    }
     stereobuf::BeforeSecond();  // B12-A
     finish::BeforeSecond(fold, g_foldOffset);  // B12-D
+    artifacts::BeforeSecond(counter);  // B13: pairs run (noise_hold=)
+    sharedshadows::BeforeSecond();  // ns-shared-shadows: tile_left=
+    g_keptCascades.Clear();  // fix/ns-hang-jobs
     g_phase.store(1, std::memory_order_relaxed);
     stereohistory::RightBegin(camera, fold);  // B12-C history_eyes=1: the right eye's own targets
+    {
+        // fix/ns-right-fsr-missing: our cut is kept from the passes whose history is this eye's own.
+        passcut::OwnHistories own;
+        const int groups = fold ? stereohistory::RightOwnGroups() : 0;
+        own.fsr = fold && g_perEyeUpscale.load(std::memory_order_relaxed);
+        own.taa = (groups & 1) != 0;
+        own.screenEffect = (groups & 2) != 0;
+        passcut::OwnHistoriesNow(own);
+    }
     int at = -1;
     const char* where = "";
-    bool ok = RunCalls(g_tail, g_tailCount, false, true, true, &at);
+    const int64_t perfCalls0 = stereoperf::Now();  // B13
+    bool ok = RunCalls(g_tail, g_tailCount, false, true, true, &at, stereoperf::Steps(),
+                       stereoperf::kTailFirst, g_tailNames);
     if (!ok) {
         where = at >= 0 ? g_tailNames[at] : "?";
     } else {
-        ok = RunCalls(g_calls, g_callCount, g_particles.load(std::memory_order_relaxed),
-                      frozen[10] != 0.0f, World3d(), &at);
+        // B13: particle_camera=1 runs only the particles' camera in place of their step (and
+        // wins over particles=1, whose full step in the second render hung on 2026-12-14).
+        const uintptr_t particleCamera = artifacts::ParticleCameraFn();
+        ok = RunCalls(g_calls, g_callCount,
+                      g_particles.load(std::memory_order_relaxed) && !particleCamera,
+                      frozen[10] != 0.0f, World3d(), &at, stereoperf::Steps(), 0, g_callNames,
+                      particleCamera);
         if (!ok) where = at >= 0 ? g_callNames[at] : "?";
     }
+    const int64_t perfCalls1 = stereoperf::Now();  // B13
     stereohistory::RightEnd();  // B12-C: the game's targets back for the left eye
     g_phase.store(0, std::memory_order_relaxed);
+    if (g_hangFellBack.load(std::memory_order_acquire) && !g_hangReturnTold) {
+        // fix/ns-hang-jobs: the hung render came back: the rest of FallBack's work, here on the
+        // game thread (its bank and guard are this thread's).
+        g_hangReturnTold = true;
+        g_bank[0].valid = g_bank[1].valid = false;
+        Log("sync stereo: HANG GUARD: the hung second render returned after %llu ms (%s): "
+            "alternating eyes (AER) for the rest of this run",
+            static_cast<unsigned long long>(GetTickCount64() - g_hangSince.load()),
+            ok ? "its calls all ran" : "a call FAULTED");
+        ClearGuard("the hung second render returned: AER for the rest of this run");
+    }
     stereobuf::AfterSecond();  // B12-A
     finish::AfterSecond();  // B12-D
+    artifacts::AfterSecond(counter);  // B13: fog_still=
+    sharedshadows::AfterSecond();  // ns-shared-shadows
     g_foldOn.store(false, std::memory_order_relaxed);
     geometry::SetRight(false, nullptr);  // B12-B
+    passcut::Render(0);  // B13-cut
+    shadowprobe::Render(0);  // ns-right-radius
     for (const int i : kFrozenIndices) {
         WriteBytes(g_base + kGameClock + i * sizeof(float), &clock[i], sizeof(float));
     }
@@ -1375,11 +1591,15 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     if (!ok) {
         char why[160];
         snprintf(why, sizeof(why), "the second render FAULTED in call %s", where ? where : "?");
+        // fix/ns-shadowmaps-2: where it faulted, for the log (the player's message stays short).
+        Log("sync stereo: the second render's fault in call %s:%s", where ? where : "?",
+            CaughtFaultText().c_str());
         ++st.faults;
         Fail(why);
         return Second::Fault;
     }
     ReadBank(camera, &g_bank[1]);
+    stereoperf::SecondRan(perfEntry, t0.QuadPart, perfCalls0, perfCalls1, t1.QuadPart);  // B13
     const double ms = Ms(t0, t1);
     ++st.ran;
     g_secondRendersRun.fetch_add(1, std::memory_order_relaxed);
@@ -1459,6 +1679,8 @@ void WarnEyeHistory() {
 // Where the tick's frame end returns: the first render is complete (its CPU half), the camera
 // holds what it drew with. Game thread.
 void OnFrameEnd(SafetyHookContext&) {
+    stereoperf::FrameEndEntry(stereoperf::Now());  // B13
+    nsasync::FrameEnd();  // ns-async: the thread that may run jobs in step 46
     const uint64_t now = GetTickCount64();
     g_eclAtFrameEnd = probe::ExecuteCalls();
     bool healthDone = false;
@@ -1474,6 +1696,11 @@ void OnFrameEnd(SafetyHookContext&) {
     const uint64_t poses = camera::MainPoses();
     const bool posed = poses != g_lastPoses;
     g_lastPoses = poses;
+    // ns-pairs-drop: why not, when not (the camera hook's unposed counts since the last frame end).
+    MainSkips skips;
+    camera::MainSkips(&skips.menu, &skips.cutscene, &skips.unreadable, &skips.warp);
+    const Unposed unposedWhy = UnposedWhy(skips, g_lastSkips, ingamemenu::Shown());
+    g_lastSkips = skips;
     if (g_backoff.Resume(now) && !g_broken.load()) {
         g_paused.store(false, std::memory_order_relaxed);
         g_health = HealthWindow{};
@@ -1525,7 +1752,10 @@ void OnFrameEnd(SafetyHookContext&) {
             const Second result = RunSecond(camera, now);
             if (result == Second::NotVr) {
                 ++g_rate.notVr;
-                if (!posed) ++g_rate.notPosed;
+                if (!posed) {
+                    ++g_rate.notPosed;
+                    ++g_rate.unposed[static_cast<int>(unposedWhy)];  // ns-pairs-drop
+                }
             }
             why = result == Second::Ran     ? NoPair::None
                   : result == Second::NotVr ? (posed ? NoPair::NotLeft : NoPair::NotPosed)
@@ -1739,6 +1969,11 @@ void Install(uintptr_t base, const std::wstring& dir) {
     const bool fadesFound = geometry::CheckFades(fetch);
     const bool lodFound = geometry::CheckLod(fetch);  // B12-F
     const finish::Places finishFound = finish::CheckPlaces(fetch);  // B12-D
+    const artifacts::Places artifactsFound = artifacts::CheckPlaces(fetch);  // B13
+    const uint64_t passCutFound = passcut::CheckSites(fetch);  // B13-cut
+    const nsasync::Places asyncFound = nsasync::CheckPlaces(fetch);  // ns-async
+    const shadowprobe::Places probeFound = shadowprobe::CheckPlaces(fetch);  // ns-right-radius
+    const sharedshadows::Places sharedFound = sharedshadows::CheckPlaces(fetch);  // ns-shared-shadows
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -1775,11 +2010,16 @@ void Install(uintptr_t base, const std::wstring& dir) {
         if (cascadesFound) {
             g_cascadeFitHook = safetyhook::create_mid(
                 reinterpret_cast<void*>(base + kCascadeFitDone), &OnCascadeFitDone);
+            // fix/ns-hang-jobs: the draw's hook first, so a cascade is never left off the list
+            // without its draw skipped too.
+            g_cascadeDrawHook = safetyhook::create_mid(
+                reinterpret_cast<void*>(base + kCascadeDraw), &OnCascadeDraw);
             g_cascadeSubmitHook = safetyhook::create_mid(
                 reinterpret_cast<void*>(base + kCascadeSubmit), &OnCascadeSubmit);
-            if (!g_cascadeFitHook || !g_cascadeSubmitHook) {
-                g_cascadeFitHook = {};
+            if (!g_cascadeFitHook || !g_cascadeSubmitHook || !g_cascadeDrawHook) {
                 g_cascadeSubmitHook = {};
+                g_cascadeFitHook = {};
+                g_cascadeDrawHook = {};
             }
         }
         g_cascadesHooked.store(static_cast<bool>(g_cascadeFitHook), std::memory_order_release);
@@ -1788,11 +2028,18 @@ void Install(uintptr_t base, const std::wstring& dir) {
         geometry::HookFades(base, fadesFound);
         geometry::HookLod(base, lodFound);  // B12-F: after HookOcclusion (its parity reads)
         finish::Hook(base, finishFound);  // B12-D: optional; without it each part as before
-        Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X) %s", kCascadeFitDone,
-            kCascadeSubmit,
+        artifacts::Hook(base, artifactsFound);  // B13: optional; without it the game's noise
+        passcut::Hook(base, passCutFound);  // B13-cut: optional; without it cut_pass= does nothing
+        passcut::SetFogOwnQuery(&finish::FogOwnNow);  // fix/ns-right-fsr-missing
+        nsasync::Hook(base, asyncFound, there, text);  // ns-async: optional; without it as the game
+        shadowprobe::Hook(base, probeFound);  // ns-right-radius: read-only, optional
+        sharedshadows::Hook(base, sharedFound);  // ns-shared-shadows: optional
+        Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X, draw +0x%X) %s",
+            kCascadeFitDone, kCascadeSubmit, kCascadeDraw,
             g_cascadesHooked.load() ? "found and hooked: cascades=left puts the right eye's fit "
                                       "back to the left eye's, shadow_maps=left keeps the left "
-                                      "eye's maps"
+                                      "eye's maps (a cascade left off the list is not drawn "
+                                      "either)"
             : cascadesFound        ? "found but NOT hooked: each eye its own"
                                    : "NOT found: each eye its own");
         stereobuf::Prepare(base, buffersFound);  // B12-A
@@ -1857,11 +2104,17 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_flipHook = {};
         g_shadowFrameHook = {};
         g_shadowFrameHooked.store(false);
-        g_cascadeFitHook = {};
         g_cascadeSubmitHook = {};
+        g_cascadeFitHook = {};
+        g_cascadeDrawHook = {};  // fix/ns-hang-jobs
         g_cascadesHooked.store(false);
         geometry::Unhook();  // B12-B
         finish::Unhook();  // B12-D
+        artifacts::Unhook();  // B13
+        passcut::Unhook();  // B13-cut
+        nsasync::Unhook();  // ns-async
+        shadowprobe::Unhook();  // ns-right-radius
+        sharedshadows::Unhook();  // ns-shared-shadows
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");
@@ -1882,7 +2135,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         Fail(why);
     } else if (s.mode == Mode::On && guardCall == GuardCall::Retry) {
         xr::debugpanellayer::ShowAlert(
-            "NATIVE STEREO: TRYING AGAIN",
+            kTryingAgainTitle,
             "The last start stopped while native stereo was starting (a crash, a hang or a forced "
             "close). Trying again now. If it stops again, the game will tell you and close.",
             kAlertMs);
@@ -1892,6 +2145,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_prevHook ? "yes" : "NO");
     // B12-C (StereoHistoryGame.cpp): per-eye TAA history, present keying, pace, hang guard.
     if (s.mode == Mode::On && g_planOk.load()) stereohistory::Install(base, dir, text);
+    if (s.mode == Mode::On && g_planOk.load()) stereoperf::Install(base);  // B13: the frame rate
 }
 
 Mode CurrentMode() {
@@ -1945,8 +2199,64 @@ bool InSecondRender() {
     return g_phase.load(std::memory_order_relaxed) == 1;
 }
 
+const char* SecondRenderStep() {
+    const char* s = g_stepNow.load(std::memory_order_relaxed);
+    return s ? s : "";
+}
+
 void NoteSecondRenderPose() {
     g_posesInSecond.fetch_add(1, std::memory_order_relaxed);
+}
+
+// fix/ns-hang-jobs: the hang guard (SyncStereoGame.h). Not FallBack(): the bank and the crash
+// guard are the game thread's, and it is still inside the render (RunSecond finishes them if it
+// returns); the crash guard file stays meanwhile, so a forced close counts at the next start.
+void HangFallBack(uint64_t ms, const char* step) {
+    if (g_hangFellBack.load(std::memory_order_acquire)) return;
+    g_hangSince.store(GetTickCount64() - ms);
+    char why[160];
+    snprintf(why, sizeof(why), "the second render hung (%llu ms in its call %s)",
+             static_cast<unsigned long long>(ms), step && *step ? step : "?");
+    if (!g_broken.load()) {
+        snprintf(g_brokenWhy, sizeof(g_brokenWhy), "%s", why);
+        g_broken.store(true);
+    }
+    g_cutNext.store(true, std::memory_order_relaxed);
+    g_hangFellBack.store(true, std::memory_order_release);
+    Log("sync stereo: HANG GUARD: %s: FALLING BACK to alternating eyes (AER) for the rest of this "
+        "run, from when it returns (no second render starts again); if it has not returned at "
+        "%llu s the game is closed and native_stereo_failed.txt tells the next start",
+        why, static_cast<unsigned long long>(stereohistory::kHangBailOutMs / 1000));
+    LogFlush();
+    xr::debugpanellayer::ShowAlert(
+        "NATIVE STEREO HUNG",
+        std::string("The second eye's render stopped (") + why +
+            "). The eyes alternate (AER) for the rest of this session once it returns.",
+        kAlertMs);
+}
+
+void HangBailOut(uint64_t ms, const char* step) {
+    if (g_hangBailedOut.exchange(true)) return;
+    HangFallBack(ms, step);
+    char why[160];
+    snprintf(why, sizeof(why), "the second render hung %llu s in its call %s and never returned",
+             static_cast<unsigned long long>(ms / 1000), step && *step ? step : "?");
+    g_failed.store(true);  // Fail's once: this is the run's failure
+    DeleteFileW(GuardPath().c_str());  // the failure note tells the next start instead
+    WriteFailure(why, false);
+    const std::string message = FailMessage(why, false);
+    Log("sync stereo: HANG GUARD: %s: NATIVE STEREO FAILED; the game is closed (the game's thread "
+        "cannot be got back), the player told in the headset; native_stereo_failed.txt tells the "
+        "next start",
+        why);
+    LogFlush();
+    xr::debugpanellayer::ShowAlert("NATIVE STEREO FAILED", message, 0);
+    if (HANDLE closer = CreateThread(nullptr, 0, &CloseThread, nullptr, 0, nullptr)) {
+        CloseHandle(closer);
+    } else {
+        Log("sync stereo: HANG GUARD: the close's thread could NOT start: the game stays hung");
+        LogFlush();
+    }
 }
 
 void SetPerEyeUpscale(bool on) {
@@ -1959,6 +2269,8 @@ void SetPerEyeUpscale(bool on) {
 UpscaleMarks Marks() {
     UpscaleMarks m;
     m.rightRenders = g_rightRenders.load(std::memory_order_acquire);
+    m.rightOwnCut = m.rightRenders != 0 &&
+                    g_rightOwnCutAt.load(std::memory_order_relaxed) == m.rightRenders;  // ns-pairs-drop
     m.ownPrev[0] = g_ownPrev[0].load(std::memory_order_acquire);
     m.ownPrev[1] = g_ownPrev[1].load(std::memory_order_acquire);
     return m;

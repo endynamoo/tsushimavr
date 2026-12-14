@@ -3,7 +3,8 @@
 // The war table's page in the in-game VR menu (Big Crunch 0.2d, docs/WAR-TABLE.md): the MVP
 // panel, before the physical table in the hub. Two views on one page (InGameMenu.h AddPage):
 //   - the map: the counts, the upgrades, the class worn, the places under raid, lost and held,
-//     and a little top-down map of every known place coloured by its state; one row, Loadouts.
+//     and a little top-down map of every known place coloured by its state (north up, east
+//     right, the player a white ring), its legend the last line; rows Loadouts, Mark a zone here.
 //   - the loadouts: the four classes (locked ones greyed with what unlocks them, the worn one
 //     ticked; picking it again takes it off) and a row back to the map.
 // Pure: tested by war_table_selftest. Lines on the map view stay left of the map's box and
@@ -13,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "game/FortressReact.h"
 #include "game/InGameMenu.h"
 #include "game/Territory.h"
 #include "game/WarUpgrades.h"
@@ -23,38 +25,72 @@ namespace im = tsv::ingamemenu;
 
 enum class View { Map, Loadouts };
 
+// Where the player is (world cm) and looks (radians, 0 is +x, toward +y positive), if known.
+struct You {
+    bool known = false;
+    float x = 0, y = 0;
+    bool facing = false;
+    float yaw = 0;
+};
+
 struct TableIn {
     std::vector<tt::Place> places;
     int raidsHeld = 0;
     Class worn = Class::None;
     Switch sw;
     uint64_t nowMs = 0;  // the book's clock (Place::changedMs), for "raided N min"
+    You you;             // the "you are here" ring
 };
 
-// The map view's lines: kMapLines, so its one row sits under the map's box.
+// The map view's lines: kMapLines, so its two rows sit under the map's box. The last is the
+// map's legend (kLegend).
 inline constexpr size_t kMapLines = 9;
+inline constexpr const char* kLegend = "N up  big=town  white=you  green=free  red=held";
 
-// The dots: the places' x and z (assumed the ground plane, y up), fitted into the box with the
-// same scale both ways, north (-z, assumed) up. Every place known; settlements big.
-inline std::vector<im::MapDot> Dots(const std::vector<tt::Place>& places) {
+// The dots. The game's world is x, y the ground and z the height (Territory.h's places come
+// from the locations' pos[0..2]: the Komoda shore is at z -453, sea level). From the game's own
+// places (docs/WAR-TABLE.md "Which way is north"): +y is north and +x is east, so the map puts
+// +y up and +x right, the same scale both ways, fitted round every place and the player.
+// Every place known; settlements big; the player last (`you`).
+inline std::vector<im::MapDot> Dots(const std::vector<tt::Place>& places, const You& you = {}) {
     std::vector<im::MapDot> out;
-    if (places.empty()) return out;
-    float x0 = places[0].x, x1 = x0, z0 = places[0].z, z1 = z0;
-    for (const tt::Place& p : places) {
-        x0 = p.x < x0 ? p.x : x0;
-        x1 = p.x > x1 ? p.x : x1;
-        z0 = p.z < z0 ? p.z : z0;
-        z1 = p.z > z1 ? p.z : z1;
-    }
-    float span = x1 - x0 > z1 - z0 ? x1 - x0 : z1 - z0;
+    if (places.empty() && !you.known) return out;
+    float x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    bool first = true;
+    const auto grow = [&](float x, float y) {
+        if (first) {
+            x0 = x1 = x;
+            y0 = y1 = y;
+            first = false;
+            return;
+        }
+        x0 = x < x0 ? x : x0;
+        x1 = x > x1 ? x : x1;
+        y0 = y < y0 ? y : y0;
+        y1 = y > y1 ? y : y1;
+    };
+    for (const tt::Place& p : places) grow(p.x, p.y);
+    if (you.known) grow(you.x, you.y);
+    float span = x1 - x0 > y1 - y0 ? x1 - x0 : y1 - y0;
     if (!(span > 1.0f)) span = 1.0f;
-    const float cx = (x0 + x1) * 0.5f, cz = (z0 + z1) * 0.5f;
+    const float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+    const auto at = [&](float x, float y, im::MapDot* d) {
+        d->u = 0.5f + (x - cx) / span;  // east right
+        d->v = 0.5f - (y - cy) / span;  // north up (v grows down the panel)
+    };
     for (const tt::Place& p : places) {
         im::MapDot d;
-        d.u = 0.5f + (p.x - cx) / span;
-        d.v = 0.5f + (p.z - cz) / span;
+        at(p.x, p.y, &d);
         d.kind = static_cast<int>(p.state);
         d.big = Settlement(p.kind);
+        out.push_back(d);
+    }
+    if (you.known) {
+        im::MapDot d;
+        at(you.x, you.y, &d);
+        d.you = true;
+        d.facing = you.facing;
+        d.yaw = you.yaw;  // the map keeps the world's axes (+x right, +y up), so the angle too
         out.push_back(d);
     }
     return out;
@@ -85,6 +121,8 @@ inline im::PageContent MapPage(const TableIn& in) {
     std::snprintf(b, sizeof(b), "Freed %d  Occupied %d  Raided %d  Lost %d", t.freed, t.occupied + t.clearing,
                   t.raided, t.lost);
     page.lines.push_back(b);
+    // fortress_react.txt: how dug in the Mongols are (levels 1/2/3), and the places restored.
+    page.lines.push_back(fortressreact::TallyLine(fortressreact::Count(in.places)));
     const Upgrades u = UpgradesFor(t, in.raidsHeld);
     if (!in.sw.upgrades) {
         page.lines.push_back("Upgrades: off (wartable.txt no_upgrades)");
@@ -101,20 +139,26 @@ inline im::PageContent MapPage(const TableIn& in) {
         page.lines.push_back("No places known yet: freeing camps");
         page.lines.push_back("and villages fills the map.");
     }
-    // The places that need the player first: raided, then lost, then villages held.
-    const auto add = [&](tt::State s, bool settlementsOnly) {
+    // The places that need the player first: raided, then lost, then the strongest held by the
+    // Mongols, then villages held. Each with its fortify level or restore stage.
+    const auto add = [&](tt::State s, bool settlementsOnly, int minFort) {
         for (const tt::Place& p : in.places) {
-            if (page.lines.size() >= kMapLines) return;
-            if (p.state != s || (settlementsOnly && !Settlement(p.kind))) continue;
-            page.lines.push_back((s == tt::State::Raided ? "! " : "  ") + PlaceName(p) + ": " + Since(p, in.nowMs));
+            if (page.lines.size() >= kMapLines - 1) return;
+            if (p.state != s || (settlementsOnly && !Settlement(p.kind)) || p.fort < minFort) continue;
+            page.lines.push_back((s == tt::State::Raided ? "! " : "  ") + PlaceName(p) + ": " + Since(p, in.nowMs) +
+                                 fortressreact::Mark(p));
         }
     };
-    add(tt::State::Raided, false);
-    add(tt::State::Lost, true);
-    add(tt::State::Freed, true);
-    while (page.lines.size() < kMapLines) page.lines.push_back("");
+    add(tt::State::Raided, false, 0);
+    add(tt::State::Lost, true, 0);
+    add(tt::State::Occupied, false, 2);
+    add(tt::State::Freed, true, 0);
+    while (page.lines.size() < kMapLines - 1) page.lines.push_back("");
+    page.lines.push_back(kLegend);
     page.rows.push_back({"view:loadouts", "Loadouts", true, false, false});
-    page.dots = Dots(in.places);
+    // zones.txt (SpawnZones.h): a zone where the onryō stands, as Ctrl+F7.
+    page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
+    page.dots = Dots(in.places, in.you);
     if (page.dots.empty()) page.dots.push_back({0.5f, 0.5f, 0, false});  // the empty box still drawn
     return page;
 }
@@ -151,7 +195,7 @@ inline im::PageContent LoadoutPage(const TableIn& in) {
 
 // What a row asks.
 struct RowAsk {
-    enum class What { Nothing, ShowMap, ShowLoadouts, Wear } what = What::Nothing;
+    enum class What { Nothing, ShowMap, ShowLoadouts, Wear, MarkZone } what = What::Nothing;
     Class cls = Class::None;
 };
 
@@ -159,6 +203,7 @@ inline RowAsk AskOf(const std::string& id) {
     RowAsk a;
     if (id == "view:map") a.what = RowAsk::What::ShowMap;
     if (id == "view:loadouts") a.what = RowAsk::What::ShowLoadouts;
+    if (id == "zone:mark") a.what = RowAsk::What::MarkZone;
     if (id.rfind("class:", 0) == 0 && ClassFromName(id.substr(6), &a.cls) && a.cls != Class::None) {
         a.what = RowAsk::What::Wear;
     }

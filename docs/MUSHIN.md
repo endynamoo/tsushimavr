@@ -1071,6 +1071,40 @@ run steers by velocity (sub-mode 6) or by clips.
 |---|---|---|
 | `locomotion native` / `locomotion layered` | layered | native: the above; layered: the solve on his clock with grip, turn, stop, top and momentum |
 
+## The jump on his clock (2026-12-14, UNTESTED IN GAME)
+
+The owner, 2026-12-14: "Mushin needs the same speed fix for when Jin is in the air. Right now when
+he jumps he slows down while using Mushin." Code: [JumpClock.h](../src/game/JumpClock.h) (the
+sites and the arithmetic, tested in `jump_clock_selftest`), the hooks in
+[MoveSolveGame.cpp](../src/game/MoveSolveGame.cpp).
+
+**Why he slowed [static].** On the ground the move solve's dt is on his clock (above). A jump never
+goes through the solve while he flies: the jump skill (CJumpSkill, vtable `+0x129ADD0`, its move
+`+0xC21340` by the state `+0x108`) integrates its own flight with the game channel's dt (the world's
+x0.1): state 2 (`+0xC213AD`, the plain jump) loads it at `+0xC213E1` for the air steer and the
+ballistic step `+0xC1B450`; state 3 (`+0xC23CD0`) at `+0xC23D4E`, `+0xC2400C`, `+0xC24081` and
+`+0xC241F5`. Its ramps (the air steer's pull and others) read the time since the jump and the state
+began from the game's clock (1440 a second) against the skill's `+0x4B0` and `+0x10C`.
+
+**The fix.** For Jin's jump skill only, in the focus, on foot and out of pairs, with the solve layer
+on (`mushin_layers.txt` `solve`): each of those dt reads is his real time (1/scale, no momentum, so
+the height and the distance are the jump's without Mushin), and the jump's two clocks are moved
+back by the time he gained each update (whole ticks, the rest carried), so its ramps and timers
+read his elapsed time. Out of the focus nothing is touched. The flight's updates count as covered
+moves (no after-collision stretch on top) and as moves that are no walk (Mushin's speed and the
+lunge leave them). With it in, Onryō's Leap (`jump.txt`: x2.5, the carry, the double jump) works in
+the focus as outside it (BigJumpGame.cpp `Free`); without it (a hook not in) the focus keeps the
+game's jump as before.
+
+**Log:** at start `solve: jump: ... hooked` for the five sites and `solve: jump: 5 of 5 ...
+READY`; in the focus, each jump `Mushin: air: Jin's jump (state 2) on his clock: dt 0.0011 ->
+0.0111 s (x10.00 ...)`, and every 10 s while he flew `Mushin: air: N of Jin's M flight updates on
+his clock x10.00 (state 3: n; r more dt reads; the jump's clocks moved back t s); not: ...`.
+
+**In the headset:** jump and leap (the double jump too) without Mushin, then the same in the focus:
+the same height, the same time in the air, the same distance. Look for the lines above, and
+`jump: x2.5 launch` in the focus (no `kept (... Mushin ...)`).
+
 ## The hand on the hilt (2026-12-07, UNTESTED IN GAME)
 
 The owner, 2026-12-07: "if I put my hand on the sword while I'm running, because I don't want to
@@ -1264,3 +1298,11 @@ taken: it already hit 1 this swing, and a stab stays in the first body (...)`.
 - **Dismemberment** (above).
 - Harder later (the owner): the guard cut off outside Mushin, or only for heavy swings.
 - A clip for the controls page: `mushin.gif` (docs/CONTROL-CLIPS.md).
+
+## Every kill dismembers, 2026-12-14 (feat/mushin-dismember)
+
+The owner: "Mushin should dismember every time." With dismember.txt's `mushin always` (the
+default) every kill in the focus takes the head or an arm off: the neck or above the shoulders the
+head, near an arm that arm (the game's own row), anywhere else the head; no power, angle, thrust,
+brute, boss, `head_gap` or `max` refusal. docs/DISMEMBER.md "Mushin dismembers every kill" has the
+rules and the log line (`mushin-dismember: kill ...`).

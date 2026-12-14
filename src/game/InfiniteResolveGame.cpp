@@ -1,4 +1,5 @@
 #include "game/InfiniteResolveGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -159,7 +160,7 @@ void Install(uintptr_t base) {
                       Matches(kMaxGetter, kMaxBytes, sizeof(kMaxBytes)) &&
                       ReadValue(base + kBaseConst, &three) && three == kBase;
     if (same) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSetHook), &OnResolveSet);
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSetHook), TSV_PERF_MID(OnResolveSet, "InfiniteResolveGame: OnResolveSet"));
     }
     g_known.store(same, std::memory_order_relaxed);
     if (same && g_hook && Matches(kSetter, kSetterBytes, sizeof(kSetterBytes))) {

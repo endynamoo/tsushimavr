@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "core/ShippedDefaults.h"
 #include "game/HandSigns.h"
@@ -705,7 +706,7 @@ void TestBetaTable() {
     }
     Check("beta: shipped is kBetaTable", shipped == hs::kBetaTable);
     const hs::Config c = hs::Parse(true, hs::kBetaTable);
-    Check("beta: seven spells, none bad", c.on && !c.builtIn && c.spells.size() == 7 && c.badLines == 0);
+    Check("beta: eight spells, none bad", c.on && !c.builtIn && c.spells.size() == 8 && c.badLines == 0);
     Check("beta: x only (the simple recognizer)", !c.axes);
     Check("beta: hold 0.2, menutap 1, step 90, tolerance 22",
           Near(c.hold, 0.2f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 22.0f));
@@ -742,8 +743,10 @@ void TestBetaTable() {
           hs::Migrated(hs::kBetaFour, &migrated) == hs::kBetaTable && migrated);
     Check("migrate: the five-spell beta is read as the seven",
           hs::Migrated(hs::kBetaFive, &migrated) == hs::kBetaTable && migrated);
-    Check("migrate: the six-spell beta is read as the seven",
+    Check("migrate: the six-spell beta is read as the eight",
           hs::Migrated(hs::kBetaSix, &migrated) == hs::kBetaTable && migrated);
+    Check("migrate: the seven-spell beta is read as the eight",
+          hs::Migrated(hs::kBetaSeven, &migrated) == hs::kBetaTable && migrated);
     // Genjutsu: both hands forward at once, a sign no other spell starts with.
     const hs::Spell& gen = c.spells[6];
     Check("beta: genjutsu's sign", gen.id == "genjutsu" && gen.signs.size() == 1 &&
@@ -789,6 +792,148 @@ void TestBetaTable() {
     }
 }
 
+// Both hands tipped to the side in the world (the head looks down -Z, so its forward is -Z):
+// `outDeg` each away from the middle (negative: in), the one-hand seal's measure; and the
+// controllers `half` m from the middle (tipped hands part a little).
+hs::Input Tipped2(hs::Input in, float outDeg, float half = 0.08f) {
+    for (int side = 0; side < 2; ++side) {
+        float base[4], d[4];
+        Base(side, base);
+        // About the head's forward (-Z) by +a takes the fingertips to the right (side +).
+        AxisAngle(0.0f, 0.0f, -1.0f, side == 1 ? outDeg : -outDeg, d);
+        hs::Multiply(d, base, in.turn[side]);
+    }
+    in.hands.at[0][0] = -half;
+    in.hands.at[1][0] = half;
+    return in;
+}
+
+// 2026-12-14, Shuradō: Kanashibari (Kanashibari.h): `out` and `in` as both hands' standard tips
+// (the owner: out is each hand pointing out from the centre, in pointing into it), and the
+// secret chain L+90R-90 L-90R+90 out in.
+void TestTips() {
+    hs::Sign s;
+    Check("tip: out", hs::ParseSign("out", &s) && s.tip == 1 && s.Tip() && !s.Neutral() && hs::SignText(s) == "out");
+    Check("tip: IN", hs::ParseSign("IN", &s) && s.tip == -1 && hs::SignText(s) == "in");
+    Check("tip: not a hand's angle", !hs::ParseSign("Lout", &s) && !hs::ParseSign("outR+90", &s));
+    Check("tip: out is not in", !(hs::Sign{0, 0, 0, 0, 0, 0, 1} == hs::Sign{0, 0, 0, 0, 0, 0, -1}));
+    // The measure: the one-hand seal's (out is away from the middle for either hand).
+    Check("tip of: left to the left is out", hs::TipOf(0.0f, -90.0f, 0) == 1 && hs::TipOf(0.0f, 90.0f, 0) == -1);
+    Check("tip of: right to the right is out", hs::TipOf(0.0f, 90.0f, 1) == 1 && hs::TipOf(0.0f, -90.0f, 1) == -1);
+    Check("tip of: 65 counts, 55 does not", hs::TipOf(0.0f, 65.0f, 1) == 1 && hs::TipOf(0.0f, 55.0f, 1) == 0);
+    Check("tip of: tipped forward too is none", hs::TipOf(50.0f, 90.0f, 1) == 0);
+    {
+        float fwd = 0.0f, sd = 0.0f, q0[4], q[4], d[4];
+        Base(1, q0);
+        AxisAngle(0.0f, 0.0f, -1.0f, 90.0f, d);
+        hs::Multiply(d, q0, q);
+        const float forward[3] = {0.0f, 0.0f, -1.0f}, right[3] = {1.0f, 0.0f, 0.0f};
+        Check("world tip: 90 to the right", hs::WorldTip(q0, q, forward, right, &fwd, &sd) && Near(sd, 90.0f, 0.5f) &&
+                                                 Near(fwd, 0.0f, 0.5f));
+    }
+    const hs::Config c = hs::Parse(true, hs::kBetaTable);
+    const hs::Spell& k = c.spells[7];
+    Check("kanashibari: its four signs", k.id == "kanashibari" && k.signs.size() == 4 &&
+                                             k.signs[0] == (hs::Sign{1, -1}) && k.signs[1] == (hs::Sign{-1, 1}) &&
+                                             k.signs[2].tip == 1 && k.signs[3].tip == -1);
+    Check("kanashibari: its first sign starts no other spell", [&] {
+        for (const hs::Spell& other : c.spells)
+            if (other.id != "kanashibari" && other.signs[0] == k.signs[0]) return false;
+        return true;
+    }());
+    std::string pair;
+    Check("table: no chain is another's or starts another's", hs::Collisions(c, &pair) == 0 && pair.empty());
+    Check("collisions: found when there is one",
+          hs::Collisions(hs::Parse(true, "spell a R+90\nspell b R+90 L+90\n"), &pair) == 1 && pair == "a / b");
+    Check("kanashibari: x only still", !c.axes);
+    std::vector<hs::Sign> chain;
+    Check("next tip: none at the start", hs::NextTip(c, chain) == 0);
+    chain.push_back(k.signs[0]);
+    Check("next tip: none after the first", hs::NextTip(c, chain) == 0);
+    chain.push_back(k.signs[1]);
+    Check("next tip: out after the second", hs::NextTip(c, chain) == 1);
+    chain.push_back(k.signs[2]);
+    Check("next tip: in after out", hs::NextTip(c, chain) == -1);
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Check("kanashibari: enter", Enter(&r));
+        Seen a = Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Seen b = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Check("kanashibari: the first two signs cast nothing (not the spirit dog)",
+              a.accepted == 1 && a.cast < 0 && b.accepted == 1 && b.lastN == 2 && b.cast < 0);
+        Seen o = Run(&r, Tipped2(Clap(), 85.0f, 0.15f), 0.3f);
+        Check("kanashibari: both out, the stance kept", o.accepted == 1 && o.lastN == 3 && o.cast < 0 &&
+                                                          o.cancelled == hs::Cancel::None &&
+                                                          r.state() == hs::State::Stance && o.hand == 2);
+        Seen i = Run(&r, Tipped2(Clap(), -80.0f, 0.08f), 0.3f);
+        Check("kanashibari: both in casts it", i.cast == 7 && i.cancelled == hs::Cancel::None);
+    }
+    {
+        // Only one hand out: no sign.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        hs::Input in = Tipped2(Clap(), 85.0f);
+        Base(0, in.turn[0]);  // the left still upright
+        Seen o = Run(&r, in, 0.4f);
+        Check("tip: one hand out is no out", o.accepted == 0);
+    }
+    {
+        // Both tipped in where out is wanted: no sign.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Seen o = Run(&r, Tipped2(Clap(), -85.0f), 0.4f);
+        Check("tip: in when out is wanted is nothing", o.accepted == 0);
+    }
+    {
+        // Without the chain, no tip is looked for: whatever the hands' angles make, never `out`.
+        hs::Recognizer r = Make("spell kanashibari L+90R-90 L-90R+90 out in\n");
+        Enter(&r);
+        Seen o = Run(&r, Tipped2(Clap(), 85.0f), 0.4f);
+        bool tip = false;
+        for (const hs::Sign& sign : r.chain()) tip = tip || sign.Tip();
+        Check("tip: no chain, no tip sign", !tip && o.cast < 0);
+    }
+    {
+        // Hands apart past the clap's 20 cm with no tip wanted: cancelled, as before.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen o = Run(&r, Tipped2(Clap(), 0.0f, 0.15f), 0.5f);
+        Check("tip: apart with no chain still cancels", o.cancelled == hs::Cancel::Apart);
+    }
+    {
+        // Out, then nothing: the chain times out (a fizzle), the stance stays.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Run(&r, Tipped2(Clap(), 85.0f), 0.3f);
+        Seen o = Run(&r, Clap(), 2.5f);
+        Check("tip: out with no in in time fizzles", o.fizzled == hs::Fizzle::Timeout && o.cast < 0);
+    }
+    {
+        // The triggers let go while the chain waits for its tip: no fizzle.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        hs::Input in = Tipped2(Clap(), 85.0f);
+        in.hands.trigger[0] = in.hands.trigger[1] = 0.0f;
+        Seen o = Run(&r, in, 0.3f);
+        Seen i = Run(&r, Tipped2(Clap(), -85.0f), 0.3f);
+        Check("tip: the triggers let go do not fizzle it", o.fizzled == hs::Fizzle::None && o.lastN == 3 && i.cast == 7);
+    }
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen s2 = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Check("tip: the spirit dog still casts by itself", s2.cast == 5);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -805,6 +950,7 @@ int main() {
     TestAxesRecognizer();
     TestNoSignAndMenuTap();
     TestBetaTable();
+    TestTips();
     std::printf("hand_signs_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

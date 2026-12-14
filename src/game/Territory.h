@@ -65,6 +65,13 @@ struct Place {
     uint64_t changedMs = 0;   // when state last changed (mod clock)
     int timesFreed = 0;
     int timesLost = 0;
+    // Book v2 (fortress_react.txt, FortressReact.h, docs/FORTRESS-REACT-RESEARCH.md): how far the
+    // Mongols have dug in (0 occupied as the game made it .. 3 stronghold), how far a freed place
+    // is restored (0 nothing yet, 1 cleared out, 2 its people back, 3 its shops open), and how
+    // many attempts on it failed (ride-offs, deaths in it, raids and counter-attacks lost).
+    int fort = 0;
+    int restore = 0;
+    int fails = 0;
 };
 
 struct Change {
@@ -105,6 +112,7 @@ public:
             p->changedMs = nowMs;
             if (to == State::Freed && c.from != State::Raided) p->timesFreed++;
             if (to == State::Lost) p->timesLost++;
+            ++revision_;
         }
         std::vector<Listener> ls;
         {
@@ -135,20 +143,80 @@ public:
         return n;
     }
 
+    // One failed attempt on `id`: its fail count up, and its fortify level up by one up to
+    // `maxLevel` (0..3). Returns the level before (-1: unknown place); `*after` the level now.
+    int Fortify(uint64_t id, int maxLevel, int* after = nullptr) {
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return -1;
+        const int before = p->fort;
+        const int top = maxLevel < 0 ? 0 : (maxLevel > kMostFort ? kMostFort : maxLevel);
+        p->fails++;
+        if (p->fort < top) p->fort++;
+        if (after) *after = p->fort;
+        ++revision_;
+        return before;
+    }
+
+    // The fortify level and the restore stage set outright (freeing a place: level 0; the
+    // restore's steps). False: unknown place.
+    bool SetFort(uint64_t id, int level) {
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return false;
+        const int v = level < 0 ? 0 : (level > kMostFort ? kMostFort : level);
+        if (p->fort != v) { p->fort = v; ++revision_; }
+        return true;
+    }
+    bool SetRestore(uint64_t id, int stage) {
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return false;
+        const int v = stage < 0 ? 0 : (stage > kMostRestore ? kMostRestore : stage);
+        if (p->restore != v) { p->restore = v; ++revision_; }
+        return true;
+    }
+
+    // A place's level and fail count raised to at least these (a death's fortify kept over the
+    // reload that follows the death, which may read the book back from the slot's file). False:
+    // unknown place.
+    bool AtLeast(uint64_t id, int fort, int fails) {
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return false;
+        const int f = fort < 0 ? 0 : (fort > kMostFort ? kMostFort : fort);
+        if (p->fort < f) { p->fort = f; ++revision_; }
+        if (p->fails < fails) { p->fails = fails; ++revision_; }
+        return true;
+    }
+
+    // Counts every change of the war's record (moves, levels, stages, loads): the game side
+    // writes the book when it moves.
+    uint64_t Revision() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return revision_;
+    }
+
+    static constexpr int kMostFort = 3;
+    static constexpr int kMostRestore = 3;
+
     void Listen(Listener l) {
         std::lock_guard<std::mutex> lock(mu_);
         listeners_.push_back(std::move(l));
     }
 
-    // Text form, one place per line: id state timesFreed timesLost changedMs
+    // Text form, one place per line (version 2):
+    //   id state timesFreed timesLost changedMs fort restore fails
     // (static facts are re-learnt from the game each load, so only the war's record is kept).
+    // Version 1 had the first five fields only: a v1 reader reads the first five of a v2 line
+    // and ignores the rest, and Load reads a v1 line with the three new fields at 0.
     std::string Save() const {
         std::lock_guard<std::mutex> lock(mu_);
         std::ostringstream o;
-        o << "territory 1\n";
+        o << "territory 2\n";
         for (const auto& p : places_) {
             o << p.id << ' ' << StateName(p.state) << ' ' << p.timesFreed << ' ' << p.timesLost
-              << ' ' << p.changedMs << '\n';
+              << ' ' << p.changedMs << ' ' << p.fort << ' ' << p.restore << ' ' << p.fails << '\n';
         }
         return o.str();
     }
@@ -176,14 +244,23 @@ public:
                 skipped++;
                 continue;
             }
+            // v2's three fields, all or none (a v1 line, or one cut short: 0 0 0).
+            int fort = 0, restore = 0, fails = 0;
+            if (ls >> fort >> restore >> fails) {
+                p.fort = fort < 0 ? 0 : (fort > kMostFort ? kMostFort : fort);
+                p.restore = restore < 0 ? 0 : (restore > kMostRestore ? kMostRestore : restore);
+                p.fails = fails < 0 ? 0 : fails;
+            }
             Place* q = FindLocked(p.id);
             if (q) {
                 q->state = p.state; q->timesFreed = p.timesFreed;
                 q->timesLost = p.timesLost; q->changedMs = p.changedMs;
+                q->fort = p.fort; q->restore = p.restore; q->fails = p.fails;
             } else {
                 places_.push_back(p);
             }
         }
+        ++revision_;
         return skipped;
     }
 
@@ -194,6 +271,7 @@ private:
     }
 
     mutable std::mutex mu_;
+    uint64_t revision_ = 0;
     std::vector<Place> places_;
     std::vector<Listener> listeners_;
 };

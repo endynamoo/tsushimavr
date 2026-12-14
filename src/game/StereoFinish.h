@@ -13,6 +13,9 @@
 //                   cull counts), so it does not rewrite the left eye's before the GPU read them
 //   particle_eye=1  with particles=1: the GPU particles' camera in the right render is the right
 //                   eye's position (billboards, sorting and the particles' camera planes)
+//   fog_composite=1 with fog_history=1: the right render's fog composite reads the sun's shadow
+//                   accumulation its own fog pass just wrote, not the left eye's of the tick
+//                   before (fix/ns-canopy-light)
 
 #include <cmath>
 #include <cstdint>
@@ -31,6 +34,7 @@ struct Words {
     bool fogRays = false;      // fog_rays=1
     bool ownProxy = false;     // own_proxy=1
     bool particleEye = false;  // particle_eye=1
+    bool fogComposite = false; // fog_composite=1 (fix/ns-canopy-light)
 };
 
 inline int WordBits(const Words& w) {
@@ -38,6 +42,7 @@ inline int WordBits(const Words& w) {
     if (w.fogRays) bits |= 2;
     if (w.ownProxy) bits |= 4;
     if (w.particleEye) bits |= 8;
+    if (w.fogComposite) bits |= 16;
     return bits;
 }
 
@@ -77,6 +82,7 @@ inline Words ParseWords(bool there, const std::string& text) {
                 else if (key == "fog_rays") WordValue(value, &w.fogRays);
                 else if (key == "own_proxy") WordValue(value, &w.ownProxy);
                 else if (key == "particle_eye") WordValue(value, &w.particleEye);
+                else if (key == "fog_composite") WordValue(value, &w.fogComposite);
             }
         }
         if (end == text.size()) break;
@@ -355,10 +361,67 @@ bool CheckParticles(Fetch&& fetch) {
 // stays the measurement.
 
 // Every place of this workstream found or not (the selftest's and the log's).
+// --- 5. The fog's composite (fix/ns-canopy-light) [static] ---------------------------------------------
+// The composite +0x7414A0 (rbx the camera all through, from [[rdx]+8]) draws the fog into the
+// picture: Final and Light (+0x9AE980 into its constants +0x368), the scattering's phase constants
+// (+0x340, +0x344 from +0x9AEA70: the sun's light shafts), and ShadowAccum[1 - p], the sun's shadow
+// accumulation the fog pass of this render just wrote (+0x741D6F: p = [+0x149F3FC], the 32-byte
+// texture object at AA +0xF070 + (1 - p) * 0x20 loaded into xmm0, xmm1 with r15 the image base, at
+// +0x741D93 stored to [rbp+0x10] and its index taken by +0x7E0EF0 into constants +0x3D8). It is
+// the one reader of the Accum textures outside the fog pass (B12-D named only Final and Light).
+// With fog_history=1 the right eye's own textures sit in the AA slots only while its fog pass runs
+// (+0x63C2A3 .. +0x63D54B), so the right render's composite, later, reads the game's slot 1 - p
+// back: with the parity flipped between the renders, that is the LEFT eye's ShadowAccum of the
+// tick before (the left eye's pair is laid out so slot P holds its last write). The right eye's
+// sun shafts are then drawn with the other eye's, older, shadowing: the canopy light the owner
+// saw in the left eye only (2026-12-14).
+// fog_composite=1: at +0x741D93 (the two loads done, `lea rcx, [rbp+0x10]`), in the composite of
+// the render whose fog pass had the right eye's textures in (the same frame counter, the same
+// parity), xmm0 and xmm1 get the right eye's texture of that slot as its pass left it.
+inline constexpr uint32_t kComposite = 0x7414A0;
+inline constexpr uint32_t kCompositeAccum = 0x741D6F;  // mov eax, 1; sub eax, [parity]; ...
+inline constexpr uint32_t kCompositeRead = 0x741D93;   // lea rcx, [rbp+0x10] (the hook)
+inline constexpr uint32_t kCompositeBase = 0x741AD8;   // lea r15, [image base]
+inline constexpr uint32_t kCompositeCamera = 0x7416C2; // rax = [rax+8]; rbx = [rax] (the camera)
+inline constexpr uint32_t kCompositeCut = 0x741E87;    // cmp byte [rbx+0x7DC], 0 (B13-cut pass 18)
+inline constexpr Piece kCompositePieces[] = {
+    {kComposite, "4C 8B DC 55 56 49 8D AB F8 FE FF FF 48 81 EC F8 01 00 00"},
+    {kCompositeAccum, "B8 01 00 00 00 2B 05 ?? ?? ?? ?? 48 63 C8 48 C1 E1 05 42 0F 10 84 39 00 A0 39 "
+                      "03 42 0F 10 8C 39 10 A0 39 03 48 8D 4D 10 0F 11 45 10 0F 11 4D 20 E8"},
+    {kCompositeBase, "4C 8D 3D"},
+    {kCompositeCamera, "48 8B 40 08 48 8B 18 48 8B CB"},
+    {kCompositeCut, "80 BB DC 07 00 00 00"},
+};
+static_assert(kAaObject + kFogHistory == 0x339A000, "the composite reads ShadowAccum0/1 as the fog's slots");
+
+template <typename Fetch>
+bool CheckComposite(Fetch&& fetch) {
+    for (const Piece& g : kCompositePieces) {
+        if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) return false;
+    }
+    return RelTarget(kCompositeAccum + 5, 2, 6, fetch) == kFogParity &&
+           RelTarget(kCompositeBase, 3, 7, fetch) == 0 &&  // r15 = the image's base
+           RelTarget(kCompositeRead + 12, 1, 5, fetch) == 0x7E0EF0;
+}
+
+// What the right render's composite should read: the slot it reads (rcx = (1 - p) * 0x20) holds,
+// in the right eye's pair as its own pass left it, the texture that pass wrote (slot 1 - p). Only
+// the composite of that render: the same frame counter and the same parity as the pass.
+enum class CompositeRead { NotOurs, Replace, BadSlot };
+inline CompositeRead CompositeVerdict(bool rightPassThere, uint32_t passCounter, int passP,
+                                      uint32_t counter, uint64_t rcx) {
+    if (!rightPassThere || passCounter != counter) return CompositeRead::NotOurs;
+    if (rcx != 0 && rcx != 0x20) return CompositeRead::BadSlot;
+    const int slot = static_cast<int>(rcx >> 5);
+    if (slot != 1 - (passP & 1)) return CompositeRead::NotOurs;  // the other parity: not that render
+    return CompositeRead::Replace;
+}
+
 struct Places {
     bool fog = false;
     bool proxy = false;
     bool particles = false;
+    bool composite = false;  // fix/ns-canopy-light
 };
 
 template <typename Fetch>
@@ -367,6 +430,7 @@ Places CheckPlaces(Fetch&& fetch) {
     p.fog = CheckFog(fetch);
     p.proxy = CheckProxy(fetch);
     p.particles = CheckParticles(fetch);
+    p.composite = p.fog && CheckComposite(fetch);
     return p;
 }
 

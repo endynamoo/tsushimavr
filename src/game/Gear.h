@@ -718,13 +718,78 @@ inline bool TakeOut(Inventory& inv, Item* out) {
 // +0x40D8 + kind*4, is 0: the game will not let him select it). `gameMost` -1: not known (let
 // it through: the game's count is the judge). Nullptr: it may.
 inline const char* Refusal(const Item& item, int gameMost) {
-    if (item.kind == Kind::Armour && SlotOfItem(item) == Slot::Count) return "not a piece Jin can wear";
+    if (item.kind == Kind::Armour && SlotOfItem(item) == Slot::Count) return "not a piece you can wear";
     if (CraftOf(item.kind) < 0) return nullptr;
     if (gameMost == 0) {
-        return item.kind == Kind::KunaiPouch ? "Jin has not unlocked the kunai yet"
-                                             : "Jin has not unlocked the smoke bomb yet";
+        return item.kind == Kind::KunaiPouch ? "you have not unlocked the kunai yet"
+                                             : "you have not unlocked the smoke bomb yet";
     }
     return nullptr;
+}
+
+// --- The VR menu's actions (InGameMenuEquipment.h; GearGame's request queue runs them) ------
+// Pieces are named by id, so a page drawn a moment ago never acts on the wrong one.
+
+// Where piece `id` is in the satchel, -1 if not there.
+inline int SatchelIndex(const Inventory& inv, uint32_t id) {
+    for (size_t i = 0; id && i < inv.satchel.size(); ++i) {
+        if (inv.satchel[i].id == id) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// The slot piece `id` is worn in, Slot::Count if not worn.
+inline Slot WornSlot(const Inventory& inv, uint32_t id) {
+    for (int s = 0; id && s < kSlots; ++s) {
+        if (inv.equipped[s].id == id) return static_cast<Slot>(s);
+    }
+    return Slot::Count;
+}
+
+// Wears satchel piece `id`: out of the satchel and into its slot; what was worn there goes into
+// the satchel in its place (there is room: the worn piece left one). `*worn` the piece, `*old`
+// what it replaced (invalid: none). False, nothing changed: not in the satchel, or not a piece
+// that is worn.
+inline bool WearFromSatchel(Inventory& inv, uint32_t id, Item* worn, Item* old) {
+    const int i = SatchelIndex(inv, id);
+    if (i < 0) return false;
+    const Item item = inv.satchel[static_cast<size_t>(i)];
+    if (SlotOfItem(item) == Slot::Count) return false;
+    inv.satchel.erase(inv.satchel.begin() + i);
+    Equip(inv, item, old);
+    if (old->Valid()) inv.satchel.insert(inv.satchel.begin() + i, *old);
+    *worn = item;
+    return true;
+}
+
+// Puts worn piece `id` into the satchel (the slot goes back to the game's own). False, nothing
+// changed: not worn, or the satchel is full.
+inline bool StashWorn(Inventory& inv, uint32_t id, Item* moved) {
+    const Slot s = WornSlot(inv, id);
+    if (s == Slot::Count || static_cast<int>(inv.satchel.size()) >= kSatchelSize) return false;
+    Item& slot = inv.equipped[static_cast<int>(s)];
+    *moved = slot;
+    inv.satchel.push_back(slot);
+    slot = Item{};
+    return true;
+}
+
+// Takes piece `id` out of the inventory, worn or in the satchel, to drop it at the feet. False:
+// not there. `*wasWorn`: it was worn.
+inline bool TakeAway(Inventory& inv, uint32_t id, Item* out, bool* wasWorn) {
+    const Slot s = WornSlot(inv, id);
+    if (s != Slot::Count) {
+        *out = inv.equipped[static_cast<int>(s)];
+        inv.equipped[static_cast<int>(s)] = Item{};
+        *wasWorn = true;
+        return true;
+    }
+    const int i = SatchelIndex(inv, id);
+    if (i < 0) return false;
+    *out = inv.satchel[static_cast<size_t>(i)];
+    inv.satchel.erase(inv.satchel.begin() + i);
+    *wasWorn = false;
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -787,8 +852,8 @@ inline constexpr float kTorsoReach = 20.0f;    // cm from the chest's middle (ar
 inline const char* SpotName(Spot s) {
     switch (s) {
         case Spot::Kunai: return "the kunai's place on the left forearm";
-        case Spot::Smoke: return "the smoke bomb's place over the right shoulder";
-        case Spot::Chest: return "the gadget place on the right chest";
+        case Spot::Smoke: return "the smoke bomb's place on the belt, left of the gourd";
+        case Spot::Chest: return "the sticky bomb's place on the belt, front right";
         case Spot::Hilt: return "the katana's hilt";
         case Spot::Hip: return "the katana's place at the left hip";
         case Spot::Satchel: return "the satchel on the right hip";

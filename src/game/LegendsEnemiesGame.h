@@ -40,6 +40,16 @@ void NoteSent(uintptr_t target, float amount);
 // Any thread: whether `target` is a swapped enemy now (his own `hits` make him tougher).
 bool Swapped(uintptr_t target);
 
+// The game's thread (OniGroupsGame: oni.txt's groups, AdoptRoster for the fortress): `person`
+// gets his Oni archetype (the same swap, `hits` and killing-blow restore as the others) whatever
+// `chance` says, once he has been in the world a second; anywhere, not only within 80 m. False
+// when the swap is not ready, faulted, legends_enemies.txt is off, or 64 calls wait already.
+bool CallOni(uintptr_t person);
+// Whether CallOni would take calls now.
+bool CallsTaken();
+// How many called people were swapped this run (for the Oni groups' summary).
+uint64_t CalledSwaps();
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();
 

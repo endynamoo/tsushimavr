@@ -1,0 +1,575 @@
+#include "game/SamuraiCreatorGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "common/Log.h"
+#include "core/SwitchFiles.h"
+#include "feature/Feature.h"
+#include "game/EquipmentGame.h"
+#include "game/GameSound.h"
+#include "game/Gear.h"
+#include "game/InGameMenuGame.h"
+#include "game/SamuraiCreator.h"
+
+namespace tsv::creator {
+namespace {
+
+constexpr const char* kName = "creator";
+
+// --- The control thread's and the menu's (g_mu) ---------------------------------------------------
+std::mutex g_mu;
+Config g_config;           // creator.txt
+bool g_read = false;       // creator.txt read once
+std::string g_configText;  // as last read ("\x01": no file)
+std::wstring g_dir;        // the game folder
+Saved g_saved;             // tsushimavr_look.json
+bool g_loaded = false;     // the save read (or found missing)
+bool g_pageAdded = false;
+std::atomic<bool> g_soundHooked{false};
+// The look's file, written outside g_mu (the game's thread and the camera never wait on a disk).
+std::mutex g_fileMu;
+bool g_savePending = false;  // g_mu
+std::string g_saveText, g_saveWhy;  // g_mu
+// creator.txt's preview, for the camera hook without g_mu.
+std::atomic<bool> g_previewEnabled{false};
+std::atomic<float> g_previewDistance{220.0f}, g_previewSide{40.0f};
+uint32_t g_reads = 0, g_writes = 0;  // the slot feed's counts handled
+bool g_feedSeen = false;
+
+// What the game's thread takes (a new plan when g_planVersion moves).
+std::atomic<uint32_t> g_planVersion{1};
+std::vector<GroupWant> g_plan;  // g_mu
+std::atomic<uint32_t> g_sound{0};  // hero_outfit's forced value (0 the game's)
+
+// What the page shows of the game's side.
+std::atomic<int> g_shown{0}, g_hidden{0}, g_missing{0};
+std::atomic<bool> g_faulted{false};
+std::atomic<bool> g_previewOn{false};
+
+std::string ReadAll(const std::wstring& path, bool* there) {
+    std::ifstream file(path, std::ios::binary);
+    if (there) *there = static_cast<bool>(file);
+    return file ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()) : std::string();
+}
+
+// Under g_mu: the plan and the sound from the look now.
+void Replan() {
+    g_plan = Plan(g_saved.current, g_config);
+    g_sound.store(SoundValue(g_saved.current, g_config));
+    g_planVersion.fetch_add(1, std::memory_order_relaxed);
+}
+
+// Under g_mu: the file's text to write (FlushSave writes it, outside g_mu).
+void SaveLocked(const char* why) {
+    if (g_dir.empty()) return;
+    g_saveText = ToJson(g_saved);
+    g_saveWhy = std::string(why) + ": " + Describe(g_saved.current) + "; " + std::to_string(g_saved.slots.size()) +
+                " slot record(s)";
+    g_savePending = true;
+}
+
+// Not under g_mu: the text SaveLocked left, written.
+void FlushSave() {
+    std::lock_guard file(g_fileMu);
+    std::string text, why;
+    std::wstring dir;
+    {
+        std::lock_guard lock(g_mu);
+        if (!g_savePending) return;
+        g_savePending = false;
+        text.swap(g_saveText);
+        why.swap(g_saveWhy);
+        dir = g_dir;
+    }
+    std::string error;
+    const std::wstring path = dir + std::wstring(kSaveName, kSaveName + std::strlen(kSaveName));
+    if (gear::WriteAtomic(std::filesystem::path(path), text, &error)) {
+        Log("%s: saved %s (%s)", kName, kSaveName, why.c_str());
+    } else {
+        Log("%s: saving %s FAILED (%s): %s", kName, kSaveName, why.c_str(), error.c_str());
+    }
+}
+
+// Under g_mu: tsushimavr_look.json, once.
+void LoadLocked() {
+    if (g_loaded || g_dir.empty()) return;
+    g_loaded = true;
+    const std::wstring path = g_dir + std::wstring(kSaveName, kSaveName + std::strlen(kSaveName));
+    bool there = false;
+    const std::string text = ReadAll(path, &there);
+    if (!there) {
+        Log("%s: no %s yet: the game's own look until one is chosen", kName, kSaveName);
+        return;
+    }
+    std::string error;
+    int skipped = 0;
+    if (!FromJson(text, &g_saved, &error, &skipped)) {
+        std::error_code ec;
+        std::filesystem::rename(path, path + L".bad", ec);
+        g_saved = Saved{};
+        Log("%s: %s is BROKEN (%s): set aside as %s.bad%s; the game's own look", kName, kSaveName, error.c_str(),
+            kSaveName, ec ? " (the rename failed)" : "");
+        return;
+    }
+    Log("%s: %s read: %s; %zu slot record(s)%s", kName, kSaveName, Describe(g_saved.current).c_str(),
+        g_saved.slots.size(), skipped ? "; some options not known: the game's own there" : "");
+}
+
+// Under g_mu: the game's slot reads and writes since the last look (EquipmentGame's NxSave hooks).
+void FollowSlotsLocked() {
+    const equipment::SlotFeed feed = equipment::SlotFeedNow();
+    if (!feed.hooked) return;
+    if (!g_feedSeen) {
+        g_feedSeen = true;
+        g_reads = feed.reads;
+        g_writes = feed.writes;
+        // The slot read before the creator was first read (the boot's load): its look now.
+        if (feed.reads > 0 && !feed.lastRead.empty()) {
+            bool found = false;
+            if (SlotRead(&g_saved, feed.lastRead, &found)) {
+                Log("%s: the game loaded %s: its look (%s)", kName, feed.lastRead.c_str(), Describe(g_saved.current).c_str());
+                Replan();
+            }
+        }
+        return;
+    }
+    if (feed.reads != g_reads) {
+        g_reads = feed.reads;
+        bool found = false;
+        const bool changed = SlotRead(&g_saved, feed.lastRead, &found);
+        Log("%s: the game loaded %s: %s", kName, feed.lastRead.c_str(),
+            !found     ? "no look kept with it: the look stays"
+            : changed ? "its look brought back"
+                      : "its look is the one worn");
+        if (changed) {
+            Replan();
+            SaveLocked("a load");
+        }
+    }
+    if (feed.writes != g_writes) {
+        g_writes = feed.writes;
+        if (SlotWritten(&g_saved, feed.lastWritten)) SaveLocked(("the game saved " + feed.lastWritten).c_str());
+    }
+}
+
+ingamemenu::PageContent Content() {
+    std::lock_guard lock(g_mu);
+    PageState s;
+    s.previewOn = g_previewOn.load(std::memory_order_relaxed);
+    s.shown = g_shown.load(std::memory_order_relaxed);
+    s.hidden = g_hidden.load(std::memory_order_relaxed);
+    s.missing = g_missing.load(std::memory_order_relaxed);
+    s.faulted = g_faulted.load(std::memory_order_relaxed);
+    s.soundSeen = gamesound::LastSwitch(nullptr, nullptr);
+    if (!g_config.on) {
+        ingamemenu::PageContent off;
+        off.title = kPageName;
+        off.lines.push_back("The samurai creator is off (creator.txt off).");
+        return off;
+    }
+    if (ingamemenu::CurrentAsk() == ingamemenu::Ask::Open) {
+        Log("%s: page opened (%s)%s", kName, Describe(g_saved.current).c_str(),
+            g_config.preview ? "; the view steps out of the body while it is shown" : "; preview off (creator.txt)");
+    }
+    return Page(g_saved.current, g_config, s);
+}
+
+bool Row(const std::string& id, std::string* status) {
+    {
+        std::lock_guard lock(g_mu);
+        if (!g_config.on) return false;
+        const Look before = g_saved.current;
+        if (!Click(id, &g_saved.current, status)) return false;
+        Log("%s: row \"%s\": %s (was %s)", kName, id.c_str(), Describe(g_saved.current).c_str(),
+            Describe(before).c_str());
+        Replan();
+        SaveLocked("a choice on the page");
+    }
+    FlushSave();
+    return true;
+}
+
+// --- The game's thread ------------------------------------------------------------------------------
+
+// Byte checks: AddGroup +0x587700 and RemoveGroup +0x58F150 (pawn, name hash): FindGroup
+// +0x58D4E0, then the group worker (+0x5875A0 shows, +0x58EFF0 hides), as the pawn's group sets
+// (+0x68C400) call them.
+constexpr uint32_t kAddGroup = 0x587700, kRemoveGroup = 0x58F150;
+constexpr uint8_t kAddCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0xD2, 0x5D,
+                                0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x10, 0x48, 0x8B, 0xD0, 0x48, 0x8B,
+                                0xCB, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xE9, 0x7D, 0xFE, 0xFF, 0xFF};
+constexpr uint8_t kRemoveCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, 0x82, 0xE3,
+                                   0xFF, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x10, 0x48, 0x8B, 0xD0, 0x48, 0x8B,
+                                   0xCB, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xE9, 0x7D, 0xFE, 0xFF, 0xFF};
+// The model's groups (AppearanceGame.cpp GroupOf): [pawn+0x28] its model data, the groups at
+// [def+0x90] (count [def+0x98], 0x40 bytes each) then a sorted {hash, group*} index; a group's
+// bit u16 at +0xC in the removed bits [pawn+0x4F0]; another model at [pawn+0x580] (not touched).
+constexpr uintptr_t kDefAt = 0x28, kGroups = 0x90, kGroupCount = 0x98, kGroupSize = 0x40, kOtherModel = 0x580,
+                    kRemovedBits = 0x4F0, kGroupBit = 0xC;
+constexpr int32_t kMostGroups = 8192;
+
+// No C++ objects in the SEH functions.
+bool Read(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+template <typename T>
+T Get(uintptr_t address, T fallback) {
+    T v{};
+    return Read(address, &v, sizeof(T)) ? v : fallback;
+}
+
+using GroupFn = void(__fastcall*)(uintptr_t pawn, uint64_t hash);
+bool CallGroup(uintptr_t fn, uintptr_t pawn, uint64_t hash) {
+    __try {
+        reinterpret_cast<GroupFn>(fn)(pawn, hash);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The group record of `hash` on the pawn's model; 0 not on it; -1 another model is on the pawn.
+intptr_t GroupOf(uintptr_t pawn, uintptr_t def, uint64_t hash) {
+    if (Get<uintptr_t>(pawn + kOtherModel, 0)) return -1;
+    const uintptr_t groups = Get<uintptr_t>(def + kGroups, 0);
+    const int32_t n = Get<int32_t>(def + kGroupCount, -1);
+    if (!groups || n <= 0 || n > kMostGroups) return 0;
+    const uintptr_t index = groups + static_cast<uintptr_t>(n) * kGroupSize;
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        uint64_t at = 0;
+        if (!Read(index + static_cast<uintptr_t>(mid) * 16, &at, sizeof(at))) return 0;
+        if (at == hash) return static_cast<intptr_t>(Get<uintptr_t>(index + static_cast<uintptr_t>(mid) * 16 + 8, 0));
+        if (static_cast<int64_t>(at) < static_cast<int64_t>(hash)) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0;
+}
+
+// -1: not read.
+int Removed(uintptr_t pawn, uintptr_t record) {
+    const uint16_t bit = Get<uint16_t>(record + kGroupBit, 0xFFFF);
+    const uintptr_t bits = Get<uintptr_t>(pawn + kRemovedBits, 0);
+    uint64_t word = 0;
+    if (bit == 0xFFFF || !bits || !Read(bits + (bit >> 6) * 8, &word, sizeof(word))) return -1;
+    return static_cast<int>((word >> (bit & 63)) & 1);
+}
+
+struct Entry {
+    GroupWant want;
+    uintptr_t record = 0;  // 0: not on the model
+    bool touched = false;  // the mod changed it on this pawn
+    bool wasRemoved = false;  // the game's own state before the first change
+};
+
+// The game's thread only.
+int g_code = -1;  // the two functions' bytes: -1 not checked, 0 differ, 1 as expected
+uintptr_t g_base = 0;
+uintptr_t g_pawn = 0, g_def = 0;
+uint32_t g_version = 0;
+std::vector<Entry> g_entries;
+uint32_t g_soundApplied = ~0u;
+bool g_otherSaid = false;
+uint32_t g_putBack = 0;      // groups put back after the game changed them (the 10 s line)
+uint64_t g_putBackLog = 0;
+
+bool CodeReady() {
+    if (g_code >= 0) return g_code == 1;
+    g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uint8_t add[sizeof(kAddCode)] = {}, remove[sizeof(kRemoveCode)] = {};
+    g_code = Read(g_base + kAddGroup, add, sizeof(add)) && Read(g_base + kRemoveGroup, remove, sizeof(remove)) &&
+             std::memcmp(add, kAddCode, sizeof(add)) == 0 && std::memcmp(remove, kRemoveCode, sizeof(remove)) == 0;
+    Log("%s: the game's AddGroup (+0x%X) and RemoveGroup (+0x%X) %s", kName, kAddGroup, kRemoveGroup,
+        g_code ? "found: the look can be put on" : "NOT as expected (another game build?): no look, the page only");
+    return g_code == 1;
+}
+
+// One group to the state wanted. False on a fault.
+bool Put(Entry& e, uintptr_t pawn, bool* changed) {
+    *changed = false;
+    if (!e.record) return true;
+    const int removed = Removed(pawn, e.record);
+    if (removed < 0) return true;
+    const bool show = e.want.want == Want::Show;
+    if (show != (removed == 1)) return true;  // already so
+    if (!e.touched) {
+        e.touched = true;
+        e.wasRemoved = removed == 1;
+    }
+    *changed = true;
+    return CallGroup(g_base + (show ? kAddGroup : kRemoveGroup), pawn, e.want.hash);
+}
+
+void Fault(const Entry& e) {
+    g_faulted.store(true);
+    Log("%s: the game's %s FAULTED on %s: the look is no longer put on until the game restarts", kName,
+        e.want.want == Want::Show ? "AddGroup" : "RemoveGroup", e.want.mesh.c_str());
+}
+
+// The groups the old plan changed and the new one does not: back as the game had them.
+void GiveBack(const std::vector<Entry>& old, uintptr_t pawn) {
+    int back = 0;
+    for (const Entry& e : old) {
+        if (!e.touched || !e.record) continue;
+        bool kept = false;
+        for (const Entry& n : g_entries) kept = kept || n.want.hash == e.want.hash;
+        if (kept) continue;
+        const int removed = Removed(pawn, e.record);
+        if (removed < 0 || (removed == 1) == e.wasRemoved) continue;
+        if (!CallGroup(g_base + (e.wasRemoved ? kRemoveGroup : kAddGroup), pawn, e.want.hash)) {
+            Fault(e);
+            return;
+        }
+        ++back;
+    }
+    if (back) Log("%s: %d group(s) given back as the game had them", kName, back);
+}
+
+void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
+    std::vector<GroupWant> plan;
+    {
+        std::lock_guard lock(g_mu);
+        plan = g_plan;
+    }
+    const bool samePawn = pawn == g_pawn && def == g_def;
+    std::vector<Entry> old;
+    old.swap(g_entries);
+    if (!samePawn) old.clear();  // another body (a load, a model swap): nothing of the old to give back
+    int shown = 0, hidden = 0, missing = 0;
+    std::string missed;
+    for (const GroupWant& w : plan) {
+        Entry e;
+        e.want = w;
+        const intptr_t record = GroupOf(pawn, def, w.hash);
+        if (record < 0) {
+            if (!g_otherSaid) {
+                g_otherSaid = true;
+                Log("%s: another model is on the hero (a costume or a scene's): the look waits for the hero's own", kName);
+            }
+            g_entries.clear();
+            g_pawn = pawn;
+            g_def = def;
+            g_version = version;
+            return;
+        }
+        e.record = static_cast<uintptr_t>(record);
+        for (const Entry& o : old) {
+            if (o.want.hash == w.hash && o.touched) {
+                e.touched = true;
+                e.wasRemoved = o.wasRemoved;
+            }
+        }
+        if (!e.record) {
+            ++missing;
+            if (w.want == Want::Show && missed.size() < 300) missed += (missed.empty() ? "" : " ") + w.mesh;
+        } else {
+            ++(w.want == Want::Show ? shown : hidden);
+        }
+        g_entries.push_back(e);
+    }
+    g_otherSaid = false;
+    if (samePawn) GiveBack(old, pawn);
+    g_pawn = pawn;
+    g_def = def;
+    g_version = version;
+    g_shown.store(shown);
+    g_hidden.store(hidden);
+    g_missing.store(missing);
+    Log("%s: the look on the hero %llX: %d group(s) to show, %d to hide, %d of the plan not on this model%s%s", kName,
+        static_cast<unsigned long long>(pawn), shown, hidden, missing, missed.empty() ? "" : "; shown ones missing: ",
+        missed.c_str());
+}
+
+void ApplySound() {
+    if (!g_soundHooked.load(std::memory_order_relaxed)) return;
+    const uint32_t want = g_sound.load(std::memory_order_relaxed);
+    uint64_t object = 0;
+    uint32_t game = 0;
+    const bool seen = gamesound::LastSwitch(&object, &game);
+    const uint32_t key = want ^ (seen ? 0x80000000u : 0u);
+    if (key == g_soundApplied) return;
+    g_soundApplied = key;
+    gamesound::ForceSwitch(kHeroOutfit, want);
+    static bool everForced = false;  // the game's own, never changed: nothing to say or set back
+    if (!want && !everForced) return;
+    everForced = everForced || want != 0;
+    if (!seen) {
+        Log("%s: class sounds: hero_outfit %s; the game has not set it on the hero's sound object yet: it is "
+            "forced from the game's next set (an armour change or a load)",
+            kName, want ? "forced" : "the game's own");
+        return;
+    }
+    const uint32_t now = want ? want : game;
+    const bool ok = gamesound::SetSwitchNow(kHeroOutfit, now, object);
+    Log("%s: class sounds: hero_outfit 0x%08X on the hero's sound object %llu (%s)%s", kName, now,
+        static_cast<unsigned long long>(object), want ? "forced on every set of the game's" : "the game's own again",
+        ok ? "" : ": Wwise's SetSwitch did NOT take it");
+}
+
+void OnImageGame(uintptr_t pawn, uint64_t now) {
+    if (g_faulted.load(std::memory_order_relaxed)) return;
+    ApplySound();
+    if (!pawn || !CodeReady()) return;
+    const uintptr_t def = Get<uintptr_t>(pawn + kDefAt, 0);
+    if (!def) return;
+    const uint32_t version = g_planVersion.load(std::memory_order_relaxed);
+    if (pawn != g_pawn || def != g_def || version != g_version) Resolve(pawn, def, version);
+    for (Entry& e : g_entries) {
+        const bool wasTouched = e.touched;
+        bool changed = false;
+        if (!Put(e, pawn, &changed)) {
+            Fault(e);
+            return;
+        }
+        if (changed && wasTouched) ++g_putBack;  // the game's refresh had changed it back
+    }
+    if (g_putBack && now - g_putBackLog >= 10000) {
+        Log("%s: %u group(s) put back in the last 10 s after the game's own refresh changed them", kName, g_putBack);
+        g_putBack = 0;
+        g_putBackLog = now;
+    }
+}
+
+// --- The preview (the camera hook's thread) ----------------------------------------------------------
+constexpr uint64_t kPreviewFreshMs = 150;
+std::atomic<uint64_t> g_previewTick{0};
+Preview g_preview;            // the camera hook's thread
+uintptr_t g_previewJin = 0;
+uint64_t g_previewLast = 0;   // the last image it moved
+bool g_previewHeld = false;
+uint64_t g_previewSince = 0;
+
+void EndPreview(const char* why, uint64_t now) {
+    if (!g_previewHeld) return;
+    g_previewHeld = false;
+    g_previewOn.store(false);
+    g_previewTick.store(0);
+    Log("%s: preview ENDED after %.1f s (%s): the view is back in the body", kName,
+        static_cast<double>(now - g_previewSince) / 1000.0, why);
+}
+
+// creator.txt (the control thread): the config, the page, the save, the slots, the sound hook.
+void ReadSwitch(const std::wstring& dir) {
+    bool present = false;
+    const std::string text = switches::SwitchText(dir, kSwitchFile, &present);
+    const std::string key = present ? text : std::string("\x01");
+    bool hook = false;
+    {
+        std::lock_guard lock(g_mu);
+        g_dir = dir;
+        if (!g_read || key != g_configText) {
+            g_read = true;
+            g_configText = key;
+            g_config = ParseConfig(text, present);
+            Log("%s: creator.txt %s: %s; preview %s (%.0f cm out, the body %.0f deg %s of the view); class "
+                "sounds %s; %zu mesh set(s) from the file%s",
+                kName, present ? "read" : "not there (the defaults)", g_config.on ? "ON" : "off",
+                g_config.preview ? "on" : "off", g_config.distanceCm, std::fabs(g_config.sideDeg),
+                g_config.sideDeg >= 0.0f ? "left" : "right", g_config.sounds ? "on" : "off", g_config.sets.size(),
+                g_config.unknown ? "; some lines not understood" : "");
+            LoadLocked();
+            Replan();
+        }
+        if (g_config.on && !g_pageAdded) {
+            g_pageAdded = true;
+            ingamemenu::AddPage(kPageName, Content, Row, 500);
+        }
+        hook = g_config.on && g_config.sounds && !g_soundHooked.load();
+        if (g_config.on) FollowSlotsLocked();
+        g_previewEnabled.store(g_config.on && g_config.preview);
+        g_previewDistance.store(g_config.distanceCm);
+        g_previewSide.store(g_config.sideDeg);
+    }
+    FlushSave();
+    if (hook) {
+        // Watch hero_outfit from now on (the hero's sound object is learned at the game's next
+        // set: a load or an armour change); nothing is forced until a class is chosen.
+        const bool ok = gamesound::ForceSwitch(kHeroOutfit, 0);
+        g_soundHooked.store(ok);
+        Log("%s: class sounds: %s", kName,
+            ok ? "the game's hero_outfit switch is watched" : "NOT possible (Wwise's SetSwitch differs): the row does nothing");
+        g_planVersion.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+class TableRowFeature final : public feature::Feature {
+public:
+    std::string_view Name() const override { return "creator"; }
+    std::wstring_view Switch() const override { return kSwitchFile; }
+    void ReadSwitch(const feature::SwitchView& v) override { creator::ReadSwitch(v.Dir()); }
+    void OnImage(const feature::ImageCtx& c) override {
+        if (!c.menu) OnImageGame(c.jin, c.nowMs);
+    }
+};
+TableRowFeature g_tableRow;
+
+}  // namespace
+
+bool PreviewView(uintptr_t jin, const float root[3], float front, const float centre[16], float pose[16],
+                 uint64_t now) {
+    const bool enabled = g_previewEnabled.load(std::memory_order_relaxed);
+    const float distance = g_previewDistance.load(std::memory_order_relaxed);
+    const float side = g_previewSide.load(std::memory_order_relaxed);
+    const bool wanted = enabled && ingamemenu::PageShown(kPageName);
+    if (g_previewHeld && now - g_previewLast > kPreviewFreshMs) {
+        EndPreview("the play view was gone: a cutscene, a load or a game menu", now);
+    }
+    if (!wanted) {
+        EndPreview(enabled ? "the page or the menu closed" : "creator.txt's preview is off", now);
+        return false;
+    }
+    if (!jin) {
+        EndPreview("the hero is not known", now);
+        return false;
+    }
+    if (!g_previewHeld || jin != g_previewJin) {
+        Preview p;
+        if (!Latch(centre, root, front, distance, side, &p)) {
+            EndPreview("the hero's place or facing could not be read", now);
+            return false;
+        }
+        g_preview = p;
+        g_previewJin = jin;
+        g_previewHeld = true;
+        g_previewSince = now;
+        g_previewOn.store(true);
+        Log("%s: preview ON: the view %.0f cm in front of the hero, the body %.0f deg %s of where you look "
+            "(turned %.0f deg); the head shown, nothing of the first-person body edits",
+            kName, distance, std::fabs(side), side >= 0.0f ? "left" : "right", g_preview.turn * 57.2957795f);
+    }
+    ApplyPreview(g_preview, pose);
+    g_previewLast = now;
+    g_previewTick.store(now);
+    return true;
+}
+
+bool PreviewActive() {
+    const uint64_t tick = g_previewTick.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    return tick && now >= tick && now - tick <= kPreviewFreshMs;
+}
+
+feature::Feature& TableRow() { return g_tableRow; }
+
+}  // namespace tsv::creator

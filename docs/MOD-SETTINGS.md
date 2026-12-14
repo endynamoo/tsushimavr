@@ -79,7 +79,10 @@ removes all of these files.
 | `challenge.txt` | on | Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time) | empty file |
 | `mushin.txt` | on | Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed | empty file |
 | `raiken.txt` | on | Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it | empty file |
+| `voice_slow.txt` | on | Slow voices: in Mushin and the parry's slow motion, the enemies' shouts slow down with the rest of the world | empty file |
 | `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin | empty file |
+| `kanashibari.txt` | on | ⛩ Shuradō: Kanashibari: a secret jutsu (preview). The onryō can take its enemies to the realm they sent it to. Find the sign | empty file |
+| `jutsu_loadout.txt` | on | Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts | `on` |
 | `no_guard_cut.txt` | off | Real hits cut through enemies' guards | - |
 | `infinite_arrows.txt` | on | Arrows and other ammunition are never used up | - |
 | `fake_attack.txt` | on | Enemies react to VR swings as to Jin's own attacks | empty file |
@@ -99,9 +102,14 @@ removes all of these files.
 | `self_touch.txt` | on | Empty hands stop at Jin's body, each other and the sword | empty file |
 | `open_hand.txt` | on | Empty hands are open | empty file |
 | `fingers.txt` | on | Fingers get ready for surfaces | empty file |
-| `thumb_rest.txt` | choice | Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it. No file: Auto; `yes`: Yes; `no`: No (thumb on the stick) | - |
+| `thumb_rest.txt` | choice | Thumb rest: Yes (your controllers have one) or No (they don't: every thumb-rest gesture uses your thumb resting on the stick, touched, not pressed). The mod never switches by itself; the launcher warns under Play when your controllers report otherwise. The Controls page's Thumb rest pick writes it. No file: Yes; `no`: No (thumb on the stick) | - |
+| `controller.txt` | choice | 🧪 Controller: Auto looks for PSVR2 Sense controllers; Sense (PSVR2) says they are. With Sense: a held sword's grip has a little margin, touch buzzes need a squeeze, and the right hand draws. Sense controllers have no thumb rest: set Controls, Thumb rest to No (the thumb on the stick); the launcher warns until you do. No file: Auto; `sense`: Sense (PSVR2) | - |
+| `handedness.txt` | choice | 🧪 Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2). No file: Auto; `right`: Right; `left`: Left | - |
+| `no_sense_fixes.txt` | off | 🧪 PSVR2 Sense fixes (with Sense controllers only) | - |
+| `no_controls_card.txt` | off | The first-run controls card opens by itself once (Settings in the VR menu has it) | - |
 | `map_scroll.txt` | choice | Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). No file: Off; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
 | `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | empty file |
+| `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again. No file: On; `off`: Off | empty file |
 | `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on Jin and in his hand | - |
 | `no_touch_haptics.txt` | off | Controllers buzz when a hand touches something | - |
 | `haptics.txt` | choice | Combat haptics: feel contact and impacts (the blade turning, blocks by how good the guard was, hits, damage). No file: On; `contact 0.5; impact 0.7; damage 0.7`: Gentle; `contact 1.5; impact 1.5; damage 1.5`: Strong; `off`: Off | - |
@@ -127,6 +135,7 @@ removes all of these files.
 | `auto_calibrate.txt` | on | Auto calibration | - |
 | `reach.txt` | numbers | Reach scale (0.75 to 1.3; default 1) | - |
 | `hand_offset.txt` | numbers | Controller to wrist: length, depth (cm) (-30 to 30, -30 to 30; default 2 3) | - |
+| `forearm_twist.txt` | on | Forearms turn with your wrists (no twisted wrist when you roll a hand) | empty file |
 | `elbow_lift.txt` | numbers | Wrist bend that starts and ends the elbow lift (deg) (0 to 180, 0 to 180; default 25 80) | - |
 
 ## Movement
@@ -164,8 +173,12 @@ removes all of these files.
 | `stereo_ipd.txt` | on | Stereo half spacing (cm) | `0.01` |
 | `stereo_toe.txt` | on | Stereo toe-in (degrees) | `0.05` |
 | `stereo_on.txt` | on | Stereo in matched pairs (needs twice the headset's rate) | empty file |
-| `native_stereo.txt` | choice | 🧪 Experimental: native stereo, both eyes in each frame (use SMAA, or SMAA T2x, with it; FSR, DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it. No file: Off; `on; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1`: On (if it fails, the game says why and closes); `on fallback; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1`: On, alternating eyes if it fails | - |
+| `native_stereo.txt` | choice | 🧪 Experimental: native stereo, both eyes in each frame (the VR anti-aliasing's Automatic gives it the game's FSR per eye; SMAA or SMAA T2x stay selectable; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it. No file: Off; `on; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1; lod_eye=right; noise_hold=1; occlusion_off=0; history_cut=none; fade_keep=1; tile_left=0`: On (if it fails, the game says why and closes); `on fallback; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1; lod_eye=right; noise_hold=1; occlusion_off=0; history_cut=none; fade_keep=1; tile_left=0`: On, alternating eyes if it fails | - |
+| `fsr_framegen.txt` | on | 🧪 Experimental: the mod's own FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered). Waits while the game's own frame generation runs per eye (game_fg.txt) | - |
+| `game_fg.txt` | on | 🧪 Experimental: the game's own frame generation (Frame Generation in its Graphics menu, or the launcher's VR Frame gen box) per eye in VR: each eye's made frame between its own images (needs native stereo and FSR per eye; the headset's rate is never lowered). Without the file it is held in passthrough in VR. Words: debug=1 (AMD's tear lines), debug_view=1 | empty file |
+| `ui_window.txt` | on | 🧪 Experimental: the game's UI alone on a VR window of its own (menus on the floating screen's curve in front of you, the HUD a band low in view), exact edges; words in the file: scale=1\|2, menus=window\|screen, stub, hud_width, hud_drop (read at start for the capture) | - |
 | `no_floating_ui.txt` | off | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you | - |
+| `no_fade_spinner.txt` | off | A loading circle turns over the mod's black waits (the spirit start, the boot), so a long black never looks frozen | - |
 | `no_hud_split.txt` | off | The HUD shows only its own pixels (copied before the game's UI pass) | - |
 | `no_clean_world.txt` | off | The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD) | - |
 | `game_hud.txt` | choice | The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it). No file: On: the game's HUD in front of you, as before; `minimal`: Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world; `off`: Off: none of the game's HUD (no subtitles, prompts or markers either) | - |
@@ -176,8 +189,8 @@ removes all of these files.
 | `cutscene_arms.txt` | numbers | Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off) (0 to 1; default 0.5) | - |
 | `shadow_distance.txt` | numbers | Sun shadow distance (times the game's own) (0.5 to 4; default 2) | - |
 | `grass_detail.txt` | numbers | Detailed grass distance (times the game's own) (1 to 4; default 4) | - |
-| `upscale.txt` | choice | Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 checked in the log. No file: Off; `sharpen 0.3`: Sharpen, light; `sharpen 0.6`: Sharpen, medium; `sharpen 1`: Sharpen, strong; `fsr sharpen 0.3`: The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly; `fsr per_eye sharpen 0.3`: Testing: the game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly | `sharpen 0.6` |
-| `vr_aa.txt` | choice | VR anti-aliasing and upscaler over the automatic choice (FSR, DLSS, XeSS or SMAA). No file: Automatic: by the stereo and the GPU; `smaa`: SMAA, no upscaler; `fsr`: The game's FSR at Quality (FSR 4 on a Radeon RX 9000); `dlss`: The game's DLSS at Quality (NVIDIA RTX); `dlaa`: The game's DLAA, no upscaler (NVIDIA RTX); `xess`: The game's XeSS at Quality; `fsr_native`: The game's FSR native AA, no upscaler (FSR 4 on a Radeon RX 9000) | - |
+| `upscale.txt` | choice | Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 checked in the log. No file: Off; `sharpen 0.3`: Sharpen, light; `sharpen 0.6`: Sharpen, medium; `sharpen 1`: Sharpen, strong; `fsr sharpen 0.3`: The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly; `fsr per_eye sharpen 0.3`: The game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly: native stereo's default | `sharpen 0.6` |
+| `vr_aa.txt` | choice | VR anti-aliasing and upscaler over the automatic choice (FSR, DLSS, XeSS or SMAA). No file: Automatic (recommended): FSR per eye with native stereo, FSR 4 on a Radeon RX 9000; `smaa`: SMAA, no upscaler; `fsr`: FSR Quality upscaling (FSR 4, tested per eye): the most frame rate; `dlss`: DLSS Quality (NVIDIA RTX): not per eye yet, 🧪 soon; `dlaa`: DLAA, no upscaler (NVIDIA RTX): not per eye yet, 🧪 soon; `xess`: XeSS Quality: not per eye yet, 🧪 soon; `fsr_native`: FSR native AA, no upscaler (FSR 4, tested per eye) | - |
 | `resolution.txt` | choice | EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (the game runs in Window); the Graphics page's experimental Headset and Scale write it (Auto: eye or eye <pct>; a headset: size <w> <h>). No file: Off: the Resolution on the Graphics page; `match`: The headset's shape at the same cost (match); `eye`: The eye's own size (2880p on a Quest 3: 2688 x 2880, about 2.1x the cost); `scale 50`: The headset's shape, 50% of its pixels per side; `scale 60`: The headset's shape, 60% per side; `scale 70`: The headset's shape, 70% per side; `scale 85`: The headset's shape, 85% per side; `scale 100`: The headset's shape, 100% (very heavy) | - |
 | `foliage.txt` | choice | Grass and flower distances in the headset. No file: Layered and aligned; `flowers 1; align off; centre off; blend 0`: Detailed grass only, as before 2026-12-07; `off`: The game's own distances | `flowers 6; far 1.5; battle 4; still 20` |
 | `steady_render.txt` | on | Steady performance: gameplay graphics in Jin's eyes during cutscenes | `1 2` |
@@ -232,20 +245,22 @@ removes all of these files.
 | `grab_system.txt` | empty file |
 | `prayer_pose.txt` | `apart 0 tilt 0` |
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |
-| `hand_signs.txt` | `probe; step 90; tolerance 22; hold 0.2; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90` |
+| `hand_signs.txt` | `probe; step 90; tolerance 22; hold 0.2; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 L-90R+90 out in` |
 | `ghost_host.txt` | `visible` |
 | `ki.txt` | empty file |
 | `dismember.txt` | `power 0.8` |
 | `ragdoll.txt` | `probe live` |
 | `kage_kubi.txt` | empty file |
 | `legends_enemies.txt` | `looks_probe; looks mongols_heavy_oni_mask; looks mongols_melee_oni_mask_01; looks mongols_ranged_oni_mask_01; looks mongols_melee_oni_mask_02` |
-| `oni.txt` | `groups 2; size 3; every 45; near 40; far 150` |
+| `oni.txt` | `groups 2; size 3; every 45; near 40; far 150; masks` |
 | `fortress.txt` | `probe reoccupy` |
 | `raids.txt` | `on; no_alert` |
 | `jump.txt` | `on` |
 | `overrun.txt` | `camps towns no_friendlies` |
 | `liberation.txt` | `on` |
+| `fortress_react.txt` | `on` |
 | `battlefield.txt` | `dead_spacing 30; dead_cap 16` |
+| `zones.txt` | `# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's "Mark a zone here" adds a line.; auto on; live 3; near 60; far 150; dead_proxies on` |
 | `gear.txt` | `on` |
 | `equipment.txt` | `on` |
 | `save.txt` | `carry` |
@@ -258,12 +273,16 @@ removes all of these files.
 | `spirit.txt` | `on; spawn_fx legends; sound legends; final_death on; hard off` |
 | `vr_input.txt` | `horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on` |
 | `game_depth.txt` | empty file |
+| `stereo_profile.txt` | `grass 4; flowers 2; far 1.5; bushes 1.5; shadows 1; near game; lod 3` |
 | `sunshine.txt` | `hour 12; weather clear; probe` |
 | `legends_world.txt` | `red; strength 0.7` |
 | `sound_block.txt` | empty file |
-| `main_menu.txt` | `vr on` |
+| `main_menu.txt` | `vr on; yard on` |
 | `menu_button.txt` | `vr; pause on; screen on` |
 | `wartable.txt` | `on` |
+| `inventory.txt` | `on` |
+| `creator.txt` | `on` |
+| `appearance.txt` | `probe` |
 | `auto_continue.txt` | empty file |
 | `seamless_boot.txt` | `arrival probe` |
 

@@ -1,4 +1,5 @@
 #include "game/RaikenGame.h"
+#include "game/TrainingYardGame.h"
 
 #include <windows.h>
 
@@ -397,6 +398,8 @@ void SetSettings(bool exists, const std::string& text) {
     }
 }
 
+float CalibratedHeightCm() { return g_heightCm.load(std::memory_order_relaxed); }
+
 void SetCalibration(const std::string& ini) {
     const float h = CalibratedHeight(ini);
     const float was = g_heightCm.exchange(h, std::memory_order_relaxed);
@@ -432,6 +435,7 @@ void UpdateStance(PoseInput in) {
     in.active = g_active.load(std::memory_order_relaxed);
     const StanceOut out = stance.Update(s, in);
     if (out.began) {
+        training::Note(training::Skill::Raiken);
         Log("%s: the stance TAKEN (left fist %.0f ahead, %.0f out, %.0f below; right %.0f, %.0f, "
             "%.0f cm; thumb rests %d/%d): holding %.1f s %s",
             kName, out.place[0].forward, out.place[0].side, out.place[0].below, out.place[1].forward,

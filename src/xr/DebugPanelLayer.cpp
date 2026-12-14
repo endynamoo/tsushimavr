@@ -87,6 +87,11 @@ Alert g_alert;                          // under g_alertLock
 std::atomic<uint32_t> g_alertSeq{0};    // g_alert.seq, read without the lock
 std::atomic<uint64_t> g_alertShownMs{0};
 std::atomic<uint32_t> g_alertDrawnSeen{0};  // g_alertDrawn, for AlertShownMs on any thread
+// The last alert whose time is over (or ClearAlert'ed): never shown again. Without it, the panel
+// going back to its own text (or the layer hidden) set g_alertDrawn to 0, AlertWanted saw the
+// same alert as new, and it came back every few seconds (2026-12-14, "NATIVE STEREO: TRYING
+// AGAIN" after the crash guard had passed).
+std::atomic<uint32_t> g_alertDone{0};
 uint32_t g_alertDrawn = 0;    // XR thread: the alert the swapchain's image holds (0: the panel)
 uint64_t g_alertFirstUs = 0;  // XR thread: when it was first in the headset
 uint64_t g_alertMs = 0;       // XR thread: its time (g_alert.ms when drawn)
@@ -101,6 +106,7 @@ struct Banner {
     float yawDeg = 20.0f, pitchDeg = -30.0f;
     uint32_t seq = 0;  // 0: none asked
     bool keep = false; // UpdateBanner: the same banner's new text (its place and time kept)
+    BannerSize size = BannerSize::Line;
 };
 Banner g_banner;                         // under g_bannerLock
 uint64_t g_itemUntilMs = 0;              // under g_bannerLock: ShowBanner's banner is up till then
@@ -113,6 +119,11 @@ uint64_t g_bannerShownMs = 0;  // XR thread
 uint64_t g_bannerMs = 0;       // XR thread: its time
 dp::Settings g_bannerSettings;
 dp::Follow g_bannerFollow;
+dp::BannerStyle g_bannerStyle = dp::kItemBanner;  // XR thread: the drawn banner's size
+
+dp::BannerStyle StyleOf(BannerSize size) {
+    return size == BannerSize::TwoRows ? dp::kTwoRowBanner : dp::kItemBanner;
+}
 
 // XR thread: a banner to show now (asked, and not yet shown for its time).
 bool BannerWanted() {
@@ -125,9 +136,11 @@ bool BannerWanted() {
 // XR thread: an alert to show now (asked, and not yet shown for its time).
 bool AlertWanted() {
     const uint32_t seq = g_alertSeq.load(std::memory_order_acquire);
-    if (seq == 0) return false;
+    if (seq == 0 || seq == g_alertDone.load(std::memory_order_acquire)) return false;
     if (seq != g_alertDrawn) return true;
-    return g_alertMs == 0 || g_alertShownMs.load(std::memory_order_relaxed) < g_alertMs;
+    if (g_alertMs == 0 || g_alertShownMs.load(std::memory_order_relaxed) < g_alertMs) return true;
+    g_alertDone.store(seq, std::memory_order_release);  // its time is over: once per ShowAlert
+    return false;
 }
 
 bool FourBytes(DXGI_FORMAT f) {
@@ -213,8 +226,8 @@ bool Make() {
     info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
     info.format = static_cast<int64_t>(g_format);
     info.sampleCount = 1;
-    info.width = dp::kWidth;
-    info.height = dp::kHeight + dp::kBannerH;  // the panel's rows, then the banner's strip
+    info.width = dp::kBannerMaxW;  // the panel's kWidth, or the two-row banner's wider strip
+    info.height = dp::kHeight + dp::kBannerMaxH;  // the panel's rows, then the banner's strip
     info.faceCount = 1;
     info.arraySize = 1;
     info.mipCount = 1;
@@ -270,7 +283,7 @@ bool Make() {
     }
     const bool bgra = g_format == DXGI_FORMAT_B8G8R8A8_UNORM || g_format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
     g_canvas = dp::Canvas(dp::kWidth, dp::kHeight, bgra);
-    g_bannerCanvas = dp::Canvas(dp::kWidth, dp::kBannerH, bgra);
+    g_bannerCanvas = dp::Canvas(dp::kBannerMaxW, dp::kBannerMaxH, bgra);
     g_bannerDrawn = 0;  // the strip is drawn again into the new buffer
     g_made = true;
     g_failed = false;
@@ -291,11 +304,11 @@ void Upload(int y0, int y1) {
 
 // The banner's strip into the upload buffer, under the panel's rows.
 void UploadBanner() {
-    const size_t rowBytes = static_cast<size_t>(dp::kWidth) * 4;
-    for (int y = 0; y < dp::kBannerH; ++y) {
+    const size_t rowBytes = static_cast<size_t>(dp::kBannerMaxW) * 4;
+    for (int y = 0; y < dp::kBannerMaxH; ++y) {
         std::memcpy(g_mapped + g_footprint.Offset +
                         static_cast<size_t>(dp::kHeight + y) * g_footprint.Footprint.RowPitch,
-                    &g_bannerCanvas.pixels[static_cast<size_t>(y) * dp::kWidth], rowBytes);
+                    &g_bannerCanvas.pixels[static_cast<size_t>(y) * dp::kBannerMaxW], rowBytes);
     }
 }
 
@@ -363,6 +376,7 @@ dp::Status Gather(const Frame& frame, uint64_t nowUs) {
     s.dlssg = game.dlssg;
     s.frameGenHeld = game.frameGenHeld;
     s.frameGenLeftAlone = game.frameGenLeftAlone;
+    s.frameGenPerEye = game.frameGenPerEye;  // game-fg
     s.provider = game.provider;
     s.renderWidth = game.renderWidth;
     s.renderHeight = game.renderHeight;
@@ -491,7 +505,8 @@ void Update(const Frame& frame) {
             std::lock_guard lock(g_bannerLock);
             b = g_banner;
         }
-        dp::DrawBanner(&g_bannerCanvas, b.text);
+        g_bannerStyle = StyleOf(b.size);
+        dp::DrawBanner(&g_bannerCanvas, b.text, g_bannerStyle);
         bannerText = b.text;
         UploadBanner();
         bannerNew = true;
@@ -613,7 +628,8 @@ bool BannerLayer(XrSpace space, const float head[3], const float headOrientation
     float yaw = 0.0f, pitch = 0.0f;
     dp::HeadYawPitch(headOrientation, &yaw, &pitch);
     g_bannerFollow.Update(yaw, pitch, g_bannerSettings, dt);
-    const dp::Pose pose = dp::PlaceBanner(head, g_bannerFollow.yaw, g_bannerFollow.pitch, g_bannerSettings);
+    const dp::Pose pose =
+        dp::PlaceBanner(head, g_bannerFollow.yaw, g_bannerFollow.pitch, g_bannerSettings, g_bannerStyle);
     if (g_bannerFirstUs == 0) g_bannerFirstUs = now;
     g_bannerShownMs = (now - g_bannerFirstUs) / 1000;
     *quad = {XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -622,7 +638,7 @@ bool BannerLayer(XrSpace space, const float head[3], const float headOrientation
     quad->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
     quad->subImage.swapchain = g_swapchain;
     quad->subImage.imageRect.offset = {0, dp::kHeight};
-    quad->subImage.imageRect.extent = {dp::kWidth, dp::kBannerH};
+    quad->subImage.imageRect.extent = {g_bannerStyle.widthPx, g_bannerStyle.heightPx};
     quad->subImage.imageArrayIndex = 0;
     quad->pose.position = {pose.position[0], pose.position[1], pose.position[2]};
     quad->pose.orientation = {pose.orientation[0], pose.orientation[1], pose.orientation[2],
@@ -666,6 +682,7 @@ void ShowAlert(const std::string& title, const std::string& body, uint64_t ms) {
 
 void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg) {
     std::lock_guard lock(g_bannerLock);
+    g_banner.size = BannerSize::Line;
     g_banner.text = text;
     g_banner.ms = ms;
     g_banner.yawDeg = yawDeg;
@@ -677,18 +694,30 @@ void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchD
     g_bannerSeq.store(g_banner.seq, std::memory_order_release);
 }
 
-bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg) {
+bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg, BannerSize size) {
     std::lock_guard lock(g_bannerLock);
     if (GetTickCount64() < g_itemUntilMs) return false;  // an item's banner is up: it stays
+    // Another size, place or owner (the Ki readout after the coach's card): a new banner, placed
+    // afresh, not the same strip's new text.
+    const bool same = g_banner.size == size && g_banner.yawDeg == yawDeg && g_banner.pitchDeg == pitchDeg;
     g_banner.text = text;
     g_banner.ms = ms;
     g_banner.yawDeg = yawDeg;
     g_banner.pitchDeg = pitchDeg;
-    g_banner.keep = true;
+    g_banner.size = size;
+    g_banner.keep = same;
     g_banner.seq = g_banner.seq + 1 == 0 ? 1 : g_banner.seq + 1;
-    g_bannerPendingKeep.store(true, std::memory_order_release);
+    g_bannerPendingKeep.store(same, std::memory_order_release);
     g_bannerSeq.store(g_banner.seq, std::memory_order_release);
     return true;
+}
+
+void ClearAlert(const std::string& title) {
+    std::lock_guard lock(g_alertLock);
+    if (g_alert.seq == 0 || g_alert.title != title) return;
+    if (g_alertDone.exchange(g_alert.seq, std::memory_order_acq_rel) != g_alert.seq) {
+        Log("debug panel: the alert cleared: %s", title.c_str());
+    }
 }
 
 uint64_t AlertShownMs() {

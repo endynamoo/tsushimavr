@@ -409,6 +409,31 @@ longer (only the heal is more).
   hand_signs.txt, as today.
 - `infinite_resolve.txt` makes them free, as Ghost Host does.
 
+### 2.4b The jutsu loadout (2026-12-14, `JutsuLoadout.h`)
+
+The owner: "I do want to change that system where the jutsus are something that you can equip from
+the VR menu, so you can kind of create your own samurai jutsu setup."
+
+- The in-game VR menu has a **Jutsu** page (the Equipment page's "Jutsu" row opens it). The list
+  shows every jutsu with its icon, name, kanji and cost, ticked when equipped; picking one shows what
+  it does, its cost, its two-hand signs (from `hand_signs.txt`), its one-hand and fist tips
+  (`OneHandSeal.h`), and Equip or Take off. All of it is read from `Jutsu.h`'s `kSpellTable`.
+- **6 slots** (`slots <n>` in `jutsu_loadout.txt` changes it). The six jutsu every player has
+  today fit, and the first-run loadout equips them all, so the update takes nothing away.
+- Only an equipped jutsu casts. The sign of one that is not equipped does nothing: the soft refusal
+  buzz (three weak pulses) and `jutsu loadout: <name> REFUSED: not equipped ...`. The guide's sign
+  (the VR menu) is not a jutsu and always works. A running toggle (Ghost Host, Chi-Homura, Genjutsu)
+  can still be ended by its sign after it was taken off.
+- **Secret jutsu** (`SpellInfo::secret`, Shuradō: Kanashibari) show as "??? — a secret sign. Find
+  it" until cast once. That first cast always goes (it is how the secret is found), then it takes a
+  free slot when there is one. Its sign is never shown, even once found.
+- **Saved per save slot**, never in the game's save: `<save folder>\TsushimaVR Jutsu\<slot>.jutsu`,
+  written when the game writes that slot and read when it reads it, plus `current.jutsu` after each
+  change. A slot with no record takes `current.jutsu`, else the first-run loadout.
+- `jutsu_loadout.txt` ships `on`; `off` lets every jutsu cast as before (the page still shows).
+- The panel's font is ASCII only, so letters past ASCII (the kanji, ō, the torii) are drawn from
+  the system's fonts through GDI (`debug/WideGlyphs.cpp`), once each per size.
+
 ### 2.5 Sign poses: Jin's hands in the stance (2026-12-11, `SignPose.h`)
 
 The owner, 2026-12-11: the hands interlocked for the stance, then rigid, defined, symmetrical
@@ -454,6 +479,66 @@ Where: palms on the XR thread (`xr/HeadTracking.cpp` UpdateSignPoses, then the h
 fingers on the game's (`CameraProbe.cpp` PoseFingers, over every other finger pose; the bends at
 surfaces leave them alone). Log: `hand signs: poses: left palm +0 deg, CLASP ...`. Tests:
 `tests/sign_pose_selftest.cpp` (the table, its mirroring, the snaps, the palm math, `poses`).
+
+### 2.8 ⛩ Shuradō: Kanashibari (修羅道・金縛り), the secret jutsu (2026-12-14, a beta preview)
+
+The design was agreed with the owner on 2026-12-12 (`build/housekeeping/captures/JUTSU-SHURADO-KANASHIBARI.md`);
+the code is `Kanashibari.h` (pure, `kanashibari_selftest`) and `KanashibariGame.cpp`. Not tested in the
+headset yet.
+
+**Lore.** The onryō has already cast this life away, and Buddhism sends the wrathful to Shuradō, the Asura
+realm of endless battle: where the invaders sent the onryō. The jutsu opens a kekkai (結界), a sacred
+boundary, and drags the onryō's enemies into that realm. There they suffer kanashibari (金縛り), the
+"golden binding": they cannot move, and only their eyes follow the ghost. The in-game words are "opens the
+Shura kekkai", never "Domain Expansion".
+
+**The sign** (secret: players see only the torii ⛩ and the line "Find the sign"; two hands only, the
+clap's seal stance; no one-hand or fist seal form):
+
+1. `L+90R-90`: the left hand tipped forward, the right back.
+2. `L-90R+90`: the left back, the right forward.
+3. `out`: both hands tipped about 90° out from the middle (the left hand's fingertips to the left, the
+   right's to the right), held 0.2 s.
+4. `in`: both hands tipped about 90° into the middle (the left's fingertips to the right, the right's to
+   the left), held 0.2 s. It casts here.
+
+`out` and `in` are the jutsu's standard tips (the owner, 2026-12-14: "out is 90 degrees to the left and
+in is 90 degrees to the right, like pointing into the center or pointing out from the center"), the
+one-hand seal's (2.3b), here made by both hands at once. They are measured the same way
+(`HandSigns.h` WorldTip, which `OneHandSeal.h` now shares): in the world, against the head's level frame
+taken when the stance began; the side part within 30° of 90 and the forward part under 45°. The clap's
+recogniser looks for them only when the chain so far is the start of a spell whose next sign is one, so
+no other spell changes. While one is wanted no angle sign is taken, the hands may part up to 60 cm
+(tipped hands move the controllers apart; otherwise 20 cm cancels as before), and the triggers let go do
+not fizzle the chain. The first sign, `L+90R-90`, starts no other spell, so the second (the Spirit Dog's
+sign by itself) does not cast the dog here. No spell's chain is another's or the start of another's
+(`HandSigns.h` Collisions, logged at load: `hand signs: no spell chain collides with another`, and
+selftested on the shipped table).
+
+**How it plays.**
+
+| | |
+|---|---|
+| Cost | A toggle: nothing is spent to open it (the gate asks for one kill's Ki); the sign again closes it |
+| The pull | Every living enemy within 15 m (the nearest 8) slides over 1 s to a ring 3 m round the spot of the cast, each keeping its side, spread at least 40° apart, facing the middle (the game's own warp, `PlaceJinGame.h` PlaceNow, the one Genjutsu's swap uses) |
+| Bound | Each plays the game's own Blocked reaction (the parry pose); 0.35 s later the mod takes his whole pose and writes it back every pose job (a statue), and pins him to his spot every camera update. His hits on the onryō do nothing (the damage step's harm guard, `JinBuffsGame.h` SetHarmGuard). The game's head turn comes after the mod's write, so his head and eyes should still follow (to check) |
+| The parry | A blade from within 80° of a bound enemy's front is parried: sparks and recoil, no damage, never cut through (Mushin's guard cut and `no_guard_cut.txt` do not apply), no wear. Circle behind to kill |
+| Ki per kill | Each bound enemy killed costs 1 Ki (`ki.txt` `cost kanashibari`). When Ki reaches 0 the realm closes (5 kills from a full bar, more with the kills' own Ki), and the living are let go with the game's Stun reaction |
+| Ibuki | Fills Ki inside the realm: it stays open longer |
+| It closes | The sign again, Ki at 0, every bound enemy dead or gone, the onryō down, a cutscene, a menu, a load, or the onryō 30 m from the middle |
+| The look | The blended environment (as `legends_world.txt`'s red, after Genjutsu's black sky): a dark red sky and sun, red haze thickened (the wall of fog), colours drained, weather particles ash grey. In over 1 s, out over 1.5 s, at once for a cutscene, a menu or a load |
+
+`kanashibari.txt` (shipped empty, the defaults): `reach <m>`, `ring <m>`, `pull <s>`, `most <n>`,
+`leave <m>`, `pose <s>`, `freeze no`, `parry no`, `sky none`, `sky strength <0..1>`, `off`.
+
+**Not built yet:** falling ash as particles of its own (only the weather's particles are tinted), the eye
+joints aimed by the mod (the game's head turn is relied on), and a ring of fog drawn at the ring itself
+(the haze is thickened everywhere).
+
+**Log lines:** `kanashibari: OPENED: the Shura kekkai at ...`, `kanashibari: bound <who>: from ... to ...`,
+`guard: swing N at <who> ... (kanashibari: bound, he parries from the front)`, `kanashibari: KILL N in the
+realm ...`, `kanashibari: open N s: ... frozen ... pose writes ...` every 10 s, `kanashibari: sky: the Shura
+realm's red ...`, `kanashibari: CLOSED (<why>) ...`; refused: `kanashibari: NOT opened: ...`.
 
 ## 3. Ghost Host clones as real fighters on Jin's side
 

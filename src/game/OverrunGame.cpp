@@ -1,4 +1,5 @@
 #include "game/OverrunGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -20,6 +21,7 @@
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/Fortress.h"
+#include "game/FortressReactGame.h"
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
@@ -563,8 +565,8 @@ bool MapHooksReady() {
         Say("overrun: map: the marker refresh's code is not this build's: the map is left as the game's");
         return false;
     }
-    g_lookHook = safetyhook::create_mid(reinterpret_cast<void*>(ImageBase() + kLookHook), &OnMapRead);
-    g_markHook = safetyhook::create_mid(reinterpret_cast<void*>(ImageBase() + kMarkHook), &OnMapRead);
+    g_lookHook = safetyhook::create_mid(reinterpret_cast<void*>(ImageBase() + kLookHook), TSV_PERF_MID(OnMapRead, "OverrunGame: OnMapRead"));
+    g_markHook = safetyhook::create_mid(reinterpret_cast<void*>(ImageBase() + kMarkHook), TSV_PERF_MID(OnMapRead, "OverrunGame: OnMapRead"));
     if (!g_lookHook || !g_markHook) {
         g_lookHook = {};
         g_markHook = {};
@@ -641,6 +643,9 @@ void MapTake() {
     int n = 0;
     for (const Garrison& g : g_places) {
         if (!g.dest || n >= kMostMapDests) continue;
+        // A town the territory book holds freed is drawn by the game's own state (fortress_react.txt's
+        // town restore; at the next load after it was freed).
+        if (territory::KeepsFreed(g.territory)) continue;
         g_mapDests[n++].store(g.dest, std::memory_order_relaxed);
         g_mapShown.push_back(g.dest);
     }
@@ -692,12 +697,15 @@ void StartGarrison(Garrison& g, uint64_t now) {
         }
         return;
     }
+    // fortress_react.txt: a fortified town's garrison is larger (its level's size and Oni).
+    int oni = g_now.oni;
+    const int size = fortressreact::TownGarrison(g.territory, g_now.size, g_now.oni, &oni);
     if (g_now.dry) {
         auto& said = g_noHostSaid[g.key];
         if (!said || now - said >= kNoHostSayMs) {
             said = now;
-            Say("overrun: towns: " + GName(g) + ": would garrison " + std::to_string(g_now.size) + " (" +
-                std::to_string(g_now.oni) + " Oni) in roster " + Hex(hosts[best].roster) + " (dry)");
+            Say("overrun: towns: " + GName(g) + ": would garrison " + std::to_string(size) + " (" +
+                std::to_string(oni) + " Oni) in roster " + Hex(hosts[best].roster) + " (dry)");
         }
         return;
     }
@@ -706,7 +714,8 @@ void StartGarrison(Garrison& g, uint64_t now) {
     g.leftMs = 0;
     g.roster = hosts[best].roster;
     g.donor = hosts[best].donor;
-    g.wanted = g_now.size;
+    g.wanted = size;
+    g.oni = g_now.oni ? oni : 0;
     g.made = g.failures = 0;
     g.lastMakeMs = 0;
     std::memcpy(g.hostAt, hosts[best].at, sizeof(g.hostAt));
@@ -717,7 +726,7 @@ void StartGarrison(Garrison& g, uint64_t now) {
     if (!g_nextGroup) g_nextGroup = 1;
     Count([](Tally& t) { ++t.garrisonsStarted; });
     Say("overrun: towns: " + GName(g) + ": garrison " + std::to_string(g.group) + " starts: " +
-        std::to_string(g.wanted) + " (" + std::to_string(g_now.oni) + " Oni) in roster " + Hex(g.roster) + ", " +
+        std::to_string(g.wanted) + " (" + std::to_string(g.oni) + " Oni) in roster " + Hex(g.roster) + ", " +
         std::to_string(static_cast<int>(FlatM(hosts[best].at, g.at))) + " m from the place");
 }
 
@@ -783,7 +792,7 @@ void FillGarrison(Garrison& g, uint64_t now) {
     }
     bool oni = false;
     const char* why = "";
-    const Made m = MakeOne(g, OniMember(g.made, g.wanted, g_now.oni), &oni, &why);
+    const Made m = MakeOne(g, OniMember(g.made, g.wanted, g_now.oni ? g.oni : 0), &oni, &why);
     if (m == Made::Yes) {
         ++g.made;
         if (g.made >= g.wanted) {
@@ -852,7 +861,7 @@ void RefillGarrison(Garrison& g, float distM, uint64_t now) {
     const int standingOni = spawnsys::Count(oniF);
     bool oni = false;
     const char* whyNot = "";
-    const Made m = MakeOne(g, RefillOni(standingOni, g_now.oni), &oni, &whyNot);
+    const Made m = MakeOne(g, RefillOni(standingOni, g_now.oni ? g.oni : 0), &oni, &whyNot);
     if (m == Made::Wait) return;
     g.refillAtMs = now;  // a refusal waits the same before the next try
     if (m == Made::No) {
@@ -868,6 +877,12 @@ void RefillGarrison(Garrison& g, float distM, uint64_t now) {
                   oni ? "Oni" : "Mongol", standing, g.wanted, g.refills, g_now.refillCap, distM);
     Say("overrun: towns: garrison " + std::to_string(g.group) + b);
 }
+
+}  // namespace
+
+bool LastView(float eye[3], float* yaw) { return ViewNow(GetTickCount64(), eye, yaw); }
+
+namespace {
 
 void LookAtTowns(uint64_t now) {
     if (g_places.empty() || !spawnsys::Ready()) return;

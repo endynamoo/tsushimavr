@@ -15,8 +15,15 @@
 //   switches whose text is a probe and nothing else: hand_interact (probe), parry_kick (probe),
 //   title_scene (probe), chi_homura (test);
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
+// - controller and handedness (2026-12-14, game/SenseControls.h, docs/PSVR2.md): the player's picks,
+//   Auto with no file; no_sense_fixes and no_controls_card: their absence is the default;
 // - commands and records: pad_cmd, enemy_scan_*, scan_*, tsushimavr_progress, tsushimavr_state;
 // - jin_buffs (empty: no buff asked) and training_mode (not read by the mod);
+// - fsr_framegen (2026-12-14, render/FsrFrameGen.h): EXPERIMENTAL and opt-in until seen in the
+//   headset; it needs FSR per eye (the launcher's Picture page lists it with a test tube);
+// - ui_window (2026-12-14, render/UiCapture.h, vr-ui-capture): the UI captured alone for the VR
+//   window; experimental until seen in the headset with the window layer (feat/vr-ui-layer,
+//   xr/UiWindow.h; the launcher's Picture page lists it with a test tube).
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
 //   the game's own scroll model not found yet; MapScroll.h).
 // - game_hud (2026-12-11, xr/GameHud.h): `on` with no file, today's HUD, until `minimal` and
@@ -50,6 +57,8 @@ inline const std::vector<Default>& All() {
         // Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6; the owner, 2026-12-09: the system now).
         {L"head_view.txt", "on\n"},
         {L"blade_wipe.txt", ""},
+        // forearm-twist (2026-12-14, ForearmTwist.h): the hand's roll spread along the forearm.
+        {L"forearm_twist.txt", ""},
         {L"physical_sword.txt", ""},
         {L"tanto.txt", ""},
         {L"tanto_impale.txt", ""},
@@ -68,8 +77,15 @@ inline const std::vector<Default>& All() {
         {L"hand_signs.txt",
          "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
          "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
-         "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"},
+         "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
+         "spell kanashibari L+90R-90 L-90R+90 out in\n"},
+        // The secret jutsu Shuradō: Kanashibari (Kanashibari.h, 2026-12-14): its own file, empty
+        // for the defaults (the realm's reach, ring, Ki per kill, the red sky).
+        {L"kanashibari.txt", ""},
         {L"ghost_host.txt", "visible\n"},
+        // The jutsu loadout (JutsuLoadout.h, 2026-12-14): only the jutsu equipped on the VR menu's
+        // Jutsu page cast; 6 slots, every jutsu equipped on the first run.
+        {L"jutsu_loadout.txt", "on\n"},
         // Ki, the mod's abilities' keys (Ki.h, the owner 2026-12-11: "a new like key system,
         // like KI key"): empty is the defaults (on); the file is there to be tuned.
         {L"ki.txt", ""},
@@ -93,6 +109,8 @@ inline const std::vector<Default>& All() {
         {L"fake_events.txt", ""},
         {L"enemy_dodge.txt", "1 1200 0\n"},
         {L"enemy_weapons.txt", "take\n"},
+        // The back slot for a taken enemy weapon (BackSlot.h, 2026-12-14). Empty: as it ships.
+        {L"back_slot.txt", ""},
         {L"dismember.txt", "power 0.8\n"},  // no `row ... head`: that was an arm
         {L"ragdoll.txt", "probe live\n"},
         {L"mushin.txt", ""},
@@ -122,7 +140,7 @@ inline const std::vector<Default>& All() {
          "looks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
          "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\n"},
         // An additional spawn of Oni groups beside the Mongols (OniGroups.h).
-        {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n"},
+        {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\nmasks\n"},
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
         // Raids on freed camps (Raids.h, docs/RAIDS.md; 0.2c, pre-beta: on, untested in the headset):
@@ -140,9 +158,20 @@ inline const std::vector<Default>& All() {
         // region's village freed with its camps, its villagers let back. It writes nothing to the
         // game's task graph: on.
         {L"liberation.txt", "on\n"},
+        // Fortress reactions (FortressReact.h, docs/FORTRESS-REACT-RESEARCH.md; the beta, 2026-12-14):
+        // a failed attempt fortifies a place (more Mongols, smoke, alarm), a freed one is restored
+        // (villagers, then shops). Its task-graph writes go to the mod's save only, backed up first.
+        {L"fortress_react.txt", "on\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
+        // Spawn zones (SpawnZones.h kShippedText, the same text; docs/SPAWN-ZONES.md; the beta,
+        // 2026-12-14, the owner: "I want it to be overrun"): about 300 automatic zones from map
+        // locations and roads, groups made by the game's own systemic spawn, at most 3 alive at
+        // once, woken 60..150 m away out of view; every JapaneseDead proxy opened. Ctrl+F7 marks one.
+        {L"zones.txt",
+         "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\n"
+         "auto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},
         // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
         {L"gear.txt", "on\n"},
         // What Jin had and where, recorded beside each game save and applied when it loads
@@ -205,14 +234,28 @@ inline const std::vector<Default>& All() {
         {L"game_depth.txt", ""},
         {L"steady_render.txt", "1 2\n"},
         {L"upscale.txt", "sharpen 0.6\n"},
+        // game-fg (2026-12-14, render/GameFrameGen.h): the game's own frame generation per eye in VR,
+        // when it is ON in the game's menu (or the launcher's VR Frame gen box); not headset-tested yet.
+        {L"game_fg.txt", ""},
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
+        // Native stereo's own profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): used
+        // only while native stereo's pairs run; alternate eyes keep foliage.txt's and
+        // shadow_distance.txt's. The values are the defaults, written out to be edited live: the
+        // set the owner tested in the headset on 2026-12-14 ("looks good", "bake it in"), with
+        // shadows 1: 2x sun shadows made the tree-top shadow shapes flicker (the owner, 14:22).
+        {L"stereo_profile.txt",
+         "grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").
         {L"legends_world.txt", "red\nstrength 0.7\n"},
         {L"sound_block.txt", ""},
+        // The enemy voices slowed with the world in the slow motion (VoiceSlowLogic.h,
+        // docs/VOICE-SLOWDOWN-RESEARCH.md; the owner, 2026-12-14). Empty: the drop measured live.
+        {L"voice_slow.txt", ""},
         // `vr on`: the VR main menu in the boot's realm (VrMainMenu.h; on with no line too).
-        {L"main_menu.txt", "vr on\n"},
+        // `yard on`: the training yard, its in-game menu page (PracticeYard.h; a beta gate, 2026-12-14).
+        {L"main_menu.txt", "vr on\nyard on\n"},
         // The menu button opens the mod's VR menu in play, never the game's START (InGameMenu.h;
         // the owner, 2026-12-09); `game` gives the old way.
         {L"menu_button.txt", "vr\npause on\nscreen on\n"},
@@ -220,6 +263,21 @@ inline const std::vector<Default>& All() {
         // upgrades from freed villages and the loadouts. Nothing reaches Jin until a village is
         // held or a class is picked.
         {L"wartable.txt", "on\n"},
+        // The VR inventory (GameInventory.h, docs/VR-INVENTORY-RESEARCH.md; the owner, 2026-12-14:
+        // "override the single player inventory system for our VR menu inventory system"): the
+        // Equipment page shows the game's counts and slots, wears, stashes and drops the mod's gear,
+        // and the game's Gear tab is sent to it. It never writes the game's inventory or save.
+        {L"inventory.txt", "on\n"},
+        // "Make your samurai" (SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md; the owner,
+        // 2026-12-14: "make a samurai character creator ... in the VR menu"): its page in that
+        // menu (hair, beard, class look, mask, helmet, class sounds), the view out of the body
+        // while it is shown, the look kept per save slot in tsushimavr_look.json. Never the
+        // game's save.
+        {L"creator.txt", "on\n"},
+        // Jin's appearance probe (Appearance.h), read only and logging only, shipped for the beta
+        // (2026-12-14) so the testers' logs say whether the Legends heroine's model is loaded in
+        // story and what the pawn's three group sets hold: the woman option's question.
+        {L"appearance.txt", "probe\n"},
         {L"auto_continue.txt", ""},
         {L"seamless_boot.txt", "arrival probe\n"},
         // The debug panel in the headset, lower left (the owner, bout 245; on "for now").

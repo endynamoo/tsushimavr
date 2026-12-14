@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -39,7 +40,11 @@ bool Near(float a, float b, float tol) { return std::fabs(a - b) <= tol; }
 
 void TestWords() {
     const tsv::dismember::Config d = tsv::dismember::Parse("");
-    Check("words: puppet by default", d.fly.fly == Fly::Puppet);
+    Check("words: fragment by default (flying-head: the clean stump and a flying head)", d.fly.fly == Fly::Fragment);
+    Check("words: head_fly fragment", tsv::dismember::Parse("head_fly clean head_fly fragment").fly.fly == Fly::Fragment);
+    Check("words: head_fly palette is fragment", tsv::dismember::Parse("head_fly palette").fly.fly == Fly::Fragment);
+    Check("words: head_fly clean", tsv::dismember::Parse("head_fly puppet head_fly clean").fly.fly == Fly::Hide);
+    Check("words: head_fly puppet", tsv::dismember::Parse("head_fly puppet").fly.fly == Fly::Puppet);
     Check("words: defaults (bout 293's live file)", d.fly.flyMost == 350.0f && d.fly.push == 0.6f &&
                                                         d.fly.pushMost == 1000.0f && d.fly.lift == 450.0f &&
                                                         d.fly.spin == 720.0f && d.fly.seam == Seam::Upper &&
@@ -71,11 +76,20 @@ void TestWords() {
                                              tsv::dismember::Parse("") == d);
     char text[400];
     Describe(d.fly, text, sizeof(text));
+    Check("words: fragment described", std::strstr(text, "fragment") && std::strstr(text, "stump") &&
+                                           std::strstr(text, "palette of their own") && std::strstr(text, "350"));
+    Describe(tsv::dismember::Parse("head_fly clean").fly, text, sizeof(text));
+    Check("words: clean described", std::strstr(text, "clean") && std::strstr(text, "stump") &&
+                                        std::strstr(text, "nothing stretches"));
+    Check("words: fly names", std::strcmp(FlyName(Fly::Fragment), "fragment") == 0 &&
+                                  std::strcmp(FlyName(Fly::Hide), "clean") == 0);
+    const tsv::dismember::Config pd = tsv::dismember::Parse("head_fly puppet");
+    Describe(pd.fly, text, sizeof(text));
     Check("words: described", std::strstr(text, "puppet") && std::strstr(text, "350") && std::strstr(text, "1500") &&
                                   std::strstr(text, "pops") && std::strstr(text, "collapsed") &&
                                   std::strstr(text, "spray"));
     Describe(w.fly, text, sizeof(text));
-    Check("words: hide described", std::strstr(text, "hide") && std::strstr(text, "does not bleed"));
+    Check("words: hide described", std::strstr(text, "clean") && std::strstr(text, "does not bleed"));
 }
 
 void TestLaunch() {
@@ -91,6 +105,21 @@ void TestLaunch() {
     const float none[3] = {0.0f, 0.0f, 0.0f};
     LaunchVelocity(s, none, v);
     Check("launch: no blade motion: only lifted", v[0] == 0.0f && v[1] == 0.0f && v[2] == 450.0f);
+    // 2026-12-14 (bout 322): with `away`, the head always leaves the body.
+    const float away[3] = {0.0f, -3.0f, 0.0f};
+    LaunchVelocity(s, none, v, away);
+    Check("launch guard: no blade motion (Kage-Kubi): away from the player across the ground",
+          Near(v[0], 0.0f, 0.01f) && Near(v[1], -kLeastFlat, 0.01f) && Near(v[2], 450.0f, 0.01f));
+    const float down[3] = {300.0f, 0.0f, -2000.0f};
+    LaunchVelocity(s, down, v, away);
+    Check("launch guard: a downward swing never sends it down into the chest", v[2] >= kLeastRise * s.lift - 0.01f);
+    Check("launch guard: a slow way across the ground is kept and raised to the least",
+          v[0] > 0.0f && Near(std::hypot(v[0], v[1]), kLeastFlat, 0.01f));
+    LaunchVelocity(s, move, v, away);
+    Check("launch guard: a firm swing is unchanged", Near(v[0], 600.0f, 0.01f) && Near(v[2], 450.0f, 0.01f));
+    const float nowhere[3] = {0.0f, 0.0f, 0.0f};
+    LaunchVelocity(s, none, v, nowhere);
+    Check("launch guard: no way at all: +X", Near(v[0], kLeastFlat, 0.01f) && Near(v[1], 0.0f, 0.01f));
     float axis[3];
     const float vel[3] = {300.0f, 0.0f, 100.0f}, blade[3] = {0, 0, 1}, mv[3] = {1, 0, 0};
     SpinAxis(vel, blade, mv, axis);
@@ -444,6 +473,185 @@ void TestNames() {
 }
 }  // namespace
 
+// 7. The head's own palette (flying-head): the rows' move, the size, the parts, the sites.
+void TestPalette() {
+    // A skinning row set: a joint turned 90 deg about Z and placed at (10, 20, 150) in the world, the
+    // camera at (1000, -500, 30): the worker's row is relative to the camera.
+    const float cam[3] = {1000.0f, -500.0f, 30.0f};
+    float rows[2 * kRowFloats] = {
+        0, -1, 0, 10 - cam[0],  1, 0, 0, 20 - cam[1],  0, 0, 1, 150 - cam[2],
+        2, 0, 0, 5 - cam[0],    0, 2, 0, 6 - cam[1],   0, 0, 2, 7 - cam[2]};
+    float kept[2 * kRowFloats];
+    Absolute(rows, 2, cam, kept);
+    float v[3] = {1.0f, 2.0f, 3.0f}, p[3];
+    Apply(kept, v, p);
+    Check("palette: absolute rows draw in the world", Near(p[0], 10 - 2, 1e-4f) && Near(p[1], 20 + 1, 1e-4f) &&
+                                                          Near(p[2], 153, 1e-4f));
+    // At age 0 the move is none: the copy is the game's rows, also for another camera.
+    const float skull[3] = {12.0f, 21.0f, 160.0f};
+    const float axis[3] = {1.0f, 0.0f, 0.0f};
+    Move none = FlightMove(skull, skull, axis, 0.0f);
+    float out[2 * kRowFloats];
+    const float cam2[3] = {-40.0f, 7.0f, 3.0f};
+    Check("palette: moved", Moved(kept, 2, none, cam2, out));
+    bool same = true;
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 3; ++i) {
+            for (int k = 0; k < 4; ++k) {
+                const float want = kept[j * 12 + i * 4 + k] - (k == 3 ? cam2[i] : 0.0f);
+                same = same && Near(out[j * 12 + i * 4 + k], want, 1e-3f);
+            }
+        }
+    }
+    Check("palette: no move at the cut (another camera)", same);
+    // Moved 100 cm along X and turned 90 deg about X round the skull: a vertex skinned to the joint
+    // goes where the rigid move takes its world place.
+    const float to[3] = {112.0f, 21.0f, 160.0f};
+    const Move m = FlightMove(skull, to, axis, kPi / 2.0f);
+    Moved(kept, 2, m, cam2, out);
+    float world[3], drawn[3];
+    Apply(kept, v, world);  // (8, 21, 153)
+    const float d[3] = {world[0] - skull[0], world[1] - skull[1], world[2] - skull[2]};  // (-4, 0, -7)
+    float turned[3];
+    Rotate(axis, kPi / 2.0f, d, turned);  // (-4, 7, 0)
+    Apply(out, v, drawn);
+    Check("palette: the rigid move of a skinned vertex", Near(drawn[0] + cam2[0], to[0] + turned[0], 1e-3f) &&
+                                                             Near(drawn[1] + cam2[1], to[1] + turned[1], 1e-3f) &&
+                                                             Near(drawn[2] + cam2[2], to[2] + turned[2], 1e-3f));
+    // Two vertices of the head keep their distance (no stretch), whatever the move.
+    float a0[3], b0[3], a1[3], b1[3];
+    const float va[3] = {0, 0, 0}, vb[3] = {3, -2, 5};
+    Apply(kept, va, a0);
+    Apply(kept + 12, vb, b0);
+    Apply(out, va, a1);
+    Apply(out + 12, vb, b1);
+    Check("palette: the head keeps its shape", Near(Apart(a0, b0), Apart(a1, b1), 1e-3f));
+    float bad[kRowFloats];
+    for (float& x : bad) x = NAN;
+    Check("palette: a row not finite refuses", !Moved(bad, 1, m, cam2, out));
+    // The turn's rows are a rotation.
+    float R[9];
+    const float tilt[3] = {0.6f, 0.0f, 0.8f};
+    TurnRows(tilt, 1.1f, R);
+    const float det = R[0] * (R[4] * R[8] - R[5] * R[7]) - R[1] * (R[3] * R[8] - R[5] * R[6]) +
+                      R[2] * (R[3] * R[7] - R[4] * R[6]);
+    Check("palette: the turn is a rotation", Near(det, 1.0f, 1e-4f) &&
+                                                Near(R[0] * R[0] + R[3] * R[3] + R[6] * R[6], 1.0f, 1e-4f));
+
+    // The size: B + L, never past a layout not understood.
+    int32_t n = 0;
+    Check("size: doubled", Enlarge(655, 655, &n) && n == 1310);
+    Check("size: more records than joints", Enlarge(700, 655, &n) && n == 1355);
+    Check("size: smaller than his joints refused", !Enlarge(600, 655, &n));
+    Check("size: no joints refused", !Enlarge(655, 0, &n) && !Enlarge(655, kMostPaletteJoints + 1, &n));
+
+    // The parts.
+    PartFacts f;
+    Check("part: no mesh", PartFlies(f, 655) == PartWhy::NoMesh);
+    f.mesh = true;
+    Check("part: no record", PartFlies(f, 655) == PartWhy::NoRecord);
+    f.record = 0;
+    Check("part: not skinned", PartFlies(f, 655) == PartWhy::NotSkinned);
+    f.skinned = true;
+    Check("part: no start", PartFlies(f, 655) == PartWhy::NoStart);
+    f.start = 0;
+    f.joints = 655;
+    Check("part: the skeleton's record flies", PartFlies(f, 655) == PartWhy::Ok);
+    f.start = 655;
+    f.joints = 40;
+    Check("part: a record past his joints does not", PartFlies(f, 655) == PartWhy::PastHim);
+    Check("part: why named", std::strcmp(PartWhyName(PartWhy::PastHim), "flies") != 0);
+    Check("group: flies", GroupFateOf(4, 4, 0) == GroupFate::Flies);
+    Check("group: one part cannot: hidden", GroupFateOf(4, 3, 0) == GroupFate::Hidden);
+    Check("group: attached things: hidden", GroupFateOf(4, 4, 1) == GroupFate::Hidden);
+    Check("group: nothing drawn: empty", GroupFateOf(0, 0, 0) == GroupFate::Empty);
+    PartSet set;
+    set.Add(3);
+    set.Add(3);
+    set.Add(4095);
+    set.Add(4096);
+    set.Add(-1);
+    Check("parts: set", set.Has(3) && set.Has(4095) && !set.Has(4) && !set.Has(4096) && set.count == 2);
+
+    // The sites: found at their place in a fake image, by their pattern elsewhere, not at all else.
+    std::vector<uint8_t> image(0xB00000, 0x90);
+    const auto put = [&](uint32_t at, const char* pattern) {
+        size_t i = 0;
+        for (const char* q = pattern; *q;) {
+            while (*q == ' ') ++q;
+            if (!*q) break;
+            if (q[0] != '?') image[at + i] = static_cast<uint8_t>(std::strtoul(std::string(q, 2).c_str(), nullptr, 16));
+            q += 2;
+            ++i;
+        }
+    };
+    for (int k = 0; k < kSiteCount; ++k) put(kSites[k]->rva, kSites[k]->pattern);
+    const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+        return rva + size <= image.size() ? image.data() + rva : nullptr;
+    };
+    const auto nowhere = [](const char*) -> uint32_t { return 0; };
+    uint32_t at[kSiteCount] = {};
+    LocateSites(fetch, nowhere, at);
+    Check("sites: at their places", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 && at[3] == 0xAADA10);
+    image[kDrawSite.rva + 5] = 0x00;  // the binder's bytes changed
+    const auto moved = [](const char* pattern) -> uint32_t {
+        return std::strcmp(pattern, kDrawSite.pattern) == 0 ? 0x123400u : 0u;
+    };
+    LocateSites(fetch, moved, at);
+    Check("sites: by the pattern elsewhere", at[3] == 0x123400 + kDrawSite.hook && at[0] == 0x59F93B);
+    LocateSites(fetch, nowhere, at);
+    Check("sites: not found", at[3] == 0);
+    Check("sites: pattern size", PatternSize(kSizeSite.pattern) == 19 && PatternSize(kFillSiteB.pattern) == 17);
+}
+
+// 8. With the game's exe (read only): each site's bytes at its place on the pinned build.
+void TestExe(const char* path) {
+    FILE* file = std::fopen(path, "rb");
+    if (!file) {
+        std::printf("skipped: no game exe at %s\n", path);
+        return;
+    }
+    std::vector<uint8_t> data;
+    uint8_t chunk[1 << 16];
+    size_t got = 0;
+    while ((got = std::fread(chunk, 1, sizeof(chunk), file)) > 0) data.insert(data.end(), chunk, chunk + got);
+    std::fclose(file);
+    const auto u16 = [&](size_t o) { uint16_t v; std::memcpy(&v, &data[o], 2); return v; };
+    const auto u32 = [&](size_t o) { uint32_t v; std::memcpy(&v, &data[o], 4); return v; };
+    if (data.size() < 0x400 || data[0] != 'M') return;
+    const size_t pe = u32(0x3C);
+    const size_t first = pe + 24 + u16(pe + 20);
+    struct Sec { uint32_t rva, size, raw, rawSize; };
+    std::vector<Sec> secs;
+    for (uint16_t i = 0; i < u16(pe + 6); ++i) {
+        const size_t sh = first + i * 40;
+        secs.push_back({u32(sh + 12), u32(sh + 8), u32(sh + 20), u32(sh + 16)});
+    }
+    const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+        for (const Sec& s : secs) {
+            const uint32_t n = s.size < s.rawSize ? s.size : s.rawSize;
+            if (rva >= s.rva && rva + size <= s.rva + n) return data.data() + s.raw + (rva - s.rva);
+        }
+        return nullptr;
+    };
+    const auto nowhere = [](const char*) -> uint32_t { return 0; };
+    uint32_t at[kSiteCount] = {};
+    LocateSites(fetch, nowhere, at);
+    std::printf("game exe: the palette's size +0x%X, workers +0x%X +0x%X, binder +0x%X\n", at[0], at[1], at[2], at[3]);
+    if (data.size() != 29413840) return;  // only the pinned build is checked
+    Check("exe: every site at its place", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 &&
+                                              at[3] == 0xAADA10);
+    // The size's call is +0x5793B0; the binder's is +0x9D8770; the first worker reads his joints
+    // at +0x280.
+    const uint8_t* size = fetch(kSizeSite.rva, 5);
+    const uint8_t* draw = fetch(kDrawSite.rva, 5);
+    int32_t rel = 0;
+    std::memcpy(&rel, size + 1, 4);
+    Check("exe: the size is +0x5793B0's", kSizeSite.rva + 5 + rel == 0x5793B0);
+    std::memcpy(&rel, draw + 1, 4);
+    Check("exe: the binder's start is +0x9D8770's", kDrawSite.rva + 5 + rel == 0x9D8770);
+}
+
 int main() {
     TestWords();
     TestLaunch();
@@ -453,6 +661,8 @@ int main() {
     TestCollapse();
     TestNames();
     TestCheckAndBlood();
+    TestPalette();
+    TestExe("C:\\Program Files (x86)\\Steam\\steamapps\\common\\Ghost of Tsushima DIRECTOR'S CUT\\GhostOfTsushima.exe");
     std::printf("decap_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

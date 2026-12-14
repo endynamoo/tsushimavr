@@ -450,6 +450,21 @@ inline bool Hung(uint64_t since, uint64_t now, uint64_t limit = kHangMs) {
     return since != 0 && now >= since && now - since >= limit;
 }
 
+// fix/ns-hang-jobs: the hang guard, for the whole run (not only the first stretch). A second
+// render still running at kHangFallBackMs: the run falls back to alternating eyes (AER) from
+// when it returns, told in the log and the debug panel. Still running at kHangBailOutMs: it is
+// not coming back (a job it waits on is gone, as on 2026-12-14: two job threads faulted and
+// step 46 waited for their contexts), so the failure is written for the next start and the game
+// is closed with the player told (Fail's close). A bail-out falls back too.
+inline constexpr uint64_t kHangFallBackMs = 10000;
+inline constexpr uint64_t kHangBailOutMs = 60000;
+enum class HangStep : uint8_t { None, FallBack, BailOut };
+inline HangStep HangGuardStep(uint64_t ms, bool fellBack, bool bailedOut) {
+    if (!bailedOut && ms >= kHangBailOutMs) return HangStep::BailOut;
+    if (!fellBack && !bailedOut && ms >= kHangFallBackMs) return HangStep::FallBack;
+    return HangStep::None;
+}
+
 // With hang_guard=1 the guard is not cleared after its first stretch of second renders.
 inline bool ClearsGuard(bool hangGuard) { return !hangGuard; }
 

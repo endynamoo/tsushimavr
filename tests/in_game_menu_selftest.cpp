@@ -1,7 +1,7 @@
 // Offline checks for the in-game VR menu on the menu button (docs/VR-MAIN-MENU.md section 4.6):
 // menu_button.txt, where each press of the button goes, the let-go after closing, the game menu
-// watch (bout 251), the pages and the state machine (game/InGameMenu.h), the Equipment
-// placeholder (InGameMenuEquipment.h) and the picture (InGameMenuPanel.h).
+// watch (bout 251), the pages and the state machine (game/InGameMenu.h), the Equipment page
+// (InGameMenuEquipment.h: the VR inventory's views) and the picture (InGameMenuPanel.h).
 //
 //   build/bin/in_game_menu_selftest.exe
 
@@ -111,13 +111,39 @@ void TestRouting() {
 }
 
 void TestLetGo() {
+    ig::Buttons all;
+    all.a = all.b = true;
+    all.trigger[0] = all.trigger[1] = all.grip[0] = all.grip[1] = true;
+    const ig::Buttons none;
     ig::LetGo l;
-    Check("not armed: free", !l.Update(true));
+    Check("not armed: free", !l.Update(all).any());
     l.Arm();
-    Check("armed and held: neutral", l.Update(true));
-    Check("still held", l.Update(true));
-    Check("let go: free", !l.Update(false));
-    Check("pressed again: free", !l.Update(true));
+    Check("armed and held: kept", l.Update(all).any());
+    Check("still held", l.Update(all).any());
+    Check("let go: free", !l.Update(none).any());
+    Check("pressed again: free", !l.Update(all).any());
+    // The owner, 2026-12-14: out of the War table with a grip held, Jin could not walk until it
+    // was let go. Only that grip is kept; the others are the game's, and each frees on its own.
+    ig::LetGo g;
+    ig::Buttons grip;
+    grip.grip[1] = true;
+    g.Arm();
+    ig::Buttons held = g.Update(grip);
+    Check("war table: only the held grip is kept", held.grip[1] && !held.grip[0] && !held.a && !held.b &&
+                                                       !held.trigger[0] && !held.trigger[1]);
+    ig::Buttons more = grip;
+    more.a = true;
+    more.trigger[0] = true;
+    held = g.Update(more);
+    Check("war table: a new press after the close is the game's", held.grip[1] && !held.a && !held.trigger[0]);
+    ig::Buttons two = all;
+    ig::LetGo t;
+    t.Arm();
+    t.Update(two);
+    two.grip[0] = false;
+    held = t.Update(two);
+    Check("each button frees on its own release", !held.grip[0] && held.grip[1] && held.a);
+    Check("free once the last is let go", !g.Update(none).any() && !g.holding());
 }
 
 void TestGameMenuWatch() {
@@ -256,33 +282,237 @@ void TestMachine() {
     Check("no lines: 5 rows", ig::RowsShown(0, 9) == 5);
 }
 
-void TestEquipment() {
-    tsv::gear::Inventory inv;
-    ig::PageContent p = ig::EquipmentPage(inv, false, "");
-    bool katana = false, tanto = false, none = false;
+bool Has(const ig::PageContent& p, const std::string& text) {
     for (const auto& l : p.lines) {
-        katana = katana || l == "Katana: Jin's own";
-        tanto = tanto || l == "Tanto: Jin's own";
-        none = none || l.find("No gear") != std::string::npos;
+        if (l.find(text) != std::string::npos) return true;
     }
-    Check("equipment: Jin's own katana", katana);
-    Check("equipment: Jin's own tanto", tanto);
-    Check("equipment: no save said", none);
-    Check("equipment: no rows yet", p.rows.empty());
-    tsv::gear::Item k;
+    return false;
+}
+
+const ig::PageRow* RowNamed(const ig::PageContent& p, const std::string& id) {
+    for (const auto& r : p.rows) {
+        if (r.id == id) return &r;
+    }
+    return nullptr;
+}
+
+void NoJin(const ig::PageContent& p, const char* name) {
+    bool jin = p.title.find("Jin") != std::string::npos;
+    for (const auto& l : p.lines) jin = jin || l.find("Jin") != std::string::npos;
+    for (const auto& r : p.rows) jin = jin || r.label.find("Jin") != std::string::npos;
+    Check(name, !jin);
+}
+
+void Fits(const ig::PageContent& p, const char* name) {
+    Check(name, p.lines.size() <= static_cast<size_t>(ig::kMaxLines) && p.rows.size() <= static_cast<size_t>(ig::kSideRows));
+}
+
+void TestEquipment() {
+    namespace eq = ig::equip;
+    namespace gr = tsv::gear;
+    namespace gi = tsv::gameinv;
+    // The read-only page (inventory.txt off, and before the VR inventory's part is set up).
+    gr::Inventory inv;
+    ig::PageContent p = ig::EquipmentPage(inv, false, "");
+    Check("equipment: your own katana", Has(p, "Katana: your own katana"));
+    Check("equipment: your own tanto", Has(p, "Tanto: your own tanto"));
+    Check("equipment: no save said", Has(p, "No gear"));
+    Check("equipment: read only (off): no rows", p.rows.empty());
+    NoJin(p, "equipment: gender-neutral (off)");
+    gr::Item k;
     k.id = 7;
-    k.kind = tsv::gear::Kind::Katana;
-    k.rarity = tsv::gear::Rarity::Legendary;
+    k.kind = gr::Kind::Katana;
+    k.rarity = gr::Rarity::Legendary;
     k.level = 60;
     k.name = "Masamune's Edge";
-    inv.equipped[static_cast<int>(tsv::gear::Slot::Katana)] = k;
+    k.stat = gr::Stat::MeleeDamageScale;
+    k.value = 0.1f;
+    inv.equipped[static_cast<int>(gr::Slot::Katana)] = k;
     p = ig::EquipmentPage(inv, true, "");
-    bool named = false;
-    for (const auto& l : p.lines) named = named || l == "Katana: Legendary katana, Masamune's Edge (Ki 60)";
-    Check("equipment: the worn katana", named);
-    Check("equipment: fits", p.lines.size() <= static_cast<size_t>(ig::kMaxLines));
-    p = ig::EquipmentPage(tsv::gear::Inventory{}, true, "bad json");
+    Check("equipment: the worn katana", Has(p, "Katana: Legendary katana, Masamune's Edge (Ki 60)"));
+    Fits(p, "equipment: fits");
+    p = ig::EquipmentPage(gr::Inventory{}, true, "bad json");
     Check("equipment: the error first", !p.lines.empty() && p.lines[0].find("bad json") != std::string::npos);
+
+    // The VR inventory's page.
+    gr::Item pouch;
+    pouch.id = 9;
+    pouch.kind = gr::Kind::KunaiPouch;
+    pouch.rarity = gr::Rarity::Rare;
+    pouch.level = 30;
+    pouch.stat = gr::Stat::KunaiClipSize;
+    pouch.value = 2.0f;
+    inv.satchel.push_back(pouch);
+    gr::Item helm;
+    helm.id = 11;
+    helm.kind = gr::Kind::Armour;
+    helm.gearKind = 3;
+    helm.name = "Helmet";
+    inv.equipped[static_cast<int>(gr::Slot::Head)] = helm;
+    gi::Snapshot snap;
+    snap.read = true;
+    snap.countsRead = true;
+    snap.slot[gi::kSlotKatana] = 294;
+    snap.slot[gi::kSlotTanto] = 306;
+    snap.slot[gi::kSlotBow] = 307;
+    snap.tier[gi::kSlotBow] = 2;
+    snap.count[gi::kSupplies] = 140;
+    snap.count[gi::kFlowers] = 12;
+    for (int a = 0; a <= 18; ++a) {
+        snap.count[a] = a;
+        snap.most[a] = 20;
+    }
+    for (int m = 19; m <= 41; ++m) snap.count[m] = m;
+    eq::In in;
+    in.inv = &inv;
+    in.gearOn = true;
+    in.game = &snap;
+    in.mode = gi::Mode::On;
+    in.loadoutPage = "War table";
+    eq::State st;
+    p = eq::Build(st, in);
+    Check("worn: the side layout", p.side && p.title == "Equipment");
+    Check("worn: the mod's katana wins", Has(p, "Katana: Legendary katana"));
+    Check("worn: the game's tanto", Has(p, "Tanto: your own tanto"));
+    Check("worn: the game's bow", Has(p, "Bow: your half bow (tier 2)"));
+    Check("worn: the helmet", Has(p, "Helmet: "));
+    Check("worn: the money", Has(p, "Supplies 140, flowers 12"));
+    Check("worn: the satchel row", RowNamed(p, "view:satchel") && RowNamed(p, "view:satchel")->label == "Satchel 1/6");
+    Check("worn: take off", RowNamed(p, "view:take off") && RowNamed(p, "view:take off")->enabled);
+    Check("worn: gadgets, materials, the game's gear", RowNamed(p, "view:gadgets & ammo") && RowNamed(p, "view:materials") &&
+                                                         RowNamed(p, "view:the game's gear"));
+    Check("worn: no jutsu page yet: greyed", RowNamed(p, "link:") && !RowNamed(p, "link:")->enabled);
+    Check("worn: the loadout link", RowNamed(p, "link:War table") && RowNamed(p, "link:War table")->enabled);
+    Fits(p, "worn: fits");
+    NoJin(p, "worn: gender-neutral");
+    in.jutsuPage = "Jutsu";
+    p = eq::Build(st, in);
+    Check("worn: the jutsu link once its page is there", RowNamed(p, "link:Jutsu") && RowNamed(p, "link:Jutsu")->enabled);
+
+    // Navigation by row ids.
+    eq::Navigate(&st, eq::ParseRow("view:satchel"));
+    Check("rows: to the satchel", st.view == eq::View::Satchel);
+    p = eq::Build(st, in);
+    Check("satchel: its item", Has(p, "1. Rare kunai pouch") && RowNamed(p, "open:9"));
+    Check("satchel: kept for all saves", Has(p, "Kept for all saves"));
+    Check("satchel: back", RowNamed(p, "view:worn") != nullptr);
+    Fits(p, "satchel: fits");
+    eq::Navigate(&st, eq::ParseRow("open:9"));
+    Check("rows: an item", st.view == eq::View::Item && st.id == 9);
+    p = eq::Build(st, in);
+    Check("item: wear and drop", RowNamed(p, "wear:9") && RowNamed(p, "wear:9")->enabled && RowNamed(p, "drop:9"));
+    Check("item: its perk", Has(p, "Perk: KunaiClipSize +2"));
+    Check("item: back to the satchel", RowNamed(p, "view:satchel") != nullptr);
+    NoJin(p, "item: gender-neutral");
+    in.mode = gi::Mode::Probe;
+    p = eq::Build(st, in);
+    Check("item: probe: read only", RowNamed(p, "wear:9") && !RowNamed(p, "wear:9")->enabled &&
+                                        !RowNamed(p, "drop:9")->enabled);
+    in.mode = gi::Mode::On;
+    in.gearOn = false;
+    p = eq::Build(st, in);
+    Check("item: gear off: read only", RowNamed(p, "wear:9") && !RowNamed(p, "wear:9")->enabled);
+    in.gearOn = true;
+    st.id = 11;
+    p = eq::Build(st, in);
+    Check("item: worn: to the satchel", RowNamed(p, "stash:11") && RowNamed(p, "stash:11")->enabled &&
+                                            RowNamed(p, "view:take off"));
+    st.id = 99;
+    p = eq::Build(st, in);
+    Check("item: gone", Has(p, "no longer there"));
+    eq::Navigate(&st, eq::ParseRow("view:take off"));
+    p = eq::Build(st, in);
+    Check("take off: the worn pieces", RowNamed(p, "open:7") && RowNamed(p, "open:11") && RowNamed(p, "view:worn"));
+    eq::Navigate(&st, eq::ParseRow("view:gadgets & ammo"));
+    p = eq::Build(st, in);
+    Check("ammo: with their most", Has(p, "Arrows 0 of 20"));
+    Check("ammo: more than one part", RowNamed(p, "next") != nullptr);
+    Fits(p, "ammo: fits");
+    eq::Navigate(&st, eq::ParseRow("next"));
+    p = eq::Build(st, in);
+    Check("ammo: the next part", st.part == 1 && Has(p, "Kunai 15 of 20"));
+    eq::Navigate(&st, eq::ParseRow("view:materials"));
+    p = eq::Build(st, in);
+    Check("materials: counts and money", Has(p, "Bamboo 19") && st.part == 0);
+    Fits(p, "materials: fits");
+    eq::Navigate(&st, eq::ParseRow("view:the game's gear"));
+    p = eq::Build(st, in);
+    Check("the game's gear: its slots", Has(p, "Katana: your own katana") && Has(p, "Bow: your half bow"));
+    in.game = nullptr;
+    in.gameWhy = "not found in this game build";
+    p = eq::Build(st, in);
+    Check("the game's gear: not read said", Has(p, "not found in this game build"));
+    eq::State w;
+    p = eq::Build(w, in);
+    Check("worn: without the game's: greyed views", RowNamed(p, "view:materials") && !RowNamed(p, "view:materials")->enabled);
+    Check("worn: without the game's: your own tanto", Has(p, "Tanto: your own tanto"));
+
+    // Row ids.
+    Check("parse: wear", eq::ParseRow("wear:12").what == eq::RowAsk::What::Wear && eq::ParseRow("wear:12").id == 12);
+    Check("parse: stash", eq::ParseRow("stash:3").what == eq::RowAsk::What::Stash);
+    Check("parse: drop", eq::ParseRow("drop:4").what == eq::RowAsk::What::Drop);
+    Check("parse: link", eq::ParseRow("link:War table").what == eq::RowAsk::What::Link &&
+                             eq::ParseRow("link:War table").page == "War table");
+    Check("parse: nonsense", eq::ParseRow("wear:x").what == eq::RowAsk::What::None &&
+                                 eq::ParseRow("wear:").what == eq::RowAsk::What::None &&
+                                 eq::ParseRow("view:item").what == eq::RowAsk::What::None &&
+                                 eq::ParseRow("link:").what == eq::RowAsk::What::None);
+}
+
+void TestPagesAndAsks() {
+    // Seven pages: none overlaps another or Quit.
+    ig::Machine m;
+    m.Open({"Equipment", "War table", "Settings", "Jutsu", "Creator", "f", "g", "h"});
+    Check("seven pages", m.pages().size() == 7);
+    const auto b = m.Buttons();
+    bool overlap = false;
+    for (size_t i = 0; i < b.size(); ++i) {
+        for (size_t j = i + 1; j < b.size(); ++j) {
+            overlap = overlap || (b[i].x0 < b[j].x1 && b[j].x0 < b[i].x1 && b[i].y0 < b[j].y1 && b[j].y0 < b[i].y1);
+        }
+        Check("seven pages: on the panel", b[i].x0 >= 0 && b[i].y0 >= 0 && b[i].x1 <= ig::kWidth && b[i].y1 <= ig::kHeight);
+    }
+    Check("seven pages: no overlap", !overlap);
+    // ShowPage: straight onto a page.
+    Check("show page: a page", m.ShowPage(3) && m.page() == ig::Page::Added && m.added() == 3);
+    Check("show page: no such page", !m.ShowPage(9) && m.added() == 3);
+    // Side rows.
+    ig::PageContent c;
+    c.side = true;
+    c.lines = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"};
+    for (int i = 0; i < 10; ++i) c.rows.push_back({"r" + std::to_string(i), "Row", true, false, false});
+    m.SetContent(c);
+    const auto sb = m.Buttons();
+    Check("side: kSideRows rows and Back", sb.size() == static_cast<size_t>(ig::kSideRows) + 1);
+    overlap = false;
+    for (size_t i = 0; i < sb.size(); ++i) {
+        for (size_t j = i + 1; j < sb.size(); ++j) {
+            overlap = overlap || (sb[i].x0 < sb[j].x1 && sb[j].x0 < sb[i].x1 && sb[i].y0 < sb[j].y1 && sb[j].y0 < sb[i].y1);
+        }
+        if (sb[i].item == ig::Item::Row) Check("side: rows in the right column", sb[i].x0 == ig::kSideX0 && sb[i].y1 <= 540);
+    }
+    Check("side: no overlap", !overlap);
+    const ig::Output o = LaserClick(m, ig::Item::Row, 2);
+    Check("side: a row clicks", o.action == ig::Action::Row && o.rowId == "r2" && o.page == 3);
+    // The page ask.
+    ig::PageAsk ask;
+    std::string name;
+    Check("ask: none", ask.Update(0, true, &name) == ig::AskResult::None);
+    ask.Ask("Equipment", 100);
+    Check("ask: waits while it cannot open", ask.Update(200, false, &name) == ig::AskResult::None && ask.pending());
+    Check("ask: opens when it may", ask.Update(300, true, &name) == ig::AskResult::Open && name == "Equipment" &&
+                                        !ask.pending());
+    ask.Ask("Equipment", 1000);
+    Check("ask: dropped after a while", ask.Update(1000 + ig::kPageAskMs, false, &name) == ig::AskResult::Dropped &&
+                                            !ask.pending());
+    // Draw a side page with long labels.
+    tsv::debugpanel::Canvas canvas(ig::kWidth, ig::kHeight, false);
+    ig::Hand hands[2];
+    c.rows[0].label = "A label far too long for the side column";
+    m.SetContent(c);
+    m.SetStatus("A status line");
+    ig::Draw(&canvas, m, hands, true);
+    Check("side: drawn", canvas.pixels[0] != 0);
 }
 
 void TestDraw() {
@@ -298,6 +528,7 @@ void TestDraw() {
     Check("title", ig::Title(m) == "Paused");
     LaserClick(m, ig::Item::OpenPage, 0);
     m.SetContent(ig::EquipmentPage(tsv::gear::Inventory{}, false, ""));
+    ig::Draw(&c, m, hands, false);
     Check("page title", ig::Title(m) == "Equipment");
     ig::Draw(&c, m, hands, false);
     LaserClick(m, ig::Item::Back);
@@ -315,6 +546,7 @@ int main() {
     TestGameMenuWatch();
     TestMachine();
     TestEquipment();
+    TestPagesAndAsks();
     TestDraw();
     std::printf("in_game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -230,6 +230,62 @@ meshes. Leads: the template's resource array (`[data+0x10]`, 0x20-byte entries, 
 `[data+0x18]`) and how +0x5A3B10 builds the piece's model from it; the Halberdman's head
 template (only where his definition is loaded).
 
+## The game's own pieces, 2026-12-14 (fix/dismember-meshes)
+
+The owner: "there's still a mingling of meshes when the heads pop off and the limbs pop off". The mod never
+cuts an arm itself (no `cut by swing` line in any log). The arms that come off are the game's finishers'
+own. DISMEMBER takes a joint argument. With -1 it flings the piece. With a joint's hash it **attaches the
+piece to that joint of his** (`+0x93E340(piece, person, index, 0x13)` at DISMEMBER +0x3EF) and returns,
+until the script's DROP_DISMEMBER_FRAGMENT (`+0x68FC80(person, slot)`) lets it go. Once the mod's ragdoll
+writes his corpse's pose, a piece still hanging there is carried by his ragdolled limb, which is hidden,
+through his body, and the script's drop may never come. A piece that is let go falls at the game's 50 cm/s
+straight down into the corpse, because the game's physics does not see the mod's ragdoll.
+
+What changed: the piece's hook (+0x68F6EE) now also notes the game's own cuts. It reads the person (r15),
+the joint argument (`[rsp+0x120]`) and the slot's data (`[rsp+0x110]`), all checked against the pinned exe
+by the selftest. On the camera update, each is logged (`flung to the world` or `HANGS on his joint J`) and
+watched for up to 8 s (`Dismember.h NextPieceStep`):
+- still hanging when the ragdoll takes him, or `piece_drop_ms` after his death: the game's own DROP for its
+  slot (`DROPPED ...`);
+- let go (by the game or by the drop): pushed `piece_away` away from his body's middle (half way from his
+  feet to his neck) towards the cut limb's joint, keeping its own motion across the ground, `lift` up, at
+  most `push_most` (`pushed away from his body ...`).
+
+The hanging case is read from the code, not yet seen live. The first bout's `the game's own cut` lines
+tell which way the finishers cut.
+
+## Mushin dismembers every kill, 2026-12-14 (feat/mushin-dismember)
+
+The owner: "Mushin should dismember every time, so we need to change that." The log of 15:15
+that day: Mushin's strike killed a Halberdman at 130 cm, "body, by height", and nothing came off
+("no row is known for the part struck"): his rows are his two arms (and the head is the mod's own
+or his head row), and a body cut named neither.
+
+With `mushin always` (the default) every kill in Mushin's focus (its strike, any real hit in it,
+the dash's own kill effects: `Blow::mushin`) goes the same `NoteHit` / `Cut` way as any cut, with
+the part chosen by `AimMushin` (Dismember.h, tested in `dismember_selftest` TestMushin):
+
+1. **The neck** where the blade met it (his `c_head`/`c_neck*` joints, or Jin's neck bone): the head.
+2. **Above his shoulders** (his `l_arm`/`r_arm` joints by name; without them the neck's height,
+   138 cm): the head.
+3. **Near an arm** (within 15 cm of his upper arm or forearm, `l_arm`-`l_forearm`-`l_hand` by
+   name, Jin's names): that arm, by the game's own row for it (as its finishers cut it). An arm
+   with no row, or one the game refuses at the cut (no row, slots taken, its setup refused:
+   `MushinFallsBack`), is the head instead.
+4. **Anywhere else**: the head, Mushin's signature.
+
+The head is the usual head: the game's head row where he has one (the Halberdman), else the mod's
+own head (`head_fly fragment` by default, the clean stump when it cannot fly). No power, angle or
+thrust test; brutes, bosses and duelists, `head_gap` and `max` do not refuse it. What still does,
+because the game cannot do it or the player said so: no head groups by name (`NoHeadGroups`), no
+rows, an animal's head, Jin, allies, horses, Kage-Kubi's own target (its cut takes the head), the
+game's Blood option, `parts`. The wait for his death is 4 s (the slowed world).
+
+**Log**, one line per Mushin kill: `mushin-dismember: kill <id> (<archetype>) by swing N (<via>):
+CUT <part>: <how>|NOTHING came off (<part>): <why>; aimed <part> (<why>), struck <part> at H cm,
+D cm from the nearest arm[; the arm was refused, so the HEAD was tried]`, after dismember's own
+lines.
+
 ## dismember.txt
 
 On **without the file** (probe and cut, following the game's Blood option). Words on any line:
@@ -257,6 +313,11 @@ On **without the file** (probe and cut, following the game's Blood option). Word
 | `head on\|off` | on | a neck cut takes the head |
 | `skip_brutes on\|off` | on | brutes keep their heads |
 | `finisher keep\|replace` | keep | keep: the game's finisher plays and the head comes off in it; replace: the cut kills instead of the finisher |
+| `head_fly fragment\|clean\|puppet` | fragment | fragment (2026-12-14): the clean stump AND a flying head, his head's meshes drawn with a palette of their own (docs/DECAPITATION.md "The flying head's own palette"); anything it cannot do falls back to clean. clean: the game's own decapitation look (head groups hidden, the stump shown, the skeleton untouched); puppet: the old flying head (its neck stretches; docs/DECAPITATION.md "Bout 322") |
+| `game_pieces drop\|keep` | drop | a piece the game's finisher left hanging on his joint is let go with the game's own DROP once the ragdoll takes him, or `piece_drop_ms` after his death |
+| `piece_drop_ms <ms>` | 1500 | that wait after his death (0 to 10000) |
+| `piece_away <cm/s>` | 200 | every game piece is pushed this fast away from his body across the ground, and `lift` up (0: the game's own 50 cm/s only) |
+| `mushin always\|rules` | always | always: every kill in Mushin's focus takes a part off (below, "Mushin dismembers every kill"); rules: Mushin's kills follow the words above (its strike still needs no power or angle). Also `mushin always off` and `mushin_always on\|off` |
 
 ## The logs
 

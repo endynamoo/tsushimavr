@@ -632,8 +632,10 @@ inline float Dot(const float a[3], const float b[3]) {
 // For an image drawn with `camera` (rows forward, left, up and position; game world, cm) and
 // the half-angle tangents of its frustum, as glow::Project: the image's x is -left/(forward
 // tanH) and y is up/(forward tanV). False when it cannot be shown.
+// `towardLight` (game world, unit; render/SceneLight.h): the game's own sun or moon; null for
+// the fixed light from above and a little from the eye.
 inline bool Project(const Placed& placed, const float camera[16], float tanH, float tanV,
-                    float brightness, Instance* out) {
+                    float brightness, Instance* out, const float* towardLight = nullptr) {
     if (placed.shape < 0 || placed.shape >= kShapes || !(tanH > 0.01f) || !(tanV > 0.01f)) {
         return false;
     }
@@ -669,8 +671,14 @@ inline bool Project(const Placed& placed, const float camera[16], float tanH, fl
     out->eye[2] = Dot(back, placed.z);
     out->eye[3] = 0.0f;
     float light[3] = {0.0f, 0.0f, 1.0f};
-    for (int k = 0; k < 3; ++k) {
-        light[k] = 0.8f * light[k] - 0.5f * forward[k];
+    if (towardLight) {
+        for (int k = 0; k < 3; ++k) {
+            light[k] = towardLight[k];
+        }
+    } else {
+        for (int k = 0; k < 3; ++k) {
+            light[k] = 0.8f * light[k] - 0.5f * forward[k];
+        }
     }
     detail::Normalize(light);
     out->light[0] = Dot(light, placed.x);

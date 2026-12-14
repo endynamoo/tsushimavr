@@ -345,6 +345,7 @@ void TestOniClaim() {
     c.farM = 150.0f;
     c.entries = 3;
     c.usable = 0x5;
+    c.genuine = true;  // the old way's checks below; the Oni rules' in TestOniRules
     Check("claim: a plain systemic roster in the band", oni::Judge(c) == oni::ClaimWhy::Claimed);
     oni::ClaimInput d = c;
     d.on = false;
@@ -428,6 +429,71 @@ void TestOniBooks() {
     Check("spawns: another not", !sp.Find(0xB000, 5000, got) && !sp.Find(0, 5000, got));
     Check("spawns: forgotten in time", !sp.Find(0xA000, 1000 + oni::kSpawnKeepMs + 1, got));
     Check("spawns: not before it", !sp.Find(0xA000, 500, got));
+}
+
+// The Oni rules (2026-12-14, the default): a claim needs no Oni kind loaded and takes kinds not
+// seen yet; `genuine` and `adopt`; the adopted groups apart from `groups`; never past size 8.
+void TestOniRules() {
+    oni::ClaimInput c;
+    c.on = c.due = c.systemic = c.placeKnown = true;
+    c.distM = 130.0f;
+    c.nearM = 40.0f;
+    c.farM = 150.0f;
+    c.entries = 3;
+    Check("rules: claimed with no Oni kind loaded", oni::Judge(c) == oni::ClaimWhy::Claimed);
+    c.unknown = 2;
+    Check("rules: kinds not seen yet are fine", oni::Judge(c) == oni::ClaimWhy::Claimed);
+    c.notPlain = 1;
+    Check("rules: a villager or animal entry is not", oni::Judge(c) == oni::ClaimWhy::NotPlain);
+    c.notPlain = 0;
+    c.distM = 10.0f;
+    Check("rules: the band still holds", oni::Judge(c) == oni::ClaimWhy::Near);
+
+    oni::Settings s = oni::Parse(true, "");
+    Check("rules: the default is the Oni rules, no adopt", !s.genuine && s.adoptM == 0.0f);
+    s = oni::Parse(true, "genuine adopt 80");
+    Check("rules: genuine, adopt 80", s.genuine && s.adoptM == 80.0f);
+    s = oni::Parse(true, "adopt 9999");
+    Check("rules: adopt clamped", s.adoptM == oni::kMostAdoptM);
+    Check("rules: genuine is a change", !oni::Same(oni::Parse(true, "genuine"), oni::Parse(true, "")) &&
+                                             !oni::Same(oni::Parse(true, "adopt 50"), oni::Parse(true, "")));
+    Check("rules: the shipped text is the Oni rules", !oni::ParseFile(true, oni::kShippedText).genuine);
+    {
+        int badMasks = -1;
+        Check("masks: on with no word", oni::Parse(true, "groups 2\n").masks);
+        Check("masks: the shipped text asks for them", oni::ParseFile(true, oni::kShippedText, &badMasks).masks &&
+                                                         badMasks == 0);
+        Check("masks: `masks 0` is the game's look", !oni::Parse(true, "masks 0\nsize 3\n", &badMasks).masks &&
+                                                         badMasks == 0 && oni::Parse(true, "masks 0\nsize 3\n").size == 3);
+        Check("masks: `masks 1`", oni::Parse(true, "masks 1\n").masks);
+    }
+    s = oni::Parse(true, "kind a kind b kind c kind d kind e kind f");
+    s.kindCount = 0;
+    oni::Groups none;
+    Check("rules: no kinds needed for the Oni rules", none.StartDue(s, 1000));
+    s.genuine = true;
+    Check("rules: genuine needs a kind", !none.StartDue(s, 1000));
+
+    Check("rules: adopt ok", oni::AdoptOk(3, 0, 30.0f, 80.0f));
+    Check("rules: adopt none living", !oni::AdoptOk(0, 0, 30.0f, 80.0f));
+    Check("rules: adopt not with a villager", !oni::AdoptOk(3, 1, 30.0f, 80.0f));
+    Check("rules: adopt not too far", !oni::AdoptOk(3, 0, 90.0f, 80.0f) && !oni::AdoptOk(3, 0, -1.0f, 80.0f));
+    Check("rules: wanted up to size", oni::Wanted(3, 1) == 2 && oni::Wanted(3, 5) == 0 && oni::Wanted(3, 3) == 0);
+    Check("rules: never past 8 (nine times crashed)", oni::Wanted(40, 1) == oni::kMostSize - 1);
+
+    oni::Settings two = oni::Parse(true, "groups 1 every 45");
+    oni::Groups g;
+    oni::Group* f = g.Start(0xF0, 2, 4, 1000, true);
+    Check("rules: a caller's group", f && f->adopted && g.Live() == 1 && g.Roaming() == 0);
+    Check("rules: not counted in groups, the timer left", g.StartDue(two, 1000));
+    oni::Group* r = g.Start(0xF1, 2, 3, 1000);
+    Check("rules: a roaming one beside it", r && !r->adopted && g.Roaming() == 1 && !g.StartDue(two, 1000));
+    g.ClearRoaming();
+    Check("rules: off clears the roaming only", g.Live() == 1 && g.Of(0xF0) && !g.Of(0xF1));
+    for (int i = 0; i < oni::kMostSlots; ++i) g.Start(0x100 + static_cast<uintptr_t>(i), 1, 3, 2000, true);
+    Check("rules: the slots are bounded", g.Live() == oni::kMostSlots && !g.Start(0x999, 1, 3, 3000, true));
+    g.Clear();
+    Check("rules: a load clears all", g.Live() == 0);
 }
 
 void TestOniCadence() {
@@ -1028,6 +1094,7 @@ int main() {
     TestOniPlan();
     TestOniBooks();
     TestOniCadence();
+    TestOniRules();
     TestOniFill();
     TestShipped();
     std::printf("spawn_system_selftest: %d checks, %d failed\n", g_checks, g_failures);

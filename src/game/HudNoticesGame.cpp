@@ -1,4 +1,5 @@
 #include "game/HudNoticesGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -192,7 +193,7 @@ void Install() {
     if (!g_base) return;
     FindText();
     const bool same = Same(g_base + kSiteCheck, kSiteBytes, sizeof(kSiteBytes));
-    if (same) g_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kHookAt), &OnInsert);
+    if (same) g_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kHookAt), TSV_PERF_MID(OnInsert, "HudNoticesGame: OnInsert"));
     if (g_hook) {
         Log("hud notice: the HUD's message insert hooked (+0x%X, in ENQUEUE +0x6E5EF0): every message "
             "the game shows is logged with its kind; the stamped kinds never reach a letterbox",

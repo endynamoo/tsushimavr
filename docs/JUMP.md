@@ -107,7 +107,8 @@ What happened, in order (tsushimavr.log, 2026-12-10):
   150 ms asks one double jump for that jump id and is kept from the game until let go
   (BigJump.h `DoubleGate`). A new launch is a new id: the double jump comes back on landing.
 - Not while riding (the horse has its own `CHorseJumpSkill`), climbing (not the jump skill), in
-  Mushin's focus, in a game move (`arbiter::GameHasBody`) or a menu (its A never reaches the gate).
+  a game move (`arbiter::GameHasBody`) or a menu (its A never reaches the gate). In Mushin's focus
+  only when the jump flies on his clock (docs/MUSHIN.md "The jump on his clock"); else not.
 
 ## To test in the headset
 

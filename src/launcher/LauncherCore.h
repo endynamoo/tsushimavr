@@ -145,8 +145,9 @@ inline const std::vector<Choice>& FoliageChoices() {
     return all;
 }
 
-// upscale.txt (render/Upscale.h, docs/UPSCALE.md): a sharper picture. Off by default; not
-// headset-tested yet. "The game's FSR" needs FSR (native AA or the upscaler) in the game's
+// upscale.txt (render/Upscale.h, docs/UPSCALE.md): a sharper picture. Shipped `sharpen 0.6`
+// (alternate eyes); with native stereo and the automatic VR anti-aliasing the launcher writes
+// `fsr per_eye` (NativeUpscaleText, 2026-12-14). "The game's FSR" needs FSR (native AA or the upscaler) in the game's
 // graphics; on a Radeon RX 9000 with AMD Software's FSR switch on, that FSR is FSR 4.
 inline const std::vector<Choice>& UpscaleChoices() {
     static const std::vector<Choice> all = {
@@ -155,23 +156,26 @@ inline const std::vector<Choice>& UpscaleChoices() {
         {L"Sharpen, medium", "sharpen 0.6\n"},
         {L"Sharpen, strong", "sharpen 1\n"},
         {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
-        {L"Testing: the game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly",
+        {L"The game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly: native stereo's default",
          "fsr per_eye sharpen 0.3\n"},
     };
     return all;
 }
 
-// vr_aa.txt (developers: Mod, Picture): the game's anti-aliasing and upscaler in VR, over the
+// vr_aa.txt (the Graphics page's VR upscaling pick since 2026-12-14; Mod, Picture): the game's anti-aliasing and upscaler in VR, over the
 // launcher's automatic choice (ChooseVrAa below, docs/UPSCALE.md).
 inline const std::vector<Choice>& VrAaChoices() {
     static const std::vector<Choice> all = {
-        {L"Automatic: by the stereo and the GPU", nullptr},
+        // The owner (2026-12-14): "recommend upscaling with FSR 4, as that's what is tested". FSR
+        // is the recommended pick, the other vendors stay selectable, marked not per eye yet.
+        // The order is VrAa's (VrAaIndex).
+        {L"Automatic (recommended): FSR per eye with native stereo, FSR 4 on a Radeon RX 9000", nullptr},
         {L"SMAA, no upscaler", "smaa\n"},
-        {L"The game's FSR at Quality (FSR 4 on a Radeon RX 9000)", "fsr\n"},
-        {L"The game's DLSS at Quality (NVIDIA RTX)", "dlss\n"},
-        {L"The game's DLAA, no upscaler (NVIDIA RTX)", "dlaa\n"},
-        {L"The game's XeSS at Quality", "xess\n"},
-        {L"The game's FSR native AA, no upscaler (FSR 4 on a Radeon RX 9000)", "fsr_native\n"},
+        {L"FSR Quality upscaling (FSR 4, tested per eye): the most frame rate", "fsr\n"},
+        {L"DLSS Quality (NVIDIA RTX): not per eye yet, \U0001F9EA soon", "dlss\n"},
+        {L"DLAA, no upscaler (NVIDIA RTX): not per eye yet, \U0001F9EA soon", "dlaa\n"},
+        {L"XeSS Quality: not per eye yet, \U0001F9EA soon", "xess\n"},
+        {L"FSR native AA, no upscaler (FSR 4, tested per eye)", "fsr_native\n"},
     };
     return all;
 }
@@ -233,22 +237,52 @@ inline const std::vector<Choice>& MapScrollChoices() {
     return all;
 }
 
-// thumb_rest.txt (game/ThumbSense.h): whether the controllers have a thumb rest. Auto (no file)
-// finds out for each controller; without one, the thumb resting on the stick stands in for it.
-// The Controls page's Thumb rest pick writes it (PlayerPickFiles).
+// thumb_rest.txt (game/ThumbSense.h): whether the controllers have a thumb rest, the player's
+// word only (2026-12-14: no Auto; the mod never switches by itself). Yes (no file) is the thumb
+// rest; No is the thumb resting on the stick. The Controls page's Thumb rest pick writes it
+// (PlayerPickFiles); a mismatch with what the controller reported shows ThumbRestWarning.
 inline const std::vector<Choice>& ThumbRestChoices() {
     static const std::vector<Choice> all = {
-        {L"Auto", nullptr},
-        {L"Yes", "yes\n"},
+        {L"Yes", nullptr},
         {L"No (thumb on the stick)", "no\n"},
     };
     return all;
 }
 
 // The Thumb rest pick that thumb_rest.txt holds, as the mod reads it (ThumbSense.h ParsePick):
-// its index in ThumbRestChoices(); no file, or any other word, is Auto.
+// its index in ThumbRestChoices(); no file, `yes`, an old `auto` or any other word is Yes.
 inline int ThumbRestIndex(bool exists, const std::string& text) {
     return static_cast<int>(thumbsense::ParsePick(exists, text));
+}
+
+// "Check Thumb Rest Settings" under Play: the Thumb rest pick (thumb_rest.txt) disagrees with
+// what the controller reported on the last run (tsushimavr_state.txt thumb_rest_controller=,
+// ThumbSense.h). Follows the pick as it is now, so changing it clears the warning at once.
+inline constexpr const wchar_t* kThumbRestWarning = L"\u26A0 Check Thumb Rest Settings";
+inline bool ThumbRestWarning(bool pickExists, const std::string& pickText, const std::string& stateText) {
+    return thumbsense::CheckPick(thumbsense::ParsePick(pickExists, pickText),
+                                 thumbsense::ControllerFromState(stateText)) != thumbsense::Mismatch::None;
+}
+
+// controller.txt (game/SenseControls.h, docs/PSVR2.md): the controllers. Auto (no file) looks for
+// PSVR2 in what the runtime says; Sense (PSVR2) turns the experimental Sense fixes on for them.
+inline const std::vector<Choice>& ControllerChoices() {
+    static const std::vector<Choice> all = {
+        {L"Auto", nullptr},
+        {L"Sense (PSVR2)", "sense\n"},
+    };
+    return all;
+}
+
+// handedness.txt (game/SenseControls.h): the hand that draws the katana from its scabbard. Auto
+// (no file) is whichever hand grips the hilt, or Right on PSVR2 Sense controllers.
+inline const std::vector<Choice>& HandednessChoices() {
+    static const std::vector<Choice> all = {
+        {L"Auto", nullptr},
+        {L"Right", "right\n"},
+        {L"Left", "left\n"},
+    };
+    return all;
 }
 
 inline const std::vector<Choice>& AutoMountChoices() {
@@ -288,22 +322,55 @@ inline const std::vector<Choice>& FlatUiChoices() {
     return all;
 }
 
+// The words both "On" picks write after the mode: the set the owner tested in the headset on
+// 2026-12-14 ("looks good", "bake it in"; docs/NATIVE-STEREO.md "Defaults, 2026-12-14").
+// history_cut=none is game/SyncStereo.h's default, written out to be seen. Not in it:
+// shadow_probe (diagnostics only) and fog_composite (not headset-tested yet).
+#define TSV_NATIVE_STEREO_WORDS                                                                        \
+    "own_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\n" \
+    "pace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\nlod_eye=right\nnoise_hold=1\n" \
+    "occlusion_off=0\nhistory_cut=none\nfade_keep=1\ntile_left=0\n"
+
 // EXPERIMENTAL (the owner, 2026-12-12): a player's pick on the Graphics page (PlayerPickFiles),
 // marked with the test tube (U+1F9EA), with kNativeStereoNote under it.
 inline const std::vector<Choice>& NativeStereoChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
-        {L"On (if it fails, the game says why and closes)", "on\nown_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\npace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\n"},
-        {L"On, alternating eyes if it fails", "on fallback\nown_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\npace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\n"},
+        {L"On (if it fails, the game says why and closes)", "on\n" TSV_NATIVE_STEREO_WORDS},
+        {L"On, alternating eyes if it fails", "on fallback\n" TSV_NATIVE_STEREO_WORDS},
     };
     return all;
 }
 
-// The line under the Graphics page's native stereo pick (the owner, 2026-12-12: SMAA with it;
-// SMAA T2x looked good too and is the player's choice; FSR, DLSS and XeSS are coming).
+// The line under the Graphics page's native stereo pick. Since 2026-12-14 (the owner: FSR 4 per
+// eye "looks great") the automatic VR anti-aliasing with native stereo is the game's FSR native
+// AA with each eye its own FSR history (ChooseVrAa, NativeUpscaleText); SMAA (or SMAA T2x) stays
+// a pick on the Picture page. DLSS and XeSS are coming.
+// The Graphics page's main control and its words (the owner, 2026-12-14: "describe the Headset
+// and Scale as the main graphics slider, and recommend upscaling with FSR 4").
+inline constexpr const wchar_t* kHeadsetScaleIntro =
+    L"Headset and Scale set how many pixels each eye renders: the biggest effect on sharpness and frame rate. "
+    L"Start at your headset's preset, 100%; lower it for more frame rate, raise it for sharpness.";
+inline constexpr const wchar_t* kUpscaleRecommendation =
+    L"Recommended: FSR 4 (tested). With native stereo, each eye gets its own FSR history. FSR Quality upscaling "
+    L"gives the most frame rate. DLSS and XeSS per eye: being worked on (\U0001F9EA soon).";
+// game-fg (2026-12-14, the owner: "I should be setting the game's frame gen on, and it should
+// work"): the VR profile's Frame gen box is the GAME'S own Frame Generation (its FrameGen setting),
+// which the mod runs per eye in VR (game_fg.txt, render/GameFrameGen.h). It is written for VR only
+// where the mod can route it per eye (native stereo and an FSR VR upscaling pick, FsrFrameGenAvailable);
+// DLSS frame generation stays off in VR (not routed per eye yet). The mod's own FSR path
+// (fsr_framegen.txt) is a file on the Picture page, off by default.
+inline constexpr const wchar_t* kFrameGenVrLabel = L"\U0001F9EA Frame generation (the game's, per eye)";
+inline constexpr const wchar_t* kFrameGenFlatLabel = L"Frame gen";
+inline constexpr const wchar_t* kFrameGenVrTip =
+    L"Experimental: the game's own frame generation (as in its Graphics menu), run by the mod for each eye on its "
+    L"own: a made frame between each eye's own images, shown in the headset. Needs native stereo and an FSR VR "
+    L"upscaling pick (Automatic, FSR Quality or FSR native AA). The headset's rate is never lowered. DLSS frame "
+    L"generation stays off in VR.";
+
 inline constexpr const wchar_t* kNativeStereoLabel = L"\U0001F9EA Native stereo";
 inline constexpr const wchar_t* kNativeStereoNote =
-    L"Experimental. Use SMAA (or SMAA T2x, your choice) with it; FSR, DLSS and XeSS are coming.";
+    L"Experimental. FSR per eye is its default anti-aliasing (FSR 4 on a Radeon RX 9000); SMAA stays selectable. DLSS, XeSS: coming.";
 
 // The native stereo pick that native_stereo.txt holds: its index in NativeStereoChoices(). No
 // file, or a file that does not ask for `on`, is Off; `on` with `fallback` after it, the third.
@@ -344,6 +411,15 @@ inline const std::vector<Choice>& ArmSprintChoices() {
         {L"On: swing your arms to run, harder to sprint (the stick's way if pushed, else ahead)", nullptr},
         {L"Only with the stick pushed (the arms add speed)", "direction stick\n"},
         {L"Probe (logs only)", "probe\n"},
+        {L"Off", "off\n"},
+    };
+    return all;
+}
+
+// back_slot.txt (game/BackSlot.h): no file is on.
+inline const std::vector<Choice>& BackSlotChoices() {
+    static const std::vector<Choice> all = {
+        {L"On", nullptr},
         {L"Off", "off\n"},
     };
     return all;
@@ -484,6 +560,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_grips.txt", L"camera_pitch.txt",
         L"bow_nock.txt",  // the nock at the string (BowNock.h); on without it
         L"heap_net.txt",  // `watch 0`: the small-block heap's tripwire off (HeapWatch.h); on without it
+        L"perf_meter.txt",  // perf/game-thread: the word `off` stops the perf meter (PerfMeter.h); measures without it
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray (HandInteract.h); probe logs them
@@ -497,7 +574,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"no_katana.txt",  // the mod as if Jin owns no katana (and no tanto unless `tanto`): fists and enemy weapons (JinArms.h, docs/NO-KATANA.md)
         L"no_sheathe_guard.txt",  // a block or a parry may sheathe the tanto, as before (SheatheGuard.h)
         L"no_weapon_pull.txt",  // the old per-weapon force pulls, not the weapon system's (ForcePull.h)
-        L"no_weapon_collide.txt",  // held weapons pass through each other; only the first stops at Jin and the world (WeaponCollide.h)
+        L"no_weapon_collide.txt",  // held weapons pass through each other; only the first stops at Jin and the world (WeaponCollide.h); no collision layer (CollisionLayer.h)
         L"weapon_finder.txt",  // the dropped-weapon finder: markers and the highlight, on without it; off, size, reach_only, dim (WeaponFinder.h)
         L"hand_to_hand.txt",  // the bare hands: fists punch, forearms block and parry; off without it (Unarmed.h)
         L"parry_kick.txt",    // a perfect arm parry, then a swing, kicks him; `probe` logs only (ParryKick.h)
@@ -634,6 +711,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // its camps and its villagers let back; the mod ships it on. Words: off, no_repopulate,
         // villagers, clear/leave/camp/region/town <m>.
         L"liberation.txt",
+        // Fortress reactions (FortressReact.h, docs/FORTRESS-REACT-RESEARCH.md): failed attempts
+        // fortify a place (levels 1-3: more Mongols, smoke, alarm, a counter wave); freed places
+        // restored (villagers, then shops; Komatsu and Azamo); in the shipped defaults. Words: off,
+        // probe, no_restore, no_fortify, no_death, no_cleared, people/shops/grow/oni/wave/range/...
+        L"fortress_react.txt",
         // Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md): enemies drop kunai and
         // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
         // to tsushimavr_gear.json: on with no file, "off", "probe" (the game's augments, read only).
@@ -667,6 +749,17 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // upgrades from freed villages, loadouts; words off, no_buffs, no_upgrades, unlock_all,
         // loadout <class>. The mod ships it on.
         L"wartable.txt",
+        // The VR inventory (docs/VR-INVENTORY-RESEARCH.md): the in-game VR menu's Equipment page
+        // with the game's counts and slots (read only) and the mod's gear (wear, stash, drop), and
+        // the game's Gear tab sent to it. `game` leaves the Gear tab alone, `probe` logs only,
+        // `off` reads nothing. The mod ships it on; it never writes the game's save.
+        L"inventory.txt",
+        // "Make your samurai" (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
+        // menu's page (hair, beard, class look, mask, helmet, class sounds), the view out of the
+        // body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,
+        // preview on|off, preview_distance, preview_side, sounds on|off, set <row> <key> <meshes>.
+        // The mod ships it on; it never writes the game's save.
+        L"creator.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
         // second, read only (story_probe_N.log, story_tasks_N.csv); `voices` logs each voice line
         // the game loads, once (docs/OWN-STORY.md); `stamp` (with `dry`, `nogifts`, `noshore`)
@@ -692,6 +785,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // `probe` logs the dead pools and the objects near Jin, read only, in VR and flat
         // (battlefield_probe_N.log).
         L"battlefield.txt",
+        // Spawn zones (docs/SPAWN-ZONES.md, SpawnZones.h): enemy groups and the dead at marked and
+        // automatic places (map locations, roads), made by the game's own systemic spawn; the mod
+        // ships it on. Words: zone <name> <x> <y> <z> [radius kind count respawn facing], auto,
+        // live, near, far, spacing, dead_proxies. Ctrl+F7 or the war table marks a zone.
+        L"zones.txt",
         // Legends enemies in normal fights: the game's enemies swapped to their Oni archetypes
         // (off with no file; chance, only, probe; docs/LEGENDS-ENEMIES.md).
         L"legends_enemies.txt",
@@ -730,6 +828,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The combat sting's numbers: ms, strength, tint, rearm, inner, outer, off (COMBAT-ENTRY-FX.md);
         // on without it (no_combat_fx.txt is the setting).
         L"combat_fx.txt",
+        // Native stereo's own profile: grass, flowers, sun shadows, the near cascades and the LOD
+        // scale used only while native stereo's pairs run (StereoProfile.h, NATIVE-STEREO.md
+        // B13-profile); its defaults without it. Shipped written out.
+        L"stereo_profile.txt",
     };
     return all;
 }
@@ -804,7 +906,17 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"raiken.txt", Kind::On, L"Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it", 0, {}, {}, {}, Rule::None, false, true},
         // Ibuki (2026-12-11, the owner; docs/IBUKI.md): the breath that fills Ki. On by default
         // (every gameplay feature ships on); not headset-tested yet.
+        // The enemy voices in the slow motion (2026-12-14, the owner: "everything sounds slowed
+        // down except the enemies"; VoiceSlowLogic.h). On by default (the owner's rule); not
+        // headset-tested yet.
+        {Tab::Combat, L"voice_slow.txt", Kind::On, L"Slow voices: in Mushin and the parry's slow motion, the enemies' shouts slow down with the rest of the world", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"ibuki.txt", Kind::On, L"Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin", 0, {}, {}, {}, Rule::None, false, true},
+        // Shuradō: Kanashibari (2026-12-14, the owner's design; Kanashibari.h): the secret jutsu, a
+        // beta preview. Its sign is never shown. On by default; not headset-tested yet.
+        {Tab::Combat, L"kanashibari.txt", Kind::On, L"\x26E9 Shurad\x014D: Kanashibari: a secret jutsu (preview). The onry\x014D can take its enemies to the realm they sent it to. Find the sign", 0, {}, {}, {}, Rule::None, false, true},
+        // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
+        // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
         // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
         {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
@@ -834,9 +946,15 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"self_touch.txt", Kind::On, L"Empty hands stop at Jin's body, each other and the sword", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"open_hand.txt", Kind::On, L"Empty hands are open", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"fingers.txt", Kind::On, L"Fingers get ready for surfaces", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Hands, L"thumb_rest.txt", Kind::Choice, L"Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ThumbRestChoices()},
+        {Tab::Hands, L"thumb_rest.txt", Kind::Choice, L"Thumb rest: Yes (your controllers have one) or No (they don't: every thumb-rest gesture uses your thumb resting on the stick, touched, not pressed). The mod never switches by itself; the launcher warns under Play when your controllers report otherwise. The Controls page's Thumb rest pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ThumbRestChoices()},
+        // PSVR2 (2026-12-14, docs/PSVR2.md): experimental, no PSVR2 in-house.
+        {Tab::Hands, L"controller.txt", Kind::Choice, L"\U0001F9EA Controller: Auto looks for PSVR2 Sense controllers; Sense (PSVR2) says they are. With Sense: a held sword's grip has a little margin, touch buzzes need a squeeze, and the right hand draws. Sense controllers have no thumb rest: set Controls, Thumb rest to No (the thumb on the stick); the launcher warns until you do", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ControllerChoices()},
+        {Tab::Hands, L"handedness.txt", Kind::Choice, L"\U0001F9EA Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HandednessChoices()},
+        {Tab::Hands, L"no_sense_fixes.txt", Kind::Off, L"\U0001F9EA PSVR2 Sense fixes (with Sense controllers only)", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Hands, L"no_controls_card.txt", Kind::Off, L"The first-run controls card opens by itself once (Settings in the VR menu has it)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"back_slot.txt", Kind::Choice, L"Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &BackSlotChoices()},
         {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_touch_haptics.txt", Kind::Off, L"Controllers buzz when a hand touches something", 0, {}, {}, {}, Rule::None, false, false},
         // The owner (2026-12-04): in combat, feel the contact and the impacts, never a
@@ -871,6 +989,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"auto_calibrate.txt", Kind::On, L"Auto calibration", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"reach.txt", Kind::Numbers, L"Reach scale", 1, {1.0f}, {0.75f}, {1.3f}, Rule::None, true, false},
         {Tab::Body, L"hand_offset.txt", Kind::Numbers, L"Controller to wrist: length, depth (cm)", 2, {2.0f, 3.0f}, {-30.0f, -30.0f}, {30.0f, 30.0f}, Rule::None, true, false},
+        // forearm-twist (2026-12-14, game/ForearmTwist.h): the forearm shares the hand's roll.
+        {Tab::Body, L"forearm_twist.txt", Kind::On, L"Forearms turn with your wrists (no twisted wrist when you roll a hand)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"elbow_lift.txt", Kind::Numbers, L"Wrist bend that starts and ends the elbow lift (deg)", 2, {25.0f, 80.0f}, {0.0f, 0.0f}, {180.0f, 180.0f}, Rule::Apart5, true, false},
         // Movement, comfort and riding
         {Tab::Movement, L"room_scale.txt", Kind::On, L"Room scale: Jin follows your real steps", 0, {}, {}, {}, Rule::None, false, true},
@@ -906,10 +1026,21 @@ inline const std::vector<Setting>& Settings() {
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // Native stereo (docs/NATIVE-STEREO.md): no silent fall-back (the owner, 2026-12-09).
-        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"\U0001F9EA Experimental: native stereo, both eyes in each frame (use SMAA, or SMAA T2x, with it; FSR, DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
+        {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"\U0001F9EA Experimental: native stereo, both eyes in each frame (the VR anti-aliasing's Automatic gives it the game's FSR per eye; SMAA or SMAA T2x stay selectable; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
+        // fsr_framegen.txt (render/FsrFrameGen.h, docs/UPSCALE.md "FSR frame generation per eye"):
+        // opt-in, not headset-tested; the owner's ask of 2026-12-14. Needs FSR per eye.
+        {Tab::Picture, L"fsr_framegen.txt", Kind::On, L"\U0001F9EA Experimental: the mod's own FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered). Waits while the game's own frame generation runs per eye (game_fg.txt)", 0, {}, {}, {}, Rule::None, false, false},
+        // game_fg.txt (render/GameFrameGen.h, docs/UPSCALE.md "The game's frame generation per eye"):
+        // game-fg, shipped present; not headset-tested yet.
+        {Tab::Picture, L"game_fg.txt", Kind::On, L"\U0001F9EA Experimental: the game's own frame generation (Frame Generation in its Graphics menu, or the launcher's VR Frame gen box) per eye in VR: each eye's made frame between its own images (needs native stereo and FSR per eye; the headset's rate is never lowered). Without the file it is held in passthrough in VR. Words: debug=1 (AMD's tear lines), debug_view=1", 0, {}, {}, {}, Rule::None, false, false},
+        // ui_window.txt (render/UiCapture.h captures, xr/UiWindow.h shows; docs/VR-UI-WINDOW.md; the UI
+        // swarm, 2026-12-14): opt-in, not headset-tested. One file for both halves.
+        {Tab::Picture, L"ui_window.txt", Kind::On, L"\U0001F9EA Experimental: the game's UI alone on a VR window of its own (menus on the floating screen's curve in front of you, the HUD a band low in view), exact edges; words in the file: scale=1|2, menus=window|screen, stub, hud_width, hud_drop (read at start for the capture)", 0, {}, {}, {}, Rule::None, false, false},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
+        // The loading circle over the mod's own black (xr/FadeSpinner.h, 2026-12-14): shown by default.
+        {Tab::Picture, L"no_fade_spinner.txt", Kind::Off, L"A loading circle turns over the mod's black waits (the spirit start, the boot), so a long black never looks frozen", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"no_hud_split.txt", Kind::Off, L"The HUD shows only its own pixels (copied before the game's UI pass)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
@@ -1123,6 +1254,10 @@ inline const std::vector<LauncherFile>& PlayerPickFiles() {
         {L"resolution.txt", "the Graphics page's experimental Headset and Scale, when the player changes them"},
         {L"thumb_rest.txt", "the Controls page's Thumb rest pick (Auto, Yes or No), when the player changes it"},
         {L"native_stereo.txt", "the Graphics page's experimental Native stereo pick (Off, On, or On with alternating eyes if it fails), when the player changes it"},
+        // game-fg: the VR Frame gen box is the game's own FrameGen now (a game setting, not a mod
+        // file), so fsr_framegen.txt is no longer written by the launcher. FSR is the recommended VR
+        // upscaling pick (Graphics page).
+        {L"vr_aa.txt", "the Graphics page's VR upscaling pick (Automatic, FSR, SMAA, DLSS, DLAA, XeSS), when the player changes it"},
     };
     return all;
 }
@@ -1601,6 +1736,11 @@ inline VrAa ParseVrAa(const std::string& text) {
     return VrAa::Keep;
 }
 
+// The VR upscaling pick (Graphics page) for vr_aa.txt's text: VrAaChoices is in VrAa's order.
+inline int VrAaIndex(bool exists, const std::string& text) {
+    return exists ? static_cast<int>(ParseVrAa(text)) : 0;
+}
+
 struct VrAaPick {
     VrAa aa = VrAa::Keep;
     bool forced = false;  // vr_aa.txt chose it
@@ -1610,9 +1750,11 @@ struct VrAaPick {
 // already draws many pixels (resolution.txt `eye`, or a 4K profile), where DLSS's own
 // resolution is enough and DLAA is the better use of the card.
 // Each eye with its own temporal history under native stereo, for every upscaler: not yet (see
-// above). FSR alone can have it: upscale.txt `fsr per_eye` (`perEyeFsr`, UpscalePerEye below)
-// gives the right eye its own FSR context (docs/UPSCALE.md "FSR 4 per eye"); not headset-tested,
-// so it is the player's choice on the Picture page, not the default.
+// above). FSR alone has it: upscale.txt `fsr per_eye` (`perEyeFsr`, UpscalePerEye below) gives
+// the right eye its own FSR context (docs/UPSCALE.md "FSR 4 per eye"). Headset-tested by the
+// owner on 2026-12-14 with FSR native AA ("looks great"), so it is native stereo's automatic
+// choice since then: ChooseVrAa gives FsrNative, and the launcher writes upscale.txt
+// `fsr per_eye` (NativeUpscaleText). Alternate eyes are unchanged (SMAA).
 inline constexpr bool kPerEyeHistory = false;
 
 // upscale.txt asks for FSR per eye (`fsr per_eye ...`; render/Upscale.h Parse).
@@ -1621,12 +1763,31 @@ inline bool UpscalePerEye(const std::string& text) {
     return s.mode == tsv::upscale::Mode::Fsr && s.perEye;
 }
 
+// upscale.txt's text for native stereo, at Play and at the native stereo pick: with native
+// stereo and an FSR in the game (`fsr`: the VR anti-aliasing chose one), `fsr per_eye` with the
+// player's FSR sharpening (0.3 when the file had none); without native stereo, a `fsr per_eye`
+// goes back to the shipped `sharpen 0.6` (alternate eyes as before 2026-12-14). Empty: the
+// file stays as it is.
+inline constexpr float kNativeFsrSharpen = 0.3f;
+inline std::string NativeUpscaleText(bool native, bool fsr, const std::string& current) {
+    const tsv::upscale::Settings s = tsv::upscale::Parse(current);
+    const bool perEye = s.mode == tsv::upscale::Mode::Fsr && s.perEye;
+    if (!native) return perEye ? std::string("sharpen 0.6\n") : std::string();
+    if (!fsr || perEye) return std::string();
+    const float sharpen = s.mode == tsv::upscale::Mode::Fsr ? s.sharpen : kNativeFsrSharpen;
+    char text[64];
+    std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g\n", static_cast<double>(sharpen));
+    return text;
+}
+
 inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa forced = VrAa::Keep,
                            bool perEyeFsr = false) {
     if (forced != VrAa::Keep) return {forced, true};
-    // FSR per eye: the game's FSR on any GPU (FSR 4 from the driver on an RX 9000), since only
-    // FSR has a context per eye.
-    if (native && perEyeFsr && !kPerEyeHistory) return {VrAa::Fsr, false};
+    // FSR per eye: the game's FSR native AA on any GPU (FSR 4 from the driver on an RX 9000),
+    // since only FSR has a context per eye. `perEyeFsr` no longer changes the choice: the
+    // launcher writes `fsr per_eye` with it (NativeUpscaleText).
+    (void)perEyeFsr;
+    if (native && !kPerEyeHistory) return {VrAa::FsrNative, false};
     if (native && kPerEyeHistory) {
         switch (gpu) {
             case GpuKind::NvidiaRtx: return {high ? VrAa::Dlaa : VrAa::Dlss, false};
@@ -1635,6 +1796,13 @@ inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa
         }
     }
     return {native || pairs ? VrAa::Smaa : VrAa::Keep, false};
+}
+
+// Whether the VR Frame generation box can be used: the game's frame generation per eye (game-fg)
+// needs native stereo and an FSR in the game (the VR upscaling's choice: FSR per eye routes the
+// renders' eyes), as the mod's own gate (render/GameFrameGen.h Choose).
+inline bool FsrFrameGenAvailable(bool native, VrAa chosen) {
+    return native && (chosen == VrAa::Fsr || chosen == VrAa::FsrNative);
 }
 
 // Whether the game already draws many pixels: resolution.txt `eye`, or a profile of 2160 lines.
@@ -1705,10 +1873,19 @@ inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuK
                              bool perEyeFsr = false) {
     std::wstring line = L"VR anti-aliasing: ";
     line += VrAaName(pick.aa);
-    if (pick.forced) return line + L" (vr_aa.txt, Mod, Picture).";
-    if (native && perEyeFsr && !kPerEyeHistory && pick.aa == VrAa::Fsr) {
-        line += L", because native stereo is on and Sharpness asks for FSR per eye (each eye its own "
-                L"FSR history; testing)";
+    if (pick.forced && native && perEyeFsr && !kPerEyeHistory) {
+        // vr_aa.txt is over all: FSR per eye works only when it leaves the game an FSR.
+        if (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative) {
+            return line + L" (VR upscaling pick), each eye its own FSR history (Sharpness: FSR per eye).";
+        }
+        return line + L" (VR upscaling pick). Sharpness asks for FSR per eye, which needs FSR: set "
+                      L"VR upscaling to Automatic or an FSR.";
+    }
+    if (pick.forced) return line + L" (VR upscaling pick).";
+    if (native && !kPerEyeHistory && (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative)) {
+        line += perEyeFsr ? L", because native stereo is on: each eye its own FSR history (Sharpness: FSR per eye)"
+                          : L", because native stereo is on: each eye gets its own FSR history (Sharpness is set to "
+                            L"FSR per eye at Play)";
         if (gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
         return line + L".";
     }
@@ -1809,7 +1986,8 @@ using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 // headset, and the other makes frames that the mod cannot pair. On an NVIDIA card, VR also
 // turns Reflex off: it is NVIDIA Streamline's, which wraps the game's swapchain and queues
 // that the mod hooks, and the mod had never been run with it.
-inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrAa vrAa = VrAa::Keep) {
+inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrAa vrAa = VrAa::Keep,
+                             bool gameFgPerEye = false) {
     // Always Window, whatever an old profile line said (Display, above). The window's size is the
     // Resolution: the desktop mirror, and the game's own size only if resolution.txt is not used.
     Values v = {{L"Fullscreen", 0},          {L"ExclusiveFullscreen", 0},
@@ -1820,9 +1998,10 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrA
     v.push_back({L"UpscaleMethod", p.upscaler});
     v.push_back({L"UpscaleQuality", p.upscale});
     v.push_back({L"AA", p.aa});
-    const bool frameGen = !vr && p.frameGen;
+    // game-fg: in VR the game's frame generation only where the mod runs it per eye; DLSS's never.
+    const bool frameGen = vr ? p.frameGen && gameFgPerEye : p.frameGen;
     v.push_back({L"FrameGen", frameGen ? 1u : 0u});
-    v.push_back({L"DLSSG", frameGen && p.upscaler == 1 ? 1u : 0u});
+    v.push_back({L"DLSSG", !vr && frameGen && p.upscaler == 1 ? 1u : 0u});
     if (vr) {
         v.push_back({L"DynamicResolutionTargetFPS", 0});
     }
@@ -1887,7 +2066,9 @@ inline std::pair<uint32_t, uint32_t> WindowFit(uint32_t w, uint32_t h, uint32_t 
     return {down8(w * k), down8(h * k)};
 }
 
-inline void FrameGenOffForVr(Values* values) {
+// game-fg: the player's own settings in VR keep the game's FSR frame generation where the mod
+// runs it per eye (`gameFgPerEye`); DLSS frame generation is always off in VR.
+inline void FrameGenForVr(Values* values, bool gameFgPerEye) {
     const auto set = [&](const wchar_t* key) {
         for (auto& [name, v] : *values) {
             if (std::wcscmp(name, key) == 0) {
@@ -1897,9 +2078,11 @@ inline void FrameGenOffForVr(Values* values) {
         }
         values->push_back({key, 0u});
     };
-    set(L"FrameGen");
+    if (!gameFgPerEye) set(L"FrameGen");
     set(L"DLSSG");
 }
+
+inline void FrameGenOffForVr(Values* values) { FrameGenForVr(values, false); }
 
 // A profile as one line of the launcher's own file, and back. Bad lines give `fallback`.
 inline std::wstring ProfileText(const Profile& p) {
@@ -1937,6 +2120,169 @@ inline Profile ProfileFrom(const std::wstring& text, const Profile& fallback) {
     p.frameGen = frameGen == 1;
     p.lensOff = lensOff == 1;
     return p;
+}
+
+// --- What the game gets at Play, value by value --------------------------------------------
+//
+// The owner (2026-12-14): "Double check that launcher settings actually take. I don't see my
+// settings being set. I just get the same Very High preset each time." Before, every Play wrote
+// the profile's values over the game's registry: the Very High preset (the default Quality, and
+// every card but Performance) came back at each start over what the player had set in the game's
+// own menu (AO 0, fog 0 ... at 09:58 became AO 2, fog 3), and "Keep my graphics" put back the
+// values from before the mod's first start (for the owner, nearly Very High too). Now the newest
+// pick wins, key by key:
+// - the launcher's pick (a card, Quality, Resolution, No lens effects, Keep my graphics) at the
+//   first Play, and whenever the profile changed since the last Play (GraphicsSignature);
+// - otherwise a value the player changed in the game since the launcher wrote it is kept;
+// - in VR, a few values are always set, whatever the pick: Window, no V-Sync, no frame
+//   generation, no dynamic resolution, Reflex off on NVIDIA, and the VR upscaling (vr_aa.txt or
+//   Automatic, ChooseVrAa).
+// "Keep my graphics" in VR keeps the game's values as they are now (as set in the game), with
+// those VR values; in Flat it puts back the values from before the mod (the mod off).
+
+enum class GraphicsSource { Profile, Original, KeptAsSet, SetInGame, VrNeeds, VrUpscaling };
+
+inline const char* GraphicsSourceName(GraphicsSource s) {
+    switch (s) {
+        case GraphicsSource::Profile: return "the launcher's pick";
+        case GraphicsSource::Original: return "from before the mod (Keep my graphics, Flat)";
+        case GraphicsSource::KeptAsSet: return "kept as set in the game (Keep my graphics)";
+        case GraphicsSource::SetInGame: return "changed in the game since the last Play, kept";
+        case GraphicsSource::VrNeeds: return "VR needs it";
+        case GraphicsSource::VrUpscaling: return "VR upscaling";
+        default: return "";
+    }
+}
+
+// The GraphicsKeys() name for `name`, or nullptr (values from a file are only taken for these).
+inline const wchar_t* GraphicsKeyOf(const std::wstring& name) {
+    for (const wchar_t* key : GraphicsKeys()) {
+        if (name == key) return key;
+    }
+    return nullptr;
+}
+
+// The pick a Play wrote: when it is the same at the next Play, the game's changes are kept.
+inline std::wstring GraphicsSignature(const Profile& p, bool flat) {
+    return (flat ? std::wstring(L"flat ") : std::wstring(L"vr ")) + ProfileText(p);
+}
+
+struct PlannedValue {
+    const wchar_t* key;
+    uint32_t value;
+    GraphicsSource source;
+    bool present = false;  // the game's registry has it (only those are written: this build's)
+    uint32_t was = 0;      // its value before
+    bool Write() const { return present && was != value; }
+};
+
+struct GraphicsInputs {
+    Profile profile;
+    bool flat = false;
+    bool nvidia = false;
+    VrAa vrAa = VrAa::Keep;
+    Values current;            // the game's registry now
+    Values originals;          // before the mod's first change
+    Values lastWritten;        // what the last Play left; empty: none recorded
+    std::wstring lastProfile;  // GraphicsSignature at that Play
+    std::wstring pick;         // this Play's GraphicsSignature; empty: of `profile` (before a window fit)
+    bool force = false;        // the pick wins everywhere (the Default button)
+    bool gameFgPerEye = false; // game-fg: the game's FrameGen is left to the pick in VR (routed per eye)
+};
+
+// The keys a VR anti-aliasing pick sets (ApplyVrAa).
+inline std::vector<const wchar_t*> VrAaKeys(VrAa aa) {
+    switch (aa) {
+        case VrAa::Smaa:
+        case VrAa::Dlaa:
+        case VrAa::FsrNative: return {L"UpscaleMethod", L"AA"};
+        case VrAa::Fsr:
+        case VrAa::Dlss:
+        case VrAa::Xess: return {L"UpscaleMethod", L"UpscaleQuality", L"AA"};
+        default: return {};
+    }
+}
+
+inline std::vector<PlannedValue> PlanGraphics(const GraphicsInputs& in) {
+    const bool vr = !in.flat;
+    std::vector<PlannedValue> plan;
+    const auto find = [](const Values& values, const wchar_t* key, uint32_t* out) {
+        for (const auto& [name, v] : values) {
+            if (std::wcscmp(name, key) == 0) {
+                *out = v;
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto put = [&](const wchar_t* key, uint32_t value, GraphicsSource source) {
+        const wchar_t* known = GraphicsKeyOf(key);
+        if (!known) return;
+        for (PlannedValue& p : plan) {
+            if (std::wcscmp(p.key, known) == 0) {
+                p.value = value;
+                p.source = source;
+                return;
+            }
+        }
+        plan.push_back({known, value, source});
+    };
+    if (in.profile.own) {
+        for (const auto& [name, value] : vr ? in.current : in.originals) {
+            put(name, value, vr ? GraphicsSource::KeptAsSet : GraphicsSource::Original);
+        }
+    } else {
+        for (const auto& [name, value] : GraphicsValues(in.profile, vr, in.nvidia, VrAa::Keep)) {
+            put(name, value, GraphicsSource::Profile);
+        }
+    }
+    // The same pick as at the last Play: what the player changed in the game since then stays.
+    const bool samePick =
+        !in.force && !in.lastWritten.empty() && in.lastProfile == (in.pick.empty() ? GraphicsSignature(in.profile, in.flat) : in.pick);
+    if (samePick) {
+        for (PlannedValue& p : plan) {
+            if (p.source != GraphicsSource::Profile && p.source != GraphicsSource::Original) continue;
+            uint32_t now = 0, wrote = 0;
+            if (find(in.current, p.key, &now) && find(in.lastWritten, p.key, &wrote) && now != wrote) {
+                p.value = now;
+                p.source = GraphicsSource::SetInGame;
+            }
+        }
+    }
+    if (vr) {
+        for (const wchar_t* key : {L"Fullscreen", L"ExclusiveFullscreen", L"WindowMaximized", L"VSync",
+                                   L"FrameGen", L"DLSSG", L"DynamicResolutionTargetFPS"}) {
+            // game-fg: where the mod routes the game's frame generation per eye, FrameGen is the pick's.
+            if (in.gameFgPerEye && std::wcscmp(key, L"FrameGen") == 0) continue;
+            put(key, 0, GraphicsSource::VrNeeds);
+        }
+        if (in.nvidia) put(L"ReflexMode", 0, GraphicsSource::VrNeeds);
+        // The VR upscaling, over the values so far (Smaa keeps an AA that is off).
+        Values values;
+        for (const PlannedValue& p : plan) values.push_back({p.key, p.value});
+        for (const wchar_t* key : VrAaKeys(in.vrAa)) {
+            uint32_t now = 0;
+            if (!find(values, key, &now) && find(in.current, key, &now)) values.push_back({key, now});
+        }
+        ApplyVrAa(in.vrAa, &values);
+        for (const wchar_t* key : VrAaKeys(in.vrAa)) {
+            uint32_t value = 0;
+            if (find(values, key, &value)) put(key, value, GraphicsSource::VrUpscaling);
+        }
+    }
+    for (PlannedValue& p : plan) p.present = find(in.current, p.key, &p.was);
+    return plan;
+}
+
+// One launcher-log line for a planned value: "ShadowQuality 3 (the launcher's pick), written, was 0".
+inline std::string PlannedLine(const PlannedValue& p) {
+    std::string line;
+    for (const wchar_t* c = p.key; *c; ++c) line += static_cast<char>(*c);  // the names are ASCII
+    line += " " + std::to_string(p.value) + " (" + GraphicsSourceName(p.source) + ")";
+    if (!p.present) line += ", not in this game's settings: not written";
+    else if (p.Write()) line += ", written, was " + std::to_string(p.was);
+    else line += ", already so";
+    return line;
 }
 
 // --- Safe mode ------------------------------------------------------------------------

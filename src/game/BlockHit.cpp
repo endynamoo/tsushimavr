@@ -1,4 +1,5 @@
 #include "game/BlockHit.h"
+#include "game/TrainingYardGame.h"
 #include "feature/Feature.h"
 #include "game/JinArms.h"
 #include "game/SlowMotion.h"
@@ -1686,6 +1687,8 @@ bool Meets(uintptr_t request) {
         at.blades,
         !held ? "no blade" : g_twoHands ? "both hands" : "one hand", g_before,
         held && reverse ? " (reverse grip)" : "");
+    if (guard != blade::Guard::None) training::Note(training::Skill::Block);
+    if (guard == blade::Guard::Perfect) training::Note(training::Skill::Parry);
     // A perfect the mod judged with the game's guard up (the asked guard still held, or LB down):
     // the hit goes to the game, whose grade of it is made its perfect parry (DodgeWindowGame.cpp)
     // with its slow motion and counter. Met by the mod, the hit would be dropped before the game

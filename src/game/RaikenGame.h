@@ -21,6 +21,9 @@ namespace tsv::raiken {
 // The control thread: raiken.txt (on while there) and calibration.ini's text (empty: none).
 void SetSettings(bool exists, const std::string& text);
 void SetCalibration(const std::string& ini);
+// calibration.ini's height (eye_height_cm, else height_from_span_cm), cm; 0 when not there. Any
+// thread (the crouch's standing height, Crouch.h).
+float CalibratedHeightCm();
 // Any thread: a copy of raiken.txt's settings.
 Settings Current();
 // Any thread: raiken.txt has it on.

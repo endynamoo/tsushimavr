@@ -556,10 +556,14 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
 void Install(uintptr_t base) {
     g_base = base;
     FindSpray(base);
+    fragment::Install(base);
     g_installed.store(true, std::memory_order_release);
 }
 
+void HideLater(uintptr_t person, const char* why) { QueueHide(person, why); }
+
 void Remove() {
+    fragment::Remove();
     for (int i = 0; i < kSlots; ++i) {
         g_slots[i].giveBack.store(true, std::memory_order_relaxed);
         Free(i);
@@ -569,12 +573,65 @@ void Remove() {
 
 bool CanFly(const Settings& s, char* why, size_t size) {
     const char* no = !g_installed.load(std::memory_order_acquire) ? "the flight's code is not in"
-                     : s.fly != Fly::Puppet                       ? "`head_fly hide`"
+                     : s.fly != Fly::Puppet                       ? "not `head_fly puppet`"
                      : g_demoted.load(std::memory_order_relaxed)
                          ? "an earlier flight's write did not show (until the game restarts)"
                          : nullptr;
     if (no) std::snprintf(why, size, "%s", no);
     return no == nullptr;
+}
+
+// The flight for a neck kill (both ways a head flies): the launch from his skull now, along the
+// blade and away from the player, and one ray at the planned landing for the ground there. False
+// (the reason in `ground`) when his skull's place is not read.
+bool PlanFlight(const Cut& cut, const Settings& s, uintptr_t ignore, int skull, Launch* l, Flight* f, float* speed,
+                char* ground, size_t size) {
+    if (!JointWorld(cut.person, skull, l->at)) {
+        std::snprintf(ground, size, "his skull's place is not read");
+        return false;
+    }
+    // dismember (2026-12-14): away from the player across the ground when the blade gives no way
+    // (Kage-Kubi's kill), never down into his chest (LaunchVelocity's `away`).
+    float away[3] = {1.0f, 0.0f, 0.0f};
+    {
+        float him[3] = {}, jin[3] = {};
+        if (ReadValue(cut.person + kPlace, &him) && cut.jin && ReadValue(cut.jin + kPlace, &jin)) {
+            away[0] = him[0] - jin[0];
+            away[1] = him[1] - jin[1];
+        }
+    }
+    *speed = LaunchVelocity(s, cut.move, l->vel, away);
+    SpinAxis(l->vel, cut.blade, cut.move, l->axis);
+    const float swing = Length(cut.move);
+    const float strength = std::clamp(std::isfinite(swing) ? swing / 1000.0f : 0.0f, 0.25f, 1.25f);
+    l->spin = s.spin * strength * kDegree;
+    l->most = s.flyMost;
+    l->pop = s.pop;
+    l->popS = static_cast<float>(s.popMs) / 1000.0f;
+    float feet[3] = {};
+    const bool feetRead = ReadValue(cut.person + kPlace, &feet) && std::isfinite(feet[2]);
+    l->ground = feetRead ? feet[2] : l->at[2] - 160.0f;
+    // One ray at the planned landing for the ground there.
+    float spot[3];
+    Guess(*l, spot);
+    std::snprintf(ground, size, "his feet's %s", feetRead ? "height" : "(guessed)");
+    if (groundray::CanCast()) {
+        const float from[3] = {spot[0], spot[1], l->at[2] + kRayAbove};
+        const float to[3] = {spot[0], spot[1], l->ground - kRayBelow};
+        float hit[3], normal[3];
+        int surface = -1;
+        if (groundray::CastSolid(from, to, ignore, groundray::kGroundFlags, hit, normal, &surface) &&
+            std::isfinite(hit[2]) && hit[2] > l->ground - kGroundBelowFeet && hit[2] < l->ground + kGroundAboveFeet) {
+            std::snprintf(ground, size, "a ray at the landing, %+.0f cm from his feet", hit[2] - l->ground);
+            l->ground = hit[2];
+        } else {
+            std::snprintf(ground, size, "his feet's (the ray at the landing met no ground near)");
+        }
+    } else {
+        std::snprintf(ground, size, "his feet's (no ray on this thread)");
+    }
+    *f = Plan(*l);
+    return true;
 }
 
 bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, char* text, size_t size) {
@@ -610,41 +667,11 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, char* text, size_
     uintptr_t palette = 0;
     if (!ReadValue(cut.person + kPalette, &palette) || palette < 0x10000) return refuse("his pose cannot be found");
     const uintptr_t output = palette + kPaletteFirst;
-    // The launch, from his skull now.
     Launch l;
-    if (!JointWorld(cut.person, skull, l.at)) return refuse("his skull's place is not read");
-    const float speed = LaunchVelocity(s, cut.move, l.vel);
-    SpinAxis(l.vel, cut.blade, cut.move, l.axis);
-    const float swing = Length(cut.move);
-    const float strength = std::clamp(std::isfinite(swing) ? swing / 1000.0f : 0.0f, 0.25f, 1.25f);
-    l.spin = s.spin * strength * kDegree;
-    l.most = s.flyMost;
-    l.pop = s.pop;
-    l.popS = static_cast<float>(s.popMs) / 1000.0f;
-    float feet[3] = {};
-    const bool feetRead = ReadValue(cut.person + kPlace, &feet) && std::isfinite(feet[2]);
-    l.ground = feetRead ? feet[2] : l.at[2] - 160.0f;
-    // One ray at the planned landing for the ground there.
-    float spot[3];
-    Guess(l, spot);
+    Flight f;
+    float speed = 0.0f;
     char ground[96];
-    std::snprintf(ground, sizeof(ground), "his feet's %s", feetRead ? "height" : "(guessed)");
-    if (groundray::CanCast()) {
-        const float from[3] = {spot[0], spot[1], l.at[2] + kRayAbove};
-        const float to[3] = {spot[0], spot[1], l.ground - kRayBelow};
-        float hit[3], normal[3];
-        int surface = -1;
-        if (groundray::CastSolid(from, to, ignore, groundray::kGroundFlags, hit, normal, &surface) &&
-            std::isfinite(hit[2]) && hit[2] > l.ground - kGroundBelowFeet && hit[2] < l.ground + kGroundAboveFeet) {
-            std::snprintf(ground, sizeof(ground), "a ray at the landing, %+.0f cm from his feet", hit[2] - l.ground);
-            l.ground = hit[2];
-        } else {
-            std::snprintf(ground, sizeof(ground), "his feet's (the ray at the landing met no ground near)");
-        }
-    } else {
-        std::snprintf(ground, sizeof(ground), "his feet's (no ray on this thread)");
-    }
-    const Flight f = Plan(l);
+    if (!PlanFlight(cut, s, ignore, skull, &l, &f, &speed, ground, sizeof(ground))) return refuse(ground);
     // A slot: a free one, else the one resting longest (its head is hidden on his body instead).
     int si = -1;
     for (int i = 0; i < kSlots && si < 0; ++i) {
@@ -744,7 +771,16 @@ void Bleed(const Cut& cut, const Settings& s, bool flying, int bloodOption, char
     uintptr_t hashes = 0;
     int chestIndex = -1;
     const int low = cut.neck >= 0 ? cut.neck : cut.skull;
-    const uint64_t chest = RigOf(cut.person, &joints, &hashes) ? ChestJoint(hashes, joints, low, &chestIndex) : 0;
+    uint64_t chest = RigOf(cut.person, &joints, &hashes) ? ChestJoint(hashes, joints, low, &chestIndex) : 0;
+    // dismember (2026-12-14): with the head hidden (`head_fly clean`) the neck is not collapsed, so
+    // the spray goes on the stump's own joint, his neck's base.
+    if (!flying && hashes && cut.neck >= 0 && cut.neck < joints) {
+        uint64_t neckHash = 0;
+        if (ReadValue(hashes + static_cast<uintptr_t>(cut.neck) * 8, &neckHash) && neckHash) {
+            chest = neckHash;
+            chestIndex = cut.neck;
+        }
+    }
     char spray[200];
     bool sprayOn = false, trailOn = false;
     if (bloodOption != 1) {
@@ -754,8 +790,9 @@ void Bleed(const Cut& cut, const Settings& s, bool flying, int bloodOption, char
         char sw[96] = "", tw[96] = "";
         sprayOn = Spray(s, cut.person, chest, sw, sizeof(sw));
         trailOn = flying && s.trail && Spray(s, cut.person, dismember::kHeadJoint, tw, sizeof(tw));
-        std::snprintf(spray, sizeof(spray), "the spray %s on his chest (joint %d)%s%s%s", sprayOn ? "STARTED" : "NOT started",
-                      chestIndex, sprayOn ? "" : ": ", sprayOn ? "" : sw,
+        std::snprintf(spray, sizeof(spray), "the spray %s on his %s (joint %d)%s%s%s", sprayOn ? "STARTED" : "NOT started",
+                      chestIndex == cut.neck && !flying ? "neck stump" : "chest", chestIndex,
+                      sprayOn ? "" : ": ", sprayOn ? "" : sw,
                       !flying || !s.trail ? "" : trailOn ? ", and on the flying head" : ", NOT on the flying head");
         if (sprayOn) std::snprintf(spray + std::strlen(spray), sizeof(spray) - std::strlen(spray), " (%s)", sw);
     }
@@ -790,11 +827,12 @@ void Bleed(const Cut& cut, const Settings& s, bool flying, int bloodOption, char
 
 void Step(uint64_t now) {
     if (!g_installed.load(std::memory_order_acquire)) return;
+    fragment::Step(now);
     // The stumps' pulses.
     for (Bleeding& b : g_bleeds) {
         if (!b.person) continue;
         if (b.next >= b.pulses) {
-            Log("%s: %llX the stump bled %d of %d pulse(s)%s%s; sprays: %d of %d on his chest, %d on the flying "
+            Log("%s: %llX the stump bled %d of %d pulse(s)%s%s; sprays: %d of %d at his neck (chest or stump), %d on the flying "
                 "head%s%s",
                 kName, static_cast<unsigned long long>(b.person), b.placed, b.pulses - 1,
                 b.last[0] ? "; the last refused: " : "", b.last, b.sprays, b.tried, b.trails,

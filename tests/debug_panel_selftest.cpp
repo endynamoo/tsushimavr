@@ -87,8 +87,12 @@ void Lines() {
     s.frameGenHeld = true;
     Check("lines: FSR frame gen held off in VR", dp::FrameGenLine(s).text == "Frame gen: game ON, held off in VR, reproj 27/s" &&
                                                      dp::FrameGenLine(s).colour.r == dp::kYellow.r);
+    s.frameGenPerEye = true;  // game-fg
+    Check("lines: the game's frame gen per eye is green", dp::FrameGenLine(s).text == "Frame gen: game ON, per eye, reproj 27/s" &&
+                                                              dp::FrameGenLine(s).colour.g == dp::kGreen.g);
+    s.frameGenPerEye = false;
     s.frameGenLeftAlone = true;
-    Check("lines: FSR frame gen left alone is red", Has(dp::FrameGenLine(s).text, "NOT held off") &&
+    Check("lines: FSR frame gen not read is red", Has(dp::FrameGenLine(s).text, "not read (dropped)") &&
                                                         dp::FrameGenLine(s).colour.r == dp::kRed.r);
     s.frameGenHeld = s.frameGenLeftAlone = false;
     s.dlssg = true;

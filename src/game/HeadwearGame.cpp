@@ -1,4 +1,5 @@
 #include "game/HeadwearGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 #include "core/SwitchFiles.h"
 
 #include <windows.h>
@@ -359,8 +360,8 @@ void MakeHooks(const Config& c) {
     if (!g_installed.load(std::memory_order_acquire)) return;
     if (!g_skipsTried && g_found.skips()) {
         g_skipsTried = true;
-        g_siteA = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteA), &OnSiteA);
-        g_siteB = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteB), &OnSiteB);
+        g_siteA = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteA), TSV_PERF_MID(OnSiteA, "HeadwearGame: OnSiteA"));
+        g_siteB = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteB), TSV_PERF_MID(OnSiteB, "HeadwearGame: OnSiteB"));
         const bool both = g_siteA && g_siteB;
         if (!both) {
             g_siteA = {};
@@ -376,10 +377,10 @@ void MakeHooks(const Config& c) {
     if (c.probe && !g_observeTried && g_skipsReady.load(std::memory_order_acquire)) {
         g_observeTried = true;
         if (g_found.observeD()) {
-            g_siteD = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteD), &OnSiteD);
+            g_siteD = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteD), TSV_PERF_MID(OnSiteD, "HeadwearGame: OnSiteD"));
         }
         if (g_found.observeE()) {
-            g_siteE = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteE), &OnSiteE);
+            g_siteE = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteE), TSV_PERF_MID(OnSiteE, "HeadwearGame: OnSiteE"));
         }
         Log("%s: the probe's read-only hooks on the draw lists D +0x%X %s, E +0x%X %s", kName,
             g_found.siteD, g_siteD ? "made" : "NOT made", g_found.siteE,

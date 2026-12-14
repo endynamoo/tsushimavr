@@ -1,4 +1,5 @@
 #include "game/SneakNotice.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -172,7 +173,7 @@ void InstallNotice(uintptr_t base) {
     for (size_t i = 0; i < kSiteCount; ++i) {
         if (Matches(kSites[i].checkAt, kSites[i].check, sizeof(kSites[i].check))) {
             g_hooks[i] =
-                safetyhook::create_mid(reinterpret_cast<void*>(base + kSites[i].at), &OnRate);
+                safetyhook::create_mid(reinterpret_cast<void*>(base + kSites[i].at), TSV_PERF_MID(OnRate, "SneakNotice: OnRate"));
         }
         made += g_hooks[i] ? 1 : 0;
     }
@@ -230,11 +231,19 @@ void SetRunCrouch(bool on) { g_runCrouch.store(on, std::memory_order_relaxed); }
 bool RunCrouchOn() { return g_runCrouch.load(std::memory_order_relaxed); }
 
 namespace {
-std::atomic<bool> g_tapRequest{false};
+std::atomic<int> g_taps{0};
+std::atomic<int> g_press{0};
 }  // namespace
 
-void RequestTap() { g_tapRequest.store(true, std::memory_order_relaxed); }
-bool TakeTapRequest() { return g_tapRequest.exchange(false, std::memory_order_relaxed); }
+void PostTap() { g_taps.fetch_add(1, std::memory_order_relaxed); }
+int TakeTaps() { return g_taps.exchange(0, std::memory_order_relaxed); }
+void RequestPress(int act) { g_press.store(act, std::memory_order_relaxed); }
+int TakePress() { return g_press.exchange(0, std::memory_order_relaxed); }
+
+bool DecisionFresh() {
+    const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= kCrouchFreshMs;
+}
 
 int CrouchRead() {
     const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);

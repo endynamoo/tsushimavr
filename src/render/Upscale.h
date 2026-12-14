@@ -218,8 +218,14 @@ inline const char* GameTemporalName(unsigned aa, unsigned method) {
 // The start's line: which anti-aliasing is in effect and why (the launcher's rule,
 // LauncherCore.h ChooseVrAa: SMAA in stereo, native or alternating, as the game keeps one
 // history for both eyes). `native`: native stereo `on` runs; `pairs`: stereo_on.txt.
-inline std::string ModeLine(unsigned aa, unsigned method, bool native, bool pairs) {
+// `perEye`: upscale.txt `fsr per_eye` (each eye its own FSR context under native stereo).
+inline std::string ModeLine(unsigned aa, unsigned method, bool native, bool pairs, bool perEye = false) {
     const char* temporal = GameTemporalName(aa, method);
+    const bool fsr = method == 2 || (method == 0 && aa == 5);
+    if (native && perEye && fsr) {
+        return std::string(temporal) +
+               " with native stereo, each eye its own FSR context (upscale.txt fsr per_eye; native stereo's default)";
+    }
     if (native) {
         if (temporal) return std::string(temporal) + " with native stereo on (see the warning below)";
         return std::string(GameAaName(aa)) +
@@ -278,6 +284,10 @@ struct RouteIn {
     bool gameReset = false;
     float gameFrameMs = 0.0f;
     uint64_t nowMs = 0;
+    // ns-pairs-drop: the newest right render's camera cut is native stereo's own (history_cut=,
+    // the game had none). It is there for the passes both eyes share; the twin's history is the
+    // right eye's alone, so its dispatch does not start over for it.
+    bool rightOwnCut = false;
 };
 
 struct Route {
@@ -288,6 +298,7 @@ struct Route {
     float frameMs = 0.0f;   // the dispatch's frame time as sent
     bool frameByMod = false;
     bool sameEyeTwice = false;  // the last routed dispatch was the same eye (out of step for 1)
+    bool cutKept = false;   // ns-pairs-drop: the game's reset was native stereo's own cut: not sent
 };
 
 struct EyeRouter {
@@ -333,7 +344,10 @@ struct EyeRouter {
         r.sameEyeTwice = lastEye == e;
         lastEye = e;
         const bool stale = lastMs[e] != 0 && in.nowMs - lastMs[e] > kStaleMs;
-        const bool reset = in.gameReset || fresh[e] || stale || !in.ownPrev[e];
+        // ns-pairs-drop: the right eye's reset from native stereo's own cut is not the game's.
+        const bool gameReset = in.gameReset && !(e == 1 && in.rightOwnCut);
+        r.cutKept = in.gameReset && !gameReset;
+        const bool reset = gameReset || fresh[e] || stale || !in.ownPrev[e];
         r.resetByMod = reset && !in.gameReset;
         r.reset = reset;
         const bool frameOk = std::isfinite(in.gameFrameMs) && in.gameFrameMs >= 1.0f && in.gameFrameMs <= 1000.0f;

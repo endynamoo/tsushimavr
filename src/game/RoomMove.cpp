@@ -1,4 +1,5 @@
 #include "game/RoomMove.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -1002,7 +1003,7 @@ void OnCopy(SafetyHookContext& ctx) {
 void Install(uintptr_t base) {
     if (std::memcmp(reinterpret_cast<const void*>(base + kOffset), kBytes, sizeof(kBytes)) ==
         0) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kOffset), &OnCopy);
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kOffset), TSV_PERF_MID(OnCopy, "RoomMove: OnCopy"));
     }
     g_ready.store(static_cast<bool>(g_hook));
     Log("room: %s", g_hook ? "ready (room_scale.txt turns it on)" : "NOT ready");

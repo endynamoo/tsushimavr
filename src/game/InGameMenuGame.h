@@ -11,8 +11,9 @@
 // (Pixels, PanelPose, Lasers, through xr/MainMenuXr.h InGameLayers).
 namespace tsv::ingamemenu {
 
-// Reads menu_button.txt in `dir` (the game folder) once, and adds the Equipment page. XR thread,
-// before the first XrUpdate.
+// Reads menu_button.txt in `dir` (the game folder) once, and adds the Equipment page's place (the
+// mod's gear, read only, until the VR inventory, GameInventoryGame.cpp, puts its own page there).
+// XR thread, before the first XrUpdate.
 void Setup(const std::wstring& dir);
 
 // menu_button.txt this start.
@@ -27,9 +28,22 @@ using PageFn = PageContent (*)();
 using RowFn = bool (*)(const std::string& id, std::string* status);
 
 // Adds a page to the first page's right column (kMaxPages at most, in the order added), or
-// replaces the page of the same name (the equipment work's Equipment page replaces the
-// placeholder). `row` may be null (a page of text). Any thread; shown at the next opening.
-void AddPage(const std::string& name, PageFn content, RowFn row);
+// replaces the page of the same name (the VR inventory's Equipment page replaces the read-only
+// one). `row` may be null (a page of text). `refreshMs` > 0: while the page is shown, its content
+// is asked again that often (CurrentAsk() == Ask::Refresh), for pages that show live numbers.
+// Any thread; shown at the next opening.
+void AddPage(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs = 0);
+
+// A page of that name has been added. Any thread.
+bool HasPage(const std::string& name);
+
+// Shows page `name`: at once when the panel is up, else the panel opens on it as soon as it may
+// (no game menu screen, the VR main menu or the controls guide up; menu_button.txt vr). Dropped,
+// and logged, after kPageAskMs. Any thread (a row handler too: a link to another page).
+void OpenPage(const std::string& name, const char* why);
+
+// Inside a PageFn: why its content is asked (Open, Row, Refresh). Open otherwise.
+Ask CurrentAsk();
 
 // Closes the panel (a row's handler that leads elsewhere: the controls guide). Any thread but
 // inside XrUpdate's lock (the row handlers are called outside it).
@@ -46,7 +60,7 @@ struct XrIn {
     int gameMenuScreen = -1; // the first menu screen up (GameMenu.h ids; -1 none), for the log
     float timeScale = -1.0f; // the game's time scale (for the log)
     bool cutscene = false;   // a scripted camera (no pause: a movie would run on)
-    bool anyDown = false;    // a trigger, a grip, A, B, X or Y down (the let-go after closing)
+    Buttons down;            // the triggers, grips, A/X and B/Y down now (the let-go after closing)
     vrmenu::Ray ray[2];
     float trigger[2] = {0.0f, 0.0f};
     float stickY = 0.0f;
@@ -62,7 +76,9 @@ struct XrIn {
 struct XrOut {
     bool startToGame = false;  // the pad's START this frame
     bool shown = false;        // the panel is up: the game gets a neutral pad
-    bool holdPad = false;      // closed, but not let go yet: the game gets a neutral pad
+    bool holdPad = false;      // closed, a button from then not let go yet (held, below)
+    Buttons held;              // those buttons: kept from the game each until its own release;
+                               // the sticks and the rest of the pad are the game's at once
     bool pressedStart = false; // Game menu sent the game's START (for the log's fast-travel hint)
     // A game menu screen is up (menu_button.txt `screen`): the player's own buttons and sticks
     // go straight to the game, past the mod's blocks, so its menus can always be left.
@@ -75,6 +91,9 @@ XrOut XrUpdate(const XrIn& in);
 
 // The panel is up (any thread; the last XR frame's).
 bool Shown();
+// The panel is up on the added page `name` (any thread, lock-free; the last XR frame's): a page
+// that changes the view while it is shown (the samurai creator's preview).
+bool PageShown(const std::string& name);
 // A game menu screen is up and menu_button.txt `screen` is on: the headset shows the game's image
 // on the floating screen instead of Jin's eyes (any thread; the last XR frame's).
 bool GameMenuScreen();

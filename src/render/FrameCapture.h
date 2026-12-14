@@ -42,6 +42,11 @@ struct RenderedView {
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
     flame::Shown flame;    // Chi-Homura's own fire (render/FlameMath.h), in this image
+    // fsr_framegen.txt (render/FsrFrameGen.h): the game camera this image was drawn with (the
+    // pose's rows: forward, left, up, position in cm) and when it was posed (QueryPerformanceCounter).
+    bool cameraKnown = false;
+    float camera[16] = {};
+    int64_t cameraQpc = 0;
 };
 
 struct Frame {
@@ -66,6 +71,12 @@ struct Frame {
     // flash, drawn before the UI pass) is kept grey on the quads (xr/HudLayout.h NeutralUi).
     bool neutralUi = false;
     bool depth = false;  // the game's main depth of the same frame is in SlotDepth (native stereo)
+    // fsr_framegen.txt (render/FsrFrameGenGame.h): the ticket of this eye's FSR dispatch before
+    // its present (its motion vectors and depth copied there); 0: none.
+    uint64_t fgTicket = 0;
+    // game-fg (render/GameFrameGenGame.h): the ticket of this eye's made frame from the game's own
+    // frame generation (its generation ran with this image, on the same fence); 0: none.
+    uint64_t fgGame = 0;
     RenderedView view;
 };
 
@@ -124,6 +135,7 @@ ID3D12Resource* SlotDepth(int slot);
 struct Stats {
     uint64_t submitted = 0;
     uint64_t skipped = 0;
+    uint64_t failed = 0;  // of the skipped: a slot's recording failed (CaptureRecovery.h)
     uint64_t shown = 0;     // Acquire calls that returned a new image
     uint64_t repeated = 0;  // Acquire calls that returned the held image again
     uint64_t shownImages = 0;  // distinct images shown (a new pair is 2, a mono image 1)

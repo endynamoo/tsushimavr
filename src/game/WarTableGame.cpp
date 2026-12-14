@@ -11,9 +11,11 @@
 #include <string>
 
 #include "common/Log.h"
+#include "game/SpawnZonesGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/ModSaveGame.h"
+#include "game/OverrunGame.h"
 #include "game/Territory.h"
 #include "game/WarTable.h"
 #include "game/WarUpgrades.h"
@@ -47,6 +49,8 @@ std::atomic<int> g_raidsPending{0};  // raids held since the last save (the book
 std::string g_lastBuffs = "?";       // g_mu
 std::string g_lastUpgrades;          // g_mu
 bool g_lookSaid = false;             // g_mu
+war::You g_you;                      // g_mu: the player's last place seen (the map's ring)
+uint64_t g_youMs = 0;                // g_mu: when
 
 std::string ReadAll(const std::wstring& path, bool* there) {
     std::ifstream f(path, std::ios::binary);
@@ -108,6 +112,7 @@ war::TableIn InLocked(const std::vector<tt::Place>& places) {
     in.sw = g_sw;
     in.worn = WornLocked(war::Count(places));
     in.nowMs = GetTickCount64();
+    in.you = g_you;
     return in;
 }
 
@@ -123,7 +128,15 @@ ingamemenu::PageContent Content() {
     if (!g_rowClicked) {
         g_view = war::View::Map;
         const war::Tally t = war::Count(places);
-        Log("wartable: opened (%d freed, %d occupied, %d raided)", t.freed, t.occupied + t.clearing, t.raided);
+        if (g_you.known) {
+            Log("wartable: opened (%d freed, %d occupied, %d raided); you at (%.0f, %.0f) m, seen %llu s ago, "
+                "facing %.0f deg (0 east, 90 north)",
+                t.freed, t.occupied + t.clearing, t.raided, g_you.x / 100.0f, g_you.y / 100.0f,
+                static_cast<unsigned long long>((GetTickCount64() - g_youMs) / 1000), g_you.yaw * 57.29578f);
+        } else {
+            Log("wartable: opened (%d freed, %d occupied, %d raided); where you are is not known yet: no ring",
+                t.freed, t.occupied + t.clearing, t.raided);
+        }
     }
     g_rowClicked = false;
     const war::TableIn in = InLocked(places);
@@ -138,6 +151,11 @@ bool Row(const std::string& id, std::string* status) {
     switch (ask.what) {
         case war::RowAsk::What::ShowMap: g_view = war::View::Map; return true;
         case war::RowAsk::What::ShowLoadouts: g_view = war::View::Loadouts; return true;
+        case war::RowAsk::What::MarkZone:
+            spawnzones::AskMark();
+            Log("wartable: \"Mark a zone here\" (zones.txt)");
+            if (status) *status = "A zone is marked here (zones.txt).";
+            return true;
         case war::RowAsk::What::Wear: break;
         default: return false;
     }
@@ -200,7 +218,19 @@ void ReadSwitch(const std::wstring& dir) {
     }
     const std::vector<tt::Place> places = TheBook().Snapshot();
     const std::wstring folder = modsave::PlayerFolder();
+    // The player's place for the map's ring: the camera's eye (overrun's, fresh within 3 s),
+    // kept when it goes stale (the menu pauses the game), so the ring stays where you stood.
+    float eye[3] = {}, yaw = 0.0f;
+    const bool seen = overrun::LastView(eye, &yaw);
     std::lock_guard lock(g_mu);
+    if (seen) {
+        g_you.known = true;
+        g_you.x = eye[0];
+        g_you.y = eye[1];
+        g_you.facing = true;
+        g_you.yaw = yaw;
+        g_youMs = GetTickCount64();
+    }
     // The war table's save, once the mod's save folder is known (and again if it changes).
     if (!folder.empty() && folder + war::kSaveFile != g_savePath) {
         g_savePath = folder + war::kSaveFile;

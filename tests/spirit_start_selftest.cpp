@@ -178,6 +178,63 @@ std::vector<Row> Ride(int done, int32_t rideRow, int32_t reformRow = kRowNone) {
     return rows;
 }
 
+// A dismount of the player's own during the ride (the owner, 2026-12-11): SaddleWatch, then
+// FindTrigger's OwnDismount.
+void TestOwnDismount() {
+    SaddleWatch w;
+    // Before the ride (the camp, the ridge): riding and on foot count for nothing.
+    Check("own: before the ride, in the saddle: nothing", !w.Update(1, false, 1000));
+    Check("own: before the ride, on foot for long: nothing", !w.Update(0, false, 5000) && !w.rode());
+    // The ride begun but never seen in the saddle (a pass that missed it): no trigger.
+    Check("own: the ride, on foot, never seen riding: nothing", !w.Update(0, true, 6000) && !w.Update(0, true, 9000));
+    // In the saddle, then off.
+    Check("own: the ride in the saddle: nothing yet", !w.Update(1, true, 10000) && w.rode());
+    Check("own: off the horse at once: not yet", !w.Update(0, true, 10100));
+    Check("own: an unread pass neither counts nor breaks", !w.Update(-1, true, 10500));
+    Check("own: off under the settle: not yet", !w.Update(0, true, 10100 + kOwnDismountSettleMs - 1));
+    Check("own: off for the settle: the trigger", w.Update(0, true, 10100 + kOwnDismountSettleMs));
+    // Back in the saddle before the settle (a bump, a cutscene's mount): starts over.
+    SaddleWatch b;
+    b.Update(1, true, 1000);
+    b.Update(0, true, 1100);
+    b.Update(1, true, 1500);
+    Check("own: back in the saddle starts over", !b.Update(0, true, 1600) && !b.Update(0, true, 1600 + kOwnDismountSettleMs - 1) &&
+                                                     b.Update(0, true, 1600 + kOwnDismountSettleMs));
+    // A checkpoint puts the ride's rows back: forgotten until the ride and the saddle again.
+    SaddleWatch c;
+    c.Update(1, true, 1000);
+    c.Update(0, false, 1100);
+    Check("own: the ride's rows went back: forgotten", !c.rode() && !c.Update(0, true, 5000));
+    c.Reset();
+    Check("own: reset", !c.rode());
+
+    // FindTrigger: the ride begun (its row active or complete) and the watch's word.
+    Found f = FindTrigger(Ride(30, kRowActive), false, true);
+    Check("own: the ride active and off the horse: the trigger",
+          f.trigger == Trigger::OwnDismount && Has(f.why, "off the horse") &&
+              Has(f.why, "t_ride_through_cavalry_first_beachhead"));
+    f = FindTrigger(Ride(31, kRowComplete, kRowActive), false, true);
+    Check("own: later in the charge: the trigger", f.trigger == Trigger::OwnDismount);
+    Check("own: the ride not begun: none (the camp's own dismounts)",
+          FindTrigger(Ride(16, kRowNone), false, true).trigger == Trigger::None);
+    Check("own: not said: none (the dismount waited for)",
+          FindTrigger(Ride(30, kRowActive), false, false).trigger == Trigger::None);
+    // The game's own dismount names itself first.
+    std::vector<Row> rows = Ride(36, kRowComplete, kRowComplete);
+    SetInvasionRow(&rows, 36, kDismountMarkers[0].id, kRowActive);
+    Check("own: the archer's shot first", FindTrigger(rows, false, true).trigger == Trigger::Dismount);
+    // Before a skip's: the player's own dismount is what happened.
+    Check("own: before the skip's word", FindTrigger(Ride(30, kRowActive), true, true).trigger == Trigger::OwnDismount);
+    // The sequence starts the black on it as on the dismount.
+    Sequence seq;
+    Seen s;
+    s.now = 1000;
+    s.armed = true;
+    s.trigger = true;
+    const Act a = seq.Update(s);
+    Check("own: the sequence fades to black", a.fadeOut && seq.step() == Step::FadeOut);
+}
+
 void TestSkipTrigger() {
     // A skip before the ride: the ride row none, whatever the count.
     Check("skip: an early cutscene skipped (5 rows): none", FindTrigger(Ride(5, kRowNone), true).trigger == Trigger::None);
@@ -1008,6 +1065,7 @@ int main() {
     TestMarkers();
     TestTrigger();
     TestSkipTrigger();
+    TestOwnDismount();
     TestHappy();
     TestTimeouts();
     TestFailures();

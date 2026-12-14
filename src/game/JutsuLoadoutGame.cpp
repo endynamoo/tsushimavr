@@ -1,0 +1,265 @@
+#include "game/JutsuLoadoutGame.h"
+
+#include <windows.h>
+
+#include <filesystem>
+#include <mutex>
+#include <string>
+
+#include "common/Log.h"
+#include "core/SwitchFiles.h"
+#include "game/Equipment.h"
+#include "game/EquipmentGame.h"
+#include "game/InGameMenuGame.h"
+#include "game/ItemBannerGame.h"
+#include "game/JutsuGame.h"
+#include "game/KiGame.h"
+#include "game/Liberation.h"
+#include "game/ModSaveGame.h"
+
+namespace tsv::jutsu::loadout {
+namespace {
+
+constexpr const char* kName = "jutsu loadout";
+constexpr const wchar_t* kFolder = L"TsushimaVR Jutsu";
+constexpr const wchar_t* kExt = L".jutsu";
+constexpr const wchar_t* kCurrent = L"current";
+constexpr uint64_t kEveryMs = 1000;
+
+std::mutex g_mu;  // everything below
+Settings g_settings;
+bool g_settingsRead = false;
+Loadout g_loadout = Default();
+std::string g_from = "the first-run loadout (no record read yet)";
+bool g_dirty = false;            // current.jutsu to write
+handsigns::Config g_signs;       // the hand-sign table now
+PageState g_page;
+std::wstring g_folder;           // the records' folder ("" until the save folder is known)
+uint32_t g_handledReads = 0, g_handledWrites = 0;
+bool g_feedSeen = false;
+bool g_pageAdded = false;
+
+std::wstring Wide(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring out(n > 0 ? static_cast<size_t>(n) : 0, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), n);
+    return out;
+}
+
+// Beside the player's saves, as the territory book's: the mod's save folder when in use, else
+// <game>\TsushimaVR Save\<id>\ (never Documents: Steam Cloud). Empty before the game built it.
+std::wstring Folder(const std::wstring& dir) {
+    std::wstring player = modsave::PlayerFolder();
+    if (player.empty() || dir.empty()) return {};
+    if (modsave::ActiveWhere() == modsave::Where::Mod) return modsave::WithSlash(player) + kFolder + L"\\";
+    while (!player.empty() && (player.back() == L'\\' || player.back() == L'/')) player.pop_back();
+    const size_t cut = player.find_last_of(L"\\/");
+    const std::wstring id = cut == std::wstring::npos ? player : player.substr(cut + 1);
+    if (id.empty()) return {};
+    return modsave::WithSlash(dir) + modsave::kFolderName + L"\\" + id + L"\\" + kFolder + L"\\";
+}
+
+// g_mu held.
+bool WriteLocked(const std::wstring& stem, const char* why) {
+    if (g_folder.empty()) return false;
+    std::string err;
+    const std::wstring path = g_folder + stem + kExt;
+    if (!equipment::WriteAtomic(std::filesystem::path(path), SaveText(g_loadout), &err)) {
+        Log("%s: the record could NOT be written (%s, %s): %ls", kName, why, err.c_str(), path.c_str());
+        return false;
+    }
+    return true;
+}
+
+// g_mu held. A record read: true if it was there and whole.
+bool ReadLocked(const std::wstring& stem, Loadout* out, int* bad) {
+    if (g_folder.empty()) return false;
+    std::string text;
+    if (!equipment::ReadText(std::filesystem::path(g_folder + stem + kExt), &text)) return false;
+    return LoadText(text, out, bad);
+}
+
+// g_mu held: the loadout of a save the game just read.
+void LoadForSlot(const std::string& slot) {
+    const std::string stem = liberation::SlotStem(slot);
+    Loadout l;
+    int bad = 0;
+    if (!stem.empty() && ReadLocked(Wide(stem), &l, &bad)) {
+        g_from = "the record of " + slot;
+    } else if (ReadLocked(kCurrent, &l, &bad)) {
+        g_from = "current.jutsu (" + slot + " has no record of its own yet)";
+    } else {
+        l = Default(g_settings.slots);
+        bad = 0;
+        g_from = "the first-run loadout (every jutsu you have; no record yet)";
+    }
+    const int dropped = Fit(&l, g_settings.slots);
+    g_loadout = l;
+    Log("%s: the game read %s: %s: %s%s%s", kName, slot.c_str(), g_from.c_str(), Describe(g_loadout).c_str(),
+        bad ? (", " + std::to_string(bad) + " line(s) not understood").c_str() : "",
+        dropped ? (", " + std::to_string(dropped) + " taken off to fit jutsu_loadout.txt's slots").c_str() : "");
+    g_dirty = true;  // current.jutsu follows the save in play
+}
+
+// --- The page (ingamemenu::AddPage) -------------------------------------------------------------
+
+PageIn PageInput() {
+    PageIn in;
+    Settings settings;
+    handsigns::Config signs;
+    {
+        std::lock_guard lock(g_mu);
+        settings = g_settings;
+        signs = g_signs;
+    }
+    in.settings = settings;
+    in.unit = ki::Unit();
+    for (int i = 0; i < kSpells; ++i) {
+        const Spell s = static_cast<Spell>(i);
+        const Rule r = CostNow(s);
+        in.spells[i].cost = r.cost;
+        in.spells[i].smokeFirst = r.smokeFirst;
+        in.spells[i].selfPays = r.selfPays;
+        in.spells[i].clap = ClapWords(signs, SpellId(s));
+    }
+    return in;
+}
+
+ingamemenu::PageContent Content() {
+    PageIn in = PageInput();
+    Loadout l;
+    PageState st;
+    {
+        std::lock_guard lock(g_mu);
+        if (ingamemenu::CurrentAsk() == ingamemenu::Ask::Open) g_page = PageState{};
+        l = g_loadout;
+        st = g_page;
+    }
+    in.loadout = &l;
+    return Build(st, in);
+}
+
+bool Row(const std::string& id, std::string* status) {
+    const RowAsk a = ParseRow(id);
+    std::lock_guard lock(g_mu);
+    switch (a.what) {
+        case RowAsk::What::List:
+            g_page = PageState{};
+            return true;
+        case RowAsk::What::Pick:
+            g_page.view = View::Detail;
+            g_page.spell = a.spell;
+            return true;
+        case RowAsk::What::Equip:
+        case RowAsk::What::TakeOff: {
+            const Change c = a.what == RowAsk::What::Equip ? Equip(&g_loadout, a.spell, g_settings.slots)
+                                                           : TakeOff(&g_loadout, a.spell);
+            const bool ok = c == Change::Equipped || c == Change::TakenOff;
+            const SpellInfo* info = InfoOf(a.spell);
+            const std::string name = Known(g_loadout, a.spell) && info ? info->name : "???";
+            *status = ok ? name + (c == Change::Equipped ? " equipped." : " taken off.")
+                         : std::string("Not changed: ") + ChangeName(c) + ".";
+            Log("%s: the Jutsu page %s %s: %s; the loadout now: %s", kName,
+                a.what == RowAsk::What::Equip ? "equips" : "takes off", SpellId(a.spell), ChangeName(c),
+                Describe(g_loadout).c_str());
+            if (ok) g_dirty = true;
+            return ok;
+        }
+        default: return false;
+    }
+}
+
+}  // namespace
+
+void SetHandSigns(const handsigns::Config& config) {
+    std::lock_guard lock(g_mu);
+    g_signs = config;
+}
+
+void Tick(const std::wstring& dir) {
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    if (last && now - last < kEveryMs) return;
+    last = now;
+
+    // The switch.
+    bool there = false;
+    const std::string text = switches::SwitchText(dir, kSwitchFile, &there);
+    const Settings s = ParseSettings(there, text);
+    if (!g_pageAdded) {
+        g_pageAdded = true;
+        ingamemenu::AddPage(kPage, Content, Row);
+    }
+    std::lock_guard lock(g_mu);
+    if (!g_settingsRead || s.on != g_settings.on || s.slots != g_settings.slots) {
+        g_settingsRead = true;
+        g_settings = s;
+        const int dropped = Fit(&g_loadout, s.slots);
+        if (dropped) g_dirty = true;
+        Log("%s: jutsu_loadout.txt %s: %s, %d slots%s; the loadout: %s (from %s)%s", kName,
+            there ? "read" : "not there", s.on ? "ON (only equipped jutsu cast; the VR menu's Jutsu page)"
+                                               : "OFF (every jutsu casts, as before the loadout)",
+            s.slots, dropped ? (", " + std::to_string(dropped) + " taken off to fit").c_str() : "",
+            Describe(g_loadout).c_str(), g_from.c_str(),
+            s.unknown ? (", " + std::to_string(s.unknown) + " word(s) not understood").c_str() : "");
+    }
+
+    // The records beside the saves.
+    const std::wstring folder = Folder(dir);
+    if (folder != g_folder) {
+        g_folder = folder;
+        if (!folder.empty()) Log("%s: its records: %ls", kName, folder.c_str());
+    }
+    const equipment::SlotFeed feed = equipment::SlotFeedNow();
+    if (!g_feedSeen) {
+        g_feedSeen = true;
+        g_handledReads = 0;  // a read before the first tick is still this start's load
+        g_handledWrites = feed.writes;
+        if (!feed.hooked) Log("%s: the game's save slot reads and writes are not seen (equipment's hooks): one loadout "
+                              "for every save (current.jutsu)", kName);
+    }
+    if (!g_folder.empty() && feed.reads != g_handledReads) {
+        g_handledReads = feed.reads;
+        if (!feed.lastRead.empty()) LoadForSlot(feed.lastRead);
+    }
+    if (!g_folder.empty() && feed.writes != g_handledWrites) {
+        g_handledWrites = feed.writes;
+        const std::string stem = liberation::SlotStem(feed.lastWritten);
+        if (!stem.empty() && WriteLocked(Wide(stem), feed.lastWritten.c_str())) {
+            Log("%s: saved with the game's %s: %s", kName, feed.lastWritten.c_str(), Describe(g_loadout).c_str());
+        }
+    }
+    if (g_dirty && !g_folder.empty() && WriteLocked(kCurrent, "current")) g_dirty = false;
+}
+
+Gate Ask(Spell spell) {
+    std::lock_guard lock(g_mu);
+    const Gate g = Check(g_loadout, spell, g_settings.on);
+    if (g == Gate::Refused) {
+        Log("%s: %s REFUSED: not equipped (equip it on the VR menu's Jutsu page; jutsu_loadout.txt off lets every "
+            "jutsu cast); equipped: %s",
+            kName, SpellName(spell), Describe(g_loadout).c_str());
+    } else if (g == Gate::Discover) {
+        Log("%s: %s is a secret not found yet: this cast goes and finds it", kName, SpellId(spell));
+    }
+    return g;
+}
+
+void Found(Spell spell) {
+    bool equipped = false;
+    bool isNew = false;
+    {
+        std::lock_guard lock(g_mu);
+        isNew = loadout::Found(&g_loadout, spell, g_settings.slots, &equipped);
+        if (isNew) g_dirty = true;
+        if (isNew) {
+            Log("%s: SECRET FOUND: %s, %s; the loadout: %s", kName, SpellName(spell),
+                equipped ? "equipped in a free slot" : "every slot is taken: equip it on the Jutsu page",
+                Describe(g_loadout).c_str());
+        }
+    }
+    if (isNew) itembanner::Show(std::string("Secret jutsu: ") + SpellName(spell));
+}
+
+}  // namespace tsv::jutsu::loadout

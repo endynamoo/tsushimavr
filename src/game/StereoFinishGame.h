@@ -24,6 +24,10 @@ void Apply(bool there, const std::string& text);
 void BeforeSecond(bool folded, const float d[3]);
 void AfterSecond();
 
+// The fog pass (its thread): fog_history=1's right-eye textures are swapped in for the pass
+// running on this thread now (fix/ns-right-fsr-missing: our cut is kept from its history weight).
+bool FogOwnNow();
+
 // The 10 s line (with B11's), only while a word is on.
 void Log10s();
 

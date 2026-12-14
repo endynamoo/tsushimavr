@@ -456,3 +456,171 @@ but objects the game makes the instance from through their own vtable (+0x5A3760
 image. The table's line now reads `k:PLAYABLE(vtable +0x..., +0x10 ...)`. When no spray plays, each
 pulse puts two of the gash's spots (9 cm, 1.5 x) at the stump and 10 cm below it instead of one.
 
+
+## Bout 322: why the puppet head stretches, and the clean cut (2026-12-14, fix/dismember-meshes)
+
+The owner: "I wanted to finish dismemberment. It works, but strangely, and there's still a mingling of
+meshes when the heads pop off and the limbs pop off."
+
+**What bout 322 shows** (bout322_part1.mp4, 690.5 to 697 s; tsushimavr.3.log 11:53:17, two Kage-Kubi kills
+on SpikeShieldmen): the head rises straight up off the body, and a tube of neck skin, wide under the jaw
+and narrowing to a point at the collar, joins it to the body for as long as it flies. Then it falls back
+onto the corpse. The log: `launched 450 cm/s (0 0 450)`, `plans to land 0 cm out`, `rest 0 cm from the
+neck`. Kage-Kubi's kill carries no blade motion, so the only velocity was the lift. Another kill (bout 9.log,
+an Archer) launched at `(-336 -328 -163)`: down into the chest.
+
+**Root cause: the game's skin weights.** The tube is not a seam choice. The mesh weights were read from the
+player's own unpacked copy (`mongols_01_head.xmesh` submesh `AEB11B81D91337A7`, 14107 vertices, and
+`mongols_neck_stump.xmesh` `8DBA54A0386D65B0`, the metadata in `core_common.sprig.xpps`; a research script,
+the format as the MIT-licensed public Ghost of Tsushima Blender Toolkit (Dave349234) reads it; nothing
+of it is in the repository). Their indices are the rig's joints: 0-8 the spine and chest, 9-13 the neck,
+14-531 the head, 532 and 567 the clavicles.
+
+| Head mesh vertices | Count | Height | Joint 9's share (median) |
+|---|---|---|---|
+| head only | 12760 | 156-181 cm | 0 |
+| neck and head | 612 | 152-167 cm | 0.41 |
+| chest or clavicle and neck | 527 | 146-157 cm | 0.53 |
+| chest or clavicle, neck and head | 61 | 156-163 cm | 0.45 |
+| chest or clavicle only | 119 | 141-154 cm | 0 |
+
+Joint 9 (c_neck) carries about half the weight both of the ring that blends into the chest and of the ring
+that blends into the skull. One palette poses every mesh of his, so joint 9 can only be in one place: with
+the body (the head's ring is drawn from the body to the flying head, the bout 322 tube), with the head (the
+chest's ring is drawn from the collar to the head), or collapsed to a point at either. The game's neck
+stump is no better. It is weighted to the neck (9, 10, 11), the clavicles and **head joints** (15, 210-217:
+251 of its 1004 vertices), so it stretches towards a flying head too. A simulation over the real triangles
+(body still, head moved 2 m) measured the stretched area for each arrangement: about 3300 to 7000 cm² of
+head mesh and 3300 to 7600 cm² of stump in every one (today's two-sided collapse: 3400 and 5100). No joint
+arrangement parts this mesh cleanly. The game's own decapitation (the Halberdman's head row) works because
+its flying head is **a model of its own**: the body keeps its skeleton, hides the head groups and shows the
+stump, which then sits exactly as authored.
+
+**The fix: the clean cut (`head_fly clean`, the default).** A neck kill on a kind with no game head row now
+does what the game's own decapitation does to the body: his head, hair and gear groups are hidden with the
+game's own group worker (their meshes, physics and attachments), his neck stump is shown, and **his skeleton
+is not touched**. The stump is drawn as the game authored it, the neck ring is gone with the head group, and
+nothing stretches or mingles. The blood is the same (spots at the cut, pulses at the stump), and the spray now
+plays at the stump's own joint, his neck's base, since nothing is collapsed. The Halberdman's head still
+flies, because it is the game's own separate piece. `head_fly puppet` keeps the old flight for A/B. It now
+always leaves the body: at least 250 cm/s across the ground (away from the player when the blade gives no
+way, as in Kage-Kubi's kill) and at least half of `head_lift` up. Its neck still stretches.
+
+**What a flying head needs (research, not built).** A head that falls on its own needs his head meshes in
+a model of its own. There are two leads:
+1. **A piece from his own model.** DISMEMBER makes its piece with `+0x5A3B10(data, ...)`, where data is the
+   row's entity template. Its resource array is `[data+0x10]` (0x20-byte entries, count `[data+0x18]`).
+   A template whose model is his own, with only his head groups shown on the piece, would be a real head.
+   The arm rows' pieces prove the rest: their own skeleton, physics and despawn.
+2. **Per-skin palettes.** Each skin of a model has its own section of the GPU palette. The skin records are
+   0xD0 bytes at `[[person+0x6A0]+8]`, and each one's offset `+0x9C` is set at `+0x5793B0` by its joint
+   count `[[rec+0x10]]`. The skinned draw's binder `+0xAAD940` reads that offset through `+0x9D8770`. If
+   the sections are filled on the CPU, the head's skins could take the flying head's matrices while the
+   stump's and the body's keep the body's. Where they are filled is not found yet.
+
+**Logs:** `dismember: the severed head: head_fly clean (the game's own decapitation look: ...)` at the
+start. At a neck kill: `dismember: HEAD off X (...): ... his head HIDDEN, no flight (`head_fly clean`, the
+default): hid H of G head group(s) ..., 0 head(s) still shown after (reads back); showed 1 neck stump(s) of
+1; ...; the neck bleeds: ...; the spray STARTED on his neck stump (joint J)`.
+
+## The flying head's own palette (2026-12-14, feat/flying-head)
+
+The owner: "Clean stump with truly flying head." The clean cut (above) keeps the stump as authored but
+has no flying head. This section is the research and the build of the head that flies apart from it.
+
+**The leads, weighed.**
+
+| Lead | Verdict |
+|---|---|
+| A second copy of his model, or the game's own head prop | No head prop exists for the basic classes (DISMEMBER.md "The head's groups"). Spawning a second person or model by a partial path is the SPAWN-NEVER-APPEARS.md risk. Rejected |
+| The game's fragment system with a head piece from his own model | A row's piece is spawned from an entity template whose model is a separate file. A template re-pointed at his model would need its model, physics and group-visibility layout, none of it read yet, and a crash cannot be seen without a live run. Kept as the next lead if this one fails |
+| Our gadget renderer with the game's head mesh | Needs his head's vertex and index buffers and weights read from GPU memory at run time, and our own lighting. Less faithful (no game shadows or lighting). Rejected |
+| **A separate palette for his head's meshes** (the dismember agent's lead 2) | **Built.** The game draws his head, lit, shadowed and depth-tested as always. Only the matrices that its draws read are different |
+
+**How the game skins a person** [static, v1053.9.1110.1020, read 2026-12-14]:
+
+1. Each frame, `+0x59F880(…, binding, part, …)` (the draw lists call it once per frame per binding) asks
+   `+0x5793B0` for the palette's size. That is the sum of the skin records' joint counts, and each
+   record's start is written at its `+0x9C`. It then allocates that many 0x30-byte matrices from the
+   frame ring (`[[binding+8]]`; the palette objects at `+8`/`+0x10` swap each frame) and grows the GPU
+   buffer (`[[binding+8]+8]`, `+0x7E2A20`) to fit. `[binding+0x18]` is the frame it was made for.
+2. A worker, `+0x59EC90` (list `+0x1EF2340`) or `+0x59F050` (list `+0x1EF2360`), fills it. For each
+   joint j < `[person+0x280]` - 1, it multiplies his pose ring's model matrix
+   (`[person+0x508 + 0x18 * [person+0x2DA]] + j * 0x40`) by the inverse bind
+   (`[[[person+0x2F8]+0x660]+0xA8] + j * 0x30`), turns it by his world rows (`+0x150..+0x170`) and
+   places it relative to the camera (`[MainView+0x550]`, in xmm6 or xmm14). The result is three rows
+   of four floats: world_i = row_i.xyz · v + row_i.w. Then `+0x5063C0(rows, bytes, buffer, 0)` uploads
+   it.
+3. The palette binder `+0xAAD940` (the main view's and the shadow passes' skinned draws, two callers)
+   puts the part's record start (`+0x9D8770`: `[binding+0x78] + [part+0x16] * 0xD0`, `+0x9C`) into
+   the draw's constant block at `+0x10`.
+4. The draw record's binding is his render model `[person+0x2E8]` (owner `+0x68` = the person, as
+   `head_view` found live). A part is entry i of `[binding+0x70]` (0x20 bytes; the count is
+   `[[binding+0x48]+8]`). A group's mesh range indexes these entries (`+0x9D9F90`, the group
+   workers' hide).
+
+**The build (`head_fly fragment`, the default).** It uses four mid hooks, each found by its bytes at
+its place or by a unique pattern (Decap.h `kSites`, checked on the pinned exe by `decap_selftest`). It
+spawns nothing and does not touch his skeleton.
+
+1. **The size** (`+0x59F93B`, after `+0x5793B0`): a flying head's palette is made B + L matrices big.
+   B is the game's size and L his joints less the root. It is refused when B < L, a layout not
+   understood.
+2. **The fill** (`+0x59EFC8` in the first worker, `+0x59F352` in the second, before the upload):
+   - The first time, his rows as the game posed them are kept and made absolute (plus the camera).
+   - Every frame, the copy at [B, B + L) is written: each kept row moved by the flight (x → pos + R
+     (x − skull)) and made relative to this frame's camera.
+   - The upload is raised to B + L rows.
+   - This only happens when the palette was made bigger for this frame (`[binding+0x18]`), so a head
+     taken mid-frame waits a frame and never overruns the ring.
+3. **The draw** (`+0xAADA10`, in the binder): a draw of one of his head's parts (a bit set at the cut)
+   takes start + B, but only while this frame's rows are the ones the copy went into.
+
+**What flies.** Every shown head, hair and gear group (HeadGroups.h, the same set `clean` hides) whose
+parts are all skinned by records inside his L joints. A group with attached things (children: a hat
+hung on a joint would stay on his body) or with a part that cannot be drawn from the copy is hidden
+as `clean` hides it. The stump is shown. The body, the stump and the collar keep his own palette,
+posed as the game and the ragdoll pose him, so nothing stretches. The head keeps its whole mesh as it
+was at the cut (the neck's ring included, as the game's own head piece does), turned and moved as one.
+The main view, both eyes and every shadow pass draw it the same.
+
+**The flight.** It is the puppet's closed-form path (Decap.h `Plan`): a pop, an arc along the blade
+and away from the player, bounces, a slide and a roll to rest within `fly_most`, with one ground ray at
+the landing. It runs on the world clock, so slow motion stretches it and a pause holds it. The head
+stays until his body is gone. The neck bleeds at the stump (the spray on his neck's base). There is no
+trail on the head, because the head's skeleton is not his.
+
+**Fail-safes** (each logged; the head is then hidden on his body, as `clean`):
+- the hooks are not all found;
+- his render model's owner is not him;
+- no group can fly;
+- no copy written in 500 ms;
+- copies written but no head part drawn from them in 500 ms;
+- a head draw with no palette of his (not moving or pre-skinned: it would show on the body);
+- a fault writing the game's rows (then no more flying heads until restart).
+
+At most 8 heads fly or lie about; a ninth hides the oldest's.
+
+**Not known until the headset run:**
+- whether a person's draws are ever "not moving" or pre-skinned (the stand-in check above);
+- whether the second worker's place (`+0x560` + `+0x540`) is the same absolute place as the first's
+  `+0x180` (if not, a head drawn by the second worker would be offset);
+- culling: the head is drawn with his body's bounds, so with his body out of view the head may
+  vanish (it lands within `fly_most`, 350 cm);
+- how the motion vectors look on the head's first frame (the previous palette has no copy yet).
+
+**Logs** (grep `decap\|dismember`):
+- At the start: `decap: the flying head's own palette hooked (the palette's size (+0x59F880) +0x59F93B,
+  ... the palette binder (+0xAAD940) +0xAADA10)`.
+- At a neck kill: `dismember: HEAD off X (...): ... his HEAD FLIES apart from a clean stump (`head_fly
+  fragment`, ...; slot 1; F of G head group(s) fly (P part(s) drawn from a palette of their own, L
+  joints), H hidden (...), launched ..., plans to land ...); showed 1 neck stump(s) of 1; ...`.
+- Then:
+  - `decap: X the flying head is drawn from its own palette (N sized, N copies, N parts drawn, 0 refused): the
+    stump stays on his body`;
+  - `decap: X head lands D cm from the neck after T ms`;
+  - `decap: X head rests R cm from the neck after T ms, B bounce(s) ...; it stays until his body is gone`.
+- On a fallback: `decap: X the flying head NOT drawn from its own palette: <why> (...): his head is
+  hidden on his body instead (`clean`)`, then `dismember: HEAD of X hidden after all`.
+- `head_fly clean` turns it off (the head hidden, the stump shown), and `head_fly puppet` gives the old
+  flight.

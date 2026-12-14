@@ -29,13 +29,19 @@ void Remove();
 // `extra.on` false: the file's alone again.
 void SetExtra(const Settings& extra, const std::string& who);
 
-// Genjutsu (Genjutsu.h): a hit on Jin that would kill him may be spared. `guard` is called in the
-// damage step's join (the game's thread, after jin_buffs.txt's own scaling) with Jin and his
-// health damage, and returns the damage to do instead (the same: unchanged). Puts the damage
-// hook in if it is not (never in safe mode); false if it is not in (the code not found).
-// nullptr: no guard. Any thread.
+// The lethal guards: a hit on Jin that would kill him may be spared. Genjutsu's (Genjutsu.h) and
+// the training yard's (PracticeYardGame.cpp: health kept at 1 or above while it runs). A chain:
+// each `guard` set is ADDED (once; up to 4), and in the damage step's join (the game's thread,
+// after jin_buffs.txt's own scaling) each is called in the order set, with Jin and the health
+// damage the one before left, and returns the damage to do instead (the same: unchanged). Puts
+// the damage hook in if it is not (never in safe mode); false if it is not in (the code not
+// found) or the chain is full. nullptr: every guard taken out. Any thread.
 using LethalGuard = float (*)(uintptr_t jin, float damage);
 bool SetLethalGuard(LethalGuard guard);
+// Shuradō: Kanashibari (Kanashibari.h): any hit on Jin may be changed (a bound enemy's does
+// nothing). Called in the same join before the lethal guard, with the same rules; its own slot,
+// so Genjutsu's is kept. nullptr: none. Any thread.
+bool SetHarmGuard(LethalGuard guard);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
 // P3): jin_buffs.txt's read, and its removal.

@@ -1,4 +1,5 @@
 #include "game/DodgeWindowGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -364,10 +365,10 @@ void Install(uintptr_t base) {
         }
     }
     if (!wrong) {
-        g_widenHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWidenAt), &OnWiden);
-        g_readHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kRead.offset), &OnRead);
-        g_perfectHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kPerfect.offset), &OnPerfect);
-        g_plainHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNotPerfect.offset), &OnPlain);
+        g_widenHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWidenAt), TSV_PERF_MID(OnWiden, "DodgeWindowGame: OnWiden"));
+        g_readHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kRead.offset), TSV_PERF_MID(OnRead, "DodgeWindowGame: OnRead"));
+        g_perfectHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kPerfect.offset), TSV_PERF_MID(OnPerfect, "DodgeWindowGame: OnPerfect"));
+        g_plainHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNotPerfect.offset), TSV_PERF_MID(OnPlain, "DodgeWindowGame: OnPlain"));
         if (!g_widenHook || !g_readHook || !g_perfectHook || !g_plainHook) {
             wrong = "a hook";
             g_widenHook = {};
@@ -385,9 +386,9 @@ void Install(uintptr_t base) {
         }
     }
     if (!parryWrong) {
-        g_parryWidenHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kParryWidenAt), &OnParryWiden);
-        g_parryPerfectHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kParryPerfect.offset), &OnParryPerfect);
-        g_parryPlainHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kParryPlain.offset), &OnParryPlain);
+        g_parryWidenHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kParryWidenAt), TSV_PERF_MID(OnParryWiden, "DodgeWindowGame: OnParryWiden"));
+        g_parryPerfectHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kParryPerfect.offset), TSV_PERF_MID(OnParryPerfect, "DodgeWindowGame: OnParryPerfect"));
+        g_parryPlainHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kParryPlain.offset), TSV_PERF_MID(OnParryPlain, "DodgeWindowGame: OnParryPlain"));
         if (!g_parryWidenHook || !g_parryPerfectHook || !g_parryPlainHook) {
             parryWrong = "a hook";
             g_parryWidenHook = {};
@@ -404,12 +405,12 @@ void Install(uintptr_t base) {
         }
     }
     if (!forceWrong) {
-        g_forceHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kForce.offset), &OnForce);
-        g_gradeStartHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGradeStart.offset), &OnGradeStart);
-        g_guardUpHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGuardUp.offset), &OnGuardUp);
-        g_noReversalHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNoReversal.offset), &OnNoReversal);
-        g_noWindowHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNoWindow.offset), &OnNoWindow);
-        g_guardTagHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGuardTag.offset), &OnGuardTag);
+        g_forceHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kForce.offset), TSV_PERF_MID(OnForce, "DodgeWindowGame: OnForce"));
+        g_gradeStartHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGradeStart.offset), TSV_PERF_MID(OnGradeStart, "DodgeWindowGame: OnGradeStart"));
+        g_guardUpHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGuardUp.offset), TSV_PERF_MID(OnGuardUp, "DodgeWindowGame: OnGuardUp"));
+        g_noReversalHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNoReversal.offset), TSV_PERF_MID(OnNoReversal, "DodgeWindowGame: OnNoReversal"));
+        g_noWindowHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kNoWindow.offset), TSV_PERF_MID(OnNoWindow, "DodgeWindowGame: OnNoWindow"));
+        g_guardTagHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kGuardTag.offset), TSV_PERF_MID(OnGuardTag, "DodgeWindowGame: OnGuardTag"));
         if (!g_forceHook || !g_gradeStartHook || !g_guardUpHook || !g_noReversalHook || !g_noWindowHook ||
             !g_guardTagHook) {
             forceWrong = "a hook";

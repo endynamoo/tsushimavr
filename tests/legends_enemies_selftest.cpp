@@ -11,6 +11,7 @@
 #include <iterator>
 
 #include "game/LegendsEnemies.h"
+#include "game/OniMasks.h"
 
 using namespace tsv;
 using namespace tsv::legends;
@@ -539,7 +540,75 @@ void TestCostumes() {
                                       ComposeIds(game, kMostIds + 1, extras, 3, false, out, kMostIds) == 0);
 }
 
+// Oni called by name (oni.txt's groups, the fortress): the calls kept, and what each becomes.
+void TestCalled() {
+    Called c;
+    Check("called: add", c.Add(0x10, 1000) && c.Has(0x10) && c.count() == 1);
+    Check("called: twice is once", c.Add(0x10, 2000) && c.count() == 1);
+    Check("called: never 0", !c.Add(0, 1000));
+    uintptr_t out[Called::kSize] = {};
+    Check("called: taken", c.Take(out, Called::kSize, 1000 + kCalledMs) == 1 && out[0] == 0x10);
+    Check("called: expired", c.Take(out, Called::kSize, 1000 + kCalledMs + 1) == 0 && c.count() == 0);
+    for (int i = 0; i < Called::kSize; ++i) c.Add(0x100 + static_cast<uintptr_t>(i) * 8, 5);
+    Check("called: full refuses", !c.Add(0x9999, 5) && c.count() == Called::kSize);
+    c.Remove(0x100);
+    Check("called: room after a removal", c.Add(0x9999, 5));
+    c.Clear();
+    Check("called: cleared", c.count() == 0);
+
+    Check("call: a brute seen a second swaps",
+          CallFateOf(true, true, true, false, kBrute, kSwapAfterMs) == CallFate::Swap);
+    Check("call: seen too briefly waits", CallFateOf(true, true, true, false, kBrute, 10) == CallFate::Wait);
+    Check("call: not in the world waits", CallFateOf(true, false, true, false, kBrute, 5000) == CallFate::Wait);
+    Check("call: not a person yet waits", CallFateOf(false, false, false, false, -1, 0) == CallFate::Wait);
+    Check("call: dead is done", CallFateOf(true, true, false, false, kBrute, 5000) == CallFate::Done);
+    Check("call: booked is done", CallFateOf(true, true, true, true, kOniBrute, 5000) == CallFate::Done);
+    Check("call: already Oni is done", CallFateOf(true, true, true, false, kOniArcher, 5000) == CallFate::Done);
+    Check("call: an archer becomes an Oni archer",
+          CallFateOf(true, true, true, false, kArcher, 5000) == CallFate::Swap && TargetFor(kArcher, -1) == kOniArcher);
+    Check("call: Una has no counterpart", CallFateOf(true, true, true, false, kUna, 5000) == CallFate::NoCounterpart);
+}
+
+// oni.txt `masks` (OniMasks.h): the groups found in the player's own core_common (2026-12-14).
+void TestMasks() {
+    using namespace tsv::onimasks;
+    Check("masks: a group is \"<mesh>_grp\" (the Halberdman's head, proved in game)",
+          GroupHash("mongols_06_head") == 0xF4AEE7C1FBD7F609ull);
+    Check("masks: melee 01", GroupHash("mongols_melee_oni_mask_01") == 0xACEF56F712819C96ull);
+    Check("masks: heavy", GroupHash("mongols_heavy_oni_mask") == 0x4089E2AAC61754CBull);
+    Check("masks: ranged 01 hair", GroupHash("mongols_ranged_oni_mask_01_hair") == 0x2135C60FB996A15Eull);
+    Check("masks: melee 02 rope", GroupHash("mongols_melee_oni_mask_02_rope") == 0xB6667D98DF4DD918ull);
+    const int32_t kOniArcherA = 63, kOniBerserkerA = 64, kOniBruteA = 51;
+    Check("masks: the Oni archer is ranged", Ranged(kOniArcherA) && !Ranged(kOniBerserkerA) && !Ranged(-1));
+    bool all[kSetCount] = {true, true, true, true, true};
+    bool light[kSetCount] = {false, true, true, true, true};
+    bool melee[kSetCount] = {false, true, true, false, false};
+    bool none[kSetCount] = {};
+    Check("masks: the heavies' model gets the heavy mask", Choose(all, kOniBruteA, 7) == 0);
+    bool sawArcher[kSetCount] = {}, sawMelee[kSetCount] = {};
+    for (uint64_t seed = 0x10000; seed < 0x10000 + 64 * 0x40; seed += 0x40) {
+        sawArcher[Choose(light, kOniArcherA, seed)] = true;
+        sawMelee[Choose(light, kOniBerserkerA, seed)] = true;
+    }
+    Check("masks: archers get the ranged masks, both kinds", sawArcher[3] && sawArcher[4] && !sawArcher[1] &&
+                                                               !sawArcher[2] && !sawArcher[0]);
+    Check("masks: the swords get the melee masks, both kinds", sawMelee[1] && sawMelee[2] && !sawMelee[3] &&
+                                                                 !sawMelee[4] && !sawMelee[0]);
+    Check("masks: an archer whose model has only melee masks gets one", Choose(melee, kOniArcherA, 99) == 1 ||
+                                                                            Choose(melee, kOniArcherA, 99) == 2);
+    Check("masks: none carried, none", Choose(none, kOniBerserkerA, 1) == -1);
+    Check("masks: a helmet goes under", HideUnder(1, 0xD60E54F580744EE2ull) && HideUnder(1, 0xABC4760E3FFFF9E1ull));
+    Check("masks: the long hair goes under", HideUnder(1, 0x89A217CAA12162DEull));
+    Check("masks: the head stays", !HideUnder(1, GroupHash("mongols_06_head")));
+    Check("masks: the mask's own hair stays", !HideUnder(3, GroupHash("mongols_ranged_oni_mask_01_hair")) &&
+                                                  !HideUnder(0, GroupHash("mongols_heavy_oni_hair")));
+    Check("masks: another mask's hair goes under", HideUnder(1, GroupHash("mongols_ranged_oni_mask_01_hair")));
+    Check("masks: a body part stays", !HideUnder(1, GroupHash("mongols_body_torso")) && !HideUnder(1, 12345));
+}
+
 int main() {
+    TestMasks();
+    TestCalled();
     TestCostumes();
     TestStoryBattle();
     TestPhase2();

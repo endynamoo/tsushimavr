@@ -6,6 +6,7 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "game/TrainingYardGame.h"
 #include "core/SwitchFiles.h"
 #include "xr/Comfort.h"
 #include "xr/CombatFx.h"
@@ -14,7 +15,16 @@
 #include "xr/FpsCap.h"
 #include "xr/HorseBack.h"
 #include "xr/DebugPanelLayer.h"
+#include "xr/FadeSpinnerLayer.h"
 #include "xr/HudLayer.h"
+#include "xr/UiWindowLayer.h"  // vr-ui-layer
+// vr-ui-layer: the UI capture's hand-over (feat/vr-ui-capture), built in once it is in the tree.
+#if __has_include("render/UiWindowShared.h")
+#include "render/UiWindowShared.h"
+#define TSV_VR_UI_CAPTURE 1
+#else
+#define TSV_VR_UI_CAPTURE 0
+#endif
 #include "xr/HudLayout.h"
 #include "xr/MainMenuXr.h"
 #include "xr/RideSteer.h"
@@ -62,6 +72,7 @@
 #include "game/StereoHistoryGame.h"
 #include "game/SyncStereoGame.h"
 #include "game/StereoGeometryGame.h"
+#include "render/FsrFrameGenGame.h"
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkip.h"
 #include "game/CutsceneSkipGame.h"
@@ -71,11 +82,14 @@
 #include "game/MushinGame.h"
 #include "game/MushinLocoGame.h"
 #include "game/RoomMove.h"
+#include "game/Crouch.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
 #include "game/ThumbSense.h"
+#include "game/SenseControls.h"
+#include "game/ControlsCard.h"
 #include "game/DirectAsk.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
@@ -107,6 +121,8 @@
 #include "game/GameMenuGame.h"
 #include "game/PromptStopGame.h"
 #include "game/JutsuGame.h"
+#include "game/KanashibariGame.h"
+#include "game/JutsuLoadoutGame.h"
 #include "game/KiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
@@ -145,8 +161,8 @@ void CastGhostHost();
 namespace tsv::xr {
 namespace {
 
-// The crouch tap at a run (game/Sneak.h RunCrouch, bout 230): the run ends first.
-sneak::RunCrouch g_runCrouch;
+// The crouch's press (game/Crouch.h Presser, bout 230): at a run the run ends first.
+crouch::Presser g_crouchPresser;
 
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_active{false};
@@ -291,12 +307,23 @@ std::atomic<bool> g_promptFrozen{false};
 // and this frame's floating screen shows an image that was rendered from the head (the flat UI or
 // a game menu screen in play): the image after the UI pass, without the head's overlays.
 bool g_flatUiShown = false;
+// vr-ui-layer: the VR UI window (ui_window.txt, xr/UiWindow.h): the capture's UI texture this
+// frame, and whether the in-game VR menu was up at the last frame (the HUD band gives way).
+tsv::xr::uiwindowlayer::Source g_uiWindowSource;
+bool g_uiWindowInGameLast = false;
 bool g_screenFromHead = false;
 bool g_cylinderExtension = false;
 uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
 std::atomic<float> g_gripValue[2] = {0.0f, 0.0f};  // the squeeze as read (GripValue)
 std::atomic<uint64_t> g_gripValueTick[2] = {0, 0};   // when it was read
+std::atomic<float> g_triggerValue[2] = {0.0f, 0.0f};  // the trigger as read (the Sense touch gate)
+// PSVR2 Sense controllers (game/SenseControls.h, UpdateSense): the fixes act, and the hand the
+// katana's draw follows (sense::Hand as an int).
+std::atomic<bool> g_senseFixes{false};
+std::atomic<bool> g_senseControllers{false};  // taken to be Sense (thumb sense: no thumb rest)
+std::atomic<int> g_drawHand{static_cast<int>(tsv::sense::Hand::Either)};
+std::string g_boundSourceNames;  // the thumb sources' names, for Auto (XR thread)
 std::atomic<uint64_t> g_armSprintTick{0};       // GetTickCount64 while the arm sprint drives, or 0
 std::atomic<uint64_t> g_triggerTick[2] = {0, 0};  // the same for each trigger (pulled past half)
 // The fist gate (game/FistGate.h): the player's own grips for the fists (g_gripTick is the grip
@@ -323,6 +350,8 @@ std::atomic<uint64_t> g_thumbSensorTick{0};
 // Thumb sense (game/ThumbSense.h, thumb_rest.txt): each hand's thumb as the gestures read it
 // (the XR thread writes, each PollActions), and the left one for the challenge's thread.
 namespace thumbsense = tsv::thumbsense;
+namespace sense = tsv::sense;
+namespace controlscard = tsv::controlscard;
 thumbsense::Reading g_thumb[2];
 std::atomic<int> g_leftThumbDown{-1};
 std::atomic<bool> g_leftThumbOnStick{false};
@@ -379,6 +408,15 @@ nativestereo::Settings g_reprojectSettings;  // read with g_reproject
 bool ShowingPair() {
     return g_frames[0].slot >= 0 && g_frames[0].view.vr && g_frames[1].view.vr &&
            g_frames[0].view.pair != 0 && g_frames[0].view.pair == g_frames[1].view.pair;
+}
+// Whether a frame's copied depth is the size of its image. The game's depth at its render size
+// under its upscaler (game_depth.txt scaled=1) is for the gadget meshes, whose shader reads it
+// stretched; native stereo's warp (stereo_reproject.hlsl) addresses it by the image's size.
+bool SlotDepthIsImageSize(const capture::Frame& frame) {
+    ID3D12Resource* depth = frame.slot >= 0 ? capture::SlotDepth(frame.slot) : nullptr;
+    if (!depth) return false;
+    const D3D12_RESOURCE_DESC desc = depth->GetDesc();
+    return desc.Width == frame.width && desc.Height == frame.height;
 }
 // Headset frames that showed a game image from the head, and those that showed a pair
 // (ShownCounts, for native stereo's health).
@@ -704,7 +742,22 @@ void BuzzHands() {
     for (int hand = 0; hand < 2; ++hand) {
         const float strength = g_touchBuzz[hand].load(std::memory_order_relaxed);
         const uint64_t tick = g_touchBuzzTick[hand].load(std::memory_order_relaxed);
-        if (strength > 0.0f && now - tick <= 60 && now >= g_pulseEnd[hand]) {
+        // Sense controllers (SenseControls.h): only a hand that squeezes its grip or trigger.
+        const bool senseOn = g_senseFixes.load(std::memory_order_relaxed);
+        const bool allowed = sense::TouchBuzzAllowed(senseOn, g_gripValue[hand].load(std::memory_order_relaxed),
+                                                     g_triggerValue[hand].load(std::memory_order_relaxed));
+        if (strength > 0.0f && now - tick <= 60 && !allowed) {
+            static uint64_t heldBack[2] = {}, loggedAt = 0;
+            ++heldBack[hand];
+            if (now - loggedAt >= 10000) {
+                loggedAt = now;
+                Log("sense: touch buzzes held back (no grip or trigger at %.1f): %llu left, %llu right "
+                    "(each 10 s at most)",
+                    sense::kTouchSqueeze, static_cast<unsigned long long>(heldBack[0]),
+                    static_cast<unsigned long long>(heldBack[1]));
+            }
+        }
+        if (strength > 0.0f && now - tick <= 60 && allowed && now >= g_pulseEnd[hand]) {
             // Not PulseHand: a touch does not keep the others waiting.
             const haptics::Pulse p = haptics::Shape(haptics::Category::Contact,
                                                     std::min(1.0f, strength), 30000000,
@@ -1106,23 +1159,62 @@ void CountBoundSources(XrAction action, int counts[2], std::string* names) {
     }
 }
 
-// Each hand's mode (ThumbSense.h Decide), from the bound sources and thumb_rest.txt.
+std::string ReadSmallFile(const std::wstring& path, bool* exists);  // below
+
+// The current interaction profile of a hand, as a path ("none" without a controller).
+std::string HandProfile(int hand) {
+    XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};
+    if (XR_FAILED(xrGetCurrentInteractionProfile(g_session, g_handPaths[hand], &state)) ||
+        state.interactionProfile == XR_NULL_PATH) {
+        return "none";
+    }
+    char name[XR_MAX_PATH_LENGTH] = "";
+    uint32_t size = 0;
+    if (XR_FAILED(xrPathToString(g_instance, state.interactionProfile, sizeof(name), &size, name))) {
+        return "not readable";
+    }
+    return name;
+}
+
+// Each hand's mode (ThumbSense.h Decide): thumb_rest.txt alone. What the controller reports only
+// feeds the check (ThumbSense.h ControllerOf, Check), logged and kept in tsushimavr_state.txt.
 struct ThumbSources {
     int rest[2] = {-1, -1};
     int stick[2] = {-1, -1};
-    thumbsense::Pick pick = thumbsense::Pick::Auto;
+    thumbsense::Pick pick = thumbsense::Pick::Yes;
+    thumbsense::Hardware hardware = thumbsense::Hardware::Unknown;  // from the names
     thumbsense::Mode mode[2] = {thumbsense::Mode::Rest, thumbsense::Mode::Rest};
 };
 
+// The check into tsushimavr_state.txt (thumb_rest_controller=, thumb_rest_check=) when it
+// changes; the launcher's "Check Thumb Rest Settings" reads it. The other lines are kept.
+void SaveThumbCheck(thumbsense::Controller controller, thumbsense::Mismatch mismatch) {
+    const std::wstring path = g_exeDir + vrmenu::kStateFile;
+    bool exists = false;
+    const std::string before = ReadSmallFile(path, &exists);
+    std::string text = vrmenu::WithValue(before, thumbsense::kControllerKey, thumbsense::ControllerValue(controller));
+    text = vrmenu::WithValue(text, thumbsense::kCheckKey, thumbsense::MismatchValue(mismatch));
+    if (text == before) return;
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    Log("thumb sense: %s=%s, %s=%s saved in tsushimavr_state.txt%s", thumbsense::kControllerKey,
+        thumbsense::ControllerValue(controller), thumbsense::kCheckKey, thumbsense::MismatchValue(mismatch),
+        file ? "" : " (FAILED to write)");
+}
+
 // Each sample (the XR thread): the bound sources asked once per controller (again when the
 // controllers change, and every 2 s while a hand has none), thumb_rest.txt every 2 s, and each
-// hand's thumb read into g_thumb. Logs the mode of each hand when it changes.
+// hand's thumb read into g_thumb. Logs the mode of each hand when it changes, and the check.
+// Nothing here moves a hand from the pick: no usage-time checks (2026-12-14, the horse call).
 void UpdateThumbSense(uint64_t now) {
     static ThumbSources src;
     static thumbsense::Hand hands[2];
     static uint64_t askedTick = 0, fileTick = 0;
     static bool logged[2] = {};
     static thumbsense::Mode loggedMode[2] = {};
+    static bool checked = false;
+    static thumbsense::Controller savedController = thumbsense::Controller::Unknown;
+    static thumbsense::Mismatch savedMismatch = thumbsense::Mismatch::None;
     bool changed = false;
     if (fileTick == 0 || now - fileTick >= 2000) {
         fileTick = now;
@@ -1132,7 +1224,8 @@ void UpdateThumbSense(uint64_t now) {
         if (pick != src.pick || askedTick == 0) {
             if (pick != src.pick) changed = true;
             src.pick = pick;
-            Log("thumb sense: thumb_rest.txt says %s", thumbsense::PickName(pick));
+            Log("thumb sense: thumb_rest.txt says %s%s", thumbsense::PickName(pick),
+                exists ? "" : " (no file: the thumb rest)");
         }
     }
     const bool unknownHand = src.rest[0] < 0 || src.rest[1] < 0;
@@ -1143,26 +1236,55 @@ void UpdateThumbSense(uint64_t now) {
         std::string restNames, stickNames;
         CountBoundSources(g_leftRestTouchAction, rest, &restNames);
         CountBoundSources(g_leftStickTouchAction, stick, &stickNames);
+        g_boundSourceNames = restNames + stickNames;  // Sense's Auto (UpdateSense)
         if (rest[0] != src.rest[0] || rest[1] != src.rest[1] || stick[0] != src.stick[0] ||
             stick[1] != src.stick[1]) {
             Log("thumb sense: bound to the thumb rest's touch: %s", restNames.empty() ? "nothing" : restNames.c_str());
             Log("thumb sense: bound to the stick's touch: %s", stickNames.empty() ? "nothing" : stickNames.c_str());
+            Log("thumb sense: interaction profiles: left %s, right %s", HandProfile(0).c_str(),
+                HandProfile(1).c_str());
         }
         for (int hand = 0; hand < 2; ++hand) {
             if (rest[hand] != src.rest[hand] || stick[hand] != src.stick[hand]) {
                 Log("thumb sense: the %s controller has %d thumb-rest source(s) and %d stick-touch "
                     "source(s) (-1: no controller yet)",
                     hand == 0 ? "left" : "right", rest[hand], stick[hand]);
-                hands[hand].NewController();
                 changed = true;
             }
             src.rest[hand] = rest[hand];
             src.stick[hand] = stick[hand];
         }
     }
+    {
+        // The names (Sense, Index, WMR, Vive wands): for the check only, never the mode.
+        const char* why = "";
+        const thumbsense::Hardware hw = thumbsense::HardwareOf(
+            g_senseControllers.load(std::memory_order_relaxed), g_xrSystemName, g_boundSourceNames, &why);
+        static bool hwLogged = false;
+        if (hw != src.hardware || !hwLogged) {
+            hwLogged = true;
+            if (hw != src.hardware) changed = true;
+            src.hardware = hw;
+            Log("thumb sense: by their names the controllers %s (%s; system \"%s\")",
+                hw == thumbsense::Hardware::NoRest ? "have no thumb rest" : "are not known to lack one", why,
+                g_xrSystemName);
+        }
+    }
     if (changed) {
         for (int hand = 0; hand < 2; ++hand) {
-            src.mode[hand] = thumbsense::Decide(src.pick, src.rest[hand], src.stick[hand]);
+            src.mode[hand] = thumbsense::Decide(src.pick, src.stick[hand]);
+        }
+        const thumbsense::Controller controller = thumbsense::ControllerOf(src.hardware, src.rest);
+        const thumbsense::Mismatch mismatch = thumbsense::CheckPick(src.pick, controller);
+        if (controller != thumbsense::Controller::Unknown &&
+            (!checked || controller != savedController || mismatch != savedMismatch)) {
+            checked = true;
+            savedController = controller;
+            savedMismatch = mismatch;
+            Log("thumb sense: check: thumb_rest.txt %s, the controller %s: %s%s", thumbsense::PickName(src.pick),
+                thumbsense::ControllerName(controller), thumbsense::MismatchText(mismatch),
+                mismatch == thumbsense::Mismatch::None ? "" : " (the launcher warns: Check Thumb Rest Settings)");
+            SaveThumbCheck(controller, mismatch);
         }
     }
     for (int hand = 0; hand < 2; ++hand) {
@@ -1185,21 +1307,12 @@ void UpdateThumbSense(uint64_t now) {
         const XrVector2f stick = VectorState(g_stickAction, path);
         sample.stick = std::sqrt(stick.x * stick.x + stick.y * stick.y);
         sample.stickClick = BoolState(hand == 0 ? g_leftStickClickAction : g_rightStickClickAction, path);
-        bool demoted = false;
-        g_thumb[hand] = hands[hand].Update(src.pick, src.mode[hand], sample, &demoted);
-        if (demoted) {
-            Log("thumb sense: the %s thumb rest read nothing for %llu s while the stick's touch changed "
-                "%d times: read from the stick now (thumb_rest.txt yes keeps the thumb rest)",
-                hand == 0 ? "left" : "right",
-                static_cast<unsigned long long>(thumbsense::kDeadRestMs / 1000),
-                hands[hand].deadRest().changes());
-        }
+        g_thumb[hand] = hands[hand].Update(src.mode[hand], sample);
         if (!logged[hand] || loggedMode[hand] != g_thumb[hand].mode) {
             logged[hand] = true;
             loggedMode[hand] = g_thumb[hand].mode;
-            Log("thumb sense: the %s thumb is read from %s (decided: %s, thumb_rest.txt %s)",
-                hand == 0 ? "left" : "right", thumbsense::ModeName(g_thumb[hand].mode),
-                thumbsense::ModeName(src.mode[hand]), thumbsense::PickName(src.pick));
+            Log("thumb sense: the %s thumb is read from %s (thumb_rest.txt %s)", hand == 0 ? "left" : "right",
+                thumbsense::ModeName(g_thumb[hand].mode), thumbsense::PickName(src.pick));
         }
     }
     g_leftThumbDown.store(thumbsense::DownOf(g_thumb[0].state), std::memory_order_relaxed);
@@ -2154,8 +2267,8 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             case tg::ChoiceKeeper::Step::PutBack: {
                 const int was = camera::QuickFireChoice(back);
                 Log("gadgets: the game's quick-fire choice put back to %s (%d), the player's "
-                    "own, after the throw (it was %s, %d): RB from a grip that takes nothing "
-                    "throws that, not the %s again the game's way",
+                    "own, after the throw (it was %s, %d), not the %s left as the game's "
+                    "choice (an empty grip is no RB any more: SwordButtons.h)",
                     tg::AmmoName(back), back, tg::AmmoName(was), was, tg::AmmoName(mine));
                 break;
             }
@@ -2291,6 +2404,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 }
                 break;
             case tg::Event::Thrown:
+                training::Note(training::Skill::Gadget);
                 if (hand.direct) {
                     Log("gadgets: %s let go at %.1f m/s by %s, %.0f deg right of the view and "
                         "%.0f up: made at the hand on the game's next frame (%s, no RB)",
@@ -3642,7 +3756,7 @@ float g_stingAmount = 0.0f;  // this frame's, the same for both eyes
 
 std::string ReadSmallFile(const std::wstring& path, bool* exists) {
     *exists = switches::SwitchOnAt(path);
-    char text[256] = {};
+    char text[4096] = {};  // tsushimavr_state.txt too: its writers keep every line they read
     if (*exists) {
         switches::Stream file(path, std::ios::binary);
         file.read(text, sizeof(text) - 1);  // what was read stays, ended by a 0
@@ -3961,6 +4075,59 @@ void ReadControllerOverlay() {
     capture::SetControllerInputs(controlleroverlay::Pack(inputs));
 }
 
+// --- PSVR2 Sense controllers (game/SenseControls.h, docs/PSVR2.md) -----------------------------
+//
+// Every 2 s: controller.txt, handedness.txt and no_sense_fixes.txt, and Auto's look at the names
+// (the OpenXR system and runtime, the bound sources, resolution.txt's launcher pick). Publishes
+// whether the Sense fixes act (g_senseFixes) and the hand the draw follows (g_drawHand), and
+// logs each change in one line. EXPERIMENTAL: no PSVR2 in-house.
+void UpdateSense(uint64_t now) {
+    static uint64_t readAt = 0;
+    static int saidFixes = -1, saidHand = -1, saidSense = -1;
+    if (readAt != 0 && now - readAt < 2000) {
+        return;
+    }
+    readAt = now;
+    bool exists = false;
+    const std::string controllerText = switches::SwitchText(g_exeDir, sense::kControllerFile, &exists);
+    const sense::Pick pick = sense::ParsePick(exists, controllerText);
+    bool resolutionThere = false;
+    const std::string resolution = ReadSmallFile(g_exeDir + L"resolution.txt", &resolutionThere);
+    const char* why = "";
+    const bool detected = sense::DetectSense(g_xrSystemName, g_xrRuntimeName, g_boundSourceNames,
+                                             resolution, &why);
+    const bool isSense = pick == sense::Pick::Sense || detected;
+    g_senseControllers.store(isSense, std::memory_order_relaxed);  // thumb sense: the stick
+    const bool stopped = switches::SwitchOn(g_exeDir, sense::kNoFixesFile);
+    const bool fixes = isSense && !stopped;
+    bool handThere = false;
+    const std::string handText = switches::SwitchText(g_exeDir, sense::kHandednessFile, &handThere);
+    const sense::Hand handPick = sense::ParseHand(handThere, handText);
+    const sense::Hand hand = sense::Effective(handPick, fixes);
+    g_senseFixes.store(fixes, std::memory_order_relaxed);
+    g_drawHand.store(static_cast<int>(hand), std::memory_order_relaxed);
+    if (saidSense != (isSense ? 1 : 0) || saidFixes != (fixes ? 1 : 0)) {
+        saidSense = isSense ? 1 : 0;
+        saidFixes = fixes ? 1 : 0;
+        Log("sense: the controllers are %s (controller.txt %s; Auto: %s; system \"%s\"): the PSVR2 "
+            "fixes %s",
+            isSense ? "taken to be PSVR2 Sense controllers" : "not taken to be PSVR2 Sense controllers",
+            sense::PickName(pick), why, g_xrSystemName,
+            fixes ? "ACT (a held katana's grip lets go under 0.2 for 120 ms, touch buzzes need a squeeze, "
+                    "Auto handedness is Right)"
+            : isSense ? "do NOT act (no_sense_fixes.txt)"
+                      : "do not act (nothing changes)");
+    }
+    if (saidHand != static_cast<int>(hand)) {
+        saidHand = static_cast<int>(hand);
+        Log("sense: the katana's draw follows %s (handedness.txt %s%s)",
+            hand == sense::Hand::Right  ? "the right hand only: the left grip at the hip takes the scabbard"
+            : hand == sense::Hand::Left ? "the left hand only: the right grip does not take the hilt in its scabbard"
+                                        : "whichever hand grips the hilt, as before",
+            sense::HandName(handPick), handPick == sense::Hand::Auto && fixes ? ", Right on Sense" : "");
+    }
+}
+
 // --- The VR menu (game/VrMenu.h, docs/VR-MENU.md) ------------------------------------------
 //
 // The motion controls guide in front of the player: it opens by itself once (FirstOpen) or on a
@@ -4181,9 +4348,31 @@ vrmenu::Ray PointerRay(int hand, XrTime time) {
 
 bool g_guideAsk = false;  // the hand signs' "guide" spell: open the guide next frame
 
+// The first-run controls card (game/ControlsCard.h): shown on the Settings page while
+// g_cardShowing, by itself once or by the page's "First steps card" row.
+std::atomic<bool> g_cardShowing{false};
+std::atomic<bool> g_cardAsked{false};  // asked to open; not yet seen up
+
+// controls_card_seen=1 saved, the state file's other lines kept.
+void SaveCardSeen(const char* why) {
+    const std::wstring path = g_exeDir + vrmenu::kStateFile;
+    bool exists = false;
+    const std::string text = vrmenu::WithValue(ReadSmallFile(path, &exists), controlscard::kSeenKey, "1");
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    Log("controls card: controls_card_seen=1 saved in tsushimavr_state.txt (%s)%s", why,
+        file ? "" : " (FAILED to write)");
+}
+
 // The in-game VR menu's Settings page (ingamemenu::AddPage): the switches that work in VR now.
 ingamemenu::PageContent InGameSettingsPage() {
     ingamemenu::PageContent page;
+    if (g_cardShowing.load(std::memory_order_relaxed)) {
+        page.title = controlscard::kTitle;
+        page.lines = controlscard::Lines(g_senseFixes.load(std::memory_order_relaxed));
+        page.rows.push_back({"card_done", controlscard::kRowDone, true, false, false});
+        return page;
+    }
     page.title = "Settings";
     page.lines.push_back("More settings: the launcher's Settings, and the Game menu's Options.");
     page.lines.push_back(ingamemenu::Current().mode == ingamemenu::ButtonMode::Vr
@@ -4191,6 +4380,7 @@ ingamemenu::PageContent InGameSettingsPage() {
                              : "Menu button: the game's START (menu_button.txt game).");
     page.rows.push_back({"guide", "Controls guide", true, false, false});
     page.rows.push_back({"debug", "Debug panel: show or hide", true, false, false});
+    page.rows.push_back({"card", controlscard::kRowShow, true, false, false});
     return page;
 }
 
@@ -4200,12 +4390,67 @@ bool InGameSettingsRow(const std::string& id, std::string* status) {
         ingamemenu::Close("Settings: the controls guide");
         return true;
     }
+    if (id == "card") {
+        g_cardShowing.store(true, std::memory_order_relaxed);
+        Log("controls card: shown again (Settings, First steps card)");
+        return true;
+    }
+    if (id == "card_done") {
+        g_cardShowing.store(false, std::memory_order_relaxed);
+        Log("controls card: Got it (back to Settings)");
+        return true;
+    }
     if (id == "debug") {
         debugpanellayer::ToggleShown();
         *status = "The debug panel is shown or hidden (both stick clicks do it too).";
         return true;
     }
     return false;
+}
+
+// The first-run controls card (game/ControlsCard.h): once, after 20 s of play with the hands free,
+// the in-game menu opens on the Settings page with the card up; controls_card_seen=1 is saved as
+// it is asked. The card goes back to Settings once the menu has been up and is closed.
+void UpdateControlsCard(vrmenu::Input& in, bool all, float dt) {
+    static bool read = false, seen = false;
+    static controlscard::FirstCard first;
+    if (!read) {
+        read = true;
+        bool exists = false;
+        seen = controlscard::SeenFromText(ReadSmallFile(g_exeDir + vrmenu::kStateFile, &exists));
+        const bool stopped = switches::SwitchOn(g_exeDir, controlscard::kSwitchFile);
+        Log("controls card: %s", seen      ? "already shown (controls_card_seen=1 in tsushimavr_state.txt)"
+                                 : stopped ? "not shown by itself (no_controls_card.txt; Settings has it)"
+                                           : "waits for 20 s of play with the hands free");
+        seen = seen || stopped;
+    }
+    const bool up = ingamemenu::Shown();
+    if (g_cardAsked.load(std::memory_order_relaxed) && up) {
+        g_cardAsked.store(false, std::memory_order_relaxed);
+    }
+    static bool wasUp = false;
+    if (wasUp && !up && !g_cardAsked.load(std::memory_order_relaxed)) {
+        g_cardShowing.store(false, std::memory_order_relaxed);  // closed: Settings is Settings again
+    }
+    wasUp = up;
+    if (seen || first.done()) {
+        return;
+    }
+    if (!all) {
+        in.busy = VrMenuBusy();
+    }
+    const bool gameplay = in.inPlay && !CutsceneDetected() && !in.busy.standoff && !in.busy.skip;
+    const bool free = !g_vrMenu.open() && !up && !in.busy.sword && !in.busy.bow && !in.busy.gadget &&
+                      !in.busy.reins && !all;
+    if (first.Update(seen, gameplay, free, dt)) {
+        g_cardShowing.store(true, std::memory_order_relaxed);
+        g_cardAsked.store(true, std::memory_order_relaxed);
+        ingamemenu::OpenPage("Settings", "the first-run controls card");
+        Log("controls card: OPENED by itself after %.0f s of play (the in-game menu's Settings page; "
+            "the controllers %s Sense)",
+            first.played(), g_senseFixes.load(std::memory_order_relaxed) ? "are taken as" : "are not");
+        SaveCardSeen("shown by itself once");
+    }
 }
 
 // Once an input frame, with the player's own grips, triggers, B and right stick. Says what
@@ -4280,6 +4525,8 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
             SavePlayed(save);
         }
     }
+
+    UpdateControlsCard(in, all, dt);
 
     const vrmenu::Output out = g_vrMenu.Update(in);
     if (out.event == vrmenu::Event::Opened) {
@@ -4421,6 +4668,7 @@ void CastSpell(const std::string& id, uint64_t now, bool empowered) {
 
 // jutsu.txt (game/Jutsu.h): the spells' costs and cooldowns, read again when it changes.
 void ReadJutsu() {
+    jutsu::loadout::Tick(g_exeDir);  // the jutsu loadout (JutsuLoadout.h): its own once-a-second pace
     static uint64_t last = 0;
     static bool first = true;
     static std::string seen;
@@ -4438,6 +4686,27 @@ void ReadJutsu() {
     first = false;
     seen = key;
     jutsu::SetSettings(exists, text);
+}
+
+// kanashibari.txt (game/Kanashibari.h): the secret jutsu's realm, read again when it changes.
+void ReadKanashibari() {
+    static uint64_t last = 0;
+    static bool first = true;
+    static std::string seen;
+    const uint64_t now = GetTickCount64();
+    if (!first && now - last < 1000) {
+        return;
+    }
+    last = now;
+    bool exists = false;
+    const std::string text = ReadSmallFile(g_exeDir + L"kanashibari.txt", &exists);
+    const std::string key = (exists ? "1" : "0") + text;
+    if (!first && key == seen) {
+        return;
+    }
+    first = false;
+    seen = key;
+    kanashibari::SetSettings(exists, text);
 }
 
 // ki.txt (game/Ki.h): Ki, the mod's abilities' keys, read again when it changes.
@@ -4524,6 +4793,7 @@ void ReadHandSigns() {
     }
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
+    jutsu::loadout::SetHandSigns(config);  // the VR menu's Jutsu page shows the signs
     if (!config.on) {
         if (was) g_handSigns.Reset();
         Log("hand signs: OFF (%s)", exists ? "\"off\" in hand_signs.txt" : "no hand_signs.txt");
@@ -4547,6 +4817,19 @@ void ReadHandSigns() {
         config.probe ? ", PROBE: angles logged in the stance" : "",
         config.axes ? ", AXES: each hand's x, y and z angles (some spell names y or z)" : "",
         config.builtIn ? "the built-in" : "the file's", spells.c_str());
+    {
+        // No chain may be another's or the start of another's (the shorter would cast first).
+        std::string pair;
+        const int clash = handsigns::Collisions(config, &pair);
+        if (clash > 0) {
+            Log("hand signs: %d spell chain(s) collide, the first: %s (the shorter casts first)", clash,
+                pair.c_str());
+        } else {
+            Log("hand signs: no spell chain collides with another (%d spells; out and in are both hands "
+                "tipped %.0f deg out from the middle or into it, the one-hand seal's tips)",
+                static_cast<int>(config.spells.size()), 90.0f);
+        }
+    }
     if (config.menuTap > 0.0f) {
         Log("hand signs: menutap %.1f: the clap let go within it with no sign opens the VR menu",
             config.menuTap);
@@ -4583,6 +4866,7 @@ handsigns::Busy HandSignsBusy(bool any) {
 handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadHandSigns();
     ReadJutsu();
+    ReadKanashibari();
     ReadKi();
     ki::Tick(jutsu::Base(), GetTickCount64());  // Ki's gains, regen, floor and readout (KiGame.h)
     static LARGE_INTEGER last{};
@@ -5134,6 +5418,7 @@ void PollActions(XrTime time) {
     }
     ReadControllerOverlay();
     UpdateThumbSense(GetTickCount64());  // before every gesture that reads the thumbs
+    UpdateSense(GetTickCount64());       // PSVR2 Sense controllers (SenseControls.h)
 
     input::GamepadState pad{};
     pad.a = BoolState(g_aAction, g_handPaths[1]);
@@ -5216,6 +5501,8 @@ void PollActions(XrTime time) {
         for (int side = 0; side < 2; ++side) {
             g_gripValue[side].store(grip[side], std::memory_order_relaxed);
             g_gripValueTick[side].store(GetTickCount64(), std::memory_order_relaxed);
+            g_triggerValue[side].store(side == 0 ? pad.leftTrigger : pad.rightTrigger,
+                                       std::memory_order_relaxed);
         }
         const float trigger[2] = {pad.leftTrigger, pad.rightTrigger};
         menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x,
@@ -5305,7 +5592,12 @@ void PollActions(XrTime time) {
         }
         ig.a = rawA || rawX;
         ig.b = rawB || rawY;
-        ig.anyDown = ig.a || ig.b || rawTrigger[0] > 0.3f || rawTrigger[1] > 0.3f || grip[0] > 0.5f || grip[1] > 0.5f;
+        ig.down.a = ig.a;
+        ig.down.b = ig.b;
+        for (int side = 0; side < 2; ++side) {
+            ig.down.trigger[side] = rawTrigger[side] > 0.3f;
+            ig.down.grip[side] = grip[side] > 0.5f;
+        }
         ig.headValid = g_headPoseValid.load(std::memory_order_relaxed);
         for (int i = 0; i < 3; ++i) ig.head[i] = g_headPosition[i].load(std::memory_order_relaxed);
         for (int i = 0; i < 4; ++i) ig.headQ[i] = g_headOrientation[i].load(std::memory_order_relaxed);
@@ -5324,12 +5616,23 @@ void PollActions(XrTime time) {
         }
         if (!bootMenu.shown) pad.start = inGame.startToGame;
         if (inGame.pressedStart) g_startPress.store(GetTickCount64(), std::memory_order_relaxed);
-        if (inGame.shown || inGame.holdPad) {
+        if (inGame.shown) {
             pad = input::GamepadState{};
             menu.blockPad = true;
+        } else if (inGame.holdPad) {
+            // Closed: only the buttons down at the close stay off the pad, each until its own
+            // release (InGameMenu.h LetGo). The sticks are the game's: walking comes back at once.
+            const ingamemenu::Buttons& held = inGame.held;
+            if (held.a) pad.a = pad.x = false;
+            if (held.b) pad.b = pad.y = false;
+            if (held.trigger[0]) pad.leftTrigger = 0.0f;
+            if (held.trigger[1]) pad.rightTrigger = 0.0f;
+            if (held.grip[0]) pad.leftShoulder = false;
+            if (held.grip[1]) pad.rightShoulder = false;
         }
+        // A grip still held from the menu grabs nothing until let go (MenuGrip.h keeps the mod's).
         menuHoldsGrips = menu.blockHands || menu.blockPad || bootMenu.shown || inGame.shown ||
-                         inGame.holdPad;
+                         inGame.held.grip[0] || inGame.held.grip[1];
     }
     // The fist gate (game/FistGate.h, hand_to_hand.txt fist_gate): a free fist's grip takes
     // nothing and its trigger stays off the game's pad; an empty hand closing trigger-first takes
@@ -5569,27 +5872,26 @@ void PollActions(XrTime time) {
             g_rideAimTick.store(0, std::memory_order_release);
         }
     }
-    // The right stick click's tap (the owner, 2026-12-06): the game's crouch, toggled through
-    // the game's own pad object (input::ToggleCrouch), never R3. Whose the tap is, is decided in
-    // one place (R3Tap.h): Chi-Homura's grip first (ChiHomuraGame.h); then Kage-Kubi may take it
-    // (the tanto in the right hand or at the hip): the pose job looks for its target and gives it
-    // back to the crouch when there is none (kagekubi::TakeCrouchBack, the next update); else
-    // the crouch at once. The hold (recenter) and the hold with the left stick (the D-pad) are
-    // StickShift's, as before.
+    // The right stick click's tap (the owner, 2026-12-06): the crouch's. Whose the tap is, is
+    // decided in one place (R3Tap.h): Chi-Homura's grip first (ChiHomuraGame.h); then Kage-Kubi
+    // may take it (the tanto in the right hand or at the hip): the pose job looks for its target
+    // and gives it back to the crouch when there is none (kagekubi::TakeCrouchBack, the next
+    // update). A crouch tap goes to the crouch's one decision (game/Crouch.h, run on each image of
+    // Jin: CameraProbe.cpp KeepCrouch), which asks for a press of the game's toggle here when what
+    // is wanted and what the game has differ (sneak::TakePress). The hold (recenter) and the hold
+    // with the left stick (the D-pad) are StickShift's, as before.
     {
         static bool r3Was = false;
-        const auto crouchTap = [&]() {
-            const float speed = roommove::JinSpeed();
-            const int crouched = sneak::CrouchRead();
-            const sneak::RunCrouchEvent e = g_runCrouch.Tap(sneak::RunCrouchOn(), speed, crouched);
-            if (e == sneak::RunCrouchEvent::PressNow) {
-                input::ToggleCrouch();
-            } else {
-                // Bout 230 (Sneak.h RunCrouch): at a run the game makes the crouch press a
-                // quick dip and runs on; the run ends first, with the stick let go.
-                Log("crouch: %s (%.0f cm/s, the stick %.2f, the crouch read %d)",
-                    sneak::RunCrouchName(e), speed, std::hypot(left.x, left.y), crouched);
+        const auto crouchTap = [&](const char* who) {
+            if (sneak::DecisionFresh()) {
+                sneak::PostTap();
+                return;
             }
+            // No image of Jin lately (a load, a menu, the view off): the decision cannot run, so
+            // the tap presses the game's toggle itself, as before.
+            Log("crouch: %s: the decision has not run for 0.5 s: the game's toggle pressed at once",
+                who);
+            input::ToggleCrouch("either way (not known)");
         };
         if (shift.r3 && !r3Was) {
             r3tap::Why why = r3tap::Why::Ask;
@@ -5600,39 +5902,37 @@ void PollActions(XrTime time) {
                 Log("r3: %s: decided on the next image", r3tap::WhyText(why));
             } else {
                 Log("r3: crouch (%s)", r3tap::WhyText(why));
-                crouchTap();
+                crouchTap("the right stick click's tap");
             }
         }
         if (kagekubi::TakeCrouchBack()) {
-            crouchTap();  // the pose job's "r3: crouch (...)" says why
-        }
-        if (sneak::TakeTapRequest()) {
-            crouchTap();  // the player's own crouch at a run (CameraProbe.cpp KeepCrouch)
+            crouchTap("Kage-Kubi's tap with no target");  // the pose job's "r3: crouch (...)"
         }
         r3Was = shift.r3;
         {
-            static uint64_t runCrouchTick = 0;
+            static uint64_t pressTick = 0;
             const uint64_t tick = GetTickCount64();
-            const float dt = runCrouchTick == 0 ? 0.0f
-                                                : static_cast<float>(tick - runCrouchTick) / 1000.0f;
-            runCrouchTick = tick;
+            const float dt = pressTick == 0 ? 0.0f : static_cast<float>(tick - pressTick) / 1000.0f;
+            pressTick = tick;
             const float speed = roommove::JinSpeed();
+            const int asked = sneak::TakePress();
+            if (asked != 0) {
+                const crouch::Act act = asked == 1 ? crouch::Act::Crouch : crouch::Act::Stand;
+                const crouch::Press p = g_crouchPresser.Ask(act, speed, sneak::RunCrouchOn());
+                if (p == crouch::Press::Now) input::ToggleCrouch(crouch::ActName(act));
+                if (p != crouch::Press::None) {
+                    Log("crouch: the press to %s: %s (%.0f cm/s, the stick %.2f)",
+                        crouch::ActName(act), crouch::PressName(p), speed,
+                        std::hypot(left.x, left.y));
+                }
+            }
             bool letGo = false;
-            const sneak::RunCrouchEvent e =
-                g_runCrouch.Update(dt, speed, sneak::CrouchRead(), &letGo, sneak::HipsRead());
-            if (e == sneak::RunCrouchEvent::Retry) {
-                Log("crouch: %s (%.2f s after the press, %.0f cm/s, hips %.0f cm up)",
-                    sneak::RunCrouchName(e), sneak::kWatch, speed, sneak::HipsRead());
-                input::ToggleCrouch(true);
-            } else if (e == sneak::RunCrouchEvent::PressStopped) {
-                Log("crouch: %s after %.0f ms with the stick let go (%.0f cm/s now%s)",
-                    sneak::RunCrouchName(e), g_runCrouch.stopped() * 1000.0f, speed,
-                    g_runCrouch.retried() ? ", the second try" : "");
-                input::ToggleCrouch();
-            } else if (e != sneak::RunCrouchEvent::None) {
-                Log("crouch: %s (%.2f s after the press, %.0f cm/s, the stick %.2f)",
-                    sneak::RunCrouchName(e), g_runCrouch.at(), speed,
-                    std::hypot(left.x, left.y));
+            if (g_crouchPresser.Update(dt, speed, &letGo) == crouch::Press::AfterStop) {
+                Log("crouch: the press to crouch: %s after %.0f ms with the stick let go (%.0f "
+                    "cm/s now)",
+                    crouch::PressName(crouch::Press::AfterStop),
+                    g_crouchPresser.stopped() * 1000.0f, speed);
+                input::ToggleCrouch(crouch::ActName(crouch::Act::Crouch));
             }
             if (letGo) {
                 pad.leftStickX = 0.0f;
@@ -5923,6 +6223,7 @@ void PollActions(XrTime time) {
         if (g_bowMaxDraw > 0.15f) {
             const float speed = bow::LaunchSpeed(g_bowMaxDraw);
             Log("bow: release draw=%.2f speed=%.2f m/s", g_bowMaxDraw, speed);
+            training::Note(training::Skill::BowRelease);
             PulseHand(0, 0.4f, 30000000);
             PulseHand(1, 0.6f, 40000000);
             if (TrainingMode()) {
@@ -6699,9 +7000,9 @@ HighlightSeen g_highlightSeen;  // XR thread only
 
 // game_depth.txt: whether the gadget meshes get the game's depth, logged when it changes (XR
 // thread only).
-void NoteGadgetDepth(bool on, bool frameHasDepth, bool used) {
+void NoteGadgetDepth(bool on, bool frameHasDepth, bool used, bool scaled = false) {
     static int last = -1;
-    const int now = !on ? 0 : used ? 1 : frameHasDepth ? 2 : 3;
+    const int now = !on ? 0 : used ? (scaled ? 4 : 1) : frameHasDepth ? 2 : 3;
     if (now == last) {
         return;
     }
@@ -6709,6 +7010,8 @@ void NoteGadgetDepth(bool on, bool frameHasDepth, bool used) {
     Log("game depth: the gadget meshes %s",
         now == 0   ? "have their own depth only (no game_depth.txt)"
         : now == 1 ? "are hidden behind the game's surfaces (its depth of the same image)"
+        : now == 4 ? "are hidden behind the game's surfaces (its depth of the same image, at the "
+                     "game's render size under its upscaler, read stretched)"
         : now == 2 ? "do NOT use the game's depth: native stereo warps this image"
                    : "do NOT use the game's depth yet: no copy with this image (main depth not "
                      "found, or game_depth.txt was not there at start)");
@@ -7355,6 +7658,8 @@ bool CreateHudLayer() {
     }
     // The debug panel (debug_panel.txt, xr/DebugPanelLayer.h): made when it is first on.
     debugpanellayer::Init(g_device, g_queue, g_session, g_swapchainFormat, g_exeDir);
+    // vr-ui-layer: the VR UI window reads ui_window.txt now; made the first time it is shown.
+    uiwindowlayer::Init(g_device, g_session, g_swapchainFormat, g_exeDir);
     return hudlayer::Create(g_device, g_session, g_swapchainFormat, g_swapchainWidth,
                             g_swapchainHeight, g_exeDir);
 }
@@ -7439,6 +7744,95 @@ int HudQuads(const XrView* views, uint32_t viewCount, XrCompositionLayerQuad* qu
 }
 
 // --- end of the HUD in VR ------------------------------------------------------------------
+
+// --- vr-ui-layer: the VR UI window (ui_window.txt, xr/UiWindow.h, docs/VR-UI-WINDOW.md) ------
+// The game's UI on a texture of its own (render/UiTexture.h, the capture: feat/vr-ui-capture) on
+// layers of its own: a menu world-locked and curved, the HUD a band low in view, the subtitles a
+// strip of their own.
+
+// The capture's UI for the frame shown (render/UiWindowShared.h, feat/vr-ui-capture: its two
+// textures, over black and over white, and what is on them), as the window takes it
+// (render/UiTexture.h). Built in when the capture's header is in the tree; until then there is
+// none, and only ui_window.txt's `stub` test card is shown.
+void UiCaptureNow(uiwindowlayer::Source* source) {
+    *source = uiwindowlayer::Source{};
+#if TSV_VR_UI_CAPTURE
+    if (!uiwindow::Enabled()) return;
+    uiwindow::Image image;
+    if (!uiwindow::Acquire(&image) || !image) return;
+    tsv::uitex::Meta& m = source->meta;
+    m.valid = true;
+    m.matte = true;
+    m.width = image.width;
+    m.height = image.height;
+    m.number = image.number;
+    m.gameFrame = image.frame;
+    // Stale: the eyes have the UI in them again (Frame::clean false), so the window shows none.
+    m.kind = image.stale || image.empty || !image.black ? tsv::uitex::Kind::Empty
+             : image.menu                               ? tsv::uitex::Kind::Menu
+             : image.hudOnly                            ? tsv::uitex::Kind::Hud
+                                                        : tsv::uitex::Kind::Unknown;
+    source->black = image.black;
+    source->white = image.white;
+    source->format = static_cast<DXGI_FORMAT>(image.format);
+#endif
+}
+
+// Before the headset's frame is recorded: what the window shows this frame.
+void DecideUiWindow(bool firstPerson, bool cover) {
+    UiCaptureNow(&g_uiWindowSource);
+    uiwindow::Inputs in;
+    in.play = firstPerson;
+    in.screenFromHead = g_screenFromHead;
+    in.cover = cover;
+    in.inGameMenu = g_uiWindowInGameLast;
+    in.meta = g_uiWindowSource.meta;
+    uiwindowlayer::Decide(in);
+}
+
+// While the headset's frame is recorded (after the HUD's).
+void RecordUiWindow() {
+    if (uiwindowlayer::CurrentMode() == uiwindow::Mode::Hidden) return;
+    uiwindowlayer::Record(g_list, g_srvHeap, g_uiWindowSource);
+}
+
+// While the frame's layers are put together: the window's (the HUD band and the subtitles' strip
+// in play, in the HUD quads' place and room; out of play a menu's UI on the floating screen's own
+// cylinder, just over it: the capture took it out of the screen's image).
+struct UiWindowFrame {
+    XrCompositionLayerQuad quads[2];
+    XrCompositionLayerQuad menuQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    XrCompositionLayerCylinderKHR menuCylinder{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+    const XrCompositionLayerBaseHeader* layers[2] = {};
+    uint32_t count = 0;  // the band's layers, in play
+    bool play = false;   // they take the HUD quads' place
+    const XrCompositionLayerBaseHeader* menu = nullptr;  // over the screen
+};
+
+// shown: the frame is rendered and not under the black; hudPlace: in play with the HUD shown (no VR
+// menu); screenRoom: out of play with a layer to spare.
+void UiWindowLayers(UiWindowFrame* w, const XrView* views, uint32_t viewCount, bool shown, bool hudPlace,
+                    bool screenRoom, int hudRoom, const XrCompositionLayerBaseHeader* screenLayer) {
+    const bool inPlay = hudPlace && uiwindow::ReplacesHudQuads(uiwindowlayer::CurrentMode());
+    const uint32_t room = inPlay && hudRoom > 0 ? static_cast<uint32_t>(hudRoom) : 0u;
+    if (shown && viewCount >= 2 && room > 0) {
+        const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
+                               (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
+                               (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
+        const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
+                                      views[0].pose.orientation.z, views[0].pose.orientation.w};
+        w->count = uiwindowlayer::HudLayers(g_space, head, orientation, RecenterCount(), hudlayer::CurrentSettings(),
+                                            w->quads, w->layers, std::min<uint32_t>(room, 2u));
+    } else {
+        // Not shown: the band still learns it (it comes back in front when it shows again).
+        uiwindowlayer::HudLayers(g_space, nullptr, nullptr, RecenterCount(), hudlayer::CurrentSettings(), nullptr,
+                                 nullptr, 0);
+    }
+    w->play = inPlay && w->count > 0;
+    w->menu = shown && screenRoom ? uiwindowlayer::MenuLayer(screenLayer, &w->menuQuad, &w->menuCylinder) : nullptr;
+}
+
+// --- end of the VR UI window ---------------------------------------------------------------
 
 // --- The floating UI's screen (FloatingUi.h, docs/FLOATING-UI.md) ---------------------------
 // When the game is not shown from the head (a menu, the map, a loading screen, a cutscene, a
@@ -7763,8 +8157,17 @@ const XrCompositionLayerBaseHeader* ScreenLayer(const XrView* views, uint32_t vi
                            (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
     const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
                                   views[0].pose.orientation.z, views[0].pose.orientation.w};
-    const floatui::Event event =
+    floatui::Event event =
         f.screen.Update(f.settings, show, head, floatui::Yaw(orientation), dt);
+    // vr-ui-layer: with the VR UI window (ui_window.txt), the recenter places the open screen, and
+    // the menu's UI on it, in front of the head again (the brief: "re-centred with the existing
+    // recenter").
+    static uiwindow::RecenterWatch recenter;
+    if (recenter.Changed(RecenterCount()) && show && f.screen.open && uiwindowlayer::Enabled()) {
+        f.screen.PlaceAt(head, floatui::Yaw(orientation));
+        event = floatui::Event::Placed;
+        Log("ui window: the recenter placed the floating screen in front again");
+    }
     if (event != floatui::Event::None) {
         Log("floating ui: screen %s (%s); placed %d times, glided %d; facing %.0f deg from "
             "(%.2f, %.2f, %.2f)",
@@ -8295,6 +8698,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     // title is never shown from the head; the image is on the floating screen.
     const bool titleGrade = haveGame && !perEye && titlegrade::Ready() &&
                             titlebg::GradeNow(g_frames[1].view.vr);
+    // fsr_framegen.txt (render/FsrFrameGenGame.h): a new pair's made frames, before the eyes.
+    if (haveGame && stereo && !reproject && !panel) fsrfg::Record(g_list);
     for (uint32_t eye = 0; eye < 2; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += static_cast<SIZE_T>(g_rtvFirst[eye] + imageIndex[eye]) * g_rtvSize;
@@ -8351,6 +8756,16 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 srv.ptr += static_cast<UINT64>(2 * capture::kSlots) * g_srvSize;
             }
             const XrView& overlayView = views[perEye ? eye : 1];
+            // fsr_framegen.txt: this frame shows the eye's made frame (its own heap and view).
+            ID3D12DescriptorHeap* blitHeap = g_srvHeap;
+            if (!reproject && stereo && !g_screenFromHead) {
+                ID3D12DescriptorHeap* madeHeap = nullptr;
+                D3D12_GPU_DESCRIPTOR_HANDLE madeSrv{};
+                if (fsrfg::Shown(static_cast<int>(eye), &madeHeap, &madeSrv)) {
+                    blitHeap = madeHeap;
+                    srv = madeSrv;
+                }
+            }
             if (reproject) {
                 // The middle image and its depth, moved to this eye (shaders/stereo_reproject.hlsl).
                 const capture::Frame& middle = g_frames[1];
@@ -8364,7 +8779,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 g_list->RSSetScissorRects(1, &scissor);
             }
             g_list->SetGraphicsRootSignature(g_rootSignature);
-            ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
+            ID3D12DescriptorHeap* heaps[] = {blitHeap};
             g_list->SetDescriptorHeaps(1, heaps);
             g_list->SetGraphicsRootDescriptorTable(0, srv);
             g_list->SetPipelineState(sharpBlit && !reproject ? sharpBlit : blit);
@@ -8433,10 +8848,13 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 for (const glow::Glow& marker : shown.markers) {
                     highlight::Draw(g_list, marker);
                 }
-                // The torso gadgets, worn or held, lit by this eye's game image around them.
-                // game_depth.txt (docs/GADGET-RENDER-PLAN.md): hidden behind the game's own
-                // surfaces, with the main depth copied at the same present as this image. Not
-                // while native stereo warps the image (its depth is the middle view's).
+                // The torso gadgets, worn or held, lit by this eye's game image around them and
+                // from the game's own sun or moon (light=game). game_depth.txt
+                // (docs/GADGET-RENDER-PLAN.md): hidden behind the game's own surfaces, with the
+                // main depth copied at the same present as this image (each eye its own, under
+                // native stereo's two renders too; at the game's render size under its upscaler),
+                // and then without the stand-in shapes of his arms (occluders=auto). Not while
+                // the old depth warp makes both eyes from the middle image.
                 const capture::Frame& meshFrame = g_frames[stereo ? eye : 1];
                 const gamedepth::FileSettings meshDepth = maindepth::GameDepth();
                 ID3D12Resource* meshDepthTexture =
@@ -8446,7 +8864,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 gadgetmesh::GameDepthInput meshDepthInput;
                 meshDepthInput.texture = meshDepthTexture;
                 meshDepthInput.params = gamedepth::ParamsFor(meshDepth.depth);
-                NoteGadgetDepth(meshDepth.depth.on, meshFrame.depth, meshDepthTexture != nullptr);
+                meshDepthInput.dropOccluders = !meshDepth.keepOccluders;
+                NoteGadgetDepth(meshDepth.depth.on, meshFrame.depth, meshDepthTexture != nullptr,
+                                meshDepthTexture && !SlotDepthIsImageSize(meshFrame));
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
                                  capture::SlotTexture(meshFrame.slot),
                                  meshDepthTexture ? &meshDepthInput : nullptr);
@@ -8456,7 +8876,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.
                 const capture::Frame& eyeFrame = g_frames[stereo ? eye : 1];
-                if (uiShare > 0.0f && eyeFrame.clean && eyeFrame.beforeUi) {
+                // vr-ui-layer: not while the VR UI window's band has the whole UI (no double image).
+                if (uiShare > 0.0f && eyeFrame.clean && eyeFrame.beforeUi &&
+                    !uiwindow::EyesLeaveUi(uiwindowlayer::CurrentMode(), uiwindowlayer::CurrentSettings())) {
                     D3D12_GPU_DESCRIPTOR_HANDLE after = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
                     D3D12_GPU_DESCRIPTOR_HANDLE before = after;
                     after.ptr += static_cast<UINT64>(2 * capture::kSlots + eyeFrame.slot) * g_srvSize;
@@ -8495,6 +8917,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     }
 
     RecordHud(haveGame);  // the HUD in VR
+    RecordUiWindow();     // vr-ui-layer: the VR UI window
     LogHighlight();
 
     const bool capture = g_readback[0] && ((g_frameCounter++ % 45) == 0);
@@ -8543,6 +8966,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         layerstall::Chains().Release(layerstall::Chain::Eyes);
     }
     hudlayer::Release();  // the HUD in VR
+    uiwindowlayer::Release();  // vr-ui-layer
     clock.Lap(looptiming::Stage::Images);
     return true;
 }
@@ -9122,7 +9546,8 @@ void ThreadMain() {
         maindepth::Poll();
         g_reprojectSettings = maindepth::Current();
         g_reproject = showVr && !diagnosticView && g_reprojectSettings.there && !ShowingPair() &&
-                      !PanelMode() && g_frames[1].depth && stereoreproject::Ready() &&
+                      !PanelMode() && g_frames[1].depth && SlotDepthIsImageSize(g_frames[1]) &&
+                      stereoreproject::Ready() &&
                       xr::HalfIpdMetres() > 0.0f &&
                       stereoreproject::Bind(capture::SlotTexture(g_frames[1].slot),
                                             capture::SlotDepth(g_frames[1].slot));
@@ -9132,6 +9557,23 @@ void ThreadMain() {
             Log("native stereo: the headset %s", g_reproject
                                                       ? "makes both eyes from the middle image and its depth"
                                                       : "shows the images as before");
+        }
+        // fsr_framegen.txt (render/FsrFrameGenGame.h, EXPERIMENTAL): each eye's made frame between the
+        // real pairs (matched pairs from the head only), and whether this frame shows it.
+        // fix/fsr-framegen-2: what the headset shows, for one decision with its reason
+        // (render/FsrFrameGen.h Decide; ShowingPair's conditions, each named).
+        {
+            fsrfg::GateIn gate;
+            gate.showVr = showVr && g_frames[0].slot >= 0;
+            gate.diagnostic = diagnosticView;
+            gate.leftVr = g_frames[0].view.vr;
+            gate.rightVr = g_frames[1].view.vr;
+            gate.leftPair = g_frames[0].view.pair;
+            gate.rightPair = g_frames[1].view.pair;
+            gate.reproject = g_reproject;
+            gate.panel = PanelMode();
+            fsrfg::Frame(g_device, g_exeDir, gate, g_frames,
+                         static_cast<uint64_t>(frameState.predictedDisplayPeriod));
         }
         if (showVr && !diagnosticView) {
             // Show each image, and draw the body, with the pose and frustum the image
@@ -9145,7 +9587,7 @@ void ThreadMain() {
                     g_reproject ? cameramath::EyeSample(image.head, eye,
                                                         xr::HalfIpdMetres() *
                                                             g_reprojectSettings.ipdScale)
-                                : image.head;
+                                : fsrfg::ShownHead(eye, image.head);  // the made frame's: halfway
                 view.pose.position = {head.position[0], head.position[1], head.position[2]};
                 view.pose.orientation = {head.orientation[0], head.orientation[1],
                                          head.orientation[2], head.orientation[3]};
@@ -9191,6 +9633,7 @@ void ThreadMain() {
         feature::Table().Xr(xrFrame, feature::XrPoint::AfterViews);
         const bool fadeCover = !boot.cover && boot.fadeBlack;
         const bool cover = (boot.cover || fadeCover) && MakeBlackCover();
+        DecideUiWindow(showVr || diagnosticView, cover || boot.cover);  // vr-ui-layer
 
         clock.Lap(looptiming::Stage::Acquire);  // with the native stereo bind and the boot
         bool rendered = false;
@@ -9290,38 +9733,51 @@ void ThreadMain() {
                                  : 0);
         // The stall guard (xr/LayerStall.h): the HUD on its one band quad for a while.
         if (g_stallGuard.Cut() && hudRoom > 1) hudRoom = 1;
+        // vr-ui-layer: the VR UI window (xr/UiWindowLayer.h, UiWindowLayers above).
+        g_uiWindowInGameLast = inGameCount > 0;
+        UiWindowFrame uiWindow;
+        UiWindowLayers(&uiWindow, views, viewCount, rendered && !cover, firstPerson && !diagnosticView && boot.hud && !inGameCount,
+                       !firstPerson && g_maxLayers > 1 + panelRoom + inGameCount, hudRoom, screenLayer);
+        const bool uiWindowPlay = uiWindow.play;
+        const uint32_t uiWindowCount = uiWindow.count;
+        const XrCompositionLayerBaseHeader* const* uiWindowLayers = uiWindow.layers;
+        const XrCompositionLayerBaseHeader* uiWindowMenu = uiWindow.menu;
         // None while the seamless boot's black or fade is on (the fade does not dim them).
-        const int hudCount = rendered && showVr && !diagnosticView && boot.hud && !inGameCount
+        const int hudCount = uiWindowPlay ? static_cast<int>(uiWindowCount)
+                             : rendered && showVr && !diagnosticView && boot.hud && !inGameCount
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
         const XrCompositionLayerBaseHeader* firstPersonLayers[3 + hud::kMostQuads + 3] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
-            firstPersonLayers[1 + i] =
-                reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
+            firstPersonLayers[1 + i] = uiWindowPlay ? uiWindowLayers[i]  // vr-ui-layer
+                                                    : reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
         }
-        const XrCompositionLayerBaseHeader* screenLayers[3 + 3] = {screenLayer, nullptr};
+        // vr-ui-layer: the screen, the menu's UI over it, then the panel, the banner, the VR menu.
+        const XrCompositionLayerBaseHeader* screenLayers[3 + 3 + 1] = {screenLayer, uiWindowMenu};
+        const uint32_t screenBase = uiWindowMenu ? 2u : 1u;
         if (panel) {
             firstPersonLayers[1 + hudCount] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
-            screenLayers[1] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
+            screenLayers[screenBase] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
         }
         if (banner) {
             const uint32_t at = panel ? 1u : 0u;
             firstPersonLayers[1 + hudCount + at] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
-            screenLayers[1 + at] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
+            screenLayers[screenBase + at] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
         }
         for (uint32_t i = 0; i < inGameCount; ++i) {
             firstPersonLayers[1 + hudCount + panelRoom + i] = inGameLayers[i];
-            screenLayers[1 + panelRoom + i] = inGameLayers[i];
+            screenLayers[screenBase + panelRoom + i] = inGameLayers[i];
         }
         clock.Lap(looptiming::Stage::Layers);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         endInfo.layerCount =
-            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) + panelRoom + inGameCount : 0u;
+            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : screenBase) + panelRoom + inGameCount
+                     : 0u;
         endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : screenLayers) : nullptr;
         XrCompositionLayerQuad coverQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* coverLayer = nullptr;
@@ -9343,7 +9799,28 @@ void ThreadMain() {
             endInfo.layerCount = 1u;
             endInfo.layers = &coverLayer;
         }
+        // The loading circle (xr/FadeSpinner.h) over the mod's own loading black: the black
+        // quad (the boot's or fade::ToBlack's), or the vignette's fade of fade::ToBlack and the
+        // boot. Never under the menu realm, never for the comfort fades or Kage-Kubi's. Last,
+        // on top; drawn by the compositor, so it turns at the headset rate whatever the game does.
+        XrCompositionLayerQuad spinnerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const float loadingBlack =
+            menuCount ? 0.0f
+            : cover   ? 1.0f
+                      : std::fmax(tsv::fade::Now(), seamless::FadeNow());
+        const XrCompositionLayerBaseHeader* spinnerLayer = fadespinnerlayer::Frame(
+            g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, &spinnerQuad);
+        const XrCompositionLayerBaseHeader* spinnerLayers[3 + hud::kMostQuads + 3 + 1] = {};
+        const bool spinner = spinnerLayer && endInfo.layerCount > 0 && endInfo.layerCount < g_maxLayers &&
+                             endInfo.layerCount < std::size(spinnerLayers);
+        if (spinner) {
+            for (uint32_t i = 0; i < endInfo.layerCount; ++i) spinnerLayers[i] = endInfo.layers[i];
+            spinnerLayers[endInfo.layerCount] = spinnerLayer;
+            ++endInfo.layerCount;
+            endInfo.layers = spinnerLayers;
+        }
         layerstall::Set layerSet;
+        if (spinner) layerSet.Add(layerstall::Kind::Spinner);
         if (menuCount) {
             layerSet.Add(layerstall::Kind::Menu, menuCount);
         } else if (cover) {
@@ -9351,9 +9828,14 @@ void ThreadMain() {
         } else if (rendered) {
             if (firstPerson) {
                 layerSet.Add(layerstall::Kind::Projection);
-                layerSet.Add(layerstall::Kind::Hud, static_cast<uint32_t>(hudCount));
+                if (uiWindowPlay) {  // vr-ui-layer
+                    layerSet.Add(layerstall::Kind::UiWindow, uiWindowCount);
+                } else {
+                    layerSet.Add(layerstall::Kind::Hud, static_cast<uint32_t>(hudCount));
+                }
             } else {
                 layerSet.Add(layerstall::Kind::Screen);
+                if (uiWindowMenu) layerSet.Add(layerstall::Kind::UiWindow);  // vr-ui-layer
             }
             if (panel) layerSet.Add(layerstall::Kind::Panel);
             if (banner) layerSet.Add(layerstall::Kind::Banner);
@@ -9431,6 +9913,8 @@ void ThreadMain() {
     g_active.store(false, std::memory_order_relaxed);
     DestroyFloor();
     DestroyBlackCover();
+    fadespinnerlayer::Destroy();
+    uiwindowlayer::Destroy();  // vr-ui-layer
     mainmenuxr::Destroy();
     debugpanellayer::Destroy();
     if (g_space != XR_NULL_HANDLE) {
@@ -9962,6 +10446,10 @@ float GripValue(int hand) {
     }
     return g_gripValue[hand].load(std::memory_order_relaxed);
 }
+
+bool SenseFixes() { return g_senseFixes.load(std::memory_order_relaxed); }
+
+int DrawHand() { return g_drawHand.load(std::memory_order_relaxed); }
 
 bool ArmSprintDriving() {
     const uint64_t tick = g_armSprintTick.load(std::memory_order_relaxed);

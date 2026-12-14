@@ -1,4 +1,5 @@
 #include "game/SystemicDumpGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
 
@@ -604,6 +605,9 @@ bool ReadTasks(std::vector<TaskRow>* tasks, std::string& out) {
     return true;
 }
 
+bool ZonesCode();
+ProxyTally TallyProxies(uintptr_t mgr);
+
 // --- One dump -------------------------------------------------------------------------------------
 
 Dump Take(const Settings& s, const char* why, uint64_t now) {
@@ -621,6 +625,11 @@ Dump Take(const Settings& s, const char* why, uint64_t now) {
     DumpSites(d.text, jin, haveJin, radiusCm);
     DumpRegistry(d.text, jin, haveJin, radiusCm);
     if (s.tasks) d.tasksRead = ReadTasks(&d.tasks, d.text);
+    if (s.zones) {
+        const uintptr_t mgr = Manager();
+        Line(d.text, "zones: proxies by kind: %s",
+             mgr && ZonesCode() ? TallyProxies(mgr).Text().c_str() : "not read");
+    }
     return d;
 }
 
@@ -669,6 +678,92 @@ void Light(uint64_t now) {
     std::snprintf(b, sizeof(b), "systemic: state %d, pool %d (%s), pawns %d", state, pool,
                   kind.c_str(), Get<int32_t>(Global(kPawnCount)));
     Say(b);
+}
+
+// --- The spawn-zones probe (the word `zones`; SystemicDump.h, docs/SPAWN-ZONES.md) -------------
+
+int g_zonesCode = -1;  // -1 not checked, 0 the proxy site's code is not this build's, 1 checked
+SlotWatch g_slotWatch;
+uint64_t g_lastZoneSee = 0, g_lastZoneLine = 0;
+std::string g_goneText;  // the groups taken away since the last line
+int g_goneCount = 0;
+
+bool CodeIs(uint32_t rva, const char* pattern) {
+    uint8_t bytes[64] = {};
+    const size_t n = pieces::PatternSize(pattern);
+    return n <= sizeof(bytes) && Copy(g_base + rva, bytes, n) && pieces::Matches(bytes, pattern);
+}
+
+bool ZonesCode() {
+    if (g_zonesCode < 0) {
+        const bool a = CodeIs(kProxyInstantiateRva, kProxyInstantiateCode);
+        const bool b = CodeIs(kProxySingleRva, kProxySingleCode);
+        g_zonesCode = a && b ? 1 : 0;
+        Say(std::string("systemic zones: the proxy site's instantiate (+0x5A40A0) ") +
+            (a ? "found" : "NOT found") + ", its one-at-a-time test (+0x5A3320) " +
+            (b ? "found" : "NOT found") +
+            (g_zonesCode ? ": the proxies' live instances are read" : ": no proxy is read"));
+    }
+    return g_zonesCode == 1;
+}
+
+ProxyTally TallyProxies(uintptr_t mgr) {
+    ProxyTally t;
+    int walked = 0;
+    bool cut = false;
+    for (const auto& [id, p] : ReadProxies(mgr, &walked, &cut)) {
+        bool live = false, single = false;
+        if (HeapLike(p.object)) {
+            live = HeapLike(Get<uintptr_t>(p.object + kProxyObjInstance));
+            const uintptr_t data = Get<uintptr_t>(p.object + kProxyObjData);
+            single = HeapLike(data) && SingleInstance(Get<int8_t>(data + kProxyDataInstancing));
+        }
+        t.Add(p.kind, live, single);
+    }
+    return t;
+}
+
+void Zones(uint64_t now) {
+    if (now - g_lastZoneSee < 1000) return;
+    g_lastZoneSee = now;
+    const uintptr_t mgr = Manager();
+    float jin[3] = {};
+    if (!mgr || !Place(Jin(), jin)) return;
+    const uintptr_t pools = Get<uintptr_t>(mgr + kMgrPools);
+    const int32_t count = Get<int32_t>(mgr + kMgrPoolCount);
+    if (!HeapLike(pools) || count <= 0 || count > kMostPools) return;
+    for (int32_t i = 0; i < count; ++i) {
+        const uintptr_t pool = pools + static_cast<uintptr_t>(i) * kPoolStride;
+        const uintptr_t slots = Get<uintptr_t>(pool + kPoolSlots);
+        const int32_t n = Get<int32_t>(pool + kPoolSlotCount);
+        if (!HeapLike(slots) || n <= 0 || n > 1024) continue;
+        for (int32_t k = 0; k < n; ++k) {
+            const uintptr_t slot = slots + static_cast<uintptr_t>(k) * kSlotStride;
+            const uintptr_t instance = Get<uintptr_t>(slot + kSlotInstance);
+            float at[3] = {};
+            float m = -1.0f;
+            if (HeapLike(instance) && ReadPlace(slot + kSlotPlace, at)) {
+                m = std::hypot(at[0] - jin[0], at[1] - jin[1]) / 100.0f;
+            }
+            SlotWatch::Gone gone;
+            if (g_slotWatch.See(i, k, HeapLike(instance) ? instance : 0, m, now, &gone) &&
+                g_goneCount < 24) {
+                char b[96];
+                std::snprintf(b, sizeof(b), "%spool %d at %.0f m after %.0f s",
+                              g_goneText.empty() ? "" : ", ", gone.pool, gone.lastM, gone.ageS);
+                g_goneText += b;
+                ++g_goneCount;
+            }
+        }
+    }
+    if (now - g_lastZoneLine < 10000) return;
+    g_lastZoneLine = now;
+    const std::string tally = ZonesCode() ? TallyProxies(mgr).Text() : std::string("not read");
+    char b[160];
+    std::snprintf(b, sizeof(b), "; groups gone in the last 10 s (%d): ", g_goneCount);
+    Say("systemic zones: proxies by kind: " + tally + b + (g_goneText.empty() ? "none" : g_goneText));
+    g_goneText.clear();
+    g_goneCount = 0;
 }
 
 // The spawn's start (+0x9FA9F0): rcx the pool, rdx the 4x4 it is put at, r8 the proxy's object.
@@ -782,7 +877,7 @@ void Start(const std::wstring& dir, bool safeMode) {
         return;
     }
     if (!FindCode()) return;
-    g_spawnHook = safetyhook::create_mid(reinterpret_cast<void*>(At(kSpawn)), &OnSpawn);
+    g_spawnHook = safetyhook::create_mid(reinterpret_cast<void*>(At(kSpawn)), TSV_PERF_MID(OnSpawn, "SystemicDumpGame: OnSpawn"));
     Log("%s: the spawn's log-only hook (+0x%X) %s", kTag, g_found[kSpawn].at,
         g_spawnHook ? "installed" : "FAILED (no spawn lines)");
 }
@@ -790,6 +885,33 @@ void Start(const std::wstring& dir, bool safeMode) {
 void Remove() { g_spawnHook = {}; }
 
 bool FindPieces() { return FindCode(); }
+
+bool ReadRoads(std::vector<RoadRead>* out) {
+    out->clear();
+    if (g_ready.load(std::memory_order_relaxed) != 1 || TitleWorld()) return false;
+    const uintptr_t rn = Get<uintptr_t>(Global(kRoadStore));
+    const uintptr_t data = HeapLike(rn) ? Get<uintptr_t>(rn + kRoadData) : 0;
+    if (!HeapLike(data)) return false;
+    const int32_t count = Get<int32_t>(data + kRoadCount);
+    const uintptr_t roads = Get<uintptr_t>(data + kRoads);
+    if (count <= 0 || count > kMostRoads || !HeapLike(roads)) return false;
+    for (int i = 0; i < count; ++i) {
+        const uintptr_t road = roads + static_cast<uintptr_t>(i) * kRoadStride;
+        const int32_t n = Get<int32_t>(road + kRoadPointCount);
+        const uintptr_t list = Get<uintptr_t>(road + kRoadPoints);
+        if (n <= 1 || n > kMostRoadPoints || !HeapLike(list)) continue;
+        RoadRead r;
+        r.kind = Get<int32_t>(road + kRoadKind, -1);
+        r.points.reserve(static_cast<size_t>(n) * 3);
+        for (int k = 0; k < n; ++k) {
+            float at[3] = {};
+            if (!ReadPlace(list + static_cast<uintptr_t>(k) * kPointStride, at)) continue;
+            r.points.insert(r.points.end(), at, at + 3);
+        }
+        if (r.points.size() >= 6) out->push_back(std::move(r));
+    }
+    return !out->empty();
+}
 
 uintptr_t ManagerNow() {
     if (g_ready.load(std::memory_order_relaxed) != 1) return 0;
@@ -813,6 +935,7 @@ void NoteImage(bool gameplay, bool menu) {
         Say("systemic dump: load " + std::to_string(g_watch.loads) + ": the world has settled");
         dumpAt = now;
         dumpWhy = "load";
+        g_slotWatch.Clear();  // a new world: its groups are new
     }
     const bool key = KeyPressed();
     const bool pad = g_padHold.Update(occupation::PadHeld(), now, 1000);
@@ -823,6 +946,7 @@ void NoteImage(bool gameplay, bool menu) {
         Say(std::string("systemic dump: asked (") + dumpWhy + ")");
     }
     if (s.light && ready) Light(now);
+    if (s.zones && ready) Zones(now);
     if (!dumpAt || now < dumpAt) return;
     if (!ready || !Jin()) {
         if (now - dumpAt > 30000) {
@@ -851,7 +975,9 @@ void ReadSwitch(const std::wstring& dir) {
         if (present || lastPresent) {
             Log("%s: systemic_dump.txt %s%s%s, nearText = %.0f m, %d words not understood%s", kTag,
                 s.on ? "on: a dump once per load and on Ctrl+F10 or L3+R3 held 1 s" : "off",
-                s.tasks ? ", with every task" : ", no tasks", s.light ? ", the light log" : "",
+                s.tasks ? ", with every task" : ", no tasks",
+                s.light ? (s.zones ? ", the light log, the zones probe" : ", the light log")
+                        : (s.zones ? ", the zones probe" : ""),
                 s.radiusM, bad,
                 s.on && !ok ? " (its code was NOT found: nothing is dumped)"
                             : (s.on && !g_spawnHook ? " (spawns are logged only when the file is "

@@ -287,6 +287,10 @@ void TestXrHub(const std::string& root) {
           "mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))",
           "mainmenuxr::Layers(views, g_space, FloorHeightMetres(), cover ? BlackCoverLayer(&coverQuad) : nullptr, "
           "menuLayers, std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))",
+          // The loading circle over the mod's black (xr/FadeSpinner.h, 2026-12-14): last, on top.
+          "fade::Now()", "seamless::FadeNow()",
+          "fadespinnerlayer::Frame(g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, "
+          "&spinnerQuad)",
           "xrEndFrame(g_session, &endInfo)", "StarveTick(loopStart, acquired.why, projection)",
           "feature::Table().Xr:AfterEndFrame"});
     // The frame's snapshot gives the rows what the hub passed them: XrTick's three arguments
@@ -567,9 +571,9 @@ std::vector<std::pair<std::string, std::string>> RowXrs(const std::string& root)
 const std::vector<std::string> kRows = {
     "taskgate::TableRow", "cutsceneskip::TableRow", "skipseek::TableRow", "skipprobe::TableRow",
     "mainmenu::TableRow", "occupation::TableRow", "fortress::TableRow", "raids::TableRow", "overrun::TableRow",
-    "territory::TableRow", "battlefield::TableRow", "worldlook::TableRow", "mushin::LayersRow", "movesolve::TableRow",
+    "territory::TableRow", "fortressreact::TableRow", "battlefield::TableRow", "spawnzones::TableRow", "worldlook::TableRow", "mushin::LayersRow", "movesolve::TableRow",
     "mushinloco::TableRow", "mushin::StormRow", "sunshine::TableRow", "mushin::TableRow",
-    "syncstereo::TableRow", "upscale::TableRow", "legendsworld::TableRow", "smokeatpoint::TableRow",
+    "syncstereo::TableRow", "stereoprofile::TableRow", "upscale::TableRow", "legendsworld::TableRow", "smokeatpoint::TableRow",
     "chihomura::TableRow", "grasstouch::TableRow", "raiken::TableRow", "ibuki::TableRow", "fightblur::TableRow",
     "challenge::TableRow", "infiniteresolve::TableRow", "noglints::TableRow", "groundray::TableRow",
     "roommove::TableRow", "hitlog::SampleRow", "arbiter::TableRow", "realhit::TableRow", "damagepower::TableRow", "hitskill::TableRow", "gear::TableRow",
@@ -579,9 +583,9 @@ const std::vector<std::string> kRows = {
     "enemyreaction::TableRow", "blockhit::TableRow", "arrows::TableRow", "fakeattack::TableRow",
     "hitlog::TableRow", "standoff::TableRow", "attackers::TableRow", "enemies::TableRow", "legends::TableRow",
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
-    "jinbuffs::TableRow", "bigjump::TableRow", "wartable::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
+    "jinbuffs::TableRow", "bigjump::TableRow", "wartable::TableRow", "gameinv::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
     "placejin::TableRow", "spirit::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow", "itembanner::TableRow", "attacklunge::TableRow",
-    "appearance::TableRow",
+    "appearance::TableRow", "creator::TableRow",
     "seamless::XrRow", "fade::TableRow", "xr::debugpanellayer::TableRow"};
 
 void TestTable(const std::string& root) {
@@ -640,7 +644,9 @@ std::string RowFile(const std::string& row) {
         {"raids::TableRow", "game/RaidsGame"},
         {"overrun::TableRow", "game/OverrunGame"},
         {"territory::TableRow", "game/TerritoryGame"},
+        {"fortressreact::TableRow", "game/FortressReactGame"},
         {"battlefield::TableRow", "game/BattlefieldDeadGame"},
+        {"spawnzones::TableRow", "game/SpawnZonesGame"},
         {"worldlook::TableRow", "game/WorldLookGame"},
         {"mushin::LayersRow", "game/MushinLayers"},
         {"movesolve::TableRow", "game/MoveSolveGame"},
@@ -649,6 +655,7 @@ std::string RowFile(const std::string& row) {
         {"sunshine::TableRow", "game/SunshineGame"},
         {"mushin::TableRow", "game/Mushin"},
         {"syncstereo::TableRow", "game/SyncStereoGame"},
+        {"stereoprofile::TableRow", "game/StereoProfileGame"},
         {"upscale::TableRow", "render/UpscaleGame"},
         {"legendsworld::TableRow", "game/LegendsWorldGame"},
         {"smokeatpoint::TableRow", "game/SmokeAtPointGame"},
@@ -699,6 +706,7 @@ std::string RowFile(const std::string& row) {
         {"jinbuffs::TableRow", "game/JinBuffsGame"},
         {"bigjump::TableRow", "game/BigJumpGame"},
         {"wartable::TableRow", "game/WarTableGame"},
+        {"gameinv::TableRow", "game/GameInventoryGame"},
         {"storyprobe::TableRow", "game/StoryProbeGame"},
         {"storystamp::TableRow", "game/StoryStampGame"},
         {"tutorials::TableRow", "game/TutorialsGame"},
@@ -709,6 +717,7 @@ std::string RowFile(const std::string& row) {
         {"itembanner::TableRow", "game/ItemBannerGame"},
         {"attacklunge::TableRow", "game/LungeGame"},
         {"appearance::TableRow", "game/AppearanceGame"},
+        {"creator::TableRow", "game/SamuraiCreatorGame"},
         {"seamless::XrRow", "game/SeamlessBootGame"},
         {"fade::TableRow", "xr/Fade"},
         {"xr::debugpanellayer::TableRow", "xr/DebugPanelLayer"},
@@ -889,6 +898,7 @@ std::vector<std::string> Effective(const std::string& root, const std::vector<st
 // Start() before P3: every namespaced call (the hub's own hooks with their sites, the features'
 // installs with their arguments) and CountPath, in order, read from the pre-P3 hub.
 const std::vector<std::string> kStartBefore = {
+    "spawnzones::Install(base, dir)",  // zones.txt (SpawnZonesGame.cpp, 2026-12-14): its state-6 hooks
     "safetyhook::create_mid(base + kSetPose, &OnSetPose)",
     "safetyhook::create_mid(base + kSetFov, &OnSetFov)",
     "safetyhook::create_mid(base + kRebuildProjection, &OnRebuildProjection)",
@@ -1072,6 +1082,10 @@ const std::vector<std::string> kXrBefore = {
     "mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))",
     "mainmenuxr::Layers(views, g_space, FloorHeightMetres(), cover ? BlackCoverLayer(&coverQuad) : nullptr, "
     "menuLayers, std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))",
+    // The loading circle over the mod's black (xr/FadeSpinner.h, 2026-12-14): last, on top.
+    "fade::Now()",
+    "seamless::FadeNow()",
+    "fadespinnerlayer::Frame(g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, &spinnerQuad)",
     "xrEndFrame(g_session, &endInfo)",
     "StarveTick(loopStart, acquired.why, projection)",
     "debugpanellayer::Update(panelFrame)",
@@ -1104,11 +1118,11 @@ void TestEffective(const std::string& root) {
          {"cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
           "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
           "fortress::ReadSwitch(dir)", "raids::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "territory::ReadSwitch(dir)",
-          "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
+          "fortressreact::ReadSwitch(dir)", "spawnzones::ReadSwitch(dir)", "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)", "gameinv::ReadSwitch(dir)",
           "storyprobe::ReadSwitch(dir)",
           "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
           "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)",
-          "appearance::ReadSwitch(dir)"});
+          "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)"});
 
     // Each image: before P2, the hub's own lines, with `kind == CameraKind::Player` as gameplay,
     // `Scripted && site == kMenuReturn` as menu and `Scripted && site != kMenuReturn` as
@@ -1123,9 +1137,9 @@ void TestEffective(const std::string& root) {
           "seamless::NoteImage(gameplay, cutscene, menu)", "occupation::NoteImage(gameplay, menu)",
           "fortress::NoteImage(gameplay, menu)", "raids::NoteImage(gameplay, menu)",
           "overrun::NoteImage(gameplay, menu)", "territory::NoteImage(gameplay, menu)",
-          "battlefield::NoteImage(gameplay, menu)", "worldlook::NoteImage(gameplay, cutscene, menu)",
+          "fortressreact::NoteImage(gameplay, menu)", "battlefield::NoteImage(gameplay, menu)", "worldlook::NoteImage(gameplay, cutscene, menu)",
           "legendsworld::NoteImage(gameplay, menu)", "fightblur::NoteImage(gameplay, menu)",
-          "challenge::GameThreadStep()", "rescue::OnImage(ctx)", "systemicdump::NoteImage(gameplay, menu)", "bigjump::NoteImage(jin, gameplay)", "storyprobe::NoteImage()",
+          "challenge::GameThreadStep()", "rescue::OnImage(ctx)", "systemicdump::NoteImage(gameplay, menu)", "bigjump::NoteImage(jin, gameplay)", "gameinv::OnImage(ctx)", "storyprobe::NoteImage()",
           "storystamp::NoteImage()", "tutorials::NoteImage()", "placejin::NoteImage(gameplay)", "spirit::NoteImage(c)", "gamesound::Tick()",
           "combatfxprobe::NoteImage(gameplay)"});
 
@@ -1143,7 +1157,8 @@ void TestEffective(const std::string& root) {
          {"fightblur::OnBlend(owner, set, cutscene, xr::Active())", "SteadyDiagnose(owner, set, cutscene)",
           "FoliageBlend(set)", "worldlook::Update(cutscene)", "sunshine::Tick()", "mushin::ApplyWind(set)",
           "mushin::ApplyStorm(set)", "legendsworld::OnBlend(set, cutscene)", "chihomura::GameTick()",
-          "grasstouch::GameTick()", "genjutsu::OnBlend(set, cutscene)", "spirit::GameTick()"});
+          "grasstouch::GameTick()", "genjutsu::OnBlend(set, cutscene)", "kanashibari::OnBlend(set, cutscene)",
+          "spirit::GameTick()"});
 
     // Start(): the five table calls, each expanded into its stage's rows' Install calls in table
     // order, give back the pre-P3 sequence exactly: every install with its arguments, at the same
@@ -1263,9 +1278,9 @@ const std::vector<std::string> kControlBefore = {
     "blockhit::SetSparksLook(sparks::ParseLook(sparksText))",
     "eye_tag.txt", "controller_overlay.txt", "window_sparks.txt", "bow_bend.txt", "no_gadget_meshes.txt",
     "no_highlight.txt", "no_sword_turn.txt", "force_pull_speed.txt", "auto_center.txt", "ride_camera.txt",
-    "shadow_distance.txt", "camera_legacy.txt", "eye_sphere_hide.txt", "eye_anchor.txt", "sneak.txt",
+    "shadow_distance.txt", "perf_meter.txt", "camera_legacy.txt", "eye_sphere_hide.txt", "eye_anchor.txt", "sneak.txt",
     "sneak::Parse(text)", "sneak::SetNotice(settings.notice, settings.noticeStand, settings.noticeRun)", "sneak::SetRunCrouch(settings.runCrouch)",
-    "lean_body.txt", "anchor_bubble.txt", "collar.txt", "body_cull.txt", "eye_offset.txt", "anchors.txt",
+    "lean_body.txt", "anchor_bubble.txt", "back_slot.txt", "collar.txt", "body_cull.txt", "eye_offset.txt", "anchors.txt",
     "no_rein_anchors.txt", "no_reins_follow_hands.txt", "rein_bisect.txt", "open_hand.txt", "fingers.txt",
     "no_touch_haptics.txt", "haptics.txt", "physical_blocks.txt",
     // physical_blocks.txt's words (2026-12-11, game/ParriesOnly.h): the same file, read for its text too.
@@ -1346,15 +1361,18 @@ const std::vector<std::string> kControlBefore = {
     "dismount_draw.txt", "horse_sword.txt", "ride_steer.txt", "horse_gaze_steer.txt", "no_horse_straight.txt",
     "no_horse_turn.txt", "riding_hide.txt", "no_thatch_hide.txt", "no_thatch_hop.txt", "no_roll_release.txt",
     "no_move_view.txt", "no_climb_release.txt", "no_riding_upright.txt", "no_square.txt", "no_reach_buffer.txt",
-    "no_upright.txt", "no_body_turn.txt", "body_test.txt", "no_jin_arms.txt", "elbow_lift.txt", "hand_offset.txt",
+    "no_upright.txt", "no_body_turn.txt", "body_test.txt", "no_jin_arms.txt", "forearm_twist.txt", "elbow_lift.txt", "hand_offset.txt",
     "reach.txt", "stereo_on.txt", "no_cutscene_pov.txt", "cutscene_pov.txt", "cutscene_dof.txt", "view_near.txt",
     "cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
     "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",
     "fortress::ReadSwitch(dir)", "raids::ReadSwitch(dir)", "overrun::ReadSwitch(dir)", "territory::ReadSwitch(dir)",
-    "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)",
+    "fortressreact::ReadSwitch(dir)",
+    "spawnzones::ReadSwitch(dir)",
+    "stereo_profile.txt",  // stereoprofile::TableRow (native stereo's profile, 2026-12-14)
+    "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)", "gameinv::ReadSwitch(dir)",
     "storyprobe::ReadSwitch(dir)",
     "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
-    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)", "appearance::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
+    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)", "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
 };
 
 // Since P7: each point's rows and the files they read there (P2's rows read their own files
@@ -1420,11 +1438,15 @@ const std::vector<std::string> kControlWho = {
     "AfterViewNear raids::TableRow: raids::ReadSwitch(dir)",
     "AfterViewNear overrun::TableRow: overrun::ReadSwitch(dir)",
     "AfterViewNear territory::TableRow: territory::ReadSwitch(dir)",
+    "AfterViewNear fortressreact::TableRow: fortressreact::ReadSwitch(dir)",
+    "AfterViewNear spawnzones::TableRow: spawnzones::ReadSwitch(dir)",
+    "AfterViewNear stereoprofile::TableRow: stereo_profile.txt",
     "AfterViewNear gear::TableRow: gear::ReadSwitch(dir)",
     "AfterViewNear systemicdump::TableRow: systemicdump::ReadSwitch(dir)",
     "AfterViewNear jinbuffs::TableRow: jinbuffs::ReadSwitch(dir)",
     "AfterViewNear bigjump::TableRow: bigjump::ReadSwitch(dir)",
     "AfterViewNear wartable::TableRow: wartable::ReadSwitch(dir)",
+    "AfterViewNear gameinv::TableRow: gameinv::ReadSwitch(dir)",
     "AfterViewNear storyprobe::TableRow: storyprobe::ReadSwitch(dir)",
     "AfterViewNear storystamp::TableRow: storystamp::ReadSwitch(dir)",
     "AfterViewNear tutorials::TableRow: tutorials::ReadSwitch(dir)",
@@ -1434,6 +1456,7 @@ const std::vector<std::string> kControlWho = {
     "AfterViewNear itembanner::TableRow: itembanner::ReadSwitch(dir)",
     "AfterViewNear attacklunge::TableRow: attacklunge::ReadSwitch(dir)",
     "AfterViewNear appearance::TableRow: appearance::ReadSwitch(dir)",
+    "AfterViewNear creator::TableRow: creator::ReadSwitch(dir)",
 };
 
 void TestControl(const std::string& root, bool print) {

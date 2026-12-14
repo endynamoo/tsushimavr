@@ -199,6 +199,33 @@ void TestSun() {
           SunStep(false, true, 1, true, true) == Sun::Yield);
     Check("sun: not usable: None", SunStep(true, false, 0, false, false) == Sun::None);
     Check("sun: not wanted, not held: None", SunStep(false, false, 0, false, true) == Sun::None);
+    // still (fix/ns-canopy-light): the held clock's sun pinned by the override.
+    {
+        const Settings plain = Parse(true, "hour 12");
+        const Settings still = Parse(true, "hour 12\nstill");
+        const Settings sunOnly = Parse(true, "sun 9");
+        const Settings window = Parse(true, "hours 10 14 still");
+        const Settings off = Parse(true, "hour 12 still off");
+        Check("still: the default with hour (fix/ship-flicker)", plain.still && SunWanted(plain));
+        const Settings freeSun = Parse(true, "hour 12\nsun free");
+        Check("sun free: the old saw, the clock still held",
+              !freeSun.still && freeSun.time == Time::Hold && freeSun.hour == 12.0f &&
+                  !SunWanted(freeSun));
+        Check("sun free then still: the last wins", SunWanted(Parse(true, "hour 12 sun free still")));
+        Check("sun 12 after sun free: the sun only", Parse(true, "sun free sun 12").time == Time::Sun);
+        Check("still: read, the clock still held", still.still && still.time == Time::Hold &&
+                                                       SunWanted(still));
+        Check("still: sun free changes the settings", !Same(plain, freeSun) && Same(plain, still));
+        Check("still: sun N wants the override as before", SunWanted(sunOnly));
+        Check("still: not with a window", window.still && !SunWanted(window));
+        Check("still: not when off", !SunWanted(off));
+        Check("still: STILL any case", Parse(true, "HOUR 12 STILL").still);
+        // fix/ship-flicker: kept through a load or a menu, given back for a cutscene.
+        Check("gate: kept through a load", KeepSunThroughGate(true, false, true));
+        Check("gate: given back for a cutscene/title", !KeepSunThroughGate(true, false, false));
+        Check("gate: open: SunTick's own way", !KeepSunThroughGate(true, true, false));
+        Check("gate: not wanted: nothing kept", !KeepSunThroughGate(false, false, true));
+    }
 }
 
 void TestBytes() {

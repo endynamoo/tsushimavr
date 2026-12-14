@@ -277,6 +277,7 @@ void TestGame(const std::string& path) {
     Check("the exe: the fog's places as written", p.fog);
     Check("the exe: the proxy buffers' places as written", p.proxy);
     Check("the exe: the particles' camera places as written", p.particles);
+    Check("the exe: the fog composite's places as written", p.composite);
 
     // A copy with one byte changed: that part refused, the others still found.
     std::vector<uint8_t> copy(text.data, text.data + text.size);
@@ -308,10 +309,60 @@ void TestGame(const std::string& path) {
     q = CheckPlaces(fetchCopy);
     Check("a changed particle camera read: particles refused, fog found", q.fog && !q.particles);
     flip(0x74F366 + 4);
+    flip(kCompositeAccum + 20);  // the composite reads another slot
     q = CheckPlaces(fetchCopy);
+    Check("a changed composite read: composite refused, fog found", q.fog && !q.composite);
+    flip(kCompositeAccum + 20);
+    flip(kCompositeRead + 13);  // its index call moved
+    q = CheckPlaces(fetchCopy);
+    Check("a moved composite call: composite refused", !q.composite);
+    flip(kCompositeRead + 13);
+    flip(kFogRows);
+    q = CheckPlaces(fetchCopy);
+    Check("no fog: no composite", !q.fog && !q.composite);
+    flip(kFogRows);
+    q = CheckPlaces(fetchCopy);
+    Check("the copy put back: composite found", q.composite);
     Check("the copy put back: found", q.fog);
     Check("the copy put back: proxy found", q.proxy);
     Check("the copy put back: particles found", q.particles);
+}
+
+void TestComposite() {
+    // fix/ns-canopy-light: only the composite of the right render whose fog pass had our textures.
+    Check("composite: no right pass: not ours", CompositeVerdict(false, 0, 0, 5, 0x20) ==
+                                                    CompositeRead::NotOurs);
+    Check("composite: another tick: not ours",
+          CompositeVerdict(true, 4, 0, 5, 0x20) == CompositeRead::NotOurs);
+    Check("composite: the pass's tick, the slot it wrote: replace",
+          CompositeVerdict(true, 5, 0, 5, 0x20) == CompositeRead::Replace &&
+              CompositeVerdict(true, 5, 1, 5, 0x00) == CompositeRead::Replace);
+    Check("composite: the other parity (the left render): not ours",
+          CompositeVerdict(true, 5, 0, 5, 0x00) == CompositeRead::NotOurs);
+    Check("composite: an odd slot", CompositeVerdict(true, 5, 0, 5, 0x40) == CompositeRead::BadSlot);
+    // The model: with fog_history=1 the right render's composite read the game's slot 1 - q
+    // after the swap was undone, which holds the left eye's write of the tick before.
+    EyePair left, right;
+    int parity = 0;
+    bool gameSlotIsLeftOld = true, oursIsFresh = true;
+    for (int tick = 0; tick < 12; ++tick) {
+        Pass(&left, 0, parity, tick * 2);
+        parity ^= 1;
+        Pass(&right, 1, parity, tick * 2 + 1);
+        const int slot = 1 - parity;
+        if (tick > 1) {
+            gameSlotIsLeftOld = gameSlotIsLeftOld && left.t[slot].eye == 0 &&
+                                left.t[slot].pass == (tick - 1) * 2;
+            oursIsFresh = oursIsFresh && right.t[slot].eye == 1 && right.t[slot].pass == tick * 2 + 1;
+        }
+        parity ^= 1;
+    }
+    Check("composite: the game's slot is the left eye's of the tick before (the bug)",
+          gameSlotIsLeftOld);
+    Check("composite: the right pair's slot is the right eye's of this render (the fix)", oursIsFresh);
+    Check("composite: fog_composite read, off by default",
+          ParseWords(true, "on\nfog_composite=1").fogComposite &&
+              !ParseWords(true, "on").fogComposite && WordBits(ParseWords(true, "fog_composite=1")) == 16);
 }
 
 void TestTables() {
@@ -331,6 +382,7 @@ int main(int argc, char** argv) {
     TestFogPingPong();
     TestUnfold();
     TestTables();
+    TestComposite();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
         const char* env = std::getenv("TSUSHIMAVR_GAME_EXE");

@@ -34,6 +34,11 @@ bool OwnPreviousCamera(int phase);
 void RightBegin(uintptr_t camera, bool rightEye);
 void RightEnd();
 
+// Game thread, between RightBegin and RightEnd: the groups swapped in for this right render with a
+// history to keep (bit 0 the TAA's, bit 1 the screen effect's; 0 at their first use, when they
+// start empty). fix/ns-right-fsr-missing: our camera cut is kept from their readers.
+int RightOwnGroups();
+
 // From the second render, where its crash guard would be cleared: false with hang_guard=1 (the
 // guard stays for the run). Logs once.
 bool ClearsGuardNow();

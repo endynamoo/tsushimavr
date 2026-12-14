@@ -142,7 +142,6 @@ Then look at every new clip before it ships (a log event is not always a good pi
 | Take gourd | Grip low on right hip | `take-gourd.gif` | Right hand low on the right hip, grip: the gourd. (Wait for the gourd at the right thigh.) |
 | Heal | Gourd at mouth, trigger | `heal.gif` | Gourd at the mouth, pull the trigger: Jin drinks. |
 | Put back | Let go slowly | `put-back.gif` | Let go of a gadget slowly: it goes back on the body. |
-| Chosen tool | Empty right grip | `chosen-tool.gif` | Empty right grip: the game's chosen tool is used. |
 
 ### Menus
 

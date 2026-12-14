@@ -6,7 +6,8 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 - **Default**: On = works with the launcher's default (tested) settings; Option = off until turned on.
 - **Status**: Tested = seen working in the headset; New = built and on, not confirmed in the headset yet (the page marks it "Not tested yet", so it promises nothing); Changing = the owner has decided a new gesture or spot that is being built (the page marks it "Changing soon").
 - **Tabs** of the launcher's page (`controls::Context`): On foot = Basics and Comfort; Sword = Sword, Defence and Standoffs; Riding = Horse; Bow, gadgets = Bow and Gadgets; Menus = Menus.
-- **No thumb rest** (2026-12-12, `game/ThumbSense.h`, `thumb_rest.txt`): every "thumb rest" below means the thumb rest (or, on controllers without one, the thumb resting on the stick: touched, not pressed, inside the dead zone, for 80 ms). Face buttons never count. Controllers with a thumb rest keep the thumb rest only. Which each controller is: found once per controller from the sources the runtime bound (no thumb-rest source: none), with one more check under Auto (a thumb rest that reads 0 for 3 minutes while the stick's touch changes 20 times moves that hand to the stick). The launcher's Controls page has a **Thumb rest** pick under the title: Auto (no file), Yes (`yes`) or No (`no`). The one-hand seal without a real thumb rest is held 0.5 s, not 0.3.
+- **🧪 PSVR2 Sense** (2026-12-14, `game/SenseControls.h`, [PSVR2.md](PSVR2.md), needs a PSVR2 tester): `controller.txt` (Auto or `sense`) and `handedness.txt` (Auto, `right`, `left`). With Sense controllers a held katana's grip lets go only after 120 ms under 0.2, touch buzzes need a squeeze, and Auto handedness is Right. The D-pad below works on Sense as on Touch.
+- **No thumb rest** (2026-12-12, `game/ThumbSense.h`, `thumb_rest.txt`): every "thumb rest" below means the thumb rest (or, on controllers without one, the thumb resting on the stick: touched, not pressed, inside the dead zone, for 80 ms). Face buttons never count. Which one is read is the player's pick only (2026-12-14: no Auto, the mod never switches by itself): the launcher's Controls page has a **Thumb rest** pick under the title, Yes (no file, `yes`, or an old `auto`: the thumb rest) or No (`no`: the thumb on the stick; pick it on PSVR2 Sense, Index, WMR and Vive wands). What the controller reports (a bound thumb-rest source per hand, the interaction profile, the PSVR2 detection, the names) is logged once (`thumb sense: check: ...`) and kept in `tsushimavr_state.txt` (`thumb_rest_controller=`, `thumb_rest_check=`); when it disagrees with the pick, the launcher shows **⚠ Check Thumb Rest Settings** under Play, which opens Controls. The one-hand seal without a real thumb rest is held 0.5 s, not 0.3.
 
 ## Basics
 
@@ -19,8 +20,8 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Run | Press left stick in | L3 | Left, StickClick | - | On | Tested |
 | Jump, climb | A button | A | Right, A | - | On | Tested |
 | Interact | Y button | Y | Left, Y | - | On | Tested |
-| Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi; with `chi_homura.txt` `gesture click` and the scabbard and the hilt gripped it is Chi-Homura) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
-| D-pad | Hold right stick in, tilt left | D-pad | Both, DPad | - | On | Tested |
+| Crouch | Crouch for real, or tap right stick in (one decision: crouched when you crouch or after a tap, standing when you stand up or tap again; a tap while you are down stands the samurai up until you stand. Not with the katana drawn, in a fight, riding or in a scene: there the game's crouch button is the dodge, so the tap is refused and logged. With the tanto in hand the tap is Kage-Kubi; with `chi_homura.txt` `gesture click` and the scabbard and the hilt gripped it is Chi-Homura) | B, crouches the samurai (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
+| D-pad | Hold R stick in, push L stick (the right stick held in, the left stick pushed up, down, left or right; on every controller, PSVR2 Sense too) | D-pad | Both, DPad | - | On | Tested |
 | Raiken | Fists at ribs, thumbs on rests (or, on controllers without one, resting on the sticks) | None | Both, GripTrigger | `raiken.txt` | On | New |
 | Ibuki | Fists at ribs, thumbs up (off the thumb rests, or, on controllers without one, off the sticks) | None | Both, GripTrigger | `ibuki.txt` | On | New |
 
@@ -113,12 +114,13 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 |---|---|---|---|---|---|---|
 | Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens; let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | View | Left, Grip | `map_scroll.txt` | Option | New |
-| Sticky bomb | Grip right chest, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
-| Smoke bomb | Grip right shoulder, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
+| Sticky bomb | Grip belt front, throw: on the belt at the gourd's height, two places left of the gourd, just right of the middle (moved from the right chest, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
+| Smoke bomb | Grip belt by gourd, throw: on the belt just left of the gourd (moved from over the right shoulder, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |
 | Heal | Gourd at mouth, trigger | D-pad down | Right, Trigger | `torso_gadgets.txt` | On | Tested |
+| Sling weapon | Let go behind right shoulder: a taken enemy weapon goes onto your back (a spear across it, a sword hilt up, a mace or an axe head up); a shield goes onto your left forearm and guards there. One at a time: slinging another swaps them, and the one that was there comes into your open hand (grip it to hold it). Kept with the save's equipment record ([game/BackSlot.h](../src/game/BackSlot.h)) | None | Either, Grip | `back_slot.txt` | On | New |
+| Take from back | Grip behind right shoulder with a free hand: the slung weapon (or the forearm's shield) comes into that hand | None | Either, Grip | `back_slot.txt` | On | New |
 | Put back | Let go slowly | None | Right, Grip | `torso_gadgets.txt` | On | Tested |
-| Chosen tool | Empty right grip | RB | Right, Grip | - | On | Tested |
 
 ## Jutsu
 
@@ -128,6 +130,7 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | One-hand seal | Any free hand a fist with the thumb on the rest (grip, trigger and thumb rest) held still at the middle of the chest, 0.3 s (on controllers without a thumb rest: grip, trigger and the thumb resting on the stick, 0.5 s; no thumb sensor at all: grip and trigger, 0.5 s); then tip it forward, back, in or out and hold; the other hand may hold a weapon ([JUTSU.md](JUTSU.md) 2.3b) | None | Either, Grip + Trigger + Thumb rest | `hand_signs.txt` | On | New |
 | Fist seal | Both free fists knuckle to knuckle at the chest, 0.3 s; then tip them together (right is out, left is in); the same spells, empowered ([JUTSU.md](JUTSU.md) 2.3c) | None | Both, Grip + Trigger | `hand_signs.txt` | On | New |
 | One-hand spells | Forward Ghost Host, back Kemuri, in Chi-Homura; out then forward Genjutsu, out then back Hachiman's Fury, out then in Spirit Dog, out then out the guide | None | Either, Grip | `hand_signs.txt` | On | New |
+| ⛩ Shuradō: Kanashibari | A secret jutsu, two hands only (the clap's seal stance): its sign is not shown to players. The onryō can take its enemies to the realm they sent it to ([JUTSU.md](JUTSU.md) 2.8) | None | Both, Grip + Trigger | `kanashibari.txt` | On | New |
 
 ## Menus
 
@@ -135,7 +138,8 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 |---|---|---|---|---|---|---|
 | Motion guide | Opens once, B closes (since the hand signs, 2026-12-07, the full prayer clap is the seal stance; a quick clap let go within 1 s, `hand_signs.txt` `menutap 1`, opens it; `docs/VR-MENU.md`) | None | Right, B | `no_vr_menu.txt` | On | Changing |
 | Skip cutscene | Hold A button for 2 s ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)) | None | Right, A | - | On | New |
-| VR menu, pause | Left menu button: the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit game; [VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6) | Start | Left, Menu | `menu_button.txt` (`game`: the game's START as before) | On | New |
+| VR menu, pause | Left menu button: the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Training yard, Quit game; [VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6) | Start | Left, Menu | `menu_button.txt` (`game`: the game's START as before) | On | New |
+| Training yard | Left menu button, Training yard, Start the yard here: three dummies 5 m ahead (and one 15 m off for the bow), a lesson strip low in your view for 12 lessons, you cannot die, ammo is not used up; Leave the yard, Reset dummies, Sparring partner, Next lesson on the same page ([TRAINING-YARD-RESEARCH.md](TRAINING-YARD-RESEARCH.md)) | None | Left, Menu | `main_menu.txt` (`yard off` hides it) | On | New |
 | Choose | A button | A | Right, A | - | On | Tested |
 | Back | B button | B | Right, B | - | On | Tested |
 | X, Y | X and Y buttons | X, Y | Left, XY | - | On | Tested |
@@ -168,11 +172,11 @@ Not done: the clips themselves (none recorded yet; CONTROL-CLIPS.md lists them),
 1. **View/Back** (the game's map, the pad's touch pad) is sent only by the VR menu's Map row (2026-12-09, `input::PressBack`). The map gesture below is still not built.
 2. **Left trigger is kept from the game in play** (bow_grips.txt 7th number 0): LT only reaches the game in menus. Bow only from the back.
 3. **Right trigger passes through**: what it does in the game is not in the code; the guide just says RT. R3 no longer reaches the game (2026-12-06): the right stick click's tap is the crouch. In the pad presets R3 was the bow's concentration (btnk 0x0D), a second stealth binding (btnks 7 and 8) and the menus' R3; the mod logs the live list once at start ("crouch: ... is:").
-4. **An empty right grip is still RB** (throws the game's chosen tool, "Chosen tool" on the page). The guard decision removed the left grip's LB only. Should the right grip's RB go too ("empty grips must not press LB/RB")?
+4. ~~An empty right grip is still RB~~ Decided 2026-12-14 (the owner: "hitting the RG is sending kunai"): the right grip never reaches the game as RB; the "Chosen tool" row is gone. Gadgets come only from the body (the mod presses RB for their throws).
 5. **Gourd and quiver are both at the right hip** in the code (GourdFirst decides by distance). Decided: gourd at the right thigh, quiver at the lower back; not built, so the page marks Take gourd and Take arrow "Changing soon".
 6. **Heavy swing (Y), blade wipe, bow, reins mount/steer/gallop/let go, calibration prompt** are on by default but not confirmed in the headset: marked New.
 7. **Y still mounts** as in the game, besides the reins.
-8. Crouching only lowers Jin's body (no game crouch/stealth): is that the wanted message?
+8. ~~Crouching only lowers the body~~ Crouching for real crouches the samurai in the game too (docs/SNEAK.md "The crouch, one decision"). Open: with the katana drawn the crouch is refused (the game's button is the dodge); should a crouch put the katana away first?
 9. Sheathe 'replaces D-pad right' only in effect: the mod never asks the game to put the sword away.
 10. Physical dodge (COMBAT-DESIGN 2.5) is not built: dodge is still B.
 11. **Menu tabs with the sword known**: the left grip is kept from the game while the mod knows the sword (drawn or put away), so L1 may not change tabs in the pause menu then (COMBAT-DESIGN.md 2.8 test 6). The page still says "Tabs: Grips".

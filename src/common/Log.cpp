@@ -8,6 +8,8 @@
 #include <mutex>
 #include <string>
 
+#include "core/PerfMeter.h"  // perf/game-thread
+
 namespace tsv {
 namespace {
 
@@ -145,6 +147,7 @@ void LogClose() {
 }
 
 void Log(const char* fmt, ...) {
+    TSV_PERF("log: lines formatted and queued");  // perf/game-thread
     char line[2048];
     va_list args;
     va_start(args, fmt);

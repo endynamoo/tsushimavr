@@ -1,4 +1,5 @@
 #include "game/NoGlintsGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -174,7 +175,7 @@ void Install(uintptr_t base) {
     const bool same = Matches(kSetState, kSetStateBytes, sizeof(kSetStateBytes));
     g_canBlockKnown = Matches(kCanBlock, kCanBlockBytes, sizeof(kCanBlockBytes));
     if (same) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSetState), &OnSetState);
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSetState), TSV_PERF_MID(OnSetState, "NoGlintsGame: OnSetState"));
     }
     if (g_hook) {
         Log("glint: the weapons' windup effects (the red and blue glints) watched at +0x%llX; "

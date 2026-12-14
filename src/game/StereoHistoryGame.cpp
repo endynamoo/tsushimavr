@@ -55,6 +55,7 @@ bool g_groupOk[2] = {};
 std::atomic<bool> g_eyesWorking{false};  // some group made and usable
 bool g_swapped[4] = {};          // game thread: swapped in for the right eye now
 bool g_firstSwap = true;
+int g_ownGroups = 0;             // game thread: groups swapped in for this right render, kept (not their first use)
 std::atomic<uint64_t> g_swaps{0};       // right renders with their own targets
 std::atomic<uint64_t> g_swapFaults{0};
 
@@ -254,6 +255,7 @@ void HangWatch() {
     uint64_t since = 0;
     uint64_t runsAt = 0;
     uint64_t lastLog = 0;
+    bool fellBack = false, bailedOut = false;  // fix/ns-hang-jobs: the hang guard (once a run)
     for (;;) {
         Sleep(250);
         const uint64_t now = GetTickCount64();
@@ -267,17 +269,28 @@ void HangWatch() {
         if (since == 0) since = now;
         if (!Hung(since, now)) continue;
         const uint64_t ms = now - since;
+        // fix/ns-hang-jobs: the hang guard, the whole run (StereoHistory.h HangGuardStep).
+        const HangStep step = HangGuardStep(ms, fellBack, bailedOut);
+        if (step == HangStep::FallBack) {
+            fellBack = true;
+            syncstereo::HangFallBack(ms, ::tsv::syncstereo::SecondRenderStep());
+        } else if (step == HangStep::BailOut) {
+            fellBack = bailedOut = true;
+            syncstereo::HangBailOut(ms, ::tsv::syncstereo::SecondRenderStep());
+        }
         uint64_t worst = g_worstHangMs.load(std::memory_order_relaxed);
         if (ms > worst) g_worstHangMs.store(ms, std::memory_order_relaxed);
         if (lastLog == 0 || now - lastLog >= kHangLogEveryMs) {
             lastLog = now;
             g_hangs.fetch_add(1, std::memory_order_relaxed);
             Log("sync stereo: B12-C HANG: the second render has run %llu ms without finishing "
-                "(%llu second renders so far); hang_guard=%d: %s",
-                static_cast<unsigned long long>(ms), static_cast<unsigned long long>(runs),
+                "(in its call %s; %llu second renders so far); hang_guard=%d: %s",
+                static_cast<unsigned long long>(ms), ::tsv::syncstereo::SecondRenderStep(),
+                static_cast<unsigned long long>(runs),
                 g_hangGuard.load() ? 1 : 0,
                 g_hangGuard.load() ? "the crash guard is kept, the next start will know"
-                                   : "the crash guard is only there in the first stretch");
+                                   : "the crash guard is only there in the first stretch, the "
+                                     "hang guard (AER at 10 s, closed at 60 s) the whole run");
             LogFlush();
         }
     }
@@ -433,6 +446,11 @@ void RightBegin(uintptr_t camera, bool rightEye) {
     }
     if (!any) return;
     g_swaps.fetch_add(1, std::memory_order_relaxed);
+    int groups = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (g_swapped[i]) groups |= 1 << kHistorySets[i].group;
+    }
+    g_ownGroups = g_firstSwap ? 0 : groups;
     // The copies' first use: nothing in them yet, so this render's temporal passes start over
     // (the game's camera cut, as set cut +0x806D80 writes it; the tick clears it at step 47).
     if (g_firstSwap && camera) {
@@ -448,7 +466,12 @@ void RightBegin(uintptr_t camera, bool rightEye) {
     }
 }
 
+int RightOwnGroups() {
+    return g_ownGroups;
+}
+
 void RightEnd() {
+    g_ownGroups = 0;
     const uintptr_t aa = g_base + kAaObject;
     for (int i = 0; i < 4; ++i) {
         if (!g_swapped[i]) continue;

@@ -1,4 +1,5 @@
 #include "game/MainMenuGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
 #include "game/GameSound.h"
@@ -1213,7 +1214,7 @@ void InstallLoad() {
     }
     g_flow.store(Base() + flow, std::memory_order_relaxed);
     g_queueLoad = reinterpret_cast<QueueLoadFn>(Base() + kQueueLoadSlot);
-    g_loadHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kQueueLoadSlot), &OnQueueLoad);
+    g_loadHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kQueueLoadSlot), TSV_PERF_MID(OnQueueLoad, "MainMenuGame: OnQueueLoad"));
     Log("mainmenu: the game's load is there: UserLoadSlot +0x%X -> QueueLoadSlot +0x%X on the flow "
         "+0x%llX (log of the game's own load requests: %s)",
         static_cast<unsigned>(kUserLoadSlotNative), static_cast<unsigned>(kQueueLoadSlot),
@@ -1354,7 +1355,7 @@ void InstallEarly() {
     g_titleWarpHook = safetyhook::create_inline(reinterpret_cast<void*>(Base() + kTitleWarpAt),
                                                 reinterpret_cast<void*>(&OnTitleWarp));
     if (g_titleWarpHook) {
-        g_bootTickHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kBootTickTestAt), &OnBootTick);
+        g_bootTickHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kBootTickTestAt), TSV_PERF_MID(OnBootTick, "MainMenuGame: OnBootTick"));
     }
     if (!g_titleWarpHook || !g_bootTickHook) {
         g_bootTickHook = {};
@@ -2169,7 +2170,7 @@ void Install() {
             static_cast<unsigned>(kTbidCheckAt), tbid ? "matches" : "DIFFERS");
         return;
     }
-    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kHookAt), &OnLayout);
+    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kHookAt), TSV_PERF_MID(OnLayout, "MainMenuGame: OnLayout"));
     g_ready.store(static_cast<bool>(g_hook), std::memory_order_relaxed);
     Log("mainmenu: hook on the text boxes' layout +0x%X %s",
         static_cast<unsigned>(kHookAt),

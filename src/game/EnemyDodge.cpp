@@ -1,4 +1,5 @@
 #include "game/EnemyDodge.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -676,7 +677,7 @@ void Install(uintptr_t base) {
         return std::memcmp(reinterpret_cast<const void*>(base + c.offset), c.bytes, sizeof(c.bytes)) == 0;
     };
     if (same(kReactions) && same(kEvadeToward) && same(kPosition)) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kReactions.offset), &OnReactions);
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kReactions.offset), TSV_PERF_MID(OnReactions, "EnemyDodge: OnReactions"));
     }
     g_ready = static_cast<bool>(g_hook);
     Log("dodge: the game's evade code %s",

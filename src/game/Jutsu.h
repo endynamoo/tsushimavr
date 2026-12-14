@@ -29,6 +29,9 @@
 //   genjutsu    Genjutsu (Genjutsu.h): armed until a hit would kill Jin, then he and his killer
 //               swap places and Jin stabs him in the back. 2 Resolve, spent when it is armed; the
 //               sign again ends it (a toggle, nothing given back).
+//   kanashibari  Shuradō: Kanashibari (Kanashibari.h), the secret jutsu: a toggle that opens the Shura
+//               kekkai. Nothing is spent to open it (the gate asks for one kill's Ki); each kill
+//               inside costs 1 Ki (Kanashibari.h), and the realm closes when Ki runs out.
 // No spell has a cooldown by default (2026-12-11): Ki (or Resolve) is the only limiter; a spell
 // that is still running (Ghost Host up, Chi-Homura burning) refuses a recast until it ends.
 //
@@ -44,34 +47,60 @@
 namespace tsv::jutsu {
 
 enum class Spell : uint8_t {
-    GhostHost, ChiHomura, Kemuri, Guide, Hachiman, SpiritDog, Genjutsu, Count
+    GhostHost, ChiHomura, Kemuri, Guide, Hachiman, SpiritDog, Genjutsu, Kanashibari, Count
 };
 inline constexpr int kSpells = static_cast<int>(Spell::Count);
 
+// The jutsu list as data (2026-12-14): one row a spell, in Spell's order, for the log, the guide
+// and the coming jutsu loadout page (docs/VR-INVENTORY-RESEARCH.md). `icon` is shown before the
+// name (empty: none); a `secret` spell's sign is never shown, only `says`. The text is the
+// player's: gender-neutral ("you", "the onryō"), never he or Jin.
+struct SpellInfo {
+    Spell spell;
+    const char* id;     // hand_signs.txt's effect id
+    const char* name;
+    const char* kanji;  // "" none
+    const char* icon;   // UTF-8, "" none
+    bool secret;        // the sign is not shown
+    bool twoHandsOnly;  // no one-hand or fist seal form
+    const char* says;   // one line for the guide
+};
+
+inline constexpr SpellInfo kSpellTable[] = {
+    {Spell::GhostHost, "ghost_host", "Ghost Host", "", "", false, false,
+     "A toggle: echoes of the onryō fight on your side"},
+    {Spell::ChiHomura, "chi_homura", "Chi-Homura", "\xE8\xA1\x80\xE7\x84\x94", "", false, false,
+     "A toggle: the blade burns, and your hits heal you"},
+    {Spell::Kemuri, "kemuri", "Kemuri", "\xE7\x85\x99", "", false, false, "A smoke bomb at your feet"},
+    {Spell::Guide, "guide", "Guide", "", "", false, false, "Opens the VR menu"},
+    {Spell::Hachiman, "hachiman", "Hachiman's Fury", "", "", false, false,
+     "A chain of dash-cuts through up to 3 enemies"},
+    {Spell::SpiritDog, "spirit_dog", "Spirit Dog", "", "", false, false, "A dog fights on your side"},
+    {Spell::Genjutsu, "genjutsu", "Genjutsu", "\xE5\xB9\xBB\xE8\xA1\x93", "", false, false,
+     "The next blow that would kill you swaps you with your killer"},
+    // 修羅道・金縛り, the torii ⛩ (U+26E9): the way into another realm.
+    {Spell::Kanashibari, "kanashibari", "Shurad\xC5\x8D: Kanashibari",
+     "\xE4\xBF\xAE\xE7\xBE\x85\xE9\x81\x93\xE3\x83\xBB\xE9\x87\x91\xE7\xB8\x9B\xE3\x82\x8A",
+     "\xE2\x9B\xA9", true, true,
+     "A secret jutsu. The onry\xC5\x8D can take its enemies to the realm they sent it to. Find the sign."},
+};
+inline constexpr int kSpellTableCount = static_cast<int>(sizeof(kSpellTable) / sizeof(kSpellTable[0]));
+static_assert(kSpellTableCount == kSpells, "one row of kSpellTable a spell");
+
+// The row of `s` (nullptr for Count).
+inline const SpellInfo* InfoOf(Spell s) {
+    const int i = static_cast<int>(s);
+    return i >= 0 && i < kSpellTableCount && kSpellTable[i].spell == s ? &kSpellTable[i] : nullptr;
+}
+
 inline const char* SpellId(Spell s) {
-    switch (s) {
-        case Spell::GhostHost: return "ghost_host";
-        case Spell::ChiHomura: return "chi_homura";
-        case Spell::Kemuri: return "kemuri";
-        case Spell::Guide: return "guide";
-        case Spell::Hachiman: return "hachiman";
-        case Spell::SpiritDog: return "spirit_dog";
-        case Spell::Genjutsu: return "genjutsu";
-        default: return "?";
-    }
+    const SpellInfo* info = InfoOf(s);
+    return info ? info->id : "?";
 }
 
 inline const char* SpellName(Spell s) {
-    switch (s) {
-        case Spell::GhostHost: return "Ghost Host";
-        case Spell::ChiHomura: return "Chi-Homura";
-        case Spell::Kemuri: return "Kemuri";
-        case Spell::Guide: return "Guide";
-        case Spell::Hachiman: return "Hachiman's Fury";
-        case Spell::SpiritDog: return "Spirit Dog";
-        case Spell::Genjutsu: return "Genjutsu";
-        default: return "?";
-    }
+    const SpellInfo* info = InfoOf(s);
+    return info ? info->name : "?";
 }
 
 // The spell of an effect id; false for one the mod does not know.
@@ -104,6 +133,9 @@ inline Rule DefaultRule(Spell s) {
         case Spell::Hachiman: return Rule{3.0f, 0.0f, false, false};
         case Spell::SpiritDog: return Rule{2.0f, 0.0f, false, false};
         case Spell::Genjutsu: return Rule{2.0f, 0.0f, false, false};
+        // A toggle that costs nothing to open: the gate asks for one kill's Ki (Kanashibari.h
+        // spends it per kill), so `selfPays`.
+        case Spell::Kanashibari: return Rule{1.0f, 0.0f, false, true};
         default: return Rule{};
     }
 }

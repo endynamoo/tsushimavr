@@ -1,4 +1,5 @@
 #include "game/StoryProbeGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -202,7 +203,7 @@ bool InstallVoiceHook() {
         g_voiceHookState.store(0, std::memory_order_relaxed);
         return false;
     }
-    g_voiceHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kVoiceLoad), &OnVoiceLoad);
+    g_voiceHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kVoiceLoad), TSV_PERF_MID(OnVoiceLoad, "StoryProbeGame: OnVoiceLoad"));
     const bool ok = static_cast<bool>(g_voiceHook);
     Log("%s: voices: %s at the game's voice-file loader +0x%zX", kTag,
         ok ? "watching every voice line loaded" : "the hook could NOT be put in",

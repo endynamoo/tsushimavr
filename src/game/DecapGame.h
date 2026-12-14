@@ -53,4 +53,40 @@ bool NextHide(uintptr_t* person, char* why, size_t size);
 // unless a flying head's job.
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
 
+// The flight for a neck kill, shared by both flying heads: the launch from his skull (`skull`, his
+// joint) now, along the blade and away from the player, and one ray at the planned landing (the
+// camera update). False when his skull's place is not read (`ground` the reason); else `ground`
+// says where the ground came from.
+bool PlanFlight(const Cut& cut, const Settings& s, uintptr_t ignore, int skull, Launch* l, Flight* f, float* speed,
+                char* ground, size_t size);
+// The camera update: his head is hidden on his body after all (dismember's HideAfterAll, after
+// Step), for a flying head given back while he is still there.
+void HideLater(uintptr_t person, const char* why);
+
+// `head_fly fragment` (Decap.h "The head's own palette"; flying-head, 2026-12-14): his head's own
+// meshes drawn with a palette of their own, so the clean stump stays on his body and the head flies.
+namespace fragment {
+
+// One of his shown head, hair or gear groups: its index, its mesh range (parts) and its children.
+struct Group {
+    uint16_t index = 0;
+    uint16_t mesh[2] = {};
+    int32_t children = 0;
+};
+
+// The hooks, found by their bytes (the start of the game).
+void Install(uintptr_t base);
+void Remove();
+// The camera update: whether a head can fly so now (the four hooks made). `why` when not.
+bool CanFly(const Settings& s, char* why, size_t size);
+// The camera update: his head flies. True: taken; `hide` gets the groups (of `groups`) to hide all
+// the same (a part that cannot be drawn from the head's palette, or children), the caller shows the
+// stump and hides those. False: refused (the caller hides the head as `clean` does). `text` the log's.
+bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* groups, int count, uint16_t* hide,
+          int* hideCount, char* text, size_t size);
+// The camera update: the checks (each head drawn from its palette, else hidden), the landings.
+void Step(uint64_t now);
+
+}  // namespace fragment
+
 }  // namespace tsv::decap

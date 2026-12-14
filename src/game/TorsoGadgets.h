@@ -26,7 +26,10 @@
 // (metres, OpenXR's stage space: +Y up) by the input thread.
 
 #include <cmath>
+#include <cctype>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 namespace tsv::torsogadgets {
 
@@ -107,15 +110,17 @@ inline constexpr Place kPlaces[kItems] = {
     // higher floated (the owner: "probably wasn't that, we need additional occluders"): on the
     // bracer's surface, 6.5 cm from its line, with occluders as thick as the armoured arm.
     {Item::Kunai, Anchor::Wrist, {-3.0f, 3.25f, 5.63f}, true, "on the left forearm"},
-    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
-    // presses each, within 2 cm).
-    {Item::Sticky, Anchor::Chest, {19.2f, -17.1f, 6.2f}, true, "on his right chest"},
+    // 2026-12-14 (the owner): "left side of the gourd on the waist as well, and we move the
+    // other bomb down that low and one more left": the belt line from the right hip going left
+    // is the gourd, the smoke bomb, then the sticky bomb, at the gourd's height, about 12 cm
+    // apart round the front of the belt (was on the right chest, {19.2, -17.1, 6.2} Chest).
+    {Item::Sticky, Anchor::Belt, {15.0f, -3.5f, -5.0f}, true, "on the belt, front right"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
     {Item::Powder, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
-    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
-    // presses each, within 2 cm).
-    {Item::Smoke, Anchor::Chest, {-6.6f, -12.9f, 34.4f}, true, "over his right shoulder"},
+    // 2026-12-14 (the owner): from over the right shoulder ({-6.6, -12.9, 34.4} Chest, now the
+    // back slot's, BackSlot.h) to the belt just left of the gourd, at its height.
+    {Item::Smoke, Anchor::Belt, {12.0f, -14.5f, -5.0f}, true, "on the belt, left of the gourd"},
     {Item::Darts, Anchor::Wrist, {-8.0f, 0.0f, 0.0f}, false, "on the left forearm"},
     {Item::Chime, Anchor::Belt, {-13.0f, 11.0f, 4.0f}, false, "on the belt, back left"},
 };
@@ -127,6 +132,18 @@ inline bool Throwable(Item item) {
 // How near a hand must be to take a thing: the gourd a little further than the rest (bout
 // 97: the right grip 14 cm from it, on the belt by the quiver's spot, took an arrow instead).
 inline constexpr float kGourdExtraCm = 5.0f;
+// The bombs on the belt beside the gourd (2026-12-14), about 12 cm apart: a reach of their own,
+// two thirds of the base reach (8 cm of the default 12), so a hand at one is not within the next
+// one's; a wider base (the missed press's twice) widens it alike.
+inline constexpr float kBeltBombShare = 2.0f / 3.0f;
+inline constexpr float kBeltBombReach = 12.0f * kBeltBombShare;  // at the default reach
+inline bool OnBelt(Item item) { return item == Item::Gourd || item == Item::Smoke || item == Item::Sticky; }
+// A place's reach from the base reach (torso_gadgets.txt's, or the grab system's gadget reach).
+inline float PlaceReach(float base, Item item) {
+    if (item == Item::Gourd) return base + kGourdExtraCm;
+    if (item == Item::Smoke || item == Item::Sticky) return base * kBeltBombShare;
+    return base;
+}
 struct Config;
 float ItemReach(const Config& config, Item item);
 
@@ -260,6 +277,10 @@ struct Body {
     // "lay flat, anchored completely to the arms"); without it his up is the top.
     bool wristUpKnown = false;
     float wristUp[3] = {0.0f, 0.0f, 1.0f};
+    // cm the belt's gadgets (OnBelt) sit above their kPlaces height over joint 3: the belt line
+    // raised from his hip joint to the waist (BeltLift). Only those three: the hip quiver and the
+    // rest keep their spots.
+    float beltLift = 0.0f;
 };
 
 // Jin standing at rest, the player upright, as the pose thread logged it in bouts 98 to 100
@@ -422,7 +443,104 @@ inline bool AnchorPoint(const Body& body, Anchor anchor, const float offset[3], 
 
 // A place in Jin's model space. False if its anchor is not known.
 inline bool PlacePoint(const Body& body, const Place& place, float out[3]) {
+    if (place.anchor == Anchor::Belt && OnBelt(place.item) && body.beltLift != 0.0f) {
+        const float lifted[3] = {place.offset[0], place.offset[1], place.offset[2] + body.beltLift};
+        return AnchorPoint(body, place.anchor, lifted, out);
+    }
     return AnchorPoint(body, place.anchor, place.offset, out);
+}
+
+// ---------------------------------------------------------------------------------------
+// The belt line (fix/belt-height, the owner 2026-12-14: "The waist belt feels more like an
+// ankle belt, can you raise it up?"). Joint 3 is his hip JOINT (the pelvis root, 98 cm up at
+// rest, 0.58 of his 169 cm eye height): about where the thigh bones meet, not where a belt or an
+// obi is worn. The gourd and the bombs hung 5 to 6 cm below it, at the top of his thighs. The
+// hands are placed from the head (the controllers' offsets from the headset, 1:1 from his eye),
+// so a real belt lies as far below Jin's eye as the player's waist lies below the player's own.
+//
+// The waist (the belt line, at the top of the hip bones) is about 0.60 of one's stature and the
+// eye about 0.936 of it (Drillis and Contini's segment proportions, 1966; e.g. Winter,
+// "Biomechanics and Motor Control of Human Movement", 4th ed., fig. 4.1: eye 0.936 H, hip joint
+// 0.530 H): the belt line is 0.64 of the eye height above the floor, 0.36 of it below the eye.
+// The places' heights in kPlaces stay as they were, now measured from the belt line: their order
+// and spacing are the same, all lifted together.
+inline constexpr float kBeltShareOfEye = 0.64f;
+inline constexpr float kRestHipsUp = 98.0f;  // joint 3 over his root at rest (RestBody)
+inline constexpr float kEyeLeast = 100.0f;   // a calibrated eye height outside these: not used
+inline constexpr float kEyeMost = 230.0f;
+inline constexpr float kStatureToEye = 0.936f;
+inline constexpr float kLiftLeast = 0.0f;    // never below the hip joint's old places
+inline constexpr float kLiftMost = 25.0f;
+inline constexpr float kBeltUpMost = 30.0f;  // belt_up's range, either way (cm)
+
+// How far below the eye the player's belt line is (cm), from their standing eye height above the
+// floor (0 or out of range: Jin's own, kRestEye).
+inline float BeltBelowEye(float playerEyeCm) {
+    const float eye = playerEyeCm >= kEyeLeast && playerEyeCm <= kEyeMost ? playerEyeCm : kRestEye[2];
+    return (1.0f - kBeltShareOfEye) * eye;
+}
+
+// The belt's lift over joint 3 (cm): Jin's eye-to-hips at rest less the player's eye-to-belt,
+// within kLiftLeast..kLiftMost, then belt_up's fine-tuning on top (within +-kBeltUpMost).
+// Jin's own (no calibration): 71 - 60.8 = 10.2; a 166 cm eye height: 11.2.
+inline float BeltLift(float playerEyeCm, float beltUp) {
+    float lift = (kRestEye[2] - kRestHipsUp) - BeltBelowEye(playerEyeCm);
+    lift = lift < kLiftLeast ? kLiftLeast : (lift > kLiftMost ? kLiftMost : lift);
+    if (std::isfinite(beltUp)) {
+        lift += beltUp < -kBeltUpMost ? -kBeltUpMost : (beltUp > kBeltUpMost ? kBeltUpMost : beltUp);
+    }
+    return lift;
+}
+
+// "belt_up <cm>" anywhere in torso_gadgets.txt (after its numbers; a word ends them): the belt
+// raised (or, negative, lowered) that much more. 0 when not there or not a number in range.
+inline float ParseBeltUp(const char* text) {
+    if (!text) return 0.0f;
+    static constexpr char kWord[] = "belt_up";
+    for (const char* p = text; *p; ++p) {
+        bool match = true;
+        for (int i = 0; kWord[i]; ++i) {
+            if (p[i] != kWord[i]) {
+                match = false;
+                break;
+            }
+        }
+        if (!match || (p > text && (std::isalnum(static_cast<unsigned char>(p[-1])) || p[-1] == '_'))) continue;
+        const char* q = p + sizeof(kWord) - 1;
+        if (*q != ' ' && *q != '\t' && *q != '=' && *q != ':') continue;
+        while (*q == ' ' || *q == '\t' || *q == '=' || *q == ':') ++q;
+        char* end = nullptr;
+        const double v = std::strtod(q, &end);
+        if (end == q || !std::isfinite(v) || v < -kBeltUpMost || v > kBeltUpMost) return 0.0f;
+        return static_cast<float>(v);
+    }
+    return 0.0f;
+}
+
+// calibration.ini's standing eye height (AutoCalibrate.h RecordText): eye_height_cm, else
+// height_from_span_cm (a stature) times kStatureToEye. 0 when neither.
+inline float CalibratedEyeHeight(const char* ini) {
+    if (!ini) return 0.0f;
+    const auto value = [&](const char* key, float* out) {
+        const size_t n = std::strlen(key);
+        for (const char* p = ini; *p; ++p) {
+            if ((p == ini || p[-1] == '\n' || p[-1] == '\r') && std::strncmp(p, key, n) == 0 && p[n] == '=') {
+                char* end = nullptr;
+                const double v = std::strtod(p + n + 1, &end);
+                if (end == p + n + 1 || !std::isfinite(v)) return false;
+                *out = static_cast<float>(v);
+                return true;
+            }
+        }
+        return false;
+    };
+    float v = 0.0f;
+    if (value("eye_height_cm", &v) && v >= kEyeLeast && v <= kEyeMost) return v;
+    if (value("height_from_span_cm", &v)) {
+        v *= kStatureToEye;
+        if (v >= kEyeLeast && v <= kEyeMost) return v;
+    }
+    return 0.0f;
 }
 
 // A worn thing's own place and turn (its +Z, X and Y; his model space), as a child of its
@@ -739,7 +857,28 @@ struct Config {
 };
 
 inline float ItemReach(const Config& config, Item item) {
-    return item == Item::Gourd ? config.reach + kGourdExtraCm : config.reach;
+    return PlaceReach(config.reach, item);
+}
+
+// The belt's places claim their own room even when hidden (none on him, OnHim): a hand nearer a
+// hidden bomb's place, within its reach, than to the place it would take, takes nothing there,
+// so a reach for the empty smoke bomb's place never takes the gourd beside it. `distance` the
+// hand's to each place shown (-1 none), `hidden` to each hidden one (-1 none); the shown places
+// so claimed get -1. Returns how many were claimed.
+inline int ClaimBelt(const Config& config, float distance[kItems], const float hidden[kItems]) {
+    int claimed = 0;
+    for (int i = 0; i < kItems; ++i) {
+        if (!OnBelt(kPlaces[i].item) || !(distance[i] >= 0.0f)) continue;
+        for (int j = 0; j < kItems; ++j) {
+            if (j == i || !OnBelt(kPlaces[j].item) || !kPlaces[j].built || !(hidden[j] >= 0.0f)) continue;
+            if (hidden[j] < distance[i] && hidden[j] <= ItemReach(config, kPlaces[j].item)) {
+                distance[i] = -1.0f;
+                ++claimed;
+                break;
+            }
+        }
+    }
+    return claimed;
 }
 
 // torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <unused> <heal 0 up

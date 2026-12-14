@@ -162,6 +162,15 @@ void TestHang() {
     Check(Hung(1000, 1000 + kHangMs), "at the limit");
     Check(!Hung(5000, 4000), "a clock behind the start is not a hang");
     Check(ClearsGuard(false) && !ClearsGuard(true), "hang_guard=1 keeps the guard");
+    // fix/ns-hang-jobs: the hang guard, the whole run.
+    Check(kHangMs < kHangFallBackMs && kHangFallBackMs < kHangBailOutMs, "guard limits in order");
+    Check(HangGuardStep(kHangFallBackMs - 1, false, false) == HangStep::None, "under: nothing");
+    Check(HangGuardStep(kHangFallBackMs, false, false) == HangStep::FallBack, "AER at 10 s");
+    Check(HangGuardStep(kHangFallBackMs + 5, true, false) == HangStep::None, "AER once");
+    Check(HangGuardStep(kHangBailOutMs, true, false) == HangStep::BailOut, "closed at 60 s");
+    Check(HangGuardStep(kHangBailOutMs + 1000, false, false) == HangStep::BailOut,
+          "a watch held past both limits (a dump being written) bails out");
+    Check(HangGuardStep(kHangBailOutMs + 1000, true, true) == HangStep::None, "closed once");
 }
 
 void TestHistoryEyes() {

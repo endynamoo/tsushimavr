@@ -51,6 +51,7 @@
 #include "game/BattlefieldDeadGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/JinBuffsGame.h"
+#include "game/InstructionHook.h"
 #include "game/MeleePhysics.h"
 #include "game/BowPhysics.h"
 #include "game/ModSaveGame.h"
@@ -61,6 +62,7 @@
 #include "platform/PageGuard.h"
 #include "platform/DrawTrace.h"
 #include "render/HudSplit.h"
+#include "render/UiCapture.h"  // vr-ui-capture
 #include "render/MainDepth.h"
 #include "render/HeadsetResolutionGame.h"
 #include "platform/FocusGuard.h"
@@ -109,6 +111,7 @@ std::atomic<ID3D12Device*> g_gameDevice{nullptr};
 std::atomic<ID3D12CommandQueue*> g_gameQueue{nullptr};
 std::atomic<ID3D12CommandQueue*> g_presentQueue{nullptr};
 std::atomic<probe::PresentCallback> g_presentCallback{nullptr};
+std::atomic<probe::PresentTimer> g_presentTimer{nullptr};  // B13-perf (SetPresentTimer)
 
 // ---------------------------------------------------------------- upload map
 
@@ -1757,8 +1760,16 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flag
     if (PresentRecursing()) {
         return S_OK;
     }
+    LARGE_INTEGER t0{}, t1{}, t2{};
+    const probe::PresentTimer timer = g_presentTimer.load(std::memory_order_relaxed);
+    if (timer) QueryPerformanceCounter(&t0);
     OnPresent(self, flags);
+    if (timer) QueryPerformanceCounter(&t1);
     const HRESULT hr = call(self, sync, flags);
+    if (timer && t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST)) {
+        QueryPerformanceCounter(&t2);
+        timer(t1.QuadPart - t0.QuadPart, t2.QuadPart - t1.QuadPart);
+    }
     CheckPresentResult(self, hr);
     return hr;
 }
@@ -1770,8 +1781,16 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
     if (PresentRecursing()) {
         return S_OK;
     }
+    LARGE_INTEGER t0{}, t1{}, t2{};
+    const probe::PresentTimer timer = g_presentTimer.load(std::memory_order_relaxed);
+    if (timer) QueryPerformanceCounter(&t0);
     OnPresent(self, flags);
+    if (timer) QueryPerformanceCounter(&t1);
     const HRESULT hr = call(self, sync, flags, params);
+    if (timer && t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST)) {
+        QueryPerformanceCounter(&t2);
+        timer(t1.QuadPart - t0.QuadPart, t2.QuadPart - t1.QuadPart);
+    }
     CheckPresentResult(self, hr);
     return hr;
 }
@@ -2163,6 +2182,7 @@ bool Start() {
         sliceprobe::Init(g_dir);  // slice.txt (SliceProbe.h): before drawtrace, which hooks for it
         drawtrace::Init(g_dir);
         hudsplit::Init(g_dir);  // the HUD split (render/HudSplit.h): before the device
+        uicapture::Init(g_dir, hudsplit::Enabled());  // vr-ui-capture: ui_window.txt, on its hooks
         maindepth::Init(g_dir);  // native stereo (docs/NATIVE-STEREO.md): off without the file
     }
 
@@ -2202,6 +2222,9 @@ bool Start() {
         // found and the spawn's log-only hook. jin_buffs.txt (off with no file): Jin's hooks.
         systemicdump::Start(g_dir, crash::SafeMode());
         jinbuffs::Start(g_dir, crash::SafeMode());
+        // The one hook at the waves' SetInstruction (InstructionHook.h): checked, then hooked, before
+        // more attackers looks at its bytes (camera::Start) and before the training yard holds.
+        instrhook::Start(crash::SafeMode());
         storyprobe::Start(crash::SafeMode());  // story.txt probe: off in safe mode
         // battlefield.txt: the probe (read only) and step A, the dead pools opened up (BattlefieldDead.h).
         battlefield::StartThread(g_dir, crash::SafeMode(), true);
@@ -2279,6 +2302,10 @@ uint64_t ExecuteCalls() {
 
 void SetPresentCallback(PresentCallback callback) {
     g_presentCallback.store(callback, std::memory_order_relaxed);
+}
+
+void SetPresentTimer(PresentTimer timer) {
+    g_presentTimer.store(timer, std::memory_order_relaxed);
 }
 
 }  // namespace tsv::probe

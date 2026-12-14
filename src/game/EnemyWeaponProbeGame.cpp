@@ -108,11 +108,12 @@ struct Followed {
 Followed g_followed[kMostFollowed];
 
 // Taken by Jin (SetTaken, any thread).
+// Two at most: one in a hand and one in the back slot (back_slot.txt, BackSlot.h).
 std::mutex g_takenLock;
-uintptr_t g_taken = 0;  // g_takenLock
+uintptr_t g_taken[2] = {};  // g_takenLock
 bool IsTaken(uintptr_t w) {
     std::lock_guard guard(g_takenLock);
-    return w != 0 && w == g_taken;
+    return w != 0 && (w == g_taken[0] || w == g_taken[1]);
 }
 
 struct Watched {
@@ -131,6 +132,7 @@ bool g_wasOn = false;
 std::mutex g_looseLock;
 Loose g_loose[kMostFollowed];  // g_looseLock
 int g_looseCount = 0;
+uint64_t g_looseTick = 0;  // g_looseLock: when the list was last made
 enemyweapons::FollowedBlade g_seen[kMostFollowed];  // g_looseLock: every followed one (AllFollowed)
 int g_seenCount = 0;
 
@@ -471,6 +473,7 @@ void Publish(const Switch& sw) {
     std::lock_guard guard(g_looseLock);
     std::memcpy(g_loose, list, sizeof(Loose) * static_cast<size_t>(n));
     g_looseCount = n;
+    g_looseTick = GetTickCount64();
     std::memcpy(g_seen, seen, sizeof(seen[0]) * static_cast<size_t>(seenCount));
     g_seenCount = seenCount;
 }
@@ -693,6 +696,14 @@ void Step(uintptr_t jin) {
     Publish(sw);
 }
 
+int AllLoose(const float wrist[3], Loose* out, int most, uint64_t* tick) {
+    {
+        std::lock_guard guard(g_looseLock);
+        *tick = g_looseTick;
+    }
+    return AllLoose(wrist, out, most);
+}
+
 int AllLoose(const float wrist[3], Loose* out, int most) {
     std::lock_guard guard(g_looseLock);
     int order[kMostFollowed];
@@ -718,9 +729,13 @@ void SetTaken(uintptr_t weapon, bool taken) {
     {
         std::lock_guard guard(g_takenLock);
         if (taken) {
-            g_taken = weapon;
-        } else if (g_taken == weapon) {
-            g_taken = 0;
+            if (weapon != g_taken[0] && weapon != g_taken[1]) {
+                (g_taken[0] == 0 ? g_taken[0] : g_taken[1]) = weapon;  // a third replaces the second
+            }
+        } else {
+            for (uintptr_t& t : g_taken) {
+                if (t == weapon) t = 0;
+            }
         }
     }
     if (taken) {

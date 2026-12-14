@@ -43,7 +43,20 @@ game's AA or upscaler is temporal in stereo, alternating or native. If native st
 falls back to alternating eyes while the game's picture is temporal, `upscale: WARNING: native
 stereo fell back ...` once (the game's AA cannot be changed while it runs).
 
-## The launcher's automatic choice (2026-12-09)
+## The launcher's automatic choice (2026-12-09; native stereo's since 2026-12-14)
+
+**Since 2026-12-14** (the owner, after a headset session with FSR native AA and `fsr per_eye
+sharpen 0.3`: "looks great"): with native stereo on, the launcher's Automatic is **the game's FSR
+native AA with FSR per eye**: `ChooseVrAa` gives `FsrNative` (AA 5, no upscaler, the same as
+`vr_aa.txt` `fsr_native`), and at Play (and at the Graphics page's native stereo pick) the
+launcher writes `upscale.txt` `fsr per_eye sharpen 0.3`, keeping the player's own FSR sharpening
+when the file already had `fsr ... sharpen <n>` (`NativeUpscaleText`). Turning native stereo
+back to Off puts the shipped `sharpen 0.6` back. `vr_aa.txt` stays over all: `smaa` there keeps
+SMAA and leaves `upscale.txt` alone; SMAA and SMAA T2x stay selectable. **Alternate eyes are
+unchanged**: SMAA, the shipped `sharpen 0.6`. Log: `upscale.txt for native stereo on: fsr per_eye
+sharpen 0.3` in the launcher's log.
+
+The 2026-12-09 rule, still the one for alternate eyes:
 
 The owner: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". **In stereo** (native stereo,
 `native_stereo.txt` `on`, or alternating eyes, `stereo_on.txt`) the launcher writes SMAA and no
@@ -79,13 +92,13 @@ docs/HEADSET-RESOLUTION.md.
 5. **Best with mono** (untick "Stereo in matched pairs"), where FSR's one history is right. With
    matched pairs it shares one history between the eyes (above); compare it with A.
 
-## FSR 4 per eye (`fsr per_eye`, 2026-12-09, built, not headset-tested; needs native stereo's test mode)
+## FSR 4 per eye (`fsr per_eye`, 2026-12-09; headset-tested and native stereo's default since 2026-12-14)
 
 Native stereo (`native_stereo.txt` `on`) renders the left eye and then the right in each tick,
 but the game makes **one** FSR context, and an FSR context owns its history: so far FSR blended
 each eye with the other's last image (bout 244's doubling), and the launcher writes SMAA. With
 `upscale.txt` **`fsr per_eye`** (`fsr per_eye sharpen 0.3`; the launcher's Picture page,
-Sharpness, "Testing: the game's FSR per eye ...") the right eye gets its own context.
+Sharpness, "The game's FSR per eye ...: native stereo's default") the right eye gets its own context.
 
 **The API path** (static, read-only: `GhostOfTsushima.exe`'s import table). The game imports
 from `amd_fidelityfx_dx12.dll` (1.0.1.41314, the FidelityFX API of SDK 1.1.x, FSR 3.1) exactly
@@ -131,9 +144,11 @@ on`). `per_eye` is read at start (the twin is made with the game's context). Wit
 (menus, paused, AER fallback) every dispatch goes to the game's context as before.
 
 **The launcher** (`LauncherCore.h` `ChooseVrAa`, `UpscalePerEye`): with native stereo on and
-`upscale.txt` `fsr per_eye`, VR gets **the game's FSR at Quality on any GPU** (FSR 4 from the
-driver on an RX 9000; only FSR has a context per eye: DLSS and XeSS stay one history), and the
-Graphics page says why. Without `per_eye` it is SMAA as before. `vr_aa.txt` is still over all.
+Automatic VR anti-aliasing, VR gets **the game's FSR native AA on any GPU** (FSR 4 from the
+driver on an RX 9000; only FSR has a context per eye: DLSS and XeSS stay one history), the
+launcher writes `upscale.txt` `fsr per_eye` (`NativeUpscaleText`), and the Graphics page says
+why. (Before 2026-12-14: FSR at Quality, and only when `upscale.txt` already said `per_eye`;
+else SMAA.) `vr_aa.txt` is still over all.
 `kPerEyeHistory` (every upscaler) stays false.
 
 **Log** (`upscale: fsr per eye: ...`): `on: the game's FSR context gets a twin`, `the right eye's
@@ -153,25 +168,109 @@ twin: `the right eye's context was NOT made (code)` and one context as before.
   the log says so (each context's provider).
 - **The eye count**: relies on one upscale dispatch per render and native stereo's job wait. The
   5 s line's "right twice" and "failed" must be 0; "left twice" only with skipped second renders.
-- **Other histories** stay shared: the game's shadow mask, volumetric fog and screen-effect
-  histories (NATIVE-STEREO.md B6) see banked cameras now; expect some softness there, not in FSR.
+- **Other histories**: with the launcher's native stereo words (`history_eyes=1`, `fog_history=1`,
+  below) the TAA's and the screen effect's targets and the volumetric fog's history are each
+  eye's own too; the shadow mask is a CPU value kept for both (`shadow_frame=left`, B9).
 
-**How to test (owner, headset, RX 9070 XT)**
+### With native stereo's current words (2026-12-14)
 
-1. AMD Software: the FSR 4 switch on for the game (B below). `native_stereo.txt` with `on`.
-2. Launcher, Picture page, Sharpness: **Testing: the game's FSR per eye ...** (writes `fsr
-   per_eye sharpen 0.3`). The Graphics page should say "VR anti-aliasing: the game's FSR at
-   Quality, because native stereo is on and Sharpness asks for FSR per eye". Start.
-3. Look at a fence 1-3 m away, close one eye then the other; walk, turn, ride. Compare with
-   Sharpness "Sharpen, medium" (SMAA).
-4. In the log: both providers FSR 4, the first left and right dispatches, then the 5 s lines:
-   left and right counts about equal, right twice 0, failed 0, few resets.
-5. Bad: doubling again (the eyes swapped between contexts: send the log), a crash at load (the
-   twin), or `NOT made`. Back to SMAA: any other Sharpness choice.
-6. When it is right in the headset: make `fsr per_eye` the launcher's default under native stereo
-   (`ChooseVrAa`, and the Sharpness default).
+The launcher's native stereo pick writes `on` (or `on fallback`) with `own_streams=1`,
+`own_light=1`, `sky_query=1`, `eye_frustum=0`, `occlusion_own=1`, `present_key=frame`,
+`pace=pair`, `fog_history=1`, `fog_rays=1`, `own_proxy=1`, `history_eyes=1`
+(`LauncherCore.h NativeStereoChoices`). Checked against FSR per eye (static reading of our code):
+
+- **Why it smeared without per_eye**: the game makes one FSR context, and an FSR context owns
+  its history. With FSR native AA each render's dispatch blended the other eye's last image
+  (the owner, 2026-12-13: "things get smeared ... like it could be anti-aliasing"). SMAA has no
+  history, hence the stopgap `vr_aa.txt` `smaa`. `history_eyes=1` gives each eye the game's own
+  TAA and screen-effect targets, but not FSR's: FSR's history is inside AMD's context, only a
+  second context (`per_eye`) splits it.
+- **`history_eyes=1`**: each eye's temporal update already gets its own last camera with it; FSR
+  per eye banks the same cameras (`SyncStereoGame.cpp OnTemporal`: `bank` with per eye, else
+  `ownPrev`; never both), so the motion vectors of each eye point at that eye's last image, which
+  is what its context holds. Its first use writes a camera cut into the right render (its targets
+  start empty): the right context starts fresh then too (the game's reset).
+- **`present_key=frame`, `pace=pair`**: only the present and the cap; the router counts right
+  renders (`g_rightRenders`, before the second render's calls), not presents.
+- **`fog_history=1`, `own_proxy=1`, `own_streams=1`**: the right render's own fog history and
+  buffers; nothing FSR reads across renders.
+- **Skipped second renders** (busy, skinning): two lefts in a row, no reset; the right eye's next
+  dispatch keeps its history when under 250 ms. A pause or AER: the game's context gets one
+  reset, then both start fresh (`upscale_selftest` "router session": 5000 ticks with skips, a late
+  right dispatch, pauses and cuts, no dispatch crosses to the other eye's context).
+- **`vr_aa.txt`** is over the launcher's choice: `smaa` there blocks FSR per eye (the game has no
+  FSR to split; the mod logs `upscale.txt says fsr, but the game does not use FSR`). The
+  Graphics page now says so ("Sharpness asks for FSR per eye, which needs FSR ..."). `fsr` or
+  `fsr_native` in it keeps per eye.
+- **New log line**: `upscale: fsr per eye: the game dispatches on an FSR context without a right
+  eye's context (...)`, once, when the game's FSR context was not made through the watch.
+
+Still experimental: `kPerEyeHistory` stays false and the launcher's defaults stay SMAA until this
+is seen right in the headset.
+
+### Headset test (2 minutes)
+
+Needs: AMD Software's FSR switch on for the game (B above); the game folder's files as below.
+Change only these, then start the game from the launcher (TsushimaVR.exe):
+
+1. `vr_aa.txt` (Mod, Picture: VR anti-aliasing): **Automatic** (delete the file), or the line
+   `fsr_native` to compare with the run that smeared (FSR native AA, no upscaler).
+2. `upscale.txt` (Picture, Sharpness: "Testing: the game's FSR per eye ..."): exactly
+   `fsr per_eye sharpen 0.3`
+3. `native_stereo.txt`: unchanged (`on fallback` with the eleven words above).
+4. The Graphics page must say `VR anti-aliasing: the game's FSR at Quality, because native stereo
+   is on and Sharpness asks for FSR per eye ...` (with `fsr_native`: `... (vr_aa.txt, Mod,
+   Picture), each eye its own FSR history ...`).
+
+In the headset (about 90 s), outdoors: stand still 1-3 m from a fence or a tree, close the left
+eye, then the right, while turning the head slowly; walk past the fence; turn quickly once.
+Right: each eye sharp, no second faint copy beside edges, no smear trailing the turn. Wrong:
+the smear of 2026-12-13 (the eyes' images in one history: send the log), a crash at load (the
+twin), black or noise in one eye.
+
+The log lines to send (`tsushimavr.log`):
+
+- `upscale: the game's graphics at start: ..., AA FSR native AA` (or `upscaler FSR`), and
+  `upscale: FSR ... with native stereo, each eye its own FSR context (upscale.txt fsr per_eye; testing)`
+- `upscale: fsr: the game's upscaler is 4.x ...: FSR 4 from the driver`
+- `upscale: fsr per eye: the right eye's context made ...` and `... the right eye's context is
+  4.x ...` (both FSR 4). Bad: `NOT made`, or `without a right eye's context`.
+- `upscale: fsr per eye: the first left-eye dispatch went to the game's context` and `the first
+  right-eye dispatch went to the right eye's own context`
+- every 5 s `upscale: fsr per eye: 5 s: left N ... right M ...`: N and M about equal (M a little
+  lower with skipped second renders), `right twice 0`, `failed 0/0`, resets a handful at most
+  (cuts, loads), `no own previous camera 0/0` while walking.
+
+Back to the stopgap: Sharpness "Sharpen, medium" and `vr_aa.txt` `smaa`. Done 2026-12-14: the
+owner found it right in the headset, so `fsr per_eye` is the default under native stereo
+(`ChooseVrAa`, `NativeUpscaleText`; "The launcher's automatic choice" above).
+
+### DLSS and XeSS per eye (feasibility only, 2026-12-14)
+
+The game imports both statically (`GhostOfTsushima.exe`'s import table, read-only):
+`sl.interposer.dll` (NVIDIA Streamline: `slSetTag`, `slSetConstants`, `slEvaluateFeature`,
+`slGetFeatureFunction`, `slGetNewFrameToken`, ...) and `libxess.dll` (`xessD3D12CreateContext`,
+`xessD3D12Init`, `xessD3D12Execute`, `xessSetVelocityScale`, `xessDestroyContext`, ...).
+
+- **XeSS: feasible, the same path as FSR.** An XeSS context owns its history; a twin from
+  `xessD3D12CreateContext` + `xessD3D12Init` with the game's init parameters (copied at its call),
+  `xessSetVelocityScale` mirrored, and each `xessD3D12Execute` routed by `EyeRouter` (its
+  `resetHistory` and jitter per eye). Costs: the twin's VRAM and its init (pipeline builds) once.
+- **DLSS: feasible, by viewport instead of a twin.** Streamline keeps one DLSS instance per
+  viewport handle (its documented way to run several views, e.g. VR eyes): the right render's
+  `slSetTag`, `slSetConstants`, `slEvaluateFeature` (and the DLSS options from
+  `slGetFeatureFunction("slDLSSSetOptions")`) would get a second viewport id. Riskier: the tags
+  and constants are per frame token and viewport, so every call of the frame must be moved
+  together, and Streamline's own checks (and the frame-generation and Reflex plugins) must
+  accept the second viewport. Not built; no NVIDIA card here to test.
+- **Full research** (call sites, the plan, DLSS-G and XeSS frame generation, the launcher, a
+  swapper as a test harness): docs/XESS-DLSS-RESEARCH.md.
 
 ## Frame generation in VR (2026-12-11, built, not headset-tested)
+
+game-fg (2026-12-14): with `game_fg.txt` and native stereo with FSR per eye, the game's frame
+generation now runs per eye instead ("The game's frame generation per eye" below); the hold-off
+below stays for everything else (no switch, alternating eyes, no FSR per eye).
 
 The game's Frame Generation (FSR 3.1 FG, or the driver's FSR 4 / ML FG through the same calls)
 puts a proxy in front of the swapchain that presents a made-up frame between each two of the
@@ -186,11 +285,19 @@ generation as it is):
   game's frame-generation configure call (`ffxConfigure`, type `0x00020002`) and sends it on in a
   copy with `frameGenerationEnabled = false`: AMD's documented passthrough, one present per game
   frame, the swapchain kept. Nothing in AMD's DLL is touched; the FSR 4 upgrade still applies.
-- **Only AMD's layout is touched** (`render/FrameGenPolicy.h` `Decide`): the type, the layout's
+- **Only AMD's layout is read** (`render/FrameGenPolicy.h` `Decide`): the type, the layout's
   offsets and size (static asserts against SDK 1.1.x), the three yes/no fields only 0 or 1, a
-  swapchain, flags in the low byte, a generation rectangle that is empty or a picture's.
-  Anything else goes on untouched with `framegen: a frame-generation configure call was LEFT
-  ALONE: <why>`, and the debug panel shows `Frame gen: ON (FSR FG), NOT held off` in red.
+  swapchain, flags in the low byte. The generation rectangle is only noted: after its first call
+  the game sends one that is not a picture's (2026-12-14, with the driver's FSR 4 frame
+  generation on); the call is still held off and the copy sends the rectangle empty
+  (`framegen: the game's configure carries a generation rectangle that is not a picture's (...)`).
+  A call that does not read as AMD's layout is NOT sent on in VR (`framegen: a frame-generation
+  configure call was NOT READ and NOT SENT ON: <why>`): AMD's proxy starts in passthrough and keeps
+  its last (held-off) configure, so it never makes frames in VR. The debug panel shows it in red.
+  Before 2026-12-14 such calls went on untouched, and the odd rectangle turned the game's frame
+  generation on in VR (2.00 presents a game frame, the eyes mixed).
+- **The launcher** writes `FrameGen=0` and `DLSSG=0` for every VR start (`FrameGenOffForVr`), but
+  the game's menu turns frame generation on live, so the hold-off is the guard while it runs.
 - **The cap paces the game.** Every present logs its thread (`present: the first present is on
   thread N (...)`, and when it changes). When the presents come from AMD's presenter and the
   game's configure call comes once per present (within 10% over 120 presents), the cap waits on
@@ -212,6 +319,251 @@ generation as it is):
 
 Headset check: Frame Generation ON in the game's menu, `debug_panel.txt`; expect the `held off`
 line, `present fps` at the real rate, eyes fused, HUD right; then OFF, which changes nothing.
+
+## The game's frame generation per eye (`game_fg.txt`, game-fg, 2026-12-14, 🧪 shipped present, not headset-tested)
+
+The owner, 2026-12-14 15:08, after the run of `fsr_framegen.txt`: "No, this frame gen is not
+correct. I want you to look at the wiring, and we need to hook from the game. I should be setting
+the game's frame gen on, and it should work." Now the game's own Frame Generation, switched on in
+its Graphics menu (or by the launcher's VR Frame gen box), runs per eye in VR. It replaces the
+hold-off ("Frame generation in VR" above) when its conditions hold; the mod's own path
+(`fsr_framegen.txt`) stays available, off by default, and waits while the game's runs.
+
+### The game's wiring (static RE, read-only copy of `GhostOfTsushima.exe`, 2026-12-14)
+
+The game imports `ffxCreateContext`, `ffxQuery`, `ffxDestroyContext`, `ffxDispatch`,
+`ffxConfigure` from `amd_fidelityfx_dx12.dll` (thunks at 0x1404B8115..0x1404B812D). One
+frame-generation object (vtable around 0x14111A288) holds: AMD's FG context at +0x30, the proxy
+swapchain's context at +0x60, the proxy at +0x68, the enable byte at +0x70, a "prepared" byte at
++0x14, the flags at +0x48, the frame ID at +0x78 and a lock at +0x80. Its calls:
+
+| When | Function | FidelityFX calls |
+|---|---|---|
+| FG on in the menu | 0x14047B520 (vtable +0x288) | `ffxCreateContext` 0x30006 (swapchain for the window): the proxy. Thread: the game's present thread (log: 13524) |
+| first prepare | 0x14047D600 (from the prepare) | `ffxCreateContext` 0x20001: the FG context (log: display 2688x2880, render up to 1792x1920, format 10 RGBA8, flags 0x8 depth inverted), on the render thread (log: 35916) |
+| each render | 0x14047ADB0 (vtable +0x2A0), the prepare | frame ID + 1; `ffxConfigure` 0x20002 (0x14047DC00): the proxy, a present callback 0x14047C130 (the proxy's UI composition) when the UI is composed, NO frame-generation callback, the HUD-less colour only without the UI callback, flags 0, the frame ID; then `ffxDispatch` 0x20004 prepare with 0x2000A camera info chained: its command list, render size, jitter, motion-vector scale, frame time, near/far, FOV, metres, depth and motion vectors; sets +0x14 |
+| each present | 0x14047A460 (vtable +0x2A8) | `ffxConfigure` 0x30002 (the UI resource to the proxy); `ffxQuery` 0x30003 (the proxy's interpolation command list) and 0x30004 (its interpolation texture, per made frame); `ffxDispatch` 0x20003 generation: presentColor the frame, outputs the proxy's texture, the frame ID |
+| off / shutdown | 0x140478C60 | `ffxConfigure` 0x20002 off, `ffxDispatch` 0x30007 (wait for presents) |
+
+That is AMD's documented use without the generation callback (SDK v1.1.4 `samples/fsrapi`): the
+game dispatches the generation itself, into the proxy's interpolation command list; the proxy runs
+it on its own queue and presents the made frame and then the real one from its own thread. The
+driver's upgrade goes through the same context: on the owner's Radeon the game's FG context is
+**1.1.3 (provider 0xF600000000401003), FSR 3.1 frame generation** (log 2026-12-14 13:50:41), while
+the upscaler is 4.1.2 (FSR 4): the driver does not upgrade this game's frame generation now. The
+per-eye twin is made through the same DLL with the game's description, so it gets whatever the
+game's gets.
+
+Why it broke in VR: native stereo renders and presents each eye; one context sees L, R, L, R and
+interpolates between a left and a right image.
+
+### What the mod does (`render/GameFrameGen.h`, `render/GameFrameGenGame.cpp`)
+
+- **Two FG contexts:** the game's for the left eye, a twin for the right made at the game's
+  create call with the game's own description and chain (as FSR per eye twins the upscaler).
+- **Configure:** the game's context gets the hold-off copy (frame generation false: the proxy in
+  passthrough, one present per game frame) without the HUD-less colour; the twin gets no swapchain,
+  no callbacks, `FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY`, generation on, the game's
+  frame ID.
+- **Prepare, routed:** each game prepare goes to its eye's context, the eye by the same rule as
+  FSR per eye (`upscale::EyeRouter`, a second instance: a right-eye render started since the last
+  call), with the eye's own frame time and a fresh history after a pause, a stale eye or no own
+  previous camera. Outside native pairs (menus, cutscenes) the game's calls go on as they are.
+- **Generation, per eye, the game's own call:** the game's present-time `ffxDispatch` 0x20003 is
+  paired with its prepare by frame ID (`PrepareFifo`) and recorded on the mod's command list for
+  that eye's context, with the eye's own captured image as presentColor and the mod's texture as
+  the output. AMD's provider double-buffers the prepare's outputs by a toggle flipped at each
+  prepare call (`ffx_provider_framegeneration.cpp`), so the generation must be recorded after its
+  prepare and before the next: the game's own call, inside its lock, is that moment.
+- **Run at the eye's capture:** `FrameCapture.cpp` Submit copies the eye's image into the entry
+  and runs the recorded list on the present queue before the slot's fence, so a slot that is ready
+  has its made frame ready too (`capture::Frame::fgGame`).
+- **Shown per eye in the headset:** the XR loop (`FsrFrameGenGame.cpp`, the same pacing as
+  `fsr_framegen.txt`: `Pacer`, `Midway`) shows each eye's made frame between that eye's previous
+  and new image, posed halfway, then the real pair. Each context only ever sees its own eye, so
+  no made frame mixes the eyes. The headset's rate is never lowered or capped.
+- **Not from the proxy:** AMD's proxy keeps one present sequence for one swapchain (one
+  registered FG context, one pacing thread) and presents to the desktop window; in VR the images go
+  to the headset. So the proxy stays in passthrough and the generation runs where the headset
+  gets it.
+- **Alternating eyes (AER):** held off (passthrough) with the reason logged: each game frame is
+  one eye, so a per-eye made frame would span two game frames while the other eye is stale.
+  Native stereo is the way to the game's frame generation in VR.
+- **Needs:** `game_fg.txt` (shipped), native stereo `on` and FSR per eye at start (the launcher's
+  automatic pick with native stereo), the game's Frame Generation ON. Otherwise the hold-off,
+  with the reason in the log.
+
+### `game_fg.txt`
+
+The file being there is the switch (shipped present). Words: `debug=1` (AMD's tear lines and reset
+marks on the made frames), `debug_view=1` (AMD's debug view).
+
+### The launcher
+
+The VR profile's Frame gen box is the game's own Frame Generation now: ticked, Play writes the
+game's `FrameGen=1` for VR where the mod runs it per eye (native stereo and an FSR pick), and
+`DLSSG=0` always in VR (DLSS frame generation is not routed). The player's own settings (`own`)
+keep `FrameGen` in VR the same way. The launcher no longer writes `fsr_framegen.txt`. The System
+page's Before Play says "Game frame generation: per eye in VR" instead of the warning.
+
+### Logs
+
+- `game fg: game_fg.txt is there ...`, then `game fg: PER EYE: ...` or `game fg: held off in VR
+  (passthrough, no made frames): <why>` whenever the mode changes.
+- `framegen: the game's frame generation is 1.1.3 (provider ...): FSR 3.1's` (the game's
+  context) and `game fg: the right eye's frame-generation context made with the game's own
+  description (...)`, `game fg: the right eye's frame generation is X (provider ...): FSR 4 ...`
+  or `FSR 3.1 frame generation (the driver did not upgrade it)`.
+- `game fg: the game's frame generation is ON: per eye in VR (the proxy kept in passthrough)`.
+- Firsts: `game fg: the first left-eye prepare went to the game's context`, `... right-eye ...
+  the twin`, `game fg: the left eye's first generation recorded (0): frame N, 2688x2880, ...`,
+  `game fg: the left eye's first image taken for its generation`, `fsr framegen: the made frames
+  now come from the game's own frame generation per eye (game fg)` and `fsr framegen: the first
+  made pair from the game's frame generation shown`.
+- Every 10 s: `game fg: 10 s (per eye, the game's FG ON): prepares left L right R ..., generations
+  recorded left / right, failed, without their prepare, no eye image yet, ring busy, size not the
+  game's, sent on as the game's; captures left / right, recorded but never captured; FIFO dropped;
+  recording CPU ...` and `fsr framegen: 10 s (made by the game's frame generation per eye (game fg)):
+  ... real pairs/s, ... made pairs/s, ... added latency avg ... ms`.
+- Debug panel: `Frame gen: game ON, per eye` (green).
+
+### Headset test
+
+Native stereo on, the launcher's automatic VR upscaling (FSR per eye), Frame Generation ON in the
+game's Graphics menu (or the VR Frame gen box, then Play). Walk, gallop, turn by the stick. Expect:
+eyes fused, no doubling between the eyes, smoother motion than with it off; the debug panel's
+green line. In the log: `game fg: PER EYE`, the twin made, the first prepare and generation of
+each eye, and the 10 s lines with prepares and generations about equal per eye, `without their
+prepare` and `recorded but never captured` near 0, made pairs/s near real pairs/s. Then Frame
+Generation OFF in the menu: `game fg: the game's frame generation is off`, nothing made.
+
+### Sources
+
+AMD FidelityFX SDK v1.1.4, MIT (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK):
+`ffx-api/include/ffx_api/ffx_framegeneration.h`, `dx12/ffx_api_dx12.h` (the types 0x20001-0x2000A,
+0x30002-0x30007), `ffx-api/src/ffx_provider_framegeneration.cpp` (configure with no swapchain
+notify, the prepare's toggle, the dispatch), `samples/fsrapi` (the use without the callback). The
+game's calls: a read-only copy of the game's exe, addresses only. No other mod's code.
+
+## FSR frame generation per eye (`fsr_framegen.txt`, 2026-12-14, 🧪 experimental, opt-in, not headset-tested)
+
+The owner, 2026-12-14, after FSR 4 per eye under native stereo: "can we get frame gen working
+next?", and on our own depth warp (`feat/vr-framegen`, kept for reference, not merged): "I want
+the FSR4 frame gen because we want vectors from the game, not interpolation" (meaning frames made
+from the game's own motion vectors, not guessed between images).
+
+### What it does
+
+- **One AMD frame-generation context per eye**, made by the mod through the game's own
+  `amd_fidelityfx_dx12.dll` (the import table's original entry points, the same DLL and calls as
+  the game, so the driver's FSR 4 / ML frame generation applies on a Radeon RX 9000). AMD's DLL
+  is never patched. Each eye has its own history, and the eyes never mix.
+- **FSR 4 when the driver offers it.** Before the first context the mod lists the DLL's
+  frame-generation providers (`ffxQuery` GET_VERSIONS for the frame-generation create type) and
+  asks for the first FSR 4 one (`4.x`) with a chained OVERRIDE_VERSION; if that is not made, the
+  DLL's default. In VR it is the only frame generation: the game's own is held off (above).
+- **The game's own inputs, per eye.** At each of the game's FSR upscale dispatches that FSR per
+  eye routes to an eye (`UpscaleGame.cpp` `RouteDispatch`), the mod copies that eye's motion
+  vectors and depth on the game's command list (ring of 4, under the eye's ticket), with the
+  dispatch's jitter, motion-vector scale, frame time, near/far, vertical FOV and metres factor.
+  The eye's present carries the ticket (`capture::Frame::fgTicket`), so the made frame gets the
+  inputs of its own image. The camera (position, forward, right, up) comes from the camera hook
+  (`RenderedView::camera`) and is chained as AMD's camera info.
+- **No swapchain.** The context is configured with `FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY`
+  ("only run frame interpolation and not modify the swapchain"), and swapChain null. Each new real
+  pair, on the headset's command list: the configure, the prepare dispatch (depth, motion vectors,
+  camera), then the frame-generation dispatch with the eye's final image as `presentColor` and the
+  mod's own texture as `outputs[0]`. This is the call order of AMD's sample when it does not use
+  the swapchain's callback (`samples/fsrapi/fsrapirendermodule.cpp`, SDK v1.1.4).
+- **Shown through our XR loop.** The made frame (the moment between pair N-1 and pair N) is shown
+  first, with the pose halfway between the two pairs' (the runtime turns it to the live head),
+  then pair N. The game's swapchain proxy is not used; the game's own frame generation stays held
+  off in VR ("Frame generation in VR" above).
+- **Pacing:** made frames take half the pair's headset frames, rounded down (at least one, and at
+  least one for the real pair): at 24 pairs/s on 72 Hz it goes made, real, real; at 36 pairs/s
+  made, real. When the pairs come at the headset's rate, nothing is made. The headset's rate is
+  never lowered or capped.
+- **Latency (the owner's choice, measured):** pair N is shown as many headset frames later as the
+  made frame takes: at 24 pairs/s on 72 Hz, one frame (about 14 ms).
+- **Needs** upscale.txt `fsr per_eye` with native stereo `on` (the right eye's FSR context), and
+  matched pairs shown from the head. Otherwise nothing changes, and the reason is logged.
+
+### `fsr_framegen.txt`
+
+The file being there is the switch. Optional words: `debug=1` (AMD's tear lines and reset marks
+on the made frames), `debug_view=1` (AMD's debug view in the made frames), `only=1` (tests: the
+made frame for the whole pair's time).
+
+### Logs
+
+- `fsr framegen: fsr_framegen.txt is there (EXPERIMENTAL): ...`; `... but FSR per eye is not on`.
+- `fsr framegen: the first copy of the left eye's inputs recorded (...)`, on the game's thread.
+- `fsr framegen: frame-generation providers offered: <name (id), ...>; the FSR 4 one is asked for`
+  (or `no FSR 4 among them ...`), once; `framegen: the game's frame generation is X (provider ...)`
+  at the game's own context.
+- `fsr framegen: the left eye's frame-generation context made (0): display ..., render up to ...,
+  format 10, flags 0x8 ...` and `fsr framegen: the left eye's frame generation is X (provider
+  0x...): FSR 4 from the driver` (or `not FSR 4`), the same for the right eye.
+- `fsr framegen: the left eye's first made frame: configure 0, prepare 0, generate 0 (...)`; any
+  failure the same way (the first 10).
+- `fsr framegen: in use: ...` / `not used now: <why>` (each condition its own words) /
+  `nothing made now: the runtime gives the mod only part of the headset's frames ...`.
+- Every 10 s: `fsr framegen: 10 s: the runtime gives R Hz of the headset's H Hz [DIVIDED ...]; X real
+  pairs/s, Y made pairs/s, Z headset frames/s (P/s of them a matched pair) of which W/s
+  showed a made frame; added latency avg A ms (...); B headset frames a pair; the dispatches' CPU
+  time ...; failed, no inputs, pairs at the headset's rate; game thread: copies, presents with
+  one dispatch before N, with another count M`. The last two show whether each present got its
+  own dispatch (M should stay 0).
+
+### Headset test
+
+Native stereo with `upscale.txt` `fsr per_eye ...` as the owner runs it, plus `fsr_framegen.txt`
+(empty). Walk, gallop, turn by the stick, swing the blade. Expect smoother motion than without it,
+eyes fused, no doubled edges between the eyes. Look for the provider line (`FSR 4 from the
+driver`), the first made frame's `configure 0, prepare 0, generate 0`, and the 10 s line: made
+pairs/s close to real pairs/s, added latency about one headset frame. Then `debug=1` once to see
+AMD's markers.
+
+### The first live run (2026-12-14 12:00-12:10) and fix/fsr-framegen-2
+
+What the log showed:
+- The inputs were copied, both eyes' FG contexts were made (`display 2688x2880, render up to
+  2688x2880, format 10, flags 0x8`), and the first made frames went through: `configure 0,
+  prepare 0, generate 0`. The provider was `1.1.3 (provider 0xF600000000401003)`: FSR 3.1 frame
+  generation, not the driver's FSR 4 one.
+- Nothing more was made because **the runtime halved the app's rate while pairs ran**: `xr:
+  headset rate 72.0 -> 36.0 Hz (xrWaitFrame's display period)` came within seconds of each pair
+  run (12:02:50, 12:06:46, 12:08:57, ...), and went back to 72 Hz when the pairs stopped
+  (12:05:38, 12:07:04). The XR loop then ran at 35.8 fps (`xr: loop frame avg=27.94 ms`), with one
+  pair every frame it got (`1.00 headset frames a pair`, `pairs at the headset's rate (nothing
+  made) 330`). That is most likely Virtual Desktop's own spacewarp (Synchronous Spacewarp, SSW, on Automatic):
+  the runtime fills the other 36 frames itself. The mod gets no frame between pairs to show a made
+  one in, and it never lowers, caps or fights the runtime's rate. **For FSR's made frames, turn SSW
+  off in Virtual Desktop** (or set it so it does not engage); then the app keeps 72 Hz, the pairs
+  come about every second frame, and the made frame fills the other.
+- `not used now: the eyes are not a matched pair shown from the head` was right each time: every
+  one came as the pairs stopped (the sync stereo lines show 0 pairs/s just after). The line now
+  names which condition held (`render/FsrFrameGen.h` `Decide`, `GateWhy`).
+- `19.9 headset frames/s`: the count took only the frames that showed a matched pair, on a loop
+  the runtime held at 36 Hz. It now counts every headset frame with the switch there, says how
+  many showed a matched pair, and starts with `the runtime gives X Hz of the headset's Y Hz`
+  (`DIVIDED ...` when the runtime's spacewarp has it).
+- **FSR Quality (1792x1920 -> 2688x2880) is handled as AMD expects:** the prepare dispatch gets
+  the game's render size, its motion vectors and depth at that size, the motion-vector scale the
+  game gave its upscaler, and the made frame is at the display size. The FG context is now made
+  for the game's quality mode's largest render size, and made again when the game makes its
+  upscale context again (a quality change) or the render size grows past it
+  (`... frame-generation context is made again: ...`). A right-eye frame time under 1 ms (the
+  first dispatch's 0.1 ms) is replaced by the eye's last real one.
+
+### Licence and sources
+
+AMD FidelityFX SDK, MIT (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, v1.1.4:
+`ffx-api/include/ffx_api/ffx_framegeneration.h`, `ffx_api_types.h`, `dx12/ffx_api_dx12.h`; the
+provider `ffx-api/src/ffx_provider_framegeneration.cpp` and the sample read for the call order).
+The mod takes only the layouts and constants (`render/FsrFrameGen.h`, with the notice in
+`render/FfxApi.h`); AMD's DLL, loaded by the game as it always is, does the work. No other mod's
+code.
 
 ## Headset and Scale in the launcher (2026-12-12, experimental, not headset-tested)
 
@@ -276,11 +628,22 @@ or raise the scale.
   own FSR 4 / DLSS / XeSS under native stereo (above).
 - **Native stereo** (`native_stereo.txt`, off by default, not tested): with `on`, both eyes are
   rendered each tick, and the launcher then writes the game's own upscaler (above).
+- **DLSS and XeSS per eye**: feasible (XeSS as a twin context like FSR, DLSS by a second
+  Streamline viewport; "DLSS and XeSS per eye" above), not built until FSR per eye is right in
+  the headset.
 
 ## Tests
 
 `build\bin\upscale_selftest.exe`: the words (`per_eye` too), the per-eye routing (`EyeRouter`:
-left then right, skipped and lost dispatches, resets, frame times, routing off and back), RCAS on the CPU (flat stays flat, black and white,
+left then right, skipped and lost dispatches, resets, frame times, routing off and back; a
+5000-tick session with native stereo's current words where no dispatch crosses eyes), the start
+line with per eye, RCAS on the CPU (flat stays flat, black and white,
 the range), the advice, the FidelityFX layouts, frame generation held in passthrough in VR (`FrameGenPolicy.h`:
 AMD's layout or left alone; where the cap waits, never twice a frame), and the sharpened blit on the software device
 as DXIL and DXBC against the CPU (at most 1 of 255 apart).
+
+`build\bin\fsr_framegen_selftest.exe` (39 checks): AMD's surface formats and resource states as
+the mod hands them over (and to D3D12), the FG flags from the game's upscale flags, a texture's
+description, the camera info; `fsr_framegen.txt`'s words; the pacing (3 headset frames a pair:
+made, real, real; 2: made, real; 4: made, made, real, real; at the headset's rate nothing made; a
+cancelled made frame; `only`); the halfway pose.

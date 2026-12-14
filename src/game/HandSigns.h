@@ -74,6 +74,18 @@
 // reached about each axis (Output::peak), so the log shows how far from a sign the hands were
 // (2026-12-09, docs/JUTSU.md: in the owner's eight stances of 2026-12-08 no hand passed 35 deg).
 //
+// Out and in (2026-12-14, the secret jutsu Shuradō: Kanashibari, Kanashibari.h; the owner: "out is
+// 90 degrees to the left and in is 90 degrees to the right, like pointing into the center or
+// pointing out from the center"): the jutsu's standard tips (OneHandSeal.h's), here made by BOTH
+// hands at once. `out`: each hand tipped about 90 degrees away from the body's middle (the left
+// hand's fingertips to the left, the right's to the right); `in`: each tipped toward the middle.
+// Measured as the one-hand seal measures them: in the world, against the head's level frame
+// taken when the stance began (WorldTip), the side part within kTipTolerance of 90 and the
+// forward part under kTipPurity, held `hold` s. They are looked for only when the chain so far is
+// the start of a spell whose next sign is one (NextTip); then no angle sign is taken, the
+// hands may part up to kTipApartM (tipped hands move the controllers apart), and the triggers
+// let go do not fizzle the chain. No other spell changes.
+//
 // Pure: tested in tests/hand_signs_selftest.cpp; xr/HeadTracking.cpp runs it on the XR thread.
 namespace tsv::handsigns {
 
@@ -83,6 +95,9 @@ inline constexpr float kApartCancel = 0.20f;  // m between the controllers
 inline constexpr float kApartS = 0.30f;       // that long
 inline constexpr float kMuteAfterS = 0.30f;   // the fists stay muted after the stance
 inline constexpr float kDegrees = 57.2957795f;
+inline constexpr float kTipTolerance = 30.0f;  // out/in: 60..120 degrees to the side
+inline constexpr float kTipPurity = 45.0f;     // and under this forward or back
+inline constexpr float kTipApartM = 0.60f;     // while a tip is wanted, the hands may part this far
 
 // The built-in table, when hand_signs.txt names no spell.
 inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
@@ -94,8 +109,17 @@ inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 // the left forward, Kemuri the right back, the guide the left back, Hachiman's Fury both
 // hands back, then both forward (two signs), and the Spirit Dog the left back with the right
 // forward, and Genjutsu (Genjutsu.h, 2026-12-11) both hands forward at once (not Hachiman's first
-// sign, so it casts by itself; after both back it is Hachiman's second).
+// sign, so it casts by itself; after both back it is Hachiman's second). And (2026-12-14) the
+// secret jutsu Shuradō: Kanashibari (Kanashibari.h): the left forward with the right back, the
+// left back with the right forward, both hands tipped out, then both tipped in. No spell starts with
+// L+90R-90, so the first sign casts nothing and waits for the rest.
 inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
+    "spell kanashibari L+90R-90 L-90R+90 out in\n";
+// The seven-spell table shipped by this branch before Kanashibari: read as kBetaTable too.
+inline constexpr const char* kBetaSeven =
     "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
     "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
     "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n";
@@ -144,7 +168,8 @@ inline std::string Lines(const std::string& text) {
 inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     const std::string lines = Lines(text);
     const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
-                     lines == Lines(kBetaFive) || lines == Lines(kBetaSix);
+                     lines == Lines(kBetaFive) || lines == Lines(kBetaSix) ||
+                     lines == Lines(kBetaSeven);
     if (migrated) *migrated = old;
     return old ? std::string(kBetaTable) : text;
 }
@@ -153,6 +178,7 @@ inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
 
 // Each hand's bin about x (l, r), and about y and z (ly, lz, ry, rz): steps of `step` degrees,
 // -(half - 1)..half where half = 180 / step (with 45: -3..4; 4 is 180, -4 is written as 4).
+// `tip`: a both-hands tip instead (+1 `out`, -1 `in`; the angles are then all 0).
 struct Sign {
     int l = 0;
     int r = 0;
@@ -160,10 +186,15 @@ struct Sign {
     int lz = 0;
     int ry = 0;
     int rz = 0;
-    bool Neutral() const { return l == 0 && r == 0 && ly == 0 && lz == 0 && ry == 0 && rz == 0; }
+    int tip = 0;
+    bool Neutral() const {
+        return l == 0 && r == 0 && ly == 0 && lz == 0 && ry == 0 && rz == 0 && tip == 0;
+    }
     bool OffAxis() const { return ly != 0 || lz != 0 || ry != 0 || rz != 0; }
+    bool Tip() const { return tip != 0; }
     bool operator==(const Sign& o) const {
-        return l == o.l && r == o.r && ly == o.ly && lz == o.lz && ry == o.ry && rz == o.rz;
+        return l == o.l && r == o.r && ly == o.ly && lz == o.lz && ry == o.ry && rz == o.rz &&
+               tip == o.tip;
     }
     bool operator!=(const Sign& o) const { return !(*this == o); }
 };
@@ -184,6 +215,8 @@ inline int NormalBin(int bin, float step = kStep) {
 
 // "L-45R+90", "R+90", "L+180", "Rx+45y+45", "Ly-90"; neutral is "0".
 inline std::string SignText(const Sign& s, float step = kStep) {
+    if (s.tip > 0) return "out";
+    if (s.tip < 0) return "in";
     std::string text;
     const int unit = static_cast<int>(step + 0.5f);
     auto angle = [&](char axis, int bin, bool named) {
@@ -208,11 +241,21 @@ inline std::string SignText(const Sign& s, float step = kStep) {
 // One sign's text: L and/or R, each with one or more angles, each an optional axis (x, y or z;
 // x when not named) and a whole number of degrees, a step of `step` in -180..180 (+ optional).
 // A hand not named is upright. False if it is not a sign, or both upright.
+// `out` and `in` (any case): both hands tipped out, or in.
 inline bool ParseSign(const std::string& text, Sign* out, float step = kStep) {
     Sign s;
     bool seen[2] = {false, false};
     size_t i = 0;
     if (text.empty() || !StepOk(step)) return false;
+    {
+        std::string low;
+        for (char c : text) low += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+        if (low == "out" || low == "in") {
+            s.tip = low == "out" ? 1 : -1;
+            *out = s;
+            return true;
+        }
+    }
     const int unit = static_cast<int>(step + 0.5f);
     auto digit = [&](size_t at) { return at < text.size() && text[at] >= '0' && text[at] <= '9'; };
     while (i < text.size()) {
@@ -438,6 +481,38 @@ inline int SpellOf(const Config& config, const std::vector<Sign>& signs) {
     return -1;
 }
 
+// The tip a spell wants next after `signs` (+1 out, -1 in), or 0: no spell that
+// starts with `signs` goes on with one.
+inline int NextTip(const Config& config, const std::vector<Sign>& signs) {
+    for (const Spell& spell : config.spells) {
+        if (spell.signs.size() <= signs.size()) continue;
+        bool same = true;
+        for (size_t i = 0; i < signs.size() && same; ++i) same = spell.signs[i] == signs[i];
+        if (same && spell.signs[signs.size()].tip != 0) return spell.signs[signs.size()].tip;
+    }
+    return 0;
+}
+
+// Spells that would get in each other's way: one's chain the same as, or the start of, another's
+// (the shorter would cast first, or neither could be told apart). `first` gets the first pair's
+// ids ("a / b"). 0 for a table where every chain stands alone.
+inline int Collisions(const Config& config, std::string* first = nullptr) {
+    int n = 0;
+    for (size_t a = 0; a < config.spells.size(); ++a) {
+        for (size_t b = 0; b < config.spells.size(); ++b) {
+            if (a == b) continue;
+            const std::vector<Sign>& x = config.spells[a].signs;
+            const std::vector<Sign>& y = config.spells[b].signs;
+            if (x.size() > y.size() || (x.size() == y.size() && a > b)) continue;
+            bool same = true;
+            for (size_t i = 0; i < x.size() && same; ++i) same = x[i] == y[i];
+            if (!same) continue;
+            if (n++ == 0 && first) *first = config.spells[a].id + " / " + config.spells[b].id;
+        }
+    }
+    return n;
+}
+
 // Some spell starts with `signs` and is longer.
 inline bool LongerStarts(const Config& config, const std::vector<Sign>& signs) {
     for (const Spell& spell : config.spells) {
@@ -532,6 +607,40 @@ inline bool AxisAngles(const float q0[4], const float q[4], float out[3]) {
         out[i] = c;
     }
     return true;
+}
+
+// A hand's tip from the baseline `q0` to `q` in the head's level frame (`forward`, `right`: unit,
+// level), the one-hand seal's measure: `fwd` + the fingertips away from the chest, `side` + to the
+// player's right (degrees); the part about the vertical (a key's turn) is left out. False if
+// either is no turn.
+inline bool WorldTip(const float q0[4], const float q[4], const float forward[3], const float right[3],
+                     float* fwd, float* side) {
+    float a[4], b[4];
+    if (!Normalized(q0, a) || !Normalized(q, b)) return false;
+    const float inverse[4] = {-a[0], -a[1], -a[2], a[3]};
+    float d[4];
+    Multiply(b, inverse, d);  // the world's turn: q = d q0
+    if (d[3] < 0.0f) {
+        for (int i = 0; i < 4; ++i) d[i] = -d[i];
+    }
+    const float v = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    float r[3] = {0.0f, 0.0f, 0.0f};
+    if (v > 1e-6f) {
+        const float angle = 2.0f * std::atan2(v, d[3]) * kDegrees;
+        for (int i = 0; i < 3; ++i) r[i] = angle * d[i] / v;
+    }
+    *fwd = -vrmenu::Dot3(r, right);   // about +right by +a takes up to back: forward is the negative
+    *side = vrmenu::Dot3(r, forward); // about +back by +a takes up to the left: right is about +forward
+    return true;
+}
+
+// The hand `hand`'s (0 left, 1 right) tip out (+1) or in (-1), or 0 (none, or between).
+inline int TipOf(float fwd, float sideDeg, int hand) {
+    const float f = std::fabs(fwd), s = std::fabs(sideDeg);
+    if (!std::isfinite(f) || !std::isfinite(s)) return 0;
+    if (std::fabs(s - 90.0f) > kTipTolerance || f >= kTipPurity) return 0;
+    const bool toRight = sideDeg > 0.0f;
+    return (hand == 0) == toRight ? -1 : 1;  // the left hand in is to the right
 }
 
 // --- The recognizer -----------------------------------------------------------------------
@@ -748,6 +857,8 @@ private:
         lastAccepted_ = Sign();
         neutralSince_ = true;
         triggersWere_ = true;
+        tipFor_ = 0.0f;
+        vrmenu::Level(in.hands.headQ, forward_, right_);  // the tips' frame (WorldTip)
         out->entered = true;
     }
 
@@ -777,7 +888,10 @@ private:
         }
         const bool tracked = in.hands.valid[0] && in.hands.valid[1] && in.turnValid[0] &&
                              in.turnValid[1];
-        if (!tracked || !(Apart(in.hands) <= kApartCancel)) {
+        // A tip is wanted next (NextTip): tipped hands move the controllers apart a little.
+        const int want = NextTip(config_, chain_);
+        const float gap = tracked ? Apart(in.hands) : NAN;
+        if (!tracked || !(gap <= (want != 0 ? kTipApartM : kApartCancel))) {
             apartFor_ += dt;
             if (apartFor_ >= kApartS) {
                 out->cancelled = Cancel::Apart;
@@ -794,8 +908,31 @@ private:
             return;
         }
 
-        // The angles.
-        bool clear = tracked;
+        // The tip: both hands tipped out (or in), held `hold` s.
+        if (want != 0 && tracked) {
+            int got[2] = {0, 0};
+            for (int side = 0; side < 2; ++side) {
+                float fwd = 0.0f, sd = 0.0f;
+                if (WorldTip(base_[side], in.turn[side], forward_, right_, &fwd, &sd)) got[side] = TipOf(fwd, sd, side);
+            }
+            const bool there = got[0] == want && got[1] == want;
+            tipFor_ = there ? tipFor_ + dt : 0.0f;
+            if (got[0] != 0 || got[1] != 0) sinceSign_ = 0.0f;
+            if (there && tipFor_ >= config_.hold) {
+                Sign s;
+                s.tip = want;
+                tipFor_ = 0.0f;
+                stable_ = Sign();
+                stableFor_ = 0.0f;
+                Accept(s, out);
+                if (state_ != State::Stance) return;  // it cast
+            }
+        } else {
+            tipFor_ = 0.0f;
+        }
+
+        // The angles (no angle sign while a tip is wanted: only the tip goes on with the chain).
+        bool clear = tracked && want == 0;
         for (int side = 0; side < 2 && tracked; ++side) {
             HandState& h = hand_[side];
             if (config_.axes) {
@@ -873,7 +1010,8 @@ private:
                               in.hands.trigger[1] >= vrmenu::kPress;
         const bool released = in.hands.trigger[0] < vrmenu::kRelease &&
                               in.hands.trigger[1] < vrmenu::kRelease;
-        if (triggersWere_ && released && state_ == State::Stance && !chain_.empty()) {
+        if (triggersWere_ && released && state_ == State::Stance && !chain_.empty() &&
+            NextTip(config_, chain_) == 0) {
             const int spell = SpellOf(config_, chain_);
             if (spell >= 0) {
                 out->cast = spell;
@@ -901,11 +1039,12 @@ private:
         const Sign from = neutralSince_ ? Sign() : lastAccepted_;
         const bool movedL = sign.l != from.l || sign.ly != from.ly || sign.lz != from.lz;
         const bool movedR = sign.r != from.r || sign.ry != from.ry || sign.rz != from.rz;
-        out->acceptHand = movedL && movedR ? 2 : movedL ? 0 : 1;
+        out->acceptHand = sign.Tip() || (movedL && movedR) ? 2 : movedL ? 0 : 1;
         // Passed on the way: one hand went on the same way from the last sign, no neutral
         // between; the last sign is replaced.
         bool replace = false;
-        if (!neutralSince_ && !chain_.empty() && chain_.back() == lastAccepted_) {
+        if (!sign.Tip() && !lastAccepted_.Tip() && !neutralSince_ && !chain_.empty() &&
+            chain_.back() == lastAccepted_) {
             const int half = static_cast<int>(180.0f / config_.step + 0.5f);
             auto further = [half](int a, int b) {  // b is a went on the same way
                 return a != 0 && b != 0 && (a > 0) == (b > 0) && std::abs(b) > std::abs(a) &&
@@ -925,7 +1064,8 @@ private:
             replace = count == 1 && further(was[changed], is[changed]);
         }
         lastAccepted_ = sign;
-        neutralSince_ = false;
+        // After a tip the hands' angles start afresh: the next angle sign is armed.
+        neutralSince_ = sign.Tip();
         if (replace) {
             chain_.back() = sign;
             out->replaced = true;
@@ -962,6 +1102,9 @@ private:
     float sinceAccept_ = 0.0f;
     float apartFor_ = 0.0f;
     bool triggersWere_ = false;
+    float tipFor_ = 0.0f;     // the tip held so long
+    float forward_[3] = {0.0f, 0.0f, -1.0f};  // the head's level frame at the stance's start
+    float right_[3] = {1.0f, 0.0f, 0.0f};
     float muteLeft_ = 0.0f;
     float stanceS_ = 0.0f;
     bool signMade_ = false;

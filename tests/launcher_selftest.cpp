@@ -33,6 +33,7 @@ namespace {
 int g_checks = 0;
 int g_failures = 0;
 
+
 void Check(const char* name, bool ok) {
     ++g_checks;
     if (!ok) {
@@ -89,8 +90,10 @@ void TestTable() {
     // mushin.txt (2026-12-04, Mushin: on by default, the owner's rule). quiver_mesh.txt
     // (2026-12-06, on by default: the owner's rule). lunge.txt (2026-12-10, the attack lunge: on
     // by default, the owner's rule). raiken.txt (2026-12-11, Raiken: on by default, the owner's
-    // rule). ibuki.txt (2026-12-11, Ibuki: the same).
-    Check("table: the tested settings", tested == 45);
+    // rule). ibuki.txt (2026-12-11, Ibuki: the same). kanashibari.txt (2026-12-14, the secret
+    // jutsu: the same). jutsu_loadout.txt (2026-12-14, the jutsu loadout: the same).
+    // voice_slow.txt (2026-12-14, the enemy voices in the slow motion: the same).
+    Check("table: the tested settings", tested == 48);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -234,7 +237,7 @@ void TestFiles() {
     // tanto.txt and Mushin; quiver_mesh.txt; lunge.txt).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 45);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 48);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 
@@ -383,6 +386,130 @@ void TestRuntimes() {
     Check("runtime file: only the ending", RuntimePath(".json").empty());
 }
 
+// The owner (2026-12-14): "I just get the same Very High preset each time." What a Play writes,
+// value by value (PlanGraphics): the newest pick wins.
+const PlannedValue* Planned(const std::vector<PlannedValue>& plan, const wchar_t* key) {
+    for (const PlannedValue& p : plan) {
+        if (std::wcscmp(p.key, key) == 0) return &p;
+    }
+    return nullptr;
+}
+
+void TestGraphicsPlan() {
+    // The game's registry as the owner set it in the game at 09:58 (AO 0, fog 0, SSR 0).
+    Values inGame;
+    for (const wchar_t* key : GraphicsKeys()) inGame.push_back({key, 1});
+    SetValue(&inGame, L"AmbientOcclusionQuality", 0);
+    SetValue(&inGame, L"VolumetricFogQuality", 0);
+    SetValue(&inGame, L"ScreenSpaceReflections", 0);
+    SetValue(&inGame, L"ShadowQuality", 1);
+    SetValue(&inGame, L"Fullscreen", 1);
+    SetValue(&inGame, L"FrameGen", 1);
+
+    GraphicsInputs in;
+    in.profile = PresetProfile(Preset::Recommended);
+    in.current = inGame;
+    in.vrAa = VrAa::FsrNative;
+    // The first Play (nothing recorded): the launcher's pick, Very High.
+    auto plan = PlanGraphics(in);
+    Check("plan: the first Play writes the pick (Very High shadows)",
+          Planned(plan, L"ShadowQuality")->value == 3 && Planned(plan, L"ShadowQuality")->Write() &&
+              Planned(plan, L"ShadowQuality")->source == GraphicsSource::Profile);
+    Check("plan: VR needs Window and no frame generation, whatever the pick",
+          Planned(plan, L"Fullscreen")->value == 0 && Planned(plan, L"FrameGen")->value == 0 &&
+              Planned(plan, L"FrameGen")->source == GraphicsSource::VrNeeds);
+    Check("plan: the VR upscaling (FSR native AA) over the profile's",
+          Planned(plan, L"AA")->value == 5 && Planned(plan, L"UpscaleMethod")->value == 0 &&
+              Planned(plan, L"AA")->source == GraphicsSource::VrUpscaling);
+    Check("plan: only what the game has is written",
+          [&] {
+              GraphicsInputs few = in;
+              few.current = {{L"ShadowQuality", 1}};
+              const auto p = PlanGraphics(few);
+              return Planned(p, L"ShadowQuality")->Write() && !Planned(p, L"TextureQuality")->Write() &&
+                     !Planned(p, L"TextureQuality")->present;
+          }());
+
+    // What that Play left; then the player lowers AO and fog in the game's menu.
+    Values left;
+    for (const PlannedValue& p : plan) left.push_back({p.key, p.value});
+    Values changed = left;
+    SetValue(&changed, L"AmbientOcclusionQuality", 0);
+    SetValue(&changed, L"VolumetricFogQuality", 0);
+    GraphicsInputs next = in;
+    next.current = changed;
+    next.lastWritten = left;
+    next.lastProfile = GraphicsSignature(in.profile, false);
+    plan = PlanGraphics(next);
+    Check("plan: the same pick keeps what was changed in the game (AO 0, fog 0)",
+          Planned(plan, L"AmbientOcclusionQuality")->value == 0 && Planned(plan, L"VolumetricFogQuality")->value == 0 &&
+              !Planned(plan, L"AmbientOcclusionQuality")->Write() &&
+              Planned(plan, L"AmbientOcclusionQuality")->source == GraphicsSource::SetInGame);
+    Check("plan: and the rest of the pick stays", Planned(plan, L"ShadowQuality")->value == 3 &&
+                                                      !Planned(plan, L"ShadowQuality")->Write());
+    // The game's own change to a VR need does not stand.
+    SetValue(&next.current, L"FrameGen", 1);
+    Check("plan: a VR need set in the game is set back", Planned(PlanGraphics(next), L"FrameGen")->value == 0);
+    // A new pick in the launcher (Performance): it wins everywhere.
+    next.profile = PresetProfile(Preset::Performance);
+    plan = PlanGraphics(next);
+    Check("plan: a new pick (Performance) wins over the game's changes",
+          Planned(plan, L"ShadowQuality")->value == 2 && Planned(plan, L"VolumetricFogQuality")->value == 1 &&
+              Planned(plan, L"AmbientOcclusionQuality")->value == 2 &&
+              Planned(plan, L"ShadowQuality")->source == GraphicsSource::Profile);
+    Check("plan: Performance is a 1920 x 1080 window", Planned(plan, L"WindowWidth")->value == 1920);
+    // The window fitted to the monitor is the same pick (pick, not profile, is compared).
+    next.profile = PresetProfile(Preset::Recommended);
+    next.profile.width = 2440;
+    next.pick = GraphicsSignature(PresetProfile(Preset::Recommended), false);
+    Check("plan: a window fitted to the monitor is still the same pick",
+          Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == 0);
+    next.force = true;
+    Check("plan: forced (Default), the pick wins", Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == 2);
+
+    // Keep my graphics in VR: the game's values as they are now (not the stale first snapshot).
+    GraphicsInputs own;
+    own.profile = VrProfile();
+    own.profile.own = true;
+    own.current = inGame;
+    own.originals = left;  // a Very High snapshot, as the owner's original.* nearly is
+    own.vrAa = VrAa::FsrNative;
+    plan = PlanGraphics(own);
+    Check("plan: Keep my graphics in VR keeps the game's values, not the old snapshot",
+          Planned(plan, L"AmbientOcclusionQuality")->value == 0 && Planned(plan, L"ShadowQuality")->value == 1 &&
+              !Planned(plan, L"ShadowQuality")->Write() &&
+              Planned(plan, L"ShadowQuality")->source == GraphicsSource::KeptAsSet);
+    Check("plan: Keep my graphics in VR still gets Window, no frame generation, the VR upscaling",
+          Planned(plan, L"Fullscreen")->value == 0 && Planned(plan, L"FrameGen")->value == 0 &&
+              Planned(plan, L"AA")->value == 5 && Planned(plan, L"DynamicResolutionTargetFPS")->value == 0);
+    // Flat, Keep my graphics: the values from before the mod.
+    own.flat = true;
+    own.vrAa = VrAa::Keep;
+    plan = PlanGraphics(own);
+    Check("plan: Keep my graphics flat puts back the values from before the mod",
+          Planned(plan, L"ShadowQuality")->value == 3 && Planned(plan, L"ShadowQuality")->source == GraphicsSource::Original &&
+              Planned(plan, L"Fullscreen")->value == 0);
+    Check("plan: flat sets no VR needs", Planned(plan, L"DynamicResolutionTargetFPS")->source == GraphicsSource::Original);
+    // Quality Keep: the quality values are not touched at all.
+    GraphicsInputs keep;
+    keep.profile = VrProfile();
+    keep.profile.quality = Quality::Keep;
+    keep.current = inGame;
+    plan = PlanGraphics(keep);
+    Check("plan: Quality Keep leaves the game's quality", Planned(plan, L"ShadowQuality") == nullptr &&
+                                                             Planned(plan, L"AmbientOcclusionQuality") == nullptr);
+    // SMAA in VR keeps an AA that is off.
+    keep.vrAa = VrAa::Smaa;
+    keep.profile.aa = 0;
+    Check("plan: SMAA keeps AA off", Planned(PlanGraphics(keep), L"AA")->value == 0);
+    // The log line names the source and whether it was written.
+    const PlannedValue shown{L"ShadowQuality", 3, GraphicsSource::Profile, true, 0};
+    Check("plan: the log line", PlannedLine(shown) == "ShadowQuality 3 (the launcher's pick), written, was 0");
+    Check("plan: signatures differ by mode", GraphicsSignature(VrProfile(), false) != GraphicsSignature(VrProfile(), true));
+    Check("plan: unknown names are not taken", GraphicsKeyOf(L"Monitor") == nullptr &&
+                                                  GraphicsKeyOf(L"AA") != nullptr);
+}
+
 void TestGraphics() {
     const auto& keys = GraphicsKeys();
     const auto known = [&](const Values& values) {
@@ -416,6 +543,15 @@ void TestGraphics() {
     Check("graphics: no V-Sync or frame generation in VR", ValueOf(forced, L"VSync") == 0 &&
                                                                ValueOf(forced, L"FrameGen") == 0 &&
                                                                ValueOf(forced, L"DLSSG") == 0);
+    // game-fg: the game's frame generation in VR where the mod runs it per eye; DLSS's never.
+    const Values perEye = GraphicsValues(p, true, false, VrAa::FsrNative, true);
+    Check("graphics: game-fg, the game's frame generation per eye in VR", ValueOf(perEye, L"FrameGen") == 1 &&
+                                                                              ValueOf(perEye, L"DLSSG") == 0 &&
+                                                                              ValueOf(perEye, L"VSync") == 0);
+    Profile unticked = p;
+    unticked.frameGen = false;
+    Check("graphics: game-fg, unticked stays off", ValueOf(GraphicsValues(unticked, true, false, VrAa::FsrNative, true),
+                                                           L"FrameGen") == 0);
     const Values flat = GraphicsValues(p, false);
     Check("graphics: but flat, they can be on", ValueOf(flat, L"VSync") == 1 && ValueOf(flat, L"FrameGen") == 1 &&
                                                     ValueOf(flat, L"DLSSG") == 1);
@@ -911,12 +1047,52 @@ void TestNoModWrites(const char* root) {
     // But the player's picks (PlayerPickFiles): resolution.txt, from the Graphics page's
     // experimental Headset and Scale, and thumb_rest.txt, from the Controls page's Thumb rest pick
     // (the owner, 2026-12-12).
-    Check("no writes: three player's picks, resolution.txt, thumb_rest.txt and native_stereo.txt",
-          PlayerPickFiles().size() == 3 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
+    // 2026-12-14 (the owner): the VR Frame generation box (fsr_framegen.txt) and the VR upscaling
+    // pick (vr_aa.txt) on the Graphics page too.
+    // game-fg: the VR Frame gen box is the game's own FrameGen now, so fsr_framegen.txt left the list.
+    Check("no writes: four player's picks, resolution, thumb_rest, native_stereo, vr_aa",
+          PlayerPickFiles().size() == 4 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
               LowerName(PlayerPickFiles()[1].file) == L"thumb_rest.txt" &&
               LowerName(PlayerPickFiles()[2].file) == L"native_stereo.txt" &&
+              LowerName(PlayerPickFiles()[3].file) == L"vr_aa.txt" &&
               LauncherMayWrite(L"C:\\Game\\resolution.txt") && LauncherMayWrite(L"C:\\Game\\RESOLUTION.TXT") &&
-              LauncherMayWrite(L"C:\\Game\\thumb_rest.txt") && LauncherMayWrite(L"C:\\Game\\native_stereo.txt"));
+              LauncherMayWrite(L"C:\\Game\\thumb_rest.txt") && LauncherMayWrite(L"C:\\Game\\native_stereo.txt") &&
+              !LauncherMayWrite(L"C:\\Game\\fsr_framegen.txt") && !LauncherMayWrite(L"C:\\Game\\game_fg.txt") &&
+              LauncherMayWrite(L"C:\\Game\\vr_aa.txt"));
+    Check("no writes: not fsr_framegen.txt or vr_aa.txt set aside",
+          !LauncherMayWrite(L"C:\\Game\\fsr_framegen.txt.off") && !LauncherMayWrite(L"C:\\Game\\vr_aa.txt.off"));
+    // The Graphics page (the owner, 2026-12-14): Headset and Scale first with what they do; the
+    // FSR 4 recommendation; the VR upscaling pick reads each choice back, FSR recommended and the
+    // other vendors marked not per eye yet; the VR Frame generation box only with native stereo
+    // and an FSR.
+    Check("graphics: the Headset and Scale intro", std::wstring(kHeadsetScaleIntro).find(L"how many pixels each eye renders") != std::wstring::npos &&
+                                                       std::wstring(kHeadsetScaleIntro).find(L"100%") != std::wstring::npos);
+    Check("graphics: FSR 4 recommended", std::wstring(kUpscaleRecommendation).rfind(L"Recommended: FSR 4 (tested).", 0) == 0 &&
+                                             std::wstring(kUpscaleRecommendation).find(L"DLSS and XeSS per eye") != std::wstring::npos);
+    Check("vr upscaling: no file is Automatic", VrAaIndex(false, "dlss\n") == 0);
+    for (size_t i = 0; i < VrAaChoices().size(); ++i) {
+        const char* text = VrAaChoices()[i].text;
+        Check("vr upscaling: each choice reads back", VrAaIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
+    }
+    {
+        const auto label = [](VrAa aa) { return std::wstring(VrAaChoices()[static_cast<size_t>(aa)].label); };
+        Check("vr upscaling: Automatic recommended, FSR tested", label(VrAa::Keep).find(L"recommended") != std::wstring::npos &&
+                                                                    label(VrAa::Fsr).find(L"tested") != std::wstring::npos &&
+                                                                    label(VrAa::FsrNative).find(L"tested") != std::wstring::npos);
+        bool marked = true;
+        for (VrAa aa : {VrAa::Dlss, VrAa::Dlaa, VrAa::Xess}) marked = marked && label(aa).find(L"not per eye yet") != std::wstring::npos;
+        Check("vr upscaling: other vendors marked not per eye yet", marked);
+    }
+    Check("vr frame gen: native stereo and an FSR", FsrFrameGenAvailable(true, VrAa::FsrNative) &&
+                                                        FsrFrameGenAvailable(true, VrAa::Fsr) &&
+                                                        !FsrFrameGenAvailable(false, VrAa::FsrNative) &&
+                                                        !FsrFrameGenAvailable(true, VrAa::Smaa) &&
+                                                        !FsrFrameGenAvailable(true, VrAa::Dlss));
+    Check("vr frame gen: the automatic choice with native stereo allows it",
+          FsrFrameGenAvailable(true, ChooseVrAa(true, true, GpuKind::NvidiaRtx, false).aa));
+    Check("vr frame gen: the test tube, the game's per eye", std::wstring(kFrameGenVrLabel).find(L"\U0001F9EA") == 0 &&
+                                                                 std::wstring(kFrameGenVrLabel).find(L"the game's, per eye") != std::wstring::npos &&
+                                                                 std::wstring(kFrameGenVrTip).find(L"never lowered") != std::wstring::npos);
     Check("no writes: not native_stereo.txt set aside", !LauncherMayWrite(L"C:\\Game\\native_stereo.txt.off"));
     // The Native stereo pick (Graphics, 2026-12-12): marked experimental, with the SMAA note, and
     // each choice reads back as itself.
@@ -928,20 +1104,47 @@ void TestNoModWrites(const char* root) {
     }
     Check("native stereo: off or another word is Off", NativeStereoIndex(true, "off\n") == 0 &&
                                                           NativeStereoIndex(true, "maybe\n") == 0);
+    // The owner's headset-tested word set (2026-12-14, "bake it in") in both "On" picks;
+    // shadow_probe (diagnostics) and fog_composite (not headset-tested) not in it.
+    for (size_t i = 1; i < NativeStereoChoices().size(); ++i) {
+        const std::string text(NativeStereoChoices()[i].text);
+        bool all = true;
+        for (const char* word : {"own_streams=1\n", "own_light=1\n", "sky_query=1\n", "eye_frustum=0\n",
+                                 "occlusion_own=1\n", "present_key=frame\n", "pace=pair\n", "fog_history=1\n",
+                                 "fog_rays=1\n", "own_proxy=1\n", "history_eyes=1\n", "lod_eye=right\n",
+                                 "noise_hold=1\n", "occlusion_off=0\n", "history_cut=none\n", "fade_keep=1\n",
+                                 "tile_left=0\n"}) {
+            all = all && text.find(word) != std::string::npos;
+        }
+        Check("native stereo: the tested word set", all && text.find("shadow_probe") == std::string::npos &&
+                                                        text.find("fog_composite") == std::string::npos);
+    }
+    Check("native stereo: on, and on fallback", std::string(NativeStereoChoices()[1].text).rfind("on\n", 0) == 0 &&
+                                                    std::string(NativeStereoChoices()[2].text).rfind("on fallback\n", 0) == 0);
     Check("native stereo: the test tube and the SMAA note",
           std::wstring(kNativeStereoLabel).find(L"\U0001F9EA") == 0 &&
               std::wstring(kNativeStereoNote).find(L"Experimental") == 0 &&
-              std::wstring(kNativeStereoNote).find(L"SMAA") != std::wstring::npos);
+              std::wstring(kNativeStereoNote).find(L"SMAA") != std::wstring::npos &&
+              std::wstring(kNativeStereoNote).find(L"FSR per eye is its default") != std::wstring::npos);
     Check("utf8: a surrogate pair is one four-byte character", Utf8Of(L"\U0001F9EA x") == "\xF0\x9F\xA7\xAA x");
     Check("no writes: not thumb_rest.txt set aside", !LauncherMayWrite(L"C:\\Game\\thumb_rest.txt.off"));
     // The Thumb rest pick reads the file as the mod does (ThumbSense.h ParsePick), and its
     // choices write what the mod reads back.
-    Check("thumb rest: no file is Auto", ThumbRestIndex(false, "no\n") == 0);
+    Check("thumb rest: no file is Yes", ThumbRestIndex(false, "no\n") == 0);
+    Check("thumb rest: two choices, no Auto", ThumbRestChoices().size() == 2 &&
+                                                  std::wstring(ThumbRestChoices()[0].label) == L"Yes");
+    Check("thumb rest: an old auto reads as Yes", ThumbRestIndex(true, "auto\n") == 0);
+    // "Check Thumb Rest Settings" under Play: only on a mismatch with the last run's report.
+    Check("thumb warning: Yes on Touch: none", !ThumbRestWarning(false, "", "thumb_rest_controller=rest\n"));
+    Check("thumb warning: Yes on Sense: shown", ThumbRestWarning(true, "yes\n", "guide_seen=1\nthumb_rest_controller=no_rest\n"));
+    Check("thumb warning: No on Touch: shown", ThumbRestWarning(true, "no\n", "thumb_rest_controller=rest\n"));
+    Check("thumb warning: No on Sense: none", !ThumbRestWarning(true, "no\n", "thumb_rest_controller=no_rest\n"));
+    Check("thumb warning: no report yet: none", !ThumbRestWarning(true, "no\n", "") && !ThumbRestWarning(false, "", ""));
     for (size_t i = 0; i < ThumbRestChoices().size(); ++i) {
         const char* text = ThumbRestChoices()[i].text;
         Check("thumb rest: each choice reads back", ThumbRestIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
     }
-    Check("thumb rest: another word is Auto", ThumbRestIndex(true, "maybe\n") == 0);
+    Check("thumb rest: another word is Yes", ThumbRestIndex(true, "maybe\n") == 0);
     Check("no writes: not resolution.txt set aside", !LauncherMayWrite(L"C:\\Game\\resolution.txt.off"));
     for (const Setting& s : Settings()) {
         Check("no writes: a setting is a mod switch", IsModSwitch(s.file));
@@ -1402,17 +1605,18 @@ void TestGuardAndHeadset() {
                                              !NativeStereoOn("on\noff\n") && !NativeStereoOn("# on\n") &&
                                              !NativeStereoOn("depth_state=1\n") && !NativeStereoOn("eyes=on\n"));
 
-    // The rule: stereo, native or alternating, -> SMAA (the game keeps one history for both eyes;
-    // bout 244, 2026-12-09: FSR native AA under native stereo doubled the picture).
+    // The rule: native stereo -> the game's FSR native AA with FSR per eye (2026-12-14, the owner:
+    // "looks great"); alternating eyes -> SMAA (the game keeps one history for both eyes).
     const auto pick = [](bool native, bool pairs, GpuKind gpu, bool high = false) {
         return ChooseVrAa(native, pairs, gpu, high).aa;
     };
     Check("vr aa: no per-eye history yet", !kPerEyeHistory);
     for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::NvidiaOther, GpuKind::IntelArc,
                         GpuKind::IntelOther, GpuKind::Other}) {
-        Check("vr aa: native stereo is SMAA on any GPU", pick(true, false, gpu) == VrAa::Smaa &&
-                                                            pick(true, true, gpu) == VrAa::Smaa &&
-                                                            pick(true, false, gpu, true) == VrAa::Smaa);
+        Check("vr aa: native stereo is FSR (per eye) on any GPU", pick(true, false, gpu) == VrAa::FsrNative &&
+                                                                     pick(true, true, gpu) == VrAa::FsrNative &&
+                                                                     pick(true, false, gpu, true) == VrAa::FsrNative &&
+                                                                     !ChooseVrAa(true, false, gpu, false).forced);
     }
     for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
         Check("vr aa: alternating eyes are SMAA on any GPU", pick(false, true, gpu) == VrAa::Smaa &&
@@ -1432,8 +1636,8 @@ void TestGuardAndHeadset() {
                                             !UpscalePerEye("sharpen 0.6\n") && !UpscalePerEye("per_eye"));
     for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
         Check("vr aa: native stereo with FSR per eye is FSR",
-              ChooseVrAa(true, false, gpu, false, VrAa::Keep, true).aa == VrAa::Fsr &&
-                  ChooseVrAa(true, true, gpu, true, VrAa::Keep, true).aa == VrAa::Fsr);
+              ChooseVrAa(true, false, gpu, false, VrAa::Keep, true).aa == VrAa::FsrNative &&
+                  ChooseVrAa(true, true, gpu, true, VrAa::Keep, true).aa == VrAa::FsrNative);
         Check("vr aa: FSR per eye needs native stereo", ChooseVrAa(false, true, gpu, false, VrAa::Keep, true).aa == VrAa::Smaa &&
                                                             ChooseVrAa(false, false, gpu, false, VrAa::Keep, true).aa == VrAa::Keep);
     }
@@ -1443,7 +1647,47 @@ void TestGuardAndHeadset() {
                                            GpuKind::Amd, true);
         Check("vr aa: the note for FSR per eye", note.find(L"FSR per eye") != std::wstring::npos &&
                                                      note.find(L"FSR 4") != std::wstring::npos);
+        // vr_aa.txt over FSR per eye (2026-12-14: the game folder kept `smaa` as the stopgap):
+        // the note says what blocks it, and an FSR forced by vr_aa.txt is still per eye.
+        const VrAaPick smaa = ChooseVrAa(true, false, GpuKind::Amd, false, VrAa::Smaa, true);
+        const std::wstring blocked = VrAaNote(smaa, true, false, GpuKind::Amd, true);
+        Check("vr aa: vr_aa.txt smaa blocks FSR per eye, and the note says so",
+              smaa.forced && blocked.find(L"needs FSR") != std::wstring::npos &&
+                  blocked.find(L"Automatic") != std::wstring::npos);
+        for (const VrAa fsr : {VrAa::Fsr, VrAa::FsrNative}) {
+            const VrAaPick pick = ChooseVrAa(true, false, GpuKind::Amd, false, fsr, true);
+            const std::wstring forcedNote = VrAaNote(pick, true, false, GpuKind::Amd, true);
+            Check("vr aa: an FSR from vr_aa.txt is still per eye",
+                  pick.aa == fsr && forcedNote.find(L"each eye its own FSR history") != std::wstring::npos &&
+                      forcedNote.find(L"VR upscaling pick") != std::wstring::npos);
+        }
+        Check("vr aa: without per eye, vr_aa.txt's note as before",
+              VrAaNote(smaa, true, false, GpuKind::Amd, false) == L"VR anti-aliasing: SMAA, no upscaler (VR upscaling pick).");
+        // The launcher's native stereo pick (the current word set) with FSR per eye: the game's FSR.
+        const std::string onText(NativeStereoChoices()[2].text);
+        Check("vr aa: the launcher's native stereo pick with FSR per eye gives the game's FSR",
+              NativeStereoOn(onText) && onText.find("history_eyes=1") != std::string::npos &&
+                  ChooseVrAa(NativeStereoOn(onText), true, GpuKind::Amd, true, VrAa::Keep,
+                             UpscalePerEye(UpscaleChoices().back().text)).aa == VrAa::FsrNative);
     }
+    // upscale.txt follows native stereo (NativeUpscaleText): FSR per eye with it, the player's FSR
+    // sharpening kept, 0.3 otherwise; back to the shipped `sharpen 0.6` without it; else unchanged.
+    Check("upscale: native stereo writes FSR per eye",
+          NativeUpscaleText(true, true, "sharpen 0.6\n") == "fsr per_eye sharpen 0.3\n" &&
+              NativeUpscaleText(true, true, "") == "fsr per_eye sharpen 0.3\n" &&
+              NativeUpscaleText(true, true, "fsr sharpen 0.8\n") == "fsr per_eye sharpen 0.8\n" &&
+              NativeUpscaleText(true, true, "fsr per_eye sharpen 0.5\n").empty() &&
+              UpscalePerEye(NativeUpscaleText(true, true, "off\n")));
+    Check("upscale: native stereo with vr_aa.txt smaa leaves it",
+          NativeUpscaleText(true, false, "sharpen 0.6\n").empty());
+    Check("upscale: alternate eyes as before",
+          NativeUpscaleText(false, false, "sharpen 0.6\n").empty() &&
+              NativeUpscaleText(false, true, "fsr sharpen 0.3\n").empty() &&
+              NativeUpscaleText(false, false, "fsr per_eye sharpen 0.3\n") == "sharpen 0.6\n" &&
+              ShippedText(L"upscale.txt") == std::string("sharpen 0.6\n"));
+    Check("stereo profile: the tested set is the default",
+          ShippedText(L"stereo_profile.txt") ==
+              std::string("grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"));
     Check("vr aa: high pixels", HighPixels("eye\n", 1440) && HighPixels("", 2160) && !HighPixels("match\n", 1440) &&
                                     !HighPixels("", 1440));
 
@@ -1480,6 +1724,10 @@ void TestGuardAndHeadset() {
     Check("own in VR: frame generation off, the rest kept", ValueOf(ownFg, L"FrameGen") == 0 &&
                                                                 ValueOf(ownFg, L"DLSSG") == 0 &&
                                                                 ValueOf(ownFg, L"VSync") == 1);
+    Values ownKept = {{L"FrameGen", 1}, {L"DLSSG", 1}};
+    FrameGenForVr(&ownKept, true);  // game-fg
+    Check("own in VR: game-fg keeps FSR frame generation, never DLSS's", ValueOf(ownKept, L"FrameGen") == 1 &&
+                                                                         ValueOf(ownKept, L"DLSSG") == 0);
     Values ownNone = {{L"AA", 1}};
     FrameGenOffForVr(&ownNone);
     Check("own in VR: frame generation off when not kept", ValueOf(ownNone, L"FrameGen") == 0 && ownNone.size() == 3);
@@ -1493,13 +1741,14 @@ void TestGuardAndHeadset() {
 
     // The Graphics page's line says what and why.
     const std::wstring amd = VrAaNote(ChooseVrAa(true, false, GpuKind::Amd, false), true, false, GpuKind::Amd);
-    Check("vr aa: the note for native stereo", amd.find(L"SMAA") != std::wstring::npos &&
+    Check("vr aa: the note for native stereo", amd.find(L"FSR native AA") != std::wstring::npos &&
                                                    amd.find(L"native stereo is on") != std::wstring::npos &&
-                                                   amd.find(L"one history for both eyes") != std::wstring::npos);
+                                                   amd.find(L"own FSR history") != std::wstring::npos &&
+                                                   amd.find(L"FSR 4") != std::wstring::npos);
     const std::wstring aer = VrAaNote(ChooseVrAa(false, true, GpuKind::Amd, false), false, true, GpuKind::Amd);
     Check("vr aa: the note for SMAA", aer.find(L"SMAA") != std::wstring::npos &&
                                           aer.find(L"alternate") != std::wstring::npos);
-    Check("vr aa: the note for the override", VrAaNote(forced, false, true, GpuKind::Amd).find(L"vr_aa.txt") !=
+    Check("vr aa: the note for the override", VrAaNote(forced, false, true, GpuKind::Amd).find(L"VR upscaling pick") !=
                                                   std::wstring::npos);
     const Setting* vrAa = Find(L"vr_aa.txt");
     Check("vr aa: a Picture choice, automatic by default",
@@ -1856,6 +2105,7 @@ int main(int argc, char** argv) {
     TestSteam();
     TestRuntimes();
     TestGraphics();
+    TestGraphicsPlan();
     TestProfiles();
     TestPresets();
     TestStatus();

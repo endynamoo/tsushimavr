@@ -35,6 +35,9 @@ struct Loose {
 bool NearestLoose(const float wrist[3], Loose* out);
 // Any thread: every loose one (`pull` or `take`), nearest `wrist` first, at most `most`.
 int AllLoose(const float wrist[3], Loose* out, int most);
+// The same, and when the list was last made (GetTickCount64; 0 never): the collision layer's
+// lying registry (CollisionLayer.h C3) drops a list older than 100 ms.
+int AllLoose(const float wrist[3], Loose* out, int most, uint64_t* tick);
 // Any thread (gear.txt, GearLook.h): every followed weapon of the dead, loose or still in a dead
 // hand, taken or not (a taken one is listed with `taken`), as of the last camera update. One
 // no longer listed is gone (despawned) or no longer followed (Jin went far). `place` its handle.

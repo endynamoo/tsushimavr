@@ -13,6 +13,9 @@ bool Registry::Add(Feature* feature, Order order) {
     e.feature = feature;
     e.name = name;
     e.order = std::move(order);
+    // perf/game-thread: a perf meter slot per game-thread hook (core/PerfMeter.h).
+    static const char* const kHooks[4] = {" image", " blend first", " blend", " body"};
+    for (int k = 0; k < 4; ++k) e.perfSlots[k] = perf::Global().Register((name + kHooks[k]).c_str());
     return true;
 }
 
@@ -71,25 +74,33 @@ void Registry::ReadSwitches(const std::wstring& dir, SwitchPoint point) {
 
 void Registry::Image(const ImageCtx& ctx) {
     for (Entry& e : entries_) {
-        if (e.installed.load(std::memory_order_acquire)) e.feature->OnImage(ctx);
+        if (!e.installed.load(std::memory_order_acquire)) continue;
+        perf::Scope timed(e.perfSlots[0]);  // perf/game-thread
+        e.feature->OnImage(ctx);
     }
 }
 
 void Registry::BlendFirst(const BlendCtx& ctx) {
     for (Entry& e : entries_) {
-        if (e.installed.load(std::memory_order_acquire)) e.feature->OnBlendFirst(ctx);
+        if (!e.installed.load(std::memory_order_acquire)) continue;
+        perf::Scope timed(e.perfSlots[1]);  // perf/game-thread
+        e.feature->OnBlendFirst(ctx);
     }
 }
 
 void Registry::Blend(const BlendCtx& ctx) {
     for (Entry& e : entries_) {
-        if (e.installed.load(std::memory_order_acquire)) e.feature->OnBlend(ctx);
+        if (!e.installed.load(std::memory_order_acquire)) continue;
+        perf::Scope timed(e.perfSlots[2]);  // perf/game-thread
+        e.feature->OnBlend(ctx);
     }
 }
 
 void Registry::Body(const BodyCtx& ctx, BodyPoint point) {
     for (Entry& e : entries_) {
-        if (e.order.body == point && e.installed.load(std::memory_order_acquire)) e.feature->OnBody(ctx);
+        if (e.order.body != point || !e.installed.load(std::memory_order_acquire)) continue;
+        perf::Scope timed(e.perfSlots[3]);  // perf/game-thread
+        e.feature->OnBody(ctx);
     }
 }
 

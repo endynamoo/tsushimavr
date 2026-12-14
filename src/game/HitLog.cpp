@@ -1,4 +1,5 @@
 #include "game/HitLog.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -1242,7 +1243,7 @@ void Install(uintptr_t base) {
     }
     if (std::memcmp(reinterpret_cast<const void*>(base + kMeleeTag), kMeleeTagBytes,
                     sizeof(kMeleeTagBytes)) == 0) {
-        g_stateHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kMeleeTag), &OnMeleeTag);
+        g_stateHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kMeleeTag), TSV_PERF_MID(OnMeleeTag, "HitLog: OnMeleeTag"));
     }
     Log("meleetag: %s", g_stateHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
     if (std::memcmp(reinterpret_cast<const void*>(base + kBlockedMaker), kBlockedMakerBytes,
@@ -1253,17 +1254,17 @@ void Install(uintptr_t base) {
     Log("blockedhit: %s", g_blockedHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
     if (std::memcmp(reinterpret_cast<const void*>(base + kContact), kContactBytes,
                     sizeof(kContactBytes)) == 0) {
-        g_contactHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kContact), &OnContact);
+        g_contactHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kContact), TSV_PERF_MID(OnContact, "HitLog: OnContact"));
     }
     Log("contact: %s", g_contactHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
     if (std::memcmp(reinterpret_cast<const void*>(base + kHitEvent), kHitEventBytes,
                     sizeof(kHitEventBytes)) == 0) {
-        g_eventHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kHitEvent), &OnHitEvent);
+        g_eventHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kHitEvent), TSV_PERF_MID(OnHitEvent, "HitLog: OnHitEvent"));
     }
     Log("hitevent: %s", g_eventHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
     if (std::memcmp(reinterpret_cast<const void*>(base + kCancel), kCancelBytes,
                     sizeof(kCancelBytes)) == 0) {
-        g_cancelHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCancel), &OnCancel);
+        g_cancelHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCancel), TSV_PERF_MID(OnCancel, "HitLog: OnCancel"));
     }
     Log("cancel: %s", g_cancelHook ? "ready (melee_tags.txt turns it on)" : "NOT ready");
     {
@@ -1290,7 +1291,7 @@ void Install(uintptr_t base) {
         Log("incoming: %d of 7 probes ready (melee_tags.txt turns them on)", ready);
         if (std::memcmp(reinterpret_cast<const void*>(base + kCommit.offset), kCommit.bytes,
                         sizeof(kCommit.bytes)) == 0) {
-            g_commitHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCommit.offset), &OnCommit);
+            g_commitHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCommit.offset), TSV_PERF_MID(OnCommit, "HitLog: OnCommit"));
         }
         Log("pairtrace: %s (pair_trace.txt turns it on)",
             g_commitHook && g_pairHook && g_moveHook ? "ready" : "NOT ready");
@@ -1298,7 +1299,7 @@ void Install(uintptr_t base) {
     g_hasTagReady = std::memcmp(reinterpret_cast<const void*>(base + kHasTag), kHasTagBytes,
                                 sizeof(kHasTagBytes)) == 0;
     Log("foetags: %s", g_hasTagReady ? "ready (melee_tags.txt turns it on too)" : "NOT ready");
-    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDamage), &OnDamage);
+    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDamage), TSV_PERF_MID(OnDamage, "HitLog: OnDamage"));
     Log("hitlog: %s", g_hook ? "ready (hit_log.txt turns it on)" : "NOT ready");
 }
 

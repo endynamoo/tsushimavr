@@ -20,6 +20,7 @@
 #include "render/GadgetMeshData.h"
 #include "render/GameDepth.h"
 #include "render/GameDepthCopy.h"
+#include "render/SceneLight.h"
 #include "render/ShaderSet.h"
 
 using namespace tsv;
@@ -132,6 +133,61 @@ void TestSettings() {
     Check("file: the first numbers win", ParseFile(true, "4\n6").depth.biasCm == 4.0f);
 }
 
+// fix/gadget-render's words, the size rule and the game's light.
+void TestGadgetRenderWords() {
+    using namespace gamedepth;
+    const FileSettings none = ParseFile(true, "");
+    Check("words: scaled, occluders auto and the game's light by default",
+          none.scaled && !none.keepOccluders && none.gameLight);
+    const FileSettings off = ParseFile(true, "3\nscaled=0\noccluders=keep\nlight=above\n");
+    Check("words: scaled=0 occluders=keep light=above",
+          !off.scaled && off.keepOccluders && !off.gameLight && off.depth.biasCm == 3.0f);
+    Check("words: light=0 is above", !ParseFile(true, "light 0").gameLight);
+    Check("words: light=game", ParseFile(true, "light=game").gameLight);
+    Check("words: scaled off", !ParseFile(true, "scaled off").scaled);
+    Check("words: not there keeps the defaults", ParseFile(false, "scaled=0").scaled);
+    // The owner's run of 2026-12-14: FSR quality, 1792x1920 under 2688x2880.
+    Check("size: the same size fits", DepthFitsImage(2688, 2880, 2688, 2880, false));
+    Check("size: FSR quality (1/1.5) fits when scaled", DepthFitsImage(1792, 1920, 2688, 2880, true));
+    Check("size: 1976x2112 under 2960x3168 fits when scaled",
+          DepthFitsImage(1976, 2112, 2960, 3168, true));
+    Check("size: FSR performance (1/2) fits", DepthFitsImage(1344, 1440, 2688, 2880, true));
+    Check("size: FSR ultra performance (1/3) fits", DepthFitsImage(896, 960, 2688, 2880, true));
+    Check("size: the render size does not fit with scaled=0",
+          !DepthFitsImage(1792, 1920, 2688, 2880, false));
+    Check("size: another shape does not fit", !DepthFitsImage(2560, 1440, 2688, 2880, true));
+    Check("size: larger does not fit", !DepthFitsImage(3000, 3214, 2688, 2880, true));
+    Check("size: a quarter across does not fit", !DepthFitsImage(672, 720, 2688, 2880, true));
+    Check("size: none does not fit", !DepthFitsImage(0, 0, 2688, 2880, true));
+    float t[3] = {};
+    const float up[3] = {0.3f, 0.4f, 0.866f};
+    Check("light: toward a light above is kept",
+          scenelight::Toward(up, t) && Near(t[0], 0.3f, 1e-3f) && Near(t[2], 0.866f, 1e-3f));
+    const float down[3] = {-0.6f, 0.0f, -0.8f};
+    Check("light: a vector along the rays is turned toward the light",
+          scenelight::Toward(down, t) && Near(t[0], 0.6f, 1e-4f) && Near(t[2], 0.8f, 1e-4f));
+    const float half[3] = {0.0f, 0.5f, 0.0f};
+    Check("light: a blend is made unit length",
+          scenelight::Toward(half, t) && Near(t[1], 1.0f, 1e-6f));
+    const float tiny[3] = {0.0f, 0.01f, 0.0f};
+    Check("light: too short is refused", !scenelight::Toward(tiny, t));
+    const float nan[3] = {std::nanf(""), 0.0f, 1.0f};
+    Check("light: not finite is refused", !scenelight::Toward(nan, t));
+    // The shape's light is the game's, in the shape's space.
+    constexpr float kCamera[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    gadgetmesh::Placed placed;
+    placed.shape = gadgetmesh::kGourd;
+    placed.origin[0] = 40.0f;
+    gadgetmesh::Instance in;
+    const float sun[3] = {0.0f, 1.0f, 0.0f};
+    Check("light: Project takes the game's light",
+          gadgetmesh::Project(placed, kCamera, 1.0f, 1.0f, 1.0f, &in, sun) &&
+              Near(in.light[1], 1.0f, 1e-6f) && std::fabs(in.light[2]) < 1e-6f);
+    Check("light: without it, from above and a little from the eye",
+          gadgetmesh::Project(placed, kCamera, 1.0f, 1.0f, 1.0f, &in) && in.light[2] > 0.7f &&
+              in.light[0] < 0.0f);
+}
+
 void TestTexelsAndPlan() {
     using namespace gamedepth;
     int x = 0, y = 0;
@@ -180,6 +236,7 @@ void EnableDebugLayer() {
 }
 
 constexpr UINT kSize = 256;
+constexpr UINT kScaledSize = 128;  // the game's render size under its upscaler, in the test
 constexpr float kBlue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 constexpr float kWallLeftCm = 30.0f;   // in front of a mesh at 40 cm
 constexpr float kWallRightCm = 60.0f;  // behind it
@@ -193,6 +250,9 @@ struct Bench {
     ID3D12DescriptorHeap* dsvHeap = nullptr;
     ID3D12Resource* target = nullptr;
     ID3D12Resource* gameDepth = nullptr;  // as the game's: D32_FLOAT_S8X24_UINT, DEPTH_WRITE
+    // The same at the game's render size under its upscaler (half the target's each way).
+    ID3D12Resource* scaledDepth = nullptr;
+    ID3D12DescriptorHeap* scaledDsvHeap = nullptr;
     ID3D12Resource* readback = nullptr;
     ID3D12Fence* fence = nullptr;
     UINT64 fenceValue = 0;
@@ -259,6 +319,18 @@ struct Bench {
         }
         device->CreateRenderTargetView(target, nullptr, rtvHeap->GetCPUDescriptorHandleForHeapStart());
         device->CreateDepthStencilView(gameDepth, nullptr, dsvHeap->GetCPUDescriptorHandleForHeapStart());
+        D3D12_RESOURCE_DESC scaled = depth;
+        scaled.Width = kScaledSize;
+        scaled.Height = kScaledSize;
+        if (FAILED(device->CreateDescriptorHeap(&dsvDesc, IID_PPV_ARGS(&scaledDsvHeap))) ||
+            FAILED(device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &scaled,
+                                                   D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClear,
+                                                   IID_PPV_ARGS(&scaledDepth)))) {
+            std::printf("FAIL could not make the render-size depth\n");
+            return false;
+        }
+        device->CreateDepthStencilView(scaledDepth, nullptr,
+                                       scaledDsvHeap->GetCPUDescriptorHandleForHeapStart());
         return true;
     }
 
@@ -284,6 +356,17 @@ struct Bench {
         const D3D12_CPU_DESCRIPTOR_HANDLE dsv = dsvHeap->GetCPUDescriptorHandleForHeapStart();
         const D3D12_RECT left{0, 0, LONG(kSize / 2), LONG(kSize)};
         const D3D12_RECT right{LONG(kSize / 2), 0, LONG(kSize), LONG(kSize)};
+        list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+                                    gamedepth::DeviceDepth(kWallLeftCm), 7, 1, &left);
+        list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+                                    gamedepth::DeviceDepth(kWallRightCm), 7, 1, &right);
+    }
+
+    // The same walls in the render-size depth (its own texels, half as many each way).
+    void ClearScaledWalls() {
+        const D3D12_CPU_DESCRIPTOR_HANDLE dsv = scaledDsvHeap->GetCPUDescriptorHandleForHeapStart();
+        const D3D12_RECT left{0, 0, LONG(kScaledSize / 2), LONG(kScaledSize)};
+        const D3D12_RECT right{LONG(kScaledSize / 2), 0, LONG(kScaledSize), LONG(kScaledSize)};
         list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
                                     gamedepth::DeviceDepth(kWallLeftCm), 7, 1, &left);
         list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
@@ -487,6 +570,106 @@ void TestHidden(Bench& bench) {
     }
 }
 
+// fix/gadget-render: (1) the game's depth at its render size (half the target's each way, as
+// under FSR performance) hides the gourd behind the near wall and shows it in front of the far
+// one, as the full-size depth does; (2) a stand-in shape of his arm in front of the gourd hides
+// it when kept, and is left out where the game's depth is used (dropOccluders).
+void TestScaledAndOccluders(Bench& bench) {
+    constexpr float kCamera[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    gadgetmesh::Shown gourdOnly;
+    gadgetmesh::Placed gourd;
+    gourd.shape = gadgetmesh::kGourd;
+    gourd.origin[0] = 40.0f;
+    gadgetmesh::Project(gourd, kCamera, 1.0f, 1.0f, 1.0f, &gourdOnly.item[gourdOnly.count++]);
+    // An arm's ball 20 cm ahead, 12 cm across: over all of the gourd's middle.
+    gadgetmesh::Shown withArm;
+    gadgetmesh::Placed arm;
+    arm.shape = gadgetmesh::kOccluderBall;
+    arm.origin[0] = 20.0f;
+    for (int k = 0; k < 3; ++k) {
+        arm.x[k] = arm.y[k] = arm.z[k] = 0.0f;
+    }
+    arm.x[0] = arm.y[1] = arm.z[2] = 12.0f;
+    gadgetmesh::Project(arm, kCamera, 1.0f, 1.0f, 1.0f, &withArm.item[withArm.count++]);
+    withArm.item[withArm.count++] = gourdOnly.item[0];
+    const shaders::Kind kinds[2] = {shaders::Kind::Dxil, shaders::Kind::Dxbc};
+    for (const shaders::Kind kind : kinds) {
+        gadgetmesh::Painter painter;
+        painter.OnlyShaders(kind);
+        gadgetmesh::Error error;
+        char name[160];
+        std::snprintf(name, sizeof(name), "scaled (%s): painter", shaders::KindName(kind));
+        if (!painter.InitializeWith(bench.device, DXGI_FORMAT_R8G8B8A8_UNORM, nullptr, &error)) {
+            Check(name, false);
+            continue;
+        }
+        gamedepth::DepthCopy full, scaled;
+        // 0: no depth; 1: the render-size depth; 2: arm kept, full depth;
+        // 3: arm dropped, full depth; 4: arm, no depth (it is always drawn then).
+        int changed[5][2] = {};
+        for (int mode = 0; mode < 5; ++mode) {
+            bool ok = bench.Begin();
+            if (ok) {
+                const D3D12_CPU_DESCRIPTOR_HANDLE rtv = bench.rtvHeap->GetCPUDescriptorHandleForHeapStart();
+                bench.ClearWalls();
+                bench.ClearScaledWalls();
+                ok = full.Record(bench.device, bench.list, bench.gameDepth,
+                                 D3D12_RESOURCE_STATE_DEPTH_WRITE) &&
+                     scaled.Record(bench.device, bench.list, bench.scaledDepth,
+                                   D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                const D3D12_VIEWPORT viewport{0, 0, float(kSize), float(kSize), 0, 1};
+                const D3D12_RECT scissor{0, 0, LONG(kSize), LONG(kSize)};
+                bench.list->RSSetViewports(1, &viewport);
+                bench.list->RSSetScissorRects(1, &scissor);
+                bench.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                bench.list->ClearRenderTargetView(rtv, kBlue, 0, nullptr);
+                gadgetmesh::GameDepthInput input;
+                input.texture = mode == 1 ? scaled.Texture() : full.Texture();
+                input.params = gamedepth::MakeParams(true, 3.0f);
+                input.dropOccluders = mode != 2;
+                painter.Draw(bench.list, mode >= 2 ? withArm : gourdOnly, rtv, kSize, kSize,
+                             nullptr, mode == 0 || mode == 4 ? nullptr : &input);
+                ok = bench.Finish() && ok;
+            }
+            std::vector<uint32_t> image;
+            ok = ok && bench.Read(bench.target, D3D12_RESOURCE_STATE_RENDER_TARGET, &image);
+            std::snprintf(name, sizeof(name), "scaled (%s): drawn, mode %d", shaders::KindName(kind), mode);
+            Check(name, ok);
+            if (!ok) continue;
+            for (UINT y = 0; y < kSize; ++y) {
+                for (UINT x = 0; x < kSize; ++x) {
+                    const uint32_t p = image[y * kSize + x];
+                    const bool blue = (p & 0xFF) < 15 && ((p >> 16) & 0xFF) > 240;
+                    changed[mode][x < kSize / 2 ? 0 : 1] += blue ? 0 : 1;
+                }
+            }
+        }
+        std::printf("  %s: changed left/right: none %d/%d, render-size depth %d/%d, arm kept %d/%d, "
+                    "arm dropped %d/%d, arm without depth %d/%d\n",
+                    shaders::KindName(kind), changed[0][0], changed[0][1], changed[1][0],
+                    changed[1][1], changed[2][0], changed[2][1], changed[3][0], changed[3][1],
+                    changed[4][0], changed[4][1]);
+        std::snprintf(name, sizeof(name), "scaled (%s): render-size depth hides behind the near wall",
+                      shaders::KindName(kind));
+        Check(name, changed[0][0] > 500 && changed[1][0] == 0);
+        std::snprintf(name, sizeof(name), "scaled (%s): render-size depth shows in front of the far wall",
+                      shaders::KindName(kind));
+        Check(name, changed[1][1] == changed[0][1]);
+        std::snprintf(name, sizeof(name), "occluders (%s): a kept arm hides the gourd's middle",
+                      shaders::KindName(kind));
+        Check(name, changed[2][1] < changed[0][1] / 2);
+        std::snprintf(name, sizeof(name), "occluders (%s): dropped with the game's depth, whole again",
+                      shaders::KindName(kind));
+        Check(name, changed[3][1] == changed[0][1] && changed[3][0] == 0);
+        std::snprintf(name, sizeof(name), "occluders (%s): without the game's depth, still drawn",
+                      shaders::KindName(kind));
+        Check(name, changed[4][1] < changed[0][1] / 2);
+        full.Stop();
+        scaled.Stop();
+        painter.Stop();
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -495,11 +678,13 @@ int main() {
     TestKeep();
     TestSettings();
     TestTexelsAndPlan();
+    TestGadgetRenderWords();
     TestMeshW();
     Bench bench;
     if (bench.Setup()) {
         TestCopy(bench);
         TestHidden(bench);
+        TestScaledAndOccluders(bench);
     } else {
         Check("software device", false);
     }

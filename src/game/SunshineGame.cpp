@@ -205,7 +205,9 @@ const char* TimeWords(const Settings& s, char (&out)[96]) {
             break;
         case Time::Hold:
             Clock(s.hour, a);
-            std::snprintf(out, sizeof(out), "the world's clock held at %s", a);
+            std::snprintf(out, sizeof(out), "the world's clock held at %s%s", a,
+                          s.still ? ", the sun pinned there (still)"
+                                  : ", the sun follows the held clock's steps (sun free)");
             break;
         case Time::Window:
             Clock(s.from, a);
@@ -287,7 +289,7 @@ void WeatherTick(uintptr_t base, const Settings& s, uint64_t now, bool world) {
 // --- The sun's override ("sun <h>", the game's thread) --------------------------------------
 
 void SunTick(uintptr_t state, const Settings& s, const TimeRead& t, bool readOk) {
-    const bool want = s.on && s.time == Time::Sun && !g_sunRefused;
+    const bool want = SunWanted(s) && !g_sunRefused;
     const bool nightHolds = mushin::NightHoldsSun();
     const Sun step =
         SunStep(want, g_sunHeld, t.override_, nightHolds,
@@ -309,9 +311,10 @@ void SunTick(uintptr_t state, const Settings& s, const TimeRead& t, bool readOk)
             if (WriteSun(state, 1, Wrap(s.hour))) {
                 g_sunHeld = true;
                 Clock(s.hour, at);
-                Log("%s: sun: the game's sun override taken (it was %u, %.2f h): the sun at %s; "
-                    "the world's clock is not touched",
-                    kName, static_cast<unsigned>(t.override_), t.sunHour, at);
+                Log("%s: sun: the game's sun override taken (it was %u, %.2f h): the sun at %s; %s",
+                    kName, static_cast<unsigned>(t.override_), t.sunHour, at,
+                    s.time == Time::Hold ? "still: the held clock's steps no longer move the sun"
+                                         : "the world's clock is not touched");
             } else {
                 g_sunRefused = true;
                 Log("%s: sun: writing the sun's override FAILED (an exception)", kName);
@@ -481,13 +484,17 @@ void Tick() {
     // load. Closed, ours acts as off: the clock given back, the sun's override given back, our
     // weather request taken away, so the game's scene has its own light (bouts 254-256).
     const bool open = worldlook::Allowed();
+    // fix/ship-flicker: the sun stays pinned through a load or a menu (no sun snap at each one).
+    const bool keepSun = KeepSunThroughGate(SunWanted(s), open, worldlook::ClosedForLoad());
     if (s.on && open != g_gateOpen) {
-        Log("%s: %s (%s)", kName,
+        Log("%s: %s (%s)%s", kName,
             open ? "on again: the world look's gate is open"
                  : "held back: the world look's gate is closed; the game's clock, sun and weather",
-            open ? "play" : worldlook::WhyNow());
+            open ? "play" : worldlook::WhyNow(),
+            keepSun ? "; the sun's override kept at the held hour (no sun snap)" : "");
     }
     g_gateOpen = open;
+    const Settings sunSettings = s;
     if (!open) s.on = false;
 
     // The game's own clock: given back once ours no longer holds it (off, or the gate closed).
@@ -530,7 +537,7 @@ void Tick() {
             }
         }
     }
-    SunTick(state, s, t, readOk && world);
+    SunTick(state, keepSun ? sunSettings : s, t, readOk && world);
     WeatherTick(base, s, now, world);
     if (s.probe && now >= g_nextProbeAt) {
         g_nextProbeAt = now + s.probeMs;

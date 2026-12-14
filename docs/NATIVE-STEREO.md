@@ -1721,6 +1721,1220 @@ rocks, trees, grass and houses 15-40 m away. Close one eye, then the other.
 4. If 1 did not help: the cause is a GPU pass [guess above]. Send the log; `eye_frustum=0` stays
    the safe setting.
 
+## B13-radius. One occlusion verdict for both eyes (2026-12-14, `lod_eye=right`)
+
+The owner, in the headset (2026-12-12 and 2026-12-13, with `eye_frustum=0`, `occlusion_own=1`,
+`history_eyes=1`): "Native stereo still has glitches due to that radius": things at about
+15-30 m render in, a boulder flickers in one eye, "a copy in the other eye", gone up close.
+Branch `fix/ns-radius`. **Not tried in the headset** (built and self-tested only).
+
+**What the log says (2026-12-13 16:29-16:54).** Pairs every tick in the open world (about 30
+pairs/s, `0 not a pair's left eye`); `occlusion_own=1: reads made the eye's own N N N N, 0 left
+as the game's`; `history_eyes=1` gives each eye's temporal update its own last camera. So since
+B12-E each eye tests its own depth read-back with the camera that drew it: paired, but each eye
+its own verdict.
+
+**Why the radius differs between the eyes [static, the cause by our reading].** Every choice of
+what is drawn is made from one place in both renders of a tick (B12-E, B12-F, re-read this pass
+at the proxy walk `+0x785735..+0x785A65`): the range test is (box - camera `+0x8C0`) times the
+camera's LOD scale `+0x688` (`+0x809FE0`) against the type's 19.84 b^2 (`+0x114BC0C`; b = 4..7 is
+the 15-30 m ring), a second distance test against the type's b^4 (`+0x114BC14`), and the
+fade stamp is the frame counter. All of these are the same in both eyes. The one per-eye input is the **CPU occlusion**
+(`+0x785735`: `+0x9E5E50` then `+0xB02150`; an occluded set is skipped before its range test and
+its stamp). It tests boxes against a low-resolution depth read-back. For small far boxes
+(a boulder, a proxy set, the grass) sitting on the ground at 15-30 m, the ground is nearly level
+with their bottoms in a few texels, so the verdict is marginal: two eyes testing two read-backs
+(6.4 cm and one render apart) flip apart, and the object is drawn in one eye only. That looks
+like a copy or a flicker in that eye at the boundary, and it is gone up close, where a box
+covers many texels. `eye_frustum=1` made it worse (B12-F): the two read-backs were then two
+off-axis images.
+
+**Why `lod_eye=left` and `lod_eye=own` (B12-F) do not remove it.** `own` is the current
+setting's pairing (two verdicts). `left` tests the left render with the left read-back of a tick
+back, and the right render with this tick's left one: one render of motion apart, still two
+verdicts.
+
+**The fix: `lod_eye=right`** (also `lod_eye=same`; live; nothing changes without the line). In
+both renders of a pair tick the occlusion takes **the last right render's** read-back and the
+right camera that drew it. It is the one read-back both renders of a tick can read alike:
+- In the left render it is the game's own read (index 1 - p), which this render does not write.
+- In the right render the read is pinned to p (B12-B.5's four parity reads). The left render of
+  the tick wrote the other index, and the right render writes this one only after its CPU cull
+  has read it (all its reads are done by step 46, before its frame end submits).
+- The camera: at `+0x9E5ACC` / `+0x9E5C3E` r12 points at a copy holding that right render's VP
+  (`+0x430`) and origin (`+0x550`), as `lod_eye=` already does (B12-F).
+
+Same depth, same camera, the same boxes from the same origin, so the same verdict, object for
+object, in both eyes; with `eye_frustum=1` too (the camera is the one that drew the depth). The
+drawing (VP, planes, projection) is not touched. Without pairs in the tick before, and in menus
+and AER, everything is as before. `occlusion_off=1` still wins (no read-back at all). `lod_eye=`
+decides before `occlusion_own=`, so `occlusion_own=1` can stay in the file.
+
+**Cost and limits.** No extra GPU work. The read-back is one render older in the left eye than
+the game's own (in the right eye the same as `own`): something that comes out from behind a
+wall appears one render later, in both eyes together. [guess] The grass's and the proxies' GPU
+tests bind the same read-back (`+0x9E5E50`'s object `+0xF0`); in the right render that texture
+is the one the render writes later. This is the same as `occlusion_own=1` in the right render
+today. If they ran after that write, the right eye's grass would differ a little (the log cannot
+show it; the headset test can).
+
+**The log.** At each change `sync stereo: B12-F words: lod_eye=right (both eyes' occlusion: one
+depth and one camera (the last right eye's), one verdict), ...`. Every 10 s `sync stereo: B12-F
+10 s: lod_eye=right: occlusion tested with the last right eye's camera: left L right R (P reading
+p), N pair renders without it, M renders not a pair's, O on another camera; ...`. While walking
+with pairs, L and R are about the pairs per 10 s, P about R, N and M near 0.
+
+`stereo_geometry_selftest`: the word (`right`, `same`, any case, a comment after, off again,
+nothing without the file) and the choice: both renders of a tick read the same read-back index
+and the same camera, the left render without pairs as before, an old or a left camera not taken,
+and the read follows the source's parity.
+
+### Headset test (2 minutes, while walking)
+
+`native_stereo.txt`: keep it as it is now (`on fallback`, `own_streams=1`, `own_light=1`,
+`sky_query=1`, `eye_frustum=0`, `occlusion_own=1`, `present_key=frame`, `pace=pair`,
+`fog_history=1`, `fog_rays=1`, `own_proxy=1`, `history_eyes=1`). Load a save outdoors with rocks,
+trees, grass and houses 15-40 m away.
+1. **Add the line `lod_eye=right`** and save (read within half a second). Walk toward the rocks
+   for 30 s, then stand and turn the head slowly. Close one eye, then the other. Is the boulder
+   or the "rendering in" at 15-30 m now the same in both eyes, with no copy and no flicker in one
+   eye?
+2. **Take the line out** (or `lod_eye=off`): does the one-eye flicker come back? If it does,
+   this was the cause.
+3. With `lod_eye=right` in, **change `eye_frustum=0` to `eye_frustum=1`**: is the radius still
+   the same in both eyes (it should be now), and is the image a little sharper in the middle?
+4. Look at grass 15-30 m away with one eye, then the other: if only the grass still differs
+   between the eyes, that is the [guess] above; say so.
+
+Send the log; the lines: `B12-F words`, `B12-F 10 s:` (left and right about equal to the pairs,
+`reading p` about equal to right, `without it` and `not a pair's` near 0), `second render 10 s:`.
+If 1 helped, `lod_eye=right` can become the default.
+
+## B13-perf. The frame rate: where a pair's time goes (2026-12-14, `shadow_all=`, `perf_log=`)
+
+The owner (2026-12-14): native stereo measured about 39 pairs/s at the headset's full size
+(Window mode, `resolution.txt` `eye`) against about 55 at 1440p; "optimise it". The rule stands:
+nothing lowers the headset's rate, no dynamic caps or backoffs, and nothing changes what an eye
+sees without its own word. Code: `src/game/StereoPerf.h` (pure, `stereo_perf_selftest`),
+`src/game/StereoPerfGame.cpp`, the call sites marked `B13` in `SyncStereoGame.cpp`, and a
+present timer in `platform/Probe.cpp` (`SetPresentTimer`; null unless native stereo is `on`
+with its calls found). **Not tried in the headset.**
+
+### What the logs already say (the owner's runs, 2026-12-12/13, RX 9070 XT, 72 Hz)
+
+From `sync stereo: second render 10 s:` (the second render's time is its calls on the game's
+thread; a pair is the whole tick, since each tick is one pair):
+
+| Eye size (`resolution.txt`) | Pixels an eye | Pairs/s | A pair | Second render | First half (simulation + left eye) |
+|---|---|---|---|---|---|
+| 2560x1440 (the game's own) | 3.7 M | 50-60 | 17-20 ms | 8-9 ms | 9-11 ms |
+| 2688x2880 (`eye 100`) | 7.7 M | 38.6-39.0, steady for minutes | 25.8 ms | 12.9-13.2 ms | 12.8 ms |
+| 2960x3168 (`eye 110`) | 9.4 M | 25-36 (as the scene changed) | 28-40 ms | 13-20 ms | 14-20 ms |
+| 3496x3744 (`eye 130`) | 13.1 M | 15-29 | 34-65 ms | 17-21 ms | about the same |
+
+- **The two renders cost the same**, and a render grows with its pixels: a line through the
+  first two rows gives about **3.5-4 ms a render that does not depend on the size, plus about
+  1.2 ms a million pixels** [estimate: two sizes, one scene each]. At 2688x2880 that is about
+  4 + 9.3 ms an eye: roughly 70% of a pair is each eye's own pixels.
+- **Not the waits we added**: `jobs waited for` is 0.00 ms in every line, `gpu_wait=0` (no
+  fence wait), `skin_wait=0`, no skipped second renders; the cap's `waited=0.00 ms` (the pairs
+  are below the headset's rate, so `pace=pair` never sleeps). The steadiness at 100% (38.8 to
+  0.3 over minutes) looks like the GPU holding the pace [our reading, not measured until now].
+- **Where the game's thread blocks is not in the tick's own calls** [static, our disassembly of
+  v1053.9.1110.1020]: following the direct calls of frame begin (`+0x577A80`), frame end
+  (`+0x577980`) and the render half, the only waits are an input poll with a zero timeout
+  (`+0x419FB0` under `+0x4F8130`) and what reads as the CRT's static-init guard (`+0xD1A940`); so a GPU wait,
+  if there is one, is behind a virtual call (the device or the driver) or a spin. The B13 line
+  below times each call to find it.
+- **The shared (eye-independent) part is small and known in one place**: the sun's four
+  cascades and frame view's three other shadow views are fitted once for both eyes already
+  (`cascades=left`, B10: `0 with a fit that differed` in nearly every 10 s line) but drawn twice;
+  the particles' step is already run once a pair (`particles=0`, B5). Everything else in the
+  render half reads the eye's camera (culling, the occlusion, LOD, fog rays, the per-pixel
+  passes) and must run per eye.
+
+So at the headset's size the big lever is fewer pixels per eye (the FSR per eye of
+`fix/ns-fsr`), not sharing; sharing can take the shadow passes off the right eye. **90 Hz needs
+11.1 ms a pair**: by the estimate above, 2 x 4 ms of the fixed part leaves 3.1 ms for both eyes'
+pixels, about 1.3 M pixels an eye. It is out of reach at 2688x2880 by sharing alone; it needs the
+upscaler and a smaller fixed part (which the new line measures).
+
+### Budget (estimated, 2688x2880, one pair)
+
+| Part | Now | With `shadow_maps=left` | With `shadow_all=1` | How sure |
+|---|---|---|---|---|
+| Left eye's pixels | ~9.3 ms | same | same | estimate (two sizes) |
+| Right eye's pixels | ~9.3 ms | same | same | estimate |
+| Left render, size-independent (CPU half, shadows, compute) | ~3.5-4 ms | same | same | estimate |
+| Right render, size-independent | ~3.5-4 ms | -0.7 to -1.5 ms | -1 to -2 ms | guess (shadow passes' share not measured) |
+| A pair | 25.8 ms (38.8/s) | ~24.3-25.1 (40-41/s) | ~23.8-24.8 (40-42/s) | |
+| At 1440p | 17-18 ms (55-58/s) | ~16-17 (59-62/s) | ~15.5-17 (59-64/s) | |
+
+The guesses become numbers with the headset test below: `B13 10 s:` gives the right image's GPU
+time and the second render's calls before and after each word.
+
+### What is new
+
+**The 10 s line (always while `on` runs; `perf_log=0` leaves it out).** Two lines after
+`second render 10 s:`:
+
+```
+sync stereo: B13 10 s: N ticks with a second render: a pair every P ms (worst W) = R pairs/s;
+  the game's thread: first half (simulation + left eye) F ms, second render S ms (its calls C,
+  our own work around them O, the checks before K, the hook before H); its steps (ms a render):
+  <the six slowest calls by name and their average>
+sync stereo: B13 10 s: M presents (X in the second render, G on the game's thread): the mod's
+  present work A ms, Present itself B ms (worst B2); the GPU behind at Q% of them (done L ms
+  after the present on average, worst L2): while behind, the GPU took GL ms a left image (n) and
+  GR ms a right image (m), so the GPU alone allows Z pairs/s; held back by <the GPU | the game's
+  thread | both by turns>
+```
+
+- Each of the second render's calls is timed (two clock reads a call, about 60 calls). The
+  slowest six show where its time goes: a call that waits for the GPU (frame begin's device
+  frame, frame end's submit, the jobs' wait, step 46) shows its wait there; a CPU-heavy one
+  (frame view, the renderables, the view constants) its work.
+- **The GPU, without a GPU profiler**: just after each real Present returns, the presenting
+  thread signals a fence of ours on the game's present queue (`probe::PresentQueue()`) and a
+  thread of ours notes when the GPU passes it. A present whose fence passes more than 1 ms after
+  the signal found the GPU still drawing (`behind`); between two such presents the GPU never ran
+  dry, so the time between them is the GPU's time for that image (left or right, by whether the
+  present came inside the second render). Behind at 80% or more of presents: the GPU holds the
+  pairs back; at 20% or less: the game's thread does.
+- `Present itself` is the swapchain's Present call; a long one means DXGI held the thread for a
+  free buffer (a GPU-bound sign). `the mod's present work` is our own (the capture copy, the
+  cap's wait, the head tracking's per-image work), paid twice a pair.
+- If presents are not on the game's thread (`G` 0), the left/right split is not reliable (the
+  total and the verdict are).
+
+**`shadow_all=1` (live, off by default):** frame view's four shadow views (the sun's
+`+0x33B2E80` and `+0x33C8370`, `+0x33B2C50`, `+0x33C8580`, SyncStereo.h `kShadowViews`) are
+left off the second render's list of views to draw, at the same place as B10's
+`shadow_maps=left` (`+0x5A07D0`): the right eye samples the maps the left eye drew a moment
+before. Only while `cascades=left` (the default) holds and the left render's fit of this tick
+was taken, that is while both eyes have one fit, so the maps are the ones the right eye would
+draw; otherwise they are drawn again (counted). Includes the sun's (as `shadow_maps=left`).
+**Not verified**: that the three other views draw into textures of their own that nothing
+redraws between the eyes (the sun's are two fixed textures, B10; the others were not followed),
+and that the right eye's lighting finds their matrices without their draw. If a shadow is
+missing, wrong or flickers in the right eye only, take the word out (live).
+
+**Log:** at start `sync stereo: B13 (frame rate): ... timed`, at the first present `B13: a fence
+on the game's present queue times the GPU`, at each change `sync stereo: B13 words: shadow_all=N
+(...), perf_log=N`; the cascades part of `second render 10 s:` ends with `shadow_all=N: K kept
+by it, D drawn again all the same (no one fit in that tick)`.
+
+`stereo_perf_selftest`: the words (defaults, case, comments, the last line wins, unknown values),
+shadow_all's rule (one fit, no left fit, cascades=each, another view), the steps' clock and its
+top list (ties by order), the tick window, the GPU window (GPU-bound with each eye's time,
+CPU-bound, both, too few presents, a window across the clear) and the pairs the GPU allows.
+
+### Headset test (2 minutes)
+
+`native_stereo.txt` as it is now (`on`, the B12 words), plus nothing. Start from the launcher at
+the size you play (`resolution.txt` `eye 100` is the reference), load a save outdoors in the sun
+near trees, stand still and look at the same view the whole time (the numbers compare only in
+one scene). Edit the file while playing (read within half a second); 30 s each step:
+
+1. **As it is.** Nothing to do: the log takes `B13 10 s:` (where the time goes, GPU or CPU).
+2. **Add `shadow_maps=left`.** Close one eye, then the other: the same leaf shadows in both
+   eyes, none missing in the right eye?
+3. **Add `shadow_all=1`.** The same check, and look at Jin's own shadow and a shadow indoors or
+   under a roof if one is near: anything missing, wrong or flickering in the right eye only?
+4. **Take both out** for the last 20 s (the A/B's other half).
+
+Send `tsushimavr.log`. The lines: `sync stereo: B13 10 s:` (two a window: the pairs/s, the
+slowest calls, the GPU's left and right times, held back by), `second render 10 s:` (`shadow_all=`
+counts, `sun maps left (N cascades not drawn again)`), `B13 words`, and any `FAULTED` or
+`NATIVE STEREO FAILED`. A step whose shadows look right and whose `GPU took ... a right image`
+drops becomes a default of `on` (it keeps its word); one that breaks a shadow stays off.
+
+## B13. What the two renders still share: an audit (2026-12-14, `noise_hold=`)
+
+Beta week, wave 1, item 4 ("other per-eye glitches: leaf-shadow flicker, particles, anything
+else still shared"). Branch `fix/ns-artifacts`. The LOD and occlusion radius is `fix/ns-radius`'s
+and is not in here. Code: `src/game/StereoArtifacts.h` (the places and pure helpers, tested by
+`stereo_artifacts_selftest`), `src/game/StereoArtifactsGame.cpp` (the hooks); `SyncStereoGame.cpp`
+has only call sites marked `B13`. One new word, **off by default**, read with the file (twice a
+second, live). Without `native_stereo.txt` `on` at start nothing here is hooked. **Not tried in
+the headset.**
+
+**The evidence before this pass (the log of 2026-12-13 16:29-16:54, `on` with the shipped
+words).** Every 10 s line says `sun cascades left: 319 second renders compared, 0 with a fit that
+differed from the left eye's (0 of 2552 cascades, worst 0)` and `sun maps each`. So the right
+eye's cascade fit is bit for bit the left eye's (B10's `cascades=left` never had to put one
+back), and **`shadow_maps=left` has never been tried in the headset**: no log has `sun maps
+left`. The right render still draws every sun map again, into the textures the left eye's
+lighting sampled a moment before.
+
+### The audit
+
+Each thing the game keeps from one frame to the next, what writes it, how often under native
+stereo, and whether the eyes share it. "Per render" means it runs again in the second render.
+
+| State | Written by | Under native stereo | The eyes | Status |
+|---|---|---|---|---|
+| Frame counter `+0x1A06750` | the tick's start | per tick | one value | fine: every stamp and `counter & 1` agrees in both renders |
+| Parity words `+0x149F3F0` +8, +0xC | frame end | flip per render | left p, right 1 - p | fine for double buffers; ping-pong histories below |
+| Clock dt's `+0x149EDF0` | Clock_Update (simulation) | per tick | frozen in the second | done (B5) |
+| History stamps (fog, shadow frame, screen effect, AA) | each pass | per render | rewound for the right | done (B5) |
+| Shadow frame (the player's box, eased) | frame view, step 36 | per render | the left eye's | done, `shadow_frame=left` (default, B9) |
+| Sun cascade fits | frame view `+0x5A06A0` | per render | **measured equal** (0 of 2552) | `cascades=left` (default, B10) |
+| Sun shadow maps `+0x33B32E8`, `+0x33B3910` | the cascades' draws | **drawn again by the right render** | one pair of textures | `shadow_maps=left` built (B10), **never tried**: test first |
+| Frame noise frac((n % 233) x 0.618) | `+0x638820`, inline at `+0x6501BF` and `+0x63CB8B` | per tick | one value, new every pair | **new: `noise_hold=`** (below) |
+| AA instance streams | the AA object | per render | own with `own_streams=1` | on (B12-A) |
+| Shadow/light buffers `+0x33C8010` | upload `+0x643E80` | per render | own with `own_light=1` | on (B12-A) |
+| Proxy upload buffers | `+0x34B78D0` | per render | own with `own_proxy=1` | on (B12-D) |
+| TAA `+0x19320`, `+0x640`; screen effect `+0x19948`, `+0x19F70` | AA resolve, screen effect | per render | own with `history_eyes=1` | on (B12-C) |
+| Fog ShadowAccum/LocalAccum | fog pass `+0x63C230` | per render, ping-pong on +0xC | own with `fog_history=1` | on (B12-D) |
+| Fog rays and origin | fog pass | per render | the right eye's with `fog_rays=1` | on (B12-D) |
+| The camera's previous frame `+0x380`.. | store previous, temporal update | per tick / per render | each eye's bank with `history_eyes=1` | on (B12-C) |
+| Sky's sun and moon query | `+0x796FA0` | per render | fixed with `sky_query=1` | on (B12-B) |
+| Object fade stamps | proxy walk `+0x785320` | the counter: per tick | one | fine; `fade_keep=1` only with `history_cut=` (B12-B) |
+| CPU occlusion, LOD radius | `+0x9E5840` | per render | the other eye's depth | `fix/ns-radius` (B12-E, B12-F) |
+| Exposure: luminance set AA `+0x11618`[p], values AA `+0x115F4`[p] | `+0x63B580`, `+0x6190E0` | per render, ping-pong | each eye reads the other's last | **not fixed**: the same scene 6 cm apart, and the right render's adaptation runs with the frozen dt; no visible difference expected [static, not measured] |
+| Particles: the step `+0x74E5F0` and their camera `[obj+0x498]` | the left render only | per tick | the left eye's camera | `particles=1` + `particle_eye=1` built (B12-D), **never tried** |
+| Particles' shadow records (shadow manager +0x14EF8[p]) | baked into the particles' constants by the left render (`+0x74FB0D`) | per tick | the left render's parity | fine: the right render writes the other parity, so the left's stay valid |
+| Wind and the grass's time (step 41 `+0x665F90`: +0x190 += game dt) | per render | game dt 0 in the second | one value | fine |
+| Per-call counters: step 41's +0x198, step 29's round robin +0x480 (`% +0xF8`, `+0x631C75`) | per render | advance twice a tick | one shared result | harmless by our reading (a GPU marker's version; a time-sliced refresh that runs twice as often) [not verified] |
+| Shadow filter `+0x643350` (the shadow manager's screen pass, called at `+0x609B0A`) | per render | reads the sun's mask `[+0x338AEF0]`+0x48, +0x50 and pool sets 9, 0x1E; writes pool 0x1B for the lighting `+0x663CDF` | a history in it **not confirmed** (its cut path zeroes its distance fade +0x220/+0x224 and, with a debug byte `+0x1CD5D1D`, clears +0x50 and 0x1E to white) | open |
+| Other passes that test the camera's cut (so may keep a history): `+0x609CF0`, `+0x60C950`, `+0x610E20`, `+0x621360`, `+0x673020`, `+0x673710`, `+0x678154`, `+0x74A548`, `+0x9BBA8F`, `+0xA465F0`, `+0xA58269` | per render | not identified | `history_cut=right` (B11) is their stopgap | open |
+
+**The frame noise [static].** The game makes one noise value per frame, x = frac((counter % 233)
+x 0.618034), the golden ratio's R1 sequence (`imul 0x8CA29C05; sar 7` is the division by 233; the
+float at `+0x113CDD0`). Three places make it: the function `+0x638820` (called by the shadow filter
+`+0x643350` into its constants +0x198, the lighting `+0x663CDF`, `+0x666BD0` and the screen effect
+`+0xAF7170`); inline at `+0x6501BF` in the sun's shadow mask `+0x64FB70` (the pass that reads the
+depth and the sun's maps and writes the mask; x goes to its constants +0x220, the rotation of the
+soft shadows' samples); and inline at `+0x63CB8B` in the fog pass. The game counts on its temporal
+AA to average the turning pattern: in AER (the game's TAA or FSR) the soft edges look smooth. Under
+native stereo the picture is SMAA (no history), and the counter moves once a pair, so every pair
+both eyes get a new pattern: the edges of every soft shadow, the dappled leaf shadows most, crawl
+at the pair rate. Both eyes get the same pattern, so the crawl sits on the screen, not in the
+world. **This is a shimmer that native stereo with SMAA shows, not a difference between the eyes.**
+
+**`noise_hold=shadows`** (or `1`; `all` adds the fog's; `0` the game's): a mid hook right after
+each of the three counter loads (`+0x638826`, `+0x6501C5`, `+0x63CB91`) gives the noise the
+counter 77 (x = 0.589) instead, while pairs run (a second render this tick or the one before; the
+left render of a pair tick too, so both eyes match). Menus, a pause and AER get the game's sequence
+back within two ticks. The dither then stands still. With a temporal AA per eye (the game's TAA or
+SMAA T2x with `history_eyes=1`) the game's own turning pattern averages out better: leave the word
+out then. Each site is checked in the exe at start (`CheckNoise`: the bytes, the counter's rel32,
+the golden ratio's rel32); not found: logged, the word does nothing.
+
+**The log:** at start `sync stereo: B13 places: the frame noise (+0x638820, the sun's shadow mask
++0x6501BF, the fog +0x63CB8B; frac((counter % 233) x 0.618)) found and hooked ...`; at each change
+`sync stereo: B13 words: noise_hold=shadows (...)`; every 10 s, while the word is on, `sync stereo:
+B13 10 s: noise_hold=shadows: held reads A shared, B sun's shadow mask, C fog; as the game's (no
+pairs) D, E, F`. While pairs run, A and B are a few per pair and D, E near 0.
+
+`stereo_artifacts_selftest`: the word (off by default, any case, a comment, the last value, a bad
+value, ParseSwitch unchanged), the model of the sequence (range, period 233, a new value every
+counter, the held value), which sites each value holds, the "pairs run" rule (a skipped tick, three
+without, the counter's wrap), the three sites on a made image and on the pinned exe (another
+global, another divisor, another constant refused at each site).
+
+**What decides the next step.** If one eye flickers and the other does not, it is a per-eye
+difference: `shadow_maps=left` is the first suspect (a redraw that overlaps the left eye's reads),
+then the shadow filter's inputs above. If both eyes crawl the same, it is the noise: `noise_hold`.
+
+### The fog cards and the particle freeze (2026-12-15, `fog_still=`, `particle_camera=`)
+
+**The owner, in the headset:** "when I move my head up and down, there's certain effects that
+rotate and warp. Like the volumetric fog card." And with `particles=1` and `particle_eye=1` added,
+the game froze at 09:25:51.860: the mod made a smoke bomb at the onryō's feet (`smoke at a point:
+ammo 19 MADE ... its smoke prefab (+0x6C0) EMPTY`), then from frame 21478 on `B12-C HANG: the second
+render has run 3000 ms without finishing (803 second renders so far)`, never ending.
+
+**The freeze [log; static].** `particles=1` runs the whole particle step `+0x74E5F0` (step 38) a
+second time in the tick: it waits on the particle system's own job handle (`+0x577510` on
+`+0x349C0D0`+0x2C0), hands out the simulation's jobs (`+0x59F7A0`) and walks the systems' spawn
+lists (`+0x749E70`), all meant to run once a tick after the simulation half. It ran 803 times
+without trouble, and stopped at the first tick that made a new system (the smoke bomb's, its
+prefab not resolved yet). Which wait never ended is not known [guess: a job or a load that the
+simulation half finishes]. The HANG line now names the call it is stuck in (`in its call 38
+particles`). **Do not use `particles=1`.** What the right eye needs from the step is only its
+camera: `+0x74F2F0(system)` writes the camera's matrix, planes, origin, FOV and cut into the
+system's constants `[system+0x498]`, which are CPU memory (`+0x9A1F80` -> `+0x4BE830`), read when
+the draws are recorded, so writing them in the second render does not touch what the left eye's
+command lists already took. **`particle_camera=1`** runs only that function, where step 38 would
+run, in the second render (it wins over `particles=1`); with `particle_eye=1` (B12-D) it is the
+right eye's position. Nothing is simulated, spawned or waited for twice. [guess] The system's
+previous matrix (+0x4D0) is then the left eye's for the right eye's particles: their motion
+vectors are 6 cm off (nothing reads them under SMAA). Checked at start (`CheckParticleCamera`: its
+prologue, the step's call of it with the system in rdi, the tick's step 38).
+
+**The fog cards [static; the cause a guess until the headset].** Without `particles=1` the right
+eye's particles keep the left eye's camera, which has the same orientation as the right eye (the
+fold is a translation), so a camera-facing card cannot turn differently in one eye. The one
+effect here that blends a history of itself through the camera's clip-to-previous-clip matrix
+(+0x2C0) is the volumetric fog: under native stereo its history is each eye's own
+(`fog_history=1`), its rays unfolded (`fog_rays=1`) and its previous camera each eye's bank
+(`history_eyes=1`). If any of the three disagrees while the head pitches, the history slides
+against the new image and the fog's slices show as tilted sheets that swim with the head.
+**`fog_still=1`**: while pairs run, the fog's history stamp `+0x14AD820` is set to a value its test
+(`+0x63D336`: stamp == counter - 1) never passes, before the right render (after B5's rewind) and
+after it (for the next left render): both eyes' fog is drawn from this tick alone, grainier but
+unable to swim. Checked at start (`CheckFogStamp`: the test's bytes and both rel32s, the pass's
+own write `+0x63D377`). If it ends the cards, the next step is which of the three words is wrong
+(the test below says).
+
+**The log:** `sync stereo: B13 places: the particles' camera (+0x74F2F0, called by the particle
+step +0x74E5F0) found ...`, `B13 places: the fog's history stamp (+0x14AD820, its test +0x63D336)
+found ...`; at each change `B13 words: particle_camera=N (...)`, `B13 words: fog_still=N (...)`;
+every 10 s `B13 10 s: particle_camera=1: N second renders ran only the particles' camera` and
+`B13 10 s: fog_still=1: the fog without history in R right and L left renders, 0 writes FAILED`.
+
+### Headset test (about 4 minutes)
+
+Keep `native_stereo.txt` as it is now (without `particles=1`). Edit it while playing (read within
+half a second), about 30 s a step. Close each eye in turn at every step.
+
+**A. The fog cards first.** Stand where the fog card was seen (fog or haze, morning or evening, a
+forest or a valley). Nod the head slowly up and down, then tilt it.
+1. **As it is:** the cards rotate and warp? In one eye or both?
+2. **Add `fog_still=1`.** Do the cards stop swimming (the fog may look a little grainier)? Log:
+   `B13 10 s: fog_still=1: ... R right and L left` both about the pairs per 10 s.
+3. If 2 helped: take `fog_still=1` out again, and instead change **`fog_rays=1` to `fog_rays=0`**:
+   gone? Back to 1, then **`fog_history=1` to `fog_history=0`**: gone? Back to 1, then
+   **`history_eyes=1` to `history_eyes=0`**: gone? The one that ends it is the culprit; say which.
+4. If 2 did not help: the cards are particles. Go to B, then nod again.
+
+**B. The particles (no freeze).** Near a fire, smoke, falling leaves or dust:
+5. **Add `particle_camera=1` and `particle_eye=1`** (never `particles=1`). Nod and turn: the cards
+   and sprites the same in both eyes, not rotating? Throw a smoke bomb and use the spirit start
+   if it is at hand: no freeze. Log: `B13 10 s: particle_camera=1: N` about the pairs per 10 s,
+   `B12-D 10 s: particle_eye=1: P positions` above 0. A freeze: send the log (the HANG line now
+   says which call).
+
+**C. Leaf shadows** (outdoors in sun, under trees, dappled shadows 2-5 m away, head still, then a
+slow turn):
+6. **Add `shadow_maps=left`.** Flicker in one eye gone? Log at the change `sun shadow maps: the
+   right eye samples the left eye's, not drawn again (shadow_maps=left)`, every 10 s `sun maps
+   left (N cascades not drawn again)` with N above 0.
+7. **Add `noise_hold=1`.** Do the soft edges stand still (a fixed fine grain instead of
+   crawling)? Log `B13 words: noise_hold=shadows`, then `B13 10 s: ... held reads` above 0. Then
+   `noise_hold=all`: the fog's grain still too, and no worse?
+
+Send the log; the lines: `B13 places`, `B13 words`, `B13 10 s:`, `sun cascades left: ... sun
+maps`, `B12-D 10 s: particle_eye`, any `B12-C HANG` (with its call), `FAULTED`, `health:` or
+`NATIVE STEREO FAILED`. A line that helped becomes a default of `on` later (each keeps its word).
+## B13-profile. Native stereo's own profile: distance over fidelity (2026-12-14, `stereo_profile.txt`)
+
+The owner, in the headset with native stereo on: "I'm noticing shadows only get drawn about 3
+meters in front of me ... We need it 10 times that. So let's see if we can increase performance
+in a way that we can reduce fidelity, but increase draw distance and shadow draw distance." And
+(10:00): "Grass shadows are definitely cut completely. I see what it looks like in settings, then
+when I get in game it disappears." Code: `src/game/StereoProfile.h` (pure,
+`stereo_profile_selftest`), `src/game/StereoProfileGame.cpp` (the hook), the reads in
+`CameraProbe.cpp` and `lod_scale=`'s default in `StereoGeometry*` (marked `B13-profile`).
+**Not tried in the headset.**
+
+### The 3 m: the sun's near cascades shrink with the headset's view [static]
+
+The cascade fit (`+0x653E50`) takes the sun view's split distances (`[view+0xF4]`, count at
+`+0x100`; the sun's view `+0x33B2E80` is made by `+0x63EC60` with **910 and 3000 cm**) and at
+`+0x6541CD` multiplies each by `0.9 / fov`, `fov` being the camera's `+0x678` rounded up to the
+next of 0.35, 0.9, 1.1, 1.5 (`+0x113CF58`), or itself above 1.5. The flat game's view is 0.9 rad:
+factor 1, the sharp cascade to 9.1 m and the next to 30 m. The headset's is **1.92 rad** (the
+foliage probe's `view fov 1.920`): factor **0.469**, so the sharp cascade ends at **4.3 m** and
+the next at 14 m. The same factor is the view's second LOD scale (`LOD scales 1.055 0.469`). Small
+casters (grass blades, leaves) show only in the near cascades, so in the headset their shadows end
+a few metres out, and the game's settings preview (the flat view) shows them further: the
+owner's two reports. It is the same under alternate eyes (the view is as wide); there it is left
+as it is. Not the screen-space shadows (the owner turned them off at 10:12: no change), and not
+foliage.txt (its draw hook leaves a view without a perspective tanV alone, `AlignFactor`).
+
+The shadow distance (`shadow_distance.txt`, CSM2 `+0x14AD844`) is only the last cascade's end;
+it never moved the near ones.
+
+**The fix (`near`):** a mid hook at the first store after the multiply (`+0x6541E2`; the 36
+bytes from `+0x6541CD` checked at start) takes the `0.9 / fov` back out of the sun view's (kind 0,
+`[view+0x1C0]`) splits and multiplies them by `near`: `near 1` is the flat game's (9.1 m, 30 m),
+`near 3` (the profile's default) 27 m and 90 m, the owner's 10x. A split stays under 60% of the
+last cascade's end and in order. The map's size is unchanged, so near shadows get softer in step
+(3x the flat game's texel at `near 3`); `near 2` or `1.5` are the sharper steps. The other three
+shadow views are left alone. Both eyes fit from the same splits, so `cascades=left` keeps working.
+
+### The profile
+
+While native stereo's pairs run (`PairsPerTick`), `stereo_profile.txt`'s values replace the
+alternate-eye files'; alternate eyes keep foliage.txt and shadow_distance.txt as they are. No file:
+the defaults below (shipped written out). Live (read with foliage.txt, about twice a second); the
+layers ramp at the view's pace as foliage.txt's do.
+
+| Word | Default | Alternate eyes today | What |
+|---|---|---|---|
+| `grass <1..4>` | 2 | 4 | the detailed blades' ring |
+| `flowers <1..8>` | 2 | 6 | the shader's second range (flower heads suspected) |
+| `far <0.5..3>` | 1.5 | 1.5 | the grass's far end |
+| `bushes <0.5..3>` | 1.5 | 1.5 | every mesh's LOD (LOD_ADJUST) |
+| `shadows <0.5..4>` | 1 | 2 | the sun's shadow distance (250 m; the last cascade) |
+| `near <0.25..6>` / `near game` | 3 | game (4.3 m) | the sun's near cascades, times the flat game's |
+| `lod <0.5..4>` | 3 | - | `lod_scale=` when native_stereo.txt has none (that file's wins) |
+| `off` | | | native stereo uses the alternate-eye files |
+
+`lod 3`: the owner's 09:57 "increase it up another notch" (`lod_scale=3` live). Its cost could not
+be told from the log: around the change (09:56 at 2, 10:01-10:02 at 3) the pairs ran 29.5-31 and
+29.6-33.3 a second and the GPU took 15.5-17.3 ms an image in both, in different views.
+
+### What it should cost (estimates)
+
+The 10 s lines at 2960x3168 an eye (10:01-10:02, standing): 30-33 pairs/s, **held back by the GPU**
+(behind at 80-100% of presents), the GPU 15-16 ms a left image and 16-17 ms a right one; the
+game's thread 15-17 ms a second render, of it the renderables 10-11 ms. So both the GPU and the
+game's thread are near 31/s, and only a cut on both raises it. [guesses, not measured]:
+
+- grass 4 -> 2 and flowers 6 -> 2: the detailed ring's area a quarter, the second range's a ninth.
+  Grass is the biggest piece of the GPU's frame in open fields: about 1.5-3 ms an image, and some
+  of the renderables' 10 ms.
+- shadows 2 -> 1: the last cascade covers a quarter of the area: about 0.5-1 ms an image (the
+  right eye draws the maps again, `shadow_maps=each`), and fewer casters on the game's thread.
+- near 3: the first two cascades cover 6.4x the headset's area today, with more casters each:
+  about +0.3-1 ms an image.
+- Net about -2 to -3 ms an image: from 31 to about **35-38 pairs/s** in the same field. The
+  headset's rate is untouched (no caps, no backoffs).
+
+### The shadow pop with `history_cut=right`: the shadow filter's distance fade (`fade_keep=1`)
+
+The owner (10:34-10:38): `history_cut=right` with `fade_keep=1` ends the side-to-side warp of
+shadows at 10-15 m, "but now we have a small pop-in for shadows when I move my head left and
+right". [static] The shadow filter `+0x643350` writes the sun shadows' distance fade into its
+constants (`+0x220` a scale, `+0x224` an offset, from the last cascade's range at
+`[+0x33B2E98] + (quality - 1) * 0x100 + 0x70`), then, when the main camera's cut byte `+0x7DC` is
+set (`+0x6439B1`), zeroes both (`+0x6439C9`). It keeps no history of its own there: a cut just
+takes the fade away for that render. With `history_cut=right` that is every right render, so the
+right eye's far shadows lost their fade: the pop. **`fade_keep=1` now also covers it**: a mid hook
+at `+0x6439B1` skips the zeroing (to `+0x6439BA`) when the cut is ours (`history_cut=`, the same
+rule as the object fades), the game's own cuts left. Not a word of its own: the owner has
+`fade_keep=1` on with `history_cut=right` already. Log: at start `sync stereo: B13: the shadow
+filter's distance fade on a cut (+0x6439B1) found and hooked ...`; the `B12-B 10 s:` line ends
+`the shadows' distance fade: N of our cuts kept from zeroing it, M game cuts left`. So the filter
+is not the shared history behind the warp; which of the other passes that test the cut is
+(`+0x609CF0` ... `+0xA58269`, the B13 table) is still open, and `history_cut=right` stays its
+stopgap.
+
+### The forearm's dark grass
+
+The owner's 10:10 "grass shadows on my forearm" was the game's ambient occlusion (the owner found
+it at 10:14 with AmbientOcclusionQuality on; the baseline has it at 0). Screen-space AO darkens a
+very near surface from the depth behind it; whether the right render's AO reads its own depth and
+camera was not followed here (not in the volumes' 353 values: no AO entry there to clamp). Followed
+in B13-cut (`ao_fresh=`).
+
+### Log
+
+At start `stereo profile: the sun cascades' splits (+0x6541E2, times 0.9 / fov) hooked (`near`)`
+(or NOT as known). At each change `stereo profile: IN FORCE (native stereo's pairs run); grass
+2.00, flowers 2.00, far 1.50, bushes 1.50, sun shadows x1.00, near cascades x3.00 (sharp to 27.3
+m, next to 90 m), lod 3.00 ...` (or `waiting` / `off`), and foliage.txt's own `foliage: layer
+grass scale 4.00 -> 2.00 ...`, `shadows: scale=1.00, game 25000 cm ...`. Every 10 s while the
+fit runs: `stereo profile: 10 s: near x3.00: N sun fits, N changed (fov 1.920 rad, the game's
+factor 0.469: the game's splits 4.3, 14.1, 0.0 m -> 27.3, 90.0, 0.0 m) ...`; with `near game` the
+same line gives the game's own splits (the measurement of the 3 m). `B12-F words: ... lod_scale=3.00
+(not in the file: stereo_profile.txt's lod (B13-profile))`.
+
+### Headset test (5 minutes, native stereo on, outdoors in the sun on grass)
+
+Edit `stereo_profile.txt` in the game folder while playing (read within half a second); the
+layers ramp in at the view's pace, so turn the head after each change.
+
+1. **As shipped** (`grass 2`, `flowers 2`, `shadows 1`, `near 3`, `lod 3`; or no file). Grass
+   blade shadows on the ground: how far out now (about 27 m)? Pairs/s in `B13 10 s:`.
+2. **`near game`**: the shadows should end a few metres out again (the A/B: this is the 3 m).
+3. **`near 2`**, then **`near 1.5`**: sharper near shadows, shorter (18 m, 14 m). Pick one.
+   The owner's 10:25 "distant things 20-30 m+ cause issues": watch where that band is at each
+   `near`. If it moves with it (the cascades end at 4.3 and 14 m at `near game`, 18 and 60 m at
+   2, 27 and 90 m at 3), it is a cascade's end, and the value that puts it where it shows least
+   is the pick.
+4. **`grass 4` and `flowers 6`** (today's): the GPU's `a left image` ms and pairs/s against step 1.
+5. **`off`**: everything as alternate eyes have it, for the last 30 s.
+
+Send `tsushimavr.log`: `stereo profile:` lines, `B13 10 s:` (pairs/s, the GPU's ms an image,
+held back by), `foliage: probe:` (the ring and ranges), `shadows: scale=`.
+
+## The hang of 2026-12-14 10:17 and the hang guard (fix/ns-hang-jobs)
+
+**What happened.** `shadow_maps=left` was added live during the pause menu (10:16:35). The first
+pair after the menu closed (10:17:16) never finished: `B12-C HANG ... in its call 46 jobs`, then
+the game crashed at 10:18:40. It was the first time `shadow_maps=left` ran a pair.
+
+**The evidence (both minidumps, read from copies).** Two JobWorker threads faulted at the same
+place, `+0x9B60DA` (`mov rcx, [r8 + rcx + 8]` with `rcx = 0`; reads of 0x75C88 and 0x56688). The
+stack of the first: `+0x9B6030` called from `+0x647A63` (in `+0x647950`), run by the job runner
+`+0x4DAC02` / `+0x57712A` / `+0x577303`. The objects being drawn were the sun view's cascades 2
+and 1 (their draw objects `[cascade+0xE8]`). The game's thread waited in step 46 (`+0x4DBB09`,
+the scheduler's condition variable): jobs made 35, jobs done 7. The faulting threads sat in the
+unhandled-exception path (the mod's dump, then Windows' dump), so their contexts never closed.
+
+**The root cause.** `shadow_maps=left` left the sun's cascades off frame view's list
+(`+0x5A07D0`), so their draw objects were not prepared in the second render (the per-draw
+table at `+0x13B0` stays null). But the cascades are drawn by another path, which tests only the
+draw object's byte `+0x18`, still set by the left render: `+0x644EF8` / `+0x6452D5` ->
+`+0x641210(cascade)` opens a context with the callback `+0x652A00`, whose jobs
+(`+0x647B70` -> `+0x647950` -> `+0x9B6030`) read the null table. Not FSR per eye, not the load.
+
+**The fix.** A cascade left off the list in the second render is not drawn either: a hook at
+`+0x641210`'s entry returns at once (its own `ret`, `+0x6413A0`) for the cascades that render
+kept, as the game's callers do for a cascade with no draw object. The three hooks (fits, list,
+draw) are made all or none. The 10 s line says `sun maps left (N cascades not drawn again, N of
+their draws skipped, ...)`.
+
+**The hang guard, the whole run.** A second render still running at 10 s: `HANG GUARD: ...
+FALLING BACK to alternating eyes (AER) for the rest of this run`, and the debug panel shows
+`NATIVE STEREO HUNG`; if it returns, `HANG GUARD: the hung second render returned ...`. Still
+running at 60 s: it cannot return (the game's thread is inside the game's own wait), so
+`native_stereo_failed.txt` is written for the next start and the game is closed with the player
+told (`NATIVE STEREO FAILED`), as `Fail` does.
+
+## The crash of 2026-12-14 11:38: `shadow_maps=left` refused (fix/ns-shadowmaps-2)
+
+**What happened.** As at 10:17: `shadow_maps=left` added live in the pause menu (11:37:15), the
+menu closed (11:37:59), the first pair crashed (11:38:00). This time the cascade draws were
+skipped (fix/ns-hang-jobs), step 46 passed, and the second render's **frame end (call 55)
+faulted** (caught by `RunCalls`, which did not keep the address then). 2 ms later a JobWorker
+crashed at `+0x504B90`.
+
+**The worker crash is the frame end's echo [minidump + static].** `+0x5048E0` (run as the job
+`+0x504F60`) is the resource cache's sweep (the cache at `+0x1CF4E20`, its lock `+0x1CF4F60`,
+items unused for 1000 frames freed). It faulted at `mov r14, [rbx]` with `rbx = [cache+8] = 0`
+while that list's count was 35 (`rdi = 0x118 = 35 * 8`), holding the lock (its owner 0x96C0 =
+the faulting thread); a second sweep (thread 37028) and the game's thread (in frame begin,
+`+0x4F5150`) waited on it. Why a null list with a count: the render frame's job batch at
+`+0x1CF4DD8` has one entry's room (its entries at `+0x1CF4E00`, the cache right after). Frame
+begin (`+0x577A80` -> `+0x4F8130`) appends the sweep to it; the flip (frame end, `+0x4D9A27` ->
+`+0x502B80`) waits for it and resets it. In the dump the batch has **2 entries**: the second,
+written at `+0x1CF4E18`, put `+0x504F60` at the cache's `+0` and 0 at `+0x8` (that list's
+pointer), and two sweeps ran at once. So a frame begin ran without the flip's reset before it:
+the second render's frame end faulted before its flip got there, and the next tick's frame
+begin appended again.
+
+**The cause.** A cascade left off the second render's list has no per-render state prepared
+(its draw object's tables, its draw's context and jobs). fix/ns-hang-jobs found the first reader
+of that state (the draw `+0x641210`); frame end holds another (not identified: the fault's
+address was lost, and the game's thread stack in the dump no longer reached that deep).
+Leaving cascades out is a chase of every reader.
+
+**The fix.** `shadow_maps=left` and `shadow_all=1` are **refused** (`SyncStereo.h
+kLeaveCascadesOutSafe`, `LeavesCascadesOut`): the cascades are drawn again (`shadow_maps=each`),
+from the left eye's fit (`cascades=left`). Logged at each change: `sun shadow maps:
+shadow_maps=left REFUSED: ...` and `B13 words: shadow_all=1 (REFUSED: ...)`; the 10 s line says
+`sun maps each (shadow_maps=left refused)`. `RunCalls` now keeps a caught fault's code,
+instruction and address: `sync stereo: the second render's fault in call N ...: (0xC0000005 at
+GhostOfTsushima.exe+0x..., reading 0x...)`. The safe design, if the right eye must sample the
+left eye's maps: keep the game's whole path and draw the right render's cascades into a
+throwaway pair of textures (the sun's maps `+0x33B32E8`, `+0x33B3910`), so nothing is left
+unprepared. Not built.
+
+**The right eye's radius (the owner, 11:3x: "Left eye looks good and the right eye has the same
+radius issue", tree shadows on and off at a radius, `near 3.75`).** What is known:
+- The split hook (`+0x6541E2`) is inside the fit (`+0x653E50`); it runs in both renders' fits,
+  and before the `cascades=left` compare and copy (`+0x5A0766`, after the four fits). The hook's
+  result does not depend on the fov (`split / factor * near`), so both eyes get the same splits.
+- The 10 s lines with pairs: `0 with a fit that differed from the left eye's (0 of 2104
+  cascades)`, every window. The right eye's cascades are the left eye's, camera and splits.
+  So the difference is not in the fit or the split hook.
+- What the right render does that the left eye does not see: it draws the sun's maps again with
+  its own caster lists, and its lighting reads them. A caster missing from the right render's
+  lists past a distance would give exactly this. One input that is set per render: the main
+  camera's LOD scales (`+0x688`/`+0x68C`/`+0x690`, read through `[camera+0x6E8]`): `lod_scale=`
+  writes them **3 times a render** (1605 writes in 10 s = 535 renders), so something puts the
+  game's values back before every render, and they are ours again only from the occlusion hook
+  (`+0x9E5ACC`). Any reader before it sees the game's scale (x1.055 / 0.469, not x3.16). Whether
+  the shadow casters' readers (`+0x641E89` in the shadow manager's update, the proxy walk
+  `+0x7857A8`) run before it in one render and after it in the other is not measured [guess].
+  The test below separates the two.
+
+### Headset test (3 minutes, under trees in the sun, `near 3.75` as now)
+
+1. Add `shadow_maps=left` live (as at 11:37). Log: `sun shadow maps: shadow_maps=left REFUSED`;
+   pairs keep running, no crash; the 10 s line `sun maps each (shadow_maps=left refused)`.
+2. Take `lod_scale=3` out of native_stereo.txt and set stereo_profile.txt's `lod` to 1 (the
+   game's LOD scales, never written). Walk 30 s: does the right eye's tree-shadow radius match
+   the left eye's now? If yes, the LOD scale's timing is the cause.
+
+## B13-cut. Which pass shares a history: our cut narrowed (2026-12-14, `cut_pass=`, `ao_fresh=`)
+
+The owner, native stereo on: "when I turn my head side to side ... some shadows are being
+temporally warped left and right ... 10 to 15 m". `history_cut=right` ends it, so a pass that
+reads the camera's cut keeps one history for both eyes; but the same cut also resets the right
+eye's FSR history every frame. Code: `src/game/StereoPassCut.h` (pure, `stereo_pass_cut_selftest`),
+`src/game/StereoPassCutGame.cpp`; call sites in `SyncStereoGame.cpp` marked `B13-cut`. **Not tried
+in the headset.**
+
+**The readers [static].** Every instruction in the render code that reads the main camera's cut
+word `+0x7D8` or byte `+0x7DC`: 32 reads in 29 functions ("passes", numbered 1-29; the log lists
+them at start). B11's ten and B13's eleven are among them, plus `+0x4DB1A0`, `+0x60FB40`,
+`+0x614AFA`, `+0x618E90`, `+0x631B11`, `+0x63C230`, `+0x63D5C0`, `+0x63DA60`, `+0xA747F1`,
+`+0xAF76E0`, `+0xAF9D40`. Left to their own words: the shadow filter's fade `+0x6439B1` and the
+object fades `+0x785793` (`fade_keep=1`), the CPU occlusion `+0x9E5883` (`occlusion_off=`). What is
+known of each: 6 and 8 the exposure's luminance history, 7 the TAA's reset flag (AA `+0x1D40E`), 11
+the volumetric fog's history weight, 12 and 13 the lighting's exposure weights, 15-17 a view's
+history by the cut's kind, 20 the particles' camera, 27 and 28 the SSAO (below); the rest by what
+they do on a cut (`StereoPassCut.h kPasses`).
+
+**The game's ambient occlusion [static].** `+0x60DDC0` picks it by AmbientOcclusionQuality: 0 none,
+1-2 SSAO `+0xAF76E0` (the "screen effect" of B12-C: its histories AA `+0x19948`, `+0x19F70` are
+each eye's own with `history_eyes=1`; its history is used only when its stamp AA `+0x1C008` is the
+last tick's and there is no cut, and its resolve's flag AA `+0x1A598` comes from the cut,
+`+0xAF9D40`), 3 XeGTAO `+0x60D540` (no history; its noise index is AA `+0x1C010` & 63), 4 HBAO+
+`+0x60C0E0`. Each is given the main camera and reads the render's own depth, so the right render's
+AO already reads the right eye's depth and camera. A fade by view depth near the eye would be in
+their shaders (no constant for it in the SSAO's: the depth unpack, the camera's `+0x400` rows,
+sizes): not built. What the forearm may show instead is the SSAO's temporal history (camera-only
+reprojection: a hand that moves on its own keeps the grass's AO from where it was): `ao_fresh=1`.
+
+**The words** (native_stereo.txt, live):
+- `cut_pass=all` (the default): every reader sees `history_cut=`'s cut, as before.
+- `cut_pass=<list>`: only these passes see it (`1-14,20`, or a pass's address `610E20`); every other
+  hooked reader reads the camera as the game had it (no cut), so its history and FSR's (if its
+  reader is not chosen) carry on. `cut_pass=none`: no hooked reader sees it. A list with a typo is
+  ignored (the last good value stays). Our cut only: a cut of the game's (a load, a cutscene) is
+  never hidden, nor a cut the left render had.
+- `ao_fresh=1`: while pairs run, the SSAO's two readers (27, 28) read a cut in every render: the
+  SSAO draws without its history (grainier AO, nothing carried between frames or eyes).
+
+How: a mid hook on each reader; while the cut it reads is ours (history_cut= wrote it for this
+render in this tick and the game's word was 0) and on the main camera, a reader not chosen gets
+the flags or the register of a camera without a cut and skips the instruction (the flags are
+checked against the CPU's own compare in the self-test). Each reader is checked by its bytes at
+start; one not as written is not hooked (logged).
+
+**The log:** at start `sync stereo: B13-cut places: 32 of 32 readers of the camera's cut (29
+passes) found and hooked` and one line per pass `sync stereo: B13-cut pass N: +0x... what`; at each
+change `sync stereo: B13-cut words: cut_pass=... (...)` and `... ao_fresh=N (...)`; every 10 s
+while our cuts are written or a word is set `sync stereo: B13-cut 10 s: cut_pass=...: R renders
+with our cut (G where the game had its own: nothing hidden); reads S seen, H hidden; passes reached
+(reads, h hidden): 2:84 7:84h ...; ao_fresh=N: F SSAO reads given a cut`. The passes reached are
+the only suspects: a pass never reached in a right render with our cut cannot be the warp.
+
+**Also fixed:** the debug panel's alert came back every few seconds after its time was over (the
+panel's own text, or the layer hidden, set its drawn mark to 0 and the same alert looked new):
+"NATIVE STEREO: TRYING AGAIN" kept coming back after the crash guard had passed. An alert now
+shows once per call, and the retry's alert is taken down when the crash guard is removed
+(`xr::debugpanellayer::ClearAlert`).
+
+### Headset test (about 5 minutes, outdoors in the sun, where the warp showed at 10-15 m)
+
+Start with the owner's words (`on`, ..., `history_cut=right`, `fade_keep=1`). Turn the head side to
+side at each step, about 20 s; watch the shadows 10-15 m out.
+
+1. **Add `cut_pass=all`** (as now): no warp. Log: `B13-cut places: 32 of 32`; the 10 s line's
+   passes reached (copy it: these are the suspects).
+2. **`cut_pass=none`**: the warp must come back (if not, the warp's reader is not hooked: say so).
+   The `upscale: fsr per eye` 5 s line: the right eye's resets should drop to a handful.
+3. **`cut_pass=27,28`** (the SSAO only; with AmbientOcclusionQuality on). Warp gone? Then that is
+   it: keep these words, FSR keeps its history.
+4. If not: halves of the passes reached in step 1, e.g. `cut_pass=1-14`, then `15-29`; the half
+   without the warp holds the culprit; halve it again (3-4 more steps). Say the last list that
+   ends the warp.
+5. **AO and the forearm:** hold the forearm 30-50 cm in front of the eyes over grass. **Add
+   `ao_fresh=1`**: does the dark grass on the arm go (the AO grainier)? The 10 s line: `ao_fresh=1:
+   F SSAO reads given a cut` with F about two per render.
+
+Send the log; the lines: `B13-cut places`, `B13-cut words`, `B13-cut 10 s:`, `upscale: fsr per
+eye`, and the list that ended the warp.
+
+## B13-async. The two eyes in parallel (2026-12-14, `jobs_help=`, `gather_log=`; branch feat/ns-async)
+
+The owner (2026-12-14): "Is the issue that the game isn't async? Or our thread isn't async?",
+then "Build it async. We need all the optimization we can get." Code: `src/game/StereoAsync.h`
+(pure, `stereo_async_selftest`), `src/game/StereoAsyncGame.cpp`, the call sites marked `ns-async`
+in `SyncStereoGame.cpp`. **Not tried in the headset.**
+
+### The answer: the game is async inside a render, but its tick is serial [static]
+
+- **The game has a real job system.** Two job queues (`+0x1ED0F60`, 0x58 bytes each), each with
+  its own worker threads: the cores minus 1, at least 4, at most 10, for each queue (`+0x577360`).
+  The worker's loop (`+0x577050`) takes the next entry of its queue's first batch and runs it.
+  The render's jobs (the scheduler `+0x1A1F850`'s contexts, `+0x4DA180`) go on queue 1
+  (`+0x4DA1C7`) as entries `+0x4DABF0`, which count jobs done (`+0x2B5C64`) and wake step 46 when
+  done = made (`+0x4DA310`).
+- **The render half is driven from one thread.** The tick runs its ~55 render calls in series on
+  the game's main thread; the calls hand work to the jobs and wait for them. Our second render
+  replays the same calls on the same thread after the first render's frame end. So both: the
+  game is async within a render, and the two renders (and the next tick's simulation) are in
+  series on one thread, because the engine was built for one view a tick.
+- **The game's thread already helps the workers while it waits**, in step 43 (`+0x748B40`: TryPop
+  `+0x576E30` on queue 1, RunEntry `+0x577310`, `+0x748B90..+0x748BB5`) and in every batch wait
+  (`+0x577510`). **Step 46 (`+0x4DBAA0`) is the one wait that does not:** it sleeps on a condition
+  variable (SleepConditionVariableCS, 1 ms, `+0x4DBB03`) until done = made.
+- Step 42 (renderables, `+0x59FBC0`) runs the scene modules' gathers in series on the game's
+  thread (`call [rax]` on each module of the lists game+0x1EA30 and game+0x1EA18, one shared
+  gather context `+0x9B32C0` built from the main camera), compacts those lists in place while it
+  walks them, then kicks one job per view (`+0x9B7CB0`), which step 46 waits for.
+
+### The options
+
+| Option | What | Gain (a pair, when the game's thread holds the pairs back) | Risk | Effort | Verdict |
+|---|---|---|---|---|---|
+| (a) Pipelining | the right render of tick N on a worker while tick N+1 simulates | up to the whole second render, ~11-15 ms | very high | weeks (a rebuild) | **not safe this week**: see below |
+| (b) Parallel renderables | step 42's module gathers for both eyes at once, or on job threads | up to ~5-6 ms (step 42 of one eye) | high | days, after measuring | **measured first**: `gather_log=1` says which modules cost |
+| (c) Step 46 helps | the game's thread runs queued render jobs while it waits, as step 43 does | 0-1.5 ms a render [estimate: step 46 is 1.2-2.5 ms, and one more thread on 4-10 workers] | low (the game's own pattern, its own functions) | built | **built**, `jobs_help=` |
+| (d) Others | frame begin, frame end, the first half | none on the CPU | - | - | frame begin's 0.3-3.9 ms is the GPU (frame latency); frame end's 5-7.7 ms at 36 pairs/s is the pace's wait in Present; the first half is the game's simulation |
+
+**Why (a) is not safe this week [static + the crashes of 2026-12-14]:**
+- The scheduler has one pair of counters (made `+0x2B5C60`, done `+0x2B5C64`) and the render frame
+  one batch with room for one entry (`+0x1CF4DD8`): the right render's frame end (its flip) and
+  tick N+1's frame begin would run at once on two threads. That is exactly the 11:38 crash's
+  class (a frame begin without the flip before it).
+- The render code allocates from a per-thread allocator (`gs:[0x58]`, the TLS slot's `+0x18`,
+  e.g. `+0x59FE00`, `+0x9B3447`): frame-scoped memory made on a worker would come from another
+  thread's allocator.
+- Step 42 compacts the scene modules' lists in place (`+0x59FCE5`, `+0x5A0315`) while tick N+1's
+  simulation adds and removes modules; the camera object is one object, written by the
+  simulation's SetPose and read by the right render's slot 43.
+- So the right render would need a copy of the whole render world (the modules' per-frame
+  state, the lists, the camera, the streams and light buffers of B12-A) and its own render frame
+  and scheduler: a second engine instance, not a hook. Gain is also capped: at FSR Quality the
+  pairs already reach 36/s (pace=pair at 72 Hz), and at 2688x2880 the GPU alone allows 23-35
+  pairs/s (B13 lines of 12:0x), so a CPU-only win shows only where the B13 line says `held back
+  by the game's thread` or `both by turns`.
+
+### CPU or GPU: what holds the pairs back (the owner's logs, 2026-12-14)
+
+- 11:53, full size (2688x2880): `the GPU behind at 100% ... 15.05 ms a left image and 16.86 ms
+  a right image, so the GPU alone allows 31.3 pairs/s; held back by the GPU`. The 20 ms `first
+  half` there includes the game's thread waiting for the GPU (frame begin's 2-4 ms, and the
+  present's back-pressure), not CPU work. The mod's own work in the second render is ~0.04 ms.
+- 12:04-12:10, FSR Quality (1792x1920 rendered): 36.0 pairs/s, the cap (pace=pair at 72 Hz;
+  Virtual Desktop also runs the app at 36 Hz with its SSW while pairs run). The game's thread
+  then spends ~20 ms a pair (first half 12.4 + second render ~8 without the pace's wait).
+- So **a CPU-only saving does not raise pairs/s today**: at full size the GPU holds them, with
+  FSR the cap does. It pays only where the CPU is the limit (a busy town, a fight, a slower CPU
+  than the owner's: the B13 line then says `held back by the game's thread` or `both by turns`),
+  and as head room under the cap. What raises pairs/s at full size is less GPU work per pair:
+  work shared between the eyes on the GPU. The safe form of that is in "The crash of 2026-12-14
+  11:38": keep the right render's whole shadow path but draw its sun cascades into a throwaway
+  pair of textures, so nothing is left unprepared, and let its lighting read the left eye's
+  maps (the B10 fit is already one for both eyes). Expected: the shadow passes' GPU time of one
+  eye (not measured; B13-perf guessed 0.7-2 ms). Not built here: it is a GPU-side change to the
+  sun's targets, a separate task (it needs the targets' descriptors at `+0x33B32E8`,
+  `+0x33B3910` followed, and a headset check of the right eye's shadows).
+
+### What is built
+
+**`jobs_help=` (live, `0` by default, EXPERIMENTAL).** A hook at step 46's entry (`+0x4DBAA0`),
+on the game's thread and the scheduler only. While jobs made != jobs done, it takes entries of
+queue 1 with the game's TryPop and runs them with the game's RunEntry, exactly as step 43 does;
+when the queue is empty (every job left is already running on a worker) or after 8 ms or 4096
+jobs in one wait, the game's own wait runs as before. The same jobs, the same counts, the same
+wait at the end; no frame begin or frame end is touched.
+- `jobs_help=0`: as the game. `jobs_help=right`: only the second render's step 46.
+  `jobs_help=1` (or `both`): both renders' step 46.
+- Checked at start by bytes (the wait's head with its counters, TryPop's and RunEntry's heads,
+  step 43's calls to both, the scheduler's batch on queue 1 of context jobs); anything different:
+  `NOT found: jobs_help= does nothing`.
+
+**`gather_log=1` (read at start; off by default).** Ten marks inside step 42 (its entry, each
+module's gather by its vtable, the particles' gather `+0x74A340`, the finish and the views' jobs,
+the tail, its end), all or none, on the game's thread. Every 10 s, one line an eye: how long step
+42 took, how much of it the modules' gathers, and the 8 slowest parts (a module by its vtable
+RVA and how many times a gather it ran). This is the data option (b) needs: a module that costs
+most of the 5-6 ms is the one to split or to gather once for both eyes. Both of the 3D
+world's paths are marked (the one taken when the byte game+0x80F08 is set, `+0x59FED9`, too).
+
+**Log:** at start `sync stereo: B13-async places: the job help (...) found and hooked`; at each
+change `sync stereo: B13-async words: jobs_help=N (...)`; every 10 s while on,
+`sync stereo: B13-async jobs_help 10 s (the tick's own render | the second render): step 46
+entered N times with jobs left (M with none); jobs run on the game's thread in K of them: J jobs,
+X ms a wait (the longest job Y ms), B stopped at a bound`, and with `gather_log=1`,
+`sync stereo: B13-async gather 10 s (the left eye | the right eye): step 42 ran N times, X ms
+each; the modules' gathers Y ms (K kinds); the slowest parts (ms a gather): ...`.
+
+### What it should save (estimates, not measured)
+
+- `jobs_help=1`: step 46 is 1.2-2.5 ms a render. The game's thread is one more thread on 4-10
+  workers of queue 1, and it takes only jobs still queued: about 0.2-1 ms a render when the
+  queue is deep, nothing when every job is already running. The B13 line's `46 jobs` (the second
+  render) and `first half` (the left) show it; the jobs_help line shows how much ran on our
+  thread.
+- A job taken just before the render's last one ends can run past it (the longest job is logged).
+  If `the longest job` is several ms, the help costs more than it saves: take the word out.
+
+### Headset test (3 minutes, native stereo `on`, one scene, standing still)
+
+1. `native_stereo.txt` as it is, plus `gather_log=1` (it is read at start: start the game after
+   adding it). Stand 30 s outdoors (the B13 and gather lines).
+2. Add `jobs_help=1` live. 30 s.
+3. Take it out (or `jobs_help=0`). 30 s.
+
+Send `tsushimavr.log`. The lines: `B13-async places`, `B13-async words`, `B13-async jobs_help 10
+s`, `B13-async gather 10 s`, `B13 10 s:` (`46 jobs`, `42 renderables`, the first half, pairs/s),
+and any `FAULTED`, `HANG` or `NATIVE STEREO FAILED`. If the image looks the same and `46 jobs`
+drops, `jobs_help=1` can become a default of `on`.
+
+## B13-right-radius. The right eye's shadow radius: a probe of what the renders give the maps (2026-12-14, `shadow_probe=`)
+
+The owner, native stereo on (12:0x): "Left eye looks good, and the right eye has the same radius
+issue": tree shadows switch on and off at a radius in the right eye only; then "Right eye still
+doesn't match left and almost looks like it's not getting FSR anti-aliasing; it looks pixelating,
+and radius still has issues." Branch `fix/ns-right-radius`. Code: `src/game/StereoShadowProbe.h`
+(pure, `stereo_shadow_probe_selftest`), `src/game/StereoShadowProbeGame.cpp`; call sites in
+`SyncStereoGame.cpp` marked `ns-right-radius`. **Not tried in the headset.**
+
+**The pixelation: settled by the log.** `history_cut=right` reset the right eye's FSR history on
+every right render (12:07:01: `right 180 (its own); resets ... right 180`): the upscaler's
+dispatch (`+0x60FB40`, B13-cut pass 4) reads the camera's cut. From `cut_pass=none` (12:07:48)
+every `upscale: fsr per eye` line says `resets left 0 right 0 (by the mod 0/0; no own previous
+camera 0/0)`: no other path resets the right FSR context.
+
+**`fade_keep=1` with `cut_pass=none`: still in force.** Its two hooks read the camera's cut byte
+themselves, not through `cut_pass=`: 12:10:03 `374705 of our cuts hidden from the fades ... the
+shadows' distance fade: 360 of our cuts kept from zeroing it`. But with `cut_pass=none` our cut
+reaches no hooked reader, `fade_keep=` and `occlusion_off=1` neutralise the other three, so
+`history_cut=right` now does nothing but feed any reader not found (a copy of the cut word, a
+reader on another camera). Taking it out is the cheapest A/B (the test below, step 1).
+
+**What is the same in both renders [static, this pass and B10-B13]:** the fits (0 of 2880
+cascades differed at 12:10:03); the splits; the cascade camera's LOD camera (`+0x64AFEB`: the
+fit sets the cascade camera's `+0x6E8` to the main camera, so the proxy walk's range and the
+object fades of every shadow view use the main camera, the left eye's origin under the fold); the
+caster volume's planes (`+0x649F10..`, `+0x64AE96`: from the main camera's frustum, 6.4 cm apart,
+`eye_frustum=0`); the four views' kinds (sun 0, `+0x33C8370` 1, `+0x33B2C50` 2, `+0x33C8580` 3;
+`+0x643140` keeps 1-3 always on); the frame counter's per-tick caches (`+0x784FCE`, read back
+intact). Two things are per render and were never compared:
+- **The cascade's "draw it" byte**, its camera's `+0x19B4`: cleared by the fit's start
+  (`+0x64B048`), set by its paths (`+0x649F58`, `+0x64AEAB`, `+0x64B74A`, `+0x64CA66`), read by
+  the list (`+0x64CB50`), the draw (`+0x6412DE`), the draw's callback (`+0x652A3F`) and the sun's
+  mask (`+0x64FF0F`, `+0x650059`, `+0x65018A`). `cascades=left` compares `+0x100..+0x69F`,
+  `+0x660..+0x69F` and `+0x920..+0x97F` of that camera, never `+0x19B4`.
+- **The cascade's casters**: the renderables step's list for each cascade, a range in its draw
+  object (`[cascade+0xE8]` +0x15D4 first, +0x15D8 end; read by the callback at `+0x652A9B`;
+  written by the list code `+0x97F7C3`, `+0x97FF30`, `+0xB093E3`, `+0xB1EE9C`).
+- Also per render, compared here for completeness: the shadow and light matrices the render
+  uploads (the manager's `+0x14F78`, count `+0x14F80`; `+0x643E80`), and the proxy instances
+  (trees and rocks) the walk accepts for each kind of view (`+0x785A6E`, the view's flags r13d).
+- Kinds 1 and 2 draw into a pair of textures picked by the render frame's parity (`+0x64E7DE`:
+  `+0x33C7308` + p * 0x628), so the left eye always draws and reads one, the right eye the other;
+  the sun (kind 0) into `+0x33B32E8` / `+0x33B3910` by the cascade's `+0xA8` & 1. A kind-1/2 map
+  not drawn in the right render would be read stale by the right eye only [guess: the probe's
+  `drawn left only` says it].
+
+**`shadow_probe=1`** (native_stereo.txt, live; read-only; nothing without the line). Hooks: the
+draw callback at `+0x652A94` (rbx the cascade) and the upload's entry `+0x643E80`, made with the
+other native stereo hooks (a few calls a render); the proxy accept `+0x785A6E`, made at the first
+`shadow_probe=1` (thousands of calls a render while the word is on; nothing when it is off).
+Each pair tick: each cascade's `+0x19B4` after the fits, its caster count in each render, the
+matrices' count and which differ, the proxy items by view kind. Compared when the next tick
+starts (both renders' jobs are done by then). Each place is checked by its bytes at start.
+
+**The log:** at start `sync stereo: ns-right-radius places: the cascade draw's caster range
+(+0x652A94) hooked; the shadow/light matrices' upload (+0x643E80) hooked; the proxy walk's
+accept (+0x785A6E) found ...`; at each change `ns-right-radius words: shadow_probe=1 (...)`; every
+10 s `sync stereo: ns-right-radius 10 s: shadow_probe=1: T ticks compared (...); shadow/light
+matrices: ...; casters per cascade (view.cascade: left/right a tick, ticks differing, worst L/R,
+drawn left only/right only): 0.0 a/b n, 0.1 ...; proxy items accepted by view flags (...): 0x...
+a/b n, ...; <verdict>`. The verdict: `the renders DIFFER ...` (the cascade, the matrices or the
+view kind named above is the cause's place) or `the renders give the shadow maps the same` (the
+maps are the left eye's; the cause is in the right eye's sampling: the sun's mask `+0x64FB70` and
+the lighting). The main view's proxy kind (flags with bit 0) may differ by a few items: its
+frustum is the right eye's, 6.4 cm over.
+
+### Headset test (3 minutes, under trees in the sun, where the right eye's radius shows)
+
+`native_stereo.txt` as now, plus the line `shadow_probe=1`. Walk 30 s toward and away from trees
+15-40 m away, closing each eye in turn, after each step:
+1. **Take `history_cut=right` out** (it no longer cuts anything with `cut_pass=none`). Does the
+   right eye's radius match the left now?
+2. If not: **`own_proxy=0`**, 30 s, then back to 1. Then **`own_streams=0`**, 30 s, back to 1.
+   Then **`own_light=0`**, 30 s, back to 1. Say which one (if any) made the right eye match.
+Send the log; the lines: `ns-right-radius 10 s:` (one per step), `B12-A 10 s:`, `B12-D 10 s:`.
+
+## B13-shared-shadows. One shadow tile cache for both eyes, and why the sun's maps cannot simply be shared (2026-12-14, `tile_left=`; branch feat/ns-shared-shadows)
+
+Code: `src/game/StereoSharedShadows.h` (pure, `stereo_shared_shadows_selftest`),
+`src/game/StereoSharedShadowsGame.cpp`; call sites in `SyncStereoGame.cpp` marked
+`ns-shared-shadows`. **Not tried in the headset.**
+
+### The shadow tile cache (view kind 3) and `tile_left=1` [static + the probe]
+
+The probe of B13-right-radius (12:52) saw view 3 (`+0x33C8580`) drawn in alternation: the left
+render its even entries, the right the odd ones. View 3 is made with kind 3 (`+0x35804`: `mov
+edx, 3`), and frame view's fit `+0x653E50` sends kind 3 to `+0x6561C0` (`+0x653EC4`). That is not
+a cascade set but a cache of 256 shadow tiles (an 8 x 32 grid, one array texture, the tile as the
+slice: `+0x64E690`'s kind-3 branch, one struct for both renders). Each fit releases the view's
+entries, then (the usual case) takes the next dirty tile after a round-robin cursor `+0x14AD920`
+(`(cursor + 1) & 0xFF`, dirty bits at `[view+0x1D0]`) and sets it up (`+0x656600`); the drawer
+`+0x6456A0` clears its bit once drawn. So under native stereo **each render refreshes a tile of
+its own**: within a pair the right eye sees one tile more than the left (k + 1), the cursor runs
+twice as fast, and which eye's render (its proxy items, its LOD) drew a tile alternates tile by
+tile. The probe saw only the first 8 tiles (its table), so the alternation happens far more often
+than its `drawn 3/0` counts. The tiles cover the world beyond the sun's cascades: **this is the
+first suspect for a tree-shadow radius that differs in the right eye, and for flicker there**.
+The probe's one differing uploaded matrix (70% of ticks, index changing) fits it too: the right
+render uploads another tile's matrix [guess].
+
+`tile_left=1` (off by default, live): in the second render a hook at `+0x6562AC` (after the
+release, before any pick) goes to the function's end `+0x6565A2`, the game's own exit when
+nothing needs a refresh. The right render sets up no tile, draws none (as on a clean frame), and
+the cursor does not move: only the left render refreshes the cache, one tile a pair, and both eyes
+of a pair sample one cache. The right render also stops drawing a tile (a little GPU saved).
+
+Log: at start `sync stereo: ns-shared-shadows places: the shadow tile cache ... found and hooked`;
+at each change `ns-shared-shadows words: tile_left=N (...)`; every 10 s while on `ns-shared-shadows
+10 s: tile_left=1: tile fits L left, R right (S right picks skipped); round-robin tiles picked P
+left, Q right (last a, b)`. With pairs running, S is about R and Q is 0.
+
+### The sun's maps cannot be shared as B13 planned [static]
+
+The plan (the crash of 11:38, above) was to let the right render draw its cascades into a
+throwaway target and sample the left eye's maps. The two maps (`+0x33B32E8`, `+0x33B3910`,
+3072 x 3072 D32, created by `+0x64DAF0` -> `+0x64D980(struct, 0x1800002, size)`) are **scratch
+textures used in turn**, not a cache:
+- `+0x6451C0` (the sun view's draw) lists the drawable cascades, then queues for each cascade i a
+  **screen-space mask pass** `+0x64FB70` (the eye's depth + cascade i's map -> the sun's shadow
+  mask `[+0x338AEF0]+0x48`) right after its draw, and makes the draw of cascade i wait for the mask
+  of cascade i - 2 (`rdx = list[i-2]+0xF8`): cascade i draws into map (i & 1) only after the
+  mask pass that read cascade i - 2 from that map.
+- The draw traces agree: map A is cleared and drawn twice a frame, map B once (3 cascades drawn),
+  each time between DEPTH_WRITE and SRV transitions.
+
+So after the left render the maps hold only its last two cascades. A right eye that samples them
+gets cascade 2's map in place of cascade 0's: the nearest shadows wrong. Sharing needs one texture
+per cascade. The way that keeps the game's own path:
+1. Make two more sun maps with the game's own code (`+0x4DBB90` constructs a struct, `+0x64D980`
+   creates it as A and B are made), and send cascades 2 and 3 to them at `+0x64E87B` (after
+   `+0x64E690` picks A or B by `[cascade+0xA8] & 1`), in both renders while pairs run. Each
+   cascade then has its own map, and the right render's mask passes find the left's maps intact.
+2. In the right render, drop only the GPU work of the sun maps' draws at the D3D12 level (the
+   clear and the draws while a sun map is the bound depth target; every barrier, list and CPU
+   preparation kept): a CreateDepthStencilView hook maps a DSV to its resource, the maps'
+   resources come from the structs' texture objects.
+Not built: it costs 75 MB of VRAM and D3D12 hooks on every draw, and its gain is not measured.
+**Measure first**: the B13 line's `GPU took Y ms a right image` with the sun's draws dropped in
+the right render (a diagnostic word that leaves the right eye's sun shadows wrong for the test).
+The budget guess (B13-perf) is 0.7-1.5 ms of the right image's ~17 ms.
+
+### Other GPU work both eyes repeat
+
+| Work | Per render now | Same for both eyes? | Share how | Saving (guess) |
+|---|---|---|---|---|
+| Shadow tile cache (view kind 3) | one tile a render | yes (world tiles) | `tile_left=1` (built) | one tile draw a pair, small |
+| Sun cascade maps | 3-4 x 3072^2 depth | yes (one fit, `cascades=left`) | four maps + D3D12 skip (above) | 0.7-1.5 ms |
+| Other shadow views `+0x33C8370` (kind 1-2, parity textures), `+0x33B2C50` | per render | yes | as the sun's, after it | small (few casters: `1.1 2/2`) |
+| Particles' simulation | once a pair (B5) | - | done | - |
+| Wind and grass time (step 41) | per render, dt 0 in the second | yes | already cheap | ~0 |
+| Sky's sun/moon query | per render | fixed (`sky_query=1`) | done | - |
+| Sky/atmosphere LUTs, cloud shadows | per render | yes (one sun) | not found yet | 0.1-0.3 ms |
+| Light culling (clusters) | per render | no (each eye's frustum) | no | - |
+| The sun's shadow mask, fog, lighting, post | per render | no (each eye's pixels) | no | - |
+
+### Headset test (3 minutes, outdoors in the sun, trees at 30-100 m)
+
+1. `on` as now plus `shadow_probe=1`, stand still 20 s: note the right-eye radius/flicker.
+2. Add `tile_left=1` live. Close one eye, then the other: the same tree shadows at a distance in
+   both eyes, no flicker in the right eye? Log `ns-shared-shadows words: tile_left=1`, then the 10
+   s line: `S right picks skipped` about the pairs, `Q right` 0; the probe's line: the `3.x drawn`
+   counts only on the left (`drawn n/0`), and fewer ticks with a differing matrix.
+3. Take it out for 20 s (the A/B's other half).
+Send `tsushimavr.log`.
+
+## B13-own-histories. Our cut kept from the right eye's own histories (2026-12-14, fix/ns-right-fsr-missing)
+
+The owner, native stereo on (13:2x): "The right eye is a little pixelated: is it still the FSR
+being dropped?" and "Right eye still missing the canopy light". **Not tried in the headset.**
+
+**The FSR dispatch is not dropped [the log, 13:12-13:21].** In every 5 s window where pairs ran
+the two counts match (13:19:33 146/147, 13:19:38 151/151, 13:19:43 149/148, 13:19:48 149/150),
+with `resets right 0` and `right kept from native stereo's own cut` equal to the right count. Each
+window with `right 0` is one without pairs: the `second render 10 s:` line there says `0.0
+pairs/s` and `N of N 3D ticks had no pair (the camera not posed)`: a cutscene, the world map, the
+pause menu or the VR menu's pause (13:19:50.9 VR menu shown, 13:19:55 game menu). A window like
+13:19:53's `left 250, right 68` spans play and then the menu.
+
+**What changed since about 12:07 [the log]:** `cut_pass=` is no longer in native_stereo.txt, so it
+is `all` again (13:12:38 `B13-cut words: cut_pass=all`). B13-right-radius's test ran with
+`cut_pass=none`. With `all`, our cut (`history_cut=right`) reaches 17 passes in every right render
+(the 10 s line: `2 3 4 5 6 8 9 10 11 14 18 19 21 22 23 27 29`). Three of them hold a history that
+is already the right eye's own:
+- **Pass 11, the volumetric fog** (`+0x63C230`; `fog_history=1` gives the right eye its own four
+  textures). On a cut its history weight is not written as 0.95 (`+0x110AD84`) but xmm10
+  (`+0x63D346..+0x63D35C`, `[constants+0x380]`): the right eye's fog, and with it the sun's
+  light shafts through the canopy (the fog's ShadowAccum), drew from one frame's samples in every
+  right render. That is our reading of "missing the canopy light" [not verified in the headset].
+- **Pass 27, the SSAO** (`history_eyes=1`'s screen effect targets): drew without its history in
+  every right render (grainier AO in the right eye only).
+- **Pass 4, the upscaler's dispatch**: its reset was already dropped by the router (ns-pairs-drop,
+  `right kept from native stereo's own cut`), but the dispatch's other cut constants (the frame
+  time: `frame time from the mod 0/148`) were still the cut's.
+
+**The fix:** a reader whose history is the right eye's own never sees our cut, whatever
+`cut_pass=` says: pass 4 while FSR per eye's twin exists, pass 7 and passes 27-28 while
+`history_eyes=1` swapped their group in (not at its first use, when it starts empty), pass 11
+while `fog_history=1` swapped the fog's textures in for that very pass (read live in the pass). Our
+cut is there to stop two eyes blending one shared history; an eye's own history has nothing to
+blend. The other passes (exposure, the composite, the unknown ones) see it as before. A cut of the
+game's (a load, a cutscene) is never hidden. Code: `StereoPassCut.h` (`OwnHistories`, `OwnMask`,
+`HiddenWithOwn`; `stereo_pass_cut_selftest`), `StereoPassCutGame.cpp`, `finish::FogOwnNow`,
+`stereohistory::RightOwnGroups`; the call site in `SyncStereoGame.cpp` marked
+`fix/ns-right-fsr-missing`.
+
+**The log:** at the first pair and at each change `sync stereo: B13-cut own histories: the right
+render's own 4,7,27-28 (FSR twin 1, TAA 1, SSAO 1; ...)`; the 10 s `B13-cut 10 s:` line ends with
+`own histories kept (...): K (4:R 11:R 27:R)`, R about the right renders; its `passes reached`
+then shows `4:Rh 11:Rh 27:Rh`. The 5 s `upscale: fsr per eye` line: `right kept from native
+stereo's own cut 0` and `frame time from the mod 0/0` while pairs run (the game's own frame time).
+
+**Still open:** pass 18 (`+0x741A99`, the fog's composite [guess]) puts a texture's index (from
+`[+0x1ECEE30]+0x18`) into its constants `+0xC0` on a cut, zeros otherwise; not a history we know
+of, so it still sees our cut. If the canopy light is still missing in the right eye, try
+`cut_pass=` without 18 (all the reached passes but 18: `2-17,19-29`).
+
+### Headset test (2 minutes, in a forest in the sun, light shafts through the trees)
+
+As it is now (no change to the files). Close each eye in turn:
+1. Leaves and grass at 2-10 m: the right eye as smooth as the left (no pixelation)?
+2. Light shafts through the canopy: in both eyes now?
+Send the log; the lines: `upscale: fsr per eye: 5 s:` (equal counts while paired, `kept from native
+stereo's own cut 0`), `B13-cut own histories`, `B13-cut 10 s:` (its `own histories kept`).
+
+## B13-canopy. The fog composite's shadowing, the held sun, and the left eye's periodic flicker (2026-12-14, `fog_composite=`, sunshine.txt `still`; branch fix/ns-canopy-light)
+
+**Not tried in the headset.** Both words are off by default.
+
+**The fog composite reads the other eye's fog shadowing [static].** The composite `+0x7414A0`
+(rbx the camera) is the one reader of the fog's Accum textures outside the fog pass (B12-D named
+only Final and Light): at `+0x741D6F` it loads ShadowAccum[1 - p] (AA `+0xF070` + (1 - p) * 0x20,
+p = `[+0x149F3FC]`), the sun's shadow accumulation the fog pass of the same render wrote, and
+puts its index into its constants `+0x3D8`; the same function writes the scattering's phase
+constants (`+0x340`, `+0x344`, from `+0x9AEA70`): the sun's light shafts. With `fog_history=1` the
+right eye's own textures are in the AA slots only while its fog pass runs (`+0x63C2A3` ..
+`+0x63D54B`), so the right render's composite, later, reads the game's slot back: with the parity
+flipped between the renders that is the LEFT eye's ShadowAccum of the tick before. The right eye's
+shafts are drawn with the other eye's, older, shadowing. **`fog_composite=1`** (native_stereo.txt,
+live; needs `fog_history=1`): a mid hook at `+0x741D93` (the two loads done) gives that composite,
+in the render whose fog pass had the right eye's textures in (the same frame counter and parity),
+the right eye's texture of that slot. Checked at start (`CheckComposite`: the prologue, the load,
+the parity's rel32, r15 the image base, the index call `+0x7E0EF0`, the camera, the cut byte).
+Counted with `fog_history=1` whether the word is on or not (the probe). Log: `ns-canopy places:
+the fog's composite ... found and hooked`; `ns-canopy words: fog_composite=N (...)`; every 10 s
+`ns-canopy 10 s: fog_composite=N: ... L left renders (the left eye's own), R right renders given
+the right eye's own, W right renders reading the LEFT eye's ...`. With the word, W is 0 and R about
+the pairs; without it, W is about the pairs.
+
+The composite's cut path (B13-cut pass 18, `+0x741E87`): on a cut it puts the index of a texture
+of the defaults table (`[+0x1ECEE30]+0x18`) into its constants `+0xC0`, else 32 zero bytes (a block
+nothing writes). Under `history_cut=right` the right eye always took the cut path, the left never.
+
+**The held sun saws [static + the log].** sunshine.txt `hour 12` writes the clock back each time it
+has run two game seconds: during play the log's `clock writes so far` rises about 13 a second
+(13:49:58 727, 13:50:07 848), the clock between 0.50000 and 0.50004. (The steady 12:42 the probe
+showed at 13:48-13:49 was a menu: 0 pairs, the camera not posed, the gate closed.) The game takes
+the sun's direction from the sun object (`[+0x33C8BA0]`, its matrix `+0x150..+0x180`) at every
+fit (`+0x653FAE`), and the far shadow tile cache marks all 256 tiles dirty whenever the sun's
+direction moved more than 1e-4 in an axis from the one it kept (`+0x656254..+0x65629B`, `+0x90E220`
+on `+0x1C8`, the kept direction `+0x1E0`). Two game seconds are 1.45e-4 rad of sun, so the saw
+straddles that threshold. **sunshine.txt `still`** (with `hour`): the sun's override is pinned at
+the held hour too, so the clock's steps no longer move the sun (the same override `sun 12` uses).
+Log: `sunshine: sunshine.txt ON: the world's clock held at 12:00, the sun pinned there (still)`,
+then `sunshine: sun: the game's sun override taken ...: still: ...`.
+
+**The left eye's periodic flicker (the owner, 13:52-13:55) [the log].** The flicker of the soft
+tree shadows in the left eye, every few seconds while moving, started after `history_cut=none`
+(13:47:21); the session began at 13:45 with `history_cut=right` and the own-histories fix. In the
+play windows since, no second render was skipped and no tick was without a pair (`skipped 0`,
+`0 not a pair's left eye`), the noise was held on every read (`as the game's 0`), and FSR reset
+neither eye; `tile_left=0` did not end it. With no cut, every pass that keeps a history the two
+renders share (B13-cut: 2, 3, 5, 6, 8, 9, 12-17, 19-26, 29; the shadow filter `+0x643350` is a
+suspect) reads in the left render what the right render wrote. And with `history_cut=right` the
+canopy light was wrong although passes 4, 7, 11, 27-28 no longer saw the cut: of the readers
+reached, 18 (the composite above) is the one on the canopy light's path.
+
+**The left eye's flicker: found by the owner (13:57): `near game` ends it.** stereo_profile.txt
+`near 3.75` (the split hook `+0x6541E2`) made the left eye's soft tree shadows flicker every few
+seconds while walking; `near game` ended it completely. The game's own stabilisation of the near
+cascades in the fit (`+0x653E50`, per cascade `+0x64AFB0`; it quantises with floorf/ceilf at
+`+0x64BA42`/`+0x64BA9C` on the cascade's `+0x54`) is not yet made to follow the scaled splits [not
+found in this pass]. **The shipped default is now `near game`** (ShippedDefaults.h,
+StereoProfile.h); `near 3` and the rest stay words to try. The history_cut= steps below stay as
+the next A/Bs for anything left.
+
+### Headset test (5 minutes, under trees in the sun, walking)
+0. stereo_profile.txt as shipped now (`near game`): no periodic flicker in either eye. Log
+   `stereo profile: ... near cascades game (as the game makes them)`.
+1. **`history_cut=right` and `cut_pass=1-17,19-29`** (every reader but the composite's): the left
+   eye's flicker gone, and the canopy light still in both eyes? Log `B13-cut words: cut_pass=...`.
+2. If the canopy light goes: add **`fog_composite=1`**. Log `ns-canopy 10 s: ... R right renders
+   given the right eye's own` about the pairs.
+3. If the flicker stays in 1: halve the list (`cut_pass=2,3,5,9`, then `6,8,12-17`, then
+   `19-26,29`) and say which ends it.
+4. **sunshine.txt: add a line `still`.** Walk 30 s: shadows steadier? Log `the sun pinned there`.
+Send the log; the lines `B13-cut 10 s:`, `ns-canopy 10 s:`, `sunshine:`.
+
+## B13-ship-flicker. The held sun pinned by default (2026-12-14, fix/ship-flicker)
+
+The owner (16:20, ship candidate 0dc6087b): "Left eye shadow flickering at this location. Flicker
+looks like the sun light map", then "Right eye also flickering". **The log [16:17:44-16:18:13, the
+last play before the pause menu]:** sunshine.txt held the clock at 12:00 without `still`; `clock
+writes so far` rose about 15 a second (1092 at 16:17:48, 1450 at 16:18:12), the clock read
+0.50000..0.50004: the saw of B13-canopy, straddling the tile cache's 1e-4 test, so all 256 far
+shadow tiles were marked dirty again and again and refreshed tile by tile, the left render the even
+picks and the right the odd ones (the probe: `3.0 drawn 2/0, 3.1 drawn 0/2, ...`): each eye saw
+another half-refreshed cache. Pairs ran 29-31 a second, none skipped; the cascade fits matched
+(`0 with a fit that differed`). From 16:18:16 on the game was paused (GameMenu, 0 pairs), so the
+`still` set at 16:19:32 was not yet seen in play.
+
+**The fix:** `still` is now the default with `hour` (Sunshine.h `Settings::still = true`): the
+sun's override pinned at the held hour, so the clock's write-backs no longer move the sun and the
+tile cache is no longer dirtied. The override is given back whenever the world look's gate closes
+(a cutscene, a load, a menu), as before; Mushin's night still takes it. `sun free` (sunshine.txt)
+brings the old saw back for an A/B. Log: `sunshine: sunshine.txt ON: the world's clock held at
+12:00, the sun pinned there (still)`, then in play `sunshine: sun: the game's sun override taken
+...: still: the held clock's steps no longer move the sun`.
+
+**Second step (the coordinator's timeline):** the flicker was reported on a fresh launch at
+16:14, before `still`, and the 14:22 "clear" build predated the canopy merge (7f8abc7c). So:
+- **The fog composite's mid hook (`+0x741D93`) is now made only while `fog_composite=1`** and taken
+  out at `fog_composite=0` (it was always installed since 7f8abc7c, read-only with the word at 0).
+  Log at start `ns-canopy places: the fog's composite ... found (hooked only while
+  fog_composite=1)`; at each change `ns-canopy: the fog composite's hook (+0x741D93) made` /
+  `taken out`. With the word at 0 there is no `ns-canopy 10 s:` line any more.
+- **`still` keeps the sun's override through a load or a menu** (`KeepSunThroughGate`, the gate's
+  `ClosedForLoad`): no more sun snaps from the held hour to the world's clock and back at each menu
+  (16:20-16:23: 12:00 -> 13:30, 13:54, 14:00, 14:05). A cutscene, the title or the prologue still
+  give it back. Log: `held back: ... (a load); the sun's override kept at the held hour`.
+- Note: sunshine.txt with no `hour` line is still `hour 12` (the default), so "no hour line" never
+  meant a moving sun: the log says `the world's clock held at 12:00`. `hour off` lets it move.
+
+## B13-popin. The tree tops' shadow flicker: `shadows 1` (2026-12-14, fix/ns-popin)
+
+The owner (14:12-14:20), native stereo with the good setup and stereo_profile.txt `grass 4`,
+`flowers 6`, `far 1.5`, `bushes 1.5`, `shadows 2`, `near game`, `lod 3`: "Native stereo still has
+some pop-in", in the left eye, "like soft shadow pop-in", then "related to shadow shapes on the
+ground from the tree tops". **Settled live (14:22): `shadows 1` instead of `2`: "clear now, looks
+great".** `shadows` stretches the sun's last cascade (250 m at 1, 500 m at 2) on a map of the same
+size, so its texels are twice as wide and cover four times the area; the leaf cards of the tree tops
+in that cascade then shimmer as the cascade moves with the head. The profile's shipped default was
+already `shadows 1`; the owner's file had 2. **Shipped now (StereoProfile.h, ShippedDefaults.h):
+`grass 4`, `flowers 6`, `far 1.5`, `bushes 1.5`, `shadows 1`, `near game`, `lod 3`** (the owner's
+setup with `shadows 1`).
+
+**A lead left open (not built): the LOD scale is ours only part of each render [the log].**
+`lod_scale=` (or the profile's `lod`) writes the camera's `+0x688`/`+0x68C`/`+0x690` at the
+occlusion's hook (`+0x9E5ACC`, frame view), and the 10 s line counts 3 writes a render in every
+window (14:10:23: 1776 writes for 592 renders; 14:11:23, a menu: 2160 for 720): the game puts its
+own value back before every render. The foliage probe, read at another moment, saw both: 14:10:15
+`LOD scales 1.055 0.469 1.055`, 14:10:20 `3.164 1.406 3.164`. So any reader that runs before frame
+view's occlusion hook in a render (the shadow manager's `+0x641E89` reads `+0x690` through
+`+0x806150`; the grass's `+0x806160` readers) can see x1 in one render and x3 in another. The
+writer is most likely the camera's settings callback `+0x808C90` (its only writes; handed out by
+the constructor at `+0x801C15` as a watcher at camera `+0x790`); what calls it each render was not
+found. The fix, if pop-in at the LOD boundaries remains: a mid hook at its end (`+0x808DCC`, `rbx`
+the camera) that multiplies there for the main camera, so every reader sees one scale; the
+occlusion hook's write stays as the backstop (its writes then drop to about 0). The probe line
+`ns-right-radius 10 s:` already shows the shadow views' proxy items differing between the renders
+(14:10:23: flags 0x2 left 509, right 516 a tick, 244 of 296 ticks differ), which fits it [not
+verified: its counts go by the render flag at the time a job ran].
+
+### Headset test (2 minutes, under trees in the sun, walking)
+1. stereo_profile.txt as shipped (`shadows 1`): the tree tops' shadows on the ground steady in both
+   eyes. Log `stereo profile: IN FORCE ... grass 4.00, flowers 6.00, ... sun shadows x1.00, near
+   cascades game ...`.
+2. A/B: `shadows 2` for 20 s (the flicker should come back), then `shadows 1` again.
+3. If pop-in at a distance is left (objects or grass switching detail): `lod 1` for 20 s. If that
+   ends it, the open lead above is the next fix.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from
@@ -1736,3 +2950,23 @@ rocks, trees, grass and houses 15-40 m away. Close one eye, then the other.
 - This repo: docs/RE-NOTES.md (main view, open questions), docs/HEAD-SHADOW-PLAN.md (view
   classes), docs/GAME-DEPTH-PLAN.md (main depth, reverse-Z, copy), docs/XR-PIPELINE.md,
   docs/CAMERA-INJECTION.md (stage C: "camera ownership is independent of stereo").
+
+## Defaults, 2026-12-14
+
+The owner, after a headset session (about 14:00): native stereo "looks good", "bake it in". The
+tested setup is now what the launcher and the shipped defaults give:
+
+- **`native_stereo.txt`**: both Graphics-page picks ("On" and "On, alternating eyes if it
+  fails"; `on` / `on fallback`) write `own_streams=1 own_light=1 sky_query=1 eye_frustum=0
+  occlusion_own=1 present_key=frame pace=pair fog_history=1 fog_rays=1 own_proxy=1
+  history_eyes=1 lod_eye=right noise_hold=1 occlusion_off=1 history_cut=none fade_keep=1
+  tile_left=0`, one a line (`LauncherCore.h TSV_NATIVE_STEREO_WORDS`). Not in it:
+  `shadow_probe` (diagnostics) and `fog_composite` (not headset-tested yet).
+- **`stereo_profile.txt`** (shipped, and `StereoProfile.h Settings`): `grass 4`, `flowers 6`,
+  `far 1.5`, `bushes 1.5`, `shadows 1`, `near game`, `lod 3` (`shadows 2` made the tree-top
+  shadow shapes flicker: the owner, 14:22).
+- **Anti-aliasing**: FSR 4 per eye (the owner: "looks great"). With native stereo the launcher's
+  Automatic VR anti-aliasing is the game's FSR native AA, and `upscale.txt` becomes
+  `fsr per_eye sharpen 0.3` (docs/UPSCALE.md "The launcher's automatic choice"). SMAA stays
+  selectable (`vr_aa.txt`, which stays over all). Alternate eyes are unchanged (SMAA,
+  `sharpen 0.6`).

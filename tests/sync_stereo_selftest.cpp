@@ -701,6 +701,27 @@ void TestPairs() {
           std::strcmp(NoPairName(NoPair::NotPosed), "?") != 0 &&
               std::strstr(NoPairName(NoPair::NotPosed), "pause") != nullptr &&
               std::strcmp(NoPairName(NoPair::Off), "?") != 0);
+    // ns-pairs-drop: "the camera not posed" split by why.
+    {
+        MainSkips before;
+        before.menu = 5, before.cutscene = 7, before.unreadable = 1, before.warp = 2;
+        MainSkips now = before;
+        Check("unposed: nothing counted, the VR menu up", UnposedWhy(now, before, true) == Unposed::VrMenu);
+        Check("unposed: nothing counted, no VR menu", UnposedWhy(now, before, false) == Unposed::NoSetPose);
+        now.warp = 3;
+        Check("unposed: a warp only", UnposedWhy(now, before, true) == Unposed::Warp);
+        now.unreadable = 2;
+        Check("unposed: unreadable before a warp", UnposedWhy(now, before, false) == Unposed::Unreadable);
+        now.cutscene = 8;
+        Check("unposed: a scripted camera", UnposedWhy(now, before, false) == Unposed::Cutscene);
+        now.menu = 6;
+        Check("unposed: the menu camera first", UnposedWhy(now, before, true) == Unposed::GameMenu);
+        bool named = true;
+        for (int i = 0; i < kUnposedCount; ++i) {
+            named = named && std::strcmp(UnposedName(static_cast<Unposed>(i)), "?") != 0;
+        }
+        Check("unposed: every reason has a name", named);
+    }
 }
 
 void TestFileText() {
@@ -859,6 +880,12 @@ void TestGame(const std::string& path) {
             moved[kFitCalls + 15 + 6 - text.rva] ^= 0x01;
             moved[kCascadeListLoop + 12 - text.rva] ^= 0x10;  // +0x64CB50's call moved
             Check("pinned exe: a moved cascade test refused", !CheckCascades(fetchMoved));
+            moved[kCascadeListLoop + 12 - text.rva] ^= 0x10;
+            moved[kCascadeDrawCallers[2] + 1 - text.rva] ^= 0x10;  // fix/ns-hang-jobs
+            Check("pinned exe: a moved cascade draw call refused", !CheckCascades(fetchMoved));
+            moved[kCascadeDrawCallers[2] + 1 - text.rva] ^= 0x10;
+            moved[kCascadeDrawRet - text.rva] = 0xCC;  // its ret gone
+            Check("pinned exe: a cascade draw without its ret refused", !CheckCascades(fetchMoved));
         }
         Check("pinned exe: a moved call refused by name",
               !broken.ok && std::strcmp(broken.failed, "36 frame view") == 0 &&
@@ -1198,6 +1225,22 @@ void TestCascades() {
                                              !KeepsLeftMap(m.base, m.base + kShadowViews[3]) &&
                                              !KeepsLeftMap(m.base, 0));
     Check("maps: the sun is the first view fitted", kShadowViews[0] == kSunView);
+    // fix/ns-shadowmaps-2: leaving cascades out of the second render is refused for now.
+    Check("maps: shadow_maps=left / shadow_all=1 refused", !LeavesCascadesOut(true) &&
+                                                               !LeavesCascadesOut(false));
+
+    // fix/ns-hang-jobs: a cascade left off the list is remembered for its draw's skip.
+    KeptCascades kept;
+    Check("kept: none at first", !kept.Has(0x1000) && kept.count == 0);
+    Check("kept: added and found", kept.Add(0x1000) && kept.Has(0x1000) && !kept.Has(0x1100));
+    Check("kept: twice is once", kept.Add(0x1000) && kept.count == 1);
+    Check("kept: no null cascade", !kept.Add(0) && !kept.Has(0));
+    for (int i = 1; i < KeptCascades::kMost; ++i) kept.Add(0x1000 + 0x100 * static_cast<uintptr_t>(i));
+    Check("kept: full refuses (the cascade is then drawn, not left off)",
+          kept.count == KeptCascades::kMost && !kept.Add(0x900000) && !kept.Has(0x900000) &&
+              kept.Has(0x1000));
+    kept.Clear();
+    Check("kept: cleared for the next render", !kept.Has(0x1000) && kept.count == 0);
 }
 
 int main(int argc, char** argv) {

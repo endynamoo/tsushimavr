@@ -13,7 +13,9 @@
 //   occlusion_off=1  pair ticks cull without the depth read-back: no CPU occlusion in either
 //                    eye, so both eyes draw the same objects (B12-E)
 //   lod_eye=left   both renders of a pair tick test occlusion with the LEFT eye's depth and the
-//                  camera that drew it (lod_eye=own: each eye its own, paired), B12-F
+//                  camera that drew it (lod_eye=own: each eye its own, paired), B12-F;
+//                  lod_eye=right: both renders test the SAME depth with the SAME camera (the
+//                  last right eye's), so both eyes get one verdict (B13-radius)
 //   lod_scale=x    the main camera's own LOD distance scales (+0x688, +0x68C, +0x690) times x
 //                  (0.5 to 4; 1 = the game's), B12-F
 
@@ -35,13 +37,17 @@ struct Words {
     bool occlusionOwn = false;  // occlusion_own=1
     bool fadeKeep = false;      // fade_keep=1
     bool occlusionOff = false;  // occlusion_off=1 (B12-E)
-    int lodEye = 0;             // lod_eye= (B12-F): kLodEyeOff, kLodEyeLeft, kLodEyeOwn
+    int lodEye = 0;             // lod_eye= (B12-F, B13): kLodEyeOff, Left, Own, Right
     float lodScale = 1.0f;      // lod_scale= (B12-F)
+    bool lodScaleGiven = false; // B13-profile: lod_scale= is in the file (else stereo_profile.txt's lod)
 };
 
 inline constexpr int kLodEyeOff = 0;
 inline constexpr int kLodEyeLeft = 1;  // both eyes: the left eye's depth and its camera
 inline constexpr int kLodEyeOwn = 2;   // each eye: its own depth (a tick back) and its camera
+// B13-radius: both eyes: the last right render's depth and its camera. The one read-back both
+// renders of a tick can read alike (see ChooseLod).
+inline constexpr int kLodEyeRight = 3;
 inline constexpr float kLodScaleMin = 0.5f;
 inline constexpr float kLodScaleMax = 4.0f;
 
@@ -57,17 +63,19 @@ inline void ScaleValue(const std::string& value, float* scale) {
     *scale = v < kLodScaleMin ? kLodScaleMin : v > kLodScaleMax ? kLodScaleMax : v;
 }
 
-// lod_eye=: left, own, or off (0, no); anything else leaves it.
+// lod_eye=: left, own, right (or same), or off (0, no); anything else leaves it.
 inline void LodEyeValue(const std::string& value, int* mode) {
     if (value == "left" || value == "1" || value == "on" || value == "yes") *mode = kLodEyeLeft;
     else if (value == "own") *mode = kLodEyeOwn;
+    else if (value == "right" || value == "same") *mode = kLodEyeRight;
     else if (value == "off" || value == "0" || value == "no") *mode = kLodEyeOff;
 }
 
 inline bool SameWords(const Words& a, const Words& b) {
     return a.skyQuery == b.skyQuery && a.eyeFrustum == b.eyeFrustum &&
            a.occlusionOwn == b.occlusionOwn && a.fadeKeep == b.fadeKeep &&
-           a.occlusionOff == b.occlusionOff && a.lodEye == b.lodEye && a.lodScale == b.lodScale;
+           a.occlusionOff == b.occlusionOff && a.lodEye == b.lodEye && a.lodScale == b.lodScale &&
+           a.lodScaleGiven == b.lodScaleGiven;
 }
 
 // "1", "on", "yes" turn a word on; "0", "off", "no" off; anything else leaves it as it was.
@@ -104,7 +112,10 @@ inline Words ParseWords(bool there, const std::string& text) {
                 else if (key == "fade_keep") WordValue(value, &w.fadeKeep);
                 else if (key == "occlusion_off") WordValue(value, &w.occlusionOff);
                 else if (key == "lod_eye") LodEyeValue(value, &w.lodEye);
-                else if (key == "lod_scale") ScaleValue(value, &w.lodScale);
+                else if (key == "lod_scale") {
+                    ScaleValue(value, &w.lodScale);
+                    w.lodScaleGiven = true;  // B13-profile
+                }
             }
         }
         if (end == text.size()) break;
@@ -372,6 +383,20 @@ inline bool CutOcclusion(bool word, bool right, uint32_t counter, uint32_t lastR
 // only for those reads) points at a copy whose +0x380/+0x430 hold that render's VP and
 // +0x560/+0x550 its origin. Both eyes get the same verdict. lod_eye=own: each eye its own
 // read-back (a tick back) with its own camera. The drawing (VP, planes) is not touched.
+// B13-radius, lod_eye=right [static]: neither left nor own gives the two renders of a tick the
+// SAME inputs. Under left the left render tests the left read-back of a tick back and the right
+// render this tick's left one (one render of motion apart); under own each eye its own. Every
+// other choice of what is drawn (ranges, LOD, proxy fades) is made from the left eye's origin
+// and the camera's own scales in both renders (B12-E, B12-F), so the occlusion is the one input
+// that differs, and its verdicts on small far boxes (rocks, proxies, grass at 15-30 m, a few
+// texels of the low-resolution read-back, the ground nearly level with their bottoms) are
+// marginal: two independent verdicts flip apart, and an object is drawn in one eye only.
+// The last right render's read-back (index 1 - p in the left render, the game's own read, and
+// p in the right render) is the one both renders can read: the left render of a tick writes
+// the other index, and the right render writes its own only after its cull has read it (the
+// CPU reads are done by step 46, before its frame end submits). So both renders take that
+// read-back and the right camera that drew it: the same depth, the same camera, the same boxes
+// from the same origin, hence the same verdict, object for object, in both eyes.
 inline constexpr uint32_t kLodSteady = 0x9E5ACC;   // movups xmm2, [r12+0x3B0] (the hook)
 inline constexpr uint32_t kLodCurrent = 0x9E5C3E;  // movups xmm2, [r12+0x460] (the hook)
 inline constexpr uint32_t kLodScales = 0x808C90;   // the camera's LOD scales from the settings
@@ -431,8 +456,9 @@ inline LodChoice ChooseLod(int mode, bool right, uint32_t counter, uint32_t last
     if (mode == kLodEyeOff || counter == 0) return c;
     if (!right && lastRight != counter - 1) return c;  // the left render, pairs not running
     c.active = true;
-    c.source = mode == kLodEyeLeft ? 0 : (right ? 1 : 0);
-    // The source eye's latest render: this tick's left in the right render, else a tick back.
+    c.source = mode == kLodEyeLeft ? 0 : mode == kLodEyeRight ? 1 : (right ? 1 : 0);
+    // The source eye's latest render: this tick's left in the right render, else a tick back
+    // (lod_eye=right: the right render of the tick before, in both renders).
     const uint32_t want = (c.source == 0 && right) ? counter : counter - 1;
     const LodCamera& s = cams[c.source];
     if (!s.valid || s.right != (c.source == 1) || s.counter != want || s.parity > 1) return c;
@@ -495,6 +521,26 @@ bool CheckFades(Fetch&& fetch) {
            RelTarget(0x785A4B, 2, 6, fetch) == kFrameCounter &&
            RelTarget(0x784088, 1, 5, fetch) == kFadeWalk;
 }
+
+// B13 shadow fade (2026-12-14, fade_keep=1 too) [static]: the shadow filter +0x643350 writes the
+// sun shadows' distance fade into its constants (+0x220 the scale, +0x224 the offset, from the
+// last cascade's range), and then, when the main camera's cut byte +0x7DC is set (+0x6439B1),
+// zeroes both (+0x6439C9): for that render the shadows' distance fade is gone. With
+// history_cut=right every right render saw such a cut, so the right eye's far shadows popped as
+// the head turned (the owner, 10:38: "a small pop-in for shadows when I move my head left and
+// right"). fade_keep=1 skips the zeroing for our own cuts only (to +0x6439BA, the debug byte's
+// test that follows); the game's own cuts stay.
+inline constexpr uint32_t kShadowFadeCut = 0x6439B1;   // cmp byte [rbx+0x7DC], 0 (the hook)
+inline constexpr uint32_t kShadowFadeKeep = 0x6439BA;  // cmp byte [debug], 0: the uncut path
+inline constexpr uint8_t kShadowFadeBytes[] = {
+    0xF3, 0x41, 0x0F, 0x11, 0xB7, 0x24, 0x02, 0x00, 0x00,  // +0x6439A8 movss [r15+0x224], xmm6
+    0x80, 0xBB, 0xDC, 0x07, 0x00, 0x00, 0x00,              // +0x6439B1 cmp byte [rbx+0x7DC], 0
+    0x75, 0x0D,                                            // jne +0x6439C7
+    0x80, 0x3D,                                            // +0x6439BA cmp byte [rip+..], 0
+};
+inline constexpr uint32_t kShadowFadeBytesAt = 0x6439A8;
+inline constexpr uint8_t kShadowFadeZero[] = {0x33, 0xC0, 0x49, 0x89, 0x87, 0x20, 0x02, 0x00, 0x00};
+inline constexpr uint32_t kShadowFadeZeroAt = 0x6439C7;  // xor eax, eax; mov [r15+0x220], rax
 
 // Whether the cut a render sees is ours (history_cut=), by the render: bit 0 the left eye's,
 // bit 1 the right's.

@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "game/HorseCall.h"
+#include "game/ThumbSense.h"
 
 namespace {
 int g_failed = 0;
@@ -11,7 +12,40 @@ void Check(const char* name, bool ok) {
 }
 }  // namespace
 
+// The regression (2026-12-14, the owner's Quest 3): 5 minutes of play with the stick and no
+// thumb on the rest, then the hand at the mouth and the thumb on the rest: a call. The old Auto
+// had moved the thumb rest to the stick after 3 minutes, and the call never came.
+void TestAfterFiveMinutes() {
+    namespace ts = tsv::thumbsense;
+    using namespace tsv::horsecall;
+    for (const bool fileThere : {false, true}) {
+        const ts::Mode mode = ts::Decide(ts::ParsePick(fileThere, "yes\n"), 1);
+        ts::Hand thumb;
+        Caller c;
+        Config config;
+        Hand hands[2];
+        bool early = false;
+        uint64_t t = 0;
+        for (int i = 0; t <= 5 * 60 * 1000; ++i, t += 100) {
+            const ts::Reading r = thumb.Update(mode, {t, 0, (i / 3) % 2, (i % 7) ? 0.8f : 0.0f, false});
+            hands[1].rest = ts::DownOf(r.state) == 1;
+            hands[1].mouth = (i % 50) < 5 ? 8.0f : 40.0f;  // the hand passes the mouth now and then
+            early = c.Update(config, hands, t) || early;
+        }
+        Check("5 minutes of the stick, no thumb on the rest: no call", !early);
+        hands[1].mouth = 8.0f;
+        c.Update(config, hands, t);
+        t += 2000;
+        const ts::Reading r = thumb.Update(mode, {t, 1, 0, 0.0f, false});
+        hands[1].rest = ts::DownOf(r.state) == 1;
+        Check(fileThere ? "after 5 minutes, the thumb on the rest at the mouth calls (yes)"
+                        : "after 5 minutes, the thumb on the rest at the mouth calls (no file)",
+              r.mode == ts::Mode::Rest && c.Update(config, hands, t));
+    }
+}
+
 int main() {
+    TestAfterFiveMinutes();
     using namespace tsv::horsecall;
     Config config;
     Caller c;

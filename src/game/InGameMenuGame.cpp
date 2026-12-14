@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "debug/WideGlyphs.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameMenu.h"
 #include "game/Gear.h"
@@ -37,6 +38,7 @@ struct Added {
     std::string name;
     PageFn content = nullptr;
     RowFn row = nullptr;
+    uint64_t refreshMs = 0;
 };
 std::vector<Added> g_pages;  // in the order added
 std::vector<Added> g_openPages;  // the pages as they were when the panel opened
@@ -62,6 +64,23 @@ float g_eye[3] = {};
 
 std::atomic<bool> g_shown{false};
 std::atomic<bool> g_menuScreen{false};
+std::atomic<uint64_t> g_shownPage{0};  // NameKey of the added page shown, 0 none (PageShown)
+std::atomic<uint64_t> g_shownPageTick{0};  // when the XR thread last said it (a stale one is none)
+constexpr uint64_t kShownPageFreshMs = 250;
+PageAsk g_ask;              // OpenPage's (g_mutex)
+std::string g_askWhy;       // g_mutex
+uint64_t g_contentAt = 0;   // when the shown page's content was last asked (g_mutex)
+thread_local Ask t_ask = Ask::Open;
+
+// A page's name as one number (FNV-1a 64), never 0.
+uint64_t NameKey(const std::string& name) {
+    uint64_t h = 14695981039346656037ull;
+    for (const char c : name) {
+        h ^= static_cast<uint8_t>(c);
+        h *= 1099511628211ull;
+    }
+    return h ? h : 1;
+}
 
 const char* HandName(int hand) {
     switch (hand) {
@@ -96,7 +115,8 @@ HWND GameWindow() {
     return find.found;
 }
 
-// The Equipment placeholder: the mod's gear save, read when the page opens (read only).
+// The Equipment page's place until the VR inventory puts its own there (inventory.txt): the
+// mod's gear save, read when the page opens (read only).
 PageContent EquipmentContent() {
     std::wstring dir;
     {
@@ -115,15 +135,23 @@ PageContent EquipmentContent() {
 }
 
 // Under g_mutex.
-void AddLocked(const std::string& name, PageFn content, RowFn row) {
+void AddLocked(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs = 0) {
     for (Added& a : g_pages) {
         if (a.name == name) {
             a.content = content;
             a.row = row;
+            a.refreshMs = refreshMs;
             return;
         }
     }
-    g_pages.push_back(Added{name, content, row});
+    g_pages.push_back(Added{name, content, row, refreshMs});
+}
+
+int FindOpenLocked(const std::string& name) {
+    for (size_t i = 0; i < g_openPages.size(); ++i) {
+        if (g_openPages[i].name == name) return static_cast<int>(i);
+    }
+    return -1;
 }
 
 void SetPause(bool on) {
@@ -133,7 +161,7 @@ void SetPause(bool on) {
 }
 
 // Under g_mutex.
-void OpenLocked(const XrIn& in) {
+void OpenLocked(const XrIn& in, const char* by = "the menu button") {
     g_openPages = g_pages;
     if (g_openPages.size() > static_cast<size_t>(kMaxPages)) g_openPages.resize(kMaxPages);
     std::vector<std::string> names;
@@ -145,9 +173,9 @@ void OpenLocked(const XrIn& in) {
     g_dotKey[0] = g_dotKey[1] = -1;
     const bool pause = g_settings.pause && !in.cutscene;
     SetPause(pause);
-    Log("vr menu (in game): SHOWN by the menu button: the panel 1.2 m ahead; %s; the lasers click with "
+    Log("vr menu (in game): SHOWN by %s: the panel 1.2 m ahead; %s; the lasers click with "
         "the triggers, the sticks move the highlight, A clicks, B goes back, the menu button closes it",
-        pause                 ? "the game's time stopped (menu_button.txt pause)"
+        by, pause                 ? "the game's time stopped (menu_button.txt pause)"
         : in.cutscene         ? "the game's time runs (a cutscene: only its controls are held)"
                               : "the game's time runs (menu_button.txt pause off: only its controls are held)");
 }
@@ -185,6 +213,7 @@ void Setup(const std::wstring& dir) {
     if (g_setUp) return;
     g_setUp = true;
     g_dir = dir;
+    debugpanel::wideglyphs::Install();  // the pages' letters past ASCII (kanji, the o of onryo)
     bool there = false;
     const std::string text = ReadAll(dir + kSwitchFile, &there);
     g_settings = SettingsFromText(text);
@@ -202,20 +231,48 @@ Settings Current() {
     return g_settings;
 }
 
-void AddPage(const std::string& name, PageFn content, RowFn row) {
+void AddPage(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs) {
     if (name.empty() || !content) return;
     std::lock_guard lock(g_mutex);
-    AddLocked(name, content, row);
-    Log("vr menu (in game): page \"%s\" added", name.c_str());
+    AddLocked(name, content, row, refreshMs);
+    Log("vr menu (in game): page \"%s\" added%s", name.c_str(), refreshMs ? " (its numbers asked again while shown)" : "");
 }
+
+bool HasPage(const std::string& name) {
+    std::lock_guard lock(g_mutex);
+    for (const Added& a : g_pages) {
+        if (a.name == name) return true;
+    }
+    return false;
+}
+
+void OpenPage(const std::string& name, const char* why) {
+    if (name.empty()) return;
+    std::lock_guard lock(g_mutex);
+    g_ask.Ask(name, GetTickCount64());
+    g_askWhy = why && *why ? why : "?";
+    Log("vr menu (in game): page \"%s\" asked for (%s)%s", name.c_str(), g_askWhy.c_str(),
+        g_open ? "" : ": the panel opens on it once no game menu screen is up");
+}
+
+Ask CurrentAsk() { return t_ask; }
 
 void Close(const char* why) {
     std::lock_guard lock(g_mutex);
     CloseLocked(why && *why ? why : "?");
     g_shown.store(g_open, std::memory_order_relaxed);
+    if (!g_open) g_shownPage.store(0, std::memory_order_relaxed);
 }
 
 bool Shown() { return g_shown.load(std::memory_order_relaxed); }
+
+bool PageShown(const std::string& name) {
+    // The XR thread's word, if it still speaks: a stopped XR loop never leaves a page "shown".
+    const uint64_t shown = g_shownPage.load(std::memory_order_relaxed);
+    const uint64_t tick = g_shownPageTick.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    return shown != 0 && now >= tick && now - tick <= kShownPageFreshMs && shown == NameKey(name);
+}
 
 bool GameMenuScreen() { return g_menuScreen.load(std::memory_order_relaxed); }
 
@@ -227,6 +284,7 @@ XrOut XrUpdate(const XrIn& in) {
     std::string rowId;
     PageFn content = nullptr;
     RowFn row = nullptr;
+    Ask ask = Ask::Open;
     {
         std::lock_guard lock(g_mutex);
         // A game menu screen (bout 251): logged, and (screen on) its image on the floating
@@ -263,6 +321,33 @@ XrOut XrUpdate(const XrIn& in) {
         // The boot's menu took the hands, or the game's menu came up some other way: ours goes.
         if (g_open && (in.bootMenu || g_gameMenu.up())) {
             CloseLocked(in.bootMenu ? "the VR main menu is up" : "a game menu screen came up");
+        }
+        // A page asked for (OpenPage): shown once the panel may be up.
+        int askPage = -1;
+        {
+            const bool vr = !g_failed && g_settings.mode == ButtonMode::Vr;
+            const bool canOpen = g_open || (vr && !in.bootMenu && !in.guideOpen && !in.gameMenu && !g_gameMenu.up());
+            std::string name;
+            const AskResult ar = g_ask.Update(now, canOpen, &name);
+            if (ar == AskResult::Dropped) {
+                Log("vr menu (in game): page \"%s\" (%s) NOT shown: the panel could not open for %.1f s (%s)",
+                    name.c_str(), g_askWhy.c_str(), static_cast<double>(kPageAskMs) / 1000.0,
+                    !vr ? "menu_button.txt game, or no panel" : in.bootMenu ? "the VR main menu is up"
+                    : in.guideOpen ? "the controls guide is open" : "a game menu screen stayed up");
+            } else if (ar == AskResult::Open) {
+                const bool was = g_open;
+                if (!g_open) OpenLocked(in, "a page asked for (OpenPage)");
+                askPage = FindOpenLocked(name);
+                if (askPage >= 0 && g_machine.ShowPage(askPage)) {
+                    g_dirty = true;
+                    Log("vr menu (in game): page \"%s\" shown (%s)%s", name.c_str(), g_askWhy.c_str(),
+                        was ? "" : ": the panel opened on it");
+                } else {
+                    askPage = -1;
+                    Log("vr menu (in game): page \"%s\" (%s) is not one of the panel's pages: the first page", name.c_str(),
+                        g_askWhy.c_str());
+                }
+            }
         }
 
         if (g_open) {
@@ -318,10 +403,7 @@ XrOut XrUpdate(const XrIn& in) {
                 action = o.action;
                 page = o.page;
                 rowId = o.rowId;
-                if (page >= 0 && page < static_cast<int>(g_openPages.size())) {
-                    content = g_openPages[static_cast<size_t>(page)].content;
-                    row = g_openPages[static_cast<size_t>(page)].row;
-                }
+                if (action == Action::OpenPage || action == Action::Row) askPage = -1;  // the player's click wins
                 switch (action) {
                     case Action::Close: CloseLocked("B"); break;
                     case Action::Resume: CloseLocked("Resume"); break;
@@ -331,6 +413,28 @@ XrOut XrUpdate(const XrIn& in) {
                     case Action::Map: CloseLocked("Map: the game's map"); break;
                     default: break;
                 }
+            }
+        }
+        if (g_open && askPage >= 0 && action == Action::None) {
+            action = Action::OpenPage;
+            page = askPage;
+        }
+        if (g_open && action == Action::None && g_machine.page() == Page::Added) {
+            // A page with live numbers: asked again while it is shown.
+            const int shown = g_machine.added();
+            if (shown >= 0 && shown < static_cast<int>(g_openPages.size()) &&
+                g_openPages[static_cast<size_t>(shown)].refreshMs && now - g_contentAt >= g_openPages[static_cast<size_t>(shown)].refreshMs) {
+                action = Action::OpenPage;
+                page = shown;
+                ask = Ask::Refresh;
+            }
+        }
+        if (action == Action::Row) ask = Ask::Row;
+        if (action == Action::OpenPage || action == Action::Row) {
+            g_contentAt = now;
+            if (page >= 0 && page < static_cast<int>(g_openPages.size())) {
+                content = g_openPages[static_cast<size_t>(page)].content;
+                row = g_openPages[static_cast<size_t>(page)].row;
             }
         }
     }
@@ -369,7 +473,9 @@ XrOut XrUpdate(const XrIn& in) {
                     out.pulseNs[1] = 15000000;
                 }
             }
+            t_ask = ask;
             const PageContent c = content ? content() : PageContent{};
+            t_ask = Ask::Open;
             std::lock_guard lock(g_mutex);
             if (g_open && g_machine.page() == Page::Added && g_machine.added() == page) {
                 g_machine.SetContent(c);
@@ -393,8 +499,17 @@ XrOut XrUpdate(const XrIn& in) {
             if (g_dirty && g_placed) Draw(&g_canvas, g_machine, g_hands, g_paused);
         }
         out.shown = g_open;
-        out.holdPad = !g_open && g_letGo.Update(in.anyDown);
+        if (!g_open) {
+            out.held = g_letGo.Update(in.down);
+            out.holdPad = out.held.any();
+        }
         g_shown.store(g_open, std::memory_order_relaxed);
+        const int shownPage = g_open && g_machine.page() == Page::Added ? g_machine.added() : -1;
+        g_shownPage.store(shownPage >= 0 && shownPage < static_cast<int>(g_openPages.size())
+                              ? NameKey(g_openPages[static_cast<size_t>(shownPage)].name)
+                              : 0,
+                          std::memory_order_relaxed);
+        g_shownPageTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
     return out;
 }

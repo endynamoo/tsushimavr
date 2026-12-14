@@ -60,11 +60,11 @@ inline bool VrFromText(const std::string& text) {
     return on;
 }
 
-// main_menu.txt's `yard on|off` (the practice yard, PracticeYard.h): OFF unless a `yard on` line
-// (the last `yard` line wins). Not shipped on: the dummies' hold is untested in the headset (the
-// ship-on rule's exception until a test passes: with it off the menu is as before).
+// main_menu.txt's `yard on|off` (the training yard, PracticeYard.h, TrainingYard.h): ON unless a
+// `yard off` line (the last `yard` line wins). A beta gate (the owner, 2026-12-14: "We need the
+// training yard in the beta"): shipped on, as the in-game menu's Training yard page.
 inline bool YardFromText(const std::string& text) {
-    bool on = false;
+    bool on = true;
     size_t from = 0;
     while (from <= text.size()) {
         size_t to = text.find('\n', from);
@@ -497,7 +497,7 @@ inline const char* ItemName(Item i) {
         case Item::Load: return "Load";
         case Item::NewGame: return "New game";
         case Item::StartFresh: return "Start fresh";
-        case Item::PracticeYard: return "Practice yard";
+        case Item::PracticeYard: return "Training yard";
         case Item::Settings: return "Settings";
         case Item::Quit: return "Quit";
         case Item::AutoLoad: return "Auto load";
@@ -523,7 +523,7 @@ struct View {
     bool hasSave = false;     // Continue and Load lit
     size_t saves = 0;         // the Load page's rows (kMaxSaveRows at most are shown)
     bool startFresh = true;   // Start fresh lit (only with the mod's own save in use)
-    bool yard = false;        // Practice yard lit (main_menu.txt `yard on`, and a save to load)
+    bool yard = false;        // Training yard lit (main_menu.txt `yard`, on by default, and a save to load)
     bool autoRun = false;     // the auto load runs: only the Auto load box is lit
 };
 
@@ -591,7 +591,7 @@ inline const char* ActionName(Action a) {
         case Action::Quit: return "Quit";
         case Action::AutoLoadOn: return "Auto load on";
         case Action::AutoLoadOff: return "Auto load off";
-        case Action::PracticeYard: return "Practice yard";
+        case Action::PracticeYard: return "Training yard";
         case Action::Recalibrate: return "Recalibrate";
     }
     return "?";
@@ -635,7 +635,7 @@ class Machine {
 public:
     // Opened (at the boot, or by holding B): the main page; the triggers must be let go first.
     // `startFresh`: Start fresh is offered (the mod's own save is in use this launch).
-    // `yard`: Practice yard is offered (main_menu.txt `yard on`; lit only with a save).
+    // `yard`: Training yard is offered (main_menu.txt `yard`, on by default; lit only with a save).
     void Open(bool hasSave, bool autoLoad, const std::vector<SaveEntry>& saves, bool startFresh = true,
               bool yard = false) {
         page_ = Page::Main;
@@ -826,7 +826,7 @@ private:
                 out->action = Action::PracticeYard;
                 out->slot = saves_[static_cast<size_t>(i)].slot;
                 page_ = Page::Busy;
-                status_ = "Loading " + SlotTitle(out->slot) + " for the practice yard...";
+                status_ = "Loading " + SlotTitle(out->slot) + " for the training yard...";
                 break;
             }
             case Item::Load:

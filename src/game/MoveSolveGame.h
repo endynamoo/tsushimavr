@@ -51,6 +51,10 @@ bool TakeSteady();
 // Any thread: the solve path is on and in (the "solve" word and every check).
 bool Ready();
 
+// Any thread: Jin's jump flies on his own clock in Mushin's focus (JumpClock.h: the solve layer
+// on and the jump's flight hooked), so the jump in the focus is the jump outside it (BigJump).
+bool AirOnClock();
+
 // Any thread, for the "Mushin: move" log: the walk/run's acceleration limit as the game asked it
 // and as mushin.txt's "grip" made it (cm/s^2, the last seen), how many of his walk/run solves
 // were given the grip, and how many turns `turn` (both counts since the start).

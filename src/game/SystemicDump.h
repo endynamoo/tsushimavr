@@ -25,7 +25,16 @@
 // place relative to Jin. Nothing is written to the game.
 //
 // The words (one or more a line, # starts a comment): off, no_tasks, no_light, radius <m>
-// (the "near Jin" distance, 20..2000, 300 by default).
+// (the "near Jin" distance, 20..2000, 300 by default), zones (the spawn-zones probe below).
+//
+// The spawn-zones probe (the word `zones`; docs/SPAWN-ZONES.md): what a mod-made zone would have
+// to spawn with. A systemic encounter is a proxy site (CSystemicProxySite, class 0xE1) put at a
+// place and instantiated (+0x9FA9F0 -> +0x93B990 -> +0x5A3AB0); a proxy whose data says "one at a
+// time" (data +0xB8 is 1, 2 or 3, vtable +0x1B0 = +0x5A3320) gives no second instance while its
+// first lives (+0x138, vtable +0x1C0 = +0x5A40A0). Every second it notes each pool's live slots
+// and how far each stands from Jin; every 10 s one line: the proxies free and live by encounter
+// kind, and each group the game took away since (the distance it stood at when last seen: the
+// game's unspawn distance), and in the dump each proxy's live instance. Read only.
 
 #include <cmath>
 #include <cstdint>
@@ -43,6 +52,7 @@ struct Settings {
     bool on = false;
     bool tasks = true;
     bool light = true;
+    bool zones = false;
     float radiusM = 300.0f;
 };
 
@@ -83,6 +93,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
         else if (w == "on") s.on = present;
         else if (w == "no_tasks") s.tasks = false;
         else if (w == "no_light") s.light = false;
+        else if (w == "zones") s.zones = true;
         else if (w == "radius") wantRadius = true;
         else ++notUnderstood;
     };
@@ -353,7 +364,13 @@ inline constexpr Piece kPieces[kPieceCount] = {
      "CA 55 0F 59 88 60 01 00 00"},
     {"the time of day", 0xBFD209, "98 48 83 C4 28 C3 CC 8B 05 ?? ?? ?? ?? C3 CC CC", 7, 2, 6,
      0x180AF30},
-    {"the pawn count", 0x9FA639, "8B 87 D0 01 00 00 39 05 ?? ?? ?? ?? 0F 8D", 6, 2, 6, 0x33C9648},
+    // "Add to the world" (+0x6984B0), the one place that adds to the pawn count: inc [count].
+    // Not the suppress check at +0x9FA639: more_enemies.txt's threshold hook rewrites the bytes
+    // there before this is looked for, so the piece was never found with more_enemies on and
+    // every reader of the manager (this dump, overrun's pools, fortress_react's cap) stayed off
+    // (tsushimavr.log 2026-12-14 10:20:46, docs/SPAWN-ZONES.md). DebugTools' hook at +0x6984B0
+    // moves only its first 9 bytes.
+    {"the pawn count", 0x6984C1, "FF 05 ?? ?? ?? ?? 83 BB 88 3E 00 00 FF", 0, 2, 6, 0x33C9648},
     {"the registry's slot", 0x85F2A0, "48 63 C2 48 C1 E0 04 48 05 C8 94 01 00 48 03 C1 C3"},
     {"the game object", 0x962238, "8B D3 48 8D 0D ?? ?? ?? ?? 8B F3 E8", 2, 3, 7, 0x1ED1FD0},
     {"an object's place (+0x93C070)", 0x93C070,
@@ -427,5 +444,97 @@ inline std::string TaskCsv(const TaskRow& t) {
                   t.running ? 1 : 0);
     return b;
 }
+
+// --- The spawn-zones probe (the word `zones`) ---------------------------------------------------
+
+// A proxy site's object: +0x28 its data, data +0xB8 its instancing kind (1, 2, 3: one instance at
+// a time), +0x138 its live instance (0: none). The two functions that read them, checked first.
+inline constexpr uint32_t kProxyObjData = 0x28, kProxyDataInstancing = 0xB8,
+                          kProxyObjInstance = 0x138;
+inline constexpr uint32_t kProxyInstantiateRva = 0x5A40A0, kProxySingleRva = 0x5A3320;
+inline constexpr const char* kProxyInstantiateCode =
+    "48 89 5C 24 08 57 48 83 EC 30 48 8B 01 48 8B FA 48 8B D9 FF 90 B0 01 00 00 84 C0 74 17 48 "
+    "83 BB 38 01 00 00 00";
+inline constexpr const char* kProxySingleCode =
+    "48 8B 41 28 0F BE 88 B8 00 00 00 83 E9 01 74 0D 83 E9 01 74 08 83 F9 01 74 03 32 C0 C3";
+inline bool SingleInstance(int8_t instancing) { return instancing >= 1 && instancing <= 3; }
+
+// Proxies by encounter kind: how many there are, how many have a live instance, how many give
+// one at a time.
+struct ProxyTally {
+    int total[kEncounterKinds + 1] = {};
+    int live[kEncounterKinds + 1] = {};
+    int single[kEncounterKinds + 1] = {};
+    static int Index(int kind) { return kind >= 0 && kind < kEncounterKinds ? kind : kEncounterKinds; }
+    void Add(int kind, bool isLive, bool isSingle) {
+        const int i = Index(kind);
+        ++total[i];
+        live[i] += isLive ? 1 : 0;
+        single[i] += isSingle ? 1 : 0;
+    }
+    // "MongolOnly 51 free of 53 (2 live, 53 one at a time); ..." for the kinds there are.
+    std::string Text() const {
+        std::string out;
+        char b[160];
+        for (int i = 0; i <= kEncounterKinds; ++i) {
+            if (!total[i]) continue;
+            std::snprintf(b, sizeof(b), "%s%s %d free of %d (%d live, %d one at a time)",
+                          out.empty() ? "" : "; ", i < kEncounterKinds ? EncounterKindName(i) : "?",
+                          total[i] - live[i], total[i], live[i], single[i]);
+            out += b;
+        }
+        return out.empty() ? "none" : out;
+    }
+};
+
+// Each pool's live slots, seen once a second: when a slot's instance goes (or changes), the
+// group it held was taken away (or killed off) at the distance it was last seen at.
+class SlotWatch {
+public:
+    static constexpr int kMost = 4096;
+    struct Gone {
+        int pool = -1, slot = -1;
+        float lastM = -1.0f;
+        float ageS = 0.0f;
+    };
+    // One slot now: its instance (0: free) and its distance from Jin (m). Returns true and fills
+    // `gone` when the instance it held before is no longer there.
+    bool See(int pool, int slot, uintptr_t instance, float distanceM, uint64_t nowMs, Gone* gone) {
+        if (pool < 0 || slot < 0 || pool >= 256 || slot >= 1024) return false;
+        Seen* s = Find(pool, slot);
+        if (!s) {
+            if (!instance || count_ >= kMost) return false;
+            s = &seen_[count_++];
+            *s = Seen{pool, slot, 0, 0.0f, 0};
+        }
+        bool went = false;
+        if (s->instance && s->instance != instance) {
+            if (gone) *gone = Gone{pool, slot, s->lastM, static_cast<float>(nowMs - s->sinceMs) / 1000.0f};
+            went = true;
+        }
+        if (instance && instance != s->instance) s->sinceMs = nowMs;
+        s->instance = instance;
+        if (instance) s->lastM = distanceM;
+        return went;
+    }
+    void Clear() { count_ = 0; }
+    int Watched() const { return count_; }
+
+private:
+    struct Seen {
+        int pool, slot;
+        uintptr_t instance;
+        float lastM;
+        uint64_t sinceMs;
+    };
+    Seen* Find(int pool, int slot) {
+        for (int i = 0; i < count_; ++i) {
+            if (seen_[i].pool == pool && seen_[i].slot == slot) return &seen_[i];
+        }
+        return nullptr;
+    }
+    Seen seen_[kMost] = {};
+    int count_ = 0;
+};
 
 }  // namespace tsv::systemicdump

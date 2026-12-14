@@ -15,6 +15,9 @@
 #include "game/SyncStereoGame.h"
 #include "render/FfxApi.h"
 #include "render/FrameGenPolicy.h"
+#include "render/FsrFrameGen.h"
+#include "render/FsrFrameGenGame.h"
+#include "render/GameFrameGenGame.h"
 
 namespace tsv::upscale {
 namespace {
@@ -111,7 +114,7 @@ void LogGame(Mode mode) {
         "stereo_on.txt %s, native stereo %s%s",
         width, height, GameAaName(aa), GameUpscalerName(method), quality, pairs ? "there" : "not there",
         native ? "on" : "not on", Exists(L"vr_aa.txt") ? "; vr_aa.txt chose it" : "");
-    Log("upscale: %s", ModeLine(aa, method, native, pairs).c_str());
+    Log("upscale: %s", ModeLine(aa, method, native, pairs, mode == Mode::Fsr && Current().perEye).c_str());
     const char* advice = Advice(aa, method, pairs, native, mode, Current().perEye);
     if (advice[0]) Log("upscale: %s", advice);
 }
@@ -146,6 +149,8 @@ struct PerEye {
     EyeRouter router;
     bool firstSeen[2] = {false, false};
     bool configureWarned = false;
+    bool createSeen = false;      // the game's upscale context was made through the watch
+    bool noTwinWarned = false;    // a dispatch on a context without a twin was logged
     DWORD thread = 0;  // the first dispatch's thread
     ffx::FloatCoords2D jitter[2]{};
     float frameMs[2] = {0.0f, 0.0f};
@@ -157,6 +162,7 @@ struct PerEye {
         int modResets[2] = {0, 0};
         int notOwnPrev[2] = {0, 0};
         int modFrames[2] = {0, 0};
+        int cutKept = 0;  // ns-pairs-drop: right resets not sent (native stereo's own cut)
         int twice[2] = {0, 0};
         int unrouted = 0;
         int unroutedResets = 0;
@@ -180,11 +186,12 @@ struct FrameGenWatch {
     bool gameOn = false;         // the game's last call asked for it on
     bool loggedHold = false;
     bool loggedFirst = false;
-    const char* loggedWhy = nullptr;  // the last "left alone" reason logged
+    bool loggedOddRect = false;
+    const char* loggedWhy = nullptr;  // the last "not read, not sent on" reason logged
     uint64_t since = 0;
     // For the 5 s line (cleared after each).
     struct Counts {
-        int configures = 0, held = 0, alreadyOff = 0, leftAlone = 0;
+        int configures = 0, held = 0, alreadyOff = 0, leftAlone = 0, oddRect = 0;
         int presents = 0, presentsGame = 0, presentsOther = 0;
     } n;
     // The cap's window (FrameGenPolicy.h ChoosePace).
@@ -202,7 +209,9 @@ const char* ThreadLabel(DWORD thread) {
 }
 
 // The game's frame-generation configure call: logged, and in VR held in pass-through.
-// Returns the description to send on (the game's own, or `copy`).
+// Returns the description to send on (the game's own, or `copy`), or null in VR for a call that
+// does not read as AMD's layout: it is not sent on (FrameGenPolicy.h Decide), so the proxy keeps
+// its last held-off configure and never makes frames.
 const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::ConfigureDescFrameGen* copy) {
     const auto* d = reinterpret_cast<const framegen::ConfigureDescFrameGen*>(desc);
     const framegen::Decision decision = framegen::Decide(g_vr, desc, d);
@@ -213,7 +222,7 @@ const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::Configur
                        decision.verdict == framegen::Verdict::AlreadyOff ||
                        decision.verdict == framegen::Verdict::Flat;
     const bool on = known && d->frameGenerationEnabled != 0;
-    bool first = false, changed = false, hold = false;
+    bool first = false, changed = false, hold = false, oddRect = false;
     const char* why = nullptr;
     {
         std::lock_guard lock(g_fg.lock);
@@ -223,6 +232,11 @@ const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::Configur
         if (known) g_fg.gameOn = on;
         g_fg.seen = true;
         ++g_fg.n.configures;
+        if (decision.oddRect) {
+            ++g_fg.n.oddRect;
+            oddRect = !g_fg.loggedOddRect;
+            g_fg.loggedOddRect = true;
+        }
         ++g_fg.windowConfigures;
         switch (decision.verdict) {
             case framegen::Verdict::HoldOff:
@@ -259,15 +273,32 @@ const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::Configur
         }
     }
     if (changed) Log("framegen: the game turned its frame generation %s (thread %lu)", on ? "ON" : "off", thread);
-    if (hold) Log("framegen: the game's frame generation is ON; the mod keeps it in passthrough in VR");
-    if (why) {
-        Log("framegen: a frame-generation configure call was LEFT ALONE: %s. Frame generation may make "
-            "frames in VR: turn it off in the game's menu (Settings, Graphics)", why);
+    if (hold) {
+        // game-fg: per eye (render/GameFrameGen.h) when game_fg.txt and its conditions hold.
+        Log(gamefg::CurrentMode() == gamefg::Mode::Route
+                ? "framegen: the game's frame generation is ON; in VR it runs per eye (game fg), the proxy in "
+                  "passthrough"
+                : "framegen: the game's frame generation is ON; the mod keeps it in passthrough in VR");
     }
-    if (decision.verdict == framegen::Verdict::HoldOff) {
+    if (oddRect) {
+        const framegen::Rect2D& r = d->generationRect;
+        Log("framegen: the game's configure carries a generation rectangle that is not a picture's (left %d, "
+            "top %d, %dx%d, frame %llu, async %u, flags 0x%X, swapchain %p): the rest is AMD's layout, so it is "
+            "still %s; the copy sends the rectangle empty",
+            r.left, r.top, r.width, r.height, static_cast<unsigned long long>(d->frameID), d->allowAsyncWorkloads,
+            d->flags, d->swapChain,
+            decision.verdict == framegen::Verdict::HoldOff ? "held off in VR" : "sent on (frame generation off)");
+    }
+    if (why) {
+        Log("framegen: a frame-generation configure call was NOT READ and NOT SENT ON: %s. AMD's proxy keeps "
+            "its last configure (held off, or none: passthrough), so frame generation stays off in VR", why);
+    }
+    if (decision.verdict == framegen::Verdict::HoldOff ||
+        (decision.verdict == framegen::Verdict::AlreadyOff && decision.oddRect)) {
         *copy = framegen::HeldOff(*d);
         return &copy->header;
     }
+    if (decision.verdict == framegen::Verdict::Unknown) return nullptr;
     return desc;
 }
 
@@ -354,6 +385,20 @@ ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void*
                 "%ux%u, format %u, flags 0x%X",
                 fgName, static_cast<unsigned>(result), thread, fg->displaySize.width, fg->displaySize.height,
                 fg->maxRenderSize.width, fg->maxRenderSize.height, fg->backBufferFormat, fg->flags);
+            // Which frame generation the driver gave the game (FSR 3.1's, or the driver's FSR 4).
+            if (result == ffx::kOk && g_query && context && *context) {
+                ffx::QueryGetProviderVersion query{};
+                query.header.type = ffx::kQueryGetProviderVersion;
+                if (g_query(context, &query.header) == ffx::kOk && query.versionName) {
+                    char name[64]{};
+                    strncpy_s(name, query.versionName, _TRUNCATE);
+                    Log("framegen: the game's frame generation is %s (provider 0x%llX)%s", name,
+                        static_cast<unsigned long long>(query.versionId),
+                        name[0] == '4' ? ": FSR 4 from the driver" : ": FSR 3.1's");
+                }
+            }
+            // game-fg: the right eye's twin, from the game's own description (render/GameFrameGenGame.h).
+            if (result == ffx::kOk && context && *context) gamefg::NoteGameCreate(*context, desc, memCb);
         } else if ((desc->type & ffx::kEffectMask) == framegen::kEffectSwapchain) {
             // Each of the three swapchain descriptions has the swapchain's out pointer first.
             struct SwapchainOut {
@@ -377,18 +422,26 @@ ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void*
             static_cast<unsigned>(result), up->maxRenderSize.width, up->maxRenderSize.height,
             up->maxUpscaleSize.width, up->maxUpscaleSize.height, up->flags);
         if (result == ffx::kOk) {
+            fsrfg::NoteUpscaleCreate(up->flags, up->maxRenderSize);  // fsr_framegen.txt: flags, quality (fix/fsr-framegen-2)
             LogProvider(context, "at its creation");
             {
                 std::lock_guard lock(g_watch.lock);
                 g_watch.named = context ? *context : nullptr;
             }
-            if (g_perEye && context) MakeTwin(*context, desc, memCb);
+            if (g_perEye && context) {
+                {
+                    std::lock_guard lock(g_eye.lock);
+                    g_eye.createSeen = true;
+                }
+                MakeTwin(*context, desc, memCb);
+            }
         }
     }
     return result;
 }
 
 ffx::ReturnCode HookDestroy(ffx::Context* context, const void* memCb) {
+    gamefg::NoteGameDestroy(context ? *context : nullptr, memCb);  // game-fg: the twin ends with the game's FG context
     ffx::Context twin = nullptr;
     {
         std::lock_guard lock(g_eye.lock);
@@ -429,6 +482,12 @@ ffx::ReturnCode HookConfigure(ffx::Context* context, const ffx::Header* desc) {
         framegen::ConfigureDescFrameGen copy;
         const ffx::Header* send = FrameGenConfigure(desc, &copy);
         PaceOnGameThread();
+        if (!send) return ffx::kOk;  // VR, not read: not sent on (FrameGenConfigure)
+        // game-fg: per eye, the game's context and the twin (render/GameFrameGen.h GameCopy, TwinCopy).
+        ffx::ReturnCode routed = ffx::kOk;
+        if (g_vr && gamefg::Configure(context, *reinterpret_cast<const framegen::ConfigureDescFrameGen*>(desc), &routed)) {
+            return routed;
+        }
         return g_configure(context, send);
     }
     const ffx::ReturnCode result = g_configure(context, desc);
@@ -468,6 +527,7 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
     in.ownPrev[0] = marks.ownPrev[0];
     in.ownPrev[1] = marks.ownPrev[1];
     in.gameReset = up.reset;
+    in.rightOwnCut = marks.rightOwnCut;  // ns-pairs-drop
     in.gameFrameMs = up.frameTimeDelta;
     in.nowMs = now;
     ffx::Context twin = nullptr;
@@ -490,6 +550,7 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
             ++e.n.dispatches[i];
             if (route.reset) ++e.n.resets[i];
             if (route.resetByMod) ++e.n.modResets[i];
+            if (route.cutKept) ++e.n.cutKept;  // ns-pairs-drop
             if (!in.ownPrev[i]) ++e.n.notOwnPrev[i];
             if (route.frameByMod) ++e.n.modFrames[i];
             if (route.sameEyeTwice) ++e.n.twice[i];
@@ -504,12 +565,14 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
         if (now - e.since >= 5000) {
             snprintf(line, sizeof(line),
                      "upscale: fsr per eye: 5 s: left %d dispatches (game's context), right %d (its own); "
-                     "resets left %d right %d (by the mod %d/%d; no own previous camera %d/%d); frame "
+                     "resets left %d right %d (by the mod %d/%d; no own previous camera %d/%d; right "
+                     "kept from native stereo's own cut %d); frame "
                      "time from the mod %d/%d (last %.1f/%.1f ms); jitter left (%.3f, %.3f) right "
                      "(%.3f, %.3f); out of step: left twice %d, right twice %d; not routed %d (not "
                      "native pairs; %d reset); failed %d/%d; %s",
                      e.n.dispatches[0], e.n.dispatches[1], e.n.resets[0], e.n.resets[1], e.n.modResets[0],
-                     e.n.modResets[1], e.n.notOwnPrev[0], e.n.notOwnPrev[1], e.n.modFrames[0], e.n.modFrames[1],
+                     e.n.modResets[1], e.n.notOwnPrev[0], e.n.notOwnPrev[1], e.n.cutKept,
+                     e.n.modFrames[0], e.n.modFrames[1],
                      e.frameMs[0], e.frameMs[1], e.jitter[0].x, e.jitter[0].y, e.jitter[1].x,
                      e.jitter[1].y, e.n.twice[0], e.n.twice[1], e.n.unrouted, e.n.unroutedResets, e.n.failed[0],
                      e.n.failed[1],
@@ -529,6 +592,9 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
         send = &copy.header;
     }
     *out = g_dispatch(route.eye == 1 ? &twin : context, send);
+    // fsr_framegen.txt (render/FsrFrameGenGame.h): this eye's depth and motion vectors kept for
+    // its frame generation, on the game's command list after the dispatch.
+    if (route.routed) fsrfg::NoteUpscaleDispatch(route.eye, up);
     if (*out != ffx::kOk) {
         std::lock_guard lock(g_eye.lock);
         ++g_eye.n.failed[route.eye];
@@ -544,6 +610,14 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
 }
 
 ffx::ReturnCode HookDispatch(ffx::Context* context, const ffx::Header* desc) {
+    // game-fg: the game's frame-generation prepare and present-time generation, per eye in VR
+    // (render/GameFrameGenGame.h); otherwise the game's calls as they are.
+    if (desc && (desc->type == framegen::kDispatchFrameGenPrepare || desc->type == framegen::kDispatchFrameGen)) {
+        ffx::ReturnCode routed = ffx::kOk;
+        const bool handled = desc->type == framegen::kDispatchFrameGenPrepare ? gamefg::Prepare(context, desc, &routed)
+                                                                              : gamefg::Generate(context, desc, &routed);
+        return handled ? routed : g_dispatch(context, desc);
+    }
     if (desc && desc->type == ffx::kDispatchUpscale) {
         const auto* up = reinterpret_cast<const ffx::DispatchDescUpscale*>(desc);
         bool name = false;
@@ -583,6 +657,23 @@ ffx::ReturnCode HookDispatch(ffx::Context* context, const ffx::Header* desc) {
             }
         }
         if (name) LogProvider(context, "at a dispatch");
+        if (name && g_perEye) {
+            // FSR per eye needs the game's create call (the twin is made from its description).
+            // A context the watch never saw made (made before the watch, or its twin failed):
+            // one history for both eyes, said once.
+            bool warn = false, seen = false;
+            {
+                std::lock_guard lock(g_eye.lock);
+                warn = !g_eye.noTwinWarned && (!context || *context != g_eye.game || !g_eye.twin);
+                if (warn) g_eye.noTwinWarned = true;
+                seen = g_eye.createSeen;
+            }
+            if (warn) {
+                Log("upscale: fsr per eye: the game dispatches on an FSR context without a right eye's "
+                    "context (%s): one history for both eyes, as without per_eye (logged once)",
+                    seen ? "its twin was not made, see above" : "the mod did not see it made");
+            }
+        }
         if (report) {
             if (implausible == dispatches) {
                 Log("upscale: fsr: %d dispatches in 5 s; their numbers do not read as expected "
@@ -693,6 +784,10 @@ void InstallWatch(uintptr_t base, bool upscaleWatch) {
         }
         Log(ok ? "upscale: fsr: watching the game's FidelityFX calls (import table; AMD's DLL untouched)"
                : "upscale: fsr: the import table could not be changed: no watch");
+        // fsr_framegen.txt: the DLL's own entry points for the mod's frame-generation contexts.
+        if (ok) fsrfg::SetFfx(g_create, g_destroy, g_configure, g_query, g_dispatch);
+        // game-fg: the same entry points for the game's frame generation per eye.
+        if (ok && configureOk) gamefg::SetFfx(g_create, g_destroy, g_configure, g_query, g_dispatch);
     }
 }
 
@@ -710,6 +805,14 @@ void Install(uintptr_t base, const std::wstring& dir) {
         Log("upscale: fsr per eye: %s", g_perEye
             ? "on: the game's FSR context gets a twin for the right eye when it is made (read at start)"
             : "asked, but native stereo is not on: one context, as the game makes it");
+    }
+    // fsr_framegen.txt (render/FsrFrameGenGame.h): read now; it needs FSR per eye.
+    fsrfg::Install(dir);
+    // game-fg (render/GameFrameGenGame.h): game_fg.txt; per eye needs native stereo `on` and FSR per eye.
+    gamefg::Install(dir, g_nativeAtStart, g_perEye);
+    if (switches::SwitchOn(dir, fsrfg::kSwitchFile) && !g_perEye) {
+        Log("fsr framegen: fsr_framegen.txt is there but FSR per eye is not on (upscale.txt `fsr per_eye` "
+            "with native stereo `on`, at start): no frames made");
     }
     // The mod is in VR here (flat_mode.txt and an unsupported build never start it).
     g_vr = true;
@@ -736,8 +839,13 @@ Settings Current() {
 }
 
 GameView Game() {
-    std::lock_guard lock(g_viewLock);
-    return g_view;
+    GameView view;
+    {
+        std::lock_guard lock(g_viewLock);
+        view = g_view;
+    }
+    view.frameGenPerEye = gamefg::Active();  // game-fg
+    return view;
 }
 
 void SetGamePacer(void (*pace)()) { g_gamePacer.store(pace, std::memory_order_release); }
@@ -799,9 +907,10 @@ bool NotePresent() {
     }
     if (report) {
         const double perFrame = n.configures ? static_cast<double>(n.presents) / n.configures : 0.0;
-        Log("framegen: 5 s: %d configure calls (%d held off, %d already off, %d left alone); %d presents "
-            "(%d on the game's thread, %d on another); %.2f presents a game frame%s; the cap waits %s",
-            n.configures, n.held, n.alreadyOff, n.leftAlone, n.presents, n.presentsGame, n.presentsOther,
+        Log("framegen: 5 s: %d configure calls (%d held off, %d already off, %d not read and not sent on, %d "
+            "with an odd rectangle); %d presents (%d on the game's thread, %d on another); %.2f presents a game "
+            "frame%s; the cap waits %s",
+            n.configures, n.held, n.alreadyOff, n.leftAlone, n.oddRect, n.presents, n.presentsGame, n.presentsOther,
             perFrame,
             perFrame > 1.5 ? " (MADE-UP FRAMES ARE COUNTED: frame generation is making frames)" : "",
             pace == framegen::PaceAt::GameThread ? "on the game's thread" : "at the present");

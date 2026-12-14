@@ -4,6 +4,7 @@
 //   fog_rays=1      the right eye's fog from its own position
 //   own_proxy=1     the right render its own proxy upload buffers
 //   particle_eye=1  the GPU particles' camera at the right eye (with particles=1)
+//   fog_composite=1 the right render's fog composite reads the right eye's own fog shadowing
 
 #include "game/StereoFinishGame.h"
 
@@ -31,6 +32,13 @@ safetyhook::MidHook g_fogRowsHook, g_fogOriginHook, g_fogSunHook, g_cascadeHook;
 std::atomic<bool> g_raysHooked{false};
 safetyhook::MidHook g_particlePositionHook, g_particleOriginHook;
 std::atomic<bool> g_particlesHooked{false};
+safetyhook::MidHook g_compositeHook;
+std::atomic<bool> g_compositeHooked{false};
+// fix/ship-flicker (2026-12-14): the composite's places found (the fog hooked too). Its hook is
+// made only while fog_composite=1 and taken out at fog_composite=0: with the word at 0 nothing of
+// ours sits in the composite's path (it was there read-only from 7f8abc7c on, the suspect of the
+// owner's 16:20 shadow flicker).
+bool g_compositeFound = false;
 
 std::mutex g_wordsLock;
 Words g_words;  // under g_wordsLock
@@ -39,6 +47,7 @@ std::atomic<bool> g_fogHistory{false};
 std::atomic<bool> g_fogRays{false};
 std::atomic<bool> g_ownProxy{false};
 std::atomic<bool> g_particleEye{false};
+std::atomic<bool> g_fogComposite{false};
 
 // The second render (BeforeSecond .. AfterSecond), and the right eye's offset when folded.
 std::atomic<bool> g_inSecond{false};
@@ -61,6 +70,14 @@ std::atomic<DWORD> g_fogThread{0};
 std::atomic<bool> g_fogSwapped{false};    // our histories swapped in for it
 alignas(16) uint8_t g_fogSaved[4][kTextureObject] = {};  // the game's, while ours are in
 std::atomic<bool> g_fogRaysNow{false};    // it is given the unfolded camera
+std::atomic<int> g_fogPassP{0};           // the parity the running pass took
+
+// The right render's fog pass as it left (fix/ns-canopy-light): its ShadowAccum pair in slot order,
+// the frame counter and the parity it ran at. Written at its end, read by that render's composite
+// (later, any thread): published by g_rightOutCounter (0 while being written).
+alignas(16) uint8_t g_rightOut[2][kTextureObject] = {};
+std::atomic<uint32_t> g_rightOutCounter{0};
+std::atomic<int> g_rightOutP{0};
 
 // --- The proxy buffers ---------------------------------------------------------------------------------
 alignas(16) uint8_t g_proxy[kProxyBufferCount][stereobuf::kBufferObject] = {};
@@ -75,6 +92,9 @@ struct Counts {
     std::atomic<uint64_t> raysRight{0}, raysCascades{0};
     std::atomic<uint64_t> proxyIn{0}, proxyBack{0}, proxyRefused{0}, proxyRemade{0};
     std::atomic<uint64_t> particlePositions{0}, particleOrigins{0}, particleOther{0};
+    // The composite (counted with fog_history=1, the word or not: the probe of the canopy light).
+    std::atomic<uint64_t> compositeLeft{0}, compositeRightOther{0}, compositeReplaced{0},
+        compositeBadSlot{0}, compositeOtherCamera{0}, compositeOwnAlready{0};
 };
 Counts g_n;
 
@@ -237,6 +257,7 @@ void OnFogEnter(SafetyHookContext& ctx) {
         return;
     }
     p &= 1;
+    g_fogPassP.store(p, std::memory_order_relaxed);
     // The game made its textures again: no eye's order is known any more.
     const uint64_t set = HandleSet(slots);
     if (g_fogLastSeen.exchange(set, std::memory_order_relaxed) != set) {
@@ -284,6 +305,15 @@ void OnFogEnter(SafetyHookContext& ctx) {
     g_n.fogRight.fetch_add(1, std::memory_order_relaxed);
 }
 
+}  // namespace
+
+bool FogOwnNow() {
+    return g_fogSwapped.load(std::memory_order_acquire) &&
+           g_fogThread.load(std::memory_order_relaxed) == GetCurrentThreadId();
+}
+
+namespace {
+
 bool FogRaysHere() {
     return g_fogRaysNow.load(std::memory_order_acquire) &&
            g_fogThread.load(std::memory_order_relaxed) == GetCurrentThreadId();
@@ -328,10 +358,58 @@ void OnFogLeave(SafetyHookContext&) {
     g_fogRaysNow.store(false, std::memory_order_release);
     if (g_fogSwapped.exchange(false, std::memory_order_acq_rel)) {
         uint8_t ours[4][kTextureObject];
-        if (Read(FogSlots(), ours, sizeof(ours))) std::memcpy(g_fogBlock[2], ours, sizeof(ours));
+        if (Read(FogSlots(), ours, sizeof(ours))) {
+            std::memcpy(g_fogBlock[2], ours, sizeof(ours));
+            // fix/ns-canopy-light: what this render's composite should read.
+            g_rightOutCounter.store(0, std::memory_order_release);
+            std::memcpy(g_rightOut, ours, sizeof(g_rightOut));
+            g_rightOutP.store(g_fogPassP.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            g_rightOutCounter.store(Counter(), std::memory_order_release);
+        }
         Write(FogSlots(), g_fogSaved, sizeof(g_fogSaved));
     }
     g_fogThread.store(0, std::memory_order_relaxed);
+}
+
+// --- The fog's composite (fix/ns-canopy-light) ----------------------------------------------------------
+
+// +0x741D93 (kCompositeRead): the composite loaded ShadowAccum[1 - p] into xmm0, xmm1; rcx is
+// (1 - p) * 0x20, rbx the camera.
+void OnCompositeRead(SafetyHookContext& ctx) {
+    if (!g_fogHistory.load(std::memory_order_relaxed)) return;
+    if (static_cast<uintptr_t>(ctx.rbx) != MainCamera()) {
+        g_n.compositeOtherCamera.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    const uint32_t counter = Counter();
+    const uint32_t at = g_rightOutCounter.load(std::memory_order_acquire);
+    const CompositeRead v = CompositeVerdict(at != 0, at, g_rightOutP.load(std::memory_order_relaxed),
+                                             counter, static_cast<uint64_t>(ctx.rcx));
+    if (v == CompositeRead::BadSlot) {
+        g_n.compositeBadSlot.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (v == CompositeRead::NotOurs) {
+        // The left render's (or a right render without its own fog pass).
+        (g_inSecond.load(std::memory_order_acquire) ? g_n.compositeRightOther : g_n.compositeLeft)
+            .fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    const int slot = static_cast<int>(ctx.rcx >> 5);
+    uint8_t loaded[kTextureObject];
+    std::memcpy(loaded, ctx.xmm0.u8, 16);
+    std::memcpy(loaded + 16, ctx.xmm1.u8, 16);
+    if (std::memcmp(loaded, g_rightOut[slot], kTextureObject) == 0) {
+        g_n.compositeOwnAlready.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (!g_fogComposite.load(std::memory_order_relaxed)) {
+        g_n.compositeRightOther.fetch_add(1, std::memory_order_relaxed);  // the probe: the left eye's
+        return;
+    }
+    std::memcpy(ctx.xmm0.u8, g_rightOut[slot], 16);
+    std::memcpy(ctx.xmm1.u8, g_rightOut[slot] + 16, 16);
+    g_n.compositeReplaced.fetch_add(1, std::memory_order_relaxed);
 }
 
 // --- The proxy buffers ---------------------------------------------------------------------------------
@@ -444,6 +522,8 @@ const char* State(bool hooked, bool on, const char* what) {
 
 }  // namespace
 
+void SetCompositeHook(bool want);
+
 void Hook(uintptr_t base, const Places& places) {
     g_base = base;
     g_places = places;
@@ -480,6 +560,14 @@ void Hook(uintptr_t base, const Places& places) {
     Log("sync stereo: B12-D places: the fog's rays (+0x%X, +0x%X, +0x%X, the cascades' +0x%X) %s",
         kFogRows, kFogOrigin, kFogSunOrigin, kCascadeOrigin,
         g_raysHooked.load() ? "hooked" : "NOT hooked");
+    g_compositeFound = g_fogHooked.load() && places.composite;
+    Log("sync stereo: ns-canopy places: the fog's composite (+0x%X, its read of ShadowAccum[1 - p] "
+        "+0x%X, its cut +0x%X) %s",
+        kComposite, kCompositeRead, kCompositeCut,
+        g_compositeFound   ? "found (hooked only while fog_composite=1)"
+        : places.composite ? "found but the fog is NOT hooked (fog_composite= does nothing)"
+                           : "NOT found (fog_composite= does nothing)");
+    SetCompositeHook(g_fogComposite.load(std::memory_order_relaxed));  // words read before
     Log("sync stereo: B12-D places: the proxy upload buffers (+0x%X) %s", kProxyObject,
         places.proxy ? "found" : "NOT found");
     if (places.particles) {
@@ -500,7 +588,28 @@ void Hook(uintptr_t base, const Places& places) {
                                  : "NOT found");
 }
 
+// fog_composite=: the composite's hook made at 1 and taken out at 0 (fix/ship-flicker).
+void SetCompositeHook(bool want) {
+    if (want == g_compositeHooked.load(std::memory_order_acquire) || !g_compositeFound) return;
+    if (want) {
+        g_compositeHook = safetyhook::create_mid(
+            reinterpret_cast<void*>(g_base + kCompositeRead), &OnCompositeRead);
+        g_compositeHooked.store(static_cast<bool>(g_compositeHook), std::memory_order_release);
+        Log("sync stereo: ns-canopy: the fog composite's hook (+0x%X) %s", kCompositeRead,
+            g_compositeHooked.load() ? "made (fog_composite=1)" : "FAILED to be made");
+    } else {
+        g_compositeHooked.store(false, std::memory_order_release);
+        g_compositeHook = {};
+        Log("sync stereo: ns-canopy: the fog composite's hook (+0x%X) taken out (fog_composite=0): "
+            "the composite runs as the game's",
+            kCompositeRead);
+    }
+}
+
 void Unhook() {
+    g_compositeHook = {};
+    g_compositeHooked.store(false, std::memory_order_release);
+    g_compositeFound = false;
     g_fogEnterHook = {};
     g_fogLeaveHook = {};
     g_fogHooked.store(false, std::memory_order_release);
@@ -542,6 +651,16 @@ void Apply(bool there, const std::string& text) {
     Log("sync stereo: B12-D words: particle_eye=%d (%s)", w.particleEye ? 1 : 0,
         State(g_particlesHooked.load(), w.particleEye,
               "the right eye's particles at its own position (needs particles=1)"));
+    g_fogComposite.store(w.fogComposite, std::memory_order_relaxed);
+    SetCompositeHook(w.fogComposite);
+    Log("sync stereo: ns-canopy words: fog_composite=%d (%s)", w.fogComposite ? 1 : 0,
+        !g_compositeFound ? "its places were NOT found: nothing changes"
+        : !w.fogComposite ? "no hook in the fog composite: the right render's composite reads the "
+                            "game's slot, the left eye's sun shadowing of the tick before (as before)"
+        : !g_compositeHooked.load() ? "its hook could NOT be made: nothing changes"
+        : !w.fogHistory           ? "needs fog_history=1: nothing changes without it"
+                                  : "the right render's fog composite reads the sun shadowing its "
+                                    "own fog pass wrote; its cut path sees no cut of ours");
 }
 
 void BeforeSecond(bool folded, const float d[3]) {
@@ -582,6 +701,16 @@ void Log10s() {
             "game's remade",
             g_places.proxy ? "" : " (NOT found)", Take(n.proxyIn), Take(n.proxyBack),
             Take(n.proxyRefused), Take(n.proxyRemade));
+    }
+    if (g_fogHistory.load() && g_compositeHooked.load()) {
+        Log("sync stereo: ns-canopy 10 s: fog_composite=%d: the fog composite's sun shadowing: %llu "
+            "left renders (the left eye's own), %llu right renders given the right eye's own, %llu "
+            "right renders reading the LEFT eye's (%s), %llu already the right eye's, %llu with an "
+            "odd slot, %llu on another camera",
+            g_fogComposite.load() ? 1 : 0, Take(n.compositeLeft), Take(n.compositeReplaced),
+            Take(n.compositeRightOther),
+            g_fogComposite.load() ? "no own fog pass this tick" : "the canopy light's cause",
+            Take(n.compositeOwnAlready), Take(n.compositeBadSlot), Take(n.compositeOtherCamera));
     }
     if (g_particleEye.load()) {
         Log("sync stereo: B12-D 10 s: particle_eye=1%s: %llu positions, %llu origins, %llu on "

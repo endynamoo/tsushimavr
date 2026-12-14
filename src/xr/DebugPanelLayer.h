@@ -65,6 +65,10 @@ void Destroy();
 // (0: until the game closes). A later call replaces it. Not in safe mode (no layer).
 void ShowAlert(const std::string& title, const std::string& body, uint64_t ms);
 
+// Any thread: the current alert taken down (the panel's own text again) if its title is `title`;
+// any other alert is left. An alert whose time is over is never shown again either way.
+void ClearAlert(const std::string& title);
+
 // Any thread: a short line (a new item: game/ItemBanner.h) on a strip of its own at `yawDeg`
 // left of the view's centre and `pitchDeg` up (negative: down), for `ms` of it in the headset,
 // whether debug_panel.txt is on or not; the panel stays as it is. A later call replaces it. Not in
@@ -75,7 +79,11 @@ void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchD
 // new text, its place kept while it is up (no jump), `ms` more of it from now; the old text stays
 // in the headset until the new one is drawn. False (nothing done) while a ShowBanner banner (a
 // new item) is in its time: the item's banner is never replaced by it.
-bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg);
+// `size`: the strip's (BannerSize); TwoRows takes up to two lines split at '\n' (debug/DebugPanel.h
+// kTwoRowBanner: the training yard's coach).
+enum class BannerSize : uint8_t { Line, TwoRows };
+bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg,
+                  BannerSize size = BannerSize::Line);
 
 // The banner's quad for this frame, while it is in its time (as Layer). XR thread.
 bool BannerLayer(XrSpace space, const float head[3], const float headOrientation[4],

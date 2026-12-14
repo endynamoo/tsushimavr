@@ -102,6 +102,9 @@ void TestTable() {
     // The owner's decisions (docs/CONTROLS.md): no grip guards, the challenge marked changing.
     for (const Control& c : kControls) {
         Check("decisions: no guard by grip", std::wcscmp(c.label, L"Guard") != 0);
+        // 2026-12-14: an empty right grip is no RB (it threw a kunai at every press).
+        Check("decisions: no empty right grip RB", std::wcscmp(c.label, L"Chosen tool") != 0 &&
+                                                       std::wcscmp(c.how, L"Empty right grip") != 0);
         if (c.group == Group::Standoffs) Check("decisions: the challenge is changing", c.status == Status::Changing);
         if (std::wcscmp(c.label, L"Start challenge") == 0) {
             Check("decisions: the challenge starts with the thumb rest", c.part == Part::ThumbRest);
@@ -428,10 +431,10 @@ void TestArt() {
         Check("art: body rows", ArtOf(Row(label)).body);
     }
     // Look-alike grips told apart by where.
-    Check("art: hip, back, chest, scabbard",
+    Check("art: hip, back, waist, scabbard",
           std::wcscmp(ArtOf(Row(L"Take arrow")).spotTag, L"hip") == 0 &&
               std::wcscmp(ArtOf(Row(L"Take bow")).spotTag, L"back") == 0 &&
-              std::wcscmp(ArtOf(Row(L"Sticky bomb")).spotTag, L"chest") == 0 &&
+              std::wcscmp(ArtOf(Row(L"Sticky bomb")).spotTag, L"waist") == 0 &&
               std::wcscmp(ArtOf(Row(L"Hold scabbard")).spotTag, L"scabbard") == 0);
     Check("art: swing and thrust differ", std::wcscmp(ArtOf(Row(L"Light attack")).actionTag,
                                                       ArtOf(Row(L"Stab")).actionTag) != 0);

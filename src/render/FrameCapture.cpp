@@ -1,4 +1,6 @@
 #include "render/FrameCapture.h"
+#include "render/FsrFrameGenGame.h"
+#include "render/GameFrameGenGame.h"  // game-fg
 
 #include <windows.h>
 #include <d3d12.h>
@@ -16,6 +18,9 @@
 #include "render/ControllerPainter.h"
 #include "render/GadgetMesh.h"
 #include "render/HudSplit.h"
+#include "render/CaptureRecovery.h"  // fix/ui-window-handoff
+#include "render/UiCapture.h"  // vr-ui-capture
+#include "render/UiCaptureRules.h"
 #include "render/HudSplitRules.h"
 #include "render/HudTint.h"
 #include "render/GameDepthCopy.h"
@@ -64,6 +69,7 @@ struct State {
     Slot slots[kSlots];
     int held[2] = {-1, -1};  // owned by the XR thread until its next Acquire
     Stats stats;
+    recovery::Failures failures;  // fix/ui-window-handoff: the failed recordings, for the log
 
     // The sparks in the window.
     sparks::Painter painter;
@@ -168,7 +174,13 @@ bool PrepareSlot(Slot& slot, ID3D12Device* device, const D3D12_RESOURCE_DESC& so
         if (FAILED(hr)) {
             return LogOnce(&loggedList, "command list creation failed", hr);
         }
-        slot.list->Close();
+        // fix/ui-window-handoff: a list left open can never have its allocator reset again.
+        hr = slot.list->Close();
+        if (FAILED(hr)) {
+            slot.list.Reset();
+            slot.allocator.Reset();
+            return LogOnce(&loggedList, "a new command list could not be closed", hr);
+        }
     }
     if (slot.texture) {
         const D3D12_RESOURCE_DESC have = slot.texture->GetDesc();
@@ -703,6 +715,9 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     if (!backbuffer || !presentQueue) {
         return;
     }
+    // vr-ui-capture (ui_window.txt): this image's UI for the window, once a tick, a fence on this
+    // queue after the game's own work saying when the GPU has drawn it. Before any skip below.
+    uicapture::Publish(presentQueue, presentFrame, view);
     ComPtr<ID3D12Device> device;
     if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device)))) {
         return;
@@ -722,19 +737,16 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     ReadStrips(s, completed);  // before a slot and its strip are reused
     ReadTints(s, completed);   // the same for the hit tint guard's rows
     NoteTintChange(s, s.tint.Tick(GetTickCount64()), nullptr, presentFrame, GetTickCount64());
-    int pick = -1;
+    // Keep the three newest images, so a finished eye is not recycled while its partner is still
+    // being rendered or copied (CaptureRecovery.h PickSlot).
+    recovery::SlotView views[kSlots];
     for (int i = 0; i < kSlots; ++i) {
-        // Keep the three newest images, so a finished eye is not recycled while
-        // its partner is still being rendered or copied.
-        if (i == s.held[0] || i == s.held[1] || s.slots[i].recording ||
-            s.slots[i].fenceValue > completed ||
-            (s.slots[i].fenceValue && s.slots[i].fenceValue + 3 > s.lastValue)) {
-            continue;
-        }
-        if (pick < 0 || s.slots[i].fenceValue < s.slots[pick].fenceValue) {
-            pick = i;
-        }
+        views[i].held = i == s.held[0] || i == s.held[1];
+        views[i].recording = s.slots[i].recording;
+        views[i].fenceValue = s.slots[i].fenceValue;
+        views[i].ready = s.slots[i].fenceValue <= completed;
     }
+    const int pick = recovery::PickSlot(views, kSlots, s.lastValue);
     if (pick < 0) {
         ++s.stats.skipped;
         return;
@@ -744,10 +756,31 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.fenceValue = 0;
     slot.recording = true;
     lock.unlock();
-    const auto skip = [&] {
+    // fix/ui-window-handoff (CaptureRecovery.h): a failed recording costs this image only. The
+    // slot's allocator and list are made again when the list was left open (it never ran on the
+    // GPU), and the UI capture stands down if it was on.
+    bool usedUiCapture = false;  // this image's slot took the UI capture's clean menu path
+    const auto skip = [&](recovery::Step step, HRESULT hr) {
+        if (recovery::RemakeList(step)) {
+            slot.list.Reset();
+            slot.allocator.Reset();
+        }
+        const bool uiWorking = uicapture::Working();
+        if (recovery::StandDownUiCapture(step, uiWorking)) {
+            uicapture::StandDown(usedUiCapture ? "the capture's copy of an image failed, on the window's clean menu path"
+                                               : "the capture's copy of an image failed while the window was on");
+        }
         std::lock_guard relock(s.mutex);
         slot.recording = false;
         ++s.stats.skipped;
+        ++s.stats.failed;
+        if (s.failures.Note()) {
+            Log("capture: the copy of image %llu failed at %s (0x%08X) in slot %d%s%s; %s",
+                static_cast<unsigned long long>(presentFrame), recovery::StepName(step), static_cast<unsigned>(hr),
+                pick, usedUiCapture ? ", the UI capture's clean menu path" : "",
+                uiWorking ? ", the UI capture on (it stands down: the window hides, today's images)" : "",
+                recovery::RemakeList(step) ? "its allocator and list are made again" : "the slot is tried again");
+        }
     };
     const D3D12_RESOURCE_DESC source = backbuffer->GetDesc();
     // resolution.txt's safety net (bout 246): when the game draws only a part of the swapchain
@@ -764,9 +797,16 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         shown.Height = drawn.size.height;
         part = &partBox;
     }
-    if (!PrepareSlot(slot, device.Get(), shown) || FAILED(slot.allocator->Reset()) ||
-        FAILED(slot.list->Reset(slot.allocator.Get(), nullptr))) {
-        skip();
+    if (!PrepareSlot(slot, device.Get(), shown)) {
+        skip(recovery::Step::Prepare, E_FAIL);
+        return;
+    }
+    if (const HRESULT hr = slot.allocator->Reset(); FAILED(hr)) {
+        skip(recovery::Step::AllocatorReset, hr);
+        return;
+    }
+    if (const HRESULT hr = slot.list->Reset(slot.allocator.Get(), nullptr); FAILED(hr)) {
+        skip(recovery::Step::ListReset, hr);
         return;
     }
 
@@ -788,7 +828,13 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     // CleanWorld). no_clean_world.txt turns it off.
     const bool cleanWorld = split && [&] {
         const D3D12_RESOURCE_DESC before = split.before->GetDesc();
-        return hudsplit::CleanWorld(hudsplit::WorldWithoutUi(), view.vr, true,
+        // vr-ui-capture: with the window on (menus=window), a menu's image too when the window
+        // has its UI, so the UI is never in the window and the floating screen at once.
+        const bool cleanView = uicapture::CleanView(view.vr, uicapture::Working(),
+                                                    uicapture::MenusInWindow(),
+                                                    !view.vr && uicapture::HaveForPresent(presentFrame));
+        usedUiCapture = cleanView && !view.vr;
+        return hudsplit::CleanWorld(hudsplit::WorldWithoutUi(), cleanView, true,
                                     before.Width == source.Width &&
                                         before.Height == source.Height &&
                                         before.Format == source.Format);
@@ -827,6 +873,27 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     const bool hudNothing = hudsplit::Choose(hudsplit::Working(), haveBeforeUi) ==
                             hudsplit::HudSource::Nothing;
     const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
+    // Native stereo (native_stereo.txt with depth_state=) or the gadget meshes' depth
+    // (game_depth.txt): the main depth of this same frame, on the same queue after the game's own
+    // work, into the slot's depth texture. Its barriers move the game's buffer from the state the
+    // file gives to COPY_SOURCE and back (GameDepthCopy.h). Recorded before the window's meshes
+    // (fix/gadget-render), so recordings show them behind the game's surfaces as the headset does.
+    bool depthCopied = false;
+    if (maindepth::CopyWanted()) {
+        if (ID3D12Resource* main = maindepth::Acquire(static_cast<uint32_t>(shown.Width),
+                                                      shown.Height)) {
+            // native_stereo.txt's state, or game_depth.txt's (the gadget meshes').
+            uint32_t state = 0;
+            bool byBuffer = false;
+            depthCopied = maindepth::CopyState(&state, &byBuffer) &&
+                          slot.depth.Record(device.Get(), slot.list.Get(), main,
+                                            static_cast<D3D12_RESOURCE_STATES>(state),
+                                            byBuffer ? gamedepth::CopyWay::Buffer
+                                                     : gamedepth::CopyWay::Direct);
+            main->Release();
+        }
+        maindepth::NoteCopy(depthCopied);
+    }
     // After the copy: the headset draws its own.
     D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
     D3D12_RESOURCE_STATES slotState = D3D12_RESOURCE_STATE_COPY_DEST;
@@ -869,8 +936,16 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                 slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             slot.list->ResourceBarrier(1, &read);
             slotState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            // game_depth.txt: the game's depth of this image, copied above (as the headset's).
+            const gamedepth::FileSettings windowDepth = maindepth::GameDepth();
+            gadgetmesh::GameDepthInput windowDepthInput;
+            windowDepthInput.texture = slot.depth.Texture();
+            windowDepthInput.params = gamedepth::ParamsFor(windowDepth.depth);
+            windowDepthInput.dropOccluders = !windowDepth.keepOccluders;
+            const bool windowUsesDepth = depthCopied && windowDepth.depth.on && windowDepthInput.texture;
             s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(shown.Width),
-                          static_cast<uint32_t>(shown.Height), slot.texture.Get());
+                          static_cast<uint32_t>(shown.Height), slot.texture.Get(),
+                          windowUsesDepth ? &windowDepthInput : nullptr);
         }
     }
     // Chi-Homura's own fire, where the 3D view is (recordings: window_sparks.txt).
@@ -949,38 +1024,22 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         const D3D12_RECT corner{0, 0, controlleroverlay::kEyeTagPx, controlleroverlay::kEyeTagPx};
         slot.list->ClearRenderTargetView(rtv, view.eye == 1 ? white : black, 1, &corner);
     }
+    // game-fg: this eye's generation from the game's own frame generation takes this image (copied
+    // into its own presentColor on this list; its recorded generation runs right after the list).
+    const uint64_t fgGame = gamefg::AtCapture(device.Get(), slot.list.Get(), slot.texture.Get(), &slotState,
+                                              view.pair != 0 ? static_cast<int>(view.eye) : -1);
     D3D12_RESOURCE_BARRIER end[2] = {
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
         Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};
     slot.list->ResourceBarrier(2, end);
-    // Native stereo (native_stereo.txt with depth_state=) or the gadget meshes' depth
-    // (game_depth.txt): the main depth of this same frame, on the same queue after the game's own
-    // work, into the slot's depth texture. Its barriers move the game's buffer from the state the
-    // file gives to COPY_SOURCE and back (GameDepthCopy.h). The window's meshes above are drawn
-    // before it, so recordings show them without the game's depth.
-    bool depthCopied = false;
-    if (maindepth::CopyWanted()) {
-        if (ID3D12Resource* main = maindepth::Acquire(static_cast<uint32_t>(shown.Width),
-                                                      shown.Height)) {
-            // native_stereo.txt's state, or game_depth.txt's (the gadget meshes').
-            uint32_t state = 0;
-            bool byBuffer = false;
-            depthCopied = maindepth::CopyState(&state, &byBuffer) &&
-                          slot.depth.Record(device.Get(), slot.list.Get(), main,
-                                            static_cast<D3D12_RESOURCE_STATES>(state),
-                                            byBuffer ? gamedepth::CopyWay::Buffer
-                                                     : gamedepth::CopyWay::Direct);
-            main->Release();
-        }
-        maindepth::NoteCopy(depthCopied);
-    }
-    if (FAILED(slot.list->Close())) {
-        skip();
+    if (const HRESULT hr = slot.list->Close(); FAILED(hr)) {
+        skip(recovery::Step::Close, hr);
         return;
     }
 
     ID3D12CommandList* lists[] = {slot.list.Get()};
     presentQueue->ExecuteCommandLists(1, lists);
+    gamefg::AfterCapture(presentQueue);  // game-fg: before the slot's fence, so it covers the made frame
     lock.lock();
     slot.recording = false;
     slot.fenceValue = ++s.lastValue;
@@ -1006,7 +1065,18 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     s.neutralUi = tintGuard;
     slot.frame.depth = depthCopied;
     slot.frame.view = view;
+    // fsr_framegen.txt: the ticket of this eye's last FSR dispatch (render/FsrFrameGenGame.h).
+    slot.frame.fgTicket = fsrfg::TicketAtPresent(view.pair != 0 ? view.eye : 1);
+    slot.frame.fgGame = fgGame;
     ++s.stats.submitted;
+    // fix/ui-window-handoff: failures past the first few, counted every 10 s while they go on.
+    const uint64_t nowMs = GetTickCount64();
+    if (s.failures.CountDue(nowMs)) {
+        Log("capture: %u more copies of an image failed in the last 10 s (%u since the start; each "
+            "cost its image only)",
+            s.failures.pending, s.failures.total);
+        s.failures.Taken(nowMs);
+    }
 }
 
 bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descriptorSize,

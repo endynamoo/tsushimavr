@@ -131,11 +131,11 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"jump-climb.gif"},
     {Group::Basics, L"Interact", L"Y button", L"Y",
      Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"interact.gif"},
-    // Or a tap of the right stick click (the owner, 2026-12-06): the game's crouch toggled
-    // through its own pad object (input::ToggleCrouch), so the tap no longer passes R3.
-    {Group::Basics, L"Crouch", L"Crouch, or tap right stick in", L"B, crouches Jin (sneak.txt)",
+    // Or a tap of the right stick click (the owner, 2026-12-06), through the crouch's one decision
+    // (game/Crouch.h), which presses the game's toggle through its own pad object.
+    {Group::Basics, L"Crouch", L"Crouch, or tap right stick in", L"B, crouches the samurai (sneak.txt)",
      Hand::None, Part::None, Spot::None, Motion::Crouch, L"no_leg_follow.txt", Status::New, Default::On, L"crouch.gif"},
-    {Group::Basics, L"D-pad", L"Hold right stick in, tilt left", L"D-pad",
+    {Group::Basics, L"D-pad", L"Hold R stick in, push L stick", L"D-pad",
      Hand::Both, Part::DPad, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     // Raiken (Raiken.h): Mushin for the fists.
     {Group::Basics, L"Raiken", L"Fists at ribs, thumbs on rests", L"None",
@@ -258,18 +258,26 @@ inline constexpr Control kControls[] = {
     // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver).
     {Group::Gadgets, L"Map scroll", L"Grip right forearm, hold", L"View",
      Hand::Left, Part::Grip, Spot::RightForearm, Motion::None, L"map_scroll.txt", Status::New, Default::Option, nullptr},
-    {Group::Gadgets, L"Sticky bomb", L"Grip right chest, throw", L"RB",
-     Hand::Right, Part::Grip, Spot::RightChest, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"sticky-bomb.gif"},
-    {Group::Gadgets, L"Smoke bomb", L"Grip right shoulder, throw", L"RB",
-     Hand::Right, Part::Grip, Spot::RightShoulder, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"smoke-bomb.gif"},
+    // 2026-12-14 (the owner): the bombs moved to the belt beside the gourd (TorsoGadgets.h kPlaces):
+    // from the right hip going left, the gourd, the smoke bomb, the sticky bomb.
+    {Group::Gadgets, L"Sticky bomb", L"Grip belt front, throw", L"RB",
+     Hand::Right, Part::Grip, Spot::Waist, Motion::Throw, L"torso_gadgets.txt", Status::New, Default::On, L"sticky-bomb.gif"},
+    {Group::Gadgets, L"Smoke bomb", L"Grip belt by gourd, throw", L"RB",
+     Hand::Right, Part::Grip, Spot::Waist, Motion::Throw, L"torso_gadgets.txt", Status::New, Default::On, L"smoke-bomb.gif"},
     {Group::Gadgets, L"Take gourd", L"Grip low on right hip", L"None",
      Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"torso_gadgets.txt", Status::Changing, Default::On, L"take-gourd.gif"},
     {Group::Gadgets, L"Heal", L"Gourd at mouth, trigger", L"D-pad down",
      Hand::Right, Part::Trigger, Spot::Mouth, Motion::None, L"torso_gadgets.txt", Status::Tested, Default::On, L"heal.gif"},
+    // back_slot.txt (game/BackSlot.h, 2026-12-14): a taken enemy weapon on the back (a shield
+    // onto the left forearm), and back into the hand.
+    {Group::Gadgets, L"Sling weapon", L"Let go behind right shoulder", L"None",
+     Hand::Either, Part::Grip, Spot::RightShoulder, Motion::Drop, L"back_slot.txt", Status::New, Default::On, nullptr},
+    {Group::Gadgets, L"Take from back", L"Grip behind right shoulder", L"None",
+     Hand::Either, Part::Grip, Spot::RightShoulder, Motion::Pull, L"back_slot.txt", Status::New, Default::On, nullptr},
     {Group::Gadgets, L"Put back", L"Let go slowly", L"None",
      Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"torso_gadgets.txt", Status::Tested, Default::On, L"put-back.gif"},
-    {Group::Gadgets, L"Chosen tool", L"Empty right grip", L"RB",
-     Hand::Right, Part::Grip, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"chosen-tool.gif"},
+    // No "Chosen tool" row: an empty right grip is no RB any more (2026-12-14, it threw a kunai
+    // at every press; SwordButtons.h). Gadgets come only from the body.
     // --- Menus -------------------------------------------------------------------------------
     // Since the hand signs (2026-12-07) the prayer clap is the seal stance's (hand_signs.txt):
     // the guide opens by itself once, and the launcher's Controls page has it any time; B (or
@@ -282,6 +290,10 @@ inline constexpr Control kControls[] = {
     // menu_button.txt, a file the launcher has no control for yet; its Game menu row opens the
     // game's own pause menu, Map its map).
     {Group::Menus, L"VR menu, pause", L"Left menu button", L"Start",
+     Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
+    // The training yard (2026-12-14, a beta gate; PracticeYard.h, TrainingYard.h): its page in the VR
+    // menu starts it where you stand, with dummies and a lesson strip.
+    {Group::Menus, L"Training yard", L"Menu button, Training yard", L"None",
      Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     {Group::Menus, L"Choose", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
@@ -304,16 +316,18 @@ inline constexpr int kControlCount = static_cast<int>(sizeof(kControls) / sizeof
 // Every "thumb rest" above (the horse call, the one-hand seal, Raiken, Ibuki, the challenge, the
 // map at the quiver) is, on controllers without one (PSVR2 Sense, Valve Index, Pico 4, Quest 1 /
 // Rift S...), the thumb resting on the stick: touched, not pressed, not pushed. The Controls page
-// says so under its tabs, beside the Thumb rest pick (Auto, Yes or No), which writes
+// says so under its tabs, beside the Thumb rest pick (Yes or No), which writes
 // thumb_rest.txt (LauncherCore.h ThumbRestChoices; a player's pick, PlayerPickFiles).
 inline constexpr const wchar_t* kThumbRestLabel = L"\U0001F9EA Thumb rest";
 inline constexpr const wchar_t* kThumbRestNote =
-    L"No thumb rest on your controllers? Rest your thumb on the stick instead: touched, not pressed.";
+    L"No thumb rest on your controllers? Pick No and rest your thumb on the stick: touched, not pressed.";
 inline constexpr const wchar_t* kThumbRestTip =
     L"Gestures that use the thumb rest (call horse, the one-hand seal, Raiken, Ibuki, start challenge, "
     L"the map at the quiver) use the thumb resting on the stick on controllers without one.\n"
-    L"Auto: the mod finds out for each controller.\nYes: your controllers have a thumb rest.\n"
-    L"No: they don't; rest your thumb on the stick (touched, not pressed, not pushed).";
+    L"Yes: your controllers have a thumb rest (Quest Touch).\n"
+    L"No: they don't (PSVR2 Sense, Index, WMR, Vive wands); rest your thumb on the stick (touched, not pressed, "
+    L"not pushed).\nThe mod never switches by itself; the launcher warns under Play when your controllers say "
+    L"otherwise.";
 
 // --- The first launch ------------------------------------------------------------------------
 //

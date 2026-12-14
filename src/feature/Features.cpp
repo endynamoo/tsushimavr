@@ -2,6 +2,7 @@
 
 #include "game/ArrowDeflect.h"
 #include "game/BattlefieldDeadGame.h"
+#include "game/SpawnZonesGame.h"
 #include "game/BigJumpGame.h"
 #include "game/BlockHit.h"
 #include "game/BloodGame.h"
@@ -27,6 +28,7 @@
 #include "game/RaikenGame.h"
 #include "game/IbukiGame.h"
 #include "game/GameSound.h"
+#include "game/GameInventoryGame.h"
 #include "game/GashGame.h"
 #include "game/GearGame.h"
 #include "game/GhostClones.h"
@@ -45,6 +47,7 @@
 #include "game/LegendsWorldGame.h"
 #include "game/LungeGame.h"
 #include "game/AppearanceGame.h"
+#include "game/SamuraiCreatorGame.h"
 #include "game/MainMenuGame.h"
 #include "game/MoreAttackers.h"
 #include "game/MoreEnemies.h"
@@ -70,8 +73,10 @@
 #include "game/StoryStampGame.h"
 #include "game/SunshineGame.h"
 #include "game/SyncStereoGame.h"
+#include "game/StereoProfileGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/TerritoryGame.h"
+#include "game/FortressReactGame.h"
 #include "game/TaskGraphGateGame.h"
 #include "game/TutorialsGame.h"
 #include "game/WarTableGame.h"
@@ -135,7 +140,12 @@ void Build(Registry& r) {
     // 0.2b liberation and the territory book (TerritoryGame.h): after the parts that put the
     // game's camps back and garrison its towns, which ask the book what is freed.
     r.Add(&territory::TableRow(), {{"occupation", "fortress", "overrun"}});
+    // Fortress reactions (FortressReactGame.h): after the book's loop, whose moves they react to.
+    r.Add(&fortressreact::TableRow(), {{"territory"}});
     r.Add(&battlefield::TableRow());
+    // Spawn zones (SpawnZonesGame.h): after the book's loop and its reactions, whose places and
+    // fortify levels it reads; beside the battlefield's dead pool, whose busy draws it swaps.
+    r.Add(&spawnzones::TableRow(), {{"liberation", "fortress_react"}});
     // The world look's gate, then what it gates: sunshine's clock and weather, before Mushin's
     // wind and storm (they win while the focus lasts), then legends_world.txt's red, after the
     // storm's writes. The blend runs them in this order (P4). Mushin's installs are rows of
@@ -148,6 +158,9 @@ void Build(Registry& r) {
     r.Add(&sunshine::TableRow(), {.after = {"worldlook"}, .stage = kBlendHook, .reads = {AfterMushin}});
     r.Add(&mushin::TableRow(), {.after = {"sunshine"}, .reads = {AfterChallenge, AfterFightBlur, AfterMushinLock}});
     r.Add(&syncstereo::TableRow(), {.stage = kBlendHook});
+    // Native stereo's own profile (StereoProfile.h): the sun cascades' hook; the hub's foliage and
+    // shadow reads apply its file.
+    r.Add(&stereoprofile::TableRow(), {.stage = kBlendHook});
     r.Add(&upscale::TableRow(), {.stage = kBlendHook});
     r.Add(&legendsworld::TableRow(), {.after = {"worldlook", "mushin"}, .reads = {AfterMushin}});
     // Chi-Homura's and grass touch's effects: the blend's last calls (P4); installed with the
@@ -235,6 +248,9 @@ void Build(Registry& r) {
     r.Add(&bigjump::TableRow());
     // The war table (0.2d): reads the territory book, hands its buffs to jinbuffs (next read).
     r.Add(&wartable::TableRow());
+    // The VR inventory (inventory.txt, GameInventory.h): the game's inventory read for the in-game
+    // menu's Equipment page, the page's actions on the mod's gear, the game's Gear tab sent to it.
+    r.Add(&gameinv::TableRow());
     // The story: the probe, the stamp, then what the stamp drives (tutorials, Jin's place).
     r.Add(&storyprobe::TableRow());
     r.Add(&storystamp::TableRow(), {{"storyprobe"}});
@@ -254,6 +270,9 @@ void Build(Registry& r) {
     r.Add(&attacklunge::TableRow());
     // Jin's appearance (Appearance.h, docs/JIN-APPEARANCE.md): appearance.txt's read-only probe.
     r.Add(&appearance::TableRow());
+    // "Make your samurai" (creator.txt, SamuraiCreator.h): its page in the in-game VR menu, the
+    // look's groups on the hero each image, the class sounds; the preview is asked by the camera.
+    r.Add(&creator::TableRow());
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

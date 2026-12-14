@@ -20,6 +20,7 @@
 #include "common/Log.h"
 #include "game/Camps.h"
 #include "game/Fortress.h"
+#include "game/FortressReactGame.h"
 #include "game/IntroHorde.h"
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
@@ -1297,6 +1298,8 @@ void NoteImage(bool gameplay, bool menu) {
                 if (e.step == Step::Wave) {
                     Wave(s, rd, e, now);
                 } else {
+                    // fortress_react.txt: a counter-attack LOST is a failed attempt (it fortifies).
+                    if (e.step == Step::Lost) fortressreact::NoteCounterLost(e.key);
                     Say(std::string("fortress: counter-attack on ") + name + ": " + StepName(e.step) +
                         (e.step == Step::Held ? " (every wave beaten; spreading control is the next step)"
                                               : " (Jin left it under attack: it goes back to the Mongols)"));
@@ -1487,6 +1490,67 @@ AlarmResult RaiseAlarmFor(const uintptr_t* people, int n) {
         }
     }
     r.found = static_cast<int>(found.size());
+    return r;
+}
+
+namespace {
+
+// Every live encounter whose hostile rosters have a member standing within `cm` of `at`, with
+// its alarm. Read only.
+std::vector<std::pair<uintptr_t, int32_t>> EncountersNear(const float at[3], float cm) {
+    std::vector<std::pair<uintptr_t, int32_t>> out;
+    CheckCode();
+    if (g_readOk.load(std::memory_order_relaxed) != 1) return out;
+    const uint8_t heroTeam = Get<uint8_t>(Base() + kHeroTeam, 0xFF);
+    for (uint32_t id : {kEncounter, kDefendEncounter}) {
+        for (uintptr_t enc : Objects(id)) {
+            const int32_t alarm = Get<int32_t>(enc + kEncAlarm, -100);
+            const uintptr_t list = Get<uintptr_t>(enc + kEncRosters, 0);
+            const int32_t count = Get<int32_t>(enc + kEncRosterCount, -1);
+            if (alarm < 0 || alarm > 3 || count < 0 || count > kMostRosters || (count > 0 && !HeapLike(list))) {
+                continue;
+            }
+            for (int i = 0; i < count; ++i) {
+                const uintptr_t roster = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+                if (!HeapLike(roster) || Get<uintptr_t>(roster, 0) != Base() + kRosterVtable) continue;
+                RosterSeen r;
+                ReadRoster(roster, heroTeam, &r);
+                if (!r.placed || !r.hostile) continue;
+                const float dx = r.at[0] - at[0], dy = r.at[1] - at[1];
+                if (dx * dx + dy * dy > cm * cm) continue;
+                out.emplace_back(enc, alarm);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+int AlarmNear(const float at[3], float cm) {
+    int most = -1;
+    for (const auto& [enc, alarm] : EncountersNear(at, cm)) most = std::max<int>(most, alarm);
+    return most;
+}
+
+AlarmResult RaiseAlarmNear(const float at[3], float cm, int level) {
+    AlarmResult r;
+    CheckCode();
+    if (g_readOk.load(std::memory_order_relaxed) != 1 || g_writeOk.load(std::memory_order_relaxed) != 1) {
+        r.why = "the encounters' code is not as expected (another game build?)";
+        return r;
+    }
+    r.ready = true;
+    const int want = std::clamp(level, 2, 3);
+    for (const auto& [enc, alarm] : EncountersNear(at, cm)) {
+        ++r.found;
+        if (alarm >= want) {
+            ++r.already;
+        } else if (CallSetAlarm(enc, want)) {
+            ++r.raised;
+        }
+    }
     return r;
 }
 

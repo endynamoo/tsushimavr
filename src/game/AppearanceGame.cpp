@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -10,6 +11,7 @@
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/Appearance.h"
+#include "game/SamuraiCreator.h"
 
 namespace tsv::appearance {
 namespace {
@@ -194,6 +196,72 @@ void Probe(uintptr_t pawn) {
     }
 }
 
+// The pawn's three group sets by state (docs/SAMURAI-CREATOR-RESEARCH.md 1, [static]):
+// +0x68C400(pawn, i) adds the groups of the hash list at [pawn + 0x3F48 + i*0x30] (its count, an
+// int, at +0x3F50) and removes those at [pawn + 0x3F60 + i*0x30] (count +0x3F68), each hash
+// through AddGroup +0x587700 / RemoveGroup +0x58F150; filled by +0x6A10A0 from the script native
+// +0xCFE770. What the three are is not known: the log says what they hold (the woman option's
+// question: are the heroine's groups among them). Read only, nothing called.
+constexpr uint32_t kGroupSetsAt = 0x3F48, kGroupSetStep = 0x30, kGroupSetRemove = 0x18;
+constexpr int kGroupSets = 3;
+constexpr int kMostSetHashes = 64;
+// +0x68C45A: mov rbx,[r14+0x3F48]; movsxd rax,dword [r14+0x3F50] (and +0x68C485 for 0x3F60/0x3F68).
+constexpr uint32_t kGroupSetsAdd = 0x68C45A, kGroupSetsRemoveCode = 0x68C485;
+constexpr uint8_t kGroupSetsAddCode[] = {0x49, 0x8B, 0x9E, 0x48, 0x3F, 0x00, 0x00, 0x49, 0x63, 0x86, 0x50, 0x3F, 0x00, 0x00};
+constexpr uint8_t kGroupSetsRemoveBytes[] = {0x49, 0x8B, 0x9E, 0x60, 0x3F, 0x00, 0x00, 0x49, 0x63, 0x86, 0x68, 0x3F, 0x00, 0x00};
+
+// A group hash's mesh name when the mod knows it (the hero's meshes, the probe's list).
+std::string GroupName(uint64_t hash) {
+    for (int i = 0; i < creator::kHeroMeshCount; ++i) {
+        if (creator::GroupHash(creator::kHeroMeshes[i]) == hash) return creator::kHeroMeshes[i];
+    }
+    for (int i = 0; i < kGroupNameCount; ++i) {
+        if (NameHash(kGroupNames[i]) == hash) return kGroupNames[i];
+    }
+    char hex[24];
+    std::snprintf(hex, sizeof(hex), "%016llX", static_cast<unsigned long long>(hash));
+    return hex;
+}
+
+uint64_t g_setsSeen = ~0ull;  // the game's thread: the lists' pointers and counts, folded
+
+void GroupSets(uintptr_t pawn) {
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    static int code = -1;
+    if (code < 0) {
+        code = Same(base + kGroupSetsAdd, kGroupSetsAddCode, sizeof(kGroupSetsAddCode)) &&
+               Same(base + kGroupSetsRemoveCode, kGroupSetsRemoveBytes, sizeof(kGroupSetsRemoveBytes));
+        if (!code) Log("%s: probe: the group sets' code (+0x68C400) is not as expected: not read", kName);
+    }
+    if (!code) return;
+    uintptr_t list[kGroupSets][2] = {};
+    int32_t count[kGroupSets][2] = {};
+    uint64_t fold = pawn;
+    for (int i = 0; i < kGroupSets; ++i) {
+        for (int k = 0; k < 2; ++k) {
+            const uintptr_t at = pawn + kGroupSetsAt + static_cast<uintptr_t>(i) * kGroupSetStep + k * kGroupSetRemove;
+            list[i][k] = Get<uintptr_t>(at, 0);
+            count[i][k] = Get<int32_t>(at + 8, -1);
+            fold = fold * 1099511628211ull ^ list[i][k];
+            fold = fold * 1099511628211ull ^ static_cast<uint32_t>(count[i][k]);
+        }
+    }
+    if (fold == g_setsSeen) return;
+    g_setsSeen = fold;
+    for (int i = 0; i < kGroupSets; ++i) {
+        for (int k = 0; k < 2; ++k) {
+            const int32_t n = count[i][k];
+            std::string names;
+            for (int j = 0; j < n && j < kMostSetHashes && list[i][k]; ++j) {
+                const uint64_t h = Get<uint64_t>(list[i][k] + static_cast<uintptr_t>(j) * 8, 0);
+                names += (j ? " " : "") + GroupName(h);
+            }
+            Log("%s: probe: group set %d (+0x68C400), %s list: %d group(s)%s%s", kName, i,
+                k == 0 ? "add" : "remove", n, n > 0 ? ": " : "", n > kMostSetHashes ? (names + " ...").c_str() : names.c_str());
+        }
+    }
+}
+
 void ReadSwitch(const std::wstring& dir) {
     bool present = false;
     const std::string text = switches::SwitchText(dir, L"appearance.txt", &present);
@@ -225,7 +293,10 @@ public:
     std::wstring_view Switch() const override { return L"appearance.txt"; }
     void ReadSwitch(const feature::SwitchView& v) override { appearance::ReadSwitch(v.Dir()); }
     void OnImage(const feature::ImageCtx& c) override {
-        if (c.jin && c.gameplay && ProbeOn()) Probe(c.jin);
+        if (c.jin && c.gameplay && ProbeOn()) {
+            Probe(c.jin);
+            GroupSets(c.jin);  // logged again whenever they change
+        }
     }
 };
 TableRowFeature g_tableRow;

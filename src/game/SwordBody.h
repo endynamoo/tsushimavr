@@ -68,7 +68,7 @@ inline constexpr float kShoulderFrom = 3.0f;  // cm along the upper arm from the
 inline constexpr float kShoulderTo = 15.0f;
 inline constexpr float kSkirtAlong = 0.45f;   // of the thigh, from the hip joint
 
-inline constexpr int kMostCapsules = 20;
+inline constexpr int kMostCapsules = 24;
 inline constexpr int kSamples = 10;  // along the blade
 inline constexpr float kFrom = 9.0f;   // the guard, along the sword's Z
 inline constexpr float kTo = 85.0f;    // the tip (85.6)
@@ -306,9 +306,14 @@ enum Part {
     // tanto's sheath, and the other blade where it lies. Build leaves them out; the caller
     // fills them. The scabbard's path (`skip`) never leaves these out: only the caller does,
     // for a blade at its own sheath's mouth (scabbard::MouthOpen).
-    kScabbardNear = kBodyParts, kScabbardFar, kSheath, kOtherBlade, kParts
+    kScabbardNear = kBodyParts, kScabbardFar, kSheath, kOtherBlade,
+    // More weapons lying in the world (CollisionLayer.h C3, the lying registry): lying enemy
+    // weapons, or the katana beside the lying tanto. The caller fills them; empty, they are left out.
+    kMoreLying, kMoreLyingLast = kMoreLying + 3, kParts
 };
 static_assert(kParts == kMostCapsules, "one place for each part");
+static_assert(kParts <= 32, "a bit for each part");
+inline constexpr int kMoreLyingCount = kMoreLyingLast - kMoreLying + 1;
 
 inline void Set(const float a[3], const float b[3], float radius, Capsule* out) {
     std::memcpy(out->a, a, sizeof(out->a));
@@ -339,6 +344,10 @@ inline const char* PartName(int part) {
         case kScabbardFar: return "the katana's scabbard's end";
         case kSheath: return "the tanto's sheath";
         case kOtherBlade: return "the other blade";
+        case kMoreLying:
+        case kMoreLying + 1:
+        case kMoreLying + 2:
+        case kMoreLyingLast: return "a weapon lying there";
         default: return "?";
     }
 }

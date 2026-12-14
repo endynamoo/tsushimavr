@@ -252,6 +252,32 @@ bool GaitSpeeds(float* run, float* sprint) {
     return *run > 0.0f && *sprint > 0.0f;
 }
 
+bool StanceNow(Stance* out) {
+    if (!out) return false;
+    *out = Stance{};
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    if (!g_installed.load(std::memory_order_acquire) || !base) return false;
+    const uintptr_t jin = ReadPtr(base + kLocalHero);
+    if (!jin) return false;
+    const Snapshot s = Read(base, jin);
+    if (!s.valid) return false;
+    out->set = s.data;
+    for (int i = 0; i < 3; ++i) out->speed[i] = s.speed[i];
+    out->subMode = s.subMode;
+    out->ctlMode = s.ctlMode;
+    // The hero skill again, for its movement-set key (Read keeps only its mode).
+    const uintptr_t manager = ReadPtr(jin + kSkillManager);
+    uintptr_t skill = manager ? ReadPtr(manager + kSkillNext) : 0;
+    for (int i = 0; i < 128 && skill; ++i) {
+        if (ReadPtr(skill) == base + kHeroSkillVtable) {
+            out->setKey = static_cast<uint64_t>(ReadPtr(skill + 0x670));
+            break;
+        }
+        skill = ReadPtr(skill + kSkillNext);
+    }
+    return true;
+}
+
 bool InJinsScope() { return t_scope > 0 && g_on.load(std::memory_order_relaxed); }
 
 void Frame(bool focus, float real) {

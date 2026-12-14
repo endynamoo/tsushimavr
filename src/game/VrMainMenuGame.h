@@ -18,8 +18,12 @@ void Setup(const std::wstring& dir);
 
 // main_menu.txt's `vr` this launch (on: the seamless boot is forced on, B is the menu's).
 bool Wanted();
-// main_menu.txt's `yard on` this launch (the practice yard offered; off by default). Any thread.
+// main_menu.txt's `yard` this launch, with the VR main menu on (its Training yard row offered; on
+// by default). Any thread.
 bool YardWanted();
+// main_menu.txt's `yard` this launch, whatever `vr` says: the training yard itself (the in-game
+// menu's page, PracticeYard.h). On by default. Any thread.
+bool YardSwitch();
 // The menu is up: the seamless boot holds for a pick (any thread).
 bool MenuUp();
 // The auto load's panel is up (its spinner; a tap of B is its cancel). Any thread.

@@ -1,0 +1,476 @@
+// Offline checks for the back slot (src/game/BackSlot.h) and the gadget belt that made room for it
+// (TorsoGadgets.h kPlaces, ClaimBelt), and the slot's line in the equipment record (Equipment.h).
+//
+//   build\bin\backslot_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "game/BackSlot.h"
+#include "game/BeltSurface.h"
+#include "game/SwordBody.h"
+#include "game/Equipment.h"
+#include "game/ForeignWeapon.h"
+#include "game/TorsoGadgets.h"
+
+namespace bs = tsv::backslot;
+namespace tg = tsv::torsogadgets;
+namespace eq = tsv::equipment;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
+
+float Dist(const float a[3], const float b[3]) {
+    return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+}
+
+// Jin standing, his axes the model's: the chest 129 up, the hips 98; the left arm held out in
+// front, palm down.
+tg::Body Standing() {
+    tg::Body b;
+    b.chest[0] = 6.0f;
+    b.chest[2] = 129.0f;
+    b.hips[0] = 7.0f;
+    b.hips[2] = 98.0f;
+    b.wristKnown = true;
+    b.wrist[0] = 50.0f;
+    b.wrist[1] = 15.0f;
+    b.wrist[2] = 120.0f;
+    b.elbowKnown = true;
+    b.elbow[0] = 24.0f;
+    b.elbow[1] = 18.0f;
+    b.elbow[2] = 118.0f;
+    b.wristUpKnown = true;
+    b.wristUp[2] = 1.0f;
+    return b;
+}
+
+void ChestPoint(const tg::Body& b, float f, float l, float u, float out[3]) {
+    const float o[3] = {f, l, u};
+    tg::AnchorPoint(b, tg::Anchor::Chest, o, out);
+}
+
+void TestConfig() {
+    const bs::Config d = bs::Parse("");
+    Check("config: on with nothing", d.on && Near(d.reach, 22.0f, 0.01f) && Near(d.slow, 300.0f, 0.01f));
+    Check("config: off", !bs::Parse("off\n").on);
+    const bs::Config c = bs::Parse("reach 30\nslow 500\n");
+    Check("config: numbers", c.on && Near(c.reach, 30.0f, 0.01f) && Near(c.slow, 500.0f, 0.01f));
+    const bs::Config k = bs::Parse("reach 1 slow 99999");
+    Check("config: kept in range", Near(k.reach, 8.0f, 0.01f) && Near(k.slow, 1000.0f, 0.01f));
+    Check("config: a bad number skipped", bs::Parse("reach x off").on == false);
+}
+
+void TestZone() {
+    const tg::Body b = Standing();
+    const bs::Config c;
+    float at[3];
+    ChestPoint(b, bs::kSpot[0], bs::kSpot[1], bs::kSpot[2], at);
+    Check("zone: the spot itself", Near(bs::ZoneDistance(b, at), 0.0f, 0.01f) && bs::InZone(c, 0.0f));
+    ChestPoint(b, -12.0f, -15.0f, 45.0f, at);
+    Check("zone: 17 cm over it is in", bs::InZone(c, bs::ZoneDistance(b, at)));
+    ChestPoint(b, 10.0f, -15.0f, 28.0f, at);
+    Check("zone: in front of the shoulder is not", bs::ZoneDistance(b, at) < 0.0f);
+    ChestPoint(b, -12.0f, 16.0f, 28.0f, at);
+    Check("zone: behind the left shoulder (the bow) is not", !bs::InZone(c, bs::ZoneDistance(b, at)));
+    // The bow's spot (BowGrips.h kBowSpot, Chest {-3, 16, 18}) is well clear.
+    ChestPoint(b, -3.0f, 16.0f, 18.0f, at);
+    Check("zone: the bow's spot is out of it", !bs::InZone(c, bs::ZoneDistance(b, at)));
+    Check("zone: nothing known", bs::ZoneDistance(b, nullptr) < 0.0f);
+    bs::Config off;
+    off.on = false;
+    Check("zone: off is never in", !bs::InZone(off, 0.0f));
+}
+
+void TestLetGo() {
+    const bs::Config c;
+    Check("let go: slow in the zone slings", bs::OnLetGo(c, true, 10.0f, 50.0f) == bs::LetGo::Sling);
+    Check("let go: speed unknown slings", bs::OnLetGo(c, true, 10.0f, NAN) == bs::LetGo::Sling);
+    Check("let go: a throw drops", bs::OnLetGo(c, true, 10.0f, 600.0f) == bs::LetGo::Drop);
+    Check("let go: out of the zone drops", bs::OnLetGo(c, true, 40.0f, 10.0f) == bs::LetGo::Drop);
+    Check("let go: not the grip (the katana came, death) drops", bs::OnLetGo(c, false, 5.0f, 10.0f) == bs::LetGo::Drop);
+    Check("let go: unknown place drops", bs::OnLetGo(c, true, -1.0f, 10.0f) == bs::LetGo::Drop);
+    Check("unsling: all four", bs::MayUnsling(c, true, true, true, 10.0f));
+    Check("unsling: empty slot", !bs::MayUnsling(c, false, true, true, 10.0f));
+    Check("unsling: hand not free", !bs::MayUnsling(c, true, false, true, 10.0f));
+    Check("unsling: no press", !bs::MayUnsling(c, true, true, false, 10.0f));
+    Check("unsling: far", !bs::MayUnsling(c, true, true, true, 30.0f));
+    Check("slot: one at a time, a full one swaps",
+          bs::SlingInto(false) == bs::Into::Put && bs::SlingInto(true) == bs::Into::Swap);
+}
+
+bool Rigid(const float m[16]) {
+    for (int r = 0; r < 3; ++r) {
+        const float* a = m + 4 * r;
+        if (!Near(a[0] * a[0] + a[1] * a[1] + a[2] * a[2], 1.0f, 1e-3f)) return false;
+        for (int q = r + 1; q < 3; ++q) {
+            const float* b = m + 4 * q;
+            if (!Near(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], 0.0f, 1e-3f)) return false;
+        }
+    }
+    // right handed: X x Y = Z
+    const float z[3] = {m[1] * m[6] - m[2] * m[5], m[2] * m[4] - m[0] * m[6], m[0] * m[5] - m[1] * m[4]};
+    return Near(z[0], m[8], 1e-3f) && Near(z[1], m[9], 1e-3f) && Near(z[2], m[10], 1e-3f);
+}
+
+void PointAt(const float m[16], float z, float out[3]) {
+    for (int i = 0; i < 3; ++i) out[i] = m[12 + i] + z * m[8 + i];
+}
+
+void TestHang() {
+    using tsv::foreignweapon::Make;
+    Check("hang: kinds", bs::HangOf(true, false, false) == bs::Hang::Diagonal &&
+                             bs::HangOf(true, true, false) == bs::Hang::HeadUp &&
+                             bs::HangOf(false, false, false) == bs::Hang::HiltUp &&
+                             bs::HangOf(false, false, true) == bs::Hang::Forearm);
+    const tg::Body b = Standing();
+    const float eye[3] = {15.0f, 0.0f, 169.0f};  // TorsoGadgets.h: the view's anchor at rest
+    // A spear (type 15, 265 cm): across the back, the head up over the right shoulder, the butt
+    // off the floor, clear of the eyes.
+    const auto spear = Make(15, -5.0f, 260.0f);
+    Check("hang: a spear is made", spear.ok && spear.pole);
+    float m[16], top[3], bottom[3], mid[3];
+    Check("hang: the spear's frame",
+          bs::SlungFrame(b, bs::Hang::Diagonal, spear.def.spec.pommel, spear.def.spec.tip, spear.def.spec.hand, m) &&
+              Rigid(m));
+    PointAt(m, spear.def.spec.tip, top);
+    PointAt(m, spear.def.spec.pommel, bottom);
+    PointAt(m, 0.5f * (spear.def.spec.pommel + spear.def.spec.tip), mid);
+    Check("hang: the spear's head up and to the right", top[2] > 200.0f && top[1] < -50.0f);
+    Check("hang: the spear's butt off the floor", bottom[2] > 0.0f);
+    Check("hang: the spear behind him", mid[0] < b.chest[0] - 10.0f);
+    // Its nearest point to the eye: not in the head's view.
+    float nearest = 1e9f;
+    for (float z = spear.def.spec.pommel; z <= spear.def.spec.tip; z += 1.0f) {
+        float p[3];
+        PointAt(m, z, p);
+        nearest = std::fmin(nearest, Dist(p, eye));
+    }
+    Check("hang: the spear 25 cm or more from the eye", nearest >= 25.0f);
+    // A sword (type 7): its hilt behind the right shoulder, the blade down to the left.
+    const auto sword = Make(7, -20.0f, 95.0f);
+    Check("hang: a sword's frame",
+          sword.ok &&
+              bs::SlungFrame(b, bs::Hang::HiltUp, sword.def.spec.pommel, sword.def.spec.tip, sword.def.spec.hand, m) &&
+              Rigid(m));
+    float hand[3], tip[3], pommel[3];
+    PointAt(m, sword.def.spec.hand, hand);
+    PointAt(m, sword.def.spec.tip, tip);
+    PointAt(m, sword.def.spec.pommel, pommel);
+    Check("hang: the sword's hilt up, tip down to the left", hand[2] > tip[2] + 60.0f && tip[1] > hand[1]);
+    Check("hang: the sword's hand place is the way's", Near(hand[0], b.chest[0] + bs::kHiltUp.at[0], 0.01f) &&
+                                                          Near(hand[2], b.chest[2] + bs::kHiltUp.at[2], 0.01f));
+    Check("hang: the sword's pommel clear of the eye", Dist(pommel, eye) >= 25.0f);
+    // A mace (type 33, 183 cm): head up, its foot off the floor.
+    const auto mace = Make(33, -10.0f, 173.0f);
+    Check("hang: a mace's frame",
+          mace.ok && mace.heavy &&
+              bs::SlungFrame(b, bs::Hang::HeadUp, mace.def.spec.pommel, mace.def.spec.tip, mace.def.spec.hand, m) &&
+              Rigid(m));
+    PointAt(m, mace.def.spec.tip, top);
+    PointAt(m, mace.def.spec.pommel, bottom);
+    Check("hang: the mace's head up, its foot off the floor", top[2] > bottom[2] + 150.0f && bottom[2] > 0.0f);
+    // A round shield (type 17, 62 cm): on the left forearm, its face out to the left.
+    const auto shield = Make(17, -31.0f, 31.0f);
+    Check("hang: a shield's frame",
+          shield.ok && shield.shield &&
+              bs::SlungFrame(b, bs::Hang::Forearm, shield.def.spec.pommel, shield.def.spec.tip, 0.0f, m) && Rigid(m));
+    const float middle[3] = {0.5f * (b.wrist[0] + b.elbow[0]), 0.5f * (b.wrist[1] + b.elbow[1]),
+                             0.5f * (b.wrist[2] + b.elbow[2])};
+    Check("hang: the shield's handle on the forearm's middle, out of it",
+          Near(Dist(m + 12, middle), bs::kShieldOut, 0.5f));
+    Check("hang: the shield along the forearm", m[8] > 0.9f);
+    Check("hang: the shield's face out to the left", m[5] > 0.9f);
+    tg::Body noArm = b;
+    noArm.wristKnown = false;
+    Check("hang: no forearm, no place", !bs::SlungFrame(noArm, bs::Hang::Forearm, -31.0f, 31.0f, 0.0f, m));
+    Check("hang: a bad length", !bs::SlungFrame(b, bs::Hang::HiltUp, 10.0f, 5.0f, 0.0f, m));
+}
+
+void TestBelt() {
+    const tg::Body b = Standing();
+    float gourd[3], smoke[3], sticky[3], quiver[3], satchel[3];
+    tg::PlacePoint(b, tg::kPlaces[static_cast<int>(tg::Item::Gourd)], gourd);
+    tg::PlacePoint(b, tg::kPlaces[static_cast<int>(tg::Item::Smoke)], smoke);
+    tg::PlacePoint(b, tg::kPlaces[static_cast<int>(tg::Item::Sticky)], sticky);
+    const float q[3] = {-17.7f, -11.1f, 13.6f};  // BowGrips.h kHipQuiver
+    tg::AnchorPoint(b, tg::Anchor::Belt, q, quiver);
+    const float s[3] = {-20.0f, -17.0f, -4.0f};  // CameraProbe.cpp kGearSatchel
+    tg::AnchorPoint(b, tg::Anchor::Belt, s, satchel);
+    Check("belt: the bombs on the belt", tg::kPlaces[static_cast<int>(tg::Item::Smoke)].anchor == tg::Anchor::Belt &&
+                                             tg::kPlaces[static_cast<int>(tg::Item::Sticky)].anchor == tg::Anchor::Belt);
+    Check("belt: right to left, the gourd, the smoke bomb, the sticky bomb",
+          gourd[1] < smoke[1] && smoke[1] < sticky[1] && sticky[1] < 0.0f);
+    Check("belt: at the gourd's height", Near(smoke[2], gourd[2], 2.0f) && Near(sticky[2], gourd[2], 2.0f));
+    const tg::Config c;
+    const float rg = tg::ItemReach(c, tg::Item::Gourd), rs = tg::ItemReach(c, tg::Item::Smoke),
+                rk = tg::ItemReach(c, tg::Item::Sticky);
+    Check("belt: the bombs' reach is their own", Near(rs, tg::kBeltBombReach, 0.01f) && Near(rk, tg::kBeltBombReach, 0.01f));
+    Check("belt: a bomb's reach does not cover the next place",
+          Dist(gourd, smoke) > rs && Dist(smoke, sticky) > rs + 0.0f && Dist(smoke, sticky) > rk);
+    Check("belt: two bombs' reaches overlap by under 6 cm (nearest wins there)", Dist(smoke, sticky) >= rs + rk - 6.0f);
+    Check("belt: 10 cm or more apart", Dist(gourd, smoke) >= 10.0f && Dist(smoke, sticky) >= 10.0f);
+    Check("belt: the hip quiver's 25 cm clear of the bombs", Dist(smoke, quiver) > 25.0f && Dist(sticky, quiver) > 25.0f);
+    Check("belt: the satchel clear of the bombs", Dist(smoke, satchel) > 25.0f);
+    // The hilt is pressed 21 to 23 cm forward and 25 to 30 cm up of the hips (the log's "gadget
+    // spot" lines, 2026-12-14): the bombs are 25 cm or more below.
+    const float hiltAt[3] = {22.0f, -1.4f, 27.0f};
+    float hilt[3];
+    tg::AnchorPoint(b, tg::Anchor::Belt, hiltAt, hilt);
+    Check("belt: the hilt clear of the bombs", Dist(hilt, sticky) > 25.0f && Dist(hilt, smoke) > 25.0f);
+    // The left hip (the scabbard) far.
+    const float hipAt[3] = {0.0f, 18.0f, 2.0f};  // CameraProbe.cpp kGearHip
+    float hip[3];
+    tg::AnchorPoint(b, tg::Anchor::Belt, hipAt, hip);
+    Check("belt: the scabbard's hip clear", Dist(hip, sticky) > 20.0f);
+    (void)rg;
+    // ClaimBelt: a hand at the hidden smoke bomb's place takes neither neighbour.
+    float distance[tg::kItems], hidden[tg::kItems];
+    for (int i = 0; i < tg::kItems; ++i) distance[i] = hidden[i] = -1.0f;
+    distance[static_cast<int>(tg::Item::Gourd)] = Dist(smoke, gourd) - 1.0f;
+    hidden[static_cast<int>(tg::Item::Smoke)] = 1.0f;
+    Check("claim: the hidden smoke bomb's place keeps the gourd off",
+          tg::ClaimBelt(c, distance, hidden) == 1 && distance[static_cast<int>(tg::Item::Gourd)] < 0.0f);
+    for (int i = 0; i < tg::kItems; ++i) distance[i] = hidden[i] = -1.0f;
+    distance[static_cast<int>(tg::Item::Gourd)] = 3.0f;
+    hidden[static_cast<int>(tg::Item::Smoke)] = 9.0f;
+    Check("claim: nearer the gourd, the gourd",
+          tg::ClaimBelt(c, distance, hidden) == 0 && Near(distance[static_cast<int>(tg::Item::Gourd)], 3.0f, 0.01f));
+    for (int i = 0; i < tg::kItems; ++i) distance[i] = hidden[i] = -1.0f;
+    distance[static_cast<int>(tg::Item::Kunai)] = 5.0f;
+    hidden[static_cast<int>(tg::Item::Smoke)] = 1.0f;
+    Check("claim: only the belt's", tg::ClaimBelt(c, distance, hidden) == 0);
+}
+
+void TestRecord() {
+    eq::Snapshot s;
+    s.slung = 15;
+    s.slungKind = bs::EquipKind(true, false, false);
+    s.slungMount = eq::kBack;
+    const eq::Record r = eq::Build(s, {}, 5);
+    const eq::Instance* i = eq::FindItem(r, "enemy_spear");
+    Check("record: the slung spear", i && i->place == eq::Place::Mounted && i->mount == eq::kBack && i->tag == 15 &&
+                                         i->source == "enemy");
+    Check("record: its kinds are known", eq::FindKind("enemy_heavy") && eq::FindKind("enemy_shield") &&
+                                             (eq::FindKind("enemy_sword")->mounts & eq::kBack));
+    // The text round trip, then the load's plan: dropped, logged, not carried.
+    eq::Record back;
+    std::string why;
+    const std::string text = eq::Write(r);
+    Check("record: the text reads back", eq::Read(text, &back, &why));
+    const eq::Plan p = eq::PlanApply(&back, eq::Why::Record);
+    bool noted = false;
+    for (const std::string& n : p.notes) noted = noted || n.find("DROPPED") != std::string::npos;
+    Check("record: on a load the slung one is dropped and logged",
+          p.slungLost.size() == 1 && p.carried.empty() && noted && !bs::CanRemake(15));
+    eq::Snapshot shield;
+    shield.slung = 17;
+    shield.slungKind = bs::EquipKind(false, false, true);
+    shield.slungMount = eq::kWristLeft;
+    const eq::Record rs = eq::Build(shield, {}, 5);
+    const eq::Instance* si = eq::FindItem(rs, "enemy_shield");
+    Check("record: a forearm shield", si && si->mount == eq::kWristLeft);
+    eq::Snapshot none;
+    const eq::Record rn = eq::Build(none, {}, 5);
+    Check("record: none slung, none written", !eq::FindItem(rn, "enemy_spear") && !eq::FindItem(rn, "enemy_shield"));
+}
+
+// 2026-12-14 (the owner, a halberd over the shoulder held by the left hand far down the haft):
+// the haft from the butt to the middle in the zone slings it, wherever the hand is.
+void TestStretch() {
+    const tg::Body b = Standing();
+    const bs::Config c;
+    float hand[3], a[3], bb[3];
+    ChestPoint(b, 25.0f, 20.0f, -10.0f, hand);  // the left hand in front, low
+    Check("stretch: the hand far from the spot", bs::ZoneDistance(b, hand) < 0.0f);
+    // A halberd laid over the right shoulder: the butt behind and above it, the middle in front.
+    ChestPoint(b, -40.0f, -20.0f, 45.0f, a);
+    ChestPoint(b, 30.0f, 0.0f, 10.0f, bb);
+    const float st = bs::StretchZoneDistance(b, a, bb);
+    Check("stretch: its haft passes the spot", st >= 0.0f && bs::InZone(c, st));
+    Check("stretch: the nearer of the two counts", Near(bs::LetGoDistance(-1.0f, st), st, 1e-4f) &&
+                                                       Near(bs::LetGoDistance(30.0f, 5.0f), 5.0f, 1e-4f) &&
+                                                       Near(bs::LetGoDistance(4.0f, 9.0f), 4.0f, 1e-4f) &&
+                                                       bs::LetGoDistance(-1.0f, -1.0f) < 0.0f);
+    Check("stretch: slung", bs::OnLetGo(c, true, bs::LetGoDistance(-1.0f, st), 15.0f) == bs::LetGo::Sling);
+    // Held out in front: the haft nowhere near.
+    ChestPoint(b, 30.0f, -10.0f, -20.0f, a);
+    ChestPoint(b, 90.0f, -10.0f, -10.0f, bb);
+    Check("stretch: in front, not", bs::StretchZoneDistance(b, a, bb) < 0.0f);
+    Check("stretch: nothing", bs::StretchZoneDistance(b, nullptr, bb) < 0.0f);
+    // Why a let-go was not slung, for the log.
+    bs::Config off;
+    off.on = false;
+    Check("why: off", bs::MissWhy(off, true, 5.0f, 10.0f) != nullptr);
+    Check("why: not the grip", bs::MissWhy(c, false, 5.0f, 10.0f) != nullptr);
+    Check("why: nowhere", std::string(bs::MissWhy(c, true, -1.0f, 10.0f)).find("behind") != std::string::npos);
+    Check("why: out of the zone", std::string(bs::MissWhy(c, true, 30.0f, 10.0f)) == "out of the zone");
+    Check("why: too fast", std::string(bs::MissWhy(c, true, 5.0f, 900.0f)).find("fast") != std::string::npos);
+    Check("why: none, it slings", bs::MissWhy(c, true, 5.0f, 10.0f) == nullptr &&
+                                      bs::OnLetGo(c, true, 5.0f, 10.0f) == bs::LetGo::Sling);
+    // Every pole-class enemy weapon slings (spear, halberd, pike, glaive, bladed staff) as a pole.
+    for (int type : {15, 16, 48, 53, 59}) {
+        const auto f = tsv::foreignweapon::Make(type, -115.0f, 140.0f);
+        Check("stretch: a pole class hangs across the back",
+              f.ok && bs::HangOf(f.pole, f.heavy, f.shield) == bs::Hang::Diagonal);
+    }
+}
+
+// The belt's gadgets on the armour (BeltSurface.h): a ray from the hips to the surface of his
+// armoured body (SwordBody.h's capsules), the gadget out along its normal.
+namespace bsf = tsv::beltsurface;
+void TestArmour() {
+    // A vertical capsule round the hips, 20 cm: the ray from its axis leaves it at 20.
+    bsf::Capsule c;
+    c.a[2] = 60.0f;
+    c.b[2] = 130.0f;
+    c.radius = 20.0f;
+    const float from[3] = {0.0f, 0.0f, 90.0f}, way[3] = {0.0f, -1.0f, 0.0f};
+    bsf::Hit h = bsf::Surface(from, way, &c, 1);
+    Check("armour: the surface found", h.ok && Near(h.along, 20.0f, 0.05f) && Near(h.at[1], -20.0f, 0.05f));
+    Check("armour: its normal out", Near(h.normal[1], -1.0f, 1e-3f));
+    float at[3], out[3];
+    Check("armour: the gadget out along it by its depth and the pad",
+          bsf::PlaceOn(h, 3.0f, at, out) && Near(at[1], -20.0f - 3.0f - bsf::kPad, 0.06f) && Near(out[1], -1.0f, 1e-3f));
+    // Thicker armour (a wider capsule): the gadget moves out with it, never inside.
+    c.radius = 26.0f;
+    h = bsf::Surface(from, way, &c, 1);
+    Check("armour: thick armour, the gadget further out",
+          bsf::PlaceOn(h, 3.0f, at, out) && Near(at[1], -26.0f - 3.0f - bsf::kPad, 0.06f));
+    // Two capsules: the outer surface counts (the skirt over the torso).
+    bsf::Capsule two[2] = {c, c};
+    two[1].a[1] = two[1].b[1] = -10.0f;
+    two[1].radius = 22.0f;
+    h = bsf::Surface(from, way, two, 2);
+    Check("armour: the outermost of two", h.ok && h.capsule == 1 && Near(h.along, 32.0f, 0.05f));
+    // A slanted normal (the ray off the axis) is made level: it hangs upright.
+    const float high[3] = {0.0f, 0.0f, 128.0f};
+    bsf::Capsule cap = c;
+    cap.b[2] = 120.0f;
+    h = bsf::Surface(high, way, &cap, 1);
+    Check("armour: a slanted normal made level",
+          h.ok && bsf::PlaceOn(h, 3.0f, at, out) && Near(out[2], 0.0f, 1e-4f) && Near(out[1], -1.0f, 1e-3f));
+    Check("armour: no capsules, nothing", !bsf::Surface(from, way, &c, 0).ok);
+    bsf::Capsule none;
+    Check("armour: an unknown capsule is left out", !bsf::Surface(from, way, &none, 1).ok);
+    // A real build of his body: the belt's three places land on it, out of it, apart.
+    tsv::swordbody::Joints j;
+    j.torso = true;
+    j.hips[2] = 98.0f;
+    j.chest[2] = 129.0f;
+    j.legs = true;
+    for (int side = 0; side < 2; ++side) {
+        const float y = side == 0 ? 9.0f : -9.0f;
+        const float leg[3][3] = {{0.0f, y, 92.0f}, {2.0f, y, 52.0f}, {0.0f, y, 10.0f}};
+        std::memcpy(j.leg[side], leg, sizeof(leg));
+    }
+    tsv::swordbody::Capsule all[tsv::swordbody::kMostCapsules];
+    tsv::swordbody::Build(j, all, tsv::swordbody::Armour());
+    bsf::Capsule caps[6];
+    int n = 0;
+    for (const int part : {tsv::swordbody::kTorsoLeft, tsv::swordbody::kTorsoRight, tsv::swordbody::kSkirtLeft,
+                           tsv::swordbody::kSkirtRight, tsv::swordbody::kThighLeft, tsv::swordbody::kThighRight}) {
+        std::memcpy(caps[n].a, all[part].a, sizeof(caps[n].a));
+        std::memcpy(caps[n].b, all[part].b, sizeof(caps[n].b));
+        caps[n++].radius = all[part].radius;
+    }
+    const tg::Body b = Standing();
+    tg::Frame belt;
+    tg::AnchorFrame(b, tg::Anchor::Belt, &belt);
+    float placed[3][3];
+    const tg::Item items[3] = {tg::Item::Gourd, tg::Item::Smoke, tg::Item::Sticky};
+    bool all3 = true;
+    for (int i = 0; i < 3; ++i) {
+        const tg::Place& pl = tg::kPlaces[static_cast<int>(items[i])];
+        float f[3] = {j.hips[0], j.hips[1], j.hips[2] + pl.offset[2]}, w[3] = {pl.offset[0], pl.offset[1], 0.0f};
+        const float wl = std::sqrt(w[0] * w[0] + w[1] * w[1]);
+        w[0] /= wl;
+        w[1] /= wl;
+        const bsf::Hit hit = bsf::Surface(f, w, caps, n);
+        float o[3];
+        all3 = all3 && bsf::PlaceOn(hit, bsf::HalfDepth(items[i] == tg::Item::Gourd), placed[i], o);
+        bool outside = true;
+        for (int c = 0; c < n; ++c) outside = outside && !bsf::Inside(placed[i], caps[c]);
+        Check("armour: each belt gadget outside his armour", outside);
+    }
+    Check("armour: the three placed", all3);
+    Check("armour: still right to left, apart",
+          placed[0][1] < placed[1][1] && placed[1][1] < placed[2][1] && Dist(placed[0], placed[1]) > 8.0f &&
+              Dist(placed[1], placed[2]) > 8.0f);
+    // Smoothing: eased, a jump at once.
+    bsf::Smooth sm;
+    const float p0[3] = {0, 0, 0}, p1[3] = {2, 0, 0}, p2[3] = {40, 0, 0};
+    float o[3];
+    sm.Update(p0, 0.011f, o);
+    sm.Update(p1, 0.011f, o);
+    Check("smooth: eased toward it", o[0] > 0.0f && o[0] < 2.0f);
+    sm.Update(p2, 0.011f, o);
+    Check("smooth: a jump taken at once", Near(o[0], 40.0f, 1e-4f));
+    // Running widens the reach: none walking, more running, capped.
+    Check("run: walking, as it is", bsf::RunScale(100.0f) == 1.0f && bsf::RunScale(NAN) == 1.0f);
+    Check("run: running, wider", bsf::RunScale(350.0f) > 1.1f && bsf::RunScale(350.0f) < 1.4f);
+    Check("run: sprinting, at most", Near(bsf::RunScale(900.0f), 1.0f + bsf::kRunMost, 1e-4f));
+}
+
+void TestGripHold() {
+    tsv::foreignweapon::GripHold h;
+    // A take by a press: the grip held, then let go.
+    Check("grip: held", !h.Update(1, true, true));
+    Check("grip: let go", h.Update(1, false, true));
+    // A swap into an open hand: it waits for the grip.
+    Check("grip: open, waiting", !h.Update(2, false, true, true));
+    Check("grip: still waiting", !h.Update(2, false, true, true));
+    Check("grip: closed on it", !h.Update(2, true, true, true));
+    Check("grip: then let go", h.Update(2, false, true, true));
+}
+
+void TestHolder() {
+    using tsv::foreignweapon::Holder;
+    using tsv::foreignweapon::Phase;
+    Holder h;
+    Check("holder: a take", h.Ask(0x1000, 1, tsv::weapon::Grip::Forward, 10.0f) && h.Taken() && h.Arrived());
+    Check("holder: slung while held", h.Slung() && h.phase() == Phase::Idle && h.weapon() == 0);
+    Check("holder: slung only when held", !h.Slung());
+    Check("holder: back into the left hand, coming",
+          h.Resume(0x2000, 0, tsv::weapon::Grip::Reverse, 40.0f) && h.phase() == Phase::Coming && h.touched() &&
+              h.side() == 0 && h.weapon() == 0x2000);
+    Check("holder: not while busy", !h.Resume(0x3000, 1, tsv::weapon::Grip::Forward, 40.0f));
+    Check("holder: not handed over while coming", !h.HandOver(1));
+    Check("holder: let go as any", h.Let() && h.phase() == Phase::Letting);
+    Holder two;
+    Check("holder: a pole in two hands, the main lets go: the other keeps it",
+          two.Ask(0x4000, 0, tsv::weapon::Grip::Forward, 10.0f) && two.Taken() && two.Arrived() && two.HandOver(1) &&
+              two.side() == 1 && two.phase() == Phase::Held && two.weapon() == 0x4000);
+    Check("holder: not to the same hand", !two.HandOver(1));
+}
+
+}  // namespace
+
+int main() {
+    TestConfig();
+    TestZone();
+    TestLetGo();
+    TestHang();
+    TestBelt();
+    TestRecord();
+    TestStretch();
+    TestArmour();
+    TestGripHold();
+    TestHolder();
+    std::printf("backslot_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "game/CollisionSpec.h"
 #include "game/DualWield.h"
 #include "game/HandAttach.h"
 #include "game/HeldBlade.h"
@@ -104,6 +105,9 @@ struct WeaponDef {
     // cm along its Z where its head begins (a pole's blade or point; NAN: it has no head apart
     // from its blade). Real hits ahead of it are the head's, behind it the haft's.
     float headFrom = NAN;
+    // Its collision layer (CollisionLayer.h, docs/COLLISION-LAYER-AUDIT.md): left as it is, its
+    // collider comes from `spec` by today's formulas; a pole, a heavy or a shield says so here.
+    collisionlayer::CollisionSpec collision;
 };
 
 // Its handle as its one anchor: the whole handle span, the def's own hand place for a pull.

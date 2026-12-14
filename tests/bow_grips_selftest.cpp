@@ -486,6 +486,27 @@ void TestSpots() {
         }
     }
 
+    // fix/belt-height: the belt gadgets raised to the waist (Jin's own and a 166 cm eye height,
+    // the hip quiver where it was): the gourd still over 25 cm from the quiver, the bombs outside
+    // its reach.
+    for (const float eyeCm : {0.0f, 166.2f}) {
+        tg::Body lifted = rest;
+        lifted.beltLift = tg::BeltLift(eyeCm, 0.0f);
+        float g[3], q[3];
+        grips::SpotPoint(lifted, grips::kHipQuiver, q);
+        tg::PlacePoint(lifted, tg::kPlaces[static_cast<int>(tg::Item::Gourd)], g);
+        Check("spots: belt raised, the hip quiver over 25 cm from the gourd", Apart(q, g) > 25.0f);
+        Check("spots: belt raised, the quiver where it was", Apart(q, hip) < 1e-4f);
+        for (int i = 0; i < tg::kItems; ++i) {
+            float place[3];
+            if (tg::kPlaces[i].built && tg::kPlaces[i].item != tg::Item::Gourd &&
+                tg::PlacePoint(lifted, tg::kPlaces[i], place)) {
+                Check("spots: belt raised, no gadget but the gourd inside the hip quiver's reach",
+                      Apart(place, q) > grips::Config().quiverReach);
+            }
+        }
+    }
+
     // Crouched 20 cm: every spot comes down with the joints it hangs on.
     tg::Body low = rest;
     low.chest[2] -= 20.0f;

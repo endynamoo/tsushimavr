@@ -1,4 +1,5 @@
 #include "game/IbukiGame.h"
+#include "game/TrainingYardGame.h"
 
 #include <windows.h>
 
@@ -422,6 +423,7 @@ void UpdatePose(raiken::PoseInput in) {
             kName);
     }
     if (out.began) {
+        training::Note(training::Skill::Ibuki);
         Log("%s: the pose TAKEN (left fist %.0f ahead, %.0f out, %.0f below; right %.0f, %.0f, %.0f "
             "cm; thumbs off the rests): held still %.2f s to breathe",
             kName, out.place[0].forward, out.place[0].side, out.place[0].below, out.place[1].forward,

@@ -33,6 +33,8 @@ std::atomic<bool> g_fadeKeep{false};
 std::atomic<bool> g_occlusionOff{false};  // B12-E
 std::atomic<int> g_lodEye{kLodEyeOff};     // B12-F
 std::atomic<float> g_lodScale{1.0f};      // B12-F
+std::atomic<bool> g_lodScaleGiven{false};  // B13-profile: lod_scale= in native_stereo.txt
+std::atomic<float> g_profileLod{1.0f};     // B13-profile: stereo_profile.txt's lod otherwise
 
 // B12-F: the occlusion's camera paths (kLodSteady, kLodCurrent). Game thread only (frame view).
 safetyhook::MidHook g_lodHooks[2];
@@ -61,6 +63,8 @@ std::atomic<bool> g_occlusionCutHooked{false};
 // 4. Object fades (fade_keep=1).
 safetyhook::MidHook g_fadeHook;
 std::atomic<bool> g_fadeHooked{false};
+safetyhook::MidHook g_shadowFadeHook;           // B13 shadow fade (fade_keep=1 too)
+std::atomic<bool> g_shadowFadeHooked{false};
 std::atomic<uint8_t> g_ownCut{0};  // bit 0: we wrote the left eye's cut, bit 1 the right's
 
 // The right eye's render (SetRight): its fold offset, cm.
@@ -94,6 +98,8 @@ struct Counts {
     std::atomic<uint64_t> notReady{0};      // occlusion reads left as the game's (no pair before)
     std::atomic<uint64_t> fadeHidden{0};    // our own cuts hidden from the fade walk
     std::atomic<uint64_t> fadeGame{0};      // the game's own cuts, left as they are
+    std::atomic<uint64_t> shadowFadeKept{0};  // B13: our cuts kept from zeroing the shadow fade
+    std::atomic<uint64_t> shadowFadeGame{0};  // B13: the game's own cuts there, left
     std::atomic<uint64_t> occlCut[2] = {};  // B12-E: renders culled without the read-back
     std::atomic<uint64_t> occlKept{0};      // ... left as the game's (no pair the tick before)
     std::atomic<uint64_t> lodGiven[2] = {};  // B12-F: renders tested with the source's camera
@@ -164,6 +170,13 @@ void OnSkyHand(SafetyHookContext& ctx) {
     }
     g_counts.skyRight.fetch_add(1, std::memory_order_relaxed);
     Worst(g_counts.skyWorst, std::fmax(std::fmax(std::fabs(c[0]), std::fabs(c[1])), std::fabs(c[3])));
+}
+
+const char* LodEyeName(int mode) {
+    return mode == kLodEyeLeft    ? "left"
+           : mode == kLodEyeOwn   ? "own"
+           : mode == kLodEyeRight ? "right"
+                                  : "off";
 }
 
 uint32_t Counter() {
@@ -245,7 +258,10 @@ void ApplyScale(uintptr_t camera) {
         g_scaleCamera = camera;
         for (ScaleTrack& t : g_scaleTrack) t = {};
     }
-    const float scale = g_lodScale.load(std::memory_order_relaxed);
+    // B13-profile: native_stereo.txt's lod_scale= wins; without it, stereo_profile.txt's lod.
+    const float scale = g_lodScaleGiven.load(std::memory_order_relaxed)
+                            ? g_lodScale.load(std::memory_order_relaxed)
+                            : g_profileLod.load(std::memory_order_relaxed);
     for (int k = 0; k < 3; ++k) {
         float now = 0.0f;
         if (!ReadBytes(camera + kLodScaleAt[k], &now, sizeof(now)) || !(now > 0.0f)) continue;
@@ -313,6 +329,26 @@ void OnFadeCut(SafetyHookContext& ctx) {
     }
     ctx.rcx &= ~static_cast<uintptr_t>(0xFF);
     g_counts.fadeHidden.fetch_add(1, std::memory_order_relaxed);
+}
+
+// B13 shadow fade (StereoGeometry.h kShadowFadeCut): rbx the camera the shadow filter reads.
+// With fade_keep=1 and the cut ours (history_cut=), the zeroing of the shadows' distance fade is
+// skipped; the game's own cuts are left.
+void OnShadowFadeCut(SafetyHookContext& ctx) {
+    if (!g_fadeKeep.load(std::memory_order_relaxed)) return;
+    const uintptr_t camera = static_cast<uintptr_t>(ctx.rbx);
+    uint8_t cut = 0;
+    uintptr_t main = 0;
+    if (!ReadBytes(camera + kCutByte, &cut, sizeof(cut)) || cut == 0 ||
+        !ReadBytes(g_base + kMainCamera, &main, sizeof(main)) || !main || camera != main) {
+        return;
+    }
+    if (!OwnCut(g_ownCut.load(std::memory_order_acquire), g_right.load(std::memory_order_acquire))) {
+        g_counts.shadowFadeGame.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    ctx.rip = g_base + kShadowFadeKeep;
+    g_counts.shadowFadeKept.fetch_add(1, std::memory_order_relaxed);
 }
 
 unsigned long long Take(std::atomic<uint64_t>& n) {
@@ -393,6 +429,22 @@ void HookFades(uintptr_t base, bool found) {
         g_fadeHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kFadeCutKeep), &OnFadeCut);
     }
     g_fadeHooked.store(static_cast<bool>(g_fadeHook), std::memory_order_release);
+    // B13 shadow fade: the shadow filter's zeroing of the shadows' distance fade on a cut.
+    {
+        const auto* at = reinterpret_cast<const uint8_t*>(base + kShadowFadeBytesAt);
+        const auto* zero = reinterpret_cast<const uint8_t*>(base + kShadowFadeZeroAt);
+        const bool same = std::memcmp(at, kShadowFadeBytes, sizeof(kShadowFadeBytes)) == 0 &&
+                          std::memcmp(zero, kShadowFadeZero, sizeof(kShadowFadeZero)) == 0;
+        if (same) {
+            g_shadowFadeHook =
+                safetyhook::create_mid(reinterpret_cast<void*>(base + kShadowFadeCut), &OnShadowFadeCut);
+        }
+        g_shadowFadeHooked.store(static_cast<bool>(g_shadowFadeHook), std::memory_order_release);
+        Log("sync stereo: B13: the shadow filter's distance fade on a cut (+0x%X) %s", kShadowFadeCut,
+            g_shadowFadeHooked.load() ? "found and hooked: fade_keep=1 keeps it through our own cuts"
+            : same                    ? "found but NOT hooked: fade_keep= leaves it"
+                                      : "NOT found (other bytes): fade_keep= leaves it");
+    }
     Log("sync stereo: B12-B: the object fades' cut (+0x%X, read at +0x%X) %s", kFadeWalk,
         kFadeCutKeep,
         g_fadeHooked.load() ? "found and hooked: fade_keep=1 hides our own cuts from it"
@@ -413,6 +465,8 @@ void Unhook() {
     g_occlusionCutHooked.store(false, std::memory_order_release);
     g_fadeHook = {};
     g_fadeHooked.store(false, std::memory_order_release);
+    g_shadowFadeHook = {};
+    g_shadowFadeHooked.store(false, std::memory_order_release);
     for (auto& h : g_lodHooks) h = {};
     g_lodHooked.store(false, std::memory_order_release);
 }
@@ -433,6 +487,7 @@ void Apply(bool there, const std::string& text) {
     g_occlusionOff.store(w.occlusionOff, std::memory_order_relaxed);
     g_lodEye.store(w.lodEye, std::memory_order_relaxed);
     g_lodScale.store(w.lodScale, std::memory_order_relaxed);
+    g_lodScaleGiven.store(w.lodScaleGiven, std::memory_order_relaxed);  // B13-profile
     if (!w.eyeFrustum) {
         for (Latch& l : g_latch) l.valid.store(false, std::memory_order_relaxed);
     }
@@ -443,7 +498,7 @@ void Apply(bool there, const std::string& text) {
                                   : "the CPU cull reads the last render's depth, as before",
         w.fadeKeep ? 1 : 0,
         !g_fadeHooked.load() ? "its place was NOT found: nothing changes"
-        : w.fadeKeep         ? "our own cuts do not end object fades"
+        : w.fadeKeep         ? "our own cuts do not end object fades or the shadows' distance fade"
                              : "object fades as before");
     Log("sync stereo: B12-E words: occlusion_off=%d (%s)", w.occlusionOff ? 1 : 0,
         !g_occlusionCutHooked.load() ? "its place was NOT found: nothing changes"
@@ -451,13 +506,16 @@ void Apply(bool there, const std::string& text) {
                                        "draw the same objects"
                                      : "the CPU occlusion as before");
     Log("sync stereo: B12-F words: lod_eye=%s (%s), lod_scale=%.2f (%s)",
-        w.lodEye == kLodEyeLeft ? "left" : w.lodEye == kLodEyeOwn ? "own" : "off",
+        LodEyeName(w.lodEye),
         !(g_lodHooked.load() && g_occlusionHooked.load()) ? "its places were NOT found: nothing changes"
         : w.lodEye == kLodEyeLeft ? "both eyes' occlusion: the left eye's depth and its camera"
+        : w.lodEye == kLodEyeRight
+            ? "both eyes' occlusion: one depth and one camera (the last right eye's), one verdict"
         : w.lodEye == kLodEyeOwn  ? "each eye's occlusion: its own depth and its own camera"
                                   : "the occlusion's camera as before",
-        w.lodScale,
+        w.lodScaleGiven ? w.lodScale : g_profileLod.load(),
         !g_lodHooked.load()       ? "its place was NOT found: nothing changes"
+        : !w.lodScaleGiven        ? "not in the file: stereo_profile.txt's lod (B13-profile)"
         : w.lodScale == 1.0f      ? "the game's LOD distances"
                                   : "the camera's LOD distance scales times it");
     Log("sync stereo: B12-B words: sky_query=%d (%s), eye_frustum=%d (%s)", w.skyQuery ? 1 : 0,
@@ -533,6 +591,12 @@ bool ShownEyeFrustum(int eye, float imageTanH, float imageTanV, float out[4]) {
     return true;
 }
 
+// B13-profile (StereoProfile.h).
+void SetProfileLodScale(float scale) {
+    if (!(scale >= kLodScaleMin && scale <= kLodScaleMax)) scale = 1.0f;
+    g_profileLod.store(scale, std::memory_order_relaxed);
+}
+
 void Log10s() {
     Counts& n = g_counts;
     const float worst = n.skyWorst.exchange(0.0f, std::memory_order_relaxed);
@@ -552,11 +616,13 @@ void Log10s() {
         tan[0][2], tan[0][3], tan[1][0], tan[1][1], tan[1][2], tan[1][3]);
     Log("sync stereo: B12-B 10 s: occlusion_own=%d%s: reads made the eye's own %llu %llu %llu "
         "%llu, %llu left as the game's (no pair the tick before); fade_keep=%d%s: %llu of our "
-        "cuts hidden from the fades, %llu game cuts left",
+        "cuts hidden from the fades, %llu game cuts left; the shadows' distance fade%s: %llu of our "
+        "cuts kept from zeroing it, %llu game cuts left",
         g_occlusionOwn.load() ? 1 : 0, g_occlusionHooked.load() ? "" : " (NOT hooked)",
         Take(n.pinned[0]), Take(n.pinned[1]), Take(n.pinned[2]), Take(n.pinned[3]),
         Take(n.notReady), g_fadeKeep.load() ? 1 : 0, g_fadeHooked.load() ? "" : " (NOT hooked)",
-        Take(n.fadeHidden), Take(n.fadeGame));
+        Take(n.fadeHidden), Take(n.fadeGame), g_shadowFadeHooked.load() ? "" : " (NOT hooked)",
+        Take(n.shadowFadeKept), Take(n.shadowFadeGame));
     Log("sync stereo: B12-E 10 s: occlusion_off=%d%s: culled without the read-back left %llu "
         "right %llu, %llu left as the game's (no pair the tick before)",
         g_occlusionOff.load() ? 1 : 0, g_occlusionCutHooked.load() ? "" : " (NOT hooked)",
@@ -566,11 +632,10 @@ void Log10s() {
         "right %llu (%llu reading p), %llu pair renders without it, %llu renders not a pair's, "
         "%llu on another camera; lod_scale=%.2f: +0x688 %.3f -> %.3f, +0x68C %.3f -> %.3f, "
         "+0x690 %.3f -> %.3f, %llu writes",
-        mode == kLodEyeLeft ? "left" : mode == kLodEyeOwn ? "own" : "off",
-        g_lodHooked.load() && g_occlusionHooked.load() ? "" : " (NOT hooked)",
-        mode == kLodEyeOwn ? "eye's own" : "left eye's", Take(n.lodGiven[0]), Take(n.lodGiven[1]),
+        LodEyeName(mode), g_lodHooked.load() && g_occlusionHooked.load() ? "" : " (NOT hooked)",
+        mode == kLodEyeOwn ? "eye's own" : mode == kLodEyeRight ? "last right eye's" : "left eye's", Take(n.lodGiven[0]), Take(n.lodGiven[1]),
         Take(n.lodPinned), Take(n.lodNoSource), Take(n.lodNotPair), Take(n.lodOtherCamera),
-        g_lodScale.load(), g_scaleBase[0].load(), g_scaleNow[0].load(), g_scaleBase[1].load(),
+        g_lodScaleGiven.load() ? g_lodScale.load() : g_profileLod.load(), g_scaleBase[0].load(), g_scaleNow[0].load(), g_scaleBase[1].load(),
         g_scaleNow[1].load(), g_scaleBase[2].load(), g_scaleNow[2].load(), Take(n.scaleWrites));
 }
 

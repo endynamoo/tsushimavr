@@ -323,6 +323,67 @@ void TestPush() {
     Check("push: none at all", speed == 0.0f);
 }
 
+// --- 5b. The game's own pieces (2026-12-14) --------------------------------------------------------
+
+void TestGamePieces() {
+    const Config c = Parse("");
+    Check("game pieces: drop, 1500 ms, 200 cm/s by default",
+          c.dropPieces && c.pieceDropMs == 1500 && c.pieceAway == 200.0f);
+    const Config k = Parse("game_pieces keep piece_drop_ms 500 piece_away 0");
+    Check("game pieces: the words", !k.dropPieces && k.pieceDropMs == 500 && k.pieceAway == 0.0f);
+    Check("game pieces: out of range keeps the default",
+          Parse("piece_drop_ms 20000 piece_away -5").pieceDropMs == 1500 &&
+              Parse("piece_away 5000").pieceAway == 200.0f);
+    Check("game pieces: in equality", !(Parse("game_pieces keep") == c) && Parse("game_pieces drop") == c);
+    char text[2048];
+    DescribeConfig(c, text, sizeof(text));
+    Check("game pieces: described", std::strstr(text, "game's own pieces") && std::strstr(text, "200 cm/s"));
+
+    GamePieceSeen s;
+    s.attached = true;
+    s.ageMs = 100;
+    Check("step: hanging on a living man: wait (the finisher's own)", NextPieceStep(c, s) == PieceStep::Wait);
+    s.ragdolled = true;
+    Check("step: hanging when the ragdoll takes him: drop", NextPieceStep(c, s) == PieceStep::Drop);
+    s.ragdolled = false;
+    s.dead = true;
+    s.deadMs = 400;
+    Check("step: hanging on a dead man, early: wait", NextPieceStep(c, s) == PieceStep::Wait);
+    s.deadMs = 1500;
+    Check("step: hanging on a dead man past piece_drop_ms: drop", NextPieceStep(c, s) == PieceStep::Drop);
+    Check("step: `game_pieces keep`: left as it is", NextPieceStep(k, s) == PieceStep::Done);
+    GamePieceSeen f;
+    f.ageMs = 50;
+    Check("step: flung by the game: push", NextPieceStep(c, f) == PieceStep::Push);
+    f.pushed = true;
+    Check("step: pushed once only", NextPieceStep(c, f) == PieceStep::Done);
+    f.pushed = false;
+    Check("step: no push with piece_away 0", NextPieceStep(k, f) == PieceStep::Done);
+    s.ageMs = kGamePieceWatchMs + 1;
+    Check("step: watched no longer than kGamePieceWatchMs", NextPieceStep(c, s) == PieceStep::Done);
+
+    float v[3];
+    const float body[3] = {0, 0, 100}, arm[3] = {40, 0, 120}, still[3] = {0, 0, 0};
+    float speed = AwayVelocity(body, arm, still, 200.0f, 150.0f, 900.0f, v);
+    Check("away: sideways off his body, and up", Near(v[0], 200.0f) && Near(v[1], 0.0f) && Near(v[2], 150.0f) &&
+                                                     Near(speed, 250.0f, 0.1f));
+    const float falling[3] = {0, 30, -400};
+    AwayVelocity(body, arm, falling, 200.0f, 150.0f, 900.0f, v);
+    Check("away: keeps its own way across, never down", Near(v[0], 200.0f) && Near(v[1], 30.0f) && Near(v[2], 150.0f));
+    const float above[3] = {0, 0, 160};
+    const float moving[3] = {0, -50, 0};
+    AwayVelocity(body, above, moving, 200.0f, 150.0f, 900.0f, v);
+    Check("away: right over his middle: its own way", Near(v[0], 0.0f) && Near(v[1], -250.0f));
+    AwayVelocity(body, above, still, 200.0f, 150.0f, 900.0f, v);
+    Check("away: no way at all: +X", Near(v[0], 200.0f) && Near(v[1], 0.0f));
+    const float fast[3] = {2000, 0, 0};
+    speed = AwayVelocity(body, arm, fast, 200.0f, 150.0f, 900.0f, v);
+    Check("away: at most push_most", Near(speed, 900.0f, 0.1f));
+    const float bad[3] = {NAN, 0, INFINITY};
+    AwayVelocity(body, arm, bad, 200.0f, 150.0f, 900.0f, v);
+    Check("away: a bad velocity read is none", std::isfinite(v[0] + v[1] + v[2]) && Near(v[0], 200.0f));
+}
+
 // --- 6. Finding the code -------------------------------------------------------------------------
 
 std::vector<uint8_t> Bytes(const char* pattern, uint8_t fill = 0x11) {
@@ -488,7 +549,16 @@ void TestGame(const std::string& path) {
     Check("pinned: the group workers from DISMEMBER's own calls",
           f.isRemoved == kIsRemoved && f.removeGroup == kRemoveGroup && f.addGroup == kAddGroup &&
               f.ownHead());
-    for (const Piece* p : {&kSetup, &kDismember, &kBloodLevel, &kBloodAt, &kGroups}) {
+    Check("pinned: DROP_DISMEMBER_FRAGMENT's worker found at its place", f.drop == kDrop.rva);
+    // DISMEMBER keeps the person in r15 and saves its joint and the slot's data where the piece's
+    // hook reads them (Dismember.h kHook*), and attaches the piece to that joint (+0x93E340, 0x13).
+    Check("pinned: DISMEMBER's frame for the hook",
+          Matches(exe.At(0x68F3F1, 3), "4C 8B F9") && Matches(exe.At(0x68F3F4, 8), "4C 89 84 24 20 01 00 00") &&
+              Matches(exe.At(0x68F404, 8), "48 89 84 24 10 01 00 00") &&
+              Matches(exe.At(0x68F792, 8), "48 8B 84 24 20 01 00 00"));
+    Check("pinned: DROP walks his children at +0x2C8 (next +0x40)",
+          Matches(exe.At(0x68FD53, 7), "48 8B 9B C8 02 00 00") && Matches(exe.At(0x68FDB8, 4), "48 8B 5B 40"));
+    for (const Piece* p : {&kSetup, &kDismember, &kBloodLevel, &kBloodAt, &kGroups, &kDrop}) {
         uint32_t at = 0;
         const size_t n = count(p->pattern, &at);
         char name[160];
@@ -500,6 +570,9 @@ void TestGame(const std::string& path) {
         const uint8_t* b = exe.At(insn, size);
         return b ? Target(insn, b, dispAt, size) : 0;
     };
+    Check("pinned: DISMEMBER attaches the piece to the joint (0x13), else flings it",
+          Matches(exe.At(0x68F7B0, 20), "41 B9 13 00 00 00 44 8B C0 49 8B D7 49 8B CE E8 ?? ?? ?? ??") &&
+              rel(0x68F7BF, 1, 5) == 0x93E340);
     Check("pinned: REMOVE_GROUP (+0x58F150) and ADD_GROUP (+0x587700) end in the two workers",
           rel(0x58F16E, 1, 5) == kRemoveGroup && rel(0x58771E, 1, 5) == kAddGroup);
     Check("pinned: DISMEMBER's native (both ways) to +0x68F3D0",
@@ -928,8 +1001,10 @@ void TestDecap() {
           JudgeSwing(c, mushin, Part::Head) == Why::Cut);
     Swing mushinThrust = mushin;
     mushinThrust.thrust = true;
-    Check("decap: Mushin's thrust is still a thrust",
-          JudgeSwing(c, mushinThrust, Part::Head) == Why::Thrust);
+    Check("decap: Mushin's thrust is a cut too (`mushin always`, mushin-dismember)",
+          JudgeSwing(c, mushinThrust, Part::Head) == Why::Cut);
+    Check("decap: Mushin's thrust is still a thrust under `mushin rules`",
+          JudgeSwing(Parse("power 0.8 mushin rules"), mushinThrust, Part::Head) == Why::Thrust);
     Swing mushinAlive = mushin;
     mushinAlive.killed = false;
     Check("decap: Mushin's strike must kill", JudgeSwing(c, mushinAlive, Part::Head) ==
@@ -995,6 +1070,147 @@ void TestDecap() {
     Check("decap: the default description fits", m > 0 && m < 1600);
 }
 
+// mushin-dismember (2026-12-14, the owner: "Mushin should dismember every time"): `mushin always`,
+// every kill in the focus takes the nearest part that comes off, past the brute, boss, `head_gap`
+// and `max` refusals; the arm falls back to the head where the game will not cut it.
+MushinBody Standing() {
+    // An enemy facing +Y at the origin, feet at 0: shoulders at 145 cm, arms hanging at his sides.
+    MushinBody b;
+    const float joints[2][3][3] = {
+        {{-20.0f, 0.0f, 145.0f}, {-24.0f, 0.0f, 116.0f}, {-26.0f, 0.0f, 92.0f}},
+        {{20.0f, 0.0f, 145.0f}, {24.0f, 0.0f, 116.0f}, {26.0f, 0.0f, 92.0f}},
+    };
+    std::memcpy(b.joint, joints, sizeof(joints));
+    b.arm[0] = b.arm[1] = true;
+    b.armRow[0] = b.armRow[1] = true;
+    b.struck = Part::Body;
+    return b;
+}
+MushinBody At(MushinBody b, float x, float y, float z) {
+    b.at[0] = x;
+    b.at[1] = y;
+    b.at[2] = z;
+    b.height = z;
+    return b;
+}
+
+void TestMushin() {
+    const Config d = Parse("");
+    Check("mushin: `mushin always` is the default", d.mushinAlways);
+    Check("mushin: `mushin rules`", !Parse("mushin rules").mushinAlways);
+    Check("mushin: `mushin always off` (and the cut stays on)",
+          !Parse("mushin always off").mushinAlways && Parse("mushin always off").cut);
+    Check("mushin: `mushin always on`", Parse("mushin rules mushin always on").mushinAlways);
+    Check("mushin: `mushin_always off`", !Parse("mushin_always off").mushinAlways &&
+                                             Parse("mushin_always off").cut);
+    Check("mushin: in equality", !(Parse("mushin rules") == d));
+    char text[2048];
+    DescribeConfig(d, text, sizeof(text));
+    Check("mushin: described", std::strstr(text, "EVERY kill in its focus") != nullptr);
+    DescribeConfig(Parse("mushin rules"), text, sizeof(text));
+    Check("mushin: `rules` described", std::strstr(text, "`mushin rules`") != nullptr);
+
+    // The swing: every kill, a thrust too; still a kill.
+    Swing s;
+    s.killed = true;
+    s.thrust = true;
+    s.power = 0.1f;
+    s.mushin = true;
+    Check("mushin: a weak thrust that kills is a cut", JudgeSwing(d, s, Part::Body) == Why::Cut);
+    s.killed = false;
+    Check("mushin: no kill, no cut", JudgeSwing(d, s, Part::Head) == Why::NotKilled);
+
+    // The victim and the head's refusals.
+    Victim v;
+    v.rows = 2;
+    v.bloodOption = 1;
+    v.mushin = true;
+    v.piecesAlive = 50;
+    Check("mushin: `max` does not refuse", JudgeVictim(d, v) == Why::Cut);
+    v.piecesAlive = 0;
+    Victim brute = v;
+    brute.brute = true;
+    Check("mushin: a brute loses his head", JudgeHead(d, brute, 5000, 0) == Why::Cut);
+    Victim boss = v;
+    boss.boss = true;
+    Check("mushin: a boss or duelist too", JudgeHead(d, boss, 5000, 0) == Why::Cut);
+    Check("mushin: no `head_gap` (a chain is fast)", JudgeHead(d, v, 5000, 4900) == Why::Cut);
+    Victim beast = v;
+    beast.animal = true;
+    Check("mushin: an animal still keeps its head (no head groups)",
+          JudgeHead(d, beast, 5000, 0) == Why::AnimalHead);
+    Victim jin = v;
+    jin.jin = true;
+    Check("mushin: never Jin", JudgeVictim(d, jin) == Why::Jin);
+    Victim ally = v;
+    ally.ally = true;
+    Check("mushin: never an ally", JudgeVictim(d, ally) == Why::Ally);
+    Victim blood = v;
+    blood.bloodOption = 0;
+    Check("mushin: the player's Blood option still rules", JudgeVictim(d, blood) == Why::BloodOff);
+    Victim none = v;
+    none.rows = 0;
+    Check("mushin: no rows, no cut", JudgeVictim(d, none) == Why::NoRows);
+    Victim plain = v;
+    plain.mushin = false;
+    plain.brute = true;
+    Check("mushin: outside it a brute keeps his head", JudgeHead(d, plain, 5000, 0) == Why::Brute);
+
+    // The aim.
+    const MushinBody body = Standing();
+    MushinAim a = AimMushin(d, At(body, 0.0f, 5.0f, 150.0f));
+    Check("mushin: above the shoulders: the head", a.part == Part::Head);
+    MushinBody neck = At(body, 0.0f, 5.0f, 140.0f);
+    neck.struck = Part::Head;
+    Check("mushin: the neck struck: the head", AimMushin(d, neck).part == Part::Head);
+    a = AimMushin(d, At(body, -30.0f, 3.0f, 118.0f));
+    Check("mushin: at the left elbow: the left arm",
+          a.part == Part::Arm && a.side == Side::Left && a.armDistance < 10.0f);
+    a = AimMushin(d, At(body, 33.0f, 0.0f, 100.0f));
+    Check("mushin: by the right forearm: the right arm", a.part == Part::Arm && a.side == Side::Right);
+    a = AimMushin(d, At(body, 0.0f, 12.0f, 110.0f));
+    Check("mushin: the belly (24 cm from an arm): the head, the signature",
+          a.part == Part::Head && std::strstr(a.why, "signature"));
+    a = AimMushin(d, At(body, 5.0f, 5.0f, 60.0f));
+    Check("mushin: the legs: the head", a.part == Part::Head);
+    MushinBody noRow = At(body, -30.0f, 3.0f, 118.0f);
+    noRow.armRow[0] = false;
+    a = AimMushin(d, noRow);
+    Check("mushin: near an arm with no row: the head", a.part == Part::Head &&
+                                                          std::strstr(a.why, "no row"));
+    a = AimMushin(Parse("parts head"), At(body, -30.0f, 3.0f, 118.0f));
+    Check("mushin: arms not in `parts`: the head", a.part == Part::Head);
+    a = AimMushin(Parse("parts arms"), At(body, 0.0f, 5.0f, 150.0f));
+    Check("mushin: the head not in `parts`: an arm with a row", a.part == Part::Arm);
+    MushinBody noArms = At(body, 0.0f, 5.0f, 150.0f);
+    noArms.armRow[0] = noArms.armRow[1] = false;
+    Check("mushin: neither: nothing", AimMushin(Parse("parts arms"), noArms).part == Part::None);
+    Check("mushin: `parts legs`: nothing",
+          AimMushin(Parse("parts legs"), At(body, 0.0f, 5.0f, 150.0f)).part == Part::None);
+    // No arm joints read: the neck's height.
+    MushinBody blind = At(MushinBody(), 0.0f, 0.0f, 140.0f);
+    blind.struck = Part::Body;
+    Check("mushin: no joints, 140 cm: the head", AimMushin(d, blind).part == Part::Head);
+    blind = At(blind, 0.0f, 0.0f, 100.0f);
+    Check("mushin: no joints, 100 cm: the head (signature)",
+          AimMushin(d, blind).part == Part::Head && std::isnan(AimMushin(d, blind).armDistance));
+    // Jin's own rig: the bone the blade met on an arm.
+    MushinBody bone = At(body, 0.0f, 12.0f, 110.0f);
+    bone.struck = Part::Arm;
+    bone.struckSide = Side::Right;
+    a = AimMushin(d, bone);
+    Check("mushin: Jin's arm bone struck: that arm", a.part == Part::Arm && a.side == Side::Right);
+
+    Check("mushin: an arm with no row falls back", MushinFallsBack(Why::NoRow));
+    Check("mushin: full slots fall back", MushinFallsBack(Why::SlotsFull));
+    Check("mushin: the Blood option does not", !MushinFallsBack(Why::BloodOff));
+    Check("mushin: a fault does not", !MushinFallsBack(Why::Faulted));
+    Check("mushin: the arm joints' names are Jin's (Appearance.h)",
+          kArmJoints[0][0] == 0x00000002A3C30A8FULL && kArmJoints[0][1] == 0x105F6BA47A774F13ULL &&
+              kArmJoints[0][2] == 0x0000010A9C5E9216ULL && kArmJoints[1][0] == 0x00000002C8FA0E35ULL &&
+              kArmJoints[1][1] == 0x11463EC9E75CDC59ULL && kArmJoints[1][2] == 0x000001194B130294ULL);
+}
+
 int main(int argc, char** argv) {
     TestParse();
     TestGeometry();
@@ -1004,7 +1220,9 @@ int main(int argc, char** argv) {
     TestHead();
     TestOwnHead();
     TestDecap();
+    TestMushin();
     TestPush();
+    TestGamePieces();
     TestLocate();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {

@@ -499,6 +499,7 @@ struct Garrison {
     uintptr_t roster = 0;    // its host
     uintptr_t donor = 0;     // the host member whose entry is copied
     int wanted = 0, made = 0, failures = 0;
+    int oni = 0;             // its Oni (overrun.txt `oni`, more at a fortified town)
     uint64_t lastMakeMs = 0;
     uintptr_t dest = 0;      // the location (CHeroDestination), for the map
     float hostAt[3] = {};    // where the host's members appear

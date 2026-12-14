@@ -20,6 +20,8 @@
 #include "game/HeapWatchGame.h"
 #include "feature/Feature.h"
 #include "game/DecapGame.h"
+#include "game/DeathProbe.h"   // dismember: his palette, for the ragdoll's ownership
+#include "game/RagdollGame.h"  // dismember: ragdoll::Owns
 
 namespace tsv::dismember {
 namespace {
@@ -98,10 +100,34 @@ bool ImageText(uintptr_t base, uint32_t* begin, uint32_t* size, uint32_t* image)
     return false;
 }
 
+// The game's own cuts (2026-12-14, Dismember.h "The game's own pieces"): the hook's note, taken by
+// the camera update. Any thread (the game's script runs DISMEMBER).
+struct GameCutNote {
+    uintptr_t piece = 0, person = 0, data = 0;
+    uint64_t joint = ~0ULL;  // DISMEMBER's joint argument: -1 flung, else the hash it hangs on
+    uint64_t tick = 0;
+};
+constexpr int kGameNotes = 16;
+std::mutex g_gameLock;
+GameCutNote g_gameNotes[kGameNotes];  // g_gameLock
+int g_gameNoteCount = 0;              // g_gameLock
+int g_gameNotesLost = 0;              // g_gameLock
+
 void OnPieceMade(SafetyHookContext& ctx) {
     if (t_cutting) {
         t_piece = static_cast<uintptr_t>(ctx.rax);
+        return;
     }
+    GameCutNote n;
+    n.piece = static_cast<uintptr_t>(ctx.rax);
+    n.person = static_cast<uintptr_t>(ctx.r15);
+    // DISMEMBER's own frame: the saved joint argument and the slot's data (Dismember.h kHook*).
+    n.joint = *reinterpret_cast<const uint64_t*>(ctx.rsp + kHookJointAt);
+    n.data = *reinterpret_cast<const uintptr_t*>(ctx.rsp + kHookDataAt);
+    n.tick = GetTickCount64();
+    std::lock_guard guard(g_gameLock);
+    if (g_gameNoteCount < kGameNotes) g_gameNotes[g_gameNoteCount++] = n;
+    else ++g_gameNotesLost;
 }
 
 // --- His rows, groups and joints ---------------------------------------------------------------
@@ -401,6 +427,34 @@ NeckJoints FindNeck(uintptr_t hashes, int32_t count) {
     return n;
 }
 
+// mushin-dismember: his arm joints by name (kArmJoints: shoulder, elbow, wrist per side), once per
+// rig (a few kept). -1 where the rig has none.
+struct ArmJoints {
+    uintptr_t hashes = 0;
+    int joint[2][3] = {{-1, -1, -1}, {-1, -1, -1}};
+};
+ArmJoints FindArms(uintptr_t hashes, int32_t count) {
+    static ArmJoints known[16];
+    static int next = 0;
+    for (const ArmJoints& k : known) {
+        if (k.hashes && k.hashes == hashes) return k;
+    }
+    ArmJoints a;
+    a.hashes = hashes;
+    for (int j = 0; j < count; ++j) {
+        const uint64_t h = JointHash(hashes, count, j);
+        if (!h) continue;
+        for (int s = 0; s < 2; ++s) {
+            for (int k = 0; k < 3; ++k) {
+                if (h == kArmJoints[s][k] && a.joint[s][k] < 0) a.joint[s][k] = j;
+            }
+        }
+    }
+    known[next] = a;
+    next = (next + 1) % 16;
+    return a;
+}
+
 // --- The probe ---------------------------------------------------------------------------------
 
 uintptr_t g_probed[64] = {};  // definitions logged already
@@ -588,8 +642,24 @@ struct Pending {
     float neckDistance = NAN;      // cm from the neck's line
     uint64_t waitMs = kWaitMs;
     bool ride = false;             // rides the game's finisher (`finisher keep`)
+    // mushin-dismember: a kill in Mushin's focus with `mushin always` (AimMushin chose the part).
+    bool mushin = false;
+    Part struck = Part::None;      // the part as the blade met him, before Mushin's aim
+    const char* aim = nullptr;     // AimMushin's why
+    float armDistance = NAN;
+    int headJoint = -1;            // his c_head, for the head's blood should an arm fall back
 };
 Pending g_pending[8];
+
+// mushin-dismember: the last cut's outcome (NotCut and the cuts set it), for Mushin's one line.
+struct Outcome {
+    bool cut = false;
+    Why why = Why::Cut;
+    Part part = Part::None;
+    Side side = Side::Any;
+    const char* what = "";
+};
+Outcome g_outcome;
 
 // What the blow struck (NoteHit, Qualifies): the collider's entry, his rig, the part (the bone
 // the blade met on Jin's rig, else by height, DamagePower.h's lines) and the angle across it.
@@ -810,6 +880,9 @@ void Bleed(const Pending& p, const Rows& rows, const Config& c, int bloodOption,
 
 // A neck kill's refusal reads "HEAD not cut (a neck kill REFUSED)", once per neck kill.
 void NotCut(const Pending& p, Why why, const char* more = "") {
+    g_outcome = Outcome{};
+    g_outcome.why = why;
+    g_outcome.part = p.part;
     Log("%s: %s: %llX (%s) by swing %u (%s, %s%s%s%s, %s): %s%s", kName,
         p.part == Part::Head ? "HEAD not cut (a neck kill REFUSED)" : "not cut",
         static_cast<unsigned long long>(p.blow.target),
@@ -844,6 +917,7 @@ Victim VictimOf(const Blow& b, const Rows& rows, bool read, uint64_t now, int* s
     v.bloodOption = BloodOption();
     v.codeFound = g_found.cut();
     v.faulted = g_faulted;
+    v.mushin = b.mushin && Current().mushinAlways;  // mushin-dismember
     return v;
 }
 
@@ -936,12 +1010,36 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     }
     // Decapitation stage 3 (Decap.h): his head flies, unless it cannot (then it is hidden, stage 1).
     const decap::Cut dc = DecapCut(p, rows);
-    char flight[520] = "";
-    const bool flying = decap::CanFly(c.fly, flight, sizeof(flight)) &&
-                        decap::Take(dc, c.fly, g_ignore, flight, sizeof(flight));
+    char flight[640] = "";
+    // flying-head (2026-12-14): `head_fly fragment`, the default: his shown head groups' meshes fly
+    // with a palette of their own and the stump stays (DecapFragmentGame.cpp); a group that cannot
+    // fly so is hidden as `clean` hides it. Refused: `clean`.
+    bool fragment = false;
+    HeadPlan rest;  // the groups hidden all the same
+    if (c.fly.fly == decap::Fly::Fragment) {
+        decap::fragment::Group groups[kMostGroups];
+        int n = 0;
+        for (int k = 0; k < own.plan.hideCount && n < kMostGroups; ++k) {
+            bool known = false;
+            if (Removed(b.target, own.plan.hide[k], &known) || !known) continue;
+            const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.hide[k]) * kGroupSize;
+            decap::fragment::Group& g = groups[n];
+            g.index = own.plan.hide[k];
+            if (!Read(rec, g.mesh, 4)) continue;
+            ReadValue(rec + 0x38, &g.children);
+            ++n;
+        }
+        fragment = decap::fragment::Take(dc, c.fly, g_ignore, groups, n, rest.hide, &rest.hideCount, flight,
+                                         sizeof(flight));
+    }
+    const bool flying = c.fly.fly == decap::Fly::Fragment
+                            ? fragment
+                            : decap::CanFly(c.fly, flight, sizeof(flight)) &&
+                                  decap::Take(dc, c.fly, g_ignore, flight, sizeof(flight));
     int hid = 0, stumps = 0;
     bool fault = false;
     if (!flying) hid = HideShown(b.target, rows, own.plan, &fault);
+    else if (fragment) hid = HideShown(b.target, rows, rest, &fault);
     // The stumps always, as DISMEMBER's step 4 shows its stumps without a test.
     for (int k = 0; k < own.plan.stumpCount && !fault; ++k) {
         const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.stump[k]) * kGroupSize;
@@ -953,6 +1051,8 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
         Log("%s: the game's group worker FAULTED on %llX's own head (%d hidden, %d stump(s) shown "
             "before it): no more cuts until the game restarts",
             kName, static_cast<unsigned long long>(b.target), hid, stumps);
+        g_outcome = Outcome{};
+        g_outcome.why = Why::Faulted;
         return;
     }
     g_cut[g_cutNext] = b.target;
@@ -961,10 +1061,16 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     char blood[160];
     Bleed(p, rows, c, v.bloodOption, blood, sizeof(blood));
     char neckBlood[480];
-    decap::Bleed(dc, c.fly, flying, v.bloodOption, neckBlood, sizeof(neckBlood));
+    // The fragment's head is drawn apart from his skeleton: the spray goes on the stump (as `clean`).
+    decap::Bleed(dc, c.fly, flying && !fragment, v.bloodOption, neckBlood, sizeof(neckBlood));
     g_lastHeadMs = now;
-    char head[640];
-    if (flying) {
+    char head[900];
+    if (fragment) {
+        std::snprintf(head, sizeof(head),
+                      "his HEAD FLIES apart from a clean stump (`head_fly fragment`, no spawn: his head's meshes drawn "
+                      "with a palette of their own, his skeleton untouched; %d group(s) hidden all the same; %s)",
+                      hid, flight);
+    } else if (flying) {
         std::snprintf(head, sizeof(head),
                       "his HEAD FLIES (the mod's puppet head, no spawn: %d head group(s) left shown, %d shown "
                       "(reads back); %s)",
@@ -976,6 +1082,12 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
                       flight, hid, own.plan.hideCount, own.plan.heads, own.plan.hairs, own.plan.gears,
                       after.visible);
     }
+    g_outcome = Outcome{};
+    g_outcome.cut = true;
+    g_outcome.part = Part::Head;
+    g_outcome.what = fragment ? "the head FLIES (fragment), a clean stump"
+                     : flying ? "the head FLIES (the puppet head)"
+                              : "the head HIDDEN, a clean stump (it could not fly)";
     tsv::heapwatch::Event("decap: the mod's own head written (neck kill)");
     Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the mod's own head (%s; no game "
         "head row): %s; showed %d neck stump(s) of %d; joint %d, neck joint %d, %.1f cm from the "
@@ -1019,7 +1131,228 @@ void HideAfterAll(uintptr_t person, const char* why) {
         kName, static_cast<unsigned long long>(person), why, hid, own.plan.hideCount, after.visible);
 }
 
-void Cut(Pending& p, uint64_t now) {
+// --- The game's own pieces (2026-12-14) --------------------------------------------------------
+// Each piece the game's own DISMEMBER made (its finishers' arms): logged, let go with the game's own
+// DROP once the ragdoll owns his body (or `piece_drop_ms` after his death) if it still hangs on his
+// joint, and pushed away from his body (Dismember.h NextPieceStep). The camera update's own.
+
+struct GamePiece {
+    GameCutNote note;
+    bool live = false;
+    bool pushed = false;
+    bool dropped = false;
+    uint64_t deadTick = 0;
+    int32_t joint = -1;  // the joint it hangs on (index), or -1
+};
+constexpr int kGamePieces = 16;
+GamePiece g_gamePieces[kGamePieces];
+
+using DropFn = void(__fastcall*)(uintptr_t person, int slot);
+
+bool CallDrop(uintptr_t person, int slot) {
+    __try {
+        reinterpret_cast<DropFn>(g_base + g_found.drop)(person, slot);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Whether `piece` is still one of his children (attached to him), walking at most 512.
+bool StillHis(uintptr_t person, uintptr_t piece, bool* known) {
+    uintptr_t child = 0;
+    *known = ReadValue(person + kChildrenAt, &child);
+    for (int n = 0; *known && child >= 0x10000 && n < 512; ++n) {
+        if (child == piece) return true;
+        if (!ReadValue(child + kChildNext, &child)) *known = false;
+    }
+    return false;
+}
+
+// The joint index of `hash` in his rig, or -1.
+int32_t JointOf(uintptr_t person, uint64_t hash) {
+    uintptr_t def = 0, hashes = 0;
+    int32_t count = 0;
+    if (hash == ~0ULL || !ReadValue(person + kDefAt, &def) || !Rig(def, &count, &hashes)) return -1;
+    for (int32_t j = 0; j < count; ++j) {
+        if (JointHash(hashes, count, j) == hash) return j;
+    }
+    return -1;
+}
+
+// Where the piece is (the joint it hangs on, else the cut row's piece joint: [def+0x50]) and his
+// body's middle (half way from his feet to his neck), the world, cm.
+bool PiecePlaces(const GamePiece& g, float at[3], float body[3]) {
+    uintptr_t def = 0, hashes = 0;
+    int32_t count = 0;
+    if (!ReadValue(g.note.person + kDefAt, &def) || !Rig(def, &count, &hashes)) return false;
+    int32_t joint = g.joint;
+    if (joint < 0) {
+        Rows rows;
+        if (ReadRows(g.note.person, &rows)) {
+            for (int i = 0; i < rows.count && joint < 0; ++i) {
+                if (rows.row[i].data == g.note.data) joint = rows.row[i].pieceKind;
+            }
+        }
+    }
+    float feet[3] = {};
+    if (!JointPlace(g.note.person, count, joint, at) ||
+        !ReadValue(g.note.person + deathprobe::kPlace, &feet) || !std::isfinite(feet[0] + feet[1] + feet[2])) {
+        return false;
+    }
+    const NeckJoints n = FindNeck(hashes, count);
+    float neck[3];
+    if (n.neck >= 0 && JointPlace(g.note.person, count, n.neck, neck)) {
+        for (int k = 0; k < 3; ++k) body[k] = 0.5f * (feet[k] + neck[k]);
+    } else {
+        std::memcpy(body, feet, sizeof(feet));
+    }
+    return true;
+}
+
+void PushGamePiece(GamePiece& g, const Config& c, const char* when) {
+    g.pushed = true;
+    uintptr_t vtable = 0;
+    const uintptr_t setter = PieceSetter(g.note.piece, &vtable);
+    float at[3], body[3], now[3] = {}, v[3];
+    if (!setter) {
+        Log("%s: the game's piece %llX of %llX NOT pushed (%s): it is no CDismemberFragment now (gone)", kName,
+            static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person), when);
+        return;
+    }
+    if (!PiecePlaces(g, at, body)) {
+        Log("%s: the game's piece %llX of %llX NOT pushed (%s): his places are not read", kName,
+            static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person), when);
+        return;
+    }
+    Read(g.note.piece + 0x1E0, now, sizeof(now));
+    const float speed = AwayVelocity(body, at, now, c.pieceAway, c.lift, c.pushMost, v);
+    const bool ok = CallVelocity(setter, g.note.piece, v);
+    float back[3] = {NAN, NAN, NAN};
+    Read(g.note.piece + 0x1E0, back, sizeof(back));
+    Log("%s: the game's piece %llX of %llX pushed %s (%s): %.0f cm/s (%.0f %.0f %.0f) from its own (%.0f %.0f %.0f), "
+        "%.0f cm across the ground from his body's middle; reads back (%.0f %.0f %.0f)",
+        kName, static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person),
+        ok ? "away from his body" : "FAULTED", when, speed, v[0], v[1], v[2], now[0], now[1], now[2],
+        std::hypot(at[0] - body[0], at[1] - body[1]), back[0], back[1], back[2]);
+}
+
+void StepGamePieces(uint64_t now) {
+    {
+        std::lock_guard guard(g_gameLock);
+        for (int i = 0; i < g_gameNoteCount; ++i) {
+            GamePiece* free = nullptr;
+            for (GamePiece& g : g_gamePieces) {
+                if (!g.live) {
+                    free = &g;
+                    break;
+                }
+            }
+            if (!free) {
+                ++g_gameNotesLost;
+                continue;
+            }
+            *free = GamePiece{};
+            free->note = g_gameNotes[i];
+            free->live = true;
+            free->joint = JointOf(free->note.person, free->note.joint);
+            int slot = -1;
+            uintptr_t slots[kSlots] = {};
+            Read(free->note.person + kSlotsAt, slots, sizeof(slots));
+            for (int k = 0; k < kSlots; ++k) {
+                if (slots[k] == free->note.data) slot = k;
+            }
+            const bool flung = free->note.joint == ~0ULL;
+            char joint[96];
+            if (flung) std::snprintf(joint, sizeof(joint), "flung to the world (joint -1)");
+            else std::snprintf(joint, sizeof(joint), "HANGS on his joint %d (%016llX) until a DROP", free->joint,
+                               static_cast<unsigned long long>(free->note.joint));
+            Log("%s: the game's own cut: %llX slot %d (data %llX), piece %llX %s", kName,
+                static_cast<unsigned long long>(free->note.person), slot,
+                static_cast<unsigned long long>(free->note.data), static_cast<unsigned long long>(free->note.piece),
+                joint);
+        }
+        g_gameNoteCount = 0;
+        if (g_gameNotesLost) {
+            Log("%s: %d game cut(s) NOT watched (more than %d at once)", kName, g_gameNotesLost, kGamePieces);
+            g_gameNotesLost = 0;
+        }
+    }
+    const Config c = Current();
+    for (GamePiece& g : g_gamePieces) {
+        if (!g.live) continue;
+        GamePieceSeen seen;
+        bool known = false;
+        seen.attached = StillHis(g.note.person, g.note.piece, &known);
+        int32_t life = -1;
+        ReadValue(g.note.person + kLifeState, &life);
+        seen.dead = life == kDead;
+        if (seen.dead && !g.deadTick) g.deadTick = now;
+        seen.deadMs = g.deadTick ? now - g.deadTick : 0;
+        uintptr_t palette = 0;
+        seen.ragdolled = ReadValue(g.note.person + deathprobe::kPalette, &palette) && palette >= 0x10000 &&
+                         ragdoll::Owns(palette + deathprobe::kPaletteFirst);
+        seen.pushed = g.pushed;
+        seen.ageMs = now - g.note.tick;
+        if (!known) {
+            g.live = false;
+            continue;
+        }
+        const PieceStep step = NextPieceStep(c, seen);
+        if (step == PieceStep::Wait) continue;
+        if (step == PieceStep::Done) {
+            if (seen.attached && !g.dropped) {
+                Log("%s: the game's piece %llX of %llX left hanging on his joint %d (%s, after %llu ms)", kName,
+                    static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person),
+                    g.joint, c.dropPieces ? "no ragdoll and he did not die" : "`game_pieces keep`",
+                    static_cast<unsigned long long>(seen.ageMs));
+            }
+            g.live = false;
+            continue;
+        }
+        if (step == PieceStep::Drop) {
+            int slot = -1;
+            uintptr_t slots[kSlots] = {};
+            Read(g.note.person + kSlotsAt, slots, sizeof(slots));
+            for (int k = 0; k < kSlots; ++k) {
+                if (slots[k] == g.note.data) slot = k;
+            }
+            const char* why = seen.ragdolled ? "the ragdoll took his body" : "he is dead and it still hangs";
+            if (slot < 0 || !g_found.drop || g_faulted) {
+                Log("%s: the game's piece %llX of %llX NOT dropped (%s): %s", kName,
+                    static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person), why,
+                    slot < 0 ? "its slot no longer holds its data" : !g_found.drop ? "DROP's worker not found"
+                                                                                  : "the game's code faulted earlier");
+                g.live = false;
+                continue;
+            }
+            const bool ok = CallDrop(g.note.person, slot);
+            g.dropped = true;
+            bool stillKnown = false;
+            const bool still = StillHis(g.note.person, g.note.piece, &stillKnown);
+            Log("%s: the game's piece %llX of %llX DROPPED with the game's own DROP_DISMEMBER_FRAGMENT (slot %d; %s, "
+                "%llu ms after the cut, %llu ms after his death)%s",
+                kName, static_cast<unsigned long long>(g.note.piece), static_cast<unsigned long long>(g.note.person),
+                slot, why, static_cast<unsigned long long>(seen.ageMs),
+                static_cast<unsigned long long>(seen.deadMs),
+                !ok ? ": FAULTED, no more cuts until the game restarts" : still ? ": it STILL hangs on him" : "");
+            if (!ok) {
+                g_faulted = true;
+                g.live = false;
+                continue;
+            }
+            if (still) {
+                g.live = false;
+                continue;
+            }
+            if (c.pieceAway > 0.0f) PushGamePiece(g, c, "dropped");
+            continue;
+        }
+        PushGamePiece(g, c, g.dropped ? "dropped" : "let go by the game");
+    }
+}
+
+void CutPart(Pending& p, uint64_t now) {
     const Config c = Current();
     const Blow& b = p.blow;
     Rows rows;
@@ -1033,6 +1366,7 @@ void Cut(Pending& p, uint64_t now) {
     SlotPick sp;
     ArmedRow(b, rows, pick, &v, &sp);
     v.noSlot = pick.own;
+    v.mushin = p.mushin;  // mushin-dismember (the aim was taken at the hit)
     if (const Why why = JudgeVictim(c, v); why != Why::Cut) {
         NotCut(p, why);
         return;
@@ -1082,14 +1416,26 @@ void Cut(Pending& p, uint64_t now) {
             "%d): no more cuts until the game restarts",
             kName, static_cast<unsigned long long>(b.target),
             static_cast<unsigned long long>(row.key), slot);
+        g_outcome = Outcome{};
+        g_outcome.why = Why::Faulted;
         return;
     }
     if (result == 1) {
         Log("%s: not cut: SETUP_DISMEMBERMENT put no row %016llX in %llX's slot %d", kName,
             static_cast<unsigned long long>(row.key), static_cast<unsigned long long>(b.target),
             slot);
+        g_outcome = Outcome{};
+        g_outcome.why = Why::NoRow;
+        g_outcome.part = part;
         return;
     }
+    g_outcome = Outcome{};
+    g_outcome.cut = true;
+    g_outcome.part = part;
+    g_outcome.side = pick.side;
+    g_outcome.what = part == Part::Head ? "the head off by the game's head row (it flies)"
+                     : part == Part::Arm ? "the arm off by the game's own row (its arm cut)"
+                                         : "a part off by the game's row";
     g_cut[g_cutNext] = b.target;
     g_cutNext = (g_cutNext + 1) % 32;
     g_pieces[g_piecesNext] = now;
@@ -1162,6 +1508,47 @@ void Cut(Pending& p, uint64_t now) {
         blood, list, PartName(part), static_cast<unsigned long long>(row.key));
 }
 
+// mushin-dismember: Mushin's one line per kill: what came off, or why not.
+void MushinLine(const Pending& p, bool fellBack) {
+    if (!p.mushin) return;
+    const Blow& b = p.blow;
+    char got[200];
+    if (g_outcome.cut) {
+        std::snprintf(got, sizeof(got), "CUT %s%s: %s", SideName(g_outcome.side),
+                      PartName(g_outcome.part), g_outcome.what);
+    } else {
+        std::snprintf(got, sizeof(got), "NOTHING came off (%s%s): %s", SideName(p.side),
+                      PartName(p.part), WhyText(g_outcome.why));
+    }
+    Log("mushin-dismember: kill %llX (%s) by swing %u (%s): %s; aimed %s%s (%s), struck %s at %.0f "
+        "cm, %.1f cm from the nearest arm%s",
+        static_cast<unsigned long long>(b.target), b.archetype ? b.archetype : "unknown", b.swing,
+        b.via, got, SideName(p.side), PartName(fellBack ? Part::Arm : p.part),
+        p.aim ? p.aim : "?", PartName(p.struck), b.height, p.armDistance,
+        fellBack ? "; the arm was refused, so the HEAD was tried" : "");
+}
+
+void Cut(Pending& p, uint64_t now) {
+    g_outcome = Outcome{};
+    g_outcome.why = Why::NoRow;
+    CutPart(p, now);
+    // mushin-dismember: an arm the game would not cut: the head instead.
+    bool fellBack = false;
+    if (p.mushin && !g_outcome.cut && p.part == Part::Arm && MushinFallsBack(g_outcome.why) &&
+        Current().head) {
+        const Side side = p.side;
+        p.part = Part::Head;
+        p.side = Side::Any;
+        p.bone = nullptr;
+        p.joint = p.headJoint;
+        p.by = "Mushin: the arm refused, the head";
+        CutPart(p, now);
+        p.side = side;
+        fellBack = true;
+    }
+    MushinLine(p, fellBack);
+}
+
 }  // namespace
 
 void Install(uintptr_t base) {
@@ -1195,6 +1582,7 @@ void Install(uintptr_t base) {
     said(f.setup, kSetup);
     said(f.dismember, kDismember);
     said(f.groups, kGroups);
+    said(f.drop, kDrop);
     said(f.bloodLevel, kBloodLevel);
     said(f.bloodAt, kBloodAt);
     Log("%s: the Blood option %s (+0x%X, saved as \"%s\" by +0x%X)", kName,
@@ -1310,6 +1698,59 @@ void NoteHit(const Blow& blow) {
                       p.acrossKnown ? "" : ", not known");
         NotCut(p, why, more);
         return;
+    }
+    // mushin-dismember: every kill in Mushin's focus takes a part off: the nearest that comes off.
+    if (blow.mushin && c.mushinAlways) {
+        MushinBody body;
+        for (int k = 0; k < 3; ++k) body.at[k] = blow.at[k];
+        body.height = blow.height;
+        body.struck = p.part;
+        body.struckSide = p.side;
+        int elbow[2] = {-1, -1};
+        if (rig) {
+            const ArmJoints arms = FindArms(hashes, joints);
+            for (int side = 0; side < 2; ++side) {
+                bool all = true;
+                for (int k = 0; k < 3 && all; ++k) {
+                    all = arms.joint[side][k] >= 0 &&
+                          JointPlace(blow.target, joints, arms.joint[side][k], body.joint[side][k]);
+                }
+                body.arm[side] = all;
+                elbow[side] = arms.joint[side][1];
+            }
+            const NeckJoints n = FindNeck(hashes, joints);
+            p.headJoint = n.head;
+        }
+        if (read) {
+            RowInfo infos[kMostRows];
+            for (int i = 0; i < rows.count; ++i) infos[i] = rows.row[i].info;
+            for (int side = 0; side < 2; ++side) {
+                const RowPick arm = ChooseRow(c, infos, rows.count, Part::Arm,
+                                              side == 0 ? Side::Left : Side::Right, -1);
+                body.armRow[side] = arm.index >= 0 && arm.part == Part::Arm;
+            }
+        }
+        const MushinAim aim = AimMushin(c, body);
+        p.mushin = true;
+        p.struck = p.part;
+        p.aim = aim.why;
+        p.armDistance = aim.armDistance;
+        if (aim.part == Part::None) {
+            NotCut(p, Why::PartOff, " (Mushin's aim)");
+            MushinLine(p, false);
+            return;
+        }
+        if (aim.part != p.part || aim.side != p.side) {
+            p.bone = nullptr;
+            p.by = "Mushin's aim";
+        }
+        p.part = aim.part;
+        p.side = aim.side;
+        if (aim.part == Part::Head && p.struck != Part::Head) p.joint = p.headJoint;
+        if (aim.part == Part::Arm && p.struck != Part::Arm) {
+            p.joint = elbow[aim.side == Side::Left ? 0 : 1];
+        }
+        p.waitMs = kRideWaitMs;  // the slowed world: his death may come later in real time
     }
     p.tick = GetTickCount64();
     p.live = true;
@@ -1528,11 +1969,13 @@ void Step(uint64_t now) {
             std::snprintf(more, sizeof(more), " (%.2f health, life state %d after %llu ms)",
                           health, life, static_cast<unsigned long long>(now - p.tick));
             NotCut(p, life == kDowned && noHealth ? Why::Downed : Why::Lived, more);
+            MushinLine(p, false);
         }
     }
     // The flying heads (Decap.h): the write check, landings, the stumps' blood; any that will not
     // fly after all is hidden on his body.
     decap::Step(now);
+    StepGamePieces(now);  // dismember (2026-12-14): the game's own pieces
     uintptr_t person = 0;
     char why[160];
     while (decap::NextHide(&person, why, sizeof(why))) HideAfterAll(person, why);

@@ -6,6 +6,54 @@ has releases.
 
 ## [Unreleased]
 
+### v0.3.3: Ryōgan (両眼, "Both Eyes"), Stairway to Beta, Day 1 (2026-12-14)
+
+Native stereo with both eyes right, and FSR 4 per eye as its default. Release notes:
+[docs/release-notes/v0.3.3.md](docs/release-notes/v0.3.3.md).
+
+#### ✅ Confirmed in the headset
+- **Native stereo, both eyes right, no flicker:** one detail radius for both eyes (`lod_eye=right`), the right eye's
+  far shadows refreshed, the right eye's own histories (fog, FSR, SSAO) kept from our cut, and the stereo profile at
+  `near game`, `shadows 1`, `flowers 2`. `shadow_maps=left` is refused (a crash root-caused from minidumps), with a
+  session-wide hang guard that falls back to alternating eyes. The tested word set is baked into the launcher.
+- **FSR 4 per eye** (`upscale.txt` `fsr per_eye sharpen 0.3`): native stereo's default anti-aliasing; SMAA stays an
+  option.
+- **The intro:** getting off the horse during the beach charge starts the spirit start.
+- **Enemy voices slowed in Mushin** (`voice_slow.txt`).
+- **The training yard** (a beta gate), with a two-row coach strip.
+- **The thumb rest is Yes or No** (no Auto, no switching by itself), with a warning under Play on a mismatch; the
+  horse call works again.
+
+#### 🧪 New and experimental
+- Fortress reactions (`fortress_react.txt`): won → restored; lost → fortified levels 1–3; levels on the War table.
+- Legends Oni with their Oni masks (`oni.txt` `masks`).
+- ⛩ Shuradō: Kanashibari (preview, `kanashibari.txt`).
+- Spawn zones (`zones.txt`, Ctrl+F7): about 300 automatic zones, all 5 groups of the dead, quiet freed areas.
+- The VR menu: the jutsu loadout, Make your samurai v1, the VR inventory v1, the War table map north up.
+- The collision layer class (every weapon, real shield and mace shapes), the back slot (`back_slot.txt`) and the
+  gadget belt at the real belt line (`torso_gadgets.txt` `belt_up`).
+- A truly flying head over a clean stump, arms that drop free, and Mushin dismembering every kill (`dismember.txt`
+  `mushin always`).
+- The forearm twist (`forearm_twist.txt`), Mushin jumps on the onryō's own clock, and the crouch rebuilt as one
+  decision, sized by calibration.ini (seated play).
+- The gadgets at the game's depth under FSR upscaling, lit by the game's sun; a loading circle during the mod's
+  fades; a performance meter; `jobs_help`.
+- The VR UI window (`ui_window.txt`, experimental).
+- The launcher's Graphics page: Headset and Scale first, "Recommended: FSR 4 (tested)", a VR upscaling pick, no V-Sync
+  in VR.
+- PSVR2 polish: a first-steps card, a Sense grip grace, Handedness, no touch-only buzz, clearer D-pad text.
+
+#### Fixed
+- The VR UI window's stuck slot after a failed image copy (it froze the hand-off and the menus); now self-recovering.
+- The overrun and fortress pool caps silently off with `more_enemies`.
+
+#### Known issues
+- The crouch is still unreliable (being fixed).
+- VR frame generation is not offered yet: the launcher hides the box in VR and the game's frame generation stays off.
+- The VR UI window is experimental.
+- Equipment and loot v2 is coming (in testing).
+- DLSS and XeSS per eye are coming.
+
 ### v0.3.x: the Shura update, the pre-beta (2026-12-11)
 
 The pre-beta, on top of the Onryō update (the version number is set at release). Release notes:
