@@ -412,6 +412,36 @@ void TestClash() {
     Check("describe: the katana", cl::Describe(katana, text, sizeof(text)) > 10 && std::strstr(text, "the katana") != nullptr);
 }
 
+// --- C2: any two held weapons meet (the katana x an enemy's saber, x a spear) ----------------------
+void TestRegistryPair() {
+    const hb::Spec katana = hb::InHand(hb::Katana(0.0f), 1, dualwield::Grip::Forward);
+    const fw::Foreign saber = fw::Make(8, -22.0f, 85.0f), spear = fw::Make(15, -115.0f, 140.0f);
+    const cl::Collider others[2] = {cl::ColliderOf(saber.def), cl::ColliderOf(spear.def)};
+    for (int o = 0; o < 2; ++o) {
+        const wc::Shape a = cl::PairView(cl::ColliderOf(katana, "the katana"));
+        const wc::Shape b = cl::PairView(others[o]);
+        wc::Pair pair;
+        bool touched = false, apart = true;
+        for (int image = 0; image < 120; ++image) {
+            // The other held across, still; the katana, below it, pushed up into it.
+            const float handB[3] = {60.0f, 0.0f, 120.0f}, wayB[3] = {0.0f, 1.0f, 0.0f};
+            const float handA[3] = {30.0f, 0.0f, 100.0f + 0.25f * image}, wayA[3] = {1.0f, 0.0f, 0.0f};
+            float fa[16], fb[16];
+            MakeFrame(handA, wayA, katana.hand, fa);
+            MakeFrame(handB, wayB, others[o].spec.hand, fb);
+            const wc::Result r = pair.Update(fa, a, 1.0f, fb, b, 1.0f, true, 1.0f / 90.0f, bt::kTurnLength);
+            touched = touched || r.touching;
+            if (r.touching) {
+                // Held apart: the katana's drawn blade stays on its own side of the other's.
+                apart = apart && r.push > 0.0f && r.pieceA >= 1 && r.pieceB >= 0;
+            }
+        }
+        Check(o == 0 ? "c2: the katana x an enemy's saber meet" : "c2: the katana x an enemy's spear meet", touched && apart);
+    }
+    Check("c2: a pole's recoil, a sword's", cl::RecoilClass(others[1]) == recoil::Weapon::Pole &&
+                                               cl::RecoilClass(others[0]) == recoil::Weapon::Sword);
+}
+
 }  // namespace
 
 int main() {
@@ -420,6 +450,8 @@ int main() {
     TestGoldenEnemy();
     TestPairBitForBit();
     TestLying();
+    TestClash();
+    TestRegistryPair();
     std::printf("collision_layer_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

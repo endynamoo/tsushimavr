@@ -345,6 +345,11 @@ inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slid
     d.throwScale = c.throwScale;
     d.steersWithBoth = true;
     d.headFrom = headFrom;
+    // Its collision layer (CollisionLayer.h): a pole, or a heavy; a wooden haft, a steel head
+    // (the mace's iron: blunt).
+    d.collision.build = heavy ? collisionlayer::Build::Heavy : collisionlayer::Build::Pole;
+    d.collision.haft = collisionlayer::Material::Wood;
+    d.collision.material = c.blunt ? collisionlayer::Material::Iron : collisionlayer::Material::Steel;
     d.spec.hand = authored;
     weapon::DefaultAnchors(d, "haft");
     d.spec.hand = h;
@@ -394,6 +399,10 @@ inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
     d.grips[0].allowed = true;
     d.grips[1].allowed = false;  // a shield has one way in the hand
     d.defaultGrip = weapon::Grip::Forward;
+    // Its collision layer (CollisionLayer.h): a shield, wooden.
+    d.collision.build = collisionlayer::Build::Shield;
+    d.collision.material = collisionlayer::Material::Wood;
+    d.collision.haft = collisionlayer::Material::Wood;
     d.handle = weapon::HandleSpan{-std::fmin(kShieldHandle, -0.5f * low), s.guard};
     d.slides = false;
     d.meetReach = c.meetReach;
