@@ -36,4 +36,11 @@ using PresentCallback = void (*)(ID3D12Resource* backbuffer, uint32_t width,
                                  uint32_t height, int format);
 void SetPresentCallback(PresentCallback callback);
 
+// Native stereo's frame-rate log (game/StereoPerfGame.cpp, docs/NATIVE-STEREO.md B13-perf):
+// called on the presenting thread just after each real Present returns, with the time the
+// mod's own present work took (the callback above, the cap's wait included) and the time the
+// swapchain's Present call itself took, in QueryPerformanceCounter ticks. Null: none.
+using PresentTimer = void (*)(int64_t oursTicks, int64_t presentTicks);
+void SetPresentTimer(PresentTimer timer);
+
 }  // namespace tsv::probe

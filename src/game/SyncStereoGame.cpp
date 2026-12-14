@@ -29,6 +29,7 @@
 #include "game/StereoFinishGame.h"  // B12-D
 #include "game/StereoGeometryGame.h"  // B12-B, workstream B
 #include "game/StereoHistoryGame.h"  // B12-C
+#include "game/StereoPerfGame.h"  // B13: the frame rate
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
@@ -136,6 +137,10 @@ struct CascadeStats {
     uint32_t unmatched = 0;    // views not the same objects in both renders
     uint32_t noLeft = 0;       // second renders without the left's fit of this tick
     uint32_t mapsKept = 0;     // sun cascades not drawn again (shadow_maps=left)
+    uint32_t allKept = 0;      // B13 shadow_all=1: of them, kept by it (the sun's too without
+                               // shadow_maps=left)
+    uint32_t allDrawn = 0;     // B13 shadow_all=1: shadow cascades drawn again all the same (no
+                               // one fit this tick: cascades=each, or no left fit)
     float worst = 0.0f;
     CascadeDiff worstAt;
 };
@@ -398,6 +403,7 @@ void Poll(uint64_t now) {
     geometry::Apply(there, text);  // B12-B's words (logged when they change)
     finish::Apply(there, text);  // B12-D: fog_history=, fog_rays=, own_proxy=, particle_eye=
     stereohistory::OnText(text, now);  // B12-C: its words and its 10 s line
+    stereoperf::OnWords(there, text);  // B13: shadow_all=, perf_log=
     bool changed = false;
     {
         std::lock_guard lock(g_settingsLock);
@@ -777,15 +783,26 @@ void OnCascadeFitDone(SafetyHookContext&) {
 // cascade, al +0x64CB50's answer). shadow_maps=left: the sun's are not drawn again in the
 // second render.
 void OnCascadeSubmit(SafetyHookContext& ctx) {
+    const bool all = stereoperf::ShadowAll();  // B13 shadow_all=1
     if (g_phase.load(std::memory_order_relaxed) != 1 ||
-        !g_shadowMapsLeft.load(std::memory_order_relaxed) || (ctx.rax & 0xFF) == 0) {
+        (!g_shadowMapsLeft.load(std::memory_order_relaxed) && !all) || (ctx.rax & 0xFF) == 0) {
         return;
     }
     uintptr_t view = 0;
-    if (!ReadValue(static_cast<uintptr_t>(ctx.rbp) + kCascadeView, &view) ||
-        !KeepsLeftMap(g_base, view)) {
-        return;
+    if (!ReadValue(static_cast<uintptr_t>(ctx.rbp) + kCascadeView, &view)) return;
+    bool keep = g_shadowMapsLeft.load(std::memory_order_relaxed) && KeepsLeftMap(g_base, view);
+    if (!keep && all) {
+        // B13: every shadow view, only while both eyes have one fit this tick (cascades=left put
+        // the right eye's back to the left eye's, taken in this tick's first render).
+        uint32_t counter = 0;
+        ReadValue(g_base + g_found.frameCounter, &counter);
+        const bool leftFit = g_leftCascades.valid && g_leftCascades.counter == counter;
+        keep = stereoperf::IsShadowView(view) && leftFit &&
+               g_cascadesLeft.load(std::memory_order_relaxed);
+        if (keep) ++g_cascadeStats.allKept;
+        else ++g_cascadeStats.allDrawn;
     }
+    if (!keep) return;
     ctx.rax &= ~static_cast<uintptr_t>(0xFF);
     ++g_cascadeStats.mapsKept;
 }
@@ -920,9 +937,9 @@ const char* g_callNames[kMostCalls] = {};
 const char* g_tailNames[4] = {};
 
 // Runs the calls in order; false, with the index of the call, if one faulted. Plain data only
-// (structured exceptions).
+// (structured exceptions). B13: each call's time goes to `clock` at `first` + its index.
 bool RunCalls(const Call* calls, int count, bool particles, bool timeMoves, bool world3d,
-              int* at) {
+              int* at, stereoperf::StepClock* clock, int first) {
     __try {
         for (int i = 0; i < count; ++i) {
             *at = i;
@@ -938,7 +955,11 @@ bool RunCalls(const Call* calls, int count, bool particles, bool timeMoves, bool
             }
             const uintptr_t rdx =
                 (c.flags & kFromContext) ? *reinterpret_cast<const uintptr_t*>(c.rdx) : c.rdx;
+            LARGE_INTEGER a{}, b{};
+            QueryPerformanceCounter(&a);
             reinterpret_cast<GameFn>(c.fn)(rcx, rdx);
+            QueryPerformanceCounter(&b);
+            clock->Add(first + i, b.QuadPart - a.QuadPart);
         }
         *at = -1;
         return true;
@@ -985,14 +1006,23 @@ std::string CascadeLine() {
                  st.worstAt.cascade, st.worstAt.inCamera ? "its camera" : "the cascade",
                  st.worstAt.offset);
     }
-    char line[400];
+    // B13 shadow_all=1: the cascades it kept among those not drawn again.
+    char all[160] = "";
+    if (stereoperf::ShadowAll() || st.allKept || st.allDrawn) {
+        snprintf(all, sizeof(all),
+                 "; shadow_all=%d: %u kept by it, %u drawn again all the "
+                 "same (no one fit in that tick)",
+                 stereoperf::ShadowAll() ? 1 : 0, st.allKept, st.allDrawn);
+    }
+    char line[560];
     snprintf(line, sizeof(line),
              "; sun cascades %s: %u second renders compared, %u with a fit that differed from "
              "the left eye's (%u of %u cascades, worst %.3g%s), %u cascades put back, %u views "
-             "not matched, %u without the left's fit; sun maps %s (%u cascades not drawn again)",
+             "not matched, %u without the left's fit; sun maps %s (%u cascades not drawn again)"
+             "%s",
              g_cascadesLeft.load() ? "left" : "each", st.compared, st.differed, st.cascadesOff,
              st.cascades, st.worst, where, st.restored, st.unmatched, st.noLeft,
-             g_shadowMapsLeft.load() ? "left" : "each", st.mapsKept);
+             g_shadowMapsLeft.load() ? "left" : "each", st.mapsKept, all);
     st = CascadeStats{};
     return line;
 }
@@ -1064,6 +1094,7 @@ void SecondSummary(uint64_t now) {
         u(st.cutsLeft), u(st.cutsRight));
     geometry::Log10s();  // B12-B's words, on a line of their own
     finish::Log10s();  // B12-D, while one of its words is on
+    stereoperf::Log10s(g_callNames, g_callCount, g_tailNames, g_tailCount);  // B13
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
     st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     st.gpuWaits = st.gpuTimeouts = st.gpuCouldNot = st.submitsAfterEnd = 0;
@@ -1224,6 +1255,7 @@ Skin SkinNow(int* notReady) {
 // thread, inside the tick.
 Second RunSecond(uintptr_t camera, uint64_t now) {
     SecondStats& st = g_second;
+    const int64_t perfEntry = stereoperf::Now();  // B13
     // The left eye's camera as this render left it, for its next temporal update.
     ReadBank(camera, &g_bank[0]);
     const bool eyes = g_eyes.load(std::memory_order_relaxed);
@@ -1353,14 +1385,17 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     stereohistory::RightBegin(camera, fold);  // B12-C history_eyes=1: the right eye's own targets
     int at = -1;
     const char* where = "";
-    bool ok = RunCalls(g_tail, g_tailCount, false, true, true, &at);
+    const int64_t perfCalls0 = stereoperf::Now();  // B13
+    bool ok = RunCalls(g_tail, g_tailCount, false, true, true, &at, stereoperf::Steps(),
+                       stereoperf::kTailFirst);
     if (!ok) {
         where = at >= 0 ? g_tailNames[at] : "?";
     } else {
         ok = RunCalls(g_calls, g_callCount, g_particles.load(std::memory_order_relaxed),
-                      frozen[10] != 0.0f, World3d(), &at);
+                      frozen[10] != 0.0f, World3d(), &at, stereoperf::Steps(), 0);
         if (!ok) where = at >= 0 ? g_callNames[at] : "?";
     }
+    const int64_t perfCalls1 = stereoperf::Now();  // B13
     stereohistory::RightEnd();  // B12-C: the game's targets back for the left eye
     g_phase.store(0, std::memory_order_relaxed);
     stereobuf::AfterSecond();  // B12-A
@@ -1380,6 +1415,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
         return Second::Fault;
     }
     ReadBank(camera, &g_bank[1]);
+    stereoperf::SecondRan(perfEntry, t0.QuadPart, perfCalls0, perfCalls1, t1.QuadPart);  // B13
     const double ms = Ms(t0, t1);
     ++st.ran;
     g_secondRendersRun.fetch_add(1, std::memory_order_relaxed);
@@ -1459,6 +1495,7 @@ void WarnEyeHistory() {
 // Where the tick's frame end returns: the first render is complete (its CPU half), the camera
 // holds what it drew with. Game thread.
 void OnFrameEnd(SafetyHookContext&) {
+    stereoperf::FrameEndEntry(stereoperf::Now());  // B13
     const uint64_t now = GetTickCount64();
     g_eclAtFrameEnd = probe::ExecuteCalls();
     bool healthDone = false;
@@ -1892,6 +1929,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_prevHook ? "yes" : "NO");
     // B12-C (StereoHistoryGame.cpp): per-eye TAA history, present keying, pace, hang guard.
     if (s.mode == Mode::On && g_planOk.load()) stereohistory::Install(base, dir, text);
+    if (s.mode == Mode::On && g_planOk.load()) stereoperf::Install(base);  // B13: the frame rate
 }
 
 Mode CurrentMode() {
