@@ -14,6 +14,7 @@
 #include "xr/FpsCap.h"
 #include "xr/HorseBack.h"
 #include "xr/DebugPanelLayer.h"
+#include "xr/FadeSpinnerLayer.h"
 #include "xr/HudLayer.h"
 #include "xr/HudLayout.h"
 #include "xr/MainMenuXr.h"
@@ -9343,7 +9344,28 @@ void ThreadMain() {
             endInfo.layerCount = 1u;
             endInfo.layers = &coverLayer;
         }
+        // The loading circle (xr/FadeSpinner.h) over the mod's own loading black: the black
+        // quad (the boot's or fade::ToBlack's), or the vignette's fade of fade::ToBlack and the
+        // boot. Never under the menu realm, never for the comfort fades or Kage-Kubi's. Last,
+        // on top; drawn by the compositor, so it turns at the headset rate whatever the game does.
+        XrCompositionLayerQuad spinnerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const float loadingBlack =
+            menuCount ? 0.0f
+            : cover   ? 1.0f
+                      : std::fmax(tsv::fade::Now(), seamless::FadeNow());
+        const XrCompositionLayerBaseHeader* spinnerLayer = fadespinnerlayer::Frame(
+            g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, &spinnerQuad);
+        const XrCompositionLayerBaseHeader* spinnerLayers[3 + hud::kMostQuads + 3 + 1] = {};
+        const bool spinner = spinnerLayer && endInfo.layerCount > 0 && endInfo.layerCount < g_maxLayers &&
+                             endInfo.layerCount < std::size(spinnerLayers);
+        if (spinner) {
+            for (uint32_t i = 0; i < endInfo.layerCount; ++i) spinnerLayers[i] = endInfo.layers[i];
+            spinnerLayers[endInfo.layerCount] = spinnerLayer;
+            ++endInfo.layerCount;
+            endInfo.layers = spinnerLayers;
+        }
         layerstall::Set layerSet;
+        if (spinner) layerSet.Add(layerstall::Kind::Spinner);
         if (menuCount) {
             layerSet.Add(layerstall::Kind::Menu, menuCount);
         } else if (cover) {
@@ -9431,6 +9453,7 @@ void ThreadMain() {
     g_active.store(false, std::memory_order_relaxed);
     DestroyFloor();
     DestroyBlackCover();
+    fadespinnerlayer::Destroy();
     mainmenuxr::Destroy();
     debugpanellayer::Destroy();
     if (g_space != XR_NULL_HANDLE) {

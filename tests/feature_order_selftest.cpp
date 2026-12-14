@@ -287,6 +287,10 @@ void TestXrHub(const std::string& root) {
           "mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))",
           "mainmenuxr::Layers(views, g_space, FloorHeightMetres(), cover ? BlackCoverLayer(&coverQuad) : nullptr, "
           "menuLayers, std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))",
+          // The loading circle over the mod's black (xr/FadeSpinner.h, 2026-12-14): last, on top.
+          "fade::Now()", "seamless::FadeNow()",
+          "fadespinnerlayer::Frame(g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, "
+          "&spinnerQuad)",
           "xrEndFrame(g_session, &endInfo)", "StarveTick(loopStart, acquired.why, projection)",
           "feature::Table().Xr:AfterEndFrame"});
     // The frame's snapshot gives the rows what the hub passed them: XrTick's three arguments
@@ -1072,6 +1076,10 @@ const std::vector<std::string> kXrBefore = {
     "mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))",
     "mainmenuxr::Layers(views, g_space, FloorHeightMetres(), cover ? BlackCoverLayer(&coverQuad) : nullptr, "
     "menuLayers, std::min<uint32_t>(g_maxLayers, mainmenuxr::kMostLayers))",
+    // The loading circle over the mod's black (xr/FadeSpinner.h, 2026-12-14): last, on top.
+    "fade::Now()",
+    "seamless::FadeNow()",
+    "fadespinnerlayer::Frame(g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, &spinnerQuad)",
     "xrEndFrame(g_session, &endInfo)",
     "StarveTick(loopStart, acquired.why, projection)",
     "debugpanellayer::Update(panelFrame)",

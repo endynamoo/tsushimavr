@@ -912,6 +912,8 @@ inline const std::vector<Setting>& Settings() {
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},
+        // The loading circle over the mod's own black (xr/FadeSpinner.h, 2026-12-14): shown by default.
+        {Tab::Picture, L"no_fade_spinner.txt", Kind::Off, L"A loading circle turns over the mod's black waits (the spirit start, the boot), so a long black never looks frozen", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"no_hud_split.txt", Kind::Off, L"The HUD shows only its own pixels (copied before the game's UI pass)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
