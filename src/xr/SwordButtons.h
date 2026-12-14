@@ -16,7 +16,8 @@
 //                     sword's own pose (the owner, 2026-12-04). The mod's own LB for a
 //                     physical block (BlockHit.cpp Press, ArrowDeflect.cpp) is added later,
 //                     in ViGEmGamepad.cpp, and is not the pad's
-//   moving in or out  RB does not reach it either
+//   always            RB (the right grip) never reaches the game: the game's quick-fire throw
+//                     is the mod's to press (an empty grip threw a kunai, 2026-12-14)
 //   a grip that took hold of something stays away from the game until it is let go
 //   scabbard held     the left stick click does not reach the game
 //   asked to draw     LB, or the button in `drawWith` (horse_sword.txt, HorseSword.h)
@@ -122,6 +123,13 @@ public:
         }
         pad->leftShoulder = pad->leftShoulder && !taken_[0];
         pad->rightShoulder = pad->rightShoulder && !taken_[1];
+        // The player's right grip never reaches the game as RB, sword known or not (the owner,
+        // 2026-12-14: "hitting the RG is sending kunai"; docs/CONTROLS.md open point 4). RB is
+        // the game's quick-fire throw: an empty grip threw a kunai at every press once Jin had
+        // kunai (the training yard's endless ammo kept him at 3). Gadgets are taken from the
+        // body and their RB is the mod's (PlayGadgets, Kage-Kubi's smoke), pressed after this;
+        // the draw's RB below is the mod's too. The game's menus get the raw grip back later.
+        pad->rightShoulder = false;
         if (!sword.known) {
             return;
         }
@@ -132,9 +140,6 @@ public:
         if (sword.stored || sword.moving) {
             pad->x = pad->x && twice_[0] && !sword.noKatana;
             pad->y = pad->y && twice_[1] && !sword.noKatana;
-        }
-        if (sword.moving) {
-            pad->rightShoulder = false;
         }
         if (sword.scabbard) {
             pad->leftThumb = false;

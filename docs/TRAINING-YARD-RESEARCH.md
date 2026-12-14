@@ -4,8 +4,9 @@
 > Differences from the plan below: the page has 4 rows (Start/Leave, Reset dummies, Sparring
 > partner, Next lesson) and 4 lines (status, lesson and count, prompt, the ticks), since a page
 > holds at most 4 rows under 4 lines; the swing lesson counts real hits on any enemy (all of them
-> are held in the yard), and the bow's hit is the far dummy's health going down. The strip is 27
-> letters wide, so each prompt is shown as cards, one every 2.6 s.
+> are held in the yard), and the bow's hit is the far dummy's health going down. The strip is two
+> rows of 48 letters (it was one row of 27; the owner, 2026-12-14), low in the middle under the
+> HUD: 7 of 12 lessons fit on one card; a longer prompt is shown as cards, one every 2.6 s.
 
 The owner (2026-12-14): "We need the training yard in the beta I forgot to mention that.
 Research and add to beta gate."

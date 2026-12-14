@@ -76,4 +76,3 @@
 # take-gourd         REC.mp4  START  DUR
 # heal               REC.mp4  START  DUR
 # put-back           REC.mp4  START  DUR
-# chosen-tool        REC.mp4  START  DUR

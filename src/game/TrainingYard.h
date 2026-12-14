@@ -13,9 +13,11 @@
 // its `label` and `how`), so the coach says what the guide and the README say. Player-facing
 // text says "you", never he/him/his or the hero's name (Gender-neutral rule; the selftest checks).
 //
-// The coach's strip (the item banner's, debugpanel::kBannerColumns = 27 letters) is too narrow
-// for a whole prompt, so the prompt is cut into cards of at most kCols letters at word breaks,
-// shown one after another (Cards).
+// The coach's strip is the banner's two-row size (debugpanel::kTwoRowBanner: 2 rows of 48
+// letters; the owner, 2026-12-14: "the UI at the bottom needs to be longer and two rows tall to
+// see the text"; it was one row of 27). The lesson's tag ("3/12 [1/2]") and its prompt are cut
+// at word breaks into rows of at most kCols letters, two rows a card; most lessons fit on one
+// card, a longer prompt goes on more, shown one after another (Cards).
 
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +29,8 @@
 
 namespace tsv::training {
 
-inline constexpr int kCols = 27;  // debugpanel::kBannerColumns (DebugPanel.h)
+inline constexpr int kCols = 48;  // debugpanel::BannerColumns(kTwoRowBanner) (DebugPanel.h)
+inline constexpr int kRows = 2;   // rows a card (kTwoRowBanner.rows)
 inline constexpr uint64_t kCardMs = 2600;  // each card this long on the strip
 inline constexpr uint64_t kDoneMs = 3000;  // "Done" this long
 
@@ -302,10 +305,23 @@ public:
         return s.substr(0, kCols);
     }
 
-    // The strip's cards for the current lesson: the header, then the prompt cut to kCols.
+    // "3/12 [1/2]": the lesson's number and its counts, in front of the prompt on the strip.
+    std::string Tag() const {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%d/%d [%d/%d]", current_ + 1, kLessonCount, gotAll(), needAll());
+        return buf;
+    }
+
+    // The strip's cards for the current lesson: the tag and the prompt cut into rows of at most
+    // kCols letters, kRows rows a card ('\n' between them).
     std::vector<std::string> Cards() const {
-        std::vector<std::string> out{Header()};
-        for (const std::string& c : Wrap(Prompt(current_), kCols)) out.push_back(c);
+        const std::vector<std::string> rows = Wrap(Tag() + " " + Prompt(current_), kCols);
+        std::vector<std::string> out;
+        for (size_t i = 0; i < rows.size(); i += kRows) {
+            std::string card = rows[i];
+            for (size_t k = 1; k < static_cast<size_t>(kRows) && i + k < rows.size(); ++k) card += "\n" + rows[i + k];
+            out.push_back(card);
+        }
         return out;
     }
 

@@ -276,8 +276,8 @@ inline constexpr Control kControls[] = {
      Hand::Either, Part::Grip, Spot::RightShoulder, Motion::Pull, L"back_slot.txt", Status::New, Default::On, nullptr},
     {Group::Gadgets, L"Put back", L"Let go slowly", L"None",
      Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"torso_gadgets.txt", Status::Tested, Default::On, L"put-back.gif"},
-    {Group::Gadgets, L"Chosen tool", L"Empty right grip", L"RB",
-     Hand::Right, Part::Grip, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"chosen-tool.gif"},
+    // No "Chosen tool" row: an empty right grip is no RB any more (2026-12-14, it threw a kunai
+    // at every press; SwordButtons.h). Gadgets come only from the body.
     // --- Menus -------------------------------------------------------------------------------
     // Since the hand signs (2026-12-07) the prayer clap is the seal stance's (hand_signs.txt):
     // the guide opens by itself once, and the launcher's Controls page has it any time; B (or

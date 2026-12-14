@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "debug/DebugPanel.h"
 #include "game/InGameMenuGame.h"
 #include "game/PracticeYard.h"
 #include "game/PracticeYardGame.h"
@@ -27,8 +28,14 @@ namespace {
 
 constexpr const char* kName = "training yard";
 constexpr int kSkills = static_cast<int>(Skill::Count);
-// The strip: low in your view, a little left of its centre (the item banner's strip).
-constexpr float kStripYawDeg = 0.0f, kStripPitchDeg = -28.0f;
+// The strip: the banner's two-row size, in the middle and low in your view, just under the HUD's
+// bottom row (hud.txt `bottom` -27: its parts reach down to about -31 degrees at the default
+// size), so it covers neither the HUD nor the Ki meter (yaw 20, pitch -26: Ki.h). 0.44 m wide
+// at 0.9 m: 27 degrees across, 2.4 high (-31.3 to -33.7).
+constexpr float kStripYawDeg = 0.0f, kStripPitchDeg = -32.5f;
+constexpr auto kStripSize = xr::debugpanellayer::BannerSize::TwoRows;
+static_assert(kCols == debugpanel::BannerColumns(debugpanel::kTwoRowBanner), "the coach's rows fit the strip");
+static_assert(kRows == debugpanel::kTwoRowBanner.rows, "the coach's cards fit the strip");
 // The first-run hint (docs/TRAINING-YARD-RESEARCH.md task 6): after the spirit start's shore and
 // this much play, or this much play in any save; once (yard_seen=1 in tsushimavr_state.txt).
 constexpr uint64_t kHintAfterSpiritMs = 15000, kHintAfterPlayMs = 120000, kHintShownMs = 15000;
@@ -169,7 +176,7 @@ void ShowCard(uint64_t now) {
     }
     if (cards.empty()) return;
     if (g_card >= cards.size()) g_card = 0;
-    xr::debugpanellayer::UpdateBanner(cards[g_card], kCardMs + 400, kStripYawDeg, kStripPitchDeg);
+    xr::debugpanellayer::UpdateBanner(cards[g_card], kCardMs + 400, kStripYawDeg, kStripPitchDeg, kStripSize);
     g_card = (g_card + 1) % cards.size();
     g_cardAt = now;
 }
@@ -216,7 +223,7 @@ void TakeNotes(uint64_t now) {
                 doneCount, kLessonCount, all ? ": every lesson done" : "");
             const std::string done = all ? std::string("All lessons done!") : std::string("Done: ") + name;
             xr::debugpanellayer::UpdateBanner(done.substr(0, static_cast<size_t>(kCols)), kDoneMs, kStripYawDeg,
-                                              kStripPitchDeg);
+                                              kStripPitchDeg, kStripSize);
             xr::CuePulse(0.6f, 150);
             g_holdUntil = now + kDoneMs;
             g_card = 0;
