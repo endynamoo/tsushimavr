@@ -9,6 +9,8 @@
 #include <string>
 
 #include "game/BackSlot.h"
+#include "game/BeltSurface.h"
+#include "game/SwordBody.h"
 #include "game/Equipment.h"
 #include "game/ForeignWeapon.h"
 #include "game/TorsoGadgets.h"
@@ -328,6 +330,102 @@ void TestStretch() {
     }
 }
 
+// The belt's gadgets on the armour (BeltSurface.h): a ray from the hips to the surface of his
+// armoured body (SwordBody.h's capsules), the gadget out along its normal.
+namespace bsf = tsv::beltsurface;
+void TestArmour() {
+    // A vertical capsule round the hips, 20 cm: the ray from its axis leaves it at 20.
+    bsf::Capsule c;
+    c.a[2] = 60.0f;
+    c.b[2] = 130.0f;
+    c.radius = 20.0f;
+    const float from[3] = {0.0f, 0.0f, 90.0f}, way[3] = {0.0f, -1.0f, 0.0f};
+    bsf::Hit h = bsf::Surface(from, way, &c, 1);
+    Check("armour: the surface found", h.ok && Near(h.along, 20.0f, 0.05f) && Near(h.at[1], -20.0f, 0.05f));
+    Check("armour: its normal out", Near(h.normal[1], -1.0f, 1e-3f));
+    float at[3], out[3];
+    Check("armour: the gadget out along it by its depth and the pad",
+          bsf::PlaceOn(h, 3.0f, at, out) && Near(at[1], -20.0f - 3.0f - bsf::kPad, 0.06f) && Near(out[1], -1.0f, 1e-3f));
+    // Thicker armour (a wider capsule): the gadget moves out with it, never inside.
+    c.radius = 26.0f;
+    h = bsf::Surface(from, way, &c, 1);
+    Check("armour: thick armour, the gadget further out",
+          bsf::PlaceOn(h, 3.0f, at, out) && Near(at[1], -26.0f - 3.0f - bsf::kPad, 0.06f));
+    // Two capsules: the outer surface counts (the skirt over the torso).
+    bsf::Capsule two[2] = {c, c};
+    two[1].a[1] = two[1].b[1] = -10.0f;
+    two[1].radius = 22.0f;
+    h = bsf::Surface(from, way, two, 2);
+    Check("armour: the outermost of two", h.ok && h.capsule == 1 && Near(h.along, 32.0f, 0.05f));
+    // A slanted normal (the ray off the axis) is made level: it hangs upright.
+    const float high[3] = {0.0f, 0.0f, 128.0f};
+    bsf::Capsule cap = c;
+    cap.b[2] = 120.0f;
+    h = bsf::Surface(high, way, &cap, 1);
+    Check("armour: a slanted normal made level",
+          h.ok && bsf::PlaceOn(h, 3.0f, at, out) && Near(out[2], 0.0f, 1e-4f) && Near(out[1], -1.0f, 1e-3f));
+    Check("armour: no capsules, nothing", !bsf::Surface(from, way, &c, 0).ok);
+    bsf::Capsule none;
+    Check("armour: an unknown capsule is left out", !bsf::Surface(from, way, &none, 1).ok);
+    // A real build of his body: the belt's three places land on it, out of it, apart.
+    tsv::swordbody::Joints j;
+    j.torso = true;
+    j.hips[2] = 98.0f;
+    j.chest[2] = 129.0f;
+    j.legs = true;
+    for (int side = 0; side < 2; ++side) {
+        const float y = side == 0 ? 9.0f : -9.0f;
+        const float leg[3][3] = {{0.0f, y, 92.0f}, {2.0f, y, 52.0f}, {0.0f, y, 10.0f}};
+        std::memcpy(j.leg[side], leg, sizeof(leg));
+    }
+    tsv::swordbody::Capsule all[tsv::swordbody::kMostCapsules];
+    tsv::swordbody::Build(j, all, tsv::swordbody::Armour());
+    bsf::Capsule caps[6];
+    int n = 0;
+    for (const int part : {tsv::swordbody::kTorsoLeft, tsv::swordbody::kTorsoRight, tsv::swordbody::kSkirtLeft,
+                           tsv::swordbody::kSkirtRight, tsv::swordbody::kThighLeft, tsv::swordbody::kThighRight}) {
+        std::memcpy(caps[n].a, all[part].a, sizeof(caps[n].a));
+        std::memcpy(caps[n].b, all[part].b, sizeof(caps[n].b));
+        caps[n++].radius = all[part].radius;
+    }
+    const tg::Body b = Standing();
+    tg::Frame belt;
+    tg::AnchorFrame(b, tg::Anchor::Belt, &belt);
+    float placed[3][3];
+    const tg::Item items[3] = {tg::Item::Gourd, tg::Item::Smoke, tg::Item::Sticky};
+    bool all3 = true;
+    for (int i = 0; i < 3; ++i) {
+        const tg::Place& pl = tg::kPlaces[static_cast<int>(items[i])];
+        float f[3] = {j.hips[0], j.hips[1], j.hips[2] + pl.offset[2]}, w[3] = {pl.offset[0], pl.offset[1], 0.0f};
+        const float wl = std::sqrt(w[0] * w[0] + w[1] * w[1]);
+        w[0] /= wl;
+        w[1] /= wl;
+        const bsf::Hit hit = bsf::Surface(f, w, caps, n);
+        float o[3];
+        all3 = all3 && bsf::PlaceOn(hit, bsf::HalfDepth(items[i] == tg::Item::Gourd), placed[i], o);
+        bool outside = true;
+        for (int c = 0; c < n; ++c) outside = outside && !bsf::Inside(placed[i], caps[c]);
+        Check("armour: each belt gadget outside his armour", outside);
+    }
+    Check("armour: the three placed", all3);
+    Check("armour: still right to left, apart",
+          placed[0][1] < placed[1][1] && placed[1][1] < placed[2][1] && Dist(placed[0], placed[1]) > 8.0f &&
+              Dist(placed[1], placed[2]) > 8.0f);
+    // Smoothing: eased, a jump at once.
+    bsf::Smooth sm;
+    const float p0[3] = {0, 0, 0}, p1[3] = {2, 0, 0}, p2[3] = {40, 0, 0};
+    float o[3];
+    sm.Update(p0, 0.011f, o);
+    sm.Update(p1, 0.011f, o);
+    Check("smooth: eased toward it", o[0] > 0.0f && o[0] < 2.0f);
+    sm.Update(p2, 0.011f, o);
+    Check("smooth: a jump taken at once", Near(o[0], 40.0f, 1e-4f));
+    // Running widens the reach: none walking, more running, capped.
+    Check("run: walking, as it is", bsf::RunScale(100.0f) == 1.0f && bsf::RunScale(NAN) == 1.0f);
+    Check("run: running, wider", bsf::RunScale(350.0f) > 1.1f && bsf::RunScale(350.0f) < 1.4f);
+    Check("run: sprinting, at most", Near(bsf::RunScale(900.0f), 1.0f + bsf::kRunMost, 1e-4f));
+}
+
 void TestGripHold() {
     tsv::foreignweapon::GripHold h;
     // A take by a press: the grip held, then let go.
@@ -370,6 +468,7 @@ int main() {
     TestBelt();
     TestRecord();
     TestStretch();
+    TestArmour();
     TestGripHold();
     TestHolder();
     std::printf("backslot_selftest: %d checks, %d failures\n", g_checks, g_failures);

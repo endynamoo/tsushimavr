@@ -23,6 +23,7 @@
 #include "core/PerfMeter.h"  // perf/game-thread
 #include "game/JinArms.h"
 #include "game/BackSlot.h"  // back-slot (feat/back-slot)
+#include "game/BeltSurface.h"  // back-slot: the gadget belt on the armour
 #include "game/JinDown.h"
 #include "game/AnchorBubble.h"
 #include "game/BodyViewGame.h"
@@ -10133,6 +10134,57 @@ void PoleTwoHand(const foreignweapon::Now& now, int side, const foreignweapon::H
 // (dual_wield.txt's tracks). The hand lets it go when its grip goes up (thrown with the hand's
 // real motion, ThrowRelease.h W4), when the katana or the tanto comes into it, on Jin's death
 // and riding (ForeignWeapon.h MustLetGo).
+// --- back-slot: the gadget belt on the armour (BeltSurface.h) -------------------------------------
+// His armoured body round the belt this image (SwordBody.h's torso tubes, thighs and skirt
+// plates, with swordbody.txt's armour), for MeasureGadgets on the same thread.
+struct BeltBody {
+    beltsurface::Capsule caps[6];
+    int count = 0;
+    const char* names[6] = {};
+};
+BeltBody g_beltBody;                      // the pose's thread
+std::atomic<float> g_beltRunScale{1.0f};  // the belt's reach while running (RunScale), for the grab system
+// The belt gadgets' places on the armour this image (MeasureGadgets), for the gear's spots
+// (DriveGear, after it on the same thread). Model space.
+bool g_beltOn[torsogadgets::kItems] = {};
+float g_beltAt[torsogadgets::kItems][3] = {};
+
+void MeasureBeltBody(uintptr_t joints, const float* chest, const nativespine::Torso& torso) {
+    swordbody::Joints body;
+    for (int k = 0; k < 3; ++k) {
+        body.hips[k] = chest[nativelegs::kHips * 16 + 12 + k];
+        body.chest[k] = chest[nativespine::kChest * 16 + 12 + k];
+        body.forward[k] = torso.forward[k];
+        body.left[k] = torso.left[k];
+    }
+    body.torso = std::isfinite(body.hips[0] + body.hips[1] + body.hips[2] + body.chest[0] + body.chest[1] +
+                               body.chest[2]);
+    body.legs = true;
+    for (int side = 0; side < 2 && body.legs; ++side) {
+        const nativelegs::LegJoints& leg = nativelegs::kLegs[side];
+        body.legs = ReadPlace(joints, leg.hip, body.leg[side][0]) && ReadPlace(joints, leg.knee, body.leg[side][1]) &&
+                    ReadPlace(joints, leg.ankle, body.leg[side][2]);
+    }
+    swordbody::Armour armour;
+    {
+        std::lock_guard lockArmour(g_bodyArmourMutex);
+        armour = g_bodyArmour;
+    }
+    swordbody::Capsule all[swordbody::kMostCapsules];
+    swordbody::Build(body, all, armour);
+    BeltBody b;
+    for (const int part : {swordbody::kTorsoLeft, swordbody::kTorsoRight, swordbody::kSkirtLeft,
+                           swordbody::kSkirtRight, swordbody::kThighLeft, swordbody::kThighRight}) {
+        if (!(all[part].radius > 0.0f)) continue;
+        beltsurface::Capsule& c = b.caps[b.count];
+        std::memcpy(c.a, all[part].a, sizeof(c.a));
+        std::memcpy(c.b, all[part].b, sizeof(c.b));
+        c.radius = all[part].radius;
+        b.names[b.count++] = swordbody::PartName(part);
+    }
+    g_beltBody = b;
+}
+
 // --- back-slot (feat/back-slot, BackSlot.h): begin ------------------------------------------------
 // back_slot.txt, read by the control thread; what DriveBackSlot measured this image (each hand's
 // distance to the zone and its speed), for PoseForeign's let-go.
@@ -10843,7 +10895,9 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
                                        : tg::kPlaces[i].anchor == tg::Anchor::Chest
                                            ? grabsys::Body::Chest
                                            : grabsys::Body::Belt;
-            const float reach = tg::PlaceReach(reaches.gadget, item);  // back-slot: the belt bombs' own
+            // back-slot: the belt bombs' own reach, wider while he runs (BeltSurface.h RunScale)
+            const float reach = tg::PlaceReach(reaches.gadget, item) *
+                                (tg::OnBelt(item) ? g_beltRunScale.load(std::memory_order_relaxed) : 1.0f);
             items[id] = grabsys::AtPlace(id, identity,
                                          heldBy >= 0 ? grabsys::State::Held : grabsys::State::InSlot,
                                          body, reach, 0.5f, grabsys::kEitherHand, places.from[i],
@@ -11999,6 +12053,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             ReadFloats(joints + nativespine::kNeckBase * 0x40, neckJoint, 16) &&
             std::isfinite(neckJoint[12]) && std::isfinite(neckJoint[13]) &&
             std::isfinite(neckJoint[14]);
+        MeasureBeltBody(joints, chest, torso);  // back-slot: the belt's gadgets on the armour
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
                        world, targets, tracked, elbow,
                        neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
@@ -19299,8 +19354,15 @@ void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bo
     };
     float at[3];
     set(gear::Spot::Kunai, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Kunai)], at), at);
-    set(gear::Spot::Smoke, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Smoke)], at), at);
-    set(gear::Spot::Chest, tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Sticky)], at), at);
+    // back-slot: the bombs' spots where they sit on the armour (MeasureGadgets), else fixed.
+    for (const auto& [spot, item] : {std::pair{gear::Spot::Smoke, tg::Item::Smoke}, std::pair{gear::Spot::Chest, tg::Item::Sticky}}) {
+        const int i = static_cast<int>(item);
+        if (g_beltOn[i]) {
+            set(spot, true, g_beltAt[i]);
+        } else {
+            set(spot, tg::PlacePoint(body, tg::kPlaces[i], at), at);
+        }
+    }
     set(gear::Spot::Satchel, tg::AnchorPoint(body, tg::Anchor::Belt, kGearSatchel, at), at);
     set(gear::Spot::Hip, tg::AnchorPoint(body, tg::Anchor::Belt, kGearHip, at), at);
     set(gear::Spot::Torso, tg::AnchorPoint(body, tg::Anchor::Chest, kGearTorso, at), at);
@@ -19445,6 +19507,85 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     for (int i = 0; i < tg::kItems; ++i) {
         placed[i] = tg::PlacePoint(body, tg::kPlaces[i], places[i]);
     }
+    // back-slot (2026-12-14, the owner): the belt's gadgets sit on the armour's surface, out along
+    // its normal (BeltSurface.h), and turn to face out of it; the reach follows and widens while
+    // he runs.
+    tg::Frame beltFrames[tg::kItems];
+    bool onArmour[tg::kItems] = {};
+    float runScale = 1.0f;
+    {
+        static beltsurface::Smooth smooth[tg::kItems];
+        static uint64_t lastTick = 0, saidTick = 0;
+        static float lastRoot[3] = {};
+        static bool rootKnown = false;
+        const uint64_t tick = GetTickCount64();
+        const float dt = lastTick ? static_cast<float>(tick - lastTick) / 1000.0f : -1.0f;
+        lastTick = tick;
+        float speed = 0.0f;
+        if (rootKnown && dt > 0.0f && dt < 0.25f) {
+            speed = std::hypot(world[12] - lastRoot[0], world[13] - lastRoot[1]) / dt;  // over the ground
+        }
+        std::memcpy(lastRoot, world + 12, sizeof(lastRoot));
+        rootKnown = std::isfinite(world[12] + world[13]);
+        runScale = beltsurface::RunScale(speed);
+        g_beltRunScale.store(runScale, std::memory_order_relaxed);
+        const BeltBody& belt = g_beltBody;
+        tg::Frame frame;
+        const bool beltKnown = tg::AnchorFrame(body, tg::Anchor::Belt, &frame);
+        const bool say = tick - saidTick >= 10000;
+        for (bool& on : g_beltOn) on = false;
+        for (int i = 0; i < tg::kItems; ++i) {
+            const tg::Place& pl = tg::kPlaces[i];
+            if (pl.anchor != tg::Anchor::Belt || !tg::OnBelt(pl.item) || !beltKnown || !placed[i]) {
+                smooth[i].Reset();
+                continue;
+            }
+            float from[3], way[3];
+            for (int k = 0; k < 3; ++k) {
+                from[k] = frame.at[k] + pl.offset[2] * frame.up[k];
+                way[k] = pl.offset[0] * frame.forward[k] + pl.offset[1] * frame.left[k];
+            }
+            const float wl = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+            if (!(wl > 1.0f)) continue;
+            for (float& v : way) v /= wl;
+            const beltsurface::Hit hit = beltsurface::Surface(from, way, belt.caps, belt.count);
+            float target[3], outward[3];
+            if (!beltsurface::PlaceOn(hit, beltsurface::HalfDepth(pl.item == tg::Item::Gourd), target, outward)) {
+                if (say) {
+                    Log("gadgets: %s: the armour's surface not found (%d body capsules): at its fixed place",
+                        tg::Noun(pl.item), belt.count);
+                }
+                smooth[i].Reset();
+                continue;
+            }
+            smooth[i].Update(target, dt, places[i]);
+            tg::Frame f = frame;
+            std::memcpy(f.forward, outward, sizeof(f.forward));
+            f.left[0] = f.up[1] * outward[2] - f.up[2] * outward[1];
+            f.left[1] = f.up[2] * outward[0] - f.up[0] * outward[2];
+            f.left[2] = f.up[0] * outward[1] - f.up[1] * outward[0];
+            beltFrames[i] = f;
+            onArmour[i] = true;
+            std::memcpy(g_beltAt[i], places[i], sizeof(g_beltAt[i]));
+            if (say) {
+                Log("gadgets: %s on the armour: its surface %.1f cm out from the hips (the fixed place %.1f), on %s, "
+                    "the gadget %.1f cm out of it (pad %.1f); %.0f cm/s over the ground, reach x%.2f",
+                    tg::Noun(pl.item), hit.along, wl, belt.names[hit.capsule],
+                    beltsurface::HalfDepth(pl.item == tg::Item::Gourd) + beltsurface::kPad, beltsurface::kPad, speed,
+                    runScale);
+            }
+        }
+        if (say) saidTick = tick;
+    }
+    std::memcpy(g_beltOn, onArmour, sizeof(g_beltOn));
+    // The frame each place hangs in: the armour's own for the belt's, else its anchor's.
+    const auto placeFrame = [&](int i, tg::Frame* out) {
+        if (onArmour[i]) {
+            *out = beltFrames[i];
+            return true;
+        }
+        return tg::AnchorFrame(body, tg::kPlaces[i].anchor, out);
+    };
     bool placedAny[tg::kItems] = {};  // back-slot (the gadget belt): hidden ones still claim their room
     std::memcpy(placedAny, placed, sizeof(placedAny));
     // The owner (2026-12-05): a gadget Jin has none of is not on him, not drawn and not taken,
@@ -19525,7 +19666,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 tg::Frame frame;
                 tg::Pose pose;
                 float from[3], to[3];
-                if (tg::AnchorFrame(body, tg::kPlaces[i].anchor, &frame) &&
+                if (placeFrame(i, &frame) &&
                     tg::WornPose(tg::kPlaces[i].item, frame, places[i], &pose) &&
                     tg::GrabStretch(tg::kPlaces[i].item, pose, from, to)) {
                     reach.distance[side][i] = tg::DistanceToSegment(grips[side], from, to);
@@ -19535,11 +19676,16 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     }
     // back-slot (the gadget belt, 2026-12-14): the gourd and the two bombs side by side on the
     // belt; a hand at a hidden bomb's place takes nothing there (TorsoGadgets.h ClaimBelt).
+    // Running, the belt's places count nearer (their reach x runScale, BeltSurface.h RunScale).
     for (int side = 0; side < 2; ++side) {
         if (!valid[side]) continue;
         float hidden[tg::kItems];
         for (int i = 0; i < tg::kItems; ++i) {
             hidden[i] = placedAny[i] && !placed[i] && tg::kPlaces[i].built ? tg::Distance(grips[side], places[i]) : -1.0f;
+            if (tg::OnBelt(tg::kPlaces[i].item) && runScale > 1.0f) {
+                if (reach.distance[side][i] >= 0.0f) reach.distance[side][i] /= runScale;
+                if (hidden[i] >= 0.0f) hidden[i] /= runScale;
+            }
         }
         static bool claimedWas[2] = {};
         const bool claimed = tg::ClaimBelt(config, reach.distance[side], hidden) > 0;
@@ -19609,7 +19755,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             tg::Frame frame;
             tg::Pose pose;
             float from[3], to[3];
-            if (seen.gadget[i] && tg::AnchorFrame(body, tg::kPlaces[i].anchor, &frame) &&
+            if (seen.gadget[i] && placeFrame(i, &frame) &&
                 tg::WornPose(tg::kPlaces[i].item, frame, places[i], &pose) &&
                 tg::GrabStretch(tg::kPlaces[i].item, pose, from, to)) {
                 std::memcpy(seen.from[i], from, sizeof(seen.from[i]));
@@ -19914,7 +20060,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 }
                 tg::Frame frame;
                 tg::Pose pose;
-                if (tg::AnchorFrame(body, tg::kPlaces[i].anchor, &frame) &&
+                if (placeFrame(i, &frame) &&
                     tg::WornPose(tg::kPlaces[i].item, frame, places[i], &pose)) {
                     const bool free[2] = {valid[0] && held[0] == tg::Item::None,
                                           valid[1] && held[1] == tg::Item::None};
