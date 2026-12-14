@@ -636,6 +636,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // its camps and its villagers let back; the mod ships it on. Words: off, no_repopulate,
         // villagers, clear/leave/camp/region/town <m>.
         L"liberation.txt",
+        // Fortress reactions (FortressReact.h, docs/FORTRESS-REACT-RESEARCH.md): failed attempts
+        // fortify a place (levels 1-3: more Mongols, smoke, alarm, a counter wave); freed places
+        // restored (villagers, then shops; Komatsu and Azamo); in the shipped defaults. Words: off,
+        // probe, no_restore, no_fortify, no_death, no_cleared, people/shops/grow/oni/wave/range/...
+        L"fortress_react.txt",
         // Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md): enemies drop kunai and
         // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
         // to tsushimavr_gear.json: on with no file, "off", "probe" (the game's augments, read only).

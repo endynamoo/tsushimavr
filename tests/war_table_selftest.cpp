@@ -171,6 +171,29 @@ void TestPage() {
     }
     Check("map: the raid listed first, with its time", raid);
     Check("map: a held village listed", freed);
+    Check("map: fortress_react's tally", map.lines[1] == "Dug in 0/0/0  Restored 0, 0 shops");
+
+    // fortress_react.txt's levels and stages on the map's lines.
+    {
+        tt::Book f;
+        MakeBook(f);
+        f.Fortify(3, 3);
+        f.Fortify(3, 3);
+        f.Move(2, tt::State::Freed, "camp cleared", 1000);
+        f.SetRestore(2, 3);
+        TableIn fi = in;
+        fi.places = f.Snapshot();
+        const im::PageContent fm = MapPage(fi);
+        bool fortLine = false, shopLine = false;
+        for (const std::string& l : fm.lines) {
+            fortLine = fortLine || l.find("place 3: occupied") != std::string::npos && l.find("L2 fortified") != std::string::npos;
+            shopLine = shopLine || l.find("place 2: freed") != std::string::npos && l.find("+shops") != std::string::npos;
+            Check("map (fortress_react): lines short", l.size() <= 48);
+        }
+        Check("map (fortress_react): a fortified place listed with its level", fortLine);
+        Check("map (fortress_react): a restored village with its shops", shopLine);
+        Check("map (fortress_react): the tally", fm.lines[1] == "Dug in 0/1/0  Restored 1, 1 shops");
+    }
     Check("map: a dot a place", map.dots.size() == 8);
     bool inside = true;
     for (const im::MapDot& d : map.dots) inside = inside && d.u >= 0.0f && d.u <= 1.0f && d.v >= 0.0f && d.v <= 1.0f;
@@ -182,7 +205,7 @@ void TestPage() {
     TableIn empty;
     empty.sw = in.sw;
     const im::PageContent none = MapPage(empty);
-    Check("map: empty book says so", none.lines.size() == kMapLines && none.lines[4].rfind("No places known", 0) == 0 &&
+    Check("map: empty book says so", none.lines.size() == kMapLines && none.lines[5].rfind("No places known", 0) == 0 &&
                                          !none.dots.empty());
 
     const im::PageContent lo = LoadoutPage(in);

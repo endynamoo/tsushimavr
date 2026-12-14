@@ -72,6 +72,7 @@
 #include "game/SyncStereoGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/TerritoryGame.h"
+#include "game/FortressReactGame.h"
 #include "game/TaskGraphGateGame.h"
 #include "game/TutorialsGame.h"
 #include "game/WarTableGame.h"
@@ -135,6 +136,8 @@ void Build(Registry& r) {
     // 0.2b liberation and the territory book (TerritoryGame.h): after the parts that put the
     // game's camps back and garrison its towns, which ask the book what is freed.
     r.Add(&territory::TableRow(), {{"occupation", "fortress", "overrun"}});
+    // Fortress reactions (FortressReactGame.h): after the book's loop, whose moves they react to.
+    r.Add(&fortressreact::TableRow(), {{"territory"}});
     r.Add(&battlefield::TableRow());
     // The world look's gate, then what it gates: sunshine's clock and weather, before Mushin's
     // wind and storm (they win while the focus lasts), then legends_world.txt's red, after the

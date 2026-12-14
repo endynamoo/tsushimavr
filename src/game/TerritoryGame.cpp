@@ -135,6 +135,7 @@ bool WriteBook(const std::wstring& path, const char* why) {
 
 // The load's book, chosen and loaded; the game thread waits for it (g_bookSeq).
 uint32_t g_handledLoad = 0;
+uint64_t g_seenRevision = 0;  // the book's Revision() last written or loaded (fortress_react's levels)
 uint32_t g_readsAtLastLoad = 0;
 uint32_t g_handledWrites = 0;
 bool g_firstLoad = true;
@@ -173,6 +174,7 @@ void OnLoad(const std::wstring& folder, uint32_t seq) {
         std::lock_guard lock(g_mutex);
         g_debounce.Done();
     }
+    g_seenRevision = Global().Revision();
     g_handledWrites = feed.writes;
     g_bookSeq.store(seq, std::memory_order_release);
 }
@@ -208,6 +210,12 @@ void Files(const std::wstring& dir) {
             }
         }
     }
+    // A change that is not a move (fortress_react.txt's levels and restore stages): written too.
+    if (const uint64_t rev = Global().Revision(); rev != g_seenRevision) {
+        g_seenRevision = rev;
+        std::lock_guard lock(g_mutex);
+        g_debounce.Mark(Now());
+    }
     bool due = false;
     {
         std::lock_guard lock(g_mutex);
@@ -220,6 +228,8 @@ void Files(const std::wstring& dir) {
 // --- The game thread -------------------------------------------------------------------------------
 
 uintptr_t g_jin = 0;
+float g_jinAt[3] = {};
+bool g_jinPlaced = false;
 bool g_populated = false;
 uint64_t g_nextRead = 0;
 std::map<uint64_t, lib::Watch> g_watch;
@@ -298,6 +308,8 @@ void Loop(const std::vector<occupation::Location>& locations, uint64_t now) {
     const uintptr_t jin = occupation::JinNow();
     float jinAt[3] = {};
     if (!jin || !occupation::PlaceOf(jin, jinAt)) return;
+    std::memcpy(g_jinAt, jinAt, sizeof(g_jinAt));
+    g_jinPlaced = true;
     std::map<uint64_t, const occupation::Location*> byId;
     for (const occupation::Location& l : locations) {
         Kind kind;
@@ -396,6 +408,28 @@ bool KeepsFreed(uint64_t id) {
     return Global().Get(id, &p) && lib::HeldByJin(p.state);
 }
 
+liberation::Settings Current() {
+    std::lock_guard lock(g_mutex);
+    return g_settings;
+}
+
+bool On() { return g_on.load(std::memory_order_relaxed); }
+
+bool JinPlace(float out[3]) {
+    if (!g_jinPlaced) return false;
+    std::memcpy(out, g_jinAt, sizeof(g_jinAt));
+    return true;
+}
+
+bool AbandonAtDeath(uint64_t id, const char* why) {
+    Place p;
+    if (!g_on.load(std::memory_order_relaxed) || !Global().Get(id, &p) || p.state != State::Clearing) return false;
+    if (!Global().Move(id, State::Occupied, why, Now())) return false;
+    // The attempt is over: its watch starts again (no "rode off" for the same attempt).
+    g_watch.erase(id);
+    return true;
+}
+
 bool JinInFreedTown() { return g_on.load(std::memory_order_relaxed) && g_inFreedTown.load(std::memory_order_relaxed); }
 
 void ReadSwitch(const std::wstring& dir) {
@@ -441,6 +475,7 @@ void NoteImage(bool gameplay, bool menu) {
         g_populated = false;
         g_watch.clear();
         g_nextRead = 0;
+        g_jinPlaced = false;
         g_inFreedTown.store(false, std::memory_order_relaxed);
         if (jin) g_loadSeq.fetch_add(1, std::memory_order_acq_rel);
     }

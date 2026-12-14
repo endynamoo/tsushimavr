@@ -34,6 +34,13 @@ struct AlarmResult {
 };
 AlarmResult RaiseAlarmFor(const uintptr_t* people, int n);
 
+// fortress_react.txt (FortressReactGame.cpp): the encounters with a member of a hostile roster
+// standing within `cm` (flat) of `at` (world cm). AlarmNear: the highest alarm among them (0..3),
+// -1 for none or the code not as expected. RaiseAlarmNear: each of them below `level` (2
+// alarmed, 3 critical) raised to it through the game's setter. The game's thread only.
+int AlarmNear(const float at[3], float cm);
+AlarmResult RaiseAlarmNear(const float at[3], float cm, int level);
+
 // --- Raids (raids.txt, RaidsGame.cpp, docs/RAIDS.md): the counter-attack and the retake, for a
 // raid. The game's thread only (RaidsGame's image call runs after this row's).
 

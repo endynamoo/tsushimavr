@@ -140,6 +140,10 @@ inline const std::vector<Default>& All() {
         // region's village freed with its camps, its villagers let back. It writes nothing to the
         // game's task graph: on.
         {L"liberation.txt", "on\n"},
+        // Fortress reactions (FortressReact.h, docs/FORTRESS-REACT-RESEARCH.md; the beta, 2026-12-14):
+        // a failed attempt fortifies a place (more Mongols, smoke, alarm), a freed one is restored
+        // (villagers, then shops). Its task-graph writes go to the mod's save only, backed up first.
+        {L"fortress_react.txt", "on\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
