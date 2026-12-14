@@ -42,6 +42,10 @@ struct Now {
     float from[16] = {};   // where it was when it was taken (the world's, unit rows)
     uint32_t take = 0;     // a new number for each take
     bool open = false;     // back_slot.txt: swapped out of the slot into an open hand (GripHold)
+    // back_slot.txt: handed over to the second hand on a pole (HandOver): held where that hand
+    // closed on it, `local` the weapon's frame in that hand's joint (model = local, then the hand).
+    bool handLocal = false;
+    float local[16] = {};
 };
 bool NowTaken(Now* out);
 // The glide is over: it is in the hand.
@@ -76,6 +80,9 @@ bool Slung(SlungNow* out);
 void PlaceSlung(const float world[16]);
 // Let it fall (Dynamic, no launch), and why.
 void DropSlung(const char* why);
+// A pole's main hand let go while the other still holds its haft: the other hand keeps it, held
+// where it is (`local`: the weapon's frame in that hand's joint). A new take number.
+bool HandOver(uint32_t take, int side, const float local[16]);
 
 // --- The camera update (the game's thread) --------------------------------------------------------
 void Step(uintptr_t jin);

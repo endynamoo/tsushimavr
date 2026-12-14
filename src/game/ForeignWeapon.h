@@ -773,6 +773,15 @@ public:
         Clear();
         return true;
     }
+    // back_slot.txt (2026-12-14): a pole held in two hands whose main hand lets go stays in the
+    // other one (the second hand lets go last). Only while Held.
+    bool HandOver(int side) {
+        if (phase_ != Phase::Held || side < 0 || side > 1 || side == side_) {
+            return false;
+        }
+        side_ = side;
+        return true;
+    }
     // back_slot.txt: a weapon from the slot (already Keyframed) into the hand of `side`, gliding
     // to it from where it hung. Only with nothing taken.
     bool Resume(uintptr_t weapon, int side, weapon::Grip grip, float distance) {
