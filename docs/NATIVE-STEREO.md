@@ -2862,6 +2862,27 @@ the next A/Bs for anything left.
 4. **sunshine.txt: add a line `still`.** Walk 30 s: shadows steadier? Log `the sun pinned there`.
 Send the log; the lines `B13-cut 10 s:`, `ns-canopy 10 s:`, `sunshine:`.
 
+## B13-ship-flicker. The held sun pinned by default (2026-12-14, fix/ship-flicker)
+
+The owner (16:20, ship candidate 0dc6087b): "Left eye shadow flickering at this location. Flicker
+looks like the sun light map", then "Right eye also flickering". **The log [16:17:44-16:18:13, the
+last play before the pause menu]:** sunshine.txt held the clock at 12:00 without `still`; `clock
+writes so far` rose about 15 a second (1092 at 16:17:48, 1450 at 16:18:12), the clock read
+0.50000..0.50004: the saw of B13-canopy, straddling the tile cache's 1e-4 test, so all 256 far
+shadow tiles were marked dirty again and again and refreshed tile by tile, the left render the even
+picks and the right the odd ones (the probe: `3.0 drawn 2/0, 3.1 drawn 0/2, ...`): each eye saw
+another half-refreshed cache. Pairs ran 29-31 a second, none skipped; the cascade fits matched
+(`0 with a fit that differed`). From 16:18:16 on the game was paused (GameMenu, 0 pairs), so the
+`still` set at 16:19:32 was not yet seen in play.
+
+**The fix:** `still` is now the default with `hour` (Sunshine.h `Settings::still = true`): the
+sun's override pinned at the held hour, so the clock's write-backs no longer move the sun and the
+tile cache is no longer dirtied. The override is given back whenever the world look's gate closes
+(a cutscene, a load, a menu), as before; Mushin's night still takes it. `sun free` (sunshine.txt)
+brings the old saw back for an A/B. Log: `sunshine: sunshine.txt ON: the world's clock held at
+12:00, the sun pinned there (still)`, then in play `sunshine: sun: the game's sun override taken
+...: still: the held clock's steps no longer move the sun`.
+
 ## B13-popin. The tree tops' shadow flicker: `shadows 1` (2026-12-14, fix/ns-popin)
 
 The owner (14:12-14:20), native stereo with the good setup and stereo_profile.txt `grass 4`,

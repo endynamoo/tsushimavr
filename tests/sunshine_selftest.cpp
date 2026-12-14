@@ -206,10 +206,16 @@ void TestSun() {
         const Settings sunOnly = Parse(true, "sun 9");
         const Settings window = Parse(true, "hours 10 14 still");
         const Settings off = Parse(true, "hour 12 still off");
-        Check("still: off by default", !plain.still && !SunWanted(plain));
+        Check("still: the default with hour (fix/ship-flicker)", plain.still && SunWanted(plain));
+        const Settings freeSun = Parse(true, "hour 12\nsun free");
+        Check("sun free: the old saw, the clock still held",
+              !freeSun.still && freeSun.time == Time::Hold && freeSun.hour == 12.0f &&
+                  !SunWanted(freeSun));
+        Check("sun free then still: the last wins", SunWanted(Parse(true, "hour 12 sun free still")));
+        Check("sun 12 after sun free: the sun only", Parse(true, "sun free sun 12").time == Time::Sun);
         Check("still: read, the clock still held", still.still && still.time == Time::Hold &&
                                                        SunWanted(still));
-        Check("still: changes the settings", !Same(plain, still));
+        Check("still: sun free changes the settings", !Same(plain, freeSun) && Same(plain, still));
         Check("still: sun N wants the override as before", SunWanted(sunOnly));
         Check("still: not with a window", window.still && !SunWanted(window));
         Check("still: not when off", !SunWanted(off));

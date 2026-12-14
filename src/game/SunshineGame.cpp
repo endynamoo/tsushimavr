@@ -206,7 +206,8 @@ const char* TimeWords(const Settings& s, char (&out)[96]) {
         case Time::Hold:
             Clock(s.hour, a);
             std::snprintf(out, sizeof(out), "the world's clock held at %s%s", a,
-                          s.still ? ", the sun pinned there (still)" : "");
+                          s.still ? ", the sun pinned there (still)"
+                                  : ", the sun follows the held clock's steps (sun free)");
             break;
         case Time::Window:
             Clock(s.from, a);
