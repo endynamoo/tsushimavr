@@ -706,7 +706,9 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error, bool f
                    .aa;
     if (nativeOn) SyncNativeUpscale(s->game, true, vrAa == VrAa::Fsr || vrAa == VrAa::FsrNative);
     // game-fg: the game's frame generation in VR only where the mod runs it per eye.
-    const bool gameFgPerEye = !flat && FsrFrameGenAvailable(nativeOn, vrAa);
+    // Not offered for v0.3.3 (owner, 2026-12-14: "don't offer Frame Gen"; the made frames don't reach
+    // the headset above its rate yet): the game's FrameGen stays off in VR.
+    const bool gameFgPerEye = false && FsrFrameGenAvailable(nativeOn, vrAa);
     GraphicsInputs in;
     in.flat = flat;
     in.nvidia = nvidia;
@@ -2191,6 +2193,7 @@ void ShowProfile() {
     SetWindowTextW(g_frameGen, flat ? kFrameGenFlatLabel : kFrameGenVrLabel);
     SetWindowPos(g_frameGen, nullptr, S(flat ? 160 : 32), S(kToggleRowY), S(flat ? 140 : 300), S(24),
                  SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(g_frameGen, flat ? SW_SHOW : SW_HIDE);  // VR frame gen not offered yet (v0.3.3)
     if (flat) {
         Check(g_frameGen, p.frameGen);
         EnableWindow(g_vsync, !p.own);
@@ -2282,7 +2285,7 @@ void ShowHeadset() {
     }
     if (g_frameGen && !g_editingFlat) {
         Check(g_frameGen, g_state.vr.frameGen);
-        EnableWindow(g_frameGen, !g_state.game.empty() && FsrFrameGenAvailable(native, vrAa.aa));
+        EnableWindow(g_frameGen, FALSE);  // not offered in VR yet (v0.3.3)
         InvalidateRect(g_frameGen, nullptr, TRUE);
     }
 }
