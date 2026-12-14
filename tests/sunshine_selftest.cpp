@@ -220,6 +220,11 @@ void TestSun() {
         Check("still: not with a window", window.still && !SunWanted(window));
         Check("still: not when off", !SunWanted(off));
         Check("still: STILL any case", Parse(true, "HOUR 12 STILL").still);
+        // fix/ship-flicker: kept through a load or a menu, given back for a cutscene.
+        Check("gate: kept through a load", KeepSunThroughGate(true, false, true));
+        Check("gate: given back for a cutscene/title", !KeepSunThroughGate(true, false, false));
+        Check("gate: open: SunTick's own way", !KeepSunThroughGate(true, true, false));
+        Check("gate: not wanted: nothing kept", !KeepSunThroughGate(false, false, true));
     }
 }
 
