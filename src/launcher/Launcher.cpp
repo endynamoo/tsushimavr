@@ -2284,7 +2284,8 @@ void BuildGraphicsPage(HWND page) {
         SendMessageW(g_nativeStereo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
     }
     Tip(g_nativeStereo, L"Experimental: both eyes rendered in each frame, instead of one eye per frame (alternate eye "
-                        L"rendering). Heavier; lower the Scale for more speed. Use SMAA (or SMAA T2x) with it.");
+                        L"rendering). Heavier; lower the Scale for more speed. Use SMAA (or SMAA T2x) with it, or "
+                        L"(testing) the game's FSR per eye: Picture page, Sharpness.");
     y += 32;
     g_headsetInfo = Text(page, L"", 32, y, 720, 20, nullptr, color::kDim);
     y += 20;

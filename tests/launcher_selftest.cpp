@@ -931,7 +931,8 @@ void TestNoModWrites(const char* root) {
     Check("native stereo: the test tube and the SMAA note",
           std::wstring(kNativeStereoLabel).find(L"\U0001F9EA") == 0 &&
               std::wstring(kNativeStereoNote).find(L"Experimental") == 0 &&
-              std::wstring(kNativeStereoNote).find(L"SMAA") != std::wstring::npos);
+              std::wstring(kNativeStereoNote).find(L"SMAA") != std::wstring::npos &&
+              std::wstring(kNativeStereoNote).find(L"FSR per eye") != std::wstring::npos);
     Check("utf8: a surrogate pair is one four-byte character", Utf8Of(L"\U0001F9EA x") == "\xF0\x9F\xA7\xAA x");
     Check("no writes: not thumb_rest.txt set aside", !LauncherMayWrite(L"C:\\Game\\thumb_rest.txt.off"));
     // The Thumb rest pick reads the file as the mod does (ThumbSense.h ParsePick), and its
@@ -1443,6 +1444,28 @@ void TestGuardAndHeadset() {
                                            GpuKind::Amd, true);
         Check("vr aa: the note for FSR per eye", note.find(L"FSR per eye") != std::wstring::npos &&
                                                      note.find(L"FSR 4") != std::wstring::npos);
+        // vr_aa.txt over FSR per eye (2026-12-14: the game folder kept `smaa` as the stopgap):
+        // the note says what blocks it, and an FSR forced by vr_aa.txt is still per eye.
+        const VrAaPick smaa = ChooseVrAa(true, false, GpuKind::Amd, false, VrAa::Smaa, true);
+        const std::wstring blocked = VrAaNote(smaa, true, false, GpuKind::Amd, true);
+        Check("vr aa: vr_aa.txt smaa blocks FSR per eye, and the note says so",
+              smaa.forced && blocked.find(L"needs FSR") != std::wstring::npos &&
+                  blocked.find(L"Automatic") != std::wstring::npos);
+        for (const VrAa fsr : {VrAa::Fsr, VrAa::FsrNative}) {
+            const VrAaPick pick = ChooseVrAa(true, false, GpuKind::Amd, false, fsr, true);
+            const std::wstring forcedNote = VrAaNote(pick, true, false, GpuKind::Amd, true);
+            Check("vr aa: an FSR from vr_aa.txt is still per eye",
+                  pick.aa == fsr && forcedNote.find(L"each eye its own FSR history") != std::wstring::npos &&
+                      forcedNote.find(L"vr_aa.txt") != std::wstring::npos);
+        }
+        Check("vr aa: without per eye, vr_aa.txt's note as before",
+              VrAaNote(smaa, true, false, GpuKind::Amd, false) == L"VR anti-aliasing: SMAA, no upscaler (vr_aa.txt, Mod, Picture).");
+        // The launcher's native stereo pick (the current word set) with FSR per eye: the game's FSR.
+        const std::string onText(NativeStereoChoices()[2].text);
+        Check("vr aa: the launcher's native stereo pick with FSR per eye gives the game's FSR",
+              NativeStereoOn(onText) && onText.find("history_eyes=1") != std::string::npos &&
+                  ChooseVrAa(NativeStereoOn(onText), true, GpuKind::Amd, true, VrAa::Keep,
+                             UpscalePerEye(UpscaleChoices().back().text)).aa == VrAa::Fsr);
     }
     Check("vr aa: high pixels", HighPixels("eye\n", 1440) && HighPixels("", 2160) && !HighPixels("match\n", 1440) &&
                                     !HighPixels("", 1440));

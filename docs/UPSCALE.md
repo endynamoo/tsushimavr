@@ -153,23 +153,100 @@ twin: `the right eye's context was NOT made (code)` and one context as before.
   the log says so (each context's provider).
 - **The eye count**: relies on one upscale dispatch per render and native stereo's job wait. The
   5 s line's "right twice" and "failed" must be 0; "left twice" only with skipped second renders.
-- **Other histories** stay shared: the game's shadow mask, volumetric fog and screen-effect
-  histories (NATIVE-STEREO.md B6) see banked cameras now; expect some softness there, not in FSR.
+- **Other histories**: with the launcher's native stereo words (`history_eyes=1`, `fog_history=1`,
+  below) the TAA's and the screen effect's targets and the volumetric fog's history are each
+  eye's own too; the shadow mask is a CPU value kept for both (`shadow_frame=left`, B9).
 
-**How to test (owner, headset, RX 9070 XT)**
+### With native stereo's current words (2026-12-14)
 
-1. AMD Software: the FSR 4 switch on for the game (B below). `native_stereo.txt` with `on`.
-2. Launcher, Picture page, Sharpness: **Testing: the game's FSR per eye ...** (writes `fsr
-   per_eye sharpen 0.3`). The Graphics page should say "VR anti-aliasing: the game's FSR at
-   Quality, because native stereo is on and Sharpness asks for FSR per eye". Start.
-3. Look at a fence 1-3 m away, close one eye then the other; walk, turn, ride. Compare with
-   Sharpness "Sharpen, medium" (SMAA).
-4. In the log: both providers FSR 4, the first left and right dispatches, then the 5 s lines:
-   left and right counts about equal, right twice 0, failed 0, few resets.
-5. Bad: doubling again (the eyes swapped between contexts: send the log), a crash at load (the
-   twin), or `NOT made`. Back to SMAA: any other Sharpness choice.
-6. When it is right in the headset: make `fsr per_eye` the launcher's default under native stereo
-   (`ChooseVrAa`, and the Sharpness default).
+The launcher's native stereo pick writes `on` (or `on fallback`) with `own_streams=1`,
+`own_light=1`, `sky_query=1`, `eye_frustum=0`, `occlusion_own=1`, `present_key=frame`,
+`pace=pair`, `fog_history=1`, `fog_rays=1`, `own_proxy=1`, `history_eyes=1`
+(`LauncherCore.h NativeStereoChoices`). Checked against FSR per eye (static reading of our code):
+
+- **Why it smeared without per_eye**: the game makes one FSR context, and an FSR context owns
+  its history. With FSR native AA each render's dispatch blended the other eye's last image
+  (the owner, 2026-12-13: "things get smeared ... like it could be anti-aliasing"). SMAA has no
+  history, hence the stopgap `vr_aa.txt` `smaa`. `history_eyes=1` gives each eye the game's own
+  TAA and screen-effect targets, but not FSR's: FSR's history is inside AMD's context, only a
+  second context (`per_eye`) splits it.
+- **`history_eyes=1`**: each eye's temporal update already gets its own last camera with it; FSR
+  per eye banks the same cameras (`SyncStereoGame.cpp OnTemporal`: `bank` with per eye, else
+  `ownPrev`; never both), so the motion vectors of each eye point at that eye's last image, which
+  is what its context holds. Its first use writes a camera cut into the right render (its targets
+  start empty): the right context starts fresh then too (the game's reset).
+- **`present_key=frame`, `pace=pair`**: only the present and the cap; the router counts right
+  renders (`g_rightRenders`, before the second render's calls), not presents.
+- **`fog_history=1`, `own_proxy=1`, `own_streams=1`**: the right render's own fog history and
+  buffers; nothing FSR reads across renders.
+- **Skipped second renders** (busy, skinning): two lefts in a row, no reset; the right eye's next
+  dispatch keeps its history when under 250 ms. A pause or AER: the game's context gets one
+  reset, then both start fresh (`upscale_selftest` "router session": 5000 ticks with skips, a late
+  right dispatch, pauses and cuts, no dispatch crosses to the other eye's context).
+- **`vr_aa.txt`** is over the launcher's choice: `smaa` there blocks FSR per eye (the game has no
+  FSR to split; the mod logs `upscale.txt says fsr, but the game does not use FSR`). The
+  Graphics page now says so ("Sharpness asks for FSR per eye, which needs FSR ..."). `fsr` or
+  `fsr_native` in it keeps per eye.
+- **New log line**: `upscale: fsr per eye: the game dispatches on an FSR context without a right
+  eye's context (...)`, once, when the game's FSR context was not made through the watch.
+
+Still experimental: `kPerEyeHistory` stays false and the launcher's defaults stay SMAA until this
+is seen right in the headset.
+
+### Headset test (2 minutes)
+
+Needs: AMD Software's FSR switch on for the game (B above); the game folder's files as below.
+Change only these, then start the game from the launcher (TsushimaVR.exe):
+
+1. `vr_aa.txt` (Mod, Picture: VR anti-aliasing): **Automatic** (delete the file), or the line
+   `fsr_native` to compare with the run that smeared (FSR native AA, no upscaler).
+2. `upscale.txt` (Picture, Sharpness: "Testing: the game's FSR per eye ..."): exactly
+   `fsr per_eye sharpen 0.3`
+3. `native_stereo.txt`: unchanged (`on fallback` with the eleven words above).
+4. The Graphics page must say `VR anti-aliasing: the game's FSR at Quality, because native stereo
+   is on and Sharpness asks for FSR per eye ...` (with `fsr_native`: `... (vr_aa.txt, Mod,
+   Picture), each eye its own FSR history ...`).
+
+In the headset (about 90 s), outdoors: stand still 1-3 m from a fence or a tree, close the left
+eye, then the right, while turning the head slowly; walk past the fence; turn quickly once.
+Right: each eye sharp, no second faint copy beside edges, no smear trailing the turn. Wrong:
+the smear of 2026-12-13 (the eyes' images in one history: send the log), a crash at load (the
+twin), black or noise in one eye.
+
+The log lines to send (`tsushimavr.log`):
+
+- `upscale: the game's graphics at start: ..., AA FSR native AA` (or `upscaler FSR`), and
+  `upscale: FSR ... with native stereo, each eye its own FSR context (upscale.txt fsr per_eye; testing)`
+- `upscale: fsr: the game's upscaler is 4.x ...: FSR 4 from the driver`
+- `upscale: fsr per eye: the right eye's context made ...` and `... the right eye's context is
+  4.x ...` (both FSR 4). Bad: `NOT made`, or `without a right eye's context`.
+- `upscale: fsr per eye: the first left-eye dispatch went to the game's context` and `the first
+  right-eye dispatch went to the right eye's own context`
+- every 5 s `upscale: fsr per eye: 5 s: left N ... right M ...`: N and M about equal (M a little
+  lower with skipped second renders), `right twice 0`, `failed 0/0`, resets a handful at most
+  (cuts, loads), `no own previous camera 0/0` while walking.
+
+Back to the stopgap: Sharpness "Sharpen, medium" and `vr_aa.txt` `smaa`. When right in the
+headset: make `fsr per_eye` the default under native stereo (`ChooseVrAa`, the Sharpness default).
+
+### DLSS and XeSS per eye (feasibility only, 2026-12-14)
+
+The game imports both statically (`GhostOfTsushima.exe`'s import table, read-only):
+`sl.interposer.dll` (NVIDIA Streamline: `slSetTag`, `slSetConstants`, `slEvaluateFeature`,
+`slGetFeatureFunction`, `slGetNewFrameToken`, ...) and `libxess.dll` (`xessD3D12CreateContext`,
+`xessD3D12Init`, `xessD3D12Execute`, `xessSetVelocityScale`, `xessDestroyContext`, ...).
+
+- **XeSS: feasible, the same path as FSR.** An XeSS context owns its history; a twin from
+  `xessD3D12CreateContext` + `xessD3D12Init` with the game's init parameters (copied at its call),
+  `xessSetVelocityScale` mirrored, and each `xessD3D12Execute` routed by `EyeRouter` (its
+  `resetHistory` and jitter per eye). Costs: the twin's VRAM and its init (pipeline builds) once.
+- **DLSS: feasible, by viewport instead of a twin.** Streamline keeps one DLSS instance per
+  viewport handle (its documented way to run several views, e.g. VR eyes): the right render's
+  `slSetTag`, `slSetConstants`, `slEvaluateFeature` (and the DLSS options from
+  `slGetFeatureFunction("slDLSSSetOptions")`) would get a second viewport id. Riskier: the tags
+  and constants are per frame token and viewport, so every call of the frame must be moved
+  together, and Streamline's own checks (and the frame-generation and Reflex plugins) must
+  accept the second viewport. Not built; no NVIDIA card here to test.
 
 ## Frame generation in VR (2026-12-11, built, not headset-tested)
 
@@ -276,11 +353,16 @@ or raise the scale.
   own FSR 4 / DLSS / XeSS under native stereo (above).
 - **Native stereo** (`native_stereo.txt`, off by default, not tested): with `on`, both eyes are
   rendered each tick, and the launcher then writes the game's own upscaler (above).
+- **DLSS and XeSS per eye**: feasible (XeSS as a twin context like FSR, DLSS by a second
+  Streamline viewport; "DLSS and XeSS per eye" above), not built until FSR per eye is right in
+  the headset.
 
 ## Tests
 
 `build\bin\upscale_selftest.exe`: the words (`per_eye` too), the per-eye routing (`EyeRouter`:
-left then right, skipped and lost dispatches, resets, frame times, routing off and back), RCAS on the CPU (flat stays flat, black and white,
+left then right, skipped and lost dispatches, resets, frame times, routing off and back; a
+5000-tick session with native stereo's current words where no dispatch crosses eyes), the start
+line with per eye, RCAS on the CPU (flat stays flat, black and white,
 the range), the advice, the FidelityFX layouts, frame generation held in passthrough in VR (`FrameGenPolicy.h`:
 AMD's layout or left alone; where the cap waits, never twice a frame), and the sharpened blit on the software device
 as DXIL and DXBC against the CPU (at most 1 of 255 apart).
