@@ -3,6 +3,16 @@
 Branch `research/vr-inventory` (from `test/beta`, bf0eaa4c). **Research only: no feature code.**
 Target: the beta, Fri 2026-12-18.
 
+**Status (2026-12-14, branch `feat/vr-inventory`): the Friday version (section 5, tasks 1-5) is
+built, untested in the headset.** `inventory.txt` (shipped `on`; `game`, `probe`, `off`);
+`GameInventory.h` + `GameInventoryGame.cpp` (the snapshot, followed from the setters' code);
+the Equipment page (`InGameMenuEquipment.h`: Worn, Satchel, item, Take off, Gadgets & ammo,
+Materials, the game's gear, links to the jutsu and loadout pages); wear, stash and drop through
+`gear::RequestFromMenu` on the game's thread; the Gear tab (screen 32 focused) sent to our page
+by one B and `ingamemenu::OpenPage`; `kMaxPages` 7. Also from 1.4: `items.txt` now hooks the slot
+table's setter `+0x52D770` too (a piece never acquired is kept out of the slot table; the chest
+is let through into an empty slot so the body keeps one after a load).
+
 The owner (2026-12-14): "The next thing I want to research is how we can override the single
 player inventory system for our VR menu inventory system, and that would be nice to get into
 beta." Also: "finish the VR menu equipment and war table systems. They work very well for the

@@ -674,6 +674,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // upgrades from freed villages, loadouts; words off, no_buffs, no_upgrades, unlock_all,
         // loadout <class>. The mod ships it on.
         L"wartable.txt",
+        // The VR inventory (docs/VR-INVENTORY-RESEARCH.md): the in-game VR menu's Equipment page
+        // with the game's counts and slots (read only) and the mod's gear (wear, stash, drop), and
+        // the game's Gear tab sent to it. `game` leaves the Gear tab alone, `probe` logs only,
+        // `off` reads nothing. The mod ships it on; it never writes the game's save.
+        L"inventory.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
         // second, read only (story_probe_N.log, story_tasks_N.csv); `voices` logs each voice line
         // the game loads, once (docs/OWN-STORY.md); `stamp` (with `dry`, `nogifts`, `noshore`)

@@ -41,6 +41,7 @@ add_library(tsushimavr SHARED
     src/game/TerritoryGame.cpp
     src/game/FortressReactGame.cpp
     src/game/GearGame.cpp
+    src/game/GameInventoryGame.cpp
     src/game/EquipmentGame.cpp
     src/game/TitleBackgroundGame.cpp
     src/game/TitleSceneGame.cpp
@@ -3550,6 +3551,10 @@ tsv_selftest(item_banner_selftest)
 # kinds' groups and the verdict per grant.
 #   build\bin\item_grants_selftest.exe
 tsv_selftest(item_grants_selftest)
+# The VR inventory's view of the game's inventory (src/game/GameInventory.h): inventory.txt, the
+# gear bank followed from the setters' code, the snapshot's text and the Gear tab's redirect.
+#   build\bin\game_inventory_selftest.exe
+tsv_selftest(game_inventory_selftest)
 # The camp catalogue (src/game/Camps.h, docs/CAMPS-AND-FORTRESSES.md).
 tsv_selftest(camps_selftest)
 

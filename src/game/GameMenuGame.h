@@ -33,6 +33,11 @@ bool MenuScreens(int* up, int* first = nullptr);
 // game's flat image in the headset while the game waits). Any thread.
 int ModalScreen();
 
+// The game's focused menu screen (the newest of its menu screens whose menu is active; GameMenu.h
+// ids), -1 none or not read; read with MenuScreens. For the VR inventory (screen 32, the Gear
+// tab, sent to our Equipment page). Any thread.
+int FocusScreen();
+
 // game_menu.txt in `dir` (the game folder), live. Control thread.
 void ReadSettings(const std::wstring& dir);
 

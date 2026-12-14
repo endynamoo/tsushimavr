@@ -11,8 +11,9 @@
 // (Pixels, PanelPose, Lasers, through xr/MainMenuXr.h InGameLayers).
 namespace tsv::ingamemenu {
 
-// Reads menu_button.txt in `dir` (the game folder) once, and adds the Equipment page. XR thread,
-// before the first XrUpdate.
+// Reads menu_button.txt in `dir` (the game folder) once, and adds the Equipment page's place (the
+// mod's gear, read only, until the VR inventory, GameInventoryGame.cpp, puts its own page there).
+// XR thread, before the first XrUpdate.
 void Setup(const std::wstring& dir);
 
 // menu_button.txt this start.
@@ -27,9 +28,22 @@ using PageFn = PageContent (*)();
 using RowFn = bool (*)(const std::string& id, std::string* status);
 
 // Adds a page to the first page's right column (kMaxPages at most, in the order added), or
-// replaces the page of the same name (the equipment work's Equipment page replaces the
-// placeholder). `row` may be null (a page of text). Any thread; shown at the next opening.
-void AddPage(const std::string& name, PageFn content, RowFn row);
+// replaces the page of the same name (the VR inventory's Equipment page replaces the read-only
+// one). `row` may be null (a page of text). `refreshMs` > 0: while the page is shown, its content
+// is asked again that often (CurrentAsk() == Ask::Refresh), for pages that show live numbers.
+// Any thread; shown at the next opening.
+void AddPage(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs = 0);
+
+// A page of that name has been added. Any thread.
+bool HasPage(const std::string& name);
+
+// Shows page `name`: at once when the panel is up, else the panel opens on it as soon as it may
+// (no game menu screen, the VR main menu or the controls guide up; menu_button.txt vr). Dropped,
+// and logged, after kPageAskMs. Any thread (a row handler too: a link to another page).
+void OpenPage(const std::string& name, const char* why);
+
+// Inside a PageFn: why its content is asked (Open, Row, Refresh). Open otherwise.
+Ask CurrentAsk();
 
 // Closes the panel (a row's handler that leads elsewhere: the controls guide). Any thread but
 // inside XrUpdate's lock (the row handlers are called outside it).

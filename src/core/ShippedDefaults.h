@@ -224,6 +224,11 @@ inline const std::vector<Default>& All() {
         // upgrades from freed villages and the loadouts. Nothing reaches Jin until a village is
         // held or a class is picked.
         {L"wartable.txt", "on\n"},
+        // The VR inventory (GameInventory.h, docs/VR-INVENTORY-RESEARCH.md; the owner, 2026-12-14:
+        // "override the single player inventory system for our VR menu inventory system"): the
+        // Equipment page shows the game's counts and slots, wears, stashes and drops the mod's gear,
+        // and the game's Gear tab is sent to it. It never writes the game's inventory or save.
+        {L"inventory.txt", "on\n"},
         {L"auto_continue.txt", ""},
         {L"seamless_boot.txt", "arrival probe\n"},
         // The debug panel in the headset, lower left (the owner, bout 245; on "for now").

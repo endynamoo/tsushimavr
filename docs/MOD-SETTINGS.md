@@ -266,6 +266,7 @@ removes all of these files.
 | `main_menu.txt` | `vr on` |
 | `menu_button.txt` | `vr; pause on; screen on` |
 | `wartable.txt` | `on` |
+| `inventory.txt` | `on` |
 | `auto_continue.txt` | empty file |
 | `seamless_boot.txt` | `arrival probe` |
 
