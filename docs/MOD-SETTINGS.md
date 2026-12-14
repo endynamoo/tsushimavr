@@ -166,6 +166,7 @@ removes all of these files.
 | `stereo_toe.txt` | on | Stereo toe-in (degrees) | `0.05` |
 | `stereo_on.txt` | on | Stereo in matched pairs (needs twice the headset's rate) | empty file |
 | `native_stereo.txt` | choice | 🧪 Experimental: native stereo, both eyes in each frame (use SMAA, or SMAA T2x, with it; testing: the game's FSR per eye, Sharpness above; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it. No file: Off; `on; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1`: On (if it fails, the game says why and closes); `on fallback; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1`: On, alternating eyes if it fails | - |
+| `fsr_framegen.txt` | on | 🧪 Experimental: FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered) | - |
 | `no_floating_ui.txt` | off | Menus, map and cutscenes on a big floating screen; the HUD floats in front of you | - |
 | `no_fade_spinner.txt` | off | A loading circle turns over the mod's black waits (the spirit start, the boot), so a long black never looks frozen | - |
 | `no_hud_split.txt` | off | The HUD shows only its own pixels (copied before the game's UI pass) | - |

@@ -290,6 +290,85 @@ generation as it is):
 Headset check: Frame Generation ON in the game's menu, `debug_panel.txt`; expect the `held off`
 line, `present fps` at the real rate, eyes fused, HUD right; then OFF, which changes nothing.
 
+## FSR frame generation per eye (`fsr_framegen.txt`, 2026-12-14, 🧪 experimental, opt-in, not headset-tested)
+
+The owner, 2026-12-14, after FSR 4 per eye under native stereo: "can we get frame gen working
+next?", and on our own depth warp (`feat/vr-framegen`, kept for reference, not merged): "I want
+the FSR4 frame gen because we want vectors from the game, not interpolation" (meaning frames made
+from the game's own motion vectors, not guessed between images).
+
+### What it does
+
+- **One AMD frame-generation context per eye**, made by the mod through the game's own
+  `amd_fidelityfx_dx12.dll` (the import table's original entry points, the same DLL and calls as
+  the game, so the driver's FSR 4 / ML frame generation applies on a Radeon RX 9000). AMD's DLL
+  is never patched. Each eye has its own history, and the eyes never mix.
+- **The game's own inputs, per eye.** At each of the game's FSR upscale dispatches that FSR per
+  eye routes to an eye (`UpscaleGame.cpp` `RouteDispatch`), the mod copies that eye's motion
+  vectors and depth on the game's command list (ring of 4, under the eye's ticket), with the
+  dispatch's jitter, motion-vector scale, frame time, near/far, vertical FOV and metres factor.
+  The eye's present carries the ticket (`capture::Frame::fgTicket`), so the made frame gets the
+  inputs of its own image. The camera (position, forward, right, up) comes from the camera hook
+  (`RenderedView::camera`) and is chained as AMD's camera info.
+- **No swapchain.** The context is configured with `FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY`
+  ("only run frame interpolation and not modify the swapchain"), and swapChain null. Each new real
+  pair, on the headset's command list: the configure, the prepare dispatch (depth, motion vectors,
+  camera), then the frame-generation dispatch with the eye's final image as `presentColor` and the
+  mod's own texture as `outputs[0]`. This is the call order of AMD's sample when it does not use
+  the swapchain's callback (`samples/fsrapi/fsrapirendermodule.cpp`, SDK v1.1.4).
+- **Shown through our XR loop.** The made frame (the moment between pair N-1 and pair N) is shown
+  first, with the pose halfway between the two pairs' (the runtime turns it to the live head),
+  then pair N. The game's swapchain proxy is not used; the game's own frame generation stays held
+  off in VR ("Frame generation in VR" above).
+- **Pacing:** made frames take half the pair's headset frames, rounded down (at least one, and at
+  least one for the real pair): at 24 pairs/s on 72 Hz it goes made, real, real; at 36 pairs/s
+  made, real. When the pairs come at the headset's rate, nothing is made. The headset's rate is
+  never lowered or capped.
+- **Latency (the owner's choice, measured):** pair N is shown as many headset frames later as the
+  made frame takes: at 24 pairs/s on 72 Hz, one frame (about 14 ms).
+- **Needs** upscale.txt `fsr per_eye` with native stereo `on` (the right eye's FSR context), and
+  matched pairs shown from the head. Otherwise nothing changes, and the reason is logged.
+
+### `fsr_framegen.txt`
+
+The file being there is the switch. Optional words: `debug=1` (AMD's tear lines and reset marks
+on the made frames), `debug_view=1` (AMD's debug view in the made frames), `only=1` (tests: the
+made frame for the whole pair's time).
+
+### Logs
+
+- `fsr framegen: fsr_framegen.txt is there (EXPERIMENTAL): ...`; `... but FSR per eye is not on`.
+- `fsr framegen: the first copy of the left eye's inputs recorded (...)`, on the game's thread.
+- `fsr framegen: the left eye's frame-generation context made (0): display ..., render up to ...,
+  format 10, flags 0x8 ...` and `fsr framegen: the left eye's frame generation is X (provider
+  0x...): FSR 4 from the driver` (or `not FSR 4`), the same for the right eye.
+- `fsr framegen: the left eye's first made frame: configure 0, prepare 0, generate 0 (...)`; any
+  failure the same way (the first 10).
+- `fsr framegen: in use: ...` / `not used now: <why>`.
+- Every 10 s: `fsr framegen: 10 s: X real pairs/s, Y made pairs/s, Z headset frames/s of which W/s
+  showed a made frame; added latency avg A ms (...); B headset frames a pair; the dispatches' CPU
+  time ...; failed, no inputs, pairs at the headset's rate; game thread: copies, presents with
+  one dispatch before N, with another count M`. The last two show whether each present got its
+  own dispatch (M should stay 0).
+
+### Headset test
+
+Native stereo with `upscale.txt` `fsr per_eye ...` as the owner runs it, plus `fsr_framegen.txt`
+(empty). Walk, gallop, turn by the stick, swing the blade. Expect smoother motion than without it,
+eyes fused, no doubled edges between the eyes. Look for the provider line (`FSR 4 from the
+driver`), the first made frame's `configure 0, prepare 0, generate 0`, and the 10 s line: made
+pairs/s close to real pairs/s, added latency about one headset frame. Then `debug=1` once to see
+AMD's markers.
+
+### Licence and sources
+
+AMD FidelityFX SDK, MIT (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, v1.1.4:
+`ffx-api/include/ffx_api/ffx_framegeneration.h`, `ffx_api_types.h`, `dx12/ffx_api_dx12.h`; the
+provider `ffx-api/src/ffx_provider_framegeneration.cpp` and the sample read for the call order).
+The mod takes only the layouts and constants (`render/FsrFrameGen.h`, with the notice in
+`render/FfxApi.h`); AMD's DLL, loaded by the game as it always is, does the work. No other mod's
+code.
+
 ## Headset and Scale in the launcher (2026-12-12, experimental, not headset-tested)
 
 A PSVR2 tester found the picture very blurry ("looks like 200p"): the game drew 2560 x 1440
@@ -366,3 +445,9 @@ line with per eye, RCAS on the CPU (flat stays flat, black and white,
 the range), the advice, the FidelityFX layouts, frame generation held in passthrough in VR (`FrameGenPolicy.h`:
 AMD's layout or left alone; where the cap waits, never twice a frame), and the sharpened blit on the software device
 as DXIL and DXBC against the CPU (at most 1 of 255 apart).
+
+`build\bin\fsr_framegen_selftest.exe` (39 checks): AMD's surface formats and resource states as
+the mod hands them over (and to D3D12), the FG flags from the game's upscale flags, a texture's
+description, the camera info; `fsr_framegen.txt`'s words; the pacing (3 headset frames a pair:
+made, real, real; 2: made, real; 4: made, made, real, real; at the headset's rate nothing made; a
+cancelled made frame; `only`); the halfway pose.

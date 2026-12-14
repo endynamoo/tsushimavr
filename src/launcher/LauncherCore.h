@@ -926,6 +926,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
         // Native stereo (docs/NATIVE-STEREO.md): no silent fall-back (the owner, 2026-12-09).
         {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"\U0001F9EA Experimental: native stereo, both eyes in each frame (use SMAA, or SMAA T2x, with it; testing: the game's FSR per eye, Sharpness above; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
+        // fsr_framegen.txt (render/FsrFrameGen.h, docs/UPSCALE.md "FSR frame generation per eye"):
+        // opt-in, not headset-tested; the owner's ask of 2026-12-14. Needs FSR per eye.
+        {Tab::Picture, L"fsr_framegen.txt", Kind::On, L"\U0001F9EA Experimental: FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered)", 0, {}, {}, {}, Rule::None, false, false},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},

@@ -64,6 +64,7 @@
 #include "game/StereoHistoryGame.h"
 #include "game/SyncStereoGame.h"
 #include "game/StereoGeometryGame.h"
+#include "render/FsrFrameGenGame.h"
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkip.h"
 #include "game/CutsceneSkipGame.h"
@@ -8335,6 +8336,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     // title is never shown from the head; the image is on the floating screen.
     const bool titleGrade = haveGame && !perEye && titlegrade::Ready() &&
                             titlebg::GradeNow(g_frames[1].view.vr);
+    // fsr_framegen.txt (render/FsrFrameGenGame.h): a new pair's made frames, before the eyes.
+    if (haveGame && stereo && !reproject && !panel) fsrfg::Record(g_list);
     for (uint32_t eye = 0; eye < 2; ++eye) {
         D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
         rtv.ptr += static_cast<SIZE_T>(g_rtvFirst[eye] + imageIndex[eye]) * g_rtvSize;
@@ -8391,6 +8394,16 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 srv.ptr += static_cast<UINT64>(2 * capture::kSlots) * g_srvSize;
             }
             const XrView& overlayView = views[perEye ? eye : 1];
+            // fsr_framegen.txt: this frame shows the eye's made frame (its own heap and view).
+            ID3D12DescriptorHeap* blitHeap = g_srvHeap;
+            if (!reproject && stereo && !g_screenFromHead) {
+                ID3D12DescriptorHeap* madeHeap = nullptr;
+                D3D12_GPU_DESCRIPTOR_HANDLE madeSrv{};
+                if (fsrfg::Shown(static_cast<int>(eye), &madeHeap, &madeSrv)) {
+                    blitHeap = madeHeap;
+                    srv = madeSrv;
+                }
+            }
             if (reproject) {
                 // The middle image and its depth, moved to this eye (shaders/stereo_reproject.hlsl).
                 const capture::Frame& middle = g_frames[1];
@@ -8404,7 +8417,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 g_list->RSSetScissorRects(1, &scissor);
             }
             g_list->SetGraphicsRootSignature(g_rootSignature);
-            ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
+            ID3D12DescriptorHeap* heaps[] = {blitHeap};
             g_list->SetDescriptorHeaps(1, heaps);
             g_list->SetGraphicsRootDescriptorTable(0, srv);
             g_list->SetPipelineState(sharpBlit && !reproject ? sharpBlit : blit);
@@ -9173,6 +9186,11 @@ void ThreadMain() {
                                                       ? "makes both eyes from the middle image and its depth"
                                                       : "shows the images as before");
         }
+        // fsr_framegen.txt (render/FsrFrameGenGame.h, EXPERIMENTAL): each eye's made frame between the
+        // real pairs (matched pairs from the head only), and whether this frame shows it.
+        fsrfg::Frame(g_device, g_exeDir,
+                     showVr && !diagnosticView && ShowingPair() && !g_reproject && !PanelMode(), g_frames,
+                     static_cast<uint64_t>(frameState.predictedDisplayPeriod));
         if (showVr && !diagnosticView) {
             // Show each image, and draw the body, with the pose and frustum the image
             // was rendered with. The runtime reprojects to the live head.
@@ -9185,7 +9203,7 @@ void ThreadMain() {
                     g_reproject ? cameramath::EyeSample(image.head, eye,
                                                         xr::HalfIpdMetres() *
                                                             g_reprojectSettings.ipdScale)
-                                : image.head;
+                                : fsrfg::ShownHead(eye, image.head);  // the made frame's: halfway
                 view.pose.position = {head.position[0], head.position[1], head.position[2]};
                 view.pose.orientation = {head.orientation[0], head.orientation[1],
                                          head.orientation[2], head.orientation[3]};
