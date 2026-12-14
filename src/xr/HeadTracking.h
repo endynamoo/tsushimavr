@@ -69,6 +69,11 @@ bool GripHeld(int hand);
 // How far the player squeezes that grip (0 to 1) as the runtime reads it, before any menu or
 // gate; -1 if that is old (over 200 ms). For auto calibration: a resting finger is not a grip.
 float GripValue(int hand);
+// PSVR2 Sense controllers (game/SenseControls.h, docs/PSVR2.md): the Sense fixes act (the
+// controllers are taken to be Sense controllers and no_sense_fixes.txt is not there).
+bool SenseFixes();
+// The hand the katana's draw from its scabbard follows (handedness.txt; sense::Hand as an int).
+int DrawHand();
 // The controller's pointing ray (its aim pose's -Z) in its grip pose's axes: the runtime's
 // fixed offset between the two (ForcePull.h PointingAxis). False before the aim pose is seen.
 bool AimInGrip(int hand, float out[3]);

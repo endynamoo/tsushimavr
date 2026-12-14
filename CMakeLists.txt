@@ -2759,6 +2759,17 @@ set_target_properties(direct_block_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the PSVR2 Sense work (game/SenseControls.h, game/ControlsCard.h). Run:
+#   build\bin\psvr2_selftest.exe
+add_executable(psvr2_selftest tests/psvr2_selftest.cpp)
+target_include_directories(psvr2_selftest PRIVATE src)
+target_compile_options(psvr2_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(psvr2_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for thumb sense (game/ThumbSense.h: the thumb rest, or the thumb on the stick
 # on controllers without one). Run:
 #   build\bin\thumb_sense_selftest.exe

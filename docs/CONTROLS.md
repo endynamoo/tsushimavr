@@ -6,6 +6,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 - **Default**: On = works with the launcher's default (tested) settings; Option = off until turned on.
 - **Status**: Tested = seen working in the headset; New = built and on, not confirmed in the headset yet (the page marks it "Not tested yet", so it promises nothing); Changing = the owner has decided a new gesture or spot that is being built (the page marks it "Changing soon").
 - **Tabs** of the launcher's page (`controls::Context`): On foot = Basics and Comfort; Sword = Sword, Defence and Standoffs; Riding = Horse; Bow, gadgets = Bow and Gadgets; Menus = Menus.
+- **🧪 PSVR2 Sense** (2026-12-14, `game/SenseControls.h`, [PSVR2.md](PSVR2.md), needs a PSVR2 tester): `controller.txt` (Auto or `sense`) and `handedness.txt` (Auto, `right`, `left`). With Sense controllers a held katana's grip lets go only after 120 ms under 0.2, touch buzzes need a squeeze, and Auto handedness is Right. The D-pad below works on Sense as on Touch.
 - **No thumb rest** (2026-12-12, `game/ThumbSense.h`, `thumb_rest.txt`): every "thumb rest" below means the thumb rest (or, on controllers without one, the thumb resting on the stick: touched, not pressed, inside the dead zone, for 80 ms). Face buttons never count. Controllers with a thumb rest keep the thumb rest only. Which each controller is: found once per controller from the sources the runtime bound (no thumb-rest source: none), with one more check under Auto (a thumb rest that reads 0 for 3 minutes while the stick's touch changes 20 times moves that hand to the stick). The launcher's Controls page has a **Thumb rest** pick under the title: Auto (no file), Yes (`yes`) or No (`no`). The one-hand seal without a real thumb rest is held 0.5 s, not 0.3.
 
 ## Basics
@@ -20,7 +21,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Jump, climb | A button | A | Right, A | - | On | Tested |
 | Interact | Y button | Y | Left, Y | - | On | Tested |
 | Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi; with `chi_homura.txt` `gesture click` and the scabbard and the hilt gripped it is Chi-Homura) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
-| D-pad | Hold right stick in, tilt left | D-pad | Both, DPad | - | On | Tested |
+| D-pad | Hold R stick in, push L stick (the right stick held in, the left stick pushed up, down, left or right; on every controller, PSVR2 Sense too) | D-pad | Both, DPad | - | On | Tested |
 | Raiken | Fists at ribs, thumbs on rests (or, on controllers without one, resting on the sticks) | None | Both, GripTrigger | `raiken.txt` | On | New |
 | Ibuki | Fists at ribs, thumbs up (off the thumb rests, or, on controllers without one, off the sticks) | None | Both, GripTrigger | `ibuki.txt` | On | New |
 

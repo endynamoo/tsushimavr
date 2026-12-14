@@ -54,8 +54,10 @@ Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks wh
   inventory, a **jutsu loadout** you equip yourself, research for a **samurai creator** (heads, bodies, voices), and
   cleaner dismemberment.
 - **If there's room:** the samurai creator's first version, and claws and gauntlets (research).
-- **PSVR2:** a d-pad remap, a first-run controls card and fixes from a tester's video. Without the headset in-house
-  these ship 🧪 experimental until testers confirm them.
+- 🧪 **PSVR2** ([docs/PSVR2.md](docs/PSVR2.md), needs a PSVR2 tester): a first-run controls card, Settings → Hands
+  → 🧪 Controller (Auto / Sense) and 🧪 Handedness (Auto / Right / Left). With Sense controllers a held sword's grip
+  gets a little margin, touch buzzes need a squeeze, and the right hand draws. The D-pad (right stick in, push the
+  left stick) already works on Sense. Without the headset in-house these ship 🧪 experimental until testers confirm them.
 - **Thursday:** the freeze: crashes, smoothness, notes. **Friday: the beta.**
 
 **After the beta:** small ways to gather resources at freed villages and stables (fishing a pond, picking herbs).
@@ -178,7 +180,7 @@ they may change.
 | Left stick | Move where you look |
 | Right stick | Turn |
 | Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes). With the tanto in hand and an enemy in front: Kage-Kubi |
-| Hold the right stick click, then push the left stick | D-pad (start the push within 0.8 s) |
+| Hold the right stick click, then push the left stick | D-pad, on every controller (PSVR2 Sense too; start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the left grip on the scabbard and the sword in it: Mushin on and off |
 | Both stick clicks (L3 + R3) | Hide or show the frame-rate panel |
 | Left menu button | The mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Quit); press again or B to close |

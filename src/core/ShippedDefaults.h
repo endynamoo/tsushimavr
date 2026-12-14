@@ -15,6 +15,8 @@
 //   switches whose text is a probe and nothing else: hand_interact (probe), parry_kick (probe),
 //   title_scene (probe), chi_homura (test);
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
+// - controller and handedness (2026-12-14, game/SenseControls.h, docs/PSVR2.md): the player's picks,
+//   Auto with no file; no_sense_fixes and no_controls_card: their absence is the default;
 // - commands and records: pad_cmd, enemy_scan_*, scan_*, tsushimavr_progress, tsushimavr_state;
 // - jin_buffs (empty: no buff asked) and training_mode (not read by the mod);
 // - fsr_framegen (2026-12-14, render/FsrFrameGen.h): EXPERIMENTAL and opt-in until seen in the
