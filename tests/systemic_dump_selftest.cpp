@@ -179,6 +179,45 @@ void TestCsv() {
     Check("csv: unread states", TaskCsv(unread).find(",-9,-,-9,-,0\n") != std::string::npos);
 }
 
+void TestZones() {
+    int bad = 0;
+    Check("zones: not without the word", !Parse("", true, &bad).zones);
+    const Settings z = Parse("zones\n", true, &bad);
+    Check("zones: the word", z.on && z.zones && bad == 0);
+    Check("zones: off wins", !Parse("zones off", true, nullptr).on);
+    Check("zones: the pawn count is not read where more_enemies hooks",
+          kPieces[kPawnCount].rva != 0x9FA639 && kPieces[kPawnCount].dataRva == 0x33C9648);
+    Check("zones: one at a time is 1..3", SingleInstance(1) && SingleInstance(3) &&
+                                              !SingleInstance(0) && !SingleInstance(4) &&
+                                              !SingleInstance(-1));
+    Check("zones: the code patterns parse", pieces::PatternSize(kProxyInstantiateCode) == 37 &&
+                                                pieces::PatternSize(kProxySingleCode) == 29);
+
+    ProxyTally t;
+    Check("tally: none", t.Text() == "none");
+    t.Add(3, false, true);
+    t.Add(3, true, true);
+    t.Add(2, false, false);
+    t.Add(99, false, false);
+    Check("tally: by kind",
+          t.Text() == "JapaneseDead 1 free of 1 (0 live, 0 one at a time); MongolOnly 1 free of 2 "
+                      "(1 live, 2 one at a time); ? 1 free of 1 (0 live, 0 one at a time)");
+
+    static SlotWatch w;
+    SlotWatch::Gone g;
+    Check("watch: a free slot is not watched", !w.See(1, 0, 0, -1.0f, 0, &g) && w.Watched() == 0);
+    Check("watch: a group appears", !w.See(1, 0, 0x1000, 130.0f, 1000, &g) && w.Watched() == 1);
+    Check("watch: it moves away", !w.See(1, 0, 0x1000, 170.0f, 2000, &g));
+    Check("watch: it goes", w.See(1, 0, 0, -1.0f, 31000, &g) && g.pool == 1 && g.slot == 0 &&
+                                g.lastM == 170.0f && g.ageS == 30.0f);
+    Check("watch: gone once", !w.See(1, 0, 0, -1.0f, 32000, &g));
+    w.See(1, 0, 0x2000, 120.0f, 40000, &g);
+    Check("watch: replaced in one look", w.See(1, 0, 0x3000, 125.0f, 41000, &g) && g.lastM == 120.0f);
+    Check("watch: bad slots ignored", !w.See(-1, 0, 0x1000, 1.0f, 0, &g) && !w.See(1, 5000, 0x1000, 1.0f, 0, &g));
+    w.Clear();
+    Check("watch: cleared", w.Watched() == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -189,6 +228,7 @@ int main() {
     TestPieces();
     TestLocate();
     TestCsv();
+    TestZones();
     std::printf("systemic_dump_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
