@@ -137,6 +137,7 @@ add_library(tsushimavr SHARED
     src/game/MoreEnemies.cpp
     src/game/SpawnSystem.cpp
     src/game/OniGroupsGame.cpp
+    src/game/OniMasksGame.cpp
     src/game/PracticeYardGame.cpp
     src/game/InstructionHook.cpp
     src/game/TrainingYardGame.cpp

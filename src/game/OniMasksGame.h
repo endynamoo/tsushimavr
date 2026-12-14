@@ -1,0 +1,24 @@
+#pragma once
+
+// The Oni masks on the Oni groups' fighters (oni.txt's word `masks`; OniMasks.h has the rules,
+// docs/LEGENDS-ENEMIES.md "The masks"). When a fighter is given his Oni archetype
+// (legends::CallOni's swap), his model's Legends Oni mask groups are shown and the helmet and
+// hair under them hidden, on the game's thread, with the game's AddGroup/RemoveGroup. One log
+// line a fighter (which mask, groups shown and hidden, or why not), and one every 10 s while any
+// is masked.
+
+#include <cstdint>
+
+namespace tsv::onimasks {
+
+// oni.txt's `masks` (OniGroupsGame.cpp). Any thread.
+void SetOn(bool on);
+
+// A fighter just given his Oni archetype `archetype`. The game's thread only.
+void Put(uintptr_t person, int32_t archetype);
+
+// The masked fighters kept as put (a game refresh that took a mask off puts it back), the 10 s
+// line. The game's thread only.
+void Tick(uint64_t nowMs);
+
+}  // namespace tsv::onimasks

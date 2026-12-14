@@ -1,6 +1,6 @@
 # Legends enemies in single player (phase 1)
 
-> **Status (2026-12-14):** 🧪 Legends Oni in single player: the Oni groups (`oni.txt`) are the game's own fighters given their Oni archetype and its Legends class rules (section "Phase 3" below). The masks are not reachable yet (below). Before: 🟡 phase 1 built 2026-12-10; the Oni groups of their own made no person in any run ([SPAWN-NEVER-APPEARS.md](SPAWN-NEVER-APPEARS.md)).
+> **Status (2026-12-14):** 🧪 Legends Oni in single player: the Oni groups (`oni.txt`) are the game's own fighters given their Oni archetype and its Legends class rules (section "Phase 3" below). Their Legends Oni masks are model groups, put on by `masks` (section "The masks"). Before: 🟡 phase 1 built 2026-12-10; the Oni groups of their own made no person in any run ([SPAWN-NEVER-APPEARS.md](SPAWN-NEVER-APPEARS.md)).
 
 The owner (2026-12-07): "start looking at how to wire Legends enemies into single player, and just
 start wiring them into these normal fights that we're doing so we can see how it feels."
@@ -325,17 +325,52 @@ Oni berserker guards each cut and answers it, and the game lands a third of a hi
   these groups.
 - **`genuine`** keeps the old conversion to the Legends kinds (experimental: no person so far).
 
-## The masks: not reachable yet
+## The masks (2026-12-14, feat/oni-masks; `masks` in oni.txt)
 
-The probes of 2026-12-12 to 12-14 (`looks_probe`): every Mongol prefab's flavor table carries
-**none** of the 21 Oni look names (`Oni looks carried: 0`, rows and model groups both), nor the
-tribe costumes. The names come from hashing texture names. A scan of `core_common` (2026-12-14,
-every lower-case string hashed the game's way, compared with every 8-byte value in the file)
-found no mask or Oni name stored as an id at all. So the flavor ids are not these names, and a
-mask cannot be asked for by name yet. The `wears N flavors: ? ? ?` lines were a probe bug: the
-table row holds a holder, not the flavor. That is fixed, so the next `looks_probe` run logs the
-real ids each Mongol wears. Those ids are the next step to find the mask's. The genuine Oni kinds
-(which may come masked) get no person from the pools.
+Before: the probes of 2026-12-12 to 12-14 (`looks_probe`) found **none** of the 21 Oni look names
+in any Mongol prefab (`Oni looks carried: 0`, rows and model groups both), and a scan of
+`core_common` found no mask name stored as a flavor id.
+
+**Found [data, the player's own unpacked `core_common` and meshes, `tools/head_groups.py`'s table
+search]: the masks are model GROUPS of the story's Mongol models.** A group's hash is the game's
+name hash of `"<mesh>_grp"` (Dismember.h, proved on the game's own rows), and the probe had tried
+the bare mesh names. All 13 melee/ranged group tables of `core_common` (the 145 and 147 group
+models the probe logged in the game) hold `mongols_melee_oni_mask_01` (+`_hair`),
+`mongols_melee_oni_mask_02_mask`/`_hair`/`_rope`, `mongols_ranged_oni_mask_01` (+`_hair`) and
+`mongols_ranged_oni_mask_02_main`/`_hair`/`_rope`; all 6 heavy tables hold
+`mongols_heavy_oni_mask` and `mongols_heavy_oni_hair`. The masks' materials have an emissive map,
+so the red eyes come with the mesh. (`mongols_legends_bust` and `mongols_heavy_01_legends_bust` are
+groups there too: very likely the Legends body; not used yet.)
+
+**How it works** (`OniMasks.h`, in `legends_enemies_selftest`; `OniMasksGame.cpp`): when
+`legends::CallOni`'s swap gives a fighter his Oni archetype (the Oni groups, the fortress), on the
+game's thread:
+
+- the set: the heavies' model gets the heavy mask and its hair; the others a mask of their role
+  (archers, the flags' ranged bit: a ranged mask; the rest melee), 01 or 02 by the person, and only
+  a set whose every group is on his model;
+- every shown helmet, hat, mask and hair group of his (HeadGroups.h's Gear and Hair, and
+  `mongols_head_hair_long`) is hidden by RemoveGroup `+0x58F150`; his head stays;
+- the set's groups are shown by AddGroup `+0x587700` (the same bytes the samurai creator checks);
+- once a second each masked fighter is checked: a mask the game took off is put back (3 times at
+  most). A fighter gone from the world is forgotten. A fault in either call: no more masks until the
+  game restarts (the Oni rules go on).
+
+The `looks_probe` now also tries the `_grp` names, so its `Oni looks carried` lines show the groups.
+
+Log lines:
+
+```
+oni: masks on: each fighter given the Oni rules wears his model's Legends Oni mask (the helmet and hair under it hidden)
+oni: masks: the game's AddGroup (+0x587700) and RemoveGroup (+0x58F150) found: the Oni get their masks
+oni: masks: 1A2B3C40 (OniBerserker): the Oni mask mongols_melee_oni_mask_02 on (3 of its 3 groups shown, 0 were already), 4 helmet/hair group(s) hidden under it
+oni: masks: 1A2B3C40 (OniArcher): no mask (his model, 98 groups, carries no Oni mask)
+oni: masks: 1A2B3C40 (OniBrute): the game took the mask mongols_heavy_oni_mask off: put back (1 of 3), 2 hidden again
+oni: masks: 5 Oni masked in the world now; 7 masked so far, 0 without one (a line each), 0 put back ...
+```
+
+Not done: the genuine Oni kinds (which may come masked) still get no person from the pools; a red
+tint or smoke on the body (no Oni particle system is in the story prefabs' tables).
 
 ## oni.txt words (new)
 
@@ -343,6 +378,7 @@ real ids each Mongol wears. Those ids are the next step to find the mask's. The 
 |---|---|
 | `adopt <m>` | also claim the nearest standing hostile roster (a camp, a patrol) within m of Jin when a group is due (0 to 300; none by default): Oni found quickly |
 | `genuine` | the old conversion to the Legends kinds (no person so far) |
+| `masks [1\|0]` | each fighter given the Oni rules wears his model's Legends Oni mask, the helmet and hair under it hidden (on with no word; the shipped file says `masks`); `masks 0`: the game's look |
 
 The shipped `oni.txt` is unchanged (`groups 2 size 3 every 45 near 40 far 150`), and now means
 the Oni rules. `legends_enemies.txt` must be there (it is shipped): it carries the swap.

@@ -69,6 +69,9 @@ inline constexpr const char* kName = "oni";
 //                  (no person came of it in any run so far; experimental)
 //   adopt <m>      also claim a hostile roster already standing within m of Jin (0..300; 0, the
 //                  default: none): Oni found quickly in a test
+//   masks [1|0]    each fighter given the Oni rules wears his model's Legends Oni mask, the helmet
+//                  and hair under it hidden (OniMasks.h; the default, `masks` alone asks for it);
+//                  `masks 0`: the game's look
 
 inline constexpr int kMostGroups = 6;
 inline constexpr int kMostSlots = 12;   // the roaming groups and the adopted (the fortress's) together
@@ -91,6 +94,7 @@ struct Settings {
     int kindCount = 0;
     bool genuine = false;   // the Legends kinds at the start (the old way); else the Oni rules
     float adoptM = 0.0f;    // claim a standing hostile roster within this of Jin (0: none)
+    bool masks = true;      // the Legends Oni masks on the fighters given the Oni rules (OniMasks.h)
 };
 
 inline Settings Defaults() {
@@ -102,7 +106,7 @@ inline Settings Defaults() {
 inline bool Same(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.groups != b.groups || a.size != b.size || a.everyMs != b.everyMs ||
         a.nearM != b.nearM || a.farM != b.farM || a.kindCount != b.kindCount ||
-        a.genuine != b.genuine || a.adoptM != b.adoptM) {
+        a.genuine != b.genuine || a.adoptM != b.adoptM || a.masks != b.masks) {
         return false;
     }
     for (int i = 0; i < a.kindCount; ++i) {
@@ -181,6 +185,12 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
             ++i;
         } else if (std::strcmp(w, "genuine") == 0) {
             s.genuine = true;
+        } else if (std::strcmp(w, "masks") == 0) {
+            s.masks = true;
+            if (num) {
+                s.masks = v != 0.0;
+                ++i;
+            }
         } else if (std::strcmp(w, "adopt") == 0 && num) {
             s.adoptM = static_cast<float>(detail::Clamp(v, 0, kMostAdoptM));
             ++i;
@@ -205,7 +215,7 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
 // groups of 6 (2026-12-09 evening) was rolled back with MoreEnemies.h's for 0.2 (fix/crash-2025:
 // both sessions that ran it crashed with the game's heap corrupted); its text, which the mod
 // wrote into folders this evening (kShippedWar), is read as the shipped one. A player's own stays.
-inline constexpr const char* kShippedText = "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n";
+inline constexpr const char* kShippedText = "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\nmasks\n";
 inline constexpr const char* kShippedWar = "groups 4\nsize 6\nevery 45\nnear 40\nfar 150\n";
 inline Settings ParseFile(bool exists, const char* text, int* bad = nullptr) {
     int wrong = 0;
