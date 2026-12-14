@@ -21,6 +21,7 @@
 #include "common/Log.h"
 #include "game/GameSoundLogic.h"
 #include "game/MushinGame.h"
+#include "game/VoicePitchLogic.h"
 #include "safetyhook.hpp"
 
 namespace tsv::gamesound {
@@ -167,6 +168,9 @@ float TimeScale() {
 
 std::wstring g_dir;
 std::atomic<bool> g_started{false};
+// The voice probe (sound_probe.txt with "voices"): a focus start asks for a report of the
+// voices' pitch (GetTickCount64 of the ask; 0 none). Read by TickVoices.
+std::atomic<uint64_t> g_voiceMarkAsk{0};
 
 // --- The focus --------------------------------------------------------------------------------
 
@@ -275,6 +279,7 @@ void DoStart(const Settings& s, uint64_t now) {
         set(s.rtpcs[i].id, s.rtpcs[i].value, kInvalidObject, 0, kCurveLinear, false);
     }
     PostEvent(s.startEvent, s.object);
+    g_voiceMarkAsk.store(now, std::memory_order_relaxed);
     Log("gamesound: focus start: %d state(s) pushed, %d rtpc(s) set, start event 0x%08X "
         "(%llu ms after the ask)",
         g_applied.handleCount, s.rtpcCount, s.startEvent,
@@ -453,6 +458,56 @@ uint64_t g_periodStart = 0;
 SafetyHookMid g_hookEvent, g_hookEventName, g_hookEventNameW, g_hookRtpc, g_hookState,
     g_hookSwitch, g_hookAction, g_hookPush, g_hookPop;
 
+// --- The voice probe (sound_probe.txt with the word "voices") ---------------------------------
+//
+// docs/VOICE-SLOWDOWN-RESEARCH.md. Read-only: a mid hook in Wwise's pitch node (+0xFC5C30,
+// CAkVPLPitchNode's buffer step) right after it has asked for the voice's pitch in cents (xmm0)
+// and before it hands it to the resampler (+0xFB7630). rdi is the node, [node + 0xE8] the
+// voice's playing instance (PBI). The hook only notes (node, PBI, cents) in a lock-free table
+// on Wwise's audio thread; the game thread reads the PBIs (under SEH), learns where the playing
+// ID and the game object sit, and reports which voices the game's slow motion lowered and which
+// it did not (the enemies' shouts, by the owner's ear).
+
+constexpr uintptr_t kPitchNodeStep = 0xFC5C30;     // the function (byte-checked)
+constexpr uintptr_t kPitchNodeHook = 0xFC5C79;     // lea rcx,[rdi+0x10]; movzx r8d,bl; movaps xmm1,xmm0
+constexpr uintptr_t kPitchNodePbi = 0xE8;          // node + 0xE8: the CAkPBI
+constexpr uintptr_t kPlayingIdCounter = 0x353EFE8; // AK::SoundEngine::g_PlayingID (exported)
+constexpr size_t kPbiBytes = 0x400;                // how much of a PBI the scan reads
+constexpr size_t kPbiPointerBytes = 0x200;         // its pointers followed one level, 0x40 each
+
+constexpr Code kPitchNodeStepCode{"CAkVPLPitchNode step", kPitchNodeStep,
+    {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x0F}};
+constexpr Code kPitchNodeHookCode{"CAkVPLPitchNode pitch", kPitchNodeHook,
+    {0x48, 0x8D, 0x4F, 0x10, 0x44, 0x0F, 0xB6, 0xC3, 0x0F, 0x28, 0xC8, 0xE8, 0xA7, 0x19, 0xFF, 0xFF}};
+
+std::atomic<bool> g_voicesOn{false};
+VoiceTable<1024> g_voices;
+SafetyHookMid g_hookVoice;
+
+struct Play {
+    uint32_t event = 0;
+    uint64_t object = 0;
+    uint64_t ms = 0;
+};
+std::map<uint32_t, Play> g_plays;  // playing ID -> its event (the last 60 s); g_probeMutex
+std::map<uint32_t, int> g_pidOffsetHits;     // PBI offset -> voices whose playing ID sat there
+std::map<uint32_t, int> g_objOffsetHits;     // PBI offset (or ptr offset << 16 | inner) -> hits
+int g_voicesInspected = 0;
+int g_voiceLines = 0;           // per-voice lines this session (the first 30)
+uint64_t g_voiceBurstUntil = 0; // per-voice lines also for 3 s after a drop or a focus start
+int g_voiceBurstLines = 0;
+uint64_t g_lastInspectMs = 0;
+uint64_t g_voiceTickMs = 0;
+uint64_t g_voicePeriodMs = 0;
+std::vector<VoiceView> g_voicesBefore;  // the last snapshot at normal speed
+std::vector<std::pair<uint64_t, std::string>> g_voiceReports;  // (due ms, what)
+
+void OnVoicePitch(SafetyHookContext& ctx) {
+    const uintptr_t node = ctx.rdi;
+    const uintptr_t pbi = *reinterpret_cast<const uintptr_t*>(node + kPitchNodePbi);
+    g_voices.Touch(node, pbi, ctx.xmm0.f32[0], GetTickCount64());
+}
+
 uint32_t Rva(uintptr_t address) {
     const uintptr_t base = Base();
     return address >= base && address - base < 0x10000000u
@@ -516,6 +571,7 @@ void Record(Call c) {
         case CallKind::EventName:
             ++g_eventCounts[c.id];
             first = g_firstSeen.Add(c.id);
+            if (c.kind == CallKind::Event && c.extra) g_plays[c.extra] = Play{c.id, c.object, c.ms};
             break;
         case CallKind::Rtpc: ++g_rtpcCount; break;
         case CallKind::State: ++g_stateCount; break;
@@ -545,6 +601,11 @@ void OnPostEvent(SafetyHookContext& ctx) {
     if (c.ret == kPostEventWrapperRet) {
         c.up = StackRva(ctx.rsp, 0x50);
         if (c.up == kPostGlobalRet) c.up = StackRva(ctx.rsp, 0xA0);
+    }
+    if (g_voicesOn.load(std::memory_order_relaxed)) {
+        // The playing ID this post will get: Wwise takes g_PlayingID + 1 (lock xadd, +0xF209EA).
+        // Racy with another thread's post; the scan's counts outvote a stray one.
+        c.extra = *reinterpret_cast<const volatile uint32_t*>(Base() + kPlayingIdCounter) + 1;
     }
     if (g_probeOn.load(std::memory_order_relaxed)) Record(c);
     if (g_blockHooks && DropEvent(c.id, "by ID", c.up ? c.up : c.ret)) ReturnAtEntry(ctx, 0);
@@ -675,6 +736,226 @@ std::string IdList(const std::vector<uint32_t>& ids) {
     return out.empty() ? "none" : out;
 }
 
+// --- The voice probe: the game thread's side (under g_probeMutex) -----------------------------
+
+// The offset most voices agree on (-1 when fewer than 3 do). `hits` -> its count.
+long long BestOffset(const std::map<uint32_t, int>& table, int* hits) {
+    long long best = -1;
+    int most = 0;
+    for (const auto& [off, n] : table) {
+        if (n > most) {
+            most = n;
+            best = off;
+        }
+    }
+    if (hits) *hits = most;
+    return most >= 3 ? best : -1;
+}
+
+std::string OffsetName(long long key) {
+    if (key < 0) return "not found yet";
+    char buf[48];
+    if (key & 0x80000000ll) {
+        std::snprintf(buf, sizeof(buf), "[pbi+0x%X]+0x%X",
+                      static_cast<unsigned>((key >> 8) & 0xFFFF), static_cast<unsigned>(key & 0xFF));
+    } else {
+        std::snprintf(buf, sizeof(buf), "pbi+0x%X", static_cast<unsigned>(key));
+    }
+    return buf;
+}
+
+// The voice's event and object, through the learned playing-ID offset ("" when not known).
+std::string VoiceLabel(const VoiceView& v) {
+    const long long off = BestOffset(g_pidOffsetHits, nullptr);
+    if (off < 0 || !v.pbi) return "";
+    uint32_t pid = 0;
+    if (!SafeRead(reinterpret_cast<const void*>(v.pbi + static_cast<uintptr_t>(off)), &pid,
+                  sizeof(pid))) {
+        return "";
+    }
+    auto it = g_plays.find(pid);
+    char buf[128];
+    if (it == g_plays.end()) {
+        std::snprintf(buf, sizeof(buf), "playing ID %u (its event not seen)", pid);
+    } else {
+        std::snprintf(buf, sizeof(buf), "playing ID %u: event 0x%08X object %llu", pid,
+                      it->second.event, static_cast<unsigned long long>(it->second.object));
+    }
+    return buf;
+}
+
+// Reads the voice's PBI and counts where a recent playing ID, and its game object, sit in it.
+void InspectVoice(const VoiceView& v, bool logIt) {
+    uint8_t buf[kPbiBytes];
+    if (!v.pbi || !SafeRead(reinterpret_cast<const void*>(v.pbi), buf, sizeof(buf))) return;
+    ++g_voicesInspected;
+    const auto recent = [&](const Play& p) {
+        return p.ms <= v.firstMs + 200 && p.ms + 20000 >= v.firstMs;
+    };
+    std::string pidText, objText;
+    char line[160];
+    std::vector<uint64_t> objects;
+    for (size_t off = 0; off + 4 <= sizeof(buf); off += 4) {
+        uint32_t d = 0;
+        std::memcpy(&d, buf + off, 4);
+        if (d < 16) continue;
+        auto it = g_plays.find(d);
+        if (it == g_plays.end() || !recent(it->second)) continue;
+        ++g_pidOffsetHits[static_cast<uint32_t>(off)];
+        objects.push_back(it->second.object);
+        std::snprintf(line, sizeof(line), "%spbi+0x%X = play %u (event 0x%08X object %llu)",
+                      pidText.empty() ? "" : ", ", static_cast<unsigned>(off), d, it->second.event,
+                      static_cast<unsigned long long>(it->second.object));
+        if (pidText.size() < 600) pidText += line;
+    }
+    if (objects.empty()) {  // no playing ID: any object posted on in the 20 s before
+        for (const auto& [pid, p] : g_plays) {
+            if (recent(p) && objects.size() < 256) objects.push_back(p.object);
+        }
+    }
+    std::sort(objects.begin(), objects.end());
+    objects.erase(std::unique(objects.begin(), objects.end()), objects.end());
+    objects.erase(std::remove_if(objects.begin(), objects.end(),
+                                 [](uint64_t o) { return o < 16 || o == kInvalidObject; }),
+                  objects.end());
+    const auto known = [&](uint64_t q) {
+        return std::binary_search(objects.begin(), objects.end(), q);
+    };
+    for (size_t off = 0; off + 8 <= sizeof(buf) && !objects.empty(); off += 8) {
+        uint64_t q = 0;
+        std::memcpy(&q, buf + off, 8);
+        if (known(q)) {
+            ++g_objOffsetHits[static_cast<uint32_t>(off)];
+            std::snprintf(line, sizeof(line), "%spbi+0x%X = object %llu", objText.empty() ? "" : ", ",
+                          static_cast<unsigned>(off), static_cast<unsigned long long>(q));
+            if (objText.size() < 600) objText += line;
+        }
+        if (off >= kPbiPointerBytes || !LooksLikePointer(q)) continue;
+        uint8_t inner[0x40];
+        if (!SafeRead(reinterpret_cast<const void*>(q), inner, sizeof(inner))) continue;
+        for (size_t in = 0; in + 8 <= sizeof(inner); in += 8) {
+            uint64_t o = 0;
+            std::memcpy(&o, inner + in, 8);
+            if (!known(o)) continue;
+            ++g_objOffsetHits[0x80000000u | static_cast<uint32_t>(off << 8) |
+                              static_cast<uint32_t>(in)];
+            std::snprintf(line, sizeof(line), "%s[pbi+0x%X]+0x%X = object %llu",
+                          objText.empty() ? "" : ", ", static_cast<unsigned>(off),
+                          static_cast<unsigned>(in), static_cast<unsigned long long>(o));
+            if (objText.size() < 600) objText += line;
+        }
+    }
+    if (logIt) {
+        Log("soundprobe: voice node +%llX pbi %llX: pitch %.0f cents; playing IDs: %s; objects: "
+            "%s",
+            static_cast<unsigned long long>(v.node), static_cast<unsigned long long>(v.pbi),
+            v.cents, pidText.empty() ? "none" : pidText.c_str(),
+            objText.empty() ? "none" : objText.c_str());
+    }
+}
+
+// Which voices the slow motion lowered, and which it did not.
+void VoiceReport(const char* what, const std::vector<VoiceView>& now) {
+    const DropSplit split = SplitByDrop(g_voicesBefore, now);
+    const PitchStats lowered = StatsOf(split.lowered);
+    const PitchStats other = StatsOf(split.unchanged);
+    Log("soundprobe: ===== VOICES at %s: %zu playing (%zu just before); %d lowered by the game "
+        "(median %.0f cents = x%.3f speed; %.0f to %.0f); %d NOT lowered (pitch median %.0f); "
+        "%d started since =====",
+        what, now.size(), g_voicesBefore.size(), lowered.count, lowered.median,
+        std::pow(2.0, lowered.median / 1200.0), lowered.min, lowered.max, other.count,
+        other.median, split.startedDuring);
+    int lines = 0;
+    for (const VoiceView& v : now) {
+        if (lines++ >= 48) break;
+        const VoiceView* before = nullptr;
+        for (const VoiceView& b : g_voicesBefore) {
+            if (b.node == v.node && b.pbi == v.pbi) before = &b;
+        }
+        const float delta = before ? v.cents - before->cents : v.cents;
+        const std::string label = VoiceLabel(v);
+        char was[32];
+        if (before) {
+            std::snprintf(was, sizeof(was), "%.0f", before->cents);
+        } else {
+            std::snprintf(was, sizeof(was), "new");
+        }
+        Log("soundprobe:   voice pbi %llX: pitch %.0f cents (before: %s) -> %s; %s",
+            static_cast<unsigned long long>(v.pbi), v.cents, was,
+            delta <= kLoweredCents ? "LOWERED" : "not lowered",
+            label.empty() ? "its event: not known yet" : label.c_str());
+    }
+}
+
+void TickVoices(uint64_t now, float scale, bool dropped) {
+    if (!g_voicesOn.load(std::memory_order_relaxed)) return;
+    if (dropped) {
+        g_voiceReports.emplace_back(now + kHalfWindowMs, "the SLOW-MO (+500 ms)");
+        g_voiceBurstUntil = now + 3000;
+        g_voiceBurstLines = 0;
+    }
+    if (g_voiceMarkAsk.exchange(0, std::memory_order_relaxed)) {
+        g_voiceReports.emplace_back(now + kHalfWindowMs, "MUSHIN's start (+500 ms)");
+        g_voiceBurstUntil = now + 3000;
+        g_voiceBurstLines = 0;
+    }
+    if (now - g_voiceTickMs < 100) return;
+    g_voiceTickMs = now;
+    std::vector<VoiceView> snap = g_voices.Snapshot(now);
+    const bool normal = std::isfinite(scale) && scale >= kDropBelow &&
+                        !g_active.load(std::memory_order_relaxed);
+    if (normal) g_voicesBefore = snap;
+
+    // The voices new since the last pass, oldest first, up to 24 a pass.
+    std::vector<VoiceView> fresh;
+    for (const VoiceView& v : snap) {
+        if (v.firstMs > g_lastInspectMs) fresh.push_back(v);
+    }
+    std::sort(fresh.begin(), fresh.end(),
+              [](const VoiceView& a, const VoiceView& b) { return a.firstMs < b.firstMs; });
+    if (fresh.size() > 24) fresh.resize(24);
+    for (const VoiceView& v : fresh) {
+        bool logIt = g_voiceLines < 30;
+        if (!logIt && now < g_voiceBurstUntil && g_voiceBurstLines < 40) {
+            logIt = true;
+            ++g_voiceBurstLines;
+        }
+        if (logIt) ++g_voiceLines;
+        InspectVoice(v, logIt);
+        g_lastInspectMs = v.firstMs;
+    }
+
+    for (auto it = g_voiceReports.begin(); it != g_voiceReports.end();) {
+        if (it->first <= now) {
+            VoiceReport(it->second.c_str(), snap);
+            it = g_voiceReports.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    while (!g_plays.empty() &&
+           (g_plays.begin()->second.ms + 60000 < now || g_plays.size() > 16384)) {
+        g_plays.erase(g_plays.begin());
+    }
+
+    if (!g_voicePeriodMs) g_voicePeriodMs = now;
+    if (now - g_voicePeriodMs >= 10000) {
+        g_voicePeriodMs = now;
+        std::vector<float> cents;
+        for (const VoiceView& v : snap) cents.push_back(v.cents);
+        const PitchStats st = StatsOf(cents);
+        int pidHits = 0, objHits = 0;
+        const long long pidOff = BestOffset(g_pidOffsetHits, &pidHits);
+        const long long objOff = BestOffset(g_objOffsetHits, &objHits);
+        Log("soundprobe: voices: %d playing (pitch median %.0f, %.0f to %.0f cents); %d "
+            "inspected; playing ID at %s (%d voices); game object at %s (%d voices); %u not "
+            "tracked",
+            st.count, st.median, st.min, st.max, g_voicesInspected, OffsetName(pidOff).c_str(),
+            pidHits, OffsetName(objOff).c_str(), objHits, g_voices.missed());
+    }
+}
+
 // Under g_probeMutex: the calls around one drop, then the summary line.
 void ReportDrop(uint64_t dropMs, const char* mark = nullptr) {
     const auto& calls = g_calls.calls();
@@ -736,7 +1017,9 @@ void TickProbe(uint64_t now) {
     if (!g_probeOn) return;
     const float scale = TimeScale();
     std::lock_guard lock(g_probeMutex);
-    if (g_drop.Update(scale)) {
+    const bool dropped = g_drop.Update(scale);
+    TickVoices(now, scale, dropped);
+    if (dropped) {
         g_pending.Add(now);
         Log("soundprobe: the game's time scale is %.2f (below %.1f): the window's report in "
             "%llu ms",
@@ -782,6 +1065,23 @@ bool HookAt(SafetyHookMid* hook, const Code& code, Fn fn) {
         return false;
     }
     return true;
+}
+
+// The voice probe: only with the word "voices" in sound_probe.txt (and the probe's hooks in).
+void StartVoiceProbe(const std::wstring& probePath) {
+    if (!g_probeOn.load(std::memory_order_relaxed)) return;
+    if (switches::SwitchTextAt(probePath).find("voices") == std::string::npos) {
+        Log("soundprobe: voices: not asked (add the word \"voices\" to sound_probe.txt)");
+        return;
+    }
+    static const Code* const kVoiceCodes[] = {&kPitchNodeStepCode, &kPitchNodeHookCode};
+    if (!CheckAll(kVoiceCodes, std::size(kVoiceCodes), "soundprobe: voices")) return;
+    if (!HookAt(&g_hookVoice, kPitchNodeHookCode, &OnVoicePitch)) return;
+    g_voicesOn.store(true, std::memory_order_relaxed);
+    Log("soundprobe: voices: watching every voice's pitch at Wwise's pitch node (+0x%X, "
+        "read-only); a report of which voices the slow motion lowered at each drop and at each "
+        "focus start",
+        static_cast<unsigned>(kPitchNodeHook));
 }
 
 // The PostEvent hooks (by ID, name and wide name) serve both the probe and the block list; the
@@ -838,6 +1138,7 @@ void StartHooks() {
         ok += HookAt(&g_hookPush, kPushStateCode, &OnPush);
         ok += HookAt(&g_hookPop, kPopStateCode, &OnPop);
         g_probeOn.store(ok > 0, std::memory_order_relaxed);
+        StartVoiceProbe(probePath);
         Log("soundprobe: %d of 9 hooks installed (PostEvent by ID, name and wide name, "
             "SetRTPCValue, SetState, SetSwitch, ExecuteActionOnEvent, the game's state push and "
             "pop)%s; a report at each drop of the time scale below %.1f; each event logged the "
@@ -869,6 +1170,8 @@ void Stop() {
     g_hookAction = {};
     g_hookPush = {};
     g_hookPop = {};
+    g_voicesOn.store(false, std::memory_order_relaxed);
+    g_hookVoice = {};
     g_probeOn.store(false, std::memory_order_relaxed);
     g_blockHooks = false;
 }
