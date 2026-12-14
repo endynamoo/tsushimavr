@@ -4705,6 +4705,27 @@ struct SheathColliders {
     float tantoLength = tanto::kTipEnd;
     bool other = false;         // the other blade, lying where it fell
     swordbody::Capsule otherBlade;
+    const char* otherName = "the other blade";
+    // More weapons lying in the world (the lying registry, CollisionLayer.h C3): lying enemy
+    // weapons, and the katana beside the lying tanto (SwordBody.h kMoreLying on).
+    int more = 0;
+    swordbody::Capsule moreBlades[swordbody::kMoreLyingCount];
+    const char* moreNames[swordbody::kMoreLyingCount] = {};
+    void Add(const swordbody::Capsule& c, const char* name) {
+        if (more < swordbody::kMoreLyingCount) {
+            moreBlades[more] = c;
+            moreNames[more++] = name;
+        }
+    }
+};
+
+// The lying registry's enemy weapons (CollisionLayer.h C3), once an image: the loose enemy
+// weapons near Jin (enemy_weapons.txt's list, no older than 100 ms), each by its collider's lying
+// capsules (a blade, a pole's haft and head, a shield's strips), in his model space.
+struct LyingEnemies {
+    int count = 0;
+    swordbody::Capsule caps[swordbody::kMoreLyingCount];
+    const char* names[swordbody::kMoreLyingCount] = {};
 };
 
 // `Slot`: which weapon (kKatanaSlot, kTantoSlot), each with its own stop (the weapon system:
@@ -4879,6 +4900,9 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
     if (sheaths.other) {
         capsules[swordbody::kOtherBlade] = sheaths.otherBlade;
     }
+    for (int k = 0; k < sheaths.more && k < swordbody::kMoreLyingCount; ++k) {
+        capsules[swordbody::kMoreLying + k] = sheaths.moreBlades[k];  // the lying registry (C3)
+    }
     if (open != openWas) {
         Log("swordbody: %s at its own %s's mouth, in line: %s", name,
             isTanto ? "sheath" : "scabbard", open ? "it may go in" : "it stops there again");
@@ -4923,17 +4947,25 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
     {
         // Its first touch of a scabbard, a sheath or the other blade: a small Impact tick
         // (Haptics.h), and a line.
+        constexpr uint32_t kLying = ((1u << swordbody::kMostCapsules) - 1u) & ~((1u << swordbody::kMoreLying) - 1u);
         constexpr uint32_t kThings = (1u << swordbody::kScabbardNear) |
                                      (1u << swordbody::kScabbardFar) |
-                                     (1u << swordbody::kSheath) | (1u << swordbody::kOtherBlade);
+                                     (1u << swordbody::kSheath) | (1u << swordbody::kOtherBlade) | kLying;
         static uint32_t metWas = 0;
         const uint32_t met = stopper.met() & kThings;
         const uint32_t fresh = met & ~metWas;
         if (fresh) {
-            xr::TickPulse(fresh & (1u << swordbody::kOtherBlade) ? 0.45f : 0.3f,
+            int lying = 0;
+            while (lying < swordbody::kMoreLyingCount && !(fresh & (1u << (swordbody::kMoreLying + lying)))) {
+                ++lying;
+            }
+            const char* lyingName = lying < sheaths.more && sheaths.moreNames[lying] ? sheaths.moreNames[lying]
+                                                                                   : "a weapon lying there";
+            xr::TickPulse(fresh & ((1u << swordbody::kOtherBlade) | kLying) ? 0.45f : 0.3f,
                           haptics::Category::Impact);
             Log("swordbody: %s met %s", name,
-                fresh & (1u << swordbody::kOtherBlade) ? "the other blade"
+                fresh & (1u << swordbody::kOtherBlade) ? sheaths.otherName
+                : fresh & kLying                       ? lyingName
                 : fresh & (1u << swordbody::kSheath)   ? "the tanto's sheath"
                                                        : "the katana's scabbard");
         }
@@ -10365,6 +10397,7 @@ void TantoColliders(SheathColliders* out, bool tantoHeld) {
         scabbard::BladeCapsule(p.fallen, tanto::kGuardZ, p.length, heldblade::kTantoBladeRadius,
                                &out->otherBlade);
         out->other = true;
+        out->otherName = "the tanto lying there";
     }
 }
 
@@ -10379,7 +10412,7 @@ void LyingKatanaCollider(const float world[16], SheathColliders* out) {
         lying = g_fallen && !g_forcePull.active();
         std::memcpy(place, g_fallenPlace, sizeof(place));
     }
-    if (!lying || out->other || !nativesword::Rigid(place)) {
+    if (!lying || !nativesword::Rigid(place)) {
         return;
     }
     const float a[3] = {0.0f, 0.0f, bladetouch::kAlong[2]};
@@ -10393,8 +10426,86 @@ void LyingKatanaCollider(const float world[16], SheathColliders* out) {
     if (!nativedraw::ToLocal(inWorld, world, to)) {
         return;
     }
-    swordbody::Set(from, to, bladetouch::kRadius[3], &out->otherBlade);
+    swordbody::Capsule blade;
+    swordbody::Set(from, to, bladetouch::kRadius[3], &blade);
+    if (out->other) {
+        out->Add(blade, "the katana lying there");  // beside the lying tanto (the lying registry, C3)
+        return;
+    }
+    out->otherBlade = blade;
+    out->otherName = "the katana lying there";
     out->other = true;
+}
+
+// The lying registry's enemy weapons (C3): at most kMoreLyingCount capsules, the nearest weapons
+// first, within kLyingReach of Jin. A list older than 100 ms is none (never a ghost in the way).
+// One line when what lies in the way changes, and one every 10 s while something does.
+constexpr float kLyingReach = 250.0f;  // cm from Jin to the middle of its handle
+LyingEnemies FindLyingEnemies(const float world[16]) {
+    static int countWas = 0;
+    static const char* firstWas = "";
+    static uint64_t logTick = 0;
+    LyingEnemies out;
+    const float jin[3] = {world[12], world[13], world[14]};
+    enemyweapons::Loose loose[4];
+    uint64_t tick = 0;
+    int n = enemyweapons::AllLoose(jin, loose, 4, &tick);
+    const uint64_t now = GetTickCount64();
+    if (tick == 0 || now - tick > 100) {
+        n = 0;
+    }
+    const bool headLow = enemyweapons::Current().poleHeadLow;
+    int weapons = 0;
+    float nearest = 0.0f;
+    for (int i = 0; i < n && out.count < swordbody::kMoreLyingCount; ++i) {
+        const enemyweapons::Loose& l = loose[i];
+        bool finite = true;
+        for (int k = 0; k < 16; ++k) {
+            finite = finite && std::isfinite(l.frame[k]);
+        }
+        float mid[3];
+        for (int k = 0; k < 3; ++k) {
+            mid[k] = 0.5f * (l.from[k] + l.to[k]);
+        }
+        const float apart = bladetouch::Distance(mid, jin);
+        if (!finite || !(apart <= kLyingReach)) {
+            continue;
+        }
+        const foreignweapon::Foreign f = foreignweapon::Make(l.type, l.low, l.high, 0.0f, 0.0f, 0.0f, NAN,
+                                                             headLow && foreignweapon::IsLong(l.type));
+        if (!f.ok) {
+            continue;
+        }
+        float frame[16];
+        foreignweapon::FlipFrame(f.flipped, l.frame, frame);
+        swordbody::Capsule caps[3];
+        const int room = swordbody::kMoreLyingCount - out.count;
+        const int got = collisionlayer::LyingCapsules(collisionlayer::ColliderOf(f.def, true), frame, caps,
+                                                      room < 3 ? room : 3);
+        for (int c = 0; c < got; ++c) {
+            swordbody::Capsule m = caps[c];
+            if (!nativedraw::ToLocal(caps[c].a, world, m.a) || !nativedraw::ToLocal(caps[c].b, world, m.b)) {
+                continue;
+            }
+            out.caps[out.count] = m;
+            out.names[out.count++] = f.def.name;
+        }
+        nearest = weapons == 0 ? apart : nearest;
+        weapons += got > 0 ? 1 : 0;
+    }
+    const char* first = out.count > 0 ? out.names[0] : "";
+    if (weapons != countWas || std::strcmp(first, firstWas) != 0 || (weapons > 0 && now - logTick >= 10000)) {
+        if (weapons > 0 || countWas > 0) {
+            Log("collide: %d lying enemy weapon%s in the way of held ones (%d capsule%s; the nearest %s, %.0f cm "
+                "from Jin)",
+                weapons, weapons == 1 ? "" : "s", out.count, out.count == 1 ? "" : "s", weapons > 0 ? first : "none",
+                nearest);
+        }
+        countWas = weapons;
+        firstWas = first;
+        logTick = now;
+    }
+    return out;
 }
 
 // What the old code has in a hand now (grabsys::ItemId, -1 nothing): the shadow's "old took".
@@ -11279,7 +11390,7 @@ bool ForeignEntry(const nativearms::HandTarget players[2], const bool valid[2], 
 void StopForeign(uintptr_t joints, const float* chest, const nativespine::Torso& torso,
                  const float scabbard[16], const float* katanaScabbard, const float world[16],
                  float control, float leftControl, nativearms::HandTarget players[2], const bool valid[2],
-                 float buzz[2], const WeaponPairNow& pairNow) {
+                 float buzz[2], const WeaponPairNow& pairNow, const LyingEnemies& lying) {
     buzz[0] = buzz[1] = 0.0f;
     ForeignStop stop;
     {
@@ -11338,6 +11449,13 @@ void StopForeign(uintptr_t joints, const float* chest, const nativespine::Torso&
         sheaths.katana = true;
     }
     TantoColliders(&sheaths, false);
+    // The lying registry (C3): the katana lying in the world too, and the lying enemy weapons.
+    if (g_weaponCollide.load(std::memory_order_relaxed)) {
+        LyingKatanaCollider(world, &sheaths);
+    }
+    for (int k = 0; k < lying.count; ++k) {
+        sheaths.Add(lying.caps[k], lying.names[k]);
+    }
     const int support = held ? g_poleSupport.load(std::memory_order_relaxed) : -1;
     // His body first, then the world from there (as the katana's).
     bladetouch::Correction bodyFix, worldFix;
@@ -11823,6 +11941,9 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     // Not in the game's finishers and counters, climbs and rolls (it has his body then), and
     // not while it is pulled to the hand or about to go in its scabbard or sheath.
     // The two held weapons meet (WeaponCollide.h): their pushes, for stopBlade.
+    // The lying registry (CollisionLayer.h C3): enemy weapons lying near Jin, once an image, in
+    // the way of every held weapon. no_weapon_collide.txt: none, as before.
+    const LyingEnemies lyingEnemies = weaponCollide ? FindLyingEnemies(world) : LyingEnemies();
     WeaponPairNow pairNow;
     {
         // The held registry (CollisionLayer.h, C2): the katana and the tanto in today's order; else
@@ -11899,6 +12020,9 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         TantoColliders(&sheaths, isTanto);
         if (isTanto && weaponCollide) {
             LyingKatanaCollider(world, &sheaths);  // the katana lying in the world, too
+        }
+        for (int k = 0; k < lyingEnemies.count; ++k) {
+            sheaths.Add(lyingEnemies.caps[k], lyingEnemies.names[k]);  // the lying registry (C3)
         }
         const TwoHandNow& t = two[slot];
         const int support = t.active && t.main == side ? t.support : -1;
@@ -12046,7 +12170,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             scabbardShown = nativesword::Rigid(katanaScabbard);
         }
         StopForeign(joints, chest, torso, scabbard, scabbardShown ? katanaScabbard : nullptr, world, control,
-                    leftControl, players, frame.valid, foreignBuzz, pairNow);
+                    leftControl, players, frame.valid, foreignBuzz, pairNow, lyingEnemies);
     }
     for (int side = 0; side < 2; ++side) {
         if (!frame.valid[side]) {

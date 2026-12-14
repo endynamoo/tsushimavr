@@ -412,6 +412,41 @@ void TestClash() {
     Check("describe: the katana", cl::Describe(katana, text, sizeof(text)) > 10 && std::strstr(text, "the katana") != nullptr);
 }
 
+// --- C3: a lying enemy weapon stops a held katana (SwordBody.h kMoreLying) ----------------------------
+void TestLyingStops() {
+    const hb::Spec katana = hb::Katana(0.0f);
+    const cl::Collider kc = cl::ColliderOf(katana, "the katana");
+    const sb::Shape shape = cl::BodyView(kc);
+    // A saber lying across, 60 cm out along X, its blade along Y.
+    const fw::Foreign saber = fw::Make(8, -22.0f, 85.0f);
+    const float lies[16] = {1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 60.0f, 40.0f, 100.0f, 1};
+    sb::Capsule caps[sb::kMostCapsules] = {};
+    const int got = cl::LyingCapsules(cl::ColliderOf(saber.def), lies, &caps[sb::kMoreLying], sb::kMoreLyingCount);
+    sb::Stopper stopper;
+    bool met = false;
+    float deepest = 0.0f;
+    for (int image = 0; image < 90; ++image) {
+        // The katana held level along X at the saber's height, swept down through it from above.
+        const float hand[3] = {0.0f, 0.0f, 112.0f - 0.3f * image}, way[3] = {1.0f, 0.0f, 0.0f};
+        float sword[16];
+        MakeFrame(hand, way, katana.hand, sword);
+        const bt::Correction fix = stopper.Update(sword, shape, caps, sb::kMostCapsules, nullptr, 0, true,
+                                                  1.0f / 90.0f, bt::kTurnLength);
+        met = met || (stopper.met() & (1u << sb::kMoreLying)) != 0;
+        // How far the drawn blade went below the lying blade's top.
+        float pivot[3], p[3], drawn[3];
+        bt::ToWorld(shape.hand, sword, pivot);
+        const float at[3] = {0.0f, 0.0f, 60.0f};
+        bt::ToWorld(at, sword, p);
+        bt::Place(fix, pivot, p, drawn);
+        deepest = std::fmax(deepest, (100.0f + caps[sb::kMoreLying].radius) - (drawn[2] - shape.radius[3]));
+    }
+    Check("c3: a lying saber is one capsule", got == 1);
+    Check("c3: a held katana meets a lying enemy saber", met);
+    Check("c3: and rests on it, not through it (within the solve's 2 cm)", deepest < 2.0f);
+    Check("c3: room for four lying capsules", sb::kMoreLyingCount == 4 && sb::kMostCapsules <= 32);
+}
+
 // --- C2: any two held weapons meet (the katana x an enemy's saber, x a spear) ----------------------
 void TestRegistryPair() {
     const hb::Spec katana = hb::InHand(hb::Katana(0.0f), 1, dualwield::Grip::Forward);
@@ -452,6 +487,7 @@ int main() {
     TestLying();
     TestClash();
     TestRegistryPair();
+    TestLyingStops();
     std::printf("collision_layer_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
