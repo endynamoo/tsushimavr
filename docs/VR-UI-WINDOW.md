@@ -152,16 +152,255 @@ the composite for menus anyway: section 3).
 
 ## 3. The VR window: what goes where
 
-PENDING-SECTION-3
+### 3.1 Three surfaces, one source each
+
+| Surface | Source (per game image) | Layer | Per eye? |
+|---|---|---|---|
+| **The screen** (menus, map, gear, skills, options, journal, loading, flat cutscenes and dialogue, the death screen, cards and prompts while the game waits) | the **composite** image (the game's own, UI over its background), at the UI's own size | a cylinder (flat quad without `XR_KHR_composition_layer_cylinder`), **its own swapchain** | no: one texture, both eyes |
+| **The HUD** in play (health, Resolve, tools, prompts, objective, pick-ups, subtitles, pop-ups, banners, cards) | the **UI layer L** (section 2.3: exact colour and alpha), at the UI's own size | up to 9 quads cut from one swapchain of L's size and shape | no |
+| **World-space UI** in play (interact prompts, the objective's marker, awareness meters, the wind's prompts) | each image's own L (AER: that eye's camera; native stereo: each render's) | drawn into the eye images (`WorldUi.h`, exists) | **yes**, and only this |
+
+A layer is one image placed at a distance in the room; the compositor draws it for each eye from
+that eye's pose. So the screen and the HUD can never show a double image or a wrong depth: they
+are at their layer's depth, as a real screen is. The game's per-eye differences (AER's alternate
+images, native stereo's two renders) are invisible in them because the screen-space UI is the
+same in every image; only the newest image is used.
+
+### 3.2 Placement by UI type
+
+| UI type | Lock | Where | Exists today |
+|---|---|---|---|
+| Pause menu, game menu tabs, map, gear, skills, options, journal | **world-locked when opened** (placed in front of the head, yaw only), glides back after 60 deg for 2 s or 0.75 m; reopens where it was within 1 s | cylinder 2.4 m wide at 2.2 m (about 62 deg), its middle 10 deg below the eyes | yes (`FloatingUi.h`) |
+| Loading screens, flat cutscenes, dialogue | same screen | same | yes |
+| Cards and prompts that wait for the player (modal screens, tutorials, confirm boxes, choices) | same screen, while the game waits | same | yes (`FlatUi.h`, `flat_ui.txt`) |
+| Death screen (MissionFail 77) | same screen | same | **no**: it keeps the gameplay camera, stays in play (UI-AUDIT I-3, P1-4) |
+| HUD corners (health, Resolve, tools, objective, pick-ups) | **body-locked, lazy, yaw only**: no pitch follow, no glide in a fight | 1.4 m, the bottom row about 26 deg low, the top row 2 deg up | yes, but `follow_pitch` defaults to 1 and it glides in fights (UI-AUDIT I-10, P1-3) |
+| Subtitles | lazy, yaw only | 1.4 m, 12 to 15 deg low (UI-AUDIT 3.2) | yes, at 28 deg low |
+| The prompt line (heal, revive) | lazy | 20 deg low | yes (in a fight, while low or downed) |
+| Pop-ups, side banner, level-up cards | lazy, shrunk | their own quads | yes (heuristic card detection, I-5) |
+| Interact prompts, markers | world (in the eyes) | where the game draws them | yes, out of a fight |
+| The mod's own VR menu, item banner, debug panel | world-locked panels | 0.8 to 1.2 m | yes (separate layers) |
+
+Nothing is head-locked. Comfort rules as UI-AUDIT 3.4: nothing moves in a fight, every
+appearance fades, all quads within 35 deg of the view's middle, about 6 layers in play.
+
+### 3.3 Resolution and sharpness
+
+- **Where the pixels come from:** the game draws its UI at its output size (2560 x 1440, or
+  2688 x 2880 with `resolution.txt eye`). That is the highest resolution the UI exists at without
+  changing how the game draws (see 3.4). The window must keep it: **no squeeze into the eye's
+  swapchain (the screen) or a 1600-wide eye-shaped image (the HUD)**.
+- **What the headset shows:** Quest 3 at 2688 x 2880 an eye over tan 1.376 x 1.428 is about 1213
+  pixels a tangent [log], **about 21 px/deg in the middle** of the eye buffer. The screen at
+  62 deg gets 2688 / 62 = **43 px/deg** from the UI image: twice the display's density. Shown
+  without a mip chain or a pre-filter, a 2:1 minification shimmers on thin text and lines (Meta's
+  OVROverlay notes: supersampling and mips against flicker on high-contrast edges).
+- **So:** the screen's swapchain is either the UI's size with a full mip chain (if the runtime
+  uses mips: VDXR unknown, C measures it), or pre-filtered to a set density (`ppd`, default 32
+  px/deg: 62 deg -> about 1980 px wide) with a good downsample (a 2x2 box per level, or a
+  Lanczos-2 once). The HUD's swapchain: the UI's size and shape, mips, quads cut from it (the
+  quads are at 46 deg for the whole image: 2688 / 46 = 58 px/deg, more than enough; the small
+  text's problem is its angle, not its pixels: E3).
+- **Colour:** L and the composite are display-coded UNORM. The eye blit already maps the game
+  image into the chosen swapchain format (`R8G8B8A8_UNORM_SRGB` first, if the runtime offers it);
+  the new swapchains must use the same conversion, and for the HUD's premultiplied L the
+  conversion is: unpremultiply, decode to linear, premultiply again (a compositor blends in linear
+  when the swapchain is sRGB; a premultiplied gamma value decoded as is gives dark fringes on
+  antialiased edges).
+
+### 3.4 Higher than the game's output (optional, later)
+
+If text on the screen or the HUD is still soft at the game's output size, the redirect (2.3)
+allows drawing the UI pass at k times the size: L and a twin UI depth at k x, the pass's
+viewports and scissors scaled while L is bound, the composite into T downsampled. Risks: shaders
+that use pixel positions (dithering, a screen-space sample) and glyph atlases that are only as
+sharp as their own texture; the stencil clears must be repeated on the twin depth. Only after
+2.3 is confirmed in the headset (task B6). The cheaper way to more UI pixels is the game's own
+output size (`resolution.txt`), which the owner already runs at the eye's size.
 
 ## 4. Input in the window
 
-PENDING-SECTION-4
+**Today:** in the game's menus the controllers are a pad (ViGEm): sticks, A confirms, B backs,
+LB / RB change tabs, START opens the game menu (via the mod's VR menu's "Game menu" row,
+`menu_button.txt`). The mod's own menus have lasers (`xr/MenuPanelLayer`, `game/VrMenu.h
+HitPanel` for a flat panel, `VrMainMenu.h Hand`). There is no pointing at the game's screen.
 
-## 5. Performance
+**The proposal (task D): the laser as the game's mouse.** The PC port's menus follow the mouse:
+hover lights a row, a click confirms; the map pans with a drag and zooms with the wheel; the exe
+imports `GetPhysicalCursorPos`, `ScreenToClient`, `SetCursorPos`, `ShowCursor`, `ClipCursor` and
+the raw-input calls, and the UI has mouse listeners (`IS_MOUSE_LISTENER`, `SHOW_MOUSE_CURSOR`)
+[static, GAME-MENU.md section 4].
 
-PENDING-SECTION-5
+| Controller | While the screen shows a menu, the map or a waiting card |
+|---|---|
+| Either hand's aim | a laser to the screen; where it meets the cylinder (or quad) is (u, v) on the UI image, mapped to the game window's client pixel; `SetCursorPos` there (the mod runs in the game's process; the window has the focus in VR) |
+| Trigger | left click (`SendInput` down on press, up on release: drags work) |
+| B | back (the pad's B, as today) |
+| Right stick up / down | the mouse wheel on the map (zoom) and in long lists; elsewhere the pad's stick as today |
+| Grip held + aim | a left drag (the map's pan) |
+| The laser off the screen, or a stick used | the cursor parked off the rows (a hovering mouse holds the selection: MAIN-MENU.md), so the pad works again |
+
+- **Only where it means something:** not during loading, cutscenes or dialogue without a choice
+  (`floatui::Why` and `gamemenu` screens say which), never in play.
+- **Feedback:** the game draws its own cursor in its UI (`SHOW_MOUSE_CURSOR`), so it shows on
+  the screen where the laser points; a dot at the hit and a haptic tick on each click.
+- **The mapping:** (u, v) on the image is the UI target's pixel; the client pixel is that times
+  client size / UI target size (they differ when the swapchain is forced to the eye's size by
+  `resolution.txt`: the window may be smaller than its backbuffer). D must log the cursor it set
+  and the game's hover to confirm.
+- **Risks to research first (D's first commit is research):** (1) the PC port switches its glyphs
+  to the keyboard's when the mouse moves (UI-AUDIT I-18 shows both sets appear): the menus would
+  show "ESC" and "Q/E" while the player holds controllers; find the glyph mode's switch (RE) or
+  move the mouse only while the trigger or the laser is actively used; (2) raw input: the game may
+  read the mouse's moves, not its position, in some screens (the map's drag); `SendInput` relative
+  moves cover that; (3) the window must keep the focus (it does in VR; log when it does not).
+
+## 5. Performance: the UI once, not per eye
+
+- **The game's own UI work** is once per image (AER) or twice per tick (native stereo: the two
+  renders draw the same screen UI). The mod cannot skip the game's second UI pass without
+  writing its lists more; it costs a fraction of a millisecond. The mod's work must not add a
+  per-eye cost for the screen or the HUD.
+- **Window layers are drawn by the compositor for each eye at the display's rate** (about 0.1 ms
+  a layer, Meta), from one texture: the UI is rendered once by construction. Their swapchains are
+  written **once per new game image**, not per headset frame, and not per eye.
+- **Native stereo:** take the HUD's L from the left render only (the right render's L only while
+  the world UI is drawn into the right eye). Half the copies.
+- **Copies today at the owner's size** (2688 x 2880 x 4 bytes = 31 MB a full image): the split's
+  two copies in the game's list, the slot's copies at present, the HUD shader reading both
+  (with about 36 probes and the card seams) into a 1600 x 1714 image, the eyes' world-UI pass, and
+  the screen's blit into the eye swapchain. The capture ring holds 8 slots x 2 textures: about
+  500 MB of VRAM at this size (FLOATING-UI.md's "240 MB" was at 2560 x 1440).
+- **With the redirect:** one composite draw (L over T) and one copy (the clean world, which today
+  is the "before" copy) in the game's list; L itself is the HUD's input (no after copy, no
+  heuristics' probes). The ring can be 3 entries.
+- **Never lower the headset's frame rate, no dynamic caps** (project rule): nothing here skips or
+  slows frames; a missing L shows nothing on the HUD (as today's "no pair"), never stalls.
 
 ## 6. Build tasks for parallel agents
 
-PENDING-SECTION-6
+Each is one agent's branch off `test/beta`. "Exists" marks what is already there.
+
+### (B) UI capture to its own texture: `feat/vr-ui-capture`
+
+Exists: the split's hooks on the game's lists (`render/HudSplit.cpp`: Close, DrawInstanced,
+DrawIndexedInstanced, OMSetRenderTargets, ClearDepthStencilView, ExecuteIndirect, Reset,
+ResourceBarrier; with `hud_trace.txt` also RSSetViewports, SetPipelineState,
+ClearRenderTargetView and the device's CreateGraphicsPipelineState), its rules (`HudSplitRules.h
+UiPassBind`, the pass's end at a barrier or Close, `EmptyPassPair`), its ring, its SEH guard and
+device checks, and the capture slot's SRVs (`FrameCapture.cpp`). Not there: an exact UI layer.
+
+1. **Twin pipelines** (`CreateGraphicsPipelineState` hook, always on with the switch): for each
+   pipeline with one render target of the UI target's format and a D32S8 depth, if its blend is
+   straight-alpha over (`SRC_ALPHA, INV_SRC_ALPHA` on alpha) make a twin with the alpha blend
+   `ONE, INV_SRC_ALPHA`; if blend is off, a twin whose alpha comes out 1 (section 2.3). Made at
+   creation (the shaders' bytecode is only valid then). Map pipeline -> twin.
+2. **The redirect:** when the split's rule finds the UI pass's bind (T with the UI depth), clear
+   L (same size, **same format** as T, so the game's pipelines are valid with it) at the frame's
+   first UI bind, and bind L instead of T; `SetPipelineState` swaps in a twin while L is bound.
+3. **The pass's end** (the split's "after" points: a barrier moving T, or Close): copy T (the
+   world without the UI: today's "before"), then draw L over T with one full-screen triangle
+   (`ONE, INV_SRC_ALPHA`), so the window and the game's last passes see what they always saw. UI
+   on a frame's second list (I-6): clear once a frame, composite at the frame's last pass end.
+4. **Hand over:** the capture slot gets L (premultiplied, display-coded) and the clean world, with
+   the frame they came from, next to today's pair (`capture::Frame`). Keep the split's pair as the
+   fallback (`ui_layer.txt` absent or a fault: exactly today).
+5. **Safety:** every inserted command under the split's SEH guard; a fault ends the redirect for
+   the session and falls back to the split (log it). The redirect binds L only on lists where the
+   split saw the bind; never on the scene's lists.
+6. **Later, only after the headset says 1 to 5 work:** `scale=2` (section 3.4).
+
+Switch: **`ui_layer.txt`** (its own file; shipped once seen in the headset, then in
+`ShippedDefaults.h`, the launcher's Picture page and the uninstaller). Selftests: a pure header
+(`render/UiLayer.h`) with the blend rules (which pipeline gets which twin), the over-associativity
+in numbers (straight and premultiplied draws onto T vs into L then composited: equal within 1 code
+with twins; the a^2 error without), the pass start/end on the replayed frame of
+`hud_split_selftest`; a WARP device test drawing both ways. Log: `ui layer: ON (redirect) ...`,
+`ui layer: twin pipelines: N (straight-alpha S, opaque O)`, every 10 s `ui layer: in the last 10 s
+P passes redirected, C composited, F fell back to the split`.
+Files: `render/HudSplit.cpp` (hooks), new `render/UiLayer.h` / `.cpp`, `render/FrameCapture.*`,
+`tests/`. Do not touch `xr/` (C and E own it) or `shaders/hud.hlsl` (E owns it).
+
+### (C) The VR window layer, placement and comfort: `feat/vr-ui-layer`
+
+Exists: the screen's placement (`xr/FloatingUi.h`: cylinder, flat fallback, glide, reopen,
+drop, `floating_screen.txt`), the flat UI while the game waits (`xr/FlatUi.h`), the HUD's lazy
+anchor and the layer budget (`HeadTracking.cpp` frame assembly, `g_maxLayers` 16 on VDXR).
+
+1. **The screen's own swapchain** (C does not need B: the composite "after" image exists today):
+   replace `g_eyeSwapchain[1]` in `ScreenLayer` with a swapchain of the UI image's size and shape;
+   written once per new game image with the same colour conversion as the eye blit; a mip chain,
+   or the `ppd` pre-filter (3.3). Measure both in the headset (text on the map's corners, the
+   Options rows): keep the sharper.
+2. **Placement per type** (3.2): the death screen (77) on the screen (with UI-AUDIT P1-4's
+   game-side half); the menus' state from the game's screens, not the camera (UI-AUDIT I-7, P2-5).
+3. **The surround:** black stays the default. With its own swapchain the projection can stay under
+   the screen: an experimental `surround = world` in `floating_screen.txt` (the last VR images,
+   dimmed, at the pose they were rendered with, so the compositor keeps them still in the room).
+4. **The HUD's swapchain** at the UI image's size and shape with mips, replacing the 1600-wide
+   eye-shaped one (`HudLayer.cpp Create`), and the quads' rectangles in that image (coordinate with
+   E: C owns the swapchain and `Layers`, E owns the parts' rectangles and the shader).
+Settings: new numbers in `floating_screen.txt` (`ppd`, `mips`, `surround`), no new switch (it is
+the floating UI's own change). Selftests: swapchain size from the image and `ppd`, the aspect from
+the UI's size (not 16:9), the surround's rules. Log: `floating ui: the screen's own swapchain
+WxH (mips M | ppd P)`.
+
+### (D) Menu input and laser pointer: `feat/vr-ui-input`
+
+Exists: lasers for the mod's menus (`xr/MenuPanelLayer`), a flat-panel ray hit (`game/VrMenu.h
+HitPanel`), the pad (ViGEm). Not there: pointing at the game's screen.
+
+1. **Research commit first** (logged probe, no clicks): the cursor's mapping (UI image pixel ->
+   client pixel under `resolution.txt`), whether the game takes `SetCursorPos` hover in VR, the
+   glyph flip when the mouse moves (I-18), what the map's drag and zoom read (absolute or raw).
+2. A pure `xr/ScreenPointer.h`: ray vs the screen's cylinder (and quad), (u, v), the client
+   pixel, the parking rule, the trigger's click edges; selftest.
+3. The laser and its dot as quads (reuse `MenuPanelLayer`'s laser), only while the screen shows
+   a menu, the map or a waiting card; `SetCursorPos` + `SendInput` clicks, wheel and drag
+   (section 4); a haptic tick on click.
+Switch: **`screen_pointer.txt`**. Log: `screen pointer: ON ...`, each click `screen pointer: click
+at (x, y) on <screen>`, every 10 s while used the hits and clicks.
+
+### (E) The HUD layout: `feat/vr-ui-hud` (after B's step 4 lands)
+
+Exists: the parts (`xr/HudLayout.h`: corners, subtitles, prompt line, pop-ups, banner, card,
+notice hold), `game_hud.txt` modes, the shader (`shaders/hud.hlsl`).
+
+1. **Read the HUD from L** (exact alpha): keep the content rules (the letterbox's black dropped,
+   the red vignette and the hit flash kept out by colour, the card's own quad); the alpha-recovery
+   heuristics stay only as the fallback when L is missing.
+2. **The owner's shape:** at 2688 x 2880 the game lays its HUD out for a 0.93:1 frame; measure
+   where each element is (one frame of L at that size, and one at 2560 x 1440) and make the
+   parts' rectangles follow the image's shape, not fractions measured at 16:9.
+3. **Text by angle** (`text_deg`, UI-AUDIT I-8, P2-2): small text at about 0.6 deg.
+4. **Calm the anchor** (UI-AUDIT I-10, P1-3): `follow_pitch` 0, 45 deg, 6 s, no glide in a fight.
+5. **Cards from the game's screens** instead of seams (UI-AUDIT I-5 long term).
+Selftests: `hud_layout_selftest` extended (parts by shape, text by angle, the anchor). Log as today
+(`hud:`), plus `hud: from the UI layer (exact) | from the pair (fallback)` when it changes.
+
+### Order and overlap
+
+- B and C start now, in parallel (C1 uses today's composite). D can start now (its research
+  commit and the ray maths need only `ScreenLayer`'s pose). E starts when B hands L to the slot.
+- File owners, to avoid conflicts: B `render/` (HudSplit, UiLayer, FrameCapture); C
+  `xr/FloatingUi.h`, `ScreenLayer` and the HUD swapchain in `xr/HudLayer.cpp Create`/`Layers`;
+  D new `xr/ScreenPointer.h` and the input side; E `xr/HudLayout.h`, `shaders/hud.hlsl`,
+  `HudLayer.cpp Record`.
+- Headset test order: C1 (sharper screen, nothing else changes), then B (the window looks the
+  same, the HUD's quads exact), then E, then D.
+
+## 7. Sources
+
+- The game's frames: `hud_trace_*.log` (2026-12-10, 212 files, 4.7 GB,
+  `D:/TsushimaVR-recordings/hud_traces-2026-12-10`), the game log of 2026-12-14 14:08.
+- Khronos, OpenXR 1.1: `XrCompositionLayerCylinderKHR`, `XrCompositionLayerQuad`,
+  `XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT` (premultiplied layers), swapchain sRGB
+  rules. https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html
+- Microsoft, D3D12 blend state (`D3D12_BLEND`, `D3D12_RENDER_TARGET_BLEND_DESC`,
+  `OMSetBlendFactor`). https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_blend
+- Porter and Duff, "Compositing Digital Images" (1984): "over" is associative with premultiplied
+  alpha. https://dl.acm.org/doi/10.1145/964965.808606
+- Meta, compositor layers and OVROverlay (one sample, about 0.1 ms a layer, supersampling and
+  mips against shimmer); Microsoft mixed reality typography and comfort: as listed in UI-AUDIT.md
+  section 4.
+- Microsoft, `SetCursorPos` and `SendInput`. https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput
