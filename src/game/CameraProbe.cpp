@@ -4843,7 +4843,9 @@ float StopSwordAtBody(uintptr_t joints, const float* chest, const nativespine::T
         // own blade (and the block follows where it is shown, not where he holds it).
         // The same rule for every weapon in either hand (WeaponCollide.h ArmStopsFor): the
         // katana's left on its hilt is its second hand, as a TwoHand support hand is.
-        const bool reverse = blade.way == dualwield::Grip::Reverse;
+        // A shield's face (CollisionLayer.h C4) lies across its own forearm and strap: as a reverse
+        // blade, that upper arm is no stop for it either.
+        const bool reverse = blade.way == dualwield::Grip::Reverse || collider.Face();
         bool fresh[2] = {};
         for (int side = 0; side < 2; ++side) {
             fresh[side] = arms[side].tick != 0 && now - arms[side].tick <= 200;
@@ -10233,15 +10235,16 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
         // A shield (ShieldGuard.h, 2026-12-12): no blade, no real hits; its guard, along its long
         // axis, stands in for this hand's forearm (BlockHit.cpp MeetArms).
         realhit::ShieldFeed feed;
-        float a[3], b[3];
-        if (shieldguard::Segment(def.spec.pommel, def.spec.tip, now.foreign.radius, a, b)) {
+        float a[3], b[3], reach = 0.0f;
+        // From its collider (CollisionLayer.h C4): the guard and the face are one shape.
+        if (collisionlayer::GuardSegment(collisionlayer::ColliderOf(def), a, b, &reach)) {
             float am[3], bm[3];
             nativedraw::ToModel(a, model, am);
             nativedraw::ToModel(b, model, bm);
             nativedraw::ToModel(am, root, feed.from);
             nativedraw::ToModel(bm, root, feed.to);
             feed.side = side;
-            feed.radius = now.foreign.radius;
+            feed.radius = reach;
             feed.name = def.name;
             realhit::SetShield(feed);
         }
@@ -11442,7 +11445,20 @@ void StopForeign(uintptr_t joints, const float* chest, const nativespine::Torso&
     }
     const heldblade::Spec& spec = stop.foreign.def.spec;
     // Its collision layer (CollisionLayer.h): its shapes from its def, its name in every line.
-    const collisionlayer::Collider collider = collisionlayer::ColliderOf(stop.foreign.def);
+    const bool shaped = g_weaponCollide.load(std::memory_order_relaxed);  // C4 (no_weapon_collide.txt: today's)
+    const collisionlayer::Collider collider = collisionlayer::ColliderOf(stop.foreign.def, shaped);
+    {
+        // Its collider, once a take ("collide: an enemy's round shield: shield, 5 strips ...").
+        static uint32_t describedTake = 0;
+        static bool describedShaped = false;
+        if (fresh && (stop.take != describedTake || shaped != describedShaped)) {
+            char text[240];
+            collisionlayer::Describe(collider, text, sizeof(text));
+            Log("collide: %s", text);
+            describedTake = stop.take;
+            describedShaped = shaped;
+        }
+    }
     SheathColliders sheaths;
     if (katanaScabbard && nativesword::Rigid(katanaScabbard)) {
         std::memcpy(sheaths.katanaPose, katanaScabbard, sizeof(sheaths.katanaPose));

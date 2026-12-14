@@ -392,6 +392,9 @@ void TestLying() {
     Check("lying: a pole is its haft and its head", n == 2 && caps[0].radius == cl::kHaftRadius &&
                                                         caps[0].a[2] == spear.def.spec.pommel &&
                                                         caps[1].b[2] == spear.def.spec.tip);
+    // A round shield: three strips.
+    n = cl::LyingCapsules(cl::ColliderOf(fw::Make(17, -31.0f, 31.0f).def), frame, caps, 5);
+    Check("lying: a shield is three strips across", n == 3 && caps[0].a[0] < 100.0f && caps[2].a[0] > 100.0f);
     Check("lying: never more than asked", cl::LyingCapsules(cl::ColliderOf(spear.def), frame, caps, 1) == 1);
 }
 
@@ -487,6 +490,7 @@ int main() {
     TestLying();
     TestClash();
     TestRegistryPair();
+    TestShapes();
     TestLyingStops();
     std::printf("collision_layer_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

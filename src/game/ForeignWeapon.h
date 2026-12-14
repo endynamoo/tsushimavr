@@ -112,6 +112,9 @@ struct ClassSpec {
     // and a shield's guard (cm: half its width, ShieldGuard.h; 0 for a weapon).
     bool blunt = false;
     float radius = 0.0f;
+    // The collision layer (CollisionLayer.h C4): a heavy's head, how thick round its axis (cm; 0:
+    // the blade's radius). A shield's face is `radius` each way of its axis.
+    float headRadius = 0.0f;
 };
 // Every pole's haft: a blunt shove (research 2.1: "the haft 0.4 (no blood)").
 inline constexpr float kHaftShare = 0.4f;
@@ -142,9 +145,9 @@ inline constexpr ClassSpec kClasses[] = {
     // it, the head at its high end); in one hand its whole weight trails (NativeWeight.h), in two
     // hands 0.6 of it, so it wants two hands. The mace is blunt: every hit a blow, never a cut.
     {33, "an enemy's mace", "enemy's mace", 1.4f, 2.4f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
-     0.6f, 50.0f, 0.6f, kHaftShare, true},
+     0.6f, 50.0f, 0.6f, kHaftShare, true, 0.0f, 9.0f},
     {50, "an enemy's heavy axe", "enemy's heavy axe", 1.3f, 2.0f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
-     kPoleMeetReach, 0.6f, 30.0f, 0.5f, kHaftShare},
+     kPoleMeetReach, 0.6f, 30.0f, 0.5f, kHaftShare, false, 0.0f, 6.0f},
     // The shields (2026-12-12; P3): no hit of their own (damage 0), a guard round the hand. Sizes
     // seen (research 1.2 and bout 308): the round shield 62 cm, the tall shield 83 cm, the buckler
     // 34 cm along their Z; `radius` is half the width that guards. Weights: a wooden round shield
@@ -350,6 +353,9 @@ inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slid
     d.collision.build = heavy ? collisionlayer::Build::Heavy : collisionlayer::Build::Pole;
     d.collision.haft = collisionlayer::Material::Wood;
     d.collision.material = c.blunt ? collisionlayer::Material::Iron : collisionlayer::Material::Steel;
+    if (c.headRadius > 0.0f) {
+        d.collision.headRadius = c.headRadius;  // C4: its fat head (a mace about 9 cm, an axe 6)
+    }
     d.spec.hand = authored;
     weapon::DefaultAnchors(d, "haft");
     d.spec.hand = h;
@@ -401,6 +407,7 @@ inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
     d.defaultGrip = weapon::Grip::Forward;
     // Its collision layer (CollisionLayer.h): a shield, wooden.
     d.collision.build = collisionlayer::Build::Shield;
+    d.collision.width = 2.0f * f.radius;  // C4: its face, the guard's half width each way
     d.collision.material = collisionlayer::Material::Wood;
     d.collision.haft = collisionlayer::Material::Wood;
     d.handle = weapon::HandleSpan{-std::fmin(kShieldHandle, -0.5f * low), s.guard};

@@ -26,7 +26,7 @@ cycle; each logs a line a headset test can read.
 | W4: the release from the real hand motion, the catch at flight speed | `src/game/ThrowRelease.h`, `HandAttach.h` `Blend`, `NativeDrop.h` `ForcePull::StartGlide` (`throw_release_selftest`) | `no_throw_release.txt` | `throw:` |
 | No sheathing in a block or a parry | `src/game/SheatheGuard.h`, `Tanto.h` (`sheathe_guard_selftest`) | `no_sheathe_guard.txt` | `tanto: sheathe refused:` |
 | Scabbards as data: the katana scabbard's grip, the tanto's sheath held the same way | `src/game/ScabbardDef.h`, `Weapon.h` `ScabbardInHand`, `Scabbard.h` `SheathHold` (`weapon_selftest` TestScabbards) | `no_weapon_grip.txt` (the sheath where it was taken) | `grip: scabbard` |
-| The collision layer: held weapons meet; every held weapon stops at Jin, the world and a lying weapon | `src/game/WeaponCollide.h` (`weapon_collide_selftest`) | `no_weapon_collide.txt` | `collide:`, `swordbody:`, `swordtouch:` |
+| The collision layer: held weapons meet; every held weapon stops at Jin, the world and a lying weapon. One collider per weapon def (`CollisionLayer.h`, docs/COLLISION-LAYER-AUDIT.md C0-C4): any two held weapons, enemy ones too; lying enemy weapons; shields and heavies at their real size | `src/game/WeaponCollide.h`, `src/game/CollisionLayer.h` (`weapon_collide_selftest`, `collision_layer_selftest`) | `no_weapon_collide.txt` | `collide:`, `swordbody:`, `swordtouch:` |
 | The dropped-weapon finder: a marker over every dropped weapon or scabbard, its highlight lit in the whole loaded scene | `src/game/WeaponFinder.h` (`weapon_finder_selftest`, `highlight_selftest` TestMarker) | `weapon_finder.txt` with `off` | `finder:`, `highlight: the dropped` |
 | Hand-to-hand H1 and H2: the bare hands as a WeaponDef, punches and arm guards | `src/game/Unarmed.h`, `WeaponCollide.h` `PickGuard` (`unarmed_selftest`, `weapon_collide_selftest`) | `hand_to_hand.txt` turns it ON (off without it) | `punch:`, `armguard:`, `hand-to-hand:` |
 | Hand-to-hand H3 and H4: the charged launch punch (both triggers, then the gourd; one hit kills a normal enemy, the launch) | `src/game/Charge.h`, `src/game/Launch.h`, `RoomMove.cpp` `Launch` (`charge_selftest`) | `hand_to_hand.txt` (its `nocharge` turns it off) | `charge:`, `charge punch:`, `launch:` |
@@ -429,7 +429,9 @@ other; `physical_sword.txt` for the world):
 6. Two hands on one weapon (either): nothing changes from before; the support hand's forearm does
    not push the blade.
 7. `no_weapon_collide.txt` in the game folder: the blades pass through each other, and only the
-   katana (the first blade) stops at Jin and the world, as before.
+   katana (the first blade) stops at Jin and the world, as before; and none of the collision
+   layer's (CollisionLayer.h): no enemy weapon in a pair, no lying enemy weapon in the way,
+   today's thin shields and heavies.
 
 ## Scabbards as data: the tanto's sheath held as the katana's scabbard is
 
