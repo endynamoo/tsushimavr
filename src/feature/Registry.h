@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "core/PerfMeter.h"
 #include "feature/Feature.h"
 
 namespace tsv::feature {
@@ -77,6 +78,9 @@ private:
         std::string name;
         Order order;
         std::atomic<bool> installed{false};
+        // perf/game-thread: the perf meter's slots of its game-thread hooks (core/PerfMeter.h),
+        // named "<row> image", "<row> blend first", "<row> blend", "<row> body".
+        int perfSlots[4] = {-1, -1, -1, -1};
     };
     std::deque<Entry> entries_;          // a deque: entries never move (their atomics)
     std::vector<size_t> installOrder_;   // the indices as installed, for RemoveAll

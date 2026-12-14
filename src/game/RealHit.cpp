@@ -1,4 +1,5 @@
 #include "game/RealHit.h"
+#include "core/PerfHook.h"  // perf/game-thread
 #include "game/TrainingYardGame.h"
 #include "game/PracticeYardGame.h"
 
@@ -7016,7 +7017,7 @@ void Install(uintptr_t base) {
     }
     Log("guard: the enemy move update's missing-person check: %s",
         g_specUpdateHook ? "ON" : "NOT installed (the code is not as expected)");
-    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), &OnWindow);
+    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kWindow.offset), TSV_PERF_MID(OnWindow, "RealHit: OnWindow"));
     g_ready.store(static_cast<bool>(g_hook));
     Log("real hit: %s", g_hook ? "ready (real_hits.txt turns it on)" : "NOT ready");
     // Animals are told apart by the game's own flags of their archetype (AnimalKind.h).

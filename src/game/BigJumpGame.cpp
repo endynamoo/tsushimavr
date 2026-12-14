@@ -5,6 +5,7 @@
 // The jump skill may run on a job thread: the hooks read atomics and the game's memory under SEH
 // only. The XR thread's gate (XrA) and the hooks meet through atomics.
 
+#include "core/PerfHook.h"  // perf/game-thread
 #include "game/BigJumpGame.h"
 
 #include <windows.h>
@@ -323,9 +324,9 @@ void Install() {
         }
         bool ok = false;
         switch (p.site) {
-            case Site::PlainLaunch: g_plainHook = safetyhook::create_mid(at, &OnPlain); ok = static_cast<bool>(g_plainHook); break;
-            case Site::Launch: g_launchHook = safetyhook::create_mid(at, &OnLaunch); ok = static_cast<bool>(g_launchHook); break;
-            case Site::AirMove: g_airHook = safetyhook::create_mid(at, &OnAir); ok = static_cast<bool>(g_airHook); break;
+            case Site::PlainLaunch: g_plainHook = safetyhook::create_mid(at, TSV_PERF_MID(OnPlain, "BigJumpGame: OnPlain")); ok = static_cast<bool>(g_plainHook); break;
+            case Site::Launch: g_launchHook = safetyhook::create_mid(at, TSV_PERF_MID(OnLaunch, "BigJumpGame: OnLaunch")); ok = static_cast<bool>(g_launchHook); break;
+            case Site::AirMove: g_airHook = safetyhook::create_mid(at, TSV_PERF_MID(OnAir, "BigJumpGame: OnAir")); ok = static_cast<bool>(g_airHook); break;
             case Site::FallLevel:
                 g_levelHook = safetyhook::create_inline(at, reinterpret_cast<void*>(&LevelDetour));
                 ok = static_cast<bool>(g_levelHook);

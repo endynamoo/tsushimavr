@@ -1,4 +1,5 @@
 #include "game/MoreEnemies.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -1760,16 +1761,16 @@ void Install(uintptr_t base) {
     if (Matches(kCooldownStartAt, kCooldownStart, sizeof(kCooldownStart)) &&
         Matches(kCooldownCodeAt, kCooldownCode, sizeof(kCooldownCode))) {
         g_cooldownHook =
-            safetyhook::create_mid(reinterpret_cast<void*>(base + kCooldownAt), &OnCooldown);
+            safetyhook::create_mid(reinterpret_cast<void*>(base + kCooldownAt), TSV_PERF_MID(OnCooldown, "MoreEnemies: OnCooldown"));
     }
     // Both or neither: a raised new-systemics threshold with the old unspawn one would
     // spawn groups only to take them away again.
     if (Matches(kSuppressCodeAt, kSuppressCode, sizeof(kSuppressCode)) &&
         Matches(kUnspawnCodeAt, kUnspawnCode, sizeof(kUnspawnCode))) {
         g_suppressHook =
-            safetyhook::create_mid(reinterpret_cast<void*>(base + kSuppressAt), &OnSuppress);
+            safetyhook::create_mid(reinterpret_cast<void*>(base + kSuppressAt), TSV_PERF_MID(OnSuppress, "MoreEnemies: OnSuppress"));
         g_unspawnHook =
-            safetyhook::create_mid(reinterpret_cast<void*>(base + kUnspawnAt), &OnUnspawn);
+            safetyhook::create_mid(reinterpret_cast<void*>(base + kUnspawnAt), TSV_PERF_MID(OnUnspawn, "MoreEnemies: OnUnspawn"));
         if (!g_suppressHook || !g_unspawnHook) {
             g_suppressHook = {};
             g_unspawnHook = {};
@@ -1785,7 +1786,7 @@ void Install(uintptr_t base) {
         Matches(0x9F4368, kAddPoolCall, sizeof(kAddPoolCall)) &&
         Matches(0x9FEA66, kPoolRoom, sizeof(kPoolRoom))) {
         g_poolHook =
-            safetyhook::create_mid(reinterpret_cast<void*>(base + kPoolMadeAt), &OnPoolMade);
+            safetyhook::create_mid(reinterpret_cast<void*>(base + kPoolMadeAt), TSV_PERF_MID(OnPoolMade, "MoreEnemies: OnPoolMade"));
     }
     Log("enemies: cooldown hook %s, threshold hooks %s, pool size hook %s "
         "(more_enemies.txt turns them on)",

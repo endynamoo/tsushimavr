@@ -1,4 +1,5 @@
 #include "game/GroundRay.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -12,6 +13,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "core/PerfMeter.h"  // perf/game-thread
 #include "feature/Feature.h"
 #include "game/ContactSparks.h"
 #include "game/PropKind.h"
@@ -71,6 +73,14 @@ std::atomic<unsigned> g_deferredCast{0};
 std::atomic<bool> g_surfaces{false};
 std::atomic<bool> g_ready{false};
 uintptr_t g_base = 0;
+// perf/game-thread: the game's ray function as the mod calls it, timed in the perf meter
+// (core/PerfMeter.h), every caller's rays together.
+bool CallRay(void* world, const float* start, const float* end, const Filter* filter, float* hit,
+             float* normal, void** object, int* part, float* fraction) {
+    TSV_PERF("rays: the mod's own ray casts");
+    return reinterpret_cast<RayFn>(g_base + kRay)(world, start, end, filter, hit, normal, object, part,
+                                                  fraction);
+}
 thread_local bool t_ours = false;  // inside one of the mod's own rays
 thread_local bool t_game = false;  // the game has cast a ray on this thread
 thread_local bool t_inStart = false;  // in the start hook (OnRayStart): its answers are counted
@@ -162,7 +172,7 @@ bool Cast(const float from[3], uintptr_t ignore, float* height, float normal[3],
     void* object = nullptr;
     int part = -1;
     t_ours = true;
-    const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+    const bool found = CallRay(
         reinterpret_cast<void*>(g_base + kWorld), start, end, &filter, hit, direction, &object,
         &part, nullptr);
     if (found && object && g_surfaces.load(std::memory_order_relaxed)) {
@@ -405,7 +415,7 @@ void Install(uintptr_t base) {
     if (same(kRay, kRayBytes, sizeof(kRayBytes)) &&
         same(kFilter, kFilterBytes, sizeof(kFilterBytes)) &&
         same(kInside, kInsideBytes, sizeof(kInsideBytes))) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kInside), &OnRay);
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kInside), TSV_PERF_MID(OnRay, "GroundRay: OnRay"));
         if (g_hook) {
             // Its first 12 bytes were checked above (kRayBytes).
             g_startHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kRay),
@@ -566,7 +576,7 @@ bool CastAt(const float from[3], const float to[3], uintptr_t ignore, float at[3
     void* met = nullptr;
     int part = -1;
     t_ours = true;
-    const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+    const bool found = CallRay(
         reinterpret_cast<void*>(g_base + kWorld), start, end, &filter, hit, direction, &met,
         &part, nullptr);
     if (surface) {
@@ -623,7 +633,7 @@ bool CastSolid(const float from[3], const float to[3], uintptr_t ignore, uint32_
         void* object = nullptr;
         int part = -1;
         t_ours = true;
-        const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+        const bool found = CallRay(
             reinterpret_cast<void*>(g_base + kWorld), begin, end, &filter, hit, direction,
             &object, &part, nullptr);
         int type = -1;
@@ -705,7 +715,7 @@ bool CastHard(const float from[3], const float to[3], uintptr_t ignore, uint32_t
         void* object = nullptr;
         int part = -1;
         t_ours = true;
-        const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+        const bool found = CallRay(
             reinterpret_cast<void*>(g_base + kWorld), begin, end, &filter, hit, direction,
             &object, &part, nullptr);
         const int type = found && object
@@ -779,7 +789,7 @@ uintptr_t CastProp(const float from[3], const float to[3], uintptr_t ignore, Bla
     void* object = nullptr;
     int part = -1;
     t_ours = true;
-    const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+    const bool found = CallRay(
         reinterpret_cast<void*>(g_base + kWorld), begin, end, &filter, hit, direction, &object,
         &part, nullptr);
     out->surface = found && object && g_surfaces.load(std::memory_order_relaxed)
@@ -829,7 +839,7 @@ bool Look(const float from[3], const float to[3], uintptr_t ignore, Census* out)
         void* object = nullptr;
         int part = -1;
         t_ours = true;
-        reinterpret_cast<RayFn>(g_base + kRay)(reinterpret_cast<void*>(g_base + kWorld), begin,
+        CallRay(reinterpret_cast<void*>(g_base + kWorld), begin,
                                                end, &filter, hit, direction, &object, &part,
                                                nullptr);
         t_ours = false;
@@ -855,7 +865,7 @@ bool Look(const float from[3], const float to[3], uintptr_t ignore, Census* out)
         void* object = nullptr;
         int part = -1;
         t_ours = true;
-        const bool found = reinterpret_cast<RayFn>(g_base + kRay)(
+        const bool found = CallRay(
             reinterpret_cast<void*>(g_base + kWorld), begin, end, &filter, hit, direction,
             &object, &part, nullptr);
         const int type = found && object && surfaces

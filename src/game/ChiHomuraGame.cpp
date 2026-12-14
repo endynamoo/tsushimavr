@@ -1,4 +1,5 @@
 #include "game/ChiHomuraGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -956,14 +957,14 @@ void SetProbe(bool on, float radius) {
     g_probeRadius.store(radius, std::memory_order_relaxed);
     const uintptr_t base = g_base.load(std::memory_order_relaxed);
     if (on && !g_probeHook && base && g_ready.load() == 1) {
-        g_probeHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawn.offset), &OnSpawn);
+        g_probeHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawn.offset), TSV_PERF_MID(OnSpawn, "ChiHomuraGame: OnSpawn"));
         Log("%s: probe: the game's audio events (+0x%llX) %s", kName,
             static_cast<unsigned long long>(kSpawn.offset),
             g_probeHook ? "watched: each new sound on Jin, his things or near him is logged once"
                         : "NOT hooked (no sound probe)");
     }
     if (on && !g_psysProbeHook && base && g_psysReady.load() == 1 && Same(base, kInstance)) {
-        g_psysProbeHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kInstance.offset), &OnInstance);
+        g_psysProbeHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kInstance.offset), TSV_PERF_MID(OnInstance, "ChiHomuraGame: OnInstance"));
         Log("%s: probe: the game's instancing (+0x%llX) %s", kName,
             static_cast<unsigned long long>(kInstance.offset),
             g_psysProbeHook ? "watched: each particle system put on Jin or his things is logged once"

@@ -11,6 +11,8 @@
 
 #include "common/Log.h"
 #include "game/HeapWatch.h"
+#include "game/PerfThrottle.h"  // perf/game-thread
+#include "core/PerfMeter.h"
 
 namespace tsv::heapwatch {
 namespace {
@@ -35,12 +37,17 @@ constexpr int kPagesPerQueue = 64;
 constexpr int kMostPages = 2048;       // a check stops here
 constexpr uint64_t kSweepMs = 500, kSummaryMs = 10000;
 constexpr uint64_t kEventGapUs = 1000;  // at most one check a millisecond from events
+// perf/game-thread: the same kind of event checks again only after this (PerfThrottle.h
+// RepeatGate); a new kind at once. The 500 ms sweep still checks after every write.
+constexpr uint64_t kRepeatMs = 250;
 
 uintptr_t g_base = 0;
 std::atomic<bool> g_on{false};
 EventRing g_events;
 std::mutex g_checkLock;  // one check at a time (only the owner thread checks anyway)
 BinGate g_gate;          // under g_checkLock
+perfthrottle::RepeatGate g_repeats(kRepeatMs);  // under g_checkLock (perf/game-thread)
+std::atomic<uint64_t> g_repeatsWaited{0};       // events not checked: the same kind within kRepeatMs
 std::atomic<uint64_t> g_checksAtEvents{0}, g_sweeps{0}, g_recordedOnly{0}, g_bad{0};
 std::atomic<uint64_t> g_lastPages{0}, g_lastLinks{0}, g_faults{0}, g_unconfirmed{0};
 uint64_t g_lastSweepMs = 0, g_lastSummaryMs = 0, g_lastEventCheckUs = 0;  // under g_checkLock
@@ -143,6 +150,7 @@ void CheckList(const char* by, uintptr_t page, uint32_t blockSize, uint32_t used
 
 // Every page of the heap's queues. Only on the heap's own thread, under g_checkLock.
 void Check(const char* by) {
+    TSV_PERF("heap watch: a check of the heap's pages");  // perf/game-thread
     const uintptr_t heap = Heap();
     uint64_t pages = 0, links = 0;
     for (int q = 0; q < kQueues && pages < kMostPages; ++q) {
@@ -168,10 +176,13 @@ void Check(const char* by) {
 void Summary(uint64_t now) {
     if (now - g_lastSummaryMs < kSummaryMs) return;
     g_lastSummaryMs = now;
-    Log("heap watch: on; %llu checks at the mod's events, %llu sweeps (500 ms), %llu events on other threads "
+    Log("heap watch: on; %llu checks at the mod's events (%llu repeats of an event within %llu ms left to the next "
+        "check), %llu sweeps (500 ms), %llu events on other threads "
         "recorded only; the last check read %llu pages and %llu links; %llu bad link(s) found (0 expected), "
         "%llu unreadable, %llu not confirmed by a second read",
-        static_cast<unsigned long long>(g_checksAtEvents.load()), static_cast<unsigned long long>(g_sweeps.load()),
+        static_cast<unsigned long long>(g_checksAtEvents.load()),
+        static_cast<unsigned long long>(g_repeatsWaited.load()), static_cast<unsigned long long>(kRepeatMs),
+        static_cast<unsigned long long>(g_sweeps.load()),
         static_cast<unsigned long long>(g_recordedOnly.load()), static_cast<unsigned long long>(g_lastPages.load()),
         static_cast<unsigned long long>(g_lastLinks.load()), static_cast<unsigned long long>(g_bad.load()),
         static_cast<unsigned long long>(g_faults.load()), static_cast<unsigned long long>(g_unconfirmed.load()));
@@ -225,6 +236,12 @@ void Event(const char* what) {
     std::lock_guard lock(g_checkLock);
     const uint64_t us = NowUs();
     if (us - g_lastEventCheckUs < kEventGapUs) return;
+    // perf/game-thread: an event that comes every tick (a ragdoll's pose written) checks once in
+    // kRepeatMs, not every tick; a new kind at once (PerfThrottle.h RepeatGate).
+    if (!g_repeats.Due(what, us / 1000)) {
+        g_repeatsWaited.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     g_lastEventCheckUs = us;
     g_checksAtEvents.fetch_add(1, std::memory_order_relaxed);
     Check(what);

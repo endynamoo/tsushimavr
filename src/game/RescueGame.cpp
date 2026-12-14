@@ -1,4 +1,5 @@
 #include "game/RescueGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -572,18 +573,18 @@ void Install(uintptr_t base, bool waveHook) {
                      Matches(kTellNowAt, kTellNow, sizeof(kTellNow));
     const bool director = Matches(kDirectorCodeAt, kDirectorCode, sizeof(kDirectorCode));
     if (cap) {
-        g_capHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCapAt), &OnCap);
+        g_capHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kCapAt), TSV_PERF_MID(OnCap, "RescueGame: OnCap"));
     }
     if (director && waveHook) {
-        g_directorHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDirectorHookAt), &OnDirector);
+        g_directorHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDirectorHookAt), TSV_PERF_MID(OnDirector, "RescueGame: OnDirector"));
     }
     const bool brain = Matches(kReachAt, kReach, sizeof(kReach)) && Matches(kReadyAt, kReady, sizeof(kReady)) &&
                        Matches(kClearAt, kClear, sizeof(kClear)) &&
                        Matches(kStartedAt, kStarted, sizeof(kStarted));
     if (brain) {
-        g_reachHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kReachAt), &OnReach);
-        g_readyHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kReadyAt), &OnReady);
-        g_startedHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kStartedAt), &OnStarted);
+        g_reachHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kReachAt), TSV_PERF_MID(OnReach, "RescueGame: OnReach"));
+        g_readyHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kReadyAt), TSV_PERF_MID(OnReady, "RescueGame: OnReady"));
+        g_startedHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kStartedAt), TSV_PERF_MID(OnStarted, "RescueGame: OnStarted"));
     }
     // The interrupt's calls: their first bytes, or another hook of the mod's on them (a jmp).
     auto callable = [&](uintptr_t at, const uint8_t* bytes, size_t n) {

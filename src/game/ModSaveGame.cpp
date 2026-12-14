@@ -1,4 +1,5 @@
 #include "game/ModSaveGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 #include <shlobj.h>
@@ -194,7 +195,7 @@ void Install(const std::wstring& dir) {
             g_originalBase.empty() ? "NOT known" : "known");
         return;
     }
-    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kRootDone), &OnRootDone);
+    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kRootDone), TSV_PERF_MID(OnRootDone, "ModSaveGame: OnRootDone"));
     g_hooked = static_cast<bool>(g_hook);
     Log("modsave: the mod's save folder%s: %ls (%s: %s); the game's own %ls is only read. Hook %s; "
         "waiting for the game's save system",

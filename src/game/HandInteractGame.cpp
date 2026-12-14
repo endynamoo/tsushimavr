@@ -1,4 +1,5 @@
 #include "game/HandInteractGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -534,7 +535,7 @@ void Install(uintptr_t base) {
                   std::memcmp(text, "CInteract", 10) == 0;
     }
     if (at && field) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + at), &OnNotify);
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + at), TSV_PERF_MID(OnNotify, "HandInteractGame: OnNotify"));
     }
     // auto_traverse.txt: the SInteractData's place, SetState and the prompt's IS_HIDDEN setter,
     // each by its bytes at its place (nothing is read or called that is not as expected).

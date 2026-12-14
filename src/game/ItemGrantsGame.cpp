@@ -1,4 +1,5 @@
 #include "game/ItemGrantsGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -250,7 +251,7 @@ void InstallSlotHook() {
     g_bankNo = setter.bankNo;
     g_slotByte = gadgetcounts::Target(setter.test, test, 2, 7);
     g_yesValue = test[6];
-    g_slotHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_slotSetter), &OnSlotWrite);
+    g_slotHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_slotSetter), TSV_PERF_MID(OnSlotWrite, "ItemGrantsGame: OnSlotWrite"));
     Log("items: the game's slot table %s (the slot setter +0x%X; banks +0x%X / +0x%X by the byte +0x%X == %u): an "
         "equip of a piece never acquired is blocked there too",
         g_slotHook ? "hooked" : "NOT hooked (the hook failed)", g_slotSetter, static_cast<unsigned>(g_bankYes),
@@ -261,7 +262,7 @@ void Install() {
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     if (g_base) InstallSlotHook();
     if (g_base && Same(g_base + kSetGearAcquired, kEntryBytes, sizeof(kEntryBytes))) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kSetGearAcquired), &OnSetGearAcquired);
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kSetGearAcquired), TSV_PERF_MID(OnSetGearAcquired, "ItemGrantsGame: OnSetGearAcquired"));
     }
     if (g_hook) {
         Log("items: the game's gear grant hooked (SetGearAcquired +0x%X)", kSetGearAcquired);
