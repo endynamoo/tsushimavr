@@ -137,10 +137,10 @@ bool KeepCardOff(bool cardOn) {
     return v.hideCard;
 }
 
-void Show(const std::string& name) {
+void Show(const std::string& name, const char* prefix) {
     if (!On()) return;
     std::lock_guard lock(g_lock);
-    Act(g_tracker.NoteNamed(name, GetTickCount64()), g_config);
+    Act(g_tracker.NoteNamed(name, GetTickCount64(), prefix), g_config);
 }
 
 // The feature table's row (docs/FEATURE-BASE.md): the switch's read from the table.

@@ -151,7 +151,31 @@ katana may ride on his sword as before), is lit by the weapon finder and can be 
 
 Player-facing text says "you" and "your"; never he or Jin.
 
-## 8. Later
+## 8. v1 as built (2026-12-14, untested in the headset)
+
+- `Gear.h`: kinds Taken and Charm; slots Back and Charm 1..3; perks Defence, ResolveGain,
+  TakenHit, TakenLight; `source`, `fresh`, `type` on the item (saved, optional on read);
+  inventory 24; `SortedSatchel`, `MarkSeen`, `TakenRefusal`, `TotalsOf`, `TakenScales`; a let-go
+  within 40 cm of the chest keeps the piece; armour rolls a Defence perk.
+- `Loot.h`: `RollLoot` (the table in section 5), `KeptFromTake`, the charm names.
+- `GearGame.cpp`: deaths roll `RollLoot` with the enemy's followed weapon type; the first take
+  or sling of a type keeps a Common item; "New: <item>" banners; the stats pushed to Jin's buffs
+  as "your gear"; the menu's Seen action; the per-save gear file through
+  `equipment::Attach`.
+- `ForeignWeaponGame.cpp`: a take's hit share and weight scaled by `gear::TakenScale`.
+- `JinBuffsGame.cpp`: `SetExtra` keeps each part's buffs (the war table's and your gear's).
+- `ItemBanner*`: a lead-in other than "Got: ".
+- `InGameMenuEquipment.h` / `GameInventoryGame.cpp`: the page of section 7.
+- Tests: `gear_selftest` (slots, rules, stats, sort, new marks, the save's new fields and a file
+  from before), `loot_selftest` (the table), `in_game_menu_selftest` (the page).
+
+Log lines to look for: `gear: ... dropped by ... his weapon type N`, `gear: STASHED ... in the
+inventory ... (new: banner)`, `gear: KEPT the first enemy's ...`, `gear: your gear's stats: ...`,
+`jin buffs: with the war table and your gear's: ...`, `foreign: your gear on the ...`,
+`equipment: saved the gear inventory's file for ...`, `gear: the save read (key ...): its gear
+file is your inventory now`.
+
+## 9. Later
 
 Crafting and vendors (the `crafted` and `found` sources), more perks per item (Legends' 2 to 3),
 fortress level wired from the territory book, stacking charms, the off-hand slot riding the

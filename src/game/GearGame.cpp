@@ -18,9 +18,12 @@
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
 #include "game/EnemyWeaponProbeGame.h"
+#include "game/EquipmentGame.h"
 #include "game/ForeignWeaponGame.h"
 #include "game/GearLook.h"
 #include "game/ItemBannerGame.h"
+#include "game/JinBuffsGame.h"
+#include "game/Loot.h"
 #include "game/SpawnSystem.h"
 #include "xr/HeadTracking.h"
 
@@ -164,27 +167,37 @@ bool Finite3(const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1
 // (no katana mesh of the mod's own: a marker, the perk is what is picked up).
 // An armour piece: a bundle, the smoke bomb's ball at three times its size (a marker of its
 // rarity's colour; the piece's own look on the ground is for later).
+// equip-loot: a kept weapon the katana's marker (a kunai blade at 2.2x), a charm the scroll.
 int ShapeOf(Kind k) {
-    return k == Kind::KunaiPouch ? gadgetmesh::kKunaiWorn
-           : k == Kind::Katana   ? gadgetmesh::kKunai
-                                 : gadgetmesh::kSmoke;
+    return k == Kind::KunaiPouch                       ? gadgetmesh::kKunaiWorn
+           : k == Kind::Katana || k == Kind::Taken     ? gadgetmesh::kKunai
+           : k == Kind::Charm                          ? gadgetmesh::kScroll
+                                                       : gadgetmesh::kSmoke;
 }
 float SizeOf(Kind k) {
-    return k == Kind::KunaiPouch ? 0.8f : k == Kind::SmokePouch ? 1.2f : k == Kind::Armour ? 3.2f : 2.2f;
+    return k == Kind::KunaiPouch ? 0.8f : k == Kind::SmokePouch ? 1.2f : k == Kind::Armour ? 3.2f
+           : k == Kind::Charm    ? 1.5f
+                                 : 2.2f;
 }
 float LengthOf(Kind k) {
-    return k == Kind::KunaiPouch ? 18.0f : k == Kind::SmokePouch ? 10.0f : k == Kind::Armour ? 24.0f : 40.0f;
+    return k == Kind::KunaiPouch ? 18.0f : k == Kind::SmokePouch ? 10.0f : k == Kind::Armour ? 24.0f
+           : k == Kind::Charm    ? 12.0f
+                                 : 40.0f;
 }
 const char* PullName(Kind k) {
     return k == Kind::KunaiPouch   ? "a kunai pouch"
            : k == Kind::SmokePouch ? "a smoke-bomb pouch"
            : k == Kind::Armour     ? "a piece of armour (gear)"
+           : k == Kind::Taken      ? "a kept weapon (gear)"
+           : k == Kind::Charm      ? "a charm (gear)"
                                    : "a katana (gear)";
 }
 const char* LitName(Kind k) {
     return k == Kind::KunaiPouch   ? "kunai pouch"
            : k == Kind::SmokePouch ? "smoke-bomb pouch"
            : k == Kind::Armour     ? "armour (gear)"
+           : k == Kind::Taken      ? "kept weapon (gear)"
+           : k == Kind::Charm      ? "charm (gear)"
                                    : "katana (gear)";
 }
 
@@ -296,6 +309,7 @@ std::vector<BladeSeen> ReadBlades() {
         b.takeable = foreignweapon::Takeable(all[i].type, false);
         b.loose = all[i].loose;
         b.taken = all[i].taken;
+        b.type = all[i].type;  // equip-loot
         std::memcpy(b.at, all[i].place, sizeof(b.at));
         out.push_back(b);
     }
@@ -331,17 +345,25 @@ void OnDeath(const Foe& foe) {  // g_mutex held
     g_done[g_doneNext] = foe.who;
     g_doneNext = (g_doneNext + 1) % 64;
     const hitskill::Kind kind = ClassOf(foe.archetype);
-    Item item = RollDrop(g_rng, kind, g_inv.nextId ? g_inv.nextId : 1, 0, SourceOf(FlagsOf(foe.archetype), kind));
+    // equip-loot: the loot table v1 (Loot.h): his own weapon's type when the mod follows it; the
+    // fortress level is not wired yet (0).
+    int32_t own = 0;
+    for (const BladeSeen& b : g_blades) {
+        if (b.owner == foe.who && b.type > 0) own = b.type;
+    }
+    constexpr int kFort = 0;
+    Item item = loot::RollLoot(g_rng, kind, g_inv.nextId ? g_inv.nextId : 1, SourceOf(FlagsOf(foe.archetype), kind),
+                               own, kFort);
     if (!item.Valid()) {
         Log("gear: %llX died (%s, %s): no drop (a %.0f%% chance)", static_cast<unsigned long long>(foe.who),
-            hitskill::Name(kind), animal::Name(foe.archetype), DropChance(kind) * 100.0f);
+            hitskill::Name(kind), animal::Name(foe.archetype), loot::Chance(kind, kFort) * 100.0f);
         return;
     }
     item.id = g_inv.NewId();
-    char why[128];
-    std::snprintf(why, sizeof(why), "dropped by %llX (%s, %s; a %.0f%% chance)",
+    char why[160];
+    std::snprintf(why, sizeof(why), "dropped by %llX (%s, %s; a %.0f%% chance; his weapon type %d)",
                   static_cast<unsigned long long>(foe.who), hitskill::Name(kind), animal::Name(foe.archetype),
-                  DropChance(kind) * 100.0f);
+                  loot::Chance(kind, kFort) * 100.0f, static_cast<int>(own));
     AddGround(item, foe.at, why, foe.who);
 }
 
@@ -998,8 +1020,9 @@ void ReleaseItem(int side, const Item& item, uintptr_t blade, const Frame& f, co
         if (Stash(g_inv, item)) {
             g_dirty = true;
             Pulse(side, 0.35f);
-            Log("gear: STASHED %s in the satchel (%d of %d)", Describe(item).c_str(),
-                static_cast<int>(g_inv.satchel.size()), kSatchelSize);
+            Log("gear: STASHED %s in the inventory at %s (%d of %d)%s", Describe(item).c_str(), SpotName(spot),
+                static_cast<int>(g_inv.satchel.size()), kSatchelSize, item.fresh ? " (new: banner)" : "");
+            if (item.fresh) itembanner::Show(DisplayName(item), "New: ");  // equip-loot
         } else {
             Pulse(side, 1.0f);
             Log("gear: the satchel is FULL (%d): %s refused (it drops)", kSatchelSize, Describe(item).c_str());
@@ -1011,11 +1034,29 @@ void ReleaseItem(int side, const Item& item, uintptr_t blade, const Frame& f, co
 }
 
 // "Legendary katana, Masamune's Edge": the menu's and the banner's name of a piece.
-std::string MenuName(const Item& item) {
-    std::string text = RarityName(item.rarity);
-    text += item.kind == Kind::Armour ? " armour" : std::string(" ") + KindName(item.kind);
-    if (!item.name.empty()) text += ", " + item.name;
-    return text;
+std::string MenuName(const Item& item) { return DisplayName(item); }  // equip-loot: Gear.h's
+
+// equip-loot: the game weapon types on you now (in a hand, or slung): a kept weapon goes on the
+// back only with one of its type (Gear.h TakenRefusal). Outside g_mutex (ForeignWeapon's lock).
+int PresentTypes(int32_t out[3]) {
+    int n = 0;
+    foreignweapon::Now now;
+    if (foreignweapon::NowTaken(&now) && now.foreign.type > 0 &&
+        (now.phase == foreignweapon::Phase::Held || now.phase == foreignweapon::Phase::Coming)) {
+        out[n++] = now.foreign.type;
+    }
+    foreignweapon::SlungNow slung;
+    if (foreignweapon::Slung(&slung) && slung.weapon && slung.foreign.type > 0) out[n++] = slung.foreign.type;
+    return n;
+}
+int32_t g_present[3] = {};  // g_mutex: as of this image
+int g_presentCount = 0;
+std::string g_onBack;       // g_mutex: the back slot's weapon by name ("" none)
+
+std::string OnBackNow() {  // outside g_mutex
+    foreignweapon::SlungNow slung;
+    if (!foreignweapon::Slung(&slung) || !slung.weapon) return {};
+    return std::string(foreignweapon::NameOf(slung.foreign.type)) + (slung.forearm ? " on your forearm" : " slung");
 }
 
 // A pouch no longer worn: Jin's count back under the game's own most (the pouch's clip is gone).
@@ -1036,6 +1077,13 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
     g_menuAsks.clear();
     for (const MenuAsk& a : asks) {
         const char* what = MenuActionName(a.what);
+        if (a.what == MenuAction::Seen) {  // equip-loot: the "new" marker off, nothing else
+            if (MarkSeen(g_inv, a.id)) {
+                g_dirty = true;
+                Log("gear: #%u opened on the Equipment page: no longer new", a.id);
+            }
+            continue;
+        }
         if (f.dead || !f.jin) {
             g_menuResult = std::string("Not now (") + (f.dead ? "you are dead" : "you are not in the world") + ").";
             Log("gear: the VR menu's %s of #%u REFUSED: %s", what, a.id, f.dead ? "Jin is dead" : "Jin not known");
@@ -1054,7 +1102,9 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
             const Item item = g_inv.satchel[static_cast<size_t>(i)];
             const int craft = CraftOf(item.kind);
             const int most = craft == kCraftKunai ? g_gameMost[0].load() : craft == kCraftSmoke ? g_gameMost[1].load() : -1;
-            if (const char* why = Refusal(item, most)) {
+            const char* why = Refusal(item, most);
+            if (!why) why = TakenRefusal(item, g_present, g_presentCount);  // equip-loot
+            if (why) {
                 g_menuResult = "Not worn: " + std::string(why) + ".";
                 Log("gear: equip REFUSED from the VR menu: %s: %s (it stays in the satchel)", Describe(item).c_str(), why);
                 Pulse(1, 1.0f);
@@ -1086,7 +1136,7 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
             }
             Log("gear: EQUIPPED %s from the VR menu (slot %s)%s%s", Describe(worn).c_str(), SlotName(SlotOfItem(worn)),
                 old.Valid() ? "; the old one goes into the satchel: " : "", old.Valid() ? Describe(old).c_str() : "");
-            g_menuResult = "Wearing " + MenuName(worn) + (old.Valid() ? "; the old one is in the satchel." : ".");
+            g_menuResult = "Wearing " + MenuName(worn) + (old.Valid() ? "; the old one is in the inventory." : ".");
             itembanner::Show(MenuName(worn));
             Pulse(1, 0.5f);
             continue;
@@ -1099,7 +1149,7 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
                 continue;
             }
             if (!StashWorn(g_inv, a.id, &moved)) {
-                g_menuResult = "The satchel is full.";
+                g_menuResult = "The inventory is full.";
                 Log("gear: the VR menu's stash of #%u REFUSED: the satchel is full (%d)", a.id, kSatchelSize);
                 Pulse(1, 1.0f);
                 continue;
@@ -1111,7 +1161,7 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
             Log("gear: STASHED %s from the VR menu (%d of %d; the slot is the game's own again%s)", Describe(moved).c_str(),
                 static_cast<int>(g_inv.satchel.size()), kSatchelSize,
                 moved.kind == Kind::Armour ? ": the game's look comes back at its next refresh" : "");
-            g_menuResult = MenuName(moved) + " is in the satchel.";
+            g_menuResult = MenuName(moved) + " is in the inventory.";
             Pulse(1, 0.35f);
             continue;
         }
@@ -1132,6 +1182,62 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
         g_menuResult = MenuName(dropped) + " lies at your feet.";
         Pulse(1, 0.35f);
     }
+}
+
+// equip-loot (docs/EQUIPMENT-LOOT.md 3): the first weapon of a type taken in hand or slung goes
+// into the inventory as a kept item (Common; better ones drop). g_mutex held.
+void KeepFirstTakes(const int32_t* present, int count) {
+    static int32_t said[16] = {};  // types already told "full" (said once)
+    for (int i = 0; i < count; ++i) {
+        const int32_t type = present[i];
+        if (type <= 0 || !foreignweapon::Takeable(type) || HasTaken(g_inv, type)) continue;
+        const Item kept = loot::KeptFromTake(type, g_inv.NewId());
+        if (Stash(g_inv, kept)) {
+            g_dirty = true;
+            Log("gear: KEPT the first %s you took: %s into the inventory (%d of %d)", loot::TakenName(type).c_str(),
+                Describe(kept).c_str(), static_cast<int>(g_inv.satchel.size()), kSatchelSize);
+            itembanner::Show(DisplayName(kept), "New: ");
+            continue;
+        }
+        bool told = false;
+        for (const int32_t t : said) told = told || t == type;
+        if (!told) {
+            for (int32_t& t : said) {
+                if (t == 0) {
+                    t = type;
+                    break;
+                }
+            }
+            Log("gear: the first %s you took is NOT kept: the inventory is full (%d)", loot::TakenName(type).c_str(),
+                kSatchelSize);
+        }
+    }
+}
+
+// equip-loot: the worn pieces' Defence and Resolve to Jin's buffs, when they change (outside
+// g_mutex: Jin's buffs have their own lock). The floor and the taken weapons read theirs live.
+// g_statsPushed false: pushed again at the next image (gear.txt turned off takes them away).
+std::atomic<bool> g_statsPushed{false};
+void PushStats() {
+    Totals t;
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_loaded) return;
+        t = TotalsOf(g_inv);
+    }
+    static Totals last;
+    const bool pushed = g_statsPushed.exchange(true);
+    if (pushed && t == last) return;
+    const bool wasOn = pushed && (last.defence > 0.0f || last.resolve > 0.0f);
+    last = t;
+    jinbuffs::Settings s;
+    s.on = t.defence > 0.0f || t.resolve > 0.0f;
+    s.damageTaken = DamageTakenScale(t);
+    s.resolveGain = ResolveScale(t);
+    if (s.on || wasOn) jinbuffs::SetExtra(s, "your gear");
+    Log("gear: your gear's stats: hit +%.1f%% (+%.1f%% on the Oni) over the katana's, damage taken x%.2f, Resolve "
+        "gains x%.2f, a taken weapon's hit +%.1f%% and weight -%.1f%%",
+        t.melee * 100.0f, t.oni * 100.0f, s.damageTaken, s.resolveGain, t.takenHit * 100.0f, t.takenLight * 100.0f);
 }
 
 void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[3], std::vector<CountSet>* sets) {
@@ -1226,10 +1332,61 @@ void FollowBlades(const Frame& f, uint64_t now, std::vector<CountSet>* sets) {
     }
 }
 
+// equip-loot (docs/EQUIPMENT-LOOT.md 6): the inventory kept per save, beside equipment.txt's
+// record (EquipmentGame Attach). Both run in the save hooks with equipment's lock held.
+std::string SaveForRecord() {
+    if (!g_on.load(std::memory_order_relaxed)) return {};
+    std::lock_guard lock(g_mutex);
+    if (!g_loaded) return {};
+    return ToJson(g_inv);
+}
+
+void LoadForRecord(const std::string* text, bool apply, const std::string& key) {
+    if (!g_on.load(std::memory_order_relaxed)) return;
+    if (!text) {
+        Log("gear: the save read (key %s) has no gear file (a save from before this build): your inventory carries "
+            "over",
+            key.c_str());
+        return;
+    }
+    Inventory inv;
+    std::string error;
+    int skipped = 0;
+    if (!FromJson(*text, &inv, &error, &skipped)) {
+        Log("gear: the save read (key %s) has a BROKEN gear file (%s): NOT used; your inventory carries over",
+            key.c_str(), error.c_str());
+        return;
+    }
+    int worn = 0;
+    for (const Item& i : inv.equipped) worn += i.Valid() ? 1 : 0;
+    if (!apply) {
+        Log("gear: probe: the save read (key %s) has a gear file (%d worn, %d in the inventory): NOT applied "
+            "(equipment.txt probe)",
+            key.c_str(), worn, static_cast<int>(inv.satchel.size()));
+        return;
+    }
+    std::lock_guard lock(g_mutex);
+    if (inv.nextId < g_inv.nextId) inv.nextId = g_inv.nextId;  // never an id a pickup has
+    g_inv = std::move(inv);
+    g_loaded = true;
+    g_dirty = true;
+    UpdateCapacities();
+    RefreshWear();
+    Log("gear: the save read (key %s): its gear file is your inventory now (%d worn, %d of %d in the inventory%s)",
+        key.c_str(), worn, static_cast<int>(g_inv.satchel.size()), kSatchelSize,
+        skipped ? "; some entries made no sense and were left out" : "");
+}
+
 }  // namespace
 
 void Install(uintptr_t base) {
     g_base = base;
+    equipment::Attachment a;  // equip-loot
+    a.ext = L".gear.json";
+    a.name = "the gear inventory";
+    a.save = SaveForRecord;
+    a.load = LoadForRecord;
+    equipment::Attach(a);
     g_rng = Rng(static_cast<uint32_t>(GetTickCount64() ^ (base >> 12)));
     const bool display = CodeMatches(base + kDisplayGear, kDisplayGearCode, sizeof(kDisplayGearCode)) &&
                          CodeMatches(base + kDisplaySetter, kDisplaySetterCode, sizeof(kDisplaySetterCode)) &&
@@ -1255,6 +1412,10 @@ void ReadSwitch(const std::wstring& dir) {
             c.on ? (c.probe ? " with the probe (the game's augments, read only, every 10 s)" : "") : "");
         g_on.store(c.on, std::memory_order_relaxed);
         g_probe.store(c.on && c.probe, std::memory_order_relaxed);
+        if (!c.on) {  // equip-loot: your gear's buffs go with it
+            jinbuffs::SetExtra(jinbuffs::Settings{}, "your gear");
+            g_statsPushed.store(false);
+        }
         g_armourProbe.store(c.armourProbe, std::memory_order_relaxed);
         if (c.armourProbe) Log("gear: armour_probe on: Jin's worn gear and the game's armour catalogue, read only");
         for (const SkinCosmetic& sc : c.skins) {
@@ -1351,10 +1512,18 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
         g_gameMost[1].store(ReadValue(f.jin + kHeroMost + 4 * kCraftSmoke, &smoke) && smoke >= 0 && smoke < 1000 ? smoke : -1);
     }
     std::vector<BladeSeen> blades = ReadBlades();
+    int32_t present[3] = {};
+    const int presentCount = f.dead ? 0 : PresentTypes(present);  // equip-loot
+    std::string onBack = OnBackNow();
     {
         std::lock_guard lock(g_mutex);
         g_blades = std::move(blades);
+        std::memcpy(g_present, present, sizeof(g_present));
+        g_presentCount = presentCount;
+        g_onBack = std::move(onBack);
+        KeepFirstTakes(present, presentCount);
     }
+    PushStats();
     const float* jin = f.world + 12;
     if (!f.dead && Finite3(jin)) PollDeaths(jin, now);
     std::vector<CountSet> sets;
@@ -1497,8 +1666,18 @@ const char* MenuActionName(MenuAction a) {
         case MenuAction::Wear: return "wear";
         case MenuAction::Stash: return "stash";
         case MenuAction::Drop: return "drop";
+        case MenuAction::Seen: return "open";
     }
     return "?";
+}
+
+void TakenScale(int32_t type, float* hit, float* mass) {
+    *hit = 1.0f;
+    *mass = 1.0f;
+    if (!g_on.load(std::memory_order_relaxed)) return;
+    std::lock_guard lock(g_mutex);
+    if (!g_loaded) return;
+    TakenScales(g_inv, type, hit, mass);
 }
 
 bool MenuInventory(Inventory* out) {
@@ -1516,6 +1695,12 @@ bool RequestFromMenu(MenuAction what, uint32_t id) {
     g_menuAsks.push_back({what, id});
     Log("gear: the VR menu asks to %s #%u (run on the game's thread)", MenuActionName(what), id);
     return true;
+}
+
+void MenuOnYou(std::vector<int32_t>* present, std::string* onBack) {
+    std::lock_guard lock(g_mutex);
+    present->assign(g_present, g_present + g_presentCount);
+    *onBack = g_onBack;
 }
 
 std::string LastMenuResult() {
@@ -1595,17 +1780,20 @@ float FloorScale(hitskill::Kind kind) {
     if (!g_on.load(std::memory_order_relaxed)) return 1.0f;
     Item katana;
     float unit = 0.0f;
+    float charms = 1.0f;
     {
         std::lock_guard lock(g_mutex);
         katana = g_inv.In(Slot::Katana);
-        if (!katana.Valid()) return 1.0f;
+        charms = CharmFloorScale(TotalsOf(g_inv), kind);  // equip-loot: the charms on top
+        if (!katana.Valid() && charms == 1.0f) return 1.0f;
         unit = g_rng.Unit();
     }
     bool doubled = false;
-    const float scale = FloorScale(katana, kind, unit, &doubled);
+    const float scale = FloorScale(katana, kind, unit, &doubled) * charms;
     if (scale != 1.0f) {
-        Log("gear: the katana's %s: the hits-to-kill floor x%.2f on a %s%s", StatName(katana.stat), scale,
-            hitskill::Name(kind), doubled ? " (double damage)" : "");
+        Log("gear: the katana's %s and the charms (x%.2f): the hits-to-kill floor x%.2f on a %s%s",
+            katana.Valid() ? StatName(katana.stat) : "none", charms, scale, hitskill::Name(kind),
+            doubled ? " (double damage)" : "");
     }
     return scale;
 }

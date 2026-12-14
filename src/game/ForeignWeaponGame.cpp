@@ -10,6 +10,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "game/GearGame.h"  // equip-loot: TakenScale
 #include "core/SigScan.h"
 #include "feature/Feature.h"
 #include "game/Dismember.h"  // Matches, PatternSize
@@ -459,11 +460,23 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
             static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type), why);
         return false;
     }
-    const Foreign f = Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage, holdAt, sw.poleHeadLow);
+    Foreign f = Make(l.type, l.low, l.high, sw.turn, sw.slide, sw.damage, holdAt, sw.poleHeadLow);
     if (!f.ok) {
         Log("%s: the %s grip at %llX (type %d, %s, box %.0f..%.0f): not taken: %s", kName, SideName(side),
             static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type), l.low, l.high, f.why);
         return false;
+    }
+    // equip-loot (docs/EQUIPMENT-LOOT.md 1): your gear's kept weapon of this type and charms scale
+    // its hit share and its weight.
+    float hit = 1.0f, mass = 1.0f;
+    gear::TakenScale(l.type, &hit, &mass);
+    if (hit != 1.0f || mass != 1.0f) {
+        f.damage *= hit;
+        f.thrust *= hit;
+        f.haft *= hit;
+        f.def.spec.mass *= mass;
+        Log("%s: your gear on the %s (type %d): its hit x%.2f, its weight x%.2f", kName, enemyweapons::TypeName(l.type),
+            l.type, hit, mass);
     }
     std::lock_guard guard(g_lock);
     if (!g_holder.Ask(l.weapon, side, grip, distance)) {

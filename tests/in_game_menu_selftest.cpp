@@ -307,6 +307,94 @@ void Fits(const ig::PageContent& p, const char* name) {
     Check(name, p.lines.size() <= static_cast<size_t>(ig::kMaxLines) && p.rows.size() <= static_cast<size_t>(ig::kSideRows));
 }
 
+// equip-loot (docs/EQUIPMENT-LOOT.md 7): the paper doll with a kept weapon and charms, the sorted
+// inventory in parts with NEW marks, the kept weapon's rule, the stats.
+void TestEquipmentLoot() {
+    namespace eq = ig::equip;
+    namespace gr = tsv::gear;
+    namespace gi = tsv::gameinv;
+    gr::Inventory inv;
+    const auto make = [&](gr::Kind kind, gr::Rarity r, gr::Stat stat, float v, const char* name) {
+        gr::Item i;
+        i.id = inv.NewId();
+        i.kind = kind;
+        i.rarity = r;
+        i.level = 30 + static_cast<int>(r);
+        i.stat = stat;
+        i.value = v;
+        i.name = name;
+        if (kind == gr::Kind::Taken) i.type = 15;
+        return i;
+    };
+    gr::Item old;
+    gr::Equip(inv, make(gr::Kind::Charm, gr::Rarity::Rare, gr::Stat::Defence, 0.1f, "Iron charm"), &old);
+    gr::Equip(inv, make(gr::Kind::Charm, gr::Rarity::Common, gr::Stat::MeleeDamageScale, 0.05f, "Blade charm"), &old);
+    gr::Equip(inv, make(gr::Kind::Taken, gr::Rarity::Epic, gr::Stat::TakenHit, 0.15f, "enemy's spear"), &old);
+    for (int i = 0; i < 12; ++i) {
+        gr::Item it = make(i % 2 ? gr::Kind::Charm : gr::Kind::Taken, static_cast<gr::Rarity>(i % 5),
+                           i % 2 ? gr::Stat::ResolveGain : gr::Stat::TakenLight, 0.1f, i % 2 ? "Resolve charm" : "enemy's spear");
+        it.fresh = i >= 10;
+        gr::Stash(inv, it);
+    }
+    eq::In in;
+    in.inv = &inv;
+    in.gearOn = true;
+    in.mode = gi::Mode::On;
+    in.onBack = "an enemy's spear slung";
+    eq::State st;
+    ig::PageContent p = eq::Build(st, in);
+    Check("loot doll: the back's kept weapon and what is carried",
+          Has(p, "Back: Epic enemy's spear (Ki 33); carrying an enemy's spear slung"));
+    Check("loot doll: the charms", Has(p, "Charms: Rare Iron charm; Common Blade charm"));
+    Check("loot doll: the stats", Has(p, "Stats: +5.0% hit, 10.0% less damage taken"));
+    Check("loot doll: the new count", RowNamed(p, "view:inventory") &&
+                                          RowNamed(p, "view:inventory")->label == "Inventory 12/24 (2 new)");
+    Fits(p, "loot doll: fits");
+    NoJin(p, "loot doll: gender-neutral");
+    eq::Navigate(&st, eq::ParseRow("view:inventory"));
+    p = eq::Build(st, in);
+    Check("loot inventory: five a part, the new ones first", Has(p, "1. NEW ") && Has(p, "2. NEW ") && !Has(p, "6. "));
+    Check("loot inventory: Sort, Next, Back", RowNamed(p, "sort") && RowNamed(p, "sort")->enabled &&
+                                                  RowNamed(p, "next") && RowNamed(p, "view:worn"));
+    Check("loot inventory: a new row marked", RowNamed(p, "open:" + std::to_string(inv.satchel[11].id)) &&
+                                                  RowNamed(p, "open:" + std::to_string(inv.satchel[11].id))->label ==
+                                                      "Item 1 (new)");
+    Fits(p, "loot inventory: fits");
+    eq::Navigate(&st, eq::ParseRow("next"));
+    p = eq::Build(st, in);
+    Check("loot inventory: the next part", Has(p, "6. ") && !Has(p, "1. NEW"));
+    eq::Navigate(&st, eq::ParseRow("sort"));
+    Check("loot inventory: sort by slot, back to the first part", st.sort == gr::SortBy::Slot && st.part == 0);
+    p = eq::Build(st, in);
+    Check("loot inventory: sorted by slot says so", Has(p, "by slot") && RowNamed(p, "sort")->label == "Sort: slot");
+    eq::Navigate(&st, eq::ParseRow("sort"));
+    eq::Navigate(&st, eq::ParseRow("sort"));
+    Check("loot inventory: the sort wraps round", st.sort == gr::SortBy::Newest);
+    // A kept weapon: refused without one of its type on you.
+    const gr::Item spear = inv.satchel[0];
+    eq::Navigate(&st, eq::ParseRow("open:" + std::to_string(spear.id)));
+    p = eq::Build(st, in);
+    Check("loot item: a kept weapon says what it acts on", Has(p, "Acts when you hold an enemy's spear."));
+    Check("loot item: none on you: greyed", RowNamed(p, "wear:" + std::to_string(spear.id)) &&
+                                               !RowNamed(p, "wear:" + std::to_string(spear.id))->enabled &&
+                                               Has(p, "None on you"));
+    in.present = {15};
+    p = eq::Build(st, in);
+    Check("loot item: one on you: it may", RowNamed(p, "wear:" + std::to_string(spear.id))->enabled &&
+                                               !Has(p, "None on you"));
+    Check("loot item: what it replaces", Has(p, "now: Epic enemy's spear (into the inventory)."));
+    Check("loot item: its perk in words", Has(p, "Perk: 10.0% lighter weapons of its kind"));
+    Fits(p, "loot item: fits");
+    NoJin(p, "loot item: gender-neutral");
+    // A charm: all three full: the first is swapped.
+    const gr::Item resolve = inv.satchel[1];
+    gr::Equip(inv, make(gr::Kind::Charm, gr::Rarity::Common, gr::Stat::ResolveGain, 0.05f, "Resolve charm"), &old);
+    st.id = resolve.id;
+    p = eq::Build(st, in);
+    Check("loot item: a charm, the slots full: swaps the first", Has(p, "Goes on as your Charm 1;") &&
+                                                                   Has(p, "A charm: its perk acts while worn."));
+}
+
 void TestEquipment() {
     namespace eq = ig::equip;
     namespace gr = tsv::gear;
@@ -375,10 +463,14 @@ void TestEquipment() {
     Check("worn: the mod's katana wins", Has(p, "Katana: Legendary katana"));
     Check("worn: the game's tanto", Has(p, "Tanto: your own tanto"));
     Check("worn: the game's bow", Has(p, "Bow: your half bow (tier 2)"));
-    Check("worn: the helmet", Has(p, "Helmet: "));
+    Check("worn: the helmet on the head line", Has(p, "Head: Common armour, Helmet"));
+    Check("worn: the paper doll's slots", Has(p, "Back: empty") && Has(p, "Armour: your own") &&
+                                              Has(p, "Belt: your own gadgets") && Has(p, "Charms: none"));
+    Check("worn: the stats line", Has(p, "Stats: your own"));
     Check("worn: the money", Has(p, "Supplies 140, flowers 12"));
-    Check("worn: the satchel row", RowNamed(p, "view:satchel") && RowNamed(p, "view:satchel")->label == "Satchel 1/6");
-    Check("worn: take off", RowNamed(p, "view:take off") && RowNamed(p, "view:take off")->enabled);
+    Check("worn: the inventory row", RowNamed(p, "view:inventory") &&
+                                         RowNamed(p, "view:inventory")->label == "Inventory 1/24");
+    Check("worn: the worn list", RowNamed(p, "view:take off") && RowNamed(p, "view:take off")->enabled);
     Check("worn: gadgets, materials, the game's gear", RowNamed(p, "view:gadgets & ammo") && RowNamed(p, "view:materials") &&
                                                          RowNamed(p, "view:the game's gear"));
     Check("worn: no jutsu page yet: greyed", RowNamed(p, "link:") && !RowNamed(p, "link:")->enabled);
@@ -390,19 +482,21 @@ void TestEquipment() {
     Check("worn: the jutsu link once its page is there", RowNamed(p, "link:Jutsu") && RowNamed(p, "link:Jutsu")->enabled);
 
     // Navigation by row ids.
-    eq::Navigate(&st, eq::ParseRow("view:satchel"));
-    Check("rows: to the satchel", st.view == eq::View::Satchel);
+    eq::Navigate(&st, eq::ParseRow("view:inventory"));
+    Check("rows: to the inventory", st.view == eq::View::Inventory);
     p = eq::Build(st, in);
-    Check("satchel: its item", Has(p, "1. Rare kunai pouch") && RowNamed(p, "open:9"));
-    Check("satchel: kept for all saves", Has(p, "Kept for all saves"));
-    Check("satchel: back", RowNamed(p, "view:worn") != nullptr);
-    Fits(p, "satchel: fits");
+    Check("inventory: its item", Has(p, "1. Rare kunai pouch") && RowNamed(p, "open:9"));
+    Check("inventory: kept with each save", Has(p, "Kept with each save"));
+    Check("inventory: back", RowNamed(p, "view:worn") != nullptr);
+    Check("inventory: one piece: no sort", RowNamed(p, "sort") && !RowNamed(p, "sort")->enabled);
+    Fits(p, "inventory: fits");
     eq::Navigate(&st, eq::ParseRow("open:9"));
     Check("rows: an item", st.view == eq::View::Item && st.id == 9);
     p = eq::Build(st, in);
     Check("item: wear and drop", RowNamed(p, "wear:9") && RowNamed(p, "wear:9")->enabled && RowNamed(p, "drop:9"));
-    Check("item: its perk", Has(p, "Perk: KunaiClipSize +2"));
-    Check("item: back to the satchel", RowNamed(p, "view:satchel") != nullptr);
+    Check("item: its perk", Has(p, "Perk: +2 kunai"));
+    Check("item: its source", Has(p, "Source: dropped"));
+    Check("item: back to the inventory", RowNamed(p, "view:inventory") != nullptr);
     NoJin(p, "item: gender-neutral");
     in.mode = gi::Mode::Probe;
     p = eq::Build(st, in);
@@ -415,8 +509,8 @@ void TestEquipment() {
     in.gearOn = true;
     st.id = 11;
     p = eq::Build(st, in);
-    Check("item: worn: to the satchel", RowNamed(p, "stash:11") && RowNamed(p, "stash:11")->enabled &&
-                                            RowNamed(p, "view:take off"));
+    Check("item: worn: to the inventory", RowNamed(p, "stash:11") && RowNamed(p, "stash:11")->enabled &&
+                                              RowNamed(p, "view:take off"));
     st.id = 99;
     p = eq::Build(st, in);
     Check("item: gone", Has(p, "no longer there"));
@@ -451,12 +545,14 @@ void TestEquipment() {
     Check("parse: wear", eq::ParseRow("wear:12").what == eq::RowAsk::What::Wear && eq::ParseRow("wear:12").id == 12);
     Check("parse: stash", eq::ParseRow("stash:3").what == eq::RowAsk::What::Stash);
     Check("parse: drop", eq::ParseRow("drop:4").what == eq::RowAsk::What::Drop);
+    Check("parse: sort", eq::ParseRow("sort").what == eq::RowAsk::What::Sort);
     Check("parse: link", eq::ParseRow("link:War table").what == eq::RowAsk::What::Link &&
                              eq::ParseRow("link:War table").page == "War table");
     Check("parse: nonsense", eq::ParseRow("wear:x").what == eq::RowAsk::What::None &&
                                  eq::ParseRow("wear:").what == eq::RowAsk::What::None &&
                                  eq::ParseRow("view:item").what == eq::RowAsk::What::None &&
                                  eq::ParseRow("link:").what == eq::RowAsk::What::None);
+    TestEquipmentLoot();
 }
 
 void TestPagesAndAsks() {

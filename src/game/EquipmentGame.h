@@ -62,6 +62,21 @@ struct SlotFeed {
 };
 SlotFeed SlotFeedNow();
 
+// equip-loot (docs/EQUIPMENT-LOOT.md 6): another part's file kept beside each save's record, as
+// <key><ext> in the records' folder (the gear inventory: GearGame, ".gear.json"), removed with
+// it. `save` gives its text when the game writes a slot ("": none written); `load` takes it when
+// the game reads one (`text` nullptr: none for that save; `apply` false: equipment.txt probe, log
+// only; `key` the save's key). Both run in the save hooks (the game's save thread) with
+// equipment's own lock held: they must never call back into equipment. Nothing with
+// equipment.txt off. At most 4; false when full.
+struct Attachment {
+    const wchar_t* ext = L"";
+    const char* name = "";
+    std::string (*save)() = nullptr;
+    void (*load)(const std::string* text, bool apply, const std::string& key) = nullptr;
+};
+bool Attach(const Attachment& a);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();
 

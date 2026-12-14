@@ -780,6 +780,19 @@ set_target_properties(gear_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the loot table v1 (src/game/Loot.h, header only; docs/EQUIPMENT-LOOT.md):
+# the drop chance and fortress level, the kind weights per class, the rarity bonus, a kept
+# weapon's type, the charms, every roll in its range, the kept item of a first take. Run:
+#   build\bin\loot_selftest.exe
+add_executable(loot_selftest tests/loot_selftest.cpp)
+target_include_directories(loot_selftest PRIVATE src)
+target_compile_options(loot_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(loot_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for equipment persistence (src/game/Equipment.h, header only; equipment.txt,
 # docs/EQUIPMENT-PERSISTENCE.md): the record's round trip and refusals, the atomic write, the
 # slot mapping by the save's bytes, the decisions on a load. Run:
