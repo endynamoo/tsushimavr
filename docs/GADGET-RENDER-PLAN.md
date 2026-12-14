@@ -143,3 +143,82 @@ game's shading"; they wait for what the owner says after the depth test.
 grip away from the gadgets), then a smoke bomb, then heal with D-pad down. Read the `gadget
 probe: thing` lines around each: a slot that gets `box LOADED` and new data during the throw
 is the way to (a).
+
+## 6. 2026-12-14: the root causes, and the fix (`fix/gadget-render`)
+
+The owner: "Can we finish shading and fix the z-depth of the gadgets, with research, so we can
+implement a root cause fix." `game_depth.txt` has been on by default since 2026-12-10.
+
+### 6.1 How they are drawn (unchanged)
+
+In the headset, after each eye's blit, over the finished game image (`HeadTracking.cpp`,
+`gadgetmesh::Draw`): their own depth buffer (forward-Z, `LESS`), alpha-0 stand-in shapes of the
+arms and torso (`kOccluderBall`, `kOccluderTube`), then each gadget, with the game's depth of the
+same present at `t2` (reverse-Z, copied in `FrameCapture.cpp` from the main
+`D32_FLOAT_S8X24_UINT` in state `0x40`), a pixel more than the bias (3 cm) behind the game's
+surface left out. Lit by the eye's game image around them (five reads) times a direction term.
+
+### 6.2 Why the depth was wrong [live, the owner's logs of 2026-12-13/14]
+
+1. **Upscaling: no depth at all.** `maindepth::Acquire` took the main depth only when it was the
+   presented image's size. Under the game's FSR quality modes the depth is the render size:
+   `the game's own resolution is now 1792x1920, its output 2688x2880` and `the main depth is
+   ... (1792x1920 format 20)` (12:05:18), after which every present missed:
+   `game depth: copies=17794 misses=93921` (12:40). The same in four of today's runs (1976x2112
+   under 2960x3168 too). So while upscaling the gadgets showed through every wall, fence and enemy.
+   With native AA (the render size is the image's) the copy worked (`misses` ~150 at load only).
+2. **The stand-in shapes** (bout 115) stayed on top of the game's depth: an 11 cm tube from the
+   hips to the chest and 5-6 cm tubes for the arms, thicker or thinner than the real armour, hid
+   belt and held gadgets where no arm was, or let them show where the arm was thinner.
+3. **Recordings** drew the window's meshes before the depth copy, so they had none.
+4. Not causes: the convention (reverse-Z, near 10 cm, measured), the eye (each present copies its
+   own depth into its own slot: under native stereo's two renders each eye gets the depth of its
+   own render; the old depth warp is the only mode without, and it is not used), the
+   frame (colour, depth and the meshes' camera are of one present). Left: the TAA/FSR jitter puts
+   the depth up to half a render pixel off the unjittered output; the 3 cm bias covers it inside
+   a surface, at silhouettes it is under a pixel.
+
+### 6.3 Why not (a), the game's own renderables
+
+- The game's carried things never hold a gadget: `gadget_probe.txt`'s log of the owner's run of
+  2026-12-13 (tsushimavr.9.log, 156 lines) shows only the katana (7), tanto (6), bow (10),
+  quiver (13), the sheaths (41, 42) and the grapple (25, no model) change, through throws and
+  heals. There is no prop for a kunai, gourd or bomb to hang on a joint (section 1).
+- Drawing into the game's G-buffer needs its pass's root signature, targets and constants; the
+  native stereo work (docs/NATIVE-STEREO.md B12/B13) has shown how much of that state the two
+  renders share and how fragile it is. Not this week.
+
+So (b) is the root-cause path: our pass with the game's own depth at every size, the game's own
+surfaces instead of stand-ins, and the game's own light direction.
+
+### 6.4 What was built (words in `game_depth.txt`, each on by default)
+
+- `scaled=1`: the main depth is taken when it is the image's size, **or** the game's render size
+  under its upscaler (not larger, at least a third across, the same shape within 1%:
+  `gamedepth::DepthFitsImage`). The shader already reads the depth by its own size (stretched).
+  The old depth warp (Part A) needs the image's size and checks it (`SlotDepthIsImageSize`).
+  Log: `game depth: the main depth 1792x1920 for the 2688x2880 image: the game's render size
+  under its upscaler, copied and read stretched (scaled=1)`, and `game depth: the gadget meshes
+  are hidden behind the game's surfaces (its depth of the same image, at the game's render size
+  under its upscaler, read stretched)`.
+- `occluders=auto`: a draw that has the game's depth leaves the stand-in shapes out (the game's
+  depth has his real arms, hands and armour). Without the game's depth they are drawn as before.
+  `occluders=keep` draws them anyway.
+- `light=game`: the direction term is the game's own directional light (the sun, or the moon at
+  night): the time-of-day state `+0x14AD970`, `+0x90`, blended by `+0x65A830` from the sun
+  `+0x10` and the moon `+0x70` (`render/SceneLight.h`, both places checked by their bytes at the
+  first use). Turned to the sign that points up. The image's light around stays (it carries the
+  game's shadow and exposure). Log once `gadget light: the game's directional light ... found`,
+  and every 10 s `gadget light: the game's light raw (x, y, z), toward it (...)`.
+  `light=above`: the fixed light, as before.
+- Recordings: the depth copy is recorded before the window's meshes, which now use it too.
+
+Cost: none new on the GPU (the same one copy per present; the render-size depth is smaller, 13.8
+MB instead of 31 MB at 2688x2880 under FSR quality); a few fewer draws (the stand-ins); one 12-byte read per
+image on the CPU.
+
+### 6.5 Still approximate
+
+The gadgets do not cast or receive the game's shadows: a gadget in a shadowed spot gets the
+darker image around it, but no shadow edge across it. That needs the sun's cascades (shared with
+native stereo's shadow work) or the G-buffer: beta+.

@@ -828,6 +828,27 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     const bool hudNothing = hudsplit::Choose(hudsplit::Working(), haveBeforeUi) ==
                             hudsplit::HudSource::Nothing;
     const bool strip = tracing && RecordStrip(slot, device.Get(), backbuffer, source);
+    // Native stereo (native_stereo.txt with depth_state=) or the gadget meshes' depth
+    // (game_depth.txt): the main depth of this same frame, on the same queue after the game's own
+    // work, into the slot's depth texture. Its barriers move the game's buffer from the state the
+    // file gives to COPY_SOURCE and back (GameDepthCopy.h). Recorded before the window's meshes
+    // (fix/gadget-render), so recordings show them behind the game's surfaces as the headset does.
+    bool depthCopied = false;
+    if (maindepth::CopyWanted()) {
+        if (ID3D12Resource* main = maindepth::Acquire(static_cast<uint32_t>(shown.Width),
+                                                      shown.Height)) {
+            // native_stereo.txt's state, or game_depth.txt's (the gadget meshes').
+            uint32_t state = 0;
+            bool byBuffer = false;
+            depthCopied = maindepth::CopyState(&state, &byBuffer) &&
+                          slot.depth.Record(device.Get(), slot.list.Get(), main,
+                                            static_cast<D3D12_RESOURCE_STATES>(state),
+                                            byBuffer ? gamedepth::CopyWay::Buffer
+                                                     : gamedepth::CopyWay::Direct);
+            main->Release();
+        }
+        maindepth::NoteCopy(depthCopied);
+    }
     // After the copy: the headset draws its own.
     D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
     D3D12_RESOURCE_STATES slotState = D3D12_RESOURCE_STATE_COPY_DEST;
@@ -870,8 +891,16 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                 slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             slot.list->ResourceBarrier(1, &read);
             slotState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            // game_depth.txt: the game's depth of this image, copied above (as the headset's).
+            const gamedepth::FileSettings windowDepth = maindepth::GameDepth();
+            gadgetmesh::GameDepthInput windowDepthInput;
+            windowDepthInput.texture = slot.depth.Texture();
+            windowDepthInput.params = gamedepth::ParamsFor(windowDepth.depth);
+            windowDepthInput.dropOccluders = !windowDepth.keepOccluders;
+            const bool windowUsesDepth = depthCopied && windowDepth.depth.on && windowDepthInput.texture;
             s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(shown.Width),
-                          static_cast<uint32_t>(shown.Height), slot.texture.Get());
+                          static_cast<uint32_t>(shown.Height), slot.texture.Get(),
+                          windowUsesDepth ? &windowDepthInput : nullptr);
         }
     }
     // Chi-Homura's own fire, where the 3D view is (recordings: window_sparks.txt).
@@ -954,27 +983,6 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
         Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};
     slot.list->ResourceBarrier(2, end);
-    // Native stereo (native_stereo.txt with depth_state=) or the gadget meshes' depth
-    // (game_depth.txt): the main depth of this same frame, on the same queue after the game's own
-    // work, into the slot's depth texture. Its barriers move the game's buffer from the state the
-    // file gives to COPY_SOURCE and back (GameDepthCopy.h). The window's meshes above are drawn
-    // before it, so recordings show them without the game's depth.
-    bool depthCopied = false;
-    if (maindepth::CopyWanted()) {
-        if (ID3D12Resource* main = maindepth::Acquire(static_cast<uint32_t>(shown.Width),
-                                                      shown.Height)) {
-            // native_stereo.txt's state, or game_depth.txt's (the gadget meshes').
-            uint32_t state = 0;
-            bool byBuffer = false;
-            depthCopied = maindepth::CopyState(&state, &byBuffer) &&
-                          slot.depth.Record(device.Get(), slot.list.Get(), main,
-                                            static_cast<D3D12_RESOURCE_STATES>(state),
-                                            byBuffer ? gamedepth::CopyWay::Buffer
-                                                     : gamedepth::CopyWay::Direct);
-            main->Release();
-        }
-        maindepth::NoteCopy(depthCopied);
-    }
     if (FAILED(slot.list->Close())) {
         skip();
         return;
