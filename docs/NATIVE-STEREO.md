@@ -2890,7 +2890,8 @@ tested setup is now what the launcher and the shipped defaults give:
   tile_left=0`, one a line (`LauncherCore.h TSV_NATIVE_STEREO_WORDS`). Not in it:
   `shadow_probe` (diagnostics) and `fog_composite` (not headset-tested yet).
 - **`stereo_profile.txt`** (shipped, and `StereoProfile.h Settings`): `grass 4`, `flowers 6`,
-  `far 1.5`, `bushes 1.5`, `shadows 2`, `near game`, `lod 3`.
+  `far 1.5`, `bushes 1.5`, `shadows 1`, `near game`, `lod 3` (`shadows 2` made the tree-top
+  shadow shapes flicker: the owner, 14:22).
 - **Anti-aliasing**: FSR 4 per eye (the owner: "looks great"). With native stereo the launcher's
   Automatic VR anti-aliasing is the game's FSR native AA, and `upscale.txt` becomes
   `fsr per_eye sharpen 0.3` (docs/UPSCALE.md "The launcher's automatic choice"). SMAA stays

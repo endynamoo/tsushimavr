@@ -1505,7 +1505,7 @@ void TestGuardAndHeadset() {
               ShippedText(L"upscale.txt") == std::string("sharpen 0.6\n"));
     Check("stereo profile: the tested set is the default",
           ShippedText(L"stereo_profile.txt") ==
-              std::string("grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 2\nnear game\nlod 3\n"));
+              std::string("grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"));
     Check("vr aa: high pixels", HighPixels("eye\n", 1440) && HighPixels("", 2160) && !HighPixels("match\n", 1440) &&
                                     !HighPixels("", 1440));
 

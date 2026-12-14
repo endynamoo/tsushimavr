@@ -37,9 +37,9 @@ bool Near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps;
 void Words() {
     Settings s = Parse(false, "grass 4");
     // The owner's headset-tested set (2026-12-14): grass 4, flowers 6, far 1.5, bushes 1.5,
-    // shadows 2, near game, lod 3.
+    // shadows 1 (2 flickered the tree-top shadows), near game, lod 3.
     Check(!s.file && s.on && s.grass == 4.0f && s.flowers == 6.0f && s.farLayer == 1.5f &&
-              s.bushes == 1.5f && s.shadows == 2.0f && s.nearShadows == kNearGame && s.lod == 3.0f,
+              s.bushes == 1.5f && s.shadows == 1.0f && s.nearShadows == kNearGame && s.lod == 3.0f,
           "no file: the defaults, in force (near: the game's)");
     s = Parse(true, "");
     Check(s.file && s.on && s.grass == 4.0f, "an empty file: the defaults");
@@ -57,7 +57,7 @@ void Words() {
     Check(s.nearShadows == kNearGame, "near off is near game");
     s = Parse(true, "grass 9\nflowers 0\nnear 10\nlod 0.1\nshadows x\n");
     Check(s.grass == 4.0f && s.flowers == 6.0f && s.nearShadows == kNearGame && s.lod == 3.0f &&
-              s.shadows == 2.0f,
+              s.shadows == 1.0f,
           "out of range or not a number: the defaults");
     s = Parse(true, "# grass 4\ngrass 1.5 # a note\nnear 1\nnear 2\n");
     Check(s.grass == 1.5f && s.nearShadows == 2.0f, "comments, the last wins");
@@ -94,7 +94,7 @@ void Layers_() {
               a.align,
           "in force: the profile's layers, align kept");
     Check(SunShadows(2.0f, s, false) == 2.0f, "sun shadows: the file's when not in force");
-    Check(SunShadows(1.0f, s, true) == 2.0f, "sun shadows: the profile's in force");
+    Check(SunShadows(2.0f, s, true) == 1.0f, "sun shadows: the profile's in force");
 }
 
 void Splits() {
