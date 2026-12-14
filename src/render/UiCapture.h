@@ -24,6 +24,10 @@ void Init(const std::wstring& dir, bool splitOn);
 // ui_window.txt was there at start and the split is on (the hooks are in), not turned off by a
 // fault.
 bool Working();
+// fix/ui-window-handoff: the capture is off for the rest of the session (the window hides; the
+// eyes and the floating screen get today's images), with the reason in one log line. From the
+// present thread when the capture's copy of an image failed (render/CaptureRecovery.h).
+void StandDown(const char* why);
 // The extra command list slots the capture needs hooked (the viewports and scissors, at scale 2).
 bool WantsViewportHooks();
 

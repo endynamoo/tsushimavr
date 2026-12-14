@@ -579,6 +579,13 @@ void Init(const std::wstring& dir, bool splitOn) {
 }
 
 bool Working() { return Active(); }
+
+void StandDown(const char* why) {
+    if (!g_config.on || g_broken.exchange(true, std::memory_order_acq_rel)) return;
+    Log("ui window: the UI capture stands down for this session (%s): the window hides, the eyes and "
+        "the floating screen get the images as without ui_window.txt",
+        why ? why : "no reason given");
+}
 bool WantsViewportHooks() { return Active() && g_config.scale != 1; }
 bool Inside() { return t_inside; }
 bool MenusInWindow() { return g_config.menusInWindow; }
