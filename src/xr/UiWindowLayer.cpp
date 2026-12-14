@@ -1,6 +1,7 @@
 #include "xr/UiWindowLayer.h"
 
 #include <cmath>
+#include <initializer_list>
 #include <vector>
 
 #include "common/Log.h"
@@ -408,9 +409,9 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap, const S
     g_acquired = true;
     layerstall::Chains().Acquire(layerstall::Chain::UiWindow);
 
-    // The capture's textures rest in COMMON and are promoted to a read by the draw (and decay back
-    // when the list has run): render/UiWindowShared.h. The previous frame's reads are done (the XR
-    // thread waits for its list), so the two views are written again here.
+    // The capture's textures rest in COMMON: moved to a shader read here and back to COMMON after
+    // the draws (render/UiWindowShared.h). The previous frame's reads are done (the XR thread waits
+    // for its list), so the two views are written again here.
     WriteSrv(0, stub ? nullptr : source.black, source.format);
     WriteSrv(1, stub ? nullptr : (source.white ? source.white : source.black), source.format);
     g_decode = uw::DecodeFor(IsSrgb(g_format), IsSrgb(source.format));
@@ -426,6 +427,18 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap, const S
     ID3D12DescriptorHeap* heaps[] = {g_srvHeap};
     list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootDescriptorTable(0, g_srvHeap->GetGPUDescriptorHandleForHeapStart());
+    D3D12_RESOURCE_BARRIER reads[2]{};
+    UINT readCount = 0;
+    for (ID3D12Resource* r : {stub ? nullptr : source.black, stub ? nullptr : source.white}) {
+        if (!r) continue;
+        D3D12_RESOURCE_BARRIER& b = reads[readCount++];
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = r;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    }
+    if (readCount) list->ResourceBarrier(readCount, reads);
 
     g_aspect = floatui::ImageAspect(stub ? want.width : source.meta.width, stub ? want.height : source.meta.height);
     g_gameFrame = source.meta.gameFrame;
@@ -443,6 +456,11 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap, const S
                     static_cast<float>(g_stripW), static_cast<float>(g_stripH), 0.0f, 1.0f};
         Draw(list, viewport, g_strip, uitex::kNoRect, uitex::kNoRect, stub, source);
     }
+    for (UINT i = 0; i < readCount; ++i) {
+        reads[i].Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        reads[i].Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+    }
+    if (readCount) list->ResourceBarrier(readCount, reads);
     if (heap) {
         ID3D12DescriptorHeap* back[] = {heap};
         list->SetDescriptorHeaps(1, back);

@@ -12,8 +12,9 @@
 //     the window only, at the screen's very place: never twice, never beside its backdrop. The
 //     recenter (the right stick's hold) places the screen, and so the window, in front again;
 //   - the HUD in play: a band low in view that follows the body lazily (hud.txt's distance,
-//     tilt, threshold, reanchor, smooth and follow_pitch, xr/HudLayout.h Anchor), with the
-//     middle left to the eyes (xr/WorldUi.h draws the prompts there, out of a fight);
+//     tilt, threshold, reanchor, smooth and follow_pitch, xr/HudLayout.h Anchor), with the whole
+//     UI on it: the HUD's quads and the eyes' world UI (xr/WorldUi.h) are left out meanwhile
+//     (`hud_hole` leaves the band's middle to the eyes instead);
 //   - the subtitles' strip, when the source finds the band: low and in the middle, readable,
 //     following the head's turn a little sooner than the HUD.
 //
@@ -51,7 +52,10 @@ struct Settings {
     // The HUD band (its distance and following are hud.txt's).
     float hudWidth = 64.0f;     // degrees across
     float hudDrop = 8.0f;       // degrees below hud.txt's tilt
-    float hudHole = 0.24f;      // share of each side kept; the middle is the eyes' (0: none)
+    // The band's middle left to the eyes' world UI (xr/WorldUi.h: the prompts where the game puts
+    // them, out of a fight): the share of each side the band keeps. 0 (the default): the band has
+    // the whole UI and the eyes draw none of it (EyesLeaveUi), so nothing is shown twice.
+    float hudHole = 0.0f;
     // The subtitles' strip.
     float subtitleDistance = 1.6f;  // m
     float subtitleSize = 64.0f;     // degrees the whole image would be at the strip's scale
@@ -192,6 +196,8 @@ inline Mode ChooseMode(const Settings& s, const Inputs& in, const char** reason)
 
 // The HUD's quads are left out under the HUD band.
 inline bool ReplacesHudQuads(Mode m) { return m == Mode::Hud; }
+// The eyes' world UI (xr/WorldUi.h) is left out under a band that has the whole UI (no hole).
+inline bool EyesLeaveUi(Mode m, const Settings& s) { return m == Mode::Hud && !(s.hudHole > 0.0f); }
 
 // The test card's subtitles band, where the game puts its own.
 inline constexpr uitex::Rect kStubSubtitles{0.2f, 0.84f, 0.8f, 0.95f};

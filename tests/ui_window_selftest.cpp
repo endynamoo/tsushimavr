@@ -120,6 +120,12 @@ void TestMode() {
     s.hud = false;
     Check("mode: hud = 0", ChooseMode(s, in, nullptr) == Mode::Hidden);
     Check("replace: the HUD band replaces the HUD quads", ReplacesHudQuads(Mode::Hud) && !ReplacesHudQuads(Mode::Menu));
+    Settings e;
+    Check("replace: the band with the whole UI leaves the eyes without it", EyesLeaveUi(Mode::Hud, e));
+    Check("replace: the eyes keep it on the screen and when hidden",
+          !EyesLeaveUi(Mode::Menu, e) && !EyesLeaveUi(Mode::Hidden, e));
+    e.hudHole = 0.24f;
+    Check("replace: hud_hole leaves the middle to the eyes", !EyesLeaveUi(Mode::Hud, e));
 }
 
 // --- Rects --------------------------------------------------------------------------------
@@ -148,6 +154,8 @@ void TestRects() {
     Check("subtitles: the stub's band", Near(SubtitleRect(s, Mode::Hud, uitex::Meta{}).v0, kStubSubtitles.v0));
 
     Settings h;
+    Check("hole: none by default (the band has the whole UI)", uitex::Empty(HudHole(h, Mode::Hud)));
+    h.hudHole = 0.24f;
     const uitex::Rect hole = HudHole(h, Mode::Hud);
     Check("hole: the middle, the HUD's band share each side",
           Near(hole.u0, h.hudHole) && Near(hole.u1, 1.0f - h.hudHole) && Near(hole.v0, h.hudHole));
