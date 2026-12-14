@@ -132,6 +132,7 @@ ID3D12Resource* SlotDepth(int slot);
 struct Stats {
     uint64_t submitted = 0;
     uint64_t skipped = 0;
+    uint64_t failed = 0;  // of the skipped: a slot's recording failed (CaptureRecovery.h)
     uint64_t shown = 0;     // Acquire calls that returned a new image
     uint64_t repeated = 0;  // Acquire calls that returned the held image again
     uint64_t shownImages = 0;  // distinct images shown (a new pair is 2, a mono image 1)

@@ -729,6 +729,20 @@ set_target_properties(seamless_boot_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# fix/ui-window-handoff: a failed capture slot costs one image, never the session
+# (src/render/CaptureRecovery.h), the UI capture stands down, the window hides, and the seamless
+# boot's hand-off needs the projection. Run:
+#   build\bin\capture_recovery_selftest.exe
+add_executable(capture_recovery_selftest tests/capture_recovery_selftest.cpp)
+target_include_directories(capture_recovery_selftest PRIVATE src)
+target_compile_options(capture_recovery_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(capture_recovery_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX= _CRT_SECURE_NO_WARNINGS)
+set_target_properties(capture_recovery_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the VR main menu (src/game/VrMainMenu.h, VrMainMenuPanel.h,
 # src/render/MenuRealm.h, header only): the realm, the switch, Auto load, the boot's decision,
 # the laser's hit and the menu's states. Run:
