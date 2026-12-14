@@ -152,6 +152,7 @@ struct Status {
     // Live, from the game's FSR frame-generation calls (render/FrameGenPolicy.h): it asked for
     // it ON and the mod kept it in passthrough; or a call was left alone (not AMD's layout).
     bool frameGenHeld = false, frameGenLeftAlone = false;
+    bool frameGenPerEye = false;  // game-fg: the game's frame generation runs per eye (GameFrameGenGame.h)
     std::string provider;          // the FidelityFX watch's name of the upscaler ("" unknown)
     uint32_t gameWidth = 0, gameHeight = 0;      // the game's image (backbuffer)
     uint32_t renderWidth = 0, renderHeight = 0;  // the upscaler's input, when watched
@@ -234,6 +235,8 @@ inline Line FrameGenLine(const Status& s) {
     const std::string repeated = Printf(", reproj %.0f/s", s.repeatedPerSecond);
     // FSR's: kept in passthrough by the mod in VR, so it makes no frames (yellow: the game's
     // menu still has it on). DLSS-G is not held off yet (red), nor a call the mod left alone.
+    // game-fg: the game's own frame generation, per eye in the headset (green).
+    if (s.frameGenPerEye && !s.frameGenLeftAlone) return {"Frame gen: game ON, per eye" + repeated, kGreen};
     if (s.frameGenHeld && !s.frameGenLeftAlone) {
         return {"Frame gen: game ON, held off in VR" + repeated, kYellow};
     }

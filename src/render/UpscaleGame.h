@@ -54,6 +54,7 @@ struct GameView {
     bool frameGenSeen = false;       // its frame-generation configure calls arrive
     bool frameGenHeld = false;       // the last asked for it ON and the mod kept it in passthrough
     bool frameGenLeftAlone = false;  // the last did not read as AMD's layout: not sent on
+    bool frameGenPerEye = false;     // game-fg: the game's frame generation runs per eye now (GameFrameGenGame.h)
 };
 GameView Game();
 

@@ -1,0 +1,214 @@
+// Offline checks for game-fg, the game's own frame generation per eye in VR (game_fg.txt,
+// render/GameFrameGen.h, docs/UPSCALE.md "The game's frame generation per eye"): the mode and its
+// reasons, the configure copies for the game's context and the twin, the pairing of the game's
+// present-time generation with its prepare, each eye's ring, and a native-stereo session where
+// every prepare and generation lands on its own eye's context.
+//   build\bin\game_fg_selftest.exe
+
+#include <cstdio>
+#include <cstring>
+
+#include "render/GameFrameGen.h"
+#include "render/Upscale.h"
+
+using namespace tsv;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+void TestWords() {
+    using namespace gamefg;
+    Check("words: no file", !Parse(false, "debug=1").there && !Parse(false, "debug=1").debug);
+    Check("words: empty file is per eye, no marks", Parse(true, "").there && !Parse(true, "").debug);
+    Check("words: debug", Parse(true, "debug=1\n").debug && !Parse(true, "debug=1\n").debugView);
+    Check("words: debug_view", Parse(true, "debug_view=1").debugView);
+}
+
+void TestMode() {
+    using namespace gamefg;
+    ModeIn in;
+    HoldWhy why = HoldWhy::None;
+    Check("mode: flat is the game's own", Choose(in, &why) == Mode::Flat && why == HoldWhy::None);
+    in.vr = true;
+    Check("mode: no switch holds off", Choose(in, &why) == Mode::HoldOff && why == HoldWhy::NoSwitch);
+    in.switchOn = true;
+    Check("mode: alternating eyes hold off", Choose(in, &why) == Mode::HoldOff && why == HoldWhy::NotNative);
+    in.native = true;
+    Check("mode: no FSR per eye holds off", Choose(in, &why) == Mode::HoldOff && why == HoldWhy::NoPerEye);
+    in.perEye = true;
+    Check("mode: no game context yet holds off", Choose(in, &why) == Mode::HoldOff && why == HoldWhy::NoGameContext);
+    in.gameContext = true;
+    Check("mode: no twin holds off", Choose(in, &why) == Mode::HoldOff && why == HoldWhy::NoTwin);
+    in.twin = true;
+    Check("mode: all there routes per eye", Choose(in, &why) == Mode::Route && why == HoldWhy::None);
+    for (HoldWhy w : {HoldWhy::NoSwitch, HoldWhy::NotNative, HoldWhy::NoPerEye, HoldWhy::NoTwin, HoldWhy::NoGameContext}) {
+        Check("mode: each reason has words", std::strlen(HoldText(w)) > 10);
+    }
+}
+
+framegen::ConfigureDescFrameGen GameConfigure() {
+    framegen::ConfigureDescFrameGen d{};
+    d.header.type = framegen::kConfigureFrameGen;
+    d.swapChain = reinterpret_cast<void*>(0x1234);
+    d.presentCallback = reinterpret_cast<void*>(0x5678);
+    d.frameGenerationEnabled = 1;
+    d.hudLessColor.resource = reinterpret_cast<void*>(0x9abc);
+    d.generationRect = {0, 96, 0, 0};  // the game's odd rectangle (2026-12-14 log)
+    d.frameID = 42;
+    return d;
+}
+
+void TestConfigure() {
+    using namespace gamefg;
+    const framegen::ConfigureDescFrameGen d = GameConfigure();
+    Settings s;
+    s.there = true;
+    const framegen::ConfigureDescFrameGen game = GameCopy(d, s);
+    Check("configure: the game's context keeps the proxy", game.swapChain == d.swapChain);
+    Check("configure: the proxy in passthrough", game.frameGenerationEnabled == 0);
+    Check("configure: the game's present callback kept", game.presentCallback == d.presentCallback);
+    Check("configure: no HUD-less colour (the eye's own image is used)", game.hudLessColor.resource == nullptr);
+    Check("configure: the odd rectangle sent empty", framegen::RectEmpty(game.generationRect));
+    Check("configure: the game's frame ID", game.frameID == 42);
+    const framegen::ConfigureDescFrameGen twin = TwinCopy(d, s);
+    Check("configure: the twin has no swapchain or callbacks",
+          twin.swapChain == nullptr && twin.presentCallback == nullptr && twin.frameGenerationCallback == nullptr);
+    Check("configure: the twin generates", twin.frameGenerationEnabled == 1);
+    Check("configure: the twin never tells a swapchain", (twin.flags & fsrfg::kFlagNoSwapchainNotify) != 0);
+    Check("configure: the twin has no HUD-less colour", twin.hudLessColor.resource == nullptr);
+    Check("configure: the twin's type and frame ID", twin.header.type == framegen::kConfigureFrameGen &&
+                                                         twin.header.next == nullptr && twin.frameID == 42);
+    s.debug = true;
+    s.debugView = true;
+    const uint32_t marks = fsrfg::kFlagDebugTearLines | fsrfg::kFlagDebugResetIndicators | fsrfg::kFlagDebugView;
+    Check("configure: debug marks on both eyes", (GameCopy(d, s).flags & marks) == marks &&
+                                                     (TwinCopy(d, s).flags & marks) == marks);
+    Check("configure: the game's context never gets no-swapchain", (GameCopy(d, s).flags & fsrfg::kFlagNoSwapchainNotify) == 0);
+    const framegen::ConfigureDescFrameGen again = GameCopy(d, s);
+    Check("configure: the copies still read as AMD's layout",
+          framegen::Decide(true, &again.header, &again).verdict == framegen::Verdict::AlreadyOff);
+}
+
+void TestFifo() {
+    using namespace gamefg;
+    PrepareFifo f;
+    Prepared p;
+    Check("fifo: empty has nothing", !f.Pop(1, &p));
+    f.Push({0, 10, true});
+    f.Push({1, 11, false});
+    Check("fifo: the left prepare's generation", f.Pop(10, &p) && p.eye == 0 && p.reset && f.Size() == 1);
+    Check("fifo: the right prepare's generation", f.Pop(11, &p) && p.eye == 1 && !p.reset && f.Size() == 0);
+    f.Push({0, 12, false});
+    f.Push({1, 13, false});
+    f.Push({0, 14, false});
+    Check("fifo: a later frame ID drops the older ones", f.Pop(14, &p) && p.eye == 0 && f.Size() == 0 &&
+                                                             f.TakeDropped() == 2);
+    Check("fifo: an unknown frame ID takes nothing", !f.Pop(99, &p));
+    for (uint64_t i = 0; i < PrepareFifo::kMax + 3; ++i) f.Push({static_cast<int>(i & 1), 100 + i, false});
+    Check("fifo: bounded", f.Size() == PrepareFifo::kMax && f.TakeDropped() == 3);
+    Check("fifo: the oldest kept is the fourth", f.Pop(103, &p) && p.frameId == 103);
+}
+
+void TestRing() {
+    using namespace gamefg;
+    RingState r;
+    bool all[kRing] = {true, true, true, true};
+    const int a = PickFree(r, all);
+    Check("ring: a free entry", a >= 0);
+    r.state[a] = EntryState::Recorded;
+    r.ticket[a] = ++r.next;
+    uint32_t stale = 0;
+    Check("ring: the capture takes it", TakeForCapture(r, &stale) == a && stale == 0 && r.state[a] == EntryState::Submitted);
+    Check("ring: found by its ticket", FindSubmitted(r, r.ticket[a]) == a && FindSubmitted(r, 0) == -1);
+    // Two recorded before one capture: the newest is taken, the older freed (never run).
+    const int b = PickFree(r, all);
+    r.state[b] = EntryState::Recorded;
+    r.ticket[b] = ++r.next;
+    const int c = PickFree(r, all);
+    Check("ring: not an entry waiting for its capture", c >= 0 && c != b && c != a);
+    r.state[c] = EntryState::Recorded;
+    r.ticket[c] = ++r.next;
+    Check("ring: the newest recorded is captured", TakeForCapture(r, &stale) == c && stale == 1 &&
+                                                       r.state[b] == EntryState::Free);
+    // The two newest submitted (a, c) are kept for the headset; the GPU's busy ones too.
+    bool usable[kRing] = {false, false, false, false};  // the free ones only: the rest still on the GPU
+    for (uint32_t i = 0; i < kRing; ++i) usable[i] = r.state[i] == EntryState::Free;
+    const int d = PickFree(r, usable);
+    Check("ring: the two newest shown are kept even when done", PickFree(r, all) != a && PickFree(r, all) != c);
+    Check("ring: not the two newest shown, not the GPU's", d >= 0 && d != a && d != c && r.state[d] == EntryState::Free);
+    bool none[kRing] = {false, false, false, false};
+    Check("ring: none usable is -1", PickFree(r, none) == -1);
+    Check("ring: no capture without a recording", TakeForCapture(r, &stale) == -1);
+}
+
+// A native-stereo session: each tick the left render's prepare, then the right's (a right-eye
+// render started), each followed by its present-time generation; menus between. Every routed
+// prepare and generation is the eye's own, and the generation's eye always matches the prepare's.
+void TestSession() {
+    using namespace gamefg;
+    upscale::EyeRouter router;
+    PrepareFifo fifo;
+    uint64_t frameId = 0, rightRenders = 0, now = 1000;
+    int wrong = 0, routed[2] = {0, 0}, generated[2] = {0, 0}, unpaired = 0, firstResets[2] = {0, 0};
+    bool seen[2] = {false, false};
+    for (int tick = 0; tick < 2000; ++tick) {
+        const bool pairs = (tick / 300) % 3 != 2;  // a menu every third stretch
+        now += 33;
+        for (int render = 0; render < (pairs ? 2 : 1); ++render) {
+            const int eye = render;
+            if (eye == 1) ++rightRenders;
+            ++frameId;  // the game's frame ID: + 1 at each prepare (its +0x78)
+            upscale::RouteIn in;
+            in.twin = true;
+            in.pairs = pairs;
+            in.rightRenders = rightRenders;
+            in.gameFrameMs = eye ? 0.1f : 33.0f;
+            in.nowMs = now + static_cast<uint64_t>(render);
+            const upscale::Route r = router.Next(in);
+            if (!r.routed) {
+                fifo.Clear();
+                continue;  // the game's own calls (the proxy in passthrough)
+            }
+            if (r.eye != eye) ++wrong;
+            ++routed[r.eye];
+            if (r.reset && !seen[r.eye]) ++firstResets[r.eye];
+            seen[r.eye] = true;
+            fifo.Push({r.eye, frameId, r.reset});
+            // The present-time generation carries the frame ID of its prepare.
+            Prepared p;
+            if (!fifo.Pop(frameId, &p)) {
+                ++unpaired;
+                continue;
+            }
+            if (p.eye != eye) ++wrong;
+            ++generated[p.eye];
+        }
+    }
+    Check("session: no prepare or generation on the other eye's context", wrong == 0);
+    Check("session: both eyes routed", routed[0] > 1000 && routed[1] > 1000 && routed[0] == routed[1]);
+    Check("session: every generation paired", unpaired == 0 && generated[0] == routed[0] && generated[1] == routed[1]);
+    Check("session: each eye starts with a fresh history", firstResets[0] == 1 && firstResets[1] == 1);
+}
+
+}  // namespace
+
+int main() {
+    TestWords();
+    TestMode();
+    TestConfigure();
+    TestFifo();
+    TestRing();
+    TestSession();
+    std::printf("game_fg_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}

@@ -12,6 +12,7 @@
 #include "core/SwitchFiles.h"
 #include "render/FsrFrameGen.h"
 #include "render/GameDepthCopy.h"
+#include "render/GameFrameGenGame.h"  // game-fg
 #include "render/UpscaleGame.h"
 
 namespace tsv::fsrfg {
@@ -154,6 +155,10 @@ struct Xr {
     bool pending = false;  // a new pair to generate for in Record
     capture::Frame frames[2];
     bool showing = false;
+    // game-fg: the made frames come from the game's own frame generation per eye
+    // (render/GameFrameGenGame.h): already made at each eye's capture; this file paces and shows them.
+    bool game = false;
+    bool loggedGame = false;
     ID3D12Device* device = nullptr;
     ID3D12DescriptorHeap* heap = nullptr;
     UINT srvSize = 0;
@@ -227,12 +232,13 @@ void Report(Xr& x) {
                  x.rate.Divided() ? " (DIVIDED by the runtime's own spacewarp, e.g. Virtual Desktop's SSW: a "
                                     "pair every frame the mod gets, nothing to put between)"
                                   : "");
-        Log("fsr framegen: 10 s: %s; %.1f real pairs/s, %.1f made pairs/s, %.1f headset frames/s (%.1f/s of "
+        Log("fsr framegen: 10 s (made by %s): %s; %.1f real pairs/s, %.1f made pairs/s, %.1f headset frames/s (%.1f/s of "
             "them a matched pair) of which %.1f/s showed a made frame; added latency avg %.1f ms (the real pair %.2f headset frames later, %.1f ms "
             "a frame); %.2f headset frames a pair; the dispatches' CPU time avg %.2f ms, most %.2f ms; failed "
             "%u, no inputs %u (ticket not found), pairs at the headset's rate (nothing made) %u; game "
             "thread: %u copies (%u failed), presents with one dispatch before %u, with another count %u",
-            rate, x.pairs / s, x.made / s, x.frames10 / s, x.usable10 / s, x.shownMade / s,
+            x.game ? "the game's frame generation per eye (game fg)" : "the mod's own (fsr_framegen.txt)", rate,
+            x.pairs / s, x.made / s, x.frames10 / s, x.usable10 / s, x.shownMade / s,
             x.addedCount ? x.addedMsSum / x.addedCount : 0.0,
             x.addedCount && period > 0.0 ? x.addedMsSum / x.addedCount / period : 0.0, period,
             x.pacer.FramesPerPair(), x.cpuCount ? x.cpuMsSum / x.cpuCount : 0.0, x.cpuMsMost, x.failed,
@@ -639,8 +645,18 @@ void Frame(ID3D12Device* device, const std::wstring& dir, GateIn gate, const cap
     x.showing = false;
     x.pending = false;
     ReadSwitch(x, dir, false);
+    // game-fg: the game's own frame generation per eye is THE frame generation when it runs; the
+    // mod's own (fsr_framegen.txt) waits meanwhile.
+    const bool game = gamefg::Active();
+    if (game != x.game) {
+        x.game = game;
+        x.pacer.Reset();
+        for (EyeFg& f : x.eye) f.havePrevious = false;
+        Log("fsr framegen: the made frames now come from %s", game ? "the game's own frame generation per eye (game fg)"
+                                                                    : "the mod's own path (fsr_framegen.txt), or none");
+    }
     Report(x);
-    if (!x.settings.there) {
+    if (!x.settings.there && !x.game) {
         x.pacer.Reset();
         return;
     }
@@ -689,6 +705,34 @@ void Frame(ID3D12Device* device, const std::wstring& dir, GateIn gate, const cap
                    : "nothing made now: the pairs come every headset frame");
     }
     x.pending = newPair && worth && x.eye[0].havePrevious && x.eye[1].havePrevious;
+    if (x.game) {
+        // game-fg: both eyes' made frames were made at their captures (the slots' fence covers them).
+        bool both = false;
+        if (x.pending) {
+            both = gamefg::Made(0, frames[0].fgGame, nullptr, nullptr) && gamefg::Made(1, frames[1].fgGame, nullptr, nullptr);
+            for (EyeFg& f : x.eye) f.made = both;
+            if (both) {
+                ++x.made;
+            } else {
+                ++x.noInputs;
+            }
+            if (both && !x.loggedGame) {
+                x.loggedGame = true;
+                Log("fsr framegen: the first made pair from the game's frame generation shown (tickets %llu/%llu)",
+                    static_cast<unsigned long long>(frames[0].fgGame), static_cast<unsigned long long>(frames[1].fgGame));
+            }
+        }
+        x.pending = both;
+        x.showing = x.pacer.Frame(newPair, both, false);
+        if (newPair && both) {
+            x.addedMsSum += static_cast<double>(x.pacer.LastMade()) * static_cast<double>(displayPeriodNs) / 1.0e6;
+            ++x.addedCount;
+        }
+        x.pending = false;  // nothing to record on the headset's list
+        if (x.showing) ++x.shownMade;
+        if (worth) Why(x, GateWhy(Gate::Use));
+        return;
+    }
     x.showing = x.pacer.Frame(newPair, x.pending, x.settings.only);
     if (newPair && x.pending) {
         const double added = static_cast<double>(x.pacer.LastMade()) * static_cast<double>(displayPeriodNs) / 1.0e6;
@@ -731,7 +775,9 @@ void Record(ID3D12GraphicsCommandList* list) {
 
 bool Shown(int eye, ID3D12DescriptorHeap** heap, D3D12_GPU_DESCRIPTOR_HANDLE* srv) {
     Xr& x = X();
-    if (!x.showing || eye < 0 || eye > 1 || !x.eye[eye].made || !x.heap) return false;
+    if (!x.showing || eye < 0 || eye > 1 || !x.eye[eye].made) return false;
+    if (x.game) return gamefg::Made(eye, x.frames[eye].fgGame, heap, srv);  // game-fg
+    if (!x.heap) return false;
     *heap = x.heap;
     D3D12_GPU_DESCRIPTOR_HANDLE at = x.heap->GetGPUDescriptorHandleForHeapStart();
     at.ptr += static_cast<UINT64>(eye) * x.srvSize;

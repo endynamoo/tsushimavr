@@ -17,6 +17,7 @@
 #include "render/FrameGenPolicy.h"
 #include "render/FsrFrameGen.h"
 #include "render/FsrFrameGenGame.h"
+#include "render/GameFrameGenGame.h"
 
 namespace tsv::upscale {
 namespace {
@@ -272,7 +273,13 @@ const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::Configur
         }
     }
     if (changed) Log("framegen: the game turned its frame generation %s (thread %lu)", on ? "ON" : "off", thread);
-    if (hold) Log("framegen: the game's frame generation is ON; the mod keeps it in passthrough in VR");
+    if (hold) {
+        // game-fg: per eye (render/GameFrameGen.h) when game_fg.txt and its conditions hold.
+        Log(gamefg::CurrentMode() == gamefg::Mode::Route
+                ? "framegen: the game's frame generation is ON; in VR it runs per eye (game fg), the proxy in "
+                  "passthrough"
+                : "framegen: the game's frame generation is ON; the mod keeps it in passthrough in VR");
+    }
     if (oddRect) {
         const framegen::Rect2D& r = d->generationRect;
         Log("framegen: the game's configure carries a generation rectangle that is not a picture's (left %d, "
@@ -390,6 +397,8 @@ ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void*
                         name[0] == '4' ? ": FSR 4 from the driver" : ": FSR 3.1's");
                 }
             }
+            // game-fg: the right eye's twin, from the game's own description (render/GameFrameGenGame.h).
+            if (result == ffx::kOk && context && *context) gamefg::NoteGameCreate(*context, desc, memCb);
         } else if ((desc->type & ffx::kEffectMask) == framegen::kEffectSwapchain) {
             // Each of the three swapchain descriptions has the swapchain's out pointer first.
             struct SwapchainOut {
@@ -432,6 +441,7 @@ ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void*
 }
 
 ffx::ReturnCode HookDestroy(ffx::Context* context, const void* memCb) {
+    gamefg::NoteGameDestroy(context ? *context : nullptr, memCb);  // game-fg: the twin ends with the game's FG context
     ffx::Context twin = nullptr;
     {
         std::lock_guard lock(g_eye.lock);
@@ -473,6 +483,11 @@ ffx::ReturnCode HookConfigure(ffx::Context* context, const ffx::Header* desc) {
         const ffx::Header* send = FrameGenConfigure(desc, &copy);
         PaceOnGameThread();
         if (!send) return ffx::kOk;  // VR, not read: not sent on (FrameGenConfigure)
+        // game-fg: per eye, the game's context and the twin (render/GameFrameGen.h GameCopy, TwinCopy).
+        ffx::ReturnCode routed = ffx::kOk;
+        if (g_vr && gamefg::Configure(context, *reinterpret_cast<const framegen::ConfigureDescFrameGen*>(desc), &routed)) {
+            return routed;
+        }
         return g_configure(context, send);
     }
     const ffx::ReturnCode result = g_configure(context, desc);
@@ -595,6 +610,14 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
 }
 
 ffx::ReturnCode HookDispatch(ffx::Context* context, const ffx::Header* desc) {
+    // game-fg: the game's frame-generation prepare and present-time generation, per eye in VR
+    // (render/GameFrameGenGame.h); otherwise the game's calls as they are.
+    if (desc && (desc->type == framegen::kDispatchFrameGenPrepare || desc->type == framegen::kDispatchFrameGen)) {
+        ffx::ReturnCode routed = ffx::kOk;
+        const bool handled = desc->type == framegen::kDispatchFrameGenPrepare ? gamefg::Prepare(context, desc, &routed)
+                                                                              : gamefg::Generate(context, desc, &routed);
+        return handled ? routed : g_dispatch(context, desc);
+    }
     if (desc && desc->type == ffx::kDispatchUpscale) {
         const auto* up = reinterpret_cast<const ffx::DispatchDescUpscale*>(desc);
         bool name = false;
@@ -763,6 +786,8 @@ void InstallWatch(uintptr_t base, bool upscaleWatch) {
                : "upscale: fsr: the import table could not be changed: no watch");
         // fsr_framegen.txt: the DLL's own entry points for the mod's frame-generation contexts.
         if (ok) fsrfg::SetFfx(g_create, g_destroy, g_configure, g_query, g_dispatch);
+        // game-fg: the same entry points for the game's frame generation per eye.
+        if (ok && configureOk) gamefg::SetFfx(g_create, g_destroy, g_configure, g_query, g_dispatch);
     }
 }
 
@@ -783,6 +808,8 @@ void Install(uintptr_t base, const std::wstring& dir) {
     }
     // fsr_framegen.txt (render/FsrFrameGenGame.h): read now; it needs FSR per eye.
     fsrfg::Install(dir);
+    // game-fg (render/GameFrameGenGame.h): game_fg.txt; per eye needs native stereo `on` and FSR per eye.
+    gamefg::Install(dir, g_nativeAtStart, g_perEye);
     if (switches::SwitchOn(dir, fsrfg::kSwitchFile) && !g_perEye) {
         Log("fsr framegen: fsr_framegen.txt is there but FSR per eye is not on (upscale.txt `fsr per_eye` "
             "with native stereo `on`, at start): no frames made");
@@ -812,8 +839,13 @@ Settings Current() {
 }
 
 GameView Game() {
-    std::lock_guard lock(g_viewLock);
-    return g_view;
+    GameView view;
+    {
+        std::lock_guard lock(g_viewLock);
+        view = g_view;
+    }
+    view.frameGenPerEye = gamefg::Active();  // game-fg
+    return view;
 }
 
 void SetGamePacer(void (*pace)()) { g_gamePacer.store(pace, std::memory_order_release); }

@@ -705,12 +705,15 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error, bool f
                           UpscalePerEye(ReadText(s->game + L"upscale.txt")))
                    .aa;
     if (nativeOn) SyncNativeUpscale(s->game, true, vrAa == VrAa::Fsr || vrAa == VrAa::FsrNative);
+    // game-fg: the game's frame generation in VR only where the mod runs it per eye.
+    const bool gameFgPerEye = !flat && FsrFrameGenAvailable(nativeOn, vrAa);
     GraphicsInputs in;
     in.flat = flat;
     in.nvidia = nvidia;
     in.vrAa = vrAa;
     in.force = force;
     in.profile = profile;
+    in.gameFgPerEye = gameFgPerEye;
     if (!profile.own) {
         // The window inside the monitor's work area: Windows would clamp a bigger one. The
         // headset's size is resolution.txt's, not the window's (HeadsetResolutionGame.cpp).
@@ -2175,8 +2178,8 @@ void ShowProfile() {
     }
     EnableWindow(g_upscale, !p.own && p.upscaler != 0);
     // The owner (2026-12-14): VSync means nothing in VR (the headset paces the frames), so the
-    // VR profile hides it; its Frame gen box is the mod's FSR frame generation per eye
-    // (fsr_framegen.txt, set in ShowHeadset), and its VR upscaling pick stands in for the game's
+    // VR profile hides it; its Frame gen box is the game's frame generation per eye (game-fg, set
+    // in ShowHeadset), and its VR upscaling pick stands in for the game's
     // Upscaler and Anti-aliasing. Flat keeps all of them as they were.
     const bool flat = g_editingFlat;
     for (HWND control : {g_vsync, g_upscaler, g_upscale, g_aa, g_upscalerLabel, g_upscaleLabel, g_aaLabel}) {
@@ -2270,15 +2273,15 @@ void ShowHeadset() {
                                      HighPixels(SettingText(kResolutionFile), vr.height),
                                      ParseVrAa(SettingText(L"vr_aa.txt")), perEyeFsr);
     SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind(), perEyeFsr), color::kNote);
-    // The VR upscaling pick (vr_aa.txt) and the VR Frame generation box (fsr_framegen.txt): the
-    // files as they are; the box only with native stereo and an FSR (FsrFrameGenAvailable).
+    // The VR upscaling pick (vr_aa.txt) as the file is, and the VR Frame generation box (game-fg: the
+    // VR profile's game Frame Generation), only with native stereo and an FSR (FsrFrameGenAvailable).
     if (g_vrAa) {
         const std::string text = SettingText(L"vr_aa.txt");
         Pick(g_vrAa, VrAaIndex(!text.empty(), text));
         EnableWindow(g_vrAa, !g_state.game.empty());
     }
     if (g_frameGen && !g_editingFlat) {
-        Check(g_frameGen, !SettingText(L"fsr_framegen.txt").empty());
+        Check(g_frameGen, g_state.vr.frameGen);
         EnableWindow(g_frameGen, !g_state.game.empty() && FsrFrameGenAvailable(native, vrAa.aa));
         InvalidateRect(g_frameGen, nullptr, TRUE);
     }
@@ -2355,19 +2358,12 @@ void ApplyVrUpscalingPick() {
     ShowHeadset();
 }
 
-// The player ticked the VR profile's Frame generation box: fsr_framegen.txt (the mod's FSR frame
-// generation per eye, render/FsrFrameGen.h), a player's pick; unticked takes the file away.
-void ApplyFsrFrameGen() {
-    if (g_state.game.empty()) {
-        Message(L"Find the game folder first (System page).", MB_ICONINFORMATION);
-        ShowHeadset();
-        return;
-    }
-    const bool on = Checked(g_frameGen);
-    const std::wstring path = g_state.game + L"fsr_framegen.txt";
-    const bool ok = on ? WriteText(path, kFrameGenVrFileText) : Remove(path);
-    if (g_log) g_log->Line(std::string("fsr frame generation per eye pick: ") + (on ? "ticked" : "unticked") + (ok ? "" : " (not written)"));
-    if (!ok) Message(L"Could not write fsr_framegen.txt in the game folder.", MB_ICONERROR);
+// game-fg: the player ticked the VR profile's Frame generation box: the game's own Frame Generation
+// for VR (written at Play, GraphicsValues), which the mod runs per eye (game_fg.txt).
+void ApplyVrFrameGen() {
+    g_state.vr.frameGen = Checked(g_frameGen);
+    if (!g_state.game.empty()) SaveState(g_state);
+    if (g_log) g_log->Line(std::string("vr frame generation (the game's, per eye) pick: ") + (g_state.vr.frameGen ? "ticked" : "unticked"));
     ShowHeadset();
 }
 
@@ -2384,7 +2380,7 @@ void ReadProfile() {
     p.upscale = static_cast<uint32_t>(std::max(0, Picked(g_upscale)));
     p.aa = static_cast<uint32_t>(std::max(0, Picked(g_aa)));
     p.quality = static_cast<Quality>(std::max(0, Picked(g_quality)));
-    // VSync and the game's frame generation are Flat's (the VR box is fsr_framegen.txt).
+    // VSync is Flat's; the VR Frame gen box is set by ApplyVrFrameGen (game-fg).
     if (g_editingFlat) {
         p.vsync = Checked(g_vsync);
         p.frameGen = Checked(g_frameGen);
@@ -2565,6 +2561,13 @@ std::vector<preflight::Item> Preflight() {
         size = sizeof(DWORD);
         RegGetValueW(HKEY_CURRENT_USER, GraphicsKey().c_str(), L"DLSSG", RRF_RT_REG_DWORD, nullptr, &dlssg, &size);
         in.gameFrameGen = frameGen != 0 || dlssg != 0;
+        // game-fg: FSR frame generation (not DLSS's) where the mod runs it per eye.
+        const bool native = NativeStereoOn(SettingText(L"native_stereo.txt"));
+        const VrAa vrAa = ChooseVrAa(native, !SettingText(L"stereo_on.txt").empty(), g_system.Kind(),
+                                     HighPixels(SettingText(kResolutionFile), g_state.vr.height),
+                                     ParseVrAa(SettingText(L"vr_aa.txt")), UpscalePerEye(SettingText(L"upscale.txt")))
+                              .aa;
+        in.gameFgPerEye = dlssg == 0 && FsrFrameGenAvailable(native, vrAa);
     }
     return preflight::Check(in);
 }
@@ -3998,9 +4001,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     if (code == CBN_SELCHANGE) ApplyVrUpscalingPick();
                     break;
                 case kIdFrameGen:
-                    // VR: the mod's FSR frame generation per eye (fsr_framegen.txt); Flat's box is
-                    // read with the profile (ReadProfile).
-                    if (code == BN_CLICKED && !g_editingFlat) ApplyFsrFrameGen();
+                    // VR: the game's frame generation per eye (game-fg); Flat's box is read with the
+                    // profile (ReadProfile).
+                    if (code == BN_CLICKED && !g_editingFlat) ApplyVrFrameGen();
                     else if (code == BN_CLICKED) KeepGraphicsPick();
                     break;
                 case kIdHeadsetTable:

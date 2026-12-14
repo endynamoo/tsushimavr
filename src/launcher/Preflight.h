@@ -40,6 +40,7 @@ struct Input {
     bool folderWritable = false;     // the game folder (settings, logs)
     std::vector<std::wstring> proxies;  // other D3D hooks in the game folder
     bool gameFrameGen = false;       // the game's settings have FrameGen (or DLSSG) on now
+    bool gameFgPerEye = false;       // game-fg: FrameGen only (no DLSSG), and the mod can run it per eye
 };
 
 inline std::vector<Item> Check(const Input& in) {
@@ -80,8 +81,13 @@ inline std::vector<Item> Check(const Input& in) {
         add(Level::Warn, L"Also hooks the game: " + proxy);
     }
     if (!in.flat && in.gameFrameGen) {
-        // Informational: Play writes it off for VR, and the mod holds FSR's off in VR.
-        add(Level::Warn, L"Game frame generation on: Play turns it off for VR");
+        // game-fg: per eye where the mod can route it; otherwise Play writes it off for VR and the
+        // mod holds FSR's in passthrough.
+        if (in.gameFgPerEye) {
+            add(Level::Ok, L"Game frame generation: per eye in VR");
+        } else {
+            add(Level::Warn, L"Game frame generation on: Play turns it off for VR");
+        }
     }
     return items;
 }

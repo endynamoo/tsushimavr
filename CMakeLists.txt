@@ -194,6 +194,7 @@ add_library(tsushimavr SHARED
     src/render/MainDepth.cpp
     src/render/UpscaleGame.cpp
     src/render/FsrFrameGenGame.cpp
+    src/render/GameFrameGenGame.cpp
     src/render/HeadsetResolutionGame.cpp
     src/render/StereoReproject.cpp
     src/render/Sparks.cpp
@@ -3678,6 +3679,10 @@ tsv_selftest(territory_selftest)
 # FSR frame generation per eye (render/FsrFrameGen.h): AMD's layouts, the words, the pacing.
 #   build\bin\fsr_framegen_selftest.exe
 tsv_selftest(fsr_framegen_selftest)
+# game-fg: the game's own frame generation per eye (render/GameFrameGen.h): the mode, the configure
+# copies, the prepare/generation pairing, the ring, a native-stereo session.
+#   build\bin\game_fg_selftest.exe
+tsv_selftest(game_fg_selftest)
 # Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
 #   build\bin\fortress_react_selftest.exe
 tsv_selftest(fortress_react_selftest)

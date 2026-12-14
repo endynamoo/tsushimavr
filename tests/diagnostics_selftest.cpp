@@ -392,6 +392,9 @@ void TestPreflight() {
     in = good;
     in.gameFrameGen = true;
     Check("pre: the game's frame generation warns in VR", !Blocks(Run(in)) && warns(Run(in)) == 1);
+    in.gameFgPerEye = true;  // game-fg
+    Check("pre: the game's frame generation per eye does not warn", !Blocks(Run(in)) && warns(Run(in)) == 0);
+    in.gameFgPerEye = false;
     in.flat = true;
     Check("pre: but not flat", warns(Run(in)) == 0);
     in = good;

@@ -354,16 +354,19 @@ inline constexpr const wchar_t* kHeadsetScaleIntro =
 inline constexpr const wchar_t* kUpscaleRecommendation =
     L"Recommended: FSR 4 (tested). With native stereo, each eye gets its own FSR history. FSR Quality upscaling "
     L"gives the most frame rate. DLSS and XeSS per eye: being worked on (\U0001F9EA soon).";
-// The VR profile's Frame gen box: the mod's own FSR frame generation per eye (fsr_framegen.txt,
-// render/FsrFrameGen.h), not the game's (held off in VR: it mixes the eyes, FrameGenOffForVr).
-inline constexpr const wchar_t* kFrameGenVrLabel = L"\U0001F9EA Frame generation (FSR, per eye)";
+// game-fg (2026-12-14, the owner: "I should be setting the game's frame gen on, and it should
+// work"): the VR profile's Frame gen box is the GAME'S own Frame Generation (its FrameGen setting),
+// which the mod runs per eye in VR (game_fg.txt, render/GameFrameGen.h). It is written for VR only
+// where the mod can route it per eye (native stereo and an FSR VR upscaling pick, FsrFrameGenAvailable);
+// DLSS frame generation stays off in VR (not routed per eye yet). The mod's own FSR path
+// (fsr_framegen.txt) is a file on the Picture page, off by default.
+inline constexpr const wchar_t* kFrameGenVrLabel = L"\U0001F9EA Frame generation (the game's, per eye)";
 inline constexpr const wchar_t* kFrameGenFlatLabel = L"Frame gen";
 inline constexpr const wchar_t* kFrameGenVrTip =
-    L"Experimental: the mod's own FSR frame generation, a made frame between the eye pairs from the game's motion "
-    L"vectors, each eye on its own (fsr_framegen.txt). Needs native stereo and an FSR VR upscaling pick "
-    L"(Automatic, FSR Quality or FSR native AA). The game's own frame generation stays off in VR: it mixes the "
-    L"eyes.";
-inline constexpr const char* kFrameGenVrFileText = "# The Graphics page's FSR frame generation per eye\n";
+    L"Experimental: the game's own frame generation (as in its Graphics menu), run by the mod for each eye on its "
+    L"own: a made frame between each eye's own images, shown in the headset. Needs native stereo and an FSR VR "
+    L"upscaling pick (Automatic, FSR Quality or FSR native AA). The headset's rate is never lowered. DLSS frame "
+    L"generation stays off in VR.";
 
 inline constexpr const wchar_t* kNativeStereoLabel = L"\U0001F9EA Native stereo";
 inline constexpr const wchar_t* kNativeStereoNote =
@@ -1026,7 +1029,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"native_stereo.txt", Kind::Choice, L"\U0001F9EA Experimental: native stereo, both eyes in each frame (the VR anti-aliasing's Automatic gives it the game's FSR per eye; SMAA or SMAA T2x stay selectable; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &NativeStereoChoices()},
         // fsr_framegen.txt (render/FsrFrameGen.h, docs/UPSCALE.md "FSR frame generation per eye"):
         // opt-in, not headset-tested; the owner's ask of 2026-12-14. Needs FSR per eye.
-        {Tab::Picture, L"fsr_framegen.txt", Kind::On, L"\U0001F9EA Experimental: FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered)", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Picture, L"fsr_framegen.txt", Kind::On, L"\U0001F9EA Experimental: the mod's own FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered). Waits while the game's own frame generation runs per eye (game_fg.txt)", 0, {}, {}, {}, Rule::None, false, false},
+        // game_fg.txt (render/GameFrameGen.h, docs/UPSCALE.md "The game's frame generation per eye"):
+        // game-fg, shipped present; not headset-tested yet.
+        {Tab::Picture, L"game_fg.txt", Kind::On, L"\U0001F9EA Experimental: the game's own frame generation (Frame Generation in its Graphics menu, or the launcher's VR Frame gen box) per eye in VR: each eye's made frame between its own images (needs native stereo and FSR per eye; the headset's rate is never lowered). Without the file it is held in passthrough in VR. Words: debug=1 (AMD's tear lines), debug_view=1", 0, {}, {}, {}, Rule::None, false, false},
         // ui_window.txt (render/UiCapture.h captures, xr/UiWindow.h shows; docs/VR-UI-WINDOW.md; the UI
         // swarm, 2026-12-14): opt-in, not headset-tested. One file for both halves.
         {Tab::Picture, L"ui_window.txt", Kind::On, L"\U0001F9EA Experimental: the game's UI alone on a VR window of its own (menus on the floating screen's curve in front of you, the HUD a band low in view), exact edges; words in the file: scale=1|2, menus=window|screen, stub, hud_width, hud_drop (read at start for the capture)", 0, {}, {}, {}, Rule::None, false, false},
@@ -1248,9 +1254,9 @@ inline const std::vector<LauncherFile>& PlayerPickFiles() {
         {L"resolution.txt", "the Graphics page's experimental Headset and Scale, when the player changes them"},
         {L"thumb_rest.txt", "the Controls page's Thumb rest pick (Auto, Yes or No), when the player changes it"},
         {L"native_stereo.txt", "the Graphics page's experimental Native stereo pick (Off, On, or On with alternating eyes if it fails), when the player changes it"},
-        // The owner (2026-12-14): the VR Frame gen box drives the mod's own FSR frame generation per
-        // eye, and FSR is the recommended VR upscaling pick (Graphics page).
-        {L"fsr_framegen.txt", "the Graphics page's experimental VR Frame generation (FSR, per eye) box, when the player changes it"},
+        // game-fg: the VR Frame gen box is the game's own FrameGen now (a game setting, not a mod
+        // file), so fsr_framegen.txt is no longer written by the launcher. FSR is the recommended VR
+        // upscaling pick (Graphics page).
         {L"vr_aa.txt", "the Graphics page's VR upscaling pick (Automatic, FSR, SMAA, DLSS, DLAA, XeSS), when the player changes it"},
     };
     return all;
@@ -1792,9 +1798,9 @@ inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa
     return {native || pairs ? VrAa::Smaa : VrAa::Keep, false};
 }
 
-// Whether the VR Frame generation box can be used: the mod's FSR frame generation per eye needs
-// native stereo and an FSR in the game (the VR upscaling's choice), as the mod's own gate
-// (render/FsrFrameGen.h Gate::NoPerEye).
+// Whether the VR Frame generation box can be used: the game's frame generation per eye (game-fg)
+// needs native stereo and an FSR in the game (the VR upscaling's choice: FSR per eye routes the
+// renders' eyes), as the mod's own gate (render/GameFrameGen.h Choose).
 inline bool FsrFrameGenAvailable(bool native, VrAa chosen) {
     return native && (chosen == VrAa::Fsr || chosen == VrAa::FsrNative);
 }
@@ -1980,7 +1986,8 @@ using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 // headset, and the other makes frames that the mod cannot pair. On an NVIDIA card, VR also
 // turns Reflex off: it is NVIDIA Streamline's, which wraps the game's swapchain and queues
 // that the mod hooks, and the mod had never been run with it.
-inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrAa vrAa = VrAa::Keep) {
+inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrAa vrAa = VrAa::Keep,
+                             bool gameFgPerEye = false) {
     // Always Window, whatever an old profile line said (Display, above). The window's size is the
     // Resolution: the desktop mirror, and the game's own size only if resolution.txt is not used.
     Values v = {{L"Fullscreen", 0},          {L"ExclusiveFullscreen", 0},
@@ -1991,9 +1998,10 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrA
     v.push_back({L"UpscaleMethod", p.upscaler});
     v.push_back({L"UpscaleQuality", p.upscale});
     v.push_back({L"AA", p.aa});
-    const bool frameGen = !vr && p.frameGen;
+    // game-fg: in VR the game's frame generation only where the mod runs it per eye; DLSS's never.
+    const bool frameGen = vr ? p.frameGen && gameFgPerEye : p.frameGen;
     v.push_back({L"FrameGen", frameGen ? 1u : 0u});
-    v.push_back({L"DLSSG", frameGen && p.upscaler == 1 ? 1u : 0u});
+    v.push_back({L"DLSSG", !vr && frameGen && p.upscaler == 1 ? 1u : 0u});
     if (vr) {
         v.push_back({L"DynamicResolutionTargetFPS", 0});
     }
@@ -2058,7 +2066,9 @@ inline std::pair<uint32_t, uint32_t> WindowFit(uint32_t w, uint32_t h, uint32_t 
     return {down8(w * k), down8(h * k)};
 }
 
-inline void FrameGenOffForVr(Values* values) {
+// game-fg: the player's own settings in VR keep the game's FSR frame generation where the mod
+// runs it per eye (`gameFgPerEye`); DLSS frame generation is always off in VR.
+inline void FrameGenForVr(Values* values, bool gameFgPerEye) {
     const auto set = [&](const wchar_t* key) {
         for (auto& [name, v] : *values) {
             if (std::wcscmp(name, key) == 0) {
@@ -2068,9 +2078,11 @@ inline void FrameGenOffForVr(Values* values) {
         }
         values->push_back({key, 0u});
     };
-    set(L"FrameGen");
+    if (!gameFgPerEye) set(L"FrameGen");
     set(L"DLSSG");
 }
+
+inline void FrameGenOffForVr(Values* values) { FrameGenForVr(values, false); }
 
 // A profile as one line of the launcher's own file, and back. Bad lines give `fallback`.
 inline std::wstring ProfileText(const Profile& p) {
@@ -2175,6 +2187,7 @@ struct GraphicsInputs {
     std::wstring lastProfile;  // GraphicsSignature at that Play
     std::wstring pick;         // this Play's GraphicsSignature; empty: of `profile` (before a window fit)
     bool force = false;        // the pick wins everywhere (the Default button)
+    bool gameFgPerEye = false; // game-fg: the game's FrameGen is left to the pick in VR (routed per eye)
 };
 
 // The keys a VR anti-aliasing pick sets (ApplyVrAa).
@@ -2239,6 +2252,8 @@ inline std::vector<PlannedValue> PlanGraphics(const GraphicsInputs& in) {
     if (vr) {
         for (const wchar_t* key : {L"Fullscreen", L"ExclusiveFullscreen", L"WindowMaximized", L"VSync",
                                    L"FrameGen", L"DLSSG", L"DynamicResolutionTargetFPS"}) {
+            // game-fg: where the mod routes the game's frame generation per eye, FrameGen is the pick's.
+            if (in.gameFgPerEye && std::wcscmp(key, L"FrameGen") == 0) continue;
             put(key, 0, GraphicsSource::VrNeeds);
         }
         if (in.nvidia) put(L"ReflexMode", 0, GraphicsSource::VrNeeds);

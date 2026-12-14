@@ -1,5 +1,6 @@
 #include "render/FrameCapture.h"
 #include "render/FsrFrameGenGame.h"
+#include "render/GameFrameGenGame.h"  // game-fg
 
 #include <windows.h>
 #include <d3d12.h>
@@ -1023,6 +1024,10 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         const D3D12_RECT corner{0, 0, controlleroverlay::kEyeTagPx, controlleroverlay::kEyeTagPx};
         slot.list->ClearRenderTargetView(rtv, view.eye == 1 ? white : black, 1, &corner);
     }
+    // game-fg: this eye's generation from the game's own frame generation takes this image (copied
+    // into its own presentColor on this list; its recorded generation runs right after the list).
+    const uint64_t fgGame = gamefg::AtCapture(device.Get(), slot.list.Get(), slot.texture.Get(), &slotState,
+                                              view.pair != 0 ? static_cast<int>(view.eye) : -1);
     D3D12_RESOURCE_BARRIER end[2] = {
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
         Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};
@@ -1034,6 +1039,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
 
     ID3D12CommandList* lists[] = {slot.list.Get()};
     presentQueue->ExecuteCommandLists(1, lists);
+    gamefg::AfterCapture(presentQueue);  // game-fg: before the slot's fence, so it covers the made frame
     lock.lock();
     slot.recording = false;
     slot.fenceValue = ++s.lastValue;
@@ -1061,6 +1067,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     slot.frame.view = view;
     // fsr_framegen.txt: the ticket of this eye's last FSR dispatch (render/FsrFrameGenGame.h).
     slot.frame.fgTicket = fsrfg::TicketAtPresent(view.pair != 0 ? view.eye : 1);
+    slot.frame.fgGame = fgGame;
     ++s.stats.submitted;
     // fix/ui-window-handoff: failures past the first few, counted every 10 s while they go on.
     const uint64_t nowMs = GetTickCount64();
