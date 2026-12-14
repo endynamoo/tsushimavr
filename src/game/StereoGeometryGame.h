@@ -41,6 +41,10 @@ void EyeFrustum(uintptr_t camera, int eye, float vp[16]);
 // with its eye's own frustum (eye_frustum=1); false: the image's symmetric tanH/tanV as before.
 bool ShownEyeFrustum(int eye, float imageTanH, float imageTanV, float out[4]);
 
+// B13-profile (StereoProfile.h): the LOD scale used when native_stereo.txt has no lod_scale=
+// (stereo_profile.txt's `lod`; 1 with the profile off). Any thread.
+void SetProfileLodScale(float scale);
+
 // The 10 s line (with B11's).
 void Log10s();
 

@@ -222,6 +222,7 @@
 #include "game/ProxyInput.h"
 #include "game/StereoHistoryGame.h"
 #include "game/SyncStereoGame.h"
+#include "game/StereoProfileGame.h"  // B13-profile
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
@@ -23896,6 +23897,16 @@ void RideProbe(bool on, float speed, bool tune) {
         static_cast<unsigned long long>(count));
 }
 
+// The native stereo profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile; its row reads
+// stereo_profile.txt): while native stereo's pairs run, its layers and sun shadow distance replace
+// foliage.txt's and shadow_distance.txt's.
+foliage::Targets ProfileLayers(const foliage::Targets& t) {
+    return stereoprofile::Layers(t, stereoprofile::Current(), stereoprofile::InForce());
+}
+float ProfileSunShadows(float fileScale) {
+    return stereoprofile::SunShadows(fileScale, stereoprofile::Current(), stereoprofile::InForce());
+}
+
 void ControlThread() {
     const std::wstring targetPath = g_dir + L"camera_target.txt";
     const std::wstring yawPath = g_dir + L"camera_yaw.txt";
@@ -24094,7 +24105,8 @@ void ControlThread() {
                 RideProbe(mounted && settings.probe, speed, rideTune);
             }
             const foliage::Targets targets = foliage::Cap(
-                foliage::ride::Apply(foliage::Resolve(settings, detail, 1.0f), settings, rideTune),
+                foliage::ride::Apply(ProfileLayers(foliage::Resolve(settings, detail, 1.0f)),
+                                     settings, rideTune),
                 foliageBig, cap, foliage::kMost[foliage::kShadows]);
             g_foliageEdge.store(targets.edge, std::memory_order_relaxed);
             static std::string lastText = "?";
@@ -24299,6 +24311,7 @@ void ControlThread() {
             if (!(file >> scale)) {
                 scale = shadows::kDefaultScale;
             }
+            scale = ProfileSunShadows(scale);  // B13-profile
             // steady_render.txt, held as the foliage's is (FoliageLayers.h BattleHold).
             const float target = steady::CapScale(
                 foliage::ride::Shadows(scale, foliageSettings, rideTune), foliageBig,
